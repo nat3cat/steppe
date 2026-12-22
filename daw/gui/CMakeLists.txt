@@ -48,8 +48,24 @@ target_include_directories(gui-peaks PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/peaks/in
 
 # The retained toolkit (gui.md §2): nodes, stack layout, input, damage, theme.
 supple_add_library(gui-ui
-  SOURCES ui/src/theme.cpp ui/src/design.cpp ui/src/icons.cpp ui/src/canvas.cpp ui/src/node.cpp ui/src/root.cpp ui/src/widgets.cpp ui/src/dialog.cpp ui/src/gl.cpp
-          ui/src/text_field.cpp ui/src/text_area.cpp ui/src/text_history.cpp ui/src/controls.cpp ui/src/list.cpp ui/src/popup.cpp ui/src/scroll_view.cpp ui/src/forms.cpp
+  SOURCES
+    ui/src/canvas.cpp
+    ui/src/controls.cpp
+    ui/src/design.cpp
+    ui/src/dialog.cpp
+    ui/src/forms.cpp
+    ui/src/gl.cpp
+    ui/src/icons.cpp
+    ui/src/list.cpp
+    ui/src/node.cpp
+    ui/src/popup.cpp
+    ui/src/root.cpp
+    ui/src/scroll_view.cpp
+    ui/src/text_area.cpp
+    ui/src/text_field.cpp
+    ui/src/text_history.cpp
+    ui/src/theme.cpp
+    ui/src/widgets.cpp
   DEPS supple::gui-platform supple::core-json
   PRIVATE_DEPS SDL3::SDL3 gui-nanovg supple::lua-source)
 target_include_directories(gui-ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ui/include)
@@ -62,8 +78,26 @@ target_include_directories(gui-actions PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/action
 
 # Views (gui.md §4): the arrange view (ruler, lanes, TCP column) now; mixer,
 # editors follow.
-supple_add_library(gui-views SOURCES views/src/lanes.cpp views/src/item_body.cpp views/src/track_layout.cpp
-                                        views/src/arrange.cpp views/src/item_gestures.cpp views/src/item_edits.cpp views/src/item_menus.cpp views/src/drag_items.cpp views/src/drag_comp.cpp views/src/drag_automation.cpp views/src/comp_view.cpp views/src/tcp.cpp views/src/envelope_lane.cpp views/src/envelope_edit.cpp views/src/mouse_map.cpp views/src/chord_field.cpp views/src/launcher.cpp views/src/object_name.cpp views/src/modulation_words.cpp
+supple_add_library(gui-views SOURCES
+  views/src/arrange.cpp
+  views/src/chord_field.cpp
+  views/src/comp_view.cpp
+  views/src/drag_automation.cpp
+  views/src/drag_comp.cpp
+  views/src/drag_items.cpp
+  views/src/envelope_edit.cpp
+  views/src/envelope_lane.cpp
+  views/src/item_body.cpp
+  views/src/item_edits.cpp
+  views/src/item_gestures.cpp
+  views/src/item_menus.cpp
+  views/src/lanes.cpp
+  views/src/launcher.cpp
+  views/src/modulation_words.cpp
+  views/src/mouse_map.cpp
+  views/src/object_name.cpp
+  views/src/tcp.cpp
+  views/src/track_layout.cpp
   DEPS supple::gui-ui supple::gui-peaks supple::model supple::timeline supple::core-params SDL3::SDL3)
 target_include_directories(gui-views PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/views/include)
 
@@ -83,13 +117,100 @@ supple_add_library(gui-music-draft SOURCES app/music_draft.cpp DEPS supple::mode
 target_include_directories(gui-music-draft PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
 
 # The app's pieces (shell, generator, actions UI, chrome), shared with tests.
-add_library(gui-app STATIC app/shell.cpp app/workspace.cpp app/clip_context_edit.cpp app/take_follow.cpp app/crash_banner.cpp app/crash_report_text.cpp app/crash_viewer.cpp app/safe_load.cpp app/generate.cpp app/app_actions.cpp app/actions_list.cpp app/chrome.cpp
-  app/plugin_windows.cpp app/floating_panel.cpp app/screensets.cpp app/file_actions.cpp app/midi_editor.cpp app/midi_editor_roll.cpp app/midi_editor_keys.cpp app/midi_editor_bar_strip.cpp app/midi_editor_velocity_lane.cpp app/midi_editor_turn_lane.cpp app/midi_editor_words.cpp app/midi_editor_cc_lane.cpp app/midi_editor_pressure.cpp app/midi_editor_hear.cpp app/midi_editor_env_lane.cpp app/midi_editor_playhead.cpp app/midi_editor_panel.cpp app/routing_matrix.cpp app/hardware_audio_matrix.cpp app/strip_learn.cpp app/pan_menu.cpp app/param_menu.cpp app/mod_source.cpp app/modulation_status.cpp app/launch_capture.cpp app/mixer.cpp
-  app/fx_params.cpp app/plugin_browser.cpp app/fx_window.cpp app/fx_attention.cpp app/render_dialog.cpp app/render_matrix.cpp app/history_panel.cpp app/side_panel.cpp app/inspector.cpp app/plugin_drag.cpp app/side_browser.cpp app/transport_bar.cpp app/transport_deck.cpp app/empty_arrangement.cpp app/plugin_scales.cpp
-  app/midi_event_list.cpp app/appearance.cpp app/track_menu.cpp app/mouse_dialog.cpp app/selection_edit.cpp app/preferences.cpp app/audio_device.cpp app/timecode_dialog.cpp app/sync_dialog.cpp
-  app/control_map.cpp app/learn_dialog.cpp app/help_actions.cpp app/help_support.cpp
-  app/rack_controls.cpp app/rack_device.cpp app/rack_engine.cpp app/rack_face.cpp app/rack_labels.cpp app/rack_plugin_params.cpp app/rack_scene.cpp app/rack_space.cpp
-  app/music_editor.cpp app/music_scores.cpp app/music_transfer.cpp app/music_controllers.cpp app/music_inside.cpp app/music_harmonics.cpp app/music_signals.cpp app/music_wires.cpp app/music_inspection.cpp app/music_keyboard.cpp app/music_words.cpp app/music_gesture.cpp app/music_library_window.cpp app/music_phrase.cpp app/music_report.cpp app/music_sources.cpp app/music_voice_file.cpp app/music_revision.cpp app/rack_window.cpp)
+add_library(gui-app STATIC
+  app/actions_list.cpp
+  app/app_actions.cpp
+  app/appearance.cpp
+  app/audio_device.cpp
+  app/chrome.cpp
+  app/clip_context_edit.cpp
+  app/control_map.cpp
+  app/crash_banner.cpp
+  app/crash_report_text.cpp
+  app/crash_viewer.cpp
+  app/empty_arrangement.cpp
+  app/file_actions.cpp
+  app/floating_panel.cpp
+  app/fx_attention.cpp
+  app/fx_params.cpp
+  app/fx_window.cpp
+  app/generate.cpp
+  app/hardware_audio_matrix.cpp
+  app/help_actions.cpp
+  app/help_support.cpp
+  app/history_panel.cpp
+  app/inspector.cpp
+  app/launch_capture.cpp
+  app/learn_dialog.cpp
+  app/midi_editor.cpp
+  app/midi_editor_bar_strip.cpp
+  app/midi_editor_cc_lane.cpp
+  app/midi_editor_env_lane.cpp
+  app/midi_editor_hear.cpp
+  app/midi_editor_keys.cpp
+  app/midi_editor_panel.cpp
+  app/midi_editor_playhead.cpp
+  app/midi_editor_pressure.cpp
+  app/midi_editor_roll.cpp
+  app/midi_editor_turn_lane.cpp
+  app/midi_editor_velocity_lane.cpp
+  app/midi_editor_words.cpp
+  app/midi_event_list.cpp
+  app/mixer.cpp
+  app/mod_source.cpp
+  app/modulation_status.cpp
+  app/mouse_dialog.cpp
+  app/music_controllers.cpp
+  app/music_editor.cpp
+  app/music_gesture.cpp
+  app/music_harmonics.cpp
+  app/music_inside.cpp
+  app/music_inspection.cpp
+  app/music_keyboard.cpp
+  app/music_library_window.cpp
+  app/music_phrase.cpp
+  app/music_report.cpp
+  app/music_revision.cpp
+  app/music_scores.cpp
+  app/music_signals.cpp
+  app/music_sources.cpp
+  app/music_transfer.cpp
+  app/music_voice_file.cpp
+  app/music_wires.cpp
+  app/music_words.cpp
+  app/pan_menu.cpp
+  app/param_menu.cpp
+  app/plugin_browser.cpp
+  app/plugin_drag.cpp
+  app/plugin_scales.cpp
+  app/plugin_windows.cpp
+  app/preferences.cpp
+  app/rack_controls.cpp
+  app/rack_device.cpp
+  app/rack_engine.cpp
+  app/rack_face.cpp
+  app/rack_labels.cpp
+  app/rack_plugin_params.cpp
+  app/rack_scene.cpp
+  app/rack_space.cpp
+  app/rack_window.cpp
+  app/render_dialog.cpp
+  app/render_matrix.cpp
+  app/routing_matrix.cpp
+  app/safe_load.cpp
+  app/screensets.cpp
+  app/selection_edit.cpp
+  app/shell.cpp
+  app/side_browser.cpp
+  app/side_panel.cpp
+  app/strip_learn.cpp
+  app/sync_dialog.cpp
+  app/take_follow.cpp
+  app/timecode_dialog.cpp
+  app/track_menu.cpp
+  app/transport_bar.cpp
+  app/transport_deck.cpp
+  app/workspace.cpp)
 target_include_directories(gui-app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
 target_link_libraries(gui-app PUBLIC supple::gui-music-draft supple::gui-persistence supple::gui-service-watcher supple::gui-actions supple::gui-views supple::gui-ui supple::gui-platform
                       supple::engine supple::diagnostics supple::control-protocol supple::core-params supple::product-info SDL3::SDL3 PRIVATE supple::lua-source)
@@ -159,9 +280,21 @@ if(SUPPLE_BUILD_TESTS)
   # The app driven by keys and clicks, asserting on the session (gui.md §10).
   # One CTest entry per file: the whole suite takes most of the timeout on
   # the slower CI runners.
-  set(gui_app_sources tests/test_app.cpp tests/test_help.cpp tests/test_plugin_windows.cpp tests/test_gestures.cpp
-                      tests/test_midi_editor.cpp tests/test_music_editor.cpp tests/test_fx_render.cpp tests/test_ruler.cpp tests/test_launcher.cpp tests/test_tcp_sends.cpp
-                      tests/test_mixer.cpp tests/test_racks.cpp tests/test_sync.cpp tests/test_side_panel.cpp)
+  set(gui_app_sources
+    tests/test_app.cpp
+    tests/test_fx_render.cpp
+    tests/test_gestures.cpp
+    tests/test_help.cpp
+    tests/test_launcher.cpp
+    tests/test_midi_editor.cpp
+    tests/test_mixer.cpp
+    tests/test_music_editor.cpp
+    tests/test_plugin_windows.cpp
+    tests/test_racks.cpp
+    tests/test_ruler.cpp
+    tests/test_side_panel.cpp
+    tests/test_sync.cpp
+    tests/test_tcp_sends.cpp)
   supple_add_tests(gui-app SOURCES ${gui_app_sources} DEPS supple::script-compiler LABELS gui SPLIT)
   supple_precompile(gui-app.tests doctest/doctest.h supple/engine/app.h supple/ui/root.h)
   target_compile_definitions(gui-app.tests PRIVATE SUPPLE_GUI_FONTS_DIR="${PROJECT_SOURCE_DIR}/assets/fonts"

@@ -3,14 +3,152 @@
 add_subdirectory(model)
 
 supple_add_library(engine
-  SOURCES src/transients.cpp src/audio_commands.cpp src/prepared_sources.cpp src/instance_pool.cpp src/offline.cpp src/plan.cpp src/plan_compile.cpp src/plan_prepare.cpp src/plan_process.cpp src/clip_player.cpp src/follow_tables.cpp src/launch_runtime.cpp src/buffer_pool.cpp src/workers.cpp src/live_workers.cpp src/realtime.cpp src/realtime_dummy.cpp src/realtime_metronome.cpp src/realtime_recording.cpp src/realtime_renderer.cpp src/audition.cpp src/recording.cpp
-          src/stretch.cpp src/playrate_dsp.cpp src/playrate_timeline.cpp src/rate_sources.cpp src/rate_runtime.cpp src/mix_runtime.cpp src/meters.cpp src/runtime_protection.cpp src/media_files.cpp
-          src/rack_runtime.cpp src/param_ref.cpp src/rack_midi.cpp src/midi_bus.cpp src/rack_clip_commands.cpp src/rack_level_commands.cpp src/rack_commands.cpp src/rack_graph.cpp src/module_library.cpp src/module_commands.cpp src/rack_probe.cpp src/rack_links.cpp src/app.cpp src/app_automation.cpp src/app_autosave.cpp src/app_copy.cpp src/app_engine.cpp src/app_fixtures.cpp src/app_plugins.cpp src/app_project.cpp src/app_recording.cpp src/app_recovery.cpp src/session_lock.cpp src/plugin_outputs.cpp src/commands.cpp src/command_helpers.cpp src/command_validation.cpp src/project_commands.cpp src/tempo_commands.cpp src/track_commands.cpp src/item_commands.cpp src/item_paste.cpp src/fx_commands.cpp src/history_commands.cpp
-          src/envelope_commands.cpp src/envelope_capture.cpp src/device_commands.cpp src/transport_commands.cpp src/audition_commands.cpp src/route_commands.cpp src/log_commands.cpp src/crash_report_commands.cpp src/suspects.cpp src/ruler_commands.cpp src/context_commands.cpp src/lead_sheet.cpp src/clip_context.cpp src/clip_follow.cpp src/midi_context.cpp src/modulation_commands.cpp
-          src/music_rack_destination.cpp src/media_collect_commands.cpp src/music_module.cpp
-          src/plugin_commands.cpp src/plugin_inspect.cpp src/group_commands.cpp src/midi_commands.cpp src/midi_turns.cpp src/midi_words.cpp src/midi_preview.cpp src/music_commands.cpp src/preview_file.cpp src/music_request.cpp src/music_revise.cpp src/music_midi.cpp src/music_part.cpp src/music_patch.cpp src/music_trace.cpp src/music_results.cpp src/music_automation.cpp src/music_mix.cpp src/music_input.cpp src/music_examples.cpp src/music_library.cpp src/music_list.cpp src/music_timing.cpp src/music_publish.cpp src/music_instrument.cpp src/music_rack.cpp src/music_voice_file.cpp src/music_installed.cpp src/music_material.cpp src/music_revision.cpp src/music_transfer.cpp src/analysis_commands.cpp
-          src/freeze_commands.cpp src/consolidate_commands.cpp src/export_commands.cpp src/mix_commands.cpp src/heal_commands.cpp src/comp_commands.cpp src/render_commands.cpp src/render_settings.cpp src/render_chain.cpp src/chain_commands.cpp src/take_commands.cpp src/clip_launcher_commands.cpp src/launch_commands.cpp src/launch_commit.cpp src/render_performance.cpp src/scene_section_commands.cpp src/learn.cpp src/control_learn.cpp
-          src/midi_control.cpp src/midi_ports.cpp src/hardware_midi.cpp src/midi_port_commands.cpp src/midi_output.cpp src/midi_input.cpp src/portaudio_backend.cpp src/portaudio_native.cpp src/sync_runtime.cpp src/sync_commands.cpp src/midi_clock_outputs.cpp
+  SOURCES
+    src/analysis_commands.cpp
+    src/app.cpp
+    src/app_automation.cpp
+    src/app_autosave.cpp
+    src/app_copy.cpp
+    src/app_engine.cpp
+    src/app_fixtures.cpp
+    src/app_plugins.cpp
+    src/app_project.cpp
+    src/app_recording.cpp
+    src/app_recovery.cpp
+    src/audio_commands.cpp
+    src/audition.cpp
+    src/audition_commands.cpp
+    src/buffer_pool.cpp
+    src/chain_commands.cpp
+    src/clip_context.cpp
+    src/clip_follow.cpp
+    src/clip_launcher_commands.cpp
+    src/clip_player.cpp
+    src/command_helpers.cpp
+    src/command_validation.cpp
+    src/commands.cpp
+    src/comp_commands.cpp
+    src/consolidate_commands.cpp
+    src/context_commands.cpp
+    src/control_learn.cpp
+    src/crash_report_commands.cpp
+    src/device_commands.cpp
+    src/envelope_capture.cpp
+    src/envelope_commands.cpp
+    src/export_commands.cpp
+    src/follow_tables.cpp
+    src/freeze_commands.cpp
+    src/fx_commands.cpp
+    src/group_commands.cpp
+    src/hardware_midi.cpp
+    src/heal_commands.cpp
+    src/history_commands.cpp
+    src/instance_pool.cpp
+    src/item_commands.cpp
+    src/item_paste.cpp
+    src/launch_commands.cpp
+    src/launch_commit.cpp
+    src/launch_runtime.cpp
+    src/lead_sheet.cpp
+    src/learn.cpp
+    src/live_workers.cpp
+    src/log_commands.cpp
+    src/media_collect_commands.cpp
+    src/media_files.cpp
+    src/meters.cpp
+    src/midi_bus.cpp
+    src/midi_clock_outputs.cpp
+    src/midi_commands.cpp
+    src/midi_context.cpp
+    src/midi_control.cpp
+    src/midi_input.cpp
+    src/midi_output.cpp
+    src/midi_port_commands.cpp
+    src/midi_ports.cpp
+    src/midi_preview.cpp
+    src/midi_turns.cpp
+    src/midi_words.cpp
+    src/mix_commands.cpp
+    src/mix_runtime.cpp
+    src/modulation_commands.cpp
+    src/module_commands.cpp
+    src/module_library.cpp
+    src/music_automation.cpp
+    src/music_commands.cpp
+    src/music_examples.cpp
+    src/music_input.cpp
+    src/music_installed.cpp
+    src/music_instrument.cpp
+    src/music_library.cpp
+    src/music_list.cpp
+    src/music_material.cpp
+    src/music_midi.cpp
+    src/music_mix.cpp
+    src/music_module.cpp
+    src/music_part.cpp
+    src/music_patch.cpp
+    src/music_publish.cpp
+    src/music_rack.cpp
+    src/music_rack_destination.cpp
+    src/music_request.cpp
+    src/music_results.cpp
+    src/music_revise.cpp
+    src/music_revision.cpp
+    src/music_timing.cpp
+    src/music_trace.cpp
+    src/music_transfer.cpp
+    src/music_voice_file.cpp
+    src/offline.cpp
+    src/param_ref.cpp
+    src/plan.cpp
+    src/plan_compile.cpp
+    src/plan_prepare.cpp
+    src/plan_process.cpp
+    src/playrate_dsp.cpp
+    src/playrate_timeline.cpp
+    src/plugin_commands.cpp
+    src/plugin_inspect.cpp
+    src/plugin_outputs.cpp
+    src/portaudio_backend.cpp
+    src/portaudio_native.cpp
+    src/prepared_sources.cpp
+    src/preview_file.cpp
+    src/project_commands.cpp
+    src/rack_clip_commands.cpp
+    src/rack_commands.cpp
+    src/rack_graph.cpp
+    src/rack_level_commands.cpp
+    src/rack_links.cpp
+    src/rack_midi.cpp
+    src/rack_probe.cpp
+    src/rack_runtime.cpp
+    src/rate_runtime.cpp
+    src/rate_sources.cpp
+    src/realtime.cpp
+    src/realtime_dummy.cpp
+    src/realtime_metronome.cpp
+    src/realtime_recording.cpp
+    src/realtime_renderer.cpp
+    src/recording.cpp
+    src/render_chain.cpp
+    src/render_commands.cpp
+    src/render_performance.cpp
+    src/render_settings.cpp
+    src/route_commands.cpp
+    src/ruler_commands.cpp
+    src/runtime_protection.cpp
+    src/scene_section_commands.cpp
+    src/session_lock.cpp
+    src/stretch.cpp
+    src/suspects.cpp
+    src/sync_commands.cpp
+    src/sync_runtime.cpp
+    src/take_commands.cpp
+    src/tempo_commands.cpp
+    src/track_commands.cpp
+    src/transients.cpp
+    src/transport_commands.cpp
+    src/workers.cpp
   DEPS supple::model supple::clap-host supple::diagnostics-context supple::audio-file supple::timeline supple::semantic-params-abi
        supple::command-bus supple::lua-bus supple::notation supple::core-params supple::core-analysis
        supple::core-dsp supple::signalsmith-stretch supple::console9 supple::everyconsole supple::rack
@@ -56,45 +194,137 @@ if(SUPPLE_PLATFORM_LINUX AND NOT SUPPLE_TEST_PORTABLE_ONLY)
   set(_engine_linux_tests ON)
 endif()
 set(_engine_test_sources
-  tests/bridge_patience.cpp tests/test_item_edits.cpp tests/test_take_comp.cpp tests/test_take_stack.cpp
+  tests/bridge_patience.cpp
+  tests/test_app.cpp
+  tests/test_app_modulation.cpp
+  tests/test_app_plugin_edits.cpp
   tests/test_audio_warp.cpp
-  tests/test_offline.cpp tests/test_native_engine.cpp tests/test_freeze.cpp tests/test_instance_pool.cpp
-  tests/test_autosave.cpp tests/test_take_copy.cpp tests/test_groups.cpp tests/test_media_files.cpp tests/test_recording_shutdown.cpp
-  tests/test_realtime.cpp tests/test_realtime_threaded.cpp tests/test_audition.cpp
-  tests/test_realtime_arming.cpp
-  tests/test_signal_safety.cpp tests/test_device_transitions.cpp
-  tests/test_realtime_lookahead.cpp tests/test_realtime_playrate.cpp tests/test_app.cpp
-  tests/test_app_modulation.cpp tests/test_app_plugin_edits.cpp
-  tests/test_automation_write.cpp tests/test_recording_commit.cpp
-  tests/test_music_rack.cpp tests/test_project_media_collect.cpp tests/test_music_module.cpp
-  tests/test_project_collect.cpp tests/test_rack_capture_signal.cpp
-  tests/test_commands.cpp tests/test_music_commands.cpp tests/test_music_part.cpp tests/test_music_part_history.cpp tests/test_music_controllers.cpp tests/test_music_edits.cpp tests/test_music_automation_history.cpp tests/test_music_history.cpp tests/test_music_instrument.cpp tests/test_music_rack_instrument.cpp tests/test_music_word_edit.cpp tests/test_music_stage_edit.cpp tests/test_music_voice_file.cpp tests/test_music_component.cpp tests/test_music_transfer.cpp tests/test_music_library.cpp tests/test_music_list.cpp tests/test_music_answers.cpp tests/test_music_results.cpp tests/test_paste_history.cpp tests/test_music_processing.cpp tests/test_music_revise.cpp tests/test_music_saved.cpp tests/test_context_commands.cpp tests/test_clip_launcher.cpp
-  tests/test_clip_player.cpp tests/test_clip_player_live.cpp tests/test_clip_player_rack.cpp
-  tests/test_clip_player_first_note.cpp tests/test_clip_player_fade_out.cpp
-  tests/test_launch_unheard.cpp tests/test_launch_sequence.cpp
-  tests/test_launch_sequence_live.cpp tests/test_launch_sequence_repeat.cpp
-  tests/test_launch_unheard_f6.cpp tests/test_launch_unheard_rate.cpp
-  tests/test_launch_capture_stretch.cpp
-  tests/test_clip_player_rate.cpp tests/test_clip_player_rate_commit.cpp tests/test_clip_player_rate_fades.cpp
-  tests/test_clip_player_rate_stretch.cpp tests/test_clip_player_rate_stretch_chain.cpp
+  tests/test_audition.cpp
+  tests/test_automation_write.cpp
+  tests/test_autosave.cpp
+  tests/test_bridge_engine.cpp
+  tests/test_clip_launcher.cpp
+  tests/test_clip_player.cpp
+  tests/test_clip_player_fade_out.cpp
+  tests/test_clip_player_first_note.cpp
+  tests/test_clip_player_follow.cpp
+  tests/test_clip_player_live.cpp
+  tests/test_clip_player_modulation.cpp
+  tests/test_clip_player_rack.cpp
+  tests/test_clip_player_rate.cpp
+  tests/test_clip_player_rate_armed.cpp
+  tests/test_clip_player_rate_chain.cpp
+  tests/test_clip_player_rate_commit.cpp
+  tests/test_clip_player_rate_fades.cpp
+  tests/test_clip_player_rate_held.cpp
+  tests/test_clip_player_rate_live.cpp
   tests/test_clip_player_rate_presses.cpp
-  tests/test_clip_player_rate_armed.cpp tests/test_clip_player_rate_held.cpp
-  tests/test_clip_player_rate_trajectory.cpp tests/test_clip_player_rate_trajectory_queued.cpp
   tests/test_clip_player_rate_retry.cpp
-  tests/test_launch_capture_kept.cpp tests/test_render_performance.cpp
-  tests/test_clip_player_rate_chain.cpp tests/test_clip_player_rate_wrap.cpp tests/test_clip_player_rate_live.cpp
-  tests/test_clip_player_follow.cpp tests/test_clip_player_modulation.cpp tests/test_launch_access.cpp
+  tests/test_clip_player_rate_stretch.cpp
+  tests/test_clip_player_rate_stretch_chain.cpp
+  tests/test_clip_player_rate_trajectory.cpp
+  tests/test_clip_player_rate_trajectory_queued.cpp
+  tests/test_clip_player_rate_wrap.cpp
+  tests/test_commands.cpp
+  tests/test_context_commands.cpp
+  tests/test_crash_commands.cpp
+  tests/test_device_transitions.cpp
+  tests/test_dsp.cpp
+  tests/test_freeze.cpp
+  tests/test_groups.cpp
+  tests/test_idle_hold.cpp
+  tests/test_instance_pool.cpp
+  tests/test_item_edits.cpp
+  tests/test_launch_access.cpp
+  tests/test_launch_capture_kept.cpp
+  tests/test_launch_capture_stretch.cpp
+  tests/test_launch_sequence.cpp
+  tests/test_launch_sequence_live.cpp
+  tests/test_launch_sequence_repeat.cpp
+  tests/test_launch_unheard.cpp
+  tests/test_launch_unheard_f6.cpp
+  tests/test_launch_unheard_rate.cpp
+  tests/test_learn.cpp
+  tests/test_live_workers.cpp
+  tests/test_load_overrides.cpp
+  tests/test_media_files.cpp
+  tests/test_meters.cpp
+  tests/test_midi_bus.cpp
+  tests/test_midi_preview.cpp
+  tests/test_midi_turns.cpp
+  tests/test_midi_word_routes.cpp
+  tests/test_midi_words.cpp
+  tests/test_mix_edits.cpp
+  tests/test_modulation_engine.cpp
+  tests/test_module_library.cpp
+  tests/test_mono_plugins.cpp
+  tests/test_music_answers.cpp
+  tests/test_music_automation_history.cpp
+  tests/test_music_commands.cpp
+  tests/test_music_component.cpp
+  tests/test_music_controllers.cpp
+  tests/test_music_edits.cpp
+  tests/test_music_history.cpp
+  tests/test_music_instrument.cpp
+  tests/test_music_library.cpp
+  tests/test_music_list.cpp
+  tests/test_music_module.cpp
+  tests/test_music_part.cpp
+  tests/test_music_part_history.cpp
+  tests/test_music_processing.cpp
+  tests/test_music_rack.cpp
+  tests/test_music_rack_instrument.cpp
+  tests/test_music_results.cpp
+  tests/test_music_revise.cpp
+  tests/test_music_saved.cpp
+  tests/test_music_stage_edit.cpp
+  tests/test_music_transfer.cpp
+  tests/test_music_travel.cpp
+  tests/test_music_voice_file.cpp
+  tests/test_music_word_edit.cpp
+  tests/test_native_engine.cpp
+  tests/test_offline.cpp
+  tests/test_offline_bridge.cpp
+  tests/test_page_faults.cpp
+  tests/test_paste_history.cpp
+  tests/test_patch_edits.cpp
+  tests/test_pdc.cpp
+  tests/test_plan_dump.cpp
+  tests/test_playrate.cpp
+  tests/test_plugin_describe.cpp
+  tests/test_project_collect.cpp
+  tests/test_project_media_collect.cpp
+  tests/test_rack_capture_signal.cpp
+  tests/test_rack_clip.cpp
+  tests/test_rack_levels.cpp
+  tests/test_rack_links.cpp
+  tests/test_rack_patches.cpp
+  tests/test_rack_patches_play.cpp
+  tests/test_rack_recipes.cpp
+  tests/test_rack_voices.cpp
+  tests/test_racks.cpp
+  tests/test_realtime.cpp
+  tests/test_realtime_arming.cpp
+  tests/test_realtime_lookahead.cpp
+  tests/test_realtime_playrate.cpp
+  tests/test_realtime_threaded.cpp
+  tests/test_recording_commit.cpp
+  tests/test_recording_shutdown.cpp
+  tests/test_render.cpp
+  tests/test_render_audition.cpp
+  tests/test_render_performance.cpp
   tests/test_scene_section.cpp
-  tests/test_scripts.cpp tests/test_strips.cpp
-  tests/test_plan_dump.cpp tests/test_turn_playback.cpp tests/test_turn_routes.cpp tests/test_music_travel.cpp tests/test_midi_turns.cpp tests/test_midi_words.cpp tests/test_midi_word_routes.cpp tests/test_midi_preview.cpp tests/test_playrate.cpp tests/test_mix_edits.cpp tests/test_patch_edits.cpp
-  tests/test_pdc.cpp tests/test_page_faults.cpp tests/test_idle_hold.cpp tests/test_workers.cpp
-  tests/test_live_workers.cpp tests/test_meters.cpp tests/test_learn.cpp tests/test_dsp.cpp
-  tests/test_bridge_engine.cpp tests/test_offline_bridge.cpp tests/test_render.cpp tests/test_render_audition.cpp tests/test_racks.cpp tests/test_rack_voices.cpp
-  tests/test_modulation_engine.cpp tests/test_rack_clip.cpp tests/test_rack_levels.cpp
-  tests/test_module_library.cpp tests/test_rack_links.cpp tests/test_rack_recipes.cpp tests/test_rack_patches.cpp
-  tests/test_rack_patches_play.cpp tests/test_sync.cpp tests/test_crash_commands.cpp
-  tests/test_load_overrides.cpp tests/test_plugin_describe.cpp tests/test_suspects.cpp tests/test_mono_plugins.cpp
-  tests/test_midi_bus.cpp)
+  tests/test_scripts.cpp
+  tests/test_signal_safety.cpp
+  tests/test_strips.cpp
+  tests/test_suspects.cpp
+  tests/test_sync.cpp
+  tests/test_take_comp.cpp
+  tests/test_take_copy.cpp
+  tests/test_take_stack.cpp
+  tests/test_turn_playback.cpp
+  tests/test_turn_routes.cpp
+  tests/test_workers.cpp)
 if(_engine_linux_tests)
   list(APPEND _engine_test_sources
     tests/test_jack.cpp tests/test_jack_placement.cpp tests/test_runtime_protection.cpp)
