@@ -2,7 +2,7 @@
 
 **Status** Accepted for development on 2026-12-17. Contract:
 [`skill/guides/dsp-language.md`](../../skill/guides/dsp-language.md#spectral-work-fft)
-and [DSP scripts](../specs/dsp-scripts.md#the-compiler-and-the-runtime). Follows
+and [DSP scripts](../specs/dsp-scripts.md#running-as-a-plug-in). Follows
 [ADR-0149](0149-shared-numerical-kernels.md), which keeps scripts on the
 plug-in framework's kernels.
 

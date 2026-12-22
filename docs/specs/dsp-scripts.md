@@ -3,7 +3,201 @@
 The C++ subset scripts are written in, its compiler, what runs them, Script
 Player, and exporting a script as a plug-in. How to write one is in the
 [language guide](../../skill/guides/dsp-language.md); what the commands promise is
-in [sandbox](sandbox.md#dsp-scripts).
+in [sandbox](sandbox.md#dsp-scripts); why it is C++ is in
+[ADR-0032](../decisions/0032-dsp-scripting.md).
+
+| part | what it does |
+|---|---|
+| `plugins/suite/compiler` | source text to a `Program`: a description and machine code |
+| `plugins/suite/runtime` | what a script can call: `<supple/script.h>`, `<supple/sampler.h>`, and their implementation |
+| `plugins/suite/glue` | runs a script as a plug-in on the [framework](../../plugins/template/framework/README.md): processor, editor, files, state |
+| `plugins/suite/player` | Script Player: the library's scripts, compiled as they are saved |
+| `plugins/suite/export` | the files a source project adds |
+
+A rack module is the same language with other hooks; [rack](rack.md) runs it.
+
+## The language
+
+A script is one C++ file, and it means what C++ says it means. The compiler
+refuses whatever is outside the subset, and its hint shows how to write it inside.
+Where C++ leaves something open, the script language does not:
+
+- An index is checked. Outside, it means a spare element that reads zero, and the
+  instance counts the mistake with its line.
+- Integers are 32 bits and wrap. A `double` becomes an `int` only through
+  `toInt()` and its kin, which stop at the ends of the range and turn NaN into 0.
+  Division of integers goes through `idiv()` and `imod()`, which accept a zero.
+- Arithmetic is done in the types C++ computes in, and never fused into one
+  multiply-add. `float` stays `float`.
+- An expression whose result depends on an order C++ leaves open is refused.
+- Every path of a function with a result returns one. Nothing is read before it
+  was given a value.
+- There is no recursion, no `new` and no pointer, and the frames along any chain of
+  calls have a limit, so the stack a hook needs is known before it runs.
+- Every pass of a loop and every call takes from the hook's budget, so nothing runs
+  for ever.
+
+**Where code may run is part of a function's type.** The compiler follows calls
+from each hook. `prepare()` may size things and take its time; `update()`,
+`process()` and the voice hooks may not; the editor's functions belong to the
+editor. Calling one from the wrong place is an error in the script, so the audio
+thread needs no check for it.
+
+**References.** A method of the plug-in struct may return `const Param&`, and
+nothing else may return a reference. It names a parameter member, a `const Param&`
+argument, or what another such method returned, so a script can choose between
+parameters without copying one. The parameter keeps its identity: a gesture or
+`.changed()` reaches the real one.
+
+**Includes.** Every script includes `<supple/script.h>` and may include
+`<supple/sampler.h>`, the voice, filter and hit detection Coppice and Pollard
+share. Its text is built into the compiler, which opens no file for an include;
+any other name is refused.
+
+### Parameters
+
+A `Param` member describes itself where it is declared, and the plug-in's list is
+the members in order. The compiler evaluates the descriptions, so a host knows
+every parameter without running the script.
+
+- The **key** names a parameter in projects and presets: the member's name in
+  snake case, unless `.withKey()` gives another. Its CLAP id is made from the key.
+  Changing a key loses the value in saved projects; changing the order does not.
+- `.repeat()` copies an earlier member's whole description, and takes its own name,
+  key, group and, if it needs one, default. Conditions are not copied, since they
+  usually name a neighbour; only they and `.withId()` can follow it.
+- A condition (`.activeWhen()` and its kin) names parameters declared before it,
+  so there are no circles.
+
+## The compiler
+
+Text becomes tokens, a tree (`ast.h`), a checked tree with every type, call and
+conversion settled, and then [MIR](https://github.com/vnmakarov/mir), which makes
+machine code or interprets it. A stage runs only when the one before found no
+error, so a message is never the echo of another. The first stages know nothing of
+MIR, and code generation decides nothing about the language.
+
+The **built-ins** are one table, `plugins/suite/compiler/src/builtins.cpp`: each
+function, type and member a script can name, where it may run, what it changes, and
+what it calls. The signatures come from thunks that call `script.h` itself, so the
+table cannot disagree with the header. The few that are expanded in place, such as
+`clamp` or reading a buffer, repeat the header's definition step for step.
+
+An error has a code (`script.<part>.<what>`), a place, a sentence and a hint with
+the accepted way to write it.
+
+A script is at most 4 MiB, and nests to a fixed depth, so no text can exhaust the
+compiler's own stack. Compiling is safe on any thread, several at a time.
+
+One set of sources, `plugins/suite/compiler/Compiler.cmake`, is built into the host
+(`dsp.check`, racks), the tool that turns stock scripts into C++ (`stock-catalog`)
+and Script Player. A player that must stand alone, such as one with the static
+Windows runtime, compiles its own copy.
+
+### Three ways to run a script
+
+| | used by |
+|---|---|
+| machine code from MIR | Script Player, racks |
+| a C++ compiler | stock plug-ins and modules, source projects |
+| MIR's interpreter | tests only |
+
+**All three give the same bits.** This is why MIR is compiled so that integers
+wrap (`-fwrapv`), why C++ builds of scripts turn contraction off
+(`-ffp-contract=off`), and why functions such as `sin` go through the runtime
+instead of a compiler's own version. Three tests hold it:
+
+- `script-examples.tests` runs every example, and files that use each corner of
+  the language, all three ways and compares the output and the editor's drawing.
+- `script-fuzz.tests` does the same with random scripts from fixed seeds. To look
+  for new trouble, run `plugins/suite/compiler/tests/fuzz/generate_scripts.py`
+  with other ones.
+- `script-compiler.tests` holds the rules one by one, and compiles every whole
+  script in the guides.
+
+C++ cannot see a member's name, which its key is made from. So a C++ build gets a
+list of members and keys from whoever wrote it: `stock-catalog` for plug-ins and
+exports, `modules/cmake/stock_module.cmake` for rack modules.
+
+What differs is protection: only compiled scripts have a budget. A loop that the
+player would stop hangs a C++ build, which is why a script is played before it is
+exported.
+
+## Running as a plug-in
+
+`ScriptProcessor` (`plugins/suite/glue/include/supple/suite/script_processor.h`)
+runs a script in the framework's engine, whichever way it was compiled. The header
+says how each part works. What it promises:
+
+**Budgets.** A hook may take 2²⁶ loop passes, and `process()` 65,536 for each
+frame. A script that spends more is stopped where it was and stays silent until it
+is prepared or replaced. Everything `prepare()` sizes may hold 1 GiB together;
+past that, the script is silent until it is prepared again. Both reach the host as
+[plug-in status](plugin-status-extension.md), with the line.
+
+**Nothing is allocated on the audio thread**: not by a hook, a reset, new code or
+a new file. `plugin.player.processor` checks this under `rtsan`.
+
+**A reset gives what `prepare()` left**, so a script writes no reset code. The
+main thread keeps a copy of the struct after `prepare()`; a reset copies it back.
+
+- The compiler works out which members audio code can change, and only those are
+  copied. A write through a method or a reference counts, and when it is unclear
+  which member is meant, all of them do. Modules and source projects copy
+  everything.
+- A `Buffer` that is all zero, or a `DelayLine` that is empty, is kept as its size
+  alone. A reset clears the real one in place. A negative zero counts as data.
+- A second `prepare()` starts from a new struct for the members audio code
+  changes. What only `prepare()` writes stays, so a script can guard an expensive
+  table with a key.
+- `ScratchBuffer`, which generated music voices use, is the exception: a reset
+  leaves its contents. Code that uses it never reads what it has not written since
+  ([ADR-0155](../decisions/0155-scratch-buffer-reset.md)).
+
+**New code takes over while playing.** Script Player looks at the file twice a
+second. When the parameters are the same, the new code is prepared on the main
+thread, taken at a block's start and crossfaded over 10 ms, with files and sounding
+voices carried over. When they are not, the plug-in is defined again and values
+follow by key. Code that does not compile, or reports another latency, changes
+nothing: the old one plays on, and the reason goes to the host's log.
+
+**Files** load on the framework's thread: an `AudioFile` up to 600 seconds, a
+`Convolver`'s response up to 20. They are converted to the plug-in's rate before
+the audio thread sees them. The converter has a fast path with a table for ordinary
+pairs of rates, which gives the same samples as the plain one.
+
+**An `Fft`** has a power of two from 16 to 65,536 points and is made in
+`prepare()`. A size that is constant and wrong is a compile error. Anything else
+wrong (a bin outside, two transforms of different size, use before `prepare()`)
+does nothing, reads zero and is counted, as an index is. A transform takes
+`size() / 16` from the budget ([ADR-0151](../decisions/0151-prepared-fft-for-scripts.md)).
+
+**Patches.** State is the script's patch, by key. It opens in an older or newer
+version of the script: unknown keys are ignored, missing ones take their default.
+
+### Editors
+
+A script's editor runs on the main thread in its own instance of the struct, so
+drawing never touches what plays. Before each call its parameters take the values in
+use. `Shared` members travel from the audio thread through a lock-free channel, and
+only while something looks.
+
+An edit goes through the same path as the framework's own controls, so a press is
+one gesture in the host until it is released, however many parameters it moves.
+
+A picture (`dsp.preview`, `plugin.gui`) is drawn off screen by EGL, headless Metal
+or WGL on a hidden window, and is the same each time on the same machine. Without a
+graphics driver the answer is `dsp.no_picture`, with the reason.
+
+## Script Player
+
+Script Player is an ordinary CLAP plug-in. It offers one plug-in for each script in
+the folders `SUPPLE_SCRIPT_LIBRARY` names, at `<folder>/<name>/<name>.cpp`, with the
+id, name and kind the script declares. A script that does not compile is not
+offered. When two scripts claim one id, the first folder wins, then the first name.
+
+An exported player has its script inside. It then offers that one alone, and
+neither follows a file nor reads the library.
 
 ## Exporting a script
 
@@ -48,134 +242,3 @@ Building a source project takes long, so four of them are built by default
 `SUPPLE_TESTS_FULL=1`. They are built one after another in the same folder, which
 lets the compiled framework be used again; the test only touches files that
 differ, and removes the finished plug-ins between two.
-
-## The compiler and the runtime
-
-The host, `stock-catalog` and `Script Player` build the same script compiler
-through `plugins/suite/compiler/Compiler.cmake` (`supple_script_compiler`, plus
-`supple_player_compiler` for standalone player, static-CRT Windows and
-ASan/UBSan builds; other in-tree builds reuse the host's `script-compiler`
-target), which embeds `plugins/suite/runtime/include/supple/sampler.h` at build
-time via `Bin2c.cmake`. Every script still requires `#include <supple/script.h>`
-(`script.include.missing` otherwise) and may include `#include <supple/sampler.h>`
-once (`script.include.duplicate` on a second include) for the shared Coppice
-and Pollard voice, filter and hit-detection library. The parser expands only
-that exact angled include from the embedded byte array without looking up user
-or filesystem paths, rejecting any other header or relative path such as
-`#include <../supple/sampler.h>` with `script.unsupported.include`.
-`script-compiler.tests` (`plugins/suite/compiler/tests/test_compiler.cpp`)
-covers JIT and interpreter execution of `<supple/sampler.h>` plus those include
-diagnostics, replacing the removed `plugin.pollard.engine-copy` check.
-
-`Param::repeat(name, key, group[, default])`
-(`plugins/suite/runtime/include/supple/script.h`, `script_code.h`,
-`plugins/suite/compiler/src/sema_expr.cpp`) clones an earlier `Param` member's
-kind, unit, range, curve, choices, smoothing, modulation, flags, roles and help
-text while assigning an independent name, non-empty patch key, group, default
-(validated against the copied range with `script.param.range` when supplied),
-fresh CLAP ID and empty activity conditions. Only activity conditions and
-`.withId(...)` may follow `.repeat()`, and forward references, non-parameter
-receivers, other modifiers or invalid arguments fail with
-`script.param.repeat`. Native `NativeCode` and `NativeModuleCode` share member
-offset and key binding (`native::bindMembers`, `native::sharedMembers` in
-`script_native.h`) and scoped registrar restoration (`collectMembers` in
-`script_runtime.h`).
-
-Only non-static methods of an `Effect`, `Instrument` or `Module` can return
-references, and only `const Param&`. A selector returns the address of a
-parameter member, a `const Param&` argument or the result of another selector
-on the same instance. Other references, including local aliases, fail with
-`script.function.result_reference`. A parameter reference must bind to an
-existing parameter, so even `{}` fails with `script.type.reference`. As in any
-function with a result, every path must return (`script.return.missing_path`).
-Native C++, the JIT and the interpreter all preserve the parameter's identity.
-
-`Canvas` (`plugins/suite/runtime/include/supple/script.h`,
-`plugins/suite/runtime/src/runtime.cpp`) exposes UI-only style/path shortcuts
-and themed editor components (`skill/guides/dsp-language.md`). The script
-compiler binds `Canvas` and other built-in methods directly to member pointers
-through thunks marshaling enums and booleans as `int`
-(`plugins/suite/compiler/src/builtins.cpp`), keeping `Script Player` and native
-exports on identical implementations.
-
-`Fft` (`plugins/suite/runtime/include/supple/script.h`,
-`plugins/suite/runtime/src/runtime.cpp`, ADR-0151) is a resource member over
-the framework's `dsp::Fft` with a frame, a spectrum and a work array sized
-only by `prepare(size)` (`kInit`; 64 bytes a sample plus 1 KiB against
-`Instance::kMemoryLimit`). Sizes other than a power of two from 16 to 65536
-leave it unprepared and count in `Status::outOfRange`; a constant one fails
-compilation with `script.call.fft_size` (`sema_expr.cpp`). Indices outside the
-frame or bins, use before preparation and `multiply`/`multiplyConjugate`/
-`copyFrom` with an operand of another size change nothing, read 0 (or -1
-from `peakBin()`) and count the same way. Whole-frame operations charge
-`size() / 16` to `Instance::budget`, which the player's compiled hooks check;
-source exports have no budget. `Fft::Window` is a nested runtime enum bound
-like `Oversampler::Phase`. `script-examples.tests` compares
-`compiler/tests/fft_surface.h` (every method, valid and refused) and
-`examples/brickwall.cpp` across native C++, the JIT and the interpreter.
-
-`ScriptProcessor`
-(`plugins/suite/glue/include/supple/suite/script_processor.h`) reads parameter
-values directly in table order via `ParamValues::atIndex(i)` (`load()`,
-matching generation parameter order) and binds smoothed parameter glides
-directly from `block.glides[k]` across `table_->smoothed()` (`runProcess()`),
-avoiding per-parameter ID lookup on the audio path.
-
-After the script prepares, `suite::Generation` saves a reset image on the
-main thread. Only this copy uses `script::detail::PristineCopy`. An all-zero
-`Buffer` (byte comparison, so negative zero counts as data) or a `DelayLine`
-with no pushes since prepare or clear needs only its dimensions in the image.
-Reset clears the existing audio storage in place. Each prepare refreshes the
-image, even if the sample rate stays the same.
-
-The one exception is the internal `ScratchBuffer<double>`, which generated
-music voices use for per-slot delay memory
-([ADR-0155](../decisions/0155-scratch-buffer-reset.md)). The image always
-keeps it as its size alone, without a scan, and a reset leaves its live
-contents as they are, in O(1). Code that uses it must never read an element
-it has not written since the reset; the delay pool's restored lane ages see
-to that. Any other copy of it (a different size, or from live storage)
-copies as a `Buffer` does. The compiler accepts it for `double` only.
-
-The compiler walks audio hooks and their callees to determine what to
-restore. In an `Effect` or `Instrument` struct it may skip an unused plain
-numeric array or an arithmetic buffer that audio code cannot change. Writes
-include mutation through a method or a mutable reference. An ambiguous
-target keeps all fields it could modify. The base record, host bindings and
-shared state still participate in reset.
-
-`Code::copyAudioState` implements both snapshot and restore. The JIT and
-interpreter copy the same layout ranges. The stock catalog generates typed
-assignments from the same analysis. Classes, modules, editable source
-exports and handwritten native adapters without a copy routine keep the
-full copy, as do scripts with no eligible split. See
-`script-compiler.tests` and `plugin.player.processor`.
-
-`ScriptProcessor::loadFile`
-(`plugins/suite/glue/include/supple/suite/script_processor.h`) runs on the
-framework's loading thread, decoding up to 20 seconds for `Convolver` impulse
-responses and 600 seconds for `AudioFile` samples, rejecting zero-frame or
-zero-channel audio, resampling rate mismatches through
-`supple::script::detail::resampleFile`
-(`plugins/suite/glue/src/script_files.cpp`), computing `peak()` and `rms()`
-block pyramids, and preparing `dsp::Convolution` for impulse responses. The
-audio thread receives the finished `FileContents` at block start with no
-audio-thread changes. `resampleFile` matches `dsp::resample` sample for sample
-using one shared static 8,192-step Kaiser window table (100 dB beta) and a
-conversion-local tap table indexed by `n % period` where
-`period = rate / gcd(in.sampleRate, rate)`. Each slot stores its exact `double`
-phase and recomputes taps whenever floating-point division produces a different
-phase value. Non-integral rates, rates outside `8000..768000` Hz, short outputs
-with `frames <= period`, and phase tables above 4 MiB fall back to
-`dsp::resample`.
-
-The script player's `dsp.preview` pictures use EGL on Linux/BSD, headless
-Metal on macOS and WGL on a never-shown window on Windows. An editor build
-and an available renderer are required; Windows needs OpenGL framebuffer
-objects. Missing devices/drivers return `dsp.no_picture` with the renderer's
-reason and a platform-specific corrective hint. Pictures return top-row-first
-RGBA through the extension; repeated draws of the same state are identical
-on the same rendering setup. `dsp.preview` encodes those top-to-bottom RGBA8
-rows with filter 0 and system zlib through the shared private `libs/rgba-png`
-library (`supple::rgba-png`, also used for GUI snapshots) and writes the PNG as
-an atomic file (`writeFileAtomic`). Native editor windows are independent.
