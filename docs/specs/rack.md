@@ -1,7 +1,7 @@
 # Spec: modular racks
 
-**Status:** In progress (ADR-0062). Sections marked *(planned)* are part of
-the design but not yet built; `STATUS.md` says what is.
+Sections marked *(planned)* are part of the design but not yet built.
+
 **Decision records:** ADR-0062 and ADR-0161.
 **Code:** `modules/rack` (the rack runtime, MIT), `modules/stock` (stock
 modules, MIT), `plugins/suite/runtime` and `plugins/suite/compiler` (the

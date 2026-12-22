@@ -15,7 +15,7 @@ stock plugins, DSP scripting suite and shared template).
   extension headers (`suite/semantic/include/supple/clap/`), and Script Player.
   Keep `suite/player/targets.cmake` usable in standalone template builds.
 - `common/` exports `supple::semantic-params-abi` from
-  `suite/semantic/include/`. It also holds `tests/test_module.h`, test
+  `suite/semantic/include/`. It also holds `plugins/common/tests/test_module.h`, test
   harnesses (`clap-reset-check`, `clap-block-check`, `clap-state-check`,
   `clap-unload-probe`, `semantic-conformance`), and manual profiling tools
   (`clap-bench`, `clap-worstblock`).

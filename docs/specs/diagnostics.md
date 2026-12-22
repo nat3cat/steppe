@@ -920,7 +920,7 @@ bridge's own fault (exception, with a report). A plug-in's `abort()` and an unca
 (which calls `abort()`) therefore read as an exception. This reaches the runtime the bridge shares with its
 plug-ins (the DLL one); a plug-in with a static runtime has an `abort()` and a `raise()` of its own that the
 bridge's settings and handlers do not reach (its `raise(SIGSEGV)` ends the process with code 3, an exit, no
-report: a known limit, STATUS.md). *`raise` of a fault signal.* The runtime's `raise()` calls a handler
+report: a known limit). *`raise` of a fault signal.* The runtime's `raise()` calls a handler
 installed with `signal()` on the raising thread (the runtime's documented behaviour; with no handler it is
 `_exit(3)`), and the bridge installs one for `SIGSEGV`, `SIGILL` and `SIGFPE` (`self_capture_windows.cpp`,
 `faultSignal`). The runtime keeps those three actions per thread (a thread starts on the defaults and

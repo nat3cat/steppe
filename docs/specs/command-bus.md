@@ -524,7 +524,7 @@ adapters refresh peer metadata before relying on cached admission decisions.
   (`-32600`) with `id: null`; `params`, when present, must be an object or
   array. Array params in requests to this adapter return Invalid params
   (`-32602`).
-- **Deployments:** in-process (`McpServer` wraps a `Dispatcher` directly —
+- **Deployments:** in-process (`mcp::Server` wraps a `Dispatcher` directly —
   the sandbox or engine CLI `--mcp` mode) and proxy (`<slug>-mcp` forwarding to a
   control-protocol socket).
 

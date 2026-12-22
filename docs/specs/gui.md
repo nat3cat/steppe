@@ -23,7 +23,7 @@ The GUI application is the engine process with a window: one binary
 CLAP main-thread callbacks and hosts plugin GUIs. Consequences:
 
 - **Every change is a command.** Views dispatch typed commands with
-  `Origin::Gui` through the same dispatcher as MCP and Lua.
+  `Origin::Type::Ui` through the same dispatcher as MCP and Lua.
   The GUI has no private mutation path; a gesture that needs many edits is a
   `batch` (one undo step). Continuous gestures (fader drags, item drags) use
   the bus's coalescing (one version per gesture, intermediate previews as
@@ -5130,7 +5130,7 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   While audio runs, the note
   below the row identifies which policy is active. It also explains when
   changes to the two thread settings take effect. The optional boolean
-  `hybrid_scheduling` in `supple.preferences/1.12` (engine.md §2.2, ADR-0120)
+  `hybrid_scheduling` in `preferences.json` (engine.md §2.2, ADR-0120)
   defaults to true for older files. The dialog calls `EngineApp::setHybridScheduling` at
   start-up and on each choice. It takes effect on the next engine start and
   never restarts playback. Other types return `preferences.hybrid_scheduling`
@@ -5471,8 +5471,6 @@ exposes the selection to agents.
   measurements remain supported. Results in
   `docs/benchmarks.md`; the gates of
   ADR-0005 §5 are acceptance criteria.
-- Telemetry for long main-thread tasks in debug builds (a watchdog that
-  logs any task over 2 ms with its command name).
 
 ## 10. Testing
 
@@ -5801,7 +5799,7 @@ are not. Closing (2) means `project.template.load` taking the path or a hash; cl
 checking the steps too.
 
 *Remembering* is a preference, opt-in per question: `plugin_overrides` in `preferences.json`
-(`supple.preferences/1.10`; absent and older files mean none) is an array of `{format, id, build_id,
+(`preferences.json`; an older file means none) is an array of `{format, id, build_id,
 mode, remembered_ms}` with the plug-in's `name`, `vendor` and `version` for the list in Settings;
 `mode` is `normal`, `bridge` or `disable`, and an entry missing a key or with another mode is
 `preferences.plugin_overrides` at `/plugin_overrides/<n>`. The key is the exact build: an entry
@@ -5870,5 +5868,5 @@ keeps the editor closed. Right-clicking a failed module offers **Restart**
 **Enable** runs `ui.fx.enable` (`plugin.override` mode `normal` for that
 plug-in and settles the crash reports behind its suspicion).
 
-Recovery (ADR-0078) stays its own offer. No upload or global OS-reporting changes. See
-diagnostics.md and STATUS for delivery scope.
+Recovery (ADR-0078) stays its own offer. Nothing is uploaded and no OS-wide reporting setting changes; see
+`docs/specs/diagnostics.md`.

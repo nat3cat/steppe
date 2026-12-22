@@ -80,7 +80,7 @@ tape reader convolves short fixed tables directly.
 | Script-visible wrappers | `suite/runtime/include/supple/script.h` | `script::Oversampler`, `script::Stft`, etc., over the framework |
 | Script scalar formulas: `abs`, `min`, `max`, `clamp`, `lerp`, `sign`, `isFinite`, `mtof`, `ftom` | `suite/runtime/include/supple/script_scalar.h` (namespace `supple::scalar`) | one copy, used by `script.h`, `runtime.cpp` and the music component interpreter (section 2.3) |
 | Private Bessel/Kaiser true-peak interpolators | `plugins/lichen`, `treeline`, `withy` scripts | each script must stay self-contained |
-| Cubic and Catmull-Rom readers | `modules/stock/drift.cpp`, `vco.cpp`, `wavetable.cpp` | JIT/native parity subset |
+| Cubic and Catmull-Rom readers | `modules/stock/vco.cpp` | JIT/native parity subset |
 
 These duplicate DAW formulas by design (section 4).
 

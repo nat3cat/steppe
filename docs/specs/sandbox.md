@@ -252,8 +252,8 @@ continues to use its existing shared-memory backing.
 
 ADR-0037 extends the subscription to native WakeEvent signal targets:
 Linux eventfd (unchanged), a nonblocking write-only pipe on macOS, and a
-manual-reset event duplicated into the child on Windows. POSIX negotiates
-version 20; Windows negotiates native version 21 (ADR-0068's note output). Invalid resource types,
+manual-reset event duplicated into the child on Windows. The
+protocol version is `kVersion` in `bridge_protocol.h`. Invalid resource types,
 counts, versions and duplicate subscriptions remain structured errors.
 The Windows control channel transfers recipient-owned handle values; the
 parent rejects handle-bearing replies without acting on the claimed value.
@@ -725,7 +725,7 @@ Tests take the smallest instrument that proves their point:
   host test needs;
 - the script player's test instruments (Pluck) and the example scripts
   (`plugins/suite/examples`) for DSP scripts;
-- the stock synth, Marram (`plugins/clap/Marram.clap` in the build), where a
+- the stock synth, Marram (`build/<preset>/plugins/clap/Marram.clap`), where a
   real synth is needed: the MCP demo and the optimizer tests.
 
 ## 7. Acceptance
@@ -841,7 +841,7 @@ main sine by at least 3 dB, and instruments receive custom notes.
   exactly that room, so the plug-in sees the same pushes accepted and refused
   as in process: events, `dropped` and `unsupported` are bit-identical in
   process, in a shared bridge and in a dedicated one whenever the room is at
-  most 1024 (tested in `tests/test_note_output.cpp`, with RTSan on the process
+  most 1024 (tested in `host/clap-host/tests/test_note_output.cpp`, with RTSan on the process
   path). The engine does not publish note or MIDI output to its main-thread
   plugin-output queue.
 - `takeIdleOutputs()` drains CLAP `params.flush` output gestures/values on the

@@ -34,7 +34,7 @@ processing, flexible isolation).
 | [4. Media, recording, device handling](#4-media-recording-device-handling) | Media cache, peaks, recording, devices |
 | [5. Plugin isolation](#5-plugin-isolation-hostclap-hostbridge) | The out-of-process bridge |
 | [6. Control surface](#6-control-surface) | The headless `play` CLI |
-| [7. Benchmarks](#7-benchmarks-acceptance-docsbenchmarks) | Acceptance benchmarks; [7.1 benchmark-only measurements](#71-benchmark-only-measurements) |
+| [7. Benchmarks](#7-benchmarks-acceptance-docsbenchmarksmd) | Acceptance benchmarks; [7.1 benchmark-only measurements](#71-benchmark-only-measurements) |
 | [Implementation notes](#implementation-notes-2026-09-26) | Code layout, recording diagnostics, plug-in notifications and scan reports, engine-start failure |
 | [Optional host-process controls](#optional-host-process-controls-2026-10-08) | Memory locking, CPU idle latency, page faults, headless and native platform layers ([device backend](#native-device-backend-2026-10-14-adr-0038), [MIDI inputs](#native-midi-inputs-2026-10-15-adr-0042), [external sync](#external-sync-adr-0071), [MIDI outputs](#native-midi-outputs-adr-0069), [MIDI clock and MTC](#midi-clock-and-mtc-output-adr-0073)), [master playrate](#master-playrate-adr-0045) and its [DSP](#master-playrate-dsp-building-blocks-adr-0045) |
 | [VCA gain controls](#vca-gain-controls-adr-0052) | VCAs |
@@ -229,7 +229,7 @@ a structural edit while the preceding plan remains prepared.
   loop no longer than it has no early wrap, and on every pass after the
   first the notes inside the look-ahead after the loop start are lost; so is
   its audio where the item ends at the loop end, and where the item goes on,
-  what follows the loop end plays in its place (STATUS.md). Between the early
+  what follows the loop end plays in its place. Between the early
   wrap and the output's: a seek is a locate; a plan swap that keeps the
   chain's latency and its item's shift continues the take, and one that
   changes either wraps it afresh in the new chain's coordinates; a loop edit
@@ -475,8 +475,8 @@ until it is released.
       a gain smoothed over 64 frames). So the tests stay on the memoryless
       gain. A switch's entry (G1) is proved by red runs: the audio and the
       MIDI switch tests in test_clip_player_modulation.cpp fail without the
-      live preenter (review round 195). The early entry after a wrap (S2)
-      is covered, not proved by a red run (STATUS).
+      live preenter. The early entry after a wrap (S2)
+      is covered, not proved by a red run.
     - **Item chains.** Every branch where `processTake` decides that the
       chain meets its item (unity, the early wrap, the playrate path)
       widens the input end by `kAutomationStep`.
@@ -959,8 +959,8 @@ the same.*
   renderer left when it adopted a newer plan, are the only states the
   callback reads. The log, `launch.state` and the next capture agree.
   Carrying the clip across instead would have the renderer read a live
-  node the callback is still running, so the clip's stop is a stated
-  limit (STATUS).
+  node the callback is still running, so the clip's stop is a known
+  limit.
   A full ring drops a return ack and counts it (`returnAcksDropped_`).
   When the count moves the main thread logs a return for each track whose
   newest launch the latest plan cannot play, where an immediate
@@ -1124,7 +1124,7 @@ the same.*
       frame worked out. No frame is worked out at a loop change while
       playing on a plain plan (its epoch begins where the callback is when
       it sees it, which the main thread does not know; `setLoop` is not a
-      seek; STATUS lists the limit). A pause, or a stop, and play place
+      seek). A pause, or a stop, and play place
       what they took back at the play start (round 209), whose frame is
       known.
     - Under a master playrate (round 227, rate) a seek, a loop change
@@ -1911,7 +1911,7 @@ Plan compilation and retirement reuse resources and bound per-compile work.
 - **Canonical plan verification.** `dumpPlan` serializes every
   compiled and prepared plan field in deterministic order while omitting
   runtime state, decomposing every plan struct by name so added fields fail to
-  compile until classified. The dump is test code (`tests/plan_dump.h`): while a
+  compile until classified. The dump is test code (`host/engine/tests/plan_dump.h`): while a
   `PlanVerifier` lives, each load compiles twice and fails on a mismatch.
 
 The swap exchanges `std::atomic<const RenderPlan*>` from the model thread. The
@@ -2252,7 +2252,7 @@ participation; an explicit limit is also graph-bounded.
 
 `EngineApp::setHybridScheduling` sets the application preference for hybrid CPU
 placement (default `true`, Automatic where supported). The GUI persists this as
-`hybrid_scheduling` in `supple.preferences/1.12` (gui.md). Like the thread
+`hybrid_scheduling` in `preferences.json` (gui.md). Like the thread
 limit, changes apply on the next engine start. `EngineOptions::hybridScheduling`
 and `EngineDeviceOptions::hybridScheduling` default to `true`, so an
 `engine.start` call with `hybrid_scheduling: false` opts out for that start and
@@ -3575,12 +3575,12 @@ not suppress a key connected later; a missing block key supplies silence.
 
 ## 5. Plugin isolation (`host/clap-host/bridge`)
 
-Bridge protocol 29 (30 on Windows) uses the existing `Event::noteId`
-for `ParamMod`. Pass it to CLAP as `note_id`, with port, channel and
-key all `-1`. An ID of `-1` applies to the whole parameter. A running
-note ID targets just that voice. The version check prevents an old
-bridge from applying a note’s modulation globally (ADR-0133).
-Protocol 30 (31 on Windows) adds `Event::Kind::NoteExpression`: CLAP
+The host and the bridge must agree on `kVersion` (`bridge_protocol.h`).
+
+A `ParamMod` event's `noteId` reaches CLAP as `note_id`, with port, channel
+and key all `-1`. An ID of `-1` applies to the whole parameter; a running
+note ID targets just that voice (ADR-0133).
+`Event::Kind::NoteExpression` is CLAP
 `note_expression` with the event's note address and `paramId` as the
 expression id; a MIDI-only note port and VST3 take none
 ([music-rack-voices.md](music-rack-voices.md)). A strike's carried group
@@ -3670,20 +3670,12 @@ handles. The existing background/offline bounded-wait exception and failure
 semantics apply on each platform. Native editor hosting follows ADR-0040;
 the DAW shell is integrated separately on port-gui.
 
-POSIX protocol 24 / Windows protocol 25 carry that period as a duration
-(`livePeriodNs`): in device frames, the bridge read it at an oversampled
-plug-in's rate, 2 or 4 times the device's.
-POSIX protocol 23 / Windows protocol 24 add the device period
-(`livePeriod`) to each command, which sizes the macOS live class (ADR-0081).
-POSIX protocol 22 / Windows protocol 23 add each command's timing to the
-header: when the host posted it, when the bridge saw it and finished it, the
-CPU the bridge thread ran on, its migrations, and the scheduling class it read
-back after taking the requested one (ADR-0081 diagnostics, §5).
-POSIX protocol 21 / Windows protocol 22 add each command's audio class and the
-bridge's refusal flag to the header (ADR-0081); 20/21 added plug-in note and
-MIDI output (ADR-0068). POSIX protocol 19 / Windows protocol 20 carry typed native editor parents
-(ADR-0040), live editor scale changes (`EditorScale`) and Cocoa editor window
-frames, with unchanged Header layout. Windows retains the v14
+Each command's header carries the device period as a duration (`livePeriodNs`),
+because an oversampled plug-in runs at two or four times the device's rate. The
+period sizes the macOS live class (ADR-0081). The header also carries the
+command's audio class, the bridge's refusal flag and the command's timing: when
+the host posted it, when the bridge saw and finished it, the CPU it ran on, its
+migrations and the scheduling class it read back. Windows carries a
 u64 recipient-owned resource after each frame prefix (all-ones means
 none) and u64 request/done event handles after Activate's rate/min/max/size.
 Release/acquire on the shared words publishes all arena data. Event waits
@@ -3695,12 +3687,9 @@ plugin logging cannot block the bridge on an undrained output pipe. The bridge
 also retains native `--scan` compatibility; Windows takes Unicode arguments
 and writes canonical scan replies through a private binary stdout copy.
 
-Protocol 12 appends a main-thread `PluginStatus` query to the existing
-control plane, with no shared-memory change. It forwards the generic
-[plugin-status extension](plugin-status-extension.md) for shared and
-dedicated instances. Protocol 13 appends `FactoryPatches` after it (no
-payload, canonical JSON patch array string reply). The version subscription
-now negotiates 17 on POSIX or 18 on Windows. Earlier operation numbers and the data plane stay unchanged.
+`PluginStatus` is a main-thread query on the control plane that forwards the
+[plugin-status extension](plugin-status-extension.md); `FactoryPatches` replies
+with a canonical JSON array.
 
 EditorOpen carries `u8 kind, u64 parent, f64 scale`; see sandbox.md §1 for
 kind values and validation. Windows bridge HWNDs embed across processes;
@@ -4105,7 +4094,7 @@ on error and emitting `audition.error {path, code, message}` on a failed decode.
 `OfflineResult::graph` supplies compiled graph text with input edges, residual
 padding, `lat_in` (forward arrival diagnostic), `lat_chain` (compensated chain
 latency) and `timeline_shift` (processing position minus node-input timeline
-position). There is no registered `engine.graph` command.
+position).
 The app emits `engine.restarting` and `engine.error` for device changes and
 errors, `fx.failed` for failed processors and `record.error` or
 `record.warning` for recording problems.
@@ -4768,7 +4757,7 @@ logs or dispatches from the audio path.
 The app-side consumer belongs in `EngineApp::tick()` after engine main servicing:
 
 1. Drain the take API and publish cumulative event/voice drop counts in
-   `engine.status` and `engine.stats`. On a changed drop count, close incomplete
+   `engine.status`. On a changed drop count, close incomplete
    gestures and resynchronize parameter values on main; do not invent missing
    automation points. Reject removed FX, superseded plan/transport epochs and
    records whose patch sequence is not the engine's current one (produced

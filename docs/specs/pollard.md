@@ -38,8 +38,7 @@ sound across the keys.
   `#include <supple/script.h>`. The script compiler embeds that fixed header
   at build time (`plugins/suite/compiler/Compiler.cmake`) and expands only
   that exact include without filesystem lookup. Compiler tests in
-  `plugins/suite/compiler/tests/test_compiler.cpp` replace the old
-  `plugin.pollard.engine-copy` check by verifying JIT and interpreter
+  `plugins/suite/compiler/tests/test_compiler.cpp` cover JIT and interpreter
   execution, duplicate includes (`script.include.duplicate`) and rejected
   paths (`script.unsupported.include`). Pollard uses the shared voice and
   state-variable filter without loops, slices or the ladder filter.

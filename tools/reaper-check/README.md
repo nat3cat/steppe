@@ -19,7 +19,7 @@ python3 tools/reaper-check/check.py --reaper /usr/lib/REAPER/reaper --timeout 30
 python3 -m unittest discover -s tools/reaper-check -p 'test_*.py' -v
 ```
 
-The runner checks every `*.clap` in the selected build's `plugins/clap/`.
+The runner checks every CLAP the selected build made.
 Unknown artifacts fail with a request to add a `CASES` entry; they are not
 silently omitted. `--plugin` is repeatable and missing requested artifacts
 fail. Without that filter, future table entries whose binaries are absent

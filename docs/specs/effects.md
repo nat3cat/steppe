@@ -847,7 +847,7 @@ plugin with no predecessor. Notes for maintainers:
 
 ## 6. Engine and benchmark use
 
-Once built, the plugins are in the build's `plugins/clap/`; the engine
+Once built, the plugins are in `build/<preset>/plugins/clap/`; the engine
 finds them when its CLAP search path includes that directory. B1 proper
 uses the EQ and the compressor on every track and the compressor as a peak
 catcher on the master; the MCP arrangement acceptance test gains a mixing pass

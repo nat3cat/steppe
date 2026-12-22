@@ -92,6 +92,11 @@ if(SUPPLE_BUILD_TESTS)
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/license-check/check.py --root ${CMAKE_SOURCE_DIR})
   add_test(NAME license-check.tests
            COMMAND ${Python3_EXECUTABLE} -m unittest discover -s ${CMAKE_SOURCE_DIR}/tools/license-check)
+  if(EXISTS "${CMAKE_SOURCE_DIR}/.git")  # it checks the files Git knows
+    add_test(NAME docs-check COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/docs-check/check.py)
+  endif()
+  add_test(NAME docs-check.tests
+           COMMAND ${Python3_EXECUTABLE} -m unittest discover -s ${CMAKE_SOURCE_DIR}/tools/docs-check)
   set(tools gui)
   if(SUPPLE_PLATFORM_LINUX)
     list(APPEND tools reaper-check)  # a Linux-only tool (process groups, shebang fakes)

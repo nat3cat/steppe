@@ -568,9 +568,7 @@ files use the same check and retain `chain.invalid` at the effect's
 factors still round-trip identically; unsupported factors were never written
 by Steppe.
 
-Chains are arrays of fx ids on tracks (`chain`, `input_chain`), takes
-(`chain`) and the master's monitoring chain (`project.monitor_chain`, not
-rendered).
+Chains are arrays of fx ids on tracks (`chain`, `input_chain`) and takes (`chain`).
 
 #### Plug-in parameter references
 
@@ -1171,7 +1169,7 @@ majors refuse. A project `ui` member is ignored with a warning pointing to
 `<name>.ui.json`. Legacy opaque `groups` is preserved in extensions with a migration warning. The parser is
 fuzzed (`project.fuzz`). Unknown plugin formats or missing plugins load as
 placeholder instances that keep their state untouched and pass audio
-through (the session survives; `project.load` reports them).
+through (the session survives; `project.open` warns about them).
 
 ### 5.3 Files on disk
 
@@ -1579,7 +1577,7 @@ Schemas are written per command in code (ADR-0007); this is the inventory
 and naming. All `edit` unless marked (q) query or (a) action.
 
 - **project**: `project.new` (a), `project.open` (a), `project.save` (a),
-  `project.get` (q), `project.set`, `project.describe` (q); crash leftovers
+  `project.get` (q), `project.set`; crash leftovers
   `project.recoverable` (q), `project.recover {files?, track? | session |
   autosave, autosave_file?}` (a),
   `project.recoverable.delete {session}` (a) (§5.3); templates
@@ -1588,13 +1586,8 @@ and naming. All `edit` unless marked (q) query or (a) action.
   (a).
 - **session**: `session.describe` (q, no arguments): the compact text of §4 and
   the ids to use with other commands.
-  *(21 Nov 2026: this list also named
-  `session.query {kind, filter, fields}` and `session.get {id, fields}`. They
-  were never built; the per-kind queries (`scene.list`, `take.list`, `route.list`,
-  `env.list`, `region.list`, `marker.list`, `rack.list`, `modulation.list`, … and
-  each family's `get`) answer what they were for, and error hints name
-  `session.describe`. The sandbox has its own `session.get`.)*
-- **tempo/meter**: `tempo.set {points}`, `tempo.add`, `tempo.remove`,
+  Each kind of object has its own `list` query.
+- **tempo/meter**: `tempo.set {points}`,
   `timesig.set {bar, meter: "3/4"}`, `timesig.remove`,
   `time.convert {from, to, value}` (q).
 - **tracks**: `track.add {name, type: channel|buss|master, parent, index, channels, color, template?}`
@@ -1903,8 +1896,8 @@ and naming. All `edit` unless marked (q) query or (a) action.
   `scene.capture {region}`, `arrangement.build {sequence}` (L4a: "Scenes and
   clips", "Scene ↔ section").
 - **automation**: `env.add {target}`, `env.remove`, `env.set {mode, active,
-  …}`, `env.points.set {env, points, range?}`, `env.points.add`,
-  `env.points.remove {range}`, `env.add {take, param}` (take envelopes),
+  …}`, `env.points.set {env, points, range?}`,
+  `env.add {take, param}` (take envelopes),
   `env.write.commit {env, after, through, points}` (internal: what a write
   pass wrote, in the envelope's units, logged so merges replay it);
   automation items `autoitem.add {env, position|bar, length, points?,
@@ -1944,8 +1937,8 @@ and naming. All `edit` unless marked (q) query or (a) action.
   session; not an undo step, and nothing of it is saved (engine.md "File
   audition", ADR-0094).
 - **render** (a): `render.mix {master}` (one master for the call; default the `masters` setting, else tr_0), `render.stems`, `render.regions` (matrix),
-  `render.items`, `render.dry-run` (q: resolved file list), `render.job.*`;
-  `format` (wav|flac), `secondary` (a second file in another format/bit depth
+  `render.dry-run` (q: resolved file list), `job.*` for a running one;
+  `format`, `secondary` (a second file in another format/bit depth
   from the same render); `render.queue.add/list/remove/run` (renders queued
   with their arguments, run in order).
 - **analysis** (q): `analyze.render {render}`, `analyze.track {track, range}`
@@ -3291,7 +3284,7 @@ bars.
     only.
   - Its pitch names follow the clip's own key at its start (none: the
     default table); the project's start is no longer read.
-  - There is no `clip.get`: `session.describe` writes a clip's key at 0
+  - `session.describe` writes a clip's key at 0
     after its name, and `follow` when it is not `none`, for audio clips too.
 - **Errors:**
   - `clip.context_syntax` and the lead sheet's own errors, naming the clip
@@ -3324,8 +3317,8 @@ and gives the laid take the clip's context and `follow`, and `launch.unfollowed`
 goes. "Take context and follow (schema 2.21)" below is the contract. Of the
 rest of this section, which clips can follow, channel 10, the mismatch warning,
 `harmony::follow` and the regions stand, read as what sounds; a note's sounding
-beat and place, the bullet on a note held into the item's start (round 76 H3),
-unrolling and `clip.follow_pooled` are replaced by "Take context and follow",
+beat and place, the bullet on a note held into the item's start (round 76 H3)
+and unrolling are replaced by "Take context and follow",
 whose start rule is the only rule.)*
 - **Where.** `item.add {clip}`, `scene.insert` and `arrangement.build` take
   `follow?: none | key | chords`, defaulting to each clip's `follow`.
@@ -3375,8 +3368,6 @@ whose start rule is the only rule.)*
   - An unrolled item's other takes are unrolled alike, by plain repetition
     and unmapped, so every take of the item has the same length and loop
     state, and activating one later plays it over the whole item.
-  - `pooled: true` with a mapping that moves any note: `clip.follow_pooled`
-    (the one refusal; it is about the shared source, not the mapping).
 - **Range.** A mapped pitch outside 0..127 is folded by octaves inside
   `harmony::follow`; the answer counts the notes with `folded`.
 - **The answer** gains per laid item `followed: {mode, regions?: [{from_bar,
@@ -3721,7 +3712,7 @@ missing from this table is a defect of this contract.
 
 | Command | Rule |
 |---|---|
-| `item.add {clip}`, `scene.insert`, `arrangement.build` | Copy notes as written; each laid take gets the clip's context converted as above and `follow`: the argument, else the clip's own. `pooled: true` is allowed with any `follow`. Nothing is unrolled (`unrolled` leaves the answer; `clip.follow_pooled` is no longer given). `followed: {mode, regions?, folded?, copied?}` stays, from `soundingNotes`. |
+| `item.add {clip}`, `scene.insert`, `arrangement.build` | Copy notes as written; each laid take gets the clip's context converted as above and `follow`: the argument, else the clip's own. `pooled: true` is allowed with any `follow`. Nothing is unrolled. `followed: {mode, regions?, folded?, copied?}` stays, from `soundingNotes`. |
 | `item.add` (notation, file, empty), `take.add` (new), `rack.capture`, `rack.capture.commit` | A take with no context, `follow: none` (the rack's captured MIDI is a new item with a default take, as `item.add` makes). |
 | `take.add {from}` | On an item, the copy takes the source take's four members; on a clip, neither holds any. |
 | `launch.commit` | Lays notes as written, each take with its clip's context converted as above and `follow` the outcome the plan used for that clip (`none`, `key` or `chords`, after the budget: `engine.md`). `pooled` allowed. |
