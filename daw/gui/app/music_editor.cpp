@@ -199,12 +199,12 @@ MusicEditor::MusicEditor(FloatingPanel& panel, AppActions& actions, cmd::Dispatc
       trace_(bus.jobs(), execute(bus)) {
     actions.addUi("ui.music.new", "Item: new music code", [this, &actions] {
         const auto [position, length] = range ? range() : std::pair{0., 4.};
-        if (auto done = create(selectedTrack(), position, length); !done && actions.onError)
-            actions.onError(done.error().message);
+        if (auto done = create(selectedTrack(), position, length); !done)
+            actions.commands().notices().error(done.error());
     });
     actions.addUi("ui.music.resume", "Item: resume music draft", [this] {
         if (draft_.dirty || publishing()) {
-            if (auto s = show(); !s && actions_.onError) actions_.onError(s.error().message);
+            if (auto s = show(); !s) actions_.commands().notices().error(s.error());
         } else
             actions_.invoke("ui.music.new");
     });
@@ -1963,7 +1963,7 @@ void MusicEditor::fail(const Value& error, Action action) {
     emptyWrite_ = !checked_ && action == Action::Write && str(error, "code") == "music.empty";
     if (!w_.code) {
         alert_ = str(error, "message");
-        if (actions_.onError) actions_.onError("Music code: " + alert_);
+        actions_.commands().notices().error("Music code: " + alert_);
         return;
     }
     const auto text = str(error, "message");

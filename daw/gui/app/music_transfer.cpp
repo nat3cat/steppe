@@ -143,7 +143,7 @@ void MusicTransfer::open(Mode mode) {
     const bool busy = editor_.publishing();
     if (!visible()) {
         if (auto ok = editor_.show(); !ok) {
-            if (editor_.actions_.onError) editor_.actions_.onError(ok.error().message);
+            editor_.actions_.commands().notices().error(ok.error());
             return;
         }
     } else
@@ -492,7 +492,7 @@ void MusicTransfer::poll() {
         display();
     else {
         rows_.clear();
-        if (wasWriting && editor_.actions_.onNotice) editor_.actions_.onNotice(notice_);
+        if (wasWriting) editor_.actions_.commands().notices().say(notice_);
     }
 }
 

@@ -274,7 +274,7 @@ TEST_CASE("a following take's roll: the pencil writes what sounds as the row, or
     f.exec("key.set", R"({"at":0,"tonic":"E","scale":"minor"})");
     followTake(f, R"([{"beat":0,"type":"key","tonic":"C","scale":"major"}])", "key");
     std::vector<std::string> errors;
-    f.actions->onError = [&](const std::string& e) { errors.push_back(e); };
+    f.notices.onError = [&](const std::string& e) { errors.push_back(e); };
     // D5 sounds from B4 (C major's seventh degree onto E minor's).
     f.click(f.at(0.6, 74), {.clicks = 2});
     bool written = false;
@@ -310,7 +310,7 @@ TEST_CASE("a following take's roll: a degree drag steps the written pitch as it 
     auto& s = f.editor->state();
     REQUIRE(s.following);
     std::vector<std::string> notices;
-    f.actions->onNotice = [&](const std::string& n) { notices.push_back(n); };
+    f.notices.onSay = [&](const std::string& n) { notices.push_back(n); };
     // Degrees count in the take's own key, as midi.edit does.
     REQUIRE(f.editor->keyButton()->enabled);
     REQUIRE(f.root->click("midi.key"));
@@ -351,7 +351,7 @@ TEST_CASE("a following take's roll: a merge names the written pitches by the tak
     REQUIRE(s.following);
     REQUIRE_FALSE(s.degrees);
     std::vector<std::string> notices;
-    f.actions->onNotice = [&](const std::string& n) { notices.push_back(n); };
+    f.notices.onSay = [&](const std::string& n) { notices.push_back(n); };
     // E4 a row down is written 63, which sounds as G4 too: the take's place
     // names it as B's third, D#4, where the key alone said Eb4.
     f.drag(f.at(1.5, 67), f.at(1.5, 66));

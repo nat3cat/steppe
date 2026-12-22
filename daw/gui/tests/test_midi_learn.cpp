@@ -158,7 +158,7 @@ TEST_CASE("MIDI learn: knobs drive the selected tracks' volume and pan, a step p
     CHECK(a.app->versions().history(1000).size() == before + 3);
     // Run from the list, it says what it needs.
     std::string error;
-    a.actions->onError = [&](const std::string& message) { error = message; };
+    a.notices.onError = [&](const std::string& message) { error = message; };
     (void)a.actions->run("control.track.volume");
     CHECK(error.find("follows a MIDI controller") != std::string::npos);
 }

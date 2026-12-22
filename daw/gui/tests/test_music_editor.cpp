@@ -426,7 +426,7 @@ TEST_CASE("music editor: a closed window completes a write and reports a stale o
     Studio f;
     if (!f.music) return;
     std::string error;
-    f.actions->onError = [&](const std::string& e) { error = e; };
+    f.notices.onError = [&](const std::string& e) { error = e; };
     f.create();
     f.type("note(0,62,1)");
     f.holdJobs = true;
@@ -5737,7 +5737,7 @@ TEST_CASE("music files: check a drop before risking a draft and refuse mixed dro
     auto draft = f.music->draftKey();
     REQUIRE_FALSE(draft.empty());
     std::string error;
-    f.actions->onError = [&](std::string text) { error = std::move(text); };
+    f.notices.onError = [&](std::string text) { error = std::move(text); };
     CHECK_FALSE(f.music->dropInstrument({}));
     CHECK_FALSE(f.music->dropInstrument({f.dir / "voice.wav"}));
     CHECK(f.music->dropInstrument({f.dir / "voice.wav", file}));

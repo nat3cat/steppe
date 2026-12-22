@@ -41,7 +41,7 @@ struct RateApp : App {
     std::vector<std::string> errors;
     RateApp() {
         REQUIRE(ok);
-        actions->onError = [this](const std::string& error) { errors.push_back(error); };
+        notices.onError = [this](const std::string& error) { errors.push_back(error); };
         bar = std::make_unique<gui::TransportBar>(*actions, *root);
         auto frame = std::make_unique<ui::Node>("rate.test");
         frame->layout.dir = ui::Layout::Dir::Column;
@@ -122,7 +122,7 @@ TEST_CASE("the tempo form keeps the exact tempo and refuses what is not one") {
     REQUIRE(a.ok);
     REQUIRE(a.exec("tempo.set", R"({"points":[{"beat":0,"bpm":128.256}]})").isObject());
     std::string error;
-    a.actions->onError = [&](const std::string& e) { error = e; };
+    a.notices.onError = [&](const std::string& e) { error = e; };
     gui::TransportBar bar(*a.actions, *a.root);
     a.root->setContent(bar.build());
     a.root->frame(false);

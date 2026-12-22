@@ -2872,7 +2872,7 @@ TEST_CASE("a knob bound to the last touched parameter follows the panel's last e
     };
     // Nothing touched yet: the action says so.
     std::string error;
-    f.actions->onError = [&](const std::string& message) { error = message; };
+    f.notices.onError = [&](const std::string& message) { error = message; };
     cc(16, 65);
     CHECK(error.find("no plug-in parameter was touched") != std::string::npos);
     // An edit in the parameter panel (a typed value) makes it the target.
@@ -6486,7 +6486,7 @@ TEST_CASE("modulation words: a delete that takes routes with it names them in a 
     (void)modulate(takeFx, key);
     (void)modulate(takeFx, key);  // stacked: a second route
     std::vector<std::string> notes;
-    f.actions->onNotice = [&](const std::string& note) { notes.push_back(note); };
+    f.notices.onSay = [&](const std::string& note) { notes.push_back(note); };
     f.selection.selectItems(ids({item}));
     REQUIRE(f.actions->run("item.remove:selected"));
     CHECK(f.app->head().modulations.size() == 0);
@@ -6569,7 +6569,7 @@ TEST_CASE("modulation words: a built-in action's own words stand on the action p
     Fixture f;
     if (!f.ok) return;
     std::vector<std::string> said;
-    f.actions->onError = [&](const std::string& message) { said.push_back(message); };
+    f.notices.onError = [&](const std::string& message) { said.push_back(message); };
     const std::string own =
         "Duplicating the track would make more than 4096 modulation routes, the most a "
         "project holds.";
@@ -6694,7 +6694,7 @@ TEST_CASE("modulation words: a bound action's refusal is worded by its command")
     move.args["track"] = drums.str();
     f.actions->registry().add(move);
     std::vector<std::string> said;
-    f.actions->onError = [&](const std::string& message) { said.push_back(message); };
+    f.notices.onError = [&](const std::string& message) { said.push_back(message); };
     const std::string words = "Moving the item there would loop its modulation";
     f.selection.selectItems(ids({item}));
     const auto version = f.app->head().version;
@@ -6760,7 +6760,7 @@ TEST_CASE("modulation words: deleting a track a Notes module plays, when that wo
     REQUIRE(f.run("route.add",
                   f.args({{"from", alpha.str()}, {"to", home}, {"midi", json::Value::object()}})));
     std::vector<std::string> said;
-    f.actions->onError = [&](const std::string& message) { said.push_back(message); };
+    f.notices.onError = [&](const std::string& message) { said.push_back(message); };
     f.selection.selectTracks(ids({bravo.str()}));
     const auto version = f.app->head().version;
     auto r = requireError(f.actions->tryRun("track.remove:selected"));

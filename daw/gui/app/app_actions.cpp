@@ -74,9 +74,7 @@ void registerGuiCommands(cmd::Registry& registry, const views::Selection& select
 AppActions::AppActions(const cmd::Registry& registry, UiCommands& commands,
                        views::Selection& selection, std::filesystem::path keymapFile,
                        std::filesystem::path controlsFile)
-    : onError(commands.notices().onError),
-      onNotice(commands.notices().onSay),
-      keymapFile_(std::move(keymapFile)),
+    : keymapFile_(std::move(keymapFile)),
       keymap_(commands.notices().settings(actions::Keymap::load(keymapFile_))),
       commands_(commands),
       app_(commands.app()),

@@ -417,7 +417,7 @@ TEST_CASE("MIDI turns: skip a pasted older range when changing or clearing today
     f.frame();
     REQUIRE(f.editor->state().notes.size() == 6);
     std::string notice;
-    f.actions->onNotice = [&](const std::string& text) { notice = text; };
+    f.notices.onSay = [&](const std::string& text) { notice = text; };
     f.editor->selectAll();
     auto p = f.mark(0);
     f.drag(p, {p.x, p.y - 1});
@@ -433,7 +433,7 @@ TEST_CASE("MIDI turns: skip a pasted older range when changing or clearing today
     CHECK(f.amount(0) == 0);
     CHECK(f.amount(1, "tone") == 1200);
     CHECK(f.amount(4) == 1);
-    f.actions->onNotice = {};
+    f.notices.onSay = {};
 }
 
 TEST_CASE("MIDI turns: shared parts announce their link in the roll and the launcher") {

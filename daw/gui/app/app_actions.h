@@ -99,10 +99,6 @@ class AppActions {
     // which `run` receives (null when none was given).
     void addUiFor(std::string id, std::string name, std::string key,
                   std::function<Status(const json::Value& value)> run);
-    // The status line, for windows that do not use commands() yet:
-    // Notices::onError and onSay.
-    std::function<void(const std::string&)>& onError;
-    std::function<void(const std::string&)>& onNotice;
     // The action's first key binding ("Ctrl+Z", or ""), for menus; with
     // all, every binding ("Ctrl+Shift+Z, Ctrl+Y"), for the actions list.
     std::string keysFor(std::string_view action, bool all = false) const;

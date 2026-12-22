@@ -194,13 +194,12 @@ bool MusicScores::current() const {
 
 bool MusicScores::begin(Mode mode) {
     if (editor_.publishing()) {
-        if (auto ok = editor_.show(); !ok && editor_.actions_.onError)
-            editor_.actions_.onError(ok.error().message);
+        if (auto ok = editor_.show(); !ok) editor_.actions_.commands().notices().error(ok.error());
         return false;
     }
     if (!visible()) {
         if (auto ok = editor_.show(); !ok) {
-            if (editor_.actions_.onError) editor_.actions_.onError(ok.error().message);
+            editor_.actions_.commands().notices().error(ok.error());
             return false;
         }
     } else
@@ -913,7 +912,7 @@ void MusicScores::poll() {
         }
     }
     if (!visible()) {
-        if (write && editor_.actions_.onNotice) editor_.actions_.onNotice(message_);
+        if (write) editor_.actions_.commands().notices().say(message_);
         rows_.clear();
     } else
         display();

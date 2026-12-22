@@ -68,23 +68,22 @@ Status MusicEditor::prepareOpening() {
 
 void MusicEditor::chooseNewInstrument() {
     if (!chooseInstrument || publishing()) {
-        if (actions_.onError)
-            actions_.onError(publishing() ? "Finish writing before opening another instrument."
-                                          : "There is no file chooser available.");
+        actions_.commands().notices().error(
+            publishing() ? "Finish writing before opening another instrument."
+                         : "There is no file chooser available.");
         return;
     }
-    voiceFiles_.choose(
-        chooseInstrument, {},
-        [this, revision = revision_, project = app_.projectGeneration(),
-         branch = app_.versions().branch()](std::string path) {
-            if (revision_ != revision || project != app_.projectGeneration() ||
-                branch != app_.versions().branch()) {
-                if (actions_.onError)
-                    actions_.onError("The song or draft changed. Open the instrument again.");
-                return;
-            }
-            openInstrumentFile(std::move(path));
-        });
+    voiceFiles_.choose(chooseInstrument, {},
+                       [this, revision = revision_, project = app_.projectGeneration(),
+                        branch = app_.versions().branch()](std::string path) {
+                           if (revision_ != revision || project != app_.projectGeneration() ||
+                               branch != app_.versions().branch()) {
+                               actions_.commands().notices().error(
+                                   "The song or draft changed. Open the instrument again.");
+                               return;
+                           }
+                           openInstrumentFile(std::move(path));
+                       });
 }
 
 bool MusicEditor::dropInstrument(const std::vector<std::filesystem::path>& files) {
@@ -92,7 +91,7 @@ bool MusicEditor::dropInstrument(const std::vector<std::filesystem::path>& files
                      [](const auto& file) { return paths::extensionIs(file, ".instrument"); }))
         return false;
     if (files.size() != 1) {
-        if (actions_.onError) actions_.onError("Drop one instrument file on its own.");
+        actions_.commands().notices().error("Drop one instrument file on its own.");
         return true;
     }
     openInstrumentFile(files.front().string());
@@ -102,13 +101,13 @@ bool MusicEditor::dropInstrument(const std::vector<std::filesystem::path>& files
 void MusicEditor::openInstrumentFile(std::string path) {
     voiceFiles_.invalidate();
     if (publishing() || (w_.code && w_.code->adjusting())) {
-        if (actions_.onError)
-            actions_.onError("Finish the current edit before opening an instrument.");
+        actions_.commands().notices().error(
+            "Finish the current edit before opening an instrument.");
         return;
     }
     if (w_.code) panel_.root().focus(w_.code);
     if (auto ready = prepareOpening(); !ready) {
-        if (actions_.onError) actions_.onError(ready.error().message);
+        actions_.commands().notices().error(ready.error());
         return;
     }
     readVoiceFile(std::move(path), VoiceDialog::NewDraft);

@@ -293,7 +293,7 @@ TEST_CASE("MIDI editor: a clip in another key than the project's: degrees previe
     // The clip's context cleared: degree mode goes off, and the status line
     // says why (midi.edit would refuse with midi.no_key).
     std::vector<std::string> said;
-    f.actions->onError = [&](const std::string& message) { said.push_back(message); };
+    f.notices.onError = [&](const std::string& message) { said.push_back(message); };
     f.exec("clip.set", R"({"clip":")" + clip + R"(","context":""})");
     f.frame();
     CHECK_FALSE(s.degrees);
@@ -420,7 +420,7 @@ TEST_CASE("MIDI editor: a looped clip's chords and keys drag inside its loop") {
                           {0, "key C"}, {0, "C"}, {0.5, "C"}, {1, "Eb"}, {1.5, "key Eb"}});
     // Before the loop the clip never sounds: refused, nothing moved.
     std::vector<std::string> said;
-    f.actions->onError = [&](const std::string& message) { said.push_back(message); };
+    f.notices.onError = [&](const std::string& message) { said.push_back(message); };
     drag(3, 1, chordRow);
     REQUIRE(said.size() == 1);
     CHECK(said[0].find("inside its loop") != std::string::npos);
@@ -668,7 +668,7 @@ TEST_CASE("MIDI editor: a modulated clip take FX parameter gets its lane, band a
     // A press there (a click, a drag) adds nothing and asks for nothing:
     // there is no envelope to add a point to.
     std::vector<std::string> said;
-    f.actions->onError = [&](const std::string& message) { said.push_back(message); };
+    f.notices.onError = [&](const std::string& message) { said.push_back(message); };
     const auto s0 = f.steps();
     const ui::Rect r = node->bounds();
     f.click({f.at(4, 60).x, r.y + r.h / 2});
@@ -898,7 +898,7 @@ TEST_CASE("MIDI editor: an audio clip's key button sets its one key point") {
     CHECK(gui::clipLeadSheet(context(), *f.app->head().timeMap, 0.0) == "1: key D minor ~:w\n");
     // A bad key is refused into the status line, the field kept.
     std::vector<std::string> said;
-    f.actions->onError = [&](const std::string& message) { said.push_back(message); };
+    f.notices.onError = [&](const std::string& message) { said.push_back(message); };
     menu().at("Key…")();
     type("H major");  // the field's text is selected: it is replaced
     CHECK(f.root->popupOpen());
@@ -1264,7 +1264,7 @@ TEST_CASE("MIDI editor: a clip's key and chords are edited in its roll") {
     CHECK(s.chords[0].text == "Bb");
     // A bad key is refused into the status line, and the field stays.
     std::vector<std::string> said;
-    f.actions->onError = [&](const std::string& message) { said.push_back(message); };
+    f.notices.onError = [&](const std::string& message) { said.push_back(message); };
     menu(0.5).at("Key…").second();
     type("Dorian");
     CHECK(f.root->popupOpen());
@@ -1337,7 +1337,7 @@ TEST_CASE("MIDI editor: a clip's chords and keys drag to another beat in its str
     CHECK(f.editor->keyText() == "No key");
     // Past the clip's end it is refused into the status line, nothing moved.
     std::vector<std::string> said;
-    f.actions->onError = [&](const std::string& message) { said.push_back(message); };
+    f.notices.onError = [&](const std::string& message) { said.push_back(message); };
     v = f.steps();
     drag(5, 9, chordRow);
     CHECK(f.steps() == v);

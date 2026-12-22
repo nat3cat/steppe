@@ -411,8 +411,8 @@ TEST_CASE("inspector: a MIDI take's Follow and Bake") {
         return *f.app->head().takes.find(*f.app->head().items.find(itemId)->activeTake);
     };
     std::vector<std::string> notices, errors;
-    f.actions->onNotice = [&](const std::string& n) { notices.push_back(n); };
-    f.actions->onError = [&](const std::string& e) { errors.push_back(e); };
+    f.notices.onSay = [&](const std::string& n) { notices.push_back(n); };
+    f.notices.onError = [&](const std::string& e) { errors.push_back(e); };
     f.side->show("inspector");
     f.selection.selectItems(ids({item}));
     f.pass();
@@ -682,7 +682,7 @@ TEST_CASE("inspector: one item's fields each run item.set, one undo step each") 
     Fixture f;
     if (!f.ok) return;
     std::vector<std::string> errors;
-    f.actions->onError = [&](const std::string& e) { errors.push_back(e); };
+    f.notices.onError = [&](const std::string& e) { errors.push_back(e); };
     const std::string track = f.exec("track.add", R"({"name":"Bass"})")["track"].asString();
     const std::string it =
         f.exec("item.add",
@@ -825,7 +825,7 @@ TEST_CASE("inspector: a comp piece's crossfade, length and shape, for every seam
     Fixture f;
     if (!f.ok) return;
     std::vector<std::string> errors;
-    f.actions->onError = [&](const std::string& e) { errors.push_back(e); };
+    f.notices.onError = [&](const std::string& e) { errors.push_back(e); };
     audio::AudioData audio;
     audio.sampleRate = 48000;
     audio.channels.assign(1, std::vector<float>(48000, 0.25f));
@@ -865,11 +865,11 @@ TEST_CASE("inspector: a comp piece's crossfade, length and shape, for every seam
     // A length the short pieces cannot hold: take.comp clamps it, and its
     // warning goes to the status line's note.
     std::vector<std::string> notices;
-    f.actions->onNotice = [&](const std::string& n) { notices.push_back(n); };
+    f.notices.onSay = [&](const std::string& n) { notices.push_back(n); };
     f.type("inspector.crossfade", "5");
     REQUIRE(notices.size() == 1);
     CHECK(notices[0].find("shorter") != std::string::npos);
-    f.actions->onNotice = nullptr;
+    f.notices.onSay = nullptr;
     f.type("inspector.crossfade", "0.05");
     before = f.steps();
     // The shape, the same way.
@@ -924,7 +924,7 @@ TEST_CASE("inspector: an audio take's speed and pitch, and the choice of the tak
     Fixture f;
     if (!f.ok) return;
     std::vector<std::string> errors;
-    f.actions->onError = [&](const std::string& e) { errors.push_back(e); };
+    f.notices.onError = [&](const std::string& e) { errors.push_back(e); };
     audio::AudioData audio;
     audio.sampleRate = 48000;
     audio.channels.assign(1, std::vector<float>(48000, 0.25f));
@@ -1008,7 +1008,7 @@ TEST_CASE("inspector: several items show what they share; one edit is one undo s
     Fixture f;
     if (!f.ok) return;
     std::vector<std::string> errors;
-    f.actions->onError = [&](const std::string& e) { errors.push_back(e); };
+    f.notices.onError = [&](const std::string& e) { errors.push_back(e); };
     const std::string track = f.exec("track.add", R"({"name":"Bass"})")["track"].asString();
     auto add = [&](int bar) {
         return f
@@ -1087,7 +1087,7 @@ TEST_CASE("inspector: a track's name, colour, volume and pan; several tracks as 
     Fixture f;
     if (!f.ok) return;
     std::vector<std::string> errors;
-    f.actions->onError = [&](const std::string& e) { errors.push_back(e); };
+    f.notices.onError = [&](const std::string& e) { errors.push_back(e); };
     const std::string bass = f.exec("track.add", R"({"name":"Bass"})")["track"].asString();
     const std::string keys = f.exec("track.add", "{}")["track"].asString();
     auto track = [&](const std::string& id) -> const model::Track& {
@@ -1295,7 +1295,7 @@ TEST_CASE("inspector: a launcher clip's fields each run clip.set; several clips 
     Fixture f;
     if (!f.ok) return;
     std::vector<std::string> errors;
-    f.actions->onError = [&](const std::string& e) { errors.push_back(e); };
+    f.notices.onError = [&](const std::string& e) { errors.push_back(e); };
     const std::string track = f.exec("track.add", R"({"name":"Bass"})")["track"].asString();
     f.exec("scene.add", R"({"name":"Verse"})");
     f.exec("scene.add", R"({"name":"Chorus"})");
@@ -1365,7 +1365,7 @@ TEST_CASE(
     Fixture f;
     if (!f.ok) return;
     std::vector<std::string> errors;
-    f.actions->onError = [&](const std::string& e) { errors.push_back(e); };
+    f.notices.onError = [&](const std::string& e) { errors.push_back(e); };
     audio::AudioData audio;
     audio.sampleRate = 48000;
     audio.channels.assign(1, std::vector<float>(96000, 0.25f));

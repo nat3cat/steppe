@@ -40,7 +40,7 @@ TEST_CASE("file dialogs: completions belong to their project and discard revisio
     if (!a.ok) return;
     std::vector<std::function<void()>> posted;
     std::string notice;
-    a.actions->onError = [&](const std::string& text) { notice = text; };
+    a.notices.onError = [&](const std::string& text) { notice = text; };
     a.post = [&](auto work) { posted.push_back(std::move(work)); };
     gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     int delivered = 0;
@@ -170,7 +170,7 @@ TEST_CASE("file actions: stale discard buttons cannot affect a replacement proje
         backend.run(2);
     }
     std::string notice;
-    a.actions->onError = [&](const auto& message) { notice = message; };
+    a.notices.onError = [&](const auto& message) { notice = message; };
     a.root->frame(false);
     if (saveAsCompletion) {
         saveAnswer(Paths{a.dir / "stale-save"});
@@ -235,7 +235,7 @@ TEST_CASE("file actions: a late recording renews the discard decision before sav
     backend.run(2);
     a.root->frame(false);
     std::string error;
-    a.actions->onError = [&](const auto& text) { error = text; };
+    a.notices.onError = [&](const auto& text) { error = text; };
     REQUIRE(a.dispatcher->guarded(
         [&](const cmd::Invocation& call) -> Status {
             if (stopFails && call.command == "transport.stop")
@@ -729,7 +729,7 @@ TEST_CASE("file actions: recording is finalized before discard decisions") {
     bool continued = false;
     SUBCASE("Stop errors prevent the continuation and are shown") {
         std::string error;
-        a.actions->onError = [&](const std::string& text) { error = text; };
+        a.notices.onError = [&](const std::string& text) { error = text; };
         REQUIRE(a.dispatcher->guarded(
             [](const cmd::Invocation& invocation) -> Status {
                 if (invocation.command == "transport.stop")
@@ -881,7 +881,7 @@ TEST_CASE("save as gives each project a folder of its own") {
     CHECK(a.app->projectPath() == a.dir / "Mix" / "Mix.json");
     // Saving as onto another existing project is refused.
     std::string error;
-    a.actions->onError = [&](const std::string& message) { error = message; };
+    a.notices.onError = [&](const std::string& message) { error = message; };
     files.saveAs(a.dir / "Song");
     CHECK(error.find("already exists") != std::string::npos);
     CHECK(a.app->projectPath() == a.dir / "Mix" / "Mix.json");
@@ -892,7 +892,7 @@ TEST_CASE("file actions: Save with undo history keeps main's undo steps in the f
     if (!a.ok) return;
     gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     std::string error;
-    a.actions->onError = [&](const std::string& message) { error = message; };
+    a.notices.onError = [&](const std::string& message) { error = message; };
     // A project with a file: an edit, then File > Save with undo history.
     files.saveAs(a.dir / "Kept" / "Kept.json");
     const auto path = a.app->projectPath();
@@ -998,7 +998,7 @@ TEST_CASE("file actions: track templates save the selected track, add it back an
     gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     const auto dir = a.app->options().templateDir;
     std::string error;
-    a.actions->onError = [&](const std::string& message) { error = message; };
+    a.notices.onError = [&](const std::string& message) { error = message; };
     // Nothing selected: nothing to save.
     a.selection.selectTracks({});
     REQUIRE(a.actions->run("ui.track.template.save"));
@@ -1226,7 +1226,7 @@ TEST_CASE("file actions: saving first still opens the autosave that was offered"
     std::filesystem::last_write_time(
         autosave, std::filesystem::file_time_type::clock::now() - std::chrono::hours(1));
     std::vector<std::string> errors;
-    a.actions->onError = [&](const std::string& e) { errors.push_back(e); };
+    a.notices.onError = [&](const std::string& e) { errors.push_back(e); };
     gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     files.openPath(file);
     a.root->frame(false);
@@ -1269,7 +1269,7 @@ TEST_CASE("file actions: an offered autosave is never applied to another project
     std::filesystem::last_write_time(second.string() + "-data/autosave-1.json",
                                      now - std::chrono::hours(2));
     std::vector<std::string> errors;
-    a.actions->onError = [&](const std::string& e) { errors.push_back(e); };
+    a.notices.onError = [&](const std::string& e) { errors.push_back(e); };
     gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     files.openPath(first);
     a.root->frame(false);
@@ -1315,7 +1315,7 @@ TEST_CASE("file actions: Save before Open autosave works after a first save") {
     setFileSyncHookForTesting({});
     REQUIRE(saved);
     std::vector<std::string> errors;
-    a.actions->onError = [&](const std::string& e) { errors.push_back(e); };
+    a.notices.onError = [&](const std::string& e) { errors.push_back(e); };
     gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     a.exec("project.set", R"({"name":"Autosaved"})");
     a.app->setFixedClock(1'061'000);

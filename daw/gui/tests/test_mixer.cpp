@@ -86,7 +86,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui::test::U
                            enables.push_back(v.asString());
                            return {};
                        });
-        actions->onError = [this](const std::string& e) { errors.push_back(e); };
+        notices.onError = [this](const std::string& e) { errors.push_back(e); };
         feed = std::make_unique<gui::MeterFeed>([] { return std::vector<gui::StripReading>{}; });
         mixer = std::make_unique<gui::Mixer>(*root, *actions, *feed);
         auto frame = std::make_unique<ui::Node>("window");
