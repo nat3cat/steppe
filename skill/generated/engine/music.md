@@ -10,7 +10,7 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 ## `music.automate@1`
 
-Draw or regenerate an editable automation item from a music program.
+Draw or regenerate an editable automation item from a score.
 
 Give env for an active mixer lane with an underlying point, source or library, position or bar and length in beats. Or give automation_item to regenerate that drawing. Pass its recipe_hash from music.get as expect_hash to guard against another author's edits. Use curve(beat,value,shape) in the lane's units, base(beat) for the underlying value, and control for adjustable settings. Use music.check with the same target to see the points and any write restrictions. An item masks the lane over its span. A varying lane needs cover true. Never overwrites hand edits, a pool or another drawing. One undo step. Use part with a MIDI item to read its played notes and pedal lengths via part(). A write saves those notes. Omit part to use that copy, or select the item again to update it. This works alongside an audio input. For small revisions use patch, an array of {old,new} replacements against the original text. Give line and optional byte column to disambiguate a match. An item patch keeps compatible settings the player changed. Guard it with expect_hash from music.get's recipe_hash.
 
@@ -351,7 +351,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 ### Errors
 
-- `music.missing`: the active take has no generator Hint: activate a music take
+- `music.missing`: the active take has no score Hint: activate a music take
 
 ### Examples
 
@@ -431,7 +431,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 
 ### Errors
 
-- `music.missing`: the active take has no generator Hint: activate a music take
+- `music.missing`: the active take has no score Hint: activate a music take
 
 ### Examples
 
@@ -571,7 +571,7 @@ Result:
 
 ## `music.library.list@1`
 
-Browse saved music programs without running them.
+Browse saved scores without running them.
 
 Each entry gives its name, hash, length, seed, description and whether it has functions, a recording or a MIDI part. Check skipped for invalid files and pass next as after for another page.
 
@@ -709,9 +709,9 @@ Result:
 
 ## `music.module@1`
 
-Install a music program's module() export as a custom rack module.
+Install a score's module() export as a custom rack module.
 
-source (a music program) or library (a saved one's name). Use a standalone program without a recording or MIDI part. A module('Name', component, {inputs = {x = 'audio', heat = 'cv'}, output = 'audio'}) declaration in it only marks an export, and only this command installs one. export picks a declaration by name (needed when there are several). The component becomes a poly module: one port per process() input and one output, each up to 16 channels, each channel with its own state. It is written into the module library as module.write does (name: its library name, default the export's in lower case, or the name it was installed under before; id: default <vendor>.music-module.<name>), so module.add takes its id and racks playing it are rebuilt. Installing again replaces the module with the same id. dry_run checks and compiles it and returns its source, saving nothing.
+source (a score) or library (a saved one's name). Use a standalone score without a recording or MIDI part. A module('Name', component, {inputs = {x = 'audio', heat = 'cv'}, output = 'audio'}) declaration in it only marks an export, and only this command installs one. export picks a declaration by name (needed when there are several). The component becomes a poly module: one port per process() input and one output, each up to 16 channels, each channel with its own state. It is written into the module library as module.write does (name: its library name, default the export's in lower case, or the name it was installed under before; id: default <vendor>.music-module.<name>), so module.add takes its id and racks playing it are rebuilt. Installing again replaces the module with the same id. dry_run checks and compiles it and returns its source, saving nothing.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -720,7 +720,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `source` | string |  |  |  |  |
-| `library` | string |  |  |  | A saved music program's name. |
+| `library` | string |  |  |  | A saved score's name. |
 | `export` | string |  |  |  | The module() declaration's name; optional with one export. |
 | `name` | string |  |  |  | Library name: lower case, digits, '_' or '-'. |
 | `id` | string |  |  |  | ModuleInfo.id, a reverse-DNS name. |
@@ -1022,7 +1022,7 @@ Result:
 
 Inspect the sound path, source lines and levels inside one note.
 
-A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long or heavy scores set job true, which has larger limits, and follow the job id with job.get. Choose one dry event by its 1-based outline number, or a test key on a named instrument. Give word to compare another gesture on that event or key. Give seconds from note-on for sample readings and bins for waveforms. Use window_seconds to see a few cycles near the cursor. Stages run from inputs to output. Read the corresponding code in lines. Set detail true for every operation, connections true to follow the wiring. Level readings precede the note gain and pan. A resonate stage measures its strike at note-on and frequency and ring at the cursor. To compare with music.preview on the same strike, give tap the id of a stage with listen true. Or give without the id of a stage with bypass true or an input's mute address. No project edit or audio file. Use part with a MIDI item to read its played notes and pedal lengths via part(). A write saves those notes. Omit part to use that copy, or select the item again to update it. This works alongside an audio input. For small revisions use patch, an array of {old,new} replacements against the original text. Give line and optional byte column to disambiguate a match. An item patch keeps compatible settings the player changed. Guard it with expect_hash from music.get's recipe_hash. Read a portable .instrument with voice_file. Check with include_source to get the Lua voice, then add play(voice, ...) to the source. Keep voice_file for its recording and guard the file with voice_hash. Or give fx to read a generated instrument on a track with its current settings. Use fx_hash to guard a later request against changes.
+A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and optionally length (quarter beats, default 4), seed, controls by name and bar or position. Use library instead of source to copy a saved program and recall compatible settings, with explicit arguments taking priority. Or give item for its active music take. The full saved period uses the current tempo and harmony at the source origin, before trimming and looping. With unchanged source, controls override the saved values. New source starts from its own defaults. For long or heavy scores set job true, which has larger limits, and follow the job id with job.get. Choose one dry event by its 1-based outline number, or a test key on a named instrument. Give word to compare another word on that event or key. Give seconds from note-on for sample readings and bins for waveforms. Use window_seconds to see a few cycles near the cursor. Stages run from inputs to output. Read the corresponding code in lines. Set detail true for every operation, connections true to follow the wiring. Level readings precede the note gain and pan. A resonate stage measures its strike at note-on and frequency and ring at the cursor. To compare with music.preview on the same strike, give tap the id of a stage with listen true. Or give without the id of a stage with bypass true or an input's mute address. No project edit or audio file. Use part with a MIDI item to read its played notes and pedal lengths via part(). A write saves those notes. Omit part to use that copy, or select the item again to update it. This works alongside an audio input. For small revisions use patch, an array of {old,new} replacements against the original text. Give line and optional byte column to disambiguate a match. An item patch keeps compatible settings the player changed. Guard it with expect_hash from music.get's recipe_hash. Read a portable .instrument with voice_file. Check with include_source to get the Lua voice, then add play(voice, ...) to the source. Keep voice_file for its recording and guard the file with voice_hash. Or give fx to read a generated instrument on a track with its current settings. Use fx_hash to guard a later request against changes.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
