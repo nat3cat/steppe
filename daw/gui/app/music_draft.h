@@ -43,7 +43,7 @@ struct Content : Sources {
 };
 
 // Editing a program and undoing a keystroke keep its last saved revision.
-// Opening another program starts a new association. No take depends on it.
+// Opening another score starts a new association. No take depends on it.
 struct LibraryFile {
     std::string name, hash, about, length;
     bool material = false, usesPart = false;

@@ -56,13 +56,13 @@ Status voice(ScoreSpec& s, const VoiceArgs& a, bool drawing, bool library) {
                      "give fx or omit the hash");
     if (a.fx && (a.voiceFile || drawing || library))
         return Error("music.instrument", "choose one source for the voice", "/fx",
-                     "give fx without an instrument file, lane or library program");
+                     "give fx without an instrument file, lane or library score");
     if (a.voiceHash && !a.voiceFile)
         return Error("music.voice", "voice_hash needs an instrument file", "/voice_hash",
                      "give voice_file or omit the hash");
     if (a.voiceFile && (drawing || library))
         return Error("music.voice", "choose one source for the voice", "/voice_file",
-                     "give voice_file without a lane or library program");
+                     "give voice_file without a lane or library score");
     if (a.fx)
         s.voice = FxVoice{*a.fx, a.fxHash};
     else if (a.voiceFile)
@@ -134,7 +134,7 @@ Status destination(ScoreSpec& s, Operation op, const Places& p, const CodeArgs& 
                      "give env for a new drawing or automation_item to revisit one");
     if (a.expectHash && !p.automation && !p.item)
         return Error("music.destination", "expect_hash needs an existing recipe", "/expect_hash",
-                     "give item or automation_item, or use library_hash with a library program");
+                     "give item or automation_item, or use library_hash with a library score");
     if (p.automation && (a.length || a.position || a.bar || p.name))
         return Error("music.destination", "the automation item owns its name, start and length",
                      "/automation_item", "move or rename the drawing with autoitem.set");
@@ -179,7 +179,7 @@ Status code(ScoreSpec& s, const CodeArgs& a) {
             return Error("music.source", "two music sources", "/library", "give library or source");
         s.code = LibraryCode{*a.library, a.libraryHash};
     } else if (a.libraryHash) {
-        return Error("music.library.name", "library_hash needs a program name", "/library",
+        return Error("music.library.name", "library_hash needs a score name", "/library",
                      "give library with its hash, or omit both");
     } else if (a.source) {
         s.code = InlineCode{*a.source};

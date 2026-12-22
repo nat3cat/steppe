@@ -97,7 +97,7 @@ struct Desk {
     Value recipe(const Value& item) {
         return run("music.get", Value::object({{"item", item}}))["recipe"];
     }
-    // Run the saved program again and return the digest of the new take.
+    // Run the saved score again and return the digest of the new take.
     std::string regenerate(const Value& item) {
         run("music.write", Value::object({{"item", item}}));
         return recipe(item)["output_hash"].asString();

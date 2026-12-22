@@ -113,7 +113,7 @@ const music_results::MidiLane* MusicLanes::select(const music_results::Check& ch
     const bool reset = codeLanes.contains(lane_);
     codeLane_->setOn(reset);
     const auto alternative = reset ? lane.playedEvents : lane.codeEvents;
-    codeLane_->hint.name = std::string(reset ? "Bring back your lane" : "Use the program's lane") +
+    codeLane_->hint.name = std::string(reset ? "Bring back your lane" : "Use the score's lane") +
                            (alternative ? " (" + std::to_string(alternative) +
                                               (alternative == 1 ? " change)" : " changes)")
                                         : " (empty)") +

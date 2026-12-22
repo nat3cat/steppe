@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Music programs read an immutable snapshot. Only the final publication
+// Scores read an immutable snapshot. Only the final publication
 // changes the project. The GUI uses the background form of these actions.
 #include <algorithm>
 #include <cmath>
@@ -535,7 +535,7 @@ void registerMusicCommands(cmd::Registry& registry) {
             "A Lua 5.4 score in a fresh state. See guides/music-code.md. Give source and "
             "optionally "
             "length (quarter beats, default 4), seed, controls by name and bar or position. "
-            "Use library instead of source to copy a saved program and recall compatible "
+            "Use library instead of source to copy a saved score and recall compatible "
             "settings, with explicit arguments taking priority. Or "
             "give item for its active music take. The full saved period uses the current "
             "tempo and harmony at the source origin, before trimming and looping. With unchanged "
@@ -543,7 +543,7 @@ void registerMusicCommands(cmd::Registry& registry) {
             "For long or heavy scores set job true, which has larger limits, and follow the job "
             "id with job.get. ";
         command.errors = {
-            {"music.*", "invalid program, timing, target or signal",
+            {"music.*", "invalid score, timing, target or signal",
              "check the source line, controls and the available item span"},
             {"job.cancelled", "a background render was cancelled", "run again when ready"}};
         if (op == Operation::Automate) {
@@ -702,7 +702,7 @@ void registerMusicCommands(cmd::Registry& registry) {
             command.description +=
                 " For a generated MIDI item, edits=keep carries the player's "
                 "notes and entire changed controller lanes. midi_lanes shows the owner "
-                "of each lane. Return individual lanes to the program with code_lanes. "
+                "of each lane. Return individual lanes to the score with code_lanes. "
                 "A conflict stops the operation. The default, leave, "
                 "keeps edits on the earlier take. Pass its midi_hash as expect_midi_hash.";
         if (op != Operation::Automate)
@@ -731,7 +731,7 @@ void registerMusicCommands(cmd::Registry& registry) {
             "is the item's current span. Give item for a take or automation_item for a curve. "
             "modified compares the points and period, stored media identity or current MIDI "
             "against the original output hash. It ignores take FX and playback settings. "
-            "Pass recipe_hash as expect_hash when changing a program. For MIDI, can_keep_edits "
+            "Pass recipe_hash as expect_hash when changing a score. For MIDI, can_keep_edits "
             "reports whether the original notes are available. Guard the performance with "
             "midi_hash. part.status compares the saved part with its source item.";
         get.args = refSchema();

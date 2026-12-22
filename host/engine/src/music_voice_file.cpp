@@ -132,7 +132,7 @@ Result<music::Instrument> validateVoice(VoiceFile& file, const std::function<boo
     if (voice->material != file.sound) return damaged("the recording does not belong to the voice");
     if (original && voice->source != original->source)
         return Error("music.voice", "the extracted voice would sound different", "/instrument",
-                     "keep the original program and simplify the voice before trying again");
+                     "keep the original score and simplify the voice before trying again");
     if (lookup) {
         auto& words = lookup->result;
         words.instrument = file.instrument;

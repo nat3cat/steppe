@@ -54,17 +54,17 @@ std::string exportNames(const std::vector<ExportRecord>& exports) {
 Result<const ExportRecord*> findExport(const detail::Plan& plan, std::string_view name) {
     const auto& all = plan.exports;
     if (all.empty())
-        return Error(kModuleExportCode, "the program exports no module", "/export",
+        return Error(kModuleExportCode, "the score exports no module", "/export",
                      "declare one: module('Clay', clay, {inputs = {x = 'audio'}, "
                      "output = 'audio'}), where clay = component [[...]]");
     if (name.empty()) {
         if (all.size() == 1) return &all.front();
-        return Error(kModuleExportCode, "the program exports several modules", "/export",
+        return Error(kModuleExportCode, "the score exports several modules", "/export",
                      "choose one with export: " + exportNames(all));
     }
     for (const auto& e : all)
         if (e.info.name == name) return &e;
-    return Error(kModuleExportCode, "the program exports no module '" + std::string(name) + "'",
+    return Error(kModuleExportCode, "the score exports no module '" + std::string(name) + "'",
                  "/export", "it exports " + exportNames(all));
 }
 

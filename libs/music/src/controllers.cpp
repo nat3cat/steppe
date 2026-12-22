@@ -277,7 +277,7 @@ Status finishControllers(Builder& b) {
     auto& seq = b.plan.score.midi;
     if (!seq || seq->notes.empty())
         return Error("music.output", "a MIDI controller needs a performance", "/source",
-                     "write at least one note with note() in the same program");
+                     "write at least one note with note() in the same score");
     seq->controls = std::move(b.controllers);
     for (std::size_t ch = 0; ch < b.pedals.size(); ++ch) {
         for (const auto& [start, span] : b.pedals[ch]) {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The parts of Lua's standard library a music program reaches for first,
+// The parts of Lua's standard library a score reaches for first,
 // rewritten for the sandbox (docs/specs/music-code.md#lua). Each is deterministic
 // across platforms, locales and runs: pairs visits keys in a defined order,
 // sort is a stable merge sort, numbers print without the C locale, and

@@ -96,7 +96,7 @@ Result<json::Value> install(const ModuleArgs& a, Context& ctx) {
         if (error.code == "music.input" || error.code == "music.part") {
             error.code = music::kModuleExportCode;
             error.hint =
-                "export the component and module declaration in a standalone program "
+                "export the component and module declaration in a standalone score "
                 "without an input recording or MIDI part";
         }
         return error;

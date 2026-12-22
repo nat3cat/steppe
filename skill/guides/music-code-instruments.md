@@ -138,7 +138,7 @@ with internal modulation routes, save a plug-in preset instead.
 
 This works for generated instruments installed with `editable:true`.
 Keep their script folder together. If an older instrument lacks the
-separate source, install it again from the original program. A sampler
+separate source, install it again from the original score. A sampler
 needs its own installed recording.
 
 ### Change just this player's instrument

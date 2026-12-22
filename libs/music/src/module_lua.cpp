@@ -319,7 +319,7 @@ class Declaration {
         }
         if (b_.plan.exports.size() >= kMaxModuleExports)
             refuse("use at most " + std::to_string(kMaxModuleExports) + " module exports",
-                   "export the components you mean to install; one program can declare 16");
+                   "export the components you mean to install; one score can declare 16");
         return out;
     }
 

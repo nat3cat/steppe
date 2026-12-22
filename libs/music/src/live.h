@@ -4,7 +4,7 @@
 #include "plan.h"
 
 namespace supple::music::detail {
-// The live script and the editable music program have the same bounds.
+// The live script and the editable score have the same bounds.
 Result<int> liveVoice(const Plan& plan, std::string_view& name);
 // Stable declaration shared by editable code and the installed identity.
 std::string wordTable(const Score& score, std::string_view name);

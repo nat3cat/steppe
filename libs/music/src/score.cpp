@@ -570,7 +570,7 @@ int addEvent(lua_State* L, Event event, int root, int channel, bool pitched, int
     auto& b = builder(L);
     auto& score = b.plan.score;
     if ((!midi && b.controlCount) || (!score.events.empty() && midi != score.midi.has_value()))
-        return fail(L, "music.output", "use a separate program for MIDI notes and audio signals");
+        return fail(L, "music.output", "use a separate score for MIDI notes and audio signals");
     if (score.events.size() >= 16384)
         return fail(L, "music.limit", "use at most 16384 events per item");
     const auto at = event.beat, end = at + event.duration;

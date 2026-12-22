@@ -191,7 +191,7 @@ TEST_CASE("choosing an export and its id") {
     const auto two = rig.program(
         kClay + kExport + "module('Clay Hot', clay, {inputs = {x = 'audio', heat = 'cv'}})\n");
     e = requireError(music::rackModule(two));
-    CHECK(e.message == "the program exports several modules");
+    CHECK(e.message == "the score exports several modules");
     CHECK(e.hint == "choose one with export: Clay, Clay Hot");
     CHECK(requireValue(music::rackModule(two, "Clay Hot")).exported.slug == "clay-hot");
     e = requireError(music::rackModule(two, "Brick"));

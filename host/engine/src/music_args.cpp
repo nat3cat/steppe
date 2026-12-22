@@ -42,7 +42,7 @@ std::string choices() {
     if constexpr (kHas<A, VoiceArgs>)
         out +=
             "Code comes from source or library, or the voice of fx or voice_file. Source "
-            "replaces a voice's code. A voice takes no library program";
+            "replaces a voice's code. A voice takes no library score";
     else
         out += "Code comes from source or library";
     out += kHas<A, ItemArgs> ? ", or the saved recipe of item or automation_item. "
@@ -101,7 +101,7 @@ schema::ObjectBuilder<A> members() {
                   schema::arrayOf(replacementSchema())
                       .minItems(1)
                       .maxItems(32)
-                      .doc("Non-overlapping changes to the original program. Preserve compatible "
+                      .doc("Non-overlapping changes to the original score. Preserve compatible "
                            "control settings."));
     builder.field("expect_hash", own<A>(&Code::expectHash),
                   schema::string().pattern(
@@ -116,7 +116,7 @@ schema::ObjectBuilder<A> members() {
                       schema::arrayOf(schema::string().minLength(1).maxLength(32))
                           .minItems(1)
                           .maxItems(4096)
-                          .doc("With edits=keep, use the program's version of these MIDI lanes. "
+                          .doc("With edits=keep, use the score's version of these MIDI lanes. "
                                "Give lane IDs from midi_lanes, such as ch1:cc64 for the pedal."));
         builder.field(
             "expect_midi_hash", own<A>(&MidiArgs::expectMidiHash),
@@ -125,10 +125,10 @@ schema::ObjectBuilder<A> members() {
     }
     builder.field("library", own<A>(&Code::library),
                   schema::string().minLength(1).maxLength(96).doc(
-                      "A saved program name instead of source. Choose material with input."));
-    builder.field("library_hash", own<A>(&Code::libraryHash),
-                  schema::string().pattern("^sha256:[a-f0-9]{64}$",
-                                           "the expected hash of the named program"));
+                      "A saved score, by name, instead of source. Choose material with input."));
+    builder.field(
+        "library_hash", own<A>(&Code::libraryHash),
+        schema::string().pattern("^sha256:[a-f0-9]{64}$", "the expected hash of the named score"));
     if constexpr (kHas<A, VoiceArgs>) {
         using Voice = VoiceArgs;
         builder.field("fx", own<A>(&Voice::fx),
@@ -249,7 +249,7 @@ schema::ObjectBuilder<A> members() {
     if constexpr (operation == Operation::Check) {
         builder
             .field("include_source", &A::includeSource,
-                   schema::boolean().doc("Return the complete program after any patch."))
+                   schema::boolean().doc("Return the complete score after any patch."))
             .defaultValue(false);
         builder
             .field("outline", &A::outline,

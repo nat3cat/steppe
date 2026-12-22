@@ -282,7 +282,7 @@ int declare(lua_State* L, bool isSignal) {
         return fail(L, "music.control", "expected minimum < maximum and initial in range");
     auto& b = builder(L);
     auto& controls = b.plan.score.controls;
-    if (controls.size() >= 64) return fail(L, "music.limit", "at most 64 controls per program");
+    if (controls.size() >= 64) return fail(L, "music.limit", "at most 64 controls per score");
     for (const auto& c : controls)
         if (c.name == label)
             return fail(L, "music.control", "declare each control once, outside the loop");
@@ -460,7 +460,7 @@ std::string missingHint(std::string_view message) {
             key == "rawequal")
             return "'" + key + "' is not available; use pairs(t) (sorted keys), ipairs(t) or t[k]";
         if (key == "pcall" || key == "xpcall")
-            return "errors stop the program; check values before use instead of catching errors";
+            return "errors stop the score; check values before use instead of catching errors";
         if (key == "setmetatable" || key == "getmetatable")
             return "metatables are not available; use plain tables and functions";
         if (key == "os" || key == "io")
@@ -536,7 +536,7 @@ Result<detail::Plan> detail::buildPlan(std::string_view source, const Context& c
     if (source.empty() || source.size() > kSourceBytes || source.find('\0') != source.npos ||
         json::firstInvalidUtf8(source) != source.npos)
         return Error("music.source", "expected 1..65536 UTF-8 bytes without NUL", "/source",
-                     "use a short Lua program, e.g. emit(sine(440)*decay(.1),0,1,.2)");
+                     "use a short Lua score, e.g. emit(sine(440)*decay(.1),0,1,.2)");
     if (!(c.length > 0 && c.length <= 4096))
         return Error("music.context", "unsupported length", "/length",
                      "use 0 < length <= 4096 beats");
@@ -586,7 +586,7 @@ Result<detail::Plan> detail::buildPlan(std::string_view source, const Context& c
         for (const auto& [key, value] : c.controls) {
             if (std::none_of(score.controls.begin(), score.controls.end(),
                              [&](const auto& control) { return control.name == key; }))
-                return Error("music.control", "the program has no control named " + key,
+                return Error("music.control", "the score has no control named " + key,
                              json::pointerJoin("/controls", key),
                              "use the names returned by music.check");
         }
@@ -600,7 +600,7 @@ Result<detail::Plan> detail::buildPlan(std::string_view source, const Context& c
             return Error("music.output", "a lane can only hold automation points", "/source",
                          "use control and curve. Write notes or audio on a separate item");
         if (score.curve.empty() && !(c.inspectOnly && score.report.size()))
-            return Error("music.empty", "the program drew no points", "/source",
+            return Error("music.empty", "the score drew no points", "/source",
                          "try curve(0, base(0))");
     }
     if (score.events.empty() && score.curve.empty() &&

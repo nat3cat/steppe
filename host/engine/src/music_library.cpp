@@ -215,8 +215,8 @@ Result<Document> read(const fs::path& dir, const std::string& name) {
         auto error = bytes.error();
         error.path = "/name";
         error.hint = error.code == "file.too_large"
-                         ? "keep the program within 64 KiB and the settings header within 32 KiB"
-                         : "check the program file and its read permissions";
+                         ? "keep the score within 64 KiB and the settings header within 32 KiB"
+                         : "check the score file and its read permissions";
         return error;
     }
     return decode(std::move(*bytes));
@@ -327,7 +327,7 @@ Result<LibraryScore> capture(const Save& args, EngineApp& host) {
             const auto& active = s.items.find(*id)->activeTake;
             const auto* take = active ? s.takes.find(*active) : nullptr;
             if (!take || !take->music)
-                return Error("music.missing", "this take has no program", "/item",
+                return Error("music.missing", "this take has no score", "/item",
                              "select a take made with music code");
             saved = &*take->music;
         }
@@ -385,7 +385,7 @@ Status archive(const fs::path& history, const Document& document, bool& uncertai
                  "check the library's .history folder or use a new name");
 }
 Error changed() {
-    return Error("music.library.changed", "the saved program has changed", "/expect_hash",
+    return Error("music.library.changed", "the saved score has changed", "/expect_hash",
                  "read the latest source and compare it with your draft, or save under a new name");
 }
 
@@ -415,9 +415,8 @@ Result<Value> save(const Save& args, Context& ctx) {
          it.increment(ec)) {
         const auto leaf = pathToUtf8(it->path().filename());
         if (leaf != args.name + ".lua" && folded(leaf) == wanted + ".lua")
-            return Error("music.library.name",
-                         "another program has this name with different casing", "/name",
-                         "use its exact name or a distinct name");
+            return Error("music.library.name", "another score has this name with different casing",
+                         "/name", "use its exact name or a distinct name");
     }
     if (ec)
         return Error("music.library.access", ec.message(), "/name",
@@ -447,7 +446,7 @@ Result<Value> save(const Save& args, Context& ctx) {
     bool uncertain = false;
     if (!same && old) {
         if (!args.expect)
-            return Error("music.library.exists", "a program already has this name", "/name",
+            return Error("music.library.exists", "a score already has this name", "/name",
                          "choose a new name or read it with music.library.get before replacing it");
         SUPPLE_TRY(archive(history, *old, uncertain));
         auto latest = read(dir, args.name);
@@ -460,7 +459,7 @@ Result<Value> save(const Save& args, Context& ctx) {
     auto out = summary(args.name, *score);
     if (uncertain)
         out["warning"] =
-            "The program was saved, but a storage sync failed. Back up the file before shutting "
+            "The score was saved, but a storage sync failed. Back up the file before shutting "
             "down.";
     out["reused"] = same;
     if (!same && old) out["previous_hash"] = old->score.hash;
@@ -477,8 +476,7 @@ Result<LibraryScore> readLibraryScore(const EngineApp& host, const std::string& 
 }
 
 void registerLibrary(cmd::Registry& registry) {
-    const auto title =
-        schema::string().minLength(1).maxLength(96).doc("Program name without .lua.");
+    const auto title = schema::string().minLength(1).maxLength(96).doc("Score name without .lua.");
     {
         Command<List, Value> cmd("music.library.list", Kind::Query);
         cmd.args =
@@ -517,7 +515,7 @@ void registerLibrary(cmd::Registry& registry) {
             "-- @example. The file hash guards a subsequent save. No music runs.";
         cmd.tags = {"music", "library"};
         cmd.errors = {
-            {"music.library.missing", "no such program", "choose a name from music.library.list"}};
+            {"music.library.missing", "no such score", "choose a name from music.library.list"}};
         cmd.examples = {{"Read a saved phrase", j(R"({"name":"First motif"})"), Value("<any>"),
                          "music_library"}};
         cmd.run = get;
@@ -533,9 +531,9 @@ void registerLibrary(cmd::Registry& registry) {
                 .field(
                     "item", &Save::item,
                     idArg("it",
-                          "copy this take's program and settings without recordings or MIDI parts"))
+                          "copy this take's score and settings without recordings or MIDI parts"))
                 .field("automation_item", &Save::automation,
-                       idArg("ai", "Copy a drawing's program and settings."))
+                       idArg("ai", "Copy a drawing's score and settings."))
                 .field("about", &Save::about, schema::string().maxLength(256))
                 .field("length", &Save::length, schema::number().exclusiveMin(0).max(4096))
                 .field("seed", &Save::seed, schema::integerOf<int>().min(0))
@@ -545,10 +543,9 @@ void registerLibrary(cmd::Registry& registry) {
                 .field("uses_part", &Save::usesPart,
                        schema::boolean().doc(
                            "Default to the selected MIDI part’s length. No notes are saved."))
-                .field("expect_hash", &Save::expect,
-                       hashArg("a program hash from music.library.get"))
+                .field("expect_hash", &Save::expect, hashArg("a score hash from music.library.get"))
                 .build();
-        cmd.summary = "Save a reusable Lua score or an active take’s program to the library.";
+        cmd.summary = "Save a reusable Lua score or an active take’s score to the library.";
         cmd.description =
             "Give source, item or automation_item. No execution or project edit. The library "
             "stores source, length, "
@@ -557,7 +554,7 @@ void registerLibrary(cmd::Registry& registry) {
             "contents requires expect_hash from music.library.get. Project undo does not change "
             "library files.";
         cmd.tags = {"music", "library"};
-        cmd.errors = {{"music.library.exists", "a different program uses this name",
+        cmd.errors = {{"music.library.exists", "a different score uses this name",
                        "choose a new name or inspect it before replacing"},
                       {"music.library.changed", "the name no longer holds the expected file",
                        "read the new source or save a copy"}};

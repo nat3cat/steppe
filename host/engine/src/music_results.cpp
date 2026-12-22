@@ -217,10 +217,10 @@ void addCommon(ObjectBuilder<T>& b) {
     add(lane, "owner", &MidiLane::owner,
         kindOf("^(code|played|cleared)$", "code, played or cleared"), "Who wrote the lane.");
     add(lane, "events", &MidiLane::events, "Events in the result.");
-    add(lane, "code_changed", &MidiLane::codeChanged, "The program changed this lane.");
+    add(lane, "code_changed", &MidiLane::codeChanged, "The score changed this lane.");
     add(lane, "player_changed", &MidiLane::playerChanged, "The player changed this lane.");
     add(lane, "played_events", &MidiLane::playedEvents, "Events the player wrote.");
-    add(lane, "code_events", &MidiLane::codeEvents, "Events the program wrote.");
+    add(lane, "code_events", &MidiLane::codeEvents, "Events the score wrote.");
     maybe(b, "midi_lanes", &T::midiLanes, schema::arrayOf(lane.build()),
           "MIDI only. The owner of each controller lane.");
     add(b, "midi_controls", &T::midiControls, "MIDI only. Controller events.");
@@ -229,10 +229,10 @@ void addCommon(ObjectBuilder<T>& b) {
     add(turns, "clamped", &TurnCount::clamped, "Strikes with a turn clamped at a knob limit.");
     maybe(b, "turns", &T::turns, turns.build(), "Only when a strike turns a knob.");
     auto kept = schema::object<KeptEdits>("music_kept_edits");
-    add(kept, "removed", &KeptEdits::removed, "Program notes the player removed.");
+    add(kept, "removed", &KeptEdits::removed, "Score notes the player removed.");
     add(kept, "added", &KeptEdits::added, "Notes the player added.");
-    add(kept, "absorbed", &KeptEdits::absorbed, "Player notes the program now writes.");
-    add(kept, "code_notes", &KeptEdits::codeNotes, "Notes from the program.");
+    add(kept, "absorbed", &KeptEdits::absorbed, "Player notes the score now writes.");
+    add(kept, "code_notes", &KeptEdits::codeNotes, "Notes from the score.");
     add(kept, "unchanged", &KeptEdits::unchanged, "Same as the previous take.");
     add(kept, "period", &KeptEdits::period, "Quarter beats.");
     add(kept, "controls", &KeptEdits::controls, "Controller events.");
@@ -347,7 +347,7 @@ Schema<Check> buildCheck() {
     maybe(b, "active", &Check::active, schema::arrayOf(eventSchema()),
           "With at, up to 64 sounding strikes.");
     add(b, "active_count", &Check::activeCount, "With at, all sounding strikes.");
-    add(b, "source", &Check::source, "With include_source, the program after any patch.");
+    add(b, "source", &Check::source, "With include_source, the score after any patch.");
     maybe(b, "report", &Check::report, schema::any(), "Values given to report(name, value).");
     add(b, "live_node_limit", &Check::liveNodeLimit, "Nodes a live instrument may use.");
     add(b, "instrument_nodes", &Check::instrumentNodes, schema::mapOf(schema::integer()),

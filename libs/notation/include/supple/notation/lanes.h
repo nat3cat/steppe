@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// CC names and 16 steps per quarter. Shared by notation and music programs.
+// CC names and 16 steps per quarter. Shared by notation and scores.
 #pragma once
 #include <algorithm>
 #include <cmath>

@@ -42,7 +42,7 @@ Result<Match> locate(Text source, const Lines& lines, const Replacement& edit, s
     std::size_t begin = 0, end = source.size();
     if (edit.line) {
         if (*edit.line <= 0 || static_cast<std::size_t>(*edit.line) >= lines.offsets.size())
-            return Error("music.patch", "line outside the program", path + "/line",
+            return Error("music.patch", "line outside the score", path + "/line",
                          "use a one-based line number from the original source");
         begin = lines.offsets[*edit.line - 1];
         end = lines.offsets[*edit.line];
@@ -60,7 +60,7 @@ Result<Match> locate(Text source, const Lines& lines, const Replacement& edit, s
     const auto at = search.find(edit.before, begin);
     if (at == Text::npos)
         return Error("music.patch", "the original text was not found", path + "/old",
-                     "copy old from the original program, including spaces and line breaks");
+                     "copy old from the original score, including spaces and line breaks");
     const auto second = search.find(edit.before, at + 1);
     if (second != Text::npos)
         return Error(
@@ -98,7 +98,7 @@ Result<std::string> patch(Text source, std::span<const Replacement> edits) {
     }
     const auto size = source.size() - removed + inserted;
     if (!size || size > music::kSourceBytes)
-        return Error("music.patch", "invalid program length after editing", "/patch",
+        return Error("music.patch", "invalid score length after editing", "/patch",
                      "leave between 1 and 65536 bytes of source");
     std::string result;
     result.reserve(size);

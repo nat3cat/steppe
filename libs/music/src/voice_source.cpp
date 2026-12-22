@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Extract the sound at the keyboard, after the score has made its decisions.
-// The result is an ordinary music program. No score text or host references
+// The result is an ordinary score. No text of the original or host references
 // enter it. The order of construction is part of the sound (noise and drift)
 // and the installed script's identity, even for independent branches.
 #include "live.h"

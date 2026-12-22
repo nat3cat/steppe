@@ -309,7 +309,7 @@ TEST_CASE("music.module places, checks and refuses") {
     CHECK(e.code == "module.id_taken");
 }
 
-TEST_CASE("music.module reads a saved program") {
+TEST_CASE("music.module reads a saved score") {
     Fixture f;
     requireValue(f.call("music.library.save",
                         json::Value::object({{"name", "Clay kit"}, {"source", kClayExport}})));

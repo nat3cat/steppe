@@ -190,7 +190,7 @@ class LibraryWindow final : public ui::Node {
     void select(std::size_t i) {
         selected_ = {};
         if (i >= names_.size()) {
-            title_->setText(search_->text().empty() ? "No programs here yet" : "No matches");
+            title_->setText(search_->text().empty() ? "No scores here yet" : "No matches");
             title_->setMark("");
             about_->setText("Save a draft here to use its sound in another song.");
             status_->setText(skipped_.empty() ? "Put a line with -- @example between your "
@@ -241,7 +241,7 @@ class LibraryWindow final : public ui::Node {
         auto prefix = get(str(selected_, "name"), "functions");
         if (!prefix) return status_->setText(prefix.error().message);
         if (str(*prefix, "hash") != str(selected_, "hash"))
-            return status_->setText("The program has changed. Select it again before inserting.");
+            return status_->setText("The score has changed. Select it again before inserting.");
         auto callback = onInsert;
         root_.closePopup();
         callback(str(*prefix, "source"));
