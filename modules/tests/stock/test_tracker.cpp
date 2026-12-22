@@ -73,3 +73,70 @@ TEST_CASE("tracker: no octave jumps on a bright chromatic scale at ordinary devi
             CHECK(std::abs(cents) < 8.0);
         }
 }
+
+TEST_CASE("tracker: a ringing A under F does not turn the lead into a bass note") {
+    // The old note in a room and the new reed sound nearly four and
+    // five times in the same interval. There is no F two octaves down.
+    for (int sr : {8000, 44100, 48000, 96000}) {
+        CAPTURE(sr);
+        ModuleHarness h(stock("tracker"), sr);
+        h.set("clarity", 70);
+        h.set("glide", 0);
+        h.input("in", 1, [=](int, std::int64_t n) {
+            const double t = static_cast<double>(n) / sr;
+            const double a = std::sin(2 * kPi * 440 * t);
+            if (t < 0.15) return 0.4 * a;
+            const double p = 2 * kPi * 349.22823 * t;
+            return 0.4 * (std::sin(p) + 0.31 * std::sin(3 * p) + 0.23 * std::sin(5 * p)) +
+                   0.23 * a * std::exp(-1.5 * (t - 0.15));
+        });
+        h.run(sr * 2 / 5);
+        CHECK(h.output("quantized")[sr / 8] == doctest::Approx(9.0 / 12));
+        const auto& note = h.output("quantized");
+        const auto& gate = h.output("gate");
+        int falseBass = 0;
+        for (int i = sr * 15 / 100; i < sr / 5; ++i)
+            if (gate[i] == 1.0 && note[i] < 0.0) ++falseBass;
+        CHECK(falseBass == 0);
+        int onPitch = 0;
+        for (int i = sr / 5; i < sr * 2 / 5; ++i)
+            if (gate[i] == 1.0 && std::abs(12 * note[i] - 5) < 0.01) ++onPitch;
+        CHECK(onPitch == sr / 5);
+    }
+}
+
+TEST_CASE("tracker: follow real octave drops even when only the second and third harmonics sound") {
+    for (double hz : {110.0, 220.0})
+        for (double fundamental : {0.0, 0.15}) {
+            CAPTURE(hz);
+            CAPTURE(fundamental);
+            ModuleHarness h(stock("tracker"), 48000);
+            h.input("in", 1, [=](int, std::int64_t n) {
+                if (n < 7200) return sine(n, 440, 0.4);
+                const double p = 2 * kPi * hz * n / 48000.0;
+                return fundamental * std::sin(p) + 0.60 * std::sin(2 * p) + 0.22 * std::sin(3 * p);
+            });
+            h.run(14400);
+            CHECK(h.output("quantized")[6000] == 0.75);
+            CHECK(h.output("gate").back() == 1.0);
+            CHECK(h.output("quantized").back() == doctest::Approx(0.75 + std::log2(hz / 440)));
+        }
+}
+
+TEST_CASE("tracker: follow a quiet fundamental beneath a bright second harmonic") {
+    for (int sr : {8000, 44100, 48000, 96000})
+        for (int key : {41, 45, 53, 60}) {
+            CAPTURE(sr);
+            CAPTURE(key);
+            const double hz = 440.0 * std::exp2((key - 69) / 12.0);
+            ModuleHarness h(stock("tracker"), sr);
+            h.set("low", 35);
+            h.input("in", 1, [=](int, std::int64_t n) {
+                const double p = 2 * kPi * hz * n / sr;
+                return 0.10 * std::sin(p) + 0.60 * std::sin(2 * p) + 0.15 * std::sin(4 * p);
+            });
+            h.run(sr / 4);
+            CHECK(h.output("gate").back() == 1);
+            CHECK(h.output("quantized").back() == doctest::Approx((key - 60) / 12.0));
+        }
+}

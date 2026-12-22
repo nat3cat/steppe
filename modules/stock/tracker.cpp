@@ -45,7 +45,8 @@ struct Tracker : Module {
     Array<double, 350> match;
     int stride = 1, skip = 0, pos = 0, until = 0;
     double rate = 0, target = 0, smooth = 0, quality = 0, loudness = 0;
-    int key = 60;
+    int key = 60, trackedSamples = 0;
+    double lastPeriod = 0;
     bool open = false, gap = false;
     Pulse onset;
     Shared<double> detected, strength;
@@ -77,8 +78,76 @@ struct Tracker : Module {
         }
         return total;
     }
+    // A fading note and a fresh one can repeat together at a much lower
+    // pitch. Measure how much of that proposed fundamental actually sounds.
+    // This is one Goertzel bin on a triangular window of the same samples.
+    double fractionAt(double period, int n) {
+        const double c = 2.0 * cos(2.0 * pi / period);
+        double a = 0, b = 0, power = 0;
+        for (int k = 0; k < n; ++k) {
+            const double weight = 1.0 - abs((2.0 * k + 1.0 - n) / n);
+            const double x = ring[(pos - n + k + 1024) & 1023];
+            power += weight * x * x;
+            const double y = weight * x + c * a - b;
+            b = a;
+            a = y;
+        }
+        return 4.0 * (a * a + b * b - c * a * b) / (n * max(power, 1e-15));
+    }
+    // Look one sample either side. The first peak can be skewed enough
+    // that rounding its double lands just off the next maximum.
+    int nearPeak(double lag, int last) {
+        int k = roundToInt(lag);
+        if (match[k - 1] > match[k])
+            --k;
+        else if (match[k + 1] > match[k])
+            ++k;
+        if (k > last || match[k - 1] >= match[k] || match[k + 1] > match[k]) return 0;
+        return k;
+    }
+    double resolvePeriod(double period, double height, int n, double longest) {
+        // A strong second harmonic can mask a real bass note. Require
+        // both a nearly perfect repeat and energy at the octave below.
+        if (height < 0.98 && 2.0 * period <= longest) {
+            const int k = nearPeak(2.0 * period, ceilToInt(longest));
+            if (k > 0 && score(k) > 0.99) {
+                const double lower = refine(k);
+                if (lower <= longest && fractionAt(lower, n) >= 0.007) return lower;
+            }
+        }
+        // Let a new attack fill the window before using pitch history.
+        // Keep a precise repeat (even a missing fundamental) unless a
+        // much shorter period continues the line we were tracking.
+        const bool steady = height > 0.99;
+        const bool drop = period > 1.6 * lastPeriod;
+        if (trackedSamples < n || (steady && !drop)) return period;
+        // A leap to a pair of nearly pure second and third harmonics
+        // still has a clear missing fundamental.
+        if (steady && fractionAt(period / 2, n) + fractionAt(period / 3, n) > 0.97) return period;
+        for (int d = 2; d <= 6; ++d) {
+            const double expected = period / d;
+            if (expected < rate / 1550.0 - 0.5) break;
+            const int k = nearPeak(expected, ceilToInt(period));
+            if (k == 0 || match[k] < 0.5 * quality) continue;
+            const double shorter = refine(k);
+            if (shorter < rate / 1550.0 || abs(shorter - expected) > 0.04 * expected ||
+                score(k) < 0.55 * quality)
+                continue;
+            if (steady && (shorter < lastPeriod / 1.6 || shorter > 1.6 * lastPeriod)) continue;
+            // The shorter period must explain at least four percent of
+            // the energy, the shared root less than a tenth of that.
+            if (fractionAt(shorter, n) < 0.04) continue;
+            if (fractionAt(period, n) >= 0.004) return period;
+            return shorter;
+        }
+        // Leave the gate closed during an unsupported downward jump.
+        // Misses spend the pitch history in at most one window.
+        if (drop && fractionAt(period, n) < 0.004) return 0.0;
+        return period;
+    }
     void analyse(int i) {
-        const int last = ceilToInt(rate / low.at(i, 0)) + 1;
+        const double longest = rate / low.at(i, 0);
+        const int last = ceilToInt(longest) + 1;
         const int n = max(100, ceilToInt(last * 2.2));
         correlation.clear();
         double sum = 0;
@@ -91,6 +160,7 @@ struct Tracker : Module {
         const double level = sqrt(sum / n);
         quality = 0.0;
         if (level < dbToGain(threshold.at(i, 0))) {
+            trackedSamples = 0;
             open = false;
             return;
         }
@@ -113,15 +183,21 @@ struct Tracker : Module {
             open = false;
             return;
         }
-        double period = 0.0;
+        double period = 0.0, height = 0.0;
         for (int k = first; k <= last; ++k) {
-            if (match[k] > match[k - 1] && match[k] >= match[k + 1] && match[k] >= quality * 0.52 &&
-                score(k) >= quality * 0.94) {
+            if (match[k] <= match[k - 1] || match[k] < match[k + 1] || match[k] < quality * 0.52)
+                continue;
+            height = score(k);
+            if (height >= quality * 0.94) {
                 period = refine(k);
                 break;
             }
         }
-        if (period < rate / 1550.0 || period > rate / low.at(i, 0) + 0.1) {
+        if (period >= rate / 1550.0 && period <= longest + 0.1)
+            period = resolvePeriod(period, height, n, longest);
+        else
+            period = 0.0;
+        if (period == 0.0) {
             open = false;
             return;
         }
@@ -137,6 +213,8 @@ struct Tracker : Module {
             const double candidate = refine(best) / cycles;
             if (abs(candidate - period) * cycles < 0.7) period = candidate;
         }
+        lastPeriod = period;
+        trackedSamples = min(2 * n, trackedSamples + until);
         const double midi = ftom(rate / period);
         target = (midi - 60.0) / 12.0;
         if (!open || abs(midi - key) > 0.59) {
@@ -168,6 +246,7 @@ struct Tracker : Module {
                 if (--until <= 0) {
                     until = roundToInt(0.006 * rate);
                     analyse(i);
+                    if (!open) trackedSamples = max(0, trackedSamples - until);
                 }
             }
             const double ms = glide.at(i, 0);
