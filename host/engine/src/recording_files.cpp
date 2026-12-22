@@ -412,10 +412,10 @@ Result<MidiCapture> readJournal(const std::filesystem::path& file,
         at = end + 1;
         return line;
     };
-    if (torn) *torn = false;
     MidiCapture c;
     JournalFormat format{.audio = audio};
     const auto first = next();
+    if (torn) *torn = !first;
     if (!first) return journalError(file, "/0", "the journal has no header");
     const auto header = json::parse(*first);
     SUPPLE_TRY(readHeader(file, header ? *header : json::Value(), format, c));
@@ -452,6 +452,18 @@ Result<RecordingInfo> readAudioJournal(const std::filesystem::path& wav,
         if (frame < c.audioFrames) info.segments.push_back({frame, run.timeline});
     }
     return info;
+}
+
+Result<RecordingInfo> readPlacement(const std::filesystem::path& wav,
+                                    const std::filesystem::path& root) {
+    std::error_code ec;
+    const auto there = std::filesystem::symlink_status(audioJournalPath(wav), ec).type();
+    if (there == std::filesystem::file_type::not_found) return readSidecar(wav, root);
+    bool torn = false;
+    auto journal = readAudioJournal(wav, root, &torn);
+    if (journal || !torn) return journal;
+    auto side = readSidecar(wav, root);
+    return side && side->frames ? std::move(side) : std::move(journal);
 }
 
 std::uint32_t recordedChannels(const RecordTarget& target) {

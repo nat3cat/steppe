@@ -51,8 +51,8 @@ struct RecordingErrorTestAccess {
     static void passes(Engine& engine) { passes(EngineTestAccess::recorder(engine)); }
     struct WriterStall {
         detail::Recorder* recorder = nullptr;
-        explicit WriterStall(Engine& engine) : recorder(&EngineTestAccess::recorder(engine)) {
-            REQUIRE(recorder);
+        explicit WriterStall(Engine& engine) : WriterStall(EngineTestAccess::recorder(engine)) {}
+        explicit WriterStall(detail::Recorder& stalled) : recorder(&stalled) {
             recorder->writerStalled_.store(true, std::memory_order_release);
             while (!recorder->writerStallAck_.load(std::memory_order_acquire))
                 recorder->writerStallAck_.wait(false);
@@ -68,9 +68,12 @@ struct RecordingErrorTestAccess {
         ~WriterStall() { resume(); }
     };
     static void failNextAudioWrite(Engine& engine, audio::WavStreamWriterTestAccess::Fault& fault) {
-        WriterStall stall(engine);
-        audio::WavStreamWriterTestAccess::inject(
-            EngineTestAccess::recorder(engine).tracks_[0]->writer, fault);
+        failNextAudioWrite(EngineTestAccess::recorder(engine), fault);
+    }
+    static void failNextAudioWrite(detail::Recorder& recorder,
+                                   audio::WavStreamWriterTestAccess::Fault& fault) {
+        WriterStall stall(recorder);
+        audio::WavStreamWriterTestAccess::inject(recorder.tracks_[0]->writer, fault);
     }
     static void awaitError(Engine& engine) {
         auto& pending = EngineTestAccess::recorder(engine).tracks_[0]->errorPending;
@@ -947,6 +950,52 @@ TEST_CASE("audio crash recovery trusts journal runs and progress instead of flat
     auto again = requireValue(reopened->recover({}, std::nullopt));
     REQUIRE(again.size() == 1);
     CHECK(again.front().takes.size() == 4);
+}
+
+TEST_CASE_FIXTURE(AppRig, "a recording whose first audio write failed comes back by its sidecar") {
+    run("track.add", R"({"name":"Vocal"})");
+    REQUIRE(app->save(root.path / "song.json"));
+    const fs::path wav = app->recordDir() / "Vocal-1.wav";
+    {
+        // The disk is full after 26 frames and a half, before anything is journaled.
+        audio::WavStreamWriterTestAccess::Fault full{.bytes = 106};
+        detail::Recorder recorder({{model::Id{model::Kind::Track, 1}, {0}, wav, {}}}, 48000, 0);
+        REQUIRE(recorder.open());
+        RecordingErrorTestAccess::failNextAudioWrite(recorder, full);
+        std::array<float, 64> samples;
+        samples.fill(.25f);
+        const float* input[]{samples.data()};
+        recorder.capture(input, 1, 64, 4800);
+        const auto takes = recorder.finish();
+        REQUIRE(takes.size() == 1);
+        REQUIRE(takes[0].frames == 26);
+    }
+    REQUIRE(fs::file_size(detail::audioJournalPath(wav)) == 0);
+    SUBCASE("the recording ended: its frames are in the sidecar") {
+        REQUIRE(app->recoverable().size() == 1);
+        const auto recovered = requireValue(app->recover({}, std::nullopt));
+        REQUIRE(recovered.size() == 1);
+        CHECK(recovered[0].seconds == doctest::Approx(26. / 48000));
+        const model::Session s = app->head();
+        REQUIRE(s.items.size() == 1);
+        CHECK(s.items.begin()->value->position == doctest::Approx(0.2));  // beats: 0.1 s
+    }
+    SUBCASE("it did not end: nothing says how many frames to trust") {
+        auto side = requireValue(detail::readSidecar(wav));
+        side.frames.reset();
+        REQUIRE(detail::writeSidecar(wav, side));
+        std::vector<RecordingWarning> warnings;
+        CHECK(app->recoverable(&warnings).empty());
+        REQUIRE(warnings.size() == 1);
+        CHECK(warnings[0].code == "record.journal");
+    }
+    SUBCASE("a journal that has a header is believed, whatever the sidecar says") {
+        REQUIRE(writeFileAtomic(detail::audioJournalPath(wav), "damaged\n"));
+        std::vector<RecordingWarning> warnings;
+        CHECK(app->recoverable(&warnings).empty());
+        REQUIRE(warnings.size() == 1);
+        CHECK(warnings[0].code == "record.journal");
+    }
 }
 
 TEST_CASE("audio recording publishes an append-only placement journal on its writer") {

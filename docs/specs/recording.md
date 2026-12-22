@@ -162,6 +162,8 @@ journals with at least one event. `project.recover` puts them back as one undo s
 item. Autosaves and the folders of unsaved projects are the [session model's](session-model.md#autosaves-and-unsaved-projects).
 
 - Placement uses the last complete line of progress, not the length of the file. Frames past it stay in the file.
+- The journal is believed before the sidecar, and one that doesn't read isn't passed over. It is empty when the first
+  write of audio failed. Then the sidecar counts, if the recording got to its end and noted its frames there.
 - A take whose sidecar or journal doesn't read is skipped with a warning; the others come back.
 - **Recovery reads only regular files inside the project's folder.** A link out of it, a pipe or a device is refused
   without being opened. An autosave may come from anywhere, and what it names must not make the program write there.

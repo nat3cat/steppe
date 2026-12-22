@@ -88,7 +88,7 @@ Result<RecordingInfo> readAudioJournal(const std::filesystem::path& wav,
 // Reads one, only inside `root` (media_files.h). A torn last line (the
 // write a crash interrupted) is left out and `torn` set; so is everything
 // from the first line that does not read. record.journal when the header
-// does not read.
+// does not read, with `torn` set when it was never written whole.
 Result<MidiCapture> readMidiJournal(const std::filesystem::path& file,
                                     const std::filesystem::path& root, bool* torn = nullptr);
 
@@ -154,6 +154,13 @@ Status writeSidecar(const std::filesystem::path& wav, const RecordingInfo& info)
 // (recover.outside otherwise; media_files.h).
 Result<RecordingInfo> readSidecar(const std::filesystem::path& wav,
                                   const std::filesystem::path& root = {});
+
+// Where the audio of `wav` belongs, by its journal while that is there: one that
+// cannot be read is never passed over for the sidecar, which may know fewer runs.
+// But a journal is empty when the first write of audio failed, and then the
+// sidecar counts, if the recording ended and left the frames there are in it.
+Result<RecordingInfo> readPlacement(const std::filesystem::path& wav,
+                                    const std::filesystem::path& root);
 
 // Why no second recording starts.
 Error alreadyRecording();

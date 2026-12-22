@@ -92,8 +92,7 @@ RecordingCheck checkRecording(const model::Session& s, const fs::path& rec, cons
     // `root`): a link to placement metadata elsewhere is not followed.
     const auto journal = detail::audioJournalPath(f);
     const bool journalPresent = fs::symlink_status(journal, ec).type() != fs::file_type::not_found;
-    auto side = journalPresent ? detail::readAudioJournal(f, rec) : detail::readSidecar(f, rec);
-    // A journal is authoritative while present: never flatten an unreadable one.
+    auto side = detail::readPlacement(f, rec);
     if (!side) {
         if (journalPresent || fs::exists(detail::sidecarPath(f), ec)) {
             Error e = std::move(side).error();
@@ -152,7 +151,7 @@ std::int64_t leftoverRecordings(const fs::path& folder, const fs::path& rec,
         if (used.count(("rec" / f.filename()).generic_string())) continue;
         const auto journal = detail::audioJournalPath(f);
         if (fs::symlink_status(journal, ec).type() != fs::file_type::not_found) {
-            auto side = detail::readAudioJournal(f, rec);
+            auto side = detail::readPlacement(f, rec);
             auto wav = audio::inspectWavStream(f);
             if (side && side->frames && *side->frames > 0 && wav && wav->fileFrames > 0) ++n;
             continue;
