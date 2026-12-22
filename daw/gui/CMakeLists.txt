@@ -80,6 +80,7 @@ target_include_directories(gui-actions PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/action
 # editors follow.
 supple_add_library(gui-views SOURCES
   views/src/arrange.cpp
+  views/src/arrange_launcher.cpp
   views/src/chord_field.cpp
   views/src/comp_view.cpp
   views/src/drag_automation.cpp
