@@ -39,6 +39,31 @@ std::vector<fs::path> autosavesIn(const fs::path& folder) {
     return out;
 }
 
+fs::path autosaveFolder(const fs::path& project) {
+    return project.parent_path() / (project.filename().string() + "-data");
+}
+
+bool isNewer(const fs::path& autosave, const SavedFile& than) {
+    if (than.through)
+        return autosaveIndex(autosave.filename().string()).value_or(0) > *than.through;
+    std::error_code ec;
+    const auto time = fs::last_write_time(autosave, ec);
+    return !ec && time > than.time;
+}
+
+std::vector<fs::path> autosavesAfter(const fs::path& project,
+                                     std::optional<std::uint64_t> through) {
+    SavedFile file{through, {}};
+    std::error_code ec;
+    if (!through) file.time = fs::last_write_time(project, ec);
+    if (ec) return {};
+    auto out = autosavesIn(autosaveFolder(project));
+    std::erase_if(out, [&](const fs::path& autosave) {
+        return !fs::is_regular_file(fs::symlink_status(autosave, ec)) || !isNewer(autosave, file);
+    });
+    return out;
+}
+
 std::optional<ReadAutosave> firstReadable(
     const fs::path& folder, const std::vector<fs::path>& files,
     const std::function<void(const fs::path&, const Error&, const std::string*)>& unreadable) {

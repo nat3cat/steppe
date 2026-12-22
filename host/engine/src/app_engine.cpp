@@ -118,7 +118,7 @@ void EngineApp::tick() {
     checkFailures();  // reaches subscribers without a client asking
     host_.followDevice();
     if (!history_.open()) captureFxStates(std::exchange(pendingDirtyStates_, {}));
-    maybeAutosave();
+    if (const auto due = autosaveDueMs(); due && *due <= serviceClockMs()) autosave();
     if (commands_) commands_->flushJobEvents();
     // What the tick emitted (fx.failed, engine.restarting, …) reaches scripts
     // now, not after some later command.
@@ -177,8 +177,7 @@ std::optional<std::uint64_t> EngineApp::nextServiceDelayMs() const {
         const auto ms = deadline <= now ? 0 : deadline - now;
         if (!delay || ms < *delay) delay = ms;
     };
-    if (!autosaveDir().empty() && versions().heads() != autosaveHeads_)
-        at(autosaveMs_ + kAutosaveIntervalMs);
+    if (const auto due = autosaveDueMs()) at(*due);
     if (const auto retry = host_.nextRetry()) at(*retry);
     if (!history_.open())
         if (const auto due = learn_->nextCommitMs()) at(*due);
@@ -195,21 +194,6 @@ std::optional<std::chrono::steady_clock::time_point> EngineApp::nextServiceDeadl
     const auto delay = nextServiceDelayMs();
     if (!delay) return {};
     return std::chrono::steady_clock::now() + std::chrono::milliseconds(*delay);
-}
-
-void EngineApp::maybeAutosave() {
-    if (autosaveDir().empty()) return;
-    const std::uint64_t now = serviceClockMs();
-    if (!autosaveMarked_) {
-        autosaveMarked_ = true;
-        autosaveMs_ = now;
-        autosaveHeads_ = versions().heads();
-        return;
-    }
-    // Autosave when the project (any branch) changed and an interval passed
-    // since the last one.
-    if (versions().heads() == autosaveHeads_ || now < autosaveMs_ + kAutosaveIntervalMs) return;
-    autosave();
 }
 
 EngineStatus EngineApp::engineStatus() {

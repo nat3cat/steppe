@@ -509,14 +509,11 @@ class EngineApp : public cmd::Host,
     // A parameter's name for people: the semantic name, or the plug-in's.
     std::string paramName(model::Id fx, const std::string& param);
 
-    // Where autosaves go, next to the project file (<file>-data); empty when
-    // the project has no file yet.
+    // Where autosaves go: next to the project file (<file>-data), or an unsaved project's own
+    // folder (empty without one).
     std::filesystem::path autosaveDir() const;
     // The newest autosave of the project file `project` that is newer than the
     // file itself, or empty. project.open reports it instead of loading it.
-    // Newer: numbered above the file's autosaved_through (the open project's
-    // file), or, for a file without one, written after it; the highest
-    // numbered of those.
     std::filesystem::path newerAutosave(const std::filesystem::path& project) const;
 
     // --- scripting ------------------------------------------------------------------
@@ -568,7 +565,6 @@ class EngineApp : public cmd::Host,
     // saved. Errors are emitted as engine.error.
     void autosave();
     Status writeAutosave();
-    void maybeAutosave();  // autosave() when the project changed and an interval passed
 
     // `prepare` runs once the new project is in place, before the engine
     // starts on it (a template's media copied into its folder).
@@ -729,10 +725,14 @@ class EngineApp : public cmd::Host,
     std::vector<std::pair<std::string, json::Value>> events_;
     std::uint64_t fixedClock_ = 0;
 
-    // Autosave: the branch heads last written and when.
-    bool autosaveMarked_ = false;
-    std::uint64_t autosaveMs_ = 0;
-    model::VersionStore::Heads autosaveHeads_;
+    // What the newest file of the project holds, its own or an autosave, and when it was written.
+    struct Written {
+        model::VersionStore::Heads heads;
+        std::uint64_t ms = 0;
+    };
+    Written written_;
+    // When the next autosave is due: none while there is nothing new to keep, or nowhere to.
+    std::optional<std::uint64_t> autosaveDueMs() const;
     // Where recovery may read and repair recordings: an unsaved project's
     // session folder; empty for a saved project (its file names its media).
     std::filesystem::path recoveryRoot() const;

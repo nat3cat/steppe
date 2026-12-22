@@ -20,39 +20,19 @@ namespace fs = std::filesystem;
 using model::Id;
 
 fs::path EngineApp::autosaveDir() const {
-    if (file_.path.empty()) return scratchSession_->folder();  // an unsaved project's (ADR-0078)
-    return file_.path.parent_path() / (file_.path.filename().string() + "-data");
+    return file_.path.empty() ? scratchSession_->folder() : autosaveFolder(file_.path);
 }
 
 fs::path EngineApp::newerAutosave(const fs::path& project) const {
     if (project.empty()) return {};
-    std::error_code ec;
-    const fs::path dir = project.parent_path() / (project.filename().string() + "-data");
-    if (!fs::is_directory(dir, ec)) return {};
-    // The open project's file says which autosaves it holds; another file,
-    // or one written before 2.15, goes by file time.
-    const std::optional<std::uint64_t> through =
-        project == file_.path ? file_.through : std::nullopt;
-    fs::file_time_type written{};
-    if (!through) {
-        written = fs::last_write_time(project, ec);
-        if (ec) return {};
-    }
-    fs::path best;
-    std::uint64_t bestIndex = 0;
-    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-        const fs::path& candidate = it->path();
-        const auto index = autosaveIndex(candidate.filename().string());
-        if (!index || *index <= bestIndex) continue;
-        std::error_code fileError;
-        if (!fs::is_regular_file(fs::symlink_status(candidate, fileError))) continue;
-        if (through ? *index <= *through
-                    : fs::last_write_time(candidate, fileError) <= written || fileError)
-            continue;
-        best = candidate;
-        bestIndex = *index;
-    }
-    return best;
+    const auto newer =
+        autosavesAfter(project, project == file_.path ? file_.through : std::nullopt);
+    return newer.empty() ? fs::path() : newer.front();
+}
+
+std::optional<std::uint64_t> EngineApp::autosaveDueMs() const {
+    if (autosaveDir().empty() || versions().heads() == written_.heads) return std::nullopt;
+    return written_.ms + kAutosaveIntervalMs;
 }
 
 bool EngineApp::captureFxState(model::Id id, Error* failure) {
@@ -110,13 +90,12 @@ void EngineApp::captureFxStates(const std::vector<model::Id>& fx,
 
 void EngineApp::autosave() {
     const Status written = writeAutosave();
-    autosaveMs_ = serviceClockMs();  // after a failure too: the next try waits an interval
+    written_.ms = serviceClockMs();  // after a failure too: the next try waits an interval
     if (!written) {
         emit("engine.error", json::Value(written.error().toString()));
         return;
     }
-    autosaveHeads_ = versions().heads();
-    autosaveMarked_ = true;
+    written_.heads = versions().heads();
 }
 
 Status EngineApp::writeAutosave() {

@@ -107,9 +107,7 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
     if (std::error_code ec; !file_.path.empty())
         if (const auto time = fs::last_write_time(file_.path, ec); !ec)
             file_.opened = {file_.path, time, std::nullopt};
-    autosaveMarked_ = !autosaveDir().empty();
-    autosaveMs_ = serviceClockMs();
-    autosaveHeads_ = file_.heads;
+    written_ = {file_.heads, serviceClockMs()};
     const Status prepared = prepare ? prepare() : Status{};
     if (file_.path.empty()) scratchSession_->hold();  // an unsaved project's folder is this run's
     const Status playing = host_.resume();
@@ -207,7 +205,7 @@ Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warn
     std::uint64_t through = 0;
     {
         std::error_code ec;
-        const fs::path data = path.parent_path() / (path.filename().string() + "-data");
+        const fs::path data = autosaveFolder(path);
         for (fs::directory_iterator it(data, ec), end; !ec && it != end; it.increment(ec))
             if (const auto n = autosaveIndex(it->path().filename().string()))
                 through = std::max(through, *n);
@@ -317,10 +315,8 @@ Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warn
     if (fromScratch)
         scratchSession_->release();  // its media moved; its autosaves are older than the file
     if (fromScratch && engine()) headChanged();  // plays the media from where they are now
-    autosaveMarked_ = true;                      // the file itself is the newest copy
-    autosaveMs_ = serviceClockMs();
-    autosaveHeads_ = versions().heads();
-    file_.heads = autosaveHeads_;
+    file_.heads = versions().heads();
+    written_ = {file_.heads, serviceClockMs()};
     return okStatus();
 }
 

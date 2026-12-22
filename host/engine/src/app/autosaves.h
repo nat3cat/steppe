@@ -18,6 +18,20 @@ namespace supple::engine {
 std::optional<std::uint64_t> autosaveIndex(std::string_view name);
 // The numbered autosaves in `folder`, newest first.
 std::vector<std::filesystem::path> autosavesIn(const std::filesystem::path& folder);
+// Where the autosaves of the project file `project` are: <file>-data beside it.
+std::filesystem::path autosaveFolder(const std::filesystem::path& project);
+
+// A project file as an autosave is compared with it. An autosave is newer when it is numbered above
+// the file's autosaved_through; for a file without one (before 2.15), when it was written after.
+struct SavedFile {
+    std::optional<std::uint64_t> through;
+    std::filesystem::file_time_type time;
+};
+bool isNewer(const std::filesystem::path& autosave, const SavedFile& than);
+// The autosaves of `project` newer than the file as it is now, whose autosaved_through is
+// `through`, newest first.
+std::vector<std::filesystem::path> autosavesAfter(const std::filesystem::path& project,
+                                                  std::optional<std::uint64_t> through);
 
 // An autosave and what it holds.
 struct ReadAutosave {

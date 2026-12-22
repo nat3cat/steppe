@@ -193,50 +193,30 @@ Error noAutosave() {
 
 Result<std::vector<fs::path>> EngineApp::autosaveCandidates(const std::string& name) const {
     if (file_.path.empty()) return noAutosave();
+    if (name.empty()) return autosavesAfter(file_.path, file_.through);
+    // A named one is the one that was offered: it must be newer than the file as this project was
+    // opened, so a save since (the question before opening it offers Save) does not make it
+    // unopenable, and a name offered for another project opens nothing older in this one.
     std::error_code ec;
-    // Newer than the file: numbered above its autosaved_through, or, for a
-    // file without one (before 2.15), written after it.
-    fs::file_time_type written{};
-    if (!file_.through) {
-        written = fs::last_write_time(file_.path, ec);
-        if (ec) return noAutosave();
-    }
-    auto newer = [&](const fs::path& file, std::optional<std::uint64_t> through,
-                     fs::file_time_type time) {
-        if (through) return autosaveIndex(file.filename().string()).value_or(0) > *through;
-        std::error_code timeError;
-        const auto t = fs::last_write_time(file, timeError);
-        return !timeError && t > time;
-    };
-    const fs::path folder = autosaveDir();
-    // A named one is the one that was offered: it must be newer than the
-    // file as this project was opened, so a save since (the question before
-    // opening it offers Save) does not make it unopenable, and a name offered
-    // for another project opens nothing older in this one.
-    std::vector<fs::path> candidates;
-    if (!name.empty()) {
-        const fs::path file = folder / name;
-        if (!autosaveIndex(name) || fs::path(name).filename() != fs::path(name) ||
-            !fs::is_regular_file(fs::symlink_status(file, ec)))
-            return Error("recover.no_autosave", name + " is not an autosave of this project",
-                         "/autosave_file",
-                         "omit autosave_file to open the newest autosave newer than the file");
-        const bool asOpened = file_.opened && file_.opened->path == file_.path;
-        const auto openedThrough = asOpened ? file_.opened->through : file_.through;
-        const auto openedTime = asOpened ? file_.opened->time : written;
-        if (!newer(file, openedThrough, openedTime))
-            return Error(
-                "recover.no_autosave",
-                name + " is not newer than " + file_.path.filename().string() + " as it was opened",
-                "/autosave_file",
-                "open the project as saved, or omit autosave_file to open the newest "
-                "autosave newer than the file");
-        candidates.push_back(file);
-    } else {
-        for (const fs::path& file : autosavesIn(folder))  // newest first
-            if (newer(file, file_.through, written)) candidates.push_back(file);
-    }
-    return candidates;
+    const fs::path file = autosaveDir() / name;
+    if (!autosaveIndex(name) || fs::path(name).filename() != fs::path(name) ||
+        !fs::is_regular_file(fs::symlink_status(file, ec)))
+        return Error("recover.no_autosave", name + " is not an autosave of this project",
+                     "/autosave_file",
+                     "omit autosave_file to open the newest autosave newer than the file");
+    SavedFile opened{file_.through, {}};
+    if (file_.opened && file_.opened->path == file_.path)
+        opened = {file_.opened->through, file_.opened->time};
+    else if (!opened.through)
+        opened.time = fs::last_write_time(file_.path, ec);
+    if (ec || !isNewer(file, opened))
+        return Error(
+            "recover.no_autosave",
+            name + " is not newer than " + file_.path.filename().string() + " as it was opened",
+            "/autosave_file",
+            "open the project as saved, or omit autosave_file to open the newest "
+            "autosave newer than the file");
+    return std::vector{file};
 }
 
 EngineApp::RecoveredAutosave EngineApp::readForRecovery(const fs::path& folder,
