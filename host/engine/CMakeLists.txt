@@ -132,6 +132,7 @@ supple_add_library(engine
     src/recording.cpp
     src/render_chain.cpp
     src/render_commands.cpp
+    src/render_host.cpp
     src/render_performance.cpp
     src/render_settings.cpp
     src/route_commands.cpp
