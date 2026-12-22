@@ -50,7 +50,7 @@ using Steinberg::kResultTrue;
 inline constexpr std::size_t kMaxEvents = 2048;
 inline constexpr std::size_t kMaxParams = 256;
 // The SDK's ParameterChanges grows vectors during addPoint. These bounded
-// queues allocate once at construction, before any audio-thread call.
+// queues allocate when they are made, on the main thread while nothing processes.
 class FixedQueue : public Steinberg::U::Implements<Steinberg::U::Directly<vst::IParamValueQueue>> {
   public:
     FixedQueue() { points.reserve(kMaxEvents); }
@@ -85,11 +85,14 @@ class FixedQueue : public Steinberg::U::Implements<Steinberg::U::Directly<vst::I
 class FixedChanges
     : public Steinberg::U::Implements<Steinberg::U::Directly<vst::IParameterChanges>> {
   public:
+    // Has a queue for each of `count` parameters, or as many as it ever has. Main thread, while
+    // nothing processes.
     void prepare(std::size_t count) {
-        queues_.reserve(std::min(count, kMaxParams));
-        for (std::size_t i = 0; i < std::min(count, kMaxParams); ++i)
-            queues_.push_back(Steinberg::owned(new FixedQueue));
+        count = std::min(count, kMaxParams);
+        queues_.reserve(count);
+        while (queues_.size() < count) queues_.push_back(Steinberg::owned(new FixedQueue));
     }
+    bool prepared(std::size_t count) const { return queues_.size() >= std::min(count, kMaxParams); }
     void clear() { used_ = 0; }
     Steinberg::int32 PLUGIN_API getParameterCount() override { return used_; }
     vst::IParamValueQueue* PLUGIN_API getParameterData(Steinberg::int32 i) override {
@@ -384,6 +387,12 @@ struct Vst3Backend::State {
     std::atomic<bool> latencyChanged{false};
     std::uint32_t rescanFlags = 0;  // main thread: CLAP_PARAM_RESCAN_* to report
     void readParameters();
+    // A queue for each parameter there is now: a plug-in may add some after it was made. Main
+    // thread, while nothing processes.
+    void prepareChanges() {
+        for (auto* c : {&inputChanges, &outputChanges})
+            c->prepare(std::max<std::size_t>(1, parameters.size()));
+    }
 };
 
 }  // namespace supple::host

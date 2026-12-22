@@ -57,6 +57,9 @@ constexpr double kTau = 6.28318530717958647692;
 std::atomic<int> gControllerCallsOffThread{0};
 std::atomic<int> gLayoutMode{0};
 std::atomic<bool> gUnterminatedText{false};
+// The parameters that Presets adds at once: more than a host has queues for.
+constexpr int32 kSlots = 300;
+constexpr ParamID kFirstSlot = 100;
 // The component handler of an instance made while `gKeepHandler`: kept after the
 // instance has gone, as some plug-ins do.
 bool gKeepHandler = false;
@@ -199,9 +202,10 @@ class Fixture final : public SingleComponentEffect {
     // moves Level to v (performEdit: within a grab, or alone).
     // Presets: a gain whose hidden "Action" (id 2) stands for its editor. 0.25
     // loads a preset (gain 0.9, announced as kParamValuesChanged alone), 0.5
-    // renames the gain "Drive" and adds "Tone" (id 3, kParamTitlesChanged), 0.75
-    // marks its project changed through IComponentHandler2, 1 asks to be reloaded.
-    // A state it is given is announced like a preset.
+    // renames the gain "Drive" and adds "Tone" (id 3, kParamTitlesChanged), 0.625
+    // adds kSlots more (ids from kFirstSlot, kParamTitlesChanged), 0.75 marks its
+    // project changed through IComponentHandler2, 1 asks to be reloaded. A state it
+    // is given is announced like a preset.
     enum Kind {
         Gain,
         Sine,
@@ -503,6 +507,11 @@ class Fixture final : public SingleComponentEffect {
         } else if (value == 0.5) {
             UString(parameters.getParameter(1)->getInfo().title, 128).assign(STR16("Drive"));
             parameters.addParameter(STR16("Tone"), nullptr, 0, 0.5, ParameterInfo::kCanAutomate, 3);
+            componentHandler->restartComponent(kParamTitlesChanged);
+        } else if (value == 0.625) {
+            for (int32 i = 0; i < kSlots; ++i)
+                parameters.addParameter(STR16("Slot"), nullptr, 0, 0, ParameterInfo::kCanAutomate,
+                                        static_cast<int32>(kFirstSlot) + i);
             componentHandler->restartComponent(kParamTitlesChanged);
         } else if (value == 0.75) {
             FUnknownPtr<IComponentHandler2> handler(componentHandler);

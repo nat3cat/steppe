@@ -936,6 +936,71 @@ TEST_CASE("a VST3 that renames or adds parameters has its list read again") {
     CHECK(made->setParam(3, 0.25));
 }
 
+TEST_CASE("a VST3 that adds parameters has every change to them delivered") {
+    auto made = create(findVst3("Test VST3 Presets"));
+    auto& instance = *made;
+    Buffers buffer(64);
+    // A block with a change for each of its three parameters, one more than it was made with.
+    const auto dropped = [&] {
+        std::vector<Event> events;
+        for (const std::uint32_t id : {2u, 3u, 1u})
+            events.push_back({.kind = Event::Kind::Param, .paramId = id, .value = 0.1});
+        REQUIRE(instance.process(buffer.block(64, events)));
+        return instance.takeNotifications().droppedEvents;
+    };
+    SUBCASE("added before it is activated") {
+        REQUIRE(instance.setParam(2, 0.5));
+        CHECK(instance.serviceMainThread());
+        // An inactive one takes them with the state that is saved.
+        REQUIRE(instance.setParam(3, 0.25));
+        REQUIRE(instance.setParam(1, 0.2));
+        const auto state = requireValue(instance.saveState());
+        double level = 0;
+        REQUIRE(state.size() >= 16 + sizeof(level));
+        std::memcpy(&level, state.data() + 16, sizeof(level));
+        CHECK(level == doctest::Approx(0.2));
+        activateAndStart(instance);
+        CHECK(dropped() == 0);
+    }
+    SUBCASE("added while it is active") {
+        REQUIRE(instance.activate(48000, 1, 64));
+        REQUIRE(instance.setParam(2, 0.5));
+        CHECK(instance.serviceMainThread());  // activated again at once
+        CHECK_FALSE(instance.restartPending());
+        REQUIRE(instance.startProcessing());
+        CHECK(dropped() == 0);
+    }
+    SUBCASE("added while it processes") {
+        activateAndStart(instance);
+        REQUIRE(instance.setParam(2, 0.5));
+        CHECK(instance.serviceMainThread());
+        CHECK(instance.restartPending());  // the engine takes it off its executors for this
+        instance.stopProcessing();
+        CHECK(instance.serviceMainThread());
+        CHECK_FALSE(instance.restartPending());
+        REQUIRE(instance.startProcessing());
+        CHECK(dropped() == 0);
+    }
+    stopAndDeactivate(instance);
+}
+
+TEST_CASE("an inactive VST3 is saved with every value it was given, however many") {
+    auto made = create(findVst3("Test VST3 Presets"));
+    REQUIRE(made->setParam(2, 0.625));
+    CHECK(made->serviceMainThread());
+    const auto params = made->params();
+    REQUIRE(params.size() > 256);  // more than one call to the plug-in carries
+    for (const auto& p : params)
+        if (p.id >= 100) REQUIRE(made->setParam(p.id, 0.5));
+    REQUIRE(made->setParam(1, 0.2));  // the last, and the one its state holds
+    const auto state = made->saveState();
+    REQUIRE_MESSAGE(state, state.error().message);
+    double level = 0;
+    REQUIRE(state->size() >= 16 + sizeof(level));
+    std::memcpy(&level, state->data() + 16, sizeof(level));
+    CHECK(level == doctest::Approx(0.2));
+}
+
 TEST_CASE("a VST3 that announces the state it was given has not been edited") {
     auto made = create(findVst3("Test VST3 Presets"));
     const auto state = requireValue(made->saveState());

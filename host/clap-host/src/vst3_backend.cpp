@@ -170,8 +170,6 @@ Result<std::unique_ptr<Vst3Backend>> Vst3Backend::create(const PluginInfo& info,
     self->ports_.acceptsNotes = s.component->getBusCount(vst::kEvent, vst::kInput) > 0;
     self->ports_.outputsNotes = s.component->getBusCount(vst::kEvent, vst::kOutput) > 0;
     s.readParameters();
-    s.inputChanges.prepare(std::max<std::size_t>(1, s.parameters.size()));
-    s.outputChanges.prepare(std::max<std::size_t>(1, s.parameters.size()));
     return self;
 }
 
@@ -277,6 +275,7 @@ Status Vst3Backend::activate(const Activation& how) {
     if (s.keyBus >= 0) s.component->activateBus(vst::kAudio, vst::kInput, s.keyBus, s.keyActive);
     s.keyPointers.assign(s.keyBus >= 0 ? s.inBusChannels[static_cast<std::size_t>(s.keyBus)] : 0,
                          nullptr);
+    s.prepareChanges();
     if (ports_.acceptsNotes) s.component->activateBus(vst::kEvent, vst::kInput, 0, true);
     if (ports_.outputsNotes) s.component->activateBus(vst::kEvent, vst::kOutput, 0, true);
     vst::ProcessSetup setup{vst::kRealtime, vst::kSample32,
@@ -365,20 +364,29 @@ static bool stateAccepted(Steinberg::tresult result) {
 Result<std::vector<std::uint8_t>> Vst3Backend::saveState() {
     auto& s = *state_;
     if (!s.active && !s.changes.pending().empty()) {
-        s.inputChanges.clear();
-        for (const auto& edit : s.changes.pending()) {
-            if (edit.kind == PendingEdits::Begin || edit.kind == PendingEdits::End) continue;
-            Steinberg::int32 queueIndex = 0, pointIndex = 0;
-            auto* queue = s.inputChanges.addParameterData(edit.id, queueIndex);
-            if (!queue || queue->addPoint(0, edit.value, pointIndex) != kResultOk)
-                return Error("host.state", "too many pending VST3 parameters to flush");
-        }
         vst::ProcessData data{};
         data.processMode = vst::kRealtime;
         data.symbolicSampleSize = vst::kSample32;
         data.inputParameterChanges = &s.inputChanges;
-        if (s.processor->process(data) != kResultOk)
-            return Error("host.state", "VST3 idle parameter flush failed");
+        s.prepareChanges();
+        s.inputChanges.clear();
+        const auto add = [&s](const PendingEdits::Change& edit) {
+            Steinberg::int32 queueIndex = 0, pointIndex = 0;
+            auto* queue = s.inputChanges.addParameterData(edit.id, queueIndex);
+            return queue && queue->addPoint(0, edit.value, pointIndex) == kResultOk;
+        };
+        const auto flush = [&] {
+            const bool taken = s.processor->process(data) == kResultOk;
+            s.inputChanges.clear();
+            return taken;
+        };
+        bool taken = true;
+        for (const auto& edit : s.changes.pending()) {
+            if (edit.kind == PendingEdits::Begin || edit.kind == PendingEdits::End) continue;
+            // More parameters than one call has queues for go in several.
+            if (!add(edit)) taken = taken && flush() && add(edit);
+        }
+        if (!taken || !flush()) return Error("host.state", "VST3 idle parameter flush failed");
         s.changes.barrier();
         s.handler->open.clear();
         s.endGestures();
@@ -462,6 +470,9 @@ bool Vst3Backend::service() {
     if (flags & vst::kParamTitlesChanged) {
         state_->readParameters();
         state_->rescanFlags |= CLAP_PARAM_RESCAN_INFO | CLAP_PARAM_RESCAN_TEXT;
+        // activate() makes the queues the new parameters need.
+        if (state_->active && !state_->inputChanges.prepared(state_->parameters.size()))
+            restart_ = true;
     }
     if (flags & (vst::kReloadComponent | vst::kIoChanged))
         log_.add(
