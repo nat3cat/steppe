@@ -7,10 +7,10 @@
 #include <cstdio>
 #include <tuple>
 
-#include "inspector.h"
 #include "render_words.h"
 #include "supple/json/get.h"
 #include "transport_bar.h"
+#include "typed_values.h"
 
 namespace supple::gui {
 namespace {
@@ -115,7 +115,7 @@ bool RenderPerformance::clipsHeld() const {
 void RenderPerformance::type(const std::string& id, const std::string& text) {
     typed_[id] = text;
     problems_.erase(id);
-    const auto beat = inspectorParseBars(text, *app_.head().timeMap);
+    const auto beat = parseBars(text, *app_.head().timeMap);
     if (!beat) {
         problems_[id] = (id == kStart ? "Start: " : "End: ") + beat.error().message;
         return;
@@ -218,7 +218,7 @@ std::string RenderPerformance::rangeLine() const {
     else if (!range_ && capture && capture->sampleRate > 0)
         run = {static_cast<double>(capture->capture.frames) / capture->sampleRate,
                wrapsLoop(*capture)};
-    return "Bars " + inspectorBarsText(first, tm) + " \u2013 " + inspectorBarsText(last, tm) +
+    return "Bars " + barsText(first, tm) + " \u2013 " + barsText(last, tm) +
            (run.looped ? ", looped" : "") + " \u00b7 " + timeText(std::max(0.0, run.seconds)) +
            (growing() ? " so far" : "");
 }

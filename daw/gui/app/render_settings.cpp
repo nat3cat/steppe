@@ -8,10 +8,10 @@
 #include <cstdio>
 #include <utility>
 
-#include "inspector.h"
 #include "supple/base/chars.h"
 #include "supple/json/get.h"
 #include "supple/json/write.h"
+#include "typed_values.h"
 
 namespace supple::gui {
 
@@ -275,7 +275,7 @@ bool RenderSettings::typePosition(const std::string& id, const std::string& text
     typed_[id] = text;
     json::Value beat;
     if (!text.empty()) {
-        const auto at = inspectorParseBars(text, *session.timeMap);
+        const auto at = parseBars(text, *session.timeMap);
         if (!at) {
             problems_[id] = label + at.error().message;
             return false;

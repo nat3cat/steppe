@@ -45,6 +45,7 @@
 #include "supple/ui/widgets.h"
 #include "supple/views/comp_view.h"
 #include "supple/views/envelope_lane.h"
+#include "typed_values.h"
 
 using namespace supple;
 using gui::test::ids;
@@ -644,39 +645,39 @@ TEST_CASE("inspector: a track's Modulation row lists its input chain's routes") 
 
 TEST_CASE("inspector: positions read and write as bar.beat.thousandths, in the bar's meter") {
     time::TimeMap four;  // 4/4 throughout
-    CHECK(gui::inspectorBarsText(0, four) == "1.1.000");
-    CHECK(gui::inspectorBarsText(9.5, four) == "3.2.500");
-    CHECK(gui::inspectorBarsText(3.9996, four) == "1.4.999");  // never a fourth digit
-    CHECK(*gui::inspectorParseBars("3", four) == 8);
-    CHECK(*gui::inspectorParseBars(" 3.2 ", four) == 9);
-    CHECK(*gui::inspectorParseBars("3.2.500", four) == 9.5);
+    CHECK(gui::barsText(0, four) == "1.1.000");
+    CHECK(gui::barsText(9.5, four) == "3.2.500");
+    CHECK(gui::barsText(3.9996, four) == "1.4.999");  // never a fourth digit
+    CHECK(*gui::parseBars("3", four) == 8);
+    CHECK(*gui::parseBars(" 3.2 ", four) == 9);
+    CHECK(*gui::parseBars("3.2.500", four) == 9.5);
     // The third part is a fraction of the beat, not a count of thousandths:
     // fewer digits mean the same as with zeros after them.
-    CHECK(*gui::inspectorParseBars("3.2.5", four) == 9.5);
-    CHECK(*gui::inspectorParseBars("3.2.50", four) == 9.5);
-    CHECK(*gui::inspectorParseBars("3.2.05", four) == doctest::Approx(9.05));
-    CHECK(*gui::inspectorParseBars("3.2.005", four) == doctest::Approx(9.005));
-    CHECK(*gui::inspectorParseBars("3.2.0", four) == 9.0);
+    CHECK(*gui::parseBars("3.2.5", four) == 9.5);
+    CHECK(*gui::parseBars("3.2.50", four) == 9.5);
+    CHECK(*gui::parseBars("3.2.05", four) == doctest::Approx(9.05));
+    CHECK(*gui::parseBars("3.2.005", four) == doctest::Approx(9.005));
+    CHECK(*gui::parseBars("3.2.0", four) == 9.0);
     for (const double beat : {0.0, 1.0, 7.25, 123.456})
-        CHECK(*gui::inspectorParseBars(gui::inspectorBarsText(beat, four), four) ==
+        CHECK(*gui::parseBars(gui::barsText(beat, four), four) ==
               doctest::Approx(beat).epsilon(1e-9));
     for (const char* bad : {"", "x", "0", "3.0", "3.5", "3.2.1000", "3..2", "3.2.5.1", "-1", "3."})
-        CHECK_MESSAGE(!gui::inspectorParseBars(bad, four), bad);
-    CHECK(gui::inspectorParseBars("3.5", four).error().message == "bar 3 has 4 beats");
+        CHECK_MESSAGE(!gui::parseBars(bad, four), bad);
+    CHECK(gui::parseBars("3.5", four).error().message == "bar 3 has 4 beats");
 
-    CHECK(*gui::inspectorParseNumber("-3", "dB") == -3);
-    CHECK(*gui::inspectorParseNumber("-3 dB", "dB") == -3);
-    CHECK(*gui::inspectorParseNumber("+1.5db", "dB") == 1.5);
-    CHECK(*gui::inspectorParseNumber("0.4s", "s") == 0.4);
-    CHECK(*gui::inspectorParseNumber("12 beats", "beats") == 12);
+    CHECK(*gui::parseAmount("-3", "dB") == -3);
+    CHECK(*gui::parseAmount("-3 dB", "dB") == -3);
+    CHECK(*gui::parseAmount("+1.5db", "dB") == 1.5);
+    CHECK(*gui::parseAmount("0.4s", "s") == 0.4);
+    CHECK(*gui::parseAmount("12 beats", "beats") == 12);
     // The same on every platform (supple::fromChars, not the standard
     // library's, which Apple's lacks for floating point).
-    CHECK(*gui::inspectorParseNumber(".5", "s") == 0.5);
-    CHECK(*gui::inspectorParseNumber("1e2", "s") == 100);
-    CHECK(*gui::inspectorParseNumber("-0.25 st", "st") == -0.25);
+    CHECK(*gui::parseAmount(".5", "s") == 0.5);
+    CHECK(*gui::parseAmount("1e2", "s") == 100);
+    CHECK(*gui::parseAmount("-0.25 st", "st") == -0.25);
     for (const char* bad : {"", "dB", "three", "1,5", "1.5 Hz", "nan", "inf", "-inf", "0x10", "1e",
                             "--3", "3 3", "1e999"})
-        CHECK_MESSAGE(!gui::inspectorParseNumber(bad, "dB"), bad);
+        CHECK_MESSAGE(!gui::parseAmount(bad, "dB"), bad);
 }
 
 TEST_CASE("inspector: one item's fields each run item.set, one undo step each") {
@@ -1505,18 +1506,15 @@ TEST_CASE("the status line counts scenes beside tracks only when there are some"
     CHECK(gui::countsText(f.app->head()).find("  2 scenes  version") != std::string::npos);
 }
 
-// A comp piece on an edit-grouped track: the inspector names the track its
-// comp differs from when the engine reads it so (take.comp.get's
-// differing_members, asked for the group's first track), and nothing when it
-// is in step.
-// Round 129 V1: a comp a locked group track cannot follow. A Takes pick's
-// refusal names Alt, which a pick can send; the Crossfade field has no Alt, so
-// its refusal keeps the engine's hint.
+// A comp a locked group track cannot follow. A Takes pick's refusal names Alt,
+// which a pick can send; the Crossfade field has no Alt. The engine's hints name
+// commands and arguments: they are in the log.
 TEST_CASE("inspector: a refused grouped comp names Alt for a Takes pick, not for Crossfade") {
     Fixture f;
     if (!f.ok) return;
-    std::vector<std::string> errors;
-    f.actions->onError = [&](const std::string& e) { errors.push_back(e); };
+    std::vector<std::string> errors, logs;
+    f.notices.onError = [&](const std::string& e) { errors.push_back(e); };
+    f.notices.onLog = [&](const std::string& e) { logs.push_back(e); };
     audio::AudioData audio;
     audio.sampleRate = 48000;
     audio.channels.assign(1, std::vector<float>(48000, 0.25f));
@@ -1551,8 +1549,10 @@ TEST_CASE("inspector: a refused grouped comp names Alt for a Takes pick, not for
     f.type("inspector.crossfade", "0.05");
     f.pass();
     REQUIRE(errors.size() == 1);
-    CHECK(errors[0].find("unlock it with item.set") != std::string::npos);
+    CHECK(errors[0].find("locked") != std::string::npos);
     CHECK(errors[0].find("hold Alt") == std::string::npos);
+    REQUIRE(logs.size() == 1);
+    CHECK(logs[0].find("unlock it with item.set") != std::string::npos);
     auto* list = dynamic_cast<ui::List*>(f.node("inspector.takes"));
     REQUIRE(list);
     list->select(0, true);
@@ -1561,8 +1561,7 @@ TEST_CASE("inspector: a refused grouped comp names Alt for a Takes pick, not for
     CHECK(errors[1].find("unlock it, or hold Alt to comp this track alone") != std::string::npos);
     CHECK(f.app->head().version == version);
     // A lock on the comped track's own piece: its path points into the call's
-    // arguments, not at a member, so Alt would not help and the hint is the
-    // engine's.
+    // arguments, not at a member, so Alt would not help.
     f.exec("item.set", R"({"item":")" + items[1] + R"(","locked":false,"bypass_groups":true})");
     f.exec("item.set", R"({"item":")" + comp["pieces"].asArray()[0].find("item")->asString() +
                            R"(","locked":true,"bypass_groups":true})");
@@ -1572,7 +1571,7 @@ TEST_CASE("inspector: a refused grouped comp names Alt for a Takes pick, not for
     list->select(0, true);
     f.pass();
     REQUIRE(errors.size() == 3);
-    CHECK(errors[2].find("unlock it with item.set") != std::string::npos);
+    CHECK(errors[2].find("locked") != std::string::npos);
     CHECK(errors[2].find("hold Alt") == std::string::npos);
     CHECK(f.app->head().version == locked);
 }

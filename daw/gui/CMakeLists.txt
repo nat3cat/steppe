@@ -154,6 +154,10 @@ add_library(gui-app STATIC
   app/help_support.cpp
   app/history_panel.cpp
   app/inspector.cpp
+  app/inspector_clip.cpp
+  app/inspector_items.cpp
+  app/inspector_page.cpp
+  app/inspector_tracks.cpp
   app/launch_capture.cpp
   app/launch_views.cpp
   app/learn_dialog.cpp
@@ -240,6 +244,7 @@ add_library(gui-app STATIC
   app/track_menu.cpp
   app/transport_bar.cpp
   app/transport_deck.cpp
+  app/typed_values.cpp
   app/ui_commands.cpp
   app/unsaved_work.cpp
   app/workspace.cpp)

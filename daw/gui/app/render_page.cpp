@@ -8,7 +8,6 @@
 #include <tuple>
 #include <utility>
 
-#include "inspector.h"
 #include "render_dialog.h"
 #include "render_nodes.h"
 #include "render_replies.h"
@@ -23,6 +22,7 @@
 #include "supple/ui/widgets.h"
 #include "supple/views/object_name.h"
 #include "transport_bar.h"
+#include "typed_values.h"
 
 namespace supple::gui {
 namespace {
@@ -402,7 +402,7 @@ void RenderDialog::buildBounds(ui::Node& body) {
           std::tuple{"render.end", "End", span.last, span.endSec}}) {
         const std::string id = name;
         renderCaption(line.second, id + ".label", label, 34);
-        const std::string bars = inspectorBarsText(beat, *s.timeMap);
+        const std::string bars = barsText(beat, *s.timeMap);
         auto& field = line.second.emplace<ui::TextField>(
             id, settings_.shown(id, custom ? bars : std::string()), bars);
         field.layout.width = ui::SizeRule::fixed(88);
@@ -428,7 +428,7 @@ void RenderDialog::buildPerformanceRange(ui::Node& body) {
           std::tuple{"render.perf.end", "End", performance_.end()}}) {
         const std::string id = name;
         renderCaption(row, id + ".label", label, 34);
-        const std::string bars = inspectorBarsText(beat, tm);
+        const std::string bars = barsText(beat, tm);
         auto& field = row.emplace<ui::TextField>(id, performance_.shown(id, bars), bars);
         field.layout.width = ui::SizeRule::fixed(88);
         field.onChange = [this, id](const std::string& t) { setField(id, t); };
