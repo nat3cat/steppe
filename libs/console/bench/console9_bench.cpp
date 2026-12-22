@@ -4,8 +4,9 @@
 #include <cmath>
 #include <cstdio>
 #include <vector>
-#include "supple/console9/console9.h"
+#include "supple/console/console9.h"
 using namespace supple::console9;
+using supple::console::seedsFor;
 namespace {
 template <class Stage, class T>
 void bench(const char* name, bool ramp, bool linear = false) {

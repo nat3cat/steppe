@@ -3,7 +3,7 @@
 // Include after one upstream effect header, with `private` opened for the
 // RNG state only (see the including files).
 #pragma once
-#include "reference.h"
+#include "everyconsole.h"
 
 namespace supple::everyconsole::test {
 template <class Effect>

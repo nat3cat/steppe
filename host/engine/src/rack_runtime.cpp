@@ -16,7 +16,7 @@
 #include <queue>
 #include <set>
 
-#include "supple/console9/console9.h"
+#include "supple/console/console9.h"
 #include "supple/engine/app.h"
 #include "supple/rack/stock.h"
 

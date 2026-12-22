@@ -11,11 +11,11 @@
 #include <numbers>
 #include <type_traits>
 #include <vector>
-#include "../../console_dither.h"
-#include "../src/curves.h"
-#include "reference.h"
+#include "../src/console9_curves.h"
+#include "../src/dither.h"
+#include "reference/console9.h"
 #include "supple/base/rng.h"
-#include "supple/console9/console9.h"
+#include "supple/console/console9.h"
 namespace supple::console9::detail {
 // Inject only the original static endpoint interpolation, not any sample DSP.
 // This diagnostic stage must null against every sample of the unmodified reference.
@@ -34,6 +34,7 @@ struct StaticReferenceAccess {
 };
 }  // namespace supple::console9::detail
 using namespace supple::console9;
+using supple::console::seedsFor;
 namespace {
 constexpr double pi = std::numbers::pi;
 template <class T>

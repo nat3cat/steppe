@@ -6,8 +6,8 @@
 #include <cmath>
 #include <type_traits>
 #include "pan.h"
-#include "supple/console9/console9.h"
-#include "supple/everyconsole/everyconsole.h"
+#include "supple/console/console9.h"
+#include "supple/console/everyconsole.h"
 #include "supple/model/objects.h"
 
 namespace supple::engine::detail {
@@ -115,13 +115,13 @@ struct UtilityControl {
 
 // A console stage (ADR-0019, ADR-0106): the encode at the end of a strip or
 // send, or the decode at a buss's or master's input, running one of the eight
-// project algorithms at Unity staging (ADR-0066 §6). None and Console9 are
-// libs/console9 (None is its linear stage, ADR-0019 §6); the rest are
-// libs/everyconsole. Every choice is a plain value: no allocation.
+// project algorithms at Unity staging. None and Console9 are console9.h's stages
+// (None is the linear one); the rest are everyconsole.h's. Every choice is a
+// plain value: no allocation.
 template <bool Encode>
 struct ConsoleStage {
     using Algorithm = model::ConsoleAlgorithm;
-    // One algorithm's state. Both libraries' stages are kept so a switch is a
+    // One algorithm's state. Both kinds of stage are kept so a switch is a
     // value copy; only the one the algorithm names runs.
     struct Slot {
         std::conditional_t<Encode, console9::Channel, console9::Buss> console9;
@@ -148,22 +148,21 @@ struct ConsoleStage {
             }
         }
         void stage() SUPPLE_RT {
-            console9.setStaging(console9::Staging::Unity);
-            every.setStaging(everyconsole::Staging::Unity);
+            console9.setStaging(console::Staging::Unity);
+            every.setStaging(console::Staging::Unity);
         }
-        void reset(console9::Seeds s) SUPPLE_RT {
+        void reset(console::Seeds s) SUPPLE_RT {
             console9.reset(s);
-            every.reset({s.left, s.right});
+            every.reset(s);
         }
         // Switch to `a` at the next sample. The dither streams continue: an
-        // everyconsole stage hands its stream words to Console 9.
-        // libs/console9 does not expose its words, so a stage leaving Console 9
-        // continues the everyconsole stream it last ran (its seeds if none).
+        // everyconsole stage hands its stream words to Console 9. Console 9 does
+        // not expose its own, so a stage leaving it continues the everyconsole
+        // stream it last ran (its seeds if none).
         void select(Algorithm a, double gain) SUPPLE_RT {
             if (native(a)) {
                 if (!native(algorithm)) {
-                    const auto w = every.streams();
-                    console9.reset({w.left, w.right});
+                    console9.reset(every.streams());
                     console9.set(gain);
                 }
                 console9.setLinear(a == Algorithm::None);
@@ -184,12 +183,12 @@ struct ConsoleStage {
         }
     };
     Slot current, previous;
-    console9::Seeds seeds;
+    console::Seeds seeds;
     Algorithm algorithm = Algorithm::Console9;
     std::uint32_t left = 0, span = 1;
     double lastGain = 1, fadeFrom = 0;
     // Unity staging (ADR-0066): the strip pans before the encode.
-    void init(console9::Seeds s, Algorithm a) {
+    void init(console::Seeds s, Algorithm a) {
         seeds = s;
         algorithm = a;
         current.stage();
@@ -239,7 +238,7 @@ struct ConsoleStage {
         }
         lastGain = gain;
     }
-    // A constant-gain span can go through either library in one call. During
+    // A constant-gain span can go through either kind in one call. During
     // an algorithm crossfade the two stages still advance sample by sample.
     void process(float* l, float* r, std::uint32_t n, double gain = 1) SUPPLE_RT {
         if (left || n <= 1) {

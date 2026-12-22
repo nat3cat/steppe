@@ -3,8 +3,12 @@
 #pragma once
 #include <cstdint>
 #include "supple/base/rt.h"
+#include "supple/console/stage.h"
 
 namespace supple::console9 {
+using console::Seeds;
+using console::Staging;
+
 // Physical gain is clamped to [0,4]; -infinity is mute. NaN maps to mute.
 double faderGain(double db) SUPPLE_RT;
 double nativeFader(double db) SUPPLE_RT;
@@ -18,20 +22,10 @@ double panAngle(double nativePan) SUPPLE_RT;
 // stages' trim_ (fader plus the console's own gain) is not included.
 void panGains(double angle, double& left, double& right) SUPPLE_RT;
 
-// How a stage scales around its curve (ADR-0066). Native is Airwindows' own:
-// the sin/cos pan, ×0.7639 with the fader before the encode, ×2 after the
-// decode. Unity has no pan stage (the pan argument is ignored; the host pans
-// before the encode), no encode trim, and ×φ after the decode, so an
-// encode → decode pair is unity for small signals. Linear Unity stages are
-// `x · gain` (Channel) and `x · gain` (Buss, the slope and ×φ cancelled).
-enum class Staging : uint8_t { Native, Unity };
-
-struct Seeds {
-    uint32_t left = 16386, right = 16387;
-    bool operator==(const Seeds&) const = default;
-};
-// Caller supplies a stable salt identifying strip/stage/send, independent of scheduling.
-Seeds seedsFor(uint64_t projectSeed, uint64_t salt) SUPPLE_RT;
+// Native staging is the sin/cos pan, x0.7639 with the fader before the encode,
+// and x2 after the decode. Unity has no pan stage (the pan argument is ignored;
+// the host pans before the encode), no encode trim, and x phi after the decode.
+// Linear Unity stages are `x * gain` (the slope and x phi cancel).
 
 namespace detail {
 template <bool Encode, bool Stereo>

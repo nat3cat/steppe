@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 #include <memory>
-#include "supple/console9/console9.h"
+#include "supple/console/console9.h"
 
 namespace supple::console9::test {
 class Reference {

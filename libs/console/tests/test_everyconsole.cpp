@@ -11,12 +11,13 @@
 #include <numbers>
 #include <type_traits>
 #include <vector>
-#include "reference.h"
+#include "reference/everyconsole.h"
 #include "supple/base/rng.h"
-#include "supple/console9/console9.h"
-#include "supple/everyconsole/everyconsole.h"
+#include "supple/console/console9.h"
+#include "supple/console/everyconsole.h"
 
 using namespace supple::everyconsole;
+using supple::console::seedsFor;
 namespace {
 constexpr double pi = std::numbers::pi;
 constexpr std::array<Algorithm, kAlgorithms> kAll{Algorithm::Original, Algorithm::SinAsin,
@@ -303,7 +304,7 @@ TEST_CASE("Unity: all 36 encode x decode pairs and the Console 9 crossings are l
                 INFO(label(ea) << " -> " << label(da) << " x=" << x << " gain=" << g << " dB");
                 CHECK(std::fabs(g) < 0.002);
             }
-    // Console 9 (libs/console9, Unity staging) on either side of each curve.
+    // Console 9 at Unity staging on either side of each curve.
     for (auto a : kAll)
         for (double x : {1e-4, -1e-4}) {
             namespace c9 = supple::console9;
@@ -463,16 +464,10 @@ TEST_CASE("float output is dithered and double output only advances the streams"
     }
 }
 
-TEST_CASE("seeds: console9's derivation, clamped to the reference lower bound") {
-    for (uint64_t project : {0ull, 1ull, 0xdeadbeefull})
-        for (uint64_t salt : {0ull, 1ull, 2ull, 99ull}) {
-            const auto ours = seedsFor(project, salt);
-            const auto c9 = supple::console9::seedsFor(project, salt);
-            CHECK(ours.left == c9.left);
-            CHECK(ours.right == c9.right);
-            CHECK(ours.left >= 16386);
-            CHECK(ours.right >= 16386);
-        }
+TEST_CASE("seeds: a project's dither never changes, and words stay above the reference's bound") {
+    CHECK(seedsFor(0, 0) == Seeds{1293516399, 4097920862});
+    CHECK(seedsFor(42, 1) == Seeds{2896100393, 1459426803});
+    CHECK(seedsFor(777, 17) == Seeds{268097935, 849817181});
     Encode stage;
     stage.reset({0, 3});
     CHECK(stage.streams() == Seeds{16386, 16386});

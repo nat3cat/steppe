@@ -2,12 +2,12 @@
 // Copyright (c) 2026 Supple Audio
 // Console 9 arithmetic: Copyright (c) 2018 Chris Johnson, MIT.
 // License and original reference: third_party/airwindows-everyconsole/LICENSE.
-#include "supple/console9/console9.h"
+#include "supple/console/console9.h"
 #include <algorithm>
 #include <cmath>
 #include <type_traits>
-#include "../../console_dither.h"
-#include "curves.h"
+#include "console9_curves.h"
+#include "dither.h"
 
 namespace supple::console9 {
 namespace {
@@ -31,9 +31,6 @@ double panAngle(double nativePan) SUPPLE_RT { return clamp(nativePan, 0., 1.) * 
 void panGains(double angle, double& left, double& right) SUPPLE_RT {
     right = std::sin(angle);
     left = std::sin(1.57079633 - angle);
-}
-Seeds seedsFor(uint64_t projectSeed, uint64_t salt) SUPPLE_RT {
-    return console::streams<Seeds>(projectSeed, salt);
 }
 
 namespace detail {

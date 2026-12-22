@@ -11,18 +11,11 @@
 #include <limits>
 #include <type_traits>
 
-#include "supple/base/rng.h"
+#include "supple/console/stage.h"
 
 namespace supple::console {
-template <class Seeds>
-Seeds clamped(Seeds s) SUPPLE_RT {
+inline Seeds clamped(Seeds s) SUPPLE_RT {
     return {std::max(s.left, uint32_t{16386}), std::max(s.right, uint32_t{16386})};
-}
-
-template <class Seeds>
-Seeds streams(uint64_t seed, uint64_t salt) SUPPLE_RT {
-    uint64_t state = seed ^ splitmix64(salt);
-    return clamped(Seeds{uint32_t(splitmix64(state)), uint32_t(splitmix64(state))});
 }
 
 inline double ditherScale(float sample) SUPPLE_RT {

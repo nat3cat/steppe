@@ -460,7 +460,7 @@ Status OfflineRender::selectOutput() {
     outputLatency_ = output_->timelineShift + (chain ? output_->latChain : 0);
     if (opt_.track && opt_.tap == model::Tap::PostFader && !output_->master) {
         stemDecoder_.emplace();
-        stemDecoder_->init(console9::seedsFor(session_.project->seed, (output_->id.n << 3) | 4),
+        stemDecoder_->init(console::seedsFor(session_.project->seed, (output_->id.n << 3) | 4),
                            plan_.consoleDecode);
     }
     return okStatus();

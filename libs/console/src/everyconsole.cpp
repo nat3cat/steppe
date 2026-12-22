@@ -3,11 +3,11 @@
 // EveryConsole, Console 6 and PurestConsole 3 arithmetic: Copyright (c) 2018
 // Chris Johnson, MIT. License and original reference:
 // third_party/airwindows-everyconsole/LICENSE.
-#include "supple/everyconsole/everyconsole.h"
+#include "supple/console/everyconsole.h"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
-#include "../../console_dither.h"
+#include "dither.h"
 
 namespace supple::everyconsole {
 namespace {
@@ -145,9 +145,6 @@ Algorithm checked(Algorithm a) {
 }
 }  // namespace
 
-Seeds seedsFor(uint64_t projectSeed, uint64_t salt) SUPPLE_RT {
-    return console::streams<Seeds>(projectSeed, salt);
-}
 double encodeCurve(Algorithm algorithm, Staging staging, double x) SUPPLE_RT {
     return select(checked(algorithm), staging,
                   [x]<Algorithm A, Staging S>() { return encode<A, S>(x); });

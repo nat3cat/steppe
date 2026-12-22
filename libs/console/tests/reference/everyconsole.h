@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 #include <memory>
-#include "supple/everyconsole/everyconsole.h"
+#include "supple/console/everyconsole.h"
 
 namespace supple::everyconsole::test {
 // One unmodified upstream processor at its default settings (unity trims).

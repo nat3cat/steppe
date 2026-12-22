@@ -8,14 +8,13 @@ Unmodified files from `plugins/LinuxVST/src/Console9Channel/`,
 `plugins/LinuxVST/src/Console6Channel/`, `plugins/LinuxVST/src/Console6Buss/`,
 `plugins/LinuxVST/src/PurestConsole3Channel/` and
 `plugins/LinuxVST/src/PurestConsole3Buss/`. They are built against original
-minimal test stand-in headers in `libs/console9/tests/reference/` and
-`libs/everyconsole/tests/reference/`; no VST2 SDK is used. The two `.cpp` files
+minimal test stand-in headers in `libs/console/tests/reference/`; no VST2 SDK is used. The two `.cpp` files
 in `mono/` are from `plugins/MacSignedAU/Console9ChannelMono/` and
 `Console9BussMono/`; they are reference text only and are not compiled. All
 original notices are retained.
 
-Test-only, never linked into a shipped binary. The ports are `libs/console9`
-(ADR-0019) and `libs/everyconsole` (ADR-0106).
+Test-only, never linked into a shipped binary. The ports are in `libs/console`
+(ADR-0019).
 
 ## Upstream operator-precedence bug in the EveryConsole VST
 

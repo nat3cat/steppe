@@ -690,20 +690,20 @@ double curve(bool encode, Console a, double x) {
         float* o[] = {&out, &out};
         if (encode) {
             console9::Channel c;
-            c.setStaging(console9::Staging::Unity);
+            c.setStaging(console::Staging::Unity);
             c.set(1);
             c.process(i, o, 1);
         } else {
             console9::Buss c;
-            c.setStaging(console9::Staging::Unity);
+            c.setStaging(console::Staging::Unity);
             c.set(1);
             c.process(i, o, 1);
         }
         return static_cast<double>(out);
     }
     const auto every = ConsoleEncode::Slot::everyOf(a);
-    return encode ? everyconsole::encodeCurve(every, everyconsole::Staging::Unity, x)
-                  : everyconsole::decodeCurve(every, everyconsole::Staging::Unity, x);
+    return encode ? everyconsole::encodeCurve(every, console::Staging::Unity, x)
+                  : everyconsole::decodeCurve(every, console::Staging::Unity, x);
 }
 std::size_t nodeOf(const Plan& p, Id id) {
     for (std::size_t i = 0; i < p.nodes.size(); ++i)
@@ -892,7 +892,7 @@ TEST_CASE("console summing: switches continue the dither streams; a rebuild chan
     float l, r;
     for (int i = 0; i < 100; ++i) from.sample(.25f, .25f, l, r);
     const auto words = from.current.every.streams();
-    CHECK_FALSE(words == everyconsole::Seeds{20000, 30000});
+    CHECK_FALSE(words == console::Seeds{20000, 30000});
     to.init({20000, 30000}, Console::ConsoleZero);
     to.carry(from, 480);
     CHECK(to.current.every.streams() == words);
@@ -900,7 +900,7 @@ TEST_CASE("console summing: switches continue the dither streams; a rebuild chan
     c9.init({20000, 30000}, Console::Console9);
     c9.carry(from, 480);
     console9::Channel expectedC9;
-    expectedC9.setStaging(console9::Staging::Unity);
+    expectedC9.setStaging(console::Staging::Unity);
     expectedC9.set(1);
     expectedC9.reset({words.left, words.right});
     float a = 0, b = 0, x = .25f;

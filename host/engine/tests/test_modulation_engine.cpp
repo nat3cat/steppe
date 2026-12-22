@@ -25,7 +25,7 @@
 #include "rack_runtime.h"
 #include "realtime_common.h"
 #include "supple/audio/audio_file.h"
-#include "supple/console9/console9.h"
+#include "supple/console/console9.h"
 #include "supple/model/freeze.h"
 #include "supple/model/schemas.h"
 #include "supple/params/params.h"

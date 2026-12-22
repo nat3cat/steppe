@@ -3,7 +3,7 @@
 #include <set>
 #include <string>
 #include "audioeffectx.h"
-#include "reference.h"
+#include "console9.h"
 // Access control only; all standard headers are included before the macro.
 #ifdef __clang__
 #pragma clang diagnostic push

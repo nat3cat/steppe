@@ -69,7 +69,7 @@ enum class LaunchQuantize : std::uint8_t {
 
 // The console summing algorithms (ADR-0106): every strip's encode and every
 // buss's and master's decode. None is the level-matched linear stage (Console
-// 9 off, ADR-0019 §6); Console9 is libs/console9, the rest libs/everyconsole.
+// 9 off, ADR-0019 §6); the curves are libs/console.
 enum class ConsoleAlgorithm : std::uint8_t {
     None,
     Console9,

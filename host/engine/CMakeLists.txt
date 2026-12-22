@@ -257,7 +257,7 @@ supple_add_library(engine
     src/zero_crossing.cpp
   DEPS supple::model supple::clap-host supple::diagnostics-context supple::audio-file supple::timeline supple::semantic-params-abi
        supple::command-bus supple::lua-bus supple::notation supple::core-params supple::core-analysis
-       supple::core-dsp supple::signalsmith-stretch supple::console9 supple::everyconsole supple::rack
+       supple::core-dsp supple::signalsmith-stretch supple::console supple::rack
   PRIVATE_DEPS supple::music-code supple::lua-source supple::diagnostics supple::image-identity supple::rack-stock supple::product-info supple::script-compiler supple::host-commands supple::audio-codecs ${CMAKE_DL_LIBS})
 
 supple_precompile(engine supple/engine/app.h)

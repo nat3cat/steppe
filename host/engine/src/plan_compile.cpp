@@ -200,9 +200,9 @@ void compileStrip(Plan& p, Node& n, std::size_t index, const model::Project& pro
         n.silentTo = time::samplesAt(recorded->endSeconds, p.rate) - origin;
     }
     n.staticGain = stripGain(n.master, t.volumeDb);
-    n.encoder.init(console9::seedsFor(project.seed, (n.id.n << 3) | 1), p.consoleEncode);
-    n.keyEncoder.init(console9::seedsFor(project.seed, (n.id.n << 3) | 1), p.consoleEncode);
-    n.decoder.init(console9::seedsFor(project.seed, (n.id.n << 3) | 2), p.consoleDecode);
+    n.encoder.init(console::seedsFor(project.seed, (n.id.n << 3) | 1), p.consoleEncode);
+    n.keyEncoder.init(console::seedsFor(project.seed, (n.id.n << 3) | 1), p.consoleEncode);
+    n.decoder.init(console::seedsFor(project.seed, (n.id.n << 3) | 2), p.consoleDecode);
     n.mute = t.mute;
     n.phaseInvert = t.phaseInvert;
     n.mono = t.mono;
@@ -955,7 +955,7 @@ Status compileControls(Plan& p, const Session& s, std::int64_t origin,
         e.staticGain = sendGain(e.volumeDb, e.tap, source.volumeDb);
         const auto salt = std::rotl(source.id.n, 32) ^ ((e.route->n << 3) | 3);
         // A send into a rack is never console encoded (rack.md §2.4).
-        e.encoder.init(console9::seedsFor(s.project->seed, salt),
+        e.encoder.init(console::seedsFor(s.project->seed, salt),
                        e.rackIn >= 0 ? model::ConsoleAlgorithm::None : p.consoleEncode);
     }
     return okStatus();

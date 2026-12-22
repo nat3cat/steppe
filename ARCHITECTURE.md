@@ -55,8 +55,7 @@ such as opening dialogs are not all engine commands.
 | time | `libs/timeline` | tempo and meter maps, ramps, bar/beat conversion | `docs/specs/session-model.md` |
 | sync | `libs/sync` (vendored libltc, LGPL, DAW-only) | timecode; MIDI clock/SPP and MTC generators and receivers; LTC encode/decode; the chase tracker that turns external positions into a master playrate | ADR-0070, `docs/specs/sync.md` |
 | audio | `libs/audio-file`, `libs/core-dsp` | file I/O, resampling; shared DSP blocks and numerical kernels (windows, sinc design, FFT, interpolation) | ADR-0149, `docs/specs/numerical-kernels.md` |
-| audio | `libs/console9` | Console 9 encode/decode, fader/pan, deterministic dither; reference null test | ADR-0019, ADR-0115 |
-| audio | `libs/everyconsole` | Six other Airwindows console encode/decode curves (Original, Sin/Asin, Console 6/7, BShifty, Console Zero), Native and level-matched Unity staging; reference null tests | ADR-0106 |
+| audio | `libs/console` | the mixer's console curves: Console 9 with the fader law, six other Airwindows encode/decode pairs, deterministic dither; reference null tests | ADR-0019 |
 | perception | `libs/core-analysis` | loudness (BS.1770/R128), spectral, harmonic, envelope, stereo, comparison, masking; compact reports | `docs/specs/core-analysis.md` |
 | tuning | `libs/optimize` | CMA-ES for the patch optimizer | `docs/specs/optimizer.md` |
 | music code | `libs/music` (`music-code`), `host/engine/src/music_*` | offline score compiler, signal graphs and DSP script generation. The engine commits a performance and its recipe together | ADR-0121 to ADR-0124, `docs/specs/music-code.md` |

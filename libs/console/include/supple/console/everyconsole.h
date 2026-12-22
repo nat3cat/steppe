@@ -3,12 +3,15 @@
 #pragma once
 #include <cstdint>
 #include "supple/base/rt.h"
+#include "supple/console/stage.h"
 
 // Selectable Airwindows console summing curves (ADR-0106): the six encode and
-// decode algorithms of EveryConsole other than Console 9, which stays in
-// libs/console9. Stateless curves apart from the dither streams: no filters,
-// no sample rate, no allocation.
+// decode algorithms of EveryConsole other than Console 9 (console9.h). Stateless curves apart from
+// the dither streams: no filters, no sample rate, no allocation.
 namespace supple::everyconsole {
+using console::Seeds;
+using console::Staging;
+
 enum class Algorithm : uint8_t {
     Original,    // EveryConsole 0/1: original ConsoleChannel / ConsoleBuss ("Retro")
     SinAsin,     // EveryConsole 2/3: sin() / asin() (Console 8, PurestConsole 1/2 core)
@@ -19,20 +22,8 @@ enum class Algorithm : uint8_t {
 };
 inline constexpr unsigned kAlgorithms = 6;
 
-// Native is Airwindows' own curve and scaling, for the reference null tests.
-// Unity is the host's: every encode and every decode has a small-signal slope
-// of exactly one, so any encode → decode pair (matched, mismatched, or with
-// Console 9 Unity or no console on the other side) is level-matched, and each
-// stage's input clamp keeps hot sums bounded. See ADR-0106 for the curves.
-enum class Staging : uint8_t { Native, Unity };
-
-struct Seeds {
-    uint32_t left = 16386, right = 16387;
-    bool operator==(const Seeds&) const = default;
-};
-// Caller supplies a stable salt identifying strip/stage/send, independent of
-// scheduling. Same derivation as console9::seedsFor.
-Seeds seedsFor(uint64_t projectSeed, uint64_t salt) SUPPLE_RT;
+// Unity staging limits the input of the curves that would otherwise fold back or
+// run away, so hot sums stay bounded.
 
 // The bare curves for one finite sample: clamps, pre/post scales and the
 // curve only (no gain, nonfinite policy, denormal guard or dither).
