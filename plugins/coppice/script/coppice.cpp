@@ -54,6 +54,37 @@ constexpr int kThru = 2;
 
 #include "../../common/script/synth.h"
 
+// What one LFO is set to.
+struct LfoKnobs {
+    Param shape =
+        choice("Shape", {"Sine", "Triangle", "Saw Up", "Saw Down", "Square", "Random", "Drift"}, 0)
+            .keys({"sine", "triangle", "saw_up", "saw_down", "square", "random", "drift"})
+            .help("Its wave: random holds a new value each cycle, drift glides between them.");
+    Param sync = toggle("Sync", false).help("Follow the song's tempo: a cycle per note value.");
+    Param rate =
+        frequency("Rate", 0.01, 50, 2)
+            .defaults({2, 0.5})
+            .polyModulated()
+            .activeUnless(sync)
+            .help("Cycles a second. Routes move it for each note's LFO, not a free one's.");
+    Param division = choice("Division",
+                            {"1/32", "1/16", "1/8T", "1/8", "1/8.", "1/4T", "1/4", "1/4.", "1/2",
+                             "1 Bar", "2 Bars", "4 Bars"},
+                            6)
+                         .keys({"n1_32", "n1_16", "n1_8t", "n1_8", "n1_8d", "n1_4t", "n1_4",
+                                "n1_4d", "n1_2", "bar1", "bar2", "bar4"})
+                         .activeWhen(sync)
+                         .help("How long a cycle lasts, in notes of the song's tempo.");
+    Param mode = choice("Mode", {"Note", "Free"}, 0)
+                     .help(
+                         "Note: each note's own, from its start. Free: one for every voice, "
+                         "running on (synced, it follows the song's position).");
+    Param phase = degrees("Phase", 0, 360, 0)
+                      .help("Where in its cycle it starts (Note), or how far it is moved (Free).");
+    Param delay = milliseconds("Delay", 0, 10000, 0)
+                      .help("How long it takes to fade in after a note starts: a late vibrato.");
+};
+
 struct Coppice : Instrument {
     static constexpr Info info = {
         .name = "Coppice",
@@ -353,58 +384,7 @@ struct Coppice : Instrument {
 
     // --- LFOs, macros ---------------------------------------------------------------------
 
-    Param l1Shape =
-        choice("LFO 1 Shape",
-               {"Sine", "Triangle", "Saw Up", "Saw Down", "Square", "Random", "Drift"}, 0)
-            .keys({"sine", "triangle", "saw_up", "saw_down", "square", "random", "drift"})
-            .withKey("lfo1.shape")
-            .in("LFO 1")
-            .help("Its wave: random holds a new value each cycle, drift glides between them.");
-    Param l1Sync = toggle("LFO 1 Sync", false)
-                       .withKey("lfo1.sync")
-                       .in("LFO 1")
-                       .help("Follow the song's tempo: a cycle per note value.");
-    Param l1Rate =
-        frequency("LFO 1 Rate", 0.01, 50, 2)
-            .withKey("lfo1.rate")
-            .polyModulated()
-            .in("LFO 1")
-            .activeUnless(l1Sync)
-            .help("Cycles a second. Routes move it for each note's LFO, not a free one's.");
-    Param l1Division = choice("LFO 1 Division",
-                              {"1/32", "1/16", "1/8T", "1/8", "1/8.", "1/4T", "1/4", "1/4.", "1/2",
-                               "1 Bar", "2 Bars", "4 Bars"},
-                              6)
-                           .keys({"n1_32", "n1_16", "n1_8t", "n1_8", "n1_8d", "n1_4t", "n1_4",
-                                  "n1_4d", "n1_2", "bar1", "bar2", "bar4"})
-                           .withKey("lfo1.division")
-                           .in("LFO 1")
-                           .activeWhen(l1Sync)
-                           .help("How long a cycle lasts, in notes of the song's tempo.");
-    Param l1Mode = choice("LFO 1 Mode", {"Note", "Free"}, 0)
-                       .withKey("lfo1.mode")
-                       .in("LFO 1")
-                       .help(
-                           "Note: each note's own, from its start. Free: one for every voice, "
-                           "running on (synced, it follows the song's position).");
-    Param l1Phase =
-        degrees("LFO 1 Phase", 0, 360, 0)
-            .withKey("lfo1.phase")
-            .in("LFO 1")
-            .help("Where in its cycle it starts (Note), or how far it is moved (Free).");
-    Param l1Delay = milliseconds("LFO 1 Delay", 0, 10000, 0)
-                        .withKey("lfo1.delay")
-                        .in("LFO 1")
-                        .help("How long it takes to fade in after a note starts: a late vibrato.");
-
-    Param l2Shape = l1Shape.repeat("LFO 2 Shape", "lfo2.shape", "LFO 2");
-    Param l2Sync = l1Sync.repeat("LFO 2 Sync", "lfo2.sync", "LFO 2");
-    Param l2Rate = l1Rate.repeat("LFO 2 Rate", "lfo2.rate", "LFO 2", 0.5).activeUnless(l2Sync);
-    Param l2Division =
-        l1Division.repeat("LFO 2 Division", "lfo2.division", "LFO 2").activeWhen(l2Sync);
-    Param l2Mode = l1Mode.repeat("LFO 2 Mode", "lfo2.mode", "LFO 2");
-    Param l2Phase = l1Phase.repeat("LFO 2 Phase", "lfo2.phase", "LFO 2");
-    Param l2Delay = l1Delay.repeat("LFO 2 Delay", "lfo2.delay", "LFO 2");
+    Group<LfoKnobs, 2> lfoKnobs = group("LFO");
 
     Param m1 = percent("Macro 1", 0)
                    .withKey("macro1")
@@ -650,8 +630,7 @@ struct Coppice : Instrument {
         if (retrigger || fresh) {
             s.amp.gate();
             s.mod.gate();
-            s.lfoPhase[0] = l1Phase / 360.0;
-            s.lfoPhase[1] = l2Phase / 360.0;
+            for (int n = 0; n < 2; ++n) s.lfoPhase[n] = lfoKnobs[n].phase / 360.0;
             s.lfoCycle.fill(0);
             s.lfoSeed = imod(notes * 7919 + 17, 1000000);
             s.age = 0.0;
@@ -761,8 +740,8 @@ struct Coppice : Instrument {
         }
         ampSource.set(v, ampEnv);
         env2Source.set(v, modEnv);
-        lfo1.set(v, lfo(s, v, 0, i, l1Shape, l1Sync, l1Rate, l1Division, l1Mode, l1Phase, l1Delay));
-        lfo2.set(v, lfo(s, v, 1, i, l2Shape, l2Sync, l2Rate, l2Division, l2Mode, l2Phase, l2Delay));
+        lfo1.set(v, lfo(s, v, 0, i));
+        lfo2.set(v, lfo(s, v, 1, i));
         s.age += kTick;
 
         // The speed: the key from the root (or the root's own pitch), with
@@ -826,19 +805,18 @@ struct Coppice : Instrument {
 
     // LFO n's value for voice v at frame i of the block, faded in over its
     // delay from the note's start. A note's own moves on by a tick.
-    double lfo(Voice& s, int v, int n, int i, const Param& shape, const Param& sync,
-               const Param& rateParam, const Param& division, const Param& lfoMode,
-               const Param& phase, const Param& delay) {
-        const double fade = delay > 0.0 ? min(1.0, s.age / ms(delay)) : 1.0;
-        const double beatHz = tempo / 60.0 / divisionBeats(division.index());
+    double lfo(Voice& s, int v, int n, int i) {
+        const LfoKnobs& k = lfoKnobs[n];
+        const double fade = k.delay > 0.0 ? min(1.0, s.age / ms(k.delay)) : 1.0;
+        const double beatHz = tempo / 60.0 / divisionBeats(k.division.index());
         double t = 0.0;
         int cycle = 0;
         int seed = n + 1;
-        if (lfoMode.index() == 1) {
-            const bool song = sync.on() && playing;
+        if (k.mode.index() == 1) {
+            const bool song = k.sync.on() && playing;
             const double total = (song ? freeLfo[n].songPhase(i, sampleRate())
                                        : freeLfo[n].freePhase(i, sampleRate())) +
-                                 phase / 360.0;
+                                 k.phase / 360.0;
             if (!song) cycle = freeLfo[n].cycle;
             const double whole = floor(total);
             t = total - whole;
@@ -847,19 +825,20 @@ struct Coppice : Instrument {
             t = s.lfoPhase[n];
             cycle = s.lfoCycle[n];
             seed = s.lfoSeed + n * 7919;
-            const double hz = sync.on() ? beatHz : rateParam.forVoice(v);
+            const double hz = k.sync.on() ? beatHz : k.rate.forVoice(v);
             const double next = t + hz * kTick / sampleRate();
             const double whole = floor(next);
             s.lfoPhase[n] = next - whole;
             s.lfoCycle[n] = cycle + toInt(whole);
         }
-        return lfoWave(shape.index(), t, cycle, seed) * fade;
+        return lfoWave(k.shape.index(), t, cycle, seed) * fade;
     }
 
-    void runFree(int n, const Param& sync, const Param& rateParam, const Param& division) {
-        const double span = divisionBeats(division.index());
-        freeLfo[n].run(sync.on() ? tempo / 60.0 / span : rateParam.value(), sampleRate());
-        if (playing && sync.on())
+    void runFree(int n) {
+        const LfoKnobs& k = lfoKnobs[n];
+        const double span = divisionBeats(k.division.index());
+        freeLfo[n].run(k.sync.on() ? tempo / 60.0 / span : k.rate.value(), sampleRate());
+        if (playing && k.sync.on())
             freeLfo[n].follow(beats, tempo, span, sampleRate());
         else
             freeLfo[n].synced = false;
@@ -891,8 +870,7 @@ struct Coppice : Instrument {
         beats = io.transport.beats;
         playing = io.transport.playing;
         places();
-        runFree(0, l1Sync, l1Rate, l1Division);
-        runFree(1, l2Sync, l2Rate, l2Division);
+        for (int n = 0; n < 2; ++n) runFree(n);
         macro1.set(m1);
         macro2.set(m2);
         macro3.set(m3);
@@ -1010,8 +988,8 @@ struct Coppice : Instrument {
         // phase, so its dot crosses both: a free one from its anchor and the
         // frames since, a note's from the newest note's start.
         for (int k = 0; k < 2; ++k) {
-            const bool free = (k == 0 ? l1Mode.index() : l2Mode.index()) == 1;
-            const double phase = (k == 0 ? l1Phase.value() : l2Phase.value()) / 360.0;
+            const bool free = lfoKnobs[k].mode.index() == 1;
+            const double phase = lfoKnobs[k].phase / 360.0;
             lfoShown[k] =
                 free ? wrap01((freeLfo[k].cycle + freeLfo[k].freePhase(0, sampleRate())) * 0.5)
                 : on ? wrap01((voice[newest].lfoCycle[k] + voice[newest].lfoPhase[k] - phase) * 0.5)
@@ -1181,11 +1159,21 @@ struct Coppice : Instrument {
 
     // --- parameters by code -------------------------------------------------------------------
     //
-    // Parameters cannot sit in an array, so the editor names each by a code:
+    // The editor names each parameter by a code:
     // the sample's 1-9, the loop's 10-15, the slices' 16-20, the voice's 21-26,
     // the filter's 30-38, the amp's 40-46, Env 2's 50-54, LFO l's 60 + 10 l +
     // field (in the order the struct declares them), the macros 80-83 and the
     // output 84.
+
+    const Param& lfoParam(int n, int field) const {
+        if (field == 0) return lfoKnobs[n].shape;
+        if (field == 1) return lfoKnobs[n].sync;
+        if (field == 2) return lfoKnobs[n].rate;
+        if (field == 3) return lfoKnobs[n].division;
+        if (field == 4) return lfoKnobs[n].mode;
+        if (field == 5) return lfoKnobs[n].phase;
+        return lfoKnobs[n].delay;
+    }
 
     // Each control resolves to the same parameter when drawn, read and edited.
     // A code for a tab or another editor-only control has no parameter.
@@ -1243,21 +1231,8 @@ struct Coppice : Instrument {
         if (code == 53) return envRelease;
         if (code == 54) return envPitch;
 
-        if (code == 60) return l1Shape;
-        if (code == 61) return l1Sync;
-        if (code == 62) return l1Rate;
-        if (code == 63) return l1Division;
-        if (code == 64) return l1Mode;
-        if (code == 65) return l1Phase;
-        if (code == 66) return l1Delay;
-
-        if (code == 70) return l2Shape;
-        if (code == 71) return l2Sync;
-        if (code == 72) return l2Rate;
-        if (code == 73) return l2Division;
-        if (code == 74) return l2Mode;
-        if (code == 75) return l2Phase;
-        if (code == 76) return l2Delay;
+        if (code >= 60 && code < 80 && code % 10 < 7)
+            return lfoParam(idiv(code - 60, 10), code % 10);
 
         if (code == 80) return m1;
         if (code == 81) return m2;
@@ -2372,8 +2347,8 @@ struct Coppice : Instrument {
             .set(fType, "ladder")
             .set(cutoff, 2600)
             .set(resonance, 20)
-            .set(l1Rate, 0.3)
-            .set(l1Mode, "free")
+            .set(lfoKnobs[0].rate, 0.3)
+            .set(lfoKnobs[0].mode, "free")
             .route("lfo1>filter.cutoff", 0.6, "modwheel");
         p.add("Ping-Pong Pad")
             .file(sample, "factory:pad.flac")
@@ -2414,7 +2389,7 @@ struct Coppice : Instrument {
             .file(sample, "factory:bell.flac")
             .set(root, 72)
             .set(ampRelease, 1800)
-            .set(l1Rate, 4.5)
+            .set(lfoKnobs[0].rate, 4.5)
             .route("lfo1>voice.tune", 12, "modwheel");
         p.add("Chopped Break")
             .file(sample, "factory:break.flac")
