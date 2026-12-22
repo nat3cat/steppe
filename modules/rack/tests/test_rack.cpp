@@ -241,6 +241,56 @@ TEST_CASE("rack: Transport's clock counts the divisions") {
 }
 
 namespace {
+// A module whose one output is the constant it is given.
+class Constant final : public HostModule {
+  public:
+    double value = 0;
+    void process(const HostContext& ctx) SUPPLE_RT override {
+        auto& out = ctx.instance->outputMember(0);
+        out.setChannels(1);
+        for (int f = 0; f < ctx.frames; ++f) out[0][f] = value;
+    }
+};
+std::unique_ptr<Instance> constant(Constant*& module) {
+    sd::ModuleInfoModel info;
+    info.id = "test.rack.constant";
+    info.name = "Constant";
+    sd::PortModel out;
+    out.key = "out";
+    out.output = true;
+    auto host = std::make_unique<Constant>();
+    module = host.get();
+    return Instance::make(ModuleType::host(info, {}, {out}), std::move(host), {});
+}
+}  // namespace
+
+TEST_CASE("rack: a sample that is not finite, or past any signal, leaves a module as 0" *
+          doctest::description("rt")) {
+    Constant* source = nullptr;
+    auto from = constant(source);
+    auto vca = Instance::make(vcaType(), {});
+    Patch p;
+    p.modules = {{1, from.get(), false, {}}, {2, vca.get(), false, {}}};
+    p.cables = {{0, 0, 1, false, 0, 1.0}};
+    auto s = Schedule::build(p);
+    REQUIRE(s);
+    FixedClock clock;
+    const auto heard = [&](double value) {
+        source->value = value;
+        s->process(0, kGrid, clock);
+        return std::pair{s->output(0, 0)[7], s->output(1, 0)[7]};
+    };
+    const double inf = std::numeric_limits<double>::infinity();
+    for (const double bad : {std::nan(""), inf, -inf, 1e40, -1e40}) {
+        CAPTURE(bad);
+        CHECK(heard(bad) == std::pair{0.0, 0.0});
+    }
+    const auto loud = heard(1e6);  // far past any signal's level, and left alone
+    CHECK(loud.first == 1e6);
+    CHECK(loud.second != 0.0);
+}
+
+namespace {
 class PolyLevel final : public HostModule {
   public:
     double level = -0.75;
@@ -508,47 +558,23 @@ TEST_CASE("rack: Mod Out holds each input's value from grid point to grid point"
     }
 }
 
-namespace {
-class Constant final : public HostModule {
-  public:
-    double value = 0;
-    void process(const HostContext& ctx) SUPPLE_RT override {
-        auto& out = ctx.instance->outputMember(0);
-        out.setChannels(1);
-        for (int f = 0; f < ctx.frames; ++f) out[0][f] = value;
-    }
-};
-}  // namespace
-
 TEST_CASE("rack: Mod Out clamps to -1..1, reads NaN as 0 and restarts at 0" *
           doctest::description("rt")) {
-    Instance::Setup setup;
-    sd::ModuleInfoModel info;
-    info.id = "test.constant";
-    info.name = "Constant";
-    auto constantType = ModuleType::host(info, {}, {[] {
-                                             sd::PortModel p;
-                                             p.key = p.member = "out";
-                                             p.name = "Out";
-                                             p.signal = sd::PortModel::Signal::Cv;
-                                             p.output = true;
-                                             return p;
-                                         }()});
-    auto source = Instance::make(constantType, std::make_unique<Constant>(), setup);
-    auto mod = host::make(host::modOutType(), setup);
+    Constant* value = nullptr;
+    auto source = constant(value);
+    auto mod = host::make(host::modOutType(), {});
     Patch p;
     p.modules = {{1, source.get(), false, {}}, {2, mod.get(), false, {}}};
     p.cables = {{0, 0, 1, false, 0, 1.0}};
     auto s = Schedule::build(p);
     REQUIRE(s);
-    auto* constant = static_cast<Constant*>(source->host());
     auto* m = static_cast<host::ModOut*>(mod->host());
     FixedClock clock;
     std::vector<double> v(kGrid);
     host::ModOut::Buffers buffers{};
     buffers[0] = v.data();
-    auto run = [&](double value, std::int64_t at) {
-        constant->value = value;
+    auto run = [&](double x, std::int64_t at) {
+        value->value = x;
         m->bind(buffers);
         s->process(at, kGrid, clock);
         return v[kGrid - 1];

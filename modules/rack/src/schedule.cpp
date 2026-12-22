@@ -13,6 +13,21 @@ namespace supple::rack {
 namespace {
 constexpr std::int64_t kHookBudget = std::int64_t{1} << 22;
 constexpr std::int64_t kFrameBudget = 65536;
+// The largest sample a cable carries: no signal comes near it, and sums and
+// products of a few such samples, or one as a float, are still finite.
+constexpr double kLargestSample = 1e30;
+
+// Samples that are not finite, or past any signal, become 0. Modules read
+// their inputs unchecked: a bad sample would stay in the state of every
+// filter and delay it reaches.
+void clean(double* samples, int frames) SUPPLE_RT {
+    const auto good = [](double x) { return std::abs(x) <= kLargestSample; };
+    std::uint64_t bad = 0;
+    for (int f = 0; f < frames; ++f) bad |= static_cast<std::uint64_t>(!good(samples[f]));
+    if (!bad) return;
+    for (int f = 0; f < frames; ++f)
+        if (!good(samples[f])) samples[f] = 0.0;
+}
 }  // namespace
 
 Schedule::~Schedule() = default;
@@ -356,6 +371,7 @@ void Schedule::run(ModulePlan& m, int f0, int n, const HostContext& ctx) SUPPLE_
     for (std::size_t o = 0; o < m.outputs.size(); ++o) {
         m.channels[o] = sd::PortBinding::channels(in.outputMember(static_cast<int>(o)));
         m.lastChannels[o] = std::max(m.channels[o], width);
+        for (int c = 0; c < m.channels[o]; ++c) clean(m.outputs[o].data() + c * kGrid + f0, n);
     }
 }
 

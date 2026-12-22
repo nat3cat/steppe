@@ -502,6 +502,11 @@ allocated lazily on `Instance` on first cable connection during
 parameter cables build no `ParamPlan` entries. Channel counts are set before
 dependents run (feedback reads the previous frame's count).
 
+An output sample that is not finite, or above 1e30, becomes 0 as its module
+finishes: inputs, cables into knobs and the engine only ever read finite
+samples, so modules need no guards of their own on what they read. A
+module's own state is its own to keep finite.
+
 ### 4.5 Automatic layout
 
 Without `panel()`: width from the content, in columns of 44 units (a 36-unit

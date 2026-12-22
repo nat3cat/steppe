@@ -43,8 +43,7 @@ offline from `from_beat` to `from_beat + beats`:
 - **Frames.** `samplesAt(end) − samplesAt(start)` at the project rate, at
   least 1 and at most 12,000,000 (`music::kMaterialFrames`, what
   `buffer.input` and music input read at once): more is
-  `rack.capture_size` at `/beats`. A non-finite sample is
-  `rack.capture_signal`.
+  `rack.capture_size` at `/beats`.
 
 The rack, its modules and the project's tracks are not changed by the
 render; only the commit below changes the project.

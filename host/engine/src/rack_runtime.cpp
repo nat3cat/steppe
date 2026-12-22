@@ -1181,9 +1181,8 @@ bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
             }
             e.fader.set(g, PanMatrix{}, muted, volumeCurve || modulated, p.smoothFrames);
             const double level = e.fader.gain.next() * e.fader.gate.next();
-            const float l = out.l[i], rr = out.r[i];
-            e.encoded.l[i] = std::isfinite(l) ? static_cast<float>(double(l) * level) : 0.0f;
-            e.encoded.r[i] = std::isfinite(rr) ? static_cast<float>(double(rr) * level) : 0.0f;
+            e.encoded.l[i] = static_cast<float>(double(out.l[i]) * level);
+            e.encoded.r[i] = static_cast<float>(double(out.r[i]) * level);
         }
     }
     return true;
@@ -1350,15 +1349,11 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
             v.pressed = false;
             v.amountCount = 0;
             if (v.high) {
-                const double pVal = pitch[c][i];
-                const double vVal = velocity[c][i];
-                const double clampedPitch =
-                    std::isfinite(pVal) ? std::clamp(60.0 + 12.0 * pVal, 0.0, 127.0) : 60.0;
                 host::Event on;
                 on.kind = host::Event::Kind::NoteOn;
                 on.time = static_cast<std::uint32_t>(i);
-                on.key = static_cast<std::int16_t>(std::lround(clampedPitch));
-                on.velocity = std::isfinite(vVal) ? std::clamp(vVal, 0.0, 1.0) : 0.8;
+                on.key = static_cast<std::int16_t>(rack::host::noteKey(pitch[c][i]));
+                on.velocity = std::clamp(velocity[c][i], 0.0, 1.0);
                 if (perVoice) {
                     on.noteId = nextNoteId_;
                     nextNoteId_ = (nextNoteId_ + 1) % kPluginNoteIds;
@@ -1483,8 +1478,8 @@ void PluginModule::sendVoice(Voice& v, int c, std::uint32_t time, int frame, boo
     using Kind = host::Event::Kind;
     // Unconnected, the voice is pressed by nothing: a note never pressed is
     // sent nothing, one whose cable went is sent 0 once.
-    const double x = pressure.connected() ? pressure[c][frame] : 0.0;
-    const double targetPressure = std::isfinite(x) ? std::clamp(x, 0.0, 1.0) : 0.0;
+    const double targetPressure =
+        pressure.connected() ? std::clamp(pressure[c][frame], 0.0, 1.0) : 0.0;
     if (targetPressure != v.pressure &&
         push(Kind::NoteExpression, CLAP_NOTE_EXPRESSION_PRESSURE, targetPressure)) {
         v.pressure = targetPressure;
@@ -1492,9 +1487,7 @@ void PluginModule::sendVoice(Voice& v, int c, std::uint32_t time, int frame, boo
     }
     if (!perVoice || v.noteId < 0) return;
     // The pitch past the key it struck, in semitones (CLAP's tuning range).
-    const double p = pitch[c][frame];
-    const double tuning =
-        std::isfinite(p) ? std::clamp(60.0 + 12.0 * p - v.key, -120.0, 120.0) : 0.0;
+    const double tuning = std::clamp(60.0 + 12.0 * pitch[c][frame] - v.key, -120.0, 120.0);
     if (tuning != v.tuning && push(Kind::NoteExpression, CLAP_NOTE_EXPRESSION_TUNING, tuning))
         v.tuning = tuning;
     if (!binding) return;
@@ -1508,7 +1501,7 @@ void PluginModule::sendVoice(Voice& v, int c, std::uint32_t time, int frame, boo
         int j = 0;
         while (j < count && now[static_cast<std::size_t>(j)].param != m.param) ++j;
         if (j == count) now[static_cast<std::size_t>(count++)] = {m.param, 0.0};
-        now[static_cast<std::size_t>(j)].amount += std::isfinite(amount) ? amount : 0.0;
+        now[static_cast<std::size_t>(j)].amount += amount;
     }
     // A parameter whose cables went goes back to 0 for this voice.
     for (int k = 0; k < v.amountCount;) {

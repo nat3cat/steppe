@@ -159,12 +159,10 @@ std::shared_ptr<const ModuleType> notesOutType() {
 }
 
 int noteKey(double pitch) SUPPLE_RT {
-    if (std::isnan(pitch)) pitch = 0.0;
     return static_cast<int>(std::lround(std::clamp(60.0 + 12.0 * pitch, 0.0, 127.0)));
 }
 int noteVelocity(double value, bool connected) SUPPLE_RT {
     if (!connected) return 96;
-    if (std::isnan(value)) value = 0.0;
     return static_cast<int>(std::lround(std::clamp(127.0 * value, 1.0, 127.0)));
 }
 void NotesOut::prepare(Instance&) {
@@ -209,8 +207,7 @@ void NotesOut::process(const HostContext& ctx) SUPPLE_RT {
             const bool on = v.gate.high;
             if (on) {
                 v.key = noteKey(pitch[std::min(c, pitches - 1)][i]);
-                double channel = ctx.instance->paramMember(0).at(i, c);
-                if (!std::isfinite(channel)) channel = 1.0;
+                const double channel = ctx.instance->paramMember(0).at(i, c);
                 v.channel = static_cast<int>(std::lround(std::clamp(channel, 1.0, 16.0))) - 1;
             }
             const int vel =
@@ -332,10 +329,7 @@ void ModOut::process(const HostContext& ctx) SUPPLE_RT {
     const bool onGrid = ((ctx.position % kGrid) + kGrid) % kGrid == 0;
     for (int k = 0; k < kModOutInputs; ++k) {
         double& held = held_[static_cast<std::size_t>(k)];
-        if (onGrid) {
-            const double v = in.inputMember(k)[0][0];
-            held = std::isfinite(v) ? std::clamp(v, -1.0, 1.0) : 0.0;
-        }
+        if (onGrid) held = std::clamp(in.inputMember(k)[0][0], -1.0, 1.0);
         if (double* out = values_[static_cast<std::size_t>(k)])
             std::fill_n(out + ctx.offset, ctx.frames, held);
     }

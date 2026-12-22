@@ -988,12 +988,7 @@ Result<SignalRender> prepareSignal(EngineApp& e, const model::Session& s, const 
                         data.channels[0].begin());
         }
         double peak = 0;
-        for (float x : data.channels[0]) {
-            if (!std::isfinite(x))
-                return Error("rack.capture_signal", "the port carried a non-finite value", "/port",
-                             "repair the patch feeding the port, then capture again");
-            peak = std::max(peak, static_cast<double>(std::fabs(x)));
-        }
+        for (float x : data.channels[0]) peak = std::max(peak, static_cast<double>(std::fabs(x)));
         Signal result;
         result.signal = signal;
         result.peak = rounded(peak);
@@ -1177,8 +1172,6 @@ void registerRackCapture(cmd::Registry& registry) {
                  "give port alone, or pitch and gate"},
                 {"rack.capture_size", "a port capture over 12000000 frames",
                  "capture fewer beats, in several parts"},
-                {"rack.capture_signal", "the port carried a non-finite value",
-                 "repair the patch feeding the port"},
                 {"rack.capture_media", "the capture's file could not be written or has changed",
                  "check the media folder, or capture again"},
                 {"rack.capture_stale", "capture target changed during rendering",
