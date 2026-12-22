@@ -39,94 +39,75 @@ const Mixer::Strip* Mixer::stripAt(ui::Point p) const {
     return nullptr;
 }
 
-void Mixer::dragStrip(const std::string& track, DragPhase phase, ui::Point p) {
-    DragView& d = *drag_;
+// What every drag does with a pointer event: a new drag begins, its drop is
+// found again where the pointer is, and a release makes it.
+void Mixer::drag(DragView::Kind kind, const std::string& track, DragPhase phase, ui::Point p,
+                 const std::function<void()>& resolve) {
     if (phase == DragPhase::Cancel) return endDrag(false);
     if (phase == DragPhase::Begin) {
         endDrag(false);
-        d.kind = DragView::Kind::Strip;
-        d.active = true;
-        d.track = track;
+        drag_->kind = kind;
+        drag_->active = true;
+        drag_->track = track;
         ghost_ = root_.addOverlay(std::make_unique<DragGhost>(drag_));
     }
-    if (d.kind != DragView::Kind::Strip) return;
-    d.pos = p;
-    resolveStripDrop();
-    if (phase == DragPhase::End) return endDrag(true);
-    showDragCursor();
-    noteDragEdge(p);
-    root_.requestAnimationFrame();
-}
-
-void Mixer::dragFx(const std::string& track, model::Id fx, DragPhase phase, ui::Point p,
-                   unsigned mods) {
-    DragView& d = *drag_;
-    if (phase == DragPhase::Cancel) return endDrag(false);
-    if (phase == DragPhase::Begin) {
-        endDrag(false);
-        d.kind = DragView::Kind::Fx;
-        d.active = true;
-        d.track = track;
-        d.fx = fx.str();
-        ghost_ = root_.addOverlay(std::make_unique<DragGhost>(drag_));
-    }
-    if (d.kind != DragView::Kind::Fx) return;
-    d.pos = p;
-    resolveFxDrop();
-    // Ctrl onto another strip carries the whole chain; the chip says so.
-    const auto id = model::Id::parse(track);
-    const model::Track* t = id ? app_.head().tracks.find(*id) : nullptr;
-    d.chain = (mods & ui::kCtrl) && d.drop == DragView::Drop::Copy && t;
-    if (d.chain)
-        d.label = "chain (" + std::to_string(t->chain.size()) + ")";
-    else if (ui::Node* slot = root_.find("mixer.fx." + d.fx))
-        d.label = slot->valueText();
-    dragMods_ = mods;
+    if (drag_->kind != kind) return;
+    drag_->pos = p;
+    drag_->drop = DragView::Drop::None;
+    drag_->home = false;
+    resolve();
     if (phase == DragPhase::End) return endDrag(true);
     showDragCursor();
     noteDragEdge(p, phase == DragPhase::Begin);
     root_.requestAnimationFrame();
 }
 
+void Mixer::dragStrip(const std::string& track, DragPhase phase, ui::Point p) {
+    drag(DragView::Kind::Strip, track, phase, p, [this] { resolveStripDrop(); });
+}
+
+void Mixer::dragFx(const std::string& track, model::Id fx, DragPhase phase, ui::Point p,
+                   unsigned mods) {
+    dragMods_ = mods;
+    drag(DragView::Kind::Fx, track, phase, p, [&] {
+        drag_->fx = fx.str();
+        resolveFxDrop();
+        // Ctrl onto another strip carries the whole chain; the chip says so.
+        const auto id = model::Id::parse(track);
+        const model::Track* t = id ? app_.head().tracks.find(*id) : nullptr;
+        drag_->chain = (mods & ui::kCtrl) && drag_->drop == DragView::Drop::Copy && t;
+        if (drag_->chain)
+            drag_->label = "chain (" + std::to_string(t->chain.size()) + ")";
+        else if (const ui::Node* slot = root_.find("mixer.fx." + drag_->fx))
+            drag_->label = slot->valueText();
+    });
+}
+
 void Mixer::dragSend(const std::string& track, DragPhase phase, ui::Point p) {
+    drag(DragView::Kind::Send, track, phase, p, [&] { resolveSendDrop(); });
+}
+
+// Busses and masters take sends; a channel takes only hardware input. A strip
+// the track already sends to takes no second one.
+void Mixer::resolveSendDrop() {
     DragView& d = *drag_;
-    if (phase == DragPhase::Cancel) return endDrag(false);
-    if (phase == DragPhase::Begin) {
-        endDrag(false);
-        d.kind = DragView::Kind::Send;
-        d.active = true;
-        d.track = track;
-        ghost_ = root_.addOverlay(std::make_unique<DragGhost>(drag_));
-    }
-    if (d.kind != DragView::Kind::Send) return;
-    d.pos = p;
-    d.drop = DragView::Drop::None;
     for (const Strip& st : strips_)
-        if (st.track == track && st.out) d.source = st.out->bounds();  // the wire's end
-    // Busses and masters take sends; a channel takes only hardware input. A
-    // strip the track already sends to takes no second one.
-    const Strip* over = stripAt(p);
-    d.home = over && over->track == track;  // still over the strip it leaves
-    const auto from = model::Id::parse(track),
-               to = over ? model::Id::parse(over->track) : std::nullopt;
-    if (over && over->track != track && over->type != "channel" && from && to &&
-        !model::sendsTo(app_.head(), *from, *to)) {
-        d.drop = DragView::Drop::Copy;
-        d.target = over->track;
-        d.marker = static_cast<const StripRow*>(row_)->visibleStrip(*over->node);
-    }
-    if (phase == DragPhase::End) return endDrag(true);
-    showDragCursor();
-    noteDragEdge(p);
-    root_.requestAnimationFrame();
+        if (st.track == d.track) d.source = st.out->bounds();  // the wire's end
+    const Strip* over = stripAt(d.pos);
+    if (!over) return;
+    d.home = over->track == d.track;
+    const auto from = model::Id::parse(d.track);
+    if (d.home || over->type == "channel" || !from || model::sendsTo(app_.head(), *from, over->id))
+        return;
+    d.drop = DragView::Drop::Copy;
+    d.target = over->track;
+    d.marker = static_cast<const StripRow*>(row_)->visibleStrip(*over->node);
 }
 
 // A strip dropped between two strips in its bank (a master among masters):
 // the index track.move takes, among its parent's children.
 void Mixer::resolveStripDrop() {
     DragView& d = *drag_;
-    d.drop = DragView::Drop::None;
-    d.home = false;
     d.moves.clear();
     const model::Session& s = app_.head();
     const auto dragged = model::Id::parse(d.track);
@@ -214,8 +195,6 @@ void Mixer::resolveStripDrop() {
 // (a copy, last in that chain).
 void Mixer::resolveFxDrop() {
     DragView& d = *drag_;
-    d.drop = DragView::Drop::None;
-    d.home = false;
     const Strip* home = nullptr;
     for (const Strip& st : strips_)
         if (st.track == d.track) home = &st;
@@ -349,57 +328,49 @@ void Mixer::endDrag(bool commit) {
     if (done.kind == DragView::Kind::None) return;
     root_.requestAnimationFrame();
     if (!commit || done.drop == DragView::Drop::None) return;
-    json::Value args = json::Value::object();
-    const char* command = "fx.move";
-    if (done.kind == DragView::Kind::Send) {
-        command = "route.add";
-        args["from"] = done.track;
-        args["to"] = done.target;
-    } else if (done.kind == DragView::Kind::Strip && !done.moves.empty()) {
-        auto r = dispatcher_.transact(
-            done.moves.size() == 1 ? "Move track" : "Move tracks", kOrigin,
-            [&]() -> Result<json::Value> {
-                for (const views::TrackMove& m : done.moves) {
-                    auto one = json::Value::object(
-                        {{"track", m.track.str()}, {"index", static_cast<std::int64_t>(m.index)}});
-                    SUPPLE_TRY(dispatcher_.execute({"track.move", std::move(one), kOrigin}));
-                }
-                return json::Value::object();
-            });
-        if (!r && actions_.onError)
-            actions_.onError(
-                std::string("mixer: ") +
-                views::modulationRefusal(app_.head(), "track.move", r.error()).message);
-        return;
-    } else if (done.kind == DragView::Kind::Strip) {
-        command = "track.move";
-        args["track"] = done.track;
-        args["index"] = static_cast<std::int64_t>(done.index);
-    } else if (done.drop == DragView::Drop::Copy && done.chain) {
-        // The whole chain, in order, after the target's own plug-ins.
-        const auto id = model::Id::parse(done.track);
-        const model::Track* t = id ? app_.head().tracks.find(*id) : nullptr;
-        const std::vector<model::Id> chain = t ? t->chain : std::vector<model::Id>{};
-        auto r = dispatcher_.transact("Copy FX chain", kOrigin, [&]() -> Result<json::Value> {
-            for (const model::Id fx : chain) {
-                auto one = json::Value::object({{"fx", fx.str()}, {"track", done.target}});
-                SUPPLE_TRY(dispatcher_.execute({"fx.copy", std::move(one), kOrigin}));
+    const auto index = static_cast<std::int64_t>(done.index);
+    if (done.kind == DragView::Kind::Send)
+        execute("route.add", json::Value::object({{"from", done.track}, {"to", done.target}}));
+    else if (!done.moves.empty())
+        moveTracks(done.moves);
+    else if (done.kind == DragView::Kind::Strip)
+        execute("track.move", json::Value::object({{"track", done.track}, {"index", index}}));
+    else if (done.drop == DragView::Drop::Reorder)
+        execute("fx.move", json::Value::object({{"fx", done.fx}, {"index", index}}));
+    else if (done.chain)
+        copyChain(done.track, done.target);
+    else
+        execute("fx.copy", json::Value::object({{"fx", done.fx}, {"track", done.target}}));
+}
+
+void Mixer::moveTracks(const std::vector<views::TrackMove>& moves) {
+    auto r = dispatcher_.transact(
+        moves.size() == 1 ? "Move track" : "Move tracks", kOrigin, [&]() -> Result<json::Value> {
+            for (const views::TrackMove& m : moves) {
+                auto args = json::Value::object(
+                    {{"track", m.track.str()}, {"index", static_cast<std::int64_t>(m.index)}});
+                SUPPLE_TRY(dispatcher_.execute({"track.move", std::move(args), kOrigin}));
             }
             return json::Value::object();
         });
-        if (!r && actions_.onError) actions_.onError("mixer: " + r.error().message);
-        return;
-    } else if (done.drop == DragView::Drop::Copy) {
-        command = "fx.copy";
-        args["fx"] = done.fx;
-        args["track"] = done.target;
-    } else {
-        args["fx"] = done.fx;
-        args["index"] = static_cast<std::int64_t>(done.index);
-    }
-    if (auto r = dispatcher_.execute({command, std::move(args), kOrigin}); !r && actions_.onError)
-        actions_.onError(std::string("mixer: ") +
-                         views::modulationRefusal(app_.head(), command, r.error()).message);
+    if (!r)
+        fail("mixer: " + views::modulationRefusal(app_.head(), "track.move", r.error()).message);
+}
+
+// The whole chain, in order, after the target's own plug-ins.
+void Mixer::copyChain(const std::string& from, const std::string& to) {
+    const auto id = model::Id::parse(from);
+    const model::Track* t = id ? app_.head().tracks.find(*id) : nullptr;
+    if (!t) return;
+    const std::vector<model::Id> chain = t->chain;
+    auto r = dispatcher_.transact("Copy FX chain", kOrigin, [&]() -> Result<json::Value> {
+        for (const model::Id fx : chain) {
+            auto args = json::Value::object({{"fx", fx.str()}, {"track", to}});
+            SUPPLE_TRY(dispatcher_.execute({"fx.copy", std::move(args), kOrigin}));
+        }
+        return json::Value::object();
+    });
+    if (!r) fail("mixer: " + r.error().message);
 }
 
 }  // namespace supple::gui

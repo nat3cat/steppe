@@ -191,33 +191,53 @@ class PeakReadout : public ui::Node {
     ui::Meter* meter_;
 };
 
-// A strip's plug-ins, one per row, scrolled by the wheel or a bar when the
-// chain is longer than the room the panel gives it.
-class FxList : public ui::Node {
+// Rows of one height under each other, scrolled by the wheel or a bar when they
+// are more than the room the panel gives them.
+class RowList : public ui::Node {
   public:
-    explicit FxList(std::string id);
-    FxSlot& addSlot(std::unique_ptr<FxSlot> slot);
-    // A rack that feeds the strip: above the plug-ins, in route order.
-    RackSlot& addRack(std::unique_ptr<RackSlot> slot);
-    const std::vector<FxSlot*>& slots() const { return slots_; }
-    const std::vector<RackSlot*>& racks() const { return racks_; }
-    float content() const { return chainRows(static_cast<int>(racks_.size() + slots_.size())); }
+    RowList(std::string id, float rowHeight, float gap);
+    int count() const { return static_cast<int>(rows_.size()); }
+    float content() const;
     // Where the list is scrolled to; a rebuilt strip's list takes the old
     // one's place (arrange clamps it to the new content).
     float scroll() const { return scroll_; }
     void setScroll(float v) { scroll_ = v; }
-    // A scroll by `dy` units (the edge scroll): true when the list moved.
+    // A scroll by `dy` units: true when the list moved.
     bool scrollBy(float dy);
     void arrange(const ui::Canvas& canvas, const ui::Rect& b) override;
+    bool onPointer(const ui::PointerEvent& e) override;
+
+  protected:
+    template <class Row>
+    Row& append(std::unique_ptr<Row> row) {
+        Row& ref = *row;
+        rows_.push_back(&ref);
+        add(std::move(row));
+        return ref;
+    }
+    bool onRow(ui::Point p) const;
+    float pitch() const { return rowHeight_ + gap_; }
+
+  private:
+    const float rowHeight_, gap_;
+    std::vector<ui::Node*> rows_;
+    ui::ScrollBar* bar_ = nullptr;
+    float scroll_ = 0;
+};
+
+// A strip's chain: the racks that feed it in route order, then its plug-ins.
+class FxList : public RowList {
+  public:
+    explicit FxList(std::string id);
+    FxSlot& addSlot(std::unique_ptr<FxSlot> slot);
+    RackSlot& addRack(std::unique_ptr<RackSlot> slot) { return append(std::move(slot)); }
+    const std::vector<FxSlot*>& slots() const { return slots_; }
     void paint(ui::Canvas& c) override;
     std::function<void()> onDoubleClick;  // on the list's empty part: add a plug-in
     bool onPointer(const ui::PointerEvent& e) override;
 
   private:
-    std::vector<RackSlot*> racks_;
     std::vector<FxSlot*> slots_;
-    ui::ScrollBar* bar_ = nullptr;
-    float scroll_ = 0;
 };
 
 // A send under a strip's plug-ins: a click opens the routing matrix, Alt+click
@@ -243,23 +263,12 @@ class SendRow : public ui::Button {
     bool muted_ = false;
 };
 
-// A strip's sends, one per row, up to two in view; more scroll by the wheel or
-// a bar.
-class SendList : public ui::Node {
+// A strip's sends, up to two in view.
+class SendList : public RowList {
   public:
     static constexpr int kShown = 2;
-    explicit SendList(std::string id);
-    SendRow& addRow(std::unique_ptr<SendRow> row);
-    const std::vector<SendRow*>& rows() const { return rows_; }
-    float content() const { return static_cast<float>(rows_.size()) * kSendH; }
-    float scroll() const { return scroll_; }
-    void arrange(const ui::Canvas& canvas, const ui::Rect& b) override;
-    bool onPointer(const ui::PointerEvent& e) override;
-
-  private:
-    std::vector<SendRow*> rows_;
-    ui::ScrollBar* bar_ = nullptr;
-    float scroll_ = 0;
+    explicit SendList(std::string id) : RowList(std::move(id), kSendH, 0) {}
+    void addRow(std::unique_ptr<SendRow> row);
 };
 
 // A run of strips side by side from `scroll` on (the scrolled ones clip).

@@ -6,9 +6,7 @@
 #include "supple/views/object_name.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
-#include <cstdio>
 #include <utility>
 
 #include <SDL3/SDL_keycode.h>
@@ -120,6 +118,27 @@ void Mixer::showSelection() {
     for (const Strip& st : strips_) st.node->invalidate();
 }
 
+void Mixer::fail(const std::string& message) {
+    if (actions_.onError) actions_.onError(message);
+}
+
+bool Mixer::execute(const char* command, json::Value args, const std::string& gesture) {
+    cmd::Origin origin = kOrigin;
+    origin.gesture = gesture;
+    auto r = dispatcher_.execute({command, std::move(args), origin});
+    if (!r) fail("mixer: " + views::modulationRefusal(app_.head(), command, r.error()).message);
+    return static_cast<bool>(r);
+}
+
+void Mixer::remove(const char* command, json::Value args) {
+    const model::Session before = app_.head();  // names a route that goes with it
+    auto r = dispatcher_.execute({command, std::move(args), kOrigin});
+    if (!r) return fail("mixer: " + r.error().message);
+    if (const std::string note = views::modulationNote(before, command, *r);
+        !note.empty() && actions_.onNotice)
+        actions_.onNotice(note);
+}
+
 std::unique_ptr<ui::Node> Mixer::build() {
     auto panel = std::make_unique<ui::Node>("mixer");
     panel_ = panel.get();
@@ -175,12 +194,9 @@ std::unique_ptr<ui::Node> Mixer::build() {
     // A right-click on the empty space: the TCP's "+ track" menu.
     row->onContextMenu = [this](ui::Point p) {
         std::vector<ui::MenuItem> items;
-        for (const char* type : {"Channel", "Buss", "Master"}) {
-            std::string lower(type);
-            for (char& ch : lower)
-                ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-            items.push_back({type, {}, [this, lower] { addStrip(lower); }, true, false, false});
-        }
+        for (const auto& [label, type] :
+             {std::pair{"Channel", "channel"}, {"Buss", "buss"}, {"Master", "master"}})
+            items.push_back({.label = label, .run = [this, type] { addStrip(type); }});
         root_.openMenu("mixer.addmenu", std::move(items), {p.x, p.y, 1, 1});
     };
     row_ = &viewport.content().add(std::move(row));
@@ -195,11 +211,7 @@ bool Mixer::editing(const std::string& control) {
 
 void Mixer::setConsole(const char* field, const std::string& algorithm) {
     if (!editing(field)) return;
-    json::Value args = json::Value::object();
-    args[field] = algorithm;
-    if (auto r = dispatcher_.execute({"project.set", std::move(args), kOrigin});
-        !r && actions_.onError)
-        actions_.onError("Console: " + r.error().message);
+    execute("project.set", json::Value::object({{field, algorithm}}));
     // The project's choices (a refused one shows the project's again).
     const model::Project& p = *app_.head().project;
     consoleEncode_->setValue(consoleId(p.consoleEncode));
@@ -207,14 +219,10 @@ void Mixer::setConsole(const char* field, const std::string& algorithm) {
 }
 
 void Mixer::addStrip(const std::string& type) {
-    if (onAddStrip) {
+    if (onAddStrip)
         onAddStrip(type);
-        return;
-    }
-    auto args = json::Value::object({{"type", type}});
-    if (auto r = dispatcher_.execute({"track.add", std::move(args), kOrigin});
-        !r && actions_.onError)
-        actions_.onError(r.error().message);
+    else
+        execute("track.add", json::Value::object({{"type", type}}));
 }
 
 void Mixer::toggle() { setVisible(!visible()); }
@@ -243,7 +251,7 @@ Result<json::Value> Mixer::set(const std::string& track, const char* field, json
     auto args = json::Value::object({{"track", track}, {"bypass_groups", bypassGroups}});
     args[field] = std::move(value);
     auto r = selectionEdit_.set(std::move(args), gesture);
-    if (!r && actions_.onError) actions_.onError(std::string("mixer: ") + r.error().message);
+    if (!r) fail("mixer: " + r.error().message);
     return r;
 }
 
@@ -260,100 +268,58 @@ void Mixer::openFxMenu(model::Id fx, const ui::Rect& slot, ui::Point at) {
     const model::FxInstance* inst = app_.head().fx.find(fx);
     if (!inst) return;
     std::vector<ui::MenuItem> items;
-    // First, for a plug-in this run has disabled: loading it again is the likeliest thing wanted.
-    if (app_.loadModeOf(inst->plugin) == engine::LoadMode::Disable) {
-        ui::MenuItem enable;
-        enable.label = "Enable";
-        enable.run = [this, fx] {
-            auto args = json::Value::object({{"fx", fx.str()}});
-            actions_.run("ui.fx.enable", std::move(args));
-        };
-        items.push_back(std::move(enable));
-    }
-    ui::MenuItem rename, duplicate, remove;
-    rename.label = "Rename…";
-    rename.run = [this, fx, slot] { openFxRename(fx, slot); };
-    duplicate.label = "Duplicate";
-    duplicate.run = [this, fx] { duplicateFx(fx); };
-    remove.label = "Delete";
-    remove.run = [this, fx] { removeFx(fx); };
-    items.push_back(std::move(rename));
-    items.push_back(std::move(duplicate));
-    items.push_back(std::move(remove));
+    // First, for a plug-in this run has disabled: loading it again is the
+    // likeliest thing wanted.
+    if (app_.loadModeOf(inst->plugin) == engine::LoadMode::Disable)
+        items.push_back({.label = "Enable", .run = [this, fx] {
+                             actions_.run("ui.fx.enable", json::Value::object({{"fx", fx.str()}}));
+                         }});
+    items.push_back({.label = "Rename…", .run = [this, fx, slot] { openFxRename(fx, slot); }});
+    items.push_back({.label = "Duplicate", .run = [this, fx] { duplicateFx(fx); }});
+    items.push_back({.label = "Delete", .run = [this, fx] { removeFx(fx); }});
     root_.openMenu("mixer.fxmenu." + fx.str(), std::move(items), ui::Rect{at.x, at.y, 0, 0});
 }
 
-// A copy of the plug-in with its live settings, right after it in its chain
-// (fx.copy, one undo step).
+// A copy of the plug-in with its live settings, right after it in its chain.
 void Mixer::duplicateFx(model::Id fx) {
     const auto& s = app_.head();
     const auto track = model::trackOfFx(s, fx);
     const model::Track* t = track ? s.tracks.find(*track) : nullptr;
     if (!t) return;
-    const auto at = std::find(t->chain.begin(), t->chain.end(), fx);
+    const auto at = std::ranges::find(t->chain, fx);
     if (at == t->chain.end()) return;  // an input-chain plug-in: not shown here
-    auto args =
-        json::Value::object({{"fx", fx.str()},
-                             {"track", track->str()},
-                             {"index", static_cast<std::int64_t>(at - t->chain.begin() + 1)}});
-    if (auto r = dispatcher_.execute({"fx.copy", std::move(args), kOrigin}); !r && actions_.onError)
-        actions_.onError("mixer: " + r.error().message);
+    execute("fx.copy",
+            json::Value::object({{"fx", fx.str()},
+                                 {"track", track->str()},
+                                 {"index", static_cast<std::int64_t>(at - t->chain.begin() + 1)}}));
 }
 
-// Alt+click on a plug-in, or Delete in its menu (one undo step).
-void Mixer::removeFx(model::Id fx) {
-    auto args = json::Value::object({{"fx", fx.str()}});
-    const model::Session before = app_.head();  // names a route that goes with it
-    auto r = dispatcher_.execute({"fx.remove", std::move(args), kOrigin});
-    if (!r) {
-        if (actions_.onError) actions_.onError("mixer: " + r.error().message);
-    } else if (const std::string note = views::modulationNote(before, "fx.remove", *r);
-               !note.empty() && actions_.onNotice) {
-        actions_.onNotice(note);
-    }
-}
+void Mixer::removeFx(model::Id fx) { remove("fx.remove", json::Value::object({{"fx", fx.str()}})); }
 
-// A send's own menu (a right-click on it under the chain).
 void Mixer::openSendMenu(model::Id route, ui::Point at) {
     if (!app_.head().routes.find(route)) return;
-    std::vector<ui::MenuItem> items(1);
-    items[0].label = "Delete";
-    items[0].run = [this, route] { removeSend(route); };
-    root_.openMenu("mixer.sendmenu." + route.str(), std::move(items), ui::Rect{at.x, at.y, 0, 0});
+    root_.openMenu("mixer.sendmenu." + route.str(),
+                   {{.label = "Delete", .run = [this, route] { removeSend(route); }}},
+                   ui::Rect{at.x, at.y, 0, 0});
 }
 
-// Alt+click on a send, or Delete in its menu (one undo step).
 void Mixer::removeSend(model::Id route) {
-    auto args = json::Value::object({{"route", route.str()}});
-    const model::Session before = app_.head();  // names a route that goes with it
-    auto r = dispatcher_.execute({"route.remove", std::move(args), kOrigin});
-    if (!r) {
-        if (actions_.onError) actions_.onError("mixer: " + r.error().message);
-    } else if (const std::string note = views::modulationNote(before, "route.remove", *r);
-               !note.empty() && actions_.onNotice) {
-        actions_.onNotice(note);
-    }
+    remove("route.remove", json::Value::object({{"route", route.str()}}));
 }
 
 // A name for this instance over its slot; an empty one goes back to the
-// plug-in's own name (fx.set label).
+// plug-in's own name.
 void Mixer::openFxRename(model::Id fx, const ui::Rect& slot) {
-    const model::FxInstance* f = app_.head().fx.find(fx);
-    if (!f) return;
-    const std::string shown = f->label.empty() ? f->plugin.name : f->label;
-    auto submit = [this, fx](const std::string& text) {
-        auto args = json::Value::object({{"fx", fx.str()}, {"label", text}});
-        if (auto done = dispatcher_.execute({"fx.set", std::move(args), kOrigin});
-            !done && actions_.onError)
-            actions_.onError("mixer: " + done.error().message);
-        return true;
-    };
+    if (!app_.head().fx.find(fx)) return;
     ui::openTextPrompt(root_, {.id = "mixer.fxrename." + fx.str(),
-                               .text = shown,
+                               .text = views::objectName(app_.head(), fx),
                                .anchor = {slot.x, slot.y, slot.w, 0},
                                .width = std::max(slot.w, 160.0f),
                                .height = 24,
-                               .submit = std::move(submit)});
+                               .submit = [this, fx](const std::string& text) {
+                                   return execute("fx.set", json::Value::object({{"fx", fx.str()},
+                                                                                 {"label", text}}));
+                               }});
 }
 
 void Mixer::sync(std::chrono::steady_clock::time_point now) {

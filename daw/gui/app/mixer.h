@@ -50,6 +50,11 @@ class MonitorButton;
 
 namespace supple::gui {
 
+namespace mixer_detail {
+class StripFrame;
+class FxSlot;
+}  // namespace mixer_detail
+
 class Mixer {
   public:
     Mixer(ui::Root& root, AppActions& actions, cmd::Dispatcher& dispatcher, engine::EngineApp& app,
@@ -151,8 +156,29 @@ class Mixer {
     float maxHeight() const;
     void applyHeight();
     void rebuild(bool keepLists);  // keepLists: the plug-in lists stay scrolled where they are
+    // A track's strip, part by part from its top, and a VCA group's.
+    void addTrackStrip(model::Id id, const model::Track& t);
+    void addNameRow(Strip& st, ui::Node& frame, const model::Track& t);
+    void addFxRow(Strip& st, ui::Node& body, const model::Track& t);
+    void addChain(Strip& st, ui::Node& body, const model::Track& t);
+    std::unique_ptr<mixer_detail::FxSlot> makeSlot(const Strip& st, const model::Track& t,
+                                                   const model::FxInstance& f, std::size_t at);
+    void addGroupTabs(Strip& st, ui::Node& body);
+    void addSends(Strip& st, ui::Node& body);
+    void addRouting(Strip& st, ui::Node& body, const model::Track& t);
+    void addPosition(Strip& st, ui::Node& body, const model::Track& t);
+    void addStateRow(Strip& st, ui::Node& body, const model::Track& t);
+    void addFader(Strip& st, mixer_detail::StripFrame& frame, ui::Node& body,
+                  const model::Track& t);
+    void addVcaStrip(model::Id gid, const model::TrackGroup& group);
+    std::unique_ptr<mixer_detail::StripFrame> makeFrame(Strip& st, const std::string& nodeId,
+                                                        std::function<void(ui::Point)> menu);
+    static void shareCells(Strip& st, ui::Node& row);
+    void selectStrip(model::Id id, unsigned mods);
     void update();
     void follow();  // sync without the pass's time: the session, the selection, the height
+    void drag(DragView::Kind kind, const std::string& track, DragPhase phase, ui::Point p,
+              const std::function<void()>& resolve);
     void dragStrip(const std::string& track, DragPhase phase, ui::Point p);
     void dragFx(const std::string& track, model::Id fx, DragPhase phase, ui::Point p,
                 unsigned mods);
@@ -175,12 +201,23 @@ class Mixer {
     ui::EdgeScrollClock edgeClock_;                  // the time sync steps the edge scroll by
     void resolveStripDrop();
     void resolveFxDrop();
+    void resolveSendDrop();
+    void moveTracks(const std::vector<views::TrackMove>& moves);
+    void copyChain(const std::string& from, const std::string& to);
     const Strip* stripAt(ui::Point p) const;
     // The control of `track`'s strip (or a VCA's: its group's id) under `p`
     // that MIDI learn binds, as their `learn` names it, or null.
     const char* learnableAt(const std::string& track, ui::Point p) const;
     Result<json::Value> set(const std::string& track, const char* field, json::Value value,
                             const std::string& gesture = {}, bool bypassGroups = false);
+    void setVca(model::Id group, const char* field, json::Value value,
+                const std::string& gesture = {});
+    std::optional<std::string> changing(const std::string& control, ui::Gesture g);
+    void fail(const std::string& message);
+    // Runs a command; false when it was refused, which the status line says.
+    bool execute(const char* command, json::Value args, const std::string& gesture = {});
+    // Removes something with its modulation routes, which the status line names.
+    void remove(const char* command, json::Value args);
     ui::Root& root_;
     AppActions& actions_;
     cmd::Dispatcher& dispatcher_;

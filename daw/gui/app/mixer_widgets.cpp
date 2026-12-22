@@ -273,10 +273,10 @@ void PeakReadout::paint(ui::Canvas& c) {
            ui::kCenter | ui::kMiddle);
 }
 
-FxList::FxList(std::string id) : Node(std::move(id)) {
+RowList::RowList(std::string id, float rowHeight, float gap)
+    : Node(std::move(id)), rowHeight_(rowHeight), gap_(gap) {
     clipsChildren = true;
-    interactive = true;  // its empty part takes a double-click
-    layout.height = ui::SizeRule::fraction();
+    interactive = true;  // the wheel scrolls it
     auto bar = std::make_unique<ui::ScrollBar>(this->id() + ".bar", ui::ScrollBar::Axis::Vertical);
     bar_ = bar.get();
     bar_->onScroll = [this](float v) {
@@ -287,21 +287,16 @@ FxList::FxList(std::string id) : Node(std::move(id)) {
     add(std::move(bar));
 }
 
-FxSlot& FxList::addSlot(std::unique_ptr<FxSlot> slot) {
-    FxSlot& ref = *slot;
-    slots_.push_back(&ref);
-    add(std::move(slot));
-    return ref;
+float RowList::content() const {
+    return rows_.empty() ? 0 : static_cast<float>(rows_.size()) * pitch() - gap_;
 }
 
-RackSlot& FxList::addRack(std::unique_ptr<RackSlot> slot) {
-    RackSlot& ref = *slot;
-    racks_.push_back(&ref);
-    add(std::move(slot));
-    return ref;
+bool RowList::onRow(ui::Point p) const {
+    return std::any_of(rows_.begin(), rows_.end(),
+                       [&](const ui::Node* row) { return row->bounds().contains(p); });
 }
 
-bool FxList::scrollBy(float dy) {
+bool RowList::scrollBy(float dy) {
     const float limit = std::max(0.0f, content() - bounds().h);
     const float next = std::clamp(scroll_ + dy, 0.0f, limit);
     if (next == scroll_) return false;
@@ -311,7 +306,7 @@ bool FxList::scrollBy(float dy) {
     return true;
 }
 
-void FxList::arrange(const ui::Canvas& canvas, const ui::Rect& b) {
+void RowList::arrange(const ui::Canvas& canvas, const ui::Rect& b) {
     setBounds(b);
     const bool bar = content() > b.h + 0.5f;
     scroll_ = std::clamp(scroll_, 0.0f, std::max(0.0f, content() - b.h));
@@ -322,24 +317,34 @@ void FxList::arrange(const ui::Canvas& canvas, const ui::Rect& b) {
     bar_->arrange(canvas,
                   {b.right() - ui::ScrollBar::kThickness, b.y, ui::ScrollBar::kThickness, b.h});
     float y = b.y - scroll_;
-    for (RackSlot* slot : racks_) {
-        slot->arrange(canvas, {b.x, y, w, kSlotH});
-        y += kSlotH + kSlotGap;
+    for (ui::Node* row : rows_) {
+        row->arrange(canvas, {b.x, y, w, rowHeight_});
+        y += pitch();
     }
-    for (FxSlot* slot : slots_) {
-        slot->arrange(canvas, {b.x, y, w, kSlotH});
-        y += kSlotH + kSlotGap;
-    }
+}
+
+bool RowList::onPointer(const ui::PointerEvent& e) {
+    if (e.type != ui::PointerEvent::Type::Wheel || content() <= bounds().h + 0.5f) return false;
+    scrollBy(-e.wheelY * pitch());
+    return true;
+}
+
+FxList::FxList(std::string id) : RowList(std::move(id), kSlotH, kSlotGap) {
+    layout.height = ui::SizeRule::fraction();
+}
+
+FxSlot& FxList::addSlot(std::unique_ptr<FxSlot> slot) {
+    slots_.push_back(slot.get());
+    return append(std::move(slot));
 }
 
 void FxList::paint(ui::Canvas& c) {
     const auto& t = c.theme();
     const auto b = bounds();
-    // Show available insert positions without adding any virtual
-    // controls. A double-click anywhere in this well still adds an FX.
-    const float start =
-        b.y + static_cast<float>(racks_.size() + slots_.size()) * (kSlotH + kSlotGap) - scroll_;
-    for (float y = start; y + kSlotH <= b.bottom() + 0.1f; y += kSlotH + kSlotGap) {
+    // The free places show as empty wells: where a dropped plug-in can go, and
+    // where a double-click adds one.
+    const float start = b.y + static_cast<float>(count()) * pitch() - scroll();
+    for (float y = start; y + kSlotH <= b.bottom() + 0.1f; y += pitch()) {
         const ui::Rect slot{b.x, y, b.w, kSlotH};
         c.fillRound(slot, t.radius("s"), t.color("ground").withAlpha(0.46f));
         if (t.design() == ui::Design::Linen)
@@ -349,18 +354,11 @@ void FxList::paint(ui::Canvas& c) {
 
 bool FxList::onPointer(const ui::PointerEvent& e) {
     if (e.type == ui::PointerEvent::Type::Down && e.button == 1 && e.clicks >= 2 && onDoubleClick &&
-        std::none_of(slots_.begin(), slots_.end(),
-                     [&](const FxSlot* slot) { return slot->bounds().contains(e.pos); }) &&
-        std::none_of(racks_.begin(), racks_.end(),
-                     [&](const RackSlot* slot) { return slot->bounds().contains(e.pos); })) {
+        !onRow(e.pos)) {
         onDoubleClick();
         return true;
     }
-    if (e.type != ui::PointerEvent::Type::Wheel || content() <= bounds().h + 0.5f) return false;
-    scroll_ = std::max(0.0f, scroll_ - e.wheelY * (kSlotH + kSlotGap));
-    relayout();
-    invalidate();
-    return true;
+    return RowList::onPointer(e);
 }
 
 bool SendRow::onPointer(const ui::PointerEvent& e) {
@@ -384,51 +382,9 @@ void SendRow::paint(ui::Canvas& c) {
            ui::kLeft | ui::kMiddle);
 }
 
-SendList::SendList(std::string id) : Node(std::move(id)) {
-    clipsChildren = true;
-    interactive = true;  // the wheel scrolls it
-    auto bar = std::make_unique<ui::ScrollBar>(this->id() + ".bar", ui::ScrollBar::Axis::Vertical);
-    bar_ = bar.get();
-    bar_->onScroll = [this](float v) {
-        scroll_ = v;
-        relayout();
-        invalidate();
-    };
-    add(std::move(bar));
-}
-
-SendRow& SendList::addRow(std::unique_ptr<SendRow> row) {
-    SendRow& ref = *row;
-    rows_.push_back(&ref);
-    add(std::move(row));
-    const auto n = static_cast<float>(std::min<std::size_t>(rows_.size(), kShown));
-    layout.height = ui::SizeRule::fixed(n * kSendH);
-    return ref;
-}
-
-void SendList::arrange(const ui::Canvas& canvas, const ui::Rect& b) {
-    setBounds(b);
-    const bool bar = content() > b.h + 0.5f;
-    scroll_ = std::clamp(scroll_, 0.0f, std::max(0.0f, content() - b.h));
-    bar_->visible = bar;
-    const float w = b.w - (bar ? ui::ScrollBar::kThickness + 2 : 0);
-    bar_->setRange(content(), b.h);
-    bar_->setValue(scroll_);
-    bar_->arrange(canvas,
-                  {b.right() - ui::ScrollBar::kThickness, b.y, ui::ScrollBar::kThickness, b.h});
-    float y = b.y - scroll_;
-    for (SendRow* row : rows_) {
-        row->arrange(canvas, {b.x, y, w, kSendH});
-        y += kSendH;
-    }
-}
-
-bool SendList::onPointer(const ui::PointerEvent& e) {
-    if (e.type != ui::PointerEvent::Type::Wheel || content() <= bounds().h + 0.5f) return false;
-    scroll_ = std::clamp(scroll_ - e.wheelY * kSendH, 0.0f, content() - bounds().h);
-    relayout();
-    invalidate();
-    return true;
+void SendList::addRow(std::unique_ptr<SendRow> row) {
+    append(std::move(row));
+    layout.height = ui::SizeRule::fixed(static_cast<float>(std::min(count(), kShown)) * kSendH);
 }
 
 void StripGroup::revealChild(const ui::Node& strip, ui::Rect& field) {
