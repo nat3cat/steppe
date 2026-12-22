@@ -121,7 +121,8 @@ class FixedChanges
     Steinberg::int32 used_ = 0;
 };
 
-class Handler : public Steinberg::U::Implements<Steinberg::U::Directly<vst::IComponentHandler>> {
+class Handler : public Steinberg::U::Implements<
+                    Steinberg::U::Directly<vst::IComponentHandler, vst::IComponentHandler2>> {
   public:
     std::atomic<MainThreadWake*> mainWake{nullptr};
     void notifyMain() SUPPLE_RT {
@@ -184,6 +185,18 @@ class Handler : public Steinberg::U::Implements<Steinberg::U::Directly<vst::ICom
         notifyMain();
         return kResultOk;
     }
+
+    // IComponentHandler2
+    Steinberg::tresult PLUGIN_API setDirty(Steinberg::TBool state) override {
+        if (state) edited = true;
+        notifyMain();
+        return kResultOk;
+    }
+    Steinberg::tresult PLUGIN_API requestOpenEditor(Steinberg::FIDString) override {
+        return Steinberg::kNotImplemented;
+    }
+    Steinberg::tresult PLUGIN_API startGroupEdit() override { return Steinberg::kNotImplemented; }
+    Steinberg::tresult PLUGIN_API finishGroupEdit() override { return Steinberg::kNotImplemented; }
 };
 
 // The editor's frame and, on Linux, its run loop: file descriptors and timers
@@ -528,7 +541,31 @@ struct Vst3Instance::State {
     std::atomic<std::uint32_t> dropped{0};
     std::atomic<bool> latencyChanged{false};
     std::atomic<bool> restartWanted{false};  // kLatencyChanged: reactivate to apply
+    std::uint32_t rescanFlags = 0;           // main thread: CLAP_PARAM_RESCAN_* to report
+    void readParameters();
 };
+
+void Vst3Instance::State::readParameters() {
+    parameters.clear();
+    if (!controller) return;
+    const auto count = controller->getParameterCount();
+    for (Steinberg::int32 i = 0; i < count; ++i) {
+        vst::ParameterInfo p{};
+        if (controller->getParameterInfo(i, p) != kResultOk) continue;
+        p.title[std::size(p.title) - 1] = 0;
+        std::uint32_t flags = 0;
+        if (p.stepCount > 0) flags |= CLAP_PARAM_IS_STEPPED;
+        if (p.flags & vst::ParameterInfo::kCanAutomate) flags |= CLAP_PARAM_IS_AUTOMATABLE;
+        if (p.flags & vst::ParameterInfo::kIsList) flags |= CLAP_PARAM_IS_ENUM;
+        if (p.flags & vst::ParameterInfo::kIsReadOnly) flags |= CLAP_PARAM_IS_READONLY;
+        if (p.flags & vst::ParameterInfo::kIsHidden) flags |= CLAP_PARAM_IS_HIDDEN;
+        if (p.flags & vst::ParameterInfo::kIsBypass) flags |= CLAP_PARAM_IS_BYPASS;
+        parameters.push_back(
+            {p.id, unicode::toUtf8(p.title), "", controller->normalizedParamToPlain(p.id, 0),
+             controller->normalizedParamToPlain(p.id, 1),
+             controller->normalizedParamToPlain(p.id, p.defaultNormalizedValue), flags});
+    }
+}
 
 Vst3Instance::Vst3Instance() : state_(std::make_unique<State>()) {}
 Vst3Instance::~Vst3Instance() {
@@ -635,25 +672,7 @@ Result<std::unique_ptr<Vst3Instance>> Vst3Instance::create(const PluginInfo& inf
     s.outputs = s.outBusChannels.empty() ? 0 : s.outBusChannels[0];
     s.notes = s.component->getBusCount(vst::kEvent, vst::kInput) > 0;
     s.noteOutputs = s.component->getBusCount(vst::kEvent, vst::kOutput) > 0;
-    if (s.controller) {
-        const auto count = s.controller->getParameterCount();
-        for (Steinberg::int32 i = 0; i < count; ++i) {
-            vst::ParameterInfo p{};
-            if (s.controller->getParameterInfo(i, p) != kResultOk) continue;
-            p.title[std::size(p.title) - 1] = 0;
-            std::uint32_t flags = 0;
-            if (p.stepCount > 0) flags |= CLAP_PARAM_IS_STEPPED;
-            if (p.flags & vst::ParameterInfo::kCanAutomate) flags |= CLAP_PARAM_IS_AUTOMATABLE;
-            if (p.flags & vst::ParameterInfo::kIsList) flags |= CLAP_PARAM_IS_ENUM;
-            if (p.flags & vst::ParameterInfo::kIsReadOnly) flags |= CLAP_PARAM_IS_READONLY;
-            if (p.flags & vst::ParameterInfo::kIsHidden) flags |= CLAP_PARAM_IS_HIDDEN;
-            if (p.flags & vst::ParameterInfo::kIsBypass) flags |= CLAP_PARAM_IS_BYPASS;
-            s.parameters.push_back(
-                {p.id, unicode::toUtf8(p.title), "", s.controller->normalizedParamToPlain(p.id, 0),
-                 s.controller->normalizedParamToPlain(p.id, 1),
-                 s.controller->normalizedParamToPlain(p.id, p.defaultNormalizedValue), flags});
-        }
-    }
+    s.readParameters();
     s.inputChanges.prepare(std::max<std::size_t>(1, s.parameters.size()));
     s.outputChanges.prepare(std::max<std::size_t>(1, s.parameters.size()));
     return self;
@@ -850,6 +869,12 @@ Status Vst3Instance::setParam(std::uint32_t id, double plain) {
     return okStatus();
 }
 
+// The answer of a state method. kNotImplemented is what the SDK's Component and
+// EditController say when a plug-in overrides none of them: nothing to keep or restore.
+static bool stateAccepted(Steinberg::tresult result) {
+    return result == kResultOk || result == Steinberg::kNotImplemented;
+}
+
 Result<std::vector<std::uint8_t>> Vst3Instance::saveState() {
     auto& s = *state_;
     if (!s.active && !s.changes.pending().empty()) {
@@ -871,17 +896,12 @@ Result<std::vector<std::uint8_t>> Vst3Instance::saveState() {
         s.handler->open.clear();
         s.endGestures();
     }
+    // A half with no state of its own answers kNotImplemented: its part is empty.
     Steinberg::ResizableMemoryIBStream component, controller;
-    if (state_->component->getState(&component) != kResultOk)
+    if (!stateAccepted(state_->component->getState(&component)))
         return Error("host.state", "VST3 component could not save state");
-    // A controller with no state of its own may answer kNotImplemented (the
-    // SDK's default; sfizz keeps it): its state is then empty, and the
-    // component's alone is saved.
-    if (state_->separateController) {
-        const auto result = state_->controller->getState(&controller);
-        if (result != kResultOk && result != Steinberg::kNotImplemented)
-            return Error("host.state", "VST3 controller could not save state");
-    }
+    if (state_->separateController && !stateAccepted(state_->controller->getState(&controller)))
+        return Error("host.state", "VST3 controller could not save state");
     return encodeState(component.take(), controller.take());
 }
 Status Vst3Instance::loadState(std::span<const std::uint8_t> bytes) {
@@ -905,17 +925,17 @@ Status Vst3Instance::loadState(std::span<const std::uint8_t> bytes) {
         component.write(const_cast<std::uint8_t*>(b.data() + 16), static_cast<Steinberg::int32>(c),
                         nullptr);
         component.rewind();
-        if (state_->component->setState(&component) != kResultOk)
+        if (!stateAccepted(state_->component->setState(&component)))
             return Error("host.state", "VST3 component rejected state");
         if (state_->separateController) {
             component.rewind();
-            if (state_->controller->setComponentState(&component) != kResultOk)
+            if (!stateAccepted(state_->controller->setComponentState(&component)))
                 return Error("host.state", "VST3 controller rejected component state");
             if (e) {
                 controller.write(const_cast<std::uint8_t*>(b.data() + 16 + c),
                                  static_cast<Steinberg::int32>(e), nullptr);
                 controller.rewind();
-                if (state_->controller->setState(&controller) != kResultOk)
+                if (!stateAccepted(state_->controller->setState(&controller)))
                     return Error("host.state", "VST3 controller rejected state");
             }
         }
@@ -1404,6 +1424,15 @@ bool Vst3Instance::serviceMainThread() {
         state_->latencyChanged = true;
         state_->restartWanted = true;  // "the host has to deactivate and reactivate"
     }
+    // A preset picked in the plug-in's own editor: its state is captured whole.
+    if (flags & vst::kParamValuesChanged) {
+        state_->handler->edited = true;
+        state_->rescanFlags |= CLAP_PARAM_RESCAN_VALUES;
+    }
+    if (flags & vst::kParamTitlesChanged) {
+        state_->readParameters();
+        state_->rescanFlags |= CLAP_PARAM_RESCAN_INFO | CLAP_PARAM_RESCAN_TEXT;
+    }
     bool did = flags != 0;
     const auto now = std::chrono::steady_clock::now();
     // Copy first: a timer callback may (un)register timers.
@@ -1577,7 +1606,9 @@ Instance::Notifications Vst3Instance::takeNotifications() {
     Instance::Notifications n;
     n.latencyChanged = state_->latencyChanged.exchange(false);
     n.droppedEvents = state_->dropped.exchange(0);
-    n.stateDirty = takeEdited();  // the editor changed a parameter
+    n.stateDirty = takeEdited();
+    n.paramsRescanFlags = std::exchange(state_->rescanFlags, 0);
+    n.paramsRescan = n.paramsRescanFlags != 0;
     return n;
 }
 

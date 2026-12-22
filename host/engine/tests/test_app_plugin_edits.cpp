@@ -730,3 +730,41 @@ TEST_CASE(
         }
     }
 }
+
+TEST_CASE("a preset picked in a VST3's own editor is one undoable step with its state") {
+    struct Run {
+        bool playing;
+        const char* isolation;
+    };
+    for (const auto [playing, isolation] :
+         {Run{false, "in_process"}, Run{true, "in_process"}, Run{false, "shared_bridge"}}) {
+        CAPTURE(playing);
+        CAPTURE(isolation);
+        Vst3App rig(true);
+        EngineApp& app = rig.app();
+        rig.run("track.add");
+        rig.run("fx.add", R"({"track":"tr_1","plugin":"Test VST3 Presets"})");
+        rig.run("fx.set", json::Value::object({{"fx", "fx_1"}, {"isolation", isolation}}));
+        Stepped blocks(app, 512, engine::test::patient({}));
+        if (playing) REQUIRE(app.transport("play"));
+        blocks.cycles(20);
+        const auto fx = *model::Id::parse("fx_1");
+        auto* instance = app.instanceOf(fx);
+        REQUIRE(instance);
+        const auto before = app.head().fx.find(fx)->state;
+        const auto version = app.head().version;
+        REQUIRE(instance->setParam(2, 0.25));  // the editor loads its preset
+        const auto deadline = std::chrono::steady_clock::now() +
+                              std::chrono::milliseconds(engine::test::kPatientBridgeMs);
+        while (app.head().version == version && std::chrono::steady_clock::now() < deadline)
+            blocks.cycles(1);
+        CHECK(app.head().version == version + 1);
+        CHECK(app.versions().history(1).front()->txn.label == "Plug-in state");
+        CHECK(app.head().fx.find(fx)->state != before);
+        CHECK(requireValue(instance->paramValue(1)) == doctest::Approx(0.9));
+        rig.run("history.undo");
+        CHECK(app.head().fx.find(fx)->state == before);
+        if (playing) REQUIRE(app.transport("stop"));
+        app.stopEngine();
+    }
+}

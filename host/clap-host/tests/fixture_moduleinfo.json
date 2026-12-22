@@ -12,5 +12,7 @@
     {"CID": "11000109220002023300030344000404", "Category": "Audio Module Class", "Name": "Test VST3 Stateless Controller Gain", "Vendor": "Supple Audio", "Version": "2.0", "Sub Categories": ["Fx",],},
     {"CID": "1100010B220002023300030344000404", "Category": "Audio Module Class", "Name": "Test VST3 Note Echo", "Vendor": "Supple Audio", "Version": "2.0", "Sub Categories": ["Fx",],},
     {"CID": "1100010C220002023300030344000404", "Category": "Audio Module Class", "Name": "Test VST3 Stepped Echo", "Vendor": "Supple Audio", "Version": "2.0", "Sub Categories": ["Fx",],},
+    {"CID": "1100010D220002023300030344000404", "Category": "Audio Module Class", "Name": "Test VST3 Bare Controller Gain", "Vendor": "Supple Audio", "Version": "2.0", "Sub Categories": ["Fx",],},
+    {"CID": "1100010F220002023300030344000404", "Category": "Audio Module Class", "Name": "Test VST3 Presets", "Vendor": "Supple Audio", "Version": "2.0", "Sub Categories": ["Fx",],},
   ],
 }

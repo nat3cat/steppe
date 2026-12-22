@@ -128,7 +128,7 @@ TEST_CASE("host Unicode conversion bounds and validates plugin text") {
 
 TEST_CASE("VST3 fixture scans, processes, and restores state") {
     auto found = requireValue(scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1)));
-    REQUIRE(found.size() == 10);
+    REQUIRE(found.size() == 12);
     CHECK(found[0].format == "vst3");
     CHECK(found[0].id.rfind("vst3:", 0) == 0);
     CHECK(found[0].version == "2.0");
@@ -885,6 +885,64 @@ TEST_CASE("a VST3 state its controller rejects leaves the plug-in as it was") {
     CHECK_FALSE(loaded.error().hint.empty());
     const auto after = requireValue(made->paramValue(1));
     CHECK(after == doctest::Approx(before));
+}
+
+TEST_CASE("a VST3 whose controller implements no state method restores its component's state") {
+    const auto info = findVst3("Test VST3 Bare Controller Gain");
+    auto saved = create(info);
+    REQUIRE(saved->setParam(1, 0.8));
+    const auto state = requireValue(saved->saveState());
+
+    auto restored = create(info);
+    const auto loaded = restored->loadState(state);
+    REQUIRE_MESSAGE(loaded, (loaded ? "" : loaded.error().message));
+    activateAndStart(*restored);
+    Buffers buffer(64);
+    std::fill(buffer.l.begin(), buffer.l.end(), 1.0f);
+    REQUIRE(restored->process(buffer.block(64)));
+    CHECK(static_cast<double>(buffer.ol[0]) == doctest::Approx(0.8));
+    stopAndDeactivate(*restored);
+}
+
+// Setting the fixture's "Action" (id 2) stands for a click in its own editor.
+TEST_CASE("a preset picked in a VST3's own editor marks its state changed") {
+    auto made = create(findVst3("Test VST3 Presets"));
+    auto& instance = *made;
+    for (bool processing : {false, true}) {
+        CAPTURE(processing);
+        if (processing) activateAndStart(instance);
+        REQUIRE(instance.setParam(2, 0.25));
+        CHECK(instance.serviceMainThread());
+        const auto notes = instance.takeNotifications();
+        CHECK(notes.stateDirty);
+        CHECK(notes.paramsRescan);
+        CHECK(notes.paramsRescanFlags == CLAP_PARAM_RESCAN_VALUES);
+        CHECK(requireValue(instance.paramValue(1)) == doctest::Approx(0.9));
+        CHECK_FALSE(instance.takeNotifications().stateDirty);  // reported once
+        CHECK_FALSE(instance.restartPending());
+    }
+    stopAndDeactivate(instance);
+}
+
+TEST_CASE("a VST3 that renames or adds parameters has its list read again") {
+    auto made = create(findVst3("Test VST3 Presets"));
+    REQUIRE(made->params().size() == 2);
+    REQUIRE(made->setParam(2, 0.5));
+    CHECK(made->serviceMainThread());
+    const auto notes = made->takeNotifications();
+    CHECK(notes.paramsRescan);
+    CHECK((notes.paramsRescanFlags & CLAP_PARAM_RESCAN_INFO) != 0);
+    const auto params = made->params();
+    REQUIRE(params.size() == 3);
+    CHECK(params[1].name == "Drive");
+    CHECK(params[2].name == "Tone");
+    CHECK(made->setParam(3, 0.25));
+}
+
+TEST_CASE("a VST3 can mark its project changed through IComponentHandler2") {
+    auto made = create(findVst3("Test VST3 Presets"));
+    REQUIRE(made->setParam(2, 0.75));
+    CHECK(made->takeNotifications().stateDirty);
 }
 
 TEST_CASE("CLAP parameter strings stay within their fixed buffers") {
