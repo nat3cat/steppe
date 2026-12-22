@@ -9,3 +9,6 @@ __pycache__/
 /renders/
 
 /dist/
+# What CI builds and caches inside the checkout
+/.deps/
+/.compiler-cache/
