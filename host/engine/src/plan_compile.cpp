@@ -863,6 +863,38 @@ void compileEnvelopes(Plan& p, const Session& s, const std::map<Id, std::size_t>
     }
 }
 
+// Makes live what cannot run in another executor than something live. Only
+// audio crosses the frontier: its rings carry the main pair, so a strip that
+// feeds a live strip's aux channels, or is fed from aux into a live one, plays
+// live too, and what it feeds. A modulation edge carries no audio, so its
+// source and target run in one executor (ADR-0096).
+void joinExecutors(Plan& p) {
+    std::vector<std::size_t> pulled;  // racks a modulation target made live
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (const Edge& e : p.edges)
+            if ((!e.auxLinks.empty() || e.midi) && !p.nodes[e.from].live && p.nodes[e.to].live)
+                p.nodes[e.from].live = changed = true;
+        for (Node& n : p.nodes)
+            for (std::size_t edge : n.in)
+                if (!n.live && p.nodes[p.edges[edge].from].live) n.live = changed = true;
+        for (const ModEdge& me : p.modEdges) {
+            Node& source = p.nodes[me.from];
+            Node& target = p.nodes[me.to];
+            if (target.live && !source.live) {
+                source.live = changed = true;
+                if (std::find(pulled.begin(), pulled.end(), me.from) == pulled.end()) {
+                    pulled.push_back(me.from);
+                    p.warnings.push_back(me.route.str() + ": " + me.fromId.str() +
+                                         " plays live because its target " + me.toId.str() +
+                                         " does (modulation.live)");
+                }
+            }
+            if (source.live && !target.live) target.live = changed = true;
+        }
+    }
+}
+
 // Input monitoring and the live region (ADR-0014): an armed track monitors
 // its record input when monitor is on or auto (auto, tape style, only while
 // stopped or recording: processNode decides per block); whatever it feeds
@@ -898,17 +930,15 @@ void compileLiveRegion(Plan& p, const Session& s, const std::vector<model::Id>* 
         const model::Track& t = *s.tracks.find(n.id);
         const bool monitoring = t.record.armed && t.record.monitor != model::Monitor::Off;
         n.tapeAuto = t.record.monitor == model::Monitor::Auto;
-        if (t.record.armed && t.record.input && !n.inputChain.empty())
-            if (const model::Route* in = s.routes.find(*t.record.input); in && in->from.hwChannels)
-                for (int ch : *in->from.hwChannels) n.recordInputs.push_back(ch - 1);
-        if (t.record.armed && t.record.input)
-            if (const auto* input = s.routes.find(*t.record.input))
-                n.recordRack = input->from.module.has_value();
-        if (monitoring && t.record.input)
-            if (const model::Route* in = s.routes.find(*t.record.input)) {
-                if (in->from.hwChannels)
-                    for (int ch : *in->from.hwChannels) n.monitorInputs.push_back(ch - 1);
-            }
+        if (const auto* input =
+                t.record.armed && t.record.input ? s.routes.find(*t.record.input) : nullptr) {
+            n.recordRack = input->from.module.has_value();
+            if (input->from.hwChannels)
+                for (int ch : *input->from.hwChannels) {
+                    if (!n.inputChain.empty()) n.recordInputs.push_back(ch - 1);
+                    if (monitoring) n.monitorInputs.push_back(ch - 1);
+                }
+        }
         if (monitoring)
             if (const auto* in = model::midiInputRoute(s, n.id); in && !in->mute)
                 n.midiIn = Node::MidiIn{*in->from.midiDevice, in->midi ? in->midi->fromChannel : 0,
@@ -955,51 +985,7 @@ void compileLiveRegion(Plan& p, const Session& s, const std::vector<model::Id>* 
         // A main-master key may feed later strips, which must stay with the live executor.
         for (Node& n : p.nodes)
             for (std::size_t edge : n.in) n.live = n.live || p.nodes[p.edges[edge].from].live;
-        // Auxiliary links do not cross the frontier (its rings carry the main
-        // pair): a strip that feeds a live strip's aux channels, or is fed
-        // from aux into a live one, plays live too, and what it feeds.
-        std::vector<std::size_t> pulledLive;  // racks a modulation target made live
-        for (bool changed = true; changed;) {
-            changed = false;
-            for (const Edge& e : p.edges)
-                if ((!e.auxLinks.empty() || e.midi) && !p.nodes[e.from].live) {
-                    const auto to = static_cast<std::size_t>(
-                        std::find_if(p.nodes.begin(), p.nodes.end(),
-                                     [&](const Node& n) {
-                                         return std::find(n.in.begin(), n.in.end(),
-                                                          static_cast<std::size_t>(
-                                                              &e - p.edges.data())) != n.in.end();
-                                     }) -
-                        p.nodes.begin());
-                    if (to < p.nodes.size() && p.nodes[to].live) {
-                        p.nodes[e.from].live = true;
-                        changed = true;
-                    }
-                }
-            for (Node& n : p.nodes)
-                for (std::size_t edge : n.in)
-                    if (!n.live && p.nodes[p.edges[edge].from].live) {
-                        n.live = true;
-                        changed = true;
-                    }
-            // A modulation edge carries no audio, so it cannot cross the
-            // frontier: source and target run in one executor (ADR-0096).
-            for (const ModEdge& me : p.modEdges) {
-                Node& source = p.nodes[me.from];
-                Node& target = p.nodes[me.to];
-                if (target.live && !source.live) {
-                    source.live = changed = true;
-                    if (std::find(pulledLive.begin(), pulledLive.end(), me.from) ==
-                        pulledLive.end()) {
-                        pulledLive.push_back(me.from);
-                        p.warnings.push_back(me.route.str() + ": " + me.fromId.str() +
-                                             " plays live because its target " + me.toId.str() +
-                                             " does (modulation.live)");
-                    }
-                }
-                if (source.live && !target.live) target.live = changed = true;
-            }
-        }
+        joinExecutors(p);
     }
 }
 
