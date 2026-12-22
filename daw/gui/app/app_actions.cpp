@@ -441,9 +441,10 @@ AppActions::AppActions(const cmd::Registry& registry, cmd::Dispatcher& dispatche
     remove.builtin = [this](const actions::Context&) -> Result<json::Value> {
         if (ui_.envelopeFocused) return run("ui.env.points.delete");
         if (ui_.clipsFocused) {  // a launcher cell was clicked last: clips or nothing
-            const std::vector<std::string> clips = std::exchange(ui_.selectedClips, {});
             json::Value out = json::Value::object();  // the steps' warnings
-            if (auto r = removeClips(dispatcher_, clips, &out); !r) return std::move(r).error();
+            if (auto r = removeClips(dispatcher_, ui_.selectedClips, &out); !r)
+                return std::move(r).error();
+            ui_.selectedClips.clear();
             return out;
         }
         return run(ui_.tracksFocused && !ui_.selectedTracks.empty() ? "track.remove:selected"

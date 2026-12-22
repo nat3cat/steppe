@@ -1254,7 +1254,8 @@ int frontendMain(int argc, char** argv) {
         g.setSelection(all);
         uiState.selectedItems.clear();
         for (model::Id id : all) uiState.selectedItems.push_back(id.str());
-        uiState.tracksFocused = false;
+        // Delete and the clipboard keys take the items now.
+        uiState.tracksFocused = uiState.envelopeFocused = uiState.clipsFocused = false;
     });
     appActions.addUi("ui.item.takes", "Item: show all takes (toggle)", [&] {
         views::TrackLayout& layout = shell.arrange()->trackLayout();

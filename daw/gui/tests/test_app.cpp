@@ -7227,3 +7227,34 @@ TEST_CASE("input menu: a rack's Out that would loop a modulation is refused in t
     CHECK(a.app->head().version == version);
     a.root->setContent(std::make_unique<ui::Node>("detached"));
 }
+
+TEST_CASE("another project starts with nothing selected in the launcher") {
+    App a;
+    REQUIRE(a.ok);
+    AppShell rig(a);
+    a.root->setContent(rig.shell.build(*a.root, *a.actions));
+    const char* kClip = R"({"track":"tr_1","scene":"sc_1","notation":"voice midi; 1: c4:q r:*"})";
+    auto project = [&] {
+        a.exec("track.add", R"({"type":"channel"})");
+        a.exec("scene.add");
+        a.exec("clip.add", kClip);
+        rig.shell.sync();
+    };
+    project();
+    rig.shell.arrange()->selectClips({*model::Id::parse("cl_1")});
+    a.ui.selectedClips = {"cl_1"};
+    a.ui.clipsFocused = true;
+    a.ui.envelopeFocused = false;
+    a.exec("project.new");
+    project();
+    REQUIRE(a.app->head().clips.size() == 1);  // cl_1 again, another clip
+    CHECK(rig.shell.arrange()->selectedClips().empty());
+    CHECK(a.ui.selectedClips.empty());
+    (void)a.actions->run("edit.delete");
+    CHECK(a.app->head().clips.size() == 1);
+    // A refused delete keeps the selection.
+    a.ui.selectedClips = {"cl_99"};
+    a.ui.clipsFocused = true;
+    CHECK_FALSE(a.actions->run("edit.delete"));
+    CHECK(a.ui.selectedClips == std::vector<std::string>{"cl_99"});
+}

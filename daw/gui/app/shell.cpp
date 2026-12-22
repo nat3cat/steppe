@@ -529,6 +529,13 @@ void Shell::sync(bool event) {
         shownSelection_ = ui_.selectedTracks;
         if (arrange_) arrange_->tcpPanel().invalidate();
     }
+    if (replaced && arrange_) {
+        // Clip ids restart in each project: the last one's selection would
+        // name other clips here, and Delete would take them.
+        arrange_->clearLauncherSelection();
+        ui_.selectedClips.clear();
+        ui_.tracksFocused = ui_.envelopeFocused = ui_.clipsFocused = false;
+    }
     if (moved) {
         // A folded track must not remain a target of Delete or a selection edit.
         auto hidden = [&](model::Id id) {
