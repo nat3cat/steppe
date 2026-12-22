@@ -116,7 +116,7 @@ TEST_CASE("the render dialog says renders leave out the clips playing now") {
 }
 
 TEST_CASE("the render dialog's Plays row: a performance renders its own range, once") {
-    // engine.md §3.1: Last capture or Launcher sends `performance`, never
+    // render.md: Last capture or Launcher sends `performance`, never
     // bounds or regions, and turns a saved seamless loop off (the engine
     // refuses one with a performance); Regions play the arrangement. The
     // file name gets an editable " performance", never written.
@@ -288,7 +288,7 @@ TEST_CASE("the render dialog: the launcher's Start and End are checked as one ra
 }
 
 TEST_CASE("the render dialog: every not-as-heard reason has the dialog's words") {
-    // engine.md §3.1's table of reasons, read from the spec so a new reason
+    // render.md's table of reasons, read from the spec so a new reason
     // fails until it has words: each reads in words, never as its code (the
     // fallback for one the dialog does not know); given and from_launcher
     // say nothing on the line.
@@ -298,7 +298,7 @@ TEST_CASE("the render dialog: every not-as-heard reason has the dialog's words")
                            .parent_path()
                            .parent_path()
                            .parent_path() /
-                       "docs" / "specs" / "engine.md");
+                       "docs" / "specs" / "render.md");
     REQUIRE(spec);
     std::set<std::string> reasons;
     bool inTable = false;
@@ -341,7 +341,7 @@ TEST_CASE("the render dialog: every not-as-heard reason has the dialog's words")
 TEST_CASE("the render dialog: every refusal reads in the dialog's words") {
     // From the code and the path only; never the message, the hint, a path or a
     // command name. The codes are those every render.* command declares in the
-    // registry (engine.md §3); Add to the project, whose item.add is not a
+    // registry (render.md); Add to the project, whose item.add is not a
     // render's, keeps its own sentence (below). One the dialog does not know
     // reads one plain sentence, and the full error goes to the log.
     Fixture f;
@@ -420,7 +420,7 @@ TEST_CASE("the render dialog: every refusal reads in the dialog's words") {
         return std::vector<std::string>{stem + "trailing_comma", stem + "unexpected_end"};
     };
     // Codes only reading a preset file answers: always at the argument that
-    // named it (/args/default or /args/name, engine.md §3.1), checked there
+    // named it (/args/default or /args/name, render.md), checked there
     // below, never at no path. A render's own reads (its media) are at no
     // path; a preset command's at no path are its writes.
     const auto fileReadOnly = [](Action action, const std::string& family) {
@@ -671,7 +671,7 @@ TEST_CASE("the render dialog's Launcher range starts at the playhead's bar, for 
 }
 
 TEST_CASE("the render dialog's Last capture: as heard, on the version it played on") {
-    // engine.md §3.1: "captured" renders the capture as heard; the dialog
+    // render.md: "captured" renders the capture as heard; the dialog
     // asks the dry run before the render and shows why not in its words.
     Fixture f;
     if (!f.ok) return;
@@ -1305,7 +1305,7 @@ TEST_CASE("the render dialog: Add to the project of a damaged render reads as un
 }
 
 TEST_CASE("the render dialog: a looped capture's range ends at the loop's end") {
-    // engine.md §3.1: a capture that ran past the loop's end covers the song up
+    // render.md: a capture that ran past the loop's end covers the song up
     // to it, played as wraps; the range line says so before the dry run answers
     // and after, and so does the queue's label.
     Fixture f;

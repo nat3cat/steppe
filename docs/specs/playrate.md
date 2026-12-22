@@ -1,0 +1,152 @@
+# Playrate, stretch and warp
+
+How the speed of the song, of a take and of a stretch inside a take is changed, and what keeps its pitch while
+that happens. Why it works this way is in [ADR-0045](../decisions/0045-master-playrate.md). Clips under a
+playrate are in [the launcher spec](launcher.md#under-a-master-playrate).
+
+| Part | Where |
+| --- | --- |
+| the song's clock and its shared record, one per executor | `host/engine/src/playrate_dsp.h` (`PlayrateClock`), `playrate_timeline.cpp` |
+| the two converters | `host/engine/src/playrate_dsp.cpp` (`TapeReader`, `StretchReader`) |
+| sources of a plan read through converters | `host/engine/src/rate_sources.cpp` |
+| moving the rate while playing, preparing a new trajectory | `host/engine/src/rate_runtime.cpp` |
+| takes with a speed, a pitch or warp markers | `host/engine/src/media_cache.cpp`, `stretch.cpp` |
+| the background worker that prepares them | `host/engine/src/app/plan_media.cpp` |
+
+There are two different things here, and they meet only at the source of an item:
+
+- **The master playrate** (0.25 to 4) moves the song's clock. It is heard live and can move at any time.
+- **A take's own speed, pitch and warp** are computed once, before the plan, into an ordinary buffer.
+
+## The master playrate
+
+**Only sources and clocks change.** The graph, its effects, its delays and live input run in device time.
+Items, MIDI, automation, the metronome's beats and the transport that plug-ins see follow the song's clock.
+Audio is converted at its source, before take effects and before live input joins it. Instruments keep their
+pitch.
+
+**At exactly 1 with no envelope the ordinary path runs**, with the same bytes as if the feature didn't exist.
+Once a rate has been set, every later plan of that engine is a rate plan, at 1 too, because going back would
+change what the device's coordinates mean.
+
+**Asked for and heard are two values.** `transport.playrate.get` reports both. The heard one follows after
+what has been rendered ahead, and it is what the interface shows as moving.
+
+**Recording needs a rate of 1**, now and in everything already queued, because a take's place in its file is
+its place in the song. Edits, undo, a change of branch and a merge that would break this while recording are
+refused before anything is published.
+
+### The rate timeline
+
+`PlayrateTimeline` holds, for a window of device frames, the song's position at every frame. The renderer and
+the callback each advance their own; nodes only read. The promises:
+
+- **Both give the same positions**, bit for bit, however they are cut into blocks. An offline render's does
+  too. A seek starts on the whole sample that its time rounds to, which is where a render of that range
+  starts.
+- **It counts device frames without a break** through loops. Only the song's position wraps.
+- **Latency is applied before the look-up**: a node reads the frame that is right for its
+  [shift](engine.md#latency-compensation), and gets the song's position there.
+- **All converters work on one 64-frame grid** in the source's own time. Two equal sources behind different
+  latencies therefore stay equal.
+- An event happens at the first device frame whose song position reaches it.
+
+### The converters
+
+| | `TapeReader` (pitch follows) | `StretchReader` (pitch kept) |
+| --- | --- | --- |
+| method | a windowed sinc of 256 taps, with a low-pass that depends on the rate | Signalsmith Stretch, patched for streaming ([THIRD_PARTY.md](../../THIRD_PARTY.md)) |
+| history | none: it can start anywhere | it must be fed before it is heard |
+| reads ahead | half its kernel | 2,880 source frames plus 3,392 device frames at 48 kHz |
+| at exactly 1 | the source's own samples | not exact |
+
+- Tables are built once for the process and only read after that.
+- The stretcher's work for each 30 ms hop is spread over 10 ms, so no single block pays for all of it. That
+  delay is part of what it reads ahead and isn't added to the song.
+- Converters are allocated, configured and fed on the main thread. On the audio path they only seek, feed and
+  read. A step that is too large or not finite is refused and leaves the reader where it was; a render then
+  fails, because silence isn't an answer.
+- **An item is silent outside its span**, also to the converter. What a trimmed item sounds like doesn't
+  depend on the audio that was trimmed off.
+
+`host/engine/tests/test_playrate_dsp.cpp` proves the clock, the converters' alignment, and that spreading the
+work changes no sample.
+
+### Moving it while playing
+
+**A movement of the knob makes no plan.** The main thread puts the value and a frame into a queue for each of
+the two timelines. Both must apply it on the same frame although neither may wait for the other, and either
+may be ahead:
+
+1. Before a timeline advances, it reserves the frames it is about to produce. Then it looks at which edits
+   have been committed.
+2. The main thread proposes a frame, commits, and only then is the frame settled: past everything reserved.
+   The first of the three parties to look settles it, once, for all.
+
+A stall of the main thread therefore moves the edit later and never makes one timeline miss it.
+
+**What is heard is a glide.** Each value is a ramp over one and a half times the interval since the last one
+(10 to 300 ms), followed by a low-pass of 150 ms. A mouse's steps become one movement without corners. The
+state of this glide is part of the clock, so new plans go on with it. An envelope is played as drawn.
+
+**Everything else about the rate makes a plan**: turning it on, keeping the pitch or not, an envelope, or an
+edit of the project while it runs. Such a plan is prepared for a frame in the future. Its converters are fed
+for that frame, both executors switch there, and the old and the new sound cross over in 10 ms. While that is
+under way, further edits wait: `load()` reports success, and the edit compiles when the span has played. If
+that compile then fails, the project keeps the edit, the engine goes on playing what it had, and
+`engine.error` says so.
+
+**When a plan comes too late** or needs a stretch of the timeline that is no longer kept, the main thread
+prepares an ordinary seek to where the listener is. This is audible, needs nothing from the user, and is the
+only answer to every such case.
+
+While the transport is stopped, a movement doesn't glide. Playing starts at the new rate.
+
+### Offline
+
+A render's range is a range of the song. Its length follows from the clock, and its tail is in device seconds.
+Analysis taps and `item.apply-fx` ignore the master playrate. A render that would exceed 2^28 frames is
+refused with `render.budget` before anything is decoded.
+
+## Stretch
+
+A take with a playrate, a pitch or `preserve_pitch` is played from a *variant* of its media: the whole file,
+converted once at the plan's sample rate (`MediaCache::get`).
+
+- Without keeping the pitch it is resampled. Otherwise it is stretched by Signalsmith Stretch, with a fixed
+  seed.
+- A variant is shared by everything that asks for the same media, rate and settings, and lives as long as a
+  plan or a cache holds it. Media is known by its content's hash, or by the file's identity, size and time if
+  it has none. A file that changed gets new buffers; plans that play keep theirs.
+- Preparing is deterministic, so offline and real time read the same buffer.
+- All decoded and converted audio of a project together may hold 2^28 sample values. What is shared counts
+  once. Beyond that, preparation is refused with `media.budget`, and launcher clips are
+  [left out](launcher.md#what-a-track-plays) first.
+
+## Warp
+
+Stretch markers map times in the source to times in the item, in straight pieces. A valid map on a take that
+keeps its pitch and doesn't loop is rendered into a buffer for that item. Otherwise the take plays at its
+scalar speed and the plan warns.
+
+- The buffer covers the item, rounded up, so that no last frame is missing between two items that meet.
+- A map that changes nothing, without a pitch shift, copies the samples exactly.
+- **Takes recorded together are stretched together** (`warp_peers`): their channels go through one stretcher,
+  in a fixed order, so the phase between two microphones is kept. Channels that are equal or inverted at the
+  input are equal or inverted at the output. At most 128 channels.
+- Fades, gain, take effects, the console and the master playrate come after it.
+
+## Preparing in the background
+
+`PlanMedia` prepares sources away from the main thread, with its own cache. `PreparedSources` is a complete,
+immutable set, keyed by take.
+
+- **The running plan goes on playing until the whole set is ready.** Nothing is published that has a part
+  missing or plays unwarped for the moment.
+- There is one pending request. A newer one replaces it and cancels work that is no longer wanted. When a set
+  arrives, the project may have moved on, so the key of its sources (`sourcePreparationKey`) is compared again
+  before it is used. The key ignores what doesn't change samples, such as gain, mute and effects.
+- Starting the engine and rendering wait for it. A cancelled render stops between takes and between chunks of
+  a warp; one decode runs to its end.
+
+`engine.status` shows `preparing_audio` and, after a failure, `preparation_error`.

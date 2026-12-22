@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The render processing chain (engine.md §3 Chain, ADR-0055 §6): seamless
+// The render processing chain (render.md Chain, ADR-0055 §6): seamless
 // loop fold, mono fold, normalization, true-peak limit, trim; then, per
 // output, resample, dither and encode; then the delivery checks. Offline
 // only (model/worker threads); deterministic: nothing reads the clock.
@@ -62,7 +62,7 @@ Result<std::vector<std::uint8_t>> encodeRender(const audio::AudioData& data,
 // Decodes an encoded output (for the checks).
 Result<audio::AudioData> decodeRender(std::span<const std::uint8_t> bytes, rs::Format format);
 
-// The delivery checks of one output (engine.md §3 Checks). `measured`
+// The delivery checks of one output (render.md Checks). `measured`
 // receives the decoded output's loudness for the report.
 struct RenderCheckSpec {
     std::optional<rs::NormalizeMode> loudnessMode;  // a LUFS mode, when normalizing to one

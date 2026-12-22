@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The clip launcher's players (ADR-0097, engine.md §1.4.2): a channel's
+// The clip launcher's players (ADR-0097, launcher.md): a channel's
 // clips compiled into its node, and what it plays as transport state, the
 // switch between them. A clip's phase is a pure function of the song
 // position and its anchor, so both executors and the offline replay play

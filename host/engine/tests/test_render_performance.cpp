@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Rendering a launcher performance (engine.md §3.1): the render commands'
+// Rendering a launcher performance (render.md): the render commands'
 // `performance` selector, its result fields and refusals, the queue's
 // resolved object, and song frames converted under a master playrate. Its
 // own ctest entry.
@@ -852,7 +852,7 @@ bool declares(const cmd::CommandInfo& info, const std::string& c) {
 TEST_CASE("each render.* command declares every code its sources answer") {
     // A lint per command, so that no command leans on another's entry: a
     // client words a refusal from the registry entry of the command it ran
-    // (engine.md §3.1). Schema codes are every command's and not listed. A
+    // (render.md). Schema codes are every command's and not listed. A
     // new code fails here until each command that answers it declares it.
     Project p;
     const auto info = [&](const char* name) {
@@ -887,7 +887,7 @@ TEST_CASE("each render.* command declares every code its sources answer") {
         "fx.state",             // InstancePool::currentState, only for capturing live edits
         "engine.media_supply",  // MediaCache::supply, only the private music.preview cache
     };
-    // What one render answers and another does not (engine.md §3.1).
+    // What one render answers and another does not (render.md).
     const auto performance = [](const std::string& c) {  // not render.regions
         return c.rfind("render.performance.", 0) == 0 ||
                std::set<std::string>{"launch.capture", "clip.unknown", "track.frozen",

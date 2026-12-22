@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Modulation routes into a clip's take chain (ADR-0096; engine.md §1.4.1,
+// Modulation routes into a clip's take chain (ADR-0096; automation.md,
 // "Clip chains: two switches"): the incoming clip's chain is entered one grid
 // interval before its input reaches the anchor, so a route moves it from its
 // first frame at any block size, and that early entry changes nothing else:

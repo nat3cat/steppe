@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Renders a plan: engine.md §3's chain for every task, then its files, and the
+// Renders a plan: render.md's chain for every task, then its files, and the
 // job that does so in the background.
 #pragma once
 

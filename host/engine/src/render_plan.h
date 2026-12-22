@@ -56,7 +56,7 @@ struct RenderPlan {
     std::optional<RenderAnalyze> analyze;
     std::vector<std::uint8_t> cover;
     std::string coverMime;
-    std::optional<RenderPerformance> performance;  // engine.md §3.1
+    std::optional<RenderPerformance> performance;  // render.md
 };
 
 // What a plan is made from. A caller may change its copy of the session and the

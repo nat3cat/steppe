@@ -11,7 +11,7 @@
 #include "supple/json/json.h"
 
 namespace supple::engine {
-// Meter entries a full ring dropped (P5.3c): the renderer's ring and the audio
+// Meter entries a full ring dropped: the renderer's ring and the audio
 // callback's. A drop means a strip's peak/RMS missed a block, not that audio
 // was lost.
 struct MeterDrops {
@@ -89,7 +89,7 @@ struct EngineStatus : DeviceReadout {
     RuntimeProtectionStatus memoryLock;
     RuntimeProtectionStatus cpuIdleLatency;
     ThpOptOutStatus thpOptOut;
-    // Page faults since the engine started (engine.md §2.2): on Linux the
+    // Page faults since the engine started (realtime.md): on Linux the
     // callback's and the live helpers' ("audio_threads"), elsewhere the whole
     // process's ("process"); "none" while stopped. `major` is unset where the
     // platform does not tell minor and major apart (Windows).

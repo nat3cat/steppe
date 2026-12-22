@@ -1,6 +1,6 @@
 # ADR-0097: A clip launcher beside the arrangement
 
-The contracts are [engine](../specs/engine.md) and [session model](../specs/session-model.md).
+The contracts are [launcher](../specs/launcher.md) and [session model](../specs/session-model.md).
 
 ## Decision
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Plays one file audition over the device's outputs 1/2 (ADR-0094, engine.md
-// "File audition"): decoded audio at the device's rate, added after the
+// Plays one file audition over the device's outputs 1/2 (ADR-0094,
+// realtime.md): decoded audio at the device's rate, added after the
 // project's output, outside the plan. Renders, recordings and meters never see
 // it.
 #pragma once

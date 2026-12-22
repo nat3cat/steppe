@@ -3,7 +3,7 @@
 // The project's render settings, `project.render` (session-model §1.10,
 // ADR-0055): every member optional, so a project, the user's default and a
 // render command's arguments can each give some of them. The engine resolves
-// them per top-level member (engine.md §3). Stored in the project as the
+// them per top-level member (render.md). Stored in the project as the
 // canonical JSON of `Settings`; files before schema 2.3 are migrated by the
 // schema's decoder (migrateLegacy).
 #pragma once

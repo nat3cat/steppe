@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The real-time engine (spec: docs/specs/engine.md §1.6, §2.3): plays a
+// The real-time engine (spec: docs/specs/realtime.md): plays a
 // session through an audio backend. The main thread compiles a session
 // version into a plan and hands it to the audio thread (RtHandoff); the audio
 // thread adopts it at the next cycle, starts processing new plugin instances
@@ -38,7 +38,7 @@
 
 namespace supple::engine {
 
-class MeterBank;  // meters.h: per-strip peak/RMS telemetry (P5.3c)
+class MeterBank;  // meters.h: per-strip peak/RMS telemetry
 
 struct BenchProbe;
 
@@ -57,7 +57,7 @@ struct EngineOptions {
     // this, whichever is larger. Tests raise it so that a loaded machine
     // never makes a healthy bridged plug-in late.
     double liveBridgeDeadlineMs = 2.0;
-    // The renderer's and background pool's scheduling (engine.md §2.2,
+    // The renderer's and background pool's scheduling (realtime.md,
     // ADR-0026). Auto: real-time below a real-time callback, else normal. The
     // others force it for benchmarks and tests (still below a real-time
     // callback, within the same checks).
@@ -65,12 +65,12 @@ struct EngineOptions {
     Background background = Background::Auto;
     int backgroundPriority = 0;  // Fifo; 0: Engine::kBackgroundPriority
     // A compile reuses the buffers of plans no executor can reach any more
-    // (engine.md, the compile profile's step 3). Off: each allocates anew.
+    // (engine.md). Off: each allocates anew.
     bool recycleBuffers = true;
     // Tests: the pool fills every buffer it takes back with loud garbage, so
     // a reuse that fails to clear one is heard.
     bool poisonRecycledBuffers = false;
-    // The callback's transport de-click (engine.md §2.3): where a stop, a
+    // The callback's transport de-click (realtime.md): where a stop, a
     // pause, a seek or a gap cuts what the device's playback channels play,
     // the last sample delivered decays to silence over about 3 ms and the
     // first program audio after it rises from silence; channels a monitored
@@ -321,7 +321,7 @@ class Engine {
     unsigned liveHelpers() const;  // main thread: enabled capacity, 0 when serial
     // Main thread: the threads that work to the device's deadline, the
     // callback's (once it has run, Linux only) and the live helpers'. For
-    // counting their page faults (engine.md §2.2).
+    // counting their page faults (realtime.md).
     std::vector<std::thread::native_handle_type> deadlineThreads();
     // The background threads' real-time priority (ADR-0026): below the
     // kernel's threaded interrupts (50) and the audio threads rtkit grants
@@ -369,7 +369,7 @@ class Engine {
     // or one no plan binds yet, is absent.
     std::map<model::Id, double> modulationOffsets() const;
 
-    // --- The clip launcher (ADR-0097, engine.md §1.4.2) ---
+    // --- The clip launcher (ADR-0097, launcher.md) ---
     // Main thread: queues the requests at the next `quantize` boundary at or
     // after the latest of their tracks' floors (none: the floor; stopped: the
     // play position, applied at the play start). A newer request for a track
@@ -436,7 +436,7 @@ class Engine {
     std::uint32_t midiLeadForOffset(std::size_t port, double offsetMs) const;
     const std::vector<std::string>& warnings() const;
 
-    // --- meters (P5.3c, engine.md §2.3) --------------------------------------------
+    // --- meters (realtime.md) --------------------------------------------
     // The bank the GUI's meters read. Created with the backend and kept across
     // plan swaps; null while the engine is stopped (and for offline renders,
     // which do not meter). The audio threads write it; read it from the main

@@ -123,7 +123,7 @@ class Backend {
                      "use Audio processing threads Limit 1 or a backend supporting live helpers");
     }
     // Main thread after start(): the device callback thread's scheduling, from
-    // which the engine derives its background threads' (engine.md §2.2). None
+    // which the engine derives its background threads' (realtime.md). None
     // when the backend cannot tell (a manual driver's callback is its caller).
     virtual ThreadPolicy callbackPolicy() { return {}; }
     virtual BackendStatus status() const { return {config().blockSize, 0, 0, 0, false, {}}; }

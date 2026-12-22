@@ -708,7 +708,7 @@ bool Engine::Impl::primeReady(std::uint64_t epoch, std::uint32_t frames) const S
         prerollFrames(frames))
         return true;
     // Or a ring the renderer writes is full: a loop shorter than the rings'
-    // chunks fills them before a whole block is rendered (engine.md, rings),
+    // chunks fills them before a whole block is rendered (realtime.md),
     // and what they hold is all there is until this callback plays it. The
     // rings' state, not the renderer's wake flag, which each of its passes
     // clears before it looks again: read then, it held a start one more

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The launcher performance a render plays (engine.md §3.1).
+// The launcher performance a render plays (render.md).
 #include "render_performance.h"
 
 #include <algorithm>

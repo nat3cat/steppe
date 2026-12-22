@@ -135,7 +135,7 @@ TEST_CASE("anticipative: the renderer stops the plugins when the JACK server goe
 }
 
 #endif
-// The meters (P5.3c, engine.md §2.3): a strip's reading covers what the
+// The meters (realtime.md): a strip's reading covers what the
 // listener has *heard*. With anticipation the renderer is up to `render_ahead`
 // ahead of the playhead, so its numbers must be held back until the callback
 // has played them.

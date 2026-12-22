@@ -137,7 +137,8 @@ What these pages decided is now where the second column says.
 | 0046, 0117, 0118, 0119 | [0045](0045-master-playrate.md) |
 | 0047, 0109, 0113 | [0011](0011-stock-plugins-from-template.md) |
 | 0049 | [0048](0048-packaging-and-distribution.md) |
-| 0053, 0116 | [engine](../specs/engine.md) |
+| 0053 | [playrate](../specs/playrate.md) |
+| 0116 | [realtime](../specs/realtime.md) |
 | 0057 | [0056](0056-master-hardware-outputs.md) |
 | 0058 | [0027](0027-midi-learn.md) |
 | 0063, 0077, 0079, 0087, 0089, 0099 | [0007](0007-command-bus-and-control-protocol.md) |

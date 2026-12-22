@@ -149,7 +149,7 @@ TEST_CASE("anticipative monitoring: live input and rendered playback, identical 
         CHECK(engine.processErrors() == 0);
         CHECK(engine.transport().sample == kCycles * 256);
         // The live strip's meter reports the monitored input it has heard —
-        // pushed by the callback in both modes (P5.3c).
+        // pushed by the callback in both modes.
         const auto bank = engine.meterBank();
         REQUIRE(bank != nullptr);
         const Engine::MeterClock clock = engine.meterClock();

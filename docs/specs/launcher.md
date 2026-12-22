@@ -1,0 +1,265 @@
+# The clip launcher
+
+How clips and scenes play beside the arrangement, how a clip follows the harmony of the song, and how a
+performance becomes part of the arrangement. Why it works this way is in
+[ADR-0097](../decisions/0097-clip-launcher.md) (the launcher) and
+[ADR-0098](../decisions/0098-clip-context.md) (following). Clips and scenes as objects are in
+[the session model](session-model.md); rendering a performance is in
+[the render spec](render.md#a-performance).
+
+| Part | Where |
+| --- | --- |
+| clips compiled into a channel, their phase, switching in a block | `host/engine/src/clip_player*.cpp`, `clip_launch.h`, `plan_clips.h` |
+| where a launch switches | `host/engine/src/launch_place.cpp` |
+| the slots both threads share, verdicts, taking back | `host/engine/src/launch_queue.cpp` |
+| the main thread's side: queueing, placing again, the log | `host/engine/src/launch_control.cpp`, `launch_log.cpp` |
+| capturing a performance, keeping it, laying it out | `host/engine/src/launch_capture.cpp`, `app/launch_captures.cpp`, `launch_commit.cpp` |
+| following | `host/engine/src/clip_follow.cpp`, `follow_tables.cpp` |
+
+## What a track plays
+
+**A track follows the arrangement or plays one clip.** Its *launch state* is one of: arrangement, a clip with
+an anchor, held (a one-shot clip past its end) or stopped. It belongs to the transport, not to the project,
+and is never saved.
+
+**A launch never compiles.** Every clip of a track is compiled into the track's channel as a *player*, next to
+the arrangement. A launch only names a player and a frame. A frozen track has no players; it plays its print.
+
+**The place in a clip follows from the song's position alone**, so that a seek, a loop or a replay of the same
+launches gives the same samples:
+
+- A MIDI clip is at `(song beat − anchor beat) mod length`, an audio clip at
+  `(song sample − anchor sample) mod length`. Audio counts in samples so that a tempo ramp does not move it.
+  Inside the period, a loop window maps the position into the content as an item's loop does.
+- The anchor is the song position of the switch. Before it a clip is silent, until a wrap or a seek takes the
+  song there. From then on it plays by its phase wherever the song is.
+- A one-shot sounds only within its length after the anchor. After a wrap it stays silent until it is launched
+  again.
+- A MIDI event plays once per pass, in the block that holds the sample its beat rounds to, and never before
+  the anchor's sample. A note at the very start of a clip therefore sounds at the anchor even where the
+  boundary was rounded up to it.
+
+**Switching.** What was left ends its held notes on the switch's sample. Audio crossfades over 5 ms of song
+samples, so under a master playrate it is heard as 5 ms divided by the rate. Going back to the arrangement
+doesn't strike notes that began earlier. A clip's own fade takes the place of the switch's fade: a clip with a
+fade-in starts at full weight under it, and a clip left just before its fade-out plays on to the end of its
+pass under that.
+
+**A plan that lacks the clip a track plays** (it was removed, its track frozen, or its audio no longer fits)
+puts the track back on the arrangement as it is adopted. Audio still fades out, from a copy of the player that
+the new plan carries (`Node::retiring`); a clip with take FX stops at once, because its plug-ins leave with
+the old plan. This counts as a launch of the arrangement and is logged as one.
+
+**A clip whose take has FX or a moving envelope plays through a chain of its own** (`TakeChain::clipChain`),
+as an item's take does. The channel's `launchLead` is the greatest latency among those chains. Every chain
+reads its clip that far ahead and is delayed back by what it doesn't need, so a clip is heard on its switch
+and not later. A chain is reset when its clip starts, and runs on through the clip's passes and through a
+relaunch of the same clip. Envelopes on it count from the start of each pass.
+
+**A rack's Notes module follows the track it listens to**, clip by clip: it switches with the same launch, on
+the frame of its own node.
+
+**Memory.** Clips are prepared after the arrangement, in scene order, within one budget (2^28 sample values,
+shared sources counted once). A clip that doesn't fit is skipped and named by the warning `launch.memory`, and
+launching it is refused.
+
+## Where a launch switches
+
+`LaunchPlacer` picks one frame for all the tracks of a launch, so a scene starts together:
+
+1. Each track has a **floor**, the first frame that everything playing it can still reach. For a rendered
+   track that is the renderer's position plus a block; for a live one, the callback's plus a device block. A
+   clip with a lead, or one that has to [warm up](#under-a-master-playrate), moves its floor later by that
+   much.
+2. The launch goes to the first quantize boundary at or after the latest floor. Without quantize that is the
+   floor itself: about the render-ahead on a rendered track. A boundary past the end of the loop becomes the
+   first one inside the loop.
+3. The target is `{epoch, stream frame}`, the same coordinate in which plans are handed over
+   ([Transport](realtime.md#transport)). Each node switches at the target plus its own
+   [shift](engine.md#latency-compensation).
+
+While the transport is stopped a launch is not quantized. It starts the song, and applies on the first sample.
+`play()` places what was launched while stopped before the transport runs, because the next service would find
+the boundary after that sample.
+
+`launch.later` means that the transport is relocating or that a rate change is still on its way, so the
+trajectory to the boundary isn't known. The caller may try again at once.
+
+## The slots
+
+The main thread and the executors share 256 slots (`LaunchQueue`), one launch of one track each. A launch
+replaces whatever still waits on its track. Slots are the engine's, not the plan's, so a waiting launch
+survives any number of plan swaps.
+
+**One decision for all targets.** A track's channel and the racks that listen to it may run in different
+executors. Were each to decide for itself whether a launch is late, they could play different clips. So:
+
+1. The main thread publishes the slot as *pending*, then reads how far each executor may already have read
+   (its *horizon*). An executor stores its horizon before it reads the slots. Both sides are sequentially
+   consistent, so at least one of them sees the other.
+2. If every horizon is at or before the target, the slot becomes *committed*: every executor will read it in
+   time. Otherwise, or when an executor meets a frame of a pending slot, it is *missed*.
+3. The first target to switch turns *committed* into *applied*. The others follow, each on its own frame; an
+   executor that relocated before its frame switches at its next block.
+4. A committed slot whose epoch ends before anything switched is *voided*.
+
+`service()` places missed and voided launches again, from the current position. Nothing of such a launch has
+switched. It also drops, with a warning, a launch whose track or clip the newest plan can't play, so that an
+edit never leaves one behind to fire later. Every state carries a generation, so an executor's
+compare-and-swap fails when the main thread has rewritten the slot.
+
+`Engine::launchRefusal` answers what a launch would be refused for, from the same checks `launch()` makes, for
+an interface that wants to grey a clip out. It doesn't report what depends on the moment (`engine.stopped`,
+`launch.later`, `launch.queue`).
+
+## Heard or not
+
+The renderer applies a launch in frames the listener hasn't reached. A chain's lead and a warm-up reach a node
+early in both executors. When a pause or a seek ends the epoch in between, that work must be undone, or the
+two executors would go on from different states and the log would name launches that nobody heard.
+
+- **Heard means handed to the device callback.** The output latency after that doesn't count.
+- **The callback judges, once.** As it leaves an epoch it writes a verdict into each applied slot, and then
+  where the epoch's hearing ended (`heardEnd`, kept for 64 epochs). Nothing is judged twice, and no executor
+  judges from its own position. A switch is heard when its frame lies before that end.
+- **Each executor takes back its own.** A node keeps a record of what each launch changed (`LaunchUndo`, 16 of
+  them). On leaving the epoch the executor undoes the unheard ones, newest first. An early half undoes only
+  what an early half set, since a launch that was heard may have switched after it.
+- **The renderer waits for the verdict** before it takes back. It never renders past a launch it hasn't
+  switched: it holds, and the callback's next cycle, which publishes the end, wakes it.
+- **What was taken back is placed again**, in its own slot, unless a newer launch replaced it: the track's
+  newest launch always wins. A slot is free for another launch only when every executor is done with it and
+  its switch is known to have been heard.
+- **It comes back on the boundary it was queued for** when that still lies ahead. Before a seek is published,
+  the main thread works out each such launch's frame in the new epoch, and the renderer holds before that
+  frame until the launch is placed. The hold ends too when the callback has played everything that was
+  rendered; the launch then lands where the usual rule puts it, and that is counted.
+
+The conditions that should never happen, or that lose information, are counted in `LaunchFaults` and
+`LaunchControl::placedLater`. Each one marks a running capture as not certain.
+
+`host/engine/tests/test_launch_unheard.cpp`, `test_launch_unheard_rate.cpp` and `test_launch_sequence*.cpp`
+hold both executors against each other and against the offline replay over seeded sequences of launches,
+seeks, pauses and edits.
+
+## The log
+
+Every switch comes back to the main thread through a ring for each executor and joins the log, by epoch and
+frame. On a shared frame, a return to the arrangement comes first, since a launch there followed the plan's
+adoption. An entry has its frame on the running stream and also its *song frame*, on a count of the song that
+never folds at the loop. Under a playrate only the song frame measures musical time.
+
+**Replaying a whole log offline equals what was played, bit for bit.** Everything that changes what a track
+plays must therefore be logged: also a return caused by a plan, and a track that changes between live and
+rendered while stopped. (Such a track starts again on the arrangement: the renderer can't take a player from a
+node the callback still runs.)
+
+A ring holds 1,024 entries. A full one drops the entry and counts it. After a lost return the main thread logs
+the return where it guesses it; after a lost launch the log is incomplete for the rest of the engine's life,
+which `launch.state` reports as `unlogged`.
+
+## Under a master playrate
+
+Clips read the song through the same [rate timeline](playrate.md#the-rate-timeline) as items.
+
+**Placement.** The boundary is a song position; the target stays a stream frame. The placer runs a copy of the
+timeline forward until the song reaches the boundary. A change of rate voids the launches that lie after it,
+since they were placed on the old trajectory. Launches are always placed on whole song samples, which is why a
+render of the same song frame switches on the same stream frame.
+
+**Audio on a plan that doesn't keep the pitch** reads through a tape converter, which has no history: a launch
+prepares nothing. A clip that a commit would lay as one item per period reads each period by itself, as those
+items will.
+
+**Audio on a plan that keeps the pitch** needs a stretch converter that has been fed before it is heard.
+
+- A node has three readers: one plays, one fades out, one warms up. A launch reaches the node `launchWarm`
+  frames early (72 ms at 48 kHz), and the third reader is fed once every 64 frames until the switch. At the
+  switch the readers rotate. What a converter is fed depends on the switch and the trajectory and never on
+  when a block came, so the replay warms up alike.
+- Without a warm-up (from stop, after a seek) the reader is fed all at once. That is the most expensive block
+  of a launch: 53 feeds and up to 32 quanta to catch up, per track.
+- Two warm-ups of one track never overlap. A later launch is placed after the first one's switch.
+- **When the rate itself changes while clips play**, both trajectories sound for a short crossfade, on the
+  frame where the items cross over too. The main thread prepares a converter for each clip that will be
+  playing then. An executor takes it only if the clip, its anchor, its loop pass and the starting quantum all
+  match, and otherwise feeds its own. Both give the same samples; only the cost differs. The old timeline is
+  kept until the last reader has left it.
+- Nothing is freed by an executor. Converters it is done with are swapped into the outgoing plan.
+
+**MIDI** puts each event on the first frame whose song position reaches it, and ends what is held where the
+song starts a new pass of the loop.
+
+## Following the harmony
+
+A clip or take can follow the song's key or its chords. What a note then sounds as is decided by
+`model::soundingKey` ([the session model](session-model.md)); the engine only places the result.
+
+- **An item is resolved when the plan is compiled.** Its notes simply have other keys in the plan, and nothing
+  is added to the audio path.
+- **A launched clip can start anywhere, so its answers are tables**, one row for each pair of a place in the
+  clip and a place in the song. Rows are shared by content across a plan. A clip may need at most 1,024 pairs
+  (`kFollowPairs`). One that needs more follows only the key, and past that plays as written. `launch.clip`,
+  `launch.state` and the engine's status all say so (`launch.follow_budget`). The budget is per clip and
+  counted before sharing, so what else is launched never changes how a clip sounds.
+- **A held note keeps the pitch it started with.** Such a note is known by the key it was written with
+  (`NoteOrigin::followed` and `written`), and its note-off is found by its source, not by its pitch. An edit
+  to the harmony, or turning following on or off, while a note is held therefore neither cuts it nor leaves it
+  hanging.
+- An edit to keys or chords compiles only when something in the plan follows.
+
+Everything after the plan (renders, freeze, racks, MIDI sends) gets the sounding pitches and knows nothing
+about following. `host/engine/tests/test_clip_player_follow.cpp` holds items, clips and `take.bake` to the
+same notes.
+
+## Capturing a performance
+
+While `launch.capture` is on, the engine keeps where the capture began, the loop it runs under, what each
+track played at that moment and every launch after it.
+
+- **It counts in song time**, so it can run through changes of the playrate.
+- **It begins and ends where the listener is.** Ended with a quantize, it runs until that boundary has been
+  heard. Asking for that at the same time as launching a scene puts both on the same frame.
+- **It lives in one epoch.** A seek, a stop or a change of the loop ends it where it was heard. One that
+  hasn't heard a frame yet begins again where the transport goes.
+- What a track played as the capture began is its newest entry before the start. If a crossfade was running
+  there, both sides of it are listed.
+- `CaptureFacts` records what a replay couldn't repeat, such as an edit, live input or a dropout. They decide
+  [`as_heard`](render.md#as-heard) and are fixed when the capture ends.
+
+**A capture isn't lost by accident.** `LaunchCaptures` keeps the last one across an engine stop, a device that
+restarts or fails, and until a newer one has heard a frame. Whatever would drop an uncommitted capture says
+so. A capture counts as committed while the project's head descends from the version in which it was written,
+so an undo makes it uncommitted again. That version is pinned, so squashing the history can't lose the answer.
+A capture that holds only returns to the arrangement has no performance in it (`holdsLaunches`) and is never
+reported as uncommitted.
+
+## Committing it
+
+`launch.commit` lays a capture into the arrangement in a straight line: a launch at running frame *f* lands at
+the capture's start plus *f*, whatever the loop did.
+
+- **On each track that left the arrangement**, the stretches in which it played a clip, held one or was
+  stopped replace what was there. Items are split, trimmed or removed. The arrangement that a loop repeated
+  isn't copied.
+- **A clip becomes copies of its takes** at the phase in which it was heard: one looped item where the clip's
+  period is its whole content and it has no fades, and one item per period otherwise. It is split where the
+  loop wrapped.
+- **Crossfades become fades**: a piece fades in over 5 ms, and the piece before it runs 5 ms on and fades out.
+  A clip's own fades take their place as they did while playing. A cut that falls inside a clip's own fade
+  can't be written as an item's fade and is refused with `launch.commit.fade`; the capture is kept.
+- **A scene launched whole becomes a section** with its name and colour, from its frame to the next launch on
+  any of its tracks. Clips launched one by one make none.
+- Errors point at `/performance/launches/N`, so that a client can show the place.
+
+**What it writes plays as it was heard**: exactly away from the switches, and to rounding inside the
+crossfades. These are the exceptions:
+
+- Audio that was heard through a pitch-keeping playrate went through converters whose history no item shares.
+  The commit warns with `launch.commit.stretched` and names the tracks. Rendering the capture itself is exact.
+- Under a playrate, audio within 128 song samples of the capture's two ends differs, because the converter
+  there read past the end.
+- A MIDI note already sounding when the capture began is struck again at its start.
+
+`host/engine/tests/test_clip_launcher.cpp` covers the layout, `test_clip_player_rate_commit.cpp` and
+`test_clip_player_rate_fades.cpp` the equality with what was played.

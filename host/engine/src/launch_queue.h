@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The clip launcher's exchange between the main thread and the executors
-// (ADR-0097, engine.md §1.4.2): the main thread (LaunchControl) publishes
+// (ADR-0097, launcher.md): the main thread (LaunchControl) publishes
 // slots, the executors apply them to their plan's nodes and acknowledge them,
 // and where each epoch's hearing ended decides what is taken back.
 #pragma once

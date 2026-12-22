@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Where a launch switches (ADR-0097, engine.md §1.4.2): the first quantize
+// Where a launch switches (ADR-0097, launcher.md): the first quantize
 // boundary that every executor playing the track can still reach, on the
 // stream of the epoch that runs, or of one a play or a seek is about to begin.
 // Main thread.

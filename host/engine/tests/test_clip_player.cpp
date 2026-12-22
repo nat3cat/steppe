@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The clip launcher's players (ADR-0097, engine.md §1.4.2), offline: a
+// The clip launcher's players (ADR-0097, launcher.md), offline: a
 // launch log replayed by renderOffline. A clip's phase is a pure function of
 // the song position and its anchor; a switch ends the notes left sounding
 // and crossfades audio over 5 ms.

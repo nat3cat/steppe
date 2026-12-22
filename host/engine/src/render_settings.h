@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Render settings resolution and presets (ADR-0055, engine.md §3 Settings):
+// Render settings resolution and presets (ADR-0055, render.md Settings):
 // command arguments, then project.render, then the user's default, then the
 // built-in defaults, per top-level member. Presets and the default are
 // per-user files, `supple.render-preset/1.0`, in the render-presets folder.
@@ -46,7 +46,7 @@ int outputSampleRate(const rs::Output& output, int chainRate);
 
 // The user's default (default.json), if there is one. An error reading it
 // (file.*, json.parse.*, a schema code) has a path under /default, so a
-// caller tells it from a write's (engine.md §3.1).
+// caller tells it from a write's (render.md).
 Result<std::optional<rs::Settings>> loadRenderDefault(const EngineApp& app);
 struct RenderPreset {
     std::string name;

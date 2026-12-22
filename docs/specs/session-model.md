@@ -108,7 +108,7 @@ ratio 0.25..4.0 (default 1.0) and bool (default false). Missing settings in
 older projects decode to these defaults.
 Schema 2.1 and later persist settings and automation. Playback and mix/stem
 renders apply the master rate before file sources reach take FX or live mixing;
-MIDI and automation follow the same fractional clock (engine.md, ADR-0045).
+MIDI and automation follow the same fractional clock (playrate.md, ADR-0045).
 
 ### 1.3 Time map (`tempo`) — the contract lives in `libs/timeline`
 
@@ -740,7 +740,7 @@ busses only; `track.strip_type` on masters),
 (stored canonical; "Plug-in parameter references"),
 `{take: id, param: volume|pan|pitch|mute}` (`pitch` in semitones is valid in
 a file and checked on load, but `env.add` refuses it, `env.param`, and the engine
-does not play it: engine.md, ItemPlayer), `{tempo: true}` (the tempo map is
+does not play it: engine.md), `{tempo: true}` (the tempo map is
 edited through `tempo.*`, not envelopes); `mode`
 (`read|touch|latch|write`; a file's older `trim` loads as `read` and
 `latch_preview` as `latch`; the writing modes only where `recordable`: not on a
@@ -1235,7 +1235,7 @@ symlink aliases. Existing destination files stay there; copied files are never
 read back as new source media. An ancestor destination is copied to normally,
 so saving back to the original project folder includes newly recorded media.
 
-The engine app writes autosaves from main-thread service (engine.md §6,
+The engine app writes autosaves from main-thread service (engine.md,
 ADR-0030), for saved and unsaved projects alike (an unsaved one into its
 scratch folder, below), only when the project's branch heads or current branch
 changed since the last one (`VersionStore::heads()`: an edit on a branch
@@ -1562,7 +1562,7 @@ recording or pool that has since changed stops the replay. Ordinary
 
 `Engine::load` first checks whether the running plan can stay through its
 unified live-edit classifier (metadata-only edits, mix values, patch-only FX
-edits and scalar playrate controls, `docs/specs/engine.md` §1.6). Structural
+edits and scalar playrate controls, `docs/specs/engine.md`). Structural
 changes compile a fresh `RenderPlan` while reusing unchanged plugin instances,
 applying changed `patch` or `state` on the main thread, creating and activating
 new instances off the RT path, and deactivating and destroying removed
@@ -1891,7 +1891,7 @@ and naming. All `edit` unless marked (q) query or (a) action.
   Errors `launch.capture` (nothing captured), `launch.commit` (a captured
   track or clip is gone), `item.locked`, `clip.unsupported`,
   `launch.commit.fade` (a piece would start or end inside an audio clip's
-  own fade: engine.md "Committing it")); `scene.insert`,
+  own fade: launcher.md "Committing it")); `scene.insert`,
   `scene.capture {region}`, `arrangement.build {sequence}` (L4a: "Scenes and
   clips", "Scene ↔ section").
 - **automation**: `env.add {target}`, `env.remove`, `env.set {mode, active,
@@ -1933,8 +1933,7 @@ and naming. All `edit` unless marked (q) query or (a) action.
   after it starts, or the call fails with `record.punch` at that endpoint.
 - **audition** (a): `audition.play {path}`, `audition.stop`, `audition.get`
   (q): an audio file heard once on the device's outputs 1/2, outside the
-  session; not an undo step, and nothing of it is saved (engine.md "File
-  audition", ADR-0094).
+  session; not an undo step, and nothing of it is saved (realtime.md, ADR-0094).
 - **render** (a): `render.mix {master}` (one master for the call; default the `masters` setting, else tr_0), `render.stems`, `render.regions` (matrix),
   `render.dry-run` (q: resolved file list), `job.*` for a running one;
   `format`, `secondary` (a second file in another format/bit depth
@@ -1955,7 +1954,7 @@ and naming. All `edit` unless marked (q) query or (a) action.
 Master playrate commands (ADR-0045) are `transport.playrate.get`,
 `transport.playrate.set {rate?, preserve_pitch?}` and
 `transport.playrate.apply-to-tempo`; their exact contracts and recording limit
-are in engine.md's Master playrate section. The
+are in playrate.md. The
 model-thread `activePlayrateEnvelope(Session)` identifies an active nonempty
 master curve; `validateRecordingPlayrate(Session)` returns `record.playrate`
 when the saved scalar or effective curve prevents unity recording.
@@ -2281,7 +2280,7 @@ this.
 double accidental; hint: the enharmonic key), `chord.unknown_quality` (the
 quality list), `scale.unknown` (the scale list), `context.occupied` (a move
 onto a beat that holds a point of the type), `context.limit`. A context edit
-compiles no plan (engine.md, "Context edits").
+compiles no plan (launcher.md, "Following the harmony").
 
 **Describe.** `session.describe` gains the key in its header line (`· C major`
 when a key holds at bar 1), and a `context:` block after `regions:`: the key
@@ -2835,10 +2834,10 @@ at the same song time. It holds exactly for `item.split`, `track.duplicate`,
   the plan cannot apply it (`source`, `target`, `envelope` when the envelope
   that carries it is gone or off, `latency`, `take` when the route's take FX
   is in a take the engine does not play: not its item's or clip's active
-  take, or its item is muted; engine.md §1.4.1).
+  take, or its item is muted; automation.md).
 - `session.describe` lists the routes under their target's track.
 - A file whose target lost its modulatable flag loads. The engine treats
-  that route as inert (engine.md §1.4.1).
+  that route as inert (automation.md).
 
 ### Scenes and clips (schema 2.18, ADR-0097)
 
@@ -3139,7 +3138,7 @@ Scenes (2):
 *Built so far: the fields, the file and the checks; `clip.set {fade_in,
 fade_in_shape, fade_out, fade_out_shape}` (a MIDI clip refuses them with
 `clip.unsupported`) and the `session.describe` line; playback, every pass
-shaped (engine.md, players). The switch rules, the conversions and the
+shaped (launcher.md). The switch rules, the conversions and the
 commit follow in step C.*
 
 Writers emit `supple.project/2.22`. An audio clip gains `fade_in` and
@@ -3394,8 +3393,8 @@ whose start rule is the only rule.)*
     applied.
 - **History.** Placement with `follow` replays against the branch it replays
   on, as `scene.insert` re-reads the clip.
-- **Launching (X4a).** A launched clip follows live, as `engine.md`
-  "Following at playback" says; `launch.state` gives each track's `followed`
+- **Launching (X4a).** A launched clip follows live, as `launcher.md`
+  "Following the harmony" says; `launch.state` gives each track's `followed`
   outcome. *(Until X4a, a launched clip played unfollowed and warned
   `launch.unfollowed`; that warning is gone.)*
 - **What was built (X2).**
@@ -3544,7 +3543,7 @@ transfer cuts through beats after a tempo change. See [music code](music-code.md
 
 ### Take context and follow (schema 2.21, ADR-0098 amended; the contract for X4b and X4d)
 
-*Built: X4b (model), X4c (engine, in `engine.md` "Following at playback") and
+*Built: X4b (model), X4c (engine, in `launcher.md` "Following the harmony") and
 X4d (commands); X4e (the roll and take inspector) is not. Revised after review round 82 with the
 co-director's decisions (A1 to A5, B1 to B9), and after round 82b (C1, C2,
 D1 to D4).*
@@ -3580,8 +3579,7 @@ has a place of two numbers, computed by one helper (below) and by nothing else:
 
 **The start rule is the only rule.** A note sounds by the place of its own start
 to its note-off. A note whose start lies before the item's left edge (chased:
-the engine retriggers notes crossing the item's start there, `engine.md` "Item
-players") or in the loop's previous pass (a crossing note) maps by that start:
+the engine retriggers notes crossing the item's start there, `engine.md`) or in the loop's previous pass (a crossing note) maps by that start:
 `u` from it (it may be negative: it then wraps, or the first point holds), and
 the song beat where it would have sounded. One before song beat 0 reads the
 project's context there, where no key holds, so it sounds as written. Both
@@ -3693,8 +3691,8 @@ phase.
   placement; for `launch.commit`, where the laid stretch begins in the clip's
   period) and `o` the laid take's `start_offset`. A note heard `d` beats after
   the item's start then reads context beat `(c0 + d) × r`, modulo the period:
-  its clip beat, as the launcher reads it (`engine.md`, "Following at
-  playback"). So a clip of length 8 over 4 beats of looping content, with C at
+  its clip beat, as the launcher reads it (`launcher.md`, "Following the
+  harmony"). So a clip of length 8 over 4 beats of looping content, with C at
   clip beat 0 and Eb at 4, reads Eb in its second pass on the timeline exactly
   as in the launcher, at any playrate.
 - A point the take's 1/960 grid rounds onto the period (a clip point in its last
@@ -3716,7 +3714,7 @@ missing from this table is a defect of this contract.
 | `item.add {clip}`, `scene.insert`, `arrangement.build` | Copy notes as written; each laid take gets the clip's context converted as above and `follow`: the argument, else the clip's own. `pooled: true` is allowed with any `follow`. Nothing is unrolled. `followed: {mode, regions?, folded?, copied?}` stays, from `soundingNotes`. |
 | `item.add` (notation, file, empty), `take.add` (new), `rack.capture`, `rack.capture.commit` | A take with no context, `follow: none` (the rack's captured MIDI is a new item with a default take, as `item.add` makes). |
 | `take.add {from}` | On an item, the copy takes the source take's four members; on a clip, neither holds any. |
-| `launch.commit` | Lays notes as written, each take with its clip's context converted as above and `follow` the outcome the plan used for that clip (`none`, `key` or `chords`, after the budget: `engine.md`). `pooled` allowed. |
+| `launch.commit` | Lays notes as written, each take with its clip's context converted as above and `follow` the outcome the plan used for that clip (`none`, `key` or `chords`, after the budget: `launcher.md`). `pooled` allowed. |
 | `take.set {take, context?, follow?}` | Below. |
 | `take.bake {take}` | Below: the notes are written as they sound and the take's context becomes the song's under the item (follow `none`, no period). |
 | `item.split`, `item.set` (position, length, loop), `take.set {start_offset, rebase_seconds, playrate}`, `item.move`, `item.duplicate`, `item.paste`, `track.duplicate` | The four members go with each take unchanged ("Invariance"; a wrapped offset adds to the phase). |

@@ -56,7 +56,7 @@ CLAP main-thread callbacks and hosts plugin GUIs. Consequences:
   waveform lookups of media without a content hash read the file's size and
   mtime at most every two seconds and again on each new session version.
 - **Event-driven loop.** `SDL_WaitEventTimeout` with the timeout set by the
-  nearest deadline: app service (`engine.md` §6), local CLAP timers (also
+  nearest deadline: app service (`engine.md`), local CLAP timers (also
   without editors), ModelLoop timers, pending notation compilation (300 ms),
   dirty render previews (40 ms by default), and armed UI sidecar checks.
   One parked `FdWatcher` borrows native waitables and watches the app relay, local plug-in descriptors and
@@ -426,7 +426,7 @@ moves the rate ten cents a step. Like the on-screen knob it runs
 
 ### 4.8 Render dialog
 
-A front end to `render.*` (`engine.md` §3, ADR-0055). Every control maps to a
+A front end to `render.*` (`render.md`, ADR-0055). Every control maps to a
 render-settings field (session-model §1.10). Nothing is GUI-only except the
 "ask" choice for existing files (below) and "Open folder when done" (a
 preference). On open, the dialog reads `render.settings` and shows the
@@ -443,7 +443,7 @@ to be written. The body scrolls, keeping the bottom actions in reach.
   loaded into the dialog only, written to the project only on Render),
   **Save preset…** (asks for a name), **Delete preset**, Close.
 - **Source:** a segmented control: Master mix | Stems | Regions.
-  - **Plays** (engine.md §3.1, ADR-0097): Arrangement | Last capture |
+  - **Plays** (render.md, ADR-0097): Arrangement | Last capture |
     Launcher (`RenderPerformance::Plays`), for Master mix and Stems. It is a
     one-off selector: never written to the project's settings or a preset,
     kept while the app runs, and back on Arrangement when the capture it
@@ -508,7 +508,7 @@ to be written. The body scrolls, keeping the bottom actions in reach.
       late, which only a new capture clears; the engine
       stopped, or the audio device restarted, during it, from the capture's
       `endedBy`; an unknown reason as its code in words). A test reads
-      engine.md's table of reasons, so a new one fails until it has words.
+      render.md's table of reasons, so a new one fails until it has words.
       After a render
       the results start with the same line, from the render's own result,
       and the status line adds ", as heard" or ", not as heard". The dialog
@@ -1062,8 +1062,8 @@ into the arrangement as a file does. The status line (`.status`) says
 
 **Play** (`side.browser.files.play`, `side.browser.media.play`), beside
 Add on the Files and Media pages, lets the chosen audio file be heard
-before it is added: `audition.play` with the file's path (engine.md "File
-audition", ADR-0094), on the device's outputs 1/2, outside the project,
+before it is added: `audition.play` with the file's path (realtime.md,
+ADR-0094), on the device's outputs 1/2, outside the project,
 whether the transport is stopped or playing. It is disabled with no row
 chosen, on a folder and on a MIDI file (there is no instrument to play it
 on). While the file plays the button reads **Stop**, and the page's status
@@ -1456,7 +1456,7 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   offers 1, 2, 4, 8, 16, 32 and 64; `audio_threads` accepts any integer 1..64,
   with 0 meaning Automatic. Automatic uses the capacity derived from the CPUs
   the process may run on, graph-aware participation and adaptive live-helper
-  sizing (engine.md §2.2, ADR-0023, ADR-0024, ADR-0114). A note, shared with the
+  sizing (realtime.md, ADR-0023, ADR-0024, ADR-0114). A note, shared with the
   row under it, says it applies on the next engine start; changing it never restarts playback immediately.
   The limit applies independently to each pool, not total process threads;
   offline export keeps its separate thread setting. Version 1.0 files remain readable; missing `audio_threads`
@@ -1473,7 +1473,7 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   While audio runs, the note
   below the row identifies which policy is active. It also explains when
   changes to the two thread settings take effect. The optional boolean
-  `hybrid_scheduling` in `preferences.json` (engine.md §2.2, ADR-0120)
+  `hybrid_scheduling` in `preferences.json` (realtime.md, ADR-0120)
   defaults to true for older files. The dialog calls `EngineApp::setHybridScheduling` at
   start-up and on each choice. It takes effect on the next engine start and
   never restarts playback. Other types return `preferences.hybrid_scheduling`
@@ -1489,8 +1489,8 @@ Windows retain Control shortcuts. No custom native menu hierarchy is supplied.
   plus a corrective hint. The row uses the same small grey left-column label
   and wide right-column On/Off button as the other preferences. Its two short
   caution lines explain RAM pressure, sample-library/stack failure, host-only
-  scope and that turning it off also drops plug-in locks (engine.md, Optional
-  host-process controls); a third says how to grant the permission it needs
+  scope and that turning it off also drops plug-in locks (realtime.md, "What
+  the process asks of the system"); a third says how to grant the permission it needs
   (unlimited memlock for the user or group in `/etc/security/limits.d/*.conf`).
   The status note appears only for pending intent
   ("Applies when the engine starts"), effective locking ("Locked") or failure;

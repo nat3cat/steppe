@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The clip launcher's requests, states and log (ADR-0097, engine.md §1.4.2).
+// The clip launcher's requests, states and log (ADR-0097, launcher.md).
 #pragma once
 
 #include <cstdint>
@@ -92,7 +92,7 @@ struct ClipFollowed {
 };
 
 // What a capture's performance cannot carry, for a render's as_heard
-// (engine.md §3.1): recorded while it runs, fixed when it ends.
+// (render.md): recorded while it runs, fixed when it ends.
 struct CaptureFacts {
     bool fromPlayStart = false;  // it began where playing began (stream 0)
     // Begun while playing (not from a play start) inside a sounding note,

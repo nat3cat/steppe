@@ -604,8 +604,8 @@ inline double largestStep(const ChangeRun& r, std::int64_t a, std::int64_t b) {
 
 // Service-only steps every 1024 frames over [from, to), merged in order. The
 // app services its engine on every tick, and service() places a launch the
-// renderer overtook while it was placed again from there (engine.md
-// §1.4.2): an unquantized launch near the render horizon can be overtaken,
+// renderer overtook while it was placed again from there
+// (launcher.md): an unquantized launch near the render horizon can be overtaken,
 // under ThreadSanitizer's slowness above all, and without a service before
 // the next step it would wait there unplaced.
 inline std::vector<Step> serviced(std::vector<Step> steps, std::int64_t from, std::int64_t to,

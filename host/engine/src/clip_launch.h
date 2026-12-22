@@ -42,7 +42,7 @@ void rateLaunchMidi(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames) SU
 void launchWrapped(Node& n) SUPPLE_RT;
 // A relocation (a seek, a play start, a wrap) reached the node: the song may
 // now be before its clip's anchor, and a switch's crossfade is over
-// (engine.md §1.4.2).
+// (launcher.md).
 void launchRelocated(Node& n) SUPPLE_RT;
 // A plan swap: what the channel plays carries by clip id; a clip the new
 // plan lacks (or a node with no players) returns it to the arrangement.
@@ -212,7 +212,7 @@ bool clipChainTicks(const Plan& p, const Node& n, int player, double song,
 // is sounding at song sample `song`: begun before it, not yet ended, or
 // ended while the clip's sustain pedal (CC 64) was down and not let up since
 // (`unanchored`: a loop clip playing by its phase before its anchor). A
-// replay beginning there never starts it (began_in_note, engine.md §3.1).
+// replay beginning there never starts it (began_in_note, render.md).
 // Control thread: reads only the compiled player.
 bool clipNoteSounding(const Plan& p, const ClipPlayer& pl, std::int64_t anchorSample,
                       double anchorBeat, bool unanchored, std::int64_t song);

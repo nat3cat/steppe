@@ -1,0 +1,270 @@
+# Real-time execution
+
+Which thread runs which part of a plan, how the transport and new plans reach those threads, and what the
+callback adds to the mix. Why it works this way is in [ADR-0012](../decisions/0012-anticipative-processing.md)
+(rendering ahead), [ADR-0024](../decisions/0024-live-multiprocessing.md) (live helpers),
+[ADR-0107](../decisions/0107-executors.md) (executors) and
+[ADR-0162](../decisions/0162-engine-behind-its-header.md) (how the engine is divided). The plan itself is in
+[the engine spec](engine.md). The process's threads as a whole are in
+[ARCHITECTURE.md](../../ARCHITECTURE.md#3-threads-and-real-time-safety).
+
+| Part | Where |
+| --- | --- |
+| the engine: its state by owner, start and stop, load, transport | `host/engine/src/engine_impl.h`, `realtime_start.cpp`, `realtime_load.cpp`, `realtime_transport.cpp` |
+| the device's cycle | `host/engine/src/realtime_callback.cpp` |
+| the renderer's loop | `host/engine/src/realtime_renderer.cpp` |
+| adopting a plan, leaving an epoch, starting and stopping | `host/engine/src/realtime_adoption.cpp` |
+| names for executors and their sets | `host/engine/src/executors.h` |
+| the two pools of helpers | `host/engine/src/workers.cpp`, `live_workers.cpp` |
+| cuts, metronome, auditions, meters | `host/engine/src/device_smoothing.h`, `metronome.cpp`, `audition_output.cpp`, `meters.cpp` |
+| process-wide controls: memory lock, idle latency, huge pages | `host/engine/src/runtime_protection.cpp` |
+
+## The promise
+
+**The device hears what an offline render of the same plan gives, bit for bit**, whatever the block size, the
+number of threads, the executor, and whether a plug-in runs in a bridge. It holds from a play start, a seek or
+a loop change until something enters that a render doesn't have: live input, a missed deadline, an edit, or a
+plug-in whose output depends on its block size. `host/engine/tests/test_realtime_mix.cpp` proves it, and
+`engine-plan-soak.tests` goes on proving it while seeded edits run.
+
+**The audio path never waits and never touches what it doesn't own.** Its entry points are `SUPPLE_RT` and the
+tests run them under RealtimeSanitizer. Two system calls are sanctioned: waking a sleeping thread, and the
+bounded wait for a bridged plug-in on a live track.
+
+## Executors
+
+An executor is a thread, or a set of threads, that runs nodes of a plan. There are three:
+
+| `Executor` | runs | on | when |
+| --- | --- | --- | --- |
+| `Callback` | every node | the device's thread and the live helpers | rendering ahead is off |
+| `Renderer` | the *rendered* nodes, up to 200 ms ahead | its own thread and the background pool | rendering ahead is on |
+| `Live` | the *live* nodes | the device's thread and the live helpers | rendering ahead is on |
+
+**A node is live** when it hears a monitored input or an armed audio input, and so is everything after it: the
+busses it feeds, its sends, the master. MIDI, auxiliary and modulation links pull their *source* into the live
+part as well, because only main signals cross between the two. Everything else is rendered ahead. While the
+transport runs, a node that is no longer live stays with the callback until it stops.
+
+**What crosses.** If nothing is live, the renderer's master goes to the callback through one ring that carries
+every output channel. Otherwise each edge from a rendered node to a live one has a ring of its own, and the
+live part sums them where the node would have been.
+
+**One thread at a time owns a node and its plug-ins.** A plug-in's instance and a rack's modules carry a tag
+of their owner. An executor claims those that are free as it adopts a plan and releases those the new plan
+doesn't have. It never waits for one: a stage whose plug-in another executor still holds passes its input
+through, and a rack plays silence, until the next block's attempt.
+
+### State has one owner
+
+Every member of `Engine::Impl` sits in the group of the thread that may touch it:
+
+- `start_`: written before the device runs, only read after that;
+- `control_`: the main thread's;
+- `exec_[…]` and `callback_`: the thread of that executor;
+- `shared_`: exchanges between threads, one struct per protocol, which names who writes and who reads.
+
+A subject with an exchange of its own (the launch queue, the audition, the metronome, what plug-ins send out)
+is a class that holds both of its sides. In Debug builds the accessors stop the program when another thread
+comes by (`SUPPLE_ENGINE_OWNER_CHECKS`).
+
+**An engine runs once.** `start()` can't be called a second time; a restart makes a new engine. Everything
+that outlives it is passed in: the instance pool, the media cache, the backend.
+
+## Transport
+
+The main thread publishes *one snapshot*: the epoch, the position asked for, the loop, whether to play and the
+count-in. It is read as a whole or not at all. The callback reads it once, at the start of a cycle; if a write
+is under way it goes on with the last one. A request is never lost, only replaced by a later one.
+
+**An epoch is a stretch of uninterrupted running.** A seek, a pause and a change of the loop each begin
+another. Positions that threads exchange are `{epoch, stream frame}`: frames counted from the epoch's start,
+which the loop doesn't fold. Whatever carries an older epoch is stale and is dropped.
+
+**Leaving an epoch** (`leaveEpoch`) happens in this order in every executor:
+
+1. establish where the epoch's hearing ended. The callback knows; the renderer waits for it, with a limit;
+2. take back the launches nobody heard ([the launcher](launcher.md#heard-or-not));
+3. locate the nodes at the new position and reset the plug-ins, once;
+4. publish that the epoch has been entered.
+
+A relocated plan is in the state in which an offline render from that position begins: cursors placed, voices
+and delays empty, plug-ins reset, racks restarted. A wrap at the loop's end is not a relocation. It ends held
+notes and moves the cursors, and nothing else.
+
+**Starting** waits until the renderer has a whole render block of the new epoch, and at least the callback's
+own cycle and the device's period, or until a ring is full. Meanwhile the callback plays silence and time
+stands still, so a start never begins with a gap. If the renderer falls behind later, the callback plays
+silence, counts an anticipation miss for every cycle, and waits until as much is ready again, for a limited
+time: on a full ring, waiting longer would be a deadlock.
+
+**Stopping the engine.** The backend promises one last callback of zero frames. In it, on the audio thread,
+the engine stops its live plug-ins; the renderer stops its own as it ends. After both have been joined,
+`stop()` stops whatever still runs, so that no plug-in is left processing without an owner.
+
+## The device's cycle
+
+1. Take the transport's snapshot. A count-in that still runs holds the transport for its part of the cycle.
+2. Adopt a new plan, if there is one. Leave the epoch if the snapshot has another. Start or stop.
+3. Take what was rendered ahead and run the live nodes, over the device's inputs, which the recorder gets too.
+4. Write every opened output. Smooth a cut. Add the clicks.
+5. Add the audition, then timecode.
+6. Replace any NaN or infinity by zero, and count it. Publish meters and the position.
+
+A callback longer than the plan's block is silence, counted and not an error of a plug-in. A device period
+longer than that is split before it gets here. `engine.status.deadline` reports how close cycles come to their
+limit, as a share of their own length.
+
+**Outputs.** Every master with a hardware output plays into its channels; two masters on one channel add up.
+All masters reach the device together ([latency compensation](engine.md#latency-compensation)). A master on a
+channel the device doesn't have is skipped, with a warning.
+
+**Cuts don't click.** Where program audio stops or jumps (a stop, a seek, a gap), each output channel fades
+from its last sample to silence in 3 ms, and what comes next fades in. A loop's wrap and a new plan are not
+cuts. Channels that carry monitored input are never shaped, because whoever plays into them would hear it.
+Tests that compare a device's output across a cut turn this off (`EngineOptions::smoothTransport`).
+
+**Monitoring** goes on through a stop, a pause, a seek and a start. While the renderer still places the new
+position, the live part runs its nodes as on a stopped transport. Input is delayed only by the plug-ins on its
+own way out and never waits for the latency of other tracks. Input effects run whenever the channel is armed.
+
+## Rendering ahead
+
+The renderer keeps a *horizon* full: 200 ms by default, and at least two render blocks and one device period
+plus a block. The horizon may grow while running, when the device's period does. The rings can't: they get
+room for the largest one at the start.
+
+Between blocks the renderer sleeps. It wakes for space in the ring, a new plan, a transport change, a plug-in
+that asks to be processed, or a deadline. The long timeouts (half the horizon while playing, 1 s otherwise)
+are insurance: a wake that was missed must cost time, never a hang. While the transport is stopped it runs a
+block whenever one is due, so that tails and the plug-ins' displays go on.
+
+**An edit is heard behind what was already rendered**, up to the horizon. What can reach a plan sooner is in
+[Editing a running plan](engine.md#editing-a-running-plan).
+
+**Going live in the middle of a song.** When a track is armed, its nodes move from the renderer to the
+callback. The renderer renders up to the frame of the handoff, and the nodes go over with their voices, held
+notes, delays and effect tails. The callback continues them only if it adopts the plan exactly on that frame,
+in the same epoch, playing. In every other case they start afresh: a held note is cut, and nothing hangs.
+
+## Helpers
+
+**A node is the unit of work**, and a node starts when its sources are done. A node adds its inputs in a fixed
+order after all of them exist, so the number of threads can't change a sample. No more helpers are woken than
+the graph has independent chains.
+
+| | background pool | live pool |
+| --- | --- | --- |
+| helps | the renderer, and offline renders | the callback |
+| without work | sleeps | spins while a job is open, sleeps between callbacks |
+| size | the allowed CPUs less three | follows the measured load, `LiveDemand` |
+| a late node | delays the renderer | makes the cycle late; it is waited for, never dropped |
+
+The rules of the live pool, on which the plan's life depends:
+
+- A helper raises `active` *before* it checks that the job is open and that it is among those asked for. Only
+  after that may it read the job. The callback closes the job and then waits until `active` is zero. Both
+  sides are sequentially consistent.
+- Until then the callback doesn't publish outputs, adopt a plan or report a generation, so nothing that a
+  helper can see is freed.
+- Helpers take only the parallel beginning of a graph (`TaskGraph::serialFrom`). The callback runs the serial
+  end alone, while they leave.
+- While a bridged plug-in keeps a callback waiting, idle helpers sleep, because the bridge needs those CPUs.
+
+A user's limit (`audio_threads`) counts the calling thread and applies to each pool from the next start; 1
+means no helpers.
+
+### Priorities and placement
+
+The device's backend decides the callback's scheduling, and the engine never changes it. The rest follows from
+that:
+
+| thread | on Linux | elsewhere |
+| --- | --- | --- |
+| live helpers | the callback's policy and priority, or no helpers | the platform's class for audio, in the device's workgroup on macOS |
+| renderer, background helpers, bridges | FIFO 10 when the callback is real-time, else normal | the class below that |
+| offline renders, writers, everything else | normal | normal |
+
+It is all or nothing: if one thread is refused, all of its class stay normal, and the start says why. The
+background class also stays normal if it would leave fewer than two CPUs to the rest of the system, or if the
+account limits real-time CPU time.
+
+On hybrid CPUs, live threads are kept on the fast cores as a set, unless someone has already restricted them
+or the user turned it off. If a mask can't be verified it is taken back; if it can't be taken back, the start
+says so and the callback runs alone. A thread that belongs to the backend gets its own mask back at the end.
+
+`engine.status` reports what each class actually got (`scheduling`, `cpu_placement`), and every thread has a
+name that says what it does: `audio-render`, `audio-bg-1`, `audio-live-1`.
+
+### The floating-point environment
+
+`detail::processNode` runs every node with denormals flushed to zero and then restores the thread's own
+setting. It is the only way a node runs, so a node computes alike on the device's thread, a helper, the
+renderer and in an offline render. The bridge does the same around each `process()`. Work outside nodes, such
+as the metronome or a render's dither, keeps the thread's setting. Samples aren't promised to be equal between
+platforms, only between the executors on each.
+
+## Taking over a plan
+
+`RtHandoff` passes the newest plan; one that nobody took is replaced. Every executor adopts through the same
+function, in this order:
+
+1. carry the old plan's running state into the nodes it will run: ramps, held notes, delays, converters,
+   launches;
+2. claim the plug-ins and modules it needs, release the others;
+3. switch to the plan, and locate where the state doesn't carry on;
+4. report launches that the new plan ended;
+5. publish the plan's generation.
+
+The main thread frees a plan, and whatever only that plan used, when every executor has published a later
+generation. It reads the generation once for both: an adoption after that read waits for the next `service()`.
+What goes over from plan to plan is in [the engine spec](engine.md#from-one-plan-to-the-next).
+
+A plug-in that refuses to start is passed over, with its latency kept, and is tried again with the next plan.
+
+## What the callback adds
+
+**Meters** measure a strip after its fader and pan and before the console encodes; a master is measured at its
+output. An entry counts as *heard* when the device has played the end of its block, less the output latency,
+so a meter moves with the sound and not with the renderer. Entries of an older epoch are dropped. The rings
+are lossy: a full one drops and counts. Offline renders don't meter.
+
+**An audition** (a file from the browser, a preview of a note or of generated music) plays on outputs 1 and 2,
+with the transport running or stopped. It is not in the plan: no plug-in, meter, recording or render meets it.
+A new voice or a stop fades the old one in 5 ms. A voice is decoded and converted before it gets here, up to
+ten minutes at 48 kHz. A looping voice repeats without a fade, so only audio already at the device's rate
+loops exactly. The voice is owned by the main thread. The callback publishes the oldest one it may still read,
+and older ones are freed.
+
+**The metronome** and the count-in play on outputs 1 and 2 after the smoothing, so a cut doesn't shape a
+click.
+
+## Waiting for the audio thread
+
+Transport commands answer with the state they caused, so they wait up to a second for two cycles. If the
+device hasn't run them they are refused with `engine.transport`. The request stands and takes effect when the
+device runs again; it is not to be repeated.
+
+Tests drive a dummy device by hand. `Engine::awaitPlan` waits until a published plan has reached the callback,
+`Engine::awaitRendered` until the renderer is full or holds. Neither may be called on an audio thread. Their
+limits are raised in tests (`setAwaitSeconds`, `setTransportWaitSeconds`), so a busy machine doesn't decide a
+verdict.
+
+## What the process asks of the system
+
+All of this belongs to the process, ends with the engine and needs no rights. A refusal is a warning; the
+engine runs without it.
+
+- **Huge pages are turned off (Linux)** while the engine runs, except for memory that a plug-in marked for
+  them. A mode that the process already had is left alone. Bridges do the same.
+- **Memory for the audio path is written when it is prepared**, so its first touch is never the callback's.
+  Threads of ours touch their stack before their first job.
+- **Memory can be locked** (`lock_memory`, off by default): what is mapped and what will be, as it is touched.
+  It covers plug-ins in this process and not the bridges. Unlocking removes every lock in the process,
+  plug-ins' own included, which is why it happens only if locking succeeded.
+- **Deep idle can be prevented** (`prevent_deep_idle`, off by default, Linux): a request for a wake-up latency
+  of 20 µs, held as long as its file is open. It is also held without the option while a live track runs a
+  bridged plug-in, because each cycle then sleeps and wakes several times.
+
+`engine.status.audio_page_faults` counts the faults of the audio threads on Linux, and of the process
+elsewhere.

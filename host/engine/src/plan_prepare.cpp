@@ -635,7 +635,7 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
             if (!src) continue;
             // The take's playback variant (session-model §1.5): resample
             // (varispeed, the pitch follows the rate) or a pitch-preserving
-            // stretch. Built and kept once per combination (engine.md §4).
+            // stretch. Built and kept once per combination (playrate.md).
             const MediaVariant variant = variantOf(*take);
             const auto& prepared = p.preparedSources;
             const auto found = prepared ? prepared->takes.find(*it.activeTake)

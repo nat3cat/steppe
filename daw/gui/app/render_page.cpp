@@ -211,7 +211,7 @@ void RenderDialog::chooseVersion() {
         root_.openMenu("render.version.menu", std::move(items), anchor->bounds());
 }
 
-// What the mix or stems play (engine.md §3.1). Regions render the arrangement,
+// What the mix or stems play (render.md). Regions render the arrangement,
 // which is what is lit then; the choice is kept for the other sources.
 void RenderDialog::buildPlays(ui::Node& body) {
     const bool regions = source() == Source::Regions;
@@ -791,7 +791,7 @@ void RenderDialog::buildMetadata(ui::Node& body) {
     std::set<std::string> formats;
     for (std::size_t i = 0; i < settings_.outputs(); ++i)
         formats.insert(json::text(settings_.output(i), "format"));
-    // Which of the chosen formats cannot hold a member (engine.md §3).
+    // Which of the chosen formats cannot hold a member (render.md).
     auto missing = [&](const std::string& key) {
         std::string out;
         for (const auto& format : formats)

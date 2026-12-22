@@ -1,6 +1,6 @@
 # ADR-0107: One set of rules for every thread that plays
 
-The contract is [engine](../specs/engine.md).
+The contract is [realtime](../specs/realtime.md).
 
 ## Decision
 

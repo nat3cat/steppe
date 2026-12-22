@@ -27,7 +27,7 @@ struct RenderSelectors {
     std::optional<rs::StemTap> tap;
     std::optional<double> target;
     std::optional<RenderAnalyze> analyze;
-    std::optional<json::Value> performance;  // engine.md §3.1
+    std::optional<json::Value> performance;  // render.md
     bool job = false;
     bool asHeard = false;
     bool includeAudio = false;
@@ -38,7 +38,7 @@ struct RenderArgs {
     rs::Settings settings;
 };
 
-// The selectors and every render setting in one flat object (engine.md §3).
+// The selectors and every render setting in one flat object (render.md).
 schema::Schema<RenderArgs> renderArgsSchema();
 
 // "render.args": an argument that does not apply.
@@ -55,7 +55,7 @@ struct ResolvedSettings {
 };
 Result<ResolvedSettings> resolveRenderArgs(EngineApp& app, const model::Session& s,
                                            const RenderArgs& a);
-// The contradictions engine.md §3 lists, for one operation.
+// The contradictions render.md lists, for one operation.
 Status checkRenderSettings(const rs::Settings& settings, rs::Source operation,
                            const RenderOrigins& from);
 

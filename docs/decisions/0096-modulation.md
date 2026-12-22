@@ -1,6 +1,6 @@
 # ADR-0096: Racks modulate anything through routes
 
-The contracts are [engine](../specs/engine.md) and [rack](../specs/rack.md).
+The contracts are [automation](../specs/automation.md) and [rack](../specs/rack.md).
 
 ## Decision
 

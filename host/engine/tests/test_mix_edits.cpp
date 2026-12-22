@@ -354,8 +354,8 @@ TEST_CASE("a playrate edit together with a rack edit compiles (not scalar-only)"
 // the cx storage to differ). This pins those outcomes. It does not exercise the
 // deferral guards of loadContextOnly, which are redundant by construction (every path
 // they protect reloads latest_ itself, and the storage rule refuses a session equal to
-// the running one): they are kept to match the other shortcuts. See engine.md, "Context
-// edits".
+// the running one): they are kept to match the other shortcuts. See engine.md, "Editing
+// a running plan".
 TEST_CASE("a context-only edit compiles nothing and the same session again does") {
     Mix m = mixSession();
     auto [pool, media, backend, engine] =

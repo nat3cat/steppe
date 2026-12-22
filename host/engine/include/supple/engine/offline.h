@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Offline rendering of a session version (spec: docs/specs/engine.md §1, §3).
+// Offline rendering of a session version (spec: docs/specs/render.md).
 //
 // The session is compiled into a plan: tracks in topological order (sources
 // before the tracks they feed), each track summing its
@@ -94,7 +94,7 @@ struct OfflineSettings {
     // The render dialog never sets it: renders play the arrangement only.
     std::vector<LaunchLogEntry> launches;
     // The launches' runningFrame counts song frames from the render's start
-    // (a captured_performance's `frame`, engine.md §3.1), not stream frames:
+    // (a captured_performance's `frame`, render.md), not stream frames:
     // under a master playrate each becomes the first stream frame whose song
     // position reaches it, as live placement finds a boundary. At unity the
     // two are the same. Set by a render of a performance, which also refuses
@@ -110,8 +110,8 @@ struct OfflineSettings {
     // of playrate. The normal probe clock also resolves within each block.
     bool blockClockOnly = false;
     // Internal (tests): the transport loop, timeline seconds [start, end),
-    // which the render wraps at exactly as the live executors do (engine.md
-    // §1.4.2). [startSeconds, endSeconds) is then the running time rendered,
+    // which the render wraps at exactly as the live executors do
+    // (launcher.md). [startSeconds, endSeconds) is then the running time rendered,
     // and the launches' running frames count across the wraps. Not under a
     // master playrate (`render.loop`).
     std::optional<std::pair<double, double>> loop;

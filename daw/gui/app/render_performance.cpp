@@ -19,7 +19,7 @@ constexpr const char* kStart = "render.perf.start";
 constexpr const char* kOrder = "End is not after Start.";
 
 // Whether a capture wrapped its loop: it began before the loop's end and ran
-// past it (the engine's rule for the result's range, engine.md §3.1). One
+// past it (the engine's rule for the result's range, render.md). One
 // begun past the loop's end never wraps.
 bool wrapsLoop(double start, double frames, bool loopOn, double loopEnd) {
     return loopOn && start < loopEnd && start + frames > loopEnd;

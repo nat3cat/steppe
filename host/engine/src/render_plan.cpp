@@ -604,7 +604,7 @@ class RenderPlanner {
     std::set<fs::path> destinations;
 };
 
-// The performance a call plays (engine.md §3.1). "captured" renders by default
+// The performance a call plays (render.md). "captured" renders by default
 // the version its capture began on, which `version` then gives.
 Result<std::optional<PerformanceRequest>> performanceRequest(EngineApp& app, const RenderArgs& a,
                                                              std::optional<std::int64_t>& version) {

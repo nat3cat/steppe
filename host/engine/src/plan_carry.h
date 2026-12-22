@@ -26,7 +26,7 @@ const NoteSource* rebindStrike(const Stage& old, const Stage& next, std::int32_t
 // arrives with the renderer's state instead (the renderer's adoptSwap), which
 // holds no device notes.
 void carryLiveNotes(Plan& from, Plan& to, bool liveOnly) SUPPLE_RT;
-// A plan swap (the 10 ms crossfade on structural swaps, engine.md §2): the
+// A plan swap (engine.md): the
 // Console state, fader ramps, stage wet levels and matching dry/channel
 // delay histories carry into the new
 // one's matching nodes (by track) and stages (by instance), so a changed

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The clip launcher on the main thread (ADR-0097, engine.md §1.4.2): it
+// The clip launcher on the main thread (ADR-0097, launcher.md): it
 // publishes launches to the executors (LaunchQueue), logs what they applied,
 // and takes back and places again what a relocation left unheard.
 #pragma once

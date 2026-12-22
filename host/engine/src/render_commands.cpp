@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// render.mix, .stems, .regions and .dry-run (engine.md §3) and branch.render-ab.
+// render.mix, .stems, .regions and .dry-run (render.md) and branch.render-ab.
 #include "render_commands.h"
 
 #include <cmath>

@@ -1845,7 +1845,7 @@ TEST_CASE_FIXTURE(Commands,
     CHECK(fs::path(file.find("path")->asString()).filename() == "stem-Synth.flac");
     CHECK(fs::path(file.find("secondary_path")->asString()).filename() == "stem-Synth.24.flac");
     CHECK(fs::exists(file.find("secondary_path")->asString()));
-    // FLAC is 16 or 24 bit: a contradiction in the settings (engine.md §3).
+    // FLAC is 16 or 24 bit: a contradiction in the settings (render.md).
     const auto refused = failure(bus, "render.mix", R"({"format":"flac","bit_depth":32})");
     CHECK(refused.code == "render.args");
     CHECK(refused.path == "/args/outputs/0/bit_depth");
@@ -1917,7 +1917,7 @@ TEST_CASE_FIXTURE(
               .error()
               .code == "env.position");
     // A take's pitch is a constant (take.set); its envelope is not offered, as the engine does
-    // not play one (engine.md, ItemPlayer).
+    // not play one (engine.md).
     const auto pitchEnvelope = failure(
         bus, "env.add", R"({"take":"tk_1","param":"pitch","points":[{"beat":0,"value":0}]})");
     CHECK(pitchEnvelope.code == "env.param");

@@ -577,7 +577,7 @@ TEST_CASE("a clip removed mid-capture is kept up to its return to the arrangemen
     CHECK(got[1].songFrame == 120000);
     CHECK(got[1].anchorSample == 120000);
     CHECK(got[1].anchorBeat == doctest::Approx(5.0));
-    // The edit behind the return: not as heard (engine.md §3.1). The
+    // The edit behind the return: not as heard (render.md). The
     // capture's own version still has cl_1, so the dry run answers.
     {
         json::Value dry = p.run("render.dry-run", R"({"performance": "captured"})");

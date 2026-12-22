@@ -36,7 +36,7 @@ target_compile_definitions(tp-pocketfft INTERFACE POCKETFFT_NO_MULTITHREADING PO
 add_library(supple::pocketfft ALIAS tp-pocketfft)
 
 # Signalsmith Stretch and its STFT/FFT layer Signalsmith Linear (both MIT):
-# offline, pitch-preserving time-stretch of media takes (engine.md §4). Header
+# offline, pitch-preserving time-stretch of media takes (playrate.md). Header
 # only, FFT backends off (the platform headers are only reached through
 # SIGNALSMITH_USE_* definitions, which nobody sets).
 add_library(tp-signalsmith-stretch INTERFACE)

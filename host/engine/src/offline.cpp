@@ -412,8 +412,8 @@ Status OfflineRender::prepare(const Session& view) {
 }
 
 Status OfflineRender::launchesPlayable() const {
-    // A performance's clip whose audio the plan could not prepare (engine.md
-    // §3.1): the one refusal a dry run cannot see, by the launch's index.
+    // A performance's clip whose audio the plan could not prepare
+    // (render.md): the one refusal a dry run cannot see, by the launch's index.
     if (!opt_.launchesInSong || !plan_.preparedSources) return okStatus();
     const auto& skipped = plan_.preparedSources->clipsSkipped;
     for (std::size_t i = 0; i < opt_.launches.size(); ++i) {
@@ -597,7 +597,7 @@ Status OfflineRender::allocate() {
 }
 
 std::vector<OfflineRender::Switch> OfflineRender::switches() const {
-    // The launch log's replay (engine.md §1.4.2): each channel switches at the
+    // The launch log's replay (launcher.md): each channel switches at the
     // block boundary where its running frame reaches the anchor's, its log frame
     // plus its timeline shift. Without a loop the running frame is the song
     // position; with one the song wraps at the loop end as the live executors'
@@ -607,7 +607,7 @@ std::vector<OfflineRender::Switch> OfflineRender::switches() const {
     // The log's anchors are timeline samples (the live plan counts from 0); this
     // plan counts from the render's start. Beats are absolute in both.
     const std::int64_t origin = time::samplesAt(opt_.startSeconds, plan_.rate);
-    // Its start is a relocation (engine.md §1.4.2, "Phase"): each track's first
+    // Its start is a relocation (launcher.md, "Phase"): each track's first
     // entry, at its running frame 0 and anchored off the start, is what was
     // carried there and plays as live relocated it: by its phase (a loop clip a
     // seek back carried before its anchor too), no crossfade. An entry anchored

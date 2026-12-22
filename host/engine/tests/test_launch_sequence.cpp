@@ -99,7 +99,7 @@ TEST_CASE(
     // tr_1's cl_1, tr_2's modulated cl_3 and tr_3's cl_6 launched on the bar
     // (96000), then a seek back to before it (0.6 s, off the grid), while
     // playing or (`stopped`) a pause, the seek and a play. Live plays each
-    // by its phase there (engine.md §1.4.2, "Phase"); the replay of the
+    // by its phase there (launcher.md, "Phase"); the replay of the
     // epoch, beginning in them with their anchors after its start, does too
     // (it once left them silent up to the anchor).
     for (const bool stopped : {false, true}) {

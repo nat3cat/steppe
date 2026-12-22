@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // The DAW application core without a GUI: the session history, plugins,
 // rendering and (optionally) the real-time engine behind the command bus
-// (session-model §6–7, engine.md §6). Model thread only.
+// (session-model §6–7, engine.md). Model thread only.
 //
 // Every bus transaction (one edit command, or one batch) builds one EditTxn
 // on the current branch head and commits as one version: one undo step, with
@@ -102,7 +102,7 @@ struct SessionRecovery {
     std::vector<RecordingWarning> warnings;
 };
 
-// One strip's meter reading (P5.3c): the peak and RMS of the audio of that
+// One strip's meter reading: the peak and RMS of the audio of that
 // strip's post signal (post-fader, post-pan) that has been *heard* since the
 // last call. The engine does no decay or peak hold — the GUI does. A strip
 // with no heard audio reports zeros. `track` is the strip's track id.
@@ -504,7 +504,7 @@ class EngineApp : public cmd::Host,
     EngineStatus engineStatus();
     bool preparingAudio() const;  // an edit waits for its media before it plays
     const std::string& preparationError() const;
-    // The meters (P5.3c): one reading per strip of the newest plan, covering
+    // The meters: one reading per strip of the newest plan, covering
     // the audio heard since the last call. Call it from this (the model)
     // thread, the way the GUI's tick does; empty when the engine is stopped.
     // Main-thread work only: it drains the engine's meter rings.

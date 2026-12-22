@@ -1,3321 +1,195 @@
-# Spec: the engine
+# The engine: from a session to sound
 
-**Status:** Implemented; amended with each change (dated sections and ADRs).
-**Decision records:** ADR-0004 (backends), ADR-0008 (model/plan
-separation), ADR-0110 (unified live-edit classification, block faders and
-shared tape table), ADR-0111 (four-bank mix publication, bounded MIDI ordering
-and accounting, streaming recording segments), ADR-0112 (per-stage process fault
-containment, compensated dry recovery and non-finite separation), ADR-0114
-(callback deadline telemetry and scrub, live device periods and latencies,
-adaptive live helpers and parallel callback resets), ADR-0115 (Console 9 Unity
-float polynomial curves and double-precision dither), ADR-0116 (device
-transport smoothing, gap re-priming and interim monitoring), ADR-0117 (playrate
-scalar edit agreement, converter-dependent lookahead and unity glide
-continuity), ADR-0118 (priming launched clips), ADR-0119 (streaming stretch and
-rate bounds), ADR-0120 (hybrid CPU scheduling for live audio), ARCHITECTURE
-§3 (threads, channels, RT rules, main-thread budget), §6 (bridging, latency
-changes).
-**Code:** `host/engine` (`supple::engine`), with plugin hosting and the
-bridge process in `host/clap-host`.
+How a version of the project becomes a *plan* that audio threads can run, what a plan promises, and how it is
+edited while it plays. The other specs of `host/engine` build on this one: [who runs a plan](realtime.md),
+[what moves its parameters](automation.md), [the launcher](launcher.md), [the playrate](playrate.md),
+[rendering](render.md), [racks](rack.md).
 
-The engine turns immutable session versions into sound: in real time through
-an audio backend, or offline as fast as possible. Its non-negotiables are
-real-time safety, determinism, and REAPER-class efficiency (anticipative
-processing, flexible isolation).
-
-**Section index.** This spec is long; read the sections your change touches
-(and the ADRs they cite), not the whole file.
-
-| Section | Covers |
+| Part | Where |
 | --- | --- |
-| [1. Compilation](#1-compilation-session-version--renderplan) | Session version → plan: [1.1 nodes](#11-nodes), [1.2 buffers](#12-buffers), [1.3 PDC](#13-plugin-delay-compensation), [1.4 automation](#14-automation), [1.4.1 modulation](#141-modulation-adr-0096), [1.4.2 clip launcher](#142-clip-launcher-adr-0097), [1.5 transport](#15-transport-and-time), [1.6 plan rebuild and swap](#16-plan-rebuild-and-swap), [following at playback](#following-at-playback-adr-0098-amended-the-contract-for-x4a-and-x4c) |
-| [2. Real-time execution](#2-real-time-execution) | [2.1 live and anticipative regions](#21-live-and-anticipative-regions), [2.2 worker pool](#22-worker-pool), [2.3 the RT cycle](#23-the-rt-cycle), [2.4 FTZ/DAZ and first touch](#24-floating-point-environment-and-first-touch-adr-0025), [2.5 executors, their state and lifecycle](#25-executors-their-state-and-lifecycle-adr-0107) |
-| [3. Offline rendering](#3-offline-rendering) | Renders and render commands; [3.1 launcher performances](#31-rendering-a-launcher-performance-adr-0097-revision-2026-11-24) |
-| [4. Media, recording, device handling](#4-media-recording-device-handling) | Media cache, peaks, recording, devices |
-| [5. Plugin isolation](#5-plugin-isolation-hostclap-hostbridge) | The out-of-process bridge |
-| [6. Control surface](#6-control-surface) | The headless `play` CLI |
-| [7. Benchmarks](#7-benchmarks-acceptance-docsbenchmarksmd) | Acceptance benchmarks; [7.1 benchmark-only measurements](#71-benchmark-only-measurements) |
-| [Implementation notes](#implementation-notes-2026-09-26) | Code layout, recording diagnostics, plug-in notifications and scan reports, engine-start failure |
-| [Optional host-process controls](#optional-host-process-controls-2026-10-08) | Memory locking, CPU idle latency, page faults, headless and native platform layers ([device backend](#native-device-backend-2026-10-14-adr-0038), [MIDI inputs](#native-midi-inputs-2026-10-15-adr-0042), [external sync](#external-sync-adr-0071), [MIDI outputs](#native-midi-outputs-adr-0069), [MIDI clock and MTC](#midi-clock-and-mtc-output-adr-0073)), [master playrate](#master-playrate-adr-0045) and its [DSP](#master-playrate-dsp-building-blocks-adr-0045) |
-| [VCA gain controls](#vca-gain-controls-adr-0052) | VCAs |
-| [Track freeze](#track-freeze-adr-0054) | Freeze, then item editing: [prepared sources and warping](#prepared-audio-sources-and-take-warping-adr-0053), [hits and quantize](#audio-hit-and-quantize-commands), [mix to track](#mixing-items-to-a-new-track), [consolidate](#consolidating-items), [export](#exporting-an-item), [heal](#healing-audio-splits), [zero-crossing split](#splitting-at-a-prior-zero-crossing); MIDI: [pan learn](#pan-control-midi-learn-adr-0066), [sends](#midi-sends-adr-0067), [hardware routing](#hardware-midi-routing-adr-0072), [FX chain MIDI bus](#the-fx-chains-midi-bus-adr-0068) |
-
----
-
-## 1. Compilation: Session version → RenderPlan
-
-The model thread (or a worker it delegates to) compiles a version into a
-`RenderPlan` whose graph and setup are immutable. A structural change compiles
-a complete new plan from the session while carrying instances, recycled rings,
-recycled buffers and runtime state across the swap (§1.6). Metadata-only edits,
-mix-value edits, patch-only FX edits and scalar playrate edits flow through one
-conservative live-edit classifier (`Engine::Impl::tryLiveEdit` in `mix_runtime.cpp`,
-ADR-0046, ADR-0060, ADR-0092, ADR-0093, ADR-0110) that keeps the running plan
-whenever no graph or timing rebuild is needed.
-
-### 1.1 Nodes
-
-- **StripNode** per track *(amended 2026-09-30, ADR-0019)*, stages by strip type:
-  channel `inputs → [tap: pre_fx] → items/takes → inserts → mono/polarity →
-  [tap: pre_fader] → pan, fader, mute → C9 Channel → [tap: post_fader]`; buss
-  `input sum → C9 Buss → [pre_fx] → inserts → mono/polarity → [pre_fader] →
-  C9 Channel → [post_fader]`; master `input sum → C9 Buss → [pre_fx] →
-  inserts → mono/polarity → [pre_fader] → plain gain/pan → its own items →
-  [post_fader]` → outputs/renders/monitor chain (ADR-0057). Mono and polarity (ADR-0022) act on the
-  main pair, ramped like mute, never between an encode and a decode. *(Amended
-  2026-12-02, ADR-0106:)* each "C9 Channel" is the project's
-  `console_encode` and each "C9 Buss" its `console_decode`: Console 9 or one
-  of the six `libs/everyconsole` algorithms at Unity staging (`ConsoleStage`,
-  `strip.h`), or `none`, which runs the stage linear (same gains and pan
-  laws, no curves, noise or dither; ADR-0019 §6). Send encoders use
-  `console_encode`; sends into rack In modules stay linear. *(Amended 2026-11-10, ADR-0066:)*
-  a channel's or buss's pan is a 2×2 matrix from its pan mode (`pan`,
-  `dual`, `width`), positions and law (`pan.h`), applied with the fader
-  before its C9 Channel; the four coefficients ramp with the fader, or follow
-  automation per sample. The C9 stages run in `Staging::Unity` (no pan stage,
-  no encode trim, ×φ after the decode), so a hop is unity for small signals
-  and only each strip's own law cuts the centre. Following sends, key routes
-  and rack inputs use their source strip's matrix; a positioned send uses
-  `pan` mode under the source's law. Take pan is a balance (the 0 dB law).
-  `width`, `pan_left` and `pan_right` are mix values (ADR-0060) beside `pan`. A channel's items play *before*
-  the chain (as in REAPER); input monitoring and record inputs enter channels
-  at `inputs`. A master's items (audio only, its prints) play after its
-  plain stage, at timeline shift `S + chain`, into a buffer of their own that
-  joins the output there: no decode, inserts, fader or pan act on them; the
-  master's mute ramp (mute, its envelope, VCAs, solo silencing) does, and
-  `lane_mute` leaves them out of the plan. Take FX and envelopes run as on a
-  channel. The node keeps its output before them (`mix`) for a recording.
-  The plan checker requires channels' items before the chain, masters' after
-  the plain stage, and none on busses.
-  **Block-rate faders and console stages (`plan_process.cpp`, `strip.h`).**
-  `stripFader` and `sendFader` drive gain, pan and mute through
-  `FaderControl::run`. When no envelope, modulation, VCA or mute curve varies
-  across the block and all gain, gate and pan smoothers have finished ramping
-  (`left == 0`), `FaderControl::run` renders the full block in one constant-level
-  span. Whenever automation, modulation, VCA evaluation, a mute curve or an
-  active ramp applies, it steps sample by sample. Likewise,
-  `ConsoleStage::process` runs a constant-gain span through the active console
-  algorithm (`console9` or `libs/everyconsole`) in one block call outside an
-  algorithm crossfade (`left == 0` and `n > 1`), and falls back to per-sample
-  processing while crossfading between algorithms. Strip meters read post-pan
-  before encoding on channels and busses, and decoded output including master
-  items on masters.
-- **SendEncoder** per route into a buss/master that cannot share the
-  source's `post_fader` tap: the route's polarity/mono, then its own C9
-  Channel (fader = send level, plus the strip's fader for post-fader
-  sends; pan = send pan or the strip's), then the edge. Edges into a buss
-  or master only sum, channel-map and delay (ADR-0019 §3); a plan-level
-  checker asserts it in debug builds and in the strip fuzz test.
-- **Rack sends** *(ADR-0075)*: a route from a rack's Out module into a buss
-  or master. Its level and mute (with the 10 ms ramps, its envelopes, and
-  its home channel's mute, mute curve, VCA mutes and solo silencing) run
-  at the rack node after the Out, linear, never Console 9 (`Edge::rackSend`,
-  `encoded`); the destination adds that signal to its main pair right after
-  its C9 Buss decode, before auxiliary links and the pre-FX tap, through
-  its compensation delay. The checker requires a rack send's destination to
-  decode and an Out edge into a channel not to. A rack send's edge belongs
-  to the rack's executor (`syncMix` reads the home's mute from its slot),
-  and so do its automation cursors: a loop wrap or locate resets them
-  through the rack node's `out` edges, never the destination's `in` (the
-  destination may be live while the rack renders ahead); across the
-  frontier the ring carries its output.
-- **ItemPlayer** (inside a TrackNode): per active item on the track's lanes,
-  per take: source reader (audio: disk-streamed decoded+resampled blocks
-  from the media cache; MIDI: event generator from the source with playrate
-  and loop), take FX chain, take envelopes, item gain/fades/crossfades. As
-  built, a take's envelopes are `volume`, `pan` and `mute`. An envelope with
-  `param: "pitch"` can only come from a file (`env.add` refuses it with
-  `env.param`): the plan has no slot for it, so it is never played, on an item
-  or a clip, and nothing warns. The take's own `pitch` (a constant, in
-  semitones) plays. Playing the envelope needs the stretch path to take a
-  varying ratio (the lead's decision, with clips; ADR-0097).
-- **FxInstance** wrappers around `host::Instance` (in-process) or a bridge
-  proxy (§5), with wet/dry, bypass, pins, oversampling, parallel groups and
-  containers compiled into a small per-chain program. As built: containers
-  are not implemented. A stage with `parallel` runs beside the one before it
-  on the same input and the branches' outputs are summed (each branch is
-  what that plug-in would produce in series, so a bypassed branch adds its
-  dry input); pinned stages and strips with auxiliary channels run in
-  series, with a warning. `oversampling` 2/4/8 runs the plug-in at that
-  multiple of the plan rate behind `dsp::HalfbandOversampler` half-band resamplers
-  on its main pair and key (not with auxiliary outputs: those run at the
-  plan rate, with a warning); event times scale by the factor.
-  **Main port widths (ADR-0104):** a stage runs its plug-in on the stereo
-  pair (no input for an instrument). A mono main port is adapted in
-  `host::Instance::process`, for every backing and isolation alike: a mono
-  input hears `(L + R) * 0.5f`, a mono output is copied to both sides. Any
-  other layout (wider than stereo, or an effect without a main output; a
-  notes-only plug-in has none at all, ADR-0068) is checked before activation
-  and on the widths a plug-in settles on; its stage passes audio through
-  with no latency, as for a missing plug-in, and the plan warns
-  `<fx>: engine.layout: …`. It is not a failure (`failed_fx`): the plan and
-  every other stage play on.
-- **RouteEdge**: copy from a source tap with gain/pan/channel map (and MIDI
-  filter), plus its PDC delay line.
-- **HwInput / HwOutput** nodes bound to backend ports.
-
-Looping MIDI takes wrap `start_offset` modulo the source's beat length, as audio
-loops do. Compilation covers the initial partial cycle, every full repetition,
-and the final partial cycle; notes crossing the item's start are retriggered
-there and their note-offs remain correctly placed. SMF export is limited to
-16 MiB of encoded bytes, including long-delta padding; larger output returns
-`midi.smf_too_large` before padding is emitted.
-
-### 1.2 Buffers
-
-All buffers are allocated at compile time: per node, `channels × maxBlock`
-float per tap in use, one input-sum buffer, per-edge delay lines sized for
-the edge's compensation, per-plugin scratch for pins/oversampling. MIDI/event
-buffers are fixed-capacity arenas (overflow drops and counts).
-Summation of a node's inputs happens **in a fixed order** (edges sorted by
-source node order, then edge ID) after all inputs for the block exist —
-never by concurrent accumulation — so results are thread-count independent.
-
-### 1.3 Plugin delay compensation
-
-The instance pool tracks raw plug-in latency at the activation rate separately
-from prepared stage latency in plan frames. Service compares raw with raw,
-so oversampling does not cause repeated reloads. Actual plug-in-originated
-latency/restart requests still rebuild PDC. `Engine::rackLatencies` copies the
-latest prepared rack's node and output timing on the main thread without
-instantiating plug-ins (ADR-0064). It matches the version recorded at plan
-compilation, not the latest submitted session: playrate scheduling may defer
-a structural edit while the preceding plan remains prepared.
-
-
-- Each FX instance reports latency (CLAP `latency`); bypassed instances keep
-  their latency (compensated bypass); offline instances report 0.
-- A chain's latency: sum over serial stages, max over a parallel group
-  (shorter branches delayed to match inside the chain program).
-- **Read-ahead (ADR-0051):** retain the forward arrival `A(n)` and the
-  main output's startup shift `L = A(main) + chain(main)`. Solve backwards
-  from main for each node's downstream latency `D` and timeline shift
-  `S = L - D`. Known timeline material is evaluated at processing position
-  minus `S`: it runs `D` samples ahead of the audible main-output position.
-  For an edge from `u` to `v`, source tap offset `a` and destination offset
-  `b`, `S(u) = min(S(v) + b - a)` and
-  `delay = S(v) + b - S(u) - a`. Pre-FX taps have offset zero, other main
-  taps and auxiliary source channels use the source chain latency. Key
-  destinations use `stage.before`; main sums and auxiliary destinations use
-  zero. Each auxiliary link participates separately. A modulation edge's
-  destination offset (§1.4.1) can be negative: for a mixer target in a chain
-  of under 32 samples, and for a take-chain stage, whose chain runs ahead of
-  the track. The same two formulas hold. The edge sets a minimum on the
-  target's forward arrival: the source's arrival plus `a` less `b`. The
-  delay stays non-negative. Padding remains on
-  shorter fan-out paths; independent sources arrive at a sum aligned without
-  padding the faster source. Parallel FX retain their internal alignment.
-- The same main-master anchor is used in realtime and offline plans. Nodes
-  not upstream of main keep a forward schedule against already solved source
-  shifts, no earlier than their forward arrival. Alternate master/stem renders
-  trim at the selected tap's own `S + tapOffset`, after preparation. Main
-  `output_latency` retains its startup/playhead meaning.
-- Clips, take output spans/fades/envelopes and track MIDI use `S`. A take's
-  input uses `S - take.latency`. A take whose input runs ahead (`S -
-  take.latency < 0`) takes, after a locate that restarts it (play, a seek, a
-  strip started afresh; not a loop wrap or a continuing handoff), its notes
-  from the locate on: those inside its look-ahead are due already and play
-  at once, late, at the first frame, on the unity and the playrate path
-  alike, as an offline render from there plays them. Looping, such a take
-  reaches the loop end its look-ahead early: there its held notes end and it
-  takes the loop start's notes and audio, so they sound on time after the
-  wrap, every pass, on both paths (the playrate path through its timeline
-  phase, the unity path given the executor's loop). The take runs wherever
-  its input, wrapped or not, meets its item, so this holds for an item that
-  ends before the loop end or starts at the loop start. A note at the loop
-  start is taken; one at the loop end is not. A note crossing the loop end
-  ends at the wrap. At unity it needs a look-ahead shorter than the loop: a
-  loop no longer than it has no early wrap, and on every pass after the
-  first the notes inside the look-ahead after the loop start are lost; so is
-  its audio where the item ends at the loop end, and where the item goes on,
-  what follows the loop end plays in its place. Between the early
-  wrap and the output's: a seek is a locate; a plan swap that keeps the
-  chain's latency and its item's shift continues the take, and one that
-  changes either wraps it afresh in the new chain's coordinates; a loop edit
-  (another loop, or none) is a locate for the take, ending the notes it took
-  early (the anticipative engine restarts its render for any loop edit
-  anyway). Notes its block has no room for are counted in `voiceDropped` on
-  both paths. Track/take stage parameters, output-event timestamps and plugin
-  transport use that input shift plus `stage.before`, at unity rate as well as
-  under playrate. Fader controls use `S + chain`; send encoders use their
-  source tap's shift, and unencoded key controls use their destination
-  stage's. Device audio/MIDI are never read ahead.
-- The solve is independent of live/arm/monitor classification. Frontier rings
-  retain matching monotonic stream-frame coordinates between executors; source
-  read-ahead is relative to the retained startup shift, not an additional
-  request into a future ring position. Latency exceeding the 200 ms renderer
-  horizon therefore needs no renderer-lead fallback. All preparation/storage
-  allocation remains off the audio path.
-- Timeline material stays sample-aligned, renders deterministic, and realtime
-  output bit-identical to offline output of the same plan in both executors.
-  Old forward-padding render bytes are not preserved: Console noise/dither,
-  per-frame state, parameter-grid phase and corrected unity-rate plugin
-  transport may change (ADR-0051).
-- `fx.pdc = ignore` (set in the project file; no command or GUI control sets
-  it) excludes an instance from compensation: its own wet/dry and pin delays
-  still match it, but its chain reports none of its latency, so its track
-  arrives late by that much. The plug-in still delays its own audio, so a
-  monitored input through it is not heard any sooner; only padding added
-  elsewhere to align with it goes away.
-- An oversampled stage's latency is the resamplers' round trip (72/80/83
-  samples at 2/4/8x; an instrument's output crosses only the downward half)
-  plus the plug-in's own latency at the high rate, padded at the high rate to
-  a whole number of plan samples, so compensation stays exact.
-- Input monitoring incurs only its own downstream compensated path latency
-  (including fan-out alignment), input FX, ignored FX's physical latency and
-  device latency. Unrelated playback latency adds no padding at a common sum.
-  Recording starts at callback play position minus the plan's output latency
-  and the backend's output plus input latency; ordinary monitored track/bus/
-  master latency is not subtracted separately. Input-FX capture is corrected
-  separately as below.
-- Input FX (a channel's `input_chain`) process its record input whenever
-  the channel is armed with an audio input, monitored or not: such a channel
-  is live (the device input exists only in the callback). Monitoring hears
-  the processed input, and the recorder records it, dropping the input
-  chain's latency from the file's start so the take lines up with what was
-  played (the file ends with that many frames of silence). Input FX are
-  outside compensation and play no part in offline renders.
-- Runtime latency changes follow ARCHITECTURE §6: `request_restart` → new
-  plan built in the background → swap at a block boundary with a 10 ms
-  crossfade on affected paths. As built (2026-10-06): a restart the plug-in
-  asks for while processing (CLAP `request_restart`, VST3 `kLatencyChanged`,
-  e.g. a "Low Latency" mode) is `Instance::restartPending()`; the pool marks it
-  `restarting`, the engine reloads, and that plan leaves the instance off both
-  executors' instance lists (its stage passes through, compensated). Once the
-  executors have adopted it the instance is no longer processing, the next
-  `InstancePool::service()` restarts the same instance (its state kept), and a
-  latency that moved since the last service (`latencyChanged`) reloads the plan
-  with the new compensation.
-
-### 1.4 Automation
-
-Envelope points are pre-converted to plan time (samples at the engine rate,
-per the time map; beat-timebase points are converted through the tempo map
-at compile time). Per block, each automated target evaluates its segments:
-- mixer targets (volume, pan, width, pan_left, pan_right, pan_boost, mute,
-  send level/pan) interpolate per sample
-  (gain ramps) and drive the C9 Channel (or the plain stage) — cheap and
-  exact; Console 9 stages restart their seeded dither at every locate.
-  Channels and busses bind the three new percentages and compensation into
-  the strip's `PanSettings` per sample; compensation ≥0.5 overrides the
-  effective law's boost while its envelope is active and nonempty. PanCache
-  recomputes only on a setting change. Following sends, keys and rack inputs
-  use private copies with their own cursors, timeline shifts and write holds;
-  positioned sends also inherit automated compensation under the source law.
-  Mixer and VCA curves keep a pair of original, latency-shifted sample
-  anchors for each segment clipped by an automation item. Outside the item
-  the evaluator looks up that pair in constant time. It applies the original
-  shape over its original duration. A step exactly on the first sample takes
-  the last value at that sample, as at any later boundary;
-- plugin parameters receive CLAP param-value events at each envelope point
-  and at every point of the absolute 32-sample timeline grid
-  (`kAutomationStep`) inside curved/linear segments, when the value changed
-  since the last one sent, in the parameter's CLAP domain (normalized for
-  stock plugins, ADR-0010). The step is fixed; there is no setting for it;
-- write/touch/latch modes record from GUI/control input into the model on
-  the main thread (reliable coalescing channel, ARCHITECTURE §3), creating
-  one version per gesture. Capture timestamps are seconds; evaluation, entry
-  guards, erase windows and stop holds convert them into each envelope's
-  stored domain (seconds for `time`, tempo-map beats otherwise). Plugin-output
-  recording follows the same conversion, and replay carries time-envelope
-  points as explicit seconds through `env.points.set`.
-- write holds (ADR-0061): once a pass has written a strip's or send's
-  volume or pan (including width, dual positions and compensation on channels
-  and busses), or a VCA's volume, the engine plays that target's static
-  value (the hand) instead of its compiled curve until the hold ends, and
-  the points the pass keeps writing reach the model without compiling
-  (§1.6). Latch and write hold until the pass ends at pause
-  or stop; touch until 500 ms after its last write (`EngineApp`'s service
-  clock: nothing reports a strip control's release). Ending a hold compiles
-  the session, so the written curve plays from there; a held value ramps over
-  the smoothing time like a static one. Any load carries hold changes,
-  including the playrate scalar's shortcut, and a released stale curve always
-  compiles. Holds exist only while the transport plays; undo, redo and a
-  branch switch mid-pass start the pass again at that point, so the
-  abandoned writes neither stay held nor get a latch tail at stop. A halt
-  ends the pass that was playing. Mute and the master playrate are not
-  held: their writes compile as before.
-- plug-in parameter holds (ADR-0061, amendment 2026-11-20): a held lane
-  sends nothing, so the plug-in keeps what the hand set. Two things hold it:
-  - **the executor** (`ParamLane::gesture`, `latched`), on a real-time plan
-    (`Plan::gestureHolds`) for a lane whose envelope is in a writing mode.
-    It holds from the block after the plug-in reports `GestureBegin` while
-    playing (`holdGestures`, after each process call). Touch holds to the
-    block with `GestureEnd`; a latching mode holds on until a start or seek
-    (`locate` with a console restart) or a stopped block. A plan swap
-    carries an open gesture, and a latch whose main-thread hold has not
-    fallen;
-  - **`EngineApp`'s hold** (`ParamLane::held`, a `MixSlots::LaneValue` per
-    lane by envelope, ADR-0111), from the touched envelopes as for a level.
-    `setWriteHolds` remembers released targets until the next publication,
-    including a release and re-hold during a deferred edit. `publishMix` or
-    `seedMix` advances the released lane's `releaseGen` and carries it by
-    envelope ID across recompiles. Both `syncMix` and `carryMix` clear the
-    latch on a falling hold or a changed generation. A continued hold on
-    the same envelope keeps its latch.
-
-  Released, the lane sends its value at once (`lastSent` is cleared while
-  held), then on its grid. The first block of a gesture is not held. Points
-  written into a plug-in envelope compile, since they change the FX's
-  values too.
-
-### 1.4.1 Modulation (ADR-0096)
-
-A modulation route (`mr_*`, session-model "Modulation") moves a target
-parameter by a rack's Mod Out signal × its `depth`, as an offset on top of
-the base: the static value, the envelope or a write hold's hand. It never
-writes the base, the model or an envelope, and write modes record the base
-only. A held plug-in lane (§1.4) carries no modulation through its envelope
-until it is released.
-
-- **Edges.** Every route, enabled or not, is an edge from its source rack's
-  node to the node that applies its target; `enabled` only zeroes its
-  contribution (ADR-0096, amendment M-l). That is the track for an FX in a chain
-  or in a take's chain (the track that holds the take's item or clip; M5,
-  below) and for a track's mixer targets; for a send's level it is the node that
-  applies the level (the source strip, or the rack for a rack send). The
-  edge orders the source first in `topoOrder`, is a dependency in both
-  executors' schedules, and joins the latency solve (§1.3) as a sidechain
-  into the target stage:
-  - its tap latency is the Mod Out's latency inside the rack (computed as
-    an Out's, rack.md §6);
-  - its `before` is the chain latency ahead of the target stage: 0 for an
-    input-chain stage, which is outside compensation; for a mixer target
-    the whole chain less one grid interval (32 frames), since it reads one
-    interval ahead. In a chain of under 32 samples that `before` is
-    negative, and the track waits for the difference where it has no other
-    read-ahead (shipped since M1).
-    - In a project without latency, a fader route adds up to 32 samples plus
-      the tap. It adds them to the plan's output latency when its path is
-      the longest, and the user meets them in the heard position, sync and
-      MIDI clock lead, and record alignment.
-    - A disabled or inert route costs the same, since every route is an
-      edge (M-l);
-  - it carries a delay line of held values sized by that compensation, so
-    the value the rack computed for timeline sample t reaches the target as
-    the target plays t;
-  - under a master playrate the delay, the rack grid Mod Out samples on and
-    the target's 32-frame grid are in device frames, the graph's domain
-    (ADR-0045), as a sidechain's delay and the `Param` grid are.
-  A late source path delays the target as a sidechain does. Cycles are
-  refused at edit time (`modulation.cycle`); self-modulation is not
-  supported.
-- **Take FX targets (M5, ADR-0096 amended 2026-11-25, round 187; built
-  2026-11-26).** A route into an FX of a take's chain is an
-  edge into the track that holds the take's item or clip.
-  - **Order.** `model::modulationTargetNode`, and with it `topoOrder`, maps
-    a take FX to that track. The solve's induction needs the node indices
-    in topological order with every modulation edge counted (plan_prepare.cpp, the
-    forward and reverse passes).
-  - **`ModEdge`.** It names its chain (`takeChain`, an index into
-    `Node::takeChains`, found by the take's id) and the stage in it
-    (`takeStage`). `prepare` binds the CLAP id and the `mods` slots or the
-    lane (M4) on that stage, as on a chain stage.
-  - **A take the plan does not play.** When the plan compiles no chain for
-    the take (an inactive take, an item the plan leaves out), the edge
-    keeps `takeChain` −1. It compiles like an inert route: no values
-    buffer and no delay, `before` 0. It stays an edge for order and
-    liveness, and it sends nothing.
-    - `modulation.list` says so: `inert: "take"`, decided by
-      `model::takeFxPlays`, which holds when the take is its item's active
-      take and the item is not muted, or its clip's active take (a muted
-      clip's chain still compiles). That is the rule the plan compiles take
-      chains by. `take` comes before the other reasons, since the plan binds
-      nothing there. What the plan adds at run time (a recording master's
-      lane mute or silence, a render without launches) is not reported.
-    - A comp: `take.comp` splits the item into pieces that each hold a copy
-      of every take, and each copy keeps its routes. A take that plays in
-      only some pieces is played there: its copies' routes are live in
-      those pieces and `take` in the others, each route answering for the
-      piece that holds it.
-  - **A render without launches.** `dropClipChains` erases the clip chains
-    after compile (offline.cpp). It sets the `takeChain` of their edges to
-    −1 as well, so those edges are treated as above. Item chains come
-    before clip chains in the vector, so their indices survive the drop.
-  - **Its `before`.** A take chain runs ahead of the track: an item's chain
-    by its own latency (`TakeChain::latency`), a clip's chain by the node's
-    `launchLead`. Stage k of the chain therefore processes timeline sample
-    t where the track's input plays t − (lead − before_k).
-    - The edge's `before` is `itemShift − S + before_k − lead`.
-    - `itemShift − S` is 0 on a channel. On a master it is the chain's
-      latency, because a master's items play after its chain. Masters hold
-      no clips.
-    - The `before` is negative for a channel's items and for clips. It may
-      be positive for a master's items, so the code asserts nothing about
-      its sign.
-  - **The solve.** §1.3's formulas take this `before` unchanged. The
-    target's forward arrival must be at least the source's arrival plus the
-    tap less `before`.
-    - Where the track has less read-ahead than that, it waits for its
-      source: by at most the lead plus the tap beyond the source's own
-      arrival. A late source path does the same (above).
-    - A negative `before` is not new to the solve. A mixer target's is
-      negative under 32 samples of chain latency.
-  - **A new cause of latency change (R7).** While a take FX is modulated,
-    activating a take, muting an item, or moving an item into or out of
-    the plan changes the solve: the edge's `before` moves between 0 and the
-    stage's value.
-    - The plan's output latency can then move, and the swap re-anchors the
-      affected paths with its crossfade, as any latency change does.
-    - Today none of those edits changes the solve.
-  - **Entry, one grid interval early (F1).** Stages are sent their
-    modulation only at grid points. So a take chain is entered, and its
-    stages reset, at least one grid interval (32 frames) before its input
-    reaches the item or clip.
-    - **Why.** The grid point at or before the onset then always falls
-      inside a block the chain runs. Its sum reaches the onset at any block
-      size, in both executors.
-    - **A stage that smooths.** The value at the onset is exact at any
-      block size, but the grid values before it are sent from the entry,
-      which falls on a block boundary. So a stage with memory (parameter
-      smoothing) gives an output after the onset that depends on the block
-      size, and after an off-grid loop wrap on the pass's alignment; live
-      equals offline at the same alignment (review round 193, measured with
-      a gain smoothed over 64 frames). So the tests stay on the memoryless
-      gain. A switch's entry (G1) is proved by red runs: the audio and the
-      MIDI switch tests in test_clip_player_modulation.cpp fail without the
-      live preenter. The early entry after a wrap (S2)
-      is covered, not proved by a red run.
-    - **Item chains.** Every branch where `processTake` decides that the
-      chain meets its item (unity, the early wrap, the playrate path)
-      widens the input end by `kAutomationStep`.
-      - This holds for every item chain, modulated or not. So it moves
-        every item chain's reset up to one block earlier.
-      - Plug-ins whose state runs free from their reset (an LFO's phase)
-        may render differently in existing projects, and goldens may move.
-        That state depended on the block size before as well, so this is
-        not a regression.
-    - **Modulated clip chain.** A node has one when any route edge reaches
-      a stage of one of its clip chains: enabled, disabled or inert (every
-      route is an edge, M-l). The compile decides it.
-      - An edit that changes this changes the node's `launchEarly`.
-      - A committed launch whose new early frame has already passed is
-        voided and placed again, by the existing path. So such an edit can
-        move a launch already placed.
-    - **Clip chains: two switches (round 188 G1).** On a node with a
-      modulated clip chain, a launch is known to the node
-      `launchLead + kAutomationStep` frames before it applies.
-      - At that point only the incoming clip's chain is entered (activated
-        and reset), and it runs on silence. It is in a third state,
-        entered, beside playing and inactive (`processClipChain`
-        otherwise deactivates a chain that has no input and is not heard).
-      - The input switch, `NodeLaunch::next`, stays at `launchLead` before the
-        switch, as now. So an outgoing MIDI clip still ends its notes at
-        the switch, and a relaunched audio clip plays on to it.
-      - A chain already active, such as the relaunch of the playing clip,
-        is not entered again.
-      - The replay has the same two switches, the entry and the input
-        switch, at the same frames.
-      - Like `next`, the entry is one slot per node. Launches closer
-        together than the early window overwrite it as they overwrite
-        `next` (an existing rule). The window is 32 frames wider.
-    - **What it costs.** `launchEarly` is the larger of
-      `launchLead + kAutomationStep` and the warm-up, and placement keeps
-      that much room before the switch.
-      - On such a node an unquantized launch applies up to 32 frames later
-        than it would otherwise.
-      - A quantized launch pressed within 32 frames more before its
-        boundary takes the next boundary: the last
-        `launchLead + 32 + block` frames instead of the last
-        `launchLead + block`.
-      - The replay places launches the same way, so real time equals the
-        replay and `as_heard` is unchanged.
-    - **Locates.** A locate (play, a seek) enters at the locate, as a play
-      start does, and both runs start there.
-    - **Take FX lanes.** The same early entry makes their first value
-      independent of the block size. Before M5 they sent the curve at
-      frame 0 of a block-dependent entry block.
-  - **The delay.** It runs every block at the node (`processNode` step 0),
-    whether or not the take chain runs, so the values stay
-    timeline-aligned for a chain that is entered.
-  - **Delivery.** `processTake` and `processClipChain` call
-    `modulateStage` for each of their stages after the stage's automation.
-    It runs on the node's absolute grid, the same grid and origin as the
-    track's chain.
-    - A chain that does not run in a block is sent nothing, and its memo
-      goes stale.
-    - At entry `reset()` moves `modulationEpoch()`, so the first grid point
-      sends every modulated parameter.
-    - Bridged plug-ins get the bridge's event cap (`kBridgeBlockEvents`) as
-      on a chain stage.
-  - **Lanes (M4).** A take FX lane bound to a route sends its summed value
-    at its usual points. On a clip those are in clip time (§1.4.2, C2), and
-    the 32-frame points follow the node's grid.
-  - **Under a master playrate.** The lead, `before_k` and the delay are in
-    device frames, as for a chain stage.
-  - **The code's steps (S3).** Nothing new runs on the audio path: the
-    edge is compiled into the plan and bound at prepare, and the per-block
-    work is the existing delay and `modulateStage`. Today's code does not
-    reach take-chain stages, so M5 changes:
-    - **The model.** `modulationTargetNode`, `trackOfChainFx` (or a
-      `trackOfTakeFx` beside it) and the checker's range, plus
-      `strandedModulations` and `dropUnplayableModulations`.
-    - **The compile.** The plan's edge compile finds `takeChain` and
-      `takeStage`; `dropClipChains` resets them (above).
-    - **R1, memo slots.** `bindModulation` scans take chains for the
-      parameters the pool remembers as modulated. Without that, removing
-      a take FX's last route never sends its 0.
-    - **R2, event room.** The take-chain stages' event reservation adds
-      `st.modEvents`, as the chain and input-chain stages' does.
-    - **R3, M4 lanes.** Both take-chain `automateStage` calls pass the plan
-      (`&p`), so a lane bound to a route reads its sum.
-    - **R4, carrying across tracks.** `carryMoved` matches take-chain
-      stages by instance across nodes, so a take moved to another track
-      while playing keeps its memo, and sends the 0 of a route removed in
-      the same swap.
-    - **R5.** The `takeChain` index after `dropClipChains` (above).
-    - **R6, cost.** Every edge's delay runs every block, and copies
-      multiply routes with the same Mod Out input and delay length. A
-      route into a take the plan does not play costs no delay (above).
-      Sharing a delay line between edges with the same (Mod Out, input,
-      length) is allowed, and is not required.
-  - **The step's tests.** Besides the plan's alignment and the render
-    tests:
-    - an item whose onset falls between a block start and the next grid
-      point, played from a position off the 32 grid: real time at 128 and
-      512 equals the offline render, in both executors (F1, S1);
-    - the same for a clip chain coming in;
-    - on a node with a modulated clip chain, a MIDI clip switch and an
-      audio relaunch equal the same launches without the route, apart from
-      the modulated parameter (G1);
-    - a loop with a latent take chain whose lead exceeds the track's
-      read-ahead, with the route on a stage k > 0, across the early wrap
-      (S2);
-    - a mixer target's alignment in a chain of under 32 samples. This is
-      coverage of shipped behaviour, so it cannot fail first;
-    - one test per bake: all four are exact (none is refused).
-  - **What it costs.** Modulating a take FX can add up to its chain's lead,
-    beyond the source's arrival, to its track's arrival, and only where the
-    track lacks that much read-ahead. The added cost reaches the plan's
-    output latency only when this path is the longest.
-- **Liveness.** A modulation edge propagates liveness both ways, like a MIDI
-  edge (§2.1): a live source makes its target live, and a live target pulls
-  its source live. A route's source and target therefore always share an
-  executor and nothing crosses the frontier rings. A route that moves a
-  node into the live region adds a `modulation.live` plan warning.
-- **Plug-in targets** (CLAP parameters flagged modulatable). At each point
-  of the target stage's absolute 32-sample automation grid, the stage sends
-  one `PARAM_MOD` event per modulated parameter, after any `Param` event at
-  the same frame: the sum of its routes' signal × depth × the parameter's
-  CLAP range, a disabled route adding 0. An event is sent only when the
-  value differs from the memo of the last one sent.
-  - **A run's first frame** (an offline render's first block, a locate: a
-    seek, a play start, or any new transport epoch, a pause or a loop
-    change included, in either executor), on the grid or not, also sends every modulated
-    parameter, the memo made stale there. Its sum there is its routes'
-    values at that frame, which a locate starts afresh: the rack restarts
-    its Mod Outs at 0, held up to their first grid point, and the route's
-    delay is cleared. So the frames up to the first grid point hold what an
-    offline render from there holds, never what the plug-in was sent
-    before the locate, which a plug-in may keep across its reset (up to 31
-    frames once differed after a seek off the grid; round 208 F2). A loop
-    wrap sends every modulated parameter at its first frame too, but it
-    starts nothing afresh: the rack keeps its modules' state and the
-    routes' delays carry on (rack.md §6), so it resends the sums carried
-    over the wrap, which a plug-in already holds, and what follows is the
-    loop going on, not an offline render from the loop start (which
-    differs there up to the first grid point; round 210 F2). A
-    handoff between executors and a plan's adoption continue the run on
-    the grid: a route an edit adds while playing first sends at the next
-    grid point, as does a stage that first processes or first has a route
-    after its run's first block (it once sent at the first frame of the
-    block the plan arrived in; round 210 F1), and an input chain that
-    first runs then, its track armed while playing (round 212 F1). A
-    node's take chains start a run with its own chains, and one that does
-    not run in a block (its clip not playing, its item not yet reached)
-    consumes the run's start, so it first sends on the grid: an item's
-    chain, entered one grid interval before its onset (M5, F1), is sent
-    the grid point before the onset, live and offline alike (review round
-    213 at the take-fx merge).
-  - The memo is carried across compiles by (fx, param), like `carryMix`
-    (§1.6): a stage's slots are matched by instance and CLAP id. A
-    parameter that the new plan no longer modulates is sent one 0 at its
-    first grid point and leaves the memo. So that a carried memo always
-    fits, each stage keeps a slot for every parameter any plan has
-    modulated on its FX (`InstancePool::modulatedParams`, main thread), and
-    a stage with no route left keeps its slots until their 0s are sent. The
-    memo follows its instance between the track's input chain and main
-    chain. It is not carried to another node: an FX moved to another track
-    starts with every slot stale, so the first grid point resends what is
-    modulated there, but a parameter the new plan no longer modulates (a
-    route removed in the same edit as the move) keeps its last offset until
-    the instance's next epoch (activation, reset, patch or state).
-  - It goes stale (it is never emptied) on the instance's activation, a
-    reset (a seek, a play start), a changed instance, and a patch or state
-    applied to the instance: `host::Instance::modulationEpoch()` counts
-    `activate()`, `reset()`, `setPatch()` and `loadState()` (`resets()`
-    keeps counting `reset()` alone). The run's first frame or the next
-    grid point then sends the current sum of every modulated parameter and
-    0 to every other parameter the memo lists, and drops those. A stage that does not process this
-    block (a compensated bypass, not owned, not processing) is sent nothing
-    and its memo goes stale.
-  - The route's delay runs every block at the target node, and a locate
-    clears it unless a swap just carried it (by route id, at the same
-    length), as an edge's delay.
-  - A patch edit to a modulated FX compiles instead of taking the patch path
-    (ADR-0092).
-  - Each stage reserves `block / 32 + 2` events per modulated parameter and
-    one for each other slot. An event that finds the block full, or a
-    bridged block at the bridge's cut (`host::Instance::kBridgeBlockEvents`,
-    2048), waits for the next grid point, which sends the then-current sum.
-    Each wait is counted (`Stage::modDeferred`): an offline render warns per
-    FX, and the real-time engine adds the count to
-    `Engine::modulationDeferred()` (`engine.status` `modulation_deferred`)
-    and warns once per rise (`modulation.events`). Input-chain stages reserve their
-    automation and modulation events as chain stages do.
-  - Bridged plug-ins receive the same events through the bridge; a late
-    block's coalescing keeps the latest value per target (§5).
-- **Through an envelope (M4).** A VST3 parameter, or a CLAP one without
-  the modulatable flag, that is automatable and neither stepped nor an enum
-  binds to its automation lane (`ModEdge::viaLane`, `ParamLane::modFirst`
-  and `modCount`, `Stage::laneModRoutes`). The lane sends
-  `clamp(base + Σ depth × signal × range, min, max)` at its usual emission
-  points: its first frame, each point, and each 32-sample grid point while
-  a route is bound. The base is the envelope's value at that frame. A
-  VST3's lane is in the normalized domain (range 1); a CLAP one's in plain
-  values (range max − min). While the source rack is owned by the other
-  executor, the last sum holds. The lane has a telemetry slot of its own,
-  stored as a fraction of its range. Without an active envelope on the
-  parameter, the route is inert (`modulation.target`, "has no active
-  envelope to carry it"). In a write pass the lane is held from the
-  plug-in's gesture (§1.4), so what the plug-in reports is the hand's value,
-  recorded as it is. Outside a held pass (stopped, or a reading mode) the
-  route's current offset is taken off what the plug-in reports
-  (`commitOutputGesture`), so the static value keeps the base. What a
-  plug-in merely repeats of the values it was sent never gets that far:
-  each lane notes the stage block in which it last sent its parameter, and
-  the executor drops, before the main thread, a global output value for a
-  parameter its lane sent in that block or the one before, outside the
-  plug-in's own gesture on it, whatever the value (review round 81, E1 and
-  E2: matched by parameter, so no count of lanes or points overflows it,
-  an echo one block late is caught, and so is a stepped plug-in's report of
-  the step it plays). That holds for every format, bridged or not, and for
-  plain automation as for this lane. What it gives up: a gestureless edit
-  of a parameter while its lane sends, which the lane overwrites within 32
-  frames anyway. A VST3 editor's `beginEdit`/`performEdit`/`endEdit`
-  reach the executor as the plug-in's gesture (a `performEdit` outside
-  `beginEdit` is one of its own), after what the processor reports in that
-  block, so they are recorded and hold a writing lane as a CLAP gesture
-  does; what the processor reports in that block for a parameter the
-  editor moved is that edit repeated and is not passed on (review round
-  81b, E5). A barrier that drops queued edits, a deactivation or a full
-  queue ends every editor gesture still open, so a lost `endEdit` leaves
-  no gesture open in the stage. The ends go out in queue order: after
-  every edit queued before them, and before any queued after, each request
-  in its own place (review rounds 97 and 98). A block takes the editor's
-  queued edits only as far as its 64 editor events can hold them with the
-  ends that may follow; the rest waits for the next block, which it asks
-  for, so a drag made while the plug-in was not processing comes out whole
-  (round 98, U1). Closing the editor with a grab open (no
-  `endEdit`, review round 81c, E6) queues each grab's end behind the
-  editor's moves, so a move made just before the close stays inside its
-  gesture: one step, its points once (round 92b; ending it ahead of the
-  queue made the move a second, gestureless edit). A processing VST3's
-  editor edit does not flag the plug-in's state as changed: the gesture's
-  commit saves the state, and a capture of its own was a step that swapped
-  the plan, which dropped the rendered gesture before it was heard (the
-  anticipative executor; review round 81, E2). It asks the stage to process
-  instead, so a bypassed stage still reports it. Only an instance that is
-  not processing flags its state,
-  and so does one that stops processing with edits still queued. Outputs a
-  plan swap drops (pending, or drained under an older plan) that carry an
-  edit capture their plug-in's state, so the edit still reaches the
-  history, as a state step. Without the filter an echoing plug-in under
-  modulation added a history step per echo, stopped or playing, and wrote
-  points in a writing mode (the gui-lead's second walk, defect 1).
-- **Inert routes.** A route is inert, with a plan warning, when binding finds
-  that its target cannot take it: the parameter is gone, read-only, bypass,
-  neither modulatable nor reachable through an active envelope, or the
-  plug-in is missing (`modulation.target`), or for a mixer target when its node applies no
-  such level (a send that is not an encoded edge of its source). A route
-  into a frozen track is inert silently: the print plays. It is also inert
-  after its target reported a
-  latency change while modulated (`modulation.latency`): the engine then
-  keeps every route into that FX's modulated parameters disabled until one
-  of them is edited, the FX is replaced, or the project is reopened.
-- **Telemetry (M2).** Prepare gives each bound target a slot in
-  `Plan::modOffsets` and each route its target's (`modOffsetOf`). The
-  executor that runs a target stores its offset with a relaxed store: a
-  plug-in's sum at every grid point, sent or not, as a fraction of its CLAP
-  range; a mixer target's last frame of each block, in dB or percent.
-  `Engine::modulationOffsets()` (main thread) reads the newest plan's, by
-  route; `modulation.telemetry` adds each route's span (depth × its signal
-  range).
-- **Rack handover.** While a rack's modules are still owned by the other
-  executor (rack.md §6, "State"), its Mod Outs hold their last values and
-  the emitters they feed send nothing for that block.
-- **Depth and `enabled`** are values published without compiling (M-h): one
-  mix slot per route (`MixSlots::modulations`), copied at block start by the
-  executor of the route's target, which runs its source too (§1.6,
-  ADR-0093). A route's source, target and `lane` compile. An edit to a route
-  into an FX whose routes a latency change turned off compiles, since that
-  edit turns them back on.
-- **Mixer targets** (M-i: track volume, pan, width; the level of an audio
-  send between strips or a rack send). Prepare binds each to its node's
-  `mixMods` (`Node::modVolume`, `modPan`, `modWidth`, `Edge::modVolume` on
-  the node that applies the send's level: its source, or the rack for a rack
-  send); routes on one target sum. At each point of the absolute 32-frame
-  grid the interval's end becomes the sum of the route values read there,
-  which the one-interval lookahead above delivers early, and the offset at
-  each frame is linear between the interval's start and end. A rack the
-  other executor still owns holds the end. The interpolation is carried by
-  target across plan swaps and starts at 0 after a locate, with the delays,
-  in either executor's locate (the in-callback seek once kept both up to
-  the first grid point; round 208 F2).
-  The base (automation, else the fader's value) plus the offset is clamped
-  per sample to the target's range (volume up to 12 dB, a level at −inf
-  stays −inf; pan and width −100..100), before VCAs and the gain ramps; a
-  modulated level is computed per sample. A modulated send is encoded.
-  Volume and send level offsets are in dB, pan and width in percent.
-
-Renders stay deterministic and real time equals offline at any block size,
-in both executors and through the bridge: every grid point and delay is a
-function of the stage's absolute position, a locate makes the memo stale
-and its first frame sends every modulated parameter, and racks restart
-their modules at every locate (rack.md §6).
-
-### 1.4.2 Clip launcher (ADR-0097)
-
-*The lead's revision with L2, 2026-11-19; the ADR's "Playing" section says
-the same.*
-
-- **A track either follows the arrangement or plays one clip.** Every
-  clip of a channel is compiled into the channel's node as a *clip
-  player*. An audio clip's player holds the take's prepared buffer, as an
-  item's does. A MIDI clip's holds its notes, sorted by their beat within
-  the content. Each event (a note or a control) plays once, at the
-  sample its song beat rounds to, pass after pass from the anchor's beat,
-  in whichever block holds that sample, and none before the anchor's
-  sample until a wrap or a seek (below): a note at the clip's start
-  sounds at the anchor even where the boundary rounds up to it, and an
-  event just before a block's edge sounds in the next block (review
-  rounds 195 F1 and 197). A launch never compiles. A frozen track's node compiles no players: it has no chain or
-  note stage and plays its print.
-- **What a track plays is transport state,** the node's *launch state*:
-  `arrangement`, `clip` (with the clip's player and anchor), `held` (a
-  `once` clip past its length) or `stopped`. Plans carry it across swaps
-  by node id and clip id (§1.6 of engine.md). A clip the new plan no
-  longer has (removed, or now past the memory budget) ends at that swap
-  and its track returns to the arrangement. An audio clip without a take
-  chain crossfades out over the switch fade: before publishing a plan,
-  `Engine::load` copies into each node the previous plan's audio players
-  whose clip it lacks (`Node::retiring`, `addRetiring`; main thread, never
-  launched or listed), and the carry fades from that copy
-  (`LaunchState::Fade::Retiring`), starting at the first block the node
-  plays after adoption. A clip with a take chain stops at the swap (its
-  chain's instances leave with the plan), and a MIDI clip's notes end.
-- **A launch is a timed message (L-a, B1).** Its target is `{epoch,
-  stream sample}`, the coordinate plan handoffs use (`handAt`,
-  `handEpoch`). A scene launch has one target for all its tracks: the
-  latest of their floors (B5).
-- **The floor is per track.** It is the position of the executor that
-  runs the track plus that executor's block: the renderer's published
-  position plus one render block for a rendered track, the callback's
-  stream plus one device block for a live one. The target is the next
-  quantize boundary at or after the floor, through the playrate
-  timelines.
-- **The queue is the engine's (L-b).** It has fixed capacity and holds one
-  entry per track; a newer launch on a track replaces its pending entry.
-  *(An entry applied early, a clip chain's lead or an audio clip's warm-up
-  under a pitch-keeping rate, is no longer pending and is not replaced;
-  for a warm-up a later launch lands after its switch, §1.4.2's *Under a
-  playrate that keeps the pitch*.)* Plans hold only the players, so an
-  entry survives plan swaps and a plan waiting for adoption.
-  - **Who applies it:** the executor that runs the track's node when its
-    block reaches the target. It splits the block at the target, as at a
-    loop wrap, and takes the entry by compare-and-swap, so a node handed
-    between executors is applied exactly once. A handoff carries the
-    applied state with the node.
-  - An executor whose block already starts past the target marks the
-    entry missed, and the main thread re-quantizes it. With a bar or beat
-    quantize and a clip length in whole bars, a re-quantized track keeps
-    the same phase (below).
-  - **Epochs:** an executor never takes or misses an entry from another
-    epoch. After a seek's `epochDone_` the main thread re-quantizes every
-    pending entry from the new position (B4).
-  - Each applied entry comes back to the main thread with its stream
-    sample, its running frame and its song position.
-- **While stopped,** a launch is not quantized. It starts the transport
-  and applies at the play start's first sample, so the clip's anchor is
-  the play position. A clip chain's early half would fall before that
-  sample; it applies there too, live as in the replay, and the chain
-  warms up through its first frames (its lead), as when a swap raises the
-  lead (ADR-0097, amended 2026-11-20; review round 69).
-  Under a master playrate the play start is a seek to the play position,
-  which begins a new transport epoch: `play()` places the launches made
-  while stopped again in that epoch, at its first sample, before the
-  transport runs, so they still start at the play start and not on the
-  next boundary (the builder's song journey 2, D1).
-- **Quantize** is project-wide (`launch_quantize`) with a per-clip
-  override. `none` means the floor: about the render-ahead (200 ms) for a
-  rendered track, one device block for a live one. That is accepted for
-  this work and stated in the guide.
-- **Phase is a pure function of the song position (L-c),** in the clip's
-  unit, with the mathematical modulus for negative differences.
-  - MIDI: the position in the clip is `(song beat − anchor beat) mod
-    length`. The player converts beats to samples per block through the
-    plan's time map, without allocating, as timeline MIDI does.
-  - Audio: it is `(timeline sample − anchor sample) mod length in frames`,
-    never beats, so a tempo ramp does not move it.
-  - Inside the period, a loop window that is on maps the position into
-    the content, as an item's looped source does.
-  - A `once` clip sounds while its position is within its length after
-    the anchor. It is silent before the anchor, and silent after a
-    transport wrap until it is launched again.
-  - A loop clip plays nothing before its anchor until a wrap or a seek
-    takes the song there; from then on it plays by its phase wherever the
-    song is. A wrap or a seek also ends a switch's crossfade.
-  - Seeks and wraps use the same formulas, so clips stay on the grid and
-    a performance replays exactly from its log. A render (a replay)
-    begins as a relocation: each track's first entry at its first frame,
-    when anchored before or after the render's start, is what was carried
-    there and plays by its phase from that frame with no crossfade, as the
-    relocation did live (a loop clip a seek back carried before its anchor
-    too: fault A; one carried inside a crossfade: fault B). A one-shot
-    anchored after the start stays silent until its anchor and takes no
-    crossfade there (it once took a false 240-frame one). An entry
-    anchored at the start is a launch there and crossfades from what came
-    before it, the track's carried entry or, with none, the arrangement.
-- **Switching (L-d, B5).** Leaving the arrangement or a clip ends what
-  was left's sounding notes at the switch sample. An audio clip laid one
-  item per period (`clipLaysAsOneItem` false) that fades out reads on in
-  the pass it was in from the switch's song sample (`heldPass`), as its
-  committed piece does, rather than wrapping inside the fade-out. Returning to the
-  arrangement does not chase notes (`trackEvents`, engine.md §1.1). An
-  audio switch crossfades over a fixed 5 ms of timeline samples, in the
-  source like an item's fade, in both executors and offline; under a
-  master playrate too, so it is heard as 5 ms divided by the rate.
-- **The launch log and the offline replay.** The engine logs each applied
-  launch with its running frame (stream frames since the play start, in
-  the epoch's terms), its song position, the scene when `launch.scene`
-  launched it, and its song frame: the boundary's sample on the song's
-  unwrapped running count (`LaunchLogEntry::songFrame`; at unity the
-  epoch's start plus the running frame, under a master playrate the rate
-  timeline's unwrapped phase, computed at placement). The scene and the
-  song frame are carried through the slot and the executor's ack; the
-  replay ignores both. A transport wrap is not
-  logged: it follows from the loop, which a replay is given. A seek, a
-  loop change or a stop ends a capture, so a replay never crosses one
-  (ADR-0097, revision 2026-11-20, batch 3).
-  A plan that returns a track to the arrangement because it lacks the
-  clip the track plays (the clip removed, its track frozen, or past the
-  memory budget; or all its players gone while it held or stopped) is a
-  launch too, and the executors report it. `carryLaunch` marks the node
-  (`Node::launchReturned`); the executor that adopts the plan (the
-  in-callback cycle after its `carryMix`, the renderer before the
-  callback can see the plan, the callback in its live region's
-  adoption, each in `Engine::Impl::adopt`'s acknowledgements) pushes one
-  `LaunchAck` per marked node to its own ack ring, with `returned`, the plan's
-  generation and its adoption stream frame on the node's timeline (the
-  stream less the node's `timelineShift`, where a launch's target is
-  placed: a latency-delayed node switches its input that much behind
-  the stream; round 176 F2), and clears the mark. The main thread logs
-  it as an arrangement launch (`LaunchControl::logReturn`) at that frame, the
-  frame it was heard from, so a replay of the whole log equals live bit
-  for bit. Its song frame at unity is the epoch's start plus that frame;
-  under a master playrate the executor adopts at the plan's `handAt`,
-  and the song frame is the next whole song sample at `handAt` less the
-  node's shift (the launches' convention, below),
-  placed when the plan is published, before the song passes it, and
-  taken only by an ack in the same epoch at that frame; otherwise, and
-  where no clock serves, where an immediate `launch.arrangement` would
-  land. Each time the main thread drains the two queues, it orders the
-  log by epoch and frame. Returns come first at a shared frame because
-  launches there followed adoption. Other ties keep their drain order.
-  An in-order append leaves the prefix alone. A late acknowledgement
-  requires sorting only from the first entry it overtakes. A plan
-  the executors skip (at unity they take only the latest; a removal
-  undone before any executor block) returns nothing and logs nothing,
-  and a removal the executors took stays a return when it is undone. A
-  return logged twice (by track, epoch and generation) is dropped and
-  counted (`LaunchControl::returnsDuplicated`, never expected: the carries are
-  disjoint by class).
-  The anticipative renderer carries a node into the live region only
-  when it adopts a plan while playing (its continuable carry, recorded on
-  the plan as `Plan::liveCarried`, which a relocation does not clear);
-  such a join keeps its launch whatever the callback's handoff turns out
-  to be (a stop, a seek, a late adoption). A track that joins otherwise
-  (a monitor change while stopped), or leaves (only while stopped:
-  ADR-0014's keepLive defers a release to the stop), restarts on the
-  arrangement and its launched clip stops. The callback acks that as a
-  return, once, for a node whose state before was not the arrangement,
-  keyed on the node's class in the callback's own previous plan A
-  (`LaunchQueue::ackClassMoves` in the live region's adoption, `Engine::Impl::adopt`,
-  before its returns; round 176 F1, round 178 F1 and F2, round 180 F1). A
-  node live in A is the callback's own, which the adoption carries on: it
-  is a return only when the adopted plan renders it (A's state). A node
-  rendered in A is the renderer's, judged along the renderer's plans:
-  under a playrate the callback skips a handoff of an old epoch (never
-  adopted), and a node it
-  runs live for the first time since A is a return there, at the skipped
-  plan's epoch and hand, whatever the renderer carried, since nobody
-  plays a skipped plan's live region (`LaunchQueue::ackSkipped`, which marks
-  it in `Node::skipLive`, callback-only); else it is a return when the
-  adopted plan runs it live without the renderer's carry (the state in
-  the last skipped plan, or A's). The last skipped plan (`classBase_`)
-  is reset at the adoption and by `Engine::start()` and `stop()`, which
-  frees it (round 180 F2). Its own live nodes, and rendered ones the
-  renderer left when it adopted a newer plan, are the only states the
-  callback reads. The log, `launch.state` and the next capture agree.
-  Carrying the clip across instead would have the renderer read a live
-  node the callback is still running, so the clip's stop is a known
-  limit.
-  A full ring drops a return ack and counts it (`LaunchFaults::returnsDropped`).
-  When the count moves the main thread logs a return for each track whose
-  newest launch the latest plan cannot play, where an immediate
-  `launch.arrangement` would land, warns, and marks a running capture
-  not as heard (`edited_during`), and a capture placed while such a
-  guessed return still lies ahead too (round 176 F4). `launch.state` never shows a clip the
-  plan lacks (it reports such a track on the arrangement). A dropped
-  return whose clip a later plan restored before the drop was seen is not
-  recovered: the track then reads as playing the clip. A ring holds 1,024
-  acks, so that takes a plan dropping clips on more than a thousand
-  tracks at once. Returns and launches share the two rings, so a burst
-  of returns can fill one before a launch ack arrives (about 770 tracks
-  returned in one adoption, fewer with launch acks waiting). A launch ack
-  that finds its ring full is dropped and counted (`acksDropped`,
-  the executor's only extra work). The log then misses a launch
-  that was heard, which no render can replay, and frame 0 of any later
-  capture may depend on it: when the count moves the main thread warns,
-  and a capture running then and every capture placed after it, for the
-  engine's life, is not as heard (`launch_unlogged`, §3.1), including
-  one that closes before that service (`LaunchCapturer` reads the
-  count too); `launch.state` then reports `unlogged: true` for
-  the engine's life, since its tracks' entries may be stale (round 178
-  F4: which launch was lost cannot be told exactly, so none is
-  restored). A new engine (Restart audio) starts clean.
-  **A launch applied but not heard is taken back** (ADR-0097, revision
-  2026-11-26, review round 192 F6). The anticipative renderer applies a
-  launch in the frames it renders ahead, up to its render-ahead span
-  before the listener, and the in-callback executor applies a launch's
-  early half (prelaunch, prewarm, a modulated clip chain's entry) before
-  its switch. A pause or a seek that ends the epoch before the switch is
-  heard leaves that work unheard:
-  - **Heard** means handed to the device callback, not the output latency
-    later. Where hearing ended in an epoch is one value, the callback's: it
-    publishes it as it leaves the epoch (the stream it had played; 0 for an
-    epoch it skipped) in a ring of 64 epochs (`heardEnds_`, each entry
-    stored with its epoch number and checked on read, so a reused entry
-    never reads as another epoch's).
-  - **A verdict is made once and stored; nothing is judged twice** (round
-    203 F1). As the callback leaves an epoch it first writes each applied
-    slot's verdict (`LaunchSlot::verdict`: heard when its key is below the
-    end; unheard in an epoch it skipped), then publishes the end. Each
-    executor takes back at its own leave of the epoch, by those verdicts:
-    the callback there and then, the renderer in `relocate` after waiting
-    for the callback to see the new epoch (a manual backend's callback runs
-    only when told, so what it consumed is final there). If the wait times
-    out, the renderer applies and takes back nothing until the verdicts are
-    in; what it renders meanwhile may still hold an unheard
-    switch, so a capture in the epoch it went on in that began before it
-    settled, over frames it rendered so, is not as heard
-    (`launch_unsettled`, round 203 F2; marked as those frames are rendered,
-    round 209, and fixed on the capture as it is placed, so a later epoch's
-    leave cannot take it back: round 225), and so is one running across
-    the leave, pending or placed.
-    It never renders past a launch of the epoch it goes on in that it has
-    not switched (round 209): before such a launch's first frame on its
-    targets (early halves included) it holds, and the callback's next
-    cycle, which publishes the end it waits for, wakes it to settle and
-    switch the launch at its frame. At a play start the callback is
-    waiting for its pre-roll meanwhile, so the start is one period later
-    and nothing is missed: a launch placed while stopped sounds from the
-    play start on both executors, is logged there, and a capture from
-    there is as heard. Should a hold outlast what the renderer has rendered
-    ahead while playing, the callback plays silence for the frames it
-    lacks and counts an anticipation miss (`engine.status`), the stream
-    does not move past what was rendered, and a capture over it is not as
-    heard (`dropout`); the launch still switches at its frame. A launch
-    placed at a play start (`LaunchSlot::playStart`) is never missed and
-    placed again a bar later; a path that misses one all the same counts
-    it (`LaunchFaults::playStartMissed`, by path: publishing, an executor passing
-    it undecided, or an executor passing it committed so that it is voided
-    and placed again, the path the journey's launch took before the hold)
-    and marks the capture. A
-    record whose slot has since been reused is never taken back: a slot is
-    free again only once its launch is known heard (round 209: with the
-    leave's end unknown after more epochs than the ring holds, such a heard
-    switch was taken back and the node played what the log did not). A relocation while
-    such a leave is still pending leaves that epoch too (it applied
-    nothing there) and moves the late span on to the epoch it goes on in
-    (round 205 F3). A record applied as a relocation in a later epoch is
-    judged by its frame there against that epoch's end. A block the
-    renderer renders with such a leave pending does not count as run: a
-    launch the callback switched meanwhile (a Notes feed's target) is
-    switched on the renderer's targets once the leave settles, at its next
-    block if still in that epoch, else at its first block after it, playing
-    by its phase as a relocation does. The renderer passing such a launch's
-    frame marks the late span whether or not anything was applied ahead
-    (round 207). Since the hold (round 209) no path passes such a launch:
-    the renderer holds before a launch it has targets of, and the callback,
-    playing only what was rendered, cannot switch it first; the renderer's
-    pass for an all-live plan has no targets of its own. A path that passes
-    one all the same is counted (`LaunchFaults::passedPending`, by path: passed by
-    the renderer, or switched late after the callback) and marks the
-    capture (round 214). For the same reason `launch.state` lists no applied
-    launch as queued while an executor has yet to switch it (round 207 did):
-    none is heard before the renderer switches it, and one on the callback's
-    targets alone plays at once.
-  - **A slot's lifetime** (round 205): a launch takes a free slot, or one
-    whose launch every executor is done with and whose switch is known
-    heard: in its epoch once the callback has played past its key, after
-    it by its verdict. A launch reads the executors' acks first, and taking
-    such a slot settles its log entries as heard, so no entry is ever
-    judged against a reused slot. A slot whose switch was not heard is not
-    taken: it is voided and placed again once every executor has left its
-    epoch and taken back (`LaunchSlot::left`). So a long play reuses slots
-    as their launches are heard, and many epochs without a service lose
-    no heard launch.
-  - **The newest launch on a track wins** (round 207): after a take-back a
-    track holds what the in-callback executor, which never ran ahead,
-    would. A launch replaces every launch still waiting on its track
-    (pending, committed, missed or voided), and one taken back that a
-    newer launch on its track replaced (`LaunchSlot::order`, the track's
-    newest) is dropped, not placed again, nor listed by `launch.state`. One
-    placed again goes back into its own slot, so every taken-back launch
-    settles in one service. A launch first takes back and voids what the
-    executors have judged unheard, so with no service at all the slots
-    held stay bounded by the tracks.
-  - **Placed again at the frame it was queued for** (round 227). A launch
-    taken back at a seek while playing is placed again where the
-    in-callback executor, which never ran ahead, places it: at the
-    boundary it was queued for when that is still ahead in the new epoch.
-    The renderer refills past that boundary right after the seek, before
-    any service can place the launch, so each part below is needed:
-    - The seek knows where its epoch begins (the seek's frame), so before
-      it publishes the transport the main thread works out, for each
-      launch applied in the ending epoch and not heard (and one still
-      waiting from an earlier seek), its placement in the new epoch with
-      the clock at that epoch's start (`placeForRelocation`, both
-      executors: the in-callback executor places there too). Each slot
-      keeps it (`LaunchSlot::again`, `againAt`, `againEpoch`).
-    - The renderer holds in that epoch before the launch's first frame on
-      its targets (early halves included, and the unshifted target that
-      placing checks the horizons against) while the slot waits to be
-      placed again, as for a pending launch (round 209), until the
-      service's `LaunchControl::placeAgain` places it at that frame (when the
-      horizons still allow it) and wakes the renderer once for the pass.
-      `LaunchControl::placeAgain` takes one transport snapshot (`LaunchPlacer::Clock`) at
-      the start of the pass and uses it for every requeued slot's first
-      placement attempt (when no precomputed `again` frame applies), so
-      resolving one held slot does not shift later slots if the renderer
-      advances; if live horizons have already passed a placement,
-      `LaunchControl::queue` retries with a fresh clock (up to two retries),
-      reusing the slot. The hold ends with its reason:
-      the slot placed (pending in the epoch; the frame cleared only after;
-      a slot the main thread is still writing, free with its new generation
-      and perhaps already its new epoch, is not placed yet, so a renderer
-      woken then holds on), replaced by a newer launch on its track,
-      dropped as unplayable by an edit (its clip or track removed), or a
-      new epoch (a pause, a stop, another seek, which works the frame out
-      again). `engine.stop` and quitting return while it holds.
-    - The hold is bounded by the callback: once the callback has played
-      all the renderer rendered (a main thread stalled past the hold), the
-      renderer gives the hold up rather than drop out, counts it
-      (`LaunchFaults::againOutlasted`) and marks a capture over it
-      (`launch_unsettled`); the launch is then placed by the usual rule,
-      after the renderer's frontier. A frame inside the epoch's first
-      rendered block is given up so at once (nothing is rendered there
-      for the callback to play while the renderer would hold).
-    - A launch placed again later than queued is counted by cause
-      (`LaunchControl::placedLater`): a hold given up, a frame no longer allowed
-      when placed (an executor passed it: none since the hold), or no
-      frame worked out. No frame is worked out at a loop change while
-      playing on a plain plan (its epoch begins where the callback is when
-      it sees it, which the main thread does not know; `setLoop` is not a
-      seek). A pause, or a stop, and play place
-      what they took back at the play start (round 209), whose frame is
-      known.
-    - Under a master playrate (round 227, rate) a seek, a loop change
-      (prepared as a seek at the transport's position) and load's recovery
-      seek each prepare the new epoch's plan, whose timelines start at the
-      seek's device frame as stream 0 (`rateSeekTarget_`, `handEpoch`), and
-      every executor seeds from it; so the placement for that epoch is
-      searched on a copy of that plan's own timeline from its snapshot
-      there (`rateControl`, `rateOrigin`), not from the running executor's
-      rate clock, which is still in the epoch ending.
-  - The main thread judges each log entry once: a slot's entry by the
-    slot's verdict, or as heard when its slot is taken (above), a return
-    by its epoch's end, which it copies from the ring the first
-    time a service reads it. An entry judged heard is never looked at
-    again; `launch.state` reads the same stored verdicts. "Unknown, so
-    unheard" applies only to an epoch whose end no service read before its
-    ring entry was reused (64 epochs without a service), and marks the
-    capture.
-  - The key is the target plus the track's channel shift (`timelineShift`)
-    as of the switch (`LaunchSlot::key`, round 203 F3): an early half sets
-    it from its plan's shift, the first target to switch sets it again
-    from its own;
-    each executor records it, each ack carries it, and the log keeps it
-    with its entry, so a plan published after the switch with another
-    shift changes no verdict. A switch whose shift differs from its early
-    half's, or from the other executor's switch, is not judged exactly: the
-    capture is marked (`launch_unsettled`). A stop exactly at the switch
-    frame is not heard; one frame later it is, keeps its ack and is not
-    placed again.
-  - Each node keeps undo records of what an apply changed (`LaunchUndo`,
-    16 per node, carried by `carryLaunch`): its launch state, the prelaunch
-    and prewarm halves, a modulated clip chain's entry (preenter, ADR-0096
-    M5) with its switch frame, the reader rotation, a feed's state. An early
-    half's record restores only what that half set (the entry, the next and
-    warm-up halves), never the launch state, because a heard switch may have come
-    after it: two launches closer together than the channel's lead record
-    the second's early half before the first's switch (round 201 F1). On
-    leaving an epoch an executor undoes, newest first, the records whose
-    key is at or past the heard end, so a node with several unheard
-    switches goes back to its state at the heard frame. A full ring drops its oldest record
-    and is counted (`LaunchFaults::undoLost`, warned; never expected).
-  - The main thread removes the unheard entries of an ended epoch from the
-    log (a return so removed is logged again at the start of the epoch it
-    goes on in), voids the unheard applied slots once both executors are
-    done with them, and places them again in their order (epoch, then
-    target) at the next play, by the existing path for voided slots. Every
-    kind of slot is judged alike: a clip launch, a stop, a return to the
-    arrangement, a scene's slots (each its own, at the same target) and a
-    class move's return.
-  - What an unheard launch derived goes with it: its prelaunch and its
-    warm-up's readers (a pitch-keeping playrate's primed stretch), so the
-    node gives at the next play what the in-callback executor gives. No
-    launch schedules another (there are no follow actions or chained
-    launches), so nothing else derives from one.
-  - A launch ack dropped by a full ring is judged once its epoch's heard
-    end is known: a dropped ack for an unheard slot does not count toward
-    `launch_unlogged`.
-  A capture includes each return within its span in the log's order, and
-  one with a return is not as heard (`edited_during`, §3.1), for the
-  edit behind it alone: a return comes from a plan compiled for an edit
-  or for a change of the prepared sources (a clip past the memory
-  budget). The replay plays a logged return as heard: the whole log
-  replayed equals live, the executors' fade into the arrangement
-  included (round 176 F3). What each track played as a capture
-  began is its newest entry before the start, a return included (an
-  entry at the start is a switch at its frame 0, crossfading from it);
-  for a capture begun while playing inside a switch's crossfade (in the
-  switch's own pass: as far after it on the song's running count as in
-  the song, no loop wrap between, round 220 F1), what the
-  switch faded from comes first and the switch after it, so the replay
-  crossfades as live did (fault B). That first entry is no launch at the
-  start: it carries no scene (a scene's section counts its launches at a
-  frame), and what a capture lays down (`heldLaunches`) is, for each track
-  and frame, the last entry, less a return at frame 0 (the arrangement it
-  begins in). A capture holds a performance only when one of those is a
-  clip or a stop (`holdsLaunches`): the one test the uncommitted check
-  (the project-switch prompt, the kept and replace warnings, whose count of
-  launches is of those entries) and `launch.commit` share, so a capture
-  holding only a return's crossfade is neither uncommitted nor written
-  (round 219 F1, F2). So removing
-  a clip later, in the capture
-  or after it, never drops what was heard: the capture keeps the clip's
-  stretch and the return, and `launch.commit` refuses the removed clip
-  with `launch.commit` at `/performance/launches/N/clip`, the capture
-  kept. Undoing the removal makes it committable as it was; the
-  capture's version rule is unchanged.
-  Renders and the render dialog play the arrangement only unless a
-  render is given a performance (§3.1), and the dialog
-  says so in one line while any track is held by a clip, following
-  launches while it is open. An internal offline replay applies a log at
-  its logged running frames; the tests use it.
-- **A capture is kept (ADR-0097, revision 2026-11-24).** The engine holds
-  the capture it runs; `LaunchCaptures` keeps the last one
-  (`current()`) across what destroys the engine: an engine
-  stop (`stopEngine`), an unrequested device restart and a device failure
-  the restart gives up on (both `beginRestart` → `haltEngine`). A capture
-  running then is ended at the heard position first, as
-  `launch.capture {on: false}` ends it (`CaptureView::endedBy`: the stop
-  or the device). The kept one is what `launch.commit` and `launch.state`
-  read until a newer capture has begun, heard a frame (one turned
-  off before that replaces nothing); `launch.capture {on: true}` warns
-  when it will replace an uncommitted one, naming its span, launches and
-  version (`LaunchCapture::version`, the session version as it began). It
-  stays committable with the engine stopped or started again, at any
-  device rate: launch.commit converts by its own `sample_rate`.
-  `engine.stop`'s answer, and the `engine.restarting` event or the
-  `engine.error` that gives up (either way), carry a warning naming an
-  uncommitted capture, said by what ended it; a client in-process reads the
-  same lines from `EngineApp::captureKeptWarning` and
-  `captureReplaceWarning`. A capture counts as committed while the head
-  reaches the version launch.commit wrote it in
-  (`LaunchCapture::committedIn`): by first parents, or through a merge of a
-  branch whose line holds it (a merge's replayed step stands for its
-  source, so a merge of a merge, or one undone only in part, counts). Where
-  a history squash has folded away a replay (into an ordinary step, under
-  a small history budget), or the source steps it names, the walk cannot
-  follow it and says uncommitted, the side that warns. An undo of the commit makes it uncommitted again, a redo commits it,
-  and an edit after the undo leaves it uncommitted (`captureUncommitted`).
-  The mark is set only when the commit's transaction commits (a rolled-back
-  script's launch.commit leaves none), and the app pins that version
-  (`VersionStore::pin`), so a history squash or collection never loses it.
-  `EngineApp::CaptureView` carries as fields all that the warnings say,
-  for a client that words its own line: the span (`capture.startSample`
-  and `frames`, and `startBeat`/`endBeat` on the current time map), the
-  launches, `held` (how many of them it lays down, `heldLaunches`: the
-  count the warnings say), `holdsPerformance` (it began, heard a frame and
-  holds a clip or a stop, `holdsLaunches`: the test behind
-  `captureUncommitted`), `version`, `endedBy`, `kept`, `replacedOnBegin` (a newer
-  capture is armed and replaces it once it hears a frame), and `commit`:
-  `None` never written, `Committed`, or `Undone`, written and taken back,
-  which the GUI reads as declined. A client counts and judges from those
-  two, never from the launches (round 221 F1).
-  `launch.state` says both at once: `capturing` for the engine's own
-  capture, armed or running, and `capture_kept` for a kept one beside it;
-  with the engine stopped it answers for a kept capture. The GUI's Capture
-  commits whatever is uncommitted, the take just ended or a kept one (a
-  take it committed, or whose commit was undone, is skipped), and a take
-  the user drops is forgotten
-  (`dropKeptCapture`). Replacing the project or quitting the app drops
-  it: the GUI's unsaved-work dialog is to count it
-  (`captureUncommitted`, not yet), and a headless app has no dialog.
-- **Capturing a performance (L4, L-f).** While `launch.capture` is on, the
-  engine keeps the song sample where the capture began, the transport
-  loop it runs under, what each track that was not following the
-  arrangement played then (its launch, anchor kept), and every launch
-  applied after it, by running frame from the start
-  (`Engine::launchCapture`). Its running time is song time: song frames
-  from the start (stream frames at unity, the song samples played under a
-  master playrate), heard through the executors' published rate clock
-  (ADR-0097, revision "S3 step B"). It begins at the heard position (stopped:
-  where playing starts) and ends at the heard position, or, ended with a
-  quantize while playing (`launch.capture {on: false, quantize}`), on that
-  quantize's next boundary: placed as a launch of every track with clips
-  made then would be, so a scene launch made with it lands there too. One
-  track's launch, with a nearer floor (a live track in the anticipative
-  engine), can land a boundary earlier, and is then in the capture. The
-  capture runs until that boundary is heard (`endsFrame`;
-  `Engine::launchCaptureEnding` says one is pending) and then ends on
-  it, on the sample a launch there switches on; a launch applied from the
-  boundary on is not in it. `endsBeat` (`ends_at`) is that sample's beat,
-  which the commit's `to` will be; after a transport loop wrap it is the
-  song's beat in the loop, while `to` runs on by running time. On again before it cancels the end, another end replaces it, and
-  `launch.commit` is refused meanwhile (`launch.capture.ending`). A
-  relocation (a seek, a stop, a loop change) ends a capture that has run
-  any frames, where it was heard, ending or not; one that has not begins
-  again where the transport goes. In either executor that is where it
-  goes even before the executor's next cycle has taken the relocation,
-  and a launch placed meanwhile (stopped, or at a play start before the
-  first cycle) is anchored from there too (the in-callback executor once
-  used where it last was, fault E: `Engine::Impl::callbackPosition`; its
-  launch clock's position and its reported position are stored with the
-  epoch it takes, so one made during the cycle that takes it begins there
-  too, round 216 F-C1). A capture armed while a launched clip's
-  MIDI note sounds commits that note struck again, at any rate: the
-  committed piece starts at the capture's start, inside the note, and the
-  arrangement strikes a note held into an item's start at that start, so
-  the rest sounds from a new attack (a stated limit,
-  test_clip_player_rate_armed.cpp); armed in a rest it is exact. A capture lives in one transport epoch
-  (ADR-0097, revision 2026-11-22). It runs through master playrate edits,
-  and while the newest plan keeps the pitch it runs over launched audio
-  clips (take FX ones too) and over switches that leave or return to
-  arrangement audio, with no end of its own and no refusal (ADR-0097,
-  revision 2026-11-29; before it, arming was refused while launched audio
-  played and such switches ended the capture on their boundary). Its
-  render (`performance: "captured"`) replays the launches through the same
-  converters and is as heard, bit for bit on both executors
-  (test_launch_capture_stretch.cpp). A capture during which a plan kept
-  the pitch says so (`CaptureFacts::stretched`, set as it is placed and at
-  each service), which is what `launch.commit` warns by (below).
-- **Committing it.** `launch.commit` lays the capture out linearly: a
-  launch at running frame f lands at the capture's start plus f, whatever
-  the loop did. On each track that left the arrangement, the stretches
-  where it played a clip, was stopped or held replace the arrangement:
-  its items there are split, trimmed or removed (audio from 5 ms after a
-  switch away, with a 5 ms fade out, and a 5 ms fade in where a clip
-  returned it to the arrangement; MIDI at the switch itself). Each clip
-  stretch becomes copies of the clip's takes, split where a loop wrap
-  moved the song, each piece starting at the phase the song gave it (the
-  take's start offset): one looped item when the clip's period is its
-  content's whole pass and it has no fade, else one item per period. An audio piece starting
-  at a switch from the arrangement or a clip fades in over 5 ms; one
-  ending at a switch runs 5 ms on and fades out, the crossfade as items.
-  The arrangement a loop repeated is not copied. What it writes plays as
-  the capture was heard: exactly away from the switches, and to rounding
-  through the fades.
-  An audio clip with fades (S3 step C, Q4) is laid one item per pass,
-  each with the clip's fade-in where it starts on a pass's start and its
-  fade-out where it ends on a pass's end. A switch's fades give way to
-  them as live: a piece starting on a pass's start with a fade-in takes no
-  5 ms fade-in (rule 3); a switch whose 5 ms would reach the pass's
-  fade-out runs the piece on to the pass's end under the clip's fade-out,
-  with no 5 ms fade-out (rule 4); a switch exactly on a pass's end lays
-  the next pass's first 5 ms, with the clip's fade-in and the switch's
-  fade-out. A clip still playing at the capture's end inside its pass's
-  fade-out played on live: its piece runs to the pass's end under its
-  fade-out, past the capture's end, the arrangement under it cleared and
-  fading in after it, and the reply's `to` covers it (review round 135).
-  A loop wrap's refusal says how many samples (and ms) into the fade-out
-  the wrap falls, so a rounding case shows as one. An item's fade runs from its own
-  edge, so what a piece would cut out of a clip's fade is refused with
-  `launch.commit.fade`, naming the clip, the track and the beat, the
-  performance kept (rule 7): a piece starting inside the fade-in (the
-  capture's start or a loop wrap there), one a loop wrap ends inside the
-  fade-out, and a stand-in that a further switch cuts (rule 5) or a loop
-  wrap crosses. Its path, and that of `clip.unsupported` (a loop window an
-  item cannot express) and of `item.locked` (a locked item in the way), is
-  the launch whose stretch met it, `/performance/launches/N`, so a client
-  can name the place from the code and the index.
-  A scene launched whole also writes a section. `launch.scene` logs each
-  clip it starts with the scene's id, all on one running frame; the commit
-  writes a section for a scene whose launches at a frame all still hold (a
-  track's last at that frame: one taken over by a later launch of the track
-  on the same frame spoils it). Clips launched one by one write none, however
-  they line up. The section is a region (`section` true) named after the
-  scene, in its colour, from where the items of that frame land (the
-  launch's own beat before the loop's first wrap, the timeline's position of
-  the running frame after it, as the items do) to the first later launch on
-  any of the scene's tracks, else the capture's end.
-  A section already there with the same name and span is kept (committing
-  again writes the same performance over itself).
-  Under a plan that kept the pitch (the capture's `stretched` fact; a
-  performance given, by the project's playrate now), the commit lays all
-  the same and warns `launch.commit.stretched` once, naming the tracks
-  where it laid a launched audio clip or cleared arrangement under which
-  an audio item lies within the stretch converter's reach of the cleared
-  span (0.25 s of song, times the fastest master rate above 1; under a
-  transport loop, any audio item of the track): live those were read
-  through converters whose history the items' reading does not share, so
-  the committed items do not play them back bit for bit (ADR-0097,
-  revision 2026-11-29). The answer lists those tracks (`stretched`); the
-  capture's render is the exact one.
-- **Memory (L-e).** The prepared-source budget counts sample values
-  across channels: the decoded source plus each converted variant, with
-  a source or variant shared by several takes counted once. A clip on
-  audio the arrangement already plays at the same rate therefore costs
-  nothing. The same preparation (`prepareSources`, off the audio thread)
-  adds the clips' takes after the arrangement's, in scene order and then
-  track order. It skips any clip that would pass 2^28 instead of failing,
-  and names the skipped clips in a `launch.memory` warning. A launch of a
-  skipped clip is refused with `launch.memory`.
-- **Frozen tracks.** Freezing returns the track to the arrangement at the
-  swap that adopts the frozen plan, in both executors, and drops its
-  queued launch. An audio clip it played crossfades into the print as a
-  removed one does into the arrangement (`retiringIntoPrint`, at the
-  print's chain delay). `launch.clip` on a frozen track
-  fails with `track.frozen`, and `launch.scene` skips it with a
-  `track.frozen` warning.
-- **Audio clips play at the take's own rate,** with its playrate, pitch
-  and channel mode as on the timeline, and no warp. A clip whose audio
-  does not fit the project tempo gets a `launch.tempo` warning.
-- **Under a master playrate (ADR-0097, revision 2026-11-21).** Clips play
-  on the playrate path (ADR-0045 §2), at the song positions the rate
-  timeline gives:
-  - *Placement.* The target stays a stream frame. `LaunchPlacer::place` seeds a
-    copy of the running rate timeline from the executor's published clock
-    (with the scalar edits after it and the envelope), finds the quantize
-    boundary from the floor's song position, and targets the first frame
-    whose unwrapped song position reaches it (`placeOnRate`). With
-    quantize none the boundary is the next whole song sample at or after
-    the floor's position, so a launch switches at most 1/rate device
-    frames after its floor, on the frame a render of its song frame
-    switches on too (round 174 F1). A rate
-    control still on its way to the executors answers `launch.later`. A
-    scalar edit voids the pending launches past its frame
-    (`LaunchControl::scalarMoved`), and a plan with other rate controls those after
-    its handover; service places them again. A launch whose every slot was
-    missed while it was placed is placed again at once (`launch()`, up to
-    three tries).
-  - *An audio clip's fades* (S3 step C, Q4 rule 1) shape every pass: the
-    output frame's gain is an item's fades at k = its phase in the pass,
-    on an item one period long (`clipFade`), after the reading: in
-    `playerFrame` on the unity path, on the tape converter's output at the
-    frame's song position on the playrate path (as `playRateClip` fades an
-    item), and after a clip chain, as an item's fades follow its take
-    chain. A pass held on past the period's end reads 0 under a fade-out.
-  - *A clip's own fade stands in for a switch's* (Q4 rules 3 and 4): an
-    audio clip with a fade-in comes in at weight 1, shaped by its fade-in
-    from the switch, with no switch fade-in (`incomingStandsIn`); one
-    switched away where the crossfade would reach its pass's fade-out
-    (P − Lout − F < phase < P, not on the pass's end) plays on at weight 1
-    under its fade-out to the pass's end and reads nothing after it
-    (`outgoingEnd`, for the player, a clip chain's input and its weight).
-    The region reaches F before the fade-out because a switch quantized to
-    the fade-out's start lands a sample either side of it as the tempo
-    rounds (review round 135, H1). What comes in fades in as usual or
-    stands in. A clip with fades switched exactly on a pass's end has
-    begun its next pass: it goes out over the crossfade in that pass, from
-    its fade-in (`heldPass`). The stand-in's end is read from the playing
-    plan: an edit of the clip's length or fade-out while it stands in
-    (`clip.set`) moves it at once, and a shorter fade-out can end it at
-    once, as a clip edit changes a playing clip.
-  - *Audio* reads through a tape converter per player reading
-    (`PlayerReader`): positions are the frames' unwrapped song positions,
-    and its source folds them over the loop and maps them by the player's
-    phase rule. It keeps no state between quanta, so a launch primes
-    nothing. A clip that a commit lays one item per period
-    (`clipLaysAsOneItem` false: its period is not its content's whole pass
-    from the start, or it has a fade) reads each period alone, silent
-    outside it, as that item does, so the converter does not read across a
-    period's wrap; a
-    quantum that crosses one is read again for its later frames
-    (`PlayerReader::later`). A switch's outgoing side reads nothing past
-    its crossfade, as the commit's pieces: the clip fading out (or a clip
-    chain's input going out) is silent from the anchor plus 240 song
-    samples, and the arrangement's tape items read nothing past it after a
-    switch away, nor before the anchor while a switch back fades them in
-    (`Clip::gateFrom`, set by `launchAudio`; a stretch converter is not
-    cut). While a clip holds the track, its items' stretch converters still
-    run every quantum, their output unused, so they are current when the
-    arrangement comes back: on a plan that keeps the pitch, and after a
-    switch to tape while the old converter is still read (until the switch
-    and through its crossfade). A skipped converter refused the jump and
-    failed every block after. Within the kernel's reach before a switch
-    that lands on such a clip's wrap, live reads the pass's end gated at the wrap while the
-    commit reads on (the switch reaches the node at its frame): a stated
-    limit, measured up to 0.011.
-  - *Pitch-preserving launches* (S3 step D). Each audio node has three
-    readers. Reader 0 plays, reader 1 carries the outgoing converter's
-    history, and reader 2 warms up the next clip. The launch reaches the
-    node `launchWarm` frames before the switch. This covers the converter's
-    output lookahead rounded up to whole quanta, plus one spare quantum
-    (53 + 1 quanta at 48 kHz, or 72 ms, ADR-0119). `prewarm` stores the
-    unshifted switch frame so it survives a change to the node's shift.
-    The plan's `rateOrigin`, updated on seek, maps that stream frame to the
-    trajectory's device frames. Reader 2 seeks to the switch quantum and
-    primes once per 64 frames played, carrying credit across blocks of any
-    size. At the switch the readers rotate (`applyLaunch`).
-    Every prime position is a function of
-    the switch's quantum and the trajectory, not of when the prime runs,
-    so the warm-up is the replay's, which takes it as a third switch
-    entry. A reading runs every quantum in order from its start, a
-    quantum a block skipped (no weight there) before the next, up to 32
-    quanta. With no warm-up (a launch from stop, a relocation, a plan that
-    lost the converter) it seeks and primes at once: from its switch's
-    quantum, catching up, when that is at most 32 quanta back, so it plays
-    what a warm-up would, else at its own quantum; its loop cycle is the
-    switch frame's either way (`NodeLaunch::switchAt`, set by the first
-    block after the switch, with its song phase, `switchPhase`,
-    taken there: the timeline's ring keeps about 11 s at 48 kHz, so a
-    restart long after the switch cannot read that frame back, and the
-    cycle is that phase's under the loop as it is then). The cycle matters
-    while the launch is anchored, before its first wrap, where the
-    converter reads ahead past the wrap; a reader is not reseeked when its
-    launch unanchors. The worst cold restart is 53 primes and 32
-    quanta of catch-up in one block (48 kHz). It reads the player's song
-    frames from the anchor, in loop cycles after the switch's; the switch
-    crossfade and
-    the clip's fades weight its output. Going out it plays on as the clip
-    repeats, without the tape path's held pass or cut at the crossfade's
-    end: its converter has read over 6000 song frames past a switch at 1x before
-    the switch is known, which a commit's items do not reproduce
-    (`launch.commit.stretched`, revision 2026-11-29). Placement keeps
-    an audio clip's launch `launchEarly` (the larger of the clip-chain
-    lead and the warm-up, `launchWarmLead`: `launchWarm`, plus the lead
-    for a clip read through a take chain) ahead of the clock (MIDI clips,
-    stops and returns keep the clip-chain lead alone), and at least the
-    new launch's `launchWarmLead` after the track's applied audio launch
-    still to switch
-    (one warm-up at a time; a launch is applied from its warm-up's first
-    frame, so a later one does not replace it), and any other launch of the
-    track at least a frame after it, so the later press wins (round 139
-    S1). A plan swap that
-    keeps the rate controls hands the readers over with their converters
-    (`carryLaunchReaders`, §1.6). One that changes the trajectory (a
-    scalar, preserve pitch, an envelope; S3 step D4) switches launched
-    audio where the timeline's items switch, at `rateSwitchDevice` (S, a
-    device frame; in an executor's stream `handAt + S - rateHandDevice`,
-    as `rateSafeStream_`), and the same way:
-    - For a change to a pitch-preserving trajectory, the main thread
-      prepares a spare converter per predicted playing audio clip
-      (ADR-0118). On each attempt it drains launch acknowledgements and
-      reads the latest entry per track in this epoch. A stop or return
-      rules out earlier clips. `primeLaunchSpare` primes for the quantum
-      containing S on the new timeline, including for clips with a take
-      chain. The measured preparation time includes this work. A retry
-      discards the spare and starts again for the revised S.
-    - At adoption, `carryLaunchAcross` moves the outgoing reader into
-      `PlayerReader::previous`. It plays the old trajectory through S
-      and crossfades into the new one over `smoothFrames`. For a continuing
-      clip in the same executor class, `takeSpare` checks the player,
-      timeline, anchor, loop cycle, start quantum, lookahead, prime count
-      and the loop the executor will apply in this epoch. On a match it
-      swaps converters. The plan retains the old one for reclamation.
-    - A pending switch, an earlier warm-up switch, an unanchored reader or
-      any mismatch leaves the new reader to seek at adoption and prime at
-      first use. This can cost 53 primes per track at 48 kHz, on the
-      renderer for rendered tracks and in the callback for live tracks
-      or with render-ahead disabled. A first read over 32 quanta past S
-      restarts at the read position to bound catch-up. A warm-up switching
-      after S restarts on the new trajectory with its previous progress
-      restored in the adoption block. Earlier warm-ups continue in
-      `previous` until their switch. Reader 2 drops its `previous` at a
-      switch. For a tape source, `switchCycle` derives the cycle from
-      `NodeLaunch::switchPhase`, saved when the switch frame was in the
-      timeline ring.
-    - *A change of preserve pitch with a launch switching in (adoption,
-      S].* Stretch to tape: reader 2 holds a tape reader with no warm-up,
-      so the launch is not rotated in: the clip plays on tape from its own
-      switch, not on a stretched warm-up until S. Tape to stretch: a tape
-      plan warms nothing, so the clip plays on the new trajectory from its
-      switch, primed there (step D's cold start). Neither crossfades at S;
-      the launch's own crossfade covers its start (round 152 N2).
-    - A switch inside that crossfade, in (S, S + `smoothFrames`), rotates
-      the reader with its `previous` (`applyLaunch`): the outgoing side
-      plays both until S + `smoothFrames`. An outgoing reader still in
-      its own switch crossfade at S finishes it on the old trajectory.
-      Placement keeps a node's switches `launchWarm` apart, longer than a
-      crossfade (at most 960 frames, 240 song samples at 0.25), so one
-      extra reader state per node holds every case. A plan whose
-      `rateSourceAhead` exceeds `launchWarm` minus 960 minus 63 frames (a
-      take chain of about 51 ms or more) gives each such node a second.
-      Both are allocated at compile.
-    - The old trajectory is kept until every reader that reads it is
-      done: when the outgoing or the incoming plan has audio players
-      under stretch (a switch to tape included), `rateSafeDevice` is
-      S + max(`smoothFrames`, ceil(`launchFadeFrames` / 0.25)) +
-      `rateSourceBehind` + 64, so the next change cannot be adopted while
-      an outgoing reader still reads the old trajectory (about 10 ms
-      later than items alone need, at 48 kHz).
-    - Nothing is freed on an audio executor: a primed reader the node
-      does not take, and an old state once its crossfade is over, are
-      swapped into the outgoing plan and released with it on the main
-      thread, as `carryRateSources` does for items.
-    - The read can be overtaken only by a launch already placed when it
-      ran and applied before the adoption (a live node's warm-up, which
-      the callback starts some `aheadFrames` after the renderer would),
-      or by one replaced or voided: a warming launch placed after the
-      read cannot switch at or before S (below), and any other only
-      takes the audio reading away. The key check catches every case,
-      and the miss path plays what a match would have.
-    - No launch target already acknowledged moves. A warming launch
-      placed from the prepare until the slowest executor that runs the
-      node (for a live node, the callback's played stream) has passed S
-      plus `smoothFrames` switches at least `smoothFrames` plus
-      `launchWarm` after S, so its warm-up runs on the new trajectory
-      alone. A quantized press can then land a whole boundary later.
-    A switch to tape plays the old stretch reader as `previous` through
-    the crossfade, converting while it is read. A switch from tape primes
-    the new reader and fades from the tape one, which keeps no history;
-    a launch the tape plan applied with no warm-up (tape has none) and
-    which switches after the adoption takes the miss path: the executor
-    primes it at adoption (for S, or as far as its warm-up's credit
-    stands), within 53 primes, or it warms as usual when its warm-up has
-    not begun, so it does not start cold at its switch.
-    An audio clip read through a take chain (take FX or an active take
-    envelope; ADR-0097, revision 2026-11-29) converts before the chain:
-    the chain's input reads `launchLead` (the clip chains' latency) ahead
-    of the node through its own stretch reader, `TakeChain::clipReader`,
-    and compile gives the chain a second one, `clipWarm`, that a launch
-    warms up while the playing reader goes on. Its warm-up starts
-    `launchWarmLead` (`launchWarm` plus the lead) before the switch,
-    which `launchEarly`, the floors after an applied launch and a rate
-    change, and the replay's warm-switch entry all use, so the input's
-    switch, `launchLead` before the node's, has a whole warm-up behind it
-    at one prime per 64 frames. The first block the input reads for the
-    new launch swaps the two readers (the warmed one plays, the old one
-    is free to warm the next); a launch with no warm-up primes at once,
-    as above. Plan adoptions carry the chain's readers with the node's:
-    an unchanged trajectory moves both to the matching chain of the new
-    plan; a changed one sorts them by what they hold (the playing clip,
-    the fading one, the warm-up) and crossfades or restarts each like the
-    node's reader in that role.
-  - *Capture* runs in song time (above): placement gives each launch its
-    song frame, the boundary's unwrapped song sample, and the capture
-    counts song samples from the published rate clock, so a commit lays
-    each launch on its song position whatever the rate did. The commit
-    meets the rate-1 commit's standard: exact away from the switches'
-    crossfades, within 1e-6 through them (the float32 switch gain). Within
-    the tape kernel's reach of the capture's first and last samples (128
-    song samples each), where its items begin or end while the performance
-    went on, it differs by up to the level of the audio cut there (a stated
-    limit, measured and bounded by the tests). Under a pitch-keeping rate a
-    switch that cuts an arrangement audio item, which a stretch converter
-    reads on past the cut live, and a launched audio clip, read through
-    converters whose history no item shares, are not committed bit for
-    bit: the commit warns `launch.commit.stretched` (below).
-  - *MIDI* (`rateLaunchMidi`, a clip chain's input, a rack's Notes feed):
-    each event at the first frame whose song position reaches it; what is
-    held ends where the song enters a new loop pass; a switch's first frame
-    reaches back to the anchor (`ClipWindow::Anchor`).
-  - *The switch crossfade* runs over the same 240 song samples as at
-    unity, from the anchor (`LaunchState::fadeStart`), each frame's share
-    by its song position (`launchClock`), as a committed item's fade is:
-    it is heard as 5 ms divided by the rate (ADR-0097, note 2026-11-22).
-  - *Clip-time lanes and a clip chain's take envelopes* are not bound to
-    the rate timeline; they read the clip position from the song position.
-  - A frozen track's print cuts in on a playrate plan (no
-    `retiringIntoPrint`), and a looped replay under a playrate stays
-    refused (`render.loop`).
-- **A clip take's chain (ADR-0097, amended 2026-11-20).** A clip whose
-  active take has FX or an active envelope plays through a chain of its
-  own, as an item's take does (`TakeChain::clipChain`, compiled with the
-  timeline's take chains and linked to its player by
-  `compileClipPlayers`):
-  - *The lead.* A channel's `launchLead` is the most latency among its
-    clips' chains. Every clip chain's input runs that far ahead; its
-    output is delayed back by the lead less its own latency, so a clip is
-    heard at its switch frame, not its chain's latency later.
-  - *The early half of a launch.* A launch reaches such a channel
-    `launchLead` before its frame as well (`prelaunch`, recorded in
-    `NodeLaunch::next` until the launch applies). From there the incoming
-    clip's chain reads it from its new anchor. A MIDI chain going out
-    stops taking notes there and what it holds ends, so its notes end
-    where the switch is heard. An audio chain going out reads on through
-    the switch's crossfade, as a player's audio does.
-  - *Running.* A chain runs while its clip is coming in, plays or fades
-    out, and is otherwise idle. It is fresh (plug-ins reset, delays and
-    held notes cleared) each time it starts, and runs on, unreset, across
-    the clip's passes and a relaunch of the playing clip. Its output is
-    weighed by the switch's crossfade as a player's audio is, with the
-    clip's and the take's gain and pan after the chain.
-  - *Its input over a transport loop* folds as the output will: an audio
-    chain reads the loop start's song position (unanchored, as after a
-    wrap), and a MIDI chain ends what it holds at the fold, as a timeline
-    take chain running ahead does at its early wrap.
-  - *The take's envelopes* (volume, pan, mute) are from the clip's start
-    as heard: beats on a MIDI clip, seconds on an audio clip, from the
-    start of each pass.
-  - *Envelopes on its FX* are in clip time too (C2, schema 2.19): their
-    lanes (`ParamLane::clipTime`) compile in the clip position's domain,
-    unshifted, and read the clip position each stage's input will be heard
-    at (`clipLanePosition`: the lead less the stages before it, folded as
-    the input is). A lane sends on the absolute grid, at each point it
-    crosses and at each new pass or anchor; with no input it holds.
-  - *A MIDI take's instrument* in its chain plays the clip's notes, not
-    the track's (`launchMidi` leaves them to it).
-  - Plan swaps carry a chain by take id (its stages by instance, its
-    delay while its length holds); the offline replay applies each
-    launch's early half at its frame less the lead. A render without
-    launches drops clip chains before `prepare` (`dropClipChains`).
-- **The take `pitch` envelope** that is stored but never played (core
-  §4.5) stays unplayed for clips as for items. Whether to play it is
-  decided with the stretch path, for both.
-- **Tests:** both executors against the offline replay of the engine's
-  own launch log, at two block sizes, through the bridge, and under
-  rtsan.
-
-**Implementation (clip_player.cpp).**
-- `compileClipPlayers` builds a channel's `Node::players` after its
-  timeline events. A MIDI player's events are laid out over the period,
-  one entry per pass of the loop window. Notes are cut at the window's and
-  the period's end, and sorted by beat with offs before controls before
-  ons. Their note ids continue the timeline's. Their note sources span the
-  whole song, so `releaseVoices` never ends one as out of its span, and
-  carried voices rebind by address as item notes do. An audio player holds
-  the take's prepared buffer, gain, pan and channel mode, as an item does.
-  `prepareRackMidi` sizes the track's MIDI pool and block window for the
-  players (`clipVoices`, `clipWindow`).
-- `Node::launch` is what the channel plays. `applyLaunch` changes it at a
-  block boundary and sets `releaseHeld`, so the notes left sounding end at
-  that block's start, as at a loop wrap. The executor splits its block
-  there. That boundary is the channel's song position at the anchor: the
-  launch's frame plus the node's `timelineShift`.
-- Each block, `launchAudio` computes the arrangement's gain per frame,
-  null when the arrangement plays throughout (the path is then exactly
-  the old one). It adds the clip's audio, crossfading by song position
-  over `kLaunchFadeSeconds`. Plain items and take chains are scaled by
-  that gain. Timeline MIDI passes unplayed while a clip holds the track,
-  and `launchMidi` emits the clip's notes instead. A clip's notes join
-  the track's MIDI stream, so its MIDI sends carry them.
-- **A rack's Notes module follows its source track** (revised
-  2026-11-20). Its feed keeps its own launch state and its own players
-  for the source track's MIDI clips (`compileFeedClips`), switched by the
-  same launches at the rack node's frame (below). While a clip, a stop or
-  a held clip holds the source track, the feed's timeline events pass
-  unplayed and `feedClipMidi` gives the clip's notes, with the phase rules
-  of `launchMidi`. At each switch the notes the timeline or a clip held
-  end (`releaseHeld`); an audio clip leaves the feed silent. Wraps,
-  relocations and plan swaps treat the feed as they treat the channel.
-- `OfflineSettings::launches` replays a log from the render's start. With
-  `OfflineSettings::loop` the render wraps as the live executors do: no
-  block crosses the loop end, the song continues at the loop start
-  (`wrapTo`), the take chains wrap early in that loop, and the running
-  frames the switches are placed at count on. Not under a master playrate
-  (`render.loop`).
-- **The queue (`LaunchQueue`, `LaunchControl`, `LaunchPlacer`).** `Engine::launch` places a set of
-  requests (a scene's tracks) on one target. The floor is the latest of
-  its tracks' floors: the published position's stream plus one device
-  block for a node the callback runs, or the renderer's stream plus one
-  plan block for a node it renders. The target is the first quantize
-  boundary at or after the floor's song position. A loop end before it
-  places it at the first boundary inside the loop. Stopped, the target is
-  the play position, applied at the play start. Right after a pause or a
-  seek, before the anticipative renderer has relocated, the play position
-  `transport()` reports (and so a launch's anchor and a capture's start)
-  is where it will relocate: the seek's sample, else where it paused
-  (review round 70). A capture switched on while playing begins at the
-  heard clock's song position, its count from the epoch's start; the
-  anticipative engine's live render sets that start when it takes the
-  epoch, as consuming its first chunk does (F5: a capture placed between
-  the two began at the previous epoch's count). The queue has
-  `LaunchQueue::kSlots` fixed slots, one per track; a newer request replaces the
-  track's pending one, and a full queue refuses with `launch.queue`.
-  Each slot's state word carries a generation, so a slot the main thread
-  rewrote meanwhile is never applied.
-  - **Targets (ADR-0097, revised 2026-11-20).** An entry switches the
-    track's channel (when it has players) and every rack Notes feed whose
-    source is the track (`NotesFeed::follows`: the source track has clips
-    and plays them). Each target switches at the stream sample `target +
-    timelineShift` of its own node, in the executor that runs that node;
-    each executor cuts its block at its targets' frames. The floor counts
-    every target's executor. A channel with clip chains is a target
-    `launchLead` early as well (`prelaunch`): its floor, its horizon check
-    and the frame that decides the entry are that much earlier (ADR-0097,
-    amended 2026-11-20).
-  - **One decision for all of them.** States: pending, committed,
-    applied, missed and voided. Each executor class (the renderer, the
-    callback) stores its horizon, the epoch and the stream its current
-    block may reach, before it reads the queue (sequentially consistent).
-    The main thread publishes an entry pending, then reads the horizons of
-    the executors running its targets in the latest plan. If each is at or
-    before the target (or in an older epoch), it commits the entry;
-    otherwise it marks it missed. An executor that reaches, or is past, a
-    frame of a pending entry marks it missed. So a committed entry is read
-    by every executor running a target before it passes that target's
-    frame.
-  - The first target of a committed entry to switch moves it to applied
-    by compare-and-swap. An executor past a frame of a committed entry, or
-    whose plan lacks the clip at the track's frame, voids it instead, and
-    `service()` voids a committed entry of an ended epoch: nothing of a
-    voided entry switches. An applied entry switches each remaining
-    target at its frame. An executor that relocated before reaching one
-    switches it at its next block, marked as after a relocation. Each
-    executor sets its bit in the slot's `done` when it has nothing left of
-    it; the slot is free again once every executor class has.
-  - Only the track's switch sends the ack and joins the log; a feed's
-    switch follows from it, in the offline replay as live.
-  - An entry of another epoch is not applied by an executor in a newer
-    one, except the remaining targets of an applied entry (above).
-    `service()` places missed, voided and old-epoch entries again, alone,
-    from the current position. Per placement, a launch the renderer
-    overtook while it was placed lands at most one service interval (the
-    app's tick, or a headless host's own loop) plus the floor after it was
-    pressed when unquantized, and on the next boundary after that
-    otherwise. The floor is the render-ahead, a block, its lead or
-    warm-up, and at least a frame after the track's applied warming switch
-    (above). A re-placement can be overtaken in turn, so under sustained
-    overload the delay is a whole number of intervals; while relocating,
-    `launch.later` defers it to the next service. It drops, with a
-  warning, any waiting entry whose track or clip the latest plan cannot
-  play (frozen, removed, or a master playrate active), so an edit never
-  leaves a launch to fire later. Applied entries come back
-  through a ring per executor, become `LaunchLogEntry`s and are kept in
-  `launchLog()` in running-frame order.
-- **Renders.** An offline render without `OfflineSettings::launches`
-  compiles no players (`Plan::clipPlayers`) and prepares no clip audio:
-  a render without a performance (§3.1) plays the arrangement only, so a
-  clip's warnings never reach it or block a freeze. A clip past the memory budget gets no player
-  either (`Engine::clipsSkipped()` names them; `launch.memory`).
-- **What a track plays, for the GUI and `launch.state`.**
-  `Engine::launchState()` answers, on the main thread, from the log and
-  the running plan. It reports each track's newest heard entry, where an
-  entry not yet reached by the played stream is still queued, along with
-  its pending slot. A track whose clip a later plan lacks is back on the
-  arrangement from then on.
-- **What a press would be refused for, for the launcher pane** (step E).
-  `Engine::launchRefusal(request)` runs `launch()`'s checks of one
-  request against the latest published plan without placing anything,
-  and `launch()` runs the same function first:
-  `launch.memory` (`clipsSkipped`), `launch.clip` (no players on the
-  track, or the plan lacks the clip). The app builds each request from
-  the session the commands read, not the engine's (an edit can be on its
-  way, as while audio is prepared), and gives every refusal the path a
-  caller of the press receives, `/args/clip` or `/args/scene` (the bus
-  puts `/args` before a command error's path), so the answer is the
-  press's error field for field.
-  `EngineApp::launchRefusal(clip)` puts launch.clip's own `track.frozen`
-  check first, engine or not;
-  `EngineApp::sceneLaunchRefusal(scene)` makes launch.scene's selection
-  (`sceneLaunchRequests`: frozen tracks' and memory-skipped clips left
-  out) and answers `launch.scene` when it is empty, else the first
-  refusal among its clips. Transport-state refusals (`engine.stopped`,
-  `launch.later`, `launch.queue`) are not reported.
-  `EngineApp::launchRefusals()` gives every clip's and scene's answer in
-  one pass (`clips` and `scenes` maps, refused ones only), equal entry for
-  entry to the per-id calls: it reads `clipsSkipped` and the display order
-  once and takes every scene's selection from `sceneLaunches`, the one
-  function launch.scene and the per-scene answer also take theirs from
-  (round 149 S1), so a pane's recompute costs O(C log C + T), a scan of
-  the memory-skipped clips per clip, and each clip's plan check (round
-  147 F1).
-  `EngineApp::launchRefusalGeneration()` moves whenever an answer can
-  change: a published plan (each engine's count is folded into a base
-  that survives a restart), an engine starting or stopping, a session
-  version (track.freeze sets its flag before its plan arrives, an undo)
-  and a project opened. It never repeats a value.
-- **Plan swaps.** `carryMix` carries `Node::launch` by clip id
-  (`carryLaunch`). A clip the new plan lacks, or a node with no players
-  (a frozen track), returns its track to the arrangement at once, and its
-  notes end.
-
-### 1.5 Transport and time
-
-The plan holds a sample-domain time map (tempo segments → samples) so the RT
-thread computes CLAP transport (beats, bars, tempo, time signature, loop,
-playing/recording flags) per block without floating-point drift (positions
-are integer samples; beat positions derived per block from the segment
-table). Looping wraps at exact samples; a block that crosses the loop point is
-split.
-
-Time conversions clamp at their representable limits: `samplesAt` saturates
-rounded products to signed 64-bit samples (NaN maps to zero); `barBeat` clamps
-to signed-int bars including the last fraction of the final bar (NaN selects
-beat zero). Callers must still validate finite positions and leave room for
-block and latency arithmetic. JACK validates requested rates in 1..768000 Hz
-before constructing its latency request.
-
-### 1.6 Plan rebuild and swap
-
-`Engine::load` first checks `tryLiveEdit` (below) to keep the running plan when
-an edit needs no graph rebuild. When compilation runs, `Engine::load` builds a
-complete new plan from the session while reusing plugin instances, recycled
-rings and recycled buffers from earlier plans. `InstancePool::get` keeps each
-FX's instance while its plug-in and isolation stay the same and applies changed
-patches or state on the main thread during compile. Returning to a version with
-neither patch nor state after applying saved FX settings recreates the
-factory-default instance while keeping the old instance alive until both
-executors release its plan.
-
-State crosses a plan swap when each executor adopts the new plan, matching
-nodes by ID. Fader, wet and Console 9 ramps (`carryMix`), held notes
-(`carryLiveNotes`, `carryRackMidi`), each modulated parameter's last sent
-`PARAM_MOD` value (§1.4.1), and delay histories (including a rack's plug-in
-stage wet ramps, dry delays and oversampling filters) carry across. Held
-timeline notes carry only when the receiving instrument instance is retained.
-Route and parent edge delay histories carry when source, destination, tap, kind
-and delay length match, and changed lengths start empty. New plugins are
-instantiated and activated on the main thread before publication.
-
-Plan compilation and retirement reuse resources and bound per-compile work.
-
-- **Ring recycling.** Frontier and record rings of plans that both executors
-  have left return to a main-thread pool on plan collection and are reused on
-  the next compile with reset indices (old chunk contents are never read, and
-  already-committed pages avoid re-zeroing). Every ring sizes to the frame room
-  fixed at `Engine::start()`—the largest of render-ahead at
-  `max(192 kHz, requested rate)`, `max(8192, requested block) + renderBlock` and
-  two render blocks—in whole render-quantum chunks plus two, leaving slack for
-  loop-clipped chunks and growing device periods without reallocating rings. The
-  pool retains at most as many rings as active plans hold.
-- **Buffer recycling (`buffer_pool.h`).** When `collectPlans` retires a plan,
-  `BufferPool` reclaims its stage, node, edge, rack-binding and record-tap
-  buffers, voice lists and output event storage. `prepare` takes matching-size
-  buffers from the pool, clears them on the main thread (and executors also
-  clear uncarried stage delays at adoption), and allocates only what is absent.
-  Pool retention caps at the counts taken by the last `prepare`. Offline
-  renders allocate fresh buffers. `EngineOptions::recycleBuffers` and
-  `EngineOptions::poisonRecycledBuffers` provide test controls.
-- **Unchanged FX identity check.** `InstancePool::get` retains the session FX
-  object it last configured an instance from, skipping canonical patch
-  serialization when the exact same object pointer returns. It clears that
-  cached reference when recreating the instance or acknowledging plug-in-originated
-  patch or state changes. A change of plug-in ID or format under the
-  same effect ID retires the instance when the project head changes, even
-  while source preparation is pending or the engine is stopped. Its native
-  editor closes and pending output, learn and touch gestures for that ID are
-  discarded. A playing instance survives until its last plan is retired.
-- **Linear compile indexing.** `prepare` snapshots restarting instances from
-  `InstancePool::restartingInstances` once in sorted order (`restartLookups`
-  counts visits in tests), builds note ordinals by sorting each stage's
-  note-ons once per node, and indexes nodes and in-edges by ID (`indexForCarry`)
-  so adoption matches counterparts by binary search (`findNode`, `carriedNode`,
-  `matchInEdge`, `matchSend`) without audio-thread allocation.
-- **Canonical plan verification.** `dumpPlan` serializes every
-  compiled and prepared plan field in deterministic order while omitting
-  runtime state, decomposing every plan struct by name so added fields fail to
-  compile until classified. The dump is test code (`host/engine/tests/plan_dump.h`): while a
-  `PlanVerifier` lives, each load compiles twice and fails on a mismatch.
-
-The swap exchanges `std::atomic<const RenderPlan*>` from the model thread. The
-RT thread adopts the new pointer at the next cycle start and acknowledges
-through an epoch counter, and the model thread destroys retired plans and
-deactivates removed plugins only after acknowledgement. Nothing on the RT
-thread frees memory.
-
-**One adoption routine (ADR-0107).** Every executor (§2.5) adopts a plan
-through `Engine::Impl::adopt(ExecutorState&, Plan*, AdoptArgs)`, in one order:
-(a) carry from the old plan for its `NodeClass`: live notes where it hears
-the device (`carryLiveNotes`), rate sources, the mix, and the renderer's
-continuable carry into the live share; (b) its rack modules, then its share
-of the plan's instances (`adoptShare`, handing the live share over unreset
-when continuable); (c) the swap and the rate hand position; (d) locate its
-nodes at the continuation (`locateClass(…, restartConsole = false)`), or
-leave that to the live region's first block (`liveRender`); (e) its
-acknowledgements: the live region's class moves (`ackClassMoves`), then its
-returns (`ackReturns`); (f) publish its generation, `stoppedGen_` (the
-in-callback executor; the renderer, with its handoff to the callback) or
-`callbackGen_` (the live region). The two halves are `adoptSwap` ((a) to
-(c)) and `adoptSettle` ((d) to (f)), both `SUPPLE_RT`. The renderer calls
-them itself and runs between them the relocation a moved epoch needs
-(`relocate()`, §2.5), which may wait for the callback and so stays outside
-real-time code. What differs by executor is named in `AdoptArgs`
-(`splitOnly`, `hearsDevice`, `handsOff`, `takesRateHand`, `returnsOf`),
-not written as reordered copies: the renderer's handoff push and the plan's
-hand position (`handAt`, `handEpoch`), the live region's `restartJoined` for
-nodes joining a running live region.
-
-Pooled rack modules also carry exclusive executor owner tokens (rack.md §6).
-Each plan prepares sorted module lists for all nodes and for each executor.
-After its previous job's helpers join, adoption releases modules absent
-from that executor's new list and atomically claims free modules. Block
-boundaries retry claims without waiting. A rack runs only when the caller
-owns every module; unavailable racks emit silent audio and no Note Out
-events without touching shared bindings or DSP state. Locates defer shared
-Notes/Note Out resets to the next owned processing call. This covers an old
-live plan overlapping a newer renderer plan while stopped, when monitoring
-is disabled and `keepLive` does not apply, as well as rapid plan handoffs.
-The callback-only executor uses the same ownership rule for the whole plan;
-offline instances are private. Normal processing keeps the same grid,
-summation and samples in both executors and offline.
-
-`engine-plan-soak.tests` exercises this contract with seeded command sequences
-while a paced dummy audio thread plays, in both executors with two helpers.
-Its `engine;rt` CTest entry runs in the normal and sanitizer presets. Every
-command checks model invariants and nondecreasing per-branch ID counters;
-after source preparation and plan adoption, every step checks finite, bounded
-device output, process errors, and reclamation of old plans and replaced FX
-and rack modules. The graph, pending handoffs and retained-plan capacity are
-bounded independently of the long-run duration. At the start and after every
-settled edit, a 1024-frame intermediate window is compared bit for bit with a
-private offline render of the current project, in both executors. The dummy
-driver parks between callbacks, outside the RT entry, then runs fixed callback
-counts on its existing paced audio thread with renderer readiness handshakes.
-The engine and pooled instances stay running. A locate supplies the defined
-DSP reset boundary; before it, four complete 128-frame callbacks after parking
-drain the specified 10 ms swap/wet fade. Adoption alone can acknowledge at a
-block's start, so an earlier cycle-count observation is insufficient.
-Window anchors cycle through beats 0, 1, 2 and 3 of the
-current tempo map. Output latency is accounted for, and the preceding loop
-and position are restored afterwards. JSONL checkpoint rows preserve exact
-sample windows when replaying or shrinking an edit prefix. These probes cover
-intermediate project states after a locate, not arbitrary uninterrupted DSP
-history or the pre-locate plan-swap crossfade.
-
-Each epoch stops playback,
-compares an offline render with a fresh app reopened from the saved final
-project, and checks the retained RT pool against that reference bit for bit.
-Unwinding both branches restores the original canonical project content,
-excluding only `project.next_ids`, whose high-water marks intentionally survive
-undo (ADR-0008). The seed determines the operation stream; native thread
-interleaving remains free. Readiness, callback counts and sample values decide
-correctness; elapsed time does not. A 60-second handshake watchdog exits 124
-with `WATCHDOG ABORT` and no audio-mismatch verdict, rather than asserting or
-continuing the diagnostic run. Wall time also paces the driver and selects an
-opt-in long-run budget, without deciding a sample comparison. Long-run and
-replay controls are in `tests/fuzz/README.md`.
-
-Reclamation checkpoints observe both executor acknowledgements before
-collecting on the model thread and require the published generation to stay
-unchanged through collection. A callback acknowledgement arriving after an
-earlier collection does not imply that collection already freed its old plan.
-
-**Live edits without recompiling (`tryLiveEdit`, `mix_runtime.cpp`, ADR-0046,
-ADR-0060, ADR-0092, ADR-0093, ADR-0095, ADR-0110).** All non-recompiling live
-edit paths share one entry point (`Engine::Impl::tryLiveEdit`) and one conservative
-classifier (`classify`). `Engine::Impl::loadNow` calls `tryLiveEdit` only when MIDI
-settings are clean, no released write hold exposes a stale compiled curve, a
-backend, `latest_` session and `latestPlan_` exist, `projectDir` matches the
-running plan, and no rate seek, rate loop change, notification reload or
-deferred rate edit is active.
-
-- **Conservative classification.** `detail::sameInputsExcept` requires
-  identical `blobs` and `extraSections` and walks `model::forEachCollection` so
-  every collection outside the explicit allowlist (including any collection
-  added to `Session` in the future) forces a full compile. Within each allowed
-  collection, `classify` copies only accepted fields from the new object onto a
-  copy of the old object (`accept`) and compares whole objects for equality
-  (`x == y`). Any unknown or newly added field therefore defaults to
-  recompiling.
-- **Single publication mechanism and maintenance reloads.** An edit needing two
-  distinct publication mechanisms (such as scalar playrate combined with mix
-  values or FX patches, or FX patches combined with mix values) falls back to a
-  full compile so both changes switch atomically. Metadata changes may stand
-  alone or accompany any single publication mechanism. Loading an identical
-  unchanged session returns false so maintenance reloads still compile. On
-  success, `tryLiveEdit` updates `control().latest_` and `loadNow` runs
-  `applyPendingHolds()`.
-- **Metadata-only edits (keep the running plan with no audio publication).**
-  Changes limited to the following fields keep the running plan without
-  publishing mix slots or restarting converters.
-  - `Project` fields `name`, `title`, `author`, `notes`, `historyBudgetBytes`
-    and `render`
-  - `Track` fields `name`, `color`, `notes`, `locked`, `hiddenTcp`,
-    `hiddenMixer` and `folderCompact`
-  - `Item` fields `color`, `notes`, `locked` and `snapOffset`
-  - `Scene`, `Clip` and `TrackGroup` fields `name` and `color`
-  - `RackModule` fields `x`, `y` and `label`
-  - `Marker` and `Region` collections
-  - `Context` collection when `plan.follow` is false and no active item take
-    has `follow != ClipFollow::None` (while any clip or active take follows
-    musical context, context edits recompile per ADR-0098)
-- **Mix-value edits (`applyMixValues`, ADR-0060, ADR-0093, ADR-0096).** Covers
-  strip `volumeDb`, `pan`, `width`, `panLeft`, `panRight`, `mute` and `solo`,
-  VCA `volumeDb`, `mute` and `solo`, modulation `depth` and `enabled`, rack
-  module `params`, FX `wet` and `bypass` (excluding `offline`), non-device MIDI
-  route `mute`, rack send `volumeDb` and `mute`, strip send `volumeDb`, `pan`
-  and `mute` when encoding stays unchanged (non-zero level stays non-zero, pan
-  follow state stays unchanged, route mute changes only on a track send that
-  stays encoded via tap, non-zero level, own pan, mono or polarity), and the
-  points of writing-mode held mix envelopes (tracked in `staleCurves_`, keeping
-  route envelope emptiness unchanged). `MixSlots` holds four banks for
-  one writer and two readers (ADR-0111). The whole-graph callback and
-  renderer are mutually exclusive and use slot 0. The split callback uses
-  slot 1. Before any handoff, `seedMix` applies write holds to the initial
-  bank and executor controls, preserving release history by envelope ID.
-  The control thread updates a free bank copied from the current one and
-  publishes a single 64-bit token containing its version and index.
-  `applyMixValues` also updates rack parameters. Solo silencing shares
-  `model::soloSilencedTracks` with compile, and rack sends follow their home
-  channel.
-
-  At block start, `syncMix` reads the token once with acquire ordering.
-  On change, it pins the bank and rechecks the full token before copying
-  anything. A mismatch leaves all previous values intact until the next
-  block. The pin and check are sequentially consistent with publication
-  and the writer's pin scan. A successfully pinned bank stays immutable
-  until the copy finishes. The executor records the token and releases the
-  pin. Helpers never read the banks. Existing fader and wet ramps smooth changes
-  identically to a compiled reload. An edit falls back to compiling if a
-  changed FX modulation targets an FX with disabled modulation (ADR-0096 M-d),
-  or in the anticipative executor (`detail::changedExecutors`, ADR-0093) if it
-  changes values read by both executors or changes live-executor values while
-  an earlier rendered-executor edit in the same epoch is still ahead of the
-  playhead (`renderedStream_ + renderBlock`). `Engine::mixEdits()` counts these
-  updates.
-- **Patch-only FX edits (`applyPatches`, ADR-0092).** Covers FX `patch` changes
-  where each modified FX has a patch before and after. Eligibility requires no
-  cleared automation on any instance, no modified FX on a frozen track, a
-  patchable pool instance (`plugins_.patchable`), and no active automation or
-  modulation on the modified FX. `applyPatches` increments `patchSeq_` before
-  and after applying patches (executors stamp block outputs with `patchSeq_` so
-  stale plug-in outputs are dropped) and calls `InstancePool::applyPatch`. If
-  the plug-in reports a parameter-list rescan (`INFO`, `ALL` or no flags,
-  whereas values or text rescans stay live), parameter clear, latency change,
-  restart request or error, activation change or port change, the edit falls
-  back to compiling with the patches already applied. Real-time output matches
-  a compiled reload at the same block. `Engine::patchSequence()` exposes the
-  sequence and `Engine::patchEdits()` counts these updates.
-- **Scalar playrate edits (`applyScalarRate`, ADR-0046).** Covers
-  `project.playrate.rate` (and `setSyncRate` chase-scale updates via
-  `scalarPending_`) on a rate-enabled plan as detailed under Master playrate
-  DSP building blocks below.
-
-### Following at playback (ADR-0098 amended; the contract for X4a and X4c)
-
-*X4a is built: the live tables, the budget, the note identity rules below for
-clip notes, `launch.state`'s `followed` and `follow_budget`, and the
-context-edit compile while a launched clip follows. X4c (the timeline mapping,
-the plan-wide pool, the tables read as the model reads a context, the budget
-warning in the launch answer, `followed` note origins and the context-edit
-compile while a take follows) is built too.* What a note sounds as is `model::soundingKey`
-(`session-model.md`, "Take context and follow"); the engine only places its
-results.
-
-- **Timeline items: at compile.** Item notes are compiled into each stage's
-  timed events at plan time, as now. A following take's note-ons take their
-  keys as `model::soundingNotes` (`session-model.md`) gives them: the compile
-  walks the same passes, chased notes and crossing notes, takes each note's
-  place from `model::notePlace` (its unwrapped source beat, the start rule)
-  and its key from `model::soundingKey`. Each note-off takes its note-on's
-  key. Nothing is added to the audio path, and there is no budget.
-- **Launched clips: the live tables.** X4's tables keep their rows (128 keys,
-  one per pair of places) in one pool per plan, deduplicated by content across
-  all clip players; each clip's tables hold a reference to the pool and are
-  read only with their own plan's project regions (another plan's would index
-  other rows, out of bounds; no MIDI player retires into a later plan).
-  A clip's places are read as `model::soundingKey` reads a context (its first
-  key and chord hold before their first points; the project's nothing before
-  its first). The budget stays per clip: its own pairs, counted before
-  deduplication, at most `kFollowPairs` (1024); past it a `chords` clip
-  follows its key, and past that it plays as written. A clip's outcome so
-  depends only on the clip and the project, never on what else is launched.
-  `launch.follow_budget` stays in the engine status's warnings while it
-  applies (a status, not an event); `launch.clip` and `launch.scene` return
-  it as a warning for the clips they launch, and `launch.state` marks the
-  clip's entry `follow_budget: true`.
-- **`launch.state`** (X4a): each listed track gains `followed: "none" | "key" |
-  "chords"`, the outcome the plan uses for the clip it plays or has queued,
-  omitted when it plays the arrangement or nothing. `launch.unfollowed` goes.
-- **Note identity.** A note origin gains `followed` and `written` (its source
-  note's written key); the rules key on `followed` or on `kClipOrigin`
-  (`NoteOrigin::keyless`). For such a note:
-  - its address (the one note sources are sorted, numbered and carried by)
-    holds its written key in place of the key it sounds at, so a plan swap
-    carries each held voice to its own source, a chord's notes included,
-    which share the rest of their address (review round 86 H1);
-  - `prepareNoteIds` pairs its note-off by source id, port and channel, taking
-    the held voice's key. It pairs a note-off the same way when the held voice
-    sounded keyless, whatever its new source is: a carried voice keeps the
-    origin it started with, so a take that stops following while its note is
-    held still ends the key the note sounds at (review round 87 J1).
-  So a context edit while a note sounds lets it play on to its note-off at the
-  pitch it started with, and so does a change of following (on to off, off to
-  on, key to chords, take.set or an undo): no note sticks, and none is cut
-  early unless the note itself is gone. A MIDI send's voice already ends at
-  the key it delivered.
-- **Context edits.** A context-only edit takes the compile path whenever an
-  item's active take has `follow` other than `none` or the plan follows a
-  clip; otherwise the shortcut above stays. Following costs the compile about
-  2.5 µs a note-on (a skipped test in test_clip_player_follow.cpp prints it):
-  compile and prepare of 400 one-bar items of 16 notes took 37 ms following
-  nothing, 39 ms following key and 53 ms following chords (dev, Debug, median
-  of 7), so no per-place cache is kept.
-- **Everything downstream reads compiled events:** offline renders, freeze,
-  stems, rack Notes feeds, MIDI sends and plug-in MIDI inputs take the sounding
-  pitches with no change of their own.
-- **Invariants.** Real-time output stays bit-identical to the offline render in
-  both executors and bridged. Tests (X4c): a render of a following item equals
-  `take.bake` and then a render as written; live equals offline across a
-  context edit, in both executors; a note held across a context edit ends at
-  its note-off, at its start's pitch; a looped item whose passes sound
-  differently; a pooled source read by a following and a written take; a clip
-  over its budget beside one within it, each with its own outcome; the
-  compiled keys equal `soundingNotes`'s, a chased note's included; before a
-  clip's first chord point it follows by the first chord, launched as laid;
-  timeline
-  equals launcher for the same clip (a clip of length 8 over 4 beats of looping
-  content, C at clip beat 0 and Eb at 4, laid and launched, also at a take
-  playrate of 2); a chased note maps by its own start.
-
-## 2. Real-time execution
-
-### 2.1 Live and anticipative regions
-
-A node is **live** when it consumes monitored hardware audio/MIDI or armed
-audio input (including an input FX chain). Live classification propagates
-downstream, including sends and the master. A MIDI edge, an auxiliary link
-and a modulation route (§1.4.1) also pull their source live when their
-destination is live, since the frontier rings carry only main pairs. All other nodes are anticipative.
-Opening a plug-in GUI or MIDI editor does not currently change classification;
-editor/automation eligibility preferences remain planned (ADR-0014).
-
-- **Anticipative nodes** run on the renderer and background worker pool in
-  larger blocks (default 1024 samples). The effective render-ahead horizon is
-  the largest of two render blocks, `max(period, block) + renderBlock` and the
-  configured render-ahead time (default **200 ms**) at the granted rate, clamped
-  to the ring room fixed at start (§1.6, ADR-0114). Device period changes update
-  the atomic horizon and pre-roll live without resizing rings, waking the
-  renderer on growth and warning if a period exceeds ring room. A nonsplit graph
-  publishes its master into an SPSC ring, and a split graph publishes each
-  renderer-to-live frontier edge into a ring. The callback consumes those
-  buffers at device block size. Parameter edits can take effect at that horizon.
-  A seek or structural edit establishes a new epoch and pre-rolls to
-  `min(max(renderBlock, cycleFrames, period), horizon)` frames (or a full ring).
-  Starvation after priming counts as an anticipation miss. In non-split
-  `pullAhead`, a miss while primed and playing arms `CallbackState::rtReprime_`
-  to `prerollFrames(frames)` (ADR-0116): subsequent callbacks hold silent and
-  count each held cycle as a miss until `primeReady` succeeds or that bounded
-  frame budget expires (preventing deadlock when the renderer waits for queued
-  audio to be consumed); new epochs, `Engine::start()` and split `liveRender`
-  clear `rtReprime_`.
-  **Renderer waits (ADR-0028):** while stopped, its share processes at the
-  next render-block deadline. A process/flush request or queued parameter edit
-  can bring that deadline forward, to at least 1 ms after the previous stopped
-  block finishes. A notification by itself does not cause an extra block.
-  While playing, the callback wakes it once enough audio has been consumed
-  for another block. A full master/frontier ring must first release a chunk.
-  Missed-wake insurance is half the effective render-ahead span during
-  playback (normally 100 ms). It is 1 s while stopped, held, planless or all
-  live. Plan and transport changes, hold/release, shutdown, callback epoch
-  acknowledgement and instance ownership release also wake the renderer.
-  Bridged requests arrive through existing main-thread service.
-
-  `rt::waitUntil(word, seen, deadline)` waits off the callback until the
-  sequence changes or its steady-clock deadline expires. It rechecks after
-  interruptions and returns true on change, false on expiry.
-  `Instance::setAudioWake(word*)` subscribes on main; null detaches and waits
-  for outstanding notifications before the word can be freed. Plan retirement
-  and engine stop detach subscriptions. `processRequested()` also reports
-  queued active VST3/bridged `setParam` edits; `takeProcessRequest()` consumes
-  them together with any CLAP request.
-- **Live nodes** run on the callback and its separate bounded live pool
-  (ADR-0024, ADR-0114). With anticipation disabled this executor runs the entire
-  graph. Limit 1 processes it serially. Bridged stages on live nodes are
-  processed there too, under the cycle's bridge deadline (§5, ADR-0081).
-
-### 2.2 Worker pool
-
-The background/offline pool has `max(0, cpus − 3)` helper threads by default,
-where `cpus` counts the CPUs in the calling thread's affinity mask (taskset,
-cpusets), not every online core; its submitting thread also executes tasks. `EngineOptions::workers` can
-override the helper count. A bounded MPMC ready queue and atomic dependency
-counters distribute nodes; input summation stays in fixed graph order.
-ADR-0023 bounds each run to the smaller of the configured capacity and a
-conservative graph-width bound: a greedy disjoint dependency-chain cover.
-Only selected helpers are notified through individual sequence slots. Chains
-run serially on the submitter without queue operations. During parallel jobs,
-participants park when no work is ready; successor publication and final
-completion advance an atomic event, observed before checking either predicate
-to prevent missed wakes. There is no application spin/yield loop. Enrollment
-precedes publication, and the submitter waits for every selected helper's
-departure before reusing job state or returning, including preempted helpers.
-
-`EngineApp::setAudioThreadLimit` sets the app default (0: Automatic, 1..64:
-maximum execution threads per pool including its submitting thread). Invalid values return
-`engine.audio_threads`, path `/audio_threads`, with a corrective hint. The GUI
-persists this as `audio_threads` in preferences (§6 of gui.md). The next engine
-start, including project replacement and device recovery, maps a nonzero limit to `workers = limit - 1` when
-options request automatic workers; explicit `EngineOptions::workers` takes
-precedence. Both live and background pools use this capacity independently; it is not a
-total process thread limit. Already running pools and offline export's
-`threads` option are unchanged. Automatic retains the CPU-mask-derived capacity and
-graph-aware
-participation; an explicit limit is also graph-bounded.
-
-`EngineApp::setHybridScheduling` sets the application preference for hybrid CPU
-placement (default `true`, Automatic where supported). The GUI persists this as
-`hybrid_scheduling` in `preferences.json` (gui.md). Like the thread
-limit, changes apply on the next engine start. `EngineOptions::hybridScheduling`
-and `EngineDeviceOptions::hybridScheduling` default to `true`, so an
-`engine.start` call with `hybrid_scheduling: false` opts out for that start and
-for its automatic device recovery, while passing `true` or omitting it still
-honors an application-level opt-out (ADR-0120).
-
-DSP tasks are RT-safe; ADR-0013 separately permits synchronous bridge futex
-wake/wait with a failure deadline on background threads, never in the device
-callback.
-
-**Scheduling (ADR-0026).** The backend supplies the device callback's
-scheduling, and the engine never changes it. The engine derives the other
-classes from it, all process-local:
-
-| Class | Policy | PipeWire default | Rule |
-|---|---|---|---|
-| Device callback | the backend's | FIFO 83 | never changed |
-| Live helpers | FIFO | 83 | the callback's priority (ADR-0024) |
-| Renderer, background helpers, bridge audio threads | FIFO | 10 | `Engine::kBackgroundPriority`, lowered to the callback's − 1 and to `RLIMIT_RTPRIO` |
-| Offline renders, recording writer, main/GUI, jobs | normal | – | unchanged |
-
-- **Why 10.** It is below the kernel's threaded interrupts and display
-  workers (FIFO 50) and the audio threads rtkit grants other applications
-  (up to 20). Any real-time level outruns normal desktop load, and the
-  200 ms render-ahead needs no more than that.
-- **When the background classes are real-time.** Only when the callback is
-  FIFO/RR (`Backend::callbackPolicy()`; JACK reads its client thread). A
-  normal callback (the dummy backend, a non-RT JACK server) leaves them
-  normal. `EngineOptions::background` forces `Normal` or `Fifo`
-  (`backgroundPriority`) for benchmarks and tests.
-- **How it is applied.** On the main thread after backend start, through
-  `pthread_setschedparam`, verified by reading the policy back
-  (`setThreadPolicy`, core-base `supple/base/thread.h`). JACK's and rtkit's
-  thread APIs are not used here. It is all or nothing: the renderer and every
-  helper stay normal, with a `warnings` entry naming the cause and the fix, when
-  - no priority ≥ 1 remains;
-  - `RLIMIT_RTTIME` is finite (a renderer catching up runs without blocking
-    and would be killed);
-  - the renderer plus its helpers would leave fewer than two of the process's
-    allowed CPUs to the rest of the system;
-  - or any thread refuses.
-
-  Off Linux the policy asked for is the platform's High (no priority levels
-  or rlimits; the CPU rule still applies). On Windows the main thread sets it
-  as above. macOS takes a thread's QoS only from the thread itself, so there
-  the pool's helpers and the renderer set it on themselves as they start,
-  all or none through one startup barrier (as with a device's own policy):
-  if any of them refuses, every one goes back to normal, and the start waits
-  for that before it reads back what each holds.
-- **Lifetime.** Threads end at `stop()`, so nothing is restored for owned
-  threads. The renderer, background pool, offline renders and bridge processes
-  keep inherited OS CPU placement. Live callback and live helper CPU placement
-  follows **Hybrid CPU scheduling** below (ADR-0120).
-- **Bridges.** `host::setBridgeAudioPolicy` carries the applied background
-  policy to bridged instances while the engine runs (normal otherwise), and
-  `host::setLiveBridgeAudioPolicy` the callback's policy for live calls
-  (ADR-0081): each bridge audio thread takes the class each command asks
-  for (§5). `engine.status.bridge_threads_refused` lists the isolated FX
-  whose bridge thread was refused it.
-- **Reporting.** `Engine::scheduling()` records each class's applied policy and
-  `CpuPlacement` (`placement`) at start (`None` for a class without threads,
-  and for all while stopped, with `placement` at `System` and zero).
-  `engine.start` and `engine.status` report `scheduling` (`callback`, `live`,
-  `renderer` and `background` objects, each with `policy`: `none`, `normal`,
-  `fifo`, `rr`, `high` and `priority`: 0..99) and `cpu_placement` (`method`:
-  `system`, `hybrid`, `ideal` or `workgroup`, and `preferred_live_helpers`,
-  excluding the callback).
-
-**Thread names.** Every audio thread the host creates names itself when it
-starts (`nameThread`, core-base `supple/base/thread.h`; Linux keeps 15 bytes),
-so `ps -L`, `top -H`, debuggers and profilers tell them apart. The names carry
-the role, never the product: `audio-render` (renderer), `audio-bg-N`
-(background/offline pool helper N, from 1), `audio-live-N` (live helper N),
-`audio-bridge` (a bridge process's per-instance audio thread), `audio-dummy`
-(the dummy backend's thread), `audio-recorder` (recording writer),
-`audio-offline` (offline render thread, engine and sandbox) and `audio-paced`
-(the benchmark's paced device). The JACK callback thread belongs to the JACK
-library (PipeWire's `data-loop.N`) and keeps its name. `pw-top` lists graph
-nodes, not threads; it shows the JACK client name.
-
-**Live pool (ADR-0024, ADR-0114).** `LiveWorkers` shares the graph and
-ready-queue representation separately from the blocking background executor. Each
-segment publishes immutable transport, device inputs and frontier buffers, opens
-the job, advances selected helpers' private 32-bit sequences and calls
-`rt::wake` (`FUTEX_WAKE_PRIVATE` under the scoped RTSan exception). Idle helpers
-use `rt::wait`, rechecking the acquire-loaded word after spurious wakes or
-`EINTR`. Both require a live, naturally aligned lock-free 32-bit atomic and one
-waiter per word. C++ atomics publish the job.
-
-Plain job fields (graph, function, context, claimed target, parallel end, chosen
-width and bridge deadline) are published while closed after the previous join
-excludes all readers. Opening uses a `seq_cst` store. A waking helper increments
-`active` (`seq_cst`), then checks `open` (`seq_cst`) and `index < width` so
-stale wakes from wider jobs do not enter narrower ones. Only then may it read
-job fields and help. It decrements `active` with release after all accesses.
-
-`TaskGraph::build()` computes `serialFrom`: tasks `[serialFrom, size())` form
-the strictly sequential suffix where each task depends on every earlier task
-(such as summing busses and the master chain, `0` for a chain, `size()` when
-none exists). `LiveWorkers::run` publishes only the parallel prefix
-`[0, serialFrom)` and records the ready-queue head count where every prefix task
-is claimed. An idle helper that observes all prefix tasks claimed leaves the job
-immediately and decrements `active`. Only the callback waits until all prefix
-tasks finish, closes `open` (`seq_cst`), runs the serial tail
-`[serialFrom, size())` itself while helpers depart, and then spins on `active`
-(`seq_cst`) until zero.
-
-While prefix tasks remain unclaimed, the callback spins with CPU relax and
-helpers spin except while a bridged call blocks past its spin under the live
-deadline (ADR-0085): an idle helper sets its parked bit, fences, rechecks the
-blocked count and parks on its futex word. A blocked call's end (decrement,
-fence, read bits) wakes every parked helper, and a push wakes up to the number
-pushed, best effort. In-process jobs never park. No helper touches job state
-after acknowledging departure. Only after join may the callback publish outputs,
-record, reset, relocate, adopt a plan or acknowledge a generation. There is no
-late-output discard, timeout or rerun, and a processing error still joins all
-work. Summation order and numeric policy (§2.4) match offline processing, and
-helpers inherit the callback's bridge deadline (ADR-0081).
-
-Maximum participation is `min(helpers, parallelism - 1)` capped by usable CPUs
-minus one, and chains run directly on the callback. Explicit worker counts use
-that full capped width. Under Automatic (`workers < 0`), `LiveDemand` adapts
-helper width from static prefix cost and observed callback timing: plan
-compilation weights `[0, serialFrom)` by 1 per task, 1 per stage or rack module
-and 28 extra per runnable instrument, seeding `weight / 160` helpers, with a
-floor of `min(cap, max(0, min(parallelism, bridgedTasks) - 1))` to overlap
-bridged waits (ADR-0085). Graph shape changes scale the level proportionally by
-weight ratio, clamp between floor and cap (at least the seed) and reset window
-counters. Over 128-callback windows (growing after at least 16 callbacks), more
-than one callback above 28% of period (elevated helpers) or 40% (normal helpers)
-adds one helper up to cap, doubling quiet hold up to 64 windows on immediate
-rebound. After `hold` (initially 4) consecutive windows with at most one
-callback above 15% of period, one helper is removed down to the floor. With
-Linux `hybrid` placement (`fastHelpers_ = preferred_live_helpers`, ADR-0120),
-growing past `fastHelpers_` requires sustained pressure: 17 high callbacks
-above 28% in 128 (`high_ > 128 / 8`) or 3 full budget overruns
-(`elapsedNs > budgetNs`), earliest after 16 callbacks. Retirement above
-`fastHelpers_` uses the 28% elevated threshold across `hold` quiet windows.
-When a wide graph settles below its initial estimate, learned reductions
-survive small edits by capping the fresh seed at `fastHelpers_`, while
-proportional weight carry scales up on large cost increases and cold heavy or
-saturated graphs seed in full. With macOS `workgroup` placement, the automatic
-ceiling is clamped to `clamp(preferred_live_helpers, floor, cap)`, so the
-blocking bridged floor takes precedence. Explicit worker counts retain full
-capped concurrency on all platforms.
-
-On transport resets (`Engine::Impl::resetOwned`), when a callback executor (`Callback`
-or `Live`) owns 16 or more instances, its graph has `parallelism > 1` and the
-live pool has helpers, in-process `reset()` calls run across the callback and
-live helpers under the same graph and helper policy. Bridged resets stay
-sequential on the callback under its bridge deadline. The renderer resets on its
-own thread.
-
-`Backend::liveThreadCapacity()` and `prepareLiveThread(native_handle)` run on
-main after backend start, before publishing the pool to callbacks. Unknown
-backends refuse setup by default, and normal or dummy backends accept normal
-helpers. JACK reads the callback thread's policy, priority and allowed CPU set
-through its optional client-thread API and pthread queries, capping live
-capacity to common CPUs minus one. `SCHED_FIFO`/`RR` callbacks require
-`SCHED_FIFO` or `RR` helpers at the same priority (trying
-`jack_acquire_real_time_scheduling`, then `SCHED_FIFO` within
-`RLIMIT_RTPRIO`, and verifying the result). Non-RT JACK uses normal helpers.
-Failed setup disables the pool and warns. System config stays untouched, and
-external affinity changes need an engine restart. The backend
-stops before helpers are destroyed. `engine.start` and `engine.status` report
-enabled capacity (`live_helpers`), `cpu_placement` and `warnings` (zero,
-`system` and empty when stopped, with optional process-control failures still
-reported). Automatic enables adaptive live processing, and Limit 1 disables
-helpers on next start.
-
-**Hybrid CPU scheduling (ADR-0120).** After setting live helper priorities and
-before publishing `LiveWorkers` to callbacks, `Engine::Impl::publishLiveWorkers`
-calls `Backend::placeLiveThreads(const LiveThreads&)` on the control thread
-when `hybridScheduling` is enabled and `backend.ownsThread()` is true. GUI
-threads, the anticipative renderer and background pool, offline renders,
-device drivers and bridge processes always remain under OS placement, and no
-system configuration is modified.
-
-On Linux JACK (`JackPlacement`), placement runs only when the callback runs
-real-time (`SCHED_FIFO` or `SCHED_RR`), the thread observed in the first
-callback matches `jack_client_thread_id`, the control thread, callback thread
-and every live helper have unrestricted affinity masks matching
-`/sys/devices/system/cpu/online`, and helper count is strictly below the online
-CPU count. Sysfs discovery requires symmetric `topology/core_cpus_list` groups,
-uniform class per physical core and at least two fast physical cores
-(`P >= 2`), read from disjoint `cpu_core` and `cpu_atom` PMU lists covering
-all online CPUs or from `cpu_capacity` with exactly two well-separated levels
-(`low * 8 <= high * 7`). One logical sibling per fast core forms `first`,
-shared by the callback and the first `min(helpers, P - 1)` live helpers in
-wake order (`method: "hybrid"`, `preferred_live_helpers = min(helpers, P - 1)`).
-Extra live helpers share `extra` (the remaining online CPUs, including
-efficient cores and unused SMT siblings). Helper masks are written first and
-the borrowed callback mask last, with every `pthread_setaffinity_np` write
-verified by `pthread_getaffinity_np` readback. Any refusal or mismatch rolls
-back all written masks to `online` with readback verification. Clean rollback
-leaves `system` placement. Failed rollback returns `engine.cpu_placement`,
-records a start warning and discards the unpublished live pool so callbacks run
-serially. On `JackBackend::stop()`, `JackPlacement::restore` restores the
-borrowed callback thread's saved mask only when `jack_client_thread_id` still
-matches that thread and its current mask equals the applied mask. macOS and
-Windows placement are defined under **Native device backend** below.
-
-### 2.3 The RT cycle
-
-1. Pick up a new plan if published (acknowledge epoch).
-2. Drain the model→RT command queue (transport, param events, meters on/off).
-3. Read hardware inputs into HwInput buffers; feed record rings (and, for
-   recorded masters the renderer runs, pull their record rings, ADR-0057).
-4. Pull anticipative outputs from rings; fork/join the live DAG.
-5. Sum into the master, run the master chain (live if anything is live, else
-   the master is anticipative too and the RT thread only copies its ring
-   output).
-6. Write hardware outputs; publish meters (lossy rings) and state deltas
-   (coalescing slots).
-
-When driving a manual dummy backend, wait for `Engine::awaitPlan()` after
-publishing a plan before counting its output-settling callbacks. This wait
-ends after the renderer has adopted the plan and queued it for the callback.
-`awaitRendered()` waits for audio in the transport epoch, not for the latest
-plan. While stopped it can return immediately. A renderer waiting for
-space counts as full only until the next wake. In particular, when a
-longer device period raises the horizon, the renderer must see the new
-horizon before its wait for space can end `awaitRendered()` early.
-A renderer holding for its
-leave (round 209) counts as rendered only until the callback enters an epoch
-after the renderer decided to hold: that entry records the end it waits for,
-so the wait lasts until the renderer has looked again, settled and rendered
-or held anew (round 219 F3; taking the older hold for full, a test played its
-pre-roll through and found a launch placed for the play start not yet
-logged). Fast manual callbacks do not
-pace the renderer like a device clock does. Both waits belong on the
-test/model thread. Each is bounded by `awaitSeconds()`, 10 s unless a call
-passes its own bound: tests raise it to 60 s, as they do the transport's wait
-(in process with `setAwaitSeconds`, for a binary a test starts with
-`SUPPLE_TEST_TRANSPORT_PATIENT=1`), so a starved renderer thread never fails
-a readiness wait.
-
-**Device outputs (ADR-0056).** The plan lists the masters with a
-`hw_output` (tr_0 plays to 1/2 unless it says otherwise) as output taps.
-Every executor writes all of the device's opened channels: each tap's main
-pair into its channels (one channel: (L+R)/2), the first tap of a channel
-copied and later ones added, every other channel silent; taps beyond the
-device's channels are skipped and `engine.load` adds a warning naming them.
-The anticipative root ring carries every device channel; frontier rings stay
-stereo. Output masters are live whenever anything is live. The main master
-and every output master are latency anchors: `outputLatency` is the largest
-of their `latIn + latChain`, and each anchor's `timelineShift` is
-`outputLatency − latChain`, so all of them reach the device together (with
-only tr_0, its own latency as before). A key route from one output master
-into another's path can pull the first earlier; the plan then warns with the
-sample count. The metronome plays on outputs 1/2. Offline renders of any
-master use that master's own shift and latency, so the device output of each
-master equals its offline render at `outputLatency`.
-
-**Device transport smoothing (ADR-0116).** Controlled by
-`EngineOptions::smoothTransport` (default `true`, reset in `Engine::start()`),
-a callback-owned `DeviceSmoother` (`device_smoothing.h`) de-clicks playback
-cuts on up to 64 opened outputs using a 256-segment raised-cosine table built
-off RT and linearly interpolated over `kSeconds = 0.003` s (clamped to
-`[1, 65536]` frames) in 64-frame gain blocks. On a new transport epoch
-(`smoothCut()`) or when valid program frames end (stop, pause, pre-roll,
-anticipation gap, count-in hold), it holds each channel's last delivered finite
-program sample and decays it to silence over 3 ms under whatever plays next;
-the next valid program audio rises from silence over 3 ms across arbitrary
-callback boundaries. On outright silence from a process error or oversize block
-(`smoothDrop()`), decay is cancelled, held samples clear, and only the rise
-arms on subsequent program audio. Nothing is shaped before the first cut after
-`Engine::start()`, nor across loop wraps, plan swaps or continuous playback.
-`compileLiveRegion` sets `Plan::monitoredOutputs` (bits `0..63`) for output
-taps whose master is reached through audio edges or modulation by monitored
-hardware audio/MIDI/notes inputs or armed audio/MIDI-overdub/replace inputs
-(excluding external-sync promotion, master live promotion and `keepLive`).
-Those channels are never shaped; while a fade runs or starts at a cut, the
-smoother unions previous and current masks so removing a monitor at a cut
-cannot replay its held sample. Smoothing runs in every executor (`cycleBody`,
-non-split `anticipativeCycle` and `liveRender`, where `valid` counts
-frontier-delivered frames only, not record-ring gaps) immediately after writing
-device outputs or silence and before metronome clicks, count-in clicks, file
-audition, LTC, non-finite scrub and hardware MIDI lead delay. Tests comparing
-raw program output across seeks/cuts disable fades (`smoothTransport = false`,
-`withoutDeviceFades`), while `test_device_transitions.cpp` and
-`test_realtime_monitoring.cpp` verify the fades, masks, re-priming and interim monitoring directly.
-
-**File audition** (ADR-0094). `Engine::audition(voice)` (main thread) plays
-an `AuditionVoice` (decoded audio at the device's rate; `right` empty: mono)
-from its first sample at the next cycle: the callback adds it to outputs 1/2
-in the engine's cycle (`AuditionOutput`), after `cycleTransport` and before LTC (`runSync`) and the
-hardware MIDI lead's delay, in both executors, stopped, playing or counting
-in. It is outside the plan: no track, master, plug-in, Console 9 stage or
-meter sees it, renders never run the callback and recordings never contain
-it. A new voice or a stop (`audition(nullptr)`) fades what played over 5 ms
-(a third request inside a fade cuts the older fade).
-A stopping engine adds nothing and `Engine::stop` drops the voice. Each
-request is immutable with a serial, published through one atomic pointer;
-the callback stores the smallest serial it may still read (`keep_`: the
-request it took, the voice playing, the one fading) and `service()`
-frees requests below it. `auditionState()` (any thread) gives the playing
-voice's serial (0: none), its frame and the serial last taken; the end of a
-voice notifies the main thread. `AuditionPlayer::play` reads the file's
-start with `audio::readAudioHead` (two channels), up to
-`AppOptions::auditionMaxFrames` (28,800,000) counted at the higher of the
-file's and the device's rates, so neither the decoded file nor the voice is
-longer (about 230 MB of stereo float; ten minutes at 48 kHz, 2.5 at 192 kHz;
-`truncated` when the file is longer), and resamples it to the device's rate on its own worker
-(`LatestJob`: one replaceable request, cancelled by a newer one or
-`stop()`, its result taken in `tick()`), then publishes the voice; a
-device restart before then drops it. `AuditionPlayer::status()` is what the GUI
-reads each frame (`playing` from `audition.play` until the end, `decoding`
-before the first sound). `stop()` runs when the engine halts and when a
-project is replaced.
-
-Audio made in memory plays the same way without a file.
-`prepareAudition(audio, deviceRate, maxFrames, loop = false)` (any thread but the audio
-thread, no engine needed) takes `AudioData` to a `PreparedAudition`: the voice
-(first two channels, the same cap and resampler), the rate it was made for and
-its `AuditionInfo`. It refuses unusable rates, no channels and channels of
-unequal length (`audition.audio`). `AuditionPlayer::play(prepared,
-label)` (main thread) replaces what plays, a file still decoding included, and
-publishes the voice at once (never `decoding`); `label` stands as `path` in
-the info and in `AuditionPlayer::status()`. It is refused with `engine.stopped`, or
-with `audition.rate` when the device no longer runs at the prepared rate; a
-refusal leaves what plays alone. `audition.stop`, the voice's end, the engine
-halting and a project replaced end it as they do a file.
-
-A music preview can supply an `AuditionInfo::scoreBeatAt` display clock.
-Only the model thread consults it. The audio callback still sees just a
-voice. `audition.get` adds `score_beat` while the cursor is on the
-source. A mix can ask `OfflineSettings::songClock` for just block starts
-with `blockClockOnly`, interpolating between them for display. Probes and
-captures keep the more precise clock that resolves bends within a block.
-
-With `loop` the voice (`AuditionVoice::loop`; files never set it) has no end:
-the callback plays its first frame right after its last, at any frame of a
-cycle and as often as a cycle needs, until one of the others above ends it.
-Nothing is crossfaded at the wrap, and the 5 ms fade of a stop or a
-replacement wraps too. A replacement starts at its first frame.
-`AuditionPlayer::status()` gives `position` and `seconds` within one pass; the main
-thread is not notified of a wrap. A pass is the voice's whole frames at the
-device's rate, so audio at another rate loops within half a device frame of
-its own length, and the resampler, which takes silence beyond both ends, can
-leave a short dip at the wrap: audio at the device's rate loops exactly.
-Audio longer than the cap, or already `truncated`, is refused
-(`audition.loop`), since only its start would repeat.
-
-**Meters**. Per strip, the peak and the mean square of the strip's signal
-**after the fader and after the pan law, before the Console 9 encode**
-(`sum × pan matrix × faderGain` — what a user expects at unity: a −6 dBFS
-item at 0 dB reads its own peak times its strip's pan law at its position,
-which is unity at the centre under the default 0 dB law, ADR-0066)
-since the reader's last call; a master has no encode and measures its output,
-the signal the device is given. Two SPSC rings of `MeterEntry` carry the
-numbers, one per producer: the renderer thread publishes what it renders ahead
-(after the block, collected from its nodes, never from worker tasks), the audio
-callback publishes what it plays — the live nodes, or the whole graph when
-anticipation is off. An entry is **heard** once the callback's play position in
-that epoch has passed the end of the block it covers, minus the device's
-reported output latency; entries of an older epoch (a seek or a pause bumped
-it) are dropped, and while the transport is stopped everything already
-processed counts as heard (monitored input). `EngineApp::meters()` drains the
-rings and returns one reading per strip of the newest plan — zeros for a strip
-with no heard audio; decay and peak hold belong to the GUI. Each entry carries
-its slot generation from the publishing plan; entries from a retired allocation
-cannot contaminate a newer track even when loads outrun plan adoption.
-A full ring drops
-the entry and counts it (`engine.status.meter_drops`, per producer). Offline
-renders do not meter at all (no bank: zero cost), and the publishers never
-touch the signal, so renders stay bit-identical.
-
-**Callback deadlines, oversize guards and output scrub (ADR-0114).** Both
-callback executors (`Callback` and split `Live`) silence callbacks longer than
-the plan block size, hold timeline position and count `deadline.oversize`
-separately from `process_errors`. After audition and LTC output and before the
-hardware MIDI lead delay, a branch-free pass replaces NaN or infinite samples on
-opened device outputs with `0.0f` and adds replacements to
-`deadline.nonfinite_samples`. Finite values pass untouched without clipping.
-`EngineApp::deviceReadout().deadline` and `engine.status.deadline` (reset at
-`Engine::start()`, zero while stopped) time every nonzero-frame callback quantum
-(including MIDI lead delay and wakes) against its `frames / sampleRate` budget
-in a single-writer histogram. Buckets round load up to the next whole percent
-and saturate at 200% (`p99_load` of `2.0` means 200% or more). Counts and
-nearest-rank `p99_load` come from one copy of the buckets, alongside `quanta`,
-`over_budget`, `max_us`, `oversize` and `nonfinite_samples`. Over-budget
-counts stay independent from device and bridge `xruns`.
-
-Everything in this cycle is `SUPPLE_RT` and runs under rtsan in the `rtsan`
-preset's engine tests (with the dummy backend). Step 1 is the executor's
-adoption (§1.6), and a new transport epoch its epoch leave and transition
-(§2.5).
-
-### 2.4 Floating-point environment and first touch (ADR-0025)
-
-During the initial platform port (ADR-0034), the engine remains gated on
-macOS and Windows. `DenormalGuard` currently saves/restores SSE2 MXCSR;
-its state is unused on ARM64 until the floating-point environment port step.
-Portable DSP tests do not establish ARM64 RT/offline environment equivalence.
-
-`detail::processNode` scopes `dsp::DenormalGuard` around each node: its
-input sums, delays, Console 9 stages, faders, oversampling, meters and every
-in-process plug-in `process()` run with FTZ and DAZ added to the executing
-thread's MXCSR, which is restored when the node returns. Every executor runs
-nodes only through `processNode`: the device callback (serial or with live
-helpers), the live helpers, the anticipative renderer, background workers and
-offline renders. Each node therefore computes under the same environment in
-real time and offline, whatever thread runs it, and the device callback's
-thread (owned by JACK/PipeWire) leaves every node with its own MXCSR. A
-plug-in that changes MXCSR in `process()` affects at most the rest of its node.
-The bridge applies the same flags around each bridged `process()` (§5), the
-offline stem decoder around its decode (§3), and the plug-in sandbox around
-each render block.
-
-Plug-in lifecycle calls (`start/stop_processing`, `reset`, parameter flush
-outside `process()`), transport computation, copies, the metronome and
-offline post-processing (normalization, limiter, dither, encoding) keep the
-thread's environment in every executor. A value that underflows inside a node
-becomes zero; normal-range results are unchanged. The guard uses SSE2 FTZ/DAZ on x86 and FPCR FZ on arm64 (ADR-0035);
-other architectures keep their default environment. The full control register is
-restored, including when a plug-in changes it. Cross-platform render bit identity
-is not required; per-platform executor equivalence remains required.
-
-Audio sample buffers (node and stage buffers, delays, the render-ahead and
-frontier rings) are zero-filled on the main thread when a plan or ring is
-built, which commits their pages before any callback uses them. A recycled
-ring (§1.6) is not zero-filled again; its pages were committed when it was
-first built. Owned audio
-threads (live helpers, background workers, including an offline render's, the
-renderer and the bridge's audio threads) call `rt::prefaultStack()` once
-before their first job: it touches the 128 KiB of stack below the caller and
-does nothing when less than 512 KiB remains. The device callback's thread is
-not ours and is left alone. Reserved event and voice capacity is committed on
-first use, and no plug-in code runs early to warm it.
-
-### 2.5 Executors, their state and lifecycle (ADR-0107)
-
-**Executors.** `Engine` (`realtime.h`) is one engine from `start()` to
-`stop()`; its state and threads are `Engine::Impl` (`engine_impl.h`). It runs
-a plan through one of three executors, `enum class Executor`: `Callback` (anticipation off: every node,
-on the device thread and its live helpers), `Renderer` (anticipative: the
-rendered nodes, on `audio-render` and the background pool) and `Live` (a
-split plan's live region, on the device thread). The mode is fixed at
-construction: an engine uses `Callback` alone, or `Renderer` and `Live`.
-The values that name an executor are typed, in `executors.h`, which the
-engine, the launch queue and the plan code share:
-
-- `NodeClass` (`All = -1`, `Rendered = 0`, `Live = 1`; `nodeClass(Executor)`
-  maps `Callback`, `Renderer`, `Live` to them in order): the nodes an
-  executor runs, taken by the plan's carries, locates and rate windows
-  (`carryMix`, `carryRateSources`, `syncMix`, `wrapTo`,
-  `prepareRateWindow`, …) and by `LaunchQueue` (`switchesAt`, `leave`,
-  `ackReturns`).
-- `ExecutorMask` (`kRendererBit` 1, `kLiveBit` 2, `kBothBits` 3, the
-  in-callback executor): the executors a launch slot is done for, requires
-  or has left (`LaunchSlot::{done, required, left}`, each an
-  `AtomicExecutorMask`, one lock-free atomic byte), and the `mine` of
-  `LaunchQueue::leave`.
-- `Side` (`Renderer = 0`, `Callback = 1`) and `PerSide<T>`: the two sides of
-  the launch exchange, the renderer and the device callback (either of its
-  executors), indexing `LaunchQueue`'s horizons, last passes, ack rings and
-  ack drop rings.
-
-`static_assert`s pin the integers these held before the types, which the
-shared atomics keep.
-
-**State by owning thread.** Each `Engine::Impl` data member sits in the group of
-the thread that may touch it, or in `Shared` under the protocol by which two
-threads do:
-
-- `StartConstants` (`start_`): written by `start()` before the backend runs
-  and cleared by `stop()` once it has stopped, read only in between (device
-  channels and rate, MIDI source, ring room and main-thread horizon copy, the
-  ring, both worker pools, the hardware MIDI runtime, the granted config,
-  options).
-- `ControlState` (`control_`): the main thread's (commands, `load()`,
-  `service()`, `start()`, `stop()`): plans and pools, the latest session and
-  compile, warnings, write holds, rate preparation, the launcher
-  (`LaunchControl`, below), recording bookkeeping, sync runtimes, the
-  `*Seen_` values `service()` compares.
-- `ExecutorState` ×3 (`exec_`, by `Executor`) holds each executor's plan, the
-  instances it processes (the list's address is its owner tag on instances and
-  rack modules), position, stream, epoch start, seek sequence seen
-  (`seekSeen_`), loop, `playing_` and the live region's `ready_`/`entered_`.
-  `exec(Callback)` and `exec(Live)` belong to the device thread, and
-  `exec(Renderer)` belongs to the renderer, so no member's owner depends on the
-  mode.
-- `CallbackState` (`callback_`) holds device-thread state beyond its executors,
-  including its retained `TransportSnapshot` (`xport_`), the epoch it plays
-  (`rtEpoch_`) and its loop (`loopC_`) shared by its two executors,
-  `rtOffset_`, `rtPrimed_`, `rtReprime_`, `smoother_`, `classBase_`, sync
-  runtime and device frame, count-in progress and `deviceMidi_`.
-- `RenderLoop` (`realtime_renderer.cpp`): the renderer thread's loop, on its
-  own stack; `run()` is one pass after another.
-- `Shared` (`shared_`): one struct per protocol, its writers and readers in
-  its comment: `xport` (the transport seqlock covering epoch, seek, loop,
-  `wantPlaying_` and `count`'s count-in fields), `handoff` (plan handoff and
-  generations), `rendered` (renderer progress, wakes, live horizon and device
-  period), `played` (callback progress and the reported position), `launch`
-  (`LaunchQueue`), `outputs`, `counters`, `sync`, `count`, `rate`,
-  `recording`, `shutdown`, and the test hooks an executor reads.
-- `AuditionOutput`, `Metronome` and `PluginOutputQueue` each hold both sides
-  of their own exchange between the main thread and the callback.
-
-**The launcher's classes.** `LaunchControl` (`launch_control.h`) is the main
-thread's part: it places a launch (`LaunchPlacer`), publishes it, logs what
-was applied (`LaunchLog`) and captures performances (`LaunchCapturer`).
-`LaunchQueue` (`launch_queue.h`) is what it shares with the executors: the
-slots, the acks, each epoch's heard end and `LaunchFaults`, the counts of what
-should not happen. `PlaybackView` is what these see of the engine: the plan
-and session in force, the transport and how far it was heard.
-
-In Debug builds without RealtimeSanitizer (`SUPPLE_ENGINE_OWNER_CHECKS`)
-engine code reaches `ControlState`, `CallbackState` and the
-`ExecutorState`s through `control()`, `callback()` and `exec()`, which abort,
-naming the group, when the calling thread does not own it: `ControlState` on an executor's thread (one inside `cycle()`, or the
-renderer); the device thread's groups on another thread while a backend may
-call `cycle()`; the renderer's on another thread while the renderer runs. A
-test hook that acts as the main thread during a cycle runs with the cycle's
-claim lifted. Release and rtsan builds compile the checks out (the accessors
-are plain member reads); `EngineTestAccess` reads members unchecked.
-
-**Transport snapshots.** The main thread publishes the epoch, seek, loop,
-play request and count-in together under `xportSeq_`. Its value is odd during
-a write. Starting playback publishes the request after placing any armed
-capture. A seek, loop change or pause ends the current capture and starts a
-new epoch. A pause also publishes a zero-length count with a new `countSeq`,
-so even a pause followed by play between callbacks cancels a pending count.
-
-The callback checks the sequence once at entry. On a change it tries up to
-four times to read the whole `TransportSnapshot`. If a write is still in
-progress it uses the last complete snapshot for the whole callback, including
-both parts of a block split at the end of a count-in. The renderer tries up
-to 64 times per read. It retries on a later pass if the first read fails.
-`relocate()` returns the snapshot of the epoch it entered. If it cannot
-enter the requested epoch, the renderer keeps its previous play state.
-
-**One lifecycle.** The executors share three operations.
-
-- **Adopt** a plan through `Engine::Impl::adopt` (`adoptSwap`, `adoptSettle`), §1.6.
-- **Leave an epoch** through `Engine::Impl::leaveEpoch` on a seek, pause or loop
-  change. (a) The caller supplies the heard end of the previous epoch, using
-  the in-callback executor's own stream, the live region's `playedStream`, or
-  the renderer's `relocate()`, whose bounded wait for the callback (§2.1,
-  ADR-0028, unbounded under `EngineTestAccess`'s patient relocate so a missed
-  wake hangs a threaded test instead of timing out) stays outside real-time
-  code and leaves the launches pending on expiry
-  (`LaunchQueue::leavePending`). (b) The launches of the epoch are left
-  (`LaunchQueue::leave`): the device thread writes their verdicts and
-  publishes the end, and each executor takes back what it applied to its
-  `NodeClass` unheard and marks the slots with its `ExecutorMask`. (c)
-  Relocation moves `Callback` and
-  `Renderer` to the seek sample or heard position with `locateOwn` (which runs
-  `locateClass` with `restartConsole = true`) and `resetOwned`. The live region
-  defers relocation and reset to `liveRender` once the renderer has placed the
-  epoch (`epochDone_ >= rtEpoch_`). While a non-continuous seek or pause awaits
-  placement (`!entered_`), `adoptSettle` locates non-continuous live nodes at
-  the old position and `liveRender` processes monitored inputs as on a stopped
-  transport (holding position with playback, capture and clicks idle), while an
-  exact continuous handoff (`entered_`) still outputs silence until placed to
-  preserve renderer state (ADR-0116). (d) Publication records the entered epoch
-  in `epochDone_`/`epochStart_` (renderer), `rtEpoch_`/`rtPosEpoch_`
-  (in-callback), or `rtEpoch_`/`rtEpochSeen_` (live). `LeaveArgs` names the
-  per-executor flags (`mask`, `side`, `judges`, `defersRelocation`).
-- **Start or stop** through `Engine::Impl::transition` on the in-callback executor
-  and renderer. On pause, `leaveEpoch` resets the processors once. The stop
-  transition only clears `playing_`, even if a pending rate plan delays that
-  transition to a later pass. A count-in that interrupts playback within the
-  same epoch requires its own reset in `cycleBody`. On start, `transition`
-  locates and resets the non-live nodes (`Rendered` on the callback, `All`
-  on the renderer). It clears voices, held notes and pending releases so
-  playback starts like an offline render. The live region keeps monitoring
-  through a start and resets in `liveRender` when the pause epoch is placed.
-
-In every executor the leave's bookkeeping precedes the relocation, and the transition follows both. The threaded
-characterization tests (`test_realtime_threaded.cpp`: a threaded dummy
-device, every executor, no wall-clock verdicts) pin adoption, seeks, pauses
-and play starts, one reset per pause for every executor among them.
-
-## 3. Offline rendering
-
-- Runs a **separate plan instance** with its **own plugin instances**
-  (created from the version's state/patches), so rendering never disturbs
-  playback and A/B renders of two branches can run side by side.
-  A render restarts the rack modules it takes from its pool and ends their
-  notes, as a locate does, so renders that share a pool each play as from
-  a fresh one (they once kept a Mod Out's last value from the render
-  before up to its first grid point).
-- **Bridged plug-ins (ADR-0090).** Once it has made its instances, a
-  render gives each bridged one a call deadline of its own,
-  `OfflineSettings::bridgeDeadlineMs` (`kOfflineBridgeDeadlineMs`, 60 s;
-  lifecycle commands 5/2 of it plus 2 s), in place of the live paths'
-  process-wide 2 s, and restores that when it returns, whatever it
-  returns. Its control requests (activation, the readouts below) get at
-  least the lifecycle value. An instance that fails while the render runs
-  (starting, processing or stopping: missed deadline, crash, exit) stops
-  the block loop and fails the render with `engine.fx_failed`: message
-  naming the plug-in, its fx id and the reason (and any others that
-  failed with it), path `/fx/<id>`, a hint to render again or bypass or
-  replace the FX. No caller then has audio to write. An instance already
-  failed when the render begins keeps its behaviour: a restart failure or quarantined processor is
-  a warned, compensated pass-through; a failed bridged instance refuses to
-  start (`engine.start_failed`).
-- **Process faults and non-finite audio offline (ADR-0112).** Offline renders
-  run with `self == nullptr` and never quarantine a plug-in or substitute
-  compensated dry audio on a plug-in fault: `ProcessResult::Fault`, `Skipped`,
-  or non-finite main/aux plug-in output from `ProcessResult::Ok` returns
-  `StageRun::Failed`, halts the block loop, writes no output and fails
-  `renderOffline` with `engine.process_error` (bridge death during the render
-  still fails with `engine.fx_failed`, and cancellation still returns
-  `job.cancelled`). Pre-stage input scrubbing, oversampling `narrowFinite`
-  conversion and wet/dry mix scrubbing still zero invalid samples offline
-  without blaming the plug-in or failing the render.
-- **Stop and cancel.** The block loop checks `OfflineSettings::cancelFlag`
-  and `stopToken` between blocks. From the same point as the deadline, a
-  watch thread also checks them every 10 ms while the render has bridged
-  instances; on either it kills the render's own bridges
-  (`host::Instance::abandonBridge`), so a render waiting in a bridged call
-  (activation, reset, flush, start, a block, stop, a readout) returns at
-  once. Every caller gives a render its own instance pool, so no other
-  user shares those bridges. A render stopped or cancelled either way
-  returns `job.cancelled`, ahead of any failure of the instances it killed:
-  a render with a failure first ends the watch (a call ended by its kill can
-  return before the watch has recorded the kill), and a stop or cancel asked
-  for by the time the outcome is decided is the outcome.
-  `setRenderWatchTestHooks` (internal `src/render_watch.h`, tests only, set
-  while no render runs) holds the watch after its kills until the render
-  ends it, which orders that race the same way every time.
-  Instance creation, before that point, keeps its control-plane timeouts
-  (20 s for `Create`).
-- Once a render has succeeded, each plugin's read-only parameters (meters,
-  readouts) are read from its instance (`OfflineResult::meters`, by FX id);
-  a failed or cancelled render reads none. A `render.mix` keeps them on the
-  main thread for `fx.meters {from: "render"}` until the next one. Other
-  renders keep none.
-- Fixed block size (default 512; setting), no anticipative split, all nodes
-  in topological order, optionally parallel across independent nodes —
-  results must be **bit-identical for any worker count** (fixed summation
-  order, §1.2) and across repeated runs (acceptance test).
-- Real-time/offline match: for sessions of stock plugins (block-size
-  invariant by their own acceptance tests), a real-time capture through the
-  dummy backend at any device block size nulls against the offline render to
-  −120 dBFS (acceptance test). Third-party plugins that are not block-size
-  invariant are documented exceptions.
-- Render jobs (`render.*`): mix, stems (per track post-fader through the
-  master-less path, or through master using an exclusive solo — option), regions,
-  the render matrix, selected items; file naming per session-model §7.3; a job
-  queue; results reported as files + analysis summaries. `render.mix`,
-  `render.stems`, `render.regions` and `render.dry-run` share one
-  implementation and one argument set (ADR-0055).
-- **A job that stops early** (`render.mix`, `render.stems`,
-  `render.regions` and `render.queue.run` with `job: true`) keeps the files
-  it has written, and its snapshot lists them in `result` beside `error`
-  (failed) or alone (cancelled): `files` holds the entry of every task it
-  finished, as a finished job's `files` does (path, outputs, render id,
-  …; across all queued renders for `render.queue.run`), and
-  `unfinished_task_files` the paths a task that did not finish had already
-  written (an output or a loudness report before a later one failed). With
-  nothing written there is no `result`. A call without `job` returns only
-  the error.
-- **Settings** (ADR-0055, session-model §1.10). Every member of
-  `project.render` is also a command argument of the same name. The legacy
-  arguments `format`, `bit_depth` and `secondary` remain:
-  - `format` and `bit_depth` override `outputs[0]`'s members.
-  - `secondary` replaces `outputs[1]`, or with `"none"` removes it.
-  - Giving `outputs` together with any of them is `render.args`.
-
-  A field resolves from the arguments, then `project.render`, then the user
-  default, then the built-in default. Object fields are replaced whole.
-  Arguments are never written back to the project. Contradictory settings
-  are reported as `render.args` with the offending path and a hint:
-  - `seamless_loop` without a tail, or with `trim`, or with `handles_s` on
-    regions
-  - `scope: master` on stems together with a ceiling
-  - a bit depth or sample rate the output's format does not support
-    (32 bits outside WAV, a bit depth on MP3 or Vorbis, an MP3 rate other
-    than the MPEG rates 8000–48000, Vorbis above 192 kHz)
-
-  Settings that only some sources use are no contradiction elsewhere, so
-  File → Mix still works when the dialog was set up for stems: `handles_s`
-  and `matrix` apply to regions, `stems` and `scope: master` to stems (any
-  other file normalizes on its own; the mix is the master), and
-  `channels: "track"` gives each file its source's own width (a 1-channel
-  track's stem is mono; the mix and regions are stereo). The error's message
-  says when the offending member came from the project or the user default.
-- **Chain**, in this order, per file:
-  1. Offline render of the range plus the tail, at the project rate.
-  2. Seamless-loop fold: the tail's samples are summed onto the start,
-     wrapping again if the tail is longer than the range.
-  3. Resample to `sample_rate` (the audio-file polyphase resampler).
-  4. Mono fold, (L+R)/2.
-  5. Normalization: measure with core-analysis, then one gain, clamped to
-     ≤ 0 dB with `only_reduce`. With `scope: master`, the gain comes from a
-     master-mix render of the same range through steps 1–4.
-  6. True-peak limit (look-ahead gain envelope, 5 ms attack, 50 ms release,
-     4× or 2× oversampled detection, then a final trim), whenever
-     `limit_true_peak_db` is set.
-  7. Trim of silence at either end.
-  8. For each output:
-     - resample to the output's own rate;
-     - quantize with seeded dither (`tpdf`, or `shaped`: TPDF with fixed
-       error-feedback noise shaping) at 16 or 24 bits;
-     - encode: WAV (PCM or float, RF64 beyond 4 GiB), AIFF, FLAC (the
-       original audio-file encoders, which quantize alike), MP3 (LAME 3.100
-       in `libs/audio-codecs`, joint stereo, algorithm quality 2, with a
-       LAME/Xing header for gapless playback) or Ogg Vorbis (libvorbis
-       1.3.7, its stream serial number taken from the output's seed).
-
-  Metadata goes where each format holds it: WAV a LIST INFO chunk, `bext`
-  and cue points with labels (a region as labelled text with its length);
-  AIFF NAME, AUTH, ANNO and MARK chunks; FLAC and Vorbis comments and a
-  front-cover PICTURE (Vorbis: METADATA_BLOCK_PICTURE); MP3 an ID3v2.3 tag
-  (TIT2, TPE1, TALB, TRCK, TYER, TCON, COMM, TSRC, TSSE and APIC). The
-  software field (ISFT, ENCODER, TSSE) and the bext originator are the
-  product name. RF64 files carry no metadata chunks. The bext time reference
-  is the file's start on the timeline in samples at the output's rate; its
-  loudness fields are measured on the file's audio; its origination date is
-  `metadata.date` when it is a full date, otherwise empty; nothing reads the
-  clock. Shaped dither feeds the quantization error back through the fixed
-  three-tap filter (1.623, −0.982, 0.109) before the TPDF dither.
-
-  Each output gets its own dither seed derived from the project seed and its
-  index. No step reads the wall clock, and the same session and settings
-  give byte-identical files.
-- **Checks.** When `normalize` targets a LUFS mode or `limit_true_peak_db` is
-  set, each output is measured as written, with MP3 decoded through dr_mp3
-  and Vorbis through vorbisfile. Its entry carries `checks: {loudness?:
-  {mode, target, measured, ok}, true_peak?: {ceiling, measured, ok}}`.
-  - Loudness passes within ±1 LU of the target, or at or below target + 1 LU
-    with `only_reduce`.
-  - True peak passes at or below the ceiling + 0.1 dB, allowing for lossy
-    coding.
-  - `report: true` writes `<file>.loudness.txt` beside each output, with no
-    timestamps. It lists:
-    - integrated loudness, LRA and max short-term and momentary loudness;
-    - true and sample peak;
-    - duration, format and the checks.
-- **Results.** Each file entry has:
-  - `path`: the first output;
-  - `secondary_path`: the second output, if any;
-  - `outputs`: `[{path, format, bit_depth?, sample_rate, checks?}]`;
-  - `branch` and `version`;
-  - `start_beat` and `seconds`, after any trim;
-  - `analysis` and `warnings`;
-  - `bars: [{bar, time_s, meter?}]` and `markers: [{id, name, bar, beat,
-    time_s}]` (ADR-0105): every bar line and marker inside the file, in
-    seconds from its first sample (before any trim), counted in the
-    session's tempo and meter map; `meter` ("3/4") on the first bar and
-    wherever it changes, `beat` 1-based within the bar. At most 1000 bars
-    (`bars_truncated: true` past them). With an active playrate envelope the
-    times assume the scalar playrate and `bars_approximate: true` says so.
-
-  *Listening* (ADR-0105). `preview: true` renders one 160 kbps CBR MP3 (the
-  chain above, at its MPEG rate) instead of the settings' outputs, with no
-  metadata or report; it is `render.args` together with `outputs`, `format`,
-  `bit_depth` or `secondary`. `include_audio: true` adds `inline_audio: [{path,
-  mime_type, bytes}]` naming each file's first output, at most 16 MiB and 8
-  files per result; the rest go to `inline_audio_omitted` with a warning
-  `render.inline_audio` (command-bus §4.3: an MCP client receives the named
-  files as audio content). `include_audio` with `job: true` is `render.args`;
-  `render.dry-run` ignores both.
-
-  `skipped: [{track?, region?, reason}]` lists files left out by
-  `skip_silent`, `if_exists: skip` or, for stems with no `tracks` named, a
-  channel that can produce no audio (`reason: "no_audio"`, with a `detail`; a
-  track named in `tracks`, or in `stems.tracks`, is always rendered). That
-  is a channel that has a rack, none of whose Out modules (the only way audio
-  leaves a rack; Mod Out carries control and Notes Out plays an instrument
-  elsewhere) has an audio output cabled into it, and that nothing else feeds: no
-  items, FX, print, children, MIDI input, hardware input or send into it, and
-  no rack Out with audio patched to it (`modulate`'s Modulators channel, whose
-  Out `rack.add` made and nothing is patched to). A cable from a source this
-  build does not know counts as audio. It leaves the file counter alone. `render.dry-run` lists each file with
-  `path` (where `if_exists` sends it), `exists` (its destination is already
-  there), `skip: true` when `if_exists: skip` leaves it out, `seconds` and
-  `outputs: [{path, format}]`; a skipped no-audio channel is `{track, reason,
-  skip: true}`. With no `operation` it plans the settings'
-  `source`. `render.mix` answers with its file's entry at the top level
-  (plus `peak_dbfs`, `render`, `output_latency` and `skipped`), as before.
-  The mix renders the `masters` setting, a file each in that order
-  (ADR-0056; `master` for one call; absent: tr_0 with `{track}` empty, as
-  before); with several, the first file is on top and `files` lists all, and
-  a pattern without `{track}` gets `-{track}`. A listed id that is not a
-  master is `render.masters`.
-  A later output with no `suffix` whose extension repeats an earlier one's
-  is named with its bit depth, bit rate or quality (`mix.16.wav`,
-  `mix.128k.mp3`, `mix.q6.ogg`); two outputs that still collide are
-  refused (`render.path`).
-- **`render.audition`** (Action, a core MCP tool; ADR-0105): a short
-  listening render that is never an edit and leaves no undo step. The range
-  is `start_bar` (1-based, default 1) and `bars` (default: to the end), or
-  `start_beat`/`end_beat`; bars count in the rendered session's own map.
-  `solo: [track ids]` hears only those tracks, in the render's copy of the
-  session (every other solo, VCA solos too, off). It renders the main master
-  as heard: stereo, no normalization, limiting, trim, metadata or report,
-  `tail_s` (default 0) after the range. `preview` (default true) makes a
-  160 kbps MP3, else a 32-bit float WAV; the file is
-  `renders/auditions/<render id>.<ext>`, registered as that render id
-  (`analyze.render`, `analyze.compare`). `include_audio` defaults to true.
-  `branch` or `version` picks the session (as `render.mix`).
-  `before: {version | branch | render}` makes an A/B file: A (the same range
-  and solo rendered from that version or branch, or a render's whole file
-  resampled to the chain rate), `gap_s` (default 0.5) of silence, then B.
-  The result is `{render, path, format, sample_rate, seconds, branch,
-  version, range: {start_bar?, bars?, start_beat, end_beat}, solo?}` plus,
-  alone, `bars`, `markers` and `analysis` (`analyze: summary | full`), or for
-  A/B `a_range_s`, `silence_s`, `b_range_s` (`[from, to]` seconds in the
-  file) and `a`, `b`: `{source, range_s, bars?, markers?, analysis?}` (times
-  in the stitched file; a render file has no map) and, when analyzed,
-  `comparison: {notable, ltas_rms_db, summary}`. A solo track missing from
-  A is warned (`render.audition_solo`), not refused; an unknown one in B is
-  `track.unknown`. MP3 adds encoder delay: exact sample positions need
-  `preview: false`.
-- **Queue.** `render.queue.add` pins the effective settings (with a loop
-  range turned into custom bounds) as well as the version, so a later
-  default, preset or loop does not change what it renders. A branch selector
-  resolves to that branch's head when queued. The queue stores the resulting
-  version in place of the branch name.
-- **Settings commands.**
-  - `render.settings` (query): `{effective, project, default, from: {field:
-    "args"|"project"|"default"|"built-in"}}`; accepts the render arguments as
-    overrides.
-  - `render.preset.list` (query): factory and user presets. A user preset
-    whose file cannot be read is listed in its place as `{name, factory:
-    false, damaged: {code, path}}`, with no `settings`. Its `code` and
-    `path` are what `render.preset.load {name}` answers: the file's own
-    codes (`file.*`, `json.parse.*`, and `schema.*` for a file that is not
-    a preset) at `/args/name` or a top-level member under it
-    (`/args/name/schema`), and a setting's at `/args/name/settings/…`
-    (round 186 F1). A link to nothing is such a file (`file.*`), for load
-    too (round 190 F1). The list itself is not refused for it.
-  - `render.preset.save {name | default: true, settings?}` (action): saves
-    the given settings, or the effective settings, without `stems.tracks`,
-    `matrix` and custom bounds.
-  - `render.preset.load {name}` (edit): replaces `project.render`.
-  - `render.preset.delete {name | default: true}` (action). Factory presets
-    cannot be overwritten or deleted. It never reads the file, so a damaged
-    preset is removed as any other. No file answers `render.preset_unknown`;
-    a file that cannot be removed (a read-only folder, a file in use on
-    Windows) answers `render.preset_write` (round 183).
-
-  Files are `<data>/<slug>/render-presets/<name>.json` (the user default is
-  `default.json`), canonical `supple.render-preset/1.0`. Under `--workdir`
-  they are kept in `<workdir>/render-presets`.
-- `branch.create` accepts `version` (instead of `from`): the new branch starts
-  at that version, which may be in the current branch's history or, for a
-  render of another branch, in that branch's; it takes the ID counters of the
-  branch it starts from.
-- Stems of channels and busses (isolated or through the master) and freeze
-  captures leave every master's own items out; a master's mix, including a
-  stem whose track is a master, keeps them (ADR-0057).
-- A post-fader stem of a channel or buss is decoded outside the graph, under
-  the same floating-point environment as the graph's nodes (§2.4).
-- An isolated stem or a single-track render (`render.stems`, `analyze.track`)
-  keeps the target and what feeds it. It also keeps what modulates
-  any of those: a modulation route into a kept node keeps its source rack,
-  the rack's home channel, and whatever feeds them (ADR-0096). Those are
-  dependencies and are not heard, since the render taps the target. So a
-  stem carries the modulation exactly as the mix does. Routes whose rack or
-  target is not kept are left out.
-- Through-master stems use playback's solo signal-path rules: retain the
-  selected strip, its upstream contributors and its path through parents and
-  ordinary sends to the master. Ignore other pre-existing solos and solo-defeat;
-  preserve explicit mutes. Sidechain keys retain playback's dedicated taps:
-  key sources continue driving FX even when their audible output is solo-
-  silenced; post-fader keys still follow the source fader, pan and mute.
-- Normalization rejects non-finite source samples, derived gains, or resulting
-  float samples with `render.normalize` and a repair hint before applying gain.
-  This is a representability check, with no additional dB target range policy.
-
-### 3.1 Rendering a launcher performance (ADR-0097, revision 2026-11-24)
-
-Built in the engine and the render commands (`render_performance.cpp`,
-`render_commands.cpp`); the render dialog's side is the GUI's (gui.md).
-`resolvePerformance` resolves the source to a `captured_performance` and
-checks it against the version without a plan; `applyPerformance` sets the
-render's range, loop and launches (`OfflineSettings::launches` with
-`launchesInSong`), and the offline pre-pass that walks the rate timeline
-converts each launch's song frame to the first stream frame whose song
-position reaches it. That is live placement's rule (§1.4.2, under
-a master playrate), which places a launch with quantize none on the next
-whole song sample too, so the two switch on the same stream frame. The capture's facts are recorded
-by the engine (`CaptureFacts`: from the play start, begun
-inside a sounding note, an edit, a
-playrate change, live input, a dropout, a plug-in failure), fixed when
-the capture ends; whether it began inside a sounding note is judged once,
-from the plan playing then, as it is placed or, when a launch due before
-its start has yet to switch on all its targets (a shifted channel switches
-later in the stream), once it has (at the latest as the capture ends), so
-no later edit changes it (round 220 F2). Only `launch_unsettled` moves after that, from not known
-to known, as the verdicts it waits for come in.
-
-**Heard.** A frame is heard when the executors hand it to the device
-callback, not the output latency later (§1.4.2, "A launch applied but not
-heard is taken back"). A capture that a stop or seek ends holds no launch
-whose switch was not heard by then: the renderer may have applied it
-ahead, but it is taken back, and the launch placed again is logged once,
-in the new epoch. In between, `launch.state` reports it queued. Read
-before the callback has left the ended epoch (within about one device
-period of the stop), a capture listing a launch of that epoch whose key
-is at or past what was played there is not as heard (`launch_unsettled`):
-whether it was heard is not known yet. Read again once the verdict is
-in, it is as heard and lists only what was heard (round 201).
-
-**The selector.** `render.mix`, `render.stems`, `render.dry-run` and
-`render.queue.add` take an optional `performance`, one of:
-- `"captured"`: the capture `LaunchCaptures::current()` returns (the
-  engine's own once it has heard a frame, else the one kept across an
-  engine stop, a device restart or failure, or beside a newer capture not
-  yet begun). A running capture renders its frames so far.
-- a `captured_performance` object: the schema `launch.commit` takes and
-  history records.
-- `{"from": "launcher", "start_beat": b, "end_beat": e}`: every track
-  playing a clip (Clip or Held) gets a clip launch at frame 0, anchored at
-  the start; a Stopped track gets a stop; a track following the
-  arrangement gets nothing. Queued launches are left out, and there is no
-  loop. With nothing playing or stopped (the launcher empty, or the engine
-  stopped, so every track follows the arrangement) it is not refused: the
-  render plays the arrangement over b..e, as an arrangement render of
-  that range would, and the result's performance has no launches.
-
-`as_heard` (boolean, default false) requires the property below.
-`version` keeps its meaning, the session version rendered; for
-`"captured"` it defaults to the capture's own (`capture_version`).
-Neither selector belongs to `project.render`, so presets and saved
-settings never hold one. `render.queue.add` stores the resolved object,
-never "captured" or "launcher", so a queued render does not grow. With a
-performance the range is the performance's: the saved `bounds` is not
-used, and a `bounds`, `start_beat` or `end_beat` in the call is
-refused. `tail_s`, `trim`,
-`handles_s`, outputs, normalize and analysis apply as usual.
-
-**The result.** The usual render result, plus:
-- `performance`: the object rendered, as canonical JSON, so it can be
-  rendered again as a given object: a `captured_performance`
-  (`sample_rate`, `start`, the song sample it starts at, `frames`, its
-  running length, `loop` when it ran under one, and `launches`). Captured
-  and launcher sources resolve into one; a given object comes back
-  canonicalized.
-- `range`: `{start_beat, end_beat}`, the performance's span on the
-  rendered version's time map, without the tail. For a looped
-  performance that ran past the loop's end it ends at the loop's end:
-  the song span it covers, which it plays as wraps (its running length
-  is `frames`).
-- `as_heard` (boolean), and `not_heard_because`, present when as_heard is
-  false: an array of these reasons, in this order:
-
-| Reason | When |
+| the plan, by subject | `host/engine/src/plan.h`, `plan_signal.h`, `plan_clips.h`, `plan_automation.h`, `plan_mix.h` |
+| compiling a session | `host/engine/src/plan_compile.cpp`, `plan_notes.cpp`, `plan_modulation.cpp`, `clip_player.cpp` |
+| latencies, buffers, starting plug-ins | `host/engine/src/plan_prepare.cpp`, `buffer_pool.cpp` |
+| running one block of a node | `host/engine/src/plan_process.cpp`, `plan_stage.cpp`, `plan_events.cpp`, `plan_takes.cpp` |
+| faders, pans and console stages | `host/engine/src/strip.h`, `pan.h` |
+| locating, carrying state into the next plan | `host/engine/src/plan.cpp`, `plan_carry.h` |
+| edits without a new plan | `host/engine/src/mix_runtime.cpp` |
+| plug-in instances | `host/engine/src/instance_pool.cpp` |
+
+## What a plan is
+
+A plan is compiled on the main thread from one version of the session, for one sample rate and one largest
+block. It owns or leases everything it plays, and its graph never changes afterwards. An executor changes only
+the running state in it, and only of the nodes it runs.
+
+- **The audio path finds everything ready**: buffers, cursors, room for events and for the voices that can
+  overlap. A block that needs more than was reserved drops and counts, and never allocates.
+- **The same session gives the same plan.** `dumpPlan` (`host/engine/tests/plan_dump.h`) writes out every
+  field. A field that is added doesn't compile there until someone says whether it belongs to the plan or to
+  its running state. Tests compile each plan twice and compare.
+- **A plan must be playable, so a compile either succeeds or changes nothing.** What can't be played as asked,
+  but can be left out, is a warning: a missing plug-in passes its input through, with the latency it is known
+  to have.
+
+## The graph
+
+Each strip and each rack is a node. A node runs when its sources have run.
+
+| strip | order of its stages |
 | --- | --- |
-| `began_mid_run` | the capture did not begin at a play start |
-| `began_in_note` | it began while playing inside a note a track's clip or arrangement was sounding (a rack's Notes feed included), a note its sustain pedal (CC 64) holds past its off included: live holds the note, its replay, starting inside it, never starts it; always after `began_mid_run` (an exact replay needs pre-roll, an open item) |
-| `edited_during` | a plan compiled during it for anything but launches (any session edit) |
-| `playrate_changed` | a playrate edit or a sync chase took effect inside its span |
-| `live_input` | MIDI input reached a track, or an armed or monitored audio input was heard |
-| `dropout` | an anticipation miss, a device xrun or a cycle overrun during it |
-| `launch_unsettled` | it lists a launch whose verdict was not in when read (its epoch ended before the callback left it), or a verdict came late or was taken as unheard while it ran (a renderer that went on before the callback left the epoch, a capture begun over the frames it rendered before it settled, a shift change inside a launch's lead window, an end no service read before it was reused): commit it again once the transport has settled, or capture again (§1.4.2) |
-| `launch_unlogged` | a launch ack was lost to a full ring while it ran, or at any time before it in the engine's life: the log misses a launch that was heard (§1.4.2); a lost ack for a launch taken back unheard does not count |
-| `plugin_failed` | a plug-in failed during it, or a failed or refused instance of the version's plug-ins was there as it began or while it ran (an unavailable effect passes compensated dry audio) |
-| `ended_by_engine` | an engine stop, a device restart or a device failure ended it (`CaptureView::endedBy`) |
-| `other_version` | the version rendered is not the capture's own |
-| `given` | the source is a given object |
-| `from_launcher` | the source is "from launcher" |
+| channel | inputs and live input → items → effects → mono, polarity → pan, fader, mute → console encode |
+| buss | sum → console decode → effects → mono, polarity → pan, fader, mute → console encode |
+| master | sum → console decode → effects → mono, polarity → gain, balance → its own items |
 
-`given` and `from_launcher` are always present for those sources: they
-say only that the source is not a capture. With `as_heard: true` in the
-call, a false result is refused with `render.not_as_heard` (path
-`/performance`) and a hint for the first reason (`other_version`: render
-the version it was captured on; `began_mid_run`: capture from stop;
-`ended_by_engine`: capture again).
+Taps are taken before the effects, before the fader and after everything.
 
-**The dry run.** `render.dry-run` with a performance returns the same
-`performance`, `range`, `as_heard` and `not_heard_because` without
-rendering, and compiles no plan, decodes nothing and reads no media beyond
-what a dry run reads today. It resolves the source to an object, checks
-each launch against the version's model (tracks, clips, frame order, the
-cap, the sample rate, a loop under a playrate, and step E's refusal, a take
-chain under a pitch-keeping master playrate) and computes as_heard from
-the capture's recorded facts: linear in the launches. The one refusal it
-cannot see is `launch.memory` (a clip over the memory budget, or one the
-compiled plan skips), which needs the compile: only the render reports it.
-"Captured" resolves at each call, so a dry run during a running capture
-and the render after it can give different ranges; a client shows the
-render's own `range` and `performance`.
+**The invariants of a mix**, checked by an assertion when a plan is compiled in Debug builds and by the fuzz
+test of strips:
 
-**Refusals.** One code per cause; a client words a refusal from the code
-and the path's index, never from the hint, which names commands for
-command callers. Every `render.*` command (`render.mix`, `render.stems`,
-`render.regions`, `render.dry-run`, `render.settings`, the
-`render.queue.*` and `render.preset.*` commands) declares every code it
-answers, the resolvers' it passes through included (source preparation's
-`media.budget`, `warp.*` and `engine.stretch`, the offline pass's, the
-file and audio writers', and `clip.unknown` for a performance's clip), in
-its registry entry (`cmd::CommandInfo::errors`: code, when, hint;
-`skill/generated/engine/render.md` lists them), so a client's table of
-wordings can be checked against the registry alone. `render.queue.add`
-declares what planning a render answers, `render.queue.run` what a render
-does. Schema codes of a malformed argument are every command's and are
-not listed. A broken render default or preset file answers the `file.*`
-read codes, a schema code, or `json.parse.<what>` (the JSON parser's),
-declared as the family `json.parse.*` by every command that reads one: a
-client matches a family's code by its prefix. An error from reading the
-user's render default has its path under `/default`, in every command
-that loads it (the renders, the dry run, `render.queue.add` and `.run`,
-`render.settings`, `render.preset.list`, `render.preset.load` with
-`default`, and `render.preset.save` without `settings`): the file's own
-codes at `/args/default`, a member's at `/args/default/settings/…`. A
-named preset's, read by `render.preset.load` with `name`, are under
-`/name` the same way (`/args/name`, `/args/name/settings/…`). That tells
-a reader's `file.open` from a writer's, which share the code. A
-test lints the files these commands reach (the render sources, source
-preparation, the offline pass, the preset files, the JSON parser and the
-writers) per command: each render against the render sources, less the
-codes one render answers and another does not (`region.unknown`; a
-performance's codes, not `render.regions`'; the job's, not the dry
-run's); the preset commands and `render.settings` together against the
-preset files, and each command that reads a preset or the default
-against the reads, `render.preset.save` against the writes too and
-`render.settings` against its resolver's codes; and `render.queue.add`
-and `render.queue.run` against the dry run's and `render.mix`'s lists
-(round 178 F5, round 180 F3 and F4, round 183 F1, round 185 S1).
+- Into a buss or a master goes only encoded signal, and it is only summed, mapped to channels and delayed on
+  its way ([ADR-0019](../decisions/0019-console9-strips.md)). A send that can't share its source's encoded
+  output has an encoder of its own. Mono and polarity never sit between an encode and a decode.
+- A send from a rack is linear. It is added after the decode of the strip it goes to.
+- A node adds its inputs in a fixed order (by source, then by edge) after all of them exist. Nothing is ever
+  accumulated from two threads.
+- A fader, a pan or a mute that changes ramps over 10 ms. One that doesn't is a constant for the block. Both
+  paths give the same samples.
 
-| Case | Code | Path |
+**An item** plays through its take's effects and envelopes, then its fades. A looping take wraps its offset,
+and MIDI notes held across a loop or the item's start are struck there and end where they should. A take's
+`pitch` envelope can only come from a file, and isn't played.
+
+**A stage** runs one plug-in with dry and wet, bypass, pins and oversampling.
+
+- Bypass keeps the latency. The plug-in goes on until it has faded out.
+- A mono plug-in hears `(L + R) / 2` and is copied to both sides. Another layout that doesn't fit is passed
+  over, with a warning.
+- *Parallel* stages hear the same input and are summed, each delayed to the slowest.
+- Oversampling has its own latency, padded so that the whole stage delays by whole samples.
+
+## Latency compensation
+
+What is known in advance is read *earlier*, instead of delaying everything else
+([ADR-0051](../decisions/0051-read-ahead-latency-compensation.md)).
+
+`solveLatencies` first goes forward and finds when each node's signal can arrive. Then it goes back from the
+masters and gives each node its **shift** `S`: how far the node's own clock stands behind the engine's
+position. For an edge from `u`, tapped `a` samples into its chain, to a point `b` samples into the chain
+of `v`:
+
+- `S(u)` is the smallest of `S(v) + b − a` over all its edges;
+- the edge delays by what is left, `S(v) + b − S(u) − a`, which is never negative.
+
+What follows from it:
+
+- **Everything in a node uses the node's shift**: items, notes, envelopes, launches and the transport that a
+  plug-in sees. Each stage adds the latency of those before it. A take's effects run ahead of their track by
+  their own latency.
+- **Live input isn't delayed** for the sake of other tracks. It meets only the latency of its own way.
+- **All masters share one latency**, the largest, and reach the device together. Each starts at its own shift.
+- **Arming or monitoring a track changes no shift**, only who runs it.
+- The schedule doesn't depend on how far the renderer is ahead. A latency longer than that needs nothing
+  special.
+- Around the loop's end, a take that runs ahead reaches the end early. It ends its notes and takes those of
+  the loop's start there, so they are heard on time in every pass. This needs a loop longer than the take's
+  latency.
+
+An effect set to `pdc: ignore` is left out of the solve and really is late. Input effects are outside it; the
+recorder removes their latency from the file.
+
+**When a latency changes while playing**, the plug-in is taken out of both executors by one plan, restarted
+with its state kept, and put back by the next, which has the new schedule.
+
+## Notes
+
+`plan_notes.cpp` compiles the notes of items and clips into timed events and gives every sounding note a
+*source*: the address of the note in the project. By it, an executor knows a held voice again in the next
+plan.
+
+- An event in one block is ordered by time; at the same sample, note-offs come before note-ons.
+- A running id is given to each strike. Its note-off, expressions and
+  [turns](../decisions/0133-playing-a-turn.md) carry that id.
+- **An edit doesn't cut a note that is still there.** Voices are matched by source; among notes at the same
+  address, first by equal content, then by length. A note whose length changed ends at the new end. One that
+  is gone ends at once.
+- **Turns** (offsets of a parameter within one note) are resolved to the instrument's parameter at compile.
+  They are sent with the strike, last through its release and are added to the knob, so automation stays
+  audible. Live keys and MIDI sends carry none. One that finds no matching parameter is a warning and stays in
+  the project. A strike and its turns fit into one block's events together or not at all.
+
+## Editing a running plan
+
+`Engine::load` gets a new version of the session. It either changes the running plan or makes a new one
+([ADR-0060](../decisions/0060-live-edits.md)).
+
+| kind of edit | what happens | heard |
 | --- | --- | --- |
-| "captured" with none, or none with running time | `launch.capture` | `/performance` |
-| `sample_rate` other than the project's (a capture made at another device rate) | `render.performance.sample_rate` | `/performance/sample_rate` |
-| a looped performance under a master playrate | `render.loop` | `/performance/loop` |
-| a track or clip the version lacks | `track.unknown`, or launch.clip's clip code | `/performance/launches/N/...` |
-| a clip launch that names no clip | `render.performance.no_clip` | `/performance/launches/N/clip` |
-| a clip of another track | `render.performance.clip_track` | `/performance/launches/N/clip` |
-| a clip on a frozen track | `track.frozen` | `/performance/launches/N/clip` |
-| a clip over the memory budget (render only) | `launch.memory` | `/performance/launches/N/clip` |
-| launches out of frame order, or past `frames` | `render.performance.launches` | `/performance/launches/N/frame` |
-| more than 100,000 launches (launch.commit's limit unchanged) | `render.performance.too_many` | `/performance/launches` |
-| `operation: "regions"`, or `bounds` in the call | `render.args` | `/performance` |
-| `start_beat` or `end_beat` in the call | `render.args` | `/start_beat` or `/end_beat` |
-| `seamless_loop`, given or saved (the effective setting) | `render.args` | `/seamless_loop` |
-| `frames` not above 0 | `render.empty` | `/performance/frames` |
-| the launcher's `end_beat` not after its `start_beat` | `render.empty` | `/performance/end_beat` |
+| names, colours, markers, notes, layout | nothing | – |
+| levels, pans, mute, solo, wet, bypass, VCAs, depth of a modulation, a rack's knobs | a new bank of values (`MixSlots`) | in the next block of each executor, as a ramp |
+| an effect's patch | given to the plug-in | in its next block |
+| the scalar playrate | [a queue for each timeline](playrate.md#moving-it-while-playing) | as a glide |
+| everything else | a new plan | behind what has been rendered ahead |
 
-Two launches of one track on one frame are not an error: the last given
-holds, as in launch.commit. A given object's other defects keep the
-schema's own codes and paths.
+**The test is conservative.** `classify` takes the old object, copies the fields it knows onto it, and
+compares the whole with the new one. A field or a kind of object that is added to the model later compiles
+until someone adds it there. An edit of two kinds compiles, so that both halves are heard together. Only what
+nobody hears may accompany any other.
 
-**Capture facts for clients.** `launch.state` gains `unlogged` (false
-until the engine has lost a launch ack, then true for its life: the
-tracks' entries may be stale; §1.4.2) and `capture_version`
-(the session version the capture began on) beside `capturing`,
-`capture_ends` and `capture_kept`, whenever there is a capture, and with
-the engine stopped for a kept one; `launch.capture`'s result gains
-`version` when it ends or reports a capture. In-process,
-`LaunchCaptures::current()`'s `CaptureView` (§1.4.2) gives the span,
-version, rate, `kept`, `endedBy` and `commit` that a dialog shows before
-asking a dry run for as_heard.
+An edit that would be right but not *equal* also compiles:
 
-**Laws.** Offline equals what was heard, bit for bit, when as_heard is
-true, in both executors (third-party plug-ins that are not block-size
-invariant are the documented exception). Frames are in song time: under a
-playrate each launch converts to a stream frame by live placement's
-function, and equals the log's `runningFrame` when no rate edit fell in its
-span. Renders are deterministic for any worker count and across runs.
-What the offline replay cannot play exactly is refused, never
-approximated. Not rendered: plug-in state and tails from before the
-start (a cold start), edits and rate changes during a capture (one version;
-`as_heard` says so), a loop under a master playrate, a capture at a device
-rate other than the project's (launch.commit converts it), and a plug-in's
-hidden state.
+- a value that the callback and the renderer both read, since they would apply it at different moments;
+- the patch of a plug-in that is automated or modulated, or that answers with a new latency, ports or
+  parameters;
+- keys and chords, when something [follows](launcher.md#following-the-harmony) them.
 
-## 4. Media, recording, device handling
+**A bank is read whole or not at all.** There are four. The main thread writes one that nobody reads and
+publishes its number and version as one word. An executor pins it, looks at the word again, and copies it only
+if it is still the same; otherwise it keeps the values it has until the next block.
+
+What is heard is what a compiled plan would have played from the same block. `test_mix_edits.cpp` and
+`test_patch_edits.cpp` compare them.
+
+## From one plan to the next
+
+A new plan is compiled beside the running one, which goes on playing.
+
+**Taken from the old one while compiling:** plug-in instances, decoded audio, and the memory of plans that
+nobody runs any more. Recycled buffers are cleared, so their history can't be heard. An instance stays as long
+as the effect's plug-in and isolation are the same.
+
+**Taken over by each executor as it [adopts](realtime.md#taking-over-a-plan) the plan**, matched by id:
+
+- ramps of faders, wet levels and console stages, and what a knob or an envelope sent last;
+- held notes and voices, by source;
+- histories of delays, if both ends and the length are the same. If the length changed, it starts empty;
+- converters of the playrate, and what the launcher plays.
+
+So an edit elsewhere in the project is not heard at all. A structural change, such as an effect put into a
+chain, switches at the block without a crossfade.
+
+**An instance is pruned** when no session and no plan needs it any more. An effect whose plug-in was exchanged
+ends its old instance when the project changes, also while the engine is stopped. Settings that a plug-in
+hasn't reported yet are asked for before it goes. If it refuses, it stays.
+
+**A seeded soak test** (`engine-plan-soak.tests`) edits while a paced device plays in both executors. After
+each settled edit it compares a window with a fresh render, bit for bit, and it checks that plans, instances
+and modules are given back. Its switches are in [the fuzz README](../../tests/fuzz/README.md).
+
+## Time
+
+The plan carries the project's tempo map, from beats to samples. Positions are whole samples; beats are
+derived from them at each block and never added up. Conversions stop at the limits of their types instead of
+overflowing. A block that would cross the loop's end is split there.
+
+At a sample rate other than the project's, the engine compiles for the device's: positions are kept in
+seconds, media is resampled and plug-ins run at that rate. Renders use the project's.
+
+## Parts that belong elsewhere
+
+These sections belong to specs that [docs/README.md](../README.md#specs) names and that don't exist yet, or to the
+manual. They stay here until they are moved.
+
+### Media, recording, device handling
 
 - **Media cache**: decoded and resampled audio (Signalsmith-quality
   resampler or the audio-file polyphase resampler), in memory and keyed by
@@ -3566,20 +440,113 @@ clips recovery without truncating the physical WAV.
   split large periods into chunks up to the plan block size, and
   `Engine::service()` (from one `backend->status()` read per `EngineApp::tick`)
   updates the anticipative horizon and pre-roll within preallocated ring room,
-  warning if a period outgrows that room (§2.1). JACK binds optional
+  warning if a period outgrows that room ([realtime](realtime.md)). JACK binds optional
   `jack_set_graph_order_callback` to wake main when routing or port latencies
   move. Updated device latencies apply immediately to external sync, LTC, meter
   clocks and new recordings, and trigger one plan recompile per new output
   latency when the active plan depends on it (rate-enabled plans or hardware
   MIDI lead routes). `engine.status.xruns` sums backend xruns and `bridge_late`
   cycles, and `engine.status.deadline` reports callback quantum timing, oversize
-  guards and scrubbed non-finite outputs (§2.3).
+  guards and scrubbed non-finite outputs ([realtime](realtime.md)).
 
 CLAP plugins without audio-ports-activation follow each block's key buffers
 without restarting when a route changes. Their activation-time key flag does
 not suppress a key connected later; a missing block key supplies silence.
 
-## 5. Plugin isolation (`host/clap-host/bridge`)
+### Recording diagnostics
+
+**Durability (ADR-0082):** the recording writer flushes each drain and syncs
+audio data and header at the MIDI journal's shared five-second deadline and
+at stop, through the same core-base helper (fsync / macOS full-sync-or-fsync /
+FlushFileBuffers). New audio and journal directory entries are checkpointed
+off RT too. The cadence assumes healthy storage making progress; a stalled or
+failed barrier is not a successful checkpoint. A sync failure latches
+`file.sync` / `file.sync_directory` as a target failure and reaches `record.error` through the model
+wake, like an append failure. Healthy targets and the engine continue.
+
+Copied/moved media is synced, then published without replace, and its directory
+is checkpointed before the referencing project is published. The project is
+confirmed durable before originals are removed. A failure after project
+publication returns `project.sync` and retains both originals and copied media;
+its hint explains that the project may already exist and storage needs checking.
+On Windows these operations use only unprivileged FlushFileBuffers and
+MoveFileExW with MOVEFILE_WRITE_THROUGH for media publication. This matches the
+project-save level of file durability; it does **not** establish POSIX-style
+parent/ancestor namespace durability after a power cut. No elevation is used.
+
+Audio writer failures (ADR-0082) latch the first error per target and wake the
+model thread. Segment-ring overflow (`kSegmentRing = 4096`, ADR-0111) likewise
+sets `segmentOverflowPending_`, wakes the model thread and stops adding input
+while preserving earlier passes. `Engine::takeRecordingErrors()` consumes these
+off-RT notices (`track`, `file`, structured `error`, including
+`recording.loop_runs_full` for every audio and MIDI target on ring overflow);
+EngineApp emits `record.error` immediately, with `track`, `file`, `error` text
+and `code`, `message`, `path`, `hint`.
+Stop reports a not-yet-delivered failure, without duplicating an earlier event.
+`RecordedTake::failure` retains the structured first error for that stop/close
+fallback, beside the existing `error` text.
+The failed audio target stops writing and retains every complete frame physically
+written, including a short-write prefix; its final header and take use that
+count. Healthy targets and playback continue. Recording file creation, writes,
+prefix accounting, header updates and closure run on the recording writer;
+the model joins it and commits metadata only. The GUI shows the error in its
+status line while recording continues for healthy targets.
+
+A committed recording may carry a `warnings` array with structured
+`code`, `message`, `path`, `hint`, `track` and `file` fields, and `reason`
+where the code names its causes (a short fixed word, as a command's
+warning has: `modulation.not_copied` from a `midi_overdub` take whose
+copied routes pass the limit carries `limit`, session-model.md). A client
+words a warning from `code`, `path` and `reason`; `message` is the
+engine's own text and may name commands.
+`recording.loop_runs_full` is forwarded to `transport.stop` / pause callers
+and the `record.warning` event while retained passes still commit. Every
+warning a commit itself adds (where a take went: `record.stack_skipped`,
+`record.stack_group` and the other `record.*` warnings of take stacking,
+ADR-0103, and those of the `take.comp` it makes) also goes out as a
+`record.warning` event, in the same shape (`reason` included), once the commit has succeeded,
+whatever stopped the recording (a command from any client, or the engine
+halting, whose commit has no caller to answer); each warning once per
+commit, a pass's own warnings not again.
+`project.recoverable` and `project.recover` expose skipped invalid-sidecar
+diagnostics in the same optional `warnings` shape (`record.sidecar`, and
+`record.journal` for a MIDI journal whose header does not read). Their
+`file`, like the media path a committed take is stored under, is relative
+to the media folder with `/` between its parts on every platform
+(`rec/Vocal-1.wav`).
+`project.recoverable` lists a MIDI journal with at least one event that no
+committed take of the project holds (`midi_events`: how many; `channels`
+0); `project.recover` places it as stop would have, with its Note Out route
+ids dropped where the project no longer has the route; each such voice
+keeps its own identity, so overlapping notes of one pitch pair as stop paired
+them (ADR-0080). Recovery
+skips corrupt selections and continues with valid recordings; an unknown path
+still fails, and a directory with no recordings or diagnostics reports
+`recover.nothing`.
+
+### Inputs of a channel
+
+- **MIDI input** (ADR-0016, ADR-0065): `record.midi_input` names a
+  channel's MIDI route; old MIDI-only `record.input` remains readable.
+  Hardware audio, MIDI and rack Out inputs replace each other (ADR-0074).
+  In input record mode a selected audio or rack input records audio. MIDI
+  overdub/replace records delivered MIDI sends instead, independently of the
+  selected input.
+  `record_midi: null` clears MIDI alone, `record_input: null` hardware audio
+  alone and `record_rack: null` a rack Out alone. Clearing all three leaves
+  no input. A rack-fed channel records its audio as a WAV take. Feed Notes
+  through a MIDI send from a separate monitored MIDI channel; arm that
+  channel to record notes, or both channels to capture notes and rack audio
+  in one pass. A rack's Notes
+  module follows its source channel's armed monitoring and channel map, in
+  both executors. Explicit Notes devices still listen always. A live-input
+  change ends only the notes and controllers live events opened (a
+  generation in the Notes feed, seen on the audio thread). On a strip, a
+  plan that no longer hears the same MIDI input (disarmed, monitoring off,
+  a monitor-mode, device or channel change) ends the device's voices only;
+  timeline and rack-delivered notes play on, in both executors.
+
+### Plug-in isolation
 
 The host and the bridge must agree on `kVersion` (`host/clap-host/src/bridge_messages.h`).
 
@@ -3870,12 +837,12 @@ instance).
   then join before unmapping; no 100 ms idle wait remains. Audio observes quit
   before accessing a command. Parent in-flight IPC failure deadlines are unchanged.
 - The bridge's audio thread sets FTZ and DAZ around each `process()` and
-  restores its MXCSR afterwards (§2.4), so a bridged plug-in computes as an
+  restores its MXCSR afterwards ([realtime](realtime.md)), so a bridged plug-in computes as an
   in-process one does.
 - Each instance's audio thread is named `audio-bridge`. Every command carries
   the class it runs in (protocol POSIX 24 / Windows 25; `audioClass` in the
   header): background, the policy in `audioPolicy`/`audioPriority` (the
-  engine's background policy while an engine runs, normal otherwise; §2.2,
+  engine's background policy while an engine runs, normal otherwise; [realtime](realtime.md),
   ADR-0026), or live under a live deadline (ADR-0081): on Linux the
   callback's policy in `livePolicy`/`livePriority`, on macOS a
   time-constraint policy for the device period (`livePeriodNs`, a duration
@@ -4050,7 +1017,7 @@ instance).
     are never implicitly recreated by edits, state changes, undo to defaults or
     plan reloads (`prepareStages` keeps `rememberedLatency` for compensated
     dry). Only explicit `fx.restart` (or replacing the plug-in / changing
-    isolation) recreates them. Offline renders do not quarantine; see §3.
+    isolation) recreates them. Offline renders do not quarantine; see [render](render.md#the-pass).
 - Crash handling: a control thread watches the process (pidfd); on crash the
   instance becomes a **failed node** (compensated dry pass-through on effects,
   silence on instruments, with `OutputEvents::lost` ending held MIDI output;
@@ -4060,13 +1027,244 @@ instance).
   `engine.status.failed_errors[]` once the bridge's end was observed), the rest of the session
   keeps playing, and `fx.restart` re-creates it from the last known state.
   In an offline render, a node that fails this way fails the render instead
-  (§3, ADR-0090).
+  ([render](render.md), ADR-0090).
 - Acceptance: a deliberately crashing test plugin (a CLAP that segfaults on
   a given parameter value) in `dedicated` mode does not stop the engine; a
   real-time capture around the crash shows its upstream dry signal passing
   through identically to an explicit bypass (and sibling tracks playing on).
 
-## 6. Control surface
+### Plug-in notifications and output events
+
+The shared `model::SourceBeatMapping` defines MIDI take offset and playrate
+conversion for playback and thumbnails. Looped offsets are cyclic modulo the
+source length; playback includes the preceding cycle's crossing notes, chases
+notes held at item start, and clips releases to the item end. Drawing retains
+its bounded visible-pass enumeration; that drawing limit does not cap playback.
+
+`InstancePool::service(fx)` services owned instances on main, deactivates
+released quarantined instances (ADR-0112), records `engine.plugin_process` /
+`engine.plugin_nonfinite` failures and drains `restartError`. Refused
+reactivations, quarantined process faults and bridge failures are exposed in
+`failedErrors()` as `{fx, Error{code,message,path,hint}}` (and in the legacy
+string `failed()` API). Their stages pass compensated dry audio with the
+remembered latency, preparation skips retrying them and edits leave quarantined
+instances in place. `fx.restart` replaces the instance and clears the failure.
+`EngineApp::checkFailures()` updates `EngineApp::reportedFailures()` with each
+failure's `reason` and optional crash `incident` (for bridge deaths), emits
+`fx.failed` once per new failure with structured `error`, `reason` and optional
+`incident`, and fills `engine.status.failed_fx` and `failed_errors` with the
+same shape when called from `engineStatus()`.
+
+Local CLAP `request_process` is an atomic wake request. The audio owner consumes
+it at the next processed block. With `auto_bypass_on_silence`, a stage may idle
+only after `CLAP_PROCESS_SLEEP`, with exactly silent main/key inputs and no
+input events or pending flush. Notes, automation, nonzero input, queued main
+parameter changes and `request_process` resume it. A stopped transport keeps
+running every plugin without advancing its position (ADR-0014): the callback's
+plan each cycle, the renderer's share at render-block pace (a request can
+run early, at least 1 ms after the previous stopped block finishes); play
+re-locates the non-live nodes and resets their plugins.
+A plain plugin's state reaches the model when it calls `clap.state
+mark_dirty` (a coalesced "Plug-in state" step per plugin) and, for every
+running plugin, before each save: a sampler's loaded files are saved even
+when it never says so (LSP's multi-samplers do not). A plugin that cannot
+report its state then keeps the state saved before, and `project.save` /
+`project.template.save` name it in `warnings` (code `fx.state`, path
+`/fx/<id>`); the GUI shows them after a save. An inactive
+instance is activated on main using its last activation configuration; a never
+activated instance is configured by plan preparation. Explicit bypass is kept; queued note/parameter events are still processed with
+compensated dry output so note releases are not lost while bypassed.
+Bridged wake and clear forwarding need the control-protocol extension below.
+
+Rescan requests rebuild an immutable plan from the current parameter list and
+schema; envelopes are resolved again, including their value-domain conversion.
+A rescan of values or their text only (`CLAP_PARAM_RESCAN_VALUES`, `_TEXT`)
+rebuilds it only when the FX has an active envelope, whose values the new
+plan sends again, or had automation cleared, which the rescan re-enables: a
+plan holds no parameter values (ADR-0092). A rescan without flags counts as
+one of the list.
+Missing/read-only parameters stop receiving events and produce a warning naming
+the FX and parameter. Clear `ALL`/`AUTOMATIONS` suppresses only the matching
+parameter's automation until a subsequent rescan or explicit engine load. Clear
+`MODULATIONS` has no automation effect (the engine has no modulation lanes).
+Envelopes remain in the model. A rescan after a clear in the same service batch
+re-enables it; a clear after a rescan remains effective. Changes are heard at
+normal plan-adoption boundaries, including the anticipative edit horizon.
+
+While a playrate edit is deferred, `Engine::service()` defers device-latency
+reload latching so the deferred compile reads the current latency when it runs
+and a failed deferred compile leaves the moved latency pending (ADR-0114).
+Consumed plug-in notification reloads and held-live departures during deferral
+coalesce into a pending reload flag. A succeeding compile clears the flag. A
+failed deferred compile or a reload that becomes deferred leaves the flag set so
+`service()` runs one reload on the playing session once deferral clears, and
+`stop()` clears it.
+
+`Engine::takePluginOutputs()` is main-thread only. Each record contains FX id,
+plan generation, the patch sequence read before its block was processed
+(ADR-0092; idle flush records: when drained), transport epoch, timeline
+sample, stream sample, the entire
+`host::OutputEvent`, and idle/anticipative markers. Note ends and plug-in
+note/MIDI output (ADR-0068) are not published there. Timeline coordinates subtract
+the stage's input timeline shift ([engine](engine.md)); idle flush records use the service-time
+play position.
+Parameter values and gesture boundaries are copied after worker tasks finish,
+into separate preallocated 4096-entry SPSC rings for renderer and callback.
+Publishing a batch (or a drop) notifies main after queue publication. Outputs
+rendered ahead of playback are retained until their epoch's played stream
+reaches their stream sample. Main arms the earliest pending target with
+`Engine::armOutputWake(epoch, stream)` (`INT64_MAX` disarms); callback consumption
+notifies only once per arm. Main rechecks after arming, so a crossing cannot be
+lost. Seek/stop/plan changes discard stale pending records and rearm. A model
+transaction defers model edits and disarms the target until it closes.
+Per-executor FIFO is preserved; there is no global ordering between these queues
+and idle flushes. Output arenas have 256 entries per stage and idle staging has
+4096 entries. Overflow drops newest records and is exposed as a cumulative
+`dropped` counter, including host flush/arena drops. This bounded transport is
+not the future reliable coalescing channel for automation recording. The consumer
+must detect loss and resynchronize values and incomplete gestures.
+
+NoteEnd is consumed on the audio side. Held voices match all specified
+`(port, channel, key, noteId)` fields; every `-1` is a wildcard, and id `-1`
+uses the tuple. Running note IDs differ from compiled IDs so an old loop's end
+cannot terminate a retriggered voice. Each note stage reserves 4096 held voices; excess onsets are dropped before DSP
+so every onset admitted by the engine has a release mapping;
+`voiceDropped` counts overflow cumulatively (offline renders report warnings).
+The engine tracks held input notes, not the plug-in's internal release tails.
+The host input arena has its own 8192-event cap; recovery for a dropped release
+there remains a reported policy/integration issue.
+Plan adoption carries running IDs and held addresses, rebinds compiled IDs by
+musical origin, written address and performance after MIDI or tempo edits, and
+releases removed or no-longer-current onsets. Loop releases use the running addresses. No output transport or voice tracking allocates, frees, locks,
+logs or dispatches from the audio path.
+
+The app-side consumer belongs in `EngineApp::tick()` after engine main servicing:
+
+1. Drain the take API and publish cumulative event/voice drop counts in
+   `engine.status`. On a changed drop count, close incomplete
+   gestures and resynchronize parameter values on main; do not invent missing
+   automation points. Reject removed FX, superseded plan/transport epochs and
+   records whose patch sequence is not the engine's current one (produced
+   before a patch-only edit, or while it applied, ADR-0092).
+   For anticipative records, use `streamSample`/`playedStream(epoch)` to delay
+   timeline recording until that stream position has played (discard abandoned
+   seeks). Idle records apply immediately.
+2. Validate the parameter against the current instance. Global ParamValue
+   records (all address fields `-1`) update `FxInstance::params`; per-note values
+   retain their address and do not overwrite a global default. VST3 values are
+   normalized: call `Instance::plainParam` on main before storing them. Semantic
+   CLAP values also update the matching patch key using core-params' conversion
+   to physical units. Preserve flags: `DontRecord` prevents envelope recording,
+   while the current value may still be reflected in the model/UI. Outputs for
+   read-only parameters (meters, readouts) are display values: they never
+   enter the model, history or automation.
+   An instance retains the keys its prepared plans have automated
+   until a new manual gesture on a released parameter or a new instance.
+   Music instrument capture and `midi.preview` read the project base at
+   those keys, since deleting an envelope can leave its last value in the
+   live plug-in. A note audition uses the project's whole stored state
+   for an opaque effect with such keys. A retained instance of an older
+   plug-in cannot supply a patch for an effect now using another one.
+3. GestureBegin starts a pending model edit keyed by FX and parameter; values
+   update that pending edit; GestureEnd commits one undo version. Do not invoke
+   `fx.param.set`/`Instance::setParam` for these values. For semantic patch changes,
+   call `InstancePool::acknowledgeOutputPatch` with the updated patch before a
+   head-change rebuild, so `get()` does not echo it through `setPatch`. Only
+   plug-in-originated parameter changes may use this acknowledgement; other
+   edits still follow normal validation and delivery. Plain outputs capture the
+   current opaque state and acknowledge its hash through
+   `InstancePool::acknowledgeOutputState`; numeric values remain display/diff
+   fields. Replay logs retain the resolved value edit and recorded envelope
+   points without executing a setter during output consumption. The consumer
+   bounds pending records (8192), gestures (128) and recording points per gesture
+   (4096); overflow discards missing recording intervals and resynchronizes
+   current values: the writable parameters of the FX whose outputs were
+   dropped (all FX when the engine's 512-entry table of them overflows or a
+   voice drop names none; read-only outputs never enter the model), and a
+   semantic FX's resynchronized value is an edit only when its patch changes.
+   Status exposes `dropped`, `voice_dropped`, and
+   `failed_errors` alongside legacy `failed_fx` IDs. Failure entries and
+   `fx.failed` retain `reason` and add structured `error` details.
+   Known limit: a plain plug-in's state is one opaque blob, so when two of its
+   parameters have overlapping gestures (an XY pad), the step committed for the
+   first also captures the second's in-progress value.
+
+### Trying a plug-in before adding it
+
+In the DAW, `plugin.list` accepts an optional nonempty `feature`. Match
+a whole feature name ignoring ASCII case. `instrument` also matches the
+instrument flag. For VST3, `audio-effect`, `synthesizer` and `equalizer`
+also match `Fx`, `Synth` and `EQ` respectively. Keep the plug-in's own
+names in `features`. Combine this with `filter`, the existing
+case-sensitive substring of ID, name or vendor. Neither changes the scan
+report.
+
+`plugin.describe {plugin, filter?, patch?}` is a query. Resolve the ID
+or name as in `fx.add`. Create one temporary instance using this run's
+override, including bridge and disable. This loads plug-in code. Never
+insert the instance, touch a running player or borrow its state. Apply
+any proposed partial semantic patch to factory defaults as in `fx.add`,
+and dispose of the instance on both success and failure.
+
+Return `plugin` (ID), `name`, `format`, `instrument`, `semantic`,
+`accepts_notes`, `outputs_notes` and `sidechain_channels` even when false
+or zero. `params` has the same entries and modulation flags as
+`fx.describe {full:true}`. Semantic plug-ins return an object by key and
+a separate, complete `patch` suitable for `fx.add`. A generated sampler
+reports `requires_material:true`. If the patch lacks a recording, it
+also returns `material_hint`. Supply the `sample_input` from
+`music.instrument` in `patch.properties.material`. A plain plug-in
+returns an array of visible parameters, omits `patch` and rejects a
+patch request with `fx.not_semantic`. `filter` matches part of the
+parameter name, semantic key or group ignoring ASCII case. Return the
+first 512 matches and their total before the limit as `params_total`.
+Filtering leaves the complete patch intact. The sandbox's
+`plugin.describe` continues to describe an existing instance there.
+
+### Plug-in catalogue scan reports
+
+`plugin.list` and `plugin.scan` return `scan` beside `plugins`, including an
+empty catalogue. Its `failures` entries contain `{module, reason: {code, message,
+path, hint, details?}, cached}`, `warnings` contains structured reasons, and
+`cached_modules` counts reused module results. EngineApp retains this report
+with its catalogue so unrelated scans cannot overwrite it. Filtering affects
+only available plug-ins; explicit scanning replaces the catalogue/report pair.
+`plugin.scan {wait: false}` returns at once with the current catalogue and a
+`job`: a worker scans every module in its own process (stock ones
+too, since nothing may load in that thread; without the bridge the job fails
+with `host.scan.unsupervised`), and the model thread installs the new pair
+when the job is done. A background scan still running is returned instead of
+a second one. Modules in the stock folder are never served from the scan
+cache (2026-10-12): the script player's plugins are the scripts in its
+library (ADR-0032), which its file says nothing about. Nor is a script
+player or player export anywhere else (2026-10-14): a module whose file
+holds the player's mark (`SUPPLE_SCRIPT_PLAYER_MARK`) gets no cache record,
+and records written before then (without `version: 2`) are ignored.
+
+### Native hosting boundary
+
+macOS and Windows enable the engine library and CLI with native CLAP/VST3 hosting,
+dummy audio and offline rendering. The platform's RT output must equal its
+offline output, including the anticipative renderer. A native fixture test
+runs this contract through both executors, Console 9, latency compensation and
+multiple worker capacities. JACK/fake JACK and the hardware benchmark stay
+Linux-only; an explicit JACK request returns backend.unsupported,
+path /backend and a hint to select dummy. Both native platforms also enable
+sandbox rendering through native audio-file I/O. Shared/dedicated bridge creation
+uses the real native bridge through the same InstancePool load boundary; it
+never substitutes a local instance. Native tests compare both isolation modes
+through render-ahead and offline execution on macOS and Windows. Portable fault
+fixtures verify shared-process failure propagation, dedicated-instance survival,
+structured errors and restart ownership through InstancePool after crashes and
+expired process deadlines.
+
+`engine.start` defaults to JACK on Linux and dummy on other platforms. Its
+registry documents `backend.unsupported` and the default difference, so the CLI's
+play command also works with no backend flag on the native headless port.
+Background jobs and render cancellation use core-base StopToken/JoiningThread;
+Linux uses the standard types, while Apple uses the non-RT fallback in core-base.
+
+### Control surface
 
 The headless `play` CLI parses each numeric option completely and rejects
 malformed, overflowing or non-finite numbers with `cli.number`, the option's
@@ -4082,7 +1280,7 @@ rate, block, hybrid_scheduling}`, `engine.stop`, `engine.status` and `engine.set
 returns the full engine snapshot, including backend, rate, block, period,
 latencies, xruns (device xruns plus `bridge_late`, the callback cycles a
 bridged plug-in made late, ADR-0081), `bridge_timing` (live bridged call waits
-and overrun causes, §5), callback deadlines (§2.3), anticipation misses, process
+and overrun causes, [Plug-in isolation](#plug-in-isolation)), callback deadlines ([realtime](realtime.md)), anticipation misses, process
 errors, meter drops, MIDI state, scheduling, `cpu_placement` (`method`,
 `preferred_live_helpers`, ADR-0120), `workgroup`, warnings, sync and `failed_fx` /
 `failed_errors`. For frequent GUI updates, `EngineApp::deviceReadout()` returns
@@ -4194,7 +1392,7 @@ parameter edited last from the window or a plug-in's editor (not by agents or
 controls); `moveParam` moves any parameter the way a binding does, for the
 "last touched parameter" action.
 
-## 7. Benchmarks (acceptance, `docs/benchmarks.md`)
+### Benchmarks
 
 - **B1 capacity:** generated session: N tracks, each a stock synth
   (Marram's pad in `host/engine/bench/session.json`; Orrery's reference
@@ -4216,7 +1414,7 @@ controls); `moveParam` moves any parameter the way a binding does, for the
   byte-identical; real-time capture vs offline null.
 - **B5 edit responsiveness:** 1000 random edits via the bus while playing:
   main-thread time per edit (p95 < 2 ms), no xruns, plan swap latency.
-- **B6 isolation:** crash test (§5) + CPU overhead of synchronous background bridge vs
+- **B6 isolation:** crash test ([Plug-in isolation](#plug-in-isolation)) + CPU overhead of synchronous background bridge vs
   in-process for 16 instances. `bridge-bench` (host/clap-host/tools) times
   bridged against in-process calls on the gain fixture per block size,
   stage count and isolation, paced like a callback; it prints its
@@ -4232,7 +1430,7 @@ exactly. The search retains every trial, independently confirms its candidate, a
 a passing search cap as a lower bound. REAPER counts observed audio/media
 underrun timestamp changes (multiple events between polls can be undercounted).
 
-### 7.1 Benchmark-only measurements
+### Benchmark-only measurements
 
 `EngineOptions::benchProbe` and `JackOptions::benchProbe` default to null.
 Only `engine-bench` enables these pointers; there is no GUI preference.
@@ -4282,88 +1480,49 @@ fixtures take an
 installed module path and descriptor ID; binaries are never vendored by the
 harness. See the tooling README for schemas, limits and invocation details.
 
-## Implementation notes (2026-09-26)
+### Headless platform mechanisms
 
-- **Code layout:** `host/engine/src/plan.h` is the shared compiled plan; its
-  parts are in `plan_*.h` by subject. `plan_compile.cpp` compiles a session on
-  the main thread, `plan_prepare.cpp` activates it (latency, buffers),
-  `plan_notes.cpp` compiles and binds its notes and `plan_modulation.cpp` its
-  modulation; `plan_process.cpp` runs a
-  block on the audio thread, with its stages in `plan_stage.cpp`, notes in
-  `plan_events.cpp`, takes in `plan_takes.cpp` and launched clips in
-  `clip_player*.cpp`; `plan.cpp` locates, carries state into a new plan and
-  publishes mixes. `offline.cpp` drives it for `renderOffline`, with sources
-  from the `MediaCache` (`media_cache.h`) and one track's session from
-  `render_view.h`. `Engine::Impl` (`engine_impl.h`) drives it for `Engine`:
-  `realtime_start.cpp`, `realtime_load.cpp`, `realtime_transport.cpp`,
-  `realtime_sync.cpp` and `realtime_recording.cpp` on the main thread,
-  `realtime_callback.cpp`, `realtime_renderer.cpp` and
-  `realtime_adoption.cpp` on the executors. Real-time output is
-  bit-identical to the offline render for block-size-invariant plugins
-  (tested at 128-frame device blocks against 512-frame offline blocks, with
-  and without plugin latency).
-- **Plan hand-off:** `RtHandoff<Plan>`. `acquire()` returns the previous
-  plan to the main thread immediately, so the audio thread keeps its own
-  preallocated list of the instances it is processing; on adoption it stops
-  instances the new plan dropped and starts new ones, then stores the plan's
-  generation; the main thread prunes the instance pool only once that
-  generation reaches the newest published one (`service()`), so no instance
-  is destroyed before the audio thread has stopped it. It prunes at the
-  generation it freed old plans at, read once: an adoption after that read
-  waits for the next `service()`, so no plan the main thread keeps (and
-  services) names a destroyed instance. An executor takes a
-  free instance by a compare-exchange of its owner token from none
-  (`Instance::claimOwner`), so the renderer and the callback, both finding
-  one free, never both start it. A plugin whose `start_processing()` fails
-  is left out of processing (its stage passes audio through,
-  delay-compensated, and `processErrors` counts it) and is reset as it
-  refuses, so a retry that succeeds starts it clean; the next plan retries
-  it. A bridged plug-in whose start is not answered by the live deadline
-  (`Instance::startUnanswered()`, ADR-0081) has not refused: it is reset and
-  let go the same way, uncounted, and the next cycle looks again; one that
-  never answers fails as a hung bridge at the lifecycle deadline (ADR-0101). Per-stage event storage is reserved for the most events any block-long
-  window holds, so a seek off the block grid never allocates. Plans share
-  ownership of the session's TimeMap (a session version may be freed while
-  its plan plays).
-- **Transport:** play/pause/seek/shutdown are coalescing atomics (the latest
-  request wins, none is dropped however many arrive between callbacks).
-  Shutdown: `Backend::stop()` promises one final zero-frame callback on the
-  audio thread (a manual driver makes it on its caller, which is its audio
-  thread), and the engine stops every plugin there — no timeout, no stop from
-  the main thread however long the device's period. In the in-callback
-  executor, a device cycle that runs after the request and before that
-  callback stops the callback's plug-ins and then plays silence: it adopts
-  no plan and starts no plug-in, not even a refused one's retry. In the
-  anticipative executor the renderer stops its share as it ends, and the
-  callback's live region may still adopt a plan and start its plug-ins in
-  such a cycle: the final callback stops every live instance whatever it
-  holds. The final callback also stops whatever the in-callback executor
-  still holds, and `Engine::stop()` stops any instance still processing
-  once both the renderer and backend have joined. `Engine::stop()` computes
-  `stoppedOnAudioThread_` after those joins by sampling
-  `shared_.shutdown.shutDown_` and checking whether any executor still held
-  processing instances, avoiding races when a callback services
-  `shutdownRequested_` immediately. So a stop never leaves an instance
-  processing without an owner, which an engine restarted on the same pool
-  could never claim. Pause and
-  seek `reset()` the plugins (no hanging notes); seek re-locates event and
-  automation cursors and clears delay lines, a rack's plug-in stages' dry
-  delays and oversampling filters as a chain's (`locateRackStages`). A
-  seek, and a play from a position, also restart every rack module
-  (`rack::Instance::restart()`)
-  and its feedback cables' history (`rack::Schedule::restart()`), once the
-  executor owns the rack (ADR-0062 §5, 2026-11-14 note), where the
-  plug-ins are reset: the rack then plays as an offline render from there.
-  A loop wrap restarts neither. Timeline output lags the
-  processing position by the plan's output latency; monitored input incurs
-  its own downstream path latency (ADR-0051).
-- **Mixing decisions:** instruments add their output to the track's input;
-  effects mix wet/dry against the input delayed by their latency; bypass is
-  compensated (a delay of the stage's latency); the pan law applies to tracks
-  (ADR-0066: each channel's and buss's own or the project's), the master pans
-  as a balance; mute silences the post-fader tap only; a
-  solo-silenced track is still processed. *(Superseded by ADR-0019 for
-  strips: Console 9 stages, mute as a fader ramp before the encode.)*
+`EngineApp::serviceWaitable()` borrows its relay's typed source; `serviceFd()`
+remains POSIX compatibility (-1 on Windows). Headless loops/MCP wait on the typed
+source. Dummy/offline scheduling stays normal. Linux live affinity follows
+[realtime](realtime.md) (ADR-0120). Windows High is a verified thread priority, macOS High a self-applied
+QoS class; neither promises real-time callback scheduling. Backend helper setup
+remains mandatory for real-time live multiprocessing. Process memory locking with
+future/on-fault semantics and the CPU latency-device preference report unsupported
+on macOS/Windows when requested; defaults remain off. RuntimeProtectionOps exposes
+portable MemoryLimit/ProtectionWriteSize types, aliased to rlimit/ssize_t on Linux.
+Chain/template/work-directory paths use core-base's platform roots.
+
+Media cache identities use Linux/macOS stat fields or Windows volume/file ID,
+size and last-write time; content hashes take precedence on every platform.
+Preset/media publication never replaces an existing destination unless explicitly
+requested. Linux retains reflink and hard-link publication; macOS copies to a
+private temporary file before linking; Windows uses a non-replacing same-directory
+MoveFileEx. Cache identity strings are internal and are not serialized.
+
+### Native audio files
+
+The audio-file library, engine/CLI and sandbox build on Windows as well as
+Linux/macOS. Recording creation is exclusive: an existing take or link is
+never replaced. Recovery opens the final path without following links; Windows
+rejects reparse points and directories on the opened handle. Windows opens use
+CreateFileW and permit read/write/delete sharing. Audio-file error messages
+convert native paths explicitly to UTF-8, avoiding Windows ANSI conversion
+exceptions for Unicode take names. Inspection and recovery can
+coexist with a flushed writer. Recording and recovery positions are 64-bit on
+all platforms (Windows long is only 32-bit). Recording's existing RIFF limit
+and complete-frame recovery rule are unchanged; no file operations run on audio
+threads.
+
+RF64 rendering streams into an exclusively created sibling temporary file,
+flushes its contents to disk, closes it, and atomically replaces the destination.
+POSIX syncs the containing directory; Windows uses MoveFileExW with replacement
+and write-through. External Windows readers denying delete sharing can prevent
+publication; failure removes only our own temporary file and returns audio.write
+with a corrective hint. Small renders retain core-base writeFileAtomic.
+
+### JACK and the engine commands
+
 - **JACK backend** (`jack.h`, `jack_backend.cpp`): libjack is dlopen'ed
   (default `libjack.so.0`) through our own declarations of the API subset we
   use, loaded once per path and never unloaded. The engine block is the
@@ -4395,7 +1554,7 @@ harness. See the tooling README for schemas, limits and invocation details.
   is gone or no cycle comes within 2 s, the client is deactivated and closed
   and the engine stops its plugins on the main thread. Xruns (server
   callback), rate changes and server shutdown are atomics read by
-  `engine.status` (`restart_needed`); the model thread's service tick (§6)
+  `engine.status` (`restart_needed`); the model thread's service tick ([Control surface](#control-surface))
   restarts the engine after a device change. Tests use a stand-in libjack
   (`host/engine/tests/fake_jack.cpp`) that drives the
   process callback from its own thread and injects period/rate changes,
@@ -4423,737 +1582,8 @@ harness. See the tooling README for schemas, limits and invocation details.
   sets), and a test of the refusal sets a short bound of its own.
   `transport.stop` returns to where play started. `<slug>-engine play FILE`
   plays a project through the device from the CLI.
-- **Anticipative processing** (ADR-0012, `EngineOptions`, default on): a
-  renderer thread owns the plan, the plugin lifecycle and the render
-  position, renders the whole graph (nothing is live yet) in 1024-frame
-  blocks into an SPSC ring of epoch-tagged chunks kept at the live render-ahead
-  horizon (default 200 ms, §2.1), and the
-  callback only copies chunk frames. Seek and pause bump the epoch on the
-  main thread; the callback drops older chunks at its next cycle (pause drops
-  queued audio at once—decaying only the last delivered sample on unmonitored
-  channels over 3 ms, ADR-0116—and a seek never plays stale audio); the renderer relocates —
-  after a pause to the position the callback reports once it has seen the
-  new epoch. Every epoch starts afresh, as an offline render from its
-  position does: the renderer relocates its nodes and the callback its
-  live ones (the racks restart their modules and the modulation its run,
-  held voices end, plug-ins reset). Without anticipation the callback
-  does the same at any new epoch, a pause or a loop change with no seek
-  included (review round 215 F-B1: it once kept them across a loop change
-  while playing and a pause and play with no block between, so it
-  differed from the renderer and the replay there). New plans are adopted at the render position (edits are heard
-  after the audio already rendered, no gap). Renderer parking follows
-  ADR-0028: stopped block deadlines and event-driven buffer-space wakes
-  from the callback, with a safety bound of half the playback buffer span
-  (1 s while stopped, held or all live). Misses (no chunk while playing, after
-  the pre-roll) are counted (`engine.status.anticipation_misses`). The
-  pre-roll of a start or seek lasts until the renderer has rendered a whole
-  render block of the epoch, the callback's cycle and the device's period
-  (capped at the live render-ahead horizon, §2.1), or until an output or
-  frontier ring fills (as on a short loop). Until then the callback plays
-  silence and time holds still. The pre-roll ends with the first frame played:
-  the rest of that cycle, past a loop wrap too, plays on, and a cycle that plays
-  audio and then runs short counts a miss and, in non-split `pullAhead`, arms
-  bounded post-miss re-priming (`rtReprime_`, §2.1, §2.3). *(Amended
-  2026-11-21, ADR-0012 note; 2026-12-14, ADR-0114, ADR-0116.)* `stop()`
-  joins the renderer first; it stops every plugin as it ends. With
-  `anticipative = false` the old in-callback renderer runs (the reference,
-  and the base for live nodes).
-- **Worker pool** (`workers.{h,cpp}`): helper threads (every allowed CPU but three,
-  plus the submitting thread) run one render block as a DAG over the plan's
-  nodes: per-node atomic counts of unfinished sources, a bounded Vyukov MPMC
-  ready queue, the submitter helps; graph-bounded participation and idle
-  parking follow ADR-0023. The submitter joins every enrolled helper.
-  `processNode` is the unit (a node sums its inputs in the fixed order and
-  processes its own edges, items and chain), so results are bit-identical
-  for any thread count — the offline renderer uses the pool too (B4 test:
-  1, 2, 8 threads byte-identical) and defaults to all cores.
-- **Plugin isolation** (ADR-0013, ADR-0112): `dedicated` and `shared_bridge`
-  fx run in `<slug>-bridge` processes (control socketpair + memfd data plane +
-  futex, synchronous with a 2 s background deadline (lifecycle commands 7 s)
-  and live cycle deadline); a bridge crash or hang fails that bridge's
-  instances (compensated dry pass-through, `fx.failed`,
-  `engine.status.failed_fx`/`failed_errors`), while a plug-in process error or
-  non-finite output quarantines only that failing instance without taking down
-  shared-bridge peers; `fx.restart` re-creates it from the model. Acceptance
-  test in `engine.tests`.
-- **Plugin-parameter automation:** an envelope on `fx_* <param>` resolves the
-  parameter from the plugin's semantic schema (`params::fromDescription`
-  rebuilds its ParamSpec, so the host converts exactly as the plugin does)
-  or, for any plugin, by parameter id or name (plain CLAP values), through the
-  one resolver session-model's "Plug-in parameter references" describes.
-  Semantic points
-  are physical and interpolated in the normalized (curve) domain (ADR-0010).
-  The stage gets param events at absolute timeline sample positions that are
-  multiples of 32 in the lane's latency-shifted coordinates, and at each exact
-  point (in time order; unchanged values are not resent). A block-start value
-  is sent only to initialize a lane after prepare, locate, seek or loop wrap,
-  merged into its sorted event list by the shared allocation-free stable time
-  sort (`stableTimeSortWithScratch`, ADR-0111), within capacity reserved at prepare. Lanes shift by the node's solved
-  timeline shift plus the stages before them (minus take latency for take
-  FX); seeks reset them and resend. Real-time output equals the
-  offline render. Commands: `env.add`, `env.points.set`, `env.set`,
-  `env.remove`, `env.list` (values in the parameter's unit; text like
-  "800 Hz" for plugins). Write/touch/latch recording uses the envelope's own
-  timebase, including points received from plugin output events (§1.4).
-- **Recording and input monitoring** (ADR-0014): see the ADR's
-  implementation notes (recording; the live region with two executors;
-  crash recovery).
-- **Loop and punch** (ADR-0015): see the ADR's implementation notes.
-- **MIDI input** (ADR-0016, ADR-0065): `record.midi_input` names a
-  channel's MIDI route; old MIDI-only `record.input` remains readable.
-  Hardware audio, MIDI and rack Out inputs replace each other (ADR-0074).
-  In input record mode a selected audio or rack input records audio. MIDI
-  overdub/replace records delivered MIDI sends instead, independently of the
-  selected input.
-  `record_midi: null` clears MIDI alone, `record_input: null` hardware audio
-  alone and `record_rack: null` a rack Out alone. Clearing all three leaves
-  no input. A rack-fed channel records its audio as a WAV take. Feed Notes
-  through a MIDI send from a separate monitored MIDI channel; arm that
-  channel to record notes, or both channels to capture notes and rack audio
-  in one pass. A rack's Notes
-  module follows its source channel's armed monitoring and channel map, in
-  both executors. Explicit Notes devices still listen always. A live-input
-  change ends only the notes and controllers live events opened (a
-  generation in the Notes feed, seen on the audio thread). On a strip, a
-  plan that no longer hears the same MIDI input (disarmed, monitoring off,
-  a monitor-mode, device or channel change) ends the device's voices only;
-  timeline and rack-delivered notes play on, in both executors.
-- **Class changes while playing** (ADR-0014): a node the anticipative
-  engine moves into the live region (arming or monitoring mid-song)
-  continues at the handoff where the renderer left it. Playing, the
-  renderer hands its instance over without `reset()` and carries the
-  node's voices, held notes, delay lines, Console 9 and fader state and
-  take and input chains into the new plan (`carryMix` from its class into
-  the live one; `Plan::handContinuable`), from a plan of the same kind:
-  two unity plans, or two master-playrate plans adopted at their prepared
-  handoff without a seek (`rateAdoption` is ready only there, where the
-  plan's hand device position is the renderer's own). The first plan under
-  a rate, after unity, is not continuable: the device coordinate changes
-  there. (Once a rate plan is prepared, every later plan is one until the
-  engine stops, back at 1× too, so this is the only such step.) The
-  callback continues such a node only when it adopts the plan exactly at
-  its handoff, playing, in the same epoch; then held timeline notes, racks
-  (their Notes keys included) and effect tails sound on and the output
-  stays the offline render's, at unity and under a master playrate or its
-  envelope. Otherwise (stopped, a seek or new epoch, a late adoption after
-  a frontier miss, or the switch from unity to a rate) the nodes entering
-  the live region start afresh: voices and held notes cleared, plug-ins
-  reset, racks restarted, so nothing hangs, but a held note cuts. Bridged
-  stages take part as in-process ones do (§2.1, §5). A node leaving the live
-  region stays live while the transport plays (`keepLive`).
-- **Smooth swaps:** a plan swap carries each strip's fader ramps and Console 9 state
-  and each insert's applied wet level, a rack's plug-in stages' too, into the new plan
-  (`carryMix`, by track and by instance, per executor); a changed volume,
-  pan, mute, solo, FX wet or bypass then ramps over 10 ms instead of
-  stepping (a bypassed plugin keeps running until faded out). Automated
-  values follow their envelope; mute/solo retain a separate 10 ms ramp before
-  encoding. A console algorithm change (`console_encode`/`console_decode`, ADR-0106)
-  crossfades each implicit stage from the old curve to the new over 10 ms,
-  continuing its dither streams (switching back mid-fade reverses the fade),
-  keeping user inserts on their single processing path. Dither states persist
-  through edits and restart on transport locates; source-owned send encoders
-  run before compensation delays and frontier rings. Channel/buss post-fader
-  stems get a neutral decoder. Structural changes (a plugin inserted or
-  removed, a route added) still switch at the swap.
-- **Media resampling:** `MediaCache::get(path, rate, variant, contentHash)`
-  decodes and resamples once per (media identity, rate, variant) with the
-  audio-file polyphase resampler (Kaiser
-  windowed sinc; deterministic, so offline ≡ real time); plans ask for their
-  own rate. The real-time engine compiles at the device's rate, so a project
-  at another rate plays (previously refused). The cache is in memory and the
-  resampling is synchronous at plan compile. A supplied `MediaSource.hash`
-  identifies both decoded audio and its variants, independent of pathname.
-  Without a hash, identity is device, inode, size and nanosecond mtime,
-  inspected on the model/decode thread at preparation (and checked again
-  after decode). A changed identity gets new immutable buffers; old plans
-  keep their leased buffers. Decoded originals are weakly indexed: they live
-  only while a plan or passthrough variant leases them; expired entries are
-  pruned on variant misses. Additional variants may decode the original again
-  after its last lease ends. Resampling and stretching read immutable input
-  directly, without a preliminary full-buffer copy. Disk backing and background
-  decode remain planned.
-  `MediaCache::supply(hash, data)` gives a private cache decoded audio that has
-  no file yet, such as a new take rendered for a preview. Each `get` with that
-  content hash then builds its variants from the supplied buffer, through the
-  same resampling and stretching, without reading the path. The cache holds the
-  buffer until it is destroyed; `trimVariants` does not drop it, and the
-  prepared-audio budget counts its `MediaSource` like any other. Supply comes
-  before the cache's first use and never goes to the app's live cache. An empty
-  hash, unusable audio (missing, empty, channels of uneven length, non-finite
-  samples, no sample rate), a hash supplied twice and a cache already in use
-  are refused with `engine.media_supply`, leaving the cache unchanged.
-- **Take playrate and pitch:** a take's playback variant is built once per
-  (media identity, plan rate, variant) in the same cache: varispeed resamples to
-  `rate / speed` (`pitch_mode: "resample"` or `preserve_pitch: false`), the
-  default `"signalsmith"` mode stretches with Signalsmith Stretch (MIT,
-  seeded, so deterministic) and transposes by `pitch`. The stretch runs at
-  plan compile on the main thread (~0.3 s per source second in a debug
-  build); it moves to the background decode with the disk cache.
-  `stretch_markers` use prepared item-local warped audio (ADR-0053; see below).
-- **Live pool** (`live_workers.{h,cpp}`): callback fork-join as specified in §2.2.
-- **Not yet:** crossfades for
-  structural changes (inserting or removing plugins).
 
-### Recording diagnostics (2026-10-04)
-
-**Durability (ADR-0082):** the recording writer flushes each drain and syncs
-audio data and header at the MIDI journal's shared five-second deadline and
-at stop, through the same core-base helper (fsync / macOS full-sync-or-fsync /
-FlushFileBuffers). New audio and journal directory entries are checkpointed
-off RT too. The cadence assumes healthy storage making progress; a stalled or
-failed barrier is not a successful checkpoint. A sync failure latches
-`file.sync` / `file.sync_directory` as a target failure and reaches `record.error` through the model
-wake, like an append failure. Healthy targets and the engine continue.
-
-Copied/moved media is synced, then published without replace, and its directory
-is checkpointed before the referencing project is published. The project is
-confirmed durable before originals are removed. A failure after project
-publication returns `project.sync` and retains both originals and copied media;
-its hint explains that the project may already exist and storage needs checking.
-On Windows these operations use only unprivileged FlushFileBuffers and
-MoveFileExW with MOVEFILE_WRITE_THROUGH for media publication. This matches the
-project-save level of file durability; it does **not** establish POSIX-style
-parent/ancestor namespace durability after a power cut. No elevation is used.
-
-Audio writer failures (ADR-0082) latch the first error per target and wake the
-model thread. Segment-ring overflow (`kSegmentRing = 4096`, ADR-0111) likewise
-sets `segmentOverflowPending_`, wakes the model thread and stops adding input
-while preserving earlier passes. `Engine::takeRecordingErrors()` consumes these
-off-RT notices (`track`, `file`, structured `error`, including
-`recording.loop_runs_full` for every audio and MIDI target on ring overflow);
-EngineApp emits `record.error` immediately, with `track`, `file`, `error` text
-and `code`, `message`, `path`, `hint`.
-Stop reports a not-yet-delivered failure, without duplicating an earlier event.
-`RecordedTake::failure` retains the structured first error for that stop/close
-fallback, beside the existing `error` text.
-The failed audio target stops writing and retains every complete frame physically
-written, including a short-write prefix; its final header and take use that
-count. Healthy targets and playback continue. Recording file creation, writes,
-prefix accounting, header updates and closure run on the recording writer;
-the model joins it and commits metadata only. The GUI shows the error in its
-status line while recording continues for healthy targets.
-
-A committed recording may carry a `warnings` array with structured
-`code`, `message`, `path`, `hint`, `track` and `file` fields, and `reason`
-where the code names its causes (a short fixed word, as a command's
-warning has: `modulation.not_copied` from a `midi_overdub` take whose
-copied routes pass the limit carries `limit`, session-model.md). A client
-words a warning from `code`, `path` and `reason`; `message` is the
-engine's own text and may name commands.
-`recording.loop_runs_full` is forwarded to `transport.stop` / pause callers
-and the `record.warning` event while retained passes still commit. Every
-warning a commit itself adds (where a take went: `record.stack_skipped`,
-`record.stack_group` and the other `record.*` warnings of take stacking,
-ADR-0103, and those of the `take.comp` it makes) also goes out as a
-`record.warning` event, in the same shape (`reason` included), once the commit has succeeded,
-whatever stopped the recording (a command from any client, or the engine
-halting, whose commit has no caller to answer); each warning once per
-commit, a pass's own warnings not again.
-`project.recoverable` and `project.recover` expose skipped invalid-sidecar
-diagnostics in the same optional `warnings` shape (`record.sidecar`, and
-`record.journal` for a MIDI journal whose header does not read). Their
-`file`, like the media path a committed take is stored under, is relative
-to the media folder with `/` between its parts on every platform
-(`rec/Vocal-1.wav`).
-`project.recoverable` lists a MIDI journal with at least one event that no
-committed take of the project holds (`midi_events`: how many; `channels`
-0); `project.recover` places it as stop would have, with its Note Out route
-ids dropped where the project no longer has the route; each such voice
-keeps its own identity, so overlapping notes of one pitch pair as stop paired
-them (ADR-0080). Recovery
-skips corrupt selections and continues with valid recordings; an unknown path
-still fails, and a directory with no recordings or diagnostics reports
-`recover.nothing`.
-
-### Plug-in notifications and output events (review round 3)
-
-The shared `model::SourceBeatMapping` defines MIDI take offset and playrate
-conversion for playback and thumbnails. Looped offsets are cyclic modulo the
-source length; playback includes the preceding cycle's crossing notes, chases
-notes held at item start, and clips releases to the item end. Drawing retains
-its bounded visible-pass enumeration; that drawing limit does not cap playback.
-
-`InstancePool::service(fx)` services owned instances on main, deactivates
-released quarantined instances (ADR-0112), records `engine.plugin_process` /
-`engine.plugin_nonfinite` failures and drains `restartError`. Refused
-reactivations, quarantined process faults and bridge failures are exposed in
-`failedErrors()` as `{fx, Error{code,message,path,hint}}` (and in the legacy
-string `failed()` API). Their stages pass compensated dry audio with the
-remembered latency, preparation skips retrying them and edits leave quarantined
-instances in place. `fx.restart` replaces the instance and clears the failure.
-`EngineApp::checkFailures()` updates `EngineApp::reportedFailures()` with each
-failure's `reason` and optional crash `incident` (for bridge deaths), emits
-`fx.failed` once per new failure with structured `error`, `reason` and optional
-`incident`, and fills `engine.status.failed_fx` and `failed_errors` with the
-same shape when called from `engineStatus()`.
-
-Local CLAP `request_process` is an atomic wake request. The audio owner consumes
-it at the next processed block. With `auto_bypass_on_silence`, a stage may idle
-only after `CLAP_PROCESS_SLEEP`, with exactly silent main/key inputs and no
-input events or pending flush. Notes, automation, nonzero input, queued main
-parameter changes and `request_process` resume it. A stopped transport keeps
-running every plugin without advancing its position (ADR-0014): the callback's
-plan each cycle, the renderer's share at render-block pace (a request can
-run early, at least 1 ms after the previous stopped block finishes); play
-re-locates the non-live nodes and resets their plugins.
-A plain plugin's state reaches the model when it calls `clap.state
-mark_dirty` (a coalesced "Plug-in state" step per plugin) and, for every
-running plugin, before each save: a sampler's loaded files are saved even
-when it never says so (LSP's multi-samplers do not). A plugin that cannot
-report its state then keeps the state saved before, and `project.save` /
-`project.template.save` name it in `warnings` (code `fx.state`, path
-`/fx/<id>`); the GUI shows them after a save. An inactive
-instance is activated on main using its last activation configuration; a never
-activated instance is configured by plan preparation. Explicit bypass is kept; queued note/parameter events are still processed with
-compensated dry output so note releases are not lost while bypassed.
-Bridged wake and clear forwarding need the control-protocol extension below.
-
-Rescan requests rebuild an immutable plan from the current parameter list and
-schema; envelopes are resolved again, including their value-domain conversion.
-A rescan of values or their text only (`CLAP_PARAM_RESCAN_VALUES`, `_TEXT`)
-rebuilds it only when the FX has an active envelope, whose values the new
-plan sends again, or had automation cleared, which the rescan re-enables: a
-plan holds no parameter values (ADR-0092). A rescan without flags counts as
-one of the list.
-Missing/read-only parameters stop receiving events and produce a warning naming
-the FX and parameter. Clear `ALL`/`AUTOMATIONS` suppresses only the matching
-parameter's automation until a subsequent rescan or explicit engine load. Clear
-`MODULATIONS` has no automation effect (the engine has no modulation lanes).
-Envelopes remain in the model. A rescan after a clear in the same service batch
-re-enables it; a clear after a rescan remains effective. Changes are heard at
-normal plan-adoption boundaries, including the anticipative edit horizon.
-
-While a playrate edit is deferred, `Engine::service()` defers device-latency
-reload latching so the deferred compile reads the current latency when it runs
-and a failed deferred compile leaves the moved latency pending (ADR-0114).
-Consumed plug-in notification reloads and held-live departures during deferral
-coalesce into a pending reload flag. A succeeding compile clears the flag. A
-failed deferred compile or a reload that becomes deferred leaves the flag set so
-`service()` runs one reload on the playing session once deferral clears, and
-`stop()` clears it.
-
-`Engine::takePluginOutputs()` is main-thread only. Each record contains FX id,
-plan generation, the patch sequence read before its block was processed
-(ADR-0092; idle flush records: when drained), transport epoch, timeline
-sample, stream sample, the entire
-`host::OutputEvent`, and idle/anticipative markers. Note ends and plug-in
-note/MIDI output (ADR-0068) are not published there. Timeline coordinates subtract
-the stage's input timeline shift (§1.3); idle flush records use the service-time
-play position.
-Parameter values and gesture boundaries are copied after worker tasks finish,
-into separate preallocated 4096-entry SPSC rings for renderer and callback.
-Publishing a batch (or a drop) notifies main after queue publication. Outputs
-rendered ahead of playback are retained until their epoch's played stream
-reaches their stream sample. Main arms the earliest pending target with
-`Engine::armOutputWake(epoch, stream)` (`INT64_MAX` disarms); callback consumption
-notifies only once per arm. Main rechecks after arming, so a crossing cannot be
-lost. Seek/stop/plan changes discard stale pending records and rearm. A model
-transaction defers model edits and disarms the target until it closes.
-Per-executor FIFO is preserved; there is no global ordering between these queues
-and idle flushes. Output arenas have 256 entries per stage and idle staging has
-4096 entries. Overflow drops newest records and is exposed as a cumulative
-`dropped` counter, including host flush/arena drops. This bounded transport is
-not the future reliable coalescing channel for automation recording. The consumer
-must detect loss and resynchronize values and incomplete gestures.
-
-NoteEnd is consumed on the audio side. Held voices match all specified
-`(port, channel, key, noteId)` fields; every `-1` is a wildcard, and id `-1`
-uses the tuple. Running note IDs differ from compiled IDs so an old loop's end
-cannot terminate a retriggered voice. Each note stage reserves 4096 held voices; excess onsets are dropped before DSP
-so every onset admitted by the engine has a release mapping;
-`voiceDropped` counts overflow cumulatively (offline renders report warnings).
-The engine tracks held input notes, not the plug-in's internal release tails.
-The host input arena has its own 8192-event cap; recovery for a dropped release
-there remains a reported policy/integration issue.
-Plan adoption carries running IDs and held addresses, rebinds compiled IDs by
-musical origin, written address and performance after MIDI or tempo edits, and
-releases removed or no-longer-current onsets. Loop releases use the running addresses. No output transport or voice tracking allocates, frees, locks,
-logs or dispatches from the audio path.
-
-The app-side consumer belongs in `EngineApp::tick()` after engine main servicing:
-
-1. Drain the take API and publish cumulative event/voice drop counts in
-   `engine.status`. On a changed drop count, close incomplete
-   gestures and resynchronize parameter values on main; do not invent missing
-   automation points. Reject removed FX, superseded plan/transport epochs and
-   records whose patch sequence is not the engine's current one (produced
-   before a patch-only edit, or while it applied, ADR-0092).
-   For anticipative records, use `streamSample`/`playedStream(epoch)` to delay
-   timeline recording until that stream position has played (discard abandoned
-   seeks). Idle records apply immediately.
-2. Validate the parameter against the current instance. Global ParamValue
-   records (all address fields `-1`) update `FxInstance::params`; per-note values
-   retain their address and do not overwrite a global default. VST3 values are
-   normalized: call `Instance::plainParam` on main before storing them. Semantic
-   CLAP values also update the matching patch key using core-params' conversion
-   to physical units. Preserve flags: `DontRecord` prevents envelope recording,
-   while the current value may still be reflected in the model/UI. Outputs for
-   read-only parameters (meters, readouts) are display values: they never
-   enter the model, history or automation.
-   An instance retains the keys its prepared plans have automated
-   until a new manual gesture on a released parameter or a new instance.
-   Music instrument capture and `midi.preview` read the project base at
-   those keys, since deleting an envelope can leave its last value in the
-   live plug-in. A note audition uses the project's whole stored state
-   for an opaque effect with such keys. A retained instance of an older
-   plug-in cannot supply a patch for an effect now using another one.
-3. GestureBegin starts a pending model edit keyed by FX and parameter; values
-   update that pending edit; GestureEnd commits one undo version. Do not invoke
-   `fx.param.set`/`Instance::setParam` for these values. For semantic patch changes,
-   call `InstancePool::acknowledgeOutputPatch` with the updated patch before a
-   head-change rebuild, so `get()` does not echo it through `setPatch`. Only
-   plug-in-originated parameter changes may use this acknowledgement; other
-   edits still follow normal validation and delivery. Plain outputs capture the
-   current opaque state and acknowledge its hash through
-   `InstancePool::acknowledgeOutputState`; numeric values remain display/diff
-   fields. Replay logs retain the resolved value edit and recorded envelope
-   points without executing a setter during output consumption. The consumer
-   bounds pending records (8192), gestures (128) and recording points per gesture
-   (4096); overflow discards missing recording intervals and resynchronizes
-   current values: the writable parameters of the FX whose outputs were
-   dropped (all FX when the engine's 512-entry table of them overflows or a
-   voice drop names none; read-only outputs never enter the model), and a
-   semantic FX's resynchronized value is an edit only when its patch changes.
-   Status exposes `dropped`, `voice_dropped`, and
-   `failed_errors` alongside legacy `failed_fx` IDs. Failure entries and
-   `fx.failed` retain `reason` and add structured `error` details.
-   Known limit: a plain plug-in's state is one opaque blob, so when two of its
-   parameters have overlapping gestures (an XY pad), the step committed for the
-   first also captures the second's in-progress value.
-
-### Note turns (ADR-0133)
-
-While preparing a timeline item or launcher clip, bind each turned note
-to its own take instrument if present, otherwise the track's note target.
-On a track with a MIDI bus, bind every matching layer that receives
-the original note. Bypassing an instrument leaves the other layers
-intact. A note effect that replaces the original events ends this path.
-Added and routed notes stay plain. Keep the compiled source of each
-original onset beside the bus slot until its running id is assigned. A
-slot can be reused within the same block.
-Require a generated music instrument and the same parameter key, name
-and physical range. Warn about unmatched turns and keep them on the
-source. Resolve the linear, polyphonically modulatable knob's CLAP id
-and divide the offset by the range width during preparation. Loop passes
-can share those values. Each compiled note id has its own reference to them.
-
-`prepareNoteIds` admits a strike only if its note-on, all its matched
-turns and space for the remaining input events fit within 2048 events.
-This is the bridge capacity, applied to turned strikes in both modes.
-A dropped strike increments `voiceDropped`. The offline report lists
-drops due to this event limit separately. The pass expands the
-preallocated event and source-id arrays backwards, inserting each
-change after its note-on and before the next event. Each change is a
-`ParamMod` at the same sample addressed to the fresh running note id.
-The plug-in resets its offsets on every new strike. The offsets last
-through release and are added to the current knob value, so ordinary
-automation remains audible. Plan swaps keep held voices, and a turn
-edited during playback applies at the next strike. Live keys, MIDI
-sends and hardware outputs carry no instrument-specific changes.
-
-When a playing note changes, find the group at its original address
-(including its written key for a following take). Within a unison,
-match unchanged notes first by gate, velocities and turns. If the group
-keeps the same set of gate lengths, pair the remaining notes by gate.
-This preserves the long note when a drag gives a short note its former
-velocity or turn. If the gates changed, first pair equal velocities and
-turns, then equal gates. Pair any remaining ties in canonical order.
-Shortening or deleting one note can therefore move its neighbour in the
-list without releasing that neighbour.
-Use the same rule in the MIDI send pool. For more than 64 simultaneous
-strikes at one address, carry only exact matches. A sorted index prepared
-off the audio thread keeps the search bounded.
-
-### Trying a plug-in before adding it
-
-In the DAW, `plugin.list` accepts an optional nonempty `feature`. Match
-a whole feature name ignoring ASCII case. `instrument` also matches the
-instrument flag. For VST3, `audio-effect`, `synthesizer` and `equalizer`
-also match `Fx`, `Synth` and `EQ` respectively. Keep the plug-in's own
-names in `features`. Combine this with `filter`, the existing
-case-sensitive substring of ID, name or vendor. Neither changes the scan
-report.
-
-`plugin.describe {plugin, filter?, patch?}` is a query. Resolve the ID
-or name as in `fx.add`. Create one temporary instance using this run's
-override, including bridge and disable. This loads plug-in code. Never
-insert the instance, touch a running player or borrow its state. Apply
-any proposed partial semantic patch to factory defaults as in `fx.add`,
-and dispose of the instance on both success and failure.
-
-Return `plugin` (ID), `name`, `format`, `instrument`, `semantic`,
-`accepts_notes`, `outputs_notes` and `sidechain_channels` even when false
-or zero. `params` has the same entries and modulation flags as
-`fx.describe {full:true}`. Semantic plug-ins return an object by key and
-a separate, complete `patch` suitable for `fx.add`. A generated sampler
-reports `requires_material:true`. If the patch lacks a recording, it
-also returns `material_hint`. Supply the `sample_input` from
-`music.instrument` in `patch.properties.material`. A plain plug-in
-returns an array of visible parameters, omits `patch` and rejects a
-patch request with `fx.not_semantic`. `filter` matches part of the
-parameter name, semantic key or group ignoring ASCII case. Return the
-first 512 matches and their total before the limit as `params_total`.
-Filtering leaves the complete patch intact. The sandbox's
-`plugin.describe` continues to describe an existing instance there.
-
-### Plug-in catalogue scan reports (2026-10-04)
-
-`plugin.list` and `plugin.scan` return `scan` beside `plugins`, including an
-empty catalogue. Its `failures` entries contain `{module, reason: {code, message,
-path, hint, details?}, cached}`, `warnings` contains structured reasons, and
-`cached_modules` counts reused module results. EngineApp retains this report
-with its catalogue so unrelated scans cannot overwrite it. Filtering affects
-only available plug-ins; explicit scanning replaces the catalogue/report pair.
-`plugin.scan {wait: false}` returns at once with the current catalogue and a
-`job`: a worker scans every module in its own process (stock ones
-too, since nothing may load in that thread; without the bridge the job fails
-with `host.scan.unsupervised`), and the model thread installs the new pair
-when the job is done. A background scan still running is returned instead of
-a second one. Modules in the stock folder are never served from the scan
-cache (2026-10-12): the script player's plugins are the scripts in its
-library (ADR-0032), which its file says nothing about. Nor is a script
-player or player export anywhere else (2026-10-14): a module whose file
-holds the player's mark (`SUPPLE_SCRIPT_PLAYER_MARK`) gets no cache record,
-and records written before then (without `version: 2`) are ignored.
-
-### Initial engine-start failure (2026-10-08)
-
-A failed initial plan load stops and releases the engine/backend before
-`EngineApp::startEngine` returns its error, including with a caller-supplied
-backend. A corrected session can start again without an intervening stop.
-
-
-## Optional host-process controls (2026-10-08)
-
-`EngineApp::setMemoryLock(bool)` changes an app-wide, default-off request.
-Loaded Preferences apply before startup; setters apply immediately on the
-model thread while running or store intent while stopped. After a successful
-backend start, numeric validation and initial plan load, the app acquires its
-requested controls. Initial allocation/setup is not protected. An acquisition
-failure warns but does not prevent usable audio from starting. There is no
-retry loop; the next successful start or explicit re-enable retries.
-`haltEngine()` stops the backend and processing workers before releasing the
-controls. Project replacement/device recovery release and reapply them.
-Transport stop/pause keeps them: the engine still processes monitored inputs.
-The helper destructor also releases acquired controls. No control operation
-runs on an audio path, and offline rendering acquires no separate request.
-
-### Memory locking
-
-Use `mlockall(MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT)` with no fallback.
-CURRENT covers existing mappings and FUTURE covers later in-process plug-ins,
-sample libraries and heap/stack mappings. ONFAULT locks resident pages and
-marks untouched pages for locking when populated instead of committing
-untouched stacks/arenas. It does not prefault memory or eliminate cold-page
-faults. The request covers the entire host process, including GUI/media and
-in-process plug-ins; shared/dedicated bridges and scan processes are
-excluded. Host-side shared mappings do not protect bridge heaps/stacks.
-
-Read `RLIMIT_MEMLOCK` for failure diagnostics without changing it. ENOMEM and
-EPERM include the account's allowance and suggest disabling the option,
-reducing mapped memory or asking an administrator to review the allowance;
-EINVAL reports unsupported flags. Unlimited allowance is not unlimited RAM.
-Future allocation or stack expansion can fail under the policy; stack failure
-can terminate the process. Large sample libraries may fail to load.
-
-Disabling/stopping calls `munlockall` only after our successful acquisition.
-It also removes locks made by in-process plug-ins/libraries. Locks do not
-stack, and prior independent lock ownership cannot be restored: opting in
-accepts this process-wide cleanup behavior. Default-off and failed acquisition
-never unlock another plug-in's locks. A failed unlock retains active ownership
-and its error for a later cleanup attempt. In-process third-party locking
-calls can alter the policy; status reports our last successful operation.
-
-### Status and test seam
-
-`engine.start`/`engine.status` add `memory_lock`: `{requested, active, error?}`.
-The optional typed error has `code`, `message`, `path`, `hint`, and numeric
-`errno`. Codes are `engine.memory_lock`/`engine.memory_unlock`, path
-`/lock_memory`. Intent and cleanup errors remain visible while stopped;
-requested=true/active=false without an error means pending while stopped.
-Failures also appear in `warnings` alongside existing engine warnings.
-AppOptions may inject `RuntimeProtectionOps` for deterministic lifecycle/error
-coverage. Default wrappers call Linux libc; these operations are model-thread
-only. Tests fake memory locking instead of locking the runner's address space.
-
-
-### CPU idle latency (2026-10-08)
-
-`EngineApp::setPreventDeepIdle(bool)` changes the separate default-off
-request. Open `/dev/cpu_dma_latency` with `O_WRONLY | O_CLOEXEC`, write one
-native `int32_t` of `kCpuIdleLatencyUs = 20` microseconds and retain the fd
-while enabled and the engine runs. C1-class exits are typically a few µs;
-deep states take roughly 100 µs to over 1 ms, a substantial part of a
-64-frame period. This fixed small threshold permits shallow idle instead
-of the zero-latency POLL-only constraint on the measured workstation.
-There is no runtime sysfs/topology read to choose the value, frequency lock
-or guarantee of a particular C-state residency on arbitrary hardware.
-
-The request affects system idle while held and may increase power, heat and
-fan activity. Steppe offers this owned, close-scoped QoS request instead of
-locking CPU frequency: governor/EPP changes are privileged and system-wide.
-The request leaves frequency policy alone and never escalates privileges.
-
-Retry EINTR on open/write; a zero/short write fails with EIO and is never
-completed with partial integer writes. Every failed write closes its fd.
-Disable, stop, project/device restart and destruction close the acquired
-fd exactly once. Closing removes only this request, without reading or
-restoring a remembered global QoS value. On Linux close is not retried even
-on EINTR: the descriptor is already released and may have been reused.
-CLOEXEC excludes child bridge processes from retaining the fd.
-
-`engine.start`/`engine.status` add `cpu_idle_latency` with the same typed
-`{requested, active, error?}` structure as memory_lock, plus `automatic`
-(below). Failures use
-`engine.cpu_idle_latency`, path `/prevent_deep_idle`, with numeric errno and
-a corrective hint. EACCES/EPERM explain that the account needs membership
-in a group with device write access (commonly audio; policy varies);
-ENOENT/ENODEV report that the device is unavailable. Acquisition failure
-keeps intent enabled and audio usable; close failure records an error with
-active=false because the descriptor has been released.
-
-**Automatic hold (2026-11-16, ADR-0086).** On Linux the request is also held,
-without the option, while the device callback processes a bridged plug-in:
-`Engine::bridgedLive()` (main thread) is true when the last published plan's
-callback instances (its `liveInstances` with the renderer, all of
-`instances` with the in-callback executor) include an isolated one, and
-false when stopped. `EngineApp::tick` passes it to
-`RuntimeProtection::setBridgedLive`, which acts on a change only, so a
-refused request is not retried every tick. The request is held while the
-option or the automatic state wants it, and released when neither does or
-the engine stops. Status gains `automatic`. An automatic failure keeps its
-error, with a hint that does not mention an option, but adds no engine
-warning; it is cleared when the automatic state ends and the option is off.
-On macOS and Windows `setBridgedLive` does nothing: they have no
-per-process request (ADR-0086).
-
-Tests inject open/write/close operations for all lifecycle and error paths.
-The real libc write/close path is exercised against a temporary file through
-an injected open. Automated validation never writes to the real device.
-User-only acceptance: enable/disable and engine-stop/restart/exit cleanup
-with the real device, plus repeated sparse/dense 64/128-frame sessions,
-actual granted period, callback tails/xruns and power/thermal/fan behavior.
-No latency benefit is claimed without those measurements.
-
-### Audio-thread page faults (2026-11-15, ADR-0084)
-
-A page fault on a deadline thread (the callback, a live helper) is cheap
-until it has to wait for the process's address-space lock, which has no
-priority inheritance. Three rules keep the audio threads from faulting where
-the app can prevent it:
-
-- **Transparent huge pages (Linux).** While the engine runs, the process is
-  out of THP: `prctl(PR_SET_THP_DISABLE, 1, PR_THP_DISABLE_EXCEPT_ADVISED)`,
-  so regions a plug-in advised with `MADV_HUGEPAGE` keep huge pages, or on
-  kernels before 6.18 (which refuse the flag with EINVAL)
-  `prctl(PR_SET_THP_DISABLE, 1)`, and none do. This is a per-process setting
-  that changes no system setting; children inherit it, and every bridge
-  process sets it at its own start too, since a bridge may start before the
-  engine. Without it, with `transparent_hugepage=always`, khugepaged
-  collapses the heap's small pages into huge ones every scan (10 s by
-  default); an audio thread touching a range being collapsed faults and
-  waits for khugepaged, a nice-19 kernel thread that a loaded machine starves
-  of CPU, to finish. Memory locking does not prevent this: the kernel
-  collapses locked pages too. Applied after the backend start with the other
-  controls; a refusal is reported and the engine runs regardless. The
-  process's mode is read first (`PR_GET_THP_DISABLE`: 0 none, 1 all, 3 all
-  but advised regions). A mode the process already has, from whatever
-  launched it or a plug-in, is kept as it is, whether stricter (1) or the
-  same (3), reported as `inherited` and not undone at stop. Only from 0 does
-  the engine set it, and at stop it writes 0 again only if the mode is still
-  the one it set; a refused release, or a refused mode read at stop, is
-  reported, and the engine still owns
-  it until a later stop releases it. A bridge likewise sets it only from 0.
-  `engine.status.thp_opt_out` is `{active, advised_only, inherited, error?}`
-  (code `engine.thp_opt_out`, path `/thp_opt_out`); never active on macOS or
-  Windows, which collapse no pages under a running process.
-- **Memory is touched when it is prepared.** Storage the audio path will use
-  is written when it is allocated, off the audio thread, so its first touch
-  is not a callback's. Engine buffers are value-initialised containers. The
-  script runtime's `Buffer` allocates with `calloc` and then writes one byte
-  per 4 KiB, since a large `calloc` returns fresh pages it does not write.
-- **Locking stays optional** (Memory locking above): it keeps pages from
-  reclaim and, where the kernel's `compact_unevictable_allowed` is 0, from
-  compaction, but it prefaults nothing.
-
-`engine.status.audio_page_faults` counts the faults since the engine
-started: `{scope, minor, major, threads}`. On Linux, `scope` is
-`audio_threads`: the callback thread's and the live helpers', each counted
-from when the main thread first sees it (the helpers at start, the callback
-within a tick of its first cycle; the cycle records `pthread_self()`, which
-makes no system call). The kernel thread id comes from the thread's CPU clock
-id and the counts from `/proc/self/task/<tid>/stat`. On macOS (`task_info` event counts:
-`getrusage` there misses fresh pages' zero-fill faults) and Windows (`GetProcessMemoryInfo`, which does not separate minor from major,
-so `major` is omitted) neither keeps a count per thread, and `scope` is
-`process`. `none` while stopped. The bench reports the same count over its
-measured interval, and each thread's on Linux (`tools/bench/README.md`). On macOS a counter at its 32-bit limit makes `saturated` true, with
-`minor` 0 and `major` omitted: the counts are not counts then.
-
-### Headless platform mechanisms (2026-10-14, ADR-0035)
-
-`EngineApp::serviceWaitable()` borrows its relay's typed source; `serviceFd()`
-remains POSIX compatibility (-1 on Windows). Headless loops/MCP wait on the typed
-source. Dummy/offline scheduling stays normal. Linux live affinity follows
-§2.2 (ADR-0120). Windows High is a verified thread priority, macOS High a self-applied
-QoS class; neither promises real-time callback scheduling. Backend helper setup
-remains mandatory for real-time live multiprocessing. Process memory locking with
-future/on-fault semantics and the CPU latency-device preference report unsupported
-on macOS/Windows when requested; defaults remain off. RuntimeProtectionOps exposes
-portable MemoryLimit/ProtectionWriteSize types, aliased to rlimit/ssize_t on Linux.
-Chain/template/work-directory paths use core-base's platform roots.
-
-Media cache identities use Linux/macOS stat fields or Windows volume/file ID,
-size and last-write time; content hashes take precedence on every platform.
-Preset/media publication never replaces an existing destination unless explicitly
-requested. Linux retains reflink and hard-link publication; macOS copies to a
-private temporary file before linking; Windows uses a non-replacing same-directory
-MoveFileEx. Cache identity strings are internal and are not serialized.
-
-### Native hosting boundary (2026-10-14, ADR-0036)
-
-macOS and Windows enable the engine library and CLI with native CLAP/VST3 hosting,
-dummy audio and offline rendering. The platform's RT output must equal its
-offline output, including the anticipative renderer. A native fixture test
-runs this contract through both executors, Console 9, latency compensation and
-multiple worker capacities. JACK/fake JACK and the hardware benchmark stay
-Linux-only; an explicit JACK request returns backend.unsupported,
-path /backend and a hint to select dummy. Both native platforms also enable
-sandbox rendering through native audio-file I/O. Shared/dedicated bridge creation
-uses the real native bridge through the same InstancePool load boundary; it
-never substitutes a local instance. Native tests compare both isolation modes
-through render-ahead and offline execution on macOS and Windows. Portable fault
-fixtures verify shared-process failure propagation, dedicated-instance survival,
-structured errors and restart ownership through InstancePool after crashes and
-expired process deadlines.
-
-`engine.start` defaults to JACK on Linux and dummy on other platforms. Its
-registry documents `backend.unsupported` and the default difference, so the CLI's
-play command also works with no backend flag on the native headless port.
-Background jobs and render cancellation use core-base StopToken/JoiningThread;
-Linux uses the standard types, while Apple uses the non-RT fallback in core-base.
-
-### Native audio files (2026-10-14)
-
-The audio-file library, engine/CLI and sandbox build on Windows as well as
-Linux/macOS. Recording creation is exclusive: an existing take or link is
-never replaced. Recovery opens the final path without following links; Windows
-rejects reparse points and directories on the opened handle. Windows opens use
-CreateFileW and permit read/write/delete sharing. Audio-file error messages
-convert native paths explicitly to UTF-8, avoiding Windows ANSI conversion
-exceptions for Unicode take names. Inspection and recovery can
-coexist with a flushed writer. Recording and recovery positions are 64-bit on
-all platforms (Windows long is only 32-bit). Recording's existing RIFF limit
-and complete-frame recovery rule are unchanged; no file operations run on audio
-threads.
-
-RF64 rendering streams into an exclusively created sibling temporary file,
-flushes its contents to disk, closes it, and atomically replaces the destination.
-POSIX syncs the containing directory; Windows uses MoveFileExW with replacement
-and write-through. External Windows readers denying delete sharing can prevent
-publication; failure removes only our own temporary file and returns audio.write
-with a corrective hint. Small renders retain core-base writeFileAtomic.
-
-### Native device backend (2026-10-14, ADR-0038)
+### Native device backend
 
 `PortAudioBackend` implements Backend on macOS/Windows. `start()` accepts the
 existing BackendConfig rate/block/channels; PortAudioOptions selects exact host
@@ -5169,7 +1599,7 @@ but never builds or initializes the PortAudio library.
 preference, ADR-0120). Native stream audio inputs default to zero, outputs to two (the
 GUI asks for every output of the chosen device, up to 64); JACK registers one
 output per physical playback port, 2 to 64, unless `outputs` is given. The
-engine writes every opened output channel (Device outputs, §2.3). Both
+engine writes every opened output channel (Device outputs, [realtime](realtime.md)). Both
 native and JACK backends also clear any additional opened output channels to
 silence before invoking the engine. `engine.inputs` lists `outputs`, one
 `{channel, port}` per opened output (JACK: the playback port it connects to;
@@ -5291,7 +1721,7 @@ rate; the monitor separately observes nominal hardware changes and requests a
 restart. Hardware output conversion is outside the engine's exact-output
 contract, which is verified at the float callback boundary.
 
-### Native MIDI inputs (2026-10-15, ADR-0042)
+### Native MIDI inputs
 
 PortAudioBackend accepts BackendConfig.midiInputs and opens up to 16 native
 sources: CoreMIDI protocol-1 channel messages on macOS, WinMM CALLBACK_FUNCTION
@@ -5361,7 +1791,7 @@ Real-device tests require SUPPLE_MIDI_DEVICE_TEST exactly 1; they use fake
 audio and never open an audio device. Native SDK tests do not establish physical
 input timing, disconnect reliability or performance on every driver.
 
-### External sync (ADR-0071)
+### External sync
 
 **Device input.** `Backend::syncMidi()` holds each callback's sync
 messages from every MIDI port, sorted by frame: F8, FA, FB, FC, F2 lsb
@@ -5473,7 +1903,7 @@ position is within a block of the expected one continues the run (the take
 drifts by the chase rate's distance from 1), only a larger jump starts a new
 run. Offline renders compile without overrides.
 
-### Native MIDI outputs (ADR-0069)
+### Native MIDI outputs
 
 `BackendConfig.midiOutputs` opens up to 16 destinations; `engine.start` enables
 it. `Backend::midiOutputPorts()` names them, fixed while running;
@@ -5549,7 +1979,7 @@ loss and shutdown. `SUPPLE_MIDI_DEVICE_TEST=1` alone enables native device opens
 with fake audio and no explicit MIDI sends. macOS/Windows native CI and physical
 timing/disconnect validation remain pending. No additional SDK/library is linked.
 
-### MIDI clock and MTC output (ADR-0073)
+### MIDI clock and MTC output
 
 **Settings.** Clock output reads the same per-port record as hardware MIDI
 routing (`MidiPortPreferences`, `midi_ports.h`; see "Hardware MIDI routing
@@ -5648,542 +2078,273 @@ routed MIDI, clock and MTC and the backend's asynchronous loss. The
 routing grid's hardware column `clock` flag (`route.matrix`
 `hardware_midi`) is true when `sends` has `clock`.
 
-### Master playrate (ADR-0045)
+### Pan control MIDI learn
 
-Project schema 2.1 stores master playrate and its `tr_0/playrate` envelope.
-Playback and mix/stem renders apply the scalar or active rate envelope. File
-source conversion, MIDI, automation, effective plugin BPM, metronome and transport
-use the shared fractional clock; live input stays in device time. GUI controls
-are independent clients of the command API and the cached state accessor below.
+`track.learn.*` accepts `width`, `pan_left`, `pan_right` on channels and
+busses with the pan shape (−100..100, centre detent, one percent per encoder
+step), soft takeover allowed, and `pan_boost` as a switch like mute.
+Masters refuse them with `track.strip_type`. Compensation edits preserve
+the effective law's dB value and set its boost through `track.set {pan_law}`;
+this records a writing envelope when the effective boost changes. Linked
+manual edits carry positions relatively and mode/law absolutely; playback
+of a member's envelopes never propagates through its group.
 
-- `transport.playrate.get {}` is a query available without a running engine.
-  Result: `{requested_rate: number, effective_rate: number,
-  preserve_pitch: bool, envelope?: en_id}`. `requested_rate` is the saved
-  scalar; `envelope` is present only for an active master rate envelope with
-  effective points (including automation items). `effective_rate` reports
-  consumed output, accounting for graph and backend output latency, rather than the
-  requested or render-lookahead value. Without an engine it is 1.0. While
-  the transport is stopped nothing is heard, and a steady scalar reads as
-  the rate playing starts at; an envelope or a sync chase reads as last
-  heard (the builder's song journey 2, F8).
-- `transport.playrate.set {rate?: number, preserve_pitch?: bool}` is an edit
-  returning the same result. Rate is finite 0.25..4.0, and omitted fields retain
-  their values. Empty arguments or unchanged settings make no version unless
-  the call writes an automation point. While playing, a scalar edit glides
-  (the knob ramp and its low-pass); while stopped (the transport asked to
-  stop) it keeps the plan and makes a seek transport.stop prepared stale,
-  so play and a count-in prepare the seek again and start at the new rate
-  with no glide (D2: a glide queued on the prepared seek played out after
-  the play start). GUI drags use `Origin.gesture` for the
-  same live model updates and coalesced undo as strip faders. The range of a
-  future knob is display state, never a model constraint.
-- `transport.playrate.apply-to-tempo {}` is an edit returning `{}`. It
-  multiplies every tempo-point BPM by the scalar and resets rate to 1 in one
-  version, retaining tempo IDs, beats, ramps, pitch mode and meter map. The
-  transport must be stopped, with no recording and no active nonempty rate
-  envelope. Scaled BPM outside 1..1000 produces `tempo.range` at the tempo
-  point path before mutation. Item timebases still govern placement: this is
-  not a sound-preserving bake for time-locked audio. Applying unity is a no-op.
+### MIDI sends
 
-`env.add {track: "tr_0", param: "playrate", points?: [...]}` creates the
-unique global envelope using the existing point/timebase and automation-item
-contracts; other strip/route/take targets are rejected. Values are finite
-numeric ratios 0.25..4.0, not booleans or unit text. The setter captures points
-through the existing strip writer in touch/latch/write modes; latch/write
-hold through pause/stop. Like current strip faders this is coarse capture,
-without explicit held-control override or touch-return behavior. Authored
-points replace the scalar without an extra smoothing ramp.
+Every channel has prepared `midiPreFx` and `midiPostFx` event buffers,
+independent of its instrument. Timeline events (including loops and master
+playrate), monitored device events and incoming routes merge at exact frames
+before feeding its instrument. MIDI routes can form A → B → C chains through
+channels without instruments. Post-FX is the chain's MIDI bus after the
+chain (below; ADR-0068). A frozen channel's
+pre/post-FX MIDI is its timeline MIDI; no MIDI is recovered from its audio
+print. Outgoing MIDI send changes do not invalidate the audio freeze hash;
+incoming external MIDI remains unsupported for freeze.
 
-Recording audio or MIDI requires saved rate 1.0 and an active effective rate
-curve that is absent/empty or everywhere 1.0. `record.playrate` reports the
-scalar or envelope path and a hint to restore unity/disable the envelope.
-Check before files are created, at engine recording/load boundaries, and
-before committing model edits during recording; batch failure rolls back both
-model points and transient writer holds. Commit validation failures restore
-writer state too, including for internal transaction callers.
-Undo/redo restore history on refusal before publishing any engine/event
-change. Branch switching rejects an unsafe destination; merges into the
-recording branch reject unsafe source/replayed snapshots as invalid merge
-conflicts, including fast-forwards. Project replacement follows its existing
-stop/commit-recording lifecycle before replacing the session.
+Channel/Note Out → channel/Notes edges participate in graph order, mixed
+cycle checks and read-ahead PDC. Source-track incoming routes also feed that
+track's Notes readers, ordered before the rack without depending on the
+track's audio result. All MIDI sources of live destinations run live; no
+MIDI crosses frontier audio rings. Event queues and voice storage are
+prepared on the model thread, bounded by `engine.midi_budget`. Route mute
+releases delivered notes and unmute restarts keys still held. Post-fader
+sends additionally follow source-strip mute; earlier taps do not. No audio
+fader, pan or Console 9 stage alters MIDI.
 
-The model helpers `activePlayrateEnvelope` and `validateRecordingPlayrate`
-are model-thread APIs; no effective-point expansion runs on the callback.
-Recording checks the audible and queued trajectories too: requesting unity
-while an older non-unity transition is still queued does not make recording
-safe. Removed curves remain guarded until graph and backend output latency has
-drained their old trajectories, even if the current audible rate happens to be
-1 before a queued non-unity span. A pitch-mode-only transition at unity is safe. Stop and restore unity before recording in that case. Portable
-command/guard and executor tests run on every supported platform.
+Each channel's held notes take slots of a prepared pool sized by how many
+can sound at once: the most item notes its timeline overlaps (plus a margin
+of 16 for late releases), every live key when it has a MIDI input, and the
+voices of each incoming send's source (16 per Note Out). Its sends carry
+slot ids, a send's voices are its source's slots, and every queue and
+budget multiplies these voice counts, never the number of notes in the
+timeline. Event buffers are sized per block: a channel's timeline window,
+a release per slot, live input, and for each incoming send the events its
+source carries in any `block` consecutive frames (`midiWindow`) plus a
+release and restart per source voice per mute transition. A PDC delay only
+shifts a send's stream, so one such window covers a block whatever the
+delay (the queue holds two, plus the delay at the source's per-frame rate):
+a relay chain grows by each hop's own voices, never doubling per hop (a
+six-hop chain of 32-note chords reserves 1767 events at its end). Adoption on the audio thread therefore walks the held voices:
+item notes keep their slots by musical identity, live keys by key, routed
+notes through the unchanged send that delivered them. A send whose route,
+tap, channel filter or remap, PDC delay or ends changed starts afresh: what
+it delivered ends at the next block's start (also downstream through relay
+channels), then the notes still held start again, so an edit anywhere
+upstream releases and retriggers instead of doubling a voice. An onset on an
+input that is still held ends the held note first. Equal pitches from
+separate sources stay independent: each holds its own slot. Notes or events
+past a prepared capacity are dropped and counted with `voice_dropped`
+(offline: a warning naming the track). The instrument retains its existing
+4096-voice timeline/device budget; incoming routes add their voices. A send's
+channel filter and remap apply to channel messages only; system messages
+pass unchanged.
 
-### Master playrate DSP building blocks (ADR-0045)
+MIDI sends ignore solo: a solo-silenced source still plays its MIDI. In the
+solo signal path a MIDI send between channels counts downstream only:
+soloing its source keeps the destination it plays audible, while soloing
+the destination does not un-silence the source's own sound (an audio send
+does both ways, since the destination's signal contains the source's). At a shared frame releases normally precede onsets. If that
+would put a voice's release before its own onset (late events or playrate
+compression), the frame retains input chronology. Prepared sorting scratch
+keeps both channel and Notes event ordering allocation-free. All-notes-off
+releases stay at their controller, before a same-frame reattack.
 
-The internal `playrate_dsp` module supplies the fractional `PlayrateClock`,
-original tape reader and streaming `StretchReader`. Plans apply them to each
-file source before take FX and before live input joins. Instruments retain
-note pitch; effects, live audio/MIDI, Console 9 and frontier rings run in device
-time. A fresh exactly-unity project without an active nonempty rate envelope
-keeps the previous path and its bytes.
+### Hardware MIDI routing
 
-The clock advances once per device frame and exposes timeline boundaries and
-inverse boundary crossings. Manual scalar changes can ramp over a caller-supplied
-number of device frames; authored envelope values replace the scalar immediately.
-Timeline positions retain their fractional part across arbitrary caller blocks.
+Project schema 2.10 additionally accepts MIDI-only routes from channels/Note Out
+to `to.midi_device`, addressed by `route.add/set {to_midi: name, midi: {}}`.
+Taps, mute and MIDI channel filtering/remapping follow internal MIDI sends.
+Hardware source nodes and their dependencies run live in both executors.
+The callback uses prepared descriptors and fixed queues; offline renders
+never write devices. Missing output names warn; duplicate ambiguous names fail.
 
-Tape conversion (`TapeReader`) uses one process-wide `static const` coefficient
-table built on first construction (256-tap Blackman-windowed sinc, 1024
-fractional phases and 13 anti-alias cutoff banks covering 1..4x in quarter-rate
-steps) and stored as a raw `const float*`, shared across arrangement clips,
-rate transitions and launched clip players without per-plan table ownership.
-Banks round up in rate (conservative cutoff) with a 6% transition guard, and
-ratios below unity use the 1x cutoff. `TapeReader::process` precomputes the 64
-frame phases once (validating every increment in `[0.25 - kRateSlack, 4.0 + kRateSlack]`,
-`kRateSlack = 2^-14` — 1/16 of a phase — before integer conversion, clamping the
-bank to `[0, 12]`, and marking exact integer unity frames for direct
-passthrough), fetches one contiguous window per channel, and filters four
-frames together (`convolve<4>` with 4-wide float vectors and `memcpy` for
-unaligned loads, summing the same 256 taps in the same order as `convolve<1>`)
-when all frames are filtered, or individually for mixed unity quanta.
-`kRateSlack` absorbs power-of-two clock rounding at exact `0.25`/`4x` and
-project-to-clip subtraction below `2^35` frames within `kWindow`; larger steps
-and non-finite positions are still refused without advancing state. All channels
-share phase and cutoff, and file padding or looping belongs to the source
-reader. In `playRateClip` (`rate_sources.cpp`), non-looping tape-only passes
-skip reading and filtering outside a clip's span when stretch is inactive;
-silent arrangement clips held by a launched clip still advance stretch quanta
-(`rateState->preserve` and outgoing `previous->preserve` through
-`rateSwitchDevice + smoothFrames`) to keep phase aligned, with consecutive
-exact-zero hops skipping their FFTs under `presetStreaming` (ADR-0119).
+Route delay is `plan.outputLatency - source.timelineShift - tappedLatency +
+backend.midiOutputLatency[port] + offset_ms * sampleRate / 1000` (rounded to
+frames). Negative minimum delay adds prepared audio lead to all MIDI delays and a
+final audio delay; lead is limited to one second and reported by `midi_lead_frames`.
+Ports that send clock, transport, SPP or MTC (ADR-0073) count with
+`plan.outputLatency + backend.midiOutputLatency[port] + offset`, so a clock-only
+port faster than its audio gets the lead too; the sync runtime's plan and heard
+latencies include it, and clock follows a lead change at once (no slew).
+Engine output latency, heard timing and recording account for it. History is
+allocated on the owner thread only when publishing a plan with non-zero lead, and
+runs only during non-zero lead or a tap crossfade. It continues across stop, locate,
+loop wrap and lead-unchanged edits while lead is needed. The first negative-offset
+route after an inactive history primes silence once. On return to zero lead,
+owner-thread reclamation waits for the final crossfade acknowledgment and retirement
+of every plan that could use it.
 
-Pitch-preserving conversion (`StretchReader`, ADR-0119) uses the patched
-Signalsmith Stretch `presetStreaming`. It phase-links all channels, produces
-64 frames per call and reads one contiguous span per channel from memory or
-prepared scratch. Successive integer boundaries of a fractional cursor give
-the input count. Each 120 ms analysis window advances by a 30 ms hop. The
-converter spreads each hop's work over its first 10 ms, rounded up to whole
-quanta and capped at the hop's whole quanta. The resulting delay `D` is 512
-frames at 48 kHz. A reference stream with `D = 0` processes each hop at once.
+Boundaries drop only queued timeline-origin note-ons, retaining delayed live onsets,
+releases, other messages and mute markers on reset-off ports; reset-on routes
+invalidate their queues through the route generation. A lead change crossfades fixed
+old/new integer-delay taps over 5 ms without clearing history or changing their
+playback rate. Rapid edits finish the active fade, then fade to the latest target.
+The initial plan primes its full lead normally.
 
-For output ending at device frame `t`, the required source endpoint is
-`timeline(t + lookahead()) + analysisLookahead()`. The analysis lead is in
-source frames. The synthesis lead includes `D` and counts device frames.
-At 48 kHz the leads are 2880 and 3392 frames respectively. The owner primes
-the reader in advance, waits for `ready()` and controls the audible transition,
-so graph and device latency stay unchanged. Seeking, priming and processing
-never allocate, free or access files. `primeTo()` and `process()` allow advances
-of 16 to 256 source frames per quantum, with a rounding allowance of
-`64 * kRateSlack` (1/256 frame). They reject discontinuous or non-finite
-advances without moving the cursor. The largest read is 257 frames.
+No hardware delay may exceed ten seconds. Limits: 256 routes, 65,536 pending
+messages, 16 ports, and the existing 1,024 messages per device period, shared by
+routed MIDI, clock and MTC (`Backend::midiOutputUsed()` counts every writer):
+stop-time releases, clock, MTC and every routed message but a release
+(note-off, CC64 or CC123 at zero) stop at 1,024 − `kMidiReleaseReserve`
+(512), and what that refuses counts as dropped, so the last 512 are left
+for routed note-offs, a clock Stop and a stop's CC64/CC123 resets.
+`HardwareMidiRuntime` (`hardware_midi.h`, ADR-0111) tracks active route slots in
+one partitioned permutation array `slots_[256]` (`[0..activeCount_)` active,
+`[activeCount_..256)` free) plus `activeRoutes_` for the current plan, visiting
+only active slots/routes per cycle; `finish()` still processes port-disable
+releases and deferred release retries even when a failed audio block skips
+`collect()`. Conversion distinguishes channel-filtered or non-MIDI events
+(`Ignored`, not counted) from malformed messages (`Malformed`: out-of-range
+channel/key, non-finite NoteOn velocity or invalid short MIDI), counting
+malformed messages alongside scheduling/queue/backend rejections per port in
+`outputDrops_[port]` / `inputDrops_[port]`. Equal-frame
+messages preserve route/event insertion order. Overflow is counted. Timeline origin
+is captured with each stream event before a slot can be freed or reused, carried
+through the FX bus and hardware queue, and retained for mute-retriggered notes.
+Live/device and generated plug-in notes keep device time across boundaries on
+reset-off ports. Route and source mute automation is evaluated on the tapped
+stream's compensated clock, including its source shift and master playrate
+trajectory. Channel post-FX and post-fader routes read the chain's final MIDI bus
+(ADR-0068), including plug-in note output; pre-FX routes read the original stream.
+The bus keeps the chain's input clock, so its tap latency cancels against delivery
+compensation. New or re-timed post-FX routes restart the bus's held notes, including
+plug-in voices, rather than the pre-FX pool. Rack Note Out events already include
+their latency.
 
-Streaming drains the full overlap tail, even at 4x. Once two consecutive
-analysis windows (including reanalysis) see only zeros and the spectral
-state is zero, the default converter can skip the FFTs. It still advances
-overlap normalization and the portable SplitMix64 phase sequence. Seeking
-or resetting clears this history. Streaming supports `reset`, `seek` and
-`process` only. Whole-file variants retain their existing schedule and seed.
-See [THIRD_PARTY.md](../../THIRD_PARTY.md) for the patches.
+Port disable gates the next callback and releases notes before the render-ahead
+horizon; enabling and timing changes adopt with their prepared plan.
+Held notes release on removal, mute, disabling/re-timing, stop/locate when
+reset is on, and engine shutdown. Releases include sustain-off; boundary and
+shutdown resets add all-notes-off on used channels. These controllers share
+hardware channel state. `reset_on_stop: false` retains timeline notes across
+transport stops/locates; engine shutdown always releases. While stopped, this
+preference suppresses only timeline-origin releases whose pre-block slot was
+high and Timeline. Live onsets and releases pass even when a slot is newly
+allocated or reused from a timeline note.
+CoreMIDI shutdown
+stamps closing releases at `max(now, lastDue[port])`, after accepted events,
+then retains its port/client until the latest submitted timestamp, capped at
+250 ms from sender stop (`kMidiOutputCloseWaitSeconds` and
+`midiOutputCloseDeadline`, shared with a future final clock Stop). The wait is
+on the control thread and covers the remaining scheduled plan/device delay.
+Longer horizons can outlast that cap and require native validation. No
+endpoint-wide flush is used. WinMM still drops future onsets and sends releases
+immediately; JACK still writes its final period.
 
-`test_playrate_dsp.cpp` compares spread and reference output bit for bit
-after compensating for `D`, including through silence, very quiet signals,
-ramps and seeks. It also checks clock partitioning, linked stereo, tape
-anti-aliasing, pitch, unity alignment, lead and prime counts, endpoint
-rounding and invalid trajectories. Steady-state quality tests use RMS and
-local tone energy to avoid dependence on long-window phase.
+`midi.outputs.get` and `midi.inputs.get` return `{ports: [...]}` with name,
+index (-1 absent), enabled, offset_ms, latency_ms, dropped and structured warnings;
+outputs also have reset_on_stop. `.set {port, enabled?, offset_ms?, reset_on_stop?}`
+(input omits reset) applies a machine preference. Port names resolve by a unique
+case-insensitive match among present or recorded names, stored with the exact
+spelling; unknown or ambiguous calls refuse with the available exact names. Offsets are finite -1000..1000
+ms, positive later. Input advances clamp to this callback's start; positive
+input offsets carry across callbacks. Existing record MIDI routes perform input
+routing. Disabled inputs do not reach monitoring, recording or MIDI learn.
+Status includes `midi_inputs`, `midi_outputs`, and `midi_lead_frames`. Each output reports `lead_ms`, the shared added latency
+from the prepared note routes, also applied to live monitoring.
+Per-port dropped counts route scheduling/rejection and attributable output
+sender/device loss; native input losses without a retained port remain in the
+aggregate `midi_dropped`. Port latency_ms is the signed backend latency before
+user offset/lead; inputs currently report zero device latency.
 
-`EngineApp::playrateState()` is a model/UI-thread accessor for GUI synchronization:
-`{requestedRate, effectiveRate, preservePitch, envelope?, envelopeValue?}`. It
-allocates no memory, executes/logs no command and creates no history entries.
-Effective rate comes from `Engine::effectivePlayrate()` consumption telemetry. The optional envelope value evaluates the
-latest model curve at the consumed transport position; it is distinct from the
-possibly older audible effective rate. Effective points are expanded/cached when
-the model head changes, including history and branch changes, not on each GUI
-sync. The accessor works without a running engine, using the stopped position.
+The records are saved in `<config>/<slug>/midi_ports.json`
+(`supple.midi_ports/1.0`: `{midi_inputs, midi_outputs}`, each a map keyed by
+exact enumerated port name; `AppOptions::midiPortsFile`, `loadMidiPorts`).
+Records retain unknown members, so a later version's survive edits. Defaults
+are enabled, zero offset, output reset_on_stop true and every clock member
+false. A disabled input also stops the sync chase from following it. The app
+and the headless engine use the same file; embedded hosts may provide their
+own persistence. Versions before this file kept the two maps in
+`preferences.json`: while there is no `midi_ports.json`, they are read from the
+`preferences.json` beside it and saved in their own file at once.
 
-The plan owns two bounded windows of a single fractional timeline trajectory:
-the renderer advances one, the callback advances the other, and their node jobs
-only read prepared windows. Device/stream frames remain monotonic through loops;
-timeline position wraps. Accumulation uses absolute project samples, including
-for nonzero offline range starts, so a fresh seek and a render of the same range
-make identical source phase decisions. A seek's timeline starts on the whole
-sample its seconds round to (`time::samplesAt`, half to even), where the
-transport lands and an offline render from those seconds starts; a fractional
-start read a float's rounding off its render (round 229). PDC shifts **device** coordinates before
-the clock lookup, using the backwards-solved `timelineShift` rather than forward
-arrival. Source-ahead/behind and clock margins use that same shift, including
-take latency and stage offsets (ADR-0051).
-All source converters share a 64-frame grid in compensated source time, including
-preroll: two identical sources with different take-chain latencies remain aligned.
-Looping retains converter history and reseeding occurs only for a fresh seek epoch.
-The reader is silent outside an item's span (trimmed media is not on the
-timeline), so past a loop seam the retained history holds what the loop end
-played there, and an item starting just after the loop start sounds the same
-every pass. A trimmed item's content is therefore independent of its
-trimmed media. (Reading that media would change tape conversion only within
-its kernel's reach of the item's edges, but the pitch-preserving stretch,
-whose phase depends on what it was fed before, over the whole item.)
-MIDI uses the first device boundary reaching each timeline event; compensated
-instruments wrap/release timeline notes in their own input coordinates, preserving
-live notes. Strip/send/take automation uses the same mapping. Plugins receive
-timeline seconds/beats and effective BPM (project BPM multiplied by rate); BPM is
-sampled on the canonical 64-frame control grid. Other source and event timing
-retains per-frame precision. Clicks are synthesized in device time at mapped beat
-crossings, retaining their pitch and 40 ms duration. Count-in freezes the timeline
-and uses the selected rate at its start.
+`EngineApp` is the records' only writer. A file it cannot use (damaged, or a
+newer version's) gives the defaults and a warning in `midi.inputs.get` and
+`midi.outputs.get`, and is kept as `midi_ports.json.bak` (core-json.md, "Settings files").
+Startup skips each malformed MIDI record while retaining valid peers; a malformed input/output section is skipped as a whole.
+`midi.outputs.get` / `midi.inputs.get` retain skipped names with structured
+`midi.preferences` warnings (code, path, message, hint). A successful correction
+clears that record's warning. Skipped raw JSON records (and malformed whole
+sections) are retained and written back unchanged on unrelated edits. An explicit correction merges into the raw
+object, preserving its other fields, then validates strictly before replacing it.
+Command edits still use strict validation.
 
-Compatible scalar-only live edits (ADR-0046) flow through `tryLiveEdit` into
-`applyScalarRate` and retain the current graph and source converters.
-`detail::sameInputsExcept` and `classify` detect that only the project scalar
-(and optional metadata) changed without traversing unrelated collections.
-Unchanged-session and plugin maintenance
-reloads retain graph compilation. A rate-enabled plan glides through exactly
-1.0 like any value (a MIDI knob's centre lands there), on the converters it was
-compiled with; once rate scheduling has started the engine keeps rate-enabled
-plans until it stops, and tape reads at exactly 1.0 are the original samples.
-Each structural edit then prepares a rate plan; level and pan edits do not
-(ADR-0060, §1.6).
-While a prepared rate plan covers audio not yet played, `load()` defers a
-structural edit: it returns success at once, and the edit compiles once that
-span has played (in `service()`, or in whichever `load()` comes first). That
-load always compiles because `tryLiveEdit` declines deferred reloads even when
-a playrate move is still pending from a full queue (the compile carries the
-pending value). If that compile fails, the edit never played. The engine then keeps the session
-it plays as its latest, for later reloads, the mix and scalar shortcuts and
-the instance prune, with a playrate move that a full queue refused before
-the deferral still pending (it is published once the queue has room), and
-adds a warning. `takeUnplayedEdit()` returns the error
-once; `EngineApp` emits it as `engine.error` and reports the version that
-plays as `prepared_version`. The project's head keeps the edit: undoing or
-changing it reloads. Whatever the engine names as latest, the instance pool
-is pruned against the session the newest published plan was compiled from,
-so no instance a running plan uses is destroyed.
-At that point, release the effects on inactive takes of both items and
-launcher clips. The project keeps their settings for undo or a later
-take switch. Muting an item leaves its selected take's editor available.
-With the engine stopped a take switch can release the old instances at once.
-When an opaque plug-in can supply settings it has yet to report, retain
-the bytes with the inactive effect until a save or reactivation. Restore
-them only for the same plug-in and underlying model state. A project
-change, removal or explicit replacement discards this temporary copy.
-Project save, presets, freeze, in-mix music previews and take rewrites
-read the same settings during this interval. If the plug-in refuses
-to save, a take switch keeps the instance alive. Project save reports
-the problem. Freeze, in-mix previews and music writes that would need
-the settings fail with `fx.state`. A CLAP plug-in without a state
-extension (`host.state.unsupported` on save) uses its stored parameters.
+Hardware routes preserve scalar-rate and mix-only edit paths. Route, source
+and VCA mute values are part of the coherent four-bank mix publication (ADR-0093,
+ADR-0111); the callback updates its hardware gate consumers without a
+plan compile.
+Fader edits retain the running plan and prepared audio history.
 
-Two cases prepare a plan instead: leaving the unity bypass (no rate plan yet),
-and leaving 1.0 on a preserve-pitch plan whose sources read as tape
-(`!Plan::rateStretch`). A preserve-pitch plan compiled at exactly 1.0 without
-an active rate envelope or sync sets `rateStretch = false` (exact-unity tape)
-unless `Engine::Impl::loadNow` compiles while playing on from a stretched plan at
-`requestedScalar == 1` whose consumed rate clock has not yet proved rest at 1.0
-(matching generation and epoch, `consumed >= rateHandDevice`, `scalar == 1`,
-`target == 1`, `rampAt >= rampFrames`, `waitFrames == 0`, no pending
-`scalarHistory` at `>= consumed`)—in which case `loadNow` keeps
-`rateStretch = true` so the running stretch converters carry across without
-switching mid-glide or deferring subsequent knob moves (ADR-0117). Once the
-consumed clock rests at 1.0, a compile sets `rateStretch = false` and
-crossfades to tape at `rateSwitchDevice` while preserving the trajectory
-(`controls == false`). When a prepared transition only changes the scalar from
-a steady 1.0 in the same mode, its clock holds 1.0 through the converter
-crossfade and then glides like a knob move (the longest ramp and the same
-low-pass), not in 10 ms. The renderer accepts a prepared plan whose predecessor
-is any unity-bypass plan when it runs one: the consumed clock can name an older
-unity plan than the renderer's, and unity plans share the identity trajectory.
+### The FX chain's MIDI bus
 
-**Scalar edit agreement and converter lookahead (ADR-0117).** Two bounded SPSC
-queues (`kSlots = 1024`) carry scalar edits to the executor timelines under
-`detail::ScalarPublication` (all `seq_cst` lock-free atomics: `committed_`,
-per-timeline `reserved_[2]` and a 1024-slot `frames_` table). Before advancing
-`[next_, last]`, `PlayrateTimeline::ensure(last)` reserves `last + 1` and then
-snapshots `committed()`, applying only edits covered by that snapshot;
-`reset()`, `seed()`, `adopt()` and `bindScalarPublication()` rebase the
-reservation to `next_`. `Engine::Impl::applyScalarRate` checks both queues and
-`scalarHistory` for room, proposes `max(device, publication.latest)`, opens the
-slot (`kUnresolved`), pushes to both queues, commits, and resolves the
-placement; the first resolver (control or either timeline) settles the slot
-once via strong CAS to `ceil64(max(proposal, other reservations))` (a reader
-skips its own reservation since its proposal is already `>= next_`). Both
-executors, `scalarHistory` (recorded with `sequence = 0`) and
-`LaunchControl::scalarMoved` use that winner. Because reservations and commits
-are `seq_cst`, a main-thread stall between frontier read and commit moves the
-edit past already-played windows rather than arriving late; `scalarLate` and
-recovery seeks remain only for genuinely diverged historical trajectories.
+A track's chain carries a MIDI bus (`midi_bus.cpp`). Per block, before the
+note target's releases, `beginMidiBus` decides which note-output stages are
+on the bus: running in this executor, processing, not quarantined and not
+bypassed (a stage that faults mid-block emits its `lost` releases once before
+dropping off the bus). Part −1 is the
+pre-FX stream; part *q* is the *q*th note-output stage. A part reaches
+stage *k* when it comes before *k*, is on the bus, and no replacing stage on
+the bus lies between it and *k*; the pre-FX part reaches *k* when no
+replacing stage on the bus lies before *k*. What a stage holds of a part
+that no longer reaches it ends at the start of its block (the note target's
+with its own releases); if the pre-FX part no longer reaches the note
+target, its pre-FX voices end and it no longer hears that part.
 
-Timeline preparation, priming and scalar placement reserve
-`rateReserve(p, pos) = 128 + rateDeviceMargin + (pos < rateSafeDevice ?
-rateCrossHorizon : rateHorizon)` frames past each window rather than a fixed
-time constant. `prepareRate` sets `Plan::rateHorizon` to `0` for tape or
-MIDI-only plans, `max(reader->lookahead())` over stretched clips, and
-`max(node.launchWarm + reader->lookahead())` for launched audio warm-up (ADR-0119).
-`configureRateTransition` inherits `previous->rateHorizon` on unchanged
-controls/converters when previous stretched launched audio may retire,
-allocates fallback `previous` converters only while `previousTimelines` remain
-read (`changed || device - rateSourceBehind < rateSwitchDevice + smoothFrames`),
-sets `Plan::rateCrossHorizon = max(rateHorizon, outgoing, fallbacks)`, and
-extends `rateSafeDevice` when a new plan delays a source further. Proposed
-scalar boundaries follow both timelines' frontiers and `rateSafeDevice` plus
-block headroom (at least 128 frames), and under anticipation also lie past
-`consumed + aheadFrames + block + rateReserve(plan, consumed + aheadFrames)`.
-Each timeline ramps linearly from its current
-scalar, without restarting the converter or replacing the plan/epoch, over one
-and a half times the audio played since the previous scalar edit (at least one
-device block and 10 ms, at most 300 ms; 300 ms after a pause or a new epoch):
-the next edit normally arrives mid-ramp and continues from there. The scalar
-follows that chain of ramps through a one-pole low-pass with a 150 ms time
-constant (`PlayrateClock` smoothing, part of its state, so checkpoints and
-structural replay reproduce it), which removes the corners where ramps meet:
-a mouse drag's or MIDI knob's steps become one glide with continuous rate and
-slope. It settles exactly once within 1e-5 of the target. Smoothness takes
-priority over response here. Authored
-rate envelopes remain authoritative and retain their shapes. A control-side
-history replays scheduled future scalar edits during structural preparation.
-Queue saturation coalesces the latest value for service to retry. Ordinary
-60–100 Hz edits can arrive during an earlier ramp and do not debounce until the
-gesture ends. The saved scalar remains the offline render setting; arbitrary
-live gesture timing carries no offline null promise.
+After `finishTrackMidi`, `fillMidiBus` copies `midiPreFx` onto the bus,
+marking a take's own notes and controllers (`midiChain`) so no plug-in of
+the track hears them; sends still do. Before each stage, `feedMidiBus`
+gives a note-accepting stage the bus, notes under `kBusNoteBase` + their
+bus id (the note target skips the pre-FX part, which it already heard under
+its own ids), validating note/MIDI addresses (`validNoteOnAddress`,
+`validNoteEndAddress`, finite/clamped velocity, valid short MIDI bytes) and
+merging by time via the shared `stableTimeSortWithScratch` (inline threshold
+`kEventSortInlineLimit = 16`, per-node scratch ceiling `kMaxEventSortScratch =
+65536` with allocation-free in-place fallback; `host::midiout::sortByTime` and
+`MidiOrder::sort` fallback share the same `stableTimeSort`, ADR-0111;
+`rack_midi.cpp` likewise validates addresses before voice tracking and releases
+the actual held key without redundant channel sweeps). A track whose
+`chain_midi` is `instrument` (`Node::midiBusOn` false) has no note-output
+stages on the bus and feeds no stage: only the note target hears the
+track's MIDI, and post-FX equals pre-FX, as before 2.10. A plug-in with
+note ports and no audio ports runs in either mode, the audio passing it. After each
+stage, `stageMidiBus` turns a note-output stage's output into bus events:
+notes (and MIDI 1.0 note messages) take its voice slots, keyed by the
+plug-in's `(port, channel, key, note id)`, with an end before an onset on a
+held address and CLAP wildcard ends; all-notes-off ends that channel; other
+MIDI passes. It also records, per output port below 8, the channels the
+stage's MIDI moved a controller (not a channel mode message), pitch bend or
+pressure on; Reset All Controllers clears one. A block whose output is lost
+(`OutputEvents::lost`: a late or skipped bridged block, a failed bridge, or a
+stage quarantined in this block via `clearStageFault`, ADR-0088, ADR-0112) ends
+every held voice at frame 0 and sends Reset All Controllers
+on each recorded channel, as the stage's output; `carryBus` keeps the
+record with the held notes. Replace makes that the bus; merge interleaves it after the
+bus's own events at each frame. `finishMidiBus` writes `midiPostFx`: first
+the releases of post-FX voices of parts no longer reaching the end, then
+the bus; `midiPostHeld` follows it, and post-FX send restarts read its
+block-start copy. Every listening stage tracks its voices (`trackVoices`),
+bus notes marked `kBusNoteOrigin`.
 
-Unity bypass crossings and changes of converter/rate configuration prime
-the selected source state and crossfade for 10 ms. The old path runs only through
-that transition. All source allocation, configuration and priming run on the
-control thread before publication, including non-seek anticipative edits. An
-ordered control-to-renderer queue carries prepared plans to a future canonical
-stream boundary measured against the renderer's actual frontier (consumed
-stream in callback mode), rounded to 64 frames with headroom for block
-granularity and observed preparation time. Lateness validation uses the same
-frontier and retries farther ahead (`PlayrateTimeline::adopt` drains stale
-queued `scalarEdits` and clears `scalarLate`, and `configureRateTransition`
-resets `scalarPublication->latest` before re-queuing still-ahead
-`scalarHistory` once, ADR-0117); the renderer validates that boundary,
-transfers source state and publishes the callback handoff through RT-annotated functions. It
-caps old-plan rendering/virtual advancement at that boundary. A late boundary or
-predecessor mismatch requests a prepared seek on the control thread without
-allocating or priming on the renderer. A prepared-plan queue preserves
-the exact sequence of trajectories already rendered. Control-side transport,
-play/count-in and recording queries use an immutable prepared-boundary snapshot,
-not the renderer-to-callback handoff fields. Converter configuration, saved anchors,
-origins and transition metadata are finalized before publication; scalar controls
-use the queues above. Control-side prediction reads immutable curves, the
-control-owned scalar log and atomic tagged boundaries/floors.
-Source state and compensated
-delays carry across unrelated model changes. The usual edit response includes the
-render horizon (normally 200 ms). For alignment, a prepared bypass/mode/curve edit
-additionally waits for maximum compensated source lookahead and a canonical
-boundary. Further requests requiring preparation coalesce while the source
-transition finishes; requested model settings and undo still update immediately. This can delay changes substantially on long
-latency take chains. Slow source preparation can extend the schedule; failure
-publishes no partial trajectory. `Engine::prepareSeek(seconds)` prepares fresh
-source state off the callback before publishing the seek epoch, returning a structured
-error if preparation fails. The old playback and live monitoring continue until
-publication. Stopped playback also prepares before resuming.
+Bus ids are the pre-FX slots, then `kBusVoices` (256) per note-output
+stage. Adoption (`carryBus`) keeps a continuing stage's held notes and maps
+their old bus ids to new ones (same instance and FX id), maps pre-FX ids
+by the pool's remap, carries `midiPostHeld`, remaps listening stages'
+bus notes (else they end, at the start of the next block, also on a
+listener other than the note target) and lets post-FX sends carry their
+voices by the same map. A seek ends the pre-FX part's post-FX notes and what other stages
+than the note target hold of it.
 
-Offline ranges are timeline ranges. Inverse clock boundaries determine output
-length. For a render with lead-in, `OfflineSettings::cueSeconds` marks a cut
-within that range in song seconds. `OfflineResult::cueFrame` gives its output
-frame, found in the same clock pass as the render end. Adjacent excerpts
-then share a boundary without keeping the per-block clock.
-Tail duration stays in device seconds, and fixed output PDC is cropped
-in device frames. `OfflineSettings::applyMasterPlayrate` defaults true; analysis
-taps and item-FX renders set it false. Converted output is capped at 2^28 frames;
-clock history has a separate bounded capacity and reports `playrate.budget` when
-plugin latency exceeds it. Every rate plan reserves four additional seconds of
-past/future clock headroom beyond its current PDC and converter margin, including
-zero-latency graphs, so ordinary multi-second latency insertions retain the
-existing trajectory. Ring capacities round up to powers of two. Unrelated edits
-copy the available tagged past, retaining earlier rate curves rather than
-reconstructing that history from the current rate. If a running edit
-needs history outside that window, or preparation repeatedly misses its future
-boundary, the engine automatically prepares a fresh seek at the consumed position
-using the latest requested model. Exceptionally late scalar control publication
-uses the same recovery. It publishes the replacement plan before its
-seek epoch, through the same path as a locate. The anticipative renderer requests
-that preparation from the control thread and continues the old plan while it
-waits, without retrying the failed adoption. Live monitoring continues, and
-playback stays requested. Like a locate, this exceptional recovery resets source
-and FX state and may have an audible discontinuity/preroll; it requires no user
-pause/reload and emits no `playrate.history` or `playrate.prepare_late` error.
-Volume moves and compensated bypass normally inherit the trajectory without a
-seek; a busy machine can still invoke the same late-preparation recovery. A PDC
-edit that moves an existing pitch-preserving source in compensated device time
-also uses a prepared seek, because clock samples alone cannot reconstruct its
-past converter state with the phase of unchanged sources.
-Source trajectory violations fail the render/process rather than silently
-presenting converter silence as successful audio.
-
-Render-command preflight accounts for scalar speed and conservatively uses the
-minimum effective envelope-point value when a curve is active. It includes the
-unscaled device-time tail and the larger of engine/export sample rates; requests
-whose upper bound exceeds the in-memory frame budget fail with `render.budget`
-before source preparation, files or jobs. Public `renderOffline` also checks
-finite timeline endpoints and rejects obvious expanded-duration excess before
-media preparation, then checks exact inverse-clock output length. Analysis taps
-and item-FX renders opt out of this master-rate expansion as well as conversion.
-
-## VCA gain controls (ADR-0052)
-
-Groups compile to control data, never audio nodes or latency constraints.
-At each member fader, sum its evaluated dB level and every unique controlling
-VCA's evaluated level in numeric ID order. Silence on any contributor is
-absorbing. Clamp the final effective gain to the existing Console 9 ceiling
-(gain 4, about +12.0412 dB), including VCA-controlled masters. The requested
-sum and applied level are queryable. Ordinary unassigned master behavior is
-unchanged. Mute is the OR of member and controller mute; VCA solo adds its
-transitive track members to the ordinary solo seed set, retaining solo-defeat
-and signal-path reachability. One function decides solo silencing,
-`model::soloSilencedTracks`: plans and `model::effectiveTrackLevel` both call
-it, so the audio and the readouts cannot disagree (ADR-0093). Member
-fader/envelope data never moves.
-
-The combined control is applied before encoding, at the member's fader.
-Post-fader send encoders first clamp the combined source/VCA level at the
-member's native ceiling, then add the route contribution before their own
-encode. Send attenuation therefore cannot recover above-ceiling source gain;
-a shared post-fader tap already contains the clamped member level. Pre-FX
-and pre-fader sends stay independent of the member fader/mute. Post-fader
-key taps include VCA volume/mute without audible-path solo suppression.
-Main-to-aux post-fader links apply the source's combined gain before their
-edge delay; auxiliary source channels themselves remain unfaded.
-
-Each node/send consumer owns its curve cursors. Curves shift by the existing
-ADR-0051 application coordinate and use the appropriate executor's fractional
-playrate clock; locates, seeks and loop wraps reset them. Compilation rejects
-more than one million copied VCA curve points before publication. No VCA graph
-traversal, allocation or locks occur on audio threads. Existing ramps and
-Console state carry across plan swaps. Offline, callback and anticipative
-execution share the same sample processing, including through bridged FX.
-Member stems retain their VCAs and existing selected-tap trimming/decoding.
-
-Through-master stems clear existing track and VCA solos before selecting the
-stem target. VCA levels and mutes still apply; an unrelated soloed group cannot
-leak into an exclusive stem. Isolated stems retain their member VCA controls.
-
-## Track freeze (ADR-0054)
-
-`track.freeze` captures a channel's own sound from timeline zero through its last
-item, including take processing, all inserts, polarity/mono and every auxiliary
-channel. It uses a private instance pool and the **full graph** schedule, tapping
-pre-fader before the Console 9 encoder. It leaves the original objects and saved
-plugin patches/blobs in the model. `track.unfreeze` checks that the saved graph
-can prepare before restoring it. Missing plugins or render warnings refuse the
-operation instead of publishing silence or placeholders.
-
-`OfflineSettings.freezeTrack` selects that full-graph, multichannel capture;
-`freezeProbe` prepares only and returns target chain latency and timeline shift.
-`freezeTail` enables automatic tail capture, with `freezeTailLimitSeconds` an
-internal adaptive allocation bound (2 seconds initially, doubling to 600).
-The result carries `freezeLatency`, `freezeShift`, and `freezeTailFrames`.
-Serial insert tails add; parallel take chains contribute their maximum. Reported
-tails are sampled during processing. Capture ends only after the reported tail
-and one continuous second below -120 dBFS on every captured channel. An infinite,
-nonfinite, excessive or unsettled tail refuses publication. A bridge reporting a
-longer tail only after service refuses with `freeze.tail_changed`; in-process
-isolation can capture that dynamic tail. Plugins reporting no tail use the same
-silence rule; an unreported delay longer than that quiet window cannot be inferred.
-Capture is bounded to 2^28 total samples across channels and ten minutes of tail.
-
-The frozen plan omits all original channel/take/input plugin stages and item
-sources. One localized MediaCache preparation loads/resamples the cache outside
-both executors. The shared RT reader copies cached samples at
-`position + origin - timelineShift - virtualChainLatency`; outside the captured
-interval and while stopped it emits zero. It supplies the pre-fader and auxiliary
-buffers, then the ordinary fader/pan/mute, Console 9, sends and parent routing run.
-The captured latency remains in the normal solve, including live automation
-alignment. No cache work, allocation, locks or files occur in the callback.
-Frozen FX ignore MIDI parameter moves and queued editor output.
-The racks on a frozen channel keep running (their Out modules may also feed
-rack sends, ADR-0075), so their plug-ins are not frozen FX and are not pruned;
-the freeze locks them instead (rack.md §6).
-Original live instances are pruned only after both executor epochs release the
-old plans. Dedicated bridges exit; a shared bridge removes the frozen instances and
-keeps its process for unrelated instances and later reuse. A frozen FX description reads stored state without creating a plugin.
-
-Publication is one private typed `track.freeze.commit` edit, not a head-version
-compare. It checks project generation, branch and media directory, recomputes the
-sound-dependency hash at the current head, checks that the input files are the ones
-the worker hashed (size and time), and probes
-the full head graph for unchanged target scheduling quantities. Unrelated edits
-can therefore complete while rendering. The replay record contains the captured
-states and verified cache metadata; redo/merge reuse that file.
-
-Every command that makes audio for the project (freeze, `item.consolidate`,
-`item.mix-to-track`, `item.apply-fx`) keeps its files through `NewMedia`: the
-worker writes, syncs and hashes them in the media folder's `.pending`
-subfolder, which Save As copies leave out, and publication only renames them, so
-the model thread never waits for a long file. A cancelled, failed or stale job
-removes its files, and so does a batch or script that rolls the edit back.
-Published files remain as ordinary media for undo, branches, autosaves and Save As.
-
-V1 accepts disarmed channel strips at unity master rate with no active master-rate
-envelope or external audio/key/aux/MIDI input. A monitor setting on a disarmed
-channel is inactive and allowed. Freeze locks tempo, meter, project sample rate,
-master-rate and captured content (including pooled edits). Mixing and outgoing
-routing stay live. This captures an offline performance, not transient plugin
-DSP memory: random plugins, transport-sensitive state, new seeks and repeated
-loops can differ from running the original plugins. Plugin binaries, plugin-owned external files
-and private state absent from its exported patch/blob cannot be hashed by the
-host; keep those assets stable during capture. Cached playback itself uses the
-same reader offline and in both RT executors. At another device rate it resamples
-the recording; equality to a fresh unfrozen render at that new rate is not promised.
-
-### Prepared audio sources and take warping (ADR-0053)
-
-`PreparedSources` is an immutable complete set of `PreparedSource` buffers keyed
-by take ID. `MediaCache::prepareSources(session, directory, rate, cancelled)` performs
-file decoding, resampling, scalar variants and piecewise warping without plug-in
-instances. `adoptSources(shared_ptr<const PreparedSources>)` installs the set on the
-model thread before compilation. A plan retains the set and its audio leases. Other
-source-producing features can supply these same immutable buffers; the service has
-no freeze-specific policy. Offline renders select required takes in the full pinned
-session context, retaining every phase-bundle input even for a single-track render.
-Unrelated tracks are excluded from source preparation, so their missing media cannot
-prevent a selected stem from rendering.
-
-`sourcePreparationKey` contains source identities, sample rate, active-take selection,
-item durations and source-affecting take fields. Transient overlays, gain/pan, mute
-and FX do not change it. Unhashed files also include size and modification time.
-EngineApp source changes run on one background `PlanMedia` worker with one
-replaceable pending request and one completion. Requests cancel obsolete work at
-DSP chunk boundaries. The worker owns a private cache; it never mutates the live
-cache. Completion wakes the existing portable model-thread relay. Recheck the latest
-source key before adopting/reloading. The prior ready plan remains audible while
-preparation is pending; no partial bundle or silently unwarped substitute is published.
-`engine.status` adds `preparing_audio`, `preparation_error`, `prepared_version`
-(last compiled model version) and `preparation_version` (pending target, zero when idle).
-The worker retains at most 2^26 sample values of reusable variants between requests;
-eviction never invalidates outstanding plan leases. Startup and explicit
-offline rendering wait for preparation. Shutdown joins the worker before releasing
-its cache or wake target. Decode calls themselves are not interruptible mid-call.
-An offline render passes its `stopToken` and `cancelFlag` to the same checks:
-before each take, each warp input and each warp chunk, and once after the last
-source. A single decode, resample or scalar stretch runs to its end. Cancelled
-preparation returns `job.cancelled` and is not memoized, so `sources()` never
-holds a partial set; buffers already built stay reusable in that cache.
-Prepared source snapshots retain their immutable input session and target sample
-rate as provenance for source-dependent edits; this adds no separate audio cache.
-
-An active warp is a valid nonempty piecewise-linear map on nonlooped, pitch-preserving
-Signalsmith audio. Invalid legacy maps and unsupported modes retain scalar playback
-with a plan warning. New commands refuse these modes. The stretcher uses 64-output-
-frame scheduling, seeded synthesis, explicit lookahead/history and zero padding.
-It keeps synthesis state across short marker intervals and trims preparation latency.
-An identity map with no pitch shift copies samples exactly. Prepared warped clips
-cover `ceil(item_duration * sample_rate)` frames so separately rounded project
-boundaries retain their final frame. They start at offset zero; take FX, fades, gain,
-channel mode, Console 9 and the master playrate converter remain downstream, with
-ADR-0051's original timeline shifts.
-
-Reciprocal `warp_peers` use one aligned multichannel stretch instance with canonical
-ID/channel ordering. The prepared outputs are separated back into their individual
-takes before gain/FX; per-take rendering does not run separate phase estimators.
-Exact duplicate and polarity-reversed input relationships are restored from the
-canonical channel after synthesis, avoiding low-energy phase fallback differences.
-At most 128 channels and 2^28 aggregate packed-input-plus-output sample values are
-allowed per bundle. A complete preparation request also limits its estimated decoded
-plus output samples to 2^28 before decoding. Shared decoded sources and scalar
-variants count once, so repeated clips do not multiply their storage estimate.
-Source/out-of-file regions are zero padded. No marker lookup,
-analysis, stretching, allocation, file access, cache access or worker wait runs in
-an audio executor.
+A note-output stage's sink holds `kBusOutputEvents` (1024, the bridge
+arena's room). Bounds: a stage adds 256 voices and `kBusStageEvents`
+(2 × 1024 + 2 × 256) events per block to the bus; `midiPostWindow` and
+`midiPostRate` add two blocks and one of that per stage, plus a release per
+bus voice; post-FX taps size their queues and voices from them. A
+listening stage reserves what can reach it: the pre-FX part unless it is
+the note target, and the stages ahead of it; a chain without note-output
+stages reserves what it did before. A stage with note ports and no audio
+ports (`midiOnly`) runs with no audio buffers; the audio passes it through
+its compensation delay, and it is never oversampled. Bus notes keep the
+chain's input time; post-FX taps add `latChain`.
 
 ### Audio hit and quantize commands
 
@@ -6447,271 +2608,3 @@ Linked peers split at the initiating item's resolved beat, without independent
 searches. Existing locks, freeze and warp-bundle validation remain in force.
 History logs the resolved beat with `snap: none` so branch replay needs no audio
 search or source preparation. Each successful command or batch is one undo step.
-
-### Pan control MIDI learn (ADR-0066)
-
-`track.learn.*` accepts `width`, `pan_left`, `pan_right` on channels and
-busses with the pan shape (−100..100, centre detent, one percent per encoder
-step), soft takeover allowed, and `pan_boost` as a switch like mute.
-Masters refuse them with `track.strip_type`. Compensation edits preserve
-the effective law's dB value and set its boost through `track.set {pan_law}`;
-this records a writing envelope when the effective boost changes. Linked
-manual edits carry positions relatively and mode/law absolutely; playback
-of a member's envelopes never propagates through its group.
-
-### MIDI sends (ADR-0067)
-
-Every channel has prepared `midiPreFx` and `midiPostFx` event buffers,
-independent of its instrument. Timeline events (including loops and master
-playrate), monitored device events and incoming routes merge at exact frames
-before feeding its instrument. MIDI routes can form A → B → C chains through
-channels without instruments. Post-FX is the chain's MIDI bus after the
-chain (below; ADR-0068). A frozen channel's
-pre/post-FX MIDI is its timeline MIDI; no MIDI is recovered from its audio
-print. Outgoing MIDI send changes do not invalidate the audio freeze hash;
-incoming external MIDI remains unsupported for freeze.
-
-Channel/Note Out → channel/Notes edges participate in graph order, mixed
-cycle checks and read-ahead PDC. Source-track incoming routes also feed that
-track's Notes readers, ordered before the rack without depending on the
-track's audio result. All MIDI sources of live destinations run live; no
-MIDI crosses frontier audio rings. Event queues and voice storage are
-prepared on the model thread, bounded by `engine.midi_budget`. Route mute
-releases delivered notes and unmute restarts keys still held. Post-fader
-sends additionally follow source-strip mute; earlier taps do not. No audio
-fader, pan or Console 9 stage alters MIDI.
-
-Each channel's held notes take slots of a prepared pool sized by how many
-can sound at once: the most item notes its timeline overlaps (plus a margin
-of 16 for late releases), every live key when it has a MIDI input, and the
-voices of each incoming send's source (16 per Note Out). Its sends carry
-slot ids, a send's voices are its source's slots, and every queue and
-budget multiplies these voice counts, never the number of notes in the
-timeline. Event buffers are sized per block: a channel's timeline window,
-a release per slot, live input, and for each incoming send the events its
-source carries in any `block` consecutive frames (`midiWindow`) plus a
-release and restart per source voice per mute transition. A PDC delay only
-shifts a send's stream, so one such window covers a block whatever the
-delay (the queue holds two, plus the delay at the source's per-frame rate):
-a relay chain grows by each hop's own voices, never doubling per hop (a
-six-hop chain of 32-note chords reserves 1767 events at its end). Adoption on the audio thread therefore walks the held voices:
-item notes keep their slots by musical identity, live keys by key, routed
-notes through the unchanged send that delivered them. A send whose route,
-tap, channel filter or remap, PDC delay or ends changed starts afresh: what
-it delivered ends at the next block's start (also downstream through relay
-channels), then the notes still held start again, so an edit anywhere
-upstream releases and retriggers instead of doubling a voice. An onset on an
-input that is still held ends the held note first. Equal pitches from
-separate sources stay independent: each holds its own slot. Notes or events
-past a prepared capacity are dropped and counted with `voice_dropped`
-(offline: a warning naming the track). The instrument retains its existing
-4096-voice timeline/device budget; incoming routes add their voices. A send's
-channel filter and remap apply to channel messages only; system messages
-pass unchanged.
-
-MIDI sends ignore solo: a solo-silenced source still plays its MIDI. In the
-solo signal path a MIDI send between channels counts downstream only:
-soloing its source keeps the destination it plays audible, while soloing
-the destination does not un-silence the source's own sound (an audio send
-does both ways, since the destination's signal contains the source's). At a shared frame releases normally precede onsets. If that
-would put a voice's release before its own onset (late events or playrate
-compression), the frame retains input chronology. Prepared sorting scratch
-keeps both channel and Notes event ordering allocation-free. All-notes-off
-releases stay at their controller, before a same-frame reattack.
-
-### Hardware MIDI routing (ADR-0072)
-
-Project schema 2.10 additionally accepts MIDI-only routes from channels/Note Out
-to `to.midi_device`, addressed by `route.add/set {to_midi: name, midi: {}}`.
-Taps, mute and MIDI channel filtering/remapping follow internal MIDI sends.
-Hardware source nodes and their dependencies run live in both executors.
-The callback uses prepared descriptors and fixed queues; offline renders
-never write devices. Missing output names warn; duplicate ambiguous names fail.
-
-Route delay is `plan.outputLatency - source.timelineShift - tappedLatency +
-backend.midiOutputLatency[port] + offset_ms * sampleRate / 1000` (rounded to
-frames). Negative minimum delay adds prepared audio lead to all MIDI delays and a
-final audio delay; lead is limited to one second and reported by `midi_lead_frames`.
-Ports that send clock, transport, SPP or MTC (ADR-0073) count with
-`plan.outputLatency + backend.midiOutputLatency[port] + offset`, so a clock-only
-port faster than its audio gets the lead too; the sync runtime's plan and heard
-latencies include it, and clock follows a lead change at once (no slew).
-Engine output latency, heard timing and recording account for it. History is
-allocated on the owner thread only when publishing a plan with non-zero lead, and
-runs only during non-zero lead or a tap crossfade. It continues across stop, locate,
-loop wrap and lead-unchanged edits while lead is needed. The first negative-offset
-route after an inactive history primes silence once. On return to zero lead,
-owner-thread reclamation waits for the final crossfade acknowledgment and retirement
-of every plan that could use it.
-
-Boundaries drop only queued timeline-origin note-ons, retaining delayed live onsets,
-releases, other messages and mute markers on reset-off ports; reset-on routes
-invalidate their queues through the route generation. A lead change crossfades fixed
-old/new integer-delay taps over 5 ms without clearing history or changing their
-playback rate. Rapid edits finish the active fade, then fade to the latest target.
-The initial plan primes its full lead normally.
-
-No hardware delay may exceed ten seconds. Limits: 256 routes, 65,536 pending
-messages, 16 ports, and the existing 1,024 messages per device period, shared by
-routed MIDI, clock and MTC (`Backend::midiOutputUsed()` counts every writer):
-stop-time releases, clock, MTC and every routed message but a release
-(note-off, CC64 or CC123 at zero) stop at 1,024 − `kMidiReleaseReserve`
-(512), and what that refuses counts as dropped, so the last 512 are left
-for routed note-offs, a clock Stop and a stop's CC64/CC123 resets.
-`HardwareMidiRuntime` (`hardware_midi.h`, ADR-0111) tracks active route slots in
-one partitioned permutation array `slots_[256]` (`[0..activeCount_)` active,
-`[activeCount_..256)` free) plus `activeRoutes_` for the current plan, visiting
-only active slots/routes per cycle; `finish()` still processes port-disable
-releases and deferred release retries even when a failed audio block skips
-`collect()`. Conversion distinguishes channel-filtered or non-MIDI events
-(`Ignored`, not counted) from malformed messages (`Malformed`: out-of-range
-channel/key, non-finite NoteOn velocity or invalid short MIDI), counting
-malformed messages alongside scheduling/queue/backend rejections per port in
-`outputDrops_[port]` / `inputDrops_[port]`. Equal-frame
-messages preserve route/event insertion order. Overflow is counted. Timeline origin
-is captured with each stream event before a slot can be freed or reused, carried
-through the FX bus and hardware queue, and retained for mute-retriggered notes.
-Live/device and generated plug-in notes keep device time across boundaries on
-reset-off ports. Route and source mute automation is evaluated on the tapped
-stream's compensated clock, including its source shift and master playrate
-trajectory. Channel post-FX and post-fader routes read the chain's final MIDI bus
-(ADR-0068), including plug-in note output; pre-FX routes read the original stream.
-The bus keeps the chain's input clock, so its tap latency cancels against delivery
-compensation. New or re-timed post-FX routes restart the bus's held notes, including
-plug-in voices, rather than the pre-FX pool. Rack Note Out events already include
-their latency.
-
-Port disable gates the next callback and releases notes before the render-ahead
-horizon; enabling and timing changes adopt with their prepared plan.
-Held notes release on removal, mute, disabling/re-timing, stop/locate when
-reset is on, and engine shutdown. Releases include sustain-off; boundary and
-shutdown resets add all-notes-off on used channels. These controllers share
-hardware channel state. `reset_on_stop: false` retains timeline notes across
-transport stops/locates; engine shutdown always releases. While stopped, this
-preference suppresses only timeline-origin releases whose pre-block slot was
-high and Timeline. Live onsets and releases pass even when a slot is newly
-allocated or reused from a timeline note.
-CoreMIDI shutdown
-stamps closing releases at `max(now, lastDue[port])`, after accepted events,
-then retains its port/client until the latest submitted timestamp, capped at
-250 ms from sender stop (`kMidiOutputCloseWaitSeconds` and
-`midiOutputCloseDeadline`, shared with a future final clock Stop). The wait is
-on the control thread and covers the remaining scheduled plan/device delay.
-Longer horizons can outlast that cap and require native validation. No
-endpoint-wide flush is used. WinMM still drops future onsets and sends releases
-immediately; JACK still writes its final period.
-
-`midi.outputs.get` and `midi.inputs.get` return `{ports: [...]}` with name,
-index (-1 absent), enabled, offset_ms, latency_ms, dropped and structured warnings;
-outputs also have reset_on_stop. `.set {port, enabled?, offset_ms?, reset_on_stop?}`
-(input omits reset) applies a machine preference. Port names resolve by a unique
-case-insensitive match among present or recorded names, stored with the exact
-spelling; unknown or ambiguous calls refuse with the available exact names. Offsets are finite -1000..1000
-ms, positive later. Input advances clamp to this callback's start; positive
-input offsets carry across callbacks. Existing record MIDI routes perform input
-routing. Disabled inputs do not reach monitoring, recording or MIDI learn.
-Status includes `midi_inputs`, `midi_outputs`, and `midi_lead_frames`. Each output reports `lead_ms`, the shared added latency
-from the prepared note routes, also applied to live monitoring.
-Per-port dropped counts route scheduling/rejection and attributable output
-sender/device loss; native input losses without a retained port remain in the
-aggregate `midi_dropped`. Port latency_ms is the signed backend latency before
-user offset/lead; inputs currently report zero device latency.
-
-The records are saved in `<config>/<slug>/midi_ports.json`
-(`supple.midi_ports/1.0`: `{midi_inputs, midi_outputs}`, each a map keyed by
-exact enumerated port name; `AppOptions::midiPortsFile`, `loadMidiPorts`).
-Records retain unknown members, so a later version's survive edits. Defaults
-are enabled, zero offset, output reset_on_stop true and every clock member
-false. A disabled input also stops the sync chase from following it. The app
-and the headless engine use the same file; embedded hosts may provide their
-own persistence. Versions before this file kept the two maps in
-`preferences.json`: while there is no `midi_ports.json`, they are read from the
-`preferences.json` beside it and saved in their own file at once.
-
-`EngineApp` is the records' only writer. A file it cannot use (damaged, or a
-newer version's) gives the defaults and a warning in `midi.inputs.get` and
-`midi.outputs.get`, and is kept as `midi_ports.json.bak` (core-json.md, "Settings files").
-Startup skips each malformed MIDI record while retaining valid peers; a malformed input/output section is skipped as a whole.
-`midi.outputs.get` / `midi.inputs.get` retain skipped names with structured
-`midi.preferences` warnings (code, path, message, hint). A successful correction
-clears that record's warning. Skipped raw JSON records (and malformed whole
-sections) are retained and written back unchanged on unrelated edits. An explicit correction merges into the raw
-object, preserving its other fields, then validates strictly before replacing it.
-Command edits still use strict validation.
-
-Hardware routes preserve scalar-rate and mix-only edit paths. Route, source
-and VCA mute values are part of the coherent four-bank mix publication (ADR-0093,
-ADR-0111); the callback updates its hardware gate consumers without a
-plan compile.
-Fader edits retain the running plan and prepared audio history.
-
-### The FX chain's MIDI bus (ADR-0068)
-
-A track's chain carries a MIDI bus (`midi_bus.cpp`). Per block, before the
-note target's releases, `beginMidiBus` decides which note-output stages are
-on the bus: running in this executor, processing, not quarantined and not
-bypassed (a stage that faults mid-block emits its `lost` releases once before
-dropping off the bus). Part −1 is the
-pre-FX stream; part *q* is the *q*th note-output stage. A part reaches
-stage *k* when it comes before *k*, is on the bus, and no replacing stage on
-the bus lies between it and *k*; the pre-FX part reaches *k* when no
-replacing stage on the bus lies before *k*. What a stage holds of a part
-that no longer reaches it ends at the start of its block (the note target's
-with its own releases); if the pre-FX part no longer reaches the note
-target, its pre-FX voices end and it no longer hears that part.
-
-After `finishTrackMidi`, `fillMidiBus` copies `midiPreFx` onto the bus,
-marking a take's own notes and controllers (`midiChain`) so no plug-in of
-the track hears them; sends still do. Before each stage, `feedMidiBus`
-gives a note-accepting stage the bus, notes under `kBusNoteBase` + their
-bus id (the note target skips the pre-FX part, which it already heard under
-its own ids), validating note/MIDI addresses (`validNoteOnAddress`,
-`validNoteEndAddress`, finite/clamped velocity, valid short MIDI bytes) and
-merging by time via the shared `stableTimeSortWithScratch` (inline threshold
-`kEventSortInlineLimit = 16`, per-node scratch ceiling `kMaxEventSortScratch =
-65536` with allocation-free in-place fallback; `host::midiout::sortByTime` and
-`MidiOrder::sort` fallback share the same `stableTimeSort`, ADR-0111;
-`rack_midi.cpp` likewise validates addresses before voice tracking and releases
-the actual held key without redundant channel sweeps). A track whose
-`chain_midi` is `instrument` (`Node::midiBusOn` false) has no note-output
-stages on the bus and feeds no stage: only the note target hears the
-track's MIDI, and post-FX equals pre-FX, as before 2.10. A plug-in with
-note ports and no audio ports runs in either mode, the audio passing it. After each
-stage, `stageMidiBus` turns a note-output stage's output into bus events:
-notes (and MIDI 1.0 note messages) take its voice slots, keyed by the
-plug-in's `(port, channel, key, note id)`, with an end before an onset on a
-held address and CLAP wildcard ends; all-notes-off ends that channel; other
-MIDI passes. It also records, per output port below 8, the channels the
-stage's MIDI moved a controller (not a channel mode message), pitch bend or
-pressure on; Reset All Controllers clears one. A block whose output is lost
-(`OutputEvents::lost`: a late or skipped bridged block, a failed bridge, or a
-stage quarantined in this block via `clearStageFault`, ADR-0088, ADR-0112) ends
-every held voice at frame 0 and sends Reset All Controllers
-on each recorded channel, as the stage's output; `carryBus` keeps the
-record with the held notes. Replace makes that the bus; merge interleaves it after the
-bus's own events at each frame. `finishMidiBus` writes `midiPostFx`: first
-the releases of post-FX voices of parts no longer reaching the end, then
-the bus; `midiPostHeld` follows it, and post-FX send restarts read its
-block-start copy. Every listening stage tracks its voices (`trackVoices`),
-bus notes marked `kBusNoteOrigin`.
-
-Bus ids are the pre-FX slots, then `kBusVoices` (256) per note-output
-stage. Adoption (`carryBus`) keeps a continuing stage's held notes and maps
-their old bus ids to new ones (same instance and FX id), maps pre-FX ids
-by the pool's remap, carries `midiPostHeld`, remaps listening stages'
-bus notes (else they end, at the start of the next block, also on a
-listener other than the note target) and lets post-FX sends carry their
-voices by the same map. A seek ends the pre-FX part's post-FX notes and what other stages
-than the note target hold of it.
-
-A note-output stage's sink holds `kBusOutputEvents` (1024, the bridge
-arena's room). Bounds: a stage adds 256 voices and `kBusStageEvents`
-(2 × 1024 + 2 × 256) events per block to the bus; `midiPostWindow` and
-`midiPostRate` add two blocks and one of that per stage, plus a release per
-bus voice; post-FX taps size their queues and voices from them. A
-listening stage reserves what can reach it: the pre-FX part unless it is
-the note target, and the stages ahead of it; a chain without note-output
-stages reserves what it did before. A stage with note ports and no audio
-ports (`midiOnly`) runs with no audio buffers; the audio passes it through
-its compensation delay, and it is never oversampled. Bus notes keep the
-chain's input time; post-FX taps add `latChain`.

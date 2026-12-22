@@ -21,12 +21,12 @@ One file per part. The last column is the length to aim for, in lines.
 | spec | what it covers | code | lines |
 |---|---|---|---:|
 | [engine](specs/engine.md) | session to plan, buffers, latency compensation, editing a running plan, determinism | `host/engine` | 300 |
-| `realtime` | threads and executors, transport, monitoring, CPU and scheduling | `host/engine` | 350 |
-| `automation` | envelopes, writing with a hand on the fader, modulation | `host/engine` | 250 |
-| `launcher` | clips, scenes, follow, capture and commit | `host/engine` | 300 |
-| `playrate` | master playrate, stretch, warp | `host/engine` | 200 |
+| [realtime](specs/realtime.md) | threads and executors, transport, monitoring, CPU and scheduling | `host/engine` | 350 |
+| [automation](specs/automation.md) | envelopes, writing with a hand on the fader, modulation | `host/engine` | 250 |
+| [launcher](specs/launcher.md) | clips, scenes, follow, capture and commit | `host/engine` | 300 |
+| [playrate](specs/playrate.md) | master playrate, stretch, warp | `host/engine` | 200 |
 | `recording` | takes, media files, journals, crash recovery of audio and MIDI | `host/engine` | 250 |
-| `render` | offline render, settings, stems, freeze | `host/engine` | 200 |
+| [render](specs/render.md) | offline render, settings, stems, freeze | `host/engine` | 200 |
 | `devices` | audio and MIDI devices, MIDI learn, [clock and timecode](specs/sync.md) | `host/engine`, `libs/sync` | 350 |
 | [rack](specs/rack.md) | module graph, cables, joining a channel, the stock library | `modules`, `host/engine` | 600 |
 | [session-model](specs/session-model.md) | objects, ids, invariants, versions and branches, the project file | `host/engine/model` | 800 |

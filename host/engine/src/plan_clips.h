@@ -136,7 +136,7 @@ struct Clip {
     int takeChain = -1;  // >= 0: it plays into that take chain, not the track's sum
 };
 
-// A clip of the clip launcher (ADR-0097, engine.md §1.4.2), compiled into
+// A clip of the clip launcher (ADR-0097, launcher.md), compiled into
 // its channel's node. Its phase is a pure function of the song position
 // and the anchor its launch set: `(song − anchor) mod period`, in beats for
 // a MIDI clip and timeline samples for an audio clip.
@@ -184,7 +184,7 @@ inline double clipFade(const ClipPlayer& pl, double phase) SUPPLE_RT {
 inline bool clipFades(const ClipPlayer& pl) SUPPLE_RT {
     return !pl.midi && (pl.audio.level.fadeIn > 0 || pl.audio.level.fadeOut > 0);
 }
-// What a channel plays (engine.md §1.4.2): transport state, carried across
+// What a channel plays (launcher.md): transport state, carried across
 // plan swaps by node and clip id, never in the model.
 struct LaunchState {
     enum class Kind : std::uint8_t { Arrangement, Clip, Held, Stopped };
@@ -210,7 +210,7 @@ struct LaunchState {
 // LaunchState::fadeStart: the crossfade begins at the next block played.
 inline constexpr std::int64_t kFadeAtNext = INT64_MIN;
 // What a launch does to one channel, at the block boundary where the
-// channel's song position reaches `anchorSample` (engine.md §1.4.2).
+// channel's song position reaches `anchorSample` (launcher.md).
 struct LaunchAction {
     LaunchState::Kind kind = LaunchState::Kind::Arrangement;
     int player = -1;

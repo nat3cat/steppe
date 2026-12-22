@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The plug-in instances a session's FX play through (spec: docs/specs/engine.md §5).
+// The plug-in instances a session's FX play through (spec: docs/specs/engine.md).
 #pragma once
 
 #include <cstddef>

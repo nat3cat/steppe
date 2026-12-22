@@ -270,7 +270,7 @@ the knob name and both limits. Limit the signed amount to one full
 range in either direction. Preserve any travel past the knob's current
 stop within that range, so turning the knob back can reveal it.
 Unisons with different turns remain distinct. See
-[playback](engine.md#note-turns-adr-0133).
+[playback](engine.md#notes).
 
 **Instrument words (ADR-0139).** An optional `words` setting on
 `instrument` maps up to 32 names to turn tables. Each entry is copied and

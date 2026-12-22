@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Modulation routes in the plan (ADR-0096, engine.md §1.4.1): every route is
+// Modulation routes in the plan (ADR-0096, automation.md): every route is
 // an edge that orders its source rack first, runs source and target in one
 // executor, and is compensated as a sidechain into its target stage.
 #include <doctest/doctest.h>

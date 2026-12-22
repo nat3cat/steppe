@@ -7,7 +7,7 @@
 // model's place readers: a clip's first key and chord hold before its first
 // points), and looked up on the audio path by a note's clip beat and the song
 // beat where it starts. The rows live in one pool per plan, deduplicated by
-// content across clips (engine.md "Following at playback").
+// content across clips (launcher.md).
 #include <array>
 #include <cstdint>
 #include <map>

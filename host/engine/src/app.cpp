@@ -89,7 +89,7 @@ Result<OfflineResult> EngineApp::renderSession(const model::Session& session,
     if (s.projectDir.empty()) s.projectDir = projectDir();
     MediaCache localMedia;
     if (!s.media) s.media = &localMedia;
-    // Offline renders use their own plugin instances (engine.md §3): playback
+    // Offline renders use their own plugin instances (render.md): playback
     // is never disturbed and state is deterministic.
     InstancePool offlinePool([this](const model::PluginRef& ref) { return findPlugin(ref.id); },
                              options_.identity);

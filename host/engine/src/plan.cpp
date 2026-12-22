@@ -214,7 +214,7 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, bool restartConsole) SUPPLE_
     n.rateEventFresh = restartConsole;
     // A seek relocates a launched clip (not a handoff, which continues in
     // place): a loop clip then plays by its phase before its anchor
-    // (engine.md §3.1). The in-callback executor's seek, once a copy of this
+    // (render.md). The in-callback executor's seek, once a copy of this
     // that skipped it, left silent a clip the renderer played by its phase.
     if (restartConsole) launchRelocated(n);
     if (restartConsole) {

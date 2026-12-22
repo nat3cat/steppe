@@ -1,6 +1,6 @@
 # ADR-0162: The engine is one-shot, behind its header, and made of classes by subject
 
-The contract is [engine §2.5](../specs/engine.md). The executors and who owns which state are
+The contract is [realtime](../specs/realtime.md#executors). The executors and who owns which state are
 [ADR-0107](0107-executors.md).
 
 ## Decision

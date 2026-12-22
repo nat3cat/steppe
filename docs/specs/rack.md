@@ -666,12 +666,12 @@ All `com.suppleaudio.rack.<name>`, version 1.0.0.
   the rack-fed audio channel retains its sole Out input (ADR-0074).
   The channel runs live; its source rack may render ahead through the audio
   frontier. The recorder places the samples by the channel's input timeline
-  and input-FX latency, with its usual padding and take rules (engine.md §4).
+  and input-FX latency, with its usual padding and take rules (engine.md).
 - **Live.** A rack is live when it consumes live MIDI or a live track sends
   to it; liveness propagates to what it feeds. A rack whose Mod Out feeds a
-  live target is live too (ADR-0096, engine.md §1.4.1).
+  live target is live too (ADR-0096, automation.md).
 - **Modulation.** A Mod Out's inputs leave the rack through modulation
-  routes (engine.md §1.4.1): the route's edge is compensated as a sidechain
+  routes (automation.md): the route's edge is compensated as a sidechain
   into its target stage, and the target's stage sends CLAP `param_mod` on
   its own automation grid. A rack whose only way out is a modulation route,
   enabled or not, counts as having an output.

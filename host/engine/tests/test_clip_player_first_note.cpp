@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A launched MIDI clip's notes in time (ADR-0097, engine.md §1.4.2): its
+// A launched MIDI clip's notes in time (ADR-0097, launcher.md): its
 // first note at its anchor and every event once at its rounded sample, at any
 // tempo, playrate and block size, live and in the replay. Its own entry so
 // test_clip_player fits a native CI runner.

@@ -218,7 +218,7 @@ TEST_CASE("a seek before a heard loop clip's anchor plays it by its phase, in bo
           doctest::description("rt")) {
     // cl_1, a 36000-frame ramp looping, launched on bar 2 (96000) and heard;
     // then a seek to 0.5 s (song 24000), before its anchor. A loop clip
-    // plays by its phase wherever a seek takes the song (engine.md §3.1):
+    // plays by its phase wherever a seek takes the song (render.md):
     // from the seek, phase (24000 - 96000) mod 36000 = 0, so the device
     // hears the ramp from its start, sample for sample. The in-callback
     // executor's seek (detail::locate) once left the clip anchored: silent.

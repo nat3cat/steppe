@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Internal: the device callback's transport de-click (engine.md §2.3). Not a
+// Internal: the device callback's transport de-click (realtime.md). Not a
 // public interface.
 #pragma once
 

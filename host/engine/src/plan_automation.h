@@ -159,7 +159,7 @@ struct ModEdge {
     std::vector<double> values;
 };
 
-// An automated plugin parameter (engine.md §1.4, ADR-0010): semantic
+// An automated plugin parameter (automation.md, ADR-0010): semantic
 // parameters interpolate in the normalized (curve) domain from physical
 // points; plain CLAP parameters in their CLAP value. Values reach the plugin
 // as param events at every point and every kAutomationStep samples.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Listening renders for agents (ADR-0105, engine.md §3): render.audition,
+// Listening renders for agents (ADR-0105, render.md): render.audition,
 // the bar and marker map in render results, preview and include_audio.
 #include <doctest/doctest.h>
 #include <supple/test/result.h>

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 //
-// B6 (engine.md §7, ADR-0013): what a bridged process() call costs against
+// B6 (engine.md, ADR-0013): what a bridged process() call costs against
 // an in-process one. Runs the hermetic gain fixture in each isolation mode,
 // for each block size and instance count, as a callback would: one cycle per
 // period (paced by the steady clock), every instance processed in turn on the

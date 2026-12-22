@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Internal: the compiled render plan shared by the offline renderer and the
-// real-time engine (engine.md §1–2). Not a public interface.
+// real-time engine (engine.md). Not a public interface.
 #pragma once
 
 #include <array>
@@ -408,7 +408,7 @@ struct Node {
     bool panCurve() const SUPPLE_RT { return autoPan.active() && !holdPan; }
     VcaControls vcas;
     std::vector<float> auxPostGain;  // source-owned main-to-aux post-fader gain
-    // Metering (engine.md §2.3): the bank slot this strip's post signal
+    // Metering (realtime.md): the bank slot this strip's post signal
     // is measured into (0xFFFF: unmetered), and the last block's measurements,
     // written by processNode on whichever executor processed it.
     std::uint16_t meterSlot = 0xffff;

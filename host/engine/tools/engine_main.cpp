@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// <slug>-engine: the headless DAW (spec: docs/specs/engine.md §6).
+// <slug>-engine: the headless DAW (spec: docs/specs/engine.md).
 //
 //   <slug>-engine exec '<json>' [--project FILE] [--save] [--workdir DIR] [--plugin-path P]...
 //       One invocation {"command": ..., "args": {...}} or {"batch": {...}}

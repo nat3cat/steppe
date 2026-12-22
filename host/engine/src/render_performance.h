@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The launcher performance a render plays (engine.md §3.1): the render
+// The launcher performance a render plays (render.md): the render
 // commands' `performance` selector, resolved to a captured_performance and
 // checked against the version rendered without compiling a plan, and the
 // offline settings that play it.

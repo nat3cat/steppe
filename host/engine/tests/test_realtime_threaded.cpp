@@ -36,7 +36,7 @@ constexpr std::uint32_t kBlock = 128;
 // position's. With no live track, under Console 9 (seeded noise, which a
 // relocation restarts). Not with one: a live strip runs on, unheard, while
 // the transport is stopped and through a pre-roll (time held, "the
-// monitored input is heard"; engine.md), so its noise would run ahead of an
+// monitored input is heard"; realtime.md), so its noise would run ahead of an
 // offline render's from the epoch's start, as designed.
 model::Session threadedSession(unsigned live, const char* extraFx = nullptr, unsigned tracks = 8) {
     auto base = synthSession(-18, extraFx, tracks);

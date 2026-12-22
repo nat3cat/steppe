@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Render settings, presets and the processing chain (ADR-0055, engine.md §3).
+// Render settings, presets and the processing chain (ADR-0055, render.md).
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 

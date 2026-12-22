@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The render commands (engine.md §3), one implementation over the resolved
+// The render commands (render.md), one implementation over the resolved
 // render settings (ADR-0055).
 #pragma once
 

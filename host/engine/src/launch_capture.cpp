@@ -315,7 +315,7 @@ std::optional<LaunchCapture> LaunchCapturer::read() {
 bool LaunchCapturer::fadingAtStart(const LaunchLogEntry& e) const {
     if (c_.startStream == 0 || e.epoch != c_.epoch) return false;
     // How far it began after the switch, on the song's running count. A loop
-    // wrap between ends the crossfade (engine.md §1.4.2), so the song moved from
+    // wrap between ends the crossfade (launcher.md), so the song moved from
     // the switch's position (its anchor) as far as the count did: the folded
     // position alone would match a later pass's frames, the count alone a
     // crossfade that a wrap had cut.
@@ -329,7 +329,7 @@ bool LaunchCapturer::fadingAtStart(const LaunchLogEntry& e) const {
 void LaunchCapturer::addFirsts(LaunchCapture& out) const {
     // What each track played as the capture began: its newest entry before then,
     // a plan's return included. A render begins in each track's first entry as a
-    // relocation would (engine.md §1.4.2): by its phase, its crossfade over. So
+    // relocation would (launcher.md): by its phase, its crossfade over. So
     // for a capture begun mid-run inside the crossfade of a switch made in its
     // epoch, what that switch faded from comes first, and the switch after it at
     // frame 0: its replay crossfades as live did.
