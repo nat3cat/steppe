@@ -22,8 +22,8 @@ if(SUPPLE_BUILD_GUI)
   set(own "${SUPPLE_ROOT}/tests")
   add_library(framework-fixture STATIC
     ${fw}/core/Catalog.cpp ${fw}/core/Definition.cpp ${fw}/core/Files.cpp ${fw}/core/Param.cpp
-    ${fw}/core/PresetLibrary.cpp ${fw}/dsp/AudioFile.cpp ${fw}/plugin/Plugin.cpp
-    ${fw}/plugin/PresetDiscovery.cpp ${own}/product/Catalog.cpp)
+    ${fw}/core/PresetLibrary.cpp ${fw}/dsp/AudioFile.cpp ${SUPPLE_PLUGIN_SOURCES}
+    ${own}/product/Catalog.cpp)
   target_include_directories(framework-fixture
     PUBLIC ${own}/product ${own} ${fw} ${fw}/test
     PRIVATE ${clap-wrapper_SOURCE_DIR}/include)

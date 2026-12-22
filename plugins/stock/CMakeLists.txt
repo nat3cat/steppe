@@ -71,6 +71,7 @@ include("${SUPPLE_FRAMEWORK}/cmake/Dependencies.cmake")
 find_package(Threads REQUIRED)
 
 set(fw "${SUPPLE_FRAMEWORK}")
+include("${fw}/cmake/Sources.cmake")
 add_library(product-core STATIC
   ${fw}/core/Catalog.cpp
   ${fw}/core/Files.cpp
@@ -81,7 +82,7 @@ target_link_libraries(product-core PUBLIC supple-drlibs Threads::Threads)
 supple_defaults(product-core)
 supple_hot_sources(${fw}/core/Definition.cpp
   ${SUPPLE_SUITE}/glue/src/script_files.cpp ${SUPPLE_SUITE}/runtime/src/runtime.cpp)
-add_library(product-impl STATIC ${fw}/plugin/Plugin.cpp ${fw}/plugin/PresetDiscovery.cpp)
+add_library(product-impl STATIC ${SUPPLE_PLUGIN_SOURCES})
 target_link_libraries(product-impl PUBLIC product-core clap)
 target_include_directories(product-impl PRIVATE ${clap-wrapper_SOURCE_DIR}/include)
 target_compile_definitions(product-impl PUBLIC SUPPLE_WITH_GUI=$<BOOL:${SUPPLE_BUILD_GUI}>)
@@ -90,16 +91,7 @@ supple_defaults(product-impl)
 # The framework's editor code on top of `core`, which chooses the product.
 function(framework_gui target core)
   set(gui "${fw}/gui")
-  add_library(${target} STATIC
-    ${gui}/AutoEditor.cpp
-    ${gui}/EditorBase.cpp
-    ${gui}/Fonts.cpp
-    ${gui}/Gui.cpp
-    ${gui}/NativeFiles.cpp
-    ${gui}/Offscreen.cpp
-    ${gui}/Ui.cpp
-    ${gui}/Widgets.cpp
-    ${gui}/Window.cpp)
+  add_library(${target} STATIC ${SUPPLE_GUI_SOURCES})
   target_link_libraries(${target} PUBLIC ${core} supple-fonts supple-nanovg ${CMAKE_DL_LIBS})
   target_compile_definitions(${target} PUBLIC SUPPLE_METAL=$<BOOL:${SUPPLE_METAL}>)
   if(APPLE)

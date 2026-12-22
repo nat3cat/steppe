@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 //
-// Implemented in Plugin.cpp, which lives in the static implementation
+// Implemented in PluginFactory.cpp, which lives in the static implementation
 // library; exported as clap_entry by Entry.cpp, which clap-wrapper compiles
 // once per format (CLAP, VST3, AUv2) against that same library.
 #pragma once

@@ -10,7 +10,7 @@ contains nothing of the program it came from. [BUILDING.md](BUILDING.md) says ho
 | --- | --- |
 | `core/` | what a plug-in is (`Definition.h`), the engine that runs a processor, parameters, state, presets, files |
 | `dsp/` | filters, envelopes, oscillators, voices, oversampling, STFT, convolution, audio files |
-| `plugin/` | the CLAP plug-in (`Plugin.cpp`), its entry, and the hook for a family of plug-ins (`Layer.h`) |
+| `plugin/` | the CLAP plug-in (`PluginInstance.h`, implemented by the `Plugin*.cpp` beside it), its entry, and the hook for a family of plug-ins (`Layer.h`) |
 | `gui/` | the window, the controls and their gestures (`Ui.h`), how they look (`Widgets.h`), the automatic editor |
 | `cmake/`, `tools/`, `test/` | the build, the probes and validators, and the tests that run on any plug-in built with it |
 

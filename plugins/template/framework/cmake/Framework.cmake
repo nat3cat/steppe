@@ -194,6 +194,7 @@ list(APPEND asset_sources ${asset_out}/supple_assets.c)
 add_library(product-assets STATIC ${asset_sources})
 supple_vendored(product-assets)
 
+include(${CMAKE_CURRENT_LIST_DIR}/Sources.cmake)
 # Everything SDK-free: parameters, the engine, and the product's catalog
 # (core/Catalog.h), which makes the plugin's Definition.
 add_library(product-core STATIC ${SUPPLE_FRAMEWORK}/core/Param.cpp ${SUPPLE_FRAMEWORK}/core/PresetLibrary.cpp
@@ -206,9 +207,7 @@ supple_defaults(product-core)
 
 if (SUPPLE_BUILD_GUI)
     set(gui ${SUPPLE_FRAMEWORK}/gui)
-    add_library(product-gui STATIC ${gui}/AutoEditor.cpp ${gui}/EditorBase.cpp ${gui}/Fonts.cpp ${gui}/Gui.cpp
-        ${gui}/NativeFiles.cpp ${gui}/Offscreen.cpp ${gui}/Ui.cpp ${gui}/Widgets.cpp
-        ${gui}/Window.cpp)
+    add_library(product-gui STATIC ${SUPPLE_GUI_SOURCES})
     # dlopen, for EGL (gui/Offscreen.cpp).
     target_link_libraries(product-gui PUBLIC product-core supple-fonts supple-pugl ${CMAKE_DL_LIBS})
     target_compile_definitions(product-gui PUBLIC SUPPLE_METAL=$<BOOL:${SUPPLE_METAL}>)
@@ -231,8 +230,7 @@ if (SUPPLE_BUILD_GUI)
 endif()
 
 if (SUPPLE_BUILD_PLUGIN)
-    add_library(product-impl STATIC ${SUPPLE_FRAMEWORK}/plugin/Plugin.cpp ${SUPPLE_FRAMEWORK}/plugin/PresetDiscovery.cpp
-        ${SUPPLE_PRODUCT}/Layer.cpp)
+    add_library(product-impl STATIC ${SUPPLE_PLUGIN_SOURCES} ${SUPPLE_PRODUCT}/Layer.cpp)
     target_link_libraries(product-impl PUBLIC product-core clap)
     # clapwrapper/vst3.h: the extension that tells the VST3 wrapper about
     # note expressions and MIDI channels.
