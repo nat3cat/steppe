@@ -96,9 +96,11 @@ supple_add_library(gui-views SOURCES
   views/src/modulation_words.cpp
   views/src/mouse_map.cpp
   views/src/object_name.cpp
+  views/src/ruler.cpp
   views/src/selection.cpp
   views/src/tcp.cpp
   views/src/track_layout.cpp
+  views/src/track_panel_header.cpp
   DEPS supple::gui-ui supple::gui-peaks supple::model supple::timeline supple::core-params SDL3::SDL3)
 target_include_directories(gui-views PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/views/include)
 
