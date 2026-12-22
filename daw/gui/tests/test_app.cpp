@@ -2329,7 +2329,7 @@ TEST_CASE("file actions: project templates save, start a new project and delete"
     if (!a.ok) return;
     gui::FileActions files(*a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
                            [](std::function<void()> f) { f(); });
-    const auto dir = paths::config() / std::string(product::kSlug) / "templates";
+    const auto dir = a.app->options().projectTemplateDir;
     a.key("Ctrl+T");
     const std::size_t tracks = a.tracks();
     // File > Save template…: a name, then Save. A taken name asks once more.
@@ -2396,7 +2396,7 @@ TEST_CASE("file actions: track templates save the selected track, add it back an
     if (!a.ok) return;
     gui::FileActions files(*a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
                            [](std::function<void()> f) { f(); });
-    const auto dir = paths::config() / std::string(product::kSlug) / "track-templates";
+    const auto dir = a.app->options().templateDir;
     std::string error;
     a.actions->onError = [&](const std::string& message) { error = message; };
     // Nothing selected: nothing to save.
