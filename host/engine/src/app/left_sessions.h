@@ -25,8 +25,8 @@ Status deleteLeftSession(const std::filesystem::path& own, const std::string& se
 // Removes those that hold nothing and were not touched for an hour.
 void pruneEmptySessions(const std::filesystem::path& own);
 
-// Whether `folder` holds anything but its lock file (empty folders do not
-// count), and the size of its files.
+// Whether `folder` holds anything but its lock file and what jobs had not
+// finished (empty folders do not count), and the size of its files.
 bool sessionContent(const std::filesystem::path& folder, std::int64_t* bytes = nullptr);
 // A recovered session's media live in its folder (ADR-0078): on each branch
 // whose media_dir does not resolve inside it (resolvedInside, as it is on

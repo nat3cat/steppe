@@ -237,6 +237,21 @@ TEST_CASE("media folder copy excludes its destination subtree and resolved alias
     CHECK(fs::file_size(source / "rec" / "new-take.wav") == 8);
 }
 
+TEST_CASE("a copied media folder leaves out what no job finished") {
+    const engine_fixture::ProcessTempDir root("supple-media-pending-");
+    const fs::path source = root.path / "media", target = root.path / "copy";
+    for (const char* folder :
+         {".", ".pending/7-1", ".freeze-pending", ".mix-pending/7-2", ".consolidate-pending/7-3"}) {
+        fs::create_directories(source / folder);
+        std::ofstream(source / folder / "tone.wav") << "tone";
+    }
+    REQUIRE(detail::copyFolder(source, target));
+    std::vector<std::string> copied;
+    for (const auto& entry : fs::recursive_directory_iterator(target))
+        copied.push_back(entry.path().lexically_relative(target).generic_string());
+    CHECK(copied == std::vector<std::string>{"tone.wav"});
+}
+
 TEST_CASE("crash recovery reads regular files only, and never waits on a named pipe") {
     // Round-9 review: a sidecar that was a named pipe parked recovery in
     // open() until something wrote to it. Every recovery read (autosaves,

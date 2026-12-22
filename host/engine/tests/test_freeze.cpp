@@ -469,7 +469,7 @@ TEST_CASE("freeze: branches switch between independently frozen performances") {
     CHECK(f.app->head().tracks.find(track)->freeze->source == revised);
 }
 
-TEST_CASE("freeze: Save As excludes a completed but unpublished artifact") {
+TEST_CASE("freeze: a save elsewhere excludes a completed but unpublished artifact") {
     std::mutex mutex;
     std::condition_variable cv;
     bool finished = false;
@@ -479,8 +479,13 @@ TEST_CASE("freeze: Save As excludes a completed but unpublished artifact") {
         finished = true;
         cv.notify_all();
     };
+    bool first = false;
+    SUBCASE("Save As") {}
+    SUBCASE("the first save") { first = true; }
+    const ProcessTempDir scratch("freeze-scratch-");
+    if (first) options.scratchDir = scratch.path / "run";
     Fixture f(options);
-    REQUIRE(f.app->save(f.dir / "original" / "song.project"));
+    if (!first) REQUIRE(f.app->save(f.dir / "original" / "song.project"));
     const auto originalMedia = f.app->mediaDir();
     const auto job = f.run("track.freeze", R"({"track":"tr_1","job":true})");
     {

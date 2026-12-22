@@ -7,6 +7,7 @@
 #include <thread>
 #include <utility>
 #include "app/autosaves.h"
+#include "media_files.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
 
@@ -206,6 +207,10 @@ Result<std::vector<fs::path>> ScratchSession::filesToMove(
                          it->path().string(),
                          "replace the scratch-media symlink with its actual media file, or save "
                          "into another project directory");
+        if (fs::is_directory(status) && detail::isPendingFolder(it->path())) {
+            it.disable_recursion_pending();
+            continue;
+        }
         if (fs::is_regular_file(status) && !leftover(it->path()))
             files.push_back(it->path().lexically_relative(from));
     }

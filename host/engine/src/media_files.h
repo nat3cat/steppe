@@ -16,9 +16,12 @@
 
 namespace supple::engine::detail {
 
-// Where a command's unfinished files wait, inside the media folder. Copies of
-// that folder leave it out.
+// Where a command's unfinished files wait, inside the media folder.
 inline constexpr const char* kPendingFolder = ".pending";
+// Whether a folder in the media folder is that one, or one earlier versions
+// used. What is in it was never the project's: whatever walks the media folder
+// leaves it out, whether a job is still writing or a crash left it behind.
+bool isPendingFolder(const std::filesystem::path& folder);
 
 // A source's file: in the media folder of the project at `projectDir`, or
 // beside the project where older ones kept it.

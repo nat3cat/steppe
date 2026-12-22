@@ -403,6 +403,7 @@ in or named where it is, as the user prefers. A missing file is reported and nev
 - **A save into another folder copies the whole media folder**, since any version may use any of it. A different file of
   the same name there refuses the save.
 - **Both wait for a recording to end.** Saving in place does not.
+- **What a job has not finished stays behind.** The job then fails, and its command can be run again in the new folder.
 - Audio is on the disk before a project that names it is. A save that fails removes what it copied, unless the project
   may already be there (`project.sync`).
 

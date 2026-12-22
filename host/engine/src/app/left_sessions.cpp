@@ -59,7 +59,11 @@ bool sessionContent(const fs::path& folder, std::int64_t* bytes) {
          end;
          !ec && it != end; it.increment(ec)) {
         const auto status = it->symlink_status(ec);
-        if (ec || fs::is_directory(status)) continue;
+        if (ec) continue;
+        if (fs::is_directory(status)) {
+            if (detail::isPendingFolder(it->path())) it.disable_recursion_pending();
+            continue;
+        }
         if (it.depth() == 0 && it->path().filename() == detail::kSessionLockName) continue;
         content = true;
         if (!bytes) return true;

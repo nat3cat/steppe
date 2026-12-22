@@ -186,6 +186,12 @@ Status copyIntoFolderAs(const fs::path& file, const fs::path& dir, const std::st
     return {};
 }
 
+bool isPendingFolder(const fs::path& folder) {
+    const auto name = folder.filename();
+    return name == kPendingFolder || name == ".freeze-pending" || name == ".mix-pending" ||
+           name == ".consolidate-pending";
+}
+
 Status copyFolder(const fs::path& from, const fs::path& to, std::vector<fs::path>* created) {
     std::error_code ec;
     if (!fs::is_directory(from, ec)) return {};
@@ -213,8 +219,7 @@ Status copyFolder(const fs::path& from, const fs::path& to, std::vector<fs::path
                 continue;
             }
         }
-        // What a running job has written and the project does not have yet.
-        if (it->is_directory(ec) && it->path().filename() == kPendingFolder) {
+        if (it->is_directory(ec) && isPendingFolder(it->path())) {
             it.disable_recursion_pending();
             continue;
         }

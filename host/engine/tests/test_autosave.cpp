@@ -883,6 +883,8 @@ TEST_CASE("folders left behind with nothing in them go when an app starts, after
                    kept = u.folder("20261114-071000-9");
     fs::create_directories(stale / "media" / "rec");
     REQUIRE(writeFileAtomic(stale / "session.lock", ""));
+    fs::create_directories(stale / "media" / ".pending" / "7-1");
+    REQUIRE(writeFileAtomic(stale / "media" / ".pending" / "7-1" / "1", "a job cut short"));
     fs::last_write_time(stale, now - std::chrono::hours(2));
     fs::create_directories(fresh);
     REQUIRE(writeFileAtomic(kept / "media" / "rec" / "take.wav", "audio"));
