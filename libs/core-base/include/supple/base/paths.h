@@ -21,6 +21,14 @@ std::filesystem::path runtime();
 // Compare the last extension (including its dot) with ASCII case folding.
 bool extensionIs(const std::filesystem::path& path, std::string_view extension);
 
+// Whether `name` can name a file or folder on every platform, with or without
+// an extension: no / \ : * ? " < > | or control characters, no space or dot at
+// either end, and not a Windows device ("con", "LPT1.txt").
+bool isPortableName(std::string_view name);
+// The nearest such name: a character that cannot be in one becomes '-', spaces
+// and dots go from both ends, and a device name gets a '_'. Never empty.
+std::string portableName(std::string_view text);
+
 // A folder name for an identifier (a plugin ID) that is safe on every
 // platform and distinct for distinct IDs, also where names ignore case: the
 // ID with every character but letters, digits, '.', '-' and '_' made '_'

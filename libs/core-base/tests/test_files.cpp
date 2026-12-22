@@ -15,6 +15,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <string>
 #include <thread>
 
@@ -402,4 +403,39 @@ TEST_CASE("writeFileNew publishes only under a free name, synced, never replacin
     for ([[maybe_unused]] const auto& e : fs::directory_iterator(dir)) ++files;
     CHECK(files == 2);  // no temporary file left behind
     fs::remove_all(dir);
+}
+
+TEST_CASE("a folder lists by name, and a missing one reports why") {
+    const auto dir = std::filesystem::temp_directory_path() /
+                     ("supple-list-" + std::to_string(std::random_device{}()));
+    std::filesystem::create_directories(dir / "b");
+    REQUIRE(supple::writeFileAtomic(dir / "c.txt", "c"));
+    REQUIRE(supple::writeFileAtomic(dir / "a.txt", "a"));
+    std::error_code ec;
+    const auto entries = supple::listFolder(dir, ec);
+    CHECK_FALSE(ec);
+    REQUIRE(entries.size() == 3);
+    CHECK(entries[0].path().filename() == "a.txt");
+    CHECK(entries[1].is_directory());
+    CHECK(entries[2].path().filename() == "c.txt");
+    std::filesystem::remove_all(dir);
+    CHECK(supple::listFolder(dir, ec).empty());
+    CHECK(ec);
+}
+
+TEST_CASE("a finished file takes a free name only") {
+    const auto dir = std::filesystem::temp_directory_path() /
+                     ("supple-move-" + std::to_string(std::random_device{}()));
+    std::filesystem::create_directories(dir);
+    REQUIRE(supple::writeFileAtomic(dir / "one", "1"));
+    REQUIRE(supple::writeFileAtomic(dir / "two", "2"));
+    CHECK(supple::moveFileNew(dir / "one", dir / "a"));
+    CHECK_FALSE(std::filesystem::exists(dir / "one"));
+    const auto taken = supple::moveFileNew(dir / "two", dir / "a");
+    REQUIRE_FALSE(taken);
+    CHECK(taken.error().code == "file.exists");
+    CHECK(supple::readTextFile(dir / "a").value() == "1");
+    CHECK(supple::readTextFile(dir / "two").value() == "2");
+    CHECK(supple::moveFileNew(dir / "none", dir / "b").error().code == "file.write");
+    std::filesystem::remove_all(dir);
 }

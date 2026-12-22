@@ -10,6 +10,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #include "supple/base/result.h"
@@ -50,6 +51,10 @@ Status writeFileAtomic(const std::filesystem::path& path, std::string_view text)
 // taken, at any moment up to the publication; nothing is written then.
 Status writeFileNew(const std::filesystem::path& path, std::span<const std::uint8_t> bytes);
 
+// Gives a finished file its name, in the same volume, unless something has that
+// name already: "file.exists", decided in one step wherever the file system can.
+Status moveFileNew(const std::filesystem::path& from, const std::filesystem::path& to);
+
 // Tests only: called with the destination before each atomic write syncs its
 // data; returning false fails that write as a failed sync would. An empty
 // function removes the hook. Not for concurrent use with writes.
@@ -77,6 +82,11 @@ bool isFileBusyError(const std::filesystem::path& target, unsigned long winError
 // another program has the file open and what to do about it.
 Error fileBusyError(const std::filesystem::path& target, unsigned long winError);
 #endif
+
+// A folder's entries by name. Never throws, as a range-for over a
+// directory_iterator can: a listing that fails returns what it read and sets `ec`.
+std::vector<std::filesystem::directory_entry> listFolder(const std::filesystem::path& folder,
+                                                         std::error_code& ec);
 
 // A path's UTF-8 text on every platform (path::string() is in the ANSI code
 // page on Windows), and the path a UTF-8 text names. Neither checks the text.

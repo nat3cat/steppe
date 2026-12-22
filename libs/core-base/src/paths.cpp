@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 #include "supple/base/paths.h"
+#include <algorithm>
 #include <cstdlib>
 #include "supple/base/ascii.h"
 #include "supple/base/sha256.h"
@@ -144,6 +145,47 @@ bool extensionIs(const std::filesystem::path& path, std::string_view extension) 
     const auto suffix = path.extension().u8string();
     return ascii::equalsIgnoreCase({reinterpret_cast<const char*>(suffix.data()), suffix.size()},
                                    extension);
+}
+
+namespace {
+bool unportable(char c) {
+    const auto u = static_cast<unsigned char>(c);
+    return u < 0x20 || u == 0x7F ||
+           std::string_view("/\\:*?\"<>|").find(c) != std::string_view::npos;
+}
+
+// The length of the Windows device `name` starts with, up to its first dot
+// ("aux.wav" is the device too), or 0.
+std::size_t deviceLength(std::string_view name) {
+    std::string stem(name.substr(0, name.find('.')));
+    while (!stem.empty() && stem.back() == ' ') stem.pop_back();
+    for (char& c : stem)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
+    for (const std::string_view device : {"con", "prn", "aux", "nul", "conin$", "conout$"})
+        if (stem == device) return stem.size();
+    if (!stem.starts_with("com") && !stem.starts_with("lpt")) return 0;
+    // Superscript digits count as well.
+    for (const std::string_view digit :
+         {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "\xc2\xb9", "\xc2\xb2", "\xc2\xb3"})
+        if (std::string_view(stem).substr(3) == digit) return stem.size();
+    return 0;
+}
+}  // namespace
+
+bool isPortableName(std::string_view name) {
+    const auto edge = [](char c) { return c == ' ' || c == '.'; };
+    return !name.empty() && !edge(name.front()) && !edge(name.back()) &&
+           std::none_of(name.begin(), name.end(), unportable) && !deviceLength(name);
+}
+
+std::string portableName(std::string_view text) {
+    const auto first = text.find_first_not_of(" .");
+    if (first == std::string_view::npos) return "-";
+    text = text.substr(first, text.find_last_not_of(" .") - first + 1);
+    std::string name(text);
+    std::replace_if(name.begin(), name.end(), unportable, '-');
+    if (const std::size_t device = deviceLength(name)) name.insert(device, 1, '_');
+    return name;
 }
 
 std::string idFolder(std::string_view id) {

@@ -148,3 +148,30 @@ TEST_CASE("an ID's folder is portable, distinct and stable") {
     CHECK(idFolder(std::string(1000, 'x')).size() == 109);
     CHECK(idFolder("caf\xc3\xa9/../x").find_first_of("/\\\x80\xc3") == std::string::npos);
 }
+
+TEST_CASE("a portable name works as a file on every platform") {
+    using supple::paths::isPortableName;
+    using supple::paths::portableName;
+    for (const char* name : {"Kick", "Wait... what", "Kick (2)", "caf\xc3\xa9", "console", "com10",
+                             "lpt", "aux in", "#1, 100%"}) {
+        CAPTURE(name);
+        CHECK(isPortableName(name));
+        CHECK(portableName(name) == name);
+    }
+    const std::pair<const char*, const char*> cases[] = {{"AC/DC: take?", "AC-DC- take-"},
+                                                         {"Hmm..", "Hmm"},
+                                                         {" .intro. ", "intro"},
+                                                         {"", "-"},
+                                                         {"...", "-"},
+                                                         {"a\tb\\c", "a-b-c"},
+                                                         {"AUX", "AUX_"},
+                                                         {"con.txt", "con_.txt"},
+                                                         {"Lpt1 .wav", "Lpt1_ .wav"},
+                                                         {"com\xc2\xb2", "com\xc2\xb2_"}};
+    for (const auto& [text, name] : cases) {
+        CAPTURE(text);
+        CHECK_FALSE(isPortableName(text));
+        CHECK(portableName(text) == name);
+        CHECK(isPortableName(name));
+    }
+}

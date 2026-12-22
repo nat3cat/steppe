@@ -396,30 +396,9 @@ Status writeFile(const fs::path& path, std::span<const std::uint8_t> bytes, bool
                          "cannot move " + displayPath(tmp) + " into place: " + reason);
         }
     } else {
-        // Publish only if the name is free, in one step: a rename that refuses
-        // to replace where the system has one, else a hard link (which fails
-        // on an existing name) and removing the temporary name.
-        int published = -1;
-        errno = ENOSYS;  // no such rename here: link below
-#if defined(__linux__) && defined(SYS_renameat2)
-        published = static_cast<int>(::syscall(SYS_renameat2, AT_FDCWD, tmp.c_str(), AT_FDCWD,
-                                               path.c_str(), 1U /* RENAME_NOREPLACE */));
-#elif defined(__APPLE__)
-        published = ::renamex_np(tmp.c_str(), path.c_str(), RENAME_EXCL);
-#endif
-        if (published != 0 && errno != EEXIST) {
-            published = ::link(tmp.c_str(), path.c_str());
-            if (published == 0) ::unlink(tmp.c_str());
-        }
-        if (published != 0) {
-            const int code = errno;
-            const std::string reason = std::strerror(code);
+        if (auto moved = moveFileNew(tmp, path); !moved) {
             fs::remove(tmp, ec);
-            if (code == EEXIST)
-                return Error("file.exists", displayPath(path) + " exists", {},
-                             "choose another name");
-            return Error("file.write",
-                         "cannot move " + displayPath(tmp) + " into place: " + reason);
+            return moved;
         }
     }
     // Publication already happened. Distinguish an uncertain checkpoint from
@@ -450,6 +429,60 @@ int decodeChar(char c) {
     return -1;
 }
 }  // namespace
+
+Status moveFileNew(const fs::path& from, const fs::path& to) {
+    const auto exists = [&] {
+        return Error("file.exists", displayPath(to) + " exists", {}, "choose another name");
+    };
+#ifdef _WIN32
+    unsigned long code = 0;
+    if (retryWhileFileBusy(
+            to,
+            [&] { return ::MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH) != 0; },
+            code))
+        return {};
+    if (code == ERROR_ALREADY_EXISTS || code == ERROR_FILE_EXISTS) return exists();
+    if (isFileBusyError(to, code)) return fileBusyError(to, code);
+    const std::string reason = "Windows error " + std::to_string(code);
+#else
+    int moved = -1;
+    errno = ENOSYS;
+#if defined(__linux__) && defined(SYS_renameat2)
+    moved = static_cast<int>(::syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(),
+                                       1U /* RENAME_NOREPLACE */));
+#elif defined(__APPLE__)
+    moved = ::renamex_np(from.c_str(), to.c_str(), RENAME_EXCL);
+#endif
+    // Where there is no such rename, a hard link refuses a name in use as well.
+    if (moved != 0 && errno != EEXIST) {
+        moved = ::link(from.c_str(), to.c_str());
+        if (moved == 0) ::unlink(from.c_str());
+    }
+    // Some volumes (exFAT, network shares) have neither.
+    if (moved != 0 && errno != EEXIST && errno != ENOENT) {
+        std::error_code ec;
+        if (fs::exists(fs::symlink_status(to, ec))) return exists();
+        moved = ::rename(from.c_str(), to.c_str());
+    }
+    if (moved == 0) return {};
+    if (errno == EEXIST) return exists();
+    const std::string reason = std::strerror(errno);
+#endif
+    return Error("file.write",
+                 "cannot move " + displayPath(from) + " to " + displayPath(to) + ": " + reason, {},
+                 "check free disk space and permissions");
+}
+
+std::vector<std::filesystem::directory_entry> listFolder(const std::filesystem::path& folder,
+                                                         std::error_code& ec) {
+    std::vector<std::filesystem::directory_entry> entries;
+    std::filesystem::directory_iterator it(folder, ec);
+    for (; !ec && it != std::filesystem::directory_iterator{}; it.increment(ec))
+        entries.push_back(*it);
+    std::sort(entries.begin(), entries.end(),
+              [](const auto& a, const auto& b) { return a.path() < b.path(); });
+    return entries;
+}
 
 std::string pathToUtf8(const fs::path& path) {
     const auto text = path.u8string();
