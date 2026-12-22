@@ -148,6 +148,73 @@ std::optional<std::int64_t> playingPlace(EngineApp& app, const model::Session& s
     return at;
 }
 
+struct FxCopyArgs {
+    std::string fx, track, chain = "main";
+    std::optional<std::int64_t> index;
+};
+
+struct FxCopyResult {
+    std::string fx;
+    std::vector<std::string> chain;
+};
+
+Result<FxCopyResult> fxCopy(const FxCopyArgs& a, cmd::Context& ctx) {
+    auto& app = ctx.service<EngineApp>();
+    const auto s = app.view();
+    auto source = Id::parse(a.fx);
+    const model::FxInstance* original =
+        source && source->kind == model::Kind::Fx ? s.fx.find(*source) : nullptr;
+    if (!original)
+        return Error("fx.unknown", "no plugin instance " + a.fx, "/fx",
+                     "use an fx id returned by fx.add, fx.copy or fx.chain.load");
+    auto target = existing<model::Track>(s, a.track, "/track");
+    if (!target) return std::move(target).error();
+    detail::PreparedFx copy{*original, {}};
+    // The pins name channels of the source's own track.
+    const auto home = model::trackOfFx(s, *source);
+    if (!home || *home != *target) copy.fx.pins = {};
+    SUPPLE_TRY(detail::captureLiveState(app, *source, copy.fx, copy.blob));
+    const Id id = detail::installEffect(app, copy);
+    const model::FxChain chain{*target, a.chain == "input"};
+    SUPPLE_TRY(model::insertFx(app.txn(), chain, id, a.index));
+    return FxCopyResult{id.str(), idStrings(model::chainFx(app.txn(), chain))};
+}
+
+void addFxCopy(cmd::Registry& registry) {
+    cmd::Command<FxCopyArgs, FxCopyResult> c("fx.copy", cmd::Kind::Edit);
+    c.summary = "Copy a plugin and its current settings into a track's FX chain.";
+    c.description =
+        "Adds a new instance of fx's plugin to track's main (default) or input chain, at index "
+        "(default: the end), with the source's options (label, bypass, offline, wet, "
+        "isolation, oversampling, parallel, pdc) and its settings as they are now: the "
+        "running plugin's own state when the engine has one (editor edits included), else the "
+        "model's patch or state. Not copied: envelopes, key routes into the source, and, "
+        "when the track differs, channel pins. The source stays where it is; "
+        "use fx.move to move it. One undo step.";
+    c.tags = {"fx"};
+    c.args =
+        schema::object<FxCopyArgs>("fx_copy_args")
+            .field("fx", &FxCopyArgs::fx, schema::string().pattern("^fx_[0-9]+$", "fx id"))
+            .field("track", &FxCopyArgs::track, schema::string().pattern("^tr_[0-9]+$", "track id"))
+            .field("index", &FxCopyArgs::index, schema::integer().min(0))
+            .field("chain", &FxCopyArgs::chain,
+                   schema::string().pattern("^(main|input)$", "main or input"))
+            .defaultValue(std::string("main"))
+            .build();
+    c.result = schema::object<FxCopyResult>("fx_copy_result")
+                   .field("fx", &FxCopyResult::fx)
+                   .field("chain", &FxCopyResult::chain)
+                   .build();
+    c.errors = {{"fx.unknown", "no such plugin instance",
+                 "use an fx id returned by fx.add, fx.copy or fx.chain.load"},
+                {"fx.index", "index is past the end of the chain", "use 0 to the chain's size"}};
+    c.examples = {{"Duplicate a plugin at the end of its own chain",
+                   j(R"({"fx":"fx_1","track":"tr_1"})"),
+                   j(R"({"fx":"<any>","chain":["fx_1","fx_2","<any>"]})"), "song_with_fx"}};
+    c.run = fxCopy;
+    addChecked(registry, std::move(c));
+}
+
 }  // namespace
 
 void registerFxCommands(cmd::Registry& registry) {
@@ -959,6 +1026,7 @@ void registerFxCommands(cmd::Registry& registry) {
         };
         addChecked(registry, std::move(c));
     }();
+    addFxCopy(registry);
 }
 
 }  // namespace supple::engine

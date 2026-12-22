@@ -6,8 +6,9 @@
 // session ids.
 #pragma once
 
-#include <filesystem>
+#include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -53,15 +54,20 @@ Result<std::vector<PreparedFx>> prepareEffects(EngineApp& app,
                                                const std::vector<json::Value>& entries,
                                                const std::string& base);
 
-// Captures the current live settings without changing the session or its history.
+// Gives `fx` the settings the running plug-in has now, an editor edit the
+// model has not seen included: a patch, or a state whose bytes go to `blob`.
+// Without a running one `fx` stays as it is. Changes neither session nor history.
 Status captureLiveState(EngineApp& app, model::Id id, model::FxInstance& fx,
                         std::shared_ptr<const model::Blob>& blob);
 
 // Creates a prepared effect, in no chain, in the open transaction; its id.
 model::Id installEffect(EngineApp& app, PreparedFx& prepared);
 
-// Writes a preset file; without `replace` an existing file is refused
-// (chain.exists), atomically even against another process saving the name.
-Status writePreset(const std::filesystem::path& path, std::string_view text, bool replace);
+// Creates prepared effects and appends them to `chain`; their ids.
+std::vector<std::string> installEffects(EngineApp& app, std::vector<PreparedFx>& prepared,
+                                        std::vector<model::Id>& chain);
+
+// How the model refers to a state's bytes: "sha256:<hex>".
+std::string stateHash(std::span<const std::uint8_t> bytes);
 
 }  // namespace supple::engine::detail

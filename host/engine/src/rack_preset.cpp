@@ -8,6 +8,7 @@
 #include "fx_presets.h"
 #include "module_catalog.h"
 #include "module_library.h"
+#include "preset_store.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"
 #include "supple/engine/racks.h"
@@ -173,7 +174,7 @@ Result<RackPreset> RackPreset::parse(std::string_view text, const std::string& l
 }
 
 Result<RackPreset> RackPreset::read(const std::filesystem::path& file) {
-    auto text = readTextFile(file, kMaxBytes);
+    auto text = readTextFile(file, PresetStore::kMaxBytes);
     if (!text) return std::move(text).error();
     return parse(*text, file.filename().string());
 }

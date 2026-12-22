@@ -6,6 +6,8 @@
 #include <array>
 #include <cmath>
 
+#include "preset_store.h"
+#include "supple/base/ascii.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"
 #include "supple/json/json.h"
@@ -40,6 +42,22 @@ rs::Output output(rs::Format format, std::optional<std::int64_t> bits = {},
     o.bitDepth = bits;
     o.dither = dither;
     return o;
+}
+
+PresetStore presetStore(const EngineApp& app) {
+    return {app.options().renderPresetDir,
+            {"render preset", "render.preset_name", "render.preset_exists", "render.preset_unknown",
+             "render.preset.list"}};
+}
+
+// default.json is the user's render default, not a preset.
+bool isDefaultName(const std::string& name) { return ascii::equalsIgnoreCase(name, "default"); }
+
+Status checkName(const PresetStore& store, const std::string& name) {
+    SUPPLE_TRY(store.path(name));
+    if (!isDefaultName(name)) return {};
+    return Error("render.preset_name", "\"default\" is the user's render default", "/name",
+                 "pass default: true for it, or use another name");
 }
 
 fs::path presetPath(const EngineApp& app, const std::optional<std::string>& name) {
@@ -217,7 +235,7 @@ Result<std::optional<rs::Settings>> loadRenderDefault(const EngineApp& app) {
     auto settings = readPreset(path);
     if (!settings) {
         // file.open is the readers' and the writers' code alike: the path
-        // tells a caller this one came from reading the default (round 184).
+        // tells a caller this one came from reading the default.
         auto error = std::move(settings).error();
         markRead(error, "/default");
         return error;
@@ -300,33 +318,15 @@ rs::Settings presetSettings(rs::Settings s) {
     return s;
 }
 
-Status validPresetName(const std::string& name) {
-    static constexpr std::string_view kRefused = "<>:\"/\\|?*";
-    std::string lower = name;
-    std::transform(lower.begin(), lower.end(), lower.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (name.empty() || name.size() > 120 || name.front() == '.' || name.back() == '.' ||
-        name.back() == ' ' || name.front() == ' ' || lower == "default" ||
-        std::any_of(name.begin(), name.end(), [](unsigned char c) {
-            return c < 32 || c == 127 || kRefused.find(static_cast<char>(c)) != kRefused.npos;
-        }))
-        return Error("render.preset_name", "invalid preset name \"" + name + "\"", "/name",
-                     "use 1-120 characters without < > : \" / \\ | ? *, not starting or ending "
-                     "with a dot or space; \"default\" is the user default (default: true)");
-    return okStatus();
-}
-
 Result<std::vector<RenderPreset>> listRenderPresets(const EngineApp& app) {
     auto list = factoryRenderPresets();
-    const fs::path& dir = app.options().renderPresetDir;
-    std::error_code ec;
-    if (!fs::is_directory(dir, ec)) return list;
+    auto files = presetStore(app).files();
+    if (!files) return std::move(files).error();
     std::vector<RenderPreset> user;
-    for (const auto& entry : listFolder(dir, ec)) {
-        if (entry.path().extension() != ".json") continue;
-        const std::string name = entry.path().stem().string();
-        if (!validPresetName(name) || isFactory(name)) continue;
-        auto settings = readPreset(entry.path());
+    for (const fs::path& file : *files) {
+        const std::string name = PresetStore::nameOf(file);
+        if (isDefaultName(name) || isFactory(name)) continue;
+        auto settings = readPreset(file);
         if (!settings) {
             // Listed with its error, so a client can show it and delete it
             // (render.preset.delete never reads the file). The path is the
@@ -338,8 +338,6 @@ Result<std::vector<RenderPreset>> listRenderPresets(const EngineApp& app) {
         }
         user.push_back({name, false, std::move(*settings), std::nullopt});
     }
-    std::sort(user.begin(), user.end(),
-              [](const RenderPreset& a, const RenderPreset& b) { return a.name < b.name; });
     for (auto& preset : user) list.push_back(std::move(preset));
     return list;
 }
@@ -347,7 +345,8 @@ Result<std::vector<RenderPreset>> listRenderPresets(const EngineApp& app) {
 Status saveRenderPreset(const EngineApp& app, const std::optional<std::string>& name,
                         const rs::Settings& settings) {
     if (name) {
-        SUPPLE_TRY(validPresetName(*name));
+        SUPPLE_TRY(checkName(presetStore(app), *name));
+        SUPPLE_TRY(presetStore(app).checkNewName(*name));
         if (isFactory(*name))
             return Error("render.preset_factory", "factory presets cannot be overwritten", "/name",
                          "save under another name");
@@ -367,15 +366,15 @@ Status deleteRenderPreset(const EngineApp& app, const std::optional<std::string>
         if (isFactory(*name))
             return Error("render.preset_factory", "factory presets cannot be deleted", "/name",
                          "delete one of your own presets (render.preset.list)");
-        SUPPLE_TRY(validPresetName(*name));
+        SUPPLE_TRY(checkName(presetStore(app), *name));
     }
     // The file is never read, so a damaged preset is removed as any other
-    // (round 186 F1); a link is removed itself, never its target.
+    //; a link is removed itself, never its target.
     const fs::path path = presetPath(app, name);
     std::error_code ec;
     if (fs::remove(path, ec)) return okStatus();
     // A file there that cannot be removed (a read-only folder, a file in
-    // use on Windows) is a write failure, not a missing preset (round 183).
+    // use on Windows) is a write failure, not a missing preset.
     if (ec)
         return Error("render.preset_write", "cannot delete " + path.string() + ": " + ec.message(),
                      name ? "/name" : "/default", "check that the user data folder is writable");
@@ -387,18 +386,18 @@ Status deleteRenderPreset(const EngineApp& app, const std::optional<std::string>
 Result<rs::Settings> findRenderPreset(const EngineApp& app, const std::string& name) {
     for (const auto& preset : factoryRenderPresets())
         if (preset.name == name) return preset.settings;
-    SUPPLE_TRY(validPresetName(name));
+    SUPPLE_TRY(checkName(presetStore(app), name));
     const fs::path path = presetPath(app, name);
     std::error_code ec;
     // The entry itself, not what it links to: a link to nothing is listed
-    // as damaged, so load reads it and answers the same (round 190 F1).
+    // as damaged, so load reads it and answers the same.
     if (!fs::exists(fs::symlink_status(path, ec)))
         return Error("render.preset_unknown", "no preset \"" + name + "\"", "/name",
                      "render.preset.list shows the presets");
     auto settings = readPreset(path);
     if (!settings) {
         auto error = std::move(settings).error();
-        markRead(error, "/name");  // as the default's (round 184 F2)
+        markRead(error, "/name");  // as the default's
         return error;
     }
     return settings;

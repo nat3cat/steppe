@@ -2,17 +2,14 @@
 // Copyright (c) 2026 Supple Audio
 // Rack presets, saved and factory (rack.md §7.1).
 #include <algorithm>
-#include <cstring>
-#include <filesystem>
 #include <set>
 
 #include "command_helpers.h"
-#include "fx_presets.h"
+#include "preset_store.h"
 #include "rack_commands.h"
 #include "rack_preset.h"
 #include "supple/base/ascii.h"
 #include "supple/engine/app.h"
-#include "supple/json/write.h"
 
 namespace supple::engine {
 namespace {
@@ -41,17 +38,10 @@ struct NameArgs {
     std::string name;
 };
 
-Result<fs::path> presetPath(const EngineApp& app, const std::string& name) {
-    const bool bad = name.empty() || name.size() > 200 || name == "." || name == ".." ||
-                     name.front() == ' ' || name.back() == ' ' || name.back() == '.' ||
-                     std::any_of(name.begin(), name.end(), [](unsigned char c) {
-                         return c < 32 || std::strchr("/\\:*?\"<>|", c) != nullptr;
-                     });
-    if (bad)
-        return Error("rack.preset_name", "\"" + name + "\" is not a preset name", "/name",
-                     "use 1-200 characters without / \\ : * ? \" < > | or control characters, "
-                     "not ending in a space or a dot: \"Wobble Bass\"");
-    return app.rackPresetDir() / (name + ".json");
+PresetStore presetStore(const EngineApp& app) {
+    return {app.rackPresetDir(),
+            {"rack preset", "rack.preset_name", "rack.preset_exists", "rack.preset",
+             "rack.preset.list"}};
 }
 
 // The modules `names`, by default all of the rack's, without repeats, by id.
@@ -78,8 +68,8 @@ Result<std::vector<Id>> modulesToSave(const model::Session& s, Id rack,
 
 Result<json::Value> saveRackPreset(const SaveArgs& a, Context& ctx) {
     EngineApp& e = app(ctx);
-    auto path = presetPath(e, a.name);
-    if (!path) return std::move(path).error();
+    const PresetStore store = presetStore(e);
+    SUPPLE_TRY(store.checkNewName(a.name));
     const model::Session s = e.view();
     auto rack = existing<model::Rack>(s, a.rack, "/rack");
     if (!rack) return std::move(rack).error();
@@ -91,21 +81,9 @@ Result<json::Value> saveRackPreset(const SaveArgs& a, Context& ctx) {
     preset->name = a.name;
     preset->description = a.description.value_or("");
     for (const auto& w : unread) ctx.warn(w.code, w.message, w.path);
-    const std::string text = json::writeCanonical(preset->toJson()) + "\n";
-    if (text.size() > RackPreset::kMaxBytes)
-        return Error("rack.preset", "the preset exceeds 64 MiB", "/modules",
-                     "save fewer plugin modules");
-    std::error_code ec;
-    fs::create_directories(path->parent_path(), ec);
-    if (auto written = detail::writePreset(*path, text, a.replace.value_or(false)); !written) {
-        Error error = written.error();
-        if (error.code == "chain.exists") {
-            error.code = "rack.preset_exists";
-            error.message = "a rack preset named \"" + a.name + "\" exists";
-        }
-        return error;
-    }
-    return json::Value::object({{"path", path->string()},
+    auto file = store.save(a.name, preset->toJson(), a.replace.value_or(false));
+    if (!file) return std::move(file).error();
+    return json::Value::object({{"path", file->string()},
                                 {"modules", static_cast<std::int64_t>(preset->modules.size())},
                                 {"cables", static_cast<std::int64_t>(preset->cables.size())}});
 }
@@ -137,13 +115,10 @@ void addPresetSave(cmd::Registry& registry) {
 
 // A name is the user's preset, or else a factory patch's.
 Result<RackPreset> presetNamed(const EngineApp& app, const std::string& name) {
-    auto path = presetPath(app, name);
-    if (!path) return std::move(path).error();
-    std::error_code ec;
-    if (fs::is_regular_file(*path, ec)) return RackPreset::read(*path);
+    auto file = presetStore(app).find(name);
+    if (file) return RackPreset::read(*file);
     if (const RackPreset* factory = factoryRackPreset(name)) return *factory;
-    return Error("rack.preset", "no rack preset named \"" + name + "\"", "/name",
-                 "rack.preset.list shows the saved and factory names");
+    return std::move(file).error();
 }
 
 void addPresetLoad(cmd::Registry& registry) {
@@ -214,30 +189,27 @@ std::optional<json::Value> presetRow(const RackPreset& p, const std::string& que
 
 Result<json::Value> listRackPresets(const ListArgs& a, Context& ctx) {
     const std::string query = a.query.value_or("");
-    std::vector<std::pair<std::string, json::Value>> rows;  // by name, then path
+    auto files = presetStore(app(ctx)).files();
+    if (!files) return std::move(files).error();
+    std::vector<std::pair<std::string, json::Value>> rows;  // by name
     json::Value warnings = json::Value::array();
-    std::set<std::string> saved;  // file names: loading by name reads <name>.json first
-    std::error_code ec;
-    for (fs::directory_iterator it(app(ctx).rackPresetDir(), ec), end; !ec && it != end;
-         it.increment(ec)) {
-        std::error_code kind;
-        if (!it->is_regular_file(kind) || it->path().extension() != ".json") continue;
-        if (a.factory == true) {
-            saved.insert(it->path().stem().string());
-            continue;
-        }
-        auto preset = RackPreset::read(it->path());
+    std::set<std::string> saved;  // these hide the factory patches of their names
+    for (const fs::path& file : *files) {
+        const std::string name = PresetStore::nameOf(file);
+        auto preset = a.factory == true ? RackPreset{} : RackPreset::read(file);
         if (!preset) {
             warnings.push_back(json::Value::object({{"code", preset.error().code},
                                                     {"message", preset.error().message},
-                                                    {"path", it->path().string()}}));
+                                                    {"path", file.string()}}));
             continue;
         }
-        saved.insert(it->path().stem().string());
+        saved.insert(name);
+        if (a.factory == true) continue;
+        preset->name = name;
         auto row = presetRow(*preset, query);
         if (!row) continue;
-        (*row)["path"] = it->path().string();
-        rows.emplace_back(preset->name + '\0' + it->path().string(), std::move(*row));
+        (*row)["path"] = file.string();
+        rows.emplace_back(name, std::move(*row));
     }
     if (a.factory != false)
         for (const RackPreset& preset : factoryRackPresets()) {
@@ -245,7 +217,7 @@ Result<json::Value> listRackPresets(const ListArgs& a, Context& ctx) {
             auto row = presetRow(preset, query);
             if (!row) continue;
             (*row)["factory"] = true;
-            rows.emplace_back(preset.name + '\0', std::move(*row));
+            rows.emplace_back(preset.name, std::move(*row));
         }
     std::sort(rows.begin(), rows.end(),
               [](const auto& x, const auto& y) { return x.first < y.first; });
@@ -288,21 +260,13 @@ void addPresetList(cmd::Registry& registry) {
 }
 
 Result<json::Value> deleteRackPreset(const NameArgs& a, Context& ctx) {
-    auto path = presetPath(app(ctx), a.name);
-    if (!path) return std::move(path).error();
-    std::error_code ec;
-    if (!fs::is_regular_file(fs::symlink_status(*path, ec))) {
-        if (factoryRackPreset(a.name))
-            return Error("rack.preset_factory",
-                         "\"" + a.name + "\" is a factory patch, which cannot be deleted", "/name",
-                         "save a preset under its name to keep your own version in its place");
-        return Error("rack.preset", "no rack preset named \"" + a.name + "\"", "/name",
-                     "rack.preset.list shows the saved names");
-    }
-    if (!fs::remove(*path, ec) || ec)
-        return Error("rack.preset", "cannot delete " + path->string() + ": " + ec.message(),
-                     "/name", "check the folder's permissions");
-    return json::Value::object({{"path", path->string()}});
+    auto file = presetStore(app(ctx)).remove(a.name);
+    if (file) return json::Value::object({{"path", file->string()}});
+    if (factoryRackPreset(a.name) && file.error().code == "rack.preset")
+        return Error("rack.preset_factory",
+                     "\"" + a.name + "\" is a factory patch, which cannot be deleted", "/name",
+                     "save a preset under its name to keep your own version in its place");
+    return std::move(file).error();
 }
 
 void addPresetDelete(cmd::Registry& registry) {

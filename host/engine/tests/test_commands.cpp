@@ -1349,7 +1349,7 @@ TEST_CASE("project templates save the whole project and start new unsaved projec
     CHECK(listed["templates"].asArray()[0]["name"].asString() == "Band setup");
     auto dotted = requireError(
         f.bus->execute({"project.template.save", j(R"({"name":".hidden"})"), kOrigin}));
-    CHECK(dotted.code == "chain.name");
+    CHECK(dotted.code == "template.name");
 
     REQUIRE(f.app->save(f.dir / "song.json"));
     f.run("track.add", R"({"name":"Extra"})");

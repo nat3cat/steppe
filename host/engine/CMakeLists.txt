@@ -20,7 +20,6 @@ supple_add_library(engine
     src/audition_commands.cpp
     src/buffer_pool.cpp
     src/cable_commands.cpp
-    src/chain_commands.cpp
     src/clip_context.cpp
     src/clip_follow.cpp
     src/clip_launcher_commands.cpp
@@ -40,7 +39,10 @@ supple_add_library(engine
     src/export_commands.cpp
     src/follow_tables.cpp
     src/freeze_commands.cpp
+    src/fx_chain_commands.cpp
     src/fx_commands.cpp
+    src/fx_preset_commands.cpp
+    src/fx_presets.cpp
     src/group_commands.cpp
     src/hardware_midi.cpp
     src/heal_commands.cpp
@@ -120,8 +122,10 @@ supple_add_library(engine
     src/portaudio_backend.cpp
     src/portaudio_native.cpp
     src/prepared_sources.cpp
+    src/preset_store.cpp
     src/preview_file.cpp
     src/project_commands.cpp
+    src/project_template_commands.cpp
     src/rack_clip_commands.cpp
     src/rack_commands.cpp
     src/rack_graph.cpp
@@ -168,7 +172,9 @@ supple_add_library(engine
     src/take_commands.cpp
     src/tempo_commands.cpp
     src/track_commands.cpp
+    src/track_duplicate_command.cpp
     src/track_set_command.cpp
+    src/track_template_commands.cpp
     src/transients.cpp
     src/transport_commands.cpp
     src/workers.cpp
@@ -316,6 +322,7 @@ set(_engine_test_sources
   tests/test_plan_dump.cpp
   tests/test_playrate.cpp
   tests/test_plugin_describe.cpp
+  tests/test_preset_store.cpp
   tests/test_project_collect.cpp
   tests/test_project_media_collect.cpp
   tests/test_rack_capture_signal.cpp

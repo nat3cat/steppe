@@ -24,7 +24,6 @@ class EngineApp;
 
 struct RackPreset {
     static constexpr std::string_view kSchema = "supple.rack-preset/1.0";
-    static constexpr std::size_t kMaxBytes = 64 * 1024 * 1024;
 
     struct Module {
         std::string type, version, label;

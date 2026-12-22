@@ -63,7 +63,6 @@ Result<std::vector<RenderPreset>> listRenderPresets(const EngineApp& app);
 std::vector<RenderPreset> factoryRenderPresets();
 // Removes what never belongs in a preset: stems.tracks, matrix, custom bounds.
 rs::Settings presetSettings(rs::Settings settings);
-Status validPresetName(const std::string& name);
 Status saveRenderPreset(const EngineApp& app, const std::optional<std::string>& name,
                         const rs::Settings& settings);  // nullopt: the default
 Status deleteRenderPreset(const EngineApp& app, const std::optional<std::string>& name);

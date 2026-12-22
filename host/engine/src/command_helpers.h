@@ -30,6 +30,17 @@ inline json::Value j(std::string_view text) { return json::parse(text).value(); 
 
 inline EngineApp& app(Context& ctx) { return ctx.service<EngineApp>(); }
 
+// Runs a command inside this one, in the same undo step; `at` goes before the
+// paths of its errors.
+inline Result<json::Value> invokeCommand(const char* name, json::Value args, Context& ctx,
+                                         const std::string& at = {}) {
+    auto r = ctx.service<const cmd::Registry>().find(name)->invoke(args, ctx);
+    if (r || at.empty()) return r;
+    Error error = std::move(r).error();
+    error.path.insert(0, at);
+    return error;
+}
+
 inline std::vector<std::string> idStrings(const std::vector<Id>& ids) {
     std::vector<std::string> out;
     for (const Id id : ids) out.push_back(id.str());

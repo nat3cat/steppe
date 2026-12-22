@@ -178,16 +178,6 @@ std::string labelFromName(const rack::Catalog& catalog, const std::string& name,
     return out;
 }
 
-// Runs a command inside this one, its errors placed at `at`.
-Result<json::Value> invokeCommand(const char* name, json::Value args, Context& ctx,
-                                  const std::string& at) {
-    auto r = ctx.service<const cmd::Registry>().find(name)->invoke(args, ctx);
-    if (r) return r;
-    Error error = std::move(r).error();
-    error.path.insert(0, at);
-    return error;
-}
-
 // Modules go through module.add and cables through cable.add, so a patch is
 // checked, and refused, as they are.
 class PatchBuilder {

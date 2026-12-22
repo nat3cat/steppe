@@ -756,8 +756,7 @@ All `com.suppleaudio.rack.<name>`, version 1.0.0.
 
 ## 7. Commands
 
-Declared in `host/engine/src/rack_commands.cpp`; summaries ≤ 80 characters,
-examples run as tests. Ends are strings: `"mo_3.out"`.
+Summaries are at most 80 characters and examples run as tests. Ends are strings: `"mo_3.out"`.
 
 | Command | Kind | Args → result |
 |---|---|---|
