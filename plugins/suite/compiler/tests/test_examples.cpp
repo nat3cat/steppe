@@ -29,6 +29,9 @@ namespace ex_array_bounds {
 namespace ex_lvalues {
 #include "lvalues.h"
 }
+namespace ex_language_rules {
+#include "language_rules.h"
+}
 namespace ex_activity {
 #include "activity.h"
 }
@@ -804,6 +807,30 @@ TEST_CASE("lvalues preserve C++ sequencing and reference storage") {
         REQUIRE_MESSAGE(result.program, scriptc::toText(result.diagnostics));
         JitRunner run(result.program);
         Audio actual(2, 14);
+        run.process(actual);
+        CHECK(actual == expected);
+    }
+}
+
+TEST_CASE("constants, conversions and endless loops mean what C++ says") {
+    std::ifstream in(std::filesystem::path(__FILE__).parent_path() / "language_rules.h");
+    REQUIRE(in.good());
+    std::stringstream source;
+    source << in.rdbuf();
+    const double tenth = 0.1f;
+    const std::vector<double> want{3, 48000, tenth, tenth, 3, 5, 1, 3, 5, 4, 4};
+    Audio expected(1, static_cast<int>(want.size()));
+    NativeRunner<script::ex_language_rules::LanguageRules> native;
+    native.prepare();
+    native.process(expected);
+    CHECK(expected.data[0] == want);
+    for (bool interpret : {false, true}) {
+        INFO(interpret);
+        auto result = scriptc::compile(source.str(), {.interpret = interpret});
+        REQUIRE_MESSAGE(result.program, scriptc::toText(result.diagnostics));
+        JitRunner run(result.program);
+        run.prepare();
+        Audio actual(1, static_cast<int>(want.size()));
         run.process(actual);
         CHECK(actual == expected);
     }

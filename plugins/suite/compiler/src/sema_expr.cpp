@@ -143,8 +143,6 @@ Expr* Sema::implicitCast(Expr* e, const Type* to, bool user) {
     return c;
 }
 
-Expr* Sema::rvalue(Expr* e) { return e; }
-
 Expr* Sema::convert(Expr* e, QualType to, Loc loc, const std::string& what, bool braced) {
     if (!e || !e->type() || !to.type) return e;
     const Type* ft = e->type();
@@ -502,20 +500,37 @@ FunctionDecl* findMethod(StructDecl* s, const std::string& name) {
 }
 }  // namespace
 
+// Finds `name` among the members of the struct whose names are in scope: its
+// fields, its functions, then its plugin base's functions.
+bool Sema::ownMember(NameExpr* n, const std::string& name) {
+    if (FieldDecl* f = findField(self_, name)) {
+        n->field = f;
+        if (f->isStatic) {
+            n->ref = RefKind::StaticConst;
+            setConstant(n, f);
+            return true;
+        }
+        n->ref = RefKind::Field;
+        n->qt = QualType{f->qt.type, f->qt.isConst || (fn_ && fn_->isConst), false};
+        n->lvalue = true;
+        return true;
+    }
+    if (FunctionDecl* m = findMethod(self_, name)) {
+        n->ref = RefKind::Method;
+        n->function = m;
+        return true;
+    }
+    if (self_->base == PluginKind::None) return false;
+    for (const BuiltinMethod& m : b_.pluginBase()->methods)
+        if (m.name == name) {
+            n->ref = RefKind::BuiltinMethod;  // checkCall resolves it
+            return true;
+        }
+    return false;
+}
+
 Expr* Sema::checkName(NameExpr* n) {
     const std::string& first = n->path[0];
-    auto constantOf = [&](Expr* target, const QualType& qt, const std::optional<Constant>& c) {
-        target->qt = qt;
-        target->qt.isConst = true;
-        target->qt.isRef = false;
-        if (c && c->numeric()) {
-            target->constant = true;
-            target->constValue = c->asDouble();
-            target->constInt = c->kind == Constant::Kind::Double
-                                   ? 0
-                                   : (c->kind == Constant::Kind::Int ? c->intValue : c->boolValue);
-        }
-    };
     if (n->path.size() == 1) {
         if (declaring_ && first == declaring_->name) {
             error(
@@ -541,54 +556,30 @@ Expr* Sema::checkName(NameExpr* n) {
             }
             return n;
         }
-        // Members of the struct whose function this is, then its outer structs'
-        // static members, then the plugin base.
-        for (StructDecl* s = self_; s; s = s->outer) {
-            if (FieldDecl* f = findField(s, first)) {
-                if (s != self_ && !f->isStatic) {
-                    error(n->loc, "script.name.outer_member",
-                          "'" + first + "' belongs to " + s->name + ", not to " + self_->name,
-                          "pass it to the function as a parameter");
-                    return n;
-                }
+        if (self_ && ownMember(n, first)) return n;
+        // An enclosing struct's constants. Its other members need an object.
+        for (StructDecl* s = self_ ? self_->outer : nullptr; s; s = s->outer) {
+            FieldDecl* f = findField(s, first);
+            if (f && f->isStatic) {
+                n->ref = RefKind::StaticConst;
                 n->field = f;
-                if (f->isStatic) {
-                    n->ref = RefKind::StaticConst;
-                    constantOf(n, f->qt, evaluate(f->init, s));
-                    return n;
-                }
-                n->ref = RefKind::Field;
-                n->qt = f->qt;
-                n->qt.isRef = false;
-                n->qt.isConst = n->qt.isConst || (fn_ && fn_->isConst);
-                n->lvalue = true;
+                setConstant(n, f);
                 return n;
             }
-            if (FunctionDecl* m = findMethod(s, first)) {
-                if (s != self_) {
-                    error(n->loc, "script.name.outer_member",
-                          "'" + first + "' belongs to " + s->name,
-                          "call it from a member function of " + s->name);
-                    return n;
-                }
-                n->ref = RefKind::Method;
-                n->function = m;
+            if (f || findMethod(s, first)) {
+                error(n->loc, "script.name.outer_member",
+                      "'" + first + "' belongs to " + s->name + ", not to " + self_->name,
+                      f ? "pass it to the function as a parameter"
+                        : "call it from a member function of " + s->name);
                 return n;
             }
-        }
-        if (self_ && self_->base != PluginKind::None) {
-            for (const auto& m : b_.pluginBase()->methods)
-                if (m.name == first) {
-                    n->ref = RefKind::BuiltinMethod;
-                    return n;  // checkCall resolves it
-                }
         }
         if (auto g = globals_.find(first); g != globals_.end()) {
             VarDecl* v = g->second;
             declaredBefore(v->loc, n->loc, first);
             n->ref = RefKind::Global;
             n->var = v;
-            constantOf(n, v->qt, v->init ? evaluate(v->init, nullptr) : std::nullopt);
+            setConstant(n, v);
             return n;
         }
         if (auto f = functions_.find(first); f != functions_.end()) {
@@ -610,7 +601,7 @@ Expr* Sema::checkName(NameExpr* n) {
             n->builtins = fns;
             return n;
         }
-        if (findStruct(first, self_) || findEnum(first, self_) || b_.cls(first)) {
+        if (findStruct(first) || findEnum(first) || b_.cls(first)) {
             n->ref = RefKind::Type;
             return n;
         }
@@ -658,8 +649,8 @@ Expr* Sema::checkName(NameExpr* n) {
         const std::string& part = n->path[i];
         if (i == 0) {
             if ((scopeConstants = b_.constants(part)) && n->path.size() == 2) continue;
-            if ((scopeStruct = findStruct(part, self_))) continue;
-            if ((scopeEnum = findEnum(part, self_))) continue;
+            if ((scopeStruct = findStruct(part))) continue;
+            if ((scopeEnum = findEnum(part))) continue;
             if ((scopeClass = b_.cls(part))) continue;
             if ((scopeBuiltinEnum = b_.enumNamed(part))) continue;
             if (part == "supple" || part == "script") continue;
@@ -719,12 +710,18 @@ Expr* Sema::checkName(NameExpr* n) {
         return n;
     }
     if (scopeEnum) {
-        if (!scopeEnum->type) return n;
+        settle(scopeEnum);
         for (size_t k = 0; k < scopeEnum->enumerators.size(); ++k)
             if (scopeEnum->enumerators[k].first == last) {
                 n->ref = RefKind::Enumerator;
-                n->enumValue = scopeEnum->values[k];
                 n->qt = QualType{scopeEnum->type, true, false};
+                if (k >= scopeEnum->values.size()) {  // read by its own enum
+                    error(n->loc, "script.constant.cycle",
+                          "the value of '" + last + "' depends on itself",
+                          "use only the values " + scopeEnum->name + " lists before this one");
+                    return n;
+                }
+                n->enumValue = scopeEnum->values[k];
                 n->constant = true;
                 n->constInt = n->enumValue;
                 n->constValue = n->enumValue;
@@ -756,7 +753,7 @@ Expr* Sema::checkName(NameExpr* n) {
         if (FieldDecl* f = findField(scopeStruct, last); f && f->isStatic) {
             n->ref = RefKind::StaticConst;
             n->field = f;
-            constantOf(n, f->qt, evaluate(f->init, scopeStruct));
+            setConstant(n, f);
             return n;
         }
         for (EnumDecl* e : scopeStruct->enums)
@@ -785,7 +782,6 @@ Expr* Sema::checkName(NameExpr* n) {
         return n;
     }
     // supple::script::name: the runtime's, explicitly.
-    NameExpr plain(n->loc);
     n->path = {last};
     return checkName(n);
 }
@@ -802,31 +798,7 @@ Expr* Sema::checkMember(MemberExpr* m) {
                   "use the member's name alone, inside a member function");
             return n;
         }
-        if (FieldDecl* f = findField(self_, m->member)) {
-            n->field = f;
-            if (f->isStatic) {
-                n->ref = RefKind::StaticConst;
-                n->qt = f->qt;
-                return n;
-            }
-            n->ref = RefKind::Field;
-            n->qt = f->qt;
-            n->qt.isRef = false;
-            n->qt.isConst = n->qt.isConst || (fn_ && fn_->isConst);
-            n->lvalue = true;
-            return n;
-        }
-        if (FunctionDecl* fm = findMethod(self_, m->member)) {
-            n->ref = RefKind::Method;
-            n->function = fm;
-            return n;
-        }
-        if (self_->base == PluginKind::Module)
-            for (const BuiltinMethod& bm : b_.pluginBase()->methods)
-                if (bm.name == m->member) {
-                    n->ref = RefKind::BuiltinMethod;
-                    return n;
-                }
+        if (ownMember(n, m->member)) return n;
         error(m->loc, "script.name.member", self_->name + " has no member '" + m->member + "'",
               "check the spelling, or declare it in " + self_->name);
         return n;
@@ -841,13 +813,7 @@ Expr* Sema::checkMember(MemberExpr* m) {
             m->field = f;
             if (f->isStatic) {
                 m->ref = RefKind::StaticConst;
-                auto c = evaluate(f->init, s);
-                m->qt = QualType{f->qt.type, true, false};
-                if (c && c->numeric()) {
-                    m->constant = true;
-                    m->constValue = c->asDouble();
-                    m->constInt = c->kind == Constant::Kind::Int ? c->intValue : c->boolValue;
-                }
+                setConstant(m, f);
                 return m;
             }
             m->ref = RefKind::Field;
@@ -1811,7 +1777,7 @@ Expr* Sema::checkConditional(ConditionalExpr* c) {
 
 Expr* Sema::checkCast(CastExpr* c) {
     if (c->cast == CastKind::Implicit) return c;
-    const Type* t = resolve(c->target, self_);
+    const Type* t = resolve(c->target);
     if (!t) return c;
     if (c->operand && c->operand->kind == ExprKind::InitList) {
         // T{...}: list-initialization of a value.
@@ -2019,16 +1985,8 @@ Constant num(double v) {
 
 // Evaluates what a declaration's value may be: numbers, text, lists, and the
 // parameter factories and their modifiers.
-std::optional<Constant> Sema::evaluate(Expr* e, StructDecl* scope) {
+std::optional<Constant> Sema::evaluate(Expr* e) {
     if (!e) return std::nullopt;
-    StructDecl* savedSelf = self_;
-    if (scope) self_ = scope;
-    struct Restore {
-        Sema* s;
-        StructDecl* saved;
-        ~Restore() { s->self_ = saved; }
-    } restore{this, savedSelf};
-
     if (e->kind == ExprKind::StringLit) {
         Constant c;
         c.kind = Constant::Kind::String;
@@ -2039,7 +1997,7 @@ std::optional<Constant> Sema::evaluate(Expr* e, StructDecl* scope) {
         Constant c;
         c.kind = Constant::Kind::List;
         for (auto& item : static_cast<InitListExpr*>(e)->items) {
-            auto v = evaluate(item.value, scope);
+            auto v = evaluate(item.value);
             if (!v) return std::nullopt;
             c.list.push_back(*v);
             c.designators.push_back(item.designator);
@@ -2093,8 +2051,7 @@ std::optional<Constant> Sema::evaluate(Expr* e, StructDecl* scope) {
             if (isPortFactory) {
                 const bool generic = name == "portSpec";
                 std::optional<Constant> label;
-                if (call->args.size() == (generic ? 3u : 1u))
-                    label = evaluate(call->args[0], scope);
+                if (call->args.size() == (generic ? 3u : 1u)) label = evaluate(call->args[0]);
                 if (!label || label->kind != Constant::Kind::String) {
                     error(call->loc, "script.module.port_declaration",
                           "a port factory takes a name in quotes",
@@ -2106,8 +2063,7 @@ std::optional<Constant> Sema::evaluate(Expr* e, StructDecl* scope) {
                 c.kind = Constant::Kind::Port;
                 c.port.name = label->stringValue;
                 if (generic) {
-                    auto signal = evaluate(call->args[1], scope),
-                         output = evaluate(call->args[2], scope);
+                    auto signal = evaluate(call->args[1]), output = evaluate(call->args[2]);
                     if (!signal || signal->kind != Constant::Kind::Enum ||
                         signal->enumType != b_.enumNamed("SignalKind") || signal->intValue < 0 ||
                         signal->intValue > 5 || !output || !output->numeric()) {
@@ -2128,7 +2084,7 @@ std::optional<Constant> Sema::evaluate(Expr* e, StructDecl* scope) {
             // A source member's: source("Macro 1"), voiceSource("LFO 1").
             if (sourceFactory) {
                 std::optional<Constant> label;
-                if (call->args.size() == 1) label = evaluate(call->args[0], scope);
+                if (call->args.size() == 1) label = evaluate(call->args[0]);
                 if (!label || label->kind != Constant::Kind::String) {
                     error(call->loc, "script.source.declaration",
                           name + "() takes the name people see, in quotes",
@@ -2144,7 +2100,7 @@ std::optional<Constant> Sema::evaluate(Expr* e, StructDecl* scope) {
             // A file member's: audioFile("Sample"), impulseResponse("Room").
             if (fileFactory) {
                 std::optional<Constant> label;
-                if (call->args.size() == 1) label = evaluate(call->args[0], scope);
+                if (call->args.size() == 1) label = evaluate(call->args[0]);
                 if (!label || label->kind != Constant::Kind::String) {
                     error(call->loc, "script.file.declaration",
                           name + "() takes the name people see, in quotes",
@@ -2164,7 +2120,7 @@ std::optional<Constant> Sema::evaluate(Expr* e, StructDecl* scope) {
                 ParamModel& p = c.spec;
                 std::vector<Constant> args;
                 for (Expr* a : call->args) {
-                    auto v = evaluate(a, scope);
+                    auto v = evaluate(a);
                     if (!v) return std::nullopt;
                     args.push_back(*v);
                 }
@@ -2290,7 +2246,7 @@ std::optional<Constant> Sema::evaluate(Expr* e, StructDecl* scope) {
                 }
                 std::vector<Constant> args;
                 for (Expr* a : call->args) {
-                    auto v = evaluate(a, scope);
+                    auto v = evaluate(a);
                     if (!v) return std::nullopt;
                     args.push_back(std::move(*v));
                 }
@@ -2311,12 +2267,12 @@ std::optional<Constant> Sema::evaluate(Expr* e, StructDecl* scope) {
                                       args.size() == 4 ? args[3].asDouble() : it->def);
                 return c;
             }
-            auto base = evaluate(m->object, scope);
+            auto base = evaluate(m->object);
             if (!base) return std::nullopt;
             if (base->kind == Constant::Kind::Port) {
                 Constant c = *base;
                 std::optional<Constant> arg;
-                if (call->args.size() == 1) arg = evaluate(call->args[0], scope);
+                if (call->args.size() == 1) arg = evaluate(call->args[0]);
                 const std::string& mod = m->member;
                 if (!arg ||
                     (mod == "normal" ? !arg->numeric() : arg->kind != Constant::Kind::String) ||
@@ -2339,7 +2295,7 @@ std::optional<Constant> Sema::evaluate(Expr* e, StructDecl* scope) {
             if (base->kind == Constant::Kind::File) {
                 Constant c = *base;
                 std::optional<Constant> arg;
-                if (call->args.size() == 1) arg = evaluate(call->args[0], scope);
+                if (call->args.size() == 1) arg = evaluate(call->args[0]);
                 if (m->member != "help" && m->member != "withKey" && m->member != "withDefault") {
                     error(call->loc, "script.file.modifier",
                           "'." + m->member +
@@ -2381,7 +2337,7 @@ std::optional<Constant> Sema::evaluate(Expr* e, StructDecl* scope) {
                     return c;
                 }
                 std::optional<Constant> arg;
-                if (call->args.size() == 1) arg = evaluate(call->args[0], scope);
+                if (call->args.size() == 1) arg = evaluate(call->args[0]);
                 if (m->member != "help" && m->member != "withKey") {
                     error(call->loc, "script.source.modifier",
                           "a source has no modifier '." + m->member +
@@ -2411,7 +2367,7 @@ std::optional<Constant> Sema::evaluate(Expr* e, StructDecl* scope) {
                 // The number it depends on is a member, not a constant.
                 const std::string example = "." + m->member + "(voices, 1)";
                 std::optional<Constant> bound;
-                if (call->args.size() == 2) bound = evaluate(call->args[1], scope);
+                if (call->args.size() == 2) bound = evaluate(call->args[1]);
                 if (call->args.size() != 2 || paramMember(call->args[0]).empty()) {
                     error(call->loc, "script.param.active",
                           "." + m->member + "() names a number of this plugin and a value",
@@ -2451,7 +2407,7 @@ std::optional<Constant> Sema::evaluate(Expr* e, StructDecl* scope) {
                 condition.unless = m->member == "activeUnless";
                 condition.loc = call->args[0]->loc;
                 if (call->args.size() == 2) {
-                    auto options = evaluate(call->args[1], scope);
+                    auto options = evaluate(call->args[1]);
                     if (!options) return std::nullopt;
                     bool text = options->kind == Constant::Kind::List && !options->list.empty();
                     for (const Constant& o : options->list)
@@ -2477,7 +2433,7 @@ std::optional<Constant> Sema::evaluate(Expr* e, StructDecl* scope) {
             }
             std::vector<Constant> args;
             for (Expr* a : call->args) {
-                auto v = evaluate(a, scope);
+                auto v = evaluate(a);
                 if (!v) return std::nullopt;
                 args.push_back(*v);
             }

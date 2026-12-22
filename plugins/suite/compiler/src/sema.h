@@ -10,7 +10,7 @@
 #include <optional>
 #include <set>
 #include <string>
-#include <variant>
+#include <utility>
 #include <vector>
 
 #include "builtins.h"
@@ -65,11 +65,6 @@ struct ConversionRank {
     bool operator==(const ConversionRank&) const = default;
 };
 
-// Where the expression being checked sits.
-struct ExprContext {
-    bool inConstMethod = false;
-};
-
 // A storage location for the evaluation-order rule. Effects records the
 // reads and writes separately.
 struct Access {
@@ -100,14 +95,35 @@ class Sema {
 
     // The function being checked.
     FunctionDecl* fn_ = nullptr;
-    StructDecl* self_ = nullptr;  // the struct whose member function it is
+    StructDecl* self_ = nullptr;  // the struct whose names are in scope
+    bool whole_ = false;          // see InStruct
     std::vector<std::map<std::string, VarDecl*>> scopes_;
     // The local whose initializer is being checked: in C++ its name already
     // means the new variable there.
     const VarDecl* declaring_ = nullptr;
     int loopDepth_ = 0, switchDepth_ = 0;
     bool inCallee_ = false;  // checking a call's callee: a function name is expected there
-    std::vector<std::vector<CaseStmt*>> switchCases_;
+
+    // Looks names up in `self` (null: outside every struct) for as long as it
+    // lives. `whole`: C++ reads function bodies, default arguments and
+    // default member initializers after the whole struct, so they may name
+    // members declared below them. Everything else is read in order.
+    class InStruct {
+      public:
+        InStruct(Sema& s, StructDecl* self, bool whole)
+            : s_(s), self_(std::exchange(s.self_, self)), whole_(std::exchange(s.whole_, whole)) {}
+        ~InStruct() {
+            s_.self_ = self_;
+            s_.whole_ = whole_;
+        }
+        InStruct(const InStruct&) = delete;
+        InStruct& operator=(const InStruct&) = delete;
+
+      private:
+        Sema& s_;
+        StructDecl* self_;
+        bool whole_;
+    };
 
     void error(Loc loc, const std::string& code, const std::string& message,
                const std::string& hint = {}) {
@@ -115,12 +131,12 @@ class Sema {
     }
 
     // Types.
-    const Type* resolve(TypeSpec* spec, StructDecl* scope, bool allowVoid = false);
+    const Type* resolve(TypeSpec* spec, bool allowVoid = false);
     const Type* arrayType(const Type* element, int count, bool shared = false,
                           const std::string& members = {});
     const Type* bufferType(const Type* element);
-    StructDecl* findStruct(const std::string& name, StructDecl* scope) const;
-    EnumDecl* findEnum(const std::string& name, StructDecl* scope) const;
+    StructDecl* findStruct(const std::string& name) const;
+    EnumDecl* findEnum(const std::string& name) const;
     void layout(StructDecl* s);
     bool copyable(const Type* t) const;    // no resource inside
     bool declarable(const Type* t) const;  // may be a local
@@ -129,7 +145,6 @@ class Sema {
 
     // Expressions (sema_expr.cpp).
     Expr* check(Expr* e);
-    Expr* rvalue(Expr* e);  // checked, then read: a value of scalar type
     Expr* convert(Expr* e, QualType to, Loc loc, const std::string& what, bool braced = false);
     Expr* condition(Expr* e);
     Expr* implicitCast(Expr* e, const Type* to, bool user = false);
@@ -139,6 +154,7 @@ class Sema {
     const Type* promoted(const Type* t) const;
     const Type* arithmeticResult(const Type* a, const Type* b) const;
     Expr* checkName(NameExpr* n);
+    bool ownMember(NameExpr* n, const std::string& name);
     Expr* checkMember(MemberExpr* m);
     Expr* checkIndex(IndexExpr* x);
     Expr* checkCall(CallExpr* c);
@@ -159,7 +175,10 @@ class Sema {
                                      const std::vector<Expr*>& defaults, const std::string& what);
 
     // Constants.
-    std::optional<Constant> evaluate(Expr* e, StructDecl* scope);
+    const Expr* constantOf(ValueDecl* d);
+    void settle(EnumDecl* e);
+    void setConstant(Expr* e, ValueDecl* d);
+    std::optional<Constant> evaluate(Expr* e);
     bool constantInt(Expr* e, std::int64_t& out);
 
     // Statements and functions (sema.cpp).
@@ -173,7 +192,7 @@ class Sema {
 
     // Whole program.
     void collect();
-    void checkEnums();
+    void enumTypes();
     void checkGlobals();
     void checkStructs();
     void extractPlugin();
@@ -189,7 +208,7 @@ class Sema {
     void evaluatePatchFile(CallExpr* call, FactoryPatchModel& patch);
     void evaluatePatches(FunctionDecl* f);
     void buildConstruction();
-    void initialValues(const Type* type, int base, Expr* init, StructDecl* scope);
+    void initialValues(const Type* type, int base, Expr* init);
     void contexts();
     void effects();
     void sequencing();

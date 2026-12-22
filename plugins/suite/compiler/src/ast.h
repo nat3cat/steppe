@@ -462,31 +462,38 @@ struct Decl {
     virtual ~Decl() = default;
 };
 
-// A variable: local, parameter, or namespace-scope constant.
-struct VarDecl : Decl {
+// How far Sema has worked out a constant. Constants may use each other in
+// any order it meets them, so each is settled when something first needs it.
+enum class Settled : std::uint8_t { No, Running, Yes };
+
+// What a name with a value declares: a variable or a member.
+struct ValueDecl : Decl {
     TypeSpec* spec = nullptr;
-    Expr* init = nullptr;
-    bool isParam = false;
-    bool isGlobal = false;
+    Expr* init = nullptr;  // for a member that is not static, its default
     // Sema.
     QualType qt;
-    bool addressTaken = false;  // bound to a reference, or a struct/array: lives in memory
-    int id = -1;                // per function, for code generation
-    explicit VarDecl(Loc l) : Decl(DeclKind::Var, l) {}
+    Settled settled = Settled::No;  // a namespace-scope or static constant
+    using Decl::Decl;
 };
 
-struct FieldDecl : Decl {
-    TypeSpec* spec = nullptr;
-    Expr* init = nullptr;  // the default member initializer
+// A variable: local, parameter, or namespace-scope constant.
+struct VarDecl : ValueDecl {
+    bool isParam = false;
+    // Sema.
+    bool addressTaken = false;  // bound to a reference, or a struct/array: lives in memory
+    int id = -1;                // per function, for code generation
+    explicit VarDecl(Loc l) : ValueDecl(DeclKind::Var, l) {}
+};
+
+struct FieldDecl : ValueDecl {
     bool isStatic = false;
     StructDecl* owner = nullptr;
     // Sema.
-    QualType qt;
     int offset = 0;
     int paramIndex = -1;  // a Param member: its place in the parameter table
     bool oneDeclarator = true;
     int sourceIndex = -1;  // a Source member: its place among the sources
-    explicit FieldDecl(Loc l) : Decl(DeclKind::Field, l) {}
+    explicit FieldDecl(Loc l) : ValueDecl(DeclKind::Field, l) {}
 };
 
 // Where a function runs, which decides the rules it is held to.
@@ -531,10 +538,12 @@ struct StructDecl : Decl {
 
 struct EnumDecl : Decl {
     std::vector<std::pair<std::string, Expr*>> enumerators;
-    std::vector<int> values;
     bool scoped = true;
     StructDecl* outer = nullptr;
+    // Sema.
     Type* type = nullptr;
+    std::vector<int> values;  // those settled so far, in order
+    Settled settled = Settled::No;
     explicit EnumDecl(Loc l) : Decl(DeclKind::Enum, l) {}
 };
 

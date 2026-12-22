@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Supple Audio
+//
+// Ordinary C++ the compiler once refused or computed differently: when a
+// constant is read and how a function may end.
+#include <supple/script.h>
+
+enum class Size { Small = 2, Large };
+constexpr Size kSize = Size::Large;
+constexpr int kBase = 4;
+enum class Offset { None = 1, Base = kBase, After };
+
+struct Level {
+    static constexpr float kTenth = 0.1;
+};
+constexpr double kFromStruct = Level::kTenth;
+
+struct LanguageRules : Effect {
+    static constexpr Info info = {.name = "Rules", .id = "com.example.rules"};
+    double early = kLate;  // initializers are read after the whole struct
+    static constexpr float kLate = 0.1;
+    static constexpr int kCount = 3;
+    static constexpr Size kShape = Size::Small;
+    Array<double, kCount> counted;
+    Array<double, (kCount > 2 ? 5 : 1)> chosen;
+
+    double pick(int k) const {
+        switch (k) {
+            case 0:
+                return 1.0;
+            case 1: {
+                if (k < 0) return 2.0;
+                break;
+            }
+            default:
+                return 3.0;
+        }
+        return 4.0;
+    }
+    int above(int n) const {
+        for (;;) {
+            if (n > 3) return n;
+            ++n;
+        }
+    }
+    void process(Block& io) {
+        io[0][0] = this->kCount;
+        io[0][1] = this->sampleRate();
+        io[0][2] = early;
+        io[0][3] = kFromStruct;
+        io[0][4] = static_cast<int>(kSize);
+        io[0][5] = static_cast<int>(Offset::After);
+        io[0][6] = kShape == Size::Small ? 1.0 : 0.0;
+        io[0][7] = counted.size();
+        io[0][8] = chosen.size();
+        io[0][9] = pick(1);
+        io[0][10] = above(0);
+    }
+};

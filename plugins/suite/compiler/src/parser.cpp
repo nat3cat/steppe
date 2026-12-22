@@ -723,7 +723,6 @@ class Parser {
                 v->name = name;
                 v->spec = type;
                 v->init = init;
-                v->isGlobal = true;
                 made.push_back(v);
                 unit_.decls.push_back(v);
             }

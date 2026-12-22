@@ -93,9 +93,10 @@ void analyse(Unit& unit, Analysis& out, Diagnostics& diags) { Sema(unit, out, di
 void Sema::run() {
     collect();
     if (diags_.hasErrors()) return;
-    checkEnums();
+    enumTypes();
     checkGlobals();
     checkStructs();
+    for (EnumDecl* e : allEnums_) settle(e);
     for (FunctionDecl* f : out_.functions) signature(f);
     extractPlugin();
     if (diags_.hasErrors()) return;
@@ -232,18 +233,16 @@ void Sema::collect() {
               "add #include <supple/script.h> as the first line");
 }
 
-StructDecl* Sema::findStruct(const std::string& name, StructDecl* scope) const {
-    for (StructDecl* s = scope; s; s = s->outer) {
-        if (s->name == name && s->outer == nullptr && !scope) return s;
+StructDecl* Sema::findStruct(const std::string& name) const {
+    for (StructDecl* s = self_; s; s = s->outer)
         for (StructDecl* n : s->nested)
             if (n->name == name) return n;
-    }
     auto it = structs_.find(name);
     return it == structs_.end() ? nullptr : it->second;
 }
 
-EnumDecl* Sema::findEnum(const std::string& name, StructDecl* scope) const {
-    for (StructDecl* s = scope; s; s = s->outer)
+EnumDecl* Sema::findEnum(const std::string& name) const {
+    for (StructDecl* s = self_; s; s = s->outer)
         for (EnumDecl* e : s->enums)
             if (e->name == name) return e;
     auto it = enums_.find(name);
@@ -286,7 +285,7 @@ const Type* Sema::bufferType(const Type* element) {
     return b_.cls("Buffer<" + element->name + ">")->type;
 }
 
-const Type* Sema::resolve(TypeSpec* spec, StructDecl* scope, bool allowVoid) {
+const Type* Sema::resolve(TypeSpec* spec, bool allowVoid) {
     if (!spec) return nullptr;
     if (spec->resolved) return spec->resolved;
     const Type* t = nullptr;
@@ -307,11 +306,7 @@ const Type* Sema::resolve(TypeSpec* spec, StructDecl* scope, bool allowVoid) {
             }
             std::int64_t n = 0;
             const int limit = first == "Params" ? 256 : 32;
-            StructDecl* savedSelf = self_;
-            self_ = scope;
-            const bool constant = constantInt(spec->valueArgs[0], n);
-            self_ = savedSelf;
-            if (!constant || n < 1 || n > limit) {
+            if (!constantInt(spec->valueArgs[0], n) || n < 1 || n > limit) {
                 error(spec->loc, "script.module.array_size",
                       "a declaration array size is 1.." + std::to_string(limit),
                       "use a positive literal or constexpr int within the module's declaration "
@@ -325,7 +320,7 @@ const Type* Sema::resolve(TypeSpec* spec, StructDecl* scope, bool allowVoid) {
             t = arrayType(element, static_cast<int>(n), false, first);
         } else if (first == "Shared") {
             const Type* value = spec->typeArgs.size() == 1 && spec->valueArgs.empty()
-                                    ? resolve(spec->typeArgs[0], scope)
+                                    ? resolve(spec->typeArgs[0])
                                     : nullptr;
             const BuiltinClass* c = value ? b_.shared(value) : nullptr;
             if (!c) {
@@ -361,7 +356,7 @@ const Type* Sema::resolve(TypeSpec* spec, StructDecl* scope, bool allowVoid) {
                       "an Array has a fixed size; a Buffer is sized in prepare()");
                 return nullptr;
             }
-            const Type* element = resolve(spec->typeArgs[0], scope);
+            const Type* element = resolve(spec->typeArgs[0]);
             if (!element) return nullptr;
             if (element->members) {
                 error(spec->loc, "script.module.array_location",
@@ -449,10 +444,10 @@ const Type* Sema::resolve(TypeSpec* spec, StructDecl* scope, bool allowVoid) {
                 t = first == "ScratchBuffer" ? b_.cls("ScratchBuffer<double>")->type
                                              : bufferType(element);
             }
-        } else if (StructDecl* s = findStruct(first, scope)) {
+        } else if (StructDecl* s = findStruct(first)) {
             layout(s);
             t = s->type;
-        } else if (EnumDecl* e = findEnum(first, scope)) {
+        } else if (EnumDecl* e = findEnum(first)) {
             t = e->type;
         } else if (const BuiltinClass* c = b_.cls(first)) {
             t = c->type;
@@ -464,7 +459,7 @@ const Type* Sema::resolve(TypeSpec* spec, StructDecl* scope, bool allowVoid) {
         if (const BuiltinClass* c = b_.cls(first); c && path.size() == 2) {
             auto it = c->nestedTypes.find(path[1]);
             if (it != c->nestedTypes.end()) t = it->second;
-        } else if (StructDecl* s = findStruct(first, scope)) {
+        } else if (StructDecl* s = findStruct(first)) {
             StructDecl* cur = s;
             for (size_t i = 1; i < path.size() && cur; ++i) {
                 StructDecl* inner = nullptr;
@@ -579,22 +574,11 @@ void Sema::layout(StructDecl* s) {
     t->structDecl = s;
     s->type = t.get();
     unit_.types.push_back(std::move(t));
-    // Enums first: members may use them.
-    for (EnumDecl* e : s->enums) {
-        if (e->type) continue;
-        auto et = std::make_unique<Type>();
-        et->kind = TypeKind::Enum;
-        et->name = s->name + "::" + e->name;
-        et->size = 4;
-        et->align = 4;
-        et->enumDecl = e;
-        e->type = et.get();
-        unit_.types.push_back(std::move(et));
-    }
+    const InStruct scope(*this, s, false);
     int offset = s->base != PluginKind::None ? b_.pluginBaseSize() : 0;
     int align = s->base != PluginKind::None ? 8 : 1;
     for (FieldDecl* f : s->fields) {
-        const Type* ft = resolve(f->spec, s);
+        const Type* ft = resolve(f->spec);
         if (!ft) continue;
         f->qt = QualType{ft, f->spec->isConst || f->spec->isConstexpr, false};
         if (f->spec->isRef) {
@@ -696,45 +680,88 @@ void Sema::layout(StructDecl* s) {
     s->layingOut = false;
 }
 
-void Sema::checkEnums() {
+void Sema::enumTypes() {
     for (EnumDecl* e : allEnums_) {
-        if (!e->type) {
-            auto et = std::make_unique<Type>();
-            et->kind = TypeKind::Enum;
-            et->name = e->outer ? e->outer->name + "::" + e->name : e->name;
-            et->size = 4;
-            et->align = 4;
-            et->enumDecl = e;
-            e->type = et.get();
-            unit_.types.push_back(std::move(et));
-        }
-        int next = 0;
-        e->values.clear();
-        std::set<std::string> seen;
-        for (auto& [name, value] : e->enumerators) {
-            if (!seen.insert(name).second)
-                error(e->loc, "script.name.duplicate", e->name + " lists '" + name + "' twice",
-                      "give each enumerator its own name");
-            if (value) {
-                std::int64_t v = 0;
-                if (!constantInt(value, v)) {
-                    error(value->loc, "script.constant.required",
-                          "an enumerator's value must be a constant int",
-                          "use a literal or a constexpr int: enum Mode { Soft = 0, Hard = 2 };");
-                } else {
-                    next = static_cast<int>(v);
-                }
-            }
-            e->values.push_back(next++);
-        }
+        auto t = std::make_unique<Type>();
+        t->kind = TypeKind::Enum;
+        t->name = e->outer ? e->outer->name + "::" + e->name : e->name;
+        t->size = 4;
+        t->align = 4;
+        t->enumDecl = e;
+        e->type = t.get();
+        unit_.types.push_back(std::move(t));
     }
+}
+
+// Works out an enum's values, unless that is done or under way.
+void Sema::settle(EnumDecl* e) {
+    if (e->settled != Settled::No) return;
+    e->settled = Settled::Running;
+    const InStruct scope(*this, e->outer, false);
+    std::int64_t next = 0;
+    std::set<std::string> seen;
+    for (auto& [name, value] : e->enumerators) {
+        if (!seen.insert(name).second)
+            error(e->loc, "script.name.duplicate", e->name + " lists '" + name + "' twice",
+                  "give each enumerator its own name");
+        if (value && !constantInt(value, next))
+            error(value->loc, "script.constant.required",
+                  "an enumerator's value must be a constant int",
+                  "use a literal or a constexpr int: enum class Mode { Soft = 0, Hard = 2 };");
+        if (next > std::numeric_limits<int>::max()) {
+            error(e->loc, "script.enum.range",
+                  "'" + name + "' would be 2147483648, which does not fit in an int",
+                  "give '" + name + "' a value of its own, or lower the one before it");
+            next = 0;
+        }
+        e->values.push_back(static_cast<int>(next++));
+    }
+    e->settled = Settled::Yes;
+}
+
+// A constant's initializer, checked in the scope it is written in and
+// converted to the declared type the first time anything needs it. Null if
+// it has no usable value, which has been reported.
+const Expr* Sema::constantOf(ValueDecl* d) {
+    if (d->settled == Settled::Running) {
+        error(d->loc, "script.constant.cycle", "the value of '" + d->name + "' depends on itself",
+              "give it a value that does not use '" + d->name + "'");
+        return nullptr;
+    }
+    if (d->settled == Settled::No) {
+        d->settled = Settled::Running;
+        auto* owner = d->kind == DeclKind::Field ? static_cast<FieldDecl*>(d)->owner : nullptr;
+        const InStruct scope(*this, owner, false);
+        const Type* t = resolve(d->spec);
+        if (t) d->qt = QualType{t, true, false};
+        if (t && t->isScalar() && d->init) {
+            d->init = convert(check(d->init), QualType{t, false, false}, d->init->loc,
+                              "'" + d->name + "'", d->init->kind == ExprKind::InitList);
+            if (!d->init->constant)
+                error(d->init->loc, "script.constant.required",
+                      "'" + d->name + "' must be a constant",
+                      "use literals, constexpr constants and arithmetic on them");
+        }
+        d->settled = Settled::Yes;
+    }
+    return d->init && d->init->constant ? d->init : nullptr;
+}
+
+// Makes `e` a use of the constant d.
+void Sema::setConstant(Expr* e, ValueDecl* d) {
+    const Expr* value = constantOf(d);
+    e->qt = QualType{d->qt.type, true, false};
+    if (!value) return;
+    e->constant = true;
+    e->constValue = value->constValue;
+    e->constInt = value->constInt;
 }
 
 void Sema::checkStructs() {
     for (StructDecl* s : allStructs_) layout(s);
     // Static constants and default member initializers.
     for (StructDecl* s : allStructs_) {
-        self_ = s;
+        const InStruct scope(*this, s, true);
         for (FieldDecl* f : s->fields) {
             if (!f->qt.type) continue;
             const Type* t = f->qt.type;
@@ -746,12 +773,7 @@ void Sema::checkStructs() {
                           "give it one where it is declared: static constexpr double kMax = 1.0;");
                     continue;
                 }
-                f->init = convert(check(f->init), QualType{t, false, false}, f->init->loc,
-                                  "'" + f->name + "'", f->init->kind == ExprKind::InitList);
-                if (!f->init->constant)
-                    error(f->init->loc, "script.constant.required",
-                          "'" + f->name + "' must be a constant",
-                          "use literals, constexpr constants and arithmetic on them");
+                constantOf(f);
                 continue;
             }
             if (t->members) {
@@ -847,15 +869,13 @@ void Sema::checkStructs() {
                       "a member's starting value must be a constant",
                       "compute it in prepare() (sampleRate() is known there)");
         }
-        self_ = nullptr;
     }
 }
 
 void Sema::checkGlobals() {
     for (VarDecl* v : out_.globals) {
-        const Type* t = resolve(v->spec, nullptr);
+        const Type* t = resolve(v->spec);
         if (!t) continue;
-        v->qt = QualType{t, true, false};
         if (!(v->spec->isConst || v->spec->isConstexpr)) {
             error(v->loc, "script.global.mutable",
                   "a variable outside the plugin struct would be shared by every instance of the "
@@ -875,20 +895,15 @@ void Sema::checkGlobals() {
                   "give it a value where it is declared: constexpr int " + v->name + " = 4;");
             continue;
         }
-        v->init = convert(check(v->init), QualType{t, false, false}, v->init->loc,
-                          "'" + v->name + "'", v->init->kind == ExprKind::InitList);
-        if (!v->init->constant)
-            error(v->init->loc, "script.constant.required",
-                  "'" + v->name + "' must be a constant expression",
-                  "use literals, constexpr constants and arithmetic on them");
+        constantOf(v);
     }
 }
 
 // --- functions ------------------------------------------------------------------------
 
 void Sema::signature(FunctionDecl* f) {
-    StructDecl* scope = f->owner;
-    const Type* r = resolve(f->result, scope, true);
+    const InStruct scope(*this, f->owner, false);
+    const Type* r = resolve(f->result, true);
     f->resultType = QualType{r, f->result->isConst, f->result->isRef};
     if (r && !r->isVoid() && !r->isScalar() && !f->result->isRef)
         error(f->result->loc, "script.function.result",
@@ -912,7 +927,7 @@ void Sema::signature(FunctionDecl* f) {
               "constexpr functions are not in the subset",
               "drop constexpr; constants are written with literals and arithmetic");
     for (VarDecl* p : f->params) {
-        const Type* t = resolve(p->spec, scope);
+        const Type* t = resolve(p->spec);
         p->qt = QualType{t, p->spec->isConst, p->spec->isRef};
         if (!t) continue;
         const bool hasModule =
@@ -938,6 +953,7 @@ void Sema::signature(FunctionDecl* f) {
                           t->name + "& " + p->name);
         }
         if (p->init) {
+            const InStruct later(*this, f->owner, true);
             p->init =
                 convert(check(p->init), p->qt, p->init->loc, "the default of '" + p->name + "'");
             if (!p->init->constant)
@@ -1058,7 +1074,7 @@ void Sema::checkLocalDecl(VarDecl* v) {
         declareLocal(v);
         return;
     }
-    const Type* t = resolve(spec, self_);
+    const Type* t = resolve(spec);
     if (!t) return;
     v->qt = QualType{t, spec->isConst || spec->isConstexpr, spec->isRef};
     if (spec->isStatic && !spec->isConstexpr)
@@ -1227,7 +1243,7 @@ void Sema::checkStmt(Stmt* s) {
                 const Type* et = rt->element;
                 VarDecl* v = r->var;
                 TypeSpec* spec = v->spec;
-                const Type* vt = spec->isAuto ? et : resolve(spec, self_);
+                const Type* vt = spec->isAuto ? et : resolve(spec);
                 if (vt) {
                     v->qt = QualType{vt, spec->isConst || (r->range->qt.isConst && spec->isRef),
                                      spec->isRef};
@@ -1515,8 +1531,8 @@ Exits exits(Stmt* s) {
 }  // namespace
 
 void Sema::checkFunction(FunctionDecl* f) {
+    const InStruct scope(*this, f->owner, true);
     fn_ = f;
-    self_ = f->owner;
     scopes_.clear();
     scopes_.emplace_back();
     for (VarDecl* p : f->params) {
@@ -1531,7 +1547,6 @@ void Sema::checkFunction(FunctionDecl* f) {
             "add a return at the end of the function");
     scopes_.clear();
     fn_ = nullptr;
-    self_ = nullptr;
 }
 
 // --- the plugin ------------------------------------------------------------------------
@@ -1561,6 +1576,7 @@ void Sema::extractPlugin() {
     }
     p.decl = s;
     p.kind = s->base;
+    const InStruct scope(*this, s, true);  // its members' declarations
     // Notes out are not available yet: no note effects.
     if (p.kind == PluginKind::NoteEffect)
         error(s->baseLoc, "script.plugin.kind",
@@ -1855,9 +1871,7 @@ void Sema::evaluatePatches(FunctionDecl* f) {
     // argument may hide a member/constant of the same name.
     auto savedScopes = std::move(scopes_);
     auto* savedFn = fn_;
-    auto* savedSelf = self_;
     fn_ = f;
-    self_ = f->owner;
     scopes_.emplace_back();
     declareLocal(f->params[0]);
     std::set<std::string> names;
@@ -1886,7 +1900,7 @@ void Sema::evaluatePatches(FunctionDecl* f) {
             syntax(add->loc);
             continue;
         }
-        auto name = evaluate(add->args[0], out_.plugin.decl);
+        auto name = evaluate(add->args[0]);
         if (!name || name->kind != Constant::Kind::String) {
             syntax(add->loc);
             continue;
@@ -1934,7 +1948,7 @@ void Sema::evaluatePatches(FunctionDecl* f) {
                 error(set->loc, "script.patch.duplicate",
                       "a factory patch sets '" + p->key + "' twice",
                       "keep one .set() for each parameter in this patch");
-            auto value = evaluate(set->args[1], out_.plugin.decl);
+            auto value = evaluate(set->args[1]);
             if (!value) continue;
             double physical = 0;
             if (value->kind == Constant::Kind::String && p->kind == ParamModel::Kind::Choice) {
@@ -1973,7 +1987,6 @@ void Sema::evaluatePatches(FunctionDecl* f) {
     }
     scopes_ = std::move(savedScopes);
     fn_ = savedFn;
-    self_ = savedSelf;
 }
 
 // p.file(sample, "factory:pad.flac"): a file member and one of the
@@ -1989,7 +2002,7 @@ void Sema::evaluatePatchFile(CallExpr* call, FactoryPatchModel& patch) {
         error(call->loc, "script.patch.file", "a factory patch's file is a file member's", example);
         return;
     }
-    auto value = evaluate(call->args[1], out_.plugin.decl);
+    auto value = evaluate(call->args[1]);
     if (!value) return;
     if (value->kind != Constant::Kind::String ||
         !script::detail::factoryFileName(value->stringValue)) {
@@ -2021,10 +2034,10 @@ void Sema::evaluateRoute(CallExpr* call, FactoryPatchModel& patch, std::set<std:
               example);
         return;
     }
-    auto route = evaluate(call->args[0], p.decl);
-    auto amount = evaluate(call->args[1], p.decl);
+    auto route = evaluate(call->args[0]);
+    auto amount = evaluate(call->args[1]);
     std::optional<Constant> via;
-    if (call->args.size() == 3) via = evaluate(call->args[2], p.decl);
+    if (call->args.size() == 3) via = evaluate(call->args[2]);
     if (!route || route->kind != Constant::Kind::String || !amount || !amount->numeric() ||
         (call->args.size() == 3 && (!via || via->kind != Constant::Kind::String))) {
         error(call->loc, "script.patch.route",
@@ -2127,7 +2140,7 @@ void Sema::evaluateInfo(FieldDecl* f) {
                                 : ""));
         }
         last = index;
-        auto v = evaluate(item.value, out_.plugin.decl);
+        auto v = evaluate(item.value);
         if (!v) continue;
         const std::string& d = item.designator;
         auto text = [&](std::string& target) {
@@ -2306,7 +2319,7 @@ void Sema::evaluateInfo(FieldDecl* f) {
 }
 
 void Sema::evaluatePort(FieldDecl* f) {
-    auto v = evaluate(f->init, out_.plugin.decl);
+    auto v = evaluate(f->init);
     if (!v) return;
     if (v->kind != Constant::Kind::Port) {
         error(f->loc, "script.module.port_declaration", "a module port needs a port factory",
@@ -2351,7 +2364,7 @@ void Sema::evaluatePort(FieldDecl* f) {
 
 void Sema::evaluateSource(FieldDecl* f) {
     const std::string want = "Source " + f->name + " = voiceSource(\"LFO 1\");";
-    auto value = evaluate(f->init, out_.plugin.decl);
+    auto value = evaluate(f->init);
     if (!value) return;
     if (value->kind != Constant::Kind::Source) {
         error(f->init->loc, "script.source.declaration", "a source is declared with its name",
@@ -2378,7 +2391,7 @@ void Sema::evaluateFile(FieldDecl* f) {
     const bool convolver = f->qt.type->builtin == b_.convolver();
     const std::string want = convolver ? "Convolver " + f->name + " = impulseResponse(\"Room\");"
                                        : "AudioFile " + f->name + " = audioFile(\"Sample\");";
-    auto value = evaluate(f->init, out_.plugin.decl);
+    auto value = evaluate(f->init);
     if (!value) return;
     if (value->kind != Constant::Kind::File) {
         error(f->init->loc, "script.file.declaration", "a file is declared with its name", want);
@@ -2412,7 +2425,7 @@ void Sema::evaluateFile(FieldDecl* f) {
 }
 
 void Sema::evaluateParam(FieldDecl* f) {
-    auto value = evaluate(f->init, out_.plugin.decl);
+    auto value = evaluate(f->init);
     if (!value) return;
     if (value->kind != Constant::Kind::Spec) {
         error(
@@ -2659,7 +2672,7 @@ void Sema::resolveActivity() {
 
 // Starting values for a value of `type` at `base`, from its initializer (or
 // the type's own defaults).
-void Sema::initialValues(const Type* type, int base, Expr* init, StructDecl* scope) {
+void Sema::initialValues(const Type* type, int base, Expr* init) {
     PluginModel& p = out_.plugin;
     if (!type) return;
     if (type->isScalar()) {
@@ -2678,15 +2691,15 @@ void Sema::initialValues(const Type* type, int base, Expr* init, StructDecl* sco
             auto* list = static_cast<InitListExpr*>(init);
             for (size_t i = 0; i < list->items.size(); ++i)
                 initialValues(type->element, base + static_cast<int>(i) * type->element->size,
-                              list->items[i].value, scope);
+                              list->items[i].value);
             for (int i = static_cast<int>(list->items.size()); i < type->count; ++i)
-                initialValues(type->element, base + i * type->element->size, nullptr, scope);
+                initialValues(type->element, base + i * type->element->size, nullptr);
         } else {
             for (int i = 0; i < type->count; ++i)
-                initialValues(type->element, base + i * type->element->size, nullptr, scope);
+                initialValues(type->element, base + i * type->element->size, nullptr);
         }
         // The spare element keeps its type's defaults too.
-        initialValues(type->element, base + type->count * type->element->size, nullptr, scope);
+        initialValues(type->element, base + type->count * type->element->size, nullptr);
         return;
     }
     if (type->kind == TypeKind::Struct) {
@@ -2709,7 +2722,7 @@ void Sema::initialValues(const Type* type, int base, Expr* init, StructDecl* sco
             if (f->qt.type->kind == TypeKind::Object && f->qt.type->builtin == b_.param()) {
                 continue;
             }
-            initialValues(f->qt.type, base + f->offset, value, s);
+            initialValues(f->qt.type, base + f->offset, value);
         }
         return;
     }
@@ -2724,7 +2737,7 @@ void Sema::buildConstruction() {
     p.objects.clear();
     p.paramSlots.clear();
     p.sourceSlots.clear();
-    initialValues(p.decl->type, 0, nullptr, p.decl);
+    initialValues(p.decl->type, 0, nullptr);
     for (size_t i = 0; i < p.params.size(); ++i) {
         const ParamModel& pm = p.params[i];
         const bool percent = pm.unit == ParamModel::Unit::Percent;

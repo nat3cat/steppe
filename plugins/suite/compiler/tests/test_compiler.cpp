@@ -1544,6 +1544,25 @@ TEST_CASE("a function returns on every path that can reach its end") {
         CHECK_MESSAGE(check(missing) == "script.return.missing_path", missing);
 }
 
+TEST_CASE("constants are settled once, in the scope they are written in") {
+    auto plugin = [](const std::string& top, const std::string& members) {
+        return "#include <supple/script.h>\n" + top +
+               "struct T : Effect {\n"
+               "static constexpr Info info = {.name = \"T\", .id = \"com.example.t\"};\n" +
+               members + "\nvoid process(Block& io) {}\n};\n";
+    };
+    CHECK(firstError(plugin("", "static constexpr int kA = kA + 1;")) == "script.constant.cycle");
+    CHECK(firstError(plugin("enum class E { A = static_cast<int>(E::B), B };\n", "")) ==
+          "script.constant.cycle");
+    CHECK(firstError(plugin("enum class E { A, B = static_cast<int>(E::A) + 4 };\n", "")) == "");
+    CHECK(firstError(plugin("enum class E { A = 2147483647 };\n", "")) == "");
+    CHECK(firstError(plugin("enum class E { A = 2147483647, B };\n", "")) == "script.enum.range");
+    CHECK(firstError(plugin("enum class E { A = 1.5 };\n", "")) == "script.constant.required");
+    CHECK(firstError(plugin("struct S { static constexpr int kA = 2; static constexpr int kB = "
+                            "kA * 2; };\n",
+                            "Array<double, S::kB> a;")) == "");
+}
+
 TEST_CASE("the frames along a chain of calls are limited together") {
     // Each function holds 60 KiB; a chain of n of them needs n times that.
     auto chain = [](int n) {
