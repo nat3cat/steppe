@@ -682,7 +682,9 @@ void RenderDialog::buildLoudness(ui::Node& body) {
                                                         {"rms", "RMS"}},
                                     mode);
     kind.quiet = settings_.fromDefault("normalize");
-    kind.onChange = [this, target](const std::string& v) {
+    kind.onChange = [this](const std::string& v) {
+        // The page is not built again when a target is typed.
+        const double target = json::number(member(settings(), "normalize"), "target", -14);
         // A target that makes no sense for the new kind becomes its usual one.
         std::optional<double> usual;
         if (v.starts_with("lufs") && target > -5) usual = -14;
