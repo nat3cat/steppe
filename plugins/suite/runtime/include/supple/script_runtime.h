@@ -314,7 +314,7 @@ bool reserve(std::int64_t bytes);
 std::size_t bufferAllocations();
 
 // While one lives on a thread, a copy made there is a prepared state kept to
-// restart from (rack::Instance, ADR-0062 §5; suite::Generation's reset copy):
+// restart from (rack::Instance, ADR-0062; suite::Generation's reset copy):
 // a Buffer whose content is all zero, and a DelayLine nothing was pushed into
 // since it was prepared or cleared, keep none of it, and a later copy from
 // them clears in place. Made off the audio thread; a copy in place (equal

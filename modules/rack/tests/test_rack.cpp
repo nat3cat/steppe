@@ -154,7 +154,7 @@ TEST_CASE("rack: automation resamples after a locate within the same grid interv
     CHECK_FALSE(curve.offGrid);
 }
 
-// A locate's restart (ADR-0062 §5, 2026-11-14 note): every stock module,
+// A locate's restart (ADR-0062): every stock module,
 // restarted on the audio thread after playing, plays again as when new.
 // Under rtsan, restart() is checked not to allocate, free or lock.
 TEST_CASE("rack: a restart gives every stock module its prepared state back" *

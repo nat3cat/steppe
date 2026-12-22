@@ -24,8 +24,8 @@ Result<Device> openDevice(const AppOptions& app, std::string_view kind, std::uin
     config.sampleRate = device.rate > 0 ? device.rate : projectRate;
     config.blockSize = block;
     config.inputs = 2;          // at least the device's first stereo pair, for recording
-    config.midiOutputs = true;  // device output API (ADR-0069); routing is separate
-    config.midiInputs = true;   // its MIDI inputs, for MIDI tracks (ADR-0016)
+    config.midiOutputs = true;  // device output API (ADR-0068); routing is separate
+    config.midiInputs = true;   // its MIDI inputs, for MIDI tracks (ADR-0068)
     if (kind == "jack") {
 #if defined(__linux__)
         JackOptions o;

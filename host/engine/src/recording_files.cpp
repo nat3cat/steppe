@@ -165,7 +165,7 @@ RecordedTake placeMidi(const MidiCapture& c) {
     r.frames = c.captured;
     const auto& midi = c.midi;
     const auto clock = midiClock(midi, c.latency);
-    // MIDI (ADR-0016): each event was played `latency` frames before it was
+    // MIDI (ADR-0068): each event was played `latency` frames before it was
     // captured; the run holding that moment gives its timeline position.
     r.startSample += c.latency - clock;
     if (midi.routed)

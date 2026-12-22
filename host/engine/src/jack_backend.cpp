@@ -95,7 +95,7 @@ struct Api {
     const char** (*getPorts)(JackClient*, const char*, const char*, unsigned long) = nullptr;
     int (*connect)(JackClient*, const char*, const char*) = nullptr;
     void (*free)(void*) = nullptr;
-    std::uint32_t (*midiGetEventCount)(void*) = nullptr;  // optional: MIDI (ADR-0016)
+    std::uint32_t (*midiGetEventCount)(void*) = nullptr;  // optional: MIDI (ADR-0068)
     int (*midiEventGet)(MidiEvent*, void*, std::uint32_t) = nullptr;
     void (*midiClearBuffer)(void*) = nullptr;
     int (*midiEventWrite)(void*, Frames, const unsigned char*, std::size_t) = nullptr;

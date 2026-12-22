@@ -12,9 +12,9 @@
 namespace supple::engine {
 // Machine preferences, keyed by the backend's immutable port name. The JSON
 // record is retained, so members a later version adds survive edits. One
-// record per port carries everything it does: routing (ADR-0072) owns
+// record per port carries everything it does: routing (ADR-0068) owns
 // enabled, offset_ms and reset_on_stop (offset_ms also moves clock and MTC);
-// clock output (ADR-0073) adds clock, transport, spp, mtc and
+// clock output (ADR-0070) adds clock, transport, spp, mtc and
 // clock_while_stopped, all outputs only.
 struct MidiPortSettings {
     bool enabled = true;

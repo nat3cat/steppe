@@ -18,7 +18,7 @@ constexpr double kRate = 48000.0;
 constexpr double kBlock = 256.0;
 
 // The engine's side, modelled: the commanded playrate reaches the audio after
-// `delaySeconds` (render-ahead and ramps) and through ADR-0046's 150 ms
+// `delaySeconds` (render-ahead and ramps) and through ADR-0045's 150 ms
 // one-pole low-pass; the local position integrates the applied rate. A
 // relocate lands `seekSeconds` after the request, at predict() of that
 // moment plus `seekError` (a latency the engine got wrong).

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
-// A locate's restart (ADR-0062 §5), for tests: a module in a rack, Transport's
+// A locate's restart (ADR-0062), for tests: a module in a rack, Transport's
 // beat phase in each of its inputs and its first output into Out, played,
 // restarted as the engine restarts it on the audio thread
 // (rack::Instance::restart()) and played again from the same position. It

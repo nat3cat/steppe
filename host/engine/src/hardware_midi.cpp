@@ -155,7 +155,7 @@ Status prepareHardwareMidi(Plan& plan, const Backend& backend, const MidiPortPre
             route.port = -1;
     }
     // Clock, Song Position and MTC leave after the plan's latency, the port's and its offset
-    // (ADR-0073), so they can need a lead as a route does.
+    // (ADR-0070), so they can need a lead as a route does.
     for (std::size_t p = 0; p < std::min(ports.size(), BackendMidi::kMaxPorts); ++p) {
         const auto& s = plan.midiOutputsSettings[p];
         if (s.enabled && (s.clock || s.transport || s.spp || s.mtc))

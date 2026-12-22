@@ -8,8 +8,8 @@
 #include "supple/json/json.h"
 
 namespace supple::engine {
-// MIDI clock and MTC output (ADR-0073), from the MIDI output records that hardware routing uses
-// too (ADR-0072). Model thread.
+// MIDI clock and MTC output (ADR-0070), from the MIDI output records that hardware routing uses
+// too (ADR-0068). Model thread.
 
 // Fills `config.outputs` for the engine's MIDI outputs. The warnings of each output, by its index.
 std::vector<std::vector<std::string>> resolveClockOutputs(SyncConfig& config, const Engine& engine,

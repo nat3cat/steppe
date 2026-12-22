@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // MIDI sent to devices from tracks and racks, and each port's settings applied to what comes in
-// and goes out (ADR-0069, ADR-0072).
+// and goes out (ADR-0068).
 #pragma once
 #include "audio_lead.h"
 #include "plan.h"

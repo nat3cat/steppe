@@ -27,7 +27,7 @@ MIT-licensed modular rack runtime and stock modules (ADR-0062,
   rename shipped ids, parameter keys or port keys—only add new ones. Keys
   default to `snake_case` member names (`_1`..`_N` for arrays) unless
   overridden with `.withKey()`.
-- **DSP, polyphony and UI.** Follow ADR-0062 §2 signal ranges (use `Trigger`
+- **DSP, polyphony and UI.** Follow the [signal ranges](../docs/specs/rack.md#signals) (use `Trigger`
   for gate hysteresis and `Pulse` for 1 ms triggers), physical units, musical
   defaults, `.help()` on every param/port, `.smoothed()` on audio gains, and
   `.in()` groups for larger panels. Loop `channels()` with `Array<State, 16>`,

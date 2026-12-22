@@ -52,7 +52,7 @@ bool syncFileStream(std::FILE* stream);
 Status syncFile(const std::filesystem::path& path);
 // POSIX: parent/ancestor directory barriers, leaf first. Windows validates
 // directories; publication relies on write-through renames, without claiming
-// POSIX-equivalent namespace durability (ADR-0082). No elevation.
+// POSIX-equivalent namespace durability (ADR-0014). No elevation.
 Status syncParentDirectories(const std::filesystem::path& file);
 
 // Writes a uniquely named temporary file in the same directory, fsyncs it,

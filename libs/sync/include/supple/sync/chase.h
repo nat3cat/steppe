@@ -3,7 +3,7 @@
 // The chase tracker, shared by MIDI clock, MTC and LTC input: it turns a
 // stream of observations of an external position into the master playrate
 // that makes the local transport follow it, a relocate decision when it is
-// too far off, and a lock state (spec: docs/specs/sync.md#the-tracker, ADR-0070 §7).
+// too far off, and a lock state (spec: docs/specs/sync.md#the-tracker, ADR-0070).
 //
 // Units: positions are whatever the observations use (beats for MIDI clock,
 // timecode seconds for MTC and LTC); the local position passed to update()
@@ -19,7 +19,7 @@
 // e the position error in seconds, the correction limited to +-window of the
 // external speed and the rate to [minRate, maxRate]. The defaults put the
 // loop's crossover near 0.5 rad/s, so the engine's playrate path (a ramp of
-// at most 300 ms and a 150 ms low-pass, ADR-0046, plus render-ahead: about
+// at most 300 ms and a 150 ms low-pass, ADR-0045, plus render-ahead: about
 // 0.5 s of delay in all) costs about 15 degrees of phase margin.
 // Deterministic: the outputs depend only on the sequence of calls.
 #pragma once

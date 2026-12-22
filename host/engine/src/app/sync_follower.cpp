@@ -88,9 +88,9 @@ SyncConfig SyncFollower::config(std::vector<std::string>& warnings) const {
                                      "{midi_input})"
                                    : "sync: no MIDI input is named \"" + s.midiInput +
                                          "\"; engine.devices lists them");
-        // A disabled input feeds nothing, the chase included (ADR-0072's
+        // A disabled input feeds nothing, the chase included (ADR-0068's
         // port settings); its offset_ms is for played and recorded MIDI,
-        // the chase has its own (sync.set offset_ms, ADR-0071).
+        // the chase has its own (sync.set offset_ms, ADR-0070).
         if (c.midiPort >= 0 && !midiPortSettings(client_.midiInputsPreferences(),
                                                  ports[static_cast<std::size_t>(c.midiPort)])
                                     .enabled) {

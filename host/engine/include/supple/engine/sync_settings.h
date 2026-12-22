@@ -10,7 +10,7 @@
 #include "supple/json/json.h"
 
 namespace supple::engine {
-// External sync (ADR-0071): how this machine is wired, not project state.
+// External sync (ADR-0070): how this machine is wired, not project state.
 // The GUI saves it with its preferences; sync.set changes it.
 struct SyncSettings {
     std::string source = "off";   // off | midi_clock | mtc | ltc

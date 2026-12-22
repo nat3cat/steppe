@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // MIDI Time Code: a generator of quarter-frame (F1) and full-frame SysEx
 // messages, and a receiver that assembles them back into timecode (spec:
-// docs/specs/sync.md#the-receivers, ADR-0070 §5-6).
+// docs/specs/sync.md#the-receivers, ADR-0070).
 //
 // Quarter frames: eight messages per two frames, piece p = 0..7 carrying
 // frames low/high, seconds low/high, minutes low/high, hours low, and hours

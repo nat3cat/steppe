@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// sync.get and sync.set: external sync, how this machine is wired (ADR-0071).
+// sync.get and sync.set: external sync, how this machine is wired (ADR-0070).
 #include "command_helpers.h"
 #include "supple/product.h"
 

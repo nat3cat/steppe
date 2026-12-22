@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 //
-// One module running in a rack (ADR-0062 §5): its state, which lives across
+// One module running in a rack (ADR-0062): its state, which lives across
 // schedule rebuilds, so adding a cable keeps an LFO's phase and a reverb's
 // tail. A script module's struct, or a host module's object, with the
 // parameters, inputs and outputs a schedule binds, the knob values the main
@@ -118,7 +118,7 @@ class Instance {
     // executor processes it.
     void reset();
     // The same fresh start on the audio thread, by the owning executor: a
-    // locate's (ADR-0062 §5). The module plays on as a new instance would,
+    // locate's (ADR-0062). The module plays on as a new instance would,
     // its knobs, the schedule's bindings and its status kept. Never
     // allocates: prepare() keeps a copy of the struct as it left it, which
     // this copies back in place.

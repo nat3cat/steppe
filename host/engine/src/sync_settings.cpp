@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The external sync settings (ADR-0071): what each may be, read and written as JSON.
+// The external sync settings (ADR-0070): what each may be, read and written as JSON.
 #include "supple/engine/sync_settings.h"
 #include <algorithm>
 #include <cmath>

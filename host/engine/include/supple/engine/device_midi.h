@@ -16,7 +16,7 @@
 
 namespace supple::engine {
 
-// A short MIDI message from a device input during one callback (ADR-0016).
+// A short MIDI message from a device input during one callback (ADR-0068).
 struct MidiInputEvent {
     std::uint32_t frame = 0;  // within the callback's frames
     std::uint16_t port = 0;   // index into BackendMidi::inputs()
@@ -25,7 +25,7 @@ struct MidiInputEvent {
 };
 inline constexpr std::size_t kMaxMidiInputEvents = 1024;  // per device period
 
-// Hardware output, relative to the current engine callback (ADR-0069).
+// Hardware output, relative to the current engine callback (ADR-0068).
 // Complete MIDI 1.0 messages, including system common/realtime and bounded SysEx.
 struct MidiOutputEvent {
     std::uint32_t frame = 0;
@@ -76,7 +76,7 @@ inline bool routeMidi(const MidiInputEvent& e, std::uint64_t ports, int fromChan
     out[2] = e.size > 2 ? e.bytes[2] : 0;
     return true;
 }
-// A sync message from a device input (ADR-0071): Clock (F8), Start (FA),
+// A sync message from a device input (ADR-0070): Clock (F8), Start (FA),
 // Continue (FB), Stop (FC), Song Position (F2 lsb msb), an MTC quarter
 // frame (F1 dd) or an MTC full frame (F0 7F <id> 01 01 hh mm ss ff F7).
 struct SyncMidiEvent {

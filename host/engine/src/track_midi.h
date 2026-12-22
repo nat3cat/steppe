@@ -12,7 +12,7 @@
 
 namespace supple::engine::detail {
 
-// MIDI sends (ADR-0067): preallocation on main, collection at the destination,
+// MIDI sends (ADR-0068): preallocation on main, collection at the destination,
 // and carrying voices and queues at adoption (audio thread, no cross-executor
 // MIDI). A track's MIDI stream per block: beginTrackMidi (releases), its
 // inputs into midiStage, finishTrackMidi (voice slots, midiPreFx/midiPostFx).

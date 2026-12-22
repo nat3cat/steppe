@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The commands that bind MIDI controllers (ADR-0027, ADR-0058): fx, module,
+// The commands that bind MIDI controllers (ADR-0027): fx, module,
 // track, route and vca .learn.set / remove / list, one family for each kind of
 // object a binding sits on.
 #include <algorithm>

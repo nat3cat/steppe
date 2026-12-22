@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// MIDI learn (ADR-0027, ADR-0058): moving what controllers are bound to. A
+// MIDI learn (ADR-0027): moving what controllers are bound to. A
 // binding lives on the object it moves: a plug-in parameter's on its effect, a
 // knob's on its rack module, a fader's or button's on its track, send or VCA.
 #pragma once

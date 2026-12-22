@@ -491,7 +491,7 @@ std::vector<RecordedTake> Recorder::finish() {
     for (const RecordedSegment& sg : segments_)
         segments.push_back({sg.fileFrame + latency_, sg.timeline});
     const auto punch = getPunch();
-    // MIDI (ADR-0016): placed by the rule a journal's recovery uses too.
+    // MIDI (ADR-0068): placed by the rule a journal's recovery uses too.
     for (auto& t : midiTracks_) {
         MidiCapture c;
         c.track = t->target.track;

@@ -53,7 +53,7 @@ rack::Instance* RackPool::get(Id id, const model::RackModule& module,
     }
     // A Notes module's live input changed: the same instance, a new
     // generation. Its feed hands that to the audio thread, which ends the
-    // live notes only; the timeline's keep playing (ADR-0065).
+    // live notes only; the timeline's keep playing (ADR-0062).
     if (it != modules_.end() && it->second.notesInput != notesInput) {
         it->second.notesInput = notesInput;
         ++it->second.liveGeneration;

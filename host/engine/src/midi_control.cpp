@@ -11,7 +11,7 @@ namespace supple::engine {
 namespace {
 
 // Middle C (60) is C4. A control is a key on a device, not a pitch in the song: its label uses the
-// default table whatever the key or chord (ADR-0100; specs/harmony.md#spelling-a-pitch).
+// default table whatever the key or chord (ADR-0095; specs/harmony.md#spelling-a-pitch).
 std::string noteName(int key) { return harmony::spell(key); }
 
 }  // namespace

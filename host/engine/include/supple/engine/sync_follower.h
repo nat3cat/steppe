@@ -12,7 +12,7 @@
 
 namespace supple::engine {
 
-// External sync (ADR-0071): gives the engine the settings as its device and ports can meet them,
+// External sync (ADR-0070): gives the engine the settings as its device and ports can meet them,
 // and turns what it hears from the master into transport moves and the live chase rate. Model
 // thread.
 class SyncFollower {

@@ -744,7 +744,7 @@ double worstFrom(const std::vector<float>& captured, std::size_t from,
 }
 }  // namespace
 
-// ADR-0062 §5 (2026-11-14 note), render.md: a seek, and a play from a
+// ADR-0062, render.md: a seek, and a play from a
 // position, restart the rack's modules as they reset plug-ins, so what
 // follows is the offline render's whatever the modules played before.
 TEST_CASE("racks: a seek, or a play after a restart, starts the modules afresh as offline" *

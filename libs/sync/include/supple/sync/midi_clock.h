@@ -3,7 +3,7 @@
 // MIDI beat clock: a generator of Clock (F8), Start (FA), Continue (FB),
 // Stop (FC) and Song Position Pointer (F2), and a receiver that turns them
 // back into running state, position and tempo (spec: docs/specs/sync.md#the-receivers,
-// ADR-0070 §3-4).
+// ADR-0070).
 //
 // Clock semantics, both directions: 24 clocks per quarter note. After Start
 // the first clock is beat 0; after Continue the first clock is the Song

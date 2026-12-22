@@ -62,7 +62,7 @@ std::vector<RecordTarget> recordTargets(const model::Session& s, const fs::path&
         const std::string name = track.name.empty() ? e.id.str() : track.name;
         RecordTarget target;
         target.track = e.id;
-        if (track.type == model::StripType::Master) {  // its output (ADR-0057)
+        if (track.type == model::StripType::Master) {  // its output (ADR-0056)
             target.output = true;
             target.file = names.take(name, ".wav");
             out.push_back(std::move(target));
@@ -70,7 +70,7 @@ std::vector<RecordTarget> recordTargets(const model::Session& s, const fs::path&
         }
         const bool sent = recordsSentNotes(s, e.id, track.record.mode);
         const model::Route* const midi = model::midiInputRoute(s, e.id);
-        if (sent || midi) {  // events, with a journal for recovery (ADR-0016, ADR-0080)
+        if (sent || midi) {  // events, with a journal for recovery (ADR-0068, ADR-0014)
             RecordTarget::Midi input;
             input.routed = sent;
             if (midi) input.ports = midiPortMask(midiPorts, *midi->from.midiDevice);

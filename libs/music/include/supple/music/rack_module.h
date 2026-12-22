@@ -23,7 +23,7 @@ inline constexpr const char* kModuleExportCode = "music.module";
 // At most this many module() declarations in one program.
 inline constexpr std::size_t kMaxModuleExports = 16;
 
-// The rack's signal conventions (ADR-0062 §2), one per port factory.
+// The rack's signal conventions (rack.md#signals), one per port factory.
 enum class PortKind { Audio, Cv, Pitch, Gate, Unipolar, Phase };
 std::string_view portKindName(PortKind kind);  // "audio", "cv", ...
 std::optional<PortKind> portKindNamed(std::string_view name);

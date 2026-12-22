@@ -51,7 +51,7 @@ std::uint32_t latency(double seconds, double rate) {
         std::clamp(std::ceil(seconds * rate), 0.0, double(UINT32_MAX)));
 }
 
-// The device's audio workgroup (macOS; ADR-0038). The live helpers join it on their own threads.
+// The device's audio workgroup (macOS; ADR-0004). The live helpers join it on their own threads.
 class DeviceWorkgroup {
   public:
     void find(const detail::PortAudioApi& api, PaStream* stream) {

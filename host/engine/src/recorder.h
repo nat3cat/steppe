@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Internal: recording (ADR-0014 §1–2). The audio callback copies each armed
+// Internal: recording (ADR-0014). The audio callback copies each armed
 // track's input channels into an SPSC frame ring; a writer thread drains the
 // rings into WAV files, rewriting their headers every few seconds so a crash
 // leaves readable takes. The callback never blocks; overflow is counted.
@@ -54,7 +54,7 @@ class FrameRing {
 
 // A track's input after its input FX (ADR-0014): what it records
 // instead of the raw device channels, and the latency of those FX. For a
-// recorded master (ADR-0057), its output before its own items; the recorder
+// recorded master (ADR-0056), its output before its own items; the recorder
 // places it from the target's outputShift and ignores `latency`. A rack Out
 // uses its channel's pre-FX tap, with outputShift including its input FX.
 struct ProcessedInput {
@@ -73,12 +73,12 @@ struct RoutedMidiEvent {
 class Recorder {
   public:
     // `loop`: the one in effect as recording starts. Takes are cut into its
-    // passes, and the journals' headers name it (ADR-0080).
+    // passes, and the journals' headers name it (ADR-0014).
     Recorder(std::vector<RecordTarget> targets, double rate, std::int64_t latency,
              LoopRange loop = {}, RecordedPunch punch = {});
     Status setPunch(RecordedPunch punch);  // model thread; writer snapshots off RT
     ~Recorder();
-    // While slaved (ADR-0071) the timeline moves at the chase rate, not one
+    // While slaved (ADR-0070) the timeline moves at the chase rate, not one
     // frame per frame: a position within a block of the expected one is the
     // same run (the take drifts by the chase rate's distance from 1); only a
     // larger jump (a locate, a loop wrap) starts a new one. Before capture.
@@ -94,7 +94,7 @@ class Recorder {
     void capture(const float* const* in, std::uint32_t inChannels, std::uint32_t frames,
                  std::int64_t pos, std::span<const ProcessedInput> processed = {}) SUPPLE_RT;
     // Audio thread, after capture() for the same part of the cycle: the
-    // device MIDI in frames [offset, offset + frames) of `events` (ADR-0016).
+    // device MIDI in frames [offset, offset + frames) of `events` (ADR-0068).
     void captureMidi(std::span<const MidiInputEvent> events, std::uint32_t offset,
                      std::uint32_t frames) SUPPLE_RT;
     void captureRoutedMidi(model::Id track, std::span<const RoutedMidiEvent> events,
@@ -121,7 +121,7 @@ class Recorder {
         Status firstError = okStatus();
         std::atomic<bool> errorPending{false};
         // Input FX latency (set at the first frame), or a master's offset
-        // (set at construction, ADR-0057): `skip` frames still to drop,
+        // (set at construction, ADR-0056): `skip` frames still to drop,
         // `shift` how far the file runs behind the captured frames (ahead of
         // them when negative: the start is padded with silence).
         std::int64_t skip = 0, shift = 0;

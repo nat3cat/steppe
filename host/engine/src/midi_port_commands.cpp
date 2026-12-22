@@ -40,7 +40,7 @@ Status EngineApp::applyMidiPreferences(
     midiInputsPreferences_ = std::move(inputs);
     midiOutputsPreferences_ = std::move(outputs);
     midiPreferencesWarnings_ = std::move(warnings);
-    sync_.apply();  // clock and MTC output read the same records (ADR-0073)
+    sync_.apply();  // clock and MTC output read the same records (ADR-0070)
     for (bool output : {false, true}) {
         const auto& preferences = output ? midiOutputsPreferences_ : midiInputsPreferences_;
         std::erase_if(midiPreferencesWarnings_[output ? 1 : 0], [&](const auto& warning) {
@@ -206,7 +206,7 @@ struct PortEdit {
     std::string port;
     std::optional<bool> enabled, reset;
     std::optional<double> offset;
-    std::optional<bool> clock, transport, spp, mtc, clockWhileStopped;  // outputs (ADR-0073)
+    std::optional<bool> clock, transport, spp, mtc, clockWhileStopped;  // outputs (ADR-0070)
 };
 }  // namespace
 void registerMidiPortCommands(cmd::Registry& registry) {
@@ -220,7 +220,7 @@ void registerMidiPortCommands(cmd::Registry& registry) {
                 ? "ports contains name, zero-based index (-1 absent), enabled, offset_ms, "
                   "reset_on_stop, latency_ms (audio minus MIDI), dropped (routed MIDI, clock and "
                   "MTC, and device loss) and structured warnings. lead_ms is the shared lead "
-                  "added to all audio, including monitoring. Clock output (ADR-0073): clock, "
+                  "added to all audio, including monitoring. Clock output: clock, "
                   "transport, spp, mtc and clock_while_stopped as set; sends, what goes out now; "
                   "suppressed, what is set but not sent back to the sync master's device; "
                   "delay_ms (plan latency + latency + offset) and sent, the clock and MTC "

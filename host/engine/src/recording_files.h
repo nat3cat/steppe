@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Internal: what a recording leaves on the disk beside its audio (ADR-0014 §3,
-// ADR-0080): sidecars and crash-recovery journals, and placing a MIDI take
+// Internal: what a recording leaves on the disk beside its audio (ADR-0014,
+// ADR-0014): sidecars and crash-recovery journals, and placing a MIDI take
 // from what was captured.
 #pragma once
 
@@ -23,14 +23,14 @@ struct TransportRange;
 
 namespace supple::engine::detail {
 
-// A recording's sidecar (ADR-0014 §3), next to its WAV file: where the take
+// A recording's sidecar (ADR-0014), next to its WAV file: where the take
 // belongs. Written as soon as capture starts, so a crash before the stop
 // commits the take still leaves enough to place it (project.recover).
 struct RecordingInfo {
     model::Id track;
     std::int64_t startSample = 0;  // timeline sample of the file's first frame
     double sampleRate = 0;
-    // Written when the recording ends (loop passes, ADR-0015); empty before.
+    // Written when the recording ends (loop passes, ADR-0014); empty before.
     std::vector<RecordedSegment> segments;
     std::int64_t loopStart = 0, loopEnd = 0;
     std::string hash = {};                    // optional; finalized by the background recording job
@@ -38,7 +38,7 @@ struct RecordingInfo {
     std::optional<RecordedPunch> punch = {};  // sidecar 1.2; old files default disabled
 };
 
-// A MIDI message as captured (ADR-0016): `at` counts captured frames, as an
+// A MIDI message as captured (ADR-0068): `at` counts captured frames, as an
 // audio file's frames do; the runs place it on the timeline.
 struct CapturedMidiEvent {
     std::int64_t at = 0;
@@ -48,7 +48,7 @@ struct CapturedMidiEvent {
 };
 
 // What placing a MIDI take needs. The recorder has it when recording stops;
-// a crash leaves it in the take's journal (ADR-0080).
+// a crash leaves it in the take's journal (ADR-0014).
 struct MidiCapture {
     model::Id track;
     double rate = 0;
@@ -66,7 +66,7 @@ struct MidiCapture {
     RecordedPunch punch;
 };
 // The clock a MIDI target's events are captured on: the device round trip,
-// or a Note Out destination's input shift (ADR-0016).
+// or a Note Out destination's input shift (ADR-0068).
 std::int64_t midiClock(const RecordTarget::Midi& midi, std::int64_t latency) SUPPLE_RT;
 // The take stop commits, from what was captured (events in time order).
 RecordedTake placeMidi(const MidiCapture& capture);
@@ -77,7 +77,7 @@ RecordedTake placeMidi(const MidiCapture& capture);
 // sums, of at most six such terms, far inside int64.
 inline constexpr std::int64_t kRecordingClockLimit = std::int64_t(1) << 48;
 
-// A MIDI take's crash-recovery journal (ADR-0080), <name>.midi.jsonl beside
+// A MIDI take's crash-recovery journal (ADR-0014), <name>.midi.jsonl beside
 // the WAVs: a header line, then events, runs and how far capture got, one
 // canonical JSON value per line, appended by the recorder's writer thread.
 bool isMidiJournal(const std::filesystem::path& file);
@@ -141,10 +141,10 @@ class RecordingJournal {
 
 // record.commit's arguments for takes committed with `punch` (take_commands.cpp):
 // files relative to `media` when inside it, so they resolve after a save
-// moves the project (ADR-0076).
+// moves the project (ADR-0008).
 Status validateRecordingPunch(RecordedPunch punch);
 
-// `stack`: the commit made takes of the items under the passes (ADR-0103); a replay does the same.
+// `stack`: the commit made takes of the items under the passes (ADR-0014); a replay does the same.
 json::Value recordCommitArgs(const std::vector<RecordedTake>& takes, const TransportRange& punch,
                              const std::filesystem::path& media, bool stack);
 

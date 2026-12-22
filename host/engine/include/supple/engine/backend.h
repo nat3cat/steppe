@@ -23,8 +23,8 @@ struct BackendConfig {
     double sampleRate = 48000.0;
     std::uint32_t blockSize = 256;
     std::uint32_t inputs = 0, outputs = 2;
-    bool midiInputs = false;   // open the device's MIDI inputs too (ADR-0016)
-    bool midiOutputs = false;  // open hardware MIDI destinations (ADR-0069)
+    bool midiInputs = false;   // open the device's MIDI inputs too (ADR-0068)
+    bool midiOutputs = false;  // open hardware MIDI destinations (ADR-0068)
 };
 
 // What a running backend reports (for engine.status).
@@ -54,7 +54,7 @@ struct DeadlineReport {
 };
 
 // Whether the live helpers joined the device's audio workgroup (macOS
-// CoreAudio; ADR-0038). `state`: "none" (no workgroup applies: other platforms,
+// CoreAudio; ADR-0004). `state`: "none" (no workgroup applies: other platforms,
 // JACK, dummy), "ready" (found, no helper joined), "joined" (every helper that
 // tried), "partial", "failed" (lookup refused or every join refused).
 struct WorkgroupStatus {
