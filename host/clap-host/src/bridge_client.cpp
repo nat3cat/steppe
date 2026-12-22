@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <limits>
 #include <mutex>
 #include <system_error>
@@ -1732,12 +1733,16 @@ Instance::ProcessResult RemoteInstance::process(const ProcessBlock& b,
     // The acknowledged arena is untrusted. Snapshot once, before copying any
     // output, and fail through the same atomic path as a dead bridge.
     const std::uint32_t outEventCount = hdr_->outEventCount;
-    const auto* oe = reinterpret_cast<const OutputEvent*>(base + layout_.outEvents);
-    bool kindsValid = true;
-    for (std::uint32_t i = 0; i < outEventCount && i < room; ++i)
-        kindsValid &= static_cast<std::uint8_t>(oe[i].kind) <=
-                      static_cast<std::uint8_t>(OutputEvent::Kind::Midi);
-    if (outEventCount > room || !kindsValid) {
+    bool kindsValid = outEventCount <= room;
+    if (kindsValid && outEventCount) {
+        // Copied, then checked: the plug-in's process can still write the arena.
+        const std::span<OutputEvent> copied = out->storage.subspan(out->count, outEventCount);
+        std::memcpy(copied.data(), base + layout_.outEvents, copied.size_bytes());
+        for (const OutputEvent& e : copied)
+            kindsValid &= static_cast<std::uint8_t>(e.kind) <=
+                          static_cast<std::uint8_t>(OutputEvent::Kind::Midi);
+    }
+    if (!kindsValid) {
         process_->fail(BridgeProcess::kProtocolViolation);
         return lose();
     }
@@ -1757,12 +1762,7 @@ Instance::ProcessResult RemoteInstance::process(const ProcessBlock& b,
             std::fill_n(b.auxOutputs[c], b.frames, 0.0f);
     }
     if (out) {
-        for (std::uint32_t i = 0; i < outEventCount; ++i) {
-            if (out->count < out->storage.size())
-                out->storage[out->count++] = oe[i];
-            else
-                ++out->dropped;
-        }
+        out->count += outEventCount;
         out->dropped += hdr_->outEventsDropped;
         out->unsupported += hdr_->outEventsUnsupported;
     }

@@ -75,7 +75,7 @@ bool NativeChild::alive() const {
 #if defined(__linux__)
     if (death_ >= 0) {
         pollfd descriptor{death_, POLLIN, 0};
-        return ::poll(&descriptor, 1, 0) == 0;
+        return ::poll(&descriptor, 1, 0) <= 0;  // a failed poll says nothing about the child
     }
 #endif
     siginfo_t status{};

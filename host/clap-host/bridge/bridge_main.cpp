@@ -676,17 +676,17 @@ struct Bridge {
             case Op::Activate: {
                 const double rate = r.f64();
                 const std::uint32_t minFrames = r.u32(), maxFrames = r.u32(), size = r.u32();
-                if (fd < 0) return fail(Error("bridge.activate", "no shared memory"));
 #if defined(_WIN32)
                 const auto requestEvent = static_cast<Resource>(r.u64());
                 const auto doneEvent = static_cast<Resource>(r.u64());
 #endif
-                if (!r.ok() || size < sizeof(Header)) {
+                if (fd < 0 || !r.ok() || size < sizeof(Header)) {
                     closeResource(fd);
 #if defined(_WIN32)
                     closeResource(requestEvent);
                     closeResource(doneEvent);
 #endif
+                    if (fd < 0) return fail(Error("bridge.activate", "no shared memory"));
                     return fail(Error("bridge.activate", "invalid shared memory size or request"));
                 }
                 stopAudio();
