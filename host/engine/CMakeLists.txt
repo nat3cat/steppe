@@ -97,7 +97,9 @@ supple_add_library(engine
     src/midi_words.cpp
     src/mix_commands.cpp
     src/mix_runtime.cpp
+    src/modulate_command.cpp
     src/modulation_commands.cpp
+    src/modulation_target.cpp
     src/module_catalog.cpp
     src/module_commands.cpp
     src/module_edit_commands.cpp

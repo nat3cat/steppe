@@ -16,6 +16,7 @@ void registerLogCommands(cmd::Registry& registry);
 void registerCrashReportCommands(cmd::Registry& registry);
 void registerRulerCommands(cmd::Registry& registry);
 void registerModulationCommands(cmd::Registry& registry);
+void registerModulateCommand(cmd::Registry& registry);
 void registerContextCommands(cmd::Registry& registry);
 void registerPluginCommands(cmd::Registry& registry);
 void registerGroupCommands(cmd::Registry& registry);
@@ -146,6 +147,7 @@ void registerEngineCommands(cmd::Registry& registry) {
     registerCrashReportCommands(registry);
     registerRulerCommands(registry);
     registerModulationCommands(registry);
+    registerModulateCommand(registry);
     registerContextCommands(registry);
     registerPluginCommands(registry);
     registerGroupCommands(registry);
