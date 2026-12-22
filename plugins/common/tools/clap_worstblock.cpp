@@ -38,34 +38,17 @@
 // rendered with finite output; 1 = a failure or a non-finite sample;
 // 2 = a usage error.
 #include <algorithm>
-#include <chrono>
 #include <cmath>
-#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <filesystem>
 #include <limits>
-#include <random>
-#include <span>
-#include <string>
-#include <vector>
 
-#include <clap/clap.h>
-
-#include "supple/host/instance.h"
-#include "supple/host/scan.h"
+#include "clap_tool.h"
 
 using namespace supple;
+using tool::Timed;
 
 namespace {
-
-constexpr double kPi = 3.14159265358979323846;
-constexpr double kVelocity = 0.8;
-
-struct Timed {
-    std::int64_t frame = 0;
-    host::Event event;
-};
 
 struct Scenario {
     std::string name;
@@ -73,15 +56,6 @@ struct Scenario {
     bool audioInput = false;  // feeds the steady signal to the plugin's input
     std::vector<Timed> events;
 };
-
-host::Event note(bool on, int key, int id) {
-    host::Event e;
-    e.kind = on ? host::Event::Kind::NoteOn : host::Event::Kind::NoteOff;
-    e.key = static_cast<std::int16_t>(key);
-    e.noteId = id;
-    e.velocity = on ? kVelocity : 0.0;
-    return e;
-}
 
 host::Event pedal(bool down) {
     host::Event e;
@@ -104,31 +78,32 @@ std::vector<Scenario> instrumentScenarios(double rate) {
     {
         Scenario s{"chord4", 3.0, false, {}};
         int id = 0;
-        for (int k : low) s.events.push_back({t0, note(true, k, id++)});
+        for (int k : low) s.events.push_back({t0, tool::note(true, k, id++)});
         out.push_back(std::move(s));
     }
     {
         Scenario s{"retrigger4", 3.0, false, {}};
         int id = 0;
-        for (int k : low) s.events.push_back({t0, note(true, k, id++)});
+        for (int k : low) s.events.push_back({t0, tool::note(true, k, id++)});
         const std::int64_t again = t0 + at(0.5, rate);
-        for (int k : low) s.events.push_back({again, note(true, k, id++)});
+        for (int k : low) s.events.push_back({again, tool::note(true, k, id++)});
         const std::int64_t release = t0 + at(1.5, rate);
-        for (int i = 0; i < 4; ++i) s.events.push_back({release, note(false, low[i], 4 + i)});
+        for (int i = 0; i < 4; ++i) s.events.push_back({release, tool::note(false, low[i], 4 + i)});
         out.push_back(std::move(s));
     }
     {
         Scenario s{"chord6", 3.0, false, {}};
         int id = 0;
-        for (int k : piano) s.events.push_back({t0, note(true, k, id++)});
+        for (int k : piano) s.events.push_back({t0, tool::note(true, k, id++)});
         out.push_back(std::move(s));
     }
     {
         Scenario s{"pedal16", 4.0, false, {}};
         s.events.push_back({t0 - 10, pedal(true)});
-        for (int i = 0; i < 16; ++i) s.events.push_back({t0, note(true, 36 + 3 * i, i)});
+        for (int i = 0; i < 16; ++i) s.events.push_back({t0, tool::note(true, 36 + 3 * i, i)});
         const std::int64_t release = t0 + at(0.5, rate);
-        for (int i = 0; i < 16; ++i) s.events.push_back({release, note(false, 36 + 3 * i, i)});
+        for (int i = 0; i < 16; ++i)
+            s.events.push_back({release, tool::note(false, 36 + 3 * i, i)});
         out.push_back(std::move(s));
     }
     {
@@ -136,8 +111,8 @@ std::vector<Scenario> instrumentScenarios(double rate) {
         s.events.push_back({t0 - 10, pedal(true)});
         for (int i = 0; i < 16; ++i) {
             const std::int64_t on = t0 + at(0.06 * i, rate);
-            s.events.push_back({on, note(true, 36 + 3 * i, i)});
-            s.events.push_back({on + at(0.3, rate), note(false, 36 + 3 * i, i)});
+            s.events.push_back({on, tool::note(true, 36 + 3 * i, i)});
+            s.events.push_back({on + at(0.3, rate), tool::note(false, 36 + 3 * i, i)});
         }
         out.push_back(std::move(s));
     }
@@ -147,8 +122,8 @@ std::vector<Scenario> instrumentScenarios(double rate) {
             const std::int64_t on = t0 + at(0.04 * i, rate);
             // The previous key goes up on the same frame, before the next
             // goes down (the stable sort keeps this order).
-            if (i > 0) s.events.push_back({on, note(false, 28 + i - 1, i - 1)});
-            s.events.push_back({on, note(true, 28 + i, i)});
+            if (i > 0) s.events.push_back({on, tool::note(false, 28 + i - 1, i - 1)});
+            s.events.push_back({on, tool::note(true, 28 + i, i)});
         }
         out.push_back(std::move(s));
     }
@@ -156,18 +131,6 @@ std::vector<Scenario> instrumentScenarios(double rate) {
 }
 
 Scenario steadyScenario() { return {"steady", 3.0, true, {}}; }
-
-// The steady input: a 220 Hz tone under seeded noise, right not left.
-void fillInput(std::vector<std::vector<float>>& in, std::int64_t pos, std::uint32_t n, double rate,
-               std::mt19937& rng) {
-    std::uniform_real_distribution<float> noise(-0.05f, 0.05f);
-    for (std::uint32_t i = 0; i < n; ++i) {
-        const double t = static_cast<double>(pos + i) / rate;
-        const auto tone = static_cast<float>(0.25 * std::sin(2.0 * kPi * 220.0 * t));
-        for (std::size_t c = 0; c < in.size(); ++c)
-            in[c][i] = (c % 2 == 0 ? tone : -tone) + noise(rng);
-    }
-}
 
 struct Timing {
     bool ok = false;
@@ -180,87 +143,29 @@ struct Timing {
 Timing run(const host::PluginInfo& info, const Scenario& s, double rate, std::uint32_t block,
            int runs) {
     Timing res;
-    const std::int64_t frames = at(s.seconds, rate);
-    const std::int64_t blocks = (frames + block - 1) / block;
-    res.best.assign(static_cast<std::size_t>(blocks), std::numeric_limits<double>::infinity());
-
+    const tool::Stimulus stimulus(at(s.seconds, rate), rate);
     for (int r = 0; r < runs; ++r) {
-        auto created = host::Instance::create(info, {});
-        if (!created) {
-            res.error = "create failed: " + created.error().toString();
+        auto in = host::Instance::create(info, {});
+        if (!in) {
+            res.error = "create failed: " + in.error().toString();
             return res;
         }
-        host::Instance& in = **created;
-        if (auto st = in.activate(rate, 1, block); !st.ok()) {
+        if (auto st = (*in)->activate(rate, 1, block); !st.ok()) {
             res.error = "activate failed: " + st.error().toString();
             return res;
         }
-        const std::uint32_t outCh = in.audioOutputChannels();
-        const std::uint32_t inCh = s.audioInput ? in.audioInputChannels() : 0;
-        if (outCh < 1) {
-            res.error = "no audio output";
+        std::vector<double> times;
+        const auto heard = tool::render(**in, stimulus, s.events, {block},
+                                        [&](double ms) { times.push_back(ms); });
+        if (!heard.ok) {
+            res.error = "it has no audio output, or process failed";
             return res;
         }
-        std::vector<std::vector<float>> outBuf(outCh, std::vector<float>(block));
-        std::vector<std::vector<float>> inBuf(inCh, std::vector<float>(block));
-        std::vector<float*> outPtr(outCh), inPtr(inCh);
-        for (std::uint32_t c = 0; c < outCh; ++c) outPtr[c] = outBuf[c].data();
-        for (std::uint32_t c = 0; c < inCh; ++c) inPtr[c] = inBuf[c].data();
-        std::vector<host::OutputEvent> storage(1024);
-        host::OutputEvents outEvents;
-        outEvents.storage = storage;
-        std::vector<host::Event> blockEvents;
-        blockEvents.reserve(s.events.size());
-        std::mt19937 rng(0x5eedu);
-
-        if (!in.startProcessing()) {
-            res.error = "startProcessing failed";
-            return res;
-        }
-        std::size_t next = 0;
-        for (std::int64_t b = 0; b < blocks; ++b) {
-            const std::int64_t pos = b * block;
-            const auto n = static_cast<std::uint32_t>(std::min<std::int64_t>(block, frames - pos));
-            if (inCh > 0) fillInput(inBuf, pos, n, rate, rng);
-            blockEvents.clear();
-            while (next < s.events.size() && s.events[next].frame < pos + n) {
-                host::Event e = s.events[next].event;
-                e.time = static_cast<std::uint32_t>(
-                    std::max<std::int64_t>(0, s.events[next].frame - pos));
-                blockEvents.push_back(e);
-                ++next;
-            }
-            host::ProcessBlock pb;
-            pb.inputs = inCh > 0 ? inPtr.data() : nullptr;
-            pb.inputChannels = inCh;
-            pb.outputs = outPtr.data();
-            pb.outputChannels = outCh;
-            pb.frames = n;
-            pb.events = blockEvents;
-            pb.steadyTime = pos;
-            outEvents.clear();
-            const auto start = std::chrono::steady_clock::now();
-            const bool processed = in.process(pb, &outEvents);
-            const double ms =
-                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
-                    .count();
-            if (!processed) {
-                in.stopProcessing();
-                res.error = "process failed";
-                return res;
-            }
-            auto& slot = res.best[static_cast<std::size_t>(b)];
-            slot = std::min(slot, ms);
-            for (std::uint32_t c = 0; c < outCh; ++c)
-                for (std::uint32_t i = 0; i < n; ++i) {
-                    const float v = outBuf[c][i];
-                    if (!std::isfinite(v))
-                        ++res.nonFinite;
-                    else
-                        res.peak = std::max(res.peak, static_cast<double>(std::abs(v)));
-                }
-        }
-        in.stopProcessing();
+        if (res.best.empty()) res.best = times;
+        for (std::size_t b = 0; b < times.size(); ++b)
+            res.best[b] = std::min(res.best[b], times[b]);
+        res.peak = std::max(res.peak, heard.peak());
+        res.nonFinite += heard.nonFinite();
     }
     res.ok = true;
     return res;
@@ -303,30 +208,14 @@ int main(int argc, char** argv) {
     }
     const auto block = static_cast<std::uint32_t>(blockArg);
 
-    const std::filesystem::path path = positional[0];
-    auto list = host::scan(std::span<const std::filesystem::path>(&path, 1));
-    if (!list) {
-        std::fprintf(stderr, "scan failed: %s\n", list.error().toString().c_str());
-        return 2;
+    const auto info = tool::findPlugin(positional[0], positional[1]);
+    if (!info) return 2;
+    auto probe = host::Instance::create(*info, {});
+    if (!probe) {
+        std::fprintf(stderr, "create failed: %s\n", probe.error().toString().c_str());
+        return 1;
     }
-    const auto found = std::find_if(list->begin(), list->end(), [&](const host::PluginInfo& p) {
-        return p.id == positional[1];
-    });
-    if (found == list->end()) {
-        std::fprintf(stderr, "no plugin %s in %s\n", positional[1].c_str(), path.string().c_str());
-        return 2;
-    }
-    const host::PluginInfo& info = *found;
-
-    bool instrument = info.instrument;
-    {
-        auto probe = host::Instance::create(info, {});
-        if (!probe) {
-            std::fprintf(stderr, "create failed: %s\n", probe.error().toString().c_str());
-            return 1;
-        }
-        instrument = instrument || (*probe)->audioInputChannels() == 0;
-    }
+    const bool instrument = tool::wantsNotes(*info, **probe);
 
     std::vector<Scenario> all = instrumentScenarios(rate);
     all.push_back(steadyScenario());
@@ -339,18 +228,16 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "no scenario %s\n", only.c_str());
         return 2;
     }
-    for (auto& s : chosen)
-        std::stable_sort(s.events.begin(), s.events.end(),
-                         [](const Timed& x, const Timed& y) { return x.frame < y.frame; });
+    for (auto& s : chosen) tool::sortEvents(s.events);
 
     const double budget = 1000.0 * block / rate;
     std::printf("%s at %.0f Hz, %u-frame blocks (budget %.3f ms), fastest of %d per block\n",
-                info.id.c_str(), rate, block, budget, runs);
+                info->id.c_str(), rate, block, budget, runs);
     std::printf("%-11s %10s %9s %10s %8s %10s  %s\n", "scenario", "worst ms", "at s", "mean ms",
                 "budget", "peak dBFS", "non-finite");
     int failures = 0;
     for (const auto& s : chosen) {
-        const Timing r = run(info, s, rate, block, runs);
+        const Timing r = run(*info, s, rate, block, runs);
         if (!r.ok) {
             std::printf("%-11s FAIL: %s\n", s.name.c_str(), r.error.c_str());
             ++failures;

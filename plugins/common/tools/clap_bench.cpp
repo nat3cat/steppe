@@ -24,116 +24,30 @@
 // is bit-identical and otherwise the largest difference and where it
 // starts. Exit 0 = every setup rendered (and, with --compare, matched
 // bit for bit); 1 = a difference or a failure; 2 = a usage error.
+#include <clap/clap.h>
+
 #include <algorithm>
-#include <cctype>
+#include <bit>
 #include <chrono>
 #include <cmath>
-#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
-#include <random>
-#include <span>
-#include <string>
-#include <vector>
 
-#include <clap/clap.h>
-
-#include "supple/host/instance.h"
-#include "supple/host/scan.h"
+#include "clap_tool.h"
+#include "supple/base/ascii.h"
 #include "supple/json/json.h"
 #include "supple/json/write.h"
 
 using namespace supple;
+using tool::Capture;
 
 namespace {
 
-constexpr double kSampleRate = 48000.0;
-constexpr std::uint32_t kMaxBlock = 4096;
-constexpr double kPi = 3.14159265358979323846;
-
-std::int64_t frames = 4 * 48000;
 int runs = 5;
-int failures = 0;
-
-// Seeded noise under a 220 Hz tone, quiet for the last quarter; right is not
-// left, so a stereo tool does not see mono.
-struct Stimulus {
-    std::vector<float> left, right;
-};
-
-Stimulus makeStimulus() {
-    Stimulus s;
-    s.left.resize(static_cast<std::size_t>(frames));
-    s.right.resize(static_cast<std::size_t>(frames));
-    std::mt19937 rng(0xbe9c4u);
-    std::uniform_real_distribution<float> noise(-0.2f, 0.2f);
-    for (std::int64_t i = 0; i < frames; ++i) {
-        const double level = i < frames * 3 / 4 ? 1.0 : 0.01;
-        const auto tone = static_cast<float>(
-            0.3 * std::sin(2.0 * kPi * 220.0 * static_cast<double>(i) / kSampleRate));
-        s.left[static_cast<std::size_t>(i)] = static_cast<float>(level) * (tone + noise(rng));
-        s.right[static_cast<std::size_t>(i)] = static_cast<float>(level) * (-tone + noise(rng));
-    }
-    return s;
-}
-
-struct Timed {
-    std::int64_t sample = 0;
-    host::Event event;
-};
-
-void sortByTime(std::vector<Timed>& events) {
-    std::stable_sort(events.begin(), events.end(),
-                     [](const Timed& x, const Timed& y) { return x.sample < y.sample; });
-}
-
-// A hundred jumps a second of the writable, automatable parameters, a
-// stepped one on a step.
-std::vector<Timed> makeAutomation(const std::vector<host::ParamInfo>& params) {
-    std::vector<Timed> events;
-    if (params.empty()) return events;
-    std::mt19937 rng(0xa070u);
-    std::uniform_int_distribution<std::int64_t> frame(0, frames - 1);
-    std::uniform_real_distribution<double> unit(0.0, 1.0);
-    const auto count = frames * 100 / static_cast<std::int64_t>(kSampleRate);
-    for (std::int64_t k = 0; k < count; ++k) {
-        const host::ParamInfo& p = params[rng() % params.size()];
-        double v = p.min + (p.max - p.min) * unit(rng);
-        if (p.flags & CLAP_PARAM_IS_STEPPED) v = std::clamp(std::round(v), p.min, p.max);
-        host::Event e;
-        e.kind = host::Event::Kind::Param;
-        e.paramId = p.id;
-        e.value = v;
-        events.push_back({frame(rng), e});
-    }
-    return events;
-}
-
-// Overlapping notes, six a second, for an instrument.
-std::vector<Timed> makeNotes() {
-    std::vector<Timed> events;
-    std::mt19937 rng(0x4073u);
-    const auto count = static_cast<int>(frames * 6 / static_cast<std::int64_t>(kSampleRate));
-    for (int k = 0; k < count; ++k) {
-        const auto start = static_cast<std::int64_t>(
-            rng() % static_cast<std::uint32_t>(std::max<std::int64_t>(frames - 8000, 1)));
-        host::Event on;
-        on.kind = host::Event::Kind::NoteOn;
-        on.key = static_cast<std::int16_t>(40 + rng() % 40);
-        on.noteId = k;
-        on.velocity = 0.4 + static_cast<double>(rng() % 60) / 100.0;
-        host::Event off = on;
-        off.kind = host::Event::Kind::NoteOff;
-        off.velocity = 0.0;
-        events.push_back({start, on});
-        events.push_back({start + 1 + static_cast<std::int64_t>(rng() % 7000), off});
-    }
-    return events;
-}
 
 struct Setup {
     std::string name;
@@ -143,88 +57,35 @@ struct Setup {
 };
 
 struct Render {
-    std::vector<float> left, right;
+    Capture output;
     double seconds = 0.0;  // the time spent in process()
-    bool ok = false;
 };
 
-// One fresh instance renders the whole stimulus in `block`-frame blocks,
-// each event at its exact frame; only process() is timed.
-Render render(const host::PluginInfo& info, const Setup& setup, const Stimulus& stimulus,
-              const std::vector<Timed>& notes) {
+// One fresh instance renders the whole stimulus.
+Render render(const host::PluginInfo& info, const Setup& setup, const tool::Stimulus& stimulus) {
     Render out;
-    auto created = host::Instance::create(info, {});
-    if (!created) return out;
-    host::Instance& in = **created;
-    if (!setup.patch.empty() && !in.setPatch(setup.patch, CLAP_SUPPLE_SET_REPLACE).ok()) return out;
-    if (!in.activate(kSampleRate, 1, kMaxBlock).ok()) return out;
-    std::vector<Timed> events = notes;
+    auto in = host::Instance::create(info, {});
+    if (!in) return out;
+    if (!setup.patch.empty() && !(*in)->setPatch(setup.patch, CLAP_SUPPLE_SET_REPLACE).ok())
+        return out;
+    if (!(*in)->activate(tool::kSampleRate, 1, setup.block).ok()) return out;
+    const auto seconds = static_cast<double>(stimulus.frames()) / tool::kSampleRate;
+    std::vector<tool::Timed> events;
+    if (tool::wantsNotes(info, **in))
+        events = tool::scatteredNotes(stimulus.frames(), static_cast<int>(6 * seconds));
     if (setup.automated) {
-        std::vector<host::ParamInfo> params;
-        for (const auto& p : in.params())
-            if ((p.flags & CLAP_PARAM_IS_AUTOMATABLE) && !(p.flags & CLAP_PARAM_IS_READONLY))
-                params.push_back(p);
-        const auto automation = makeAutomation(params);
-        events.insert(events.end(), automation.begin(), automation.end());
-        sortByTime(events);
+        const auto moves = tool::automation(tool::writableParams(**in, true), stimulus.frames(),
+                                            static_cast<int>(100 * seconds));
+        events.insert(events.end(), moves.begin(), moves.end());
+        tool::sortEvents(events);
     }
-
-    const auto outChannels = in.audioOutputChannels();
-    const auto inChannels = in.audioInputChannels();
-    if (outChannels < 1) return out;
-    std::vector<float> outL(kMaxBlock), outR(kMaxBlock), inL(kMaxBlock), inR(kMaxBlock);
-    float* outPtr[2] = {outL.data(), outR.data()};
-    float* inPtr[2] = {inL.data(), inR.data()};
-    std::vector<host::OutputEvent> outStorage(1024);
-    host::OutputEvents outEvents;
-    outEvents.storage = outStorage;
-    std::vector<host::Event> blockEvents;
-    blockEvents.reserve(events.size());
-    out.left.assign(static_cast<std::size_t>(frames), 0.0f);
-    out.right.assign(static_cast<std::size_t>(frames), 0.0f);
-
-    if (!in.startProcessing()) return out;
-    std::size_t next = 0;
-    bool processed = true;
-    std::chrono::steady_clock::duration spent{};
-    for (std::int64_t pos = 0; pos < frames;) {
-        const auto n =
-            static_cast<std::uint32_t>(std::min<std::int64_t>(setup.block, frames - pos));
-        for (std::uint32_t i = 0; i < n; ++i) {
-            inL[i] = stimulus.left[static_cast<std::size_t>(pos) + i];
-            inR[i] = stimulus.right[static_cast<std::size_t>(pos) + i];
-        }
-        blockEvents.clear();
-        while (next < events.size() && events[next].sample < pos + n) {
-            host::Event e = events[next].event;
-            e.time = static_cast<std::uint32_t>(events[next].sample - pos);
-            blockEvents.push_back(e);
-            ++next;
-        }
-        host::ProcessBlock b;
-        b.inputs = inChannels > 0 ? inPtr : nullptr;
-        b.inputChannels = std::min<std::uint32_t>(inChannels, 2u);
-        b.outputs = outPtr;
-        b.outputChannels = std::min<std::uint32_t>(outChannels, 2u);
-        b.frames = n;
-        b.events = blockEvents;
-        b.steadyTime = pos;
-        outEvents.clear();
-        const auto start = std::chrono::steady_clock::now();
-        if (!in.process(b, &outEvents)) processed = false;
-        spent += std::chrono::steady_clock::now() - start;
-        std::copy_n(outL.begin(), n, out.left.begin() + pos);
-        std::copy_n(outR.begin(), n, out.right.begin() + pos);
-        pos += n;
-    }
-    in.stopProcessing();
-    out.seconds = std::chrono::duration<double>(spent).count();
-    out.ok = processed;
+    out.output = tool::render(**in, stimulus, events, {setup.block},
+                              [&](double ms) { out.seconds += ms / 1000.0; });
     return out;
 }
 
 // Eight biquads and a tanh per sample, in stereo, over the stimulus.
-double reference(const Stimulus& stimulus) {
+double reference(const tool::Stimulus& stimulus) {
     double best = std::numeric_limits<double>::infinity();
     for (int k = 0; k < runs; ++k) {
         double z[2][8][2] = {};
@@ -249,68 +110,55 @@ double reference(const Stimulus& stimulus) {
     return best;
 }
 
-std::uint64_t hashOf(const Render& r) {
+std::uint64_t hashOf(const Capture& c) {
     std::uint64_t h = 1469598103934665603ull;
-    auto mix = [&](const std::vector<float>& v) {
-        for (float f : v) {
-            std::uint32_t bits;
-            std::memcpy(&bits, &f, sizeof(bits));
+    for (const auto& channel : c.channels)
+        for (const float f : channel) {
+            const auto bits = std::bit_cast<std::uint32_t>(f);
             for (int b = 0; b < 4; ++b) {
                 h ^= (bits >> (8 * b)) & 0xffu;
                 h *= 1099511628211ull;
             }
         }
-    };
-    mix(r.left);
-    mix(r.right);
     return h;
 }
 
-std::string fileName(const std::string& name) {
-    std::string out;
-    for (char c : name)
-        out +=
-            std::isalnum(static_cast<unsigned char>(c)) ? static_cast<char>(std::tolower(c)) : '-';
-    return out + ".f32";
+std::filesystem::path fileFor(const std::filesystem::path& dir, const std::string& setup) {
+    return dir / (ascii::labelKey(setup) + ".f32");
 }
 
-void save(const std::filesystem::path& dir, const std::string& name, const Render& r) {
+void save(const std::filesystem::path& dir, const std::string& setup, const Capture& c) {
     std::filesystem::create_directories(dir);
-    std::ofstream f(dir / fileName(name), std::ios::binary);
-    f.write(reinterpret_cast<const char*>(r.left.data()),
-            static_cast<std::streamsize>(r.left.size() * sizeof(float)));
-    f.write(reinterpret_cast<const char*>(r.right.data()),
-            static_cast<std::streamsize>(r.right.size() * sizeof(float)));
+    std::ofstream f(fileFor(dir, setup), std::ios::binary);
+    for (const auto& channel : c.channels)
+        f.write(reinterpret_cast<const char*>(channel.data()),
+                static_cast<std::streamsize>(channel.size() * sizeof(float)));
 }
 
 // "identical", or how the output differs from the one saved in dir.
-std::string compare(const std::filesystem::path& dir, const std::string& name, const Render& r,
+std::string compare(const std::filesystem::path& dir, const std::string& setup, const Capture& c,
                     bool& same) {
     same = false;
-    std::ifstream f(dir / fileName(name), std::ios::binary);
+    std::ifstream f(fileFor(dir, setup), std::ios::binary);
     if (!f) return "nothing saved to compare with";
-    std::vector<float> saved(r.left.size() + r.right.size());
-    f.read(reinterpret_cast<char*>(saved.data()),
-           static_cast<std::streamsize>(saved.size() * sizeof(float)));
-    if (static_cast<std::size_t>(f.gcount()) != saved.size() * sizeof(float))
-        return "the saved output has another length";
+    Capture saved;
     double worst = 0.0;
-    std::int64_t first = -1;
-    for (std::size_t i = 0; i < saved.size(); ++i) {
-        const float now = i < r.left.size() ? r.left[i] : r.right[i - r.left.size()];
-        if (std::memcmp(&now, &saved[i], sizeof(float)) == 0) continue;
-        if (first < 0) first = static_cast<std::int64_t>(i % r.left.size());
-        worst = std::max(worst, std::abs(static_cast<double>(now) - static_cast<double>(saved[i])));
+    for (const auto& channel : c.channels) {
+        auto& was = saved.channels.emplace_back(channel.size());
+        f.read(reinterpret_cast<char*>(was.data()),
+               static_cast<std::streamsize>(was.size() * sizeof(float)));
+        for (std::size_t i = 0; i < was.size(); ++i)
+            worst = std::max(
+                worst, std::abs(static_cast<double>(channel[i]) - static_cast<double>(was[i])));
     }
-    if (first < 0) {
-        same = true;
-        return "identical";
-    }
+    if (!f || f.peek() != std::ifstream::traits_type::eof())
+        return "the saved output has another length";
+    const auto first = c.firstDifference(saved);
+    same = first < 0;
+    if (same) return "identical";
     char text[160];
     std::snprintf(text, sizeof(text), "differs from frame %lld, at most %.1f dBFS (%.3g)",
-                  static_cast<long long>(first),
-                  worst > 0.0 ? 20.0 * std::log10(worst) : -std::numeric_limits<double>::infinity(),
-                  worst);
+                  static_cast<long long>(first), 20.0 * std::log10(worst), worst);
     return text;
 }
 
@@ -320,11 +168,13 @@ int main(int argc, char** argv) {
     std::filesystem::path savePath, comparePath;
     std::string only;
     std::vector<std::string> positional;
+    double seconds = 4.0;
+    int failures = 0;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         const bool hasValue = i + 1 < argc;
         if (a == "--seconds" && hasValue)
-            frames = static_cast<std::int64_t>(std::atof(argv[++i]) * kSampleRate);
+            seconds = std::atof(argv[++i]);
         else if (a == "--runs" && hasValue)
             runs = std::max(1, std::atoi(argv[++i]));
         else if (a == "--save" && hasValue)
@@ -336,48 +186,32 @@ int main(int argc, char** argv) {
         else
             positional.push_back(a);
     }
-    if (positional.size() != 2 || frames < 4096) {
+    if (positional.size() != 2 || !(seconds >= 0.1 && seconds <= 600.0)) {
         std::fprintf(stderr,
                      "usage: %s <plugin.clap> <plugin-id> [--seconds S] [--runs N] [--save DIR] "
                      "[--compare DIR] [--only NAME]\n",
                      argv[0]);
         return 2;
     }
-    const std::filesystem::path path = positional[0];
-    auto list = host::scan(std::span<const std::filesystem::path>(&path, 1));
-    if (!list) {
-        std::fprintf(stderr, "scan failed: %s\n", list.error().toString().c_str());
-        return 2;
-    }
-    const auto found = std::find_if(list->begin(), list->end(), [&](const host::PluginInfo& p) {
-        return p.id == positional[1];
-    });
-    if (found == list->end()) {
-        std::fprintf(stderr, "no plugin %s in %s\n", positional[1].c_str(), path.string().c_str());
-        return 2;
-    }
-    const host::PluginInfo& info = *found;
+    const auto info = tool::findPlugin(positional[0], positional[1]);
+    if (!info) return 2;
 
     std::vector<Setup> setups = {
         {"defaults", {}, 512, false}, {"small", {}, 32, false}, {"automated", {}, 512, true}};
-    bool needsNotes = info.instrument;
     {
-        auto probe = host::Instance::create(info, {});
+        auto probe = host::Instance::create(*info, {});
         if (!probe) {
             std::fprintf(stderr, "create failed: %s\n", probe.error().toString().c_str());
             return 1;
         }
-        needsNotes = needsNotes || (*probe)->audioInputChannels() == 0;
         if (auto patches = (*probe)->factoryPatches(); patches && patches->isArray())
             for (const auto& p : patches->asArray())
                 if (const auto* name = p.find("name"); name && name->isString())
                     setups.push_back({name->asString(), json::writeCompact(p), 512, false});
     }
-    const Stimulus stimulus = makeStimulus();
-    const std::vector<Timed> notes = needsNotes ? makeNotes() : std::vector<Timed>{};
-    const double realtime = static_cast<double>(frames) / kSampleRate;
+    const tool::Stimulus stimulus(static_cast<std::int64_t>(seconds * tool::kSampleRate));
 
-    std::printf("%s, %.1f s at 48 kHz, fastest of %d\n", info.id.c_str(), realtime, runs);
+    std::printf("%s, %.1f s at 48 kHz, fastest of %d\n", info->id.c_str(), seconds, runs);
     std::printf("%-28s %9s %8s  %-16s %s\n", "setup", "core %", "refs", "hash",
                 comparePath.empty() ? "" : "output");
     double patchRefs = 0.0;
@@ -390,8 +224,8 @@ int main(int argc, char** argv) {
         best.seconds = std::numeric_limits<double>::infinity();
         bool ok = true;
         for (int r = 0; r < runs && ok; ++r) {
-            Render now = render(info, setup, stimulus, notes);
-            ok = now.ok;
+            Render now = render(*info, setup, stimulus);
+            ok = now.output.ok;
             if (ok && now.seconds < best.seconds) best = std::move(now);
         }
         if (!ok) {
@@ -399,9 +233,6 @@ int main(int argc, char** argv) {
             ++failures;
             continue;
         }
-        bool finite = true;
-        for (std::size_t i = 0; i < best.left.size() && finite; ++i)
-            finite = std::isfinite(best.left[i]) && std::isfinite(best.right[i]);
         const double refs = best.seconds / reference(stimulus);
         if (k >= 3) {
             patchRefs += refs;
@@ -410,17 +241,17 @@ int main(int argc, char** argv) {
         std::string verdict;
         if (!comparePath.empty()) {
             bool same = false;
-            verdict = compare(comparePath, setup.name, best, same);
+            verdict = compare(comparePath, setup.name, best.output, same);
             allSame = allSame && same;
         }
-        if (!finite) {
+        if (best.output.nonFinite()) {
             verdict += " FAIL: not finite";
             ++failures;
         }
         std::printf("%-28s %8.3f%% %8.3f  %016llx %s\n", setup.name.c_str(),
-                    100.0 * best.seconds / realtime, refs,
-                    static_cast<unsigned long long>(hashOf(best)), verdict.c_str());
-        if (!savePath.empty()) save(savePath, setup.name, best);
+                    100.0 * best.seconds / seconds, refs,
+                    static_cast<unsigned long long>(hashOf(best.output)), verdict.c_str());
+        if (!savePath.empty()) save(savePath, setup.name, best.output);
     }
     if (patchCount > 0)
         std::printf("%-28s %9s %8.3f  (mean of %d factory patches)\n", "factory patches", "",

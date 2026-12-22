@@ -30,203 +30,52 @@
 // switch that silences the plugin by itself (a mute) stays at its default,
 // since the reference render has to carry signal.
 // Exit 0 = every plugin in the file passed.
-#include <algorithm>
-#include <cmath>
-#include <cstdint>
-#include <cstdio>
-#include <filesystem>
-#include <map>
-#include <random>
-#include <span>
-#include <string>
-#include <vector>
-
 #include <clap/clap.h>
 
-#include "supple/host/instance.h"
-#include "supple/host/scan.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <map>
+
+#include "clap_tool.h"
 
 using namespace supple;
+using tool::kSampleRate;
+using tool::Timed;
 
 namespace {
 
-constexpr double kSampleRate = 48000.0;
 constexpr double kOtherRate = 44100.0;
-constexpr int kRenderSeconds = 1;
-constexpr double kPi = 3.14159265358979323846;
-
-int failures = 0;
-
-void check(bool ok, const std::string& what) {
-    std::printf("%s %s\n", ok ? "ok  " : "FAIL", what.c_str());
-    if (!ok) ++failures;
-}
-
-// A deterministic stimulus: a 220 Hz tone with a short seeded noise burst, so
-// an effect sees both steady-state and transient material, and a quiet last
-// quarter. Right is the inverse of left, which keeps a stereo tool from
-// seeing a mono signal.
-struct Stimulus {
-    std::vector<float> left, right;
-};
-
-Stimulus makeStimulus() {
-    const auto frames = static_cast<std::size_t>(kSampleRate) * kRenderSeconds;
-    const auto burst = static_cast<std::size_t>(kSampleRate) / 20;  // 50 ms
-    Stimulus s;
-    s.left.resize(frames);
-    s.right.resize(frames);
-    std::mt19937 rng(0x5eed1234u);
-    std::uniform_real_distribution<float> noise(-0.5f, 0.5f);
-    for (std::size_t i = 0; i < frames; ++i) {
-        const double t = static_cast<double>(i) / kSampleRate;
-        // A quiet passage, 40 dB down, for a gate or an expander to act on.
-        const double level = i < frames * 3 / 4 ? 0.25 : 0.0025;
-        float v = static_cast<float>(level * std::sin(2.0 * kPi * 220.0 * t));
-        if (i < burst) v += noise(rng);
-        s.left[i] = v;
-        s.right[i] = -v;
-    }
-    return s;
-}
-
-struct Timed {
-    std::int64_t sample = 0;
-    host::Event event;
-};
 
 // An instrument needs notes; the exact figure does not matter as long as both
 // renders are given the same one. A pair low down too, where a drum map's
 // kick and snare are (GM's 36 and 38), for a plugin that plays only there.
 std::vector<Timed> makeNotes() {
-    std::vector<Timed> events;
-    auto note = [&](std::int64_t at, bool on, std::int16_t key) {
-        host::Event e;
-        e.kind = on ? host::Event::Kind::NoteOn : host::Event::Kind::NoteOff;
-        e.port = 0;
-        e.channel = 0;
-        e.key = key;
-        e.noteId = -1;
-        e.velocity = on ? 0.8 : 0.0;
-        events.push_back({at, e});
-    };
-    note(0, true, 60);
-    note(24000, false, 60);
-    note(24000, true, 67);
-    note(47998, false, 67);
-    note(0, true, 38);
-    note(24000, false, 38);
-    note(24000, true, 36);
-    note(47998, false, 36);
-    std::stable_sort(events.begin(), events.end(),
-                     [](const Timed& a, const Timed& b) { return a.sample < b.sample; });
+    std::vector<Timed> events = {
+        {0, tool::note(true, 60, -1)},     {24000, tool::note(false, 60, -1)},
+        {24000, tool::note(true, 67, -1)}, {47998, tool::note(false, 67, -1)},
+        {0, tool::note(true, 38, -1)},     {24000, tool::note(false, 38, -1)},
+        {24000, tool::note(true, 36, -1)}, {47998, tool::note(false, 36, -1)}};
+    tool::sortEvents(events);
     return events;
 }
 
-struct Capture {
-    std::vector<float> left, right;
-    std::vector<float> aux;        // the extra outputs' channels, a frame at a time (ADR-0021)
+struct Capture : tool::Capture {
     std::vector<double> readouts;  // every read-only parameter, as the render ends
-    bool ok = false;
 };
 
 // One "render" in the sandbox's sense: reset, deliver the queued parameter
 // changes, start, process a second, stop. The output is the block stream the
 // plugin produced, latency included (identical for both instances).
-Capture renderSecond(host::Instance& in, const Stimulus& stimulus, std::uint32_t block,
+Capture renderSecond(host::Instance& in, const tool::Stimulus& stimulus, std::uint32_t block,
                      const std::vector<Timed>& events) {
-    Capture out;
-    const auto frames = static_cast<std::int64_t>(kSampleRate) * kRenderSeconds;
-    const auto outChannels = in.audioOutputChannels();
-    const auto inChannels = in.audioInputChannels();
-    if (outChannels < 1) return out;
-
-    std::vector<float> outL(block, 0.0f), outR(block, 0.0f), inL(block, 0.0f), inR(block, 0.0f);
-    float* outPtr[2] = {outL.data(), outR.data()};
-    // A drum sampler's pads may play on its extra outputs only: they count too.
-    const std::uint32_t auxChannels = in.auxOutputChannels();
-    std::vector<float> auxBuffer(static_cast<std::size_t>(auxChannels) * block, 0.0f);
-    std::vector<float*> auxPtr(auxChannels);
-    for (std::uint32_t c = 0; c < auxChannels; ++c) auxPtr[c] = auxBuffer.data() + c * block;
-    float* inPtr[2] = {inL.data(), inR.data()};
-    std::vector<host::OutputEvent> outStorage(1024);
-    host::OutputEvents outEvents;
-    outEvents.storage = outStorage;
-    std::vector<host::Event> blockEvents;
-    blockEvents.reserve(events.size() + 1);
-
-    out.left.assign(static_cast<std::size_t>(frames), 0.0f);
-    out.right.assign(static_cast<std::size_t>(frames), 0.0f);
-    out.aux.assign(static_cast<std::size_t>(frames) * auxChannels, 0.0f);
-
     in.reset();
     in.flushParams();
-    if (!in.startProcessing()) return out;
-
-    std::size_t next = 0;
-    bool processed = true;
-    for (std::int64_t pos = 0; pos < frames; pos += block) {
-        const auto n = static_cast<std::uint32_t>(std::min<std::int64_t>(block, frames - pos));
-        for (std::uint32_t i = 0; i < n; ++i) {
-            const auto at = static_cast<std::size_t>(pos) + i;
-            inL[i] = at < stimulus.left.size() ? stimulus.left[at] : 0.0f;
-            inR[i] = at < stimulus.right.size() ? stimulus.right[at] : 0.0f;
-        }
-        blockEvents.clear();
-        while (next < events.size() && events[next].sample < pos + n) {
-            host::Event e = events[next].event;
-            e.time =
-                static_cast<std::uint32_t>(std::max<std::int64_t>(0, events[next].sample - pos));
-            blockEvents.push_back(e);
-            ++next;
-        }
-        host::ProcessBlock b;
-        b.inputs = inChannels > 0 ? inPtr : nullptr;
-        b.inputChannels = inChannels > 0 ? std::min<std::uint32_t>(inChannels, 2u) : 0u;
-        b.outputs = outPtr;
-        b.outputChannels = std::min<std::uint32_t>(outChannels, 2u);
-        b.auxOutputs = auxChannels > 0 ? auxPtr.data() : nullptr;
-        b.auxOutputChannels = auxChannels;
-        b.frames = n;
-        b.events = blockEvents;
-        b.steadyTime = pos;
-        outEvents.clear();
-        if (!in.process(b, &outEvents)) processed = false;
-        for (std::uint32_t i = 0; i < n; ++i) {
-            const auto at = static_cast<std::size_t>(pos) + i;
-            out.left[at] = outL[i];
-            out.right[at] = outR[i];
-            for (std::uint32_t c = 0; c < auxChannels; ++c)
-                out.aux[at * auxChannels + c] = auxPtr[c][i];
-        }
-    }
-    in.stopProcessing();
+    Capture out{tool::render(in, stimulus, events, {block}), {}};
     for (const auto& p : in.params())
         if (p.flags & CLAP_PARAM_IS_READONLY)
             out.readouts.push_back(in.paramValue(p.id).valueOr(0.0));
-    out.ok = processed;
     return out;
-}
-
-double peakOf(const Capture& c) {
-    double peak = 0.0;
-    for (std::size_t i = 0; i < c.left.size(); ++i)
-        peak = std::max({peak, std::abs(static_cast<double>(c.left[i])),
-                         std::abs(static_cast<double>(c.right[i]))});
-    for (float x : c.aux) peak = std::max(peak, std::abs(static_cast<double>(x)));
-    return peak;
-}
-
-// The first sample where the two captures differ, or -1 when identical.
-std::int64_t firstDifference(const Capture& a, const Capture& b) {
-    for (std::size_t i = 0; i < a.left.size(); ++i) {
-        if (a.left[i] != b.left[i] || a.right[i] != b.right[i]) return static_cast<std::int64_t>(i);
-    }
-    const std::size_t width =
-        a.left.empty() ? 1 : std::max<std::size_t>(1, a.aux.size() / a.left.size());
-    for (std::size_t i = 0; i < a.aux.size() && i < b.aux.size(); ++i)
-        if (a.aux[i] != b.aux[i]) return static_cast<std::int64_t>(i / width);
-    return -1;
 }
 
 // The first read-only value the two captures report differently, or -1.
@@ -243,7 +92,7 @@ bool matches(const Capture& c, const Capture& reference, const char* when, std::
         detail += std::string("; the S2 render ") + when + " reported a processing error";
         return false;
     }
-    const auto differing = firstDifference(c, reference);
+    const auto differing = c.firstDifference(reference);
     if (differing >= 0) {
         detail += std::string("; the S2 render ") + when + " differs from sample " +
                   std::to_string(differing);
@@ -261,12 +110,11 @@ bool matches(const Capture& c, const Capture& reference, const char* when, std::
 bool stepped = false;  // --stepped
 
 std::vector<host::ParamInfo> paramsOf(host::Instance& in, bool wantStepped) {
-    std::vector<host::ParamInfo> out;
-    for (const auto& p : in.params())
-        if (((p.flags & CLAP_PARAM_IS_STEPPED) != 0) == wantStepped &&
-            !(p.flags & CLAP_PARAM_IS_READONLY))
-            out.push_back(p);
-    return out;
+    auto params = tool::writableParams(in, false);
+    std::erase_if(params, [&](const host::ParamInfo& p) {
+        return ((p.flags & CLAP_PARAM_IS_STEPPED) != 0) != wantStepped;
+    });
+    return params;
 }
 
 // The next step up from a stepped parameter's default, or the one below at the top.
@@ -294,12 +142,12 @@ double nonDefaultValue(const host::ParamInfo& p) {
 using Silences = std::map<std::uint32_t, bool>;
 
 bool silences(const host::PluginInfo& info, std::uint32_t block, const host::ParamInfo& p,
-              double value, const Stimulus& stimulus, const std::vector<Timed>& notes) {
+              double value, const tool::Stimulus& stimulus, const std::vector<Timed>& notes) {
     auto in = host::Instance::create(info, {});
     if (!in || !(*in)->activate(kSampleRate, 1, block).ok() || !(*in)->setParam(p.id, value).ok())
         return false;
     const Capture c = renderSecond(**in, stimulus, block, notes);
-    return c.ok && peakOf(c) <= 0.0;
+    return c.ok && c.peak() <= 0.0;
 }
 
 bool applyAll(host::Instance& in, const std::vector<host::ParamInfo>& params,
@@ -319,7 +167,7 @@ bool applyAll(host::Instance& in, const std::vector<host::ParamInfo>& params,
 // sample) so a failure can be read without reproducing it.
 bool compareAtBlock(const host::PluginInfo& info, std::uint32_t block, int pass, Silences& known,
                     std::string& detail) {
-    const Stimulus stimulus = makeStimulus();
+    const tool::Stimulus stimulus(static_cast<std::int64_t>(kSampleRate));
 
     auto a = host::Instance::create(info, {});
     auto b = host::Instance::create(info, {});
@@ -334,8 +182,7 @@ bool compareAtBlock(const host::PluginInfo& info, std::uint32_t block, int pass,
     const auto params = paramsOf(**a, false);
     const auto steps = stepped ? paramsOf(**a, true) : std::vector<host::ParamInfo>{};
     // An instrument (or anything with no audio input) is only driven by notes.
-    const auto notes =
-        (info.instrument || (*a)->audioInputChannels() == 0) ? makeNotes() : std::vector<Timed>{};
+    const auto notes = tool::wantsNotes(info, **a) ? makeNotes() : std::vector<Timed>{};
 
     // S1 moves every continuous parameter off its default; S2 is the default
     // state a fresh instance already holds, so the reference render is the
@@ -397,7 +244,7 @@ bool compareAtBlock(const host::PluginInfo& info, std::uint32_t block, int pass,
     char summary[256];
     std::snprintf(summary, sizeof(summary),
                   "[pass %d block %u] %zu continuous params, %zu stepped moved, peaks %.9g/%.9g",
-                  pass, block, params.size(), steps.size(), peakOf(afterReset), peakOf(fresh));
+                  pass, block, params.size(), steps.size(), afterReset.peak(), fresh.peak());
     detail = summary;
 
     // Guard against a comparison that proves nothing: the reference has to
@@ -405,11 +252,11 @@ bool compareAtBlock(const host::PluginInfo& info, std::uint32_t block, int pass,
     // audible somewhere in the render. A plugin that only listens (an
     // analyser) sounds the same in any state; its readouts, which keep what
     // the render before heard unless a reset clears it, are the comparison.
-    if (peakOf(fresh) <= 0.0) {
+    if (fresh.peak() <= 0.0) {
         detail += "; the reference render is silent";
         return false;
     }
-    if (differ && firstDifference(before, fresh) < 0 && fresh.readouts.empty()) {
+    if (differ && before.firstDifference(fresh) < 0 && fresh.readouts.empty()) {
         detail += "; the S1 and S2 renders are identical, so the comparison proves nothing";
         return false;
     }
@@ -424,7 +271,6 @@ bool compareAtBlock(const host::PluginInfo& info, std::uint32_t block, int pass,
 }
 
 void testPlugin(const host::PluginInfo& info) {
-    std::printf("%s (%s)\n", info.id.c_str(), info.instrument ? "instrument" : "effect");
     Silences known;  // shared by the two passes
     for (int pass = 0; pass < 2; ++pass) {
         const std::uint32_t block = pass == 0 ? 256u : 64u;
@@ -433,7 +279,7 @@ void testPlugin(const host::PluginInfo& info) {
         std::string what =
             "a render depends only on the state set for it (block " + std::to_string(block) + ")";
         if (!detail.empty()) what += ": " + detail;
-        check(ok, what);
+        tool::check(ok, what);
     }
 }
 
@@ -444,27 +290,5 @@ int main(int argc, char** argv) {
     const auto flag = std::find(args.begin(), args.end(), "--stepped");
     stepped = flag != args.end();
     if (stepped) args.erase(flag);
-    if (args.empty() || args.size() > 2) {
-        std::fprintf(stderr, "usage: %s <plugin.clap> [plugin-id] [--stepped]\n", argv[0]);
-        return 2;
-    }
-    const std::filesystem::path path = args[0];
-    const std::string only = args.size() == 2 ? args[1] : std::string();
-    auto list = host::scan(std::span<const std::filesystem::path>(&path, 1));
-    if (!list) {
-        std::fprintf(stderr, "scan failed: %s\n", list.error().toString().c_str());
-        return 2;
-    }
-    int tested = 0;
-    for (const auto& info : *list) {
-        if (!only.empty() && info.id != only) continue;
-        ++tested;
-        testPlugin(info);
-    }
-    if (tested == 0) {
-        std::fprintf(stderr, "no plugin found in %s\n", path.string().c_str());
-        return 2;
-    }
-    std::printf("%s: %d failure(s)\n", path.filename().string().c_str(), failures);
-    return failures ? 1 : 0;
+    return tool::checkPlugins("clap-reset-check", args, testPlugin);
 }

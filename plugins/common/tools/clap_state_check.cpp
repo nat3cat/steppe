@@ -23,20 +23,12 @@
 // Every stock plugin registers this as plugin.<id>.state. A failure names
 // its seed state and damage number, so it always reproduces.
 // Exit 0 = every plugin in the file passed.
-#include <algorithm>
-#include <cmath>
-#include <cstdint>
-#include <cstdio>
-#include <filesystem>
-#include <random>
-#include <span>
-#include <string>
-#include <vector>
-
 #include <clap/clap.h>
 
-#include "supple/host/instance.h"
-#include "supple/host/scan.h"
+#include <algorithm>
+#include <cstdio>
+
+#include "clap_tool.h"
 #include "supple/json/json.h"
 #include "supple/json/write.h"
 
@@ -44,20 +36,12 @@ using namespace supple;
 
 namespace {
 
-constexpr double kSampleRate = 48000.0;
 constexpr std::uint32_t kBlock = 512;
 constexpr int kBlocks = 4;
 constexpr int kDamagesPerSeed = 600;
 constexpr int kRandomSettings = 2;
 constexpr std::size_t kFactoryPatches = 4;
 constexpr int kReported = 5;  // failures printed in full; the rest are counted
-
-int failures = 0;
-
-void check(bool ok, const std::string& what) {
-    std::printf("%s %s\n", ok ? "ok  " : "FAIL", what.c_str());
-    if (!ok) ++failures;
-}
 
 using Bytes = std::vector<std::uint8_t>;
 
@@ -114,17 +98,10 @@ std::vector<Seed> makeSeeds(const host::PluginInfo& info) {
     };
     save("defaults");
 
-    std::vector<host::ParamInfo> params;
-    for (const auto& p : (*in)->params())
-        if (!(p.flags & CLAP_PARAM_IS_READONLY)) params.push_back(p);
+    const auto params = tool::writableParams(**in, false);
     std::mt19937 rng(0x57a7eu);
-    std::uniform_real_distribution<double> unit(0.0, 1.0);
     for (int k = 0; k < kRandomSettings && !params.empty(); ++k) {
-        for (const auto& p : params) {
-            double v = p.min + (p.max - p.min) * unit(rng);
-            if (p.flags & CLAP_PARAM_IS_STEPPED) v = std::clamp(std::round(v), p.min, p.max);
-            (void)(*in)->setParam(p.id, v);
-        }
+        for (const auto& p : params) (void)(*in)->setParam(p.id, tool::randomValue(p, rng));
         save("random settings " + std::to_string(k + 1));
     }
 
@@ -143,52 +120,21 @@ std::vector<Seed> makeSeeds(const host::PluginInfo& info) {
     return seeds;
 }
 
-// Seeded noise, louder on the left, so a processor has something to work on.
-bool processesFinite(host::Instance& in, std::mt19937& rng) {
+bool processesFinite(host::Instance& in, const tool::Stimulus& stimulus) {
     if (in.restartPending()) {
         in.deactivate();
-        if (!in.activate(kSampleRate, 1, kBlock).ok()) return false;
+        if (!in.activate(tool::kSampleRate, 1, kBlock).ok()) return false;
     }
-    std::vector<float> outL(kBlock), outR(kBlock), inL(kBlock), inR(kBlock);
-    float* outPtr[2] = {outL.data(), outR.data()};
-    float* inPtr[2] = {inL.data(), inR.data()};
-    std::vector<host::OutputEvent> storage(256);
-    host::OutputEvents outEvents;
-    outEvents.storage = storage;
-    std::uniform_real_distribution<float> noise(-0.5f, 0.5f);
-    const auto inChannels = in.audioInputChannels();
-    const auto outChannels = in.audioOutputChannels();
-    if (!in.startProcessing()) return false;
-    bool ok = true;
-    for (int b = 0; b < kBlocks && ok; ++b) {
-        for (std::uint32_t i = 0; i < kBlock; ++i) {
-            inL[i] = noise(rng);
-            inR[i] = 0.5f * noise(rng);
-        }
-        host::ProcessBlock block;
-        block.inputs = inChannels > 0 ? inPtr : nullptr;
-        block.inputChannels = std::min<std::uint32_t>(inChannels, 2u);
-        block.outputs = outPtr;
-        block.outputChannels = std::min<std::uint32_t>(outChannels, 2u);
-        block.frames = kBlock;
-        block.steadyTime = static_cast<std::int64_t>(b) * kBlock;
-        outEvents.clear();
-        ok = in.process(block, &outEvents);
-        for (std::uint32_t c = 0; c < block.outputChannels && ok; ++c)
-            for (std::uint32_t i = 0; i < kBlock; ++i)
-                if (!std::isfinite(outPtr[c][i])) ok = false;
-    }
-    in.stopProcessing();
-    return ok;
+    const auto heard = tool::render(in, stimulus, {}, {kBlock});
+    return heard.ok && heard.nonFinite() == 0;
 }
 
 void testPlugin(const host::PluginInfo& info) {
-    std::printf("%s\n", info.id.c_str());
     const std::vector<Seed> seeds = makeSeeds(info);
     auto a = host::Instance::create(info, {});
     auto player = host::Instance::create(info, {});
-    if (seeds.empty() || !a || !player || !(*player)->activate(kSampleRate, 1, kBlock).ok()) {
-        check(false, "create, activate and save a state");
+    if (seeds.empty() || !a || !player || !(*player)->activate(tool::kSampleRate, 1, kBlock).ok()) {
+        tool::check(false, "create, activate and save a state");
         return;
     }
 
@@ -197,7 +143,7 @@ void testPlugin(const host::PluginInfo& info) {
         ++failed;
         if (reported++ < kReported) std::printf("     %s\n", what.c_str());
     };
-    std::mt19937 noise(0x5e7au);
+    const tool::Stimulus stimulus(kBlocks * kBlock);
     for (std::size_t s = 0; s < seeds.size(); ++s) {
         std::mt19937 rng(0xda7a + static_cast<std::uint32_t>(s));
         for (int d = -1; d < kDamagesPerSeed; ++d) {
@@ -231,41 +177,19 @@ void testPlugin(const host::PluginInfo& info) {
             auto twice = (*b)->saveState();
             if (!twice || *twice != *once)
                 fail(where + ": a loaded state did not save again byte for byte");
-            if (!(*player)->loadState(*once).ok() || !processesFinite(**player, noise))
+            if (!(*player)->loadState(*once).ok() || !processesFinite(**player, stimulus))
                 fail(where + ": the accepted state did not process finite audio");
         }
     }
     char detail[192];
     std::snprintf(detail, sizeof(detail), "%zu seed states, %d loads, %d accepted, %d failures",
                   seeds.size(), loads, accepted, failed);
-    check(failed == 0,
-          std::string("damaged state is refused cleanly or accepted whole: ") + detail);
+    tool::check(failed == 0,
+                std::string("damaged state is refused cleanly or accepted whole: ") + detail);
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 2 || argc > 3) {
-        std::fprintf(stderr, "usage: %s <plugin.clap> [plugin-id]\n", argv[0]);
-        return 2;
-    }
-    const std::filesystem::path path = argv[1];
-    const std::string only = argc == 3 ? argv[2] : "";
-    auto list = host::scan(std::span<const std::filesystem::path>(&path, 1));
-    if (!list) {
-        std::fprintf(stderr, "scan failed: %s\n", list.error().toString().c_str());
-        return 2;
-    }
-    int tested = 0;
-    for (const auto& info : *list) {
-        if (!only.empty() && info.id != only) continue;
-        ++tested;
-        testPlugin(info);
-    }
-    if (tested == 0) {
-        std::fprintf(stderr, "no plugin found in %s\n", path.string().c_str());
-        return 2;
-    }
-    std::printf("%s: %d failure(s)\n", path.filename().string().c_str(), failures);
-    return failures ? 1 : 0;
+    return tool::checkPlugins("clap-state-check", {argv + 1, argv + argc}, testPlugin);
 }
