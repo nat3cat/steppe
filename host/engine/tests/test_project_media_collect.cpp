@@ -52,10 +52,10 @@ std::map<std::string, std::string> contents(const fs::path& root) {
 
 struct Studio {
     Folder root;
+    std::counting_semaphore<> jobsMayStart{0}, jobsDone{0};
     EngineRegistry registry;
     std::unique_ptr<EngineApp> app;
     std::unique_ptr<cmd::Dispatcher> bus;
-    std::counting_semaphore<> jobsDone{0};
     Studio() {
         AppOptions options;
         options.workdir = root.path / "work";
@@ -64,6 +64,7 @@ struct Studio {
         options.presetDir = root.path / "presets";
         options.templateDir = root.path / "track-templates";
         options.projectTemplateDir = root.path / "templates";
+        options.jobStartedHook = [this] { jobsMayStart.acquire(); };
         options.jobFinishedHook = [this] { jobsDone.release(); };
         app = createApp(std::move(options), model::Project::linear());
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
@@ -81,6 +82,7 @@ struct Studio {
     std::string startJob(Value args = Value::object()) {
         args["job"] = true;
         const auto id = run("project.media.collect", std::move(args)).find("job")->asString();
+        jobsMayStart.release();  // only now: the command itself hands over what a job has finished
         jobsDone.acquire();
         return id;
     }

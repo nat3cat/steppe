@@ -14,6 +14,7 @@
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <latch>
 #include <mutex>
 #include <semaphore>
 #include <thread>
@@ -1753,7 +1754,9 @@ TEST_CASE("rack.capture: an async snapshot completes once, matches sync bytes an
     std::mutex mutex;
     std::condition_variable cv;
     bool finished = false;
+    std::latch answered{1};
     AppOptions options;
+    options.jobStartedHook = [&] { answered.wait(); };
     options.jobFinishedHook = [&] {
         std::lock_guard lock(mutex);
         finished = true;
@@ -1784,6 +1787,7 @@ TEST_CASE("rack.capture: an async snapshot completes once, matches sync bytes an
     auto job = requireValue(async.call("rack.capture", args));
     REQUIRE(job.find("job"));
     CHECK(async.app->head().version == version);
+    answered.count_down();
     {
         std::unique_lock lock(mutex);
         cv.wait(lock, [&] { return finished; });

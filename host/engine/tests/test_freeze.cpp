@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <latch>
 #include <mutex>
 #include "../../../tests/file_platform.h"
 #include "engine_fixture.h"
@@ -473,7 +474,9 @@ TEST_CASE("freeze: a save elsewhere excludes a completed but unpublished artifac
     std::mutex mutex;
     std::condition_variable cv;
     bool finished = false;
+    std::latch answered{1};
     AppOptions options;
+    options.jobStartedHook = [&] { answered.wait(); };
     options.jobFinishedHook = [&] {
         std::lock_guard lock(mutex);
         finished = true;
@@ -488,6 +491,7 @@ TEST_CASE("freeze: a save elsewhere excludes a completed but unpublished artifac
     if (!first) REQUIRE(f.app->save(f.dir / "original" / "song.project"));
     const auto originalMedia = f.app->mediaDir();
     const auto job = f.run("track.freeze", R"({"track":"tr_1","job":true})");
+    answered.count_down();
     {
         std::unique_lock lock(mutex);
         cv.wait(lock, [&] { return finished; });
