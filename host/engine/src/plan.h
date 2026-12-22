@@ -92,6 +92,12 @@ struct Edge {
     VcaControls vcas;
     Automation stripWidth, stripPanLeft, stripPanRight, stripPanBoost;
     Automation stripVolume, stripPan, stripMute;  // private copies: source-owned
+    template <class F>
+    void eachCurve(F&& f) SUPPLE_RT {
+        for (Automation* a : {&autoVolume, &autoPan, &autoMute, &stripVolume, &stripWidth,
+                              &stripPanLeft, &stripPanRight, &stripPanBoost, &stripPan, &stripMute})
+            f(*a);
+    }
     bool encode = false, followPan = true, muted = false;
     // A write pass holds the route's or its source strip's level or pan at
     // the static value instead of the compiled curve (ADR-0061).
@@ -379,6 +385,12 @@ struct Node {
     bool live = false;
     Automation autoVolume, autoPan, autoMute;
     Automation autoWidth, autoPanLeft, autoPanRight, autoPanBoost;
+    template <class F>
+    void eachCurve(F&& f) SUPPLE_RT {
+        for (Automation* a : {&autoVolume, &autoPan, &autoWidth, &autoPanLeft, &autoPanRight,
+                              &autoPanBoost, &autoMute})
+            f(*a);
+    }
     bool holdWidth = false, holdPanLeft = false, holdPanRight = false, holdPanBoost = false;
     bool extraPanCurve() const SUPPLE_RT {
         return (autoWidth.active() && !holdWidth) || (autoPanLeft.active() && !holdPanLeft) ||

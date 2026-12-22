@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <vector>
 
 #include "plan.h"
@@ -21,6 +22,12 @@ std::vector<TimedEvent> trackEvents(const Session& s, Id track, double startSeco
 // Assign fresh ids, pair note-offs and deliver per-note changes to the
 // assigned voices. The source ids stay parallel to the expanded block.
 void prepareNoteIds(Stage& st) SUPPLE_RT;
+
+// Binds each modulation route to its target's CLAP parameter on its stage's
+// instance, to the envelope lane that plays it or to a mixer target
+// (ADR-0096); one that has none is inert, with a plan warning
+// (modulation.target). `schemas`: the semantic schemas already asked for.
+void bindModulation(Plan& p, std::map<host::Instance*, json::Value>& schemas);
 
 // Clears what a stage carries from block to block outside its plug-in.
 void clearStageDelays(Stage& st) SUPPLE_RT;

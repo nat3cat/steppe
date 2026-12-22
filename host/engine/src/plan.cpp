@@ -205,6 +205,7 @@ void startModulationRun(Plan& p) SUPPLE_RT {
 
 // The one seek on the audio path: locateClass and locate run it per node.
 void locateNode(Plan& p, Node& n, std::int64_t pos, bool restartConsole) SUPPLE_RT {
+    const auto restart = [](Automation& a) SUPPLE_RT { a.cursor = 0; };
     if (n.rack) locateRack(n, pos, restartConsole, restartConsole);
     locateTakes(n, pos, false, !restartConsole);  // adoption keeps takes playing
     auto it = std::lower_bound(n.events.begin(), n.events.end(), pos,
@@ -231,16 +232,11 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, bool restartConsole) SUPPLE_
             e.encoder.reset();
             e.fader.reset();
         }
-        for (Automation* a :
-             {&e.autoVolume, &e.autoPan, &e.autoMute, &e.stripVolume, &e.stripWidth,
-              &e.stripPanLeft, &e.stripPanRight, &e.stripPanBoost, &e.stripPan, &e.stripMute})
-            a->cursor = 0;
+        e.eachCurve(restart);
         e.vcas.reset();
     }
     if (restartConsole && !n.releaseHeld) n.held.fill(0);
-    for (Automation* a : {&n.autoVolume, &n.autoPan, &n.autoWidth, &n.autoPanLeft, &n.autoPanRight,
-                          &n.autoPanBoost, &n.autoMute})
-        a->cursor = 0;
+    n.eachCurve(restart);
     n.vcas.reset();
     locateRackStages(n);
     if (restartConsole) restartModulation(n);
@@ -278,10 +274,7 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, bool restartConsole) SUPPLE_
         locateEdge(e, restartConsole);
         // A rack send's controls belong to the rack's executor, which resets
         // them through its `out` edges (ADR-0075).
-        if (!e.encode && !e.rackSend)
-            for (Automation* a : {&e.autoVolume, &e.autoPan, &e.autoMute, &e.stripWidth,
-                                  &e.stripPanLeft, &e.stripPanRight, &e.stripPanBoost, &e.stripPan})
-                a->cursor = 0;
+        if (!e.encode && !e.rackSend) e.eachCurve(restart);
     }
 }
 
@@ -299,6 +292,7 @@ void locate(Plan& p, std::int64_t pos, bool restartConsole) SUPPLE_RT {
 }
 
 void wrapTo(Plan& p, std::int64_t pos, NodeClass cls) SUPPLE_RT {
+    const auto restart = [](Automation& a) SUPPLE_RT { a.cursor = 0; };
     for (Node& n : p.nodes) {
         if (!inClass(cls, n.live)) continue;
         if (n.rack) locateRack(n, pos, true, false);  // notes held at the wrap end there
@@ -314,16 +308,11 @@ void wrapTo(Plan& p, std::int64_t pos, NodeClass cls) SUPPLE_RT {
         for (std::size_t ei : n.out) {
             Edge& e = p.edges[ei];
             e.encoder.reset();
-            for (Automation* a :
-                 {&e.autoVolume, &e.autoPan, &e.autoMute, &e.stripVolume, &e.stripWidth,
-                  &e.stripPanLeft, &e.stripPanRight, &e.stripPanBoost, &e.stripPan, &e.stripMute})
-                a->cursor = 0;
+            e.eachCurve(restart);
             e.vcas.reset();
         }
         if (!p.rateEnabled) n.releaseHeld = true;
-        for (Automation* a : {&n.autoVolume, &n.autoPan, &n.autoWidth, &n.autoPanLeft,
-                              &n.autoPanRight, &n.autoPanBoost, &n.autoMute})
-            a->cursor = 0;
+        n.eachCurve(restart);
         n.vcas.reset();
         for (Stage& st : n.chain)
             for (ParamLane& ln : st.lanes) {
@@ -335,11 +324,7 @@ void wrapTo(Plan& p, std::int64_t pos, NodeClass cls) SUPPLE_RT {
         restartModulation(n);
         for (std::size_t ei : n.in)
             if (!p.edges[ei].encode && !p.edges[ei].rackSend)  // the rack's (ADR-0075)
-                for (Automation* a : {&p.edges[ei].autoVolume, &p.edges[ei].autoPan,
-                                      &p.edges[ei].autoMute, &p.edges[ei].stripWidth,
-                                      &p.edges[ei].stripPanLeft, &p.edges[ei].stripPanRight,
-                                      &p.edges[ei].stripPanBoost, &p.edges[ei].stripPan})
-                    a->cursor = 0;
+                p.edges[ei].eachCurve(restart);
     }
 }
 

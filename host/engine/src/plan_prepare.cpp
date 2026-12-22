@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cassert>
-#include <charconv>
 #include <map>
 #include <set>
 
@@ -54,256 +53,6 @@ bool toNormalizedDomain(host::Instance& in, ParamLane& lane) {
         pt.value = *n;
     }
     return true;
-}
-
-// Modulation routes into plug-ins (ADR-0096): each binds its target's CLAP
-// parameter on its stage's instance, or is inert with a plan warning
-// (modulation.target). Each stage gets a memo slot per parameter any plan
-// has modulated on its FX, and the events they need per block.
-void bindModulation(Plan& p, std::map<host::Instance*, json::Value>& schemas) {
-    struct Bound {
-        Stage* stage;
-        std::uint32_t clapId;
-        double range;
-        std::uint32_t route;
-    };
-    std::vector<Bound> bound;
-    std::vector<Stage*> stages;  // every stage a route reaches, and only once
-    // Routes applied through an envelope lane: the stage, the lane.
-    struct LaneBound {
-        Stage* stage;
-        std::size_t lane;
-        std::uint32_t route;
-    };
-    std::vector<LaneBound> laneBound;
-    std::vector<Stage*> laneStages;
-    // The routes into an FX, as text: what amendment M-d's disabling keeps.
-    // The source is its module and input as the model names them, never a
-    // position in the rack, which another module's removal shifts.
-    const auto routesInto = [&](Id fx) {
-        std::string text;
-        for (const ModEdge& other : p.modEdges)
-            if (other.target.object == fx) {
-                char depth[32];
-                const auto [end, ec] = std::to_chars(depth, depth + sizeof depth, other.depth);
-                const RackNode* rack = p.nodes[other.from].rack.get();
-                const std::string module =
-                    rack && other.modOut >= 0
-                        ? rack->modOutIds[static_cast<std::size_t>(other.modOut)].str()
-                        : "?";
-                text += other.route.str() + " " + module + ".in_" +
-                        std::to_string(other.input + 1) + " " + other.target.param + " " +
-                        std::string(depth, end) + (other.enabled ? " on;" : " off;");
-            }
-        return text;
-    };
-    for (Node& n : p.nodes) {
-        n.mixMods.clear();
-        n.modVolume = n.modPan = n.modWidth = -1;
-    }
-    for (Edge& e : p.edges) e.modVolume = -1;
-    for (std::size_t mi = 0; mi < p.modEdges.size(); ++mi) {
-        ModEdge& me = p.modEdges[mi];
-        me.values.clear();
-        me.viaLane = false;
-        if (me.inert) continue;
-        Node& n = p.nodes[me.to];
-        if (n.freeze) {  // the print plays (ADR-0096 "Freeze")
-            me.inert = true;
-            continue;
-        }
-        // A mixer target: the node's volume, pan or width, or the level of
-        // one of its sends; routes on one target sum.
-        if (me.target.object.kind != Kind::Fx) {
-            const std::string& param = me.target.param;
-            int* slot = nullptr;
-            if (me.target.object.kind == Kind::Track)
-                slot = param == "volume"  ? &n.modVolume
-                       : param == "pan"   ? &n.modPan
-                       : param == "width" ? &n.modWidth
-                                          : nullptr;
-            else if (param == "volume")
-                for (std::size_t ei : n.out)
-                    if (p.edges[ei].route == me.target.object) slot = &p.edges[ei].modVolume;
-            if (!slot) {
-                me.inert = true;
-                p.warnings.push_back(me.route.str() + ": " + me.target.object.str() + " " + param +
-                                     ": the plan applies no such level; the modulation is "
-                                     "inert (modulation.target)");
-                continue;
-            }
-            if (*slot < 0) {
-                *slot = static_cast<int>(n.mixMods.size());
-                Node::MixMod mm;
-                mm.object = me.target.object;
-                mm.param = param;
-                mm.offsets.assign(p.block, 0.0);
-                n.mixMods.push_back(std::move(mm));
-            }
-            n.mixMods[static_cast<std::size_t>(*slot)].routes.push_back(
-                static_cast<std::uint32_t>(mi));
-            me.values.assign(p.block, 0.0);
-            continue;
-        }
-        if (me.unplayed) {  // a take the plan does not play: nothing to bind
-            me.inert = true;
-            continue;
-        }
-        Stage* st = nullptr;
-        if (me.takeChain >= 0)
-            st = &n.takeChains[static_cast<std::size_t>(me.takeChain)]
-                      .chain[static_cast<std::size_t>(me.takeStage)];
-        else
-            for (std::vector<Stage>* chain : {&n.chain, &n.inputChain})
-                for (Stage& candidate : *chain)
-                    if (candidate.fx == me.target.object) st = &candidate;
-        const auto inert = [&](const std::string& why) {
-            me.inert = true;
-            p.warnings.push_back(me.route.str() + ": " + me.target.object.str() + " " +
-                                 me.target.param + ": " + why +
-                                 "; the modulation is inert (modulation.target)");
-        };
-        if (!st || !st->instance ||
-            st->instance->processFault() != host::Instance::ProcessFault::None) {
-            inert("the plug-in is not available");
-            continue;
-        }
-        host::Instance& in = *st->instance;
-        auto schema = schemas.find(&in);
-        if (schema == schemas.end()) {
-            json::Value described;
-            if (in.info().semantic)
-                if (auto got = in.semanticSchema()) described = std::move(*got);
-            schema = schemas.emplace(&in, std::move(described)).first;
-        }
-        const auto params = in.params();
-        const bool vst3 = in.info().format == "vst3";
-        auto target =
-            resolvePluginMod(params, schema->second.isObject() ? &schema->second : nullptr,
-                             me.target.param, vst3, true, Ambiguity::First, in.info().name);
-        if (!target) {
-            inert(target.error().message);
-            continue;
-        }
-        const auto info = std::find_if(params.begin(), params.end(),
-                                       [&](const auto& pi) { return pi.id == target->param; });
-        if (info->flags & (CLAP_PARAM_IS_READONLY | CLAP_PARAM_IS_BYPASS)) {
-            inert(info->name + " is read-only or a bypass");
-            continue;
-        }
-        if (p.pool && p.pool->modulationDisabled(st->fx, routesInto(st->fx))) {
-            me.inert = true;
-            p.warnings.push_back(me.route.str() + ": " + me.target.object.str() + " " +
-                                 me.target.param +
-                                 ": its plug-in changed its latency while modulated; the "
-                                 "modulation is off until a route into it is edited "
-                                 "(modulation.latency)");
-            continue;
-        }
-        me.clapId = target->param;
-        if (target->envelope) {
-            // Through its envelope: the lane that plays the parameter adds
-            // the routes' sum. With no active envelope there is none.
-            std::size_t lane = st->lanes.size();
-            for (std::size_t k = 0; k < st->lanes.size(); ++k)
-                if (st->lanes[k].clapId == target->param) lane = k;
-            if (lane == st->lanes.size()) {
-                inert(info->name +
-                      " is not modulatable and has no active envelope to carry it (env.add, "
-                      "or modulate, which adds one)");
-                continue;
-            }
-            ParamLane& ln = st->lanes[lane];
-            ln.modRange = target->scale;
-            ln.lo = vst3 ? 0.0 : info->min;
-            ln.hi = vst3 ? 1.0 : info->max;
-            me.viaLane = true;
-            me.values.assign(p.block, 0.0);
-            laneBound.push_back({st, lane, static_cast<std::uint32_t>(mi)});
-            if (std::find(laneStages.begin(), laneStages.end(), st) == laneStages.end())
-                laneStages.push_back(st);
-            continue;
-        }
-        me.values.assign(p.block, 0.0);
-        bound.push_back({st, target->param, target->scale, static_cast<std::uint32_t>(mi)});
-        if (std::find(stages.begin(), stages.end(), st) == stages.end()) stages.push_back(st);
-    }
-    // Stages with no route now but an earlier plan's slots: those slots
-    // still owe their parameters a 0 (the memo carries into them).
-    if (p.pool)
-        for (Node& n : p.nodes) {
-            const auto owed = [&](Stage& st) {
-                if (st.instance &&
-                    st.instance->processFault() == host::Instance::ProcessFault::None &&
-                    std::find(stages.begin(), stages.end(), &st) == stages.end() &&
-                    !p.pool->modulatedParams(st.fx, {}).empty())
-                    stages.push_back(&st);
-            };
-            for (std::vector<Stage>* chain : {&n.chain, &n.inputChain})
-                for (Stage& st : *chain) owed(st);
-            for (TakeChain& tc : n.takeChains)
-                for (Stage& st : tc.chain) owed(st);
-        }
-    std::stable_sort(bound.begin(), bound.end(), [](const Bound& a, const Bound& b) {
-        return std::tie(a.stage, a.clapId) < std::tie(b.stage, b.clapId);
-    });
-    const std::size_t perParam = p.block / kAutomationStep + 2;
-    for (Stage* st : stages) {
-        st->mods.clear();
-        st->modRoutes.clear();
-        std::vector<std::uint32_t> now;
-        for (const Bound& b : bound)
-            if (b.stage == st && (now.empty() || now.back() != b.clapId)) now.push_back(b.clapId);
-        const auto all = p.pool ? p.pool->modulatedParams(st->fx, now) : now;
-        for (std::uint32_t id : all) {
-            ModParam m;
-            m.clapId = id;
-            m.first = static_cast<std::uint32_t>(st->modRoutes.size());
-            for (const Bound& b : bound)
-                if (b.stage == st && b.clapId == id) {
-                    m.range = b.range;
-                    st->modRoutes.push_back(b.route);
-                }
-            m.count = static_cast<std::uint32_t>(st->modRoutes.size()) - m.first;
-            st->mods.push_back(m);
-        }
-        // A routed parameter's grid and a run's first frame, and one 0 for
-        // each of the others.
-        st->modEvents = perParam * now.size() + (all.size() - now.size());
-    }
-    // Each lane's routes, in modEdges order.
-    for (Stage* st : laneStages) {
-        st->laneModRoutes.clear();
-        for (std::size_t k = 0; k < st->lanes.size(); ++k) {
-            ParamLane& ln = st->lanes[k];
-            ln.modFirst = static_cast<std::uint32_t>(st->laneModRoutes.size());
-            for (const LaneBound& b : laneBound)
-                if (b.stage == st && b.lane == k) st->laneModRoutes.push_back(b.route);
-            ln.modCount = static_cast<std::uint32_t>(st->laneModRoutes.size()) - ln.modFirst;
-        }
-    }
-    // Telemetry: one slot per bound target, and each route's slot.
-    int slots = 0;
-    p.modOffsetOf.assign(p.modEdges.size(), -1);
-    for (Stage* st : laneStages)
-        for (ParamLane& ln : st->lanes) {
-            ln.telemetry = ln.modCount ? slots++ : -1;
-            for (std::uint32_t k = 0; k < ln.modCount; ++k)
-                p.modOffsetOf[st->laneModRoutes[ln.modFirst + k]] = ln.telemetry;
-        }
-    for (Stage* st : stages)
-        for (ModParam& m : st->mods) {
-            m.telemetry = m.count ? slots++ : -1;
-            for (std::uint32_t k = 0; k < m.count; ++k)
-                p.modOffsetOf[st->modRoutes[m.first + k]] = m.telemetry;
-        }
-    for (Node& n : p.nodes)
-        for (Node::MixMod& mm : n.mixMods) {
-            mm.telemetry = slots++;
-            for (const std::uint32_t mi : mm.routes) p.modOffsetOf[mi] = mm.telemetry;
-        }
-    p.modOffsets =
-        std::make_unique<std::atomic<double>[]>(static_cast<std::size_t>(std::max(slots, 1)));
 }
 
 Result<ResolvedLane> paramLane(host::Instance& in, const std::string& param,
@@ -381,186 +130,207 @@ std::int64_t layoutChain(std::vector<Stage>& chain, bool allowParallel, std::siz
     return total;
 }
 
+// Whether a stage hosts the plug-in's main ports (ADR-0104): mono or stereo
+// on each side (an instrument has no input), or no audio at all for a
+// notes-only plug-in. Any other layout costs only its stage, never the plan:
+// the stage passes audio through, warned, as if the plug-in were missing.
+bool refuseLayout(Plan& p, Stage& st) {
+    host::Instance& in = *st.instance;
+    const std::uint32_t ins = in.audioInputChannels(), outs = in.audioOutputChannels();
+    const bool notesOnly = ins == 0 && outs == 0 && (in.acceptsNotes() || in.outputsNotes());
+    if (notesOnly || (outs >= 1 && outs <= 2 && ins <= 2)) return false;
+    p.warnings.push_back(st.fx.str() + ": engine.layout: " + in.info().name + " has " +
+                         std::to_string(ins) + " main input and " + std::to_string(outs) +
+                         " main output channels, and only mono or stereo main ports are "
+                         "hosted; it passes audio through; choose a mono or stereo layout "
+                         "of the plug-in, or replace it");
+    if (in.active() && !in.processing()) in.deactivate();
+    st.instance = nullptr;
+    st.midiOnly = false;
+    st.latency = 0;
+    return true;
+}
+
+// The resamplers' round trip (an instrument's output only its downward half)
+// plus the plug-in's own latency, at the high rate, padded to a whole number
+// of plan samples.
+void prepareOversampling(Stage& st, std::size_t block) {
+    const auto os = static_cast<std::uint32_t>(st.os);
+    st.osFilters.assign(4, {});
+    for (auto& f : st.osFilters) f.prepare(st.os);
+    const std::int64_t trip = st.osFilters[0].latency() * os;
+    const std::int64_t high = st.instance->latency() + (st.instrument ? trip / 2 : trip);
+    const std::int64_t pad = (os - high % os) % os;
+    st.osPad.init(pad);
+    st.latency = (high + pad) / os;
+    for (int c = 0; c < 2; ++c) {
+        zeroed(st.osIn[c], block * os);
+        zeroed(st.osOut[c], block * os);
+        zeroed(st.osKey[c], st.keyed ? block * os : 0);
+    }
+}
+
+// A stage's plug-in: activated at the plan's rate and block.
+Status prepareInstance(Plan& p, Stage& st) {
+    host::Instance& in = *st.instance;
+    p.pool->service(st.fx);
+    if (refuseLayout(p, st)) return {};
+    // A plug-in without audio, only notes (an arpeggiator; ADR-0068):
+    // it runs for the MIDI bus, the audio passes it, delayed by its
+    // latency. Oversampling has nothing to resample.
+    st.midiOnly = in.audioInputChannels() == 0 && in.audioOutputChannels() == 0 &&
+                  (in.acceptsNotes() || in.outputsNotes());
+    if (st.midiOnly) st.os = 1;
+    const auto os = static_cast<std::uint32_t>(st.os);
+    const bool keyChanged = in.sidechainActive() != (st.keyed && in.sidechainChannels());
+    // Failed as the pool recorded it, or quarantined by an executor
+    // since service() above (any time during this prepare: the fault
+    // is sticky, so each step reads it again): never reactivated,
+    // its latency the one remembered for its compensated dry.
+    const auto failed = [&] {
+        return p.pool->failure(st.fx) || in.processFault() != host::Instance::ProcessFault::None;
+    };
+    if (in.active() && !failed() &&
+        (in.sampleRate() != p.rate * os || in.maxFrames() < p.block * os ||
+         (keyChanged && !in.processing())))
+        in.deactivate();
+    if (!in.active() && !failed()) {
+        SUPPLE_TRY(in.setSidechainActive(st.keyed));
+        // A quarantine landing during activation refuses it: the
+        // stage passes through, as for a recorded failure.
+        if (auto activated = in.activate(p.rate * os, 1, p.block * os); !activated && !failed())
+            return activated;
+    }
+    if (refuseLayout(p, st)) return {};  // the widths a plug-in settled on
+    st.keyChannels = std::min<std::uint32_t>(in.sidechainChannels(), 2);
+    st.instrument = in.audioInputChannels() == 0 && !st.midiOnly;
+    // One reading for the latency used and the latency remembered.
+    const bool faulted = failed();
+    if (faulted) {
+        st.latency = p.pool->rememberedLatency(st.fx);
+    } else if (os > 1) {
+        prepareOversampling(st, p.block);
+    } else {
+        st.latency = in.latency();
+    }
+    if (in.active() && !faulted)
+        p.pool->rememberLatency(st.fx, static_cast<std::uint32_t>(st.latency));
+    return {};
+}
+
+// One stage: its plug-in prepared, buffers sized.
+Status prepareStage(Plan& p, Stage& st) {
+    if (st.instance) SUPPLE_TRY(prepareInstance(p, st));
+    if (const auto* failure = p.pool->failure(st.fx))
+        p.warnings.push_back(st.fx.str() + ": " + failure->code + ": " + failure->message +
+                             "; compensated pass-through; use fx.restart");
+    st.dry.init(st.latency);
+    st.out.init(p.block);
+    st.key.init(st.keyed ? p.block : 0);
+    if (st.instance && st.instance->acceptsNotes()) {
+        reservedVoices(st.voices, 4096);
+        reservedVoices(st.pendingVoices, 4096);
+    }
+    // A note-output plug-in's events feed the MIDI bus (ADR-0068).
+    sizedOutputs(st.outStorage,
+                 st.instance && st.instance->outputsNotes() ? kBusOutputEvents : 256);
+    st.outEvents.storage = st.outStorage;
+    return {};
+}
+
+// A node's take chains, and how far ahead its launched clips' run.
+Status prepareTakeChains(Plan& p, Node& n) {
+    for (TakeChain& tc : n.takeChains) {
+        int stageIndex = 0;
+        for (Stage& st : tc.chain) {
+            SUPPLE_TRY(prepareStage(p, st));
+            if (tc.noteTarget < 0 && st.instance && st.instance->acceptsNotes())
+                tc.noteTarget = stageIndex;
+            ++stageIndex;
+        }
+        tc.latency = layoutChain(tc.chain, true, p.block);
+        tc.buf.init(p.block);
+    }
+    // Clip chains run the node's launch lead ahead, each delayed back by
+    // the rest (ADR-0097).
+    n.launchLead = 0;
+    for (const TakeChain& tc : n.takeChains)
+        if (tc.clipChain) n.launchLead = std::max(n.launchLead, tc.latency);
+    for (TakeChain& tc : n.takeChains)
+        if (tc.clipChain) {
+            tc.delay.init(static_cast<std::size_t>(n.launchLead - tc.latency));
+            tc.delayAt = 0;
+        }
+    return {};
+}
+
+// A node's chain: which plug-in plays its notes, which feed its MIDI bus, and
+// the auxiliary and per-channel buffers.
+Status prepareChain(Plan& p, Node& n) {
+    int stageIndex = 0;
+    for (Stage& st : n.chain) {
+        SUPPLE_TRY(prepareStage(p, st));
+        if (n.noteTarget < 0 && st.instance && st.instance->acceptsNotes())
+            n.noteTarget = stageIndex;
+        if (n.midiBusOn && st.instance && st.instance->outputsNotes()) {
+            st.busPart = static_cast<int>(n.midiBusStages.size());
+            n.midiBusStages.push_back(stageIndex);
+        }
+        // Auxiliary outputs as far as the plug-in has them (ADR-0021).
+        const std::size_t auxOuts = st.instance ? st.instance->auxOutputChannels() : 0;
+        if (st.auxOutPin.size() > auxOuts) st.auxOutPin.resize(auxOuts);
+        while (!st.auxOutPin.empty() && st.auxOutPin.back() < 0) st.auxOutPin.pop_back();
+        st.auxOut.resize(st.auxOutPin.size());
+        for (auto& buffer : st.auxOut) zeroed(buffer, p.block);
+        st.auxOutPtr.clear();
+        for (auto& buffer : st.auxOut) st.auxOutPtr.push_back(buffer.data());
+        st.chanDelay.clear();
+        if (st.pinned || n.auxCount > 0) {
+            st.chanDelay.resize(static_cast<std::size_t>(2 + n.auxCount));
+            for (MonoDelay& d : st.chanDelay) d.init(st.latency);
+            st.pinBuf.init(p.block);
+        }
+        ++stageIndex;
+    }
+    return {};
+}
+
+void sizeNodeBuffers(Node& n, std::size_t block) {
+    n.aux.resize(static_cast<std::size_t>(n.auxCount));
+    for (auto& buffer : n.aux) zeroed(buffer, block);
+    n.sum.init(block);
+    n.preFx.init(block);
+    n.preFader.init(block);
+    n.post.init(block);
+    n.items.init(n.postItems ? block : 0);
+    n.mix.init(n.postItems ? block : 0);
+    if (!n.vcas.empty()) zeroed(n.auxPostGain, block);
+    if (n.postKeyed) n.postKey.init(block);
+}
+
 // Each node's stages, their plug-ins activated and latencies measured, its
 // chains laid out and its buffers sized; then the record taps' buffers.
 Status prepareStages(Plan& p, const Session& s) {
     const std::size_t block = p.block;
-    // The main ports a stage hosts (ADR-0104): mono or stereo on each side
-    // (an instrument has no input), or no audio at all for a notes-only
-    // plug-in. Any other layout costs only its stage, never the plan: the
-    // stage passes audio through, warned, as if the plug-in were missing.
-    auto refuseLayout = [&](Stage& st) {
-        host::Instance& in = *st.instance;
-        const std::uint32_t ins = in.audioInputChannels(), outs = in.audioOutputChannels();
-        const bool notesOnly = ins == 0 && outs == 0 && (in.acceptsNotes() || in.outputsNotes());
-        if (notesOnly || (outs >= 1 && outs <= 2 && ins <= 2)) return false;
-        p.warnings.push_back(st.fx.str() + ": engine.layout: " + in.info().name + " has " +
-                             std::to_string(ins) + " main input and " + std::to_string(outs) +
-                             " main output channels, and only mono or stereo main ports are "
-                             "hosted; it passes audio through; choose a mono or stereo layout "
-                             "of the plug-in, or replace it");
-        if (in.active() && !in.processing()) in.deactivate();
-        st.instance = nullptr;
-        st.midiOnly = false;
-        st.latency = 0;
-        return true;
-    };
-    // A stage's plug-in: activated at the plan's rate and block.
-    auto prepareInstance = [&](Stage& st) -> Status {
-        {
-            host::Instance& in = *st.instance;
-            p.pool->service(st.fx);
-            if (refuseLayout(st)) return {};
-            // A plug-in without audio, only notes (an arpeggiator; ADR-0068):
-            // it runs for the MIDI bus, the audio passes it, delayed by its
-            // latency. Oversampling has nothing to resample.
-            st.midiOnly = in.audioInputChannels() == 0 && in.audioOutputChannels() == 0 &&
-                          (in.acceptsNotes() || in.outputsNotes());
-            if (st.midiOnly) st.os = 1;
-            const auto os = static_cast<std::uint32_t>(st.os);
-            const bool keyChanged = in.sidechainActive() != (st.keyed && in.sidechainChannels());
-            // Failed as the pool recorded it, or quarantined by an executor
-            // since service() above (any time during this prepare: the fault
-            // is sticky, so each step reads it again): never reactivated,
-            // its latency the one remembered for its compensated dry.
-            const auto failed = [&] {
-                return p.pool->failure(st.fx) ||
-                       in.processFault() != host::Instance::ProcessFault::None;
-            };
-            if (in.active() && !failed() &&
-                (in.sampleRate() != p.rate * os || in.maxFrames() < block * os ||
-                 (keyChanged && !in.processing())))
-                in.deactivate();
-            if (!in.active() && !failed()) {
-                SUPPLE_TRY(in.setSidechainActive(st.keyed));
-                // A quarantine landing during activation refuses it: the
-                // stage passes through, as for a recorded failure.
-                if (auto activated = in.activate(p.rate * os, 1, p.block * os);
-                    !activated && !failed())
-                    return activated;
-            }
-            if (refuseLayout(st)) return {};  // the widths a plug-in settled on
-            st.keyChannels = std::min<std::uint32_t>(in.sidechainChannels(), 2);
-            st.instrument = in.audioInputChannels() == 0 && !st.midiOnly;
-            // One reading for the latency used and the latency remembered.
-            const bool faulted = failed();
-            if (faulted) {
-                st.latency = p.pool->rememberedLatency(st.fx);
-            } else if (os > 1) {
-                // The resamplers' round trip (an instrument's output only its
-                // downward half) plus the plug-in's own latency, at the high
-                // rate, padded to a whole number of plan samples.
-                st.osFilters.assign(4, {});
-                for (auto& f : st.osFilters) f.prepare(st.os);
-                const std::int64_t trip = st.osFilters[0].latency() * os;
-                const std::int64_t high = in.latency() + (st.instrument ? trip / 2 : trip);
-                const std::int64_t pad = (os - high % os) % os;
-                st.osPad.init(pad);
-                st.latency = (high + pad) / os;
-                for (int c = 0; c < 2; ++c) {
-                    zeroed(st.osIn[c], block * os);
-                    zeroed(st.osOut[c], block * os);
-                    zeroed(st.osKey[c], st.keyed ? block * os : 0);
-                }
-            } else {
-                st.latency = in.latency();
-            }
-            if (in.active() && !faulted)
-                p.pool->rememberLatency(st.fx, static_cast<std::uint32_t>(st.latency));
-        }
-        return {};
-    };
-    // One stage: its plug-in prepared, buffers sized.
-    auto prepareStage = [&](Stage& st) -> Status {
-        if (st.instance) SUPPLE_TRY(prepareInstance(st));
-        if (const auto* failure = p.pool->failure(st.fx))
-            p.warnings.push_back(st.fx.str() + ": " + failure->code + ": " + failure->message +
-                                 "; compensated pass-through; use fx.restart");
-        st.dry.init(st.latency);
-        st.out.init(block);
-        st.key.init(st.keyed ? block : 0);
-        if (st.instance && st.instance->acceptsNotes()) {
-            reservedVoices(st.voices, 4096);
-            reservedVoices(st.pendingVoices, 4096);
-        }
-        // A note-output plug-in's events feed the MIDI bus (ADR-0068).
-        sizedOutputs(st.outStorage,
-                     st.instance && st.instance->outputsNotes() ? kBusOutputEvents : 256);
-        st.outEvents.storage = st.outStorage;
-        return {};
-    };
     p.processedInputs.clear();
     for (Node& n : p.nodes) {
-        for (Stage& st : n.rackStages) SUPPLE_TRY(prepareStage(st));
-        for (Stage& st : n.inputChain) SUPPLE_TRY(prepareStage(st));
+        for (Stage& st : n.rackStages) SUPPLE_TRY(prepareStage(p, st));
+        for (Stage& st : n.inputChain) SUPPLE_TRY(prepareStage(p, st));
         n.inputLatency = layoutChain(n.inputChain, true, block);
         n.inputBuf.init(n.inputChain.empty() ? 0 : block);
-        if (!n.inputChain.empty() && !n.recordInputs.empty())
-            p.processedInputs.push_back(
-                {n.id, {n.inputBuf.l.data(), n.inputBuf.r.data()}, n.inputLatency});
-        for (TakeChain& tc : n.takeChains) {
-            int stageIndex = 0;
-            for (Stage& st : tc.chain) {
-                SUPPLE_TRY(prepareStage(st));
-                if (tc.noteTarget < 0 && st.instance && st.instance->acceptsNotes())
-                    tc.noteTarget = stageIndex;
-                ++stageIndex;
-            }
-            tc.latency = layoutChain(tc.chain, true, block);
-            tc.buf.init(block);
-        }
-        // Clip chains run the node's launch lead ahead, each delayed back by
-        // the rest (ADR-0097).
-        n.launchLead = 0;
-        for (const TakeChain& tc : n.takeChains)
-            if (tc.clipChain) n.launchLead = std::max(n.launchLead, tc.latency);
-        for (TakeChain& tc : n.takeChains)
-            if (tc.clipChain) {
-                tc.delay.init(static_cast<std::size_t>(n.launchLead - tc.latency));
-                tc.delayAt = 0;
-            }
-        int stageIndex = 0;
-        for (Stage& st : n.chain) {
-            SUPPLE_TRY(prepareStage(st));
-            if (n.noteTarget < 0 && st.instance && st.instance->acceptsNotes())
-                n.noteTarget = stageIndex;
-            if (n.midiBusOn && st.instance && st.instance->outputsNotes()) {
-                st.busPart = static_cast<int>(n.midiBusStages.size());
-                n.midiBusStages.push_back(stageIndex);
-            }
-            // Auxiliary outputs as far as the plug-in has them (ADR-0021).
-            const std::size_t auxOuts = st.instance ? st.instance->auxOutputChannels() : 0;
-            if (st.auxOutPin.size() > auxOuts) st.auxOutPin.resize(auxOuts);
-            while (!st.auxOutPin.empty() && st.auxOutPin.back() < 0) st.auxOutPin.pop_back();
-            st.auxOut.resize(st.auxOutPin.size());
-            for (auto& buffer : st.auxOut) zeroed(buffer, block);
-            st.auxOutPtr.clear();
-            for (auto& buffer : st.auxOut) st.auxOutPtr.push_back(buffer.data());
-            st.chanDelay.clear();
-            if (st.pinned || n.auxCount > 0) {
-                st.chanDelay.resize(static_cast<std::size_t>(2 + n.auxCount));
-                for (MonoDelay& d : st.chanDelay) d.init(st.latency);
-                st.pinBuf.init(block);
-            }
-            ++stageIndex;
-        }
+        SUPPLE_TRY(prepareTakeChains(p, n));
+        SUPPLE_TRY(prepareChain(p, n));
         n.latChain = n.freeze ? time::samplesAt(
                                     double(n.freeze->latencyFrames) / s.project->sampleRate, p.rate)
                               : layoutChain(n.chain, n.auxCount == 0, block);
         if (n.rack) prepareRackLatencies(n, s);
-        n.aux.resize(static_cast<std::size_t>(n.auxCount));
-        for (auto& buffer : n.aux) zeroed(buffer, block);
-        n.sum.init(block);
-        n.preFx.init(block);
+        sizeNodeBuffers(n, block);
+        if (!n.inputChain.empty() && !n.recordInputs.empty())
+            p.processedInputs.push_back(
+                {n.id, {n.inputBuf.l.data(), n.inputBuf.r.data()}, n.inputLatency});
         if (n.recordRack)
             p.processedInputs.push_back(
                 {n.id, {n.preFx.l.data(), n.preFx.r.data()}, n.inputLatency});
-        n.preFader.init(block);
-        n.post.init(block);
-        n.items.init(n.postItems ? block : 0);
-        n.mix.init(n.postItems ? block : 0);
-        if (!n.vcas.empty()) zeroed(n.auxPostGain, block);
-        if (n.postKeyed) n.postKey.init(block);
     }
     for (RecordTap& tap : p.recordTaps) tap.pulled.init(block);
     return okStatus();
@@ -789,9 +559,7 @@ void alignAutomation(Plan& p) {
         const std::int64_t at = n.timelineShift + n.latChain;
         // Items play at the input on channels, after the chain on masters.
         n.itemShift = n.postItems ? at : n.timelineShift;
-        for (Automation* a : {&n.autoVolume, &n.autoPan, &n.autoWidth, &n.autoPanLeft,
-                              &n.autoPanRight, &n.autoPanBoost, &n.autoMute})
-            a->shift(at);
+        n.eachCurve([&](Automation& a) { a.shift(at); });
         n.vcas.shift(at);
         for (std::size_t ei : n.in) {
             Edge& e = p.edges[ei];
@@ -801,10 +569,7 @@ void alignAutomation(Plan& p) {
                              ? (p.nodes[e.from].timelineShift + tapOffset(p.nodes[e.from], e.tap))
                              : n.timelineShift;
             if (e.stage >= 0) shift += n.chain[static_cast<std::size_t>(e.stage)].before;
-            for (Automation* a :
-                 {&e.autoVolume, &e.autoPan, &e.autoMute, &e.stripVolume, &e.stripWidth,
-                  &e.stripPanLeft, &e.stripPanRight, &e.stripPanBoost, &e.stripPan, &e.stripMute})
-                a->shift(shift);
+            e.eachCurve([&](Automation& a) { a.shift(shift); });
             e.vcas.shift(shift);
         }
         // A plugin's parameters: its input is the track's, delayed by the
