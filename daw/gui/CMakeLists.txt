@@ -189,6 +189,9 @@ add_library(gui-app STATIC
   app/midi_event_list.cpp
   app/midi_roll.cpp
   app/mixer.cpp
+  app/mixer_drag.cpp
+  app/mixer_strips.cpp
+  app/mixer_widgets.cpp
   app/mod_source.cpp
   app/modulation_status.cpp
   app/mouse_dialog.cpp
