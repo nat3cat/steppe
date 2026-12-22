@@ -18,6 +18,8 @@
 
 namespace supple::views {
 
+std::string meterText(const time::MeterChange& m);
+
 // A stored position in its timebase as seconds (Timebase::Time is already
 // seconds).
 inline double atSeconds(const time::TimeMap& tm, double pos, model::Timebase tb) {
@@ -71,12 +73,8 @@ class Ruler : public ui::Node {
             if (k.rect.contains(p)) return &k;
         return nullptr;
     }
-    // The beat under `x`, on the grid.
-    double gridBeat(float x) const {
-        const auto& tm = *view_.session().timeMap;
-        const double grid = view_.gestures().gridBeats();
-        return std::round(tm.beatAt(std::max(0.0, view_.timeAt(x))) / grid) * grid;
-    }
+    double snapBeat(double beat) const;
+    double gridBeat(float x) const;  // under `x`, on the grid
     // The key field: "Eb major" into key.set at `beat`.
     void keyField(double beat, const std::string& text, ui::Point at);
     // What a new key at `beat` starts from: the key holding there, else C major.
@@ -122,13 +120,30 @@ class Ruler : public ui::Node {
         Tempo,
         Meter
     };
-    bool isLoop() const {
-        return drag_ == Drag::LoopNew || drag_ == Drag::LoopMove || drag_ == Drag::LoopLeft ||
-               drag_ == Drag::LoopRight;
-    }
-    bool isRegion() const {
-        return drag_ == Drag::RegionMove || drag_ == Drag::RegionLeft || drag_ == Drag::RegionRight;
-    }
+    static bool isLoop(Drag d) { return d >= Drag::LoopNew && d <= Drag::LoopRight; }
+    static bool isRegion(Drag d) { return d >= Drag::RegionMove && d <= Drag::RegionRight; }
+    enum class Row { Loop, Punch, Tempo, Meter, Region, Chord, Marker };
+    Row rowAt(float y) const;
+    // The loop range (bars row) or the punch range (time row), in seconds.
+    struct Range {
+        double start = 0, end = 0;
+        bool enabled = false;
+    };
+    Range rangeOf(bool punch) const;
+    Drag rangeHit(float x, const Range& range) const;
+    // What has its flag, or its span, under `x`.
+    using Region = model::IdMap<model::Region>::Entry;
+    using Marker = model::IdMap<model::Marker>::Entry;
+    const time::TempoPoint* tempoAt(float x) const;
+    const time::MeterChange* meterAt(float x) const;
+    const Region* regionAt(float x) const;
+    const Marker* markerAt(float x) const;
+    void hold(Drag drag, double start, double end);
+    void press(const ui::PointerEvent& e);
+    bool pressNamed(const std::string& stem, model::Id id, const std::string& name,
+                    const ui::PointerEvent& e);
+    void dragTo(const ui::PointerEvent& e);
+    void drop(Drag held);
     double position(float x, bool free) const { return positionAt(view_.timeAt(x), free); }
     double positionAt(double seconds, bool free) const;
     bool execute(const std::string& command, json::Value args);
@@ -162,20 +177,20 @@ class Ruler : public ui::Node {
         auto args = json::Value::object({{"id", id.str()}});
         execute(stem + ".remove", std::move(args));
     }
+    void endChordAt(double beat);  // a "no chord" point
+    void captureScene(model::Id region);
+    // Tempo edits send the whole curve (tempo.set).
+    bool setTempo(const std::vector<time::TempoPoint>& points);
     bool removeTempo(double beat);
     bool setRamp(double beat, bool ramp);
-    bool tempo(double beat, double bpm);
-    // The tempo point whose flag is under `x` (the closest one), if any.
-    const time::TempoPoint* tempoAt(float x) const;
-    // The meter change whose flag is under `x`, if any.
-    const time::MeterChange* meterAtX(float x) const;
+    bool tempo(double beat, double bpm);  // a point there, or its BPM
     // The BPM field: a number into tempo() at `beat`.
     void bpmField(double beat, double bpm, ui::Point at);
     // The meter field: "3/4" into timesig.set at `bar`, prefilled with the
     // meter in effect there.
     void meterField(int bar, ui::Point at);
-    // The tempo point at `from` moved to `to`, keeping its BPM and shape: one
-    // tempo.set (a point already at `to` gives way).
+    // The point at `from` moved to `to`, with its BPM and shape. One already
+    // there gives way.
     bool moveTempo(double from, double to);
     // The map without the meter change being dragged: where its bar lines
     // fall is where the change can land.
@@ -191,16 +206,11 @@ class Ruler : public ui::Node {
     model::Timebase timebase_ = model::Timebase::Beats;
     double pressSeconds_ = 0;  // in time, not on screen: the view may move under the drag
     double originalStart_ = 0, originalEnd_ = 0, draftStart_ = 0, draftEnd_ = 0;
-    bool moved_ = false, loopEnabled_ = false;
-    bool punch_ = false;       // the range gesture edits the punch range (time row), not the loop
-    bool markerFree_ = false;  // a marker/region drag the mouse map frees from the grid
-    bool copy_ = false;        // a chord dragged with Alt: a copy lands, the chord stays
-    std::string copySymbol_;   // the chord being copied
-    std::string_view markerMods(unsigned mods) {
-        const std::string_view b = view_.gestures().mouse.behaviour("ruler.marker", mods);
-        markerFree_ = b == "move_free";
-        return b;
-    }
+    bool moved_ = false;
+    bool punch_ = false;      // the range gesture edits the punch range (time row), not the loop
+    bool free_ = false;       // the mouse map frees the drag from the grid (not a range's: Shift)
+    bool copy_ = false;       // a chord dragged with Alt: a copy lands, the chord stays
+    std::string copySymbol_;  // the chord being copied
 };
 
 }  // namespace supple::views

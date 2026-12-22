@@ -5,21 +5,14 @@
 #include <SDL3/SDL_keycode.h>
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
 
 #include "supple/model/context.h"
 #include "supple/ui/canvas.h"
-#include "supple/ui/popup.h"
 #include "supple/ui/root.h"
-#include "supple/ui/text_field.h"
 #include "supple/ui/theme.h"
 #include "supple/views/chord_field.h"
-#include "supple/views/launcher.h"
-#include "supple/views/modulation_words.h"
-#include "supple/views/object_name.h"
 
 namespace supple::views {
 namespace {
@@ -51,10 +44,6 @@ std::string formatBpm(double bpm) {
     return buf;
 }
 
-std::string meterText(const time::MeterChange& m) {
-    return std::to_string(m.numerator) + "/" + std::to_string(m.denominator);
-}
-
 ui::Color parseColor(const std::string& text, ui::Color fallback) {
     return ui::parseColor(text).value_or(fallback);
 }
@@ -70,18 +59,11 @@ double timeStepFor(const ui::Canvas& c, double pps, float fontSize) {
     return steps[sizeof(steps) / sizeof(steps[0]) - 1];
 }
 
-// The next free "Region n" or "Marker n".
-template <typename Map>
-std::string nextName(const Map& map, const std::string& stem) {
-    for (std::size_t n = map.size() + 1;; ++n) {
-        const std::string name = stem + " " + std::to_string(n);
-        bool taken = false;
-        for (const auto& entry : map) taken = taken || entry.value->name == name;
-        if (!taken) return name;
-    }
-}
-
 }  // namespace
+
+std::string meterText(const time::MeterChange& m) {
+    return std::to_string(m.numerator) + "/" + std::to_string(m.denominator);
+}
 
 void Ruler::addRegion() {
     if (view_.loopEnd() <= view_.loopStart()) return;
@@ -92,35 +74,23 @@ void Ruler::addRegion() {
 
 ui::Cursor Ruler::cursorAt(ui::Point p) const {
     switch (drag_) {
+        case Drag::None:
+            break;
         case Drag::LoopLeft:
         case Drag::LoopRight:
         case Drag::RegionLeft:
         case Drag::RegionRight:
             return ui::Cursor::ResizeHorizontal;
-        case Drag::LoopMove:
-        case Drag::RegionMove:
-        case Drag::Marker:
-        case Drag::Chord:
-        case Drag::Key:
-        case Drag::Tempo:
-        case Drag::Meter:
-            return moved_ ? ui::Cursor::Move : ui::Cursor::Arrow;
         case Drag::LoopNew:
             return ui::Cursor::Arrow;
-        case Drag::None:
-            break;
+        default:
+            return moved_ ? ui::Cursor::Move : ui::Cursor::Arrow;
     }
-    const RulerRows& rows = view_.rulerRows();
-    const float y = p.y - bounds().y;
-    if (y < 0 || y >= rows.tempoTop()) return ui::Cursor::Arrow;
-    const bool punch = y >= rows.beat;
-    const double start = punch ? view_.punchStart() : view_.loopStart();
-    const double end = punch ? view_.punchEnd() : view_.loopEnd();
-    if (end <= start) return ui::Cursor::Arrow;
-    return std::abs(p.x - view_.xAt(start)) <= kRangeEdge ||
-                   std::abs(p.x - view_.xAt(end)) <= kRangeEdge
-               ? ui::Cursor::ResizeHorizontal
-               : ui::Cursor::Arrow;
+    const Row row = rowAt(p.y);
+    if (p.y < bounds().y || (row != Row::Loop && row != Row::Punch)) return ui::Cursor::Arrow;
+    const Drag end = rangeHit(p.x, rangeOf(row == Row::Punch));
+    return end == Drag::LoopLeft || end == Drag::LoopRight ? ui::Cursor::ResizeHorizontal
+                                                           : ui::Cursor::Arrow;
 }
 
 bool Ruler::onKey(const ui::KeyEvent& e) {
@@ -163,7 +133,7 @@ void Ruler::paint(ui::Canvas& c) {
     const double t0 = view_.timeAt(x0), t1 = view_.timeAt(x1);
 
     // The loop range shades the whole ruler, with a bar along the top.
-    const bool loopDrag = isLoop();
+    const bool loopDrag = isLoop(drag_);
     const bool loopGhost = loopDrag && !punch_ && moved_;
     const double loopStart = loopGhost ? tm.secondsAt(draftStart_) : view_.loopStart();
     const double loopEnd = loopGhost ? tm.secondsAt(draftEnd_) : view_.loopEnd();
@@ -304,7 +274,7 @@ void Ruler::paint(ui::Canvas& c) {
     // Regions on their own row, markers below it.
     for (const auto& e : s.regions) {
         const model::Region& rg = *e.value;
-        const bool ghost = isRegion() && moved_ && id_ == e.id;
+        const bool ghost = isRegion(drag_) && moved_ && id_ == e.id;
         const double a = atSeconds(tm, ghost ? draftStart_ : rg.start, rg.timebase);
         const double b = atSeconds(tm, ghost ? draftEnd_ : rg.end, rg.timebase);
         const float rx0 = std::max(x0, view_.xAt(a)), rx1 = std::min(x1, view_.xAt(b));
@@ -397,34 +367,6 @@ void Ruler::paintKeyGhost(ui::Canvas& c, const ui::Rect& tempoRow) {
            t.color("focus"), ui::kLeft | ui::kMiddle);
 }
 
-void Ruler::keyField(double beat, const std::string& text, ui::Point at) {
-    if (!root()) return;
-    ui::openTextPrompt(
-        *root(),
-        {.id = "ruler-key",
-         .text = text,
-         .anchor = {at.x, at.y, 1, 1},
-         .submit = [this, beat](const std::string& typed) {
-             const auto parts = splitKeyText(typed);
-             if (!parts) {
-                 if (callbacks.onError)
-                     callbacks.onError(Error("key.text", "'" + typed + "' is not a key", "",
-                                             "a tonic and a scale: Eb major, F# dorian"));
-                 return false;
-             }
-             return execute("key.set",
-                            json::Value::object(
-                                {{"at", beat}, {"tonic", parts->first}, {"scale", parts->second}}));
-         }});
-}
-
-std::string Ruler::keyTextAt(double beat) const {
-    const model::Session& s = view_.session();
-    if (const auto id = model::keyPointAt(s, beat))
-        if (const model::ContextPoint* p = s.context.find(*id)) return model::keyWords(*p);
-    return "C major";
-}
-
 void Ruler::paintChords(ui::Canvas& c, const ui::Rect& row) {
     chordCells.clear();
     const ui::Theme& t = c.theme();
@@ -493,324 +435,32 @@ void Ruler::paintChords(ui::Canvas& c, const ui::Rect& row) {
     }
 }
 
-void Ruler::chordField(double beat, ui::Point at) {
-    if (!root()) return;
-    openChordField(*root(),
-                   {[this]() -> const model::Session& { return view_.session(); },
-                    [this](const std::string& command, json::Value args) {
-                        return execute(command, std::move(args));
-                    },
-                    [this](double b) { return view_.xAt(view_.session().timeMap->secondsAt(b)); }},
-                   beat, at);
-}
-
-double Ruler::positionAt(double seconds, bool free) const {
-    const auto& tm = *view_.session().timeMap;
-    double beat = tm.beatAt(std::max(0.0, seconds));
-    if (!free) {
-        const double grid = view_.gestures().gridBeats();
-        beat = std::round(beat / grid) * grid;
-    }
-    return timebase_ == model::Timebase::Time ? tm.secondsAt(beat) : beat;
-}
-
-bool Ruler::execute(const std::string& command, json::Value args) {
-    if (!callbacks.run) return false;
-    auto result = callbacks.run(command, std::move(args));
-    if (!result && callbacks.onError) callbacks.onError(result.error());
-    return static_cast<bool>(result);
-}
-
-bool Ruler::contextMenu(ui::Point at) {
-    if (!root()) return true;
-    const auto& s = view_.session();
-    const auto& tm = *s.timeMap;
-    const float y = at.y - bounds().y;
-    std::vector<ui::MenuItem> items;
-    auto add = [&](std::string label, std::function<void()> run, bool allowed = true) {
-        ui::MenuItem m;
-        m.label = std::move(label);
-        m.run = std::move(run);
-        m.enabled = allowed;
-        items.push_back(std::move(m));
-    };
+Ruler::Row Ruler::rowAt(float y) const {
     const RulerRows& rows = view_.rulerRows();
-    const float tempoTop = rows.tempoTop();
-    // What the creation rows leave out: one the item's own row already
-    // offers (Change key… on a key flag, Edit chord… on a chord's name).
-    // On a chord's name a key change starts at its beat; inside a chord's
-    // cell, the chord can end where the pointer is (No chord from here).
-    bool onKey = false, onChord = false, onTempo = false, onMeter = false;
-    std::optional<double> keyBeat, unchordAt;
-    // The loop (bars) and punch (time) rows.
-    if (y < tempoTop) {
-        const double ls = view_.loopStart(), le = view_.loopEnd();
-        const double ps = view_.punchStart(), pe = view_.punchEnd();
-        add(
-            view_.loopEnabled() ? "Loop off" : "Loop on",
-            [this, on = !view_.loopEnabled()] { setRange(false, std::nullopt, on); }, le > ls);
-        add(
-            view_.punchEnabled() ? "Punch off" : "Punch on",
-            [this, on = !view_.punchEnabled()] { setRange(true, std::nullopt, on); }, pe > ps);
-        add(
-            "Punch range = loop range", [this, ls, le] { setRange(true, std::pair{ls, le}, true); },
-            le > ls);
-        add(
-            "Loop range = punch range",
-            [this, ps, pe] { setRange(false, std::pair{ps, pe}, view_.loopEnabled()); }, pe > ps);
-        add("Delete loop", [this] { clearRange(false); }, le > ls);
-        add("Delete punch", [this] { clearRange(true); }, pe > ps);
-        add(
-            "Delete loop and punch",
-            [this] {
-                clearRange(false);
-                clearRange(true);
-            },
-            le > ls || pe > ps);
-    }
-    if (y >= tempoTop && y < tempoTop + rows.tempo / 2.0f) {
-        if (const time::TempoPoint* hit = tempoAt(at.x)) {
-            onTempo = true;
-            add("Edit tempo\u2026",
-                [this, beat = hit->beat, bpm = hit->bpm, at] { bpmField(beat, bpm, at); });
-            add(
-                "Delete tempo change", [this, beat = hit->beat] { removeTempo(beat); },
-                hit->beat > 0);
-        }
-    } else if (y >= tempoTop && y < tempoTop + rows.tempo) {
-        // The meter half: a key change's flag, else a meter change's; and a
-        // key change can start at the beat under the pointer.
-        const KeyFlag* key = keyFlagAt(at);
-        onKey = key != nullptr;
-        if (key) {
-            add("Change key\u2026",
-                [this, beat = key->beat, text = key->text, at] { keyField(beat, text, at); });
-            add("Delete key change", [this, beat = key->beat] {
-                auto args = json::Value::object({{"at", beat}});
-                execute("key.remove", std::move(args));
-            });
-        }
-        if (const time::MeterChange* m = key ? nullptr : meterAtX(at.x)) {
-            onMeter = true;
-            add("Edit meter\u2026", [this, bar = m->bar, at] { meterField(bar, at); });
-            add(
-                "Delete meter change",
-                [this, bar = m->bar] {
-                    auto args = json::Value::object({{"bar", static_cast<std::int64_t>(bar)}});
-                    execute("timesig.remove", std::move(args));
-                },
-                m->bar > 1);
-        }
-    } else if (y >= rows.chordTop() && y < rows.markerTop()) {
-        // The chord row: the chord under the pointer (its cell runs to the
-        // next chord point); inside a cell, away from its name, it can
-        // end there (a "no chord" point).
-        const ChordCell* hit = nullptr;
-        for (const ChordCell& cell : chordCells)
-            if (cell.label.x <= at.x) hit = &cell;
-        if (hit && hit->label.contains(at)) {
-            onChord = true;
-            keyBeat = hit->beat;
-            add("Edit chord\u2026", [this, beat = hit->beat, at] { chordField(beat, at); });
-            add("Delete chord", [this, beat = hit->beat] {
-                auto args = json::Value::object({{"at", beat}});
-                execute("chord.remove", std::move(args));
-            });
-        } else if (hit && !hit->symbol.empty()) {
-            unchordAt = gridBeat(at.x);
-        }
-    } else if (y >= rows.regionTop() && y < rows.chordTop()) {
-        for (const auto& entry : s.regions) {
-            const auto& rg = *entry.value;
-            const float left = view_.xAt(atSeconds(tm, rg.start, rg.timebase));
-            const float right = view_.xAt(atSeconds(tm, rg.end, rg.timebase));
-            if (at.x < left - 5 || at.x > right + 5) continue;
-            add("Rename region\u2026",
-                [this, id = entry.id, name = rg.name, at] { rename("region", id, name, at); });
-            add("Delete region", [this, id = entry.id] { remove("region", id); });
-            // A section's items as a new launcher scene (scene.capture);
-            // a refusal names what is in the way.
-            if (rg.section)
-                add("Capture as scene", [this, id = entry.id] {
-                    auto args = json::Value::object({{"region", id.str()}});
-                    if (!callbacks.run) return;
-                    // Its refusal names what is in the way, as the pane's do;
-                    // a route the capture cannot copy is a note (ADR-0096 M5).
-                    const model::Session before = view_.session();
-                    auto r = callbacks.run("scene.capture", std::move(args));
-                    if (!r && callbacks.onError)
-                        callbacks.onError(objectNames(
-                            before, modulationRefusal(before, "scene.capture", r.error())));
-                    if (r)
-                        if (const auto& notice = view_.launcherCallbacks().onNotice)
-                            if (const std::string mod = modulationNote(before, "scene.capture", *r);
-                                !mod.empty())
-                                notice(mod);
-                });
-            break;
-        }
-    } else if (y >= rows.markerTop()) {
-        std::optional<model::Id> hit;
-        std::string name;
-        float distance = 1e9f;
-        for (const auto& entry : s.markers) {
-            const auto& mk = *entry.value;
-            const float x = view_.xAt(atSeconds(tm, mk.pos, mk.timebase));
-            const float d = std::abs(at.x - x);
-            if (at.x >= x - 5 && at.x <= x + 98 && d < distance) {
-                hit = entry.id;
-                name = mk.name;
-                distance = d;
-            }
-        }
-        if (hit) {
-            add("Rename marker\u2026",
-                [this, id = *hit, name, at] { rename("marker", id, name, at); });
-            add("Delete marker", [this, id = *hit] { remove("marker", id); });
-        }
-    }
-    if (y >= tempoTop) {
-        if (!items.empty()) items.push_back(ui::MenuItem::divider());
-        const double beat = gridBeat(at.x);
-        if (!onChord) add("Add chord here\u2026", [this, beat, at] { chordField(beat, at); });
-        if (unchordAt)
-            add("No chord from here", [this, beat = *unchordAt] {
-                auto args = json::Value::object({{"at", beat}, {"symbol", ""}});
-                execute("chord.set", std::move(args));
-            });
-        if (!onKey)
-            add("Key change here\u2026",
-                [this, beat = keyBeat.value_or(beat), at] { keyField(beat, keyTextAt(beat), at); });
-        if (!onTempo)
-            add("Tempo change here\u2026",
-                [this, beat, at] { bpmField(beat, view_.session().timeMap->bpmAt(beat), at); });
-        if (!onMeter)
-            add("Meter change here\u2026",
-                [this, bar = tm.barBeat(tm.beatAt(std::max(0.0, view_.timeAt(at.x)))).bar, at] {
-                    meterField(bar, at);
-                });
-        add("Add region here\u2026", [this, x = at.x, at] { regionField(x, at); });
-        add("Add marker here\u2026", [this, beat, at] { markerField(beat, at); });
-    }
-    if (items.empty()) return true;
-    ui::openMenu(*this, "ruler.menu", std::move(items), {at.x, at.y, 1, 1});
-    return true;
+    y -= bounds().y;
+    if (y < rows.beat) return Row::Loop;
+    if (y < rows.tempoTop()) return Row::Punch;
+    if (y < rows.tempoTop() + rows.tempo / 2.0f) return Row::Tempo;
+    if (y < rows.regionTop()) return Row::Meter;
+    if (y < rows.chordTop()) return Row::Region;
+    if (y < rows.markerTop()) return Row::Chord;
+    return Row::Marker;
 }
 
-void Ruler::nameField(const std::string& id, std::string name, ui::Point at,
-                      std::function<bool(const std::string&)> submit) {
-    if (!root()) return;
-    ui::openTextPrompt(*root(), {.id = id,
-                                 .text = std::move(name),
-                                 .anchor = {at.x, at.y, 1, 1},
-                                 .width = 240,
-                                 .submit = std::move(submit)});
+Ruler::Range Ruler::rangeOf(bool punch) const {
+    if (punch) return {view_.punchStart(), view_.punchEnd(), view_.punchEnabled()};
+    return {view_.loopStart(), view_.loopEnd(), view_.loopEnabled()};
 }
 
-void Ruler::markerField(double beat, ui::Point at) {
-    nameField("ruler-marker-name", nextName(view_.session().markers, "Marker"), at,
-              [this, beat](const std::string& name) {
-                  auto args = json::Value::object({{"pos", beat}});
-                  if (!name.empty()) args["name"] = name;
-                  return execute("marker.add", std::move(args));
-              });
+Ruler::Drag Ruler::rangeHit(float x, const Range& range) const {
+    if (range.end <= range.start) return Drag::LoopNew;
+    const float left = view_.xAt(range.start), right = view_.xAt(range.end);
+    if (std::abs(x - left) <= kRangeEdge) return Drag::LoopLeft;
+    if (std::abs(x - right) <= kRangeEdge) return Drag::LoopRight;
+    return x > left && x < right ? Drag::LoopMove : Drag::LoopNew;
 }
 
-void Ruler::regionField(float x, ui::Point at) {
-    const auto& tm = *view_.session().timeMap;
-    const double seconds = std::max(0.0, view_.timeAt(x));
-    double start = 0, end = 0;
-    if (view_.loopEnd() > view_.loopStart() && seconds >= view_.loopStart() &&
-        seconds < view_.loopEnd()) {
-        start = tm.beatAt(view_.loopStart());
-        end = tm.beatAt(view_.loopEnd());
-    } else {
-        const int bar = tm.barBeat(tm.beatAt(seconds)).bar;
-        start = tm.beatOfBar(bar);
-        end = tm.beatOfBar(bar + kNewRegionBars);
-    }
-    nameField("ruler-region-name", nextName(view_.session().regions, "Region"), at,
-              [this, start, end](const std::string& name) {
-                  auto args = json::Value::object({{"start", start}, {"end", end}});
-                  if (!name.empty()) args["name"] = name;
-                  return execute("region.add", std::move(args));
-              });
-}
-
-void Ruler::setRange(bool punch, std::optional<std::pair<double, double>> range, bool on) {
-    json::Value args = json::Value::object();
-    if (range) {
-        args["start_seconds"] = range->first;
-        args["end_seconds"] = range->second;
-    }
-    args["enabled"] = on;
-    if (!execute(punch ? "transport.punch" : "transport.loop", std::move(args))) return;
-    const double start = range ? range->first : punch ? view_.punchStart() : view_.loopStart();
-    const double end = range ? range->second : punch ? view_.punchEnd() : view_.loopEnd();
-    if (punch)
-        view_.setPunchRange(start, end, on);
-    else
-        view_.setLoopRange(start, end, on);
-}
-
-void Ruler::clearRange(bool punch) {
-    auto args = json::Value::object({{"clear", true}});
-    if (!execute(punch ? "transport.punch" : "transport.loop", std::move(args))) return;
-    if (punch)
-        view_.setPunchRange(0, 0, false);
-    else
-        view_.setLoopRange(0, 0, false);
-}
-
-bool Ruler::removeTempo(double beat) {
-    json::Value points = json::Value::array();
-    for (const auto& p : view_.session().timeMap->tempo()) {
-        if (p.beat == beat) continue;
-        points.push_back(json::Value::object(
-            {{"beat", p.beat}, {"bpm", p.bpm}, {"ramp", p.shape == time::TempoShape::Ramp}}));
-    }
-    auto args = json::Value::object({{"points", std::move(points)}});
-    return execute("tempo.set", std::move(args));
-}
-
-bool Ruler::setRamp(double beat, bool ramp) {
-    json::Value points = json::Value::array();
-    for (const auto& p : view_.session().timeMap->tempo()) {
-        points.push_back(json::Value::object(
-            {{"beat", p.beat},
-             {"bpm", p.bpm},
-             {"ramp", p.beat == beat ? ramp : p.shape == time::TempoShape::Ramp}}));
-    }
-    auto args = json::Value::object({{"points", std::move(points)}});
-    return execute("tempo.set", std::move(args));
-}
-
-bool Ruler::tempo(double beat, double bpm) {
-    // Inserting into a ramp splits it without changing its trajectory.
-    bool ramp = false;
-    for (const auto& p : view_.session().timeMap->tempo()) {
-        if (p.beat > beat) break;
-        ramp = p.shape == time::TempoShape::Ramp;
-    }
-    json::Value points = json::Value::array();
-    bool inserted = false;
-    for (const auto& p : view_.session().timeMap->tempo()) {
-        if (!inserted && p.beat >= beat) {
-            auto point = json::Value::object({{"beat", beat}, {"bpm", bpm}, {"ramp", ramp}});
-            points.push_back(std::move(point));
-            inserted = true;
-        }
-        if (p.beat == beat) continue;
-        points.push_back(json::Value::object(
-            {{"beat", p.beat}, {"bpm", p.bpm}, {"ramp", p.shape == time::TempoShape::Ramp}}));
-    }
-    if (!inserted) {
-        points.push_back(json::Value::object({{"beat", beat}, {"bpm", bpm}, {"ramp", ramp}}));
-    }
-    auto args = json::Value::object({{"points", std::move(points)}});
-    return execute("tempo.set", std::move(args));
-}
-
+// The closest flag's: labels overlap where changes crowd.
 const time::TempoPoint* Ruler::tempoAt(float x) const {
     const auto& tm = *view_.session().timeMap;
     const time::TempoPoint* hit = nullptr;
@@ -826,7 +476,7 @@ const time::TempoPoint* Ruler::tempoAt(float x) const {
     return hit;
 }
 
-const time::MeterChange* Ruler::meterAtX(float x) const {
+const time::MeterChange* Ruler::meterAt(float x) const {
     const auto& tm = *view_.session().timeMap;
     for (const time::MeterChange& m : tm.meter()) {
         const float mx = view_.xAt(tm.secondsAt(tm.beatOfBar(m.bar)));
@@ -835,62 +485,46 @@ const time::MeterChange* Ruler::meterAtX(float x) const {
     return nullptr;
 }
 
-void Ruler::bpmField(double beat, double bpm, ui::Point at) {
-    if (!root()) return;
-    auto submit = [this, beat](const std::string& text) {
-        char* end = nullptr;
-        const double typed = std::strtod(text.c_str(), &end);
-        while (end && std::isspace(static_cast<unsigned char>(*end))) ++end;
-        if (end == text.c_str() || (end && *end) || !std::isfinite(typed) || typed < 1 ||
-            typed > 1000) {
-            if (callbacks.onError)
-                callbacks.onError(
-                    Error("tempo.bpm", "BPM must be between 1 and 1000", "/bpm", "enter a number"));
-            return false;
-        }
-        return tempo(beat, typed);
-    };
-    ui::openTextPrompt(*root(), {.id = "ruler-bpm",
-                                 .text = json::formatDouble(bpm),
-                                 .anchor = {at.x, at.y, 1, 1},
-                                 .width = 140,
-                                 .submit = std::move(submit)});
-}
-
-void Ruler::meterField(int bar, ui::Point at) {
-    if (!root()) return;
-    const time::MeterChange now = view_.session().timeMap->meterAt(bar);
-    auto submit = [this, bar](const std::string& text) {
-        return execute("timesig.set", json::Value::object({{"bar", static_cast<std::int64_t>(bar)},
-                                                           {"meter", text}}));
-    };
-    ui::openTextPrompt(*root(), {.id = "ruler-meter",
-                                 .text = meterText(now),
-                                 .anchor = {at.x, at.y, 1, 1},
-                                 .width = 100,
-                                 .submit = std::move(submit)});
-}
-
-bool Ruler::moveTempo(double from, double to) {
-    const auto& points = view_.session().timeMap->tempo();
-    const auto moved = std::find_if(points.begin(), points.end(),
-                                    [from](const time::TempoPoint& p) { return p.beat == from; });
-    if (moved == points.end() || from <= 0 || to <= 0 || from == to) return false;
-    std::vector<time::TempoPoint> next;
-    for (const auto& p : points)
-        if (p.beat != from && p.beat != to) next.push_back(p);
-    time::TempoPoint placed = *moved;
-    placed.beat = to;
-    next.insert(std::upper_bound(next.begin(), next.end(), to,
-                                 [](double b, const time::TempoPoint& p) { return b < p.beat; }),
-                placed);
-    json::Value list = json::Value::array();
-    for (const auto& p : next) {
-        list.push_back(json::Value::object(
-            {{"beat", p.beat}, {"bpm", p.bpm}, {"ramp", p.shape == time::TempoShape::Ramp}}));
+const Ruler::Region* Ruler::regionAt(float x) const {
+    const model::Session& s = view_.session();
+    for (const auto& entry : s.regions) {
+        const model::Region& rg = *entry.value;
+        if (x >= view_.xAt(atSeconds(*s.timeMap, rg.start, rg.timebase)) - 5 &&
+            x <= view_.xAt(atSeconds(*s.timeMap, rg.end, rg.timebase)) + 5)
+            return &entry;
     }
-    auto args = json::Value::object({{"points", std::move(list)}});
-    return execute("tempo.set", std::move(args));
+    return nullptr;
+}
+
+const Ruler::Marker* Ruler::markerAt(float x) const {
+    const model::Session& s = view_.session();
+    const Marker* hit = nullptr;
+    float distance = 1e9f;
+    for (const auto& entry : s.markers) {
+        const float mx = view_.xAt(atSeconds(*s.timeMap, entry.value->pos, entry.value->timebase));
+        const float d = std::abs(x - mx);
+        if (x >= mx - 5 && x <= mx + 98 && d < distance) {
+            hit = &entry;
+            distance = d;
+        }
+    }
+    return hit;
+}
+
+double Ruler::snapBeat(double beat) const {
+    const double grid = view_.gestures().gridBeats();
+    return std::round(beat / grid) * grid;
+}
+
+double Ruler::gridBeat(float x) const {
+    return snapBeat(view_.session().timeMap->beatAt(std::max(0.0, view_.timeAt(x))));
+}
+
+double Ruler::positionAt(double seconds, bool free) const {
+    const auto& tm = *view_.session().timeMap;
+    double beat = tm.beatAt(std::max(0.0, seconds));
+    if (!free) beat = snapBeat(beat);
+    return timebase_ == model::Timebase::Time ? tm.secondsAt(beat) : beat;
 }
 
 time::TimeMap Ruler::meterRest() const {
@@ -910,283 +544,231 @@ int Ruler::meterBarAt(float x) const {
     return std::max(2, bar);
 }
 
-bool Ruler::moveMeter(int from, int to) {
-    const auto& tm = *view_.session().timeMap;
-    const auto& meters = tm.meter();
-    const auto moved = std::find_if(meters.begin(), meters.end(),
-                                    [from](const time::MeterChange& m) { return m.bar == from; });
-    if (moved == meters.end() || from <= 1 || to <= 1 || from == to) return false;
-    json::Value remove = json::Value::object();
-    remove["command"] = "timesig.remove";
-    remove["args"] = json::Value::object();
-    remove["args"]["bar"] = static_cast<std::int64_t>(from);
-    json::Value set = json::Value::object();
-    set["command"] = "timesig.set";
-    set["args"] = json::Value::object();
-    set["args"]["bar"] = static_cast<std::int64_t>(to);
-    set["args"]["meter"] = meterText(*moved);
-    json::Value steps = json::Value::array();
-    steps.push_back(std::move(remove));
-    steps.push_back(std::move(set));
-    auto args = json::Value::object({{"label", "Move meter change"}, {"steps", std::move(steps)}});
-    return execute("batch", std::move(args));
+bool Ruler::handle(const ui::PointerEvent& e) {
+    using T = ui::PointerEvent::Type;
+    switch (e.type) {
+        case T::Cancel:
+            drag_ = Drag::None;
+            moved_ = false;
+            invalidate();
+            return true;
+        case T::Down:
+            if (!bounds().contains(e.pos)) return false;
+            if (e.button == 3) return contextMenu(e.pos);
+            if (e.button != 1) return false;
+            press(e);
+            return true;
+        case T::Move:
+        case T::Up:
+            if (drag_ == Drag::None) return false;
+            moved_ = moved_ || std::abs(e.pos.x - view_.xAt(pressSeconds_)) >= 3;
+            if (moved_) dragTo(e);
+            if (e.type == T::Up) {
+                const Drag held = std::exchange(drag_, Drag::None);
+                drop(held);
+            }
+            invalidate();
+            return true;
+        default:
+            return false;
+    }
 }
 
-bool Ruler::handle(const ui::PointerEvent& e) {
-    if (e.type == ui::PointerEvent::Type::Cancel) {
-        drag_ = Drag::None;
-        moved_ = false;
-        invalidate();
-        return true;
-    }
-    if (e.type == ui::PointerEvent::Type::Wheel) return false;
-    if (e.type == ui::PointerEvent::Type::Down && e.button == 3 && bounds().contains(e.pos))
-        return contextMenu(e.pos);
-    if (e.type == ui::PointerEvent::Type::Down) {
-        if (e.button != 1 || !bounds().contains(e.pos)) return false;
-        pressSeconds_ = view_.timeAt(e.pos.x);
-        moved_ = false;
-        drag_ = Drag::None;
-        timebase_ = model::Timebase::Beats;
-        const auto& s = view_.session();
-        const auto& tm = *s.timeMap;
-        const float y = e.pos.y - bounds().y;
-        const RulerRows& rows = view_.rulerRows();
-        const bool free = (e.mods & ui::kShift) != 0;
-        punch_ = false;
-        (void)markerMods(e.mods);  // a marker or region press drags by these modifiers
-        if (y < rows.tempoTop()) {
-            // The bars row sets the loop range, the time row the punch range.
-            punch_ = y >= rows.beat;
-            const double rangeStart = punch_ ? view_.punchStart() : view_.loopStart();
-            const double rangeEnd = punch_ ? view_.punchEnd() : view_.loopEnd();
-            originalStart_ = tm.beatAt(rangeStart);
-            originalEnd_ = tm.beatAt(rangeEnd);
-            loopEnabled_ = punch_ ? view_.punchEnabled() : view_.loopEnabled();
-            const float left = view_.xAt(rangeStart), right = view_.xAt(rangeEnd);
-            drag_ = Drag::LoopNew;
-            if (originalEnd_ > originalStart_) {
-                if (std::abs(e.pos.x - left) <= kRangeEdge)
-                    drag_ = Drag::LoopLeft;
-                else if (std::abs(e.pos.x - right) <= kRangeEdge)
-                    drag_ = Drag::LoopRight;
-                else if (e.pos.x > left && e.pos.x < right)
-                    drag_ = Drag::LoopMove;
+void Ruler::hold(Drag drag, double start, double end) {
+    drag_ = drag;
+    originalStart_ = draftStart_ = start;
+    originalEnd_ = draftEnd_ = end;
+}
+
+// What a press takes hold of, and what a double-click or a modifier does at
+// once. New changes start from the menu.
+void Ruler::press(const ui::PointerEvent& e) {
+    pressSeconds_ = view_.timeAt(e.pos.x);
+    moved_ = false;
+    drag_ = Drag::None;
+    timebase_ = model::Timebase::Beats;
+    const bool once = e.clicks == 1, twice = e.clicks == 2;
+    const MouseMap& mouse = view_.gestures().mouse;
+    free_ = mouse.behaviour("ruler.marker", e.mods) == "move_free";
+    switch (rowAt(e.pos.y)) {
+        case Row::Loop:
+        case Row::Punch: {
+            punch_ = rowAt(e.pos.y) == Row::Punch;
+            const Range range = rangeOf(punch_);
+            const Drag drag = rangeHit(e.pos.x, range);
+            const auto& tm = *view_.session().timeMap;
+            if (drag == Drag::LoopNew) {
+                const double at = position(e.pos.x, (e.mods & ui::kShift) != 0);
+                hold(drag, at, at);
+            } else {
+                hold(drag, tm.beatAt(range.start), tm.beatAt(range.end));
             }
-            if (drag_ == Drag::LoopNew) originalStart_ = originalEnd_ = position(e.pos.x, free);
-        } else if (y < rows.regionTop() && y >= rows.tempoTop() + rows.tempo / 2.0f &&
-                   e.clicks == 1 && keyFlagAt(e.pos)) {
-            // A key change's flag drags it to another beat (key.set {to}).
-            originalStart_ = originalEnd_ = keyFlagAt(e.pos)->beat;
-            drag_ = Drag::Key;
-        } else if (y < rows.regionTop() && y >= rows.tempoTop() + rows.tempo / 2.0f) {
-            // The meter half: a double-click edits the key change or the meter
-            // change under the pointer; a drag moves a meter change after bar
-            // 1's to another bar. New ones start from the menu.
-            const time::MeterChange* meter = meterAtX(e.pos.x);
-            if (e.clicks == 1) {
-                if (meter && meter->bar > 1) {
-                    originalStart_ = originalEnd_ = meter->bar;
-                    drag_ = Drag::Meter;
-                }
-            } else if (e.clicks == 2) {
-                if (const KeyFlag* key = keyFlagAt(e.pos))
-                    keyField(key->beat, key->text, e.pos);
-                else if (meter)
-                    meterField(meter->bar, e.pos);
-                return true;
-            }
-        } else if (y < rows.regionTop()) {
-            // The tempo half: a double-click edits the point under the
-            // pointer, Alt+click toggles its ramp, a drag moves one after the
-            // first to another beat. New ones start from the menu.
+            return;
+        }
+        case Row::Tempo: {
             const time::TempoPoint* hit = tempoAt(e.pos.x);
-            if (e.clicks == 1 &&
-                view_.gestures().mouse.behaviour("ruler.tempo", e.mods) == "toggle_ramp") {
-                if (hit) setRamp(hit->beat, hit->shape != time::TempoShape::Ramp);
-                return true;
-            }
-            if (e.clicks == 2) {
-                if (hit) bpmField(hit->beat, hit->bpm, e.pos);
-                return true;
-            }
-            if (e.clicks == 1 && hit && hit->beat > 0) {
-                originalStart_ = originalEnd_ = hit->beat;
-                drag_ = Drag::Tempo;
-            }
-        } else if (y >= rows.chordTop() && y < rows.markerTop()) {
-            // A chord's cell or a no-chord tick: a drag moves it (Alt: a copy);
-            // a double-click inside a chord past its start ends it there (No
-            // chord from here). Chords start, and are edited, from the menu.
-            if (const ChordCell* cell = chordAt(e.pos)) {
-                if (e.clicks == 2) {
-                    const double beat = gridBeat(e.pos.x);
-                    if (!cell->symbol.empty() && beat > cell->beat && beat < cell->end) {
-                        auto args = json::Value::object({{"at", beat}, {"symbol", ""}});
-                        execute("chord.set", std::move(args));
-                    }
-                    return true;
-                }
-                originalStart_ = originalEnd_ = cell->beat;
-                drag_ = Drag::Chord;
+            if (!hit) return;
+            if (once && mouse.behaviour("ruler.tempo", e.mods) == "toggle_ramp")
+                setRamp(hit->beat, hit->shape != time::TempoShape::Ramp);
+            else if (twice)
+                bpmField(hit->beat, hit->bpm, e.pos);
+            else if (once && hit->beat > 0)  // the first stays
+                hold(Drag::Tempo, hit->beat, hit->beat);
+            return;
+        }
+        case Row::Meter: {
+            const KeyFlag* key = keyFlagAt(e.pos);
+            const time::MeterChange* meter = meterAt(e.pos.x);
+            if (key && once)
+                hold(Drag::Key, key->beat, key->beat);
+            else if (key && twice)
+                keyField(key->beat, key->text, e.pos);
+            else if (meter && twice)
+                meterField(meter->bar, e.pos);
+            else if (meter && once && meter->bar > 1)  // bar 1's stays
+                hold(Drag::Meter, meter->bar, meter->bar);
+            return;
+        }
+        case Row::Chord: {
+            // A drag moves the chord (Alt: a copy); a double-click past its
+            // start ends it there.
+            const ChordCell* cell = chordAt(e.pos);
+            if (!cell) return;
+            if (!twice) {
+                hold(Drag::Chord, cell->beat, cell->beat);
                 copy_ = (e.mods & ui::kAlt) != 0;
                 copySymbol_ = cell->symbol;
+                return;
             }
-        } else if (y < rows.chordTop()) {
-            for (const auto& entry : s.regions) {
-                const auto& rg = *entry.value;
-                const float left = view_.xAt(atSeconds(tm, rg.start, rg.timebase));
-                const float right = view_.xAt(atSeconds(tm, rg.end, rg.timebase));
-                if (e.pos.x < left - 5 || e.pos.x > right + 5) continue;
-                id_ = entry.id;
-                if (markerMods(e.mods) == "remove") {
-                    auto args = json::Value::object({{"id", id_.str()}});
-                    execute("region.remove", std::move(args));
-                    return true;
-                }
-                if (e.clicks == 2) {
-                    rename("region", id_, rg.name, e.pos);
-                    return true;
-                }
+            const double beat = gridBeat(e.pos.x);
+            if (!cell->symbol.empty() && beat > cell->beat && beat < cell->end) endChordAt(beat);
+            return;
+        }
+        case Row::Region:
+            if (const Region* hit = regionAt(e.pos.x);
+                hit && !pressNamed("region", hit->id, hit->value->name, e)) {
+                const model::Region& rg = *hit->value;
+                const auto& tm = *view_.session().timeMap;
+                auto near = [&](double pos) {
+                    return std::abs(e.pos.x - view_.xAt(atSeconds(tm, pos, rg.timebase))) <= 5;
+                };
                 timebase_ = rg.timebase;
-                originalStart_ = rg.start;
-                originalEnd_ = rg.end;
-                drag_ = std::abs(e.pos.x - left) <= 5    ? Drag::RegionLeft
-                        : std::abs(e.pos.x - right) <= 5 ? Drag::RegionRight
-                                                         : Drag::RegionMove;
-                break;
+                hold(near(rg.start) ? Drag::RegionLeft
+                     : near(rg.end) ? Drag::RegionRight
+                                    : Drag::RegionMove,
+                     rg.start, rg.end);
             }
-        } else {
-            const model::Marker* hit = nullptr;
-            float distance = 1e9f;
-            for (const auto& entry : s.markers) {
-                const auto& mk = *entry.value;
-                const float x = view_.xAt(atSeconds(tm, mk.pos, mk.timebase));
-                const float d = std::abs(e.pos.x - x);
-                if (e.pos.x >= x - 5 && e.pos.x <= x + 98 && d < distance) {
-                    id_ = entry.id;
-                    hit = &mk;
-                    distance = d;
-                }
+            return;
+        case Row::Marker:
+            if (const Marker* hit = markerAt(e.pos.x);
+                hit && !pressNamed("marker", hit->id, hit->value->name, e)) {
+                timebase_ = hit->value->timebase;
+                hold(Drag::Marker, hit->value->pos, hit->value->pos);
             }
-            if (hit) {
-                const auto& mk = *hit;
-                if (markerMods(e.mods) == "remove") {
-                    auto args = json::Value::object({{"id", id_.str()}});
-                    execute("marker.remove", std::move(args));
-                    return true;
-                }
-                if (e.clicks == 2) {
-                    rename("marker", id_, mk.name, e.pos);
-                    return true;
-                }
-                timebase_ = mk.timebase;
-                originalStart_ = originalEnd_ = mk.pos;
-                drag_ = Drag::Marker;
-            }
-        }
-        draftStart_ = originalStart_;
-        draftEnd_ = originalEnd_;
-        return true;
+            return;
     }
-    if (drag_ == Drag::None) return false;
-    if (e.type == ui::PointerEvent::Type::Move || e.type == ui::PointerEvent::Type::Up) {
-        moved_ = moved_ || std::abs(e.pos.x - view_.xAt(pressSeconds_)) >= 3;
-        if (moved_) {
-            const bool ranged = drag_ == Drag::LoopNew || drag_ == Drag::LoopLeft ||
-                                drag_ == Drag::LoopRight || drag_ == Drag::LoopMove;
-            const bool free = ranged ? (e.mods & ui::kShift) != 0 : markerFree_;
-            const double at = position(e.pos.x, free);
-            const double raw = position(e.pos.x, true) - positionAt(pressSeconds_, true);
-            draftStart_ = originalStart_;
-            draftEnd_ = originalEnd_;
-            if (drag_ == Drag::LoopNew) {
-                draftStart_ = std::min(originalStart_, at);
-                draftEnd_ = std::max(originalStart_, at);
-            } else if (drag_ == Drag::LoopLeft) {  // the edges may meet: no range
-                draftStart_ = std::min(at, originalEnd_);
-            } else if (drag_ == Drag::LoopRight) {
-                draftEnd_ = std::max(at, originalStart_);
-            } else if (drag_ == Drag::RegionLeft) {
-                draftStart_ = std::min(at, originalEnd_ - std::min(1e-6, originalEnd_ / 2));
-            } else if (drag_ == Drag::RegionRight) {
-                draftEnd_ = std::max(at, originalStart_ + 1e-6);
-            } else if (drag_ == Drag::Meter) {  // whole bars, after bar 1
-                draftStart_ = draftEnd_ = meterBarAt(e.pos.x);
-            } else if (drag_ == Drag::Tempo) {  // after the first point, never onto it
-                const double grid = view_.gestures().gridBeats();
-                double beat = originalStart_ + raw;
-                if (!free) beat = std::round(beat / grid) * grid;
-                draftStart_ = draftEnd_ = beat > 0 ? beat : grid;
-            } else {
-                const auto& tm = *view_.session().timeMap;
-                double start = std::max(0.0, originalStart_ + raw);
-                if (!free) {
-                    const double grid = view_.gestures().gridBeats();
-                    double beat = timebase_ == model::Timebase::Time ? tm.beatAt(start) : start;
-                    beat = std::round(beat / grid) * grid;
-                    start = timebase_ == model::Timebase::Time ? tm.secondsAt(beat) : beat;
-                }
-                draftStart_ = start;
-                draftEnd_ = start + originalEnd_ - originalStart_;
-            }
-            invalidate();
+}
+
+// A press on a region or marker that is an edit by itself: true.
+bool Ruler::pressNamed(const std::string& stem, model::Id id, const std::string& name,
+                       const ui::PointerEvent& e) {
+    id_ = id;
+    if (view_.gestures().mouse.behaviour("ruler.marker", e.mods) == "remove")
+        remove(stem, id);
+    else if (e.clicks == 2)
+        rename(stem, id, name, e.pos);
+    else
+        return false;
+    return true;
+}
+
+void Ruler::dragTo(const ui::PointerEvent& e) {
+    const auto& tm = *view_.session().timeMap;
+    const bool free = isLoop(drag_) ? (e.mods & ui::kShift) != 0 : free_;
+    const double at = position(e.pos.x, free);
+    const double travel = position(e.pos.x, true) - positionAt(pressSeconds_, true);
+    draftStart_ = originalStart_;
+    draftEnd_ = originalEnd_;
+    switch (drag_) {
+        case Drag::LoopNew:
+            draftStart_ = std::min(originalStart_, at);
+            draftEnd_ = std::max(originalStart_, at);
+            return;
+        case Drag::LoopLeft:  // the edges may meet: no range
+            draftStart_ = std::min(at, originalEnd_);
+            return;
+        case Drag::LoopRight:
+            draftEnd_ = std::max(at, originalStart_);
+            return;
+        case Drag::RegionLeft:
+            draftStart_ = std::min(at, originalEnd_ - std::min(1e-6, originalEnd_ / 2));
+            return;
+        case Drag::RegionRight:
+            draftEnd_ = std::max(at, originalStart_ + 1e-6);
+            return;
+        case Drag::Meter:  // whole bars, after bar 1
+            draftStart_ = draftEnd_ = meterBarAt(e.pos.x);
+            return;
+        case Drag::Tempo: {  // after the first point, never onto it
+            double beat = originalStart_ + travel;
+            if (!free) beat = snapBeat(beat);
+            draftStart_ = draftEnd_ = beat > 0 ? beat : view_.gestures().gridBeats();
+            return;
         }
-        if (e.type == ui::PointerEvent::Type::Up && e.button == 1) {
-            json::Value args = json::Value::object();
-            if (!moved_ && isLoop()) {
-                args["seconds"] = std::max(0.0, pressSeconds_);
-                execute("transport.seek", std::move(args));
-            } else if (moved_ && isLoop() && draftEnd_ > draftStart_) {
-                const auto& tm = *view_.session().timeMap;
-                const double start = tm.secondsAt(draftStart_), end = tm.secondsAt(draftEnd_);
-                args["start_seconds"] = start;
-                args["end_seconds"] = end;
-                // A new punch range turns punch on: it is set to be used.
-                const bool on = punch_ ? (loopEnabled_ || drag_ == Drag::LoopNew) : loopEnabled_;
-                args["enabled"] = on;
-                if (execute(punch_ ? "transport.punch" : "transport.loop", std::move(args))) {
-                    if (punch_)
-                        view_.setPunchRange(start, end, on);
-                    else
-                        view_.setLoopRange(start, end, on);
-                }
-            } else if (moved_ && (drag_ == Drag::LoopLeft || drag_ == Drag::LoopRight)) {
-                clearRange(punch_);  // an edge dragged onto the other: the range is gone
-            } else if (moved_ && drag_ == Drag::Chord && draftStart_ != originalStart_) {
-                if (copy_) {  // Alt: the same chord again where it is dropped
-                    args["at"] = draftStart_;
-                    args["symbol"] = copySymbol_;
-                } else {
-                    args["at"] = originalStart_;
-                    args["to"] = draftStart_;
-                }
-                execute("chord.set", std::move(args));
-            } else if (moved_ && drag_ == Drag::Tempo && draftStart_ != originalStart_) {
-                moveTempo(originalStart_, draftStart_);
-            } else if (moved_ && drag_ == Drag::Meter && draftStart_ != originalStart_) {
-                moveMeter(static_cast<int>(originalStart_), static_cast<int>(draftStart_));
-            } else if (moved_ && drag_ == Drag::Key && draftStart_ != originalStart_) {
-                args["at"] = originalStart_;
-                args["to"] = draftStart_;
-                execute("key.set", std::move(args));
-            } else if (moved_ && (drag_ == Drag::Marker || isRegion()) &&
-                       (draftStart_ != originalStart_ || draftEnd_ != originalEnd_)) {
-                args["id"] = id_.str();
-                if (drag_ == Drag::Marker)
-                    args["pos"] = draftStart_;
-                else {
-                    args["start"] = draftStart_;
-                    args["end"] = draftEnd_;
-                }
-                execute(drag_ == Drag::Marker ? "marker.set" : "region.set", std::move(args));
-            }
-            drag_ = Drag::None;
-            invalidate();
+        default: {
+            const double start = std::max(0.0, originalStart_ + travel);
+            draftStart_ = free ? start
+                          : timebase_ == model::Timebase::Time
+                              ? tm.secondsAt(snapBeat(tm.beatAt(start)))
+                              : snapBeat(start);
+            draftEnd_ = draftStart_ + originalEnd_ - originalStart_;
         }
-        return true;
     }
-    return false;
+}
+
+void Ruler::drop(Drag held) {
+    if (!moved_) {  // a click in the ranges' rows seeks
+        if (isLoop(held))
+            execute("transport.seek",
+                    json::Value::object({{"seconds", std::max(0.0, pressSeconds_)}}));
+        return;
+    }
+    if (isLoop(held)) {
+        if (draftEnd_ <= draftStart_) {
+            // An edge dragged onto the other: the range is gone.
+            if (held != Drag::LoopNew) clearRange(punch_);
+            return;
+        }
+        const auto& tm = *view_.session().timeMap;
+        // A new punch range turns punch on: it is set to be used.
+        const bool on = rangeOf(punch_).enabled || (punch_ && held == Drag::LoopNew);
+        setRange(punch_, std::pair{tm.secondsAt(draftStart_), tm.secondsAt(draftEnd_)}, on);
+        return;
+    }
+    if (draftStart_ == originalStart_ && draftEnd_ == originalEnd_) return;
+    switch (held) {
+        case Drag::Chord:
+            execute("chord.set",
+                    copy_ ? json::Value::object({{"at", draftStart_}, {"symbol", copySymbol_}})
+                          : json::Value::object({{"at", originalStart_}, {"to", draftStart_}}));
+            return;
+        case Drag::Key:
+            execute("key.set", json::Value::object({{"at", originalStart_}, {"to", draftStart_}}));
+            return;
+        case Drag::Tempo:
+            moveTempo(originalStart_, draftStart_);
+            return;
+        case Drag::Meter:
+            moveMeter(static_cast<int>(originalStart_), static_cast<int>(draftStart_));
+            return;
+        case Drag::Marker:
+            execute("marker.set", json::Value::object({{"id", id_.str()}, {"pos", draftStart_}}));
+            return;
+        default:
+            execute("region.set",
+                    json::Value::object(
+                        {{"id", id_.str()}, {"start", draftStart_}, {"end", draftEnd_}}));
+    }
 }
 
 }  // namespace supple::views

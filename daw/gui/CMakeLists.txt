@@ -97,6 +97,7 @@ supple_add_library(gui-views SOURCES
   views/src/mouse_map.cpp
   views/src/object_name.cpp
   views/src/ruler.cpp
+  views/src/ruler_menu.cpp
   views/src/selection.cpp
   views/src/tcp.cpp
   views/src/track_layout.cpp
