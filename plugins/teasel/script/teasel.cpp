@@ -1577,7 +1577,7 @@ struct Teasel : Effect {
         if (fresh < 0 || fresh > 10 * kN) fresh = kN;
         sinceTransform += fresh;
         const int hop = max(1024, roundToInt(rateNow() * 0.04));
-        if (sinceTransform >= hop && (fresh > 0 || !haveSpectrum) && now > 0) {
+        if (sinceTransform >= hop && (fresh > 0 || !haveSpectrum) && now != 0) {
             transform(ringIn);
             measure(sinceTransform, avgIn, tgtIn);
             transform(ringOut);
