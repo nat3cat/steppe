@@ -60,16 +60,6 @@ void Engine::Impl::publishRateClock(detail::Plan& p, std::int64_t device, std::i
                            .loopEnd = double(callback().loopC_.end),
                            .looping = looping};
     const auto words = std::bit_cast<Played::Words>(published);
-    if (shared_.rate.rateDeferredWake_.load(std::memory_order_acquire) &&
-        (epoch != shared_.rate.rateSafeEpoch_.load(std::memory_order_acquire) ||
-         stream + (start_.options_.anticipative
-                       ? shared_.rendered.primeAhead_.load(std::memory_order_relaxed)
-                       : static_cast<std::int64_t>(
-                             start_.deviceRate_.load(std::memory_order_relaxed) *
-                             start_.options_.renderAheadMs / 1000.)) >=
-             shared_.rate.rateSafeStream_.load(std::memory_order_acquire))) {
-        if (shared_.rate.rateDeferredWake_.exchange(false)) notifyMain();
-    }
     const auto seq = shared_.played.rateClockSequence_.load(std::memory_order_relaxed);
     shared_.played.rateClockSequence_.store(seq + 1, std::memory_order_relaxed);
     std::atomic_thread_fence(std::memory_order_release);
@@ -407,23 +397,40 @@ void Engine::Impl::seekToRecover() {
                                       ready.error().toString());
 }
 
-std::int64_t Engine::Impl::rateLead() const {
+std::int64_t Engine::Impl::rateLead() const SUPPLE_RT {
     return start_.options_.anticipative
-               ? start_.aheadFrames_
-               : static_cast<std::int64_t>(start_.config_.sampleRate *
+               ? shared_.rendered.primeAhead_.load(std::memory_order_relaxed)
+               : static_cast<std::int64_t>(start_.deviceRate_.load(std::memory_order_relaxed) *
                                            start_.options_.renderAheadMs / 1000.);
+}
+
+bool Engine::Impl::ratePassed(std::uint64_t epoch, std::int64_t stream) const SUPPLE_RT {
+    return shared_.rate.rateSafeEpoch_.load(std::memory_order_acquire) != epoch ||
+           stream + rateLead() >= shared_.rate.rateSafeStream_.load(std::memory_order_acquire);
+}
+
+void Engine::Impl::wakeDeferredEdit(std::uint64_t epoch, std::int64_t stream) SUPPLE_RT {
+    // Sequentially consistent with the store of the position and the main
+    // thread's request: one of the two sees the other's.
+    if (!shared_.rate.rateDeferredWake_.load() || !ratePassed(epoch, stream) ||
+        !shared_.rate.rateDeferredWake_.exchange(false))
+        return;
+    notifyMain();
+    actAsMain(shared_.testHooks.deferredWoken);
 }
 
 bool Engine::Impl::rateBusy() const {
     const auto epoch = shared_.xport.epoch_.load(std::memory_order_acquire);
     return shared_.xport.wantPlaying_.load(std::memory_order_acquire) &&
-           shared_.rate.rateSafeEpoch_.load(std::memory_order_acquire) == epoch &&
-           playedStream(epoch) + rateLead() <
-               shared_.rate.rateSafeStream_.load(std::memory_order_acquire);
+           !ratePassed(epoch, playedStream(epoch));
 }
 
 void Engine::Impl::compileDeferredEdit() {
-    if (!control().rateDeferred_ || !control().latest_ || rateBusy()) return;
+    if (!control().rateDeferred_ || !control().latest_) return;
+    // Asked for again each time, and before the position is read: too early,
+    // whatever woke the main thread, it is woken once more.
+    shared_.rate.rateDeferredWake_.store(true);
+    if (rateBusy()) return;
     const auto session = control().latest_;  // load() replaces latest_
     const auto dir = control().rateDeferredDir_;
     control().rateDeferred_ = false;

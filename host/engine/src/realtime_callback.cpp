@@ -574,6 +574,20 @@ void Engine::Impl::publishPosition(std::int64_t pos, std::int64_t stream, double
     // at a played frame.
     shared_.played.rtStream_.store(stream);
     shared_.played.rtPosEpoch_.store(epoch);
+    // Last: the main thread decides by the position stored above.
+    wakeDeferredEdit(epoch, stream);
+}
+
+void Engine::Impl::actAsMain(const Shared::TestHooks::Hook& hook) SUPPLE_RT {
+    if (!hook.call) return;
+#if SUPPLE_ENGINE_OWNER_CHECKS
+    // None is inside cycle() for the owner checks meanwhile.
+    const std::thread::id self = owners_.cycle.exchange({}, std::memory_order_relaxed);
+    hook.call(hook.context);
+    owners_.cycle.store(self, std::memory_order_relaxed);
+#else
+    hook.call(hook.context);
+#endif
 }
 
 // --- anticipation (ADR-0012) -----------------------------------------------------------------

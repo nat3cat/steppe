@@ -90,8 +90,17 @@ struct EngineTestAccess {
         return p->rateSwitchDevice - p->rateOrigin;
     }
     static void afterEpochTaken(Engine& e, void (*hook)(void*), void* context) {
-        e.impl_->shared_.testHooks.epochTakenForTests_ = hook;
-        e.impl_->shared_.testHooks.epochTakenContext_ = context;
+        e.impl_->shared_.testHooks.epochTaken = {hook, context};
+    }
+    // Runs `hook` in the callback's cycle right after it has woken the main
+    // thread for an edit that waited for a playrate transition (null: none).
+    static void afterDeferredWake(Engine& e, void (*hook)(void*), void* context) {
+        e.impl_->shared_.testHooks.deferredWoken = {hook, context};
+    }
+    // The wake for a waiting edit used up, as by a callback preempted before
+    // it stored the position it woke for. False: none was asked for.
+    static bool takeDeferredWake(Engine& e) {
+        return e.impl_->shared_.rate.rateDeferredWake_.exchange(false);
     }
     static void afterCollect(Engine& e, void (*hook)(void*), void* context) {
         e.impl_->control_.afterCollectForTests_ = hook;

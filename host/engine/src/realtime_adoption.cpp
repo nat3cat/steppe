@@ -409,16 +409,7 @@ void Engine::Impl::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
         shared_.played.rtPos_.store(x.pos_, std::memory_order_relaxed);
         shared_.played.reportedPos_.store(x.pos_);
         shared_.played.rtPosEpoch_.store(callback().rtEpoch_, std::memory_order_release);
-        if (auto* const hook = shared_.testHooks.epochTakenForTests_) {
-#if SUPPLE_ENGINE_OWNER_CHECKS
-            // A main thread acting during this cycle: none is inside cycle().
-            const std::thread::id self = owners_.cycle.exchange({}, std::memory_order_relaxed);
-            hook(shared_.testHooks.epochTakenContext_);
-            owners_.cycle.store(self, std::memory_order_relaxed);
-#else
-            hook(shared_.testHooks.epochTakenContext_);
-#endif
-        }
+        actAsMain(shared_.testHooks.epochTaken);
     } else {
         callback().rtEpoch_ = t.epoch;
         callback().rtOffset_ = 0;

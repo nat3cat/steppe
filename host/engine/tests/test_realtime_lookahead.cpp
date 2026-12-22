@@ -941,3 +941,68 @@ TEST_CASE("a latency change survives a pending playrate edit even if the edit fa
                 engine.stop();
             }
 }
+
+TEST_CASE("an edit that waits for a playrate change plays without anyone asking again" *
+          doctest::description("rt")) {
+    // The main thread sleeps until it is woken. Here it acts inside the cycle
+    // that wakes it, so that cycle must have stored the position the main
+    // thread decides by. `early`: it has also acted on a wake that came too
+    // soon, found the edit still waiting, and must be woken a second time.
+    struct Main {
+        Engine& engine;
+        int woken = 0;
+    };
+    struct Executor {
+        bool anticipative, monitored;
+    };
+    for (const Executor x : {Executor{false, false}, Executor{true, false}, Executor{true, true}})
+        for (const bool early : {false, true}) {
+            CAPTURE(x.anticipative);
+            CAPTURE(x.monitored);
+            CAPTURE(early);
+            auto pool = makePool();
+            MediaCache media;
+            TimedDummy backend;
+            Engine engine(pool, media, {.anticipative = x.anticipative, .workers = 0});
+            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+            const auto first =
+                reshaped(x.monitored ? monitoring(synthSession()) : synthSession(), 0.8);
+            REQUIRE(engine.load(first));
+            engine.play();
+            const auto cycle = [&] {
+                if (x.anticipative) REQUIRE(engine.awaitRendered((backend.cycles() + 1) * 128));
+                backend.run(1);
+            };
+            for (int i = 0; i < 16; ++i) {
+                cycle();
+                engine.service();
+            }
+            const auto playing = reshaped(first, 0.9, 1);
+            REQUIRE(engine.load(playing));
+            const auto compiled = engine.planGeneration();
+            REQUIRE(engine.load(reshaped(playing, 0.9, 1)));
+            REQUIRE(engine.planGeneration() == compiled);  // it waits
+            if (early) {
+                REQUIRE(EngineTestAccess::takeDeferredWake(engine));
+                engine.service();
+                REQUIRE(engine.planGeneration() == compiled);
+            }
+            Main main{engine};
+            EngineTestAccess::afterDeferredWake(
+                engine,
+                [](void* context) {
+                    [[maybe_unused]] const rt::ScopedRtsanDisabler off;  // main-thread work
+                    auto& m = *static_cast<Main*>(context);
+                    ++m.woken;
+                    m.engine.service();
+                },
+                &main);
+            for (int i = 0; i < 800 && engine.planGeneration() == compiled; ++i) cycle();
+            EngineTestAccess::afterDeferredWake(engine, nullptr, nullptr);
+            CHECK(engine.planGeneration() == compiled + 1);
+            CHECK(main.woken == 1);
+            CHECK(engine.processErrors() == 0);
+            CHECK(engine.warnings().empty());
+            engine.stop();
+        }
+}

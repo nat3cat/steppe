@@ -259,6 +259,8 @@ struct Engine::Impl {
                        bool live) SUPPLE_RT;
     void publishPosition(std::int64_t pos, std::int64_t stream, double timeline,
                          double rate) SUPPLE_RT;
+    // The main thread, if an edit waits for `stream` of `epoch` to be played.
+    void wakeDeferredEdit(std::uint64_t epoch, std::int64_t stream) SUPPLE_RT;
     // Anticipative: the callback's work — the master ring, or the live nodes.
     void anticipativeCycle(const float* const* in, float* const* out, std::uint32_t frames,
                            std::uint32_t midiBase) SUPPLE_RT;
@@ -481,7 +483,9 @@ struct Engine::Impl {
     // Whether a playrate transition the executors are preparing is still ahead
     // of what is played: an edit waits for it (rateDeferred_).
     bool rateBusy() const;
-    std::int64_t rateLead() const;
+    // Whether, with `stream` of `epoch` played, that transition is behind.
+    bool ratePassed(std::uint64_t epoch, std::int64_t stream) const SUPPLE_RT;
+    std::int64_t rateLead() const SUPPLE_RT;
     // service()'s steps.
     void reclaimSync();          // the sync runtimes the callback has moved past
     void retryScalarRate();      // a playrate move that came too late, or waits
@@ -780,9 +784,11 @@ struct Engine::Impl {
         CountIn count;
 
         // Playrate scheduling: the main thread writes rateScheduling_ (the renderer
-        // reads it) and the safe stream (the executors' publishRateClock reads
-        // it, and raises rateDeferredWake_ for the main thread); the renderer
-        // asks the main thread for a fresh seek (rateReseekGeneration_).
+        // reads it) and the safe stream (the callback reads it). A main thread
+        // with an edit waiting for that stream sets rateDeferredWake_; the
+        // callback clears it and wakes the main thread once it has stored a
+        // position that far (wakeDeferredEdit). The renderer asks the main
+        // thread for a fresh seek (rateReseekGeneration_).
         struct Rate {
             std::atomic<bool> rateScheduling_{false};
             std::atomic<std::int64_t> rateSafeStream_{0};
@@ -816,14 +822,17 @@ struct Engine::Impl {
         Shutdown shutdown;
 
         // Test hooks the executors read (EngineTestAccess), set by the tests'
-        // thread: the atomics at any time, the hook and its context between
-        // a manual backend's cycles.
+        // thread: the atomics at any time, a Hook between a manual backend's
+        // cycles.
         struct TestHooks {
-            // Runs in the in-callback executor's cycle right after it takes a
-            // new epoch, as a main thread acting during that cycle (the hook
-            // disables RealtimeSanitizer itself).
-            void (*epochTakenForTests_)(void*) = nullptr;
-            void* epochTakenContext_ = nullptr;
+            // Called in the middle of a callback cycle, as a main thread acting
+            // then (actAsMain; the hook disables RealtimeSanitizer itself).
+            struct Hook {
+                void (*call)(void*) = nullptr;
+                void* context = nullptr;
+            };
+            Hook epochTaken;     // the in-callback executor has taken a new epoch
+            Hook deferredWoken;  // the main thread was woken for a deferred edit
             // relocate()'s waits for the callback to enter an epoch end only
             // at a wake or the renderer's quit, never at their timeout, and
             // awaitRendered() does not wake a renderer still relocating
@@ -833,6 +842,7 @@ struct Engine::Impl {
         TestHooks testHooks;
     };
     Shared shared_;
+    void actAsMain(const Shared::TestHooks::Hook& hook) SUPPLE_RT;  // calls it, if set
 
     detail::AuditionOutput audition_;
     detail::Metronome metronome_;
