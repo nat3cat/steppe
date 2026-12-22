@@ -6,12 +6,16 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <limits>
+#include <memory>
 #include <vector>
 
 #include "restart_check.h"
 #include "stock_lookup.h"
 #include "supple/rack/host_modules.h"
 #include "supple/rack/schedule.h"
+#include "supple/rack/stock.h"
 
 using namespace supple::rack;
 
@@ -350,6 +354,80 @@ TEST_CASE("rack: a sample that is not finite, or past any signal, leaves a modul
     const auto loud = heard(1e6);  // far past any signal's level, and left alone
     CHECK(loud.first == 1e6);
     CHECK(loud.second != 0.0);
+}
+
+namespace {
+// A slow wave whose samples are now and then `bad` instead.
+class Faulty final : public HostModule {
+  public:
+    double bad = 0.0;
+    void process(const HostContext& ctx) SUPPLE_RT override {
+        auto& out = ctx.instance->outputMember(0);
+        out.setChannels(2);
+        for (int f = 0; f < ctx.frames; ++f) {
+            const std::int64_t at = ctx.position + f;
+            for (int c = 0; c < 2; ++c)
+                out[c][f] = at % 211 < 3 ? bad : std::sin(0.03 * static_cast<double>(at) + c);
+        }
+    }
+};
+
+// What a stock module plays with the wave in all its inputs, and with its
+// first output fed back into the first of them.
+std::vector<double> playFaulty(const sd::Code& code, double bad, bool loop) {
+    sd::InfoModel info;
+    info.id = "test.rack.faulty";
+    info.name = "Faulty";
+    sd::PortModel out;
+    out.key = "out";
+    out.output = true;
+    auto host = std::make_unique<Faulty>();
+    host->bad = bad;
+    auto from = Instance::make(ModuleType::host(info, {}, {out}), std::move(host), {});
+    const auto type = ModuleType::fromCode(
+        std::shared_ptr<const sd::Code>(&code, [](const sd::Code*) {}), Origin::Stock);
+    REQUIRE(type);
+    auto module = Instance::make(type, {});
+    Patch p;
+    p.modules = {{1, from.get(), false, {}}, {2, module.get(), false, {}}};
+    for (int i = 0; i < static_cast<int>(type->inputs().size()); ++i)
+        p.cables.push_back({0, 0, 1, false, i, 1.0});
+    if (loop) p.cables.push_back({1, 0, 1, false, 0, 1.0});
+    auto s = Schedule::build(p);
+    REQUIRE(s);
+    FixedClock clock;
+    clock.t.playing = true;
+    std::vector<double> heard;
+    for (int block = 0; block < 40; ++block) {
+        s->process(block * kGrid, kGrid, clock);
+        for (int o = 0; o < static_cast<int>(type->outputs().size()); ++o)
+            heard.insert(heard.end(), s->output(1, o),
+                         s->output(1, o) + s->outputChannels(1, o) * kGrid);
+    }
+    return heard;
+}
+}  // namespace
+
+// So a module's filters and delays need no check of their own: what reaches
+// them is finite, and a fault upstream leaves nothing in their memory.
+TEST_CASE("rack: every stock module plays a faulty sample upstream as a 0") {
+    for (const StockModule* m : stockModules()) {
+        CAPTURE(m->name);
+        const auto& type = *m->code;
+        const bool in = std::any_of(type.ports().begin(), type.ports().end(),
+                                    [](const sd::PortModel& p) { return !p.output; });
+        const bool out = std::any_of(type.ports().begin(), type.ports().end(),
+                                     [](const sd::PortModel& p) { return p.output; });
+        if (!in || !out) continue;
+        for (const bool loop : {false, true}) {
+            CAPTURE(loop);
+            const auto expected = playFaulty(type, 0.0, loop);
+            for (const double bad : {std::nan(""), std::numeric_limits<double>::infinity()}) {
+                CAPTURE(bad);
+                CHECK(playFaulty(type, bad, loop) == expected);  // NaN equals nothing
+            }
+        }
+    }
 }
 
 TEST_CASE("rack: a knob's telemetry is what its cables make it, in a feedback loop too") {
