@@ -178,6 +178,7 @@ Result<Output> run(Request& work, const mc::InstrumentArgs& args, const ScoreSpe
         else
             live->warnings.push_back("Keep the original score to edit this instrument. " +
                                      origin.error().message);
+        SUPPLE_TRY(music_code::stageMaterial(*live, work.scriptDir));
     }
     if (args.target == "file") {
         auto code = music::voiceSource(program, live->instrument.name);
@@ -185,6 +186,7 @@ Result<Output> run(Request& work, const mc::InstrumentArgs& args, const ScoreSpe
         auto file = music_code::encodeVoiceFile(*args.path, live->instrument, std::move(*code),
                                                 recipe.seed, live->material, cancelled);
         if (!file) return file.error();
+        SUPPLE_TRY(music_code::stageVoiceFile(*file));
         live->file = std::move(*file);
     }
     c->output.live = std::move(*live);

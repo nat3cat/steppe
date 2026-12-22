@@ -155,22 +155,57 @@ Result<Live> prepareLive(const music::Program& program, const std::string& name,
     return live;
 }
 
-Result<fs::path> saveMaterial(const Live& live, const fs::path& library) {
-    const auto file = library / live.instrument.script / ("material-" + live.materialHash + ".wav");
+namespace {
+Result<fs::path> materialFile(const Live& live, const fs::path& library) {
+    auto file = library / live.instrument.script / ("material-" + live.materialHash + ".wav");
     if (!detail::resolvedInside(library, file))
         return Error("music.library", "the recording would leave the script library", "/input",
                      "check the instrument folder");
-    if (auto st = writeFileNew(file, live.material); !st) {
-        if (st.error().code != "file.exists") return st.error();
-        std::error_code ec;
-        if (fs::is_regular_file(fs::symlink_status(file, ec)) &&
-            fs::file_size(file, ec) == live.material.size()) {
-            auto digest = sha256File(file);
-            if (digest && *digest == "sha256:" + live.materialHash) return file;
-        }
-        return Error("music.library", "the instrument's saved recording has changed", "/input",
-                     "keep the edited file under a different name before reinstalling");
+    return file;
+}
+
+Status sameMaterial(const Live& live, const fs::path& file) {
+    std::error_code ec;
+    if (fs::is_regular_file(fs::symlink_status(file, ec)) &&
+        fs::file_size(file, ec) == live.material.size()) {
+        auto digest = sha256File(file);
+        if (digest && *digest == "sha256:" + live.materialHash) return {};
     }
+    return Error("music.library", "the instrument's saved recording has changed", "/input",
+                 "keep the edited file under a different name before reinstalling");
+}
+}  // namespace
+
+Status stageMaterial(Live& live, const fs::path& library) {
+    if (live.material.empty()) return {};
+    std::error_code ec;
+    fs::create_directories(library, ec);  // a new studio has none
+    auto file = materialFile(live, library);
+    if (!file) return std::move(file).error();
+    if (fs::exists(fs::symlink_status(*file, ec))) {
+        const auto stamp = FileStamp::of(*file);
+        SUPPLE_TRY(sameMaterial(live, *file));
+        live.installed = stamp;
+        return {};
+    }
+    // Beside the script's folder, which is made with the script.
+    auto staged = StagedFile::write(
+        *file, library / (live.instrument.script + "." + uniqueFileTag() + ".tmp"), live.material);
+    if (!staged) return std::move(staged).error();
+    live.recording = std::move(*staged);
+    return {};
+}
+
+Result<fs::path> saveMaterial(const Live& live, const fs::path& library) {
+    auto file = materialFile(live, library);
+    if (!file) return file;
+    if (live.installed && FileStamp::of(*file) == live.installed) return file;
+    // Another window can have installed or removed it since.
+    const auto placed =
+        live.recording ? live.recording->place() : writeFileNew(*file, live.material);
+    if (placed) return file;
+    if (placed.error().code != "file.exists") return placed.error();
+    SUPPLE_TRY(sameMaterial(live, *file));
     return file;
 }
 

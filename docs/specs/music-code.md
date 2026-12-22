@@ -314,13 +314,14 @@ matching `voice.lua` an instrument plays but cannot be edited. A script edited b
 ### Recordings of a sampler
 
 A project names a sampler's recording by content, `sample:<script digest>:<recording digest>`, and never by path.
-The engine finds the file in this studio's library when it applies the patch, and hands both in-process and bridged
-players the same absolute path. A path in an older project is recognised by its folder and file name. A path from
+The engine finds the file in this studio's library, or else in a script folder of the open project, when it applies the
+patch, and hands both in-process and bridged players the same absolute path. A path in an older project is recognised by its folder and file name. A path from
 another studio is never opened. An ordinary file that the user picked for a parameter keeps its path.
 
 - A link in place of the script's folder or the recording, a file that is too large and one with another digest are
   refused.
 - The file is hashed off the audio thread, and again only when its identity, size or times change.
+- An install writes it in the job, beside the script's folder; the edit only gives it its name.
 - A captured patch has the reference back in place of the file name, so freezes, presets and templates carry it too.
 - If a recording or patch cannot be loaded, that player leaves the pool: a freeze or copy must not keep what it played
   before. Restoring the file and running `music.bring` retries it, and so does a patch that names another recording.

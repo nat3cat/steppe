@@ -148,6 +148,10 @@ struct Live {
     std::string target;
     std::vector<std::uint8_t> material;
     std::string materialHash;
+    // The recording as the job left it for the library: written there under
+    // another name, or found in place, as it was then.
+    std::optional<StagedFile> recording;
+    std::optional<FileStamp> installed;
     std::string origin;
     std::vector<std::string> compatible;  // keys safe for existing connections
     std::vector<midi::Knob> displaced;    // knob identities lost in a revision
@@ -165,6 +169,8 @@ Status reviseInstrument(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin
 void registerRevision(cmd::Registry& registry);
 void registerTransfer(cmd::Registry& registry);
 void registerProjectCollect(cmd::Registry& registry);
+// On the worker: writes or checks what saveMaterial() puts into the library.
+Status stageMaterial(Live& live, const fs::path& library);
 Result<fs::path> saveMaterial(const Live& live, const fs::path& library);
 Result<Live> prepareLive(const music::Program& program, const std::string& name,
                          const std::string& target, bool copyNotes, double length);

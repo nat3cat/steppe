@@ -260,6 +260,7 @@ supple_add_library(engine
     src/scene_section_commands.cpp
     src/section_context.cpp
     src/session_lock.cpp
+    src/staged_file.cpp
     src/stretch.cpp
     src/suspects.cpp
     src/sync_commands.cpp

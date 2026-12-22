@@ -396,7 +396,7 @@ Value otherFiles(const Transfer& work, bool instruments, const Cancel& cancel = 
     if (ec == std::errc::no_such_file_or_directory) return 0;
     for (; !ec && it != end; it.increment(ec)) {
         const auto& path = it->path();
-        if (!instruments && path == folder) {
+        if (!instruments && (path == folder || detail::isPendingFolder(path))) {
             it.disable_recursion_pending();
             continue;
         }
@@ -647,6 +647,24 @@ Result<Value> transfer::publishTransfer(EngineApp& host, Transfer& work) {
     return work.report;
 }
 
+namespace {
+// On the worker: writes what an approved plan lists, where it waits for its
+// names. Files in the project's own folder must not be counted or saved
+// meanwhile.
+Status stage(Transfer& work, const Cancel& cancel) {
+    if (work.report["ready"] != true || work.report["plan_hash"] != *work.options.expected)
+        return {};
+    const auto waiting = std::make_shared<PendingFolder>(work.song.folder.parent_path());
+    for (auto& [key, row] : work.rows) {
+        if (cancel && cancel())
+            return Error("job.cancelled", "instrument transfer cancelled", {}, "check again");
+        if (row.file) SUPPLE_TRY(stageVoiceFile(*row.file, waiting));
+        if (row.install) SUPPLE_TRY(stageMaterial(*row.install, work.song.library));
+    }
+    return {};
+}
+}  // namespace
+
 Result<Value> transfer::run(Transfer&& planned, Context& context, Steps steps) {
     auto& host = app(context);
     auto& bus = context.service<cmd::Dispatcher>();
@@ -654,6 +672,7 @@ Result<Value> transfer::run(Transfer&& planned, Context& context, Steps steps) {
     auto work = std::optional<Transfer>(std::move(planned));
     if (!options.job) {
         SUPPLE_TRY(steps.check(*work, {}, {}));
+        if (!options.dry) SUPPLE_TRY(stage(*work, {}));
         return steps.publish(host, *work);
     }
     auto& jobs = context.service<cmd::JobManager>();
@@ -676,6 +695,10 @@ Result<Value> transfer::run(Transfer&& planned, Context& context, Steps steps) {
         }
         if (work.options.dry) {
             (void)jobs.complete(id, work.report);
+            return;
+        }
+        if (auto staged = stage(work, cancelled); !staged) {
+            if (!cancelled()) (void)jobs.fail(id, staged.error());
             return;
         }
         progress(.95, steps.publishing);

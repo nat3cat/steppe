@@ -301,6 +301,45 @@ TEST_CASE("music instruments: export a kit, then play the same keys in a clean s
     }
 }
 
+TEST_CASE("music instruments: the job writes the recording, and the edit only names it") {
+    if (!fs::exists(kPlayer)) return;
+    music_fixture::PendingJobs queued(2);
+    Keys k(true, "supple-music-staged-", queued.options());
+    music_fixture::PendingJobs::Hold hold{queued};
+    const auto recorded = recordSlices(k);
+    const auto path = k.dir.path / "kit.instrument";
+    auto args = Value::object({{"source", kKit}, {"input", recorded}, {"job", true}});
+    args["target"] = "track";
+    const auto track = k.run("music.instrument", args)["job"].asString();
+    args["target"] = "file";
+    args["path"] = path.string();
+    const auto file = k.run("music.instrument", args)["job"].asString();
+    hold.finish();
+    const auto waiting = [&](const fs::path& folder) {
+        std::uintmax_t bytes = 0;
+        for (const auto& entry : fs::directory_iterator(folder))
+            if (entry.path().extension() == ".tmp") bytes += entry.file_size();
+        return bytes;
+    };
+    CHECK(waiting(k.app->scriptDir()) > 48000);
+    CHECK(waiting(k.dir.path) > 48000);
+    CHECK_FALSE(fs::exists(path));
+    bool cancelled = false;
+    SUBCASE("published") {}
+    SUBCASE("cancelled") { cancelled = true; }
+    if (cancelled)
+        for (const auto& job : {track, file}) REQUIRE(k.bus->jobs().cancel(job));
+    k.bus->flushJobEvents();
+    CHECK(waiting(k.app->scriptDir()) == 0);
+    CHECK(waiting(k.dir.path) == 0);
+    CHECK(fs::exists(path) == !cancelled);
+    auto made = requireValue(k.bus->jobs().status(track));
+    REQUIRE(made["status"] == (cancelled ? "cancelled" : "done"));
+    if (cancelled) return;
+    const fs::path sample = made["result"]["properties"].find("material")->asString();
+    CHECK("sha256:" + sample.stem().string().substr(9) == requireValue(sha256File(sample)));
+}
+
 TEST_CASE("music instruments: a sampler can supply a recording and a score without the donor") {
     if (!fs::exists(kPlayer)) return;
     Keys k;

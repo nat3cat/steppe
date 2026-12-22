@@ -2,8 +2,11 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 #include <supple/music/music.h>
+#include <memory>
+#include <optional>
 #include <span>
 #include "command_helpers.h"
+#include "staged_file.h"
 
 namespace supple::engine::music_code {
 // A control can keep its spelling but acquire a different suffix when a
@@ -97,12 +100,16 @@ struct Export {
     std::string path, bytes, hash;
     std::string name;
     double seconds = 0;
+    std::optional<StagedFile> staged;
 };
 Result<Export> collectVoice(const fs::path& path, const Installed& installed,
                             const std::function<bool()>& cancelled);
 Result<Export> encodeVoiceFile(const std::string& path, const music::Instrument& voice,
                                std::string source, int seed, std::span<const std::uint8_t> wav,
                                const std::function<bool()>& cancelled);
+// On the worker: writes the file, to wait beside its place or in `folder`.
+Status stageVoiceFile(Export& file, std::shared_ptr<PendingFolder> folder = nullptr);
+// Gives a staged file its name.
 Status publishVoiceFile(const Export& file);
 Result<std::shared_ptr<const VoiceFile>> readVoiceFile(VoiceCache& cache, const std::string& path,
                                                        const std::optional<std::string>& expected,

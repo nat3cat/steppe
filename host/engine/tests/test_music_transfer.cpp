@@ -883,6 +883,34 @@ TEST_CASE("music transfer: grouped publication checks the instruments folder aga
     if (ec) CHECK(requireValue(readTextFile(dir, 100)) == "do not replace this file");
 }
 
+TEST_CASE("music transfer: collected files wait out of sight until the edit names them") {
+    if (!fs::exists(kPlayer)) return;
+    for (const bool cancel : {false, true}) {
+        CAPTURE(cancel);
+        Folder folder;
+        music_fixture::PendingJobs queue;
+        Studio k(true, queue.options());
+        music_fixture::PendingJobs::Hold hold{queue};
+        installSea(k);
+        k.file("project.save", folder.path / "song.json");
+        auto args = publication(k.run("music.collect"));
+        args["job"] = true;
+        const auto job = k.run("music.collect", args)["job"].asString();
+        hold.finish();
+        const auto media = k.app->mediaDir(), pending = media / ".pending";
+        CHECK_FALSE(fs::exists(media / "instruments"));
+        CHECK(contents(pending).size() == 1);
+        if (cancel) REQUIRE(k.bus->jobs().cancel(job));
+        k.bus->flushJobEvents();
+        CHECK(contents(media / "instruments").size() == (cancel ? 0 : 1));
+        CHECK_FALSE(fs::exists(pending));
+        // The files of a job are not among the media that a check counts.
+        fs::create_directories(pending / "7-1");
+        REQUIRE(writeFileAtomic(pending / "7-1" / "1", "unfinished"));
+        CHECK(k.run("music.collect")["media_files"] == 0);
+    }
+}
+
 TEST_CASE("music transfer: a frozen sampler arrives before it is unfrozen") {
     if (!fs::exists(kPlayer)) return;
     Folder handoff;

@@ -299,24 +299,38 @@ Result<Export> encodeVoiceFile(const std::string& path, const music::Instrument&
     auto text = json::writeCanonical(fileSchema().encode(doc));
     if (text.size() > kFileLimit) return tooLarge("/path");
     const auto digest = "sha256:" + sha256Hex(text);
-    return Export{path, std::move(text), digest, voice.name,
-                  voice.material ? voice.material->seconds() : 0.0};
+    return Export{
+        path, std::move(text), digest, voice.name, voice.material ? voice.material->seconds() : 0.0,
+        {}};
+}
+
+namespace {
+Error fileError(Error error) {
+    error.path = "/path";
+    if (error.code == "file.exists")
+        error.hint = "choose a new instrument filename";
+    else if (error.hint.empty())
+        error.hint = "check the destination folder and available space";
+    return error;
+}
+}  // namespace
+
+Status stageVoiceFile(Export& file, std::shared_ptr<PendingFolder> folder) {
+    auto path = filename(file.path, true);
+    if (!path) return path.error();
+    const std::span bytes(reinterpret_cast<const std::uint8_t*>(file.bytes.data()),
+                          file.bytes.size());
+    fs::path temp = *path;
+    temp += "." + uniqueFileTag() + ".tmp";
+    auto staged = folder ? StagedFile::write(*path, std::move(folder), bytes)
+                         : StagedFile::write(*path, temp, bytes);
+    if (!staged) return fileError(std::move(staged).error());
+    file.staged = std::move(*staged);
+    return {};
 }
 
 Status publishVoiceFile(const Export& file) {
-    auto path = filename(file.path, true);
-    if (!path) return path.error();
-    if (auto st = writeFileNew(
-            *path, {reinterpret_cast<const std::uint8_t*>(file.bytes.data()), file.bytes.size()});
-        !st) {
-        auto error = st.error();
-        error.path = "/path";
-        if (error.code == "file.exists")
-            error.hint = "choose a new instrument filename";
-        else if (error.hint.empty())
-            error.hint = "check the destination folder and available space";
-        return error;
-    }
+    if (auto placed = file.staged->place(); !placed) return fileError(std::move(placed).error());
     return {};
 }
 }  // namespace supple::engine::music_code
