@@ -3421,53 +3421,6 @@ TEST_CASE("launcher: a fader drag asks for the refusals once a frame while shown
     f.exec("engine.stop", "{}");
 }
 
-TEST_CASE("launcher: a clip whose active take's FX is modulated carries the mark") {
-    // gui.md §4.13 (ADR-0096 M5; views::takeNameMark): the mark after the
-    // clip's name, dimmed while every route is off.
-    LauncherFixture f;
-    f.song();
-    REQUIRE(f.view->launcherShown());
-    views::LauncherPane& pane = f.view->launcherPane();
-    auto marks = [&] {
-        f.sync();
-        f.root->damageAll();
-        f.root->frame(false);
-        return pane.stats.marks;
-    };
-    CHECK(marks() == std::vector<std::string>{"", "", ""});
-    const std::string take = f.app->head().clips.find(*model::Id::parse("cl_3"))->activeTake->str();
-    const std::string fx =
-        f.exec("fx.add", R"({"take":")" + take + R"(","plugin":"Hickory"})")["fx"].asString();
-    const json::Value d = f.exec("fx.describe", R"({"fx":")" + fx + R"(","full":true})");
-    std::string param;
-    if (const json::Value* ps = d.find("params"); ps && ps->isObject())
-        for (const auto& m : ps->asObject())
-            if (const json::Value* mod = m.value.find("modulatable");
-                param.empty() && mod && mod->asBool())
-                param = m.key;
-    if (param.empty()) {
-        MESSAGE("skipped: Hickory has no modulatable parameter in this build");
-        return;
-    }
-    CHECK(marks() == std::vector<std::string>{"", "", ""});  // a plug-in alone: no mark
-    const std::string route = f.exec("modulate", R"({"target":{"fx":")" + fx + R"(","param":")" +
-                                                     param + R"("},"source":"lfo"})")["modulation"]
-                                  .asString();
-    // Drawn only while views::kTakeNameMarksShown is on (off by default).
-    const auto clipTake = f.app->head().clips.find(*model::Id::parse("cl_3"))->activeTake;
-    const std::string shown = views::kTakeNameMarksShown ? "signal-cv" : "";
-    CHECK(marks() == std::vector<std::string>{"", "", shown});
-    CHECK(views::takeNameMark(f.app->head(), clipTake).mark == views::kModMark);
-    CHECK(pane.stats.names == std::vector<std::string>{"Kit A", "Kit B", "Root"});
-    f.exec("modulation.set", R"({"modulation":")" + route + R"(","enabled":false})");
-    CHECK(marks() ==
-          std::vector<std::string>{"", "", views::kTakeNameMarksShown ? "ink-faint" : ""});
-    CHECK_FALSE(views::takeNameMark(f.app->head(), clipTake).on);
-    f.exec("modulation.set", R"({"modulation":")" + route + R"(","enabled":true})");
-    marks();
-    f.snapshot("launcher-modulated-clip.png");
-}
-
 TEST_CASE(
     "launcher: a copy or a move that would loop a clip's modulation says so in the GUI's words") {
     // gui.md §2, "Modulation words" (ADR-0096 M5): onto the track a

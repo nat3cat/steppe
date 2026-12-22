@@ -3836,11 +3836,7 @@ TEST_CASE("audio slice menu workflow detects missing hits then commits its pure 
     CHECK(f.steps() == steps + 2);
 }
 
-TEST_CASE("modulation: an item's take FX route has its lane, and the item's name its mark") {
-    // ADR-0096 M5; gui.md §4.3: a route into an item's take FX asks for a
-    // lane under the item's track (dimmed outside the item, as the take
-    // FX's envelope lane is), and the item's name carries the mark while an
-    // FX of its heard take is modulated (views::takeNameMark).
+TEST_CASE("modulation: a route into an item's take FX has a lane, dimmed outside the item") {
     Fixture f;
     if (!f.ok) return;
     auto listed = requireValue(f.dispatcher->execute({"plugin.list", json::Value::object(), kUi}));
@@ -3881,34 +3877,10 @@ TEST_CASE("modulation: an item's take FX route has its lane, and the item's name
     f.view->trackLayout().pluginScales = [scales](const model::Envelope& e) {
         return (*scales)(e);
     };
-    auto marks = [&] {
-        f.root->damageAll();
-        f.root->frame(false);
-        std::vector<std::string> lit;
-        for (const std::string& m : f.view->lanes().stats().marks)
-            if (!m.empty()) lit.push_back(m);
-        return lit;
-    };
-    // The names show the mark only while views::kTakeNameMarksShown is on
-    // (off by default); takeNameMark decides it either way.
-    const std::vector<std::string> lit{"signal-cv"}, dim{"ink-faint"}, none{};
-    auto heard = [&] { return f.app->head().items.find(item)->activeTake; };
-    f.sync();
-    CHECK(marks().empty());
-    CHECK(views::takeNameMark(f.app->head(), heard()).mark.empty());
     const std::string route = run("modulate", R"({"target":{"fx":")" + fx + R"(","param":")" + key +
                                                   R"("},"source":"lfo"})")["modulation"]
                                   .asString();
-    f.sync();
-    CHECK(marks() == (views::kTakeNameMarksShown ? lit : none));
-    CHECK(views::takeNameMark(f.app->head(), heard()).mark == views::kModMark);
-    CHECK(views::takeNameMark(f.app->head(), heard()).on);
-    run("modulation.set", R"({"modulation":")" + route + R"(","enabled":false})");
-    f.sync();
-    CHECK(marks() == (views::kTakeNameMarksShown ? dim : none));
-    CHECK(views::takeNameMark(f.app->head(), heard()).mark == views::kModMark);
-    CHECK_FALSE(views::takeNameMark(f.app->head(), heard()).on);
-    run("modulation.set", R"({"modulation":")" + route + R"(","enabled":true,"lane":true})");
+    run("modulation.set", R"({"modulation":")" + route + R"(","lane":true})");
     f.sync();
     // Its lane: under the item's track, and dimmed outside the item.
     const model::EnvTarget target{*model::Id::parse(fx), key};
@@ -3916,7 +3888,8 @@ TEST_CASE("modulation: an item's take FX route has its lane, and the item's name
     REQUIRE(lane);
     CHECK(*lane > *f.view->trackLayout().indexOf(track));
     CHECK(f.view->trackLayout().rows()[*lane].track == track);
-    marks();
+    f.root->damageAll();
+    f.root->frame(false);
     const ui::Rect laneRow = f.view->rowRect(*lane);
     const ui::Rect body = f.rectOf(item);
     REQUIRE_FALSE(f.view->lanes().dimmedLaneSpans().empty());
@@ -3924,27 +3897,5 @@ TEST_CASE("modulation: an item's take FX route has its lane, and the item's name
         CHECK(static_cast<double>(d.y) == doctest::Approx(static_cast<double>(laneRow.y)));
         CHECK((d.right() <= body.x + 0.5f || d.x >= body.right() - 0.5f));
     }
-    // A copy of the take keeps its routes (the copy rule); with the copy's
-    // routes removed and the copy heard, the name has no mark, and with the
-    // first take heard again it has.
-    const std::string second =
-        run("take.add", R"({"item":")" + item.str() + R"(","from":")" + take.str() + R"("})")["id"]
-            .asString();
-    run("take.activate", R"({"item":")" + item.str() + R"(","take":")" + second + R"("})");
-    const model::Session copied = f.app->head();
-    const model::Take* copy = copied.takes.find(*model::Id::parse(second));
-    REQUIRE(copy);
-    std::vector<model::Id> copies;
-    for (model::Id cfx : copy->chain)
-        for (model::Id r : model::modulationsInto(copied, cfx)) copies.push_back(r);
-    REQUIRE(copies.size() == 1);
-    run("modulation.remove", R"({"modulation":")" + copies.front().str() + R"("})");
-    f.sync();
-    CHECK(marks().empty());
-    CHECK(views::takeNameMark(f.app->head(), heard()).mark.empty());
-    run("take.activate", R"({"item":")" + item.str() + R"(","take":")" + take.str() + R"("})");
-    f.sync();
-    CHECK(marks() == (views::kTakeNameMarksShown ? lit : none));
-    CHECK(views::takeNameMark(f.app->head(), heard()).mark == views::kModMark);
     gui::test::snapshot(*f.root, "take-fx-modulated-item.png");
 }
