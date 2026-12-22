@@ -2260,6 +2260,9 @@ TEST_CASE("save as gives each project a folder of its own") {
     const fs::path home = fs::temp_directory_path() / "user" / "Documents" / "media";
     CHECK(gui::projectFolderPath(home / "Song", {}) == home / "Song" / "Song.json");
     CHECK(gui::projectFolderPath(home / "Song.json", {}) == home / "Song" / "Song.json");
+    // A dot in the name is part of it; only .json is an extension.
+    CHECK(gui::projectFolderPath(home / "Song v1.2", {}) == home / "Song v1.2" / "Song v1.2.json");
+    CHECK(gui::projectFolderPath(home / "Song.JSON", {}) == home / "Song" / "Song.JSON");
     // Inside the project's own folder already: as chosen.
     CHECK(gui::projectFolderPath(home / "Song" / "Song.json", {}) == home / "Song" / "Song.json");
     App a;

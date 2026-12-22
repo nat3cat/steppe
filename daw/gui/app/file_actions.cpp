@@ -663,7 +663,8 @@ void FileActions::openPath(const std::filesystem::path& path) {
 std::filesystem::path projectFolderPath(std::filesystem::path chosen,
                                         const std::filesystem::path& current) {
     namespace fs = std::filesystem;
-    if (chosen.extension().empty()) chosen += ".json";
+    // Only .json counts: "My song v1.2" has a dot, not an extension.
+    if (!supple::paths::extensionIs(chosen, ".json")) chosen += ".json";
     const fs::path stem = chosen.stem();
     fs::path base = chosen.parent_path();
     if (base.filename() == stem) return chosen;  // already the project's own folder
