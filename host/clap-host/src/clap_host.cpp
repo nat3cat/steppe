@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -69,16 +70,21 @@ class LibraryCell {
 class Library {
   public:
     static Result<std::shared_ptr<Library>> open(const fs::path& path) {
-        static std::mutex mutex;
-        static std::map<std::string, std::weak_ptr<Library>> cache;
-        std::lock_guard lock(mutex);
+        Loaded& loaded = Loaded::get();
+        std::unique_lock lock(loaded.mutex);
         std::error_code ec;
         const auto canonical = fs::weakly_canonical(path, ec);
         if (ec)
             return Error("host.load", "cannot resolve " + path.string() + ": " + ec.message(), {},
                          "check the plugin path and its symlinks");
         const std::string key = platform::pathText(canonical);
-        if (auto existing = cache[key].lock()) return existing;
+        // One whose last instance is going away on another thread is let finish:
+        // clap_entry.init never runs beside, or before, that deinit.
+        for (auto it = loaded.libraries.find(key); it != loaded.libraries.end();
+             it = loaded.libraries.find(key)) {
+            if (auto existing = it->second.lock()) return existing;
+            loaded.closed.wait(lock);
+        }
 
         // Loading runs the plug-in's own code (static initializers, clap_entry.init).
         LibraryCell cell;
@@ -113,7 +119,7 @@ class Library {
         cell.opened(image);
         auto lib = std::shared_ptr<Library>(
             new Library(std::move(cell), handle, entry, factory, key, image));
-        cache[key] = lib;
+        loaded.libraries.emplace(key, lib);
         return lib;
     }
 
@@ -121,6 +127,12 @@ class Library {
         diagctx::MainScope closing(cell_.id(), diagctx::Entry::LibraryClose);
         entry_->deinit();
         platform::closeLibrary(handle_);
+        Loaded& loaded = Loaded::get();
+        {
+            std::lock_guard lock(loaded.mutex);
+            loaded.libraries.erase(path_);
+        }
+        loaded.closed.notify_all();
     }
 
     const clap_plugin_factory_t* factory() const { return factory_; }
@@ -128,6 +140,17 @@ class Library {
     std::uint64_t image() const { return image_; }
 
   private:
+    // Every library from its opening until its unloading has finished, by path.
+    struct Loaded {
+        std::mutex mutex;
+        std::condition_variable closed;
+        std::map<std::string, std::weak_ptr<Library>> libraries;
+        static Loaded& get() {
+            // Never destroyed: an instance in static storage may be the last to go.
+            static Loaded& loaded = *new Loaded;
+            return loaded;
+        }
+    };
     Library(LibraryCell cell, void* h, const clap_plugin_entry_t* e, const clap_plugin_factory_t* f,
             std::string p, std::uint64_t image)
         : cell_(std::move(cell)),

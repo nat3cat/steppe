@@ -5,7 +5,8 @@
 //
 // SUPPLE_TEST_LIFECYCLE_GATE names a file of at least 4096 bytes, read when a
 // gain is made. Its first words: 0 the plug-in entered the gated call, 1 the
-// test lets it go on, 2 it went on, 3 which call is gated (GatedCall). The
+// test lets it go on, 2 it went on, 3 which call is gated (GatedCall), 4 the
+// library was initialized while its deinit was held. The
 // gated call sets word 0, spins until word 1 is set (no system call, so a
 // sanitizer sees a hang, not a call), then sets word 2. Both sides map the
 // file with mapGateFile; the test side is LifecycleGate.
@@ -43,7 +44,8 @@ enum class GatedCall : unsigned {
     StopProcessing = 3,
     Process = 4,  // the first process call
     Activate = 5,
-    None,  // mapped now, armed from the test later
+    Deinit = 6,  // the library's clap_entry.deinit
+    None,        // mapped now, armed from the test later
 };
 
 // Maps an existing gate file, shared; nullptr when it cannot. Never unmapped
@@ -132,6 +134,9 @@ class LifecycleGate {
     bool wentOn() const { return reached(2); }
     // Whether the held call has gone on, now (never, when its bridge died).
     bool passed() const { return words_ && words_[2].load(std::memory_order_acquire) != 0; }
+    bool initializedMeanwhile() const {
+        return words_ && words_[4].load(std::memory_order_acquire) != 0;
+    }
 
   private:
     // The 60 s bound only guards against a bridge that died: the gate, not

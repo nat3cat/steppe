@@ -2423,11 +2423,22 @@ const clap_plugin_t* CLAP_ABI factoryCreate(const clap_plugin_factory_t*, const 
 }
 const clap_plugin_factory_t kFactory = {factoryCount, factoryDesc, factoryCreate};
 
+// The gate file is named in the environment, which outlives the library's own state.
+std::atomic<unsigned>* deinitGate() {
+    auto* words = supple::test::mapGateFile(std::getenv(supple::test::kLifecycleGateVariable));
+    const auto deinit = static_cast<unsigned>(supple::test::GatedCall::Deinit);
+    return words && words[3].load(std::memory_order_acquire) == deinit ? words : nullptr;
+}
 bool CLAP_ABI entryInit(const char*) {
     observe("library_init");
+    if (auto* gate = deinitGate(); gate && gate[0].load() != 0 && gate[2].load() == 0)
+        gate[4].store(1);
     return true;
 }
-void CLAP_ABI entryDeinit() { observe("library_deinit"); }
+void CLAP_ABI entryDeinit() {
+    observe("library_deinit");
+    supple::test::passGate(deinitGate(), supple::test::GatedCall::Deinit);
+}
 const void* CLAP_ABI entryFactory(const char* id) {
     return !std::strcmp(id, CLAP_PLUGIN_FACTORY_ID) ? &kFactory : nullptr;
 }

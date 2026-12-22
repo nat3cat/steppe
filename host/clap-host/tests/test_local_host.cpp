@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Shared in-process contracts, extracted unchanged from the Linux host suite.
+// What the host promises for a plug-in in its own process, on every platform.
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 #include <algorithm>
@@ -14,6 +14,7 @@
 #include <vector>
 #include "../src/platform.h"
 #include "../src/unicode.h"
+#include "lifecycle_gate.h"
 #include "scope_probe.h"
 #include "supple/clap/semantic_params.h"
 #include "supple/host/clap_host.h"
@@ -943,6 +944,28 @@ TEST_CASE("a VST3 can mark its project changed through IComponentHandler2") {
     auto made = create(findVst3("Test VST3 Presets"));
     REQUIRE(made->setParam(2, 0.75));
     CHECK(made->takeNotifications().stateDirty);
+}
+
+TEST_CASE("a CLAP library is not opened again while its last instance unloads it") {
+    const auto info = find("com.suppleaudio.test.gain");  // the scan unloads it too: not gated
+    supple::test::LifecycleGate gate(supple::test::GatedCall::Deinit);
+    REQUIRE(gate.mapped());
+    std::thread closing([&, last = create(info)]() mutable { last.reset(); });
+    REQUIRE(gate.entered());
+    std::atomic<bool> opening{false}, opened{false};
+    std::thread reopening([&] {
+        opening = true;
+        opened = static_cast<bool>(Instance::create(info, {}));
+    });
+    while (!opening) std::this_thread::yield();
+    // Time for a host that does not wait to get into clap_entry.init; one that does
+    // passes however long this takes.
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    gate.release();
+    closing.join();
+    reopening.join();
+    CHECK(opened);
+    CHECK_FALSE(gate.initializedMeanwhile());
 }
 
 TEST_CASE("CLAP parameter strings stay within their fixed buffers") {
