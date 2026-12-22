@@ -65,7 +65,7 @@ struct Command : CommandMetadata {
     using CommandMetadata::CommandMetadata;
     schema::Schema<Args> args = commandSchema<Args>();
     schema::Schema<Res> result = commandSchema<Res>();
-    std::function<Status(Args&, Context&)> resolve;  // optional selector resolution to IDs
+    std::function<Status(Args&, Context&)> resolve;  // optional: settles what the caller left open
     std::function<Result<Res>(const Args&, Context&)> run;
 };
 }
@@ -99,7 +99,7 @@ struct Origin {
 };
 ```
 
-Commands that accept object selectors use `Ref` (an ID string or selector object) resolved through a host-provided `RefResolver` inside the optional `Command::resolve` hook. Resolution mutates the decoded `Args` to stable IDs and stores the resolved JSON on `Context` for logging and replay history. A handler may call another command directly through `CommandInfo::invoke` on its own `Context`. `Context::InvocationScope` saves and restores the outer resolved arguments on every exit path, so the command log and `Host::invoked` keep the caller's command and arguments without recording the inner call separately.
+A command whose arguments leave something open (the zero crossing `item.split` cuts at, the capture `launch.commit` lays down) settles it in the optional `Command::resolve` hook, which changes the decoded `Args`. The bus stores the resolved JSON on `Context` for logging and replay history. A handler may call another command directly through `CommandInfo::invoke` on its own `Context`. `Context::InvocationScope` saves and restores the outer resolved arguments on every exit path, so the command log and `Host::invoked` keep the caller's command and arguments without recording the inner call separately.
 
 `Edit` commands mutate host state through services (the engine's
 `EngineApp` and `EditTxn` make them pure `(Session, Args) → Session` functions under
@@ -113,7 +113,7 @@ class Registry {
     template <class Args, class Res> void add(Command<Args, Res>);   // asserts: name rules, unique (name, version), ≥1 example unless Internal
     const CommandInfo* find(std::string_view name, int version = 0) const;  // 0 = latest
     std::vector<const CommandInfo*> all() const;                     // sorted by name, then version
-    Error unknown(std::string_view name) const;                      // command.unknown with closest names
+    Result<const CommandInfo*> lookup(std::string_view name, int version = 0) const;  // command.unknown with closest names, or command.version
     json::Value exportJson() const;                                  // registry document (§1.6)
 };
 
@@ -370,7 +370,7 @@ outputs are checked against committed goldens under `libs/command-bus/tests/gold
 ### 1.9 Error encoding and codes owned by the bus
 
 `cmd::encodeError(const Error&, ErrorFormat = ErrorFormat::Command)`
-(`supple/cmd/bus.h`, `src/bus.cpp`) recursively encodes `code`, `message` and
+(`supple/cmd/bus.h`) recursively encodes `code`, `message` and
 nested `details` in one place:
 
 - `ErrorFormat::Command` (default — command results, scan-report
@@ -384,7 +384,7 @@ Bus error codes: `command.unknown`, `command.version`, `command.invalid_args` (a
 `registry.list` `kind` or `tag`), `command.unknown_group` (a `group` that no public command
 has across `registry.list`, `registry.groups` and MCP `describe`), `command.bad_result`,
 `transaction.restore_failed`, `batch.step_failed`, `batch.bad_reference`,
-`batch.too_many_steps`, `batch.not_transactional` (an Action that is not
+`batch.not_transactional` (an Action that is not
 transaction-safe inside a batch), `cli.invocation`, `rpc.*` (§3), `mcp.*` (§4).
 
 ### 1.10 Jobs and posted work
@@ -443,9 +443,7 @@ and `<slug>-sandbox`:
 
 - **Units:** numeric args with physical meaning declare `.unit()` and accept
   unit strings.
-- **References:** object references accept an ID string or a selector
-  object; the `Ref` schema type (in command-bus) resolves via a host service
-  and errors with candidates on ambiguity.
+- **References:** object references are ID strings.
 - **Results** are compact: return IDs and the few fields an agent needs next,
   not whole objects; offer `detail` args (`summary` / `full`) where outputs
   can be large.
@@ -497,8 +495,8 @@ and `<slug>-sandbox`:
   `rpc.unsubscribe {"subscription": …}`. Per-connection bounded outbound
   queue; on overflow the connection gets one `event.dropped` notification
   with a count, never blocking the model thread.
-- **Threading:** a small I/O thread per server accepts connections and
-  frames messages; requests are posted to the model thread's queue and
+- **Threading:** one thread accepts connections and one per connection
+  frames its messages; requests are posted to the model thread's queue and
   answered in order per connection.
 
 The synchronous `rpc::Client::connectionGeneration()` returns zero when it is
@@ -816,8 +814,7 @@ Model-thread cancellation suppresses callbacks even within an already-ready
 pass, so owners cancel before freeing state or reusing descriptors.
 Cross-thread cancellation can leave one callback that already passed its final
 check, requiring owner destruction to synchronize with the model thread.
-`waitable()` borrows the loop's native wake source (`wakeFd()` remains for
-POSIX compatibility and returns `-1` on Windows). Signals write the wake source
+`waitable()` borrows the loop's native wake source. Signals write the wake source
 directly without invoking an embedding waker, so native embedders watch it even
 with no timer active. Windows accepts up to 64 unique manual-reset event
 handles including the loop's own wake source.

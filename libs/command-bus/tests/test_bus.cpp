@@ -35,12 +35,12 @@ struct Toy {
     int count = 0;
 };
 struct Target {
-    Ref target;
+    json::Value target;
 };
 struct JobStarted {
     std::string job, status;
 };
-struct FakeHost : Host, RefResolver {
+struct FakeHost : Host {
     Toy toy;
     std::atomic<int> wakes{0};  // jobs and posts notify from their own threads
     void workQueued() override { ++wakes; }
@@ -56,7 +56,6 @@ struct FakeHost : Host, RefResolver {
     Context makeContext(const Origin& origin) override {
         Context ctx(origin);
         ctx.provide(toy);
-        ctx.provide<RefResolver>(*this);
         return ctx;
     }
     Result<std::uint64_t> beginTransaction(const Origin&, std::string_view) override {
@@ -85,13 +84,6 @@ struct FakeHost : Host, RefResolver {
     }
     void log(LogRecord record) override { records.push_back(std::move(record)); }
     void emit(std::string_view topic, json::Value) override { events.emplace_back(topic); }
-    Result<std::string> resolve(std::string_view kind, const Ref& ref) override {
-        if (kind == "toy" && ref.value.isObject() && ref.value.find("name") &&
-            ref.value.find("name")->asString() == "counter")
-            return std::string("toy_1");
-        return Error("ref.ambiguous", "selector did not identify one toy", "/target",
-                     "candidates: toy_1");
-    }
     bool actionTransactional(std::string_view name) const override { return name == "toy.safe"; }
     std::uint64_t clockMs() const override { return 1234; }
     void setupFixture(Dispatcher& dispatcher, std::string_view name) override {
@@ -100,6 +92,14 @@ struct FakeHost : Host, RefResolver {
 };
 Origin testOrigin{Origin::Type::Test, "unit", ""};
 json::Value obj(std::string_view source) { return json::parse(source).value(); }
+// A command's resolve step: the toy a selector such as {name: "counter"} means.
+Status resolveToy(Target& args, Context&) {
+    if (args.target != obj(R"({"name":"counter"})"))
+        return Error("toy.ambiguous", "selector did not identify one toy", "/target",
+                     "candidates: toy_1");
+    args.target = "toy_1";
+    return {};
+}
 Registry makeRegistry() {
     Registry registry;
     auto amount = schema::object<Amount>("amount")
@@ -204,17 +204,11 @@ Registry makeRegistry() {
     target.name = "toy.target.get";
     target.exposure = Exposure::Internal;
     target.summary = "Get a toy by reference.";
-    target.args =
-        schema::object<Target>("target").field("target", &Target::target, refSchema()).build();
+    target.args = schema::object<Target>("target").field("target", &Target::target).build();
     target.result = count;
-    target.resolve = [](Target& args, Context& ctx) -> Status {
-        auto id = resolveRef(ctx, "toy", args.target);
-        if (!id) return id.error();
-        args.target.value = *id;
-        return {};
-    };
+    target.resolve = resolveToy;
     target.run = [](const Target& args, Context& ctx) -> Result<Count> {
-        if (args.target.value.asString() != "toy_1") return Error("toy.unknown", "unknown toy");
+        if (args.target.asString() != "toy_1") return Error("toy.unknown", "unknown toy");
         return Count{ctx.service<Toy>().count};
     };
     registry.add(std::move(target));
@@ -295,7 +289,16 @@ TEST_CASE("batch atomicity and references") {
     CHECK(safe);
     auto many = json::Value::object({{"steps", json::Value::array()}});
     for (int i = 0; i < 257; ++i) many["steps"].push_back(obj("{\"command\":\"toy.get\"}"));
-    CHECK(call(dispatcher, "batch", many).error().code == "batch.too_many_steps");
+    const auto tooMany = requireError(call(dispatcher, "batch", many));
+    CHECK(tooMany.code == "command.invalid_args");
+    CHECK(tooMany.details.front().code == "schema.items");
+    CHECK(tooMany.hint.find("256") != std::string::npos);
+    // null leaves an optional member out, as in every other command.
+    const auto bare = requireValue(
+        call(dispatcher, "batch",
+             obj(R"({"label":null,"steps":[{"command":"toy.get","args":null,"as":null}]})")));
+    CHECK(bare.find("label")->asString().empty());
+    CHECK(bare.find("results")->size() == 1);
 }
 TEST_CASE("commands are grouped by name prefix, each group with its one line") {
     auto registry = makeRegistry();
@@ -885,7 +888,7 @@ TEST_CASE("generated registry, tools and reference match golden files") {
     }
 }
 
-TEST_CASE("references resolve before handlers and logs store IDs") {
+TEST_CASE("a resolve step settles the arguments before the handler and the log") {
     auto registry = makeRegistry();
     FakeHost host;
     Dispatcher dispatcher(registry, host);
@@ -894,7 +897,7 @@ TEST_CASE("references resolve before handlers and logs store IDs") {
     CHECK(host.records.back().args.find("target")->asString() == "toy_1");
     auto ambiguous =
         requireError(call(dispatcher, "toy.target.get", obj(R"({"target":{"name":"other"}})")));
-    CHECK(ambiguous.code == "ref.ambiguous");
+    CHECK(ambiguous.code == "toy.ambiguous");
     CHECK(ambiguous.hint.find("toy_1") != std::string::npos);
 }
 
@@ -910,16 +913,14 @@ TEST_CASE("a command that runs another keeps its own resolved arguments in the l
         c.kind = Kind::Edit;
         c.exposure = Exposure::Internal;
         c.summary = "Run toy.target.get inside.";
-        c.args =
-            schema::object<Target>("target").field("target", &Target::target, refSchema()).build();
+        c.args = schema::object<Target>("target").field("target", &Target::target).build();
         c.result = schema::object<Count>("count")
                        .field("count", &Count::count, schema::integerOf<int>())
                        .build();
         if (resolves)
             c.resolve = [](Target& args, Context& ctx) -> Status {
-                auto id = resolveRef(ctx, "toy", args.target);
-                if (!id) return id.error();
-                args.target.value = "outer:" + *id;  // not what the inner command settles on
+                SUPPLE_TRY(resolveToy(args, ctx));
+                args.target = "outer:toy_1";  // not what the inner command settles on
                 return {};
             };
         c.run = [&inner](const Target&, Context& ctx) -> Result<Count> {
@@ -953,7 +954,7 @@ TEST_CASE("a command that runs another keeps its own resolved arguments in the l
     // A failing inner command leaves them alone too.
     inner = "other";
     auto failed = requireError(call(dispatcher, "toy.wrap", selector));
-    CHECK(failed.code == "ref.ambiguous");
+    CHECK(failed.code == "toy.ambiguous");
     CHECK(host.records.back().args == selector);
 
     // And the next top-level command still logs its own resolved arguments.
@@ -1008,7 +1009,7 @@ TEST_CASE("savepoint capture refuses handlers and restore failure poisons caught
     CHECK(host.toy.count == 1);  // poison is scoped to the failed transaction
 }
 
-TEST_CASE("R13 batch aggregates closed-object structural errors before execution") {
+TEST_CASE("a batch with wrong members names each of them and runs nothing") {
     auto registry = makeRegistry();
     FakeHost host;
     Dispatcher dispatcher(registry, host);

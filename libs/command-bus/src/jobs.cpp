@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <supple/cmd/bus.h>
+#include <supple/cmd/jobs.h>
 #include <algorithm>
 #include <cmath>
 #include <exception>
 
 namespace supple::cmd {
+namespace {
+Error unknownJob() { return {"job.unknown", "unknown job", "/job", "use job.list"}; }
+}  // namespace
+
 json::Value JobManager::snapshot(const Job& job) {
     auto value =
         json::Value::object({{"job", job.id}, {"status", job.status}, {"progress", job.progress}});
@@ -38,7 +43,7 @@ void JobManager::release(std::string_view id) {
 bool JobManager::cancelled(std::string_view id) const {
     std::lock_guard lock(mutex_);
     auto it = jobs_.find(std::string(id));
-    return it == jobs_.end() || it->second.cancelRequested;
+    return it == jobs_.end() || it->second.status == "cancelled";
 }
 std::shared_ptr<const std::atomic<bool>> JobManager::cancellationFlag(std::string_view id) const {
     std::lock_guard lock(mutex_);
@@ -53,23 +58,22 @@ std::shared_ptr<std::atomic<double>> JobManager::progressFlag(std::string_view i
 Status JobManager::progress(std::string_view id, double fraction, std::string message,
                             json::Value extra) {
     std::unique_lock lock(mutex_);
-    auto it = jobs_.find(std::string(id));
-    if (it == jobs_.end()) return Error("job.unknown", "unknown job", "/job", "use job.list");
-    auto& job = it->second;
-    if (job.status != "running") return Error("job.finished", "job is no longer running", "/job");
+    auto running = findRunning(id);
+    if (!running) return running.error();
+    Job& job = **running;
     if (!std::isfinite(fraction) || fraction < 0 || fraction > 1)
         return Error("job.progress", "fraction must be between 0 and 1", "/fraction");
     job.progress = extra.isObject() ? std::move(extra) : json::Value::object();
     job.progress["fraction"] = fraction;
     job.fraction->store(fraction, std::memory_order_relaxed);
     job.progress["message"] = std::move(message);
-    bool queued = false;
-    auto now = std::chrono::steady_clock::now();
-    if (!job.transient && (job.lastProgressEvent.time_since_epoch().count() == 0 ||
-                           now - job.lastProgressEvent >= std::chrono::milliseconds(500))) {
+    const auto now = std::chrono::steady_clock::now();
+    const bool due = job.lastProgressEvent.time_since_epoch().count() == 0 ||
+                     now - job.lastProgressEvent >= std::chrono::milliseconds(500);
+    const bool queued = due && !job.transient;
+    if (queued) {
         events_.emplace_back("job.progress", snapshot(job));
         job.lastProgressEvent = now;
-        queued = true;
     }
     cv_.notify_all();
     lock.unlock();
@@ -82,11 +86,8 @@ Status JobManager::complete(std::string_view id, json::Value result) {
 Status JobManager::completeWith(std::string_view id, json::Value result,
                                 const std::function<void()>& publish) {
     std::unique_lock lock(mutex_);
-    auto it = jobs_.find(std::string(id));
-    if (it == jobs_.end()) return Error("job.unknown", "unknown job", "/job", "use job.list");
-    if (it->second.status != "running")
-        return Error("job.finished", "job is no longer running", "/job");
-    if (it->second.cancelRequested) return Error("job.finished", "job was cancelled", "/job");
+    auto running = findRunning(id);
+    if (!running) return running.error();
     if (publish) {
         try {
             publish();
@@ -96,56 +97,59 @@ Status JobManager::completeWith(std::string_view id, json::Value result,
             return Error("job.publish", "could not publish job result", "/job");
         }
     }
-    it->second.status = "done";
-    it->second.fraction->store(1.0, std::memory_order_relaxed);
-    it->second.progress["fraction"] = 1.0;
-    it->second.result = std::move(result);
-    if (!it->second.transient) events_.emplace_back("job.done", snapshot(it->second));
-    cv_.notify_all();
-    prune();
-    lock.unlock();
-    if (wake_) wake_();
+    Job& job = **running;
+    job.status = "done";
+    job.fraction->store(1.0, std::memory_order_relaxed);
+    job.progress["fraction"] = 1.0;
+    job.result = std::move(result);
+    ended(job, lock);
     return {};
 }
 Status JobManager::fail(std::string_view id, Error error, std::optional<json::Value> result) {
     std::unique_lock lock(mutex_);
-    auto it = jobs_.find(std::string(id));
-    if (it == jobs_.end()) return Error("job.unknown", "unknown job", "/job", "use job.list");
-    if (it->second.status != "running")
-        return Error("job.finished", "job is no longer running", "/job");
-    it->second.status = it->second.cancelRequested ? "cancelled" : "failed";
-    it->second.error = std::move(error);
-    if (result) it->second.result = std::move(*result);
-    if (!it->second.transient) events_.emplace_back("job.done", snapshot(it->second));
-    cv_.notify_all();
-    prune();
-    lock.unlock();
-    if (wake_) wake_();
+    auto running = findRunning(id);
+    if (!running) return running.error();
+    Job& job = **running;
+    job.status = "failed";
+    job.error = std::move(error);
+    if (result) job.result = std::move(*result);
+    ended(job, lock);
     return {};
 }
 Status JobManager::cancel(std::string_view id, std::optional<json::Value> result) {
     std::unique_lock lock(mutex_);
     auto it = jobs_.find(std::string(id));
-    if (it == jobs_.end()) return Error("job.unknown", "unknown job", "/job", "use job.list");
-    if (it->second.status == "running") {
-        it->second.cancelRequested = true;
-        it->second.cancelFlag->store(true, std::memory_order_release);
-        it->second.status = "cancelled";
-    } else if (it->second.status != "cancelled" || !result) {
+    if (it == jobs_.end()) return unknownJob();
+    Job& job = it->second;
+    if (job.status == "running") {
+        job.cancelFlag->store(true, std::memory_order_release);
+        job.status = "cancelled";
+    } else if (job.status != "cancelled" || !result) {
         return {};
     }
-    if (result) it->second.result = std::move(*result);
-    if (!it->second.transient) events_.emplace_back("job.done", snapshot(it->second));
+    if (result) job.result = std::move(*result);
+    ended(job, lock);
+    return {};
+}
+// A finished job's event, and a wake for whoever waits; releases the lock before the wake.
+void JobManager::ended(const Job& job, std::unique_lock<std::mutex>& lock) {
+    if (!job.transient) events_.emplace_back("job.done", snapshot(job));
     cv_.notify_all();
     prune();
     lock.unlock();
     if (wake_) wake_();
-    return {};
+}
+Result<JobManager::Job*> JobManager::findRunning(std::string_view id) {
+    const auto it = jobs_.find(std::string(id));
+    if (it == jobs_.end()) return unknownJob();
+    if (it->second.status != "running")
+        return Error("job.finished", "job is no longer running", "/job");
+    return &it->second;
 }
 Result<json::Value> JobManager::status(std::string_view id) const {
     std::lock_guard lock(mutex_);
     auto it = jobs_.find(std::string(id));
-    if (it == jobs_.end()) return Error("job.unknown", "unknown job", "/job", "use job.list");
+    if (it == jobs_.end()) return unknownJob();
     return snapshot(it->second);
 }
 Result<json::Value> JobManager::wait(std::string_view id, double timeoutSeconds) {
@@ -159,7 +163,7 @@ Result<json::Value> JobManager::wait(std::string_view id, double timeoutSeconds)
     std::unique_lock lock(mutex_);
     auto key = std::string(id);
     auto it = jobs_.find(key);
-    if (it == jobs_.end()) return Error("job.unknown", "unknown job", "/job", "use job.list");
+    if (it == jobs_.end()) return unknownJob();
     cv_.wait_for(lock, std::chrono::duration<double>(timeoutSeconds), [&] {
         auto found = jobs_.find(key);
         return found == jobs_.end() || found->second.status != "running";

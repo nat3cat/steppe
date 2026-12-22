@@ -18,6 +18,7 @@
       "tags": [],
       "args": {
         "type": "object",
+        "title": "batch_args",
         "properties": {
           "label": {
             "type": "string"
@@ -26,6 +27,7 @@
             "type": "array",
             "items": {
               "type": "object",
+              "title": "batch_step",
               "properties": {
                 "command": {
                   "type": "string"
@@ -82,6 +84,7 @@
       "tags": [],
       "args": {
         "type": "object",
+        "title": "job_args",
         "properties": {
           "job": {
             "type": "string"
@@ -130,6 +133,7 @@
       "tags": [],
       "args": {
         "type": "object",
+        "title": "job_args",
         "properties": {
           "job": {
             "type": "string"
@@ -178,8 +182,8 @@
       "tags": [],
       "args": {
         "type": "object",
+        "title": "no_args",
         "properties": {},
-        "required": [],
         "additionalProperties": false
       },
       "result": {
@@ -215,6 +219,7 @@
       "tags": [],
       "args": {
         "type": "object",
+        "title": "job_args",
         "properties": {
           "job": {
             "type": "string"
@@ -263,6 +268,7 @@
       "tags": [],
       "args": {
         "type": "object",
+        "title": "job_wait_args",
         "properties": {
           "job": {
             "type": "string"
@@ -292,8 +298,8 @@
         {
           "title": "Wait for job",
           "args": {
-            "job": "jb_1",
-            "timeout_s": 0
+            "timeout_s": 0,
+            "job": "jb_1"
           },
           "result": {
             "job": "jb_1",
@@ -317,6 +323,7 @@
       "tags": [],
       "args": {
         "type": "object",
+        "title": "registry_describe_args",
         "properties": {
           "command": {
             "type": "string"
@@ -353,6 +360,7 @@
             "tags": [],
             "args": {
               "type": "object",
+              "title": "registry_list_args",
               "properties": {
                 "tag": {
                   "type": "string"
@@ -367,7 +375,6 @@
                   "type": "string"
                 }
               },
-              "required": [],
               "additionalProperties": false
             },
             "result": {
@@ -417,12 +424,12 @@
       "tags": [],
       "args": {
         "type": "object",
+        "title": "registry_groups_args",
         "properties": {
           "group": {
             "type": "string"
           }
         },
-        "required": [],
         "additionalProperties": false
       },
       "result": {
@@ -466,6 +473,7 @@
       "tags": [],
       "args": {
         "type": "object",
+        "title": "registry_list_args",
         "properties": {
           "tag": {
             "type": "string"
@@ -480,7 +488,6 @@
             "type": "string"
           }
         },
-        "required": [],
         "additionalProperties": false
       },
       "result": {
@@ -811,16 +818,7 @@
         "type": "object",
         "title": "target",
         "properties": {
-          "target": {
-            "oneOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "object"
-              }
-            ]
-          }
+          "target": {}
         },
         "required": ["target"],
         "additionalProperties": false

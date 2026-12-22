@@ -6,11 +6,8 @@
 #include <supple/cmd/jobs.h>
 #include <supple/json/json.h>
 #include <supple/schema/schema.h>
-#include <atomic>
-#include <chrono>
-#include <condition_variable>
+#include <cassert>
 #include <cstdint>
-#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -133,18 +130,6 @@ class Context {
 };
 struct NoArgs {};
 struct Empty {};
-// A reference is either a stable ID or a selector object. The host resolves
-// selectors and supplies ambiguity errors with candidate IDs.
-struct Ref {
-    json::Value value;
-};
-class RefResolver {
-  public:
-    virtual ~RefResolver() = default;
-    virtual Result<std::string> resolve(std::string_view kind, const Ref&) = 0;
-};
-schema::Schema<Ref> refSchema();
-Result<std::string> resolveRef(Context&, std::string_view kind, const Ref&);
 
 // A typed handler and its registry entry share all descriptive fields.
 struct CommandMetadata {
@@ -185,7 +170,8 @@ struct Command : CommandMetadata {
     using CommandMetadata::CommandMetadata;
     schema::Schema<Args> args = commandSchema<Args>();
     schema::Schema<Res> result = commandSchema<Res>();
-    // Optional host-side selector resolution after schema validation. Mutate Args to IDs.
+    // Optional: settles what the caller left open (a random seed, "the selected") before `run`.
+    // The log and the history record the arguments as it leaves them.
     std::function<Status(Args&, Context&)> resolve;
     std::function<Result<Res>(const Args&, Context&)> run;
 };
@@ -246,7 +232,10 @@ class Registry {
         };
         addInfo(std::move(info));
     }
+    // The newest version when `version` is 0; null when there is none.
     const CommandInfo* find(std::string_view name, int version = 0) const;
+    // The same, or an error that names the versions there are or the commands meant.
+    Result<const CommandInfo*> lookup(std::string_view name, int version = 0) const;
     std::vector<const CommandInfo*> all() const;
     // The group of a command is the part of its name before the first '.' (the whole name for one
     // without a dot). describeGroup gives a group the one line the agent index shows for it, in
@@ -269,7 +258,6 @@ class Registry {
     Result<json::Value> listResult(std::string_view tag, std::string_view kind,
                                    std::string_view text, std::string_view group) const;
     static std::string groupOf(std::string_view commandName);
-    Error unknown(std::string_view name) const;
     json::Value exportJson() const;
 
   private:
@@ -377,8 +365,12 @@ class Dispatcher {
     void flushJobEvents();
 
   private:
-    Result<json::Value> dispatch(const Invocation&);
-    Result<json::Value> batch(const json::Value&, const Origin&);
+    Result<json::Value> dispatch(const Invocation&);  // logs what run() did
+    // Fills in the record's command, version and arguments as it settles them.
+    Result<json::Value> run(const Invocation&, LogRecord&);
+    static Result<json::Value> handlerResult(const CommandInfo&, const CommandInfo::Prepared&,
+                                             Context&);
+    Result<json::Value> batch(const json::Value& args, const Origin&);
     const Registry& registry_;
     Host& host_;
     JobManager jobs_;

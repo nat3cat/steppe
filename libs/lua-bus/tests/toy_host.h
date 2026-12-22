@@ -64,7 +64,7 @@ struct Echo {
     json::Value anything;
     std::optional<json::Value> maybe;
     Move move;
-    cmd::Ref ref;
+    json::Value ref;
 };
 
 struct ToyHost : cmd::Host {
@@ -145,6 +145,22 @@ struct ToyHost : cmd::Host {
         return text;
     }
 };
+
+// One of two shapes, as a value that takes an id or an object of selectors.
+inline schema::Schema<json::Value> idOrSelector() {
+    const auto type = [](const char* name) { return json::Value::object({{"type", name}}); };
+    return {"id or selector",
+            [](const json::Value& v, json::Value& out, schema::DecodeCtx& c, const std::string& p) {
+                if (!v.isString() && !v.isObject()) {
+                    schema::wrongType(c, p, "string or object");
+                    return false;
+                }
+                out = v;
+                return true;
+            },
+            [](const json::Value& v) { return v; },
+            json::Value::object({{"oneOf", json::Array{type("string"), type("object")}}})};
+}
 
 inline cmd::Registry toyRegistry(bool withScripts = true) {
     using namespace schema;
@@ -239,7 +255,7 @@ inline cmd::Registry toyRegistry(bool withScripts = true) {
             .field("anything", &Echo::anything, any())
             .field("maybe", &Echo::maybe, any())
             .field("move", &Echo::move, move)
-            .field("ref", &Echo::ref, cmd::refSchema())
+            .field("ref", &Echo::ref, idOrSelector())
             .build();
     echo.result = echo.args;
     // The example carries every required member; the echoed result is the

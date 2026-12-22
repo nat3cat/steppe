@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
+#include <supple/base/ascii.h>
 #include <supple/cmd/bus.h>
 #include <supple/cmd/inline_audio.h>
 
-#include <cctype>
 #include <string>
 
 namespace supple::cmd {
 
 std::string_view audioMimeType(const std::filesystem::path& path) {
-    std::string extension = path.extension().string();
-    for (auto& c : extension) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const std::string extension = ascii::lower(path.extension().string());
     if (extension == ".wav") return "audio/wav";
     if (extension == ".mp3") return "audio/mpeg";
     if (extension == ".ogg") return "audio/ogg";

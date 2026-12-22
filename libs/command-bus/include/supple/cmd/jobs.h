@@ -67,12 +67,14 @@ class JobManager {
         json::Value result;
         Error error;
         bool transient = false;
-        bool cancelRequested = false;
         std::shared_ptr<std::atomic<bool>> cancelFlag = std::make_shared<std::atomic<bool>>(false);
         std::shared_ptr<std::atomic<double>> fraction = std::make_shared<std::atomic<double>>(0.0);
         std::chrono::steady_clock::time_point lastProgressEvent{};
     };
     static json::Value snapshot(const Job& job);
+    // Under the lock; an ended job is `job.finished`.
+    Result<Job*> findRunning(std::string_view id);
+    void ended(const Job& job, std::unique_lock<std::mutex>& lock);
     void prune();
     mutable std::mutex mutex_;
     std::condition_variable cv_;

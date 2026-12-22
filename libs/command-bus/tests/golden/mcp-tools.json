@@ -5,6 +5,7 @@
     "description": "Run commands atomically.",
     "inputSchema": {
       "type": "object",
+      "title": "batch_args",
       "properties": {
         "label": {
           "type": "string"
@@ -13,6 +14,7 @@
           "type": "array",
           "items": {
             "type": "object",
+            "title": "batch_step",
             "properties": {
               "command": {
                 "type": "string"

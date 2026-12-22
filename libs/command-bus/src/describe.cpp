@@ -6,7 +6,12 @@
 #include "bus_detail.h"
 
 namespace supple::cmd {
-using detail::stringField;
+namespace {
+std::string stringField(const json::Value& value, std::string_view key) {
+    const auto* member = value.find(key);
+    return member && member->isString() ? member->asString() : std::string{};
+}
+}  // namespace
 
 json::Value groupIndex(const json::Value& groupsResult) {
     auto out = json::Value::object({{"columns", json::Value::array()}});
@@ -231,7 +236,7 @@ json::Value compactDescribe(json::Value described, std::size_t budget) {
 Error unknownGroup(std::string_view group, const json::Value& groupsResult) {
     // A musician can know the word (such as "send") without knowing
     // which group owns it. Suggest a group without silently redirecting.
-    const auto needle = ascii::lower(group);
+
     std::string names, suggestion;
     int best = 0;
     if (const auto* groups = groupsResult.find("groups"); groups && groups->isArray())
@@ -241,12 +246,10 @@ Error unknownGroup(std::string_view group, const json::Value& groupsResult) {
             names += name;
             const auto summary = stringField(item, "summary");
             int score = 0;
-            if (ascii::lower(name) == needle)
+            if (ascii::equalsIgnoreCase(name, group))
                 score = 3;
-            else if (needle.size() >= 3) {
-                const auto at = ascii::lower(summary).find(needle);
-                if (at != std::string::npos) score = at == 0 ? 2 : 1;
-            }
+            else if (group.size() >= 3 && ascii::containsIgnoreCase(summary, group))
+                score = ascii::startsWithIgnoreCase(summary, group) ? 2 : 1;
             if (score > best) {
                 suggestion = "Try describe {group: " + name + "}. " + summary + " ";
                 best = score;

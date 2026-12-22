@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
+#include <supple/base/ascii.h>
 #include <supple/cmd/reference.h>
-#include <cctype>
 #include <fstream>
 #include <optional>
 #include <set>
 #include "bus_detail.h"
 
 namespace supple::cmd {
-using detail::exposureName;
-using detail::kindName;
-
 namespace {
 // The type a table row shows: the schema's own, or the types of its alternatives.
 std::string typeColumn(const json::Value& schema) {
@@ -96,9 +93,7 @@ void nestedRows(std::string& text, const std::string& key, const json::Value& sc
             argumentRow(text, name, member.value);
         }
 }
-}  // namespace
 
-namespace {
 constexpr const char* kReferenceNotes =
     "\nSuccessful replies may include `warnings`: command warnings followed by bus "
     "diagnostics `{code: string, message: string, path: string}`, with `reason: string`, a fixed "
@@ -116,11 +111,9 @@ constexpr const char* kReferenceNotes =
 std::string headingAnchor(std::string_view heading) {
     std::string anchor;
     for (char c : heading) {
-        const auto u = static_cast<unsigned char>(c);
-        if (std::isalnum(u))
-            anchor += static_cast<char>(std::tolower(u));
-        else if (c == '-' || c == '_')
-            anchor += c;
+        const char l = ascii::lower(c);
+        if ((l >= 'a' && l <= 'z') || (l >= '0' && l <= '9') || l == '-' || l == '_')
+            anchor += l;
         else if (c == ' ')
             anchor += '-';
     }
@@ -282,8 +275,8 @@ void appendCommandMarkdown(std::string& text, const CommandInfo* info,
     if (info->exposure == Exposure::Internal) return;
     text += "\n## " + commandHeading(info) + "\n\n";
     text += info->summary + "\n\n" + info->description + "\n\n";
-    text += "Kind: `" + kindName(info->kind) + "`. Exposure: `" + exposureName(info->exposure) +
-            "`.\n\n";
+    text += "Kind: `" + detail::kindName(info->kind) + "`. Exposure: `" +
+            detail::exposureName(info->exposure) + "`.\n\n";
     text += "### Arguments\n\n| Field | Type | Unit | Range | Default | Description |\n";
     text += "| --- | --- | --- | --- | --- | --- |\n";
     if (auto* properties = info->argsSchema.find("properties");
