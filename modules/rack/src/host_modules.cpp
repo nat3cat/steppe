@@ -373,6 +373,12 @@ void Notes::restart(Instance&) SUPPLE_RT {
     clock_ = 0;
 }
 
+void Notes::endVoices() {
+    for (Voice& v : voice_) v.held = v.sustained = false;
+    stacked_ = 0;
+    endAll_ = false;
+}
+
 void Notes::release(Voice& v) {
     if (sustain_ && v.held) v.sustained = true;
     v.held = false;
@@ -502,7 +508,8 @@ void Notes::handle(const MidiEvent& e, int voices, int mode) {
             if (!sustain_)
                 for (Voice& v : voice_) v.sustained = false;
         }
-        if (key == 120 || key == 123) endAll_ = true;
+        // At once: a note of the same frame after it plays.
+        if (key == 120 || key == 123) endVoices();
     } else if (type == 0xD0) {
         channelPressure_ = (e.data1 & 0x7F) / 127.0;
         pressureLive_ = e.live;
@@ -617,11 +624,7 @@ void Notes::process(const HostContext& ctx) SUPPLE_RT {
             endSource(0);
             endTrack_ = false;
         }
-        if (endAll_) {
-            for (Voice& v : voice_) v.held = v.sustained = false;
-            stacked_ = 0;
-            endAll_ = false;
-        }
+        if (endAll_) endVoices();
         if (endLive_) {
             releaseLive(mode);
             endLive_ = false;

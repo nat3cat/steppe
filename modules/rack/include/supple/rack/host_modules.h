@@ -172,6 +172,7 @@ class Notes final : public HostModule {
     void on(int key, double velocity, int voices, int mode, bool live, std::uint64_t source,
             int noteId);
     void off(int key, int mode, std::uint64_t source, int noteId);
+    void endVoices();
     void release(Voice& v);
     void handle(const MidiEvent& e, int voices, int mode);
     void releaseLive(int mode);

@@ -497,6 +497,34 @@ TEST_CASE("rack: Note Out shares capture rules, latches its notes and ends them 
     CHECK(count == 0);
 }
 
+TEST_CASE("rack: Notes plays a note that follows an all-notes-off on the same frame") {
+    for (const int mode : {0, 3}) {  // rotate, mono
+        CAPTURE(mode);
+        auto notes = host::make(host::notesType(), {});
+        notes->setParam(1, mode);
+        Patch p;
+        p.modules = {{1, notes.get(), false, {}}};
+        auto s = Schedule::build(p);
+        REQUIRE(s);
+        auto* module = static_cast<host::Notes*>(notes->host());
+        FixedClock clock;
+        const std::vector<host::MidiEvent> first = {{0, 0x90, 60, 100}};
+        module->bind(first);
+        s->process(0, kGrid, clock);
+        CHECK(s->output(0, 1)[kGrid - 1] == 1.0);
+        const std::vector<host::MidiEvent> next = {{5, 0xB0, 123, 0}, {5, 0x90, 64, 100}};
+        module->bind(next);
+        s->process(kGrid, kGrid, clock);
+        const int channel = mode == 0 ? 1 : 0;  // the next voice in turn, or the one voice
+        const double* gate = s->output(0, 1);
+        CHECK(gate[4] == 1.0);
+        if (mode == 0) CHECK(gate[5] == 0.0);  // the old note's voice
+        CHECK(gate[channel * kGrid + 5] == 1.0);
+        CHECK(gate[channel * kGrid + kGrid - 1] == 1.0);
+        CHECK(s->output(0, 0)[channel * kGrid + 5] == doctest::Approx(4.0 / 12.0));
+    }
+}
+
 TEST_CASE("rack: Notes keeps equal-pitch MIDI sources independent in every allocation mode") {
     for (int mode = 0; mode < 6; ++mode) {
         CAPTURE(mode);
