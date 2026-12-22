@@ -202,6 +202,7 @@ class Application {
     bool runStartActions();
     Status writeSnapshot(const std::filesystem::path& file);
     // application_actions.cpp
+    void addActions();
     void addWindowActions();
     void addTrackActions();
     void addItemActions();

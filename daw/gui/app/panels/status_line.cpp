@@ -98,10 +98,8 @@ StatusLine::StatusLine(const std::string& initial, AppActions& actions, views::A
     };
     for (const auto& [id, caption] :
          {std::pair{"ui.inspector", "Inspector"}, std::pair{"ui.browser", "Browser"},
-          std::pair{"ui.history", "History"}}) {
-        if (actions.registry().find(id))
-            addKey(id, caption, ui::actionIcon(id), [&actions, id] { actions.invoke(id); });
-    }
+          std::pair{"ui.history", "History"}})
+        addKey(id, caption, ui::actionIcon(id), [&actions, id] { actions.invoke(id); });
     addKey("ui.arrange.zoom_out", "Zoom out", ui::Icon::ZoomOut,
            [&arrange] { arrange.zoomStep(false); });
     addKey("ui.arrange.zoom_in", "Zoom in", ui::Icon::ZoomIn,

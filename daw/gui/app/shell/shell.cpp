@@ -48,6 +48,7 @@ void Shell::engineEvents(const std::vector<std::pair<std::string, json::Value>>&
 std::unique_ptr<Workspace> Shell::build(ui::Root& root, AppActions& actions, DockPanels panels) {
     root_ = &root;
     actions_ = &actions;
+    addViewActions(actions);
     if (transport_ && transport_->masterMeter()) meters_.detach(transport_->masterMeter());
     transport_ = std::make_unique<TransportBar>(actions, root);
     transport_->setFollow(
@@ -71,7 +72,6 @@ std::unique_ptr<Workspace> Shell::build(ui::Root& root, AppActions& actions, Doc
     body->layout.dir = ui::Layout::Dir::Row;
     buildArrange(*body, actions);
     joinTrackPanel(actions);
-    addViewActions(actions);
     auto line = std::make_unique<StatusLine>(status_, actions, *arrange_);
     line_ = line.get();
     shownVersion_ = ~std::uint64_t{0};

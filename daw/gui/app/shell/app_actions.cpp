@@ -3,6 +3,7 @@
 #include "shell/app_actions.h"
 
 #include <algorithm>
+#include <cassert>
 #include <utility>
 
 #include "shell/base_actions.h"
@@ -104,6 +105,7 @@ void AppActions::addBuiltin(std::string id, std::string name, std::function<Stat
 void AppActions::setChecked(std::string_view id,
                             std::function<bool(const actions::Context&)> when) {
     const actions::Action* found = registry_.find(id);
+    assert(found);  // added first, or its menus would never tick it
     if (!found) return;
     actions::Action a = *found;
     a.checked = std::move(when);
@@ -113,6 +115,7 @@ void AppActions::setChecked(std::string_view id,
 void AppActions::setEnabled(std::string_view id,
                             std::function<bool(const actions::Context&)> when) {
     const actions::Action* found = registry_.find(id);
+    assert(found);  // added first, or its menus would never grey it
     if (!found) return;
     actions::Action a = *found;
     a.enabled = std::move(when);

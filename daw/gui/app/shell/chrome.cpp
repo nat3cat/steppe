@@ -91,8 +91,8 @@ class AudioReadout : public ui::Label {
                 warning ? "meter-hot" : "ink-quiet"),
           actions_(actions),
           warning_(warning) {
-        interactive = actions.registry().find("ui.audio.device") != nullptr;
-        if (interactive) hint = {{}, "ui.audio.device"};
+        interactive = true;
+        hint = {{}, "ui.audio.device"};
         layout.padding.left = 24;
         layout.padding.right = 5;
     }
@@ -533,15 +533,13 @@ void Chrome::fill() {
     formatLabel_ = &bar.emplace<AudioReadout>("chrome.engine", actions_, false);
     showReadout();
     // The side panel's toggle, at the bar's far right whatever the toolbar holds.
-    if (actions_.registry().find("ui.sidebar")) {
-        auto& b = bar.emplace<SidebarButton>(
-            "chrome.sidebar", [this] { actions_.invoke("ui.sidebar"); },
-            [this] {
-                const actions::Action* a = actions_.registry().find("ui.sidebar");
-                return a && a->checked && a->checked(actions_.context());
-            });
-        b.hint = {{}, "ui.sidebar"};
-    }
+    auto& sidebar = bar.emplace<SidebarButton>(
+        "chrome.sidebar", [this] { actions_.invoke("ui.sidebar"); },
+        [this] {
+            const actions::Action* a = actions_.registry().find("ui.sidebar");
+            return a && a->checked && a->checked(actions_.context());
+        });
+    sidebar.hint = {{}, "ui.sidebar"};
     bar.relayout();
 }
 
@@ -614,7 +612,6 @@ void Chrome::toggleMenu(const std::string& title, const std::string& id) {
 
 void Chrome::setMenuSource(std::string title, MenuSource source) {
     sources_[std::move(title)] = std::move(source);
-    fill();
 }
 
 void Chrome::reset() {

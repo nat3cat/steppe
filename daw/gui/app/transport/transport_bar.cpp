@@ -311,9 +311,7 @@ TransportBar::TransportBar(AppActions& actions, ui::Root& root)
 
 std::unique_ptr<ui::Node> TransportBar::build() {
     auto bar = std::make_unique<TransportDeck>();
-    auto actionKey = [&](const char* id, const char* label, const char* action,
-                         ui::Icon glyph) -> ui::Button* {
-        if (!actions_.registry().find(action)) return nullptr;
+    auto actionKey = [&](const char* id, const char* label, const char* action, ui::Icon glyph) {
         auto& b = bar->emplace<ui::Button>(id, label, [this, action] { actions_.invoke(action); });
         b.hint = {{}, action};
         b.icon = glyph;
@@ -419,7 +417,7 @@ std::unique_ptr<ui::Node> TransportBar::build() {
     master_->hint = {"Main master · Click to clear peak", {}};
     master_->onPeak = [deck = bar.get()] { deck->invalidatePeak(); };
     bar->render = actionKey("transport.render", "Render", "ui.render", ui::Icon::Export);
-    if (bar->render) bar->render->quiet = false;
+    bar->render->quiet = false;
     meter_->hint = {"Time signature", {}};
     tempo_->hint = {"Tempo", {}};
     rate.hint = readout.hint = {"Playrate", {}};

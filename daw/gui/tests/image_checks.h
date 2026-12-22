@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
+#include <vector>
 
 #include "supple/gui/png.h"
 #include "supple/ui/root.h"
@@ -34,10 +35,13 @@ inline void snapshot(ui::Root& root, const char* name) {
 // `image` against tests/golden/<name>, which SUPPLE_UPDATE_GOLDEN=1 writes: a
 // `share` of the pixels (1 in 200) may be off by more than `tolerance` in a
 // channel (font rasterization and antialiasing differ a little between
-// drivers). Elsewhere than Linux the drivers differ more, so the picture is
-// only checked to hold something.
+// drivers). In a picture of a whole window that is more than a key takes up, so
+// `tileShare`, when set, is what may be off in each kTile square of it.
+// Elsewhere than Linux the drivers differ more, so the picture is only checked
+// to hold something.
+inline constexpr int kTile = 20;
 inline void checkGolden(const gui::Image& image, const char* name, int tolerance = 48,
-                        double share = 0.005) {
+                        double share = 0.005, double tileShare = 1) {
 #if !defined(__linux__)
     REQUIRE(image.width > 0);
     REQUIRE(image.height > 0);
@@ -50,6 +54,7 @@ inline void checkGolden(const gui::Image& image, const char* name, int tolerance
     (void)name;
     (void)tolerance;
     (void)share;
+    (void)tileShare;
 #else
     const auto path = std::filesystem::path(SUPPLE_GUI_GOLDEN_DIR) / name;
     if (std::getenv("SUPPLE_UPDATE_GOLDEN")) {
@@ -66,21 +71,31 @@ inline void checkGolden(const gui::Image& image, const char* name, int tolerance
     REQUIRE(w == image.width);
     REQUIRE(h == image.height);
     std::size_t off = 0;
+    const int across = (w + kTile - 1) / kTile;
+    std::vector<int> tiles(static_cast<std::size_t>(across * ((h + kTile - 1) / kTile)));
     for (std::size_t i = 0; i < image.rgba.size(); i += 4) {
         int d = 0;
         for (int c = 0; c < 3; ++c)
             d = std::max(d, std::abs(int(image.rgba[i + c]) - int(data[i + c])));
-        off += d > tolerance;
+        if (d <= tolerance) continue;
+        ++off;
+        const int x = static_cast<int>(i / 4) % w, y = static_cast<int>(i / 4) / w;
+        ++tiles[static_cast<std::size_t>(y / kTile * across + x / kTile)];
     }
     CHECK(static_cast<double>(off) <= share * static_cast<double>(image.rgba.size() / 4));
+    const auto worst = std::ranges::max_element(tiles);
+    const int at = static_cast<int>(worst - tiles.begin());
+    INFO(name << ": the square at " << at % across * kTile << ", " << at / across * kTile);
+    CHECK(*worst <= tileShare * kTile * kTile);
 #endif
 }
 
 // The whole window, redrawn, against tests/golden/<name> (checkGolden).
-inline void golden(ui::Root& root, const char* name, int tolerance = 48, double share = 0.005) {
+inline void golden(ui::Root& root, const char* name, int tolerance = 48, double share = 0.005,
+                   double tileShare = 1) {
     root.damageAll();
     root.frame(false);
-    checkGolden(root.readBack(), name, tolerance, share);
+    checkGolden(root.readBack(), name, tolerance, share, tileShare);
 }
 #endif
 

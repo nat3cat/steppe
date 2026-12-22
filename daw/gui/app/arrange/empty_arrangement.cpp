@@ -124,7 +124,6 @@ class EmptyArrangement final : public ui::Node {
         add.icon = ui::Icon::Plus;
         add.hint.name = "Add a channel";
         auto fileAction = [&](const char* id, const char* label, ui::Icon symbol) {
-            if (!actions.registry().find(id)) return;
             auto& key = emplace<ui::Button>(std::string("arrange.empty.") + id, label,
                                             [&actions, id] { actions.invoke(id); });
             key.icon = symbol;

@@ -289,6 +289,10 @@ actions list too. `$selection…` in an argument is what is selected when the ac
 runs. An action that still needs a value asks for it in the same form, wherever it was
 run from.
 
+Every action is there before the window is built, and nothing leaves a key out because
+its action is missing: that is a mistake in the app, and a test of the whole window
+looks for it. Only the ids in a user's own menu file are skipped when unknown.
+
 - **All keys belong to actions**, so they can be seen and changed in the list. A
   panel keeps only the keys of a gesture or a focused control: Escape ends a drag,
   Enter confirms, arrows move in a list.

@@ -273,14 +273,7 @@ Application::Application(Options given, MainWindow window,
     joinSettings();
     joinLearn();
     joinLoop();
-    addWindowActions();
-    addTrackActions();
-    addItemActions();
-    addNavigationActions();
-    addScreensetActions();
     addStateSections();
-    // Last: it fills the bar again, now that every action a toolbar may hold is there.
-    chrome.setMenuSource("Item", [this] { return gestures().itemBarMenu(); });
 }
 
 Application::~Application() {
@@ -320,9 +313,7 @@ void Application::publish() {
 // --- the window ----------------------------------------------------------------
 
 Workspace& Application::buildWindow() {
-    auto frame = std::make_unique<ui::Node>("window");
-    frame->layout.dir = ui::Layout::Dir::Column;
-    frame->add(chrome.build());
+    addActions();  // before anything that shows a key for one
     side.addTab("inspector", "Inspector", ui::Icon::Inspector, inspector.build(),
                 [this](bool on) { inspector.setVisible(on); });
     side.addTab("browser", "Browser", ui::Icon::Browser, browser.build(),
@@ -332,6 +323,10 @@ Workspace& Application::buildWindow() {
     auto body = shell.build(root, actions, {midi.build(), mixer.build(), side.build()});
     Workspace& out = *body;
     out.setTransportAtBottom(look.transportAtBottom);
+    chrome.setMenuSource("Item", [this] { return gestures().itemBarMenu(); });
+    auto frame = std::make_unique<ui::Node>("window");
+    frame->layout.dir = ui::Layout::Dir::Column;
+    frame->add(chrome.build());
     frame->add(std::move(body));
     root.setContent(std::move(frame));
     shell.installOverlay(root);  // the playhead paints over the whole window
@@ -383,12 +378,6 @@ void Application::joinWindows() {
     files.unsaved.setCapture(&shell.capture());
     files.unsaved.setMusicDraft([this] { return music.draftKey(); });
     files.setSafeLoad(&safeLoad);
-    files.registerQuit(
-        [this] {
-            quit_ = true;
-            loop.stop();
-        },
-        options.interactive());
 }
 
 // The arrange view's gestures, launcher and ruler: their edits on the bus,

@@ -56,9 +56,7 @@ TEST_CASE("MIDI learn: the actions list binds a controller to an action, saved; 
     App a;
     if (!a.ok) return;
     const auto controlsFile = a.dir / "config" / "controls.json";
-    a.actions = std::make_unique<gui::AppActions>(a.registry, *a.commands, a.selection,
-                                                  actions::Keymap::defaultFile(gui::test::slug()),
-                                                  controlsFile);
+    a.start(controlsFile);
     gui::openActionsList(*a.root, *a.actions);
     a.type("add master");
     a.key("Ctrl+L");
@@ -167,9 +165,7 @@ TEST_CASE("MIDI learn: the actions list offers soft takeover for a knob's action
     App a;
     if (!a.ok) return;
     const auto controlsFile = a.dir / "config" / "controls.json";
-    a.actions = std::make_unique<gui::AppActions>(a.registry, *a.commands, a.selection,
-                                                  actions::Keymap::defaultFile(gui::test::slug()),
-                                                  controlsFile);
+    a.start(controlsFile);
     // A press-only action has nothing to take over.
     gui::openActionsList(*a.root, *a.actions);
     a.type("add master");

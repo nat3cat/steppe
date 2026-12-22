@@ -23,6 +23,22 @@ std::string textFrom(const json::Value& v) { return v.isString() ? v.asString() 
 
 double Application::playheadBeat() { return app->head().timeMap->beatAt(arrange().playhead()); }
 
+// The parts have added their own as they were made. All of them are there
+// before the window is built: its bars show keys for them.
+void Application::addActions() {
+    addWindowActions();
+    addTrackActions();
+    addItemActions();
+    addNavigationActions();
+    addScreensetActions();
+    files.registerQuit(
+        [this] {
+            quit_ = true;
+            loop.stop();
+        },
+        options.interactive());
+}
+
 void Application::addWindowActions() {
     actions.addUi("ui.actions", "View: actions list",
                   [this] { openActionsList(root, actions, &chrome); });

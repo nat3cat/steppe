@@ -7,13 +7,19 @@
 #include <supple/test/result.h>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
+#include <functional>
+#include <initializer_list>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "app_fixture.h"
+#include "generated_media.h"
 #include "shell/edit_runner.h"
+#include "shell/generate.h"
 #include "shell/options.h"
 #include "shell/ui_persistence.h"
 #include "supple/audio/audio_file.h"
@@ -107,6 +113,86 @@ TEST_CASE("the app opens every panel, follows the project, and closes with them 
     REQUIRE(a->midi.open("it_1"));
     a.frame();
     CHECK(a->root.find("midi.editor")->visibleInTree());
+}
+
+TEST_CASE("the window has its keys, and every key, menu and shortcut runs an action there is") {
+    WholeApp a("whole-app", 1400, 900);
+    if (!a) return;
+    const auto shown = [&](std::initializer_list<const char*> keys) {
+        for (const char* id : keys) {
+            const ui::Node& key = a.node(id);
+            CHECK_MESSAGE(key.visibleInTree(), id);
+            CHECK_MESSAGE((key.bounds().w > 0 && key.bounds().h > 0), id);
+            CHECK_MESSAGE(key.interactive, id);
+        }
+    };
+    const actions::ActionRegistry& known = a->actions.registry();
+    const std::function<void(const ui::Node&)> check = [&](const ui::Node& node) {
+        if (!node.hint.action.empty())
+            CHECK_MESSAGE(known.find(node.hint.action), node.id() << ": " << node.hint.action);
+        for (const auto& child : node.children()) check(*child);
+    };
+    shown({"arrange.empty.add", "arrange.empty.ui.file.import", "arrange.empty.ui.file.open"});
+    check(*a->root.content());
+    addItem(a);
+    a->actions.run("ui.mixer");
+    a.frame();
+    shown({"tool.history.undo",
+           "tool.history.redo",
+           "tool.ui.actions",
+           "chrome.sidebar",
+           "transport.open",
+           "transport.save",
+           "transport.start",
+           "transport.play",
+           "transport.record",
+           "transport.loop",
+           "transport.punch",
+           "transport.metronome",
+           "transport.count",
+           "transport.follow",
+           "transport.render",
+           "tcp-header.add",
+           "tcp-header.mixer",
+           "tcp-header.racks",
+           "tcp-header.chords",
+           "tcp-header.clips",
+           "mixer.close",
+           "status.ui.inspector",
+           "status.ui.browser",
+           "status.ui.history",
+           "status.ui.arrange.zoom_out",
+           "status.ui.arrange.zoom_in"});
+    CHECK(a.node("chrome.engine").interactive);
+    check(*a->root.content());
+
+    const auto bars = gui::ChromeLayout::defaults();
+    for (const auto& menu : bars.menus)
+        for (const std::string& id : menu.items)
+            CHECK_MESSAGE((id == "-" || known.find(id)), menu.title << ": " << id);
+    const auto keys = actions::Keymap::defaults();
+    for (const actions::Binding& binding : keys.bindings())
+        CHECK_MESSAGE(known.find(binding.action), binding.section << ": " << binding.action);
+}
+
+TEST_CASE("the whole window looks as it should with a generated session and the mixer open") {
+    WholeApp a("whole-app", 1400, 900);
+    if (!a) return;
+    gui::test::linkGeneratedMedia(a->app->mediaDir());
+    REQUIRE(gui::generateSession(a->dispatcher, a->app->mediaDir(), 6));
+    a.frame();
+    // The waveforms in view are read on a thread of their own.
+    const auto ready = [&] {
+        const auto now = a->peaks.stats();
+        return now.built + now.loaded + now.failed >= 6;
+    };
+    const auto patience = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+    while (!ready() && std::chrono::steady_clock::now() < patience)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    REQUIRE(ready());
+    a->actions.run("ui.mixer");
+    a.frame();
+    gui::test::golden(a->root, "whole-window.png", 48, 0.005, 0.1);
 }
 
 TEST_CASE("a project's UI file brings back its selection, panels and screensets") {

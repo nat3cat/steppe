@@ -73,7 +73,7 @@ class Chrome {
     // Adds the action to the menu's end, or removes it if the menu has it.
     void toggleMenu(const std::string& title, const std::string& id);
     void reset();  // the default menus and toolbar
-    // Builds the titled menu's leading entries when it opens (then refills the bar).
+    // Builds the titled menu's leading entries when it opens.
     void setMenuSource(std::string title, MenuSource source);
     // A toolbar button's right-click menu (also the tests' way in).
     void openToolMenu(const std::string& id, const ui::Rect& anchor);

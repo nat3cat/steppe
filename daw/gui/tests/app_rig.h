@@ -61,23 +61,30 @@ struct App : gui::test::OffscreenWindow, gui::test::TestEngine {
         startEngine(std::move(options), gui::test::Attach::Yes,
                     [this](cmd::Registry& r) { gui::registerGuiCommands(r, selection); });
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
-        actions = std::make_unique<gui::AppActions>(
-            registry, *commands, selection, actions::Keymap::defaultFile(gui::test::slug()));
-        actions->addUi("ui.actions", "View: actions list",
-                       [this] { gui::openActionsList(*root, *actions); });
         root->onUnhandledKey = [this](const ui::KeyEvent& e) {
             const bool typing = root->focused() && root->focused()->role() == ui::Role::TextField;
             return actions->key(e.key, e.mods, typing);
         };
+        start({});
+        ok = true;
+    }
+    // The actions and the window's bars over them; once more for a test that
+    // keeps its MIDI controls in a file.
+    void start(const std::filesystem::path& controlsFile) {
+        auto next = std::make_unique<gui::AppActions>(
+            registry, *commands, selection, actions::Keymap::defaultFile(slug()), controlsFile);
+        next->addUi("ui.actions", "View: actions list",
+                    [this] { gui::openActionsList(*root, *actions); });
+        auto bars = std::make_unique<gui::Chrome>(*root, *next, gui::ChromeLayout::defaults(),
+                                                  std::filesystem::path());
         auto frame = std::make_unique<ui::Node>("window");
         frame->layout.dir = ui::Layout::Dir::Column;
-        chrome = std::make_unique<gui::Chrome>(*root, *actions, gui::ChromeLayout::defaults(),
-                                               std::filesystem::path());
-        frame->add(chrome->build());
+        frame->add(bars->build());
         frame->emplace<ui::Node>("body");
-        root->setContent(std::move(frame));
+        root->setContent(std::move(frame));  // the old bars go before what they show
+        chrome = std::move(bars);
+        actions = std::move(next);
         root->frame(false);
-        ok = true;
     }
     ~App() {
         chrome.reset();
