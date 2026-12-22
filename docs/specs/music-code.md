@@ -96,7 +96,7 @@ Lua 5.4 with a small library (`libs/music/src/standard.cpp`). The rules that kee
 - **Native work costs instructions.** Library functions charge the instruction budget for the elements and text they
   touch, and scans of tables have a budget of their own, holes included, so no call is a way around the limits.
 - **Strings end at 4096 bytes**, however they are made. The allocator refuses a longer one. It measures Lua's own
-  string header at build time (`libs/music/src/lua_string.cpp`), so a literal of exactly 4096 bytes still works.
+  string header at build time (`libs/music/src/lua_internals.cpp`), so a literal of exactly 4096 bytes still works.
 - **No catching.** There is no `pcall`, loader, metatable or coroutine. A missing name says what to write
   instead.
 - An option table and positional options never mix in one call, and a wrong value names its option.
@@ -137,7 +137,8 @@ A command that answers at once has the call budget, a job (`job: true`) the job 
 
 - A budget decides whether a score is accepted, never how it sounds.
 - `music.check` always reports for a job: `renderable` and `refusal` say whether one could render the score, and
-  `needs_job` that nothing smaller can. A refusal by the call budget says so in its hint.
+  `needs_job` that nothing smaller can. A refusal by the call budget says so in its hint. A score that a call could
+  only finish by collecting garbage more than 100 times counts as one that needs a job.
 - A strike's work is its frames, release included, times its weighted nodes. `formant` weighs 16, `harmonics`
   2 plus half its entries, a component [by its size](music-components.md#in-a-voice), everything else 1.
 - A single strike, a recording, one buffer and `buffer.render` keep the call's 12 million frames in a job too.
@@ -145,8 +146,8 @@ A command that answers at once has the call budget, a job (`job: true`) the job 
 ### Memory shared by jobs
 
 All jobs of the process share one pool of 2560 MiB. A score within the call budget never touches it. A job reserves
-its larger Lua memory, buffers and render memory at the moment it passes the call's, and fails with `music.busy`
-instead of waiting. Played buffers keep their share until the last program that plays them goes. A write gives
+its larger Lua memory, buffers and render memory at the moment it passes the call's, once collecting garbage no longer
+helps, and fails with `music.busy` instead of waiting. Played buffers keep their share until the last program that plays them goes. A write gives
 its share back when its file is written. The pool counts reservations, not free memory.
 
 ### Rendering on several threads

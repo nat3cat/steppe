@@ -19,7 +19,7 @@ supple_add_library(music-code
     src/harmonics.cpp
     src/input.cpp
     src/instrument.cpp
-    src/lua_string.cpp
+    src/lua_internals.cpp
     src/midi_lanes.cpp
     src/module_lua.cpp
     src/part.cpp

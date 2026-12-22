@@ -233,6 +233,9 @@ int pushOperation(lua_State* L, Node n) {
 
 namespace {
 constexpr int kHookStep = 1000;
+// With live memory just below a call's, every new table would cost a full
+// collection. A job that has collected this often takes its share instead.
+constexpr int kHeapCollections = 100;
 // Lua answers a null result with a full collection and one retry, then
 // raises LUA_ERRMEM.
 void* allocate(void* data, void* ptr, size_t old, size_t size) {
@@ -255,6 +258,12 @@ void* allocate(void* data, void* ptr, size_t old, size_t size) {
     }
     if (size > b.budget.heapBytes - remaining) return nullptr;
     if (remaining + size > b.heapAllowance) {
+        if (!b.heapCollected && b.heapCollections < kHeapCollections && b.lua &&
+            luaRetries(b.lua)) {
+            b.heapCollected = true;
+            ++b.heapCollections;
+            return nullptr;
+        }
         auto share = Reservation::take(b.budget.heapBytes, "this score's Lua memory");
         if (!share) {
             b.heapRefusal = std::move(share).error();
@@ -264,7 +273,10 @@ void* allocate(void* data, void* ptr, size_t old, size_t size) {
         b.heapAllowance = b.budget.heapBytes;
     }
     void* result = std::realloc(ptr, size);
-    if (result) used = remaining + size;
+    if (!result) return nullptr;
+    used = remaining + size;
+    // The collection itself only frees and shrinks.
+    if (!ptr || size > old) b.heapCollected = false;
     return result;
 }
 void budget(lua_State* L, lua_Debug*) {
@@ -572,6 +584,7 @@ Result<detail::Plan> detail::buildPlan(std::string_view source, const Context& c
         return Error("music.memory", "cannot open a Lua state", "/source", "free memory and retry");
     auto* L = state.get();
     *static_cast<Builder**>(lua_getextraspace(L)) = &b;
+    b.lua = L;
     lua_pushcfunction(L, initialize);
     int status = lua_pcall(L, 0, 0, 0);
     if (status == LUA_OK) status = luaL_loadbufferx(L, source.data(), source.size(), "@music", "t");

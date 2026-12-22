@@ -23,10 +23,14 @@ struct Builder {
     const Budget& budget;
     // What the Lua heap and live buffers may take now. In a job each starts
     // at the call budget; the first use past it reserves the job budget's
-    // whole share (heapShare, bufferShare) from the pool.
+    // whole share (heapShare, bufferShare) from the pool. Garbage is
+    // collected first, as in a call, which has no more to go to.
     std::size_t heapAllowance = kCallBudget.heapBytes, bufferAllowance = kCallBudget.bufferBytes;
     Reservation heapShare, bufferShare;
     std::optional<Error> heapRefusal;  // why heapShare could not be taken
+    bool heapCollected = false;        // Lua is asking again, after a collection
+    int heapCollections = 0;
+    lua_State* lua = nullptr;
     std::string_view source;
     std::vector<std::size_t> lineStarts{0};
     struct Attack {
@@ -179,6 +183,9 @@ std::size_t tableSlots(lua_State* state, int index);
 // Bytes Lua's allocator is asked for when it creates a string of `length`
 // bytes: the vendored TString header, the payload and its NUL.
 std::size_t luaStringAllocation(std::size_t length);
+// Whether Lua answers a refused allocation with a full collection and asks
+// again. It does not while it collects or moves its stack.
+bool luaRetries(lua_State* L);
 constexpr std::size_t kLuaStringBytes = 4096;  // longest Lua string a program can make
 void chargeTable(lua_State* L, int index);
 int fail(lua_State* L, const char* code, const char* message);

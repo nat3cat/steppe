@@ -88,6 +88,46 @@ TEST_CASE("music budget: a call names the job it needs for more Lua, memory or b
     CHECK_FALSE(requireValue(r.job(kNote)).score().needsJob);
 }
 
+TEST_CASE("music budget: a job collects garbage before it takes a share of the pool") {
+    Rig r;
+    // 150,000 live numbers, and far more than 8 MiB of tables that nothing keeps.
+    const std::string source = std::string("local t={} for i=1,150000 do t[i]=i+.5 end ") +
+                               "for i=1,60000 do local x={i,i+1,i+2} end\n" + kNote;
+    REQUIRE(r.call(source));
+    const auto held =
+        requireValue(music::detail::Reservation::take(music::kJobPoolBytes, "another job"));
+    CHECK_FALSE(requireValue(r.job(source)).score().needsJob);
+}
+
+TEST_CASE("music budget: a job's calls can nest past the memory of a call") {
+    Rig r;
+    // Lua cannot collect while it moves its stack: refusing once would end the score.
+    const std::string source =
+        std::string(
+            "local function f(n) if n==0 then return 0 end return 1+f(n-1) end f(150000)\n") +
+        kNote;
+    CHECK(requireError(r.call(source)).code == "music.memory");
+    CHECK(requireValue(r.job(source)).score().needsJob);
+    CHECK(music::detail::reservedBytes() == 0);
+}
+
+TEST_CASE("music budget: a job that would only collect takes its share of the pool") {
+    Rig r;
+    const auto source = [](int tables, int loops) {
+        return "local t={} for i=1,65536 do t[i]={} end local s={} for i=1," +
+               std::to_string(tables) + " do s[i]={} end for i=1," + std::to_string(loops) +
+               " do local x={i,i+1,i+2} end\n" + kNote;
+    };
+    // The most a call can keep: from there, each new table costs it a collection.
+    int fits = 0, over = 65536;
+    while (over - fits > 1) {
+        const int middle = (fits + over) / 2;
+        (r.call(source(middle, 0)) ? fits : over) = middle;
+    }
+    CHECK_FALSE(requireValue(r.job(source(fits - 2000, 2000))).score().needsJob);
+    CHECK(requireValue(r.job(source(fits - 5, 20000))).score().needsJob);
+}
+
 TEST_CASE("music budget: only a job renders an item past 12000000 frames") {
     Rig r;
     r.context.length = 500;  // 250 s
