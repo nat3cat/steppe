@@ -195,6 +195,21 @@ TEST_CASE("the whole window looks as it should with a generated session and the 
     gui::test::golden(a->root, "whole-window.png", 48, 0.005, 0.1);
 }
 
+TEST_CASE("--generate starts with its session, and no question about leaving it") {
+    gui::test::ScratchDir scratch("generated-app");
+    gui::Options options;
+    options.offscreen = true;
+    options.serve = false;
+    options.audio = "none";
+    options.workdir = scratch.path;
+    options.pluginPath = {scratch.path};  // none to look for
+    options.generate = 1;
+    auto app = gui::Application::create(std::move(options));
+    if (!gui::test::offscreenStarted(app)) return;
+    CHECK((*app)->app->head().items.size() == 2);
+    CHECK_FALSE((*app)->files.unsaved.dirty());
+}
+
 TEST_CASE("a project's UI file brings back its selection, panels and screensets") {
     WholeApp a;
     if (!a) return;

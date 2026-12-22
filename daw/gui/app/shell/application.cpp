@@ -169,8 +169,10 @@ Result<std::unique_ptr<Application>> Application::create(Options options) {
     auto out =
         std::make_unique<Application>(std::move(options), std::move(*window), std::move(*engine));
     out->notOpened_ = std::move(notOpened);
-    if (out->options.generate > 0)
+    if (out->options.generate > 0) {
         SUPPLE_TRY(generateSession(out->dispatcher, out->app->mediaDir(), out->options.generate));
+        out->files.unsaved.markSaved();  // nobody's work: leaving it asks nothing
+    }
     if (out->options.serve) SUPPLE_TRY(out->serve());
     return out;
 }
