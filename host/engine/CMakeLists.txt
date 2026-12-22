@@ -24,7 +24,8 @@ supple_add_library(engine
     src/app_project.cpp
     src/app_recording.cpp
     src/app_recovery.cpp
-    src/audio_commands.cpp
+    src/audio_args.cpp
+    src/audio_quantize_command.cpp
     src/audition.cpp
     src/audition_commands.cpp
     src/automation_item_commands.cpp
@@ -207,6 +208,8 @@ supple_add_library(engine
     src/sync_runtime.cpp
     src/take_bake_command.cpp
     src/take_commands.cpp
+    src/take_hits_commands.cpp
+    src/take_stretch_commands.cpp
     src/tempo_commands.cpp
     src/track_commands.cpp
     src/track_duplicate_command.cpp
