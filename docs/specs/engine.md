@@ -2414,8 +2414,8 @@ backends refuse setup by default, and normal or dummy backends accept normal
 helpers. JACK reads the callback thread's policy, priority and allowed CPU set
 through its optional client-thread API and pthread queries, capping live
 capacity to common CPUs minus one. `SCHED_FIFO`/`RR` callbacks require
-`SCHED_FIFO` helpers at the same priority (trying
-`jack_acquire_real_time_scheduling`, then pthread scheduling within
+`SCHED_FIFO` or `RR` helpers at the same priority (trying
+`jack_acquire_real_time_scheduling`, then `SCHED_FIFO` within
 `RLIMIT_RTPRIO`, and verifying the result). Non-RT JACK uses normal helpers.
 Failed setup disables the pool and warns. System config stays untouched, and
 external affinity changes need an engine restart. The backend

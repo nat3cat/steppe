@@ -36,6 +36,7 @@ struct FakeJack {
     void (*setLatency)(std::uint32_t, std::uint32_t) =
         fn<void (*)(std::uint32_t, std::uint32_t)>("fakejack_set_latency");
     void (*shutdown)() = fn<void (*)()>("fakejack_shutdown");
+    int (*realtime)(int) = fn<int (*)(int)>("fakejack_realtime");
     int (*open)() = fn<int (*)()>("fakejack_open");
     std::uint64_t (*cycles)() = fn<std::uint64_t (*)()>("fakejack_cycles");
     std::uint32_t (*bufferSizeRequest)() = fn<std::uint32_t (*)()>("fakejack_buffer_size_request");

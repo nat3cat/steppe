@@ -747,24 +747,25 @@ Status JackBackend::prepareLiveThread(std::thread::native_handle_type thread) {
     };
     if (!impl_ || !impl_->api->clientThreadId) return fail(ENOSYS);
     const auto callback = impl_->api->clientThreadId(impl_->client);
-    int policy = 0;
-    sched_param params{};
     if (!callback) return fail(ESRCH);
-    if (const int error = ::pthread_getschedparam(callback, &policy, &params)) return fail(error);
-    if (policy == SCHED_OTHER) return okStatus();  // non-RT JACK server / test backend
-    if (policy != SCHED_FIFO && policy != SCHED_RR) return fail(ENOTSUP);
-    const int priority = params.sched_priority;
-    int error =
-        impl_->api->acquireRealtime ? impl_->api->acquireRealtime(thread, priority) : ENOSYS;
+    const ThreadPolicy wanted = threadPolicy(callback);
+    if (wanted.kind == ThreadPolicy::Kind::Normal) return okStatus();  // non-RT server
+    if (!wanted.realtime()) return fail(ENOTSUP);
+    const int error =
+        impl_->api->acquireRealtime ? impl_->api->acquireRealtime(thread, wanted.priority) : ENOSYS;
     if (error != 0) {
         rlimit limit{};
         if (::getrlimit(RLIMIT_RTPRIO, &limit) != 0) return fail(errno);
-        if (limit.rlim_cur < static_cast<rlim_t>(priority)) return fail(EPERM);
-        error = ::pthread_setschedparam(thread, SCHED_FIFO, &params);
-        if (error != 0) return fail(error);
+        if (limit.rlim_cur < static_cast<rlim_t>(wanted.priority)) return fail(EPERM);
+        sched_param params{};
+        params.sched_priority = wanted.priority;
+        if (const int refused = ::pthread_setschedparam(thread, SCHED_FIFO, &params))
+            return fail(refused);
     }
-    if (const int result = ::pthread_getschedparam(thread, &policy, &params)) return fail(result);
-    if (policy != SCHED_FIFO || params.sched_priority != priority) return fail(EPERM);
+    // RealtimeKit grants round robin, JACK's own servers FIFO: either keeps
+    // the helper at the callback's priority.
+    const ThreadPolicy got = threadPolicy(thread);
+    if (!got.realtime() || got.priority != wanted.priority) return fail(EPERM);
     return okStatus();
 }
 

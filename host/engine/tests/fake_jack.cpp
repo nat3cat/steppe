@@ -4,6 +4,9 @@
 // process callback runs on a thread of its own, free-running at a period the
 // test sets; the test drives server events (period and rate changes, xruns,
 // stalls, shutdown) through the fakejack_* functions.
+#include <pthread.h>
+#include <sched.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -474,6 +477,19 @@ float fakejack_output_peak(const char* port) {
     return p ? p->peak.load() : -1.0f;
 }
 
-}  // extern "C"
+pthread_t jack_client_thread_id(Client* c) { return c->thread.native_handle(); }
 
-extern "C" pthread_t jack_client_thread_id(Client* c) { return c->thread.native_handle(); }
+// RealtimeKit's grant: round robin, reset on fork.
+int jack_acquire_real_time_scheduling(pthread_t thread, int priority) {
+    sched_param params{};
+    params.sched_priority = priority;
+    return ::pthread_setschedparam(thread, SCHED_RR | SCHED_RESET_ON_FORK, &params);
+}
+// The process thread as RealtimeKit leaves it. Stall it first: it free-runs.
+int fakejack_realtime(int priority) {
+    std::lock_guard lock(g_mutex);
+    return g_client ? jack_acquire_real_time_scheduling(jack_client_thread_id(g_client), priority)
+                    : 1;
+}
+
+}  // extern "C"

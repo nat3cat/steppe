@@ -7,6 +7,7 @@
 #include <supple/base/environment.h>
 
 #include <pthread.h>
+#include <sys/resource.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -648,6 +649,35 @@ TEST_CASE("JACK live helper setup needs a started backend and accepts non-RT tes
     CHECK(afterPolicy == beforePolicy);
     CHECK(after.sched_priority == before.sched_priority);
     backend.stop();
+}
+
+TEST_CASE("JACK live helpers take the round robin scheduling RealtimeKit grants") {
+    rlimit rtprio{};
+    REQUIRE(::getrlimit(RLIMIT_RTPRIO, &rtprio) == 0);
+    if (rtprio.rlim_cur < 1) {
+        MESSAGE("skipped: this process may not run real-time threads");
+        return;
+    }
+    FakeJack& fake = fakeJack();
+    fake.reset();
+    JackBackend backend(fakeOptions());
+    Recorder rec;
+    REQUIRE(backend.start(BackendConfig{}, rec.callback()));
+    fake.stall(1);
+    REQUIRE(fake.realtime(1) == 0);
+    const ThreadPolicy granted{ThreadPolicy::Kind::RoundRobin, 1};
+    CHECK(backend.callbackPolicy() == granted);
+    std::atomic<bool> done{false};
+    std::thread helper([&] { done.wait(false); });
+    const Status prepared = backend.prepareLiveThread(helper.native_handle());
+    const ThreadPolicy policy = threadPolicy(helper.native_handle());
+    done = true;
+    done.notify_one();
+    helper.join();
+    CHECK(prepared);
+    CHECK(policy == granted);
+    backend.stop();
+    fake.reset();
 }
 
 TEST_CASE("JACK reports its callback thread's scheduling once started") {
