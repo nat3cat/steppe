@@ -258,6 +258,7 @@ class MidiEditor {
     bool audioShown_ = false;       // the pane is in its audio form
     bool notationWasShown_ = true;  // the notation pane, before an audio clip hid it
     void applyMode();
+    void showPart(ui::Node* part, bool shown);
     void refreshFollowCells();
     std::unique_ptr<MidiEventList> eventList_;
     ui::Node* listPane_ = nullptr;
@@ -329,6 +330,10 @@ class MidiEditor {
     void pressureLane(bool show);
     ui::Button* lanesButton_ = nullptr;
     void openLanesMenu();
+    void addNoteLaneRows(std::vector<ui::MenuItem>& items);
+    void addEnvLaneRows(std::vector<ui::MenuItem>& items);
+    void showController(int number);  // in the CC lane; 0 hides it
+    bool canTryWords() const { return !wordLayers_.empty() || !wordPathIssue_.empty(); }
     void applyLanes();       // the lanes' visibility from the state
     void refreshEnvLanes();  // the clip-time lanes' nodes from state_.envLanes
     // A command on the open item or clip, then a reload; a refusal goes to

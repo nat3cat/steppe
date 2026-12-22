@@ -9,6 +9,7 @@
 #include "supple/views/envelope_edit.h"
 #include "supple/views/envelope_lane.h"
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <utility>
@@ -28,44 +29,30 @@ Status MidiEditor::setEnvPoints(model::Id env, const std::vector<model::EnvPoint
 
 Status MidiEditor::showEnvelope(const model::EnvTarget& target, bool shown) {
     const model::Session& head = app_.head();
-    // A modulated parameter: its envelope's `visible` and every route's
-    // `lane` together, one undo step, as the parameter menus do (§2).
-    for (const auto& m : head.modulations)
-        if (m.value->target == target) {
-            Status ok = setLaneShown(dispatcher_, head, target, shown, json::Value::object(), 0);
-            if (!ok) {
-                if (actions_.onError) actions_.onError("Lanes: " + ok.error().message);
-                return ok;
-            }
-            return reload();
-        }
-    for (const auto& e : head.envelopes) {
-        if (e.value->target != target) continue;
-        if (e.value->visible == shown) return {};
-        auto args = json::Value::object({{"env", e.id.str()}, {"visible", shown}});
-        return command("env.set", std::move(args));
+    const auto on = [&](const auto& entry) { return entry.value->target == target; };
+    if (!shown || std::ranges::any_of(head.envelopes, on) ||
+        std::ranges::any_of(head.modulations, on)) {
+        Status done = setLaneShown(dispatcher_, head, target, shown, json::Value::object(), 0);
+        if (done) return reload();
+        refuse("Lanes: " + done.error().message);
+        return done;
     }
-    if (!shown) return {};
     // None yet: one point at the clip's start, at the parameter's value now.
+    const bool fx = target.object.kind == model::Kind::Fx;
     model::Envelope probe;
     probe.target = target;
-    const auto scale =
-        target.object.kind == model::Kind::Fx ? (*scales_)(probe) : views::envScale(probe);
+    const auto scale = fx ? (*scales_)(probe) : views::envScale(probe);
     if (!scale) {
         Error error("gui.lanes", "the parameter has no lane", "/param",
                     "pick a parameter the plug-in describes");
-        if (actions_.onError) actions_.onError("Lanes: " + error.message);
+        refuse("Lanes: " + error.message);
         return error;
     }
-    json::Value args = json::Value::object(), points = json::Value::array(),
-                point = json::Value::object();
-    args[target.object.kind == model::Kind::Fx ? "fx" : "take"] = target.object.str();
-    args["param"] = target.param;
-    point[state_.audio ? "seconds" : "beat"] = 0.0;  // the clip's unit
-    point["value"] = views::targetValue(head, target, *scale);
-    points.push_back(std::move(point));
-    args["points"] = std::move(points);
-    return command("env.add", std::move(args));
+    const auto first = json::Value::object({{state_.audio ? "seconds" : "beat", 0.0},
+                                            {"value", views::targetValue(head, target, *scale)}});
+    return command("env.add", json::Value::object({{fx ? "fx" : "take", target.object.str()},
+                                                   {"param", target.param},
+                                                   {"points", json::Array{first}}}));
 }
 
 const RollEnvLane* MidiEditor::envLane(model::Id env) const {
@@ -118,9 +105,7 @@ void MidiEditor::shapeEnvSelection(model::PointShape shape) {
 }
 
 void MidiEditor::openEnvLaneMenu(model::Id env, ui::Point at, double pos, double value) {
-    const RollEnvLane* lane = nullptr;
-    for (const RollEnvLane& l : state_.envLanes)
-        if (!l.modOnly && l.env == env) lane = &l;
+    const RollEnvLane* lane = envLane(env);
     if (!lane) return;
     const std::vector<model::EnvPoint> points = lane->envelope.points;
     views::EnvPointMenu menu;

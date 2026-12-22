@@ -230,21 +230,15 @@ std::unique_ptr<ui::Node> MidiEditor::build() {
     // One menu owns every lane under the roll (gui.md §4.7).
     lanesButton_ = &header.emplace<ui::Button>("midi.lanes", "Lanes", [this] { openLanesMenu(); });
     auto& notation = header.emplace<ui::Button>("midi.notation.toggle", "Notation", [this] {
-        if (!notationPane_) return;
-        notationPane_->visible = !notationPane_->visible;
-        if (!notationPane_->visible) root_.releaseWithin(notationPane_);
-        root_.relayout();
-        root_.damageAll();
+        showPart(notationPane_, !notationPane_->visible);
     });
     auto& events = header.emplace<ui::Button>("midi.list.toggle", "List", [this] {
-        if (!listPane_ || !rollPane_) return;
-        listPane_->visible = !listPane_->visible;
-        rollPane_->visible = !listPane_->visible;
-        roll_->visible = !listPane_->visible;
-        eventList_->activate(listPane_->visible);
-        if (!listPane_->visible) root_.focus(roll_);
-        root_.relayout();
-        root_.damageAll();
+        const bool list = !listPane_->visible;
+        showPart(listPane_, list);
+        showPart(rollPane_, !list);
+        showPart(roll_, !list);
+        eventList_->activate(list);
+        if (!list) root_.focus(roll_);
     });
     lanesButton_->icon = ui::Icon::Automation;
     lanesButton_->hint = {"Edit lanes", {}};
@@ -468,55 +462,40 @@ void MidiEditor::loadLayout(const json::Value& v) {
     applyLanes();
 }
 
-void MidiEditor::applyLanes() {
-    bool changed = false;
-    auto show = [&](ui::Node* lane, bool shown) {
-        if (!lane || lane->visible == shown) return;
-        if (!shown) root_.releaseWithin(lane);  // a drag in it ends
-        lane->visible = shown;
-        changed = true;
-    };
-    const auto notes = state_.velocityShown && !state_.audio;
-    show(velocity_, notes && !state_.turn);
-    show(turnLane_, notes && state_.turn.has_value());
-    show(ccLane_, state_.ccShown && !pressureShown_ && !state_.audio);
-    show(pressureLane_, pressureShown_ && !state_.audio);
-    if (!changed) return;
+// Shows or hides a part of the pane; a drag in a hidden one ends.
+void MidiEditor::showPart(ui::Node* part, bool shown) {
+    if (!part || part->visible == shown) return;
+    if (!shown) root_.releaseWithin(part);
+    part->visible = shown;
     root_.relayout();
     root_.damageAll();
 }
 
+void MidiEditor::applyLanes() {
+    const bool notes = state_.velocityShown && !state_.audio;
+    showPart(velocity_, notes && !state_.turn);
+    showPart(turnLane_, notes && state_.turn.has_value());
+    showPart(ccLane_, state_.ccShown && !pressureShown_ && !state_.audio);
+    showPart(pressureLane_, pressureShown_ && !state_.audio);
+}
+
+// An audio clip's pane keeps the title, the key button, Lanes, Close, the
+// waveform and its clip-time lanes.
 void MidiEditor::applyMode() {
-    // An audio clip has no notes: no grid, Snap, Quantize, notation, event
-    // list, velocity or CC lane. Its pane keeps the title, the key button,
-    // Lanes, Close, the waveform and its clip-time lanes.
     const bool audio = state_.audio;
-    bool changed = false;
-    auto show = [&](ui::Node* node, bool shown) {
-        if (!node || node->visible == shown) return;
-        if (!shown) root_.releaseWithin(node);
-        node->visible = shown;
-        changed = true;
-    };
-    for (ui::Node* n : midiOnly_) show(n, !audio);
-    if (audio) {
-        if (notationPane_ && notationPane_->visible) notationWasShown_ = true;
-        if (notationPane_ && !notationPane_->visible && !audioShown_) notationWasShown_ = false;
-        show(notationPane_, false);
-        if (listPane_ && listPane_->visible) {
-            eventList_->activate(false);
-            show(listPane_, false);
-            show(rollPane_, true);
-            show(roll_, true);
-        }
-    } else if (audioShown_) {
-        show(notationPane_, notationWasShown_);
+    for (ui::Node* n : midiOnly_) showPart(n, !audio);
+    if (audio != audioShown_ && notationPane_) {
+        if (audio) notationWasShown_ = notationPane_->visible;
+        showPart(notationPane_, !audio && notationWasShown_);
+    }
+    if (audio && listPane_ && listPane_->visible) {
+        eventList_->activate(false);
+        showPart(listPane_, false);
+        showPart(rollPane_, true);
+        showPart(roll_, true);
     }
     audioShown_ = audio;
     applyLanes();
-    if (!changed) return;
-    root_.relayout();
-    root_.damageAll();
 }
 
 void MidiEditor::pressureLane(bool show) {
@@ -648,14 +627,9 @@ Status MidiEditor::reload() {
 // notation's title: the text is the take's written notes, said while the roll
 // may show others.
 void MidiEditor::refreshFollowCells() {
-    const auto show = [this](ui::Node* cell, bool shown) {
-        if (!cell || cell->visible == shown) return;
-        cell->visible = shown;
-        root_.relayout();
-    };
-    show(writtenButton_, state_.following);
+    showPart(writtenButton_, state_.following);
     if (writtenButton_) writtenButton_->setOn(state_.written);
-    show(passButton_, state_.following && state_.passesDiffer);
+    showPart(passButton_, state_.following && state_.passesDiffer);
     const std::string pass =
         "Pass " + std::to_string(state_.pass + 1) + " of " + std::to_string(state_.passes);
     if (passButton_ && passButton_->valueText() != pass) {
