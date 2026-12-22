@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// What the execution scopes cost on the audio path (ADR-0083, topic 5b and 5e). Informational:
+// What the execution scopes cost on the audio path (supple/diagctx/scope.h). Informational:
 // it prints numbers and never fails on them (AGENTS.md: no wall-clock decision).
 //
 //   1. the scope itself: an AudioScope round trip around a call the compiler cannot remove,

@@ -61,7 +61,6 @@ const char* entryName(Entry entry) noexcept {
 }
 
 std::uint32_t acquireCell() noexcept {
-    initTable();
     for (std::size_t w = 0; w < kCellWords; ++w) {
         std::uint64_t taken = gTaken[w].load(std::memory_order_relaxed);
         while (taken != ~std::uint64_t{0}) {

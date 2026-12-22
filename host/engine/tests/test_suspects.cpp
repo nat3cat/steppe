@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Crash safe-load, the engine's part (topic 7d): whether a report's suspicion applies to the
+// Crash safe-load, the engine's part: whether a report's suspicion applies to the
 // installed plug-in, project.plugins, the project.suspect_plugin warning, project.open's
 // expect_hash, settling by a clean run. No test waits for a clock: time is injected.
 #include <doctest/doctest.h>
@@ -125,7 +125,7 @@ TEST_CASE("a suspect applies to the installed build, and to no other") {
         CHECK(v.incidents == std::vector<std::string>{"a1"});
         CHECK(v.attribution == "fault_in_image");
     }
-    {  // E10: the plug-in was reinstalled, a different build: not offered
+    {  // the plug-in was reinstalled, a different build: not offered
         SuspectCheck check({suspect("bbbb")}, rig.options());
         CHECK_FALSE(check.check(installed()).applies());
     }
@@ -147,7 +147,7 @@ TEST_CASE("a suspect applies to the installed build, and to no other") {
 }
 
 TEST_CASE("an installed file that cannot be checked is asked about, not guessed") {
-    Rig rig;  // E11: no entry for the file: it cannot be read
+    Rig rig;  // no entry for the file: it cannot be read
     SuspectCheck check({suspect("aaaa")}, rig.options());
     const auto v = check.check(installed());
     CHECK(v.build == SuspicionVerdict::Build::Unreadable);
@@ -441,7 +441,7 @@ TEST_CASE("project.plugins names a project's plug-ins and the suspect among them
             json::Value item = listing["plugins"].at(i);
             if (item["id"].asString() != kGain) CHECK(item["suspect"].isNull());
         }
-        // Seen is not resolved (Q1): acknowledging changes nothing.
+        // Seen is not resolved: acknowledging changes nothing.
         f.call("crash.acknowledge", R"({"incident": ")" + incident + "\"}");
         CHECK_FALSE(
             f.gainEntry(f.call("project.plugins", R"({"path": )" + f.quoted(song) + "}"))["suspect"]
@@ -452,15 +452,15 @@ TEST_CASE("project.plugins names a project's plug-ins and the suspect among them
             f.gainEntry(f.call("project.plugins", R"({"path": )" + f.quoted(song) + "}"))["suspect"]
                 .isNull());
         CHECK(f.call("crash.list", "{}")["reports_total"].asInt() == 1);
-        // E14: deleting clears too.
+        // deleting clears too.
     }
-    SUBCASE("a report for another build is not this plug-in (E10)") {
+    SUBCASE("a report for another build is not this plug-in") {
         f.crash("00000000000000000000000000000001", idOfImage(imageWithId(7)));
         CHECK(
             f.gainEntry(f.call("project.plugins", R"({"path": )" + f.quoted(song) + "}"))["suspect"]
                 .isNull());
     }
-    SUBCASE("a file that cannot be checked is asked about (E11)") {
+    SUBCASE("a file that cannot be checked is asked about") {
         f.crash("00000000000000000000000000000001", idOfImage(image));
         fs::remove(dll);
         auto entry = f.gainEntry(f.call("project.plugins", R"({"path": )" + f.quoted(song) + "}"));
@@ -473,7 +473,7 @@ TEST_CASE("project.plugins names a project's plug-ins and the suspect among them
         CHECK(f.gainEntry(f.call("project.plugins", R"({"path": )" + f.quoted(song) + "}"))["mode"]
                   .asString() == "disable");
     }
-    SUBCASE("deleting the report clears it (E14)") {
+    SUBCASE("deleting the report clears it") {
         const auto incident = f.crash("00000000000000000000000000000001", idOfImage(image));
         f.call("crash.delete", R"({"incident": ")" + incident + "\"}");
         CHECK(
@@ -688,7 +688,7 @@ TEST_CASE("a run that ended well settles what it loaded normally, and nothing it
     f.dateReport("00000000000000000000000000000001", std::chrono::minutes(-60));  // before this run
     REQUIRE(unsettled() == 1);
 
-    SUBCASE("E12: loaded normally, activated: settled") {
+    SUBCASE("loaded normally, activated: settled") {
         f.app->settleCleanSuspects();  // nothing ran yet
         CHECK(unsettled() == 1);
         play(*f.app);
@@ -696,14 +696,14 @@ TEST_CASE("a run that ended well settles what it loaded normally, and nothing it
         CHECK(unsettled() == 0);
         CHECK(f.call("crash.list", "{}")["reports_total"].asInt() == 1);  // the report stays
     }
-    SUBCASE("E13: a bridged run does not settle") {
+    SUBCASE("a bridged run does not settle") {
         f.call("plugin.override",
                std::string(R"({"plugin": ")") + kGain + R"(", "mode": "bridge"})");
         play(*f.app);
         f.app->settleCleanSuspects();
         CHECK(unsettled() == 1);
     }
-    SUBCASE("E13: a disabled one never ran, so does not settle") {
+    SUBCASE("a disabled one never ran, so does not settle") {
         f.call("plugin.override",
                std::string(R"({"plugin": ")") + kGain + R"(", "mode": "disable"})");
         play(*f.app);
@@ -722,7 +722,7 @@ TEST_CASE("a run that ended well settles what it loaded normally, and nothing it
         REQUIRE(left.size() == 1);
         CHECK(left[0].incidents == std::vector<std::string>{"00000000000000000000000000000002"});
     }
-    SUBCASE("never activated: not settled (Q8)") {
+    SUBCASE("never activated: not settled") {
         REQUIRE(f.app->instances().size() == 0);
         f.app->settleCleanSuspects();
         CHECK(unsettled() == 1);

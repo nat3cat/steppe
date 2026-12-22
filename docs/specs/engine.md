@@ -39,7 +39,6 @@ processing, flexible isolation).
 | [Optional host-process controls](#optional-host-process-controls-2026-10-08) | Memory locking, CPU idle latency, page faults, headless and native platform layers ([device backend](#native-device-backend-2026-10-14-adr-0038), [MIDI inputs](#native-midi-inputs-2026-10-15-adr-0042), [external sync](#external-sync-adr-0071), [MIDI outputs](#native-midi-outputs-adr-0069), [MIDI clock and MTC](#midi-clock-and-mtc-output-adr-0073)), [master playrate](#master-playrate-adr-0045) and its [DSP](#master-playrate-dsp-building-blocks-adr-0045) |
 | [VCA gain controls](#vca-gain-controls-adr-0052) | VCAs |
 | [Track freeze](#track-freeze-adr-0054) | Freeze, then item editing: [prepared sources and warping](#prepared-audio-sources-and-take-warping-adr-0053), [hits and quantize](#audio-hit-and-quantize-commands), [mix to track](#mixing-items-to-a-new-track), [consolidate](#consolidating-items), [export](#exporting-an-item), [heal](#healing-audio-splits), [zero-crossing split](#splitting-at-a-prior-zero-crossing); MIDI: [pan learn](#pan-control-midi-learn-adr-0066), [sends](#midi-sends-adr-0067), [hardware routing](#hardware-midi-routing-adr-0072), [FX chain MIDI bus](#the-fx-chains-midi-bus-adr-0068) |
-| [Local crash diagnostics](#local-crash-diagnostics-adr-0083) | Pointer to the diagnostics spec |
 
 ---
 
@@ -3658,7 +3657,7 @@ project saved without it, byte for byte.
   this lasts for one or a few calls per fx.
 - **Which plug-ins to protect.** `project.plugins`, `project.open`'s
   `project.suspect_plugin` warning, `crash.settle` and the clean-run settlement that
-  decide it are in `docs/specs/diagnostics.md` "Safe-load in the engine".
+  decide it are in [the diagnostics spec](diagnostics.md#safe-loading).
 
 The bridge is native on Linux, macOS and Windows (ADR-0037). Linux retains
 memfd, SCM_RIGHTS, shared futexes and pidfd behavior. macOS uses unlinked
@@ -4049,10 +4048,9 @@ instance).
   instance becomes a **failed node** (compensated dry pass-through on effects,
   silence on instruments, with `OutputEvents::lost` ending held MIDI output;
   `fx.failed` event with `engine.bridge_failed`, the signal and last known
-  state kept in the model; when the bridge died of a signal or an exception
-  and a local crash-report supervisor was there, `incident` names the report that death may have
-  caused (ADR-0083), also in `engine.status.failed_errors[]` once the bridge's end was observed;
-  the report may not exist, and `crash.read` says so), the rest of the session
+  state kept in the model; when the bridge died of a signal or an exception, `incident` names
+  the [crash report](diagnostics.md#plug-in-bridges) it left, also in
+  `engine.status.failed_errors[]` once the bridge's end was observed), the rest of the session
   keeps playing, and `fx.restart` re-creates it from the last known state.
   In an offline render, a node that fails this way fails the render instead
   (§3, ADR-0090).
@@ -6712,9 +6710,3 @@ stages reserves what it did before. A stage with note ports and no audio
 ports (`midiOnly`) runs with no audio buffers; the audio passes it through
 its compensation delay, and it is never oversampled. Bus notes keep the
 chain's input time; post-FX taps add `latChain`.
-
-## Local crash diagnostics (ADR-0083)
-
-The frontend supervisor and terminal handoff contract is in `diagnostics.md`.
-A terminal audio fault never returns to DSP, saves or destroys engine state.
-Normal RT rules stay absolute; diagnostics-only hangs never kill the engine.

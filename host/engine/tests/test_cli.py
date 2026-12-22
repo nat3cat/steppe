@@ -3,6 +3,7 @@
 """Headless CLI validation and the public MCP tool catalogue."""
 import json
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -306,16 +307,21 @@ class McpTools(unittest.TestCase):
 
 @unittest.skipIf(sys.platform == "win32", "a private folder needs the app's own ACLs on Windows")
 class LastRunNotice(unittest.TestCase):
-    """A service says, on stderr only, that the last run ended unexpectedly (topic 7b, P10)."""
+    """A service says, on stderr only, that the last run ended unexpectedly."""
     INCIDENT = "0" * 31 + "1"
+    GUI, ENGINE = 1, 2  # diagctx::RunRole
 
-    def folder(self, root):
+    def damaged_run(self, root, incident, role):
+        # The record of a run that ended, whose header does not name its file: no report can be
+        # made of it.
         diagnostics = Path(root) / "diagnostics"
         diagnostics.mkdir(mode=0o700)
-        # A run marker nobody holds and no report beside it: a run that ended with none written.
-        marker = diagnostics / (self.INCIDENT + ".run")
-        marker.write_text('{"role":"engine","schema":"supple.crash-run/1.0"}\n')
-        marker.chmod(0o600)
+        record = diagnostics / (incident + ".run")
+        record.write_bytes(struct.pack("<8sIB", b"supplrun", 1, role).ljust(176, b"\0"))
+        record.chmod(0o600)
+
+    def folder(self, root):
+        self.damaged_run(root, self.INCIDENT, self.ENGINE)
 
     def serve(self, root):
         return subprocess.run([BINARY, "--mcp", "--workdir", root], input="", capture_output=True,
@@ -344,18 +350,14 @@ class LastRunNotice(unittest.TestCase):
 
     def test_the_apps_own_incident_is_not_the_services_to_announce(self):
         with tempfile.TemporaryDirectory(prefix="supple-notice-") as root:
-            diagnostics = Path(root) / "diagnostics"
-            diagnostics.mkdir(mode=0o700)
-            marker = diagnostics / ("0" * 31 + "2.run")
-            marker.write_text('{"role":"gui","schema":"supple.crash-run/1.0"}\n')
-            marker.chmod(0o600)
+            self.damaged_run(root, "0" * 31 + "2", self.GUI)
             self.assertEqual(self.serve(root).stderr, "")  # the GUI's banner announces it
             # An explicit acknowledgement by name still works for any role.
             subprocess.run(
                 [BINARY, "exec", json.dumps({"command": "crash.acknowledge",
                                              "args": {"incident": "0" * 31 + "2"}}),
                  "--workdir", root], capture_output=True, text=True, check=True)
-            self.assertTrue((diagnostics / ("0" * 31 + "2.ack")).exists())
+            self.assertTrue((Path(root) / "diagnostics" / ("0" * 31 + "2.ack")).exists())
 
     def test_the_service_says_which_app_closed(self):
         with tempfile.TemporaryDirectory(prefix="supple-notice-") as root:

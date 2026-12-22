@@ -40,8 +40,8 @@ namespace fs = std::filesystem;
 // Library: one dlopen'ed .clap binary, shared by every instance created from it.
 // ---------------------------------------------------------------------------
 
-// A library's cell in the execution table (ADR-0083): claimed while the library is opened,
-// kept for as long as it stays loaded, given back after the library is gone.
+// A library's cell in the execution table (supple/diagctx/table.h): claimed while the library is
+// opened, kept for as long as it stays loaded, given back after the library is gone.
 class LibraryCell {
   public:
     LibraryCell() : id_(diagctx::acquireCell()) {
@@ -115,7 +115,7 @@ class Library {
             platform::closeLibrary(handle);
             return Error("host.load", key + " provides no plugin factory");
         }
-        // An address in the plug-in's own code, so the supervisor can say which module this is.
+        // An address in the plug-in's own code, so a crash record can say which module this is.
         const auto image = reinterpret_cast<std::uintptr_t>(entry->init);
         cell.opened(image);
         auto lib = std::shared_ptr<Library>(
@@ -169,7 +169,7 @@ class Library {
 };
 
 // ---------------------------------------------------------------------------
-// Execution scopes (ADR-0083, topic 5b)
+// Execution scopes (supple/diagctx/scope.h)
 // ---------------------------------------------------------------------------
 
 namespace {
@@ -865,7 +865,7 @@ Result<std::vector<PluginInfo>> scanModuleInProcess(const fs::path& file) {
 // ---------------------------------------------------------------------------
 
 namespace {
-// Tells the inventory (ADR-0083, topic 5c) what the instance in `cell` is. Only the plug-in's
+// Tells the run's record (ADR-0083) what the instance in `cell` is. Only the plug-in's
 // own descriptor strings go: never its path, a project name or anything the user typed.
 void announceInstance(std::uint32_t cell, const PluginInfo& info, bool isolated,
                       diagctx::InstanceState state, std::uint64_t image,
@@ -887,7 +887,7 @@ Result<std::unique_ptr<Instance>> Instance::create(const PluginInfo& info,
     self->log_ = std::make_unique<PluginLog>();
     self->cell_.acquire();
     // The bridge process the instance will run in exists before its Create goes there, so the
-    // announcement below can say which it is (ADR-0083, topic 6a).
+    // announcement below can say which it is.
     if (isolated && !bridge) {
         auto made = createBridgeProcess();
         if (!made) return std::move(made).error();
@@ -912,10 +912,6 @@ Result<std::unique_ptr<Instance>> Instance::create(const PluginInfo& info,
         self->outputsNotes_ = ports.outputsNotes;
         self->remoteEditor_ = ports.editor;
         self->remote_ = std::move(*remote);
-        // Where it is in the bridge's own table (topic 6b). A table with no room says so with its
-        // no-cell value, and nothing is announced.
-        diagctx::announceChild(self->cell_.id(), ports.childCell, ports.childGeneration,
-                               ports.childImage);
         diagctx::announceState(self->cell_.id(), diagctx::InstanceState::Inactive);
         return self;
     }
@@ -1096,14 +1092,6 @@ Result<std::unique_ptr<Instance>> Instance::create(const PluginInfo& info,
     }
     diagctx::announceState(self->cell_.id(), diagctx::InstanceState::Inactive);
     return self;
-}
-
-Instance::DiagnosticsPlace Instance::diagnosticsPlace() const noexcept {
-    DiagnosticsPlace place;
-    place.cell = cell_.id();
-    place.generation = diagctx::cellGeneration(place.cell);
-    place.image = diagctx::announcedImage(place.cell);
-    return place;
 }
 
 std::string Instance::bridgeIncident() const {

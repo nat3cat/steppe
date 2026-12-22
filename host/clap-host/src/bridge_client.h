@@ -18,8 +18,10 @@
 #include <vector>
 #include "supple/base/main_thread_wake.h"
 
+#include "bridge_diagnostics.h"
 #include "bridge_protocol.h"
 #include "plugin_log.h"
+#include "supple/diagnostics/frontend.h"
 #include "supple/host/clap_host.h"
 
 namespace supple::host {
@@ -28,11 +30,6 @@ struct RemotePorts {
     std::uint32_t inChannels = 0, outChannels = 0, keyChannels = 0;
     std::vector<AudioPortInfo> auxOutputs;  // ADR-0021
     bool acceptsNotes = false, outputsNotes = false, semantic = false, editor = false;
-    // The instance's place in the bridge's own execution table and an address in the plug-in's
-    // binary there (ADR-0083, topic 6b); 0xffffffff, 0, 0 when the bridge's table had no room.
-    std::uint32_t childCell = 0xffffffffu;
-    std::uint16_t childGeneration = 0;
-    std::uint64_t childImage = 0;
 };
 
 class RemoteInstance;
@@ -43,14 +40,14 @@ class RemoteInstance;
 // deadline (ADR-0101; review round 126 B1).
 int lifecycleLeftMs(int limitMs, std::int64_t elapsedNs) SUPPLE_RT;
 
-// Tests only: whether a new bridge is handed a capture slot as it starts (true), so that a test
-// can send the operation itself. Process-wide.
-void setBridgeCaptureSlotForTests(bool attach);
+// Tests only: called with each bridge's ordinal and how it ended, when the host observes it (null:
+// nobody). Process-wide.
+void watchBridgeEndsForTests(void (*watch)(std::uint16_t ordinal, const bridge::BridgeEnd& end));
 
 // How long after a bridge was failed as hung by late blocks (ADR-0081) the main thread leaves it
-// alive before it kills it: the bridge's own handler budget (selfcapture::kHandlerBudget), so
-// that a bridge that faulted as it was failed is not cut off mid-capsule. Tests only: a different
-// grace in nanoseconds, or a negative value for the default. Process-wide.
+// alive before it kills it, so that a bridge that faulted as it was failed is not cut off while it
+// describes its crash. Tests only: a different grace in nanoseconds, or a negative value for the
+// default. Process-wide.
 void setBridgeKillGraceForTests(std::int64_t nanoseconds);
 
 // Tests only: the next `checks` liveness decisions of a bridge process answer "alive" whatever
@@ -95,13 +92,12 @@ class BridgeProcess {
     // request sees its socket close.
     void abandon();
     int pid() const { return pid_.load(); }
-    // This bridge's ordinal in the run (ADR-0083, topic 6a): 1, 2, ...; 0 when it has none (a
+    // This bridge's ordinal in the run, for the crash record: 1, 2, ...; 0 when it has none (a
     // process adopted by a test, or the 65536th of a run).
     std::uint16_t ordinal() const { return ordinal_; }
-    // The id of the local crash report this bridge's death may have caused (ADR-0083, topic 6a):
-    // set when the end was observed (reap(), main thread) and was a signal or an exception while a
-    // diagnostics supervisor was there to write one; empty otherwise. The report may still not
-    // exist (a repeat, the run's limit, a full folder): a reader of the id handles that.
+    // The id of the crash report this bridge's death left: set when the end was observed (reap(),
+    // main thread) and was a signal or an exception in a process that keeps crash reports; empty
+    // otherwise.
     std::string incident() const;
 
   private:
@@ -110,9 +106,9 @@ class BridgeProcess {
     static constexpr int kProtocolViolation = -3;
     BridgeProcess() = default;
     Status initializeNotifications();
-    // Topic 6c: creates the bridge's capture slot and hands it over; any failure leaves the
-    // bridge working with no capsule (the report is then the one of the host's account alone).
-    void attachCaptureSlot();
+    // Makes the file the bridge describes its plug-ins and its own crash in, and hands it over
+    // (ADR-0083). Without one the bridge works all the same.
+    void keepRun();
     void watch();
     void notifySubscribers();
     void subscribe(RemoteInstance& instance, MainThreadWake& wake);
@@ -149,16 +145,13 @@ class BridgeProcess {
     std::atomic<bool> failed_{false};
     std::atomic<int> failSignal_{0};
     std::atomic<std::int64_t> hungAt_{0};  // steady ns when it was failed as kHung
-    // Topic 6a. The host sets `hostKilled_` before every kill, so that an end it caused is told
+    // The host sets `hostKilled_` before every kill, so that an end it caused is told
     // from one the operating system or the plug-in caused. The end is announced once, from
     // reap() on the main thread, or from the destructor when nobody reaped.
     std::uint16_t ordinal_ = 0;
-    // Topic 6c: the capture slot's memory object while this process holds it. POSIX closes it as
-    // soon as it is sent (the descriptor in flight keeps the object); Windows keeps the handle
-    // until the process object goes, because the supervisor duplicates it from this process.
-    bridge::Resource slot_ = bridge::noResource;
+    std::unique_ptr<diagnostics::BridgeRun> run_;  // null where no crash reports are kept
     std::atomic<bool> hostKilled_{false}, endAnnounced_{false};
-    // Topic 6a: the id of the crash report a signal or exception end may have caused (written once
+    // The id of the crash report a signal or exception end may have caused (written once
     // by announceEnd, then published by the release store of `incidentReady_`).
     std::array<char, 32> incident_{};
     std::atomic<bool> incidentReady_{false};

@@ -192,9 +192,6 @@ struct Command : CommandMetadata {
 struct CommandInfo : CommandMetadata {
     using CommandMetadata::CommandMetadata;
     CommandInfo() = default;
-    // Index in registration order, set by Registry::add: what a crash report's command
-    // breadcrumbs record in place of the name (ADR-0083, topic 5d).
-    std::uint32_t id = 0;
     json::Value argsSchema, resultSchema;
     Status validate(const json::Value&) const;
     Result<json::Value> invoke(const json::Value&, Context&) const;
@@ -271,8 +268,6 @@ class Registry {
     Result<json::Value> listResult(std::string_view tag, std::string_view kind,
                                    std::string_view text, std::string_view group) const;
     static std::string groupOf(std::string_view commandName);
-    // The name of each command by id (a name once per version: the same name twice).
-    std::vector<std::string_view> namesById() const;
     Error unknown(std::string_view name) const;
     json::Value exportJson() const;
 
@@ -282,7 +277,6 @@ class Registry {
     // entries without copying every schema, example and handler.
     std::map<std::pair<std::string, int>, std::shared_ptr<CommandInfo>> commands_;
     std::map<std::string, std::string> groups_;
-    std::uint32_t nextId_ = 0;
 };
 
 struct Invocation {
@@ -452,9 +446,6 @@ class Dispatcher {
     JobManager jobs_;
     std::uint64_t sequence_ = 0;
     std::vector<Admission> admissions_;
-    // The process's first dispatcher records the commands it begins in the execution table
-    // (ADR-0083, topic 5d); any other would write ids of a different registry into the ring.
-    bool breadcrumbs_ = false;
     int transactionDepth_ = 0;  // > 0: commands join the open transact() transaction
     std::optional<Error> transactionFailure_;
     std::mutex postedMutex_;

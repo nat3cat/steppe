@@ -107,7 +107,7 @@ TEST_CASE("the restart notice sits under the transport and Dismiss acknowledges 
         REQUIRE(a.root->click("crash.notice.dismiss"));
         a.root->frame(false);
         CHECK_FALSE(a.root->find("crash.notice")->visibleInTree());
-        // The marker is not deleted by dismissing: the record of that run stays.
+        // Dismissing deletes nothing: the record of that run stays.
         CHECK(std::filesystem::exists(dir / (std::string(kNoticeOne) + ".run")));
         // And that run is not announced again at the next start.
         NoticeShell next(a);
@@ -158,14 +158,14 @@ TEST_CASE("the restart notice sits under the transport and Dismiss acknowledges 
         REQUIRE(listing.unreported.size() == 1);
         CHECK_FALSE(listing.unreported[0].acknowledged);
     }
-    SUBCASE("a report still being written is not announced") {
-        // The worker of that run still holds its marker: its report is not yet one.
-        const std::string held = "00000000000000000000000000000009";
-        REQUIRE(diagnostics::writeSampleReport(held, dir, diagnostics::Role::Gui));
-        auto marker = std::ofstream(dir / (held + ".run"));  // an empty marker: being created
-        marker.close();
+    SUBCASE("a run whose report was made but whose record was left is announced once") {
+        // Its reader ended between writing the report and removing the record.
+        REQUIRE(diagnostics::writeSampleReport(kNoticeOne, dir, diagnostics::Role::Gui));
+        REQUIRE(diagnostics::writeSampleUnreportedRun(kNoticeOne, dir, diagnostics::Role::Gui));
         NoticeShell s(a);
-        CHECK_FALSE(a.root->find("crash.notice")->visibleInTree());
+        CHECK(noticeText(a).find("A report was saved on this computer.") != std::string::npos);
+        CHECK(a.root->find("crash.notice.show")->valueText() == "Show report");
+        CHECK_FALSE(std::filesystem::exists(dir / (std::string(kNoticeOne) + ".run")));
     }
 }
 
@@ -193,6 +193,9 @@ TEST_CASE("crash report text: causes in words, and a report read as far as it ca
     CHECK(gui::causeSentence("linux", "unexpected_exit", 0, 7, false)
               .find("exit with the status 7") == std::string::npos);  // "It exited with ..."
     CHECK(gui::causeSentence("linux", "unexpected_exit", 0, 7, false).find("status 7") !=
+          std::string::npos);
+    // A run that was killed has no status to tell.
+    CHECK(gui::causeSentence("linux", "unexpected_exit", 0, 0, false).find("status") ==
           std::string::npos);
     // A report with nothing but a kind reads as a report that holds little, never as an error.
     const auto bare = requireValue(json::parse(R"({"kind":"crash"})"));
@@ -244,7 +247,7 @@ TEST_CASE("crash report text: causes in words, and a report read as far as it ca
     const auto none = gui::describeReport(nobody, "");
     CHECK(none.text().find("It names no plug-in.") != std::string::npos);
     CHECK(none.headline.find("A separate process that runs plug-ins stopped.") == 0);
-    // A bridge report without the capsule says none of this.
+    // A bridge that left no account of its own says none of this.
     CHECK(died.text().find("wrote down where it stopped itself") == std::string::npos);
     // A kind this version does not know is said to be unknown, and what it holds is still shown.
     const auto future = requireValue(json::parse(

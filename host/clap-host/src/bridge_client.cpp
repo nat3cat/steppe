@@ -8,8 +8,8 @@
 #include "bridge_notifications.h"
 #include "editor_platform.h"
 #include "platform.h"
-#include "supple/diagcap/selfcapture.h"
-#include "supple/diagctx/inventory.h"
+#include "supple/diagctx/record.h"
+#include "supple/diagnostics/frontend.h"
 
 #include <algorithm>
 #include <atomic>
@@ -32,7 +32,8 @@ std::atomic<std::uint64_t> gRequests{0};  // bridgeRequests()
 
 std::mutex gBridgeMutex;
 std::filesystem::path gBridgeExecutable;
-std::atomic<bool> gAttachCaptureSlot{true};  // tests only
+
+std::atomic<void (*)(std::uint16_t, const BridgeEnd&)> gEndWatch{nullptr};  // tests only
 
 constexpr int kCreateTimeoutMs = 20000;
 
@@ -100,17 +101,18 @@ std::uint32_t liveBridgePeriodNs() SUPPLE_RT {
     return gLiveBridgePeriodNs.load(std::memory_order_relaxed);
 }
 
-void setBridgeCaptureSlotForTests(bool attach) {
-    gAttachCaptureSlot.store(attach, std::memory_order_relaxed);
-}
-
 namespace {
+// The time a bridge that faulted as it was failed has to describe its crash.
+constexpr std::int64_t kKillGraceNs = 2'000'000'000;
 std::atomic<std::int64_t> gKillGraceNs{-1};
 std::int64_t killGraceNs() {
     const std::int64_t set = gKillGraceNs.load(std::memory_order_relaxed);
-    return set >= 0 ? set : static_cast<std::int64_t>(diagnostics::selfcapture::kHandlerBudget);
+    return set >= 0 ? set : kKillGraceNs;
 }
 }  // namespace
+void watchBridgeEndsForTests(void (*watch)(std::uint16_t, const BridgeEnd&)) {
+    gEndWatch.store(watch, std::memory_order_release);
+}
 void setBridgeKillGraceForTests(std::int64_t nanoseconds) {
     gKillGraceNs.store(nanoseconds, std::memory_order_relaxed);
 }
@@ -209,42 +211,23 @@ Result<std::shared_ptr<BridgeProcess>> BridgeProcess::spawn() {
     self->child_ = std::move(*child);
     self->pid_ = self->child_->pid();
     self->ordinal_ = bridgeOrdinals().take();
-    diagctx::announceBridge(self->ordinal_);  // topic 6a: started (0 is ignored)
 #if defined(_WIN32)
     self->sock_ = new NativeControl(reinterpret_cast<HANDLE>(sv[0]));
 #else
     self->sock_ = sv[0];
 #endif
     if (auto status = self->initializeNotifications(); !status) return status.error();
-    self->attachCaptureSlot();
+    self->keepRun();
     return self;
 }
 
-void BridgeProcess::attachCaptureSlot() {
-    namespace capture = diagnostics::selfcapture;
-    if (ordinal_ == 0 || failed() || !gAttachCaptureSlot.load(std::memory_order_relaxed)) return;
-    const Resource memory = createMemory(capture::kSlotBytes);
-    if (memory == noResource) return;
-    void* map = mapMemory(memory, capture::kSlotBytes);
-    const bool ready = map && capture::initializeSlot(map, capture::kSlotBytes, ordinal_);
-    unmapMemory(map, capture::kSlotBytes);
+void BridgeProcess::keepRun() {
+    if (failed()) return;
+    auto run = diagnostics::BridgeRun::start();
+    if (!run) return;
     Writer w;
-    w.u32(capture::kSlotVersion);
-    // On Windows call() duplicates the handle into the bridge; `memory` stays this process's.
-    const bool attached = ready && static_cast<bool>(call(Op::AttachCaptureSlot, 0, w, memory));
-    // The supervisor is told once the bridge holds the slot, so a Slot event always names one a
-    // bridge can write. The announcement sends a copy; this process's own goes below.
-    if (attached) diagctx::announceSlot(ordinal_, memory);
-#if defined(_WIN32)
-    // The supervisor duplicates the handle from this process when it reads the announcement, so
-    // it stays open until the process object goes (~BridgeProcess).
-    if (attached)
-        slot_ = memory;
-    else
-        closeResource(memory);
-#else
-    closeResource(memory);  // a descriptor in flight keeps the object
-#endif
+    w.u32(diagctx::kRunVersion);
+    if (call(Op::KeepRun, 0, w, static_cast<Resource>(run->file()))) run_ = std::move(run);
 }
 
 Status BridgeProcess::initializeNotifications() {
@@ -450,9 +433,6 @@ Result<std::unique_ptr<RemoteInstance>> RemoteInstance::spawn(
         port.channels = r.u32();
         ports.auxOutputs.push_back(std::move(port));
     }
-    ports.childCell = r.u32();
-    ports.childGeneration = r.u16();
-    ports.childImage = r.u64();
     if (!r.ok() || !self->instanceId_ || auxPorts > kMaxAuxPorts)
         return Error("host.bridge", "malformed reply from the plugin bridge");
     if (ports.inChannels > kMaxChannels || ports.outChannels > kMaxChannels ||
@@ -527,7 +507,6 @@ BridgeProcess::~BridgeProcess() {
     }
     announceEnd(endedWith, hostEnded);
     child_.reset();
-    if (slot_ != noResource) closeResource(slot_);
 }
 
 void RemoteInstance::unmap() {
@@ -547,17 +526,19 @@ void RemoteInstance::unmap() {
 }
 
 void BridgeProcess::killBridge() {
-    // Before the kill, so that whoever sees the end also sees that the host caused it (topic 6a).
+    // Before the kill, so that whoever sees the end also sees that the host caused it.
     hostKilled_.store(true, std::memory_order_release);
     // The helper retains the leader's identity until final tree cleanup.
     if (child_) child_->kill();
 }
 
 void BridgeProcess::announceEnd(int why, bool hostEnded) noexcept {
-    if (ordinal_ == 0 || endAnnounced_.exchange(true)) return;
+    if (endAnnounced_.exchange(true)) return;
     const BridgeEnd end =
         classifyBridgeEnd(why, hostEnded || hostKilled_.load(std::memory_order_acquire));
-    const std::string incident = diagctx::announceBridge(ordinal_, end.how, end.status);
+    const std::string incident = run_ ? run_->ended(end.how, end.status) : std::string();
+    run_.reset();
+    if (const auto watch = gEndWatch.load(std::memory_order_acquire)) watch(ordinal_, end);
     if (incident.size() == incident_.size()) {
         std::copy(incident.begin(), incident.end(), incident_.begin());
         incidentReady_.store(true, std::memory_order_release);
@@ -579,9 +560,9 @@ void BridgeProcess::abandon() {
 void BridgeProcess::reap() {
     if (pid_ <= 0) return;
     // A live block may fail a hung bridge but never kills it (ADR-0081). The kill waits out the
-    // bridge's own handler budget after the failure, so that a bridge that faulted as it was
-    // failed (50 ms of late blocks is far shorter than any other deadline) finishes its capsule
-    // first; a hung one is not kept for it longer than that. Not a wait: a later reap() kills.
+    // grace after the failure, so that a bridge that faulted as it was failed (50 ms of late
+    // blocks is far shorter than any other deadline) finishes its record first; a hung one is not
+    // kept for it longer than that. Not a wait: a later reap() kills.
     if (failed_.load() && failSignal_.load() == kHung && child_ && child_->alive()) {
         const std::int64_t failedAt = hungAt_.load(std::memory_order_acquire);
         if (failedAt != 0 && steadyNanoseconds() - failedAt < killGraceNs()) return;
@@ -590,7 +571,7 @@ void BridgeProcess::reap() {
     if (!child_ || child_->alive()) return;
     const int why = child_->exitStatus();
     pid_ = -1;
-    announceEnd(why, false);  // the only place a bridge's end is observed (topic 6a)
+    announceEnd(why, false);  // the only place a bridge's end is observed
     fail(why);
     if (failSignal_.load() == -1) failSignal_.store(why);
 }

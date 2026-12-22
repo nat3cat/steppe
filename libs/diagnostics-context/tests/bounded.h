@@ -20,8 +20,7 @@ bool waitFor(Done&& done, const char* what, std::chrono::seconds limit = std::ch
     const auto deadline = std::chrono::steady_clock::now() + limit;
     while (!done()) {
         if (std::chrono::steady_clock::now() >= deadline) {
-            // `what` goes in as a string: a bare `const char*` printed as "1" in the Windows CI log
-            // (run 44497871339), which hid which wait had given up.
+            // `what` goes in as a string: a bare `const char*` prints as "1" on Windows.
             FAIL_CHECK("gave up after " << limit.count() << " s waiting for " << std::string(what));
             return false;
         }

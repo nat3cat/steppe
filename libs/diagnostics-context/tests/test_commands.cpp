@@ -4,12 +4,13 @@
 
 #include <atomic>
 #include <string>
+#include <string_view>
 #include <thread>
-#include <vector>
 
+#include "bounded.h"
 #include "supple/diagctx/commands.h"
-#include "supple/diagctx/inventory.h"
 #include "supple/diagctx/scope.h"
+#include "supple/diagctx/table.h"
 
 using namespace supple::diagctx;
 
@@ -18,128 +19,122 @@ struct Fresh {
     Fresh() { detail::resetCommandsForTests(); }
     ~Fresh() { detail::resetCommandsForTests(); }
 };
+struct Read {
+    CommandRecord commands[kMaxCommandEntries];
+    std::uint32_t count;
+    Read() : count(readCommands(commands)) {}
+    std::string name(std::uint32_t i) const { return {commands[i].name, commands[i].length}; }
+};
 }  // namespace
 
-TEST_CASE("command names are a closed alphabet and length") {
-    CHECK(validCommandName("track.set_volume"));
-    CHECK(validCommandName("a"));
-    CHECK(validCommandName("item.apply-fx"));
-    CHECK(validCommandName(std::string(kMaxCommandName, 'a')));
-    CHECK_FALSE(validCommandName(""));
-    CHECK_FALSE(validCommandName(std::string(kMaxCommandName + 1, 'a')));
-    CHECK_FALSE(validCommandName("Track.Set"));
-    CHECK_FALSE(validCommandName("a b"));
-    CHECK_FALSE(validCommandName("a/b"));
-    CHECK_FALSE(validCommandName(std::string("a\0b", 3)));
-    CHECK_FALSE(validCommandName("\xc3\xa9"));
+TEST_CASE("command origins and states have the report's names") {
     CHECK(commandOriginName(CommandOrigin::Script) == std::string("script"));
     CHECK(commandOriginName(CommandOrigin::None) == nullptr);
     CHECK(commandStateName(CommandState::Ended) == std::string("ended"));
     CHECK(commandStateName(CommandState::Count_) == nullptr);
+    for (std::uint8_t i = 1; i < kCommandOriginCount; ++i)
+        CHECK(commandOriginName(static_cast<CommandOrigin>(i)) != nullptr);
 }
 
-TEST_CASE("a command is recorded when it begins and marked when it ends") {
-    Fresh fresh;
-    CHECK(claimCommands());
-    CHECK_FALSE(claimCommands());  // one dispatcher per process
+TEST_CASE("a command is noted when it begins and marked when it ends") {
+    const Fresh fresh;
     {
-        CommandScope outer(true, 7, CommandOrigin::Mcp);
-        auto during = readCommands();
+        CommandScope outer("batch", CommandOrigin::Mcp);
+        const Read during;
         REQUIRE(during.count == 1);
-        CHECK(during.crumbs[0].seq == 1);
-        CHECK(during.crumbs[0].nameId == 7);
-        CHECK(during.crumbs[0].origin == CommandOrigin::Mcp);
-        CHECK(during.crumbs[0].state == CommandState::Begun);
+        CHECK(during.commands[0].seq == 1);
+        CHECK(during.name(0) == "batch");
+        CHECK(during.commands[0].origin == CommandOrigin::Mcp);
+        CHECK(during.commands[0].state == CommandState::Begun);
         {
-            CommandScope inner(true, 9, CommandOrigin::Script);  // a step of a batch or script
-            CHECK(readCommands().count == 2);
+            CommandScope inner("track.set", CommandOrigin::Script);
         }
-        auto nested = readCommands();
-        REQUIRE(nested.count == 2);  // in order, the inner one ended and the outer still open
-        CHECK(nested.crumbs[0].nameId == 7);
-        CHECK(nested.crumbs[0].state == CommandState::Begun);
-        CHECK(nested.crumbs[1].nameId == 9);
-        CHECK(nested.crumbs[1].state == CommandState::Ended);
+        const Read nested;  // in order, the inner one ended and the outer still open
+        REQUIRE(nested.count == 2);
+        CHECK(nested.commands[0].state == CommandState::Begun);
+        CHECK(nested.name(1) == "track.set");
+        CHECK(nested.commands[1].state == CommandState::Ended);
     }
-    auto after = readCommands();
-    REQUIRE(after.count == 2);
-    CHECK(after.crumbs[0].state == CommandState::Ended);
-    CHECK(after.damaged == 0);
+    CHECK(Read().commands[0].state == CommandState::Ended);
 }
 
-TEST_CASE("an inactive scope records nothing") {
-    Fresh fresh;
+TEST_CASE("a command without a name is not noted, and a long name is cut") {
+    const Fresh fresh;
     {
-        CommandScope off(false, 1, CommandOrigin::Ui);
+        CommandScope unregistered("", CommandOrigin::Ui);
     }
-    CHECK(readCommands().count == 0);
-    CHECK(table().header.commandHead.load() == 0);
+    CHECK(Read().count == 0);
+    {
+        CommandScope exact(std::string(kMaxCommandName, 'a'), CommandOrigin::Ui);
+    }
+    {
+        CommandScope longer(std::string(kMaxCommandName + 9, 'b'), CommandOrigin::Ui);
+    }
+    const Read read;
+    REQUIRE(read.count == 2);
+    CHECK(read.name(0) == std::string(kMaxCommandName, 'a'));
+    CHECK(read.name(1) == std::string(kMaxCommandName, 'b'));
 }
 
 TEST_CASE("the ring keeps the last 64 commands in order") {
-    Fresh fresh;
-    for (std::uint32_t i = 1; i <= 300; ++i) CommandScope(true, i, CommandOrigin::Script);
-    const auto read = readCommands();
+    const Fresh fresh;
+    for (int i = 1; i <= 300; ++i) CommandScope(std::to_string(i), CommandOrigin::Script);
+    const Read read;
     REQUIRE(read.count == kMaxCommandEntries);
-    CHECK(read.damaged == 0);
     for (std::uint32_t i = 0; i < read.count; ++i) {
-        CHECK(read.crumbs[i].seq == 300 - 63 + i);
-        CHECK(read.crumbs[i].nameId == 300 - 63 + i);
-        CHECK(read.crumbs[i].state == CommandState::Ended);
+        CHECK(read.commands[i].seq == 300 - 63 + i);
+        CHECK(read.name(i) == std::to_string(300 - 63 + i));
+        CHECK(read.commands[i].state == CommandState::Ended);
     }
 }
 
 TEST_CASE("a command that outlives its entry leaves the overwriting entries alone") {
-    Fresh fresh;
-    const auto first = beginCommand(1, CommandOrigin::Rpc);
-    for (std::uint32_t i = 0; i < kMaxCommandEntries; ++i)
-        CommandScope(true, 100 + i, CommandOrigin::Script);
-    endCommand(first);  // its slot now holds another command: not touched
-    const auto read = readCommands();
+    const Fresh fresh;
+    const auto first = beginCommand("first", CommandOrigin::Rpc);
+    for (std::uint32_t i = 0; i + 1 < kMaxCommandEntries; ++i)
+        CommandScope("inner", CommandOrigin::Script);
+    const auto open = beginCommand("open", CommandOrigin::Script);  // takes the first one's slot
+    CHECK(open == first + kMaxCommandEntries);
+    endCommand(first);
+    const Read read;
     REQUIRE(read.count == kMaxCommandEntries);
-    for (std::uint32_t i = 0; i < read.count; ++i) CHECK(read.crumbs[i].nameId >= 100);
-    CHECK(read.crumbs[0].state == CommandState::Ended);
+    CHECK(read.name(63) == "open");
+    CHECK(read.commands[63].state == CommandState::Begun);
     endCommand(0);  // no entry: nothing happens
 }
 
 TEST_CASE("only the thread that began the first command may write the ring") {
-    Fresh fresh;
-    CHECK(beginCommand(1, CommandOrigin::Ui) == 1);
+    const Fresh fresh;
+    CHECK(beginCommand("a", CommandOrigin::Ui) == 1);
     std::uint64_t other = 99;
-    std::thread([&] { other = beginCommand(2, CommandOrigin::Ui); }).join();
-    CHECK(other == 0);  // refused
-    CHECK(table().header.commandsDropped.load() == 1);
-    std::thread([&] {
-        endCommand(1);
-    }).join();  // ending needs no ownership and changes only its own entry
-    const auto read = readCommands();
-    REQUIRE(read.count == 1);
-    CHECK(read.crumbs[0].nameId == 1);
-    CHECK(beginCommand(3, CommandOrigin::Ui) == 2);  // the owner goes on
+    std::thread([&] { other = beginCommand("b", CommandOrigin::Ui); }).join();
+    CHECK(other == 0);
+    CHECK(commandsDropped() == 1);
+    CHECK(Read().count == 1);
+    CHECK(beginCommand("c", CommandOrigin::Ui) == 2);  // the owner goes on
 }
 
 TEST_CASE("the Model thread owns the ring, whoever began a command first") {
-    Fresh fresh;
+    const Fresh fresh;
     // A thread that dispatches before the model thread has registered stands in. It stays
     // alive: a finished thread's token (the address of its thread-local) can be reused.
     std::atomic<bool> begun{false}, done{false};
     std::uint64_t standIn = 0, standInAgain = 99;
     std::thread stand([&] {
-        standIn = beginCommand(1, CommandOrigin::Test);
+        standIn = beginCommand("early", CommandOrigin::Test);
         begun.store(true);
-        while (!done.load()) std::this_thread::yield();
-        standInAgain = beginCommand(5, CommandOrigin::Test);  // the Model thread has the ring now
+        testing::waitFor([&] { return done.load(); }, "the model thread to be done");
+        standInAgain = beginCommand("late", CommandOrigin::Test);
     });
-    while (!begun.load()) std::this_thread::yield();
+    testing::waitFor([&] { return begun.load(); }, "the stand-in's command");
     CHECK(standIn == 1);
-    // The Model thread, when it comes, is not locked out for the life of the process.
     std::uint64_t model = 0, again = 0, other = 99;
     std::thread([&] {
         REQUIRE(registerThread(ThreadRole::Model));
-        model = beginCommand(2, CommandOrigin::Ui);
-        again = beginCommand(3, CommandOrigin::Ui);
+        model = beginCommand("one", CommandOrigin::Ui);
+        again = beginCommand("two", CommandOrigin::Ui);
         // While it is registered nobody else is given the ring.
-        std::thread([&] { other = beginCommand(4, CommandOrigin::Ui); }).join();
+        std::thread([&] { other = beginCommand("no", CommandOrigin::Ui); }).join();
     }).join();
     done.store(true);
     stand.join();
@@ -147,119 +142,33 @@ TEST_CASE("the Model thread owns the ring, whoever began a command first") {
     CHECK(again == 3);
     CHECK(other == 0);
     CHECK(standInAgain == 0);
-    CHECK(table().header.commandsDropped.load() == 2);
-    const auto read = readCommands();
-    REQUIRE(read.count == 3);
-    CHECK(read.crumbs[2].nameId == 3);
+    CHECK(commandsDropped() == 2);
+    CHECK(Read().count == 3);
 }
 
-TEST_CASE("the reader keeps only entries that agree with the ring") {
-    std::array<TableImage::CommandEntry, kMaxCommandEntries> ring{};
-    const auto set = [&](std::uint64_t seq, std::uint32_t id, std::uint8_t origin,
-                         std::uint8_t state, std::uint64_t extra = 0) {
-        ring[seq % kMaxCommandEntries] = {
-            seq, id | std::uint64_t{origin} << 32 | std::uint64_t{state} << 40 | extra};
-    };
-    for (std::uint64_t seq = 1; seq <= 10; ++seq) set(seq, 5, 1, 2);
-    CHECK(readCommands(10, ring).count == 10);
-    CHECK(readCommands(10, ring).damaged == 0);
-    // The writer stopped after labelling entry 11 and before counting it: accepted.
-    set(11, 6, 3, 1);
-    CHECK(readCommands(10, ring).count == 11);
-    // An entry further ahead than that is not one the writer could have made.
-    set(12, 6, 3, 1);
-    auto ahead = readCommands(10, ring);
-    CHECK(ahead.count == 11);
-    CHECK(ahead.damaged == 1);
-    ring[12 % kMaxCommandEntries] = {};
-    // Wrong slot, enum out of range, stale, extra bits.
-    auto damaged = ring;
-    damaged[20] = {13,
-                   1 | std::uint64_t{1} << 32 | std::uint64_t{1} << 40};  // 13 belongs in slot 13
-    damaged[21] = {21, 1 | std::uint64_t{99} << 32 | std::uint64_t{1} << 40};
-    damaged[22] = {22, 1 | std::uint64_t{1} << 32 | std::uint64_t{0} << 40};
-    damaged[23] = {23,
-                   1 | std::uint64_t{1} << 32 | std::uint64_t{1} << 40 | std::uint64_t{1} << 48};
-    damaged[24] = {24 - 64 + 64, 0};  // seq 24 > head + 1
-    const auto read = readCommands(10, damaged);
-    CHECK(read.count == 11);
-    CHECK(read.damaged == 5);
-    for (std::uint32_t i = 1; i < read.count; ++i)
-        CHECK(read.crumbs[i].seq > read.crumbs[i - 1].seq);
-    // Stale: older than the ring can hold.
-    std::array<TableImage::CommandEntry, kMaxCommandEntries> old{};
-    old[5] = {5, 1 | std::uint64_t{1} << 32 | std::uint64_t{1} << 40};
-    CHECK(readCommands(200, old).count == 0);
-    CHECK(readCommands(200, old).damaged == 1);
-    // Every byte of every field replaced: the reader never reports an entry it cannot vouch for.
-    for (std::size_t slot = 0; slot < kMaxCommandEntries; ++slot)
-        for (int byte = 0; byte < 16; ++byte)
-            for (const std::uint8_t value : {0x00, 0x01, 0x7f, 0xff}) {
-                auto bad = ring;
-                auto* word = byte < 8 ? &bad[slot].first : &bad[slot].second;
-                const int shift = (byte % 8) * 8;
-                *word = (*word & ~(std::uint64_t{0xff} << shift)) | std::uint64_t{value} << shift;
-                const auto r = readCommands(10, bad);
-                CHECK(r.count <= 12);
-                for (std::uint32_t i = 0; i < r.count; ++i) {
-                    CHECK(r.crumbs[i].seq >= 1);
-                    CHECK(r.crumbs[i].seq <= 11);
-                    CHECK(r.crumbs[i].seq % kMaxCommandEntries ==
-                          r.crumbs[i].seq % kMaxCommandEntries);
-                    CHECK(commandOriginName(r.crumbs[i].origin) != nullptr);
-                    CHECK(commandStateName(r.crumbs[i].state) != nullptr);
-                }
-            }
-}
-
-namespace {
-std::vector<std::string> gNames;
-std::vector<std::uint32_t> gFirst;
-void collect(const Event& event) noexcept {
-    if (event.event != EventKind::Names) return;
-    gFirst.push_back(event.cell);
-    for (const auto field :
-         {event.identity.name, event.identity.vendor, event.identity.version, event.identity.id})
-        gNames.emplace_back(field);
-}
-}  // namespace
-
-TEST_CASE("the name table goes out four to a chunk and skips invalid names") {
-    gNames.clear();
-    gFirst.clear();
-    setInventorySink(&collect);
-    const std::vector<std::string_view> names{"a.one", "a.two", "Bad Name", "a.four", "",
-                                              "b.x",   "b.y",   "b.z",      "c.1"};
-    announceCommandNames(names);
-    setInventorySink(nullptr);
-    REQUIRE(gFirst.size() == 3);
-    CHECK(gFirst == std::vector<std::uint32_t>{0, 4, 8});
-    CHECK(gNames[0] == "a.one");
-    CHECK(gNames[2].empty());  // not a valid name: left out
-    CHECK(gNames[3] == "a.four");
-    CHECK(gNames[4].empty());
-    CHECK(gNames[5] == "b.x");
-    CHECK(gNames[8] == "c.1");
-    // With no sink nothing is sent and nothing breaks.
-    announceCommandNames(names);
-}
-
-TEST_CASE("the image announced for a cell is kept for a handler to read, sink or none") {
-    CHECK(announcedImage(kMaxInstances) == 0);  // out of range: none, never a read past the array
-    CHECK(announcedImage(kNoCell) == 0);
-    setInventorySink(nullptr);
-    CHECK(announcedImage(7) == 0);
-    announce(7, InstanceKind::Clap, InstanceOrigin::Foreign, InstanceMode::InProcess,
-             InstanceState::Active, 0x1234, Identity{});
-    CHECK(announcedImage(7) == 0x1234);  // recorded although nobody was listening
-    announceRemove(7);
-    CHECK(announcedImage(7) == 0x1234);  // a retired instance's module is still named
-    announce(7, InstanceKind::Clap, InstanceOrigin::Foreign, InstanceMode::InProcess,
-             InstanceState::Active, 0x5678, Identity{});
-    CHECK(announcedImage(7) == 0x5678);  // the cell's next occupant replaces it
-    announce(kMaxInstances, InstanceKind::Clap, InstanceOrigin::Foreign, InstanceMode::InProcess,
-             InstanceState::Active, 0x9, Identity{});  // ignored, and harmless
-    announce(7, InstanceKind::Clap, InstanceOrigin::Foreign, InstanceMode::InProcess,
-             InstanceState::Active, 0, Identity{});
-    CHECK(announcedImage(7) == 0);
+TEST_CASE("a reader beside the writer gets whole entries only") {
+    const Fresh fresh;
+    std::atomic<bool> stop{false}, writing{false};
+    std::thread writer([&] {
+        // Each name is one letter, over and over: a torn copy would mix two.
+        for (std::uint64_t i = 0; !stop.load(); ++i) {
+            CommandScope(std::string(kMaxCommandName, static_cast<char>('a' + i % 26)),
+                         CommandOrigin::Script);
+            writing.store(true);
+        }
+    });
+    testing::waitFor([&] { return writing.load(); }, "the writer");
+    std::uint64_t mixed = 0, disordered = 0;
+    for (int pass = 0; pass < 2000; ++pass) {
+        const Read read;
+        for (std::uint32_t i = 0; i < read.count; ++i) {
+            const std::string name = read.name(i);
+            mixed += name != std::string(kMaxCommandName, name.empty() ? '?' : name[0]);
+            disordered += i > 0 && read.commands[i].seq <= read.commands[i - 1].seq;
+        }
+    }
+    stop.store(true);
+    writer.join();
+    CHECK(mixed == 0);
+    CHECK(disordered == 0);
 }

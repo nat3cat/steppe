@@ -235,8 +235,8 @@ bool validRequest(Op op, Reader r) {
             break;
         case Op::AckNotifications:
             break;
-        case Op::AttachCaptureSlot:
-            r.skip(4);  // the slot's version; the resource travels beside the frame
+        case Op::KeepRun:
+            r.skip(4);  // the record's version; the file travels beside the frame
             break;
         case Op::Activate:
             r.skip(20);
@@ -314,7 +314,6 @@ bool validReply(Op op, Reader r) {
                 r.skipString();
                 r.skip(4);
             }
-            r.skip(14);  // the instance's place in the bridge's table: cell, generation, image
             break;
         }
         case Op::Activate: {  // the settled widths: in, out, key, auxiliary outputs
@@ -394,14 +393,12 @@ bool validReply(Op op, Reader r) {
         case Op::SubscribeNotifications:
             if (r.u32() != kVersion) return false;
             break;
-        case Op::AttachCaptureSlot:  // the slot version the bridge attached
-            r.skip(4);
-            break;
         case Op::AckNotifications: {  // the instances with new captures
             const auto count = r.u32();
             for (std::uint32_t i = 0; i < count && r.ok(); ++i) r.skip(4);
             break;
         }
+        case Op::KeepRun:
         case Op::Deactivate:
         case Op::SetParam:
         case Op::SetPatch:

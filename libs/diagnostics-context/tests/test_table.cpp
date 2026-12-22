@@ -13,38 +13,9 @@
 
 using namespace supple::diagctx;
 
-namespace {
-TableImage copyOut() {
-    TableImage image;
-    // A plain read of the atomics, as the supervisor's remote read sees them.
-    std::memcpy(&image, &table(), sizeof(image));
-    return image;
-}
-}  // namespace
-
-TEST_CASE("the table has the documented size and a stable layout") {
-    CHECK(kTableBytes == 74816);
-    CHECK(sizeof(Table) == sizeof(TableImage));
-    CHECK(kMaxThreadSlots == 256);
-    CHECK(offsetof(TableImage, threads) == 32);
-    // Each instance cell fills a cache line of its own, so the first one starts on one.
-    CHECK(offsetof(TableImage, instances) == 8256);
-    CHECK(sizeof(TableImage::InstanceCell) == 64);
-    CHECK(alignof(TableImage::InstanceCell) == 64);
-    CHECK(offsetof(TableImage, commands) == 8256 + 1024 * 64);
-}
-
-TEST_CASE("an untouched or foreign image is not valid") {
-    TableImage image{};
-    CHECK_FALSE(imageValid(image));
-    initTable();
-    CHECK(imageValid(copyOut()));
-    TableImage wrong = copyOut();
-    wrong.header.version += 1;
-    CHECK_FALSE(imageValid(wrong));
-    wrong = copyOut();
-    wrong.header.magic ^= 1;
-    CHECK_FALSE(imageValid(wrong));
+TEST_CASE("an instance's words fill a cache line of their own") {
+    CHECK(sizeof(Table::InstanceCell) == 64);
+    CHECK(reinterpret_cast<std::uintptr_t>(&table().instances[0]) % 64 == 0);
 }
 
 TEST_CASE("role names are a closed set") {
@@ -65,9 +36,11 @@ TEST_CASE("role names are a closed set") {
     CHECK(threadRoleName(ThreadRole::None) == nullptr);
     CHECK(threadRoleName(ThreadRole::Count_) == nullptr);
     CHECK(threadRoleName(static_cast<ThreadRole>(200)) == nullptr);
-    CHECK(slotInfo(0).role == ThreadRole::None);
-    CHECK(slotInfo(kThreadRoleCount).role == ThreadRole::None);  // out of range
-    CHECK(slotInfo(0xff).role == ThreadRole::None);
+    Table::ThreadSlot slot{};
+    for (const std::uint64_t info : {std::uint64_t{0}, std::uint64_t{kThreadRoleCount}}) {
+        slot.info.store(info);
+        CHECK(slotInfo(slot).role == ThreadRole::None);  // unclaimed, and out of range
+    }
 }
 
 TEST_CASE("a registered thread is found by its id until it exits") {
@@ -85,18 +58,15 @@ TEST_CASE("a registered thread is found by its id until it exits") {
     CHECK(registered);
     CHECK(again);
     CHECK(id != 0);
-    const auto live = copyOut();
-    for (const auto& found : {findThread(live, id), findThread(id)}) {
-        CHECK(found.role == ThreadRole::AudioLive);
-        CHECK(found.ordinal == 3);
-    }
-    CHECK(findThread(live, 0).role == ThreadRole::None);
-    CHECK(findThread(live, kClaiming).role == ThreadRole::None);
+    const auto found = findThread(id);
+    CHECK(found.role == ThreadRole::AudioLive);
+    CHECK(found.ordinal == 3);
+    CHECK(findThread(0).role == ThreadRole::None);
+    CHECK(findThread(detail::kClaiming).role == ThreadRole::None);
     release.store(true);
     worker.join();
     // The slot is free again, so a new thread that reuses the id is not mislabelled.
     CHECK(findThread(id).role == ThreadRole::None);
-    CHECK(findThread(copyOut(), id).role == ThreadRole::None);
 }
 
 TEST_CASE("a bridge's roles register, number and release like the others") {
@@ -118,15 +88,11 @@ TEST_CASE("a bridge's roles register, number and release like the others") {
     testing::waitFor([&] { return ready.load(); }, "ready");
     CHECK(controlRegistered);
     CHECK(audioRegistered);
-    const auto live = copyOut();
-    for (const auto& found : {findThread(live, controlId), findThread(controlId)}) {
-        CHECK(found.role == ThreadRole::BridgeControl);
-        CHECK(found.ordinal == 0);
-    }
-    for (const auto& found : {findThread(live, audioId), findThread(audioId)}) {
-        CHECK(found.role == ThreadRole::BridgeAudio);
-        CHECK(found.ordinal == 2);
-    }
+    const auto control = findThread(controlId), audio = findThread(audioId);
+    CHECK(control.role == ThreadRole::BridgeControl);
+    CHECK(control.ordinal == 0);
+    CHECK(audio.role == ThreadRole::BridgeAudio);
+    CHECK(audio.ordinal == 2);
     release.store(true);
     bridge.join();
     CHECK(findThread(controlId).role == ThreadRole::None);
@@ -152,9 +118,8 @@ TEST_CASE("the table holds 256 threads and counts the ones it cannot hold") {
         });
     testing::waitFor([&] { return started.load() >= kThreads; }, "started >= kThreads");
     setThreadHook(nullptr);
-    const auto image = copyOut();
     std::size_t used = 0;
-    for (const auto& slot : image.threads) used += slot.id != 0 ? 1 : 0;
+    for (const auto& slot : table().threads) used += slot.id.load() != 0 ? 1 : 0;
     CHECK(used == kMaxThreadSlots);
     CHECK(accepted.load() == static_cast<int>(kMaxThreadSlots));
     CHECK(table().header.threadsDropped.load() - before == kThreads - kMaxThreadSlots);
@@ -163,7 +128,7 @@ TEST_CASE("the table holds 256 threads and counts the ones it cannot hold") {
     release.store(true);
     for (auto& thread : threads) thread.join();
     std::size_t left = 0;
-    for (const auto& slot : copyOut().threads) left += slot.id != 0 ? 1 : 0;
+    for (const auto& slot : table().threads) left += slot.id.load() != 0 ? 1 : 0;
     CHECK(left == 0);
 }
 
@@ -180,18 +145,18 @@ TEST_CASE("a slot records the thread's stack, and an exited thread leaves none b
         testing::waitFor([&] { return release.load(); }, "release");
     });
     testing::waitFor([&] { return ready.load(); }, "ready");
-    const auto found = findThread(copyOut(), id);
+    const auto found = findThread(id);
     CHECK(found.role == ThreadRole::Model);
     CHECK(found.stackLow != 0);
     CHECK(found.stackLow < found.stackHigh);
     CHECK(local >= found.stackLow);  // a local of the thread lies inside what it recorded
     CHECK(local < found.stackHigh);
-    CHECK(findThread(id).stackLow == found.stackLow);
     release.store(true);
     worker.join();
     // The free slot is wiped whole.
-    for (const auto& slot : copyOut().threads)
-        if (slot.id == 0) CHECK((slot.info | slot.stackLow | slot.stackHigh) == 0);
+    for (const auto& slot : table().threads)
+        if (slot.id.load() == 0)
+            CHECK((slot.info.load() | slot.stackLow.load() | slot.stackHigh.load()) == 0);
 }
 
 TEST_CASE("a slot being released cannot be claimed over, so the next thread keeps its role") {
@@ -211,7 +176,7 @@ TEST_CASE("a slot being released cannot be claimed over, so the next thread keep
         // On Windows a thread's thread_local destructors (here the release, and its hook) run as
         // the thread exits with the loader lock held, which a thread that is still starting cannot
         // get. A that left before B was running would wait in its hook for a B that cannot start
-        // until A is gone: a deadlock that only the wait's 30 s bound ended (CI 44497871339). So A
+        // until A is gone: a deadlock that only the wait's 30 s bound ended. So A
         // leaves only once B is running user code.
         testing::waitFor([&] { return bRunning.load(); }, "B running");
     });
@@ -227,7 +192,7 @@ TEST_CASE("a slot being released cannot be claimed over, so the next thread keep
     a.join();  // A returns once B has registered and its release has finished
     detail::setReleaseHook(nullptr);
     CHECK(bRegistered.load());
-    const auto found = findThread(copyOut(), idB);
+    const auto found = findThread(idB);
     CHECK(found.role == ThreadRole::AudioLive);
     CHECK(found.ordinal == 2);
     CHECK(found.stackLow != 0);  // its stack bounds were not wiped either

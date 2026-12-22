@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// crash.*: the crash reports earlier runs left (ADR-0083, topic 7).
+// crash.*: the crash reports earlier runs left (ADR-0083).
 #include <chrono>
 #include "command_helpers.h"
 #include "supple/diagnostics/reports.h"
@@ -77,15 +77,12 @@ void registerCrashReportCommands(cmd::Registry& registry) {
         c.description =
             "Each report says when it was written, which build and role, how the run ended "
             "(kind: crash, unexpected_exit, bridge_exit for a plug-in bridge process that died "
-            "while "
-            "the app lived, or other for a kind this build does not know), the "
+            "while the app lived, or other for a kind this build does not know), the "
             "attribution level (fault_in_image, active_token, concurrent_activity, "
             "recent_command, bridge_exit, unknown; a stated confidence, not a verdict) and the "
-            "plug-in it "
-            "names, if any, as the plug-in described itself. unreported lists runs that ended "
-            "and left no report (the supervisor died or could not write). A report counts once "
-            "its run has ended: reports_pending are still being written; live_runs are running "
-            "now, this one included. ignored counts files that are not valid reports. limit caps "
+            "plug-in it names, if any, as the plug-in described itself. unreported lists runs "
+            "that ended badly and of which no report could be made. live_runs are running now, "
+            "this one included. ignored counts files that are not valid reports. limit caps "
             "each list (default 50); the _total fields count them all. Reports hold plug-in and "
             "command names, never project content.";
         c.tags = {"diagnostics"};
@@ -94,8 +91,7 @@ void registerCrashReportCommands(cmd::Registry& registry) {
                      .build();
         c.examples = {{"The reports left behind", json::Value::object(),
                        j(R"({"reports":"<any>","reports_total":1,"unreported":[],
-                            "unreported_total":0,"live_runs":0,"reports_pending":0,
-                            "ignored":0})"),
+                            "unreported_total":0,"live_runs":0,"ignored":0})"),
                        "song_with_crash_report"}};
         c.run = [](const ListArgs& a, Context& ctx) -> Result<json::Value> {
             auto listing = diag::listReports(app(ctx).diagnosticsDir());
@@ -118,7 +114,6 @@ void registerCrashReportCommands(cmd::Registry& registry) {
             out["unreported"] = std::move(unreported);
             out["unreported_total"] = static_cast<std::int64_t>(listing->unreported.size());
             out["live_runs"] = static_cast<std::int64_t>(listing->liveRuns);
-            out["reports_pending"] = static_cast<std::int64_t>(listing->pending);
             out["ignored"] = static_cast<std::int64_t>(listing->ignored);
             return out;
         };
@@ -128,14 +123,13 @@ void registerCrashReportCommands(cmd::Registry& registry) {
         Command<IncidentArgs, json::Value> c("crash.read", Kind::Query);
         c.summary = "One crash report in full.";
         c.description =
-            "The report as the supervisor wrote it (schema supple.crash-report/1.0): the run, the "
-            "plug-ins it had announced, the threads with module-relative frames, the last "
-            "commands, the attribution and everything it could not collect (unavailable, "
-            "dropped). Frames are not symbolised: the offline resolver does that. Reports are "
-            "tens of kilobytes and at most 4 MiB.";
+            "The report as it is on disk (schema supple.crash-report/1.0): the run, the plug-ins "
+            "it held, the threads with frames relative to their module, the last commands, the "
+            "attribution and what could not be collected (unavailable, dropped). Frames are "
+            "addresses, not function names. Reports are tens of kilobytes and at most 4 MiB.";
         c.tags = {"diagnostics"};
         c.args = incidentSchema("crash_read_args");
-        c.errors = {{"crash.no_report", "no finished report has that incident id",
+        c.errors = {{"crash.no_report", "no report has that incident id",
                      "list the reports with crash.list"}};
         c.examples = {{"Read a report", j(std::string(R"({"incident":")") + kIncident + "\"}"),
                        j(R"({"incident":"0123456789abcdef0123456789abcdef","report":"<any>"})"),
@@ -159,7 +153,7 @@ void registerCrashReportCommands(cmd::Registry& registry) {
             "Repeating it changes nothing.";
         c.tags = {"diagnostics"};
         c.args = incidentSchema("crash_acknowledge_args");
-        c.errors = {{"crash.no_report", "no finished report or ended run has that incident id",
+        c.errors = {{"crash.no_report", "no report or ended run has that incident id",
                      "list the reports with crash.list"}};
         c.examples = {{"Acknowledge a report",
                        j(std::string(R"({"incident":")") + kIncident + "\"}"),
@@ -180,11 +174,10 @@ void registerCrashReportCommands(cmd::Registry& registry) {
             "settled report no longer makes its plug-in a suspect (project.plugins, "
             "project.open's project.suspect_plugin warning). Use it once the plug-in was "
             "loaded normally and ran well, or when the person chose to load it normally; "
-            "crash.acknowledge only says the report was seen. A report whose run has not ended "
-            "cannot be settled. Repeating it changes nothing.";
+            "crash.acknowledge only says the report was seen. Repeating it changes nothing.";
         c.tags = {"diagnostics"};
         c.args = incidentSchema("crash_settle_args");
-        c.errors = {{"crash.no_report", "no finished report has that incident id",
+        c.errors = {{"crash.no_report", "no report has that incident id",
                      "list the reports with crash.list"}};
         c.examples = {{"Settle a report", j(std::string(R"({"incident":")") + kIncident + "\"}"),
                        j(R"({"incident":"0123456789abcdef0123456789abcdef","settled":true})"),
@@ -200,11 +193,11 @@ void registerCrashReportCommands(cmd::Registry& registry) {
         Command<IncidentArgs, json::Value> c("crash.delete", Kind::Action);
         c.summary = "Delete one crash report, or the record of a run that left none.";
         c.description =
-            "Removes the report file, its acknowledgement and an idle run marker. It cannot be "
-            "undone. A run that is still live or a report still being written is refused.";
+            "Removes the report file, or the record of the run, and its acknowledgement. It "
+            "cannot be undone. A run that is still live is refused.";
         c.tags = {"diagnostics"};
         c.args = incidentSchema("crash_delete_args");
-        c.errors = {{"crash.no_report", "no finished report or ended run has that incident id",
+        c.errors = {{"crash.no_report", "no report or ended run has that incident id",
                      "list the reports with crash.list"}};
         c.examples = {{"Delete a report", j(std::string(R"({"incident":")") + kIncident + "\"}"),
                        j(R"({"incident":"0123456789abcdef0123456789abcdef","deleted":true})"),
@@ -218,11 +211,11 @@ void registerCrashReportCommands(cmd::Registry& registry) {
     }();
     [&] {
         Command<NoArgs, json::Value> c("crash.clear", Kind::Action);
-        c.summary = "Delete every finished crash report and record of an ended run.";
+        c.summary = "Delete every crash report and record of an ended run.";
         c.description =
             "Removes what crash.list shows as over: reports and unreported runs, with their "
-            "acknowledgements. It cannot be undone. Live runs, reports still being written and "
-            "files that are not valid reports are left alone. Returns how many incidents went.";
+            "acknowledgements. It cannot be undone. Live runs and files that are not valid "
+            "reports are left alone. Returns how many incidents went.";
         c.tags = {"diagnostics"};
         c.args = schema::object<NoArgs>("crash_clear_args").build();
         c.examples = {{"Clear the reports", json::Value::object(), j(R"({"deleted":1})"),

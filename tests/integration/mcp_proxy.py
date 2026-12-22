@@ -94,11 +94,8 @@ def main():
                 assert invalid.returncode == 2, invalid
                 assert "--tools core|all" in invalid.stderr
         finally:
-            # Ends the server and, on Windows, the program its supervisor started.
             processes.stop(server, timeout=5)
-            # POSIX terminate reaches the supervisor's handler, which passes it on to the
-            # program, so the socket is gone. On Windows the program's lock file can stay
-            # open for a moment after taskkill returns; remove_tree below waits for that.
+            # Windows ends the server at once, so it leaves its socket.
             if os.name != "nt":
                 assert not socket.exists(), "server left its socket after shutdown"
     finally:

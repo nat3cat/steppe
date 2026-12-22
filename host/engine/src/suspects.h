@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Whether the suspicion a crash report left applies to the plug-in installed now (topic 7d, the
-// design note's part (c); spec: docs/specs/diagnostics.md "Suspects and settling" and
-// docs/specs/engine.md §5).
+// Whether the suspicion a crash report left applies to the plug-in installed now
+// (docs/specs/diagnostics.md, "Suspects and settling").
 //
 // The reader (`diagnostics::suspects`) names plug-ins from the reports alone. A plug-in that was
 // reinstalled since is not the plug-in that crashed, so before anyone is asked about one, the

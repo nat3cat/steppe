@@ -5661,7 +5661,7 @@ not yet seen it, a banner (`crash.notice`) sits under the transport, above the a
 sentences of text (`crash.notice.text`) and the buttons (`crash.notice.show`, when there is a
 report and a viewer to open it, and `crash.notice.dismiss`). It is not modal, takes
 no focus and blocks nothing; recovery (ADR-0078) is its own offer and may show at the same time.
-The text is the diagnostics library's `lastRunNotice` (diagnostics.md, "Restart notice"): that the
+The text is the diagnostics library's `lastRunNotice` ([diagnostics](diagnostics.md#reports)): that the
 last run closed unexpectedly, naming the plug-in a report points at when it points at one
 (`fault_in_image` or `active_token` only), or saying that no report was written. The first sentence is in full ink, with the plug-in's name in bold;
 what follows is quiet ink and short: for a report only "A report was saved on this computer." (what the report says
@@ -5672,9 +5672,8 @@ under it and 12 by 8 padding; the text takes the width the buttons leave, and th
 as its lines (one at 1280 units for a report). "Show report" is the boxed button and Dismiss goes quiet; with no
 report to show (an unreported run), or with no viewer, Dismiss is alone and boxed. The banner is for GUI runs
 only (`lastRunNotice` with `Role::Gui`): an incident of the headless engine is that service's to
-announce, and Dismiss acknowledges only the incidents the banner covered and hides it; no report or
-marker is deleted. The banner reads the folder once, at start, reading the newest few reports to
-learn their role (`kNoticeRoleReads`, 8). It is hidden, not built, when there is nothing to say, and under `--workdir`
+announce, and Dismiss acknowledges only the incidents the banner covered and hides it; nothing is
+deleted. The banner reads the folder once, at start. It is hidden, not built, when there is nothing to say, and under `--workdir`
 it reads `<workdir>/diagnostics`.
 
 The paragraph is `ui::RichText`: runs of words that differ in weight or ink, broken at spaces
@@ -5687,7 +5686,7 @@ list and the report each scroll in a `ui::ScrollView` past that). Its header is 
 it is one quiet line saying that reports stay on this computer and nothing in them is ever sent (it is
 also where the message about an action shows) with Open folder and Delete all… at its right; then a
 list at the left (240 units), a 1-unit `rule` with 16 on each side, and the shown report. The list is every
-report whose run is over and every run that left none (`listReports`), newest first, each a row 40
+report and every run of which none could be made (`listReports`), newest first, each a row 40
 high of two lines: when it was written (local time) in `small`, then what it was in `caption`, `ink-quiet` (Crash,
 Unexpected exit, Plug-in process stopped, Other report, or "No report was written"), with the plug-in's name
 when the report's attribution names one (`fault_in_image`, `active_token`, `bridge_exit`). Unread is the date in bold `ink`

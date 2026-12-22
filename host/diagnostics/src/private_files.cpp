@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "private_files.h"
+#include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cstddef>
 #include <vector>
-#include "supple/diagcap/native.h"
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -15,18 +16,22 @@
 #include <windows.h>
 
 #include <aclapi.h>
+#include <bcrypt.h>
 #include <sddl.h>
 #else
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <sys/random.h>
+#endif
 #endif
 namespace supple::diagnostics::detail {
 namespace fs = std::filesystem;
 namespace {
 Error failure() {
-    return Error("diagnostics.file", "private diagnostic file operation failed", {},
-                 "check local diagnostic folder permissions and free space");
+    return Error("diagnostics.storage", "local diagnostic storage is unavailable", {},
+                 "check permissions and free space in the app local data folder");
 }
 constexpr std::size_t kLimit = 4 * 1024 * 1024;
 #if defined(_WIN32)
@@ -102,6 +107,39 @@ bool owned(int fd, struct stat& info, bool removing = false) {
            info.st_size >= 0 && static_cast<std::uint64_t>(info.st_size) <= kLimit;
 }
 #endif
+#if defined(_WIN32)
+bool privateDirectory(const fs::path& path, bool strict = true) {
+    Security security;
+    if (!security.ready) return false;
+    SECURITY_ATTRIBUTES attributes{sizeof(attributes), security.descriptor, FALSE};
+    if (!CreateDirectoryW(path.c_str(), &attributes) && GetLastError() != ERROR_ALREADY_EXISTS)
+        return false;
+    const DWORD flags = GetFileAttributesW(path.c_str());
+    if (flags == INVALID_FILE_ATTRIBUTES || !(flags & FILE_ATTRIBUTE_DIRECTORY) ||
+        (flags & FILE_ATTRIBUTE_REPARSE_POINT))
+        return false;
+    PSID owner = nullptr;
+    PSECURITY_DESCRIPTOR current = nullptr;
+    auto name = path.wstring();
+    const DWORD status =
+        GetNamedSecurityInfoW(name.data(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner,
+                              nullptr, nullptr, nullptr, &current);
+    const bool ok = status == ERROR_SUCCESS && owner && EqualSid(owner, security.user());
+    if (current) LocalFree(current);
+    return ok && (!strict || privateDirectoryAcl(path));
+}
+#else
+bool privateDirectory(const fs::path& path, bool strict = true) {
+    if (::mkdir(path.c_str(), 0700) != 0 && errno != EEXIST) return false;
+    const int fd = ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return false;
+    struct stat info{};
+    const bool ok = ::fstat(fd, &info) == 0 && info.st_uid == ::geteuid() &&
+                    !(info.st_mode & (strict ? 0077 : 0022));
+    ::close(fd);
+    return ok;
+}
+#endif
 }  // namespace
 #if defined(_WIN32)
 bool privateDirectoryAcl(const fs::path& path) {
@@ -115,24 +153,81 @@ bool privateDirectoryAcl(const fs::path& path) {
     return ok;
 }
 #endif
-Status privatePublish(const fs::path& path, const std::string& text) {
+Status prepareDirectory(const fs::path& root) {
+    if (root.empty() || !root.is_absolute()) return failure();
+    // The caller's application-local parent must already exist, or be created
+    // using ordinary directory creation. The two owned levels are private.
+    std::error_code ec;
+    fs::create_directories(root.parent_path().parent_path(), ec);
+    if (ec || !privateDirectory(root.parent_path(), false) || !privateDirectory(root))
+        return failure();
+    return okStatus();
+}
+Status checkDirectory(const fs::path& root) {
+    std::error_code ec;
+    const auto status = fs::symlink_status(root, ec);
+    if (status.type() == fs::file_type::not_found) return okStatus();
+    if (ec) return failure();
+    if (!privateDirectory(root.parent_path(), false) || !privateDirectory(root)) return failure();
+    return okStatus();
+}
+Result<std::string> newIncident() {
+    std::array<unsigned char, 16> random{};
+#if defined(_WIN32)
+    if (BCryptGenRandom(nullptr, random.data(), static_cast<ULONG>(random.size()),
+                        BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
+        return failure();
+#else
+    if (::getentropy(random.data(), random.size()) != 0) return failure();
+#endif
+    std::string id;
+    for (const auto byte : random) {
+        id += "0123456789abcdef"[byte >> 4];
+        id += "0123456789abcdef"[byte & 15];
+    }
+    return id;
+}
+bool isIncident(std::string_view text) {
+    return text.size() == 32 && std::all_of(text.begin(), text.end(), [](char c) {
+               return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+           });
+}
+bool ownedFile(std::intptr_t file) {
+#if defined(_WIN32)
+    return owned(reinterpret_cast<HANDLE>(file));
+#else
+    struct stat info{};
+    return owned(static_cast<int>(file), info);
+#endif
+}
+#if defined(_WIN32)
+std::intptr_t createPrivateFile(const fs::path& path, std::uint32_t access, std::uint32_t share) {
+    Security security;
+    if (!security.ready) return -1;
+    SECURITY_ATTRIBUTES attributes{sizeof(attributes), security.descriptor, FALSE};
+    // INVALID_HANDLE_VALUE is -1.
+    return reinterpret_cast<std::intptr_t>(CreateFileW(path.c_str(), access, share, &attributes,
+                                                       CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+}
+#endif
+Status privatePublish(const fs::path& path, const std::string& text,
+                      std::optional<fs::file_time_type> written) {
     if (text.size() > kLimit) return failure();
-    auto id = incidentId();
+    auto id = newIncident();
     if (!id) return id.error();
     const auto temporary = path.parent_path() / (".tmp-" + *id);
 #if defined(_WIN32)
-    Security security;
-    if (!security.ready) return failure();
-    SECURITY_ATTRIBUTES attributes{sizeof(attributes), security.descriptor, FALSE};
-    HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, &attributes, CREATE_NEW,
-                              FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) return failure();
-    DWORD written = 0;
-    const bool writtenOk =
-        WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) &&
-        written == text.size() && FlushFileBuffers(file);
+    const auto created = createPrivateFile(temporary, GENERIC_WRITE, 0);
+    if (created == -1) return failure();
+    const auto file = reinterpret_cast<HANDLE>(created);
+    DWORD bytes = 0;
+    const bool complete =
+        WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &bytes, nullptr) &&
+        bytes == text.size() && FlushFileBuffers(file);
     CloseHandle(file);
-    if (!writtenOk || !MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH)) {
+    std::error_code ec;
+    if (written) fs::last_write_time(temporary, *written, ec);
+    if (!complete || !MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH)) {
         DeleteFileW(temporary.c_str());
         return failure();
     }
@@ -147,9 +242,11 @@ Status privatePublish(const fs::path& path, const std::string& text) {
         if (n <= 0) break;
         at += static_cast<std::size_t>(n);
     }
-    const bool written = at == text.size() && ::fsync(fd) == 0;
+    const bool complete = at == text.size() && ::fsync(fd) == 0;
     ::close(fd);
-    const bool linked = written && ::link(temporary.c_str(), path.c_str()) == 0;
+    std::error_code ec;
+    if (written) fs::last_write_time(temporary, *written, ec);
+    const bool linked = complete && ::link(temporary.c_str(), path.c_str()) == 0;
     (void)::unlink(temporary.c_str());
     if (!linked) return failure();
     const int directory =

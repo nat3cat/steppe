@@ -51,7 +51,7 @@ SuspectCheck::SuspectCheck(std::vector<diagnostics::Suspect> suspects, SuspectOp
 std::optional<std::vector<std::string>> SuspectCheck::idsOf(const std::filesystem::path& file) {
     if (const auto it = read_.find(file); it != read_.end()) return it->second;
     if (!deadline_) deadline_ = options_.now() + options_.budget;
-    // Spent: not read at all, so it is asked about rather than guessed (E11). Not remembered,
+    // Spent: not read at all, so it is asked about rather than guessed. Not remembered,
     // so a later check with budget left may still read it (a fresh SuspectCheck per run).
     if (reads_ >= options_.maxReads || options_.now() >= *deadline_) return std::nullopt;
     ++reads_;

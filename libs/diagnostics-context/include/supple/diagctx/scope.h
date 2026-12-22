@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #pragma once
-// Execution scopes (ADR-0083, topic 5b): which plug-in or module entry a thread is inside.
+// Execution scopes (ADR-0083): which plug-in or module entry a thread is inside.
 //
 // Each plug-in instance (and each loaded plug-in library) owns one cell of the execution
 // table, with two words: `audio` for the entries the audio thread makes and `main` for

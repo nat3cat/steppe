@@ -63,19 +63,17 @@ inline constexpr std::uint32_t kMagic = 0x31474253;  // "SBG1"
 // read at an oversampled plug-in's rate.
 // 25/26: the AckNotifications reply names the instances with new captures,
 // so the parent pulls only those.
-// 26/27: the Create reply ends with the instance's place in the bridge's own execution table
-// (cell, generation) and an address in the plug-in's binary (crash reports, ADR-0083 topic 6b).
-// 27/28: AttachCaptureSlot hands the bridge the shared-memory slot it writes its own crash
-// capsule into (ADR-0083 topic 6c).
 // 28/29: NoteNames queries CLAP_EXT_NOTE_NAME over the control plane.
 // 29/30: a ParamMod with a note id is per voice. An older bridge would
 // apply the amount to every voice in the instrument.
 // 30/31: Event::Kind::NoteExpression (a voice's tuning, pressure ...). An
 // older bridge would drop it.
+// 31/32: KeepRun hands the bridge the file it describes its plug-ins and its own crash in; the
+// Create reply says nothing of the bridge's execution table any more.
 #if defined(_WIN32)
-inline constexpr std::uint32_t kVersion = 31;  // Windows runs one ahead: native control handles
+inline constexpr std::uint32_t kVersion = 32;  // Windows runs one ahead: native control handles
 #else
-inline constexpr std::uint32_t kVersion = 30;
+inline constexpr std::uint32_t kVersion = 31;
 #endif
 inline constexpr int kControlFd = 3;  // the bridge's end of the socketpair
 inline constexpr std::uint32_t kMaxChannels = 16;
@@ -100,7 +98,7 @@ inline double liveClassPeriodNs(std::uint32_t livePeriodNs, std::uint32_t frames
 // --- control plane -----------------------------------------------------------------
 
 enum class Op : std::uint32_t {
-    Create = 1,  // path, id, identity → info (ends with u32 cell, u16 generation, u64 image)
+    Create = 1,  // path, id, identity → info
     Activate,    // rate, min, max (+ memfd) → ok
     Deactivate,
     Params,  // → [ParamInfo]
@@ -134,8 +132,7 @@ enum class Op : std::uint32_t {
     PluginStatus,            // no payload → JSON text (null if unsupported)
     FactoryPatches,          // no payload → canonical patch array JSON text
     EditorScale,             // f64 scale → the size for the window (as EditorOpen)
-    AttachCaptureSlot,       // process id 0: u32 slot version + one shared-memory resource → u32
-                             // slot version (the bridge's crash-capsule slot, topic 6c)
+    KeepRun,                 // process id 0: u32 record version (+ the run's file) → ok
     NoteNames,               // no payload → JSON array of {key, name[, channel, port]}
 };
 

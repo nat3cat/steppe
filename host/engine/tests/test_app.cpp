@@ -26,7 +26,8 @@
 #include <supple/base/files.h>
 #include <supple/base/sha256.h>
 #include <supple/base/sleep.h>
-#include <supple/diagctx/inventory.h>
+#include <supple/diagnostics/frontend.h>
+#include <supple/diagnostics/reports.h>
 #include <supple/engine/app.h>
 #if defined(SUPPLE_TEST_JACK)
 #include <supple/engine/jack.h>
@@ -589,9 +590,9 @@ TEST_CASE_FIXTURE(BridgedRig,
     run("engine.stop", "{}");
 }
 
-// With a diagnostics supervisor behind the process (here: a sink that only listens) a bridge that
-// dies of a signal or an exception may have caused a local crash report, and the engine says which:
-// the failed fx's entry in `failed_errors` carries its id, once the bridge's end was observed.
+// In a process that keeps crash reports, a bridge that dies of a signal or an exception leaves
+// one, and the engine says which: the failed fx's entry in `failed_errors` carries its id, once
+// the bridge's end was observed.
 // AddressSanitizer and ThreadSanitizer end a faulting bridge with their own exit (after their
 // report), not with the signal: the host rightly reads an exit, which names no report.
 #if defined(__has_feature)
@@ -603,17 +604,13 @@ TEST_CASE_FIXTURE(BridgedRig,
 #define SUPPLE_TEST_SANITIZER_EXITS 1
 #endif
 #if !defined(SUPPLE_TEST_SANITIZER_EXITS)
-namespace {
-void ignoreAnnouncements(const supple::diagctx::Event&) noexcept {}
-}  // namespace
-
-TEST_CASE("a failed fx names the crash report its bridge's death may have caused") {
+TEST_CASE("a failed fx names the crash report its bridge's death left") {
     host::setBridgeExecutable(BRIDGE_PATH);
-    diagctx::setInventorySink(&ignoreAnnouncements);
-    struct Unset {
-        ~Unset() { diagctx::setInventorySink(nullptr); }
-    } unset;
     Root root;
+    // The test process keeps a run of its own from here on, as a program does.
+    const auto diagnosticsDir = root.path / "diagnostics";
+    REQUIRE(diagnostics::runFrontend(0, nullptr, diagnostics::Role::Fixture,
+                                     [](int, char**) { return 0; }, {diagnosticsDir}) == 0);
     EngineRegistry registry;
     auto app = makeApp(root.path);
     cmd::Dispatcher d(registry, *app);
@@ -646,6 +643,10 @@ TEST_CASE("a failed fx names the crash report its bridge's death may have caused
     REQUIRE(incident.size() == 32);
     CHECK(incident.find_first_not_of("0123456789abcdef") == std::string::npos);
     CHECK(crash->bridgeIncident() == incident);
+    const auto listing = requireValue(diagnostics::listReports(diagnosticsDir));
+    REQUIRE(listing.reports.size() == 1);
+    CHECK(listing.reports[0].incident == incident);
+    CHECK(listing.reports[0].kind == diagnostics::ReportKind::BridgeExit);
     call("engine.stop", "{}");
 }
 #endif

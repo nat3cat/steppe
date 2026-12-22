@@ -1254,59 +1254,25 @@ TEST_CASE("warning result schemas extend typed command warning arrays") {
 
 namespace {
 namespace dc = supple::diagctx;
-std::vector<std::pair<std::uint32_t, std::string>> gAnnounced;
-void collectNames(const dc::Event& event) noexcept {
-    if (event.event != dc::EventKind::Names) return;
-    std::uint32_t id = event.cell;
-    for (const auto field :
-         {event.identity.name, event.identity.vendor, event.identity.version, event.identity.id}) {
-        if (!field.empty()) gAnnounced.emplace_back(id, std::string(field));
-        ++id;
-    }
-}
-std::string nameOf(const std::vector<std::string_view>& names, const dc::CommandCrumb& crumb) {
-    return crumb.nameId < names.size() ? std::string(names[crumb.nameId]) : std::string("?");
-}
+struct Breadcrumbs {
+    dc::CommandRecord crumbs[dc::kMaxCommandEntries];
+    std::uint32_t count = dc::readCommands(crumbs);
+    std::string name(std::uint32_t i) const { return {crumbs[i].name, crumbs[i].length}; }
+};
 }  // namespace
 
-TEST_CASE("the first dispatcher announces its command names once") {
-    dc::detail::resetCommandsForTests();
-    auto registry = makeRegistry();
-    FakeHost host;
-    gAnnounced.clear();
-    dc::setInventorySink(&collectNames);
-    Dispatcher first(registry, host);
-    Dispatcher second(registry, host);  // not the process's recorder: announces nothing
-    dc::setInventorySink(nullptr);
-    const auto names = registry.namesById();
-    REQUIRE(names.size() == registry.all().size());  // the registry's own commands included
-    CHECK(names.size() > 8);
-    CHECK(gAnnounced.size() == names.size());
-    for (const auto& [id, name] : gAnnounced) {
-        REQUIRE(id < names.size());
-        CHECK(names[id] == name);
-    }
-    // The second dispatcher writes nothing into the ring.
-    (void)call(second, "toy.get");
-    CHECK(dc::readCommands().count == 0);
-    (void)call(first, "toy.get");
-    CHECK(dc::readCommands().count == 1);
-    dc::detail::resetCommandsForTests();
-}
-
-TEST_CASE("registered commands leave breadcrumbs: an id, an origin category, a state") {
+TEST_CASE("registered commands leave breadcrumbs: a name, an origin category, a state") {
     dc::detail::resetCommandsForTests();
     auto registry = makeRegistry();
     FakeHost host;
     Dispatcher dispatcher(registry, host);
-    const auto names = registry.namesById();
-    const auto crumbs = [] { return dc::readCommands(); };
+    const auto crumbs = [] { return Breadcrumbs(); };
 
     SUBCASE("a command, its origin and its end") {
         REQUIRE(call(dispatcher, "toy.add", obj("{\"value\":2}")));
         const auto read = crumbs();
         REQUIRE(read.count == 1);
-        CHECK(nameOf(names, read.crumbs[0]) == "toy.add");
+        CHECK(read.name(0) == "toy.add");
         CHECK(read.crumbs[0].origin == dc::CommandOrigin::Test);
         CHECK(read.crumbs[0].state == dc::CommandState::Ended);
     }
@@ -1318,7 +1284,7 @@ TEST_CASE("registered commands leave breadcrumbs: an id, an origin category, a s
         CHECK_FALSE(call(dispatcher, "toy.add", obj("{\"valeu\":2}")));
         const auto read = crumbs();
         REQUIRE(read.count == 1);
-        CHECK(nameOf(names, read.crumbs[0]) == "toy.add");
+        CHECK(read.name(0) == "toy.add");
         CHECK(read.crumbs[0].state == dc::CommandState::Ended);  // a failure is an end too
     }
     SUBCASE("the steps of a batch are entries of their own, in order, inside the batch's") {
@@ -1327,9 +1293,9 @@ TEST_CASE("registered commands leave breadcrumbs: an id, an origin category, a s
         REQUIRE(call(dispatcher, "batch", input));
         const auto read = crumbs();
         REQUIRE(read.count == 3);
-        CHECK(nameOf(names, read.crumbs[0]) == "batch");
-        CHECK(nameOf(names, read.crumbs[1]) == "toy.add");
-        CHECK(nameOf(names, read.crumbs[2]) == "toy.get");
+        CHECK(read.name(0) == "batch");
+        CHECK(read.name(1) == "toy.add");
+        CHECK(read.name(2) == "toy.get");
         for (std::uint32_t i = 0; i < read.count; ++i)
             CHECK(read.crumbs[i].state == dc::CommandState::Ended);
     }
@@ -1343,9 +1309,9 @@ TEST_CASE("registered commands leave breadcrumbs: an id, an origin category, a s
         peek.result = schema::object<Count>("count")
                           .field("count", &Count::count, schema::integerOf<int>())
                           .build();
-        static dc::CommandsRead inside;
+        static Breadcrumbs inside;
         peek.run = [](const NoArgs&, Context&) -> Result<Count> {
-            inside = dc::readCommands();
+            inside = Breadcrumbs();
             return Count{0};
         };
         Registry local;
@@ -1356,7 +1322,7 @@ TEST_CASE("registered commands leave breadcrumbs: an id, an origin category, a s
         REQUIRE(mine.execute({"toy.peek", json::Value::object(), testOrigin}));
         REQUIRE(inside.count == 1);
         CHECK(inside.crumbs[0].state == dc::CommandState::Begun);
-        CHECK(dc::readCommands().crumbs[0].state == dc::CommandState::Ended);
+        CHECK(Breadcrumbs().crumbs[0].state == dc::CommandState::Ended);
     }
     SUBCASE("the origin is a category and every kind of origin maps to one") {
         const std::pair<Origin::Type, dc::CommandOrigin> map[]{
@@ -1374,16 +1340,18 @@ TEST_CASE("registered commands leave breadcrumbs: an id, an origin category, a s
         REQUIRE(read.count == 7);
         for (std::size_t i = 0; i < 7; ++i) CHECK(read.crumbs[i].origin == map[i].second);
     }
-    SUBCASE("nothing of the call but its id and category reaches the table") {
+    SUBCASE("nothing of the call but its name and category is noted") {
         REQUIRE(call(dispatcher, "toy.add", obj("{\"value\":5}")));
         REQUIRE(
             dispatcher.execute({"toy.get", json::Value::object(),
                                 Origin{Origin::Type::Mcp, "canary-client-name", "canary-agent"}}));
         CHECK_FALSE(call(dispatcher, "canary.command.name"));
-        const std::string_view bytes(reinterpret_cast<const char*>(&dc::table()),
-                                     sizeof(dc::Table));
-        for (const std::string_view canary : {"canary", "toy.add", "toy.get"})
-            CHECK(bytes.find(canary) == std::string_view::npos);
+        const auto read = crumbs();
+        REQUIRE(read.count == 2);
+        const std::string_view bytes(reinterpret_cast<const char*>(read.crumbs),
+                                     2 * sizeof(dc::CommandRecord));
+        CHECK(bytes.find("toy.add") != std::string_view::npos);
+        CHECK(bytes.find("canary") == std::string_view::npos);
     }
     SUBCASE("the ring keeps the last 64 of many") {
         for (int i = 0; i < 200; ++i) REQUIRE(call(dispatcher, "toy.get"));
@@ -1396,8 +1364,7 @@ TEST_CASE("registered commands leave breadcrumbs: an id, an origin category, a s
 }
 
 TEST_CASE("a failed job reports what it did before failing, when given") {
-    // Review round 34: a render job that fails after writing files keeps
-    // them, so its snapshot must list them.
+    // A render job that fails after writing files keeps them, so its snapshot must list them.
     cmd::JobManager jobs;
     const auto plain = jobs.create();
     REQUIRE(jobs.fail(plain, Error("toy.broken", "broken", "/x", "fix it")));

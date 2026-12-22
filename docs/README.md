@@ -32,7 +32,7 @@ One file per part. The last column is the length to aim for, in lines.
 | [session-model](specs/session-model.md) | objects, ids, invariants, versions and branches, the project file | `host/engine/model` | 800 |
 | `project-transfer` | [collecting](specs/project-collect.md) a project and its [media](specs/project-media-collect.md) | `host/engine` | 200 |
 | `plugin-hosting` | CLAP and VST3, scanning, editors, the bridge process | `host/clap-host` | 350 |
-| [diagnostics](specs/diagnostics.md) | crash reports, the supervisor, safe loading | `host/diagnostics`, `libs/diagnostics-*` | 400 |
+| [diagnostics](specs/diagnostics.md) | crash reports, suspects, safe loading | `host/diagnostics`, `libs/diagnostics-context` | 180 |
 | [sandbox](specs/sandbox.md) | the standalone plug-in sandbox | `host/sandbox` | 250 |
 | [optimizer](specs/optimizer.md) | tuning parameters towards a sound | `libs/optimize`, `host/sandbox` | 100 |
 | [command-bus](specs/command-bus.md) | commands, transactions, jobs, control socket, MCP | `libs/command-bus`, `mcp` | 350 |

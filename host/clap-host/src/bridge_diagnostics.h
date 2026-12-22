@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// What the host tells the crash-report inventory about its bridge processes (ADR-0083, topic 6a):
-// which ordinal each one has, and how it ended. The announcing itself is cold and runs only
-// where a bridge is made, observed ending on the main thread, or destroyed.
+// What the host says about its bridge processes in crash records (ADR-0083): which ordinal each
+// one has, and how it ended.
 #pragma once
 #include <atomic>
 #include <cstdint>
-#include "supple/diagctx/inventory.h"
+#include "supple/diagctx/record.h"
 namespace supple::host::bridge {
 
 // The ordinals bridge processes get within a run: 1, 2, 3, ..., never reused. An ordinal is a

@@ -119,6 +119,7 @@ std::string kindOf(const json::Value& report) { return str(report, "kind"); }
 std::string roleName(const std::string& role) {
     if (role == "gui") return "the app";
     if (role == "engine") return "the headless engine";
+    if (role == "bridge") return "a separate process for plug-ins";
     if (role == "fixture") return "a test run";
     return role.empty() ? "an unknown app" : role;
 }
@@ -192,6 +193,9 @@ std::string causeSentence(const std::string& platform, const std::string& kind, 
     if (kind == "crash")
         return "It stopped on a fatal error (status " + std::to_string(code) +
                "), and this report cannot say more about it.";
+    if (code == 0 && !nativeFatal)
+        return "It left no account of its end: it was stopped from outside, the computer went "
+               "down, or it failed in a way it could not record.";
     const std::string exit = platform == "windows" && (code < 0 || code > 255)
                                  ? hex(static_cast<unsigned long long>(code) & 0xFFFFFFFFull)
                                  : std::to_string(code);
@@ -481,9 +485,8 @@ ReportPage describeUnreportedRun(const std::string& role, const std::string& sta
     page.subtitle =
         (started.empty() ? std::string("Started at an unknown time") : "Started " + started) +
         " · " + roleName(role);
-    page.sentences = {
-        "That happens when the program that watches it stopped too, or could not save one.",
-        "Nothing else is known about this run. Nothing was sent anywhere."};
+    page.sentences = {"Its record is damaged, or the report could not be saved.",
+                      "Nothing else is known about this run. Nothing was sent anywhere."};
     return page;
 }
 

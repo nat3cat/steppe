@@ -4,23 +4,46 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
+
+#include "supple/diagctx/scope.h"
+#include "supple/diagctx/table.h"
 
 namespace supple::diagctx {
 namespace {
-std::atomic<bool> gClaimed{false};
-std::atomic<std::uintptr_t> gOwner{0};
-static_assert(std::atomic<std::uintptr_t>::is_always_lock_free);
+constexpr std::size_t kNameWords = kMaxCommandName / sizeof(std::uint64_t);
+struct Note {
+    // 0 while the rest is being written, or never was.
+    std::atomic<std::uint64_t> seq;
+    std::atomic<std::uint32_t> facts;  // origin, state, length
+    std::atomic<std::uint64_t> name[kNameWords];
+};
+Note gRing[kMaxCommandEntries];
+std::atomic<std::uint64_t> gHead{0};  // the last sequence number given out
+std::atomic<std::uint64_t> gOwner{0};
+std::atomic<std::uint32_t> gDropped{0};
 
-// A value that differs between live threads: the address of a thread-local.
-std::uintptr_t threadToken() noexcept {
-    thread_local char token;
-    return reinterpret_cast<std::uintptr_t>(&token);
+constexpr std::uint32_t pack(CommandOrigin origin, CommandState state, std::size_t length) {
+    return static_cast<std::uint32_t>(origin) | static_cast<std::uint32_t>(state) << 8 |
+           static_cast<std::uint32_t>(length) << 16;
 }
 
-constexpr std::uint64_t pack(std::uint32_t nameId, CommandOrigin origin,
-                             CommandState state) noexcept {
-    return static_cast<std::uint64_t>(nameId) | static_cast<std::uint64_t>(origin) << 32 |
-           static_cast<std::uint64_t>(state) << 40;
+// Cold: only a thread that is not the ring's owner asks.
+bool modelThreadRegistered() noexcept {
+    return std::any_of(std::begin(table().threads), std::end(table().threads),
+                       [](const auto& slot) { return slotInfo(slot).role == ThreadRole::Model; });
+}
+
+bool ownsRing() noexcept {
+    const std::uint64_t me = threadToken();
+    if (gOwner.load(std::memory_order_relaxed) == me) return true;
+    if (findThread(currentThreadId()).role == ThreadRole::Model) {
+        gOwner.store(me, std::memory_order_relaxed);
+        return true;
+    }
+    std::uint64_t none = 0;
+    return !modelThreadRegistered() &&
+           gOwner.compare_exchange_strong(none, me, std::memory_order_relaxed);
 }
 }  // namespace
 
@@ -59,125 +82,74 @@ const char* commandStateName(CommandState state) noexcept {
     return nullptr;
 }
 
-bool validCommandName(std::string_view name) noexcept {
-    if (name.empty() || name.size() > kMaxCommandName) return false;
-    return std::all_of(name.begin(), name.end(), [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-';
-    });
-}
-
-bool claimCommands() noexcept { return !gClaimed.exchange(true); }
-
-namespace {
-// Whether some thread has registered as the model thread (cold: only a thread that is not the
-// ring's owner asks).
-bool modelThreadRegistered() noexcept {
-    for (const auto& slot : table().threads) {
-        const auto id = slot.id.load(std::memory_order_acquire);
-        if (id != 0 && id != kClaiming &&
-            slotInfo(slot.info.load(std::memory_order_relaxed)).role == ThreadRole::Model)
-            return true;
+std::uint64_t beginCommand(std::string_view name, CommandOrigin origin) noexcept {
+    if (!ownsRing()) {
+        gDropped.fetch_add(1, std::memory_order_relaxed);
+        return 0;
     }
-    return false;
-}
-}  // namespace
-
-std::uint64_t beginCommand(std::uint32_t nameId, CommandOrigin origin) noexcept {
-    auto& t = table();
-    const auto token = threadToken();
-    if (gOwner.load(std::memory_order_relaxed) != token) {
-        // The ring belongs to the thread registered as Model. Until one has registered the first
-        // thread to begin a command stands in (a program or a test that dispatches off the model
-        // thread, as the registration may come later); the Model thread takes the ring from a
-        // stand-in, and while one is registered nobody else is given it.
-        const bool model = findThread(currentThreadId()).role == ThreadRole::Model;
-        if (model) {
-            gOwner.store(token, std::memory_order_relaxed);
-        } else {
-            std::uintptr_t none = 0;
-            if (modelThreadRegistered() ||
-                !gOwner.compare_exchange_strong(none, token, std::memory_order_relaxed)) {
-                t.header.commandsDropped.fetch_add(1, std::memory_order_relaxed);
-                return 0;
-            }
-        }
-    }
-    // One writer: the sequence is read and written by this thread alone. The slot is emptied,
-    // filled and then labelled with its sequence, and only then counted, so a thread stopped
-    // between two stores leaves a slot a reader skips or accepts whole.
-    const std::uint64_t seq = t.header.commandHead.load(std::memory_order_relaxed) + 1;
-    auto& entry = t.commands[seq % kMaxCommandEntries];
-    entry.first.store(0, std::memory_order_release);
-    entry.second.store(pack(nameId, origin, CommandState::Begun), std::memory_order_release);
-    entry.first.store(seq, std::memory_order_release);
-    t.header.commandHead.store(seq, std::memory_order_release);
+    std::uint64_t words[kNameWords]{};
+    const std::size_t length = std::min(name.size(), kMaxCommandName);
+    std::memcpy(words, name.data(), length);
+    // The slot is emptied, filled, and then labelled with its sequence number, so a reader
+    // takes it whole or not at all.
+    const std::uint64_t seq = gHead.load(std::memory_order_relaxed) + 1;
+    Note& entry = gRing[seq % kMaxCommandEntries];
+    entry.seq.store(0, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_release);
+    entry.facts.store(pack(origin, CommandState::Begun, length), std::memory_order_relaxed);
+    for (std::size_t i = 0; i < kNameWords; ++i)
+        entry.name[i].store(words[i], std::memory_order_relaxed);
+    entry.seq.store(seq, std::memory_order_release);
+    gHead.store(seq, std::memory_order_relaxed);
     return seq;
 }
 
 void endCommand(std::uint64_t seq) noexcept {
     if (seq == 0) return;
-    auto& entry = table().commands[seq % kMaxCommandEntries];
-    if (entry.first.load(std::memory_order_relaxed) != seq) return;  // overwritten by nesting
-    const std::uint64_t word = entry.second.load(std::memory_order_relaxed);
-    entry.second.store((word & ~(std::uint64_t{0xff} << 40)) |
-                           static_cast<std::uint64_t>(CommandState::Ended) << 40,
-                       std::memory_order_release);
+    Note& entry = gRing[seq % kMaxCommandEntries];
+    if (entry.seq.load(std::memory_order_relaxed) != seq) return;  // overwritten by nesting
+    const std::uint32_t facts = entry.facts.load(std::memory_order_relaxed);
+    entry.facts.store(
+        (facts & ~std::uint32_t{0xff00}) | static_cast<std::uint32_t>(CommandState::Ended) << 8,
+        std::memory_order_relaxed);
 }
 
-CommandsRead readCommands(
-    std::uint64_t head,
-    const std::array<TableImage::CommandEntry, kMaxCommandEntries>& entries) noexcept {
-    CommandsRead out;
-    for (std::size_t slot = 0; slot < kMaxCommandEntries; ++slot) {
-        const auto& e = entries[slot];
-        if (e.first == 0) continue;  // never written, or being rewritten
-        const std::uint64_t seq = e.first;
-        const auto origin = static_cast<std::uint8_t>((e.second >> 32) & 0xff);
-        const auto state = static_cast<std::uint8_t>((e.second >> 40) & 0xff);
-        const bool ok = seq % kMaxCommandEntries == slot && seq <= head + 1 &&
-                        seq + kMaxCommandEntries > head && (e.second >> 48) == 0 && origin >= 1 &&
-                        origin < kCommandOriginCount && state >= 1 && state < kCommandStateCount;
-        if (!ok) {
-            ++out.damaged;
-            continue;
+std::uint32_t readCommands(CommandRecord (&out)[kMaxCommandEntries]) noexcept {
+    // The newest is one past the head when the writer was stopped between its last two stores.
+    std::uint64_t newest = gHead.load(std::memory_order_relaxed);
+    if (gRing[(newest + 1) % kMaxCommandEntries].seq.load(std::memory_order_acquire) == newest + 1)
+        ++newest;
+    std::uint32_t count = 0;
+    // As many as the ring holds, and `out`: a writer that runs on meanwhile adds none.
+    for (std::uint64_t seq = newest >= kMaxCommandEntries ? newest - kMaxCommandEntries + 1 : 1;
+         seq <= newest; ++seq) {
+        const Note& entry = gRing[seq % kMaxCommandEntries];
+        if (entry.seq.load(std::memory_order_acquire) != seq) continue;
+        CommandRecord& command = out[count];
+        command = {};
+        command.seq = seq;
+        const std::uint32_t facts = entry.facts.load(std::memory_order_relaxed);
+        command.origin = static_cast<CommandOrigin>(facts & 0xff);
+        command.state = static_cast<CommandState>((facts >> 8) & 0xff);
+        command.length = static_cast<std::uint8_t>(facts >> 16);
+        for (std::size_t i = 0; i < kNameWords; ++i) {
+            const std::uint64_t word = entry.name[i].load(std::memory_order_relaxed);
+            std::memcpy(command.name + i * sizeof(word), &word, sizeof(word));
         }
-        out.crumbs[out.count++] =
-            CommandCrumb{seq, static_cast<std::uint32_t>(e.second),
-                         static_cast<CommandOrigin>(origin), static_cast<CommandState>(state)};
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (entry.seq.load(std::memory_order_relaxed) == seq) ++count;
     }
-    std::sort(out.crumbs.begin(), out.crumbs.begin() + out.count,
-              [](const CommandCrumb& a, const CommandCrumb& b) { return a.seq < b.seq; });
-    return out;
+    return count;
 }
 
-CommandsRead readCommands(const TableImage& image) noexcept {
-    std::array<TableImage::CommandEntry, kMaxCommandEntries> copy;
-    for (std::size_t i = 0; i < kMaxCommandEntries; ++i) copy[i] = image.commands[i];
-    return readCommands(image.header.commandHead, copy);
-}
-
-CommandsRead readCommands() noexcept {
-    auto& t = table();
-    std::array<TableImage::CommandEntry, kMaxCommandEntries> copy;
-    const std::uint64_t head = t.header.commandHead.load(std::memory_order_acquire);
-    for (std::size_t i = 0; i < kMaxCommandEntries; ++i) {
-        copy[i].first = t.commands[i].first.load(std::memory_order_acquire);
-        copy[i].second = t.commands[i].second.load(std::memory_order_acquire);
-    }
-    return readCommands(head, copy);
-}
+std::uint32_t commandsDropped() noexcept { return gDropped.load(std::memory_order_relaxed); }
 
 namespace detail {
 void resetCommandsForTests() noexcept {
-    auto& t = table();
-    gClaimed.store(false);
     gOwner.store(0);
-    t.header.commandHead.store(0);
-    t.header.commandsDropped.store(0);
-    for (auto& e : t.commands) {
-        e.first.store(0);
-        e.second.store(0);
-    }
+    gHead.store(0);
+    gDropped.store(0);
+    for (auto& entry : gRing) entry.seq.store(0);
 }
 }  // namespace detail
 

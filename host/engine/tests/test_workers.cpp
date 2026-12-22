@@ -26,8 +26,8 @@ std::vector<unsigned> registered(supple::diagctx::ThreadRole role) {
     std::vector<unsigned> numbers;
     for (const auto& slot : supple::diagctx::table().threads) {
         const auto id = slot.id.load(std::memory_order_acquire);
-        if (id == 0 || id == supple::diagctx::kClaiming) continue;
-        const auto info = supple::diagctx::slotInfo(slot.info.load(std::memory_order_relaxed));
+        if (id == 0 || id == supple::diagctx::detail::kClaiming) continue;
+        const auto info = supple::diagctx::slotInfo(slot);
         if (info.role == role) numbers.push_back(info.ordinal);
     }
     std::sort(numbers.begin(), numbers.end());

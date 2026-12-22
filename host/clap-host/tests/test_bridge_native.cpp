@@ -8,6 +8,7 @@
 #include <supple/test/result.h>
 #if !defined(_WIN32)
 #include <dirent.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -18,8 +19,6 @@
 #include <libproc.h>
 #endif
 #if defined(__linux__)
-#include <fcntl.h>
-#include <sys/mman.h>
 #include <cerrno>
 #endif
 #include <algorithm>
@@ -28,7 +27,9 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstring>
+#include <filesystem>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -38,7 +39,16 @@
 #include "../src/bridge_protocol.h"
 #include "lifecycle_gate.h"
 #include "process_pause.h"
-#include "supple/diagcap/selfcapture.h"
+#include "supple/diagctx/record.h"
+// A sanitizer handles its own build's faults: such a bridge describes no crash.
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define SUPPLE_TEST_SANITIZED
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || \
+    __has_feature(realtime_sanitizer)
+#define SUPPLE_TEST_SANITIZED
+#endif
+#endif
 using namespace supple;
 using namespace supple::host;
 namespace {
@@ -123,26 +133,30 @@ long openResourcesOf(int pid) {
     return -1;
 #endif
 }
-// A slot as the host makes one: sealed shared memory with an empty slot's header written.
-bridge::Resource makeSlot(std::uint32_t ordinal = 1) {
-    namespace capture = diagnostics::selfcapture;
-    const auto memory = bridge::createMemory(capture::kSlotBytes);
-    REQUIRE(memory != bridge::noResource);
-    void* map = bridge::mapMemory(memory, capture::kSlotBytes);
-    REQUIRE(map);
-    REQUIRE(capture::initializeSlot(map, capture::kSlotBytes, ordinal));
-    bridge::unmapMemory(map, capture::kSlotBytes);
-    return memory;
+// A file of this process's own, open for a bridge to keep its run in; it has no name any more, or
+// loses it with its last handle.
+bridge::Resource makeRunFile() {
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("bridge-run-" +
+                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+#if defined(_WIN32)
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE | DELETE,
+                                    FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, CREATE_NEW,
+                                    FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    REQUIRE(file != INVALID_HANDLE_VALUE);
+    return reinterpret_cast<bridge::Resource>(file);
+#else
+    const int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    REQUIRE(fd >= 0);
+    REQUIRE(::unlink(path.c_str()) == 0);
+    return fd;
+#endif
 }
-bridge::Writer slotRequest(std::uint32_t version = diagnostics::selfcapture::kSlotVersion) {
+bridge::Writer runRequest(std::uint32_t version = diagctx::kRunVersion) {
     bridge::Writer w;
     w.u32(version);
     return w;
 }
-struct NoAutoAttach {  // a bridge started in this scope is not given a slot
-    NoAutoAttach() { setBridgeCaptureSlotForTests(false); }
-    ~NoAutoAttach() { setBridgeCaptureSlotForTests(true); }
-};
 // Whether a child process is gone, observed without reaping it and without waiting. POSIX asks
 // waitid(WNOWAIT), where a zombie counts as gone. Windows has no zombies: a process handle opened
 // while the process lives stays signalled once it ends, and keeps the pid from being reused, so
@@ -471,12 +485,13 @@ TEST_CASE("a hung bridged plug-in fails after 50 ms of late blocks; main kills i
     CHECK_FALSE(watch.exited());  // the audio thread killed nothing
     CHECK(reaped(c, watch));      // main reaps the failure, killing the bridge
 }
-TEST_CASE("a bridge failed by late blocks is left to finish a capsule for the handler's budget") {
+TEST_CASE(
+    "a bridge failed by late blocks is left alone for a moment, to finish describing a crash") {
     // Late blocks fail a bridge after 50 ms, the shortest deadline the host has on one; the main
     // thread's kill follows at its next reap. A bridge that faulted as it was failed would be cut
-    // off mid-capsule, so the kill waits out the bridge's handler budget. The grace is set by the
-    // test, not measured by the clock: with a long one nothing kills it however often main looks,
-    // and with none the next look does.
+    // off while it describes that, so the kill waits a grace. The grace is set by the test, not
+    // measured by the clock: with a long one nothing kills it however often main looks, and with
+    // none the next look does.
     setBridgeExecutable(BRIDGE_PATH);
     const KillGrace grace(3600LL * 1'000'000'000);
     const LateFailure late;
@@ -640,10 +655,8 @@ TEST_CASE("native bridge malformed payloads and unexpected resources close clean
     CHECK_FALSE(process->failed());
     REQUIRE(instance->paramValue(0));
 }
-TEST_CASE("a bridge takes the capture slot once, and every damaged attach is refused cleanly") {
-    namespace capture = diagnostics::selfcapture;
+TEST_CASE("a bridge takes its run file once, and every damaged request is refused cleanly") {
     setBridgeExecutable(BRIDGE_PATH);
-    NoAutoAttach none;
     auto made = requireValue(createBridgeProcess());
     auto& process = made;
     // A refusal that leaks what it was sent leaks it once per request, so each request is repeated
@@ -678,101 +691,46 @@ TEST_CASE("a bridge takes the capture slot once, and every damaged attach is ref
             // The bridge closed what it was sent: its own open-resource count is where it was.
             if (baseline >= 0) CHECK(openResourcesOf(process->pid()) - baseline <= kAllowedGrowth);
         };
+    refused("wrong version", bridge::Op::KeepRun, 0, runRequest(diagctx::kRunVersion + 1),
+            makeRunFile, "bridge.run");
     refused(
-        "wrong version", bridge::Op::AttachCaptureSlot, 0, slotRequest(capture::kSlotVersion + 1),
-        [] { return makeSlot(); }, "bridge.capture_slot");
+        "no file", bridge::Op::KeepRun, 0, runRequest(), [] { return bridge::noResource; },
+        "bridge.run");
+    refused("a request for an instance", bridge::Op::KeepRun, 1, runRequest(), makeRunFile,
+            "bridge.run");
+    bridge::Writer trailing = runRequest();
+    trailing.u8(0);
+    refused("trailing payload", bridge::Op::KeepRun, 0, trailing, makeRunFile, "bridge.malformed");
+    refused("short payload", bridge::Op::KeepRun, 0, bridge::Writer{}, makeRunFile,
+            "bridge.malformed");
     refused(
-        "no resource", bridge::Op::AttachCaptureSlot, 0, slotRequest(),
-        [] { return bridge::noResource; }, "bridge.capture_slot");
-    refused(
-        "a request for an instance", bridge::Op::AttachCaptureSlot, 1, slotRequest(),
-        [] { return makeSlot(); }, "bridge.capture_slot");
-    {
-        bridge::Writer trailing = slotRequest();
-        trailing.u8(0);
-        refused(
-            "trailing payload", bridge::Op::AttachCaptureSlot, 0, trailing,
-            [] { return makeSlot(); }, "bridge.malformed");
-        refused(
-            "short payload", bridge::Op::AttachCaptureSlot, 0, bridge::Writer{},
-            [] { return makeSlot(); }, "bridge.malformed");
-    }
-    refused(
-        "memory too small", bridge::Op::AttachCaptureSlot, 0, slotRequest(),
-        [] { return bridge::createMemory(capture::kSlotBytes / 2); }, "bridge.capture_slot");
-    refused(
-        "memory too large", bridge::Op::AttachCaptureSlot, 0, slotRequest(),
-        [] { return bridge::createMemory(capture::kSlotBytes * 2); }, "bridge.capture_slot");
-    // Right size, never initialized as a slot: no magic.
-    refused(
-        "not a slot", bridge::Op::AttachCaptureSlot, 0, slotRequest(),
-        [] { return bridge::createMemory(capture::kSlotBytes); }, "bridge.capture_slot");
-#if defined(_WIN32)
-    refused(
-        "an event is no memory", bridge::Op::AttachCaptureSlot, 0, slotRequest(),
+        "an event or a pipe is no file", bridge::Op::KeepRun, 0, runRequest(),
         [] {
+#if defined(_WIN32)
             const HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
             REQUIRE(event);
             return reinterpret_cast<bridge::Resource>(event);
-        },
-        "bridge.capture_slot");
 #else
-    refused(
-        "a pipe is no memory", bridge::Op::AttachCaptureSlot, 0, slotRequest(),
-        [] {
             int ends[2];
             REQUIRE(::pipe(ends) == 0);
             ::close(ends[1]);
-            return ends[0];
-        },
-        "bridge.capture_slot");
+            return static_cast<bridge::Resource>(ends[0]);
 #endif
-#if defined(__linux__)
-    // Right size, a slot's header, but unsealed: the mapping could be shrunk to a fault.
-    refused(
-        "an unsealed memfd", bridge::Op::AttachCaptureSlot, 0, slotRequest(),
-        [] {
-            const int fd = ::memfd_create("unsealed", MFD_CLOEXEC);
-            REQUIRE(fd >= 0);
-            REQUIRE(::ftruncate(fd, static_cast<off_t>(capture::kSlotBytes)) == 0);
-            return fd;
         },
-        "bridge.capture_slot");
-#endif
+        "bridge.run");
     // A request that may carry no resource still refuses one (an existing rule, kept for it).
-    refused(
-        "a resource on another operation", bridge::Op::AckNotifications, 0, bridge::Writer{},
-        [] { return makeSlot(); }, "bridge.fd");
-    // None of that used the one attach: a good slot is taken now, and a second is refused.
-    {
-        const auto slot = makeSlot();
-        auto taken = process->call(bridge::Op::AttachCaptureSlot, 0, slotRequest(), slot);
-        bridge::closeResource(slot);
-        REQUIRE(taken);
-        bridge::Reader r(taken->data(), taken->size());
-        CHECK(r.u32() == capture::kSlotVersion);
-    }
-    refused(
-        "a second slot", bridge::Op::AttachCaptureSlot, 0, slotRequest(), [] { return makeSlot(); },
-        "bridge.capture_slot");
+    refused("a resource on another operation", bridge::Op::AckNotifications, 0, bridge::Writer{},
+            makeRunFile, "bridge.fd");
+    // None of that was taken: a good one is, and a second is refused.
+    const auto file = makeRunFile();
+    CHECK(process->call(bridge::Op::KeepRun, 0, runRequest(), file));
+    bridge::closeResource(file);
+    refused("a second file", bridge::Op::KeepRun, 0, runRequest(), makeRunFile, "bridge.run");
     CHECK_FALSE(process->failed());
 }
 
-TEST_CASE("a bridge starts with a capture slot attached, which a second attach finds taken") {
-    setBridgeExecutable(BRIDGE_PATH);
-    auto made = createBridgeProcess();  // the host hands one over as it starts
-    REQUIRE(made);
-    const auto slot = makeSlot();
-    auto again = (*made)->call(bridge::Op::AttachCaptureSlot, 0, slotRequest(), slot);
-    bridge::closeResource(slot);
-    REQUIRE_FALSE(again);
-    CHECK(again.error().code == "bridge.capture_slot");
-    CHECK(again.error().message.find("already attached") != std::string::npos);
-    CHECK_FALSE((*made)->failed());
-}
-
 #if !defined(_WIN32)
-TEST_CASE("two descriptors on an attach are refused and both closed") {
+TEST_CASE("two descriptors on a request for one are refused and both closed") {
     setBridgeExecutable(BRIDGE_PATH);
     bridge::Resource pair[2];
     REQUIRE(bridge::controlPair(pair));
@@ -790,9 +748,9 @@ TEST_CASE("two descriptors on an attach are refused and both closed") {
         CHECK(status == static_cast<std::uint32_t>(bridge::Reply::Error));  // no subscription yet
     }
     const long before = openResourcesOf((*child)->pid());
-    int first = makeSlot(), second = makeSlot();
-    std::uint32_t prefix[3] = {4, static_cast<std::uint32_t>(bridge::Op::AttachCaptureSlot), 0};
-    std::uint32_t version = diagnostics::selfcapture::kSlotVersion;
+    int first = makeRunFile(), second = makeRunFile();
+    std::uint32_t prefix[3] = {4, static_cast<std::uint32_t>(bridge::Op::KeepRun), 0};
+    std::uint32_t version = diagctx::kRunVersion;
     iovec parts[2] = {{prefix, sizeof prefix}, {&version, sizeof version}};
     alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int) * 2)]{};
     msghdr message{};
@@ -821,56 +779,28 @@ TEST_CASE("two descriptors on an attach are refused and both closed") {
     bridge::closeResource(pair[0]);
 }
 
-TEST_CASE("a bridge that faults writes its capsule into the slot the host handed it") {
-#if defined(__has_feature)
-#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || \
-    __has_feature(memory_sanitizer) || __has_feature(realtime_sanitizer)
-    return;  // a sanitizer owns the signals in this build: the bridge installs no handler
-#endif
-#endif
-#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
-    return;
-#endif
-    namespace capture = diagnostics::selfcapture;
+TEST_CASE("a bridge that faults writes its crash to the file it was handed") {
     setBridgeExecutable(BRIDGE_PATH);
-    NoAutoAttach none;
-    auto made = requireValue(createBridgeProcess());
-    auto& process = made;
-    // The test is the host and keeps its own end of the slot, as the supervisor will.
-    const auto slot = makeSlot(7);
-    auto taken = process->call(bridge::Op::AttachCaptureSlot, 0, slotRequest(), slot);
-    REQUIRE(taken);
-    const int pid = process->pid();
-    REQUIRE(::kill(pid, SIGSEGV) == 0);  // the handler runs as for a fault, on the main thread
-    // The outcome decides: the loop ends the moment the bridge is gone. The deadline is a safety
-    // stop against a lost fault, not a timing assertion, and is a clock rather than a count of
-    // 5 ms waits: waitFor returns early when a signal (the child's SIGCHLD) interrupts it, so a
-    // count measured less than ten seconds, and a machine under load can take longer than that
-    // to run the handler.
+    auto process = requireValue(createBridgeProcess());
+    const auto file = makeRunFile();
+    REQUIRE(process->call(bridge::Op::KeepRun, 0, runRequest(), file));
+    REQUIRE(::kill(process->pid(), SIGSEGV) == 0);  // the handler runs as for a fault
+    // The loop ends the moment the bridge is gone. The deadline is a safety stop against a lost
+    // fault, not a timing assertion.
     const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds(120);
     while (process->alive() && std::chrono::steady_clock::now() < stop) (void)waitFor({}, 5);
     REQUIRE_FALSE(process->alive());
-    // Read through a mapping: macOS cannot read(2) or pread(2) the shared-memory object a slot is
-    // made from, and a mapping reads it on every platform.
-    std::vector<std::uint8_t> bytes(capture::kSlotBytes);
-    {
-        void* map = bridge::mapMemory(slot, capture::kSlotBytes);
-        REQUIRE(map);
-        std::memcpy(bytes.data(), map, bytes.size());
-        bridge::unmapMemory(map, capture::kSlotBytes);
-    }
-    bridge::closeResource(slot);
-    capture::SlotHeader header;
-    std::memcpy(&header, bytes.data(), sizeof header);
-    REQUIRE(capture::slotUsable(header, bytes.size()));
-    CHECK(header.ordinal == 7);
-    REQUIRE(header.state == capture::kSlotComplete);
-    REQUIRE(header.length >= sizeof(capture::CapsuleHeader));
-    capture::CapsuleHeader capsule;
-    std::memcpy(&capsule, bytes.data() + sizeof header, sizeof capsule);
-    CHECK(capsule.magic == capture::kBridgeCapsuleMagic);
-    CHECK((capsule.flags & capture::kCapsuleHasTable) != 0);
-    CHECK(capsule.reserved != 0);  // the fault thread's id
+    auto record = std::make_unique<diagctx::RunRecord>();
+    (void)::pread(file, record.get(), sizeof(*record), 0);
+    bridge::closeResource(file);
+#if defined(SUPPLE_TEST_SANITIZED)
+    CHECK(record->crash.end == 0);  // a sanitizer owns the signals: no handler
+#else
+    CHECK(record->crash.begin == diagctx::kCrashMagic);
+    CHECK(record->crash.end == diagctx::kCrashMagic);
+    CHECK(record->crash.code == SIGSEGV);
+    CHECK(record->crash.threads[0].role == diagctx::ThreadRole::BridgeControl);
+#endif
 }
 #endif
 
@@ -981,13 +911,12 @@ TEST_CASE("abandoning a bridge returns a call waiting on it from another thread"
     }
 }
 
-TEST_CASE(
-    "a Create reply carries the instance's place in the bridge's table, and no less or more") {
-    // Protocol 26 on POSIX, 27 on Windows, gave the reply its tail; the number is now one higher.
+TEST_CASE("a Create reply cut short or with something behind it is refused") {
+    // A host and a bridge of different builds never talk: the number changes with the messages.
 #if defined(_WIN32)
-    CHECK(bridge::kVersion == 31);
+    CHECK(bridge::kVersion == 32);
 #else
-    CHECK(bridge::kVersion == 30);
+    CHECK(bridge::kVersion == 31);
 #endif
     bridge::Writer w;
     w.u32(3);  // the instance id
@@ -1001,23 +930,13 @@ TEST_CASE(
     w.u32(1);  // one auxiliary output
     w.str("Aux");
     w.u32(2);
-    const auto bare = w.bytes.size();
-    w.u32(7);  // cell
-    w.u16(5);  // generation
-    w.u64(0x7f0000001000ULL);
     const auto valid = [&](std::size_t size) {
         return bridge::validReply(bridge::Op::Create, bridge::Reader(w.bytes.data(), size));
     };
     CHECK(valid(w.bytes.size()));
-    CHECK_FALSE(valid(bare));                // a reply of the protocol before: no place
-    CHECK_FALSE(valid(w.bytes.size() - 1));  // cut short
+    CHECK_FALSE(valid(w.bytes.size() - 1));
     w.u8(0);
-    CHECK_FALSE(valid(w.bytes.size()));  // something trailing
-    bridge::Reader r(w.bytes.data(), w.bytes.size());
-    r.skip(bare);
-    CHECK(r.u32() == 7);
-    CHECK(r.u16() == 5);
-    CHECK(r.u64() == 0x7f0000001000ULL);
+    CHECK_FALSE(valid(w.bytes.size()));
 }
 
 TEST_CASE("CLAP note names travel through both in-process and bridged instances") {

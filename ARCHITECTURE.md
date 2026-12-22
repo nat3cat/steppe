@@ -64,7 +64,7 @@ such as opening dialogs are not all engine commands.
 | control | `libs/command-bus`, `libs/control-protocol`, `mcp/` | registry, dispatch, shared CLI and error encoding; JSON-RPC over Unix socket; MCP adapter | ADR-0007, `docs/specs/command-bus.md` |
 | Lua source | `libs/lua-source` | single-pass scanner shared by the text editor, music library and notation diagnostics | `docs/specs/music-code.md` |
 | scripting | `libs/lua-bus` (vendored PUC Lua 5.4) | sandboxed Lua scripts on the bus: generated bindings, `q.batch` transactions, `q.on` subscriptions; `script.run` | ADR-0006 |
-| diagnostics | `libs/diagnostics-context`, `libs/diagnostics-capture`, `libs/image-identity` (both GPL, DAW only), `host/diagnostics` | the execution table (which owned thread has which role, later which plug-in entry each instance is in) and the crash-report supervisor that reads it from outside the failing process; local reports only | ADR-0083, `docs/specs/diagnostics.md` |
+| diagnostics | `libs/diagnostics-context`, `libs/image-identity` (both GPL, DAW only), `host/diagnostics` | what each thread, plug-in and command is doing, the file a run keeps of itself, and the crash reports made from it at the next start; local reports only | ADR-0083, `docs/specs/diagnostics.md` |
 | image | `libs/rgba-png` (GPL, DAW only) | shared private top-to-bottom RGBA8 PNG encoder (filter 0, system zlib) for GUI snapshots and `dsp.preview`, written as atomic files | `docs/specs/gui.md`, `docs/specs/sandbox.md` |
 | hosting | `host/clap-host` | CLAP and VST3 hosting, the semantic-params extension, the bridge process (`host/clap-host/bridge/`) | ADR-0013, ADR-0017, `docs/specs/semantic-params-extension.md` |
 | sandbox | `host/sandbox`, `host/commands` | headless plugin sandbox (`supple::sandbox`, `supple::sandbox-render`, CLI, MCP); compiled `host-commands` library sharing DSP commands, scan reports and analysis helpers with the engine | `docs/specs/sandbox.md` |
@@ -428,6 +428,5 @@ someone other than the author. Nothing is "done" that was not run.
 
 `docs/known-limits.md` lists what does not work yet.
 
-Local crash diagnostics follow ADR-0083 and `docs/specs/diagnostics.md`: an external
-supervisor precedes frontend startup, terminal work is bounded and separate from
-recovery.
+A run records itself in one private file, and the next start makes a crash report of one that ended
+badly (ADR-0083, `docs/specs/diagnostics.md`). Recovery does not depend on it.

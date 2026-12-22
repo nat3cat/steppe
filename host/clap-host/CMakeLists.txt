@@ -7,7 +7,7 @@ supple_add_library(clap-host
     src/scan.cpp
     src/vst3_host.cpp
   DEPS supple::core-base supple::core-json supple::clap supple::semantic-params-abi supple::vst3-host
-  PRIVATE_DEPS ${CMAKE_DL_LIBS} supple::product-info supple::diagnostics-context supple::diagnostics-capture)
+  PRIVATE_DEPS ${CMAKE_DL_LIBS} supple::product-info supple::diagnostics-context supple::diagnostics)
 target_sources(clap-host PRIVATE
   src/bridge_child.cpp
   src/bridge_client.cpp
@@ -43,7 +43,7 @@ if(APPLE)
                              COMPILE_OPTIONS "${_bridge_objcxx_options}")
 endif()
 target_link_libraries(${PRODUCT_SLUG}-bridge PRIVATE supple::clap-host supple::core-dsp
-                      supple::diagnostics-context supple::diagnostics-capture)
+                      supple::diagnostics-context supple::diagnostics)
 if(WIN32)
   target_link_libraries(${PRODUCT_SLUG}-bridge PRIVATE avrt)  # MMCSS for live audio (ADR-0081)
 endif()
@@ -80,7 +80,7 @@ if(SUPPLE_BUILD_TESTS)
     target_link_libraries(clap-host.tests PRIVATE "-framework CoreGraphics")
   endif()
   # The tests read the execution table from inside the fixture plug-in (tests/scope_probe.h).
-  target_link_libraries(clap-host.tests PRIVATE supple::diagnostics-context supple::diagnostics-capture)
+  target_link_libraries(clap-host.tests PRIVATE supple::diagnostics-context supple::diagnostics)
   add_dependencies(clap-host.tests host-child-fixture)
   # The agent skill and the fonts beside the binary (test_scan.cpp) and, with
   # the stock plugins, the script player in their folder.
@@ -93,7 +93,6 @@ if(SUPPLE_BUILD_TESTS)
   # The real host under the diagnostics frontend: the report must list what it announced.
   add_executable(clap-host-diagnostics-fixture tests/diagnostics_host_fixture.cpp)
   target_link_libraries(clap-host-diagnostics-fixture PRIVATE supple::clap-host supple::diagnostics)
-  target_include_directories(clap-host-diagnostics-fixture PRIVATE ${PROJECT_SOURCE_DIR}/host/diagnostics/src)
   add_dependencies(clap-host-diagnostics-fixture clap-host-fixtures ${PRODUCT_SLUG}-bridge)
   target_compile_definitions(clap-host-diagnostics-fixture PRIVATE FIXTURE_CLAP_PATH="$<TARGET_FILE:clap-host-fixtures>"
                              BRIDGE_PATH="$<TARGET_FILE:${PRODUCT_SLUG}-bridge>")
@@ -105,7 +104,7 @@ if(SUPPLE_BUILD_TESTS)
   target_compile_definitions(clap-host-scope-overhead PRIVATE FIXTURE_CLAP_PATH="$<TARGET_FILE:clap-host-fixtures>")
   supple_target_defaults(clap-host-scope-overhead)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
-  add_test(NAME clap-host.diagnostics-inventory COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/host_inventory.py" "$<TARGET_FILE:clap-host-diagnostics-fixture>" "${SUPPLE_SANITIZE}")
+  add_test(NAME clap-host.diagnostics-inventory COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/host_inventory.py" "$<TARGET_FILE:clap-host-diagnostics-fixture>" "$<TARGET_FILE:diagnostics-fixture>" "${SUPPLE_SANITIZE}")
   set_tests_properties(clap-host.diagnostics-inventory PROPERTIES LABELS rt)
   add_dependencies(clap-host.tests clap-host-fixtures ${PRODUCT_SLUG}-bridge)
   target_include_directories(clap-host.tests PRIVATE ${PROJECT_SOURCE_DIR}/plugins/suite/compiler/include)

@@ -637,11 +637,6 @@ Registry::Registry() {
         "\"timeout_clamped_s\": 30. Otherwise the result is what job.status returns.";
     builtin("job.list").examples.front().result["jobs"] = json::Value::array();
 }
-std::vector<std::string_view> Registry::namesById() const {
-    std::vector<std::string_view> names(nextId_);
-    for (const auto& [key, info] : commands_) names[info->id] = info->name;
-    return names;
-}
 void Registry::addInfo(CommandInfo info) {
     assert(!info.argsSchema.isNull() && !info.resultSchema.isNull());
     info.resultSchema = replySchema(std::move(info.resultSchema));
@@ -649,7 +644,6 @@ void Registry::addInfo(CommandInfo info) {
     assert(info.exposure == Exposure::Internal || !info.examples.empty());
     auto key = std::pair{info.name, info.version};
     assert(!commands_.contains(key));
-    info.id = nextId_++;
     commands_.emplace(std::move(key), std::make_shared<CommandInfo>(std::move(info)));
 }
 const CommandInfo* Registry::find(std::string_view name, int version) const {
@@ -864,13 +858,6 @@ diagctx::CommandOrigin breadcrumbOrigin(Origin::Type type) {
 
 Dispatcher::Dispatcher(const Registry& registry, Host& host) : registry_(registry), host_(host) {
     jobs_.setWaker([this] { host_.workQueued(); });
-    // The names go out once, now that the registry is built (a process without a diagnostics
-    // supervisor sends nothing); the ring then holds ids only.
-    if (diagctx::claimCommands()) {
-        breadcrumbs_ = true;
-        const auto names = registry_.namesById();
-        diagctx::announceCommandNames(names);
-    }
     host_.dispatcherAttached(this);
 }
 
@@ -996,11 +983,10 @@ Result<json::Value> Dispatcher::dispatch(const Invocation& invocation) {
                                 "/command", "available versions: " + versions));
         return finish(registry_.unknown(name));
     }
-    // A registered command: it enters the crash report's breadcrumbs (its id and origin
-    // category, never its arguments), and leaves them on every path out of here. An unknown
-    // name returned above and never enters.
-    const diagctx::CommandScope breadcrumb(breadcrumbs_, info->id,
-                                           breadcrumbOrigin(invocation.origin.type));
+    // A registered command: it is noted for a crash report (its name and origin category, never
+    // its arguments), and marked ended on every path out of here. An unknown name returned above
+    // and is never noted.
+    const diagctx::CommandScope breadcrumb(info->name, breadcrumbOrigin(invocation.origin.type));
     auto prepared = info->prepare(invocation.args);
     if (!prepared) {
         Error error("command.invalid_args", "invalid arguments for " + name, "/args",
