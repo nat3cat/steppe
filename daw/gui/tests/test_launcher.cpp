@@ -487,6 +487,42 @@ TEST_CASE("launcher: a clip drags to an empty cell (Ctrl copies); an occupied on
     CHECK(f.errors.empty());
 }
 
+TEST_CASE("launcher: a cancelled drag lets go of what it held") {
+    LauncherFixture f;
+    f.song();
+    views::LauncherPane& pane = f.view->launcherPane();
+    views::LauncherHeader& header = f.view->launcherHeader();
+    const std::size_t drums = f.row("tr_1"), keys = f.row("tr_3");
+    const ui::Rect lanes = f.view->lanesRect();
+    // Presses at `from`, drags to `held`, loses the drag there; the pointer
+    // then moves on and a button is let go over `to`.
+    auto cancelled = [&](ui::Point from, ui::Point held, ui::Point to) {
+        f.pointer(Pointer::Down, from);
+        f.pointer(Pointer::Move, {from.x + 6, from.y});
+        f.pointer(Pointer::Move, held);
+        f.pointer(Pointer::Cancel, held);
+        f.pointer(Pointer::Move, to);
+        f.pointer(Pointer::Up, to);
+        f.sync();
+    };
+    const ui::Point clip = centre(views::LauncherPane::bodyRect(pane.cellRect(drums, 0)));
+    const ui::Point lane{lanes.x + 200, f.view->rowRect(drums).y + 20};
+    f.pointer(Pointer::Down, clip);
+    f.pointer(Pointer::Move, lane);
+    REQUIRE(f.view->gestures().clipGhost());
+    f.pointer(Pointer::Cancel, lane);
+    CHECK_FALSE(f.view->gestures().clipGhost());
+    cancelled(clip, lane, centre(pane.cellRect(keys, 2)));
+    const ui::Rect intro = header.sceneRect(0);
+    cancelled({intro.x + 40, intro.y + 8}, lane, {header.sceneRect(2).x + 40, intro.y + 8});
+    CHECK_FALSE(f.view->gestures().sceneGhost());
+    CHECK(f.commands.empty());
+    const float width = pane.bounds().w;
+    const ui::Point edge{pane.bounds().right() - 2, pane.bounds().y + 200};
+    cancelled(edge, {edge.x + 6, edge.y}, {edge.x + 60, edge.y});
+    CHECK(pane.bounds().w == near(width + 6));
+}
+
 TEST_CASE("launcher: the header's buttons, scene ▶, rename, move, + and the scene and clip menus") {
     LauncherFixture f;
     f.song();

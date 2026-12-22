@@ -1067,6 +1067,13 @@ void LauncherPane::paintGl(const ui::GlFrame& frame) {
 bool LauncherPane::onPointer(const ui::PointerEvent& e) {
     using T = ui::PointerEvent::Type;
     if (e.type == T::Wheel) return false;  // the view scrolls the rows
+    if (e.type == T::Cancel) {
+        resizing_ = false;
+        if (drag_) view_.gestures().showClipGhost(std::nullopt);
+        drag_.reset();
+        invalidate();
+        return true;
+    }
     if (e.type == T::Down && e.button == 1 && e.pos.x >= bounds().right() - kEdge) {
         resizing_ = true;
         pressX_ = e.pos.x;
@@ -1572,6 +1579,11 @@ bool LauncherHeader::onPointer(const ui::PointerEvent& e) {
     if (e.type == T::Up || e.type == T::Cancel) {
         setPressed(Cell::None);
         setHot(cellAt(e.pos));
+    }
+    if (e.type == T::Cancel) {
+        if (drag_) view_.gestures().showSceneGhost(std::nullopt);
+        drag_.reset();
+        return true;
     }
     const LauncherColumns cols = [&] {
         LauncherColumns c = launcherColumns(view_.session());

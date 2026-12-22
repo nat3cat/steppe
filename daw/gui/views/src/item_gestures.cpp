@@ -954,6 +954,7 @@ bool ItemGestures::pointer(const ui::PointerEvent& e) {
     if (e.type == T::Cancel) {
         state_ = State{};
         moved_ = false;
+        view_.launcherPane().showDrop(std::nullopt);
         changed();
         return true;
     }

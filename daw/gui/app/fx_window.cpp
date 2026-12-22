@@ -116,20 +116,25 @@ class Row : public ui::Node {
             }
             return true;
         }
-        return false;
-    }
-    bool onKey(const ui::KeyEvent& e) override {
-        if (e.key == SDLK_ESCAPE && moving_) {
-            moving_ = false;
-            pressAt_.reset();
-            if (root()) root()->capture(nullptr);
-            if (auto callback = onDrag) callback(Phase::Cancel, {});
+        if (e.type == T::Cancel) {
+            giveUp();
             return true;
         }
         return false;
     }
+    bool onKey(const ui::KeyEvent& e) override {
+        if (e.key != SDLK_ESCAPE || !moving_) return false;
+        if (root()) root()->capture(nullptr);
+        giveUp();
+        return true;
+    }
 
   private:
+    void giveUp() {
+        pressAt_.reset();
+        if (!std::exchange(moving_, false)) return;
+        if (auto callback = onDrag) callback(Phase::Cancel, {});
+    }
     std::function<void(unsigned, int)> onSelect_;
     std::optional<ui::Point> pressAt_;
     bool moving_ = false;

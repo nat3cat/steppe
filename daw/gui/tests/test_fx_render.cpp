@@ -2155,6 +2155,21 @@ TEST_CASE("the FX chain: browser, bypass/offline, reorder, remove, parameters, f
     CHECK(f.fx->chain()[1] == fx1);
     dragRow(fx2, fx1, false);
     CHECK(f.fx->chain()[0] == fx1);
+    // A cancelled drag lets the row go: a pointer moving on carries nothing.
+    {
+        const ui::Rect from = f.uiRoot().find("fx.row." + fx2.str())->bounds();
+        const ui::Rect to = f.uiRoot().find("fx.row." + fx1.str())->bounds();
+        const ui::Point start{from.x + 40, from.y + from.h / 2}, end{to.x + 40, to.y + 2};
+        using T = ui::PointerEvent::Type;
+        f.uiRoot().pointer({T::Down, start, 1});
+        f.uiRoot().pointer({T::Move, {start.x, start.y - 8}, 1});
+        f.uiRoot().pointer({T::Cancel, start, 1});
+        f.uiRoot().pointer({T::Move, {from.x + 60, from.y + 4}, 1});
+        f.uiRoot().pointer({T::Move, end, 1});
+        f.uiRoot().pointer({T::Up, end, 1});
+        f.frame();
+        CHECK(f.fx->chain()[0] == fx1);
+    }
 
     // Reorder by keyboard too: Alt+Down / Alt+Up (the keymap's fx section)
     // move the selected effect.
