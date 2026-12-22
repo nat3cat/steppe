@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-#pragma once
+#include "clap_export.h"
 
 #include <atomic>
 #include <chrono>
-#include <filesystem>
-#include <string>
+#include <cstddef>
+#include <optional>
+#include <system_error>
+#include <utility>
 
 #include "supple/base/files.h"
+#include "supple/json/json.h"
 #include "supple/script_export.hpp"
 #if defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
@@ -15,22 +18,61 @@
 #endif
 
 namespace supple::dsp_commands::binary_export {
-namespace fs = std::filesystem;
 
-inline fs::path path(std::string_view text) {
-    return fs::path(std::u8string_view(reinterpret_cast<const char8_t*>(text.data()), text.size()));
+namespace {
+// A plugin's name as a file name: what file systems refuse becomes '-'.
+std::string fileName(std::string_view name, std::string_view fallback) {
+    std::string out;
+    for (const char c : name) {
+        const bool bad = static_cast<unsigned char>(c) < 0x20 || c == '/' || c == '\\' ||
+                         c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' ||
+                         c == '|';
+        out += bad ? '-' : c;
+    }
+    while (!out.empty() && (out.front() == '.' || out.front() == ' ')) out.erase(out.begin());
+    while (!out.empty() && (out.back() == '.' || out.back() == ' ')) out.pop_back();
+    return out.empty() ? std::string(fallback) : out;
 }
-inline std::string text(const fs::path& value) {
-    const auto bytes = value.u8string();
-    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+
+// The notices to ship with an export of `module`: the player's
+// <stem>-LICENSE.txt and <stem>-NOTICES.txt as one text, or, when `module` is
+// itself an export, the <stem>-NOTICES.txt that already is that text.
+std::optional<std::string> playerNotices(const fs::path& module, bool fromExport) {
+    const fs::path dir = module.parent_path();
+    const fs::path stem = module.stem();
+    auto noticePath = dir / fs::path(stem).concat("-NOTICES.txt");
+    auto licensePath = dir / fs::path(stem).concat("-LICENSE.txt");
+#if defined(__APPLE__)
+    // Installed bundles carry their own notices. A standalone export
+    // still needs its combined sidecar, including the author's notice.
+    if (!fromExport) {
+        const auto resources = module / "Contents/Resources";
+        noticePath = resources / "NOTICES.txt";
+        licensePath = resources / "LICENSE.txt";
+    }
+#endif
+    auto notices = readTextFile(noticePath, std::size_t(4) << 20);
+    if (!notices) return std::nullopt;
+    if (fromExport) return std::move(*notices);
+    auto license = readTextFile(licensePath, std::size_t(1) << 20);
+    if (!license) return std::nullopt;
+#if defined(__APPLE__)
+    return "This plugin is a copy of the script player with a DSP script embedded. The script "
+#else
+    return "This plugin is a copy of the script player with a DSP script appended. The script "
+#endif
+           "is its author's. The player's license and the notices of the software it includes "
+           "follow.\n\n"
+           "==============================================================================\n" +
+           *license + "\n" + *notices;
 }
 
 // Respect CFBundleExecutable rather than guessing from the renamed bundle.
-inline Result<fs::path> moduleFile(const fs::path& module) {
+Result<fs::path> moduleFile(const fs::path& module) {
 #if defined(__APPLE__)
     std::error_code ec;
     if (fs::is_directory(module, ec)) {
-        const auto name = text(module);
+        const auto name = pathToUtf8(module);
         auto url = CFURLCreateFromFileSystemRepresentation(
             nullptr, reinterpret_cast<const UInt8*>(name.data()), static_cast<CFIndex>(name.size()),
             true);
@@ -41,7 +83,7 @@ inline Result<fs::path> moduleFile(const fs::path& module) {
             executable && CFURLGetFileSystemRepresentation(executable, true, buffer,
                                                            static_cast<CFIndex>(sizeof buffer));
         fs::path file;
-        if (ok) file = path(reinterpret_cast<const char*>(buffer));
+        if (ok) file = pathFromUtf8(reinterpret_cast<const char*>(buffer));
         if (executable) CFRelease(executable);
         if (bundle) CFRelease(bundle);
         if (url) CFRelease(url);
@@ -53,10 +95,11 @@ inline Result<fs::path> moduleFile(const fs::path& module) {
 #endif
     return module;
 }
+}  // namespace
 
 #if defined(__APPLE__)
-inline Result<std::int64_t> writeBundle(const fs::path& module, const fs::path& file,
-                                        std::string_view payload) {
+Result<std::int64_t> writeBundle(const fs::path& module, const fs::path& file,
+                                 std::string_view payload) {
     std::error_code ec;
     if (!fs::is_directory(module, ec))
         return Error("dsp.player", "macOS player exports require a CLAP bundle", "/script",
@@ -112,7 +155,8 @@ inline Result<std::int64_t> writeBundle(const fs::path& module, const fs::path& 
 
     // Sign the entire copied bundle after adding its resource. Never append to
     // the Mach-O: arm64 checks its signature before the player can read anything.
-    const std::string arguments[] = {"--force", "--sign", "-", "--timestamp=none", text(staged)};
+    const std::string arguments[] = {"--force", "--sign", "-", "--timestamp=none",
+                                     pathToUtf8(staged)};
     auto signer = host::ChildProcess::spawn("/usr/bin/codesign", arguments);
     if (!signer)
         return Error("dsp.sign", "cannot start /usr/bin/codesign", "/folder",
@@ -145,7 +189,7 @@ inline Result<std::int64_t> writeBundle(const fs::path& module, const fs::path& 
             if (restore) {
                 temporary.preserve = true;
                 return Error("dsp.path", "cannot publish export or restore its previous bundle",
-                             "/folder", "recover the previous export from " + text(previous));
+                             "/folder", "recover the previous export from " + pathToUtf8(previous));
             }
         }
         return publishError;
@@ -153,4 +197,55 @@ inline Result<std::int64_t> writeBundle(const fs::path& module, const fs::path& 
     return bytes;
 }
 #endif
+
+Result<Exported> writeClap(const fs::path& player, const std::string& id, const fs::path& folder,
+                           const std::string& name, const std::string& script,
+                           const std::string& source) {
+    auto binary = moduleFile(player);
+    if (!binary) return std::move(binary).error();
+    auto module = readTextFile(*binary);
+    if (!module) return std::move(module).error();
+    // An export of an export starts again from the player, which keeps
+    // its mark in its file.
+    const std::string_view original = scriptc::exportPlayer(*module);
+    if (original.find(scriptc::kPlayerMark) == std::string_view::npos)
+        return Error("dsp.player",
+                     id + " belongs to " + pathToUtf8(player) + ", which is not the script player",
+                     "/script", "give the script an id no other plugin has");
+#if defined(__APPLE__)
+    std::error_code ignored;
+    const bool fromExport =
+        fs::exists(player / "Contents/Resources" / scriptc::kExportResource, ignored);
+#else
+    const bool fromExport = original.size() != module->size();
+#endif
+    auto notices = playerNotices(player, fromExport);
+    if (!notices)
+        return Error("dsp.notices", "cannot read the licenses for " + pathToUtf8(player), "/script",
+                     "restore the player with its license and notices. "
+                     "An existing export needs its -NOTICES.txt file");
+
+    const std::string payload = json::writeCompact(json::Value::object(
+        {{"schema", std::string(scriptc::kExportSchema)}, {"name", script}, {"source", source}}));
+    Exported out;
+    out.file = folder / pathFromUtf8(fileName(name, script) + ".clap");
+#if defined(__APPLE__)
+    auto written = writeBundle(player, out.file, payload);
+    if (!written) return std::move(written).error();
+    out.bytes = *written;
+#else
+    std::string bytes(original);
+    bytes += scriptc::exportTrailer(payload);
+    SUPPLE_TRY(writeFileAtomic(out.file, bytes));
+    std::error_code ec;
+    fs::permissions(out.file,
+                    fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec,
+                    fs::perm_options::add, ec);
+    out.bytes = static_cast<std::int64_t>(bytes.size());
+#endif
+    out.notices = folder / fs::path(out.file.stem()).concat("-NOTICES.txt");
+    SUPPLE_TRY(writeFileAtomic(out.notices, *notices));
+    return out;
+}
+
 }  // namespace supple::dsp_commands::binary_export

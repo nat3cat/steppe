@@ -19,9 +19,10 @@
 #include <string>
 
 #include "../../commands/src/artifact_name.h"
-#include "../../commands/src/dsp_export_platform.h"
+#include "../../commands/src/clap_export.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
+#include "supple/host/bridge.h"
 #include "supple/sandbox/commands.h"
 
 using namespace supple;
@@ -719,8 +720,7 @@ TEST_CASE("dsp.export makes a plugin that plays its version of the script, and n
     json::Value first = exportTo(library, output);
     CHECK(first["path"].asString() == utf8(plugin));
     CHECK(first["id"].asString() == "com.example.boost");
-    CHECK(fs::canonical(dsp_commands::binary_export::path(first["player"].asString())) ==
-          fs::canonical(player));
+    CHECK(fs::canonical(pathFromUtf8(first["player"].asString())) == fs::canonical(player));
 #if defined(__APPLE__)
     CHECK(fs::is_directory(plugin));
     CHECK(fs::is_regular_file(plugin / "Contents/Resources/supple-script.json"));
@@ -753,6 +753,7 @@ TEST_CASE("dsp.export makes a plugin that plays its version of the script, and n
     input.fill(0.25f);
     const float* inputs[] = {input.data(), input.data()};
     float* outputs[] = {left.data(), right.data()};
+    host::setBridgeExecutable(BRIDGE_PATH);
     for (bool isolated : {false, true}) {
         auto instance = requireValue(host::Instance::create(listed.front(), {}, isolated));
         REQUIRE(instance->activate(48000, 64, 64));
@@ -775,8 +776,8 @@ TEST_CASE("dsp.export makes a plugin that plays its version of the script, and n
     // An export exported again starts from the player, with the new script.
     write(anywhere, "boost", boost(12));
     json::Value second = exportTo(anywhere, root.path / "again");
-    CHECK(fs::canonical(dsp_commands::binary_export::path(second["player"].asString())) ==
-          fs::canonical(dsp_commands::binary_export::path(first["path"].asString())));
+    CHECK(fs::canonical(pathFromUtf8(second["player"].asString())) ==
+          fs::canonical(pathFromUtf8(first["path"].asString())));
 #if !defined(__APPLE__)
     CHECK(second["bytes"].asInt() == first["bytes"].asInt() + 1);  // "12" for "6"
 #endif
@@ -942,7 +943,7 @@ TEST_CASE("plugin-file export defaults to the script's export folder") {
     REQUIRE(result);
     CHECK((*result)["format"].asString() == "clap");
 #if !defined(__linux__)
-    CHECK(fs::equivalent(dsp_commands::binary_export::path((*result)["path"].asString()),
+    CHECK(fs::equivalent(pathFromUtf8((*result)["path"].asString()),
                          h.host->session().scriptDir() / "native-export/export/Native.clap"));
 #else
     CHECK((*result)["path"].asString() ==

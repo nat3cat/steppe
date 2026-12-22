@@ -1,58 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// DSP scripts (ADR-0032), shared by the engine and the sandbox: the commands
-// that write, edit, check, read and list the scripts the script player turns into
-// plugins. A script is <library>/<name>/<name>.cpp; once
-// it compiles, plugin.list shows it under its own id and it is loaded, set
-// and saved like any other plugin. Live instances follow edits by themselves.
-#pragma once
-
+// dsp.write, dsp.edit, dsp.check, dsp.get and dsp.list. Instances that play a script follow its
+// edits by themselves.
 #include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "dsp_commands.h"
+#include "script_store.h"
 #include "supple/base/files.h"
-#include "supple/cmd/bus.h"
-#include "supple/commands/dsp.h"
-#include "supple/script_compiler.hpp"
-#include "supple/script_program.hpp"
 
 namespace supple::dsp_commands {
-namespace detail {
-namespace fs = std::filesystem;
-
-// The longest script: the player reads no more.
-inline constexpr std::size_t kMaxScriptBytes = std::size_t(1) << 20;
-
-inline json::Value j(std::string_view text) { return json::parse(text).value(); }
-
-struct Diagnostic {
-    std::string severity, code, message, hint;
-    std::int64_t line = 0, column = 0;
-};
-struct ParamEntry {
-    std::string key, name, kind;
-    std::optional<std::string> unit;
-    double min = 0.0, max = 0.0, def = 0.0;
-    std::vector<std::string> choices;
-    bool meter = false;
-};
-struct FileEntry {
-    std::string key, name, kind;
-    std::optional<std::string> description;
-};
-struct PluginSummary {
-    std::string id, name, kind;
-    std::vector<ParamEntry> params;
-    std::optional<std::vector<FileEntry>> files;
-};
-struct Compiled {
-    bool ok = false;
-    std::vector<Diagnostic> diagnostics;
-    std::optional<PluginSummary> plugin;
-};
+namespace {
+using namespace detail;
 
 struct WriteArgs {
     std::string name, source;
@@ -89,149 +52,6 @@ struct ListResult {
     std::vector<ListEntry> scripts;
 };
 
-inline const char* kindName(scriptc::ParamModel::Kind k) {
-    using K = scriptc::ParamModel::Kind;
-    switch (k) {
-        case K::Integer:
-            return "integer";
-        case K::Choice:
-            return "choice";
-        case K::Toggle:
-            return "toggle";
-        default:
-            return "continuous";
-    }
-}
-
-inline Compiled compile(const std::string& source) {
-    const scriptc::Result r = scriptc::compile(source);
-    Compiled out;
-    out.ok = r.program != nullptr;
-    for (const scriptc::Message& m : r.diagnostics)
-        out.diagnostics.push_back(
-            {m.error ? "error" : "warning", m.code, m.message, m.hint, m.line, m.column});
-    if (r.program) {
-        PluginSummary p{
-            r.program->info().id,
-            r.program->info().name,
-            r.program->kind() == scriptc::PluginKind::Instrument ? "instrument" : "effect",
-            {},
-            {}};
-        for (const scriptc::ParamModel& m : r.program->params()) {
-            ParamEntry e{m.key, m.name, kindName(m.kind), {},      m.min,
-                         m.max, m.def,  m.choices,        m.output};
-            if (const auto unit = m.unitName(); !unit.empty()) e.unit = unit;
-            p.params.push_back(std::move(e));
-        }
-        for (const scriptc::FileModel& m : r.program->files()) {
-            FileEntry e{m.key,
-                        m.name,
-                        m.kind == scriptc::FileModel::Kind::Impulse ? "impulse" : "audio",
-                        {}};
-            if (!m.description.empty()) e.description = m.description;
-            if (!p.files) p.files.emplace();
-            p.files->push_back(std::move(e));
-        }
-        out.plugin = std::move(p);
-    }
-    return out;
-}
-
-inline Status validName(const std::string& name, const std::string& path) {
-    const bool ok =
-        !name.empty() && name.size() <= 64 && name[0] >= 'a' && name[0] <= 'z' &&
-        std::all_of(name.begin(), name.end(), [](char c) {
-            return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
-        });
-    if (!ok)
-        return Error("dsp.name", "'" + name + "' is not a script name", path,
-                     "use 1-64 lower-case letters, digits, '_' or '-', starting with a letter: "
-                     "\"tilt_eq\"");
-    return {};
-}
-
-fs::path scriptPath(const Host& a, const std::string& name) {
-    return a.scriptDir / name / (name + ".cpp");
-}
-
-std::vector<std::string> scriptNames(const fs::path& folder) {
-    std::vector<std::string> names;
-    std::error_code ec;
-    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
-        auto name = it->path().filename().string();
-        if (fs::is_regular_file(it->path() / (name + ".cpp"), ec)) names.push_back(std::move(name));
-    }
-    std::sort(names.begin(), names.end());
-    return names;
-}
-
-Result<std::string> readScript(const Host& a, const std::string& name, const std::string& path) {
-    SUPPLE_TRY(validName(name, path));
-    const fs::path file = scriptPath(a, name);
-    std::error_code ec;
-    if (!fs::is_regular_file(file, ec)) {
-        std::string known;
-        for (const auto& n : scriptNames(a.scriptDir)) known += (known.empty() ? "" : ", ") + n;
-        return Error("dsp.unknown", "no script '" + name + "' in " + a.scriptDir.string(), path,
-                     known.empty() ? "write one with dsp.write" : "the library has: " + known);
-    }
-    return readTextFile(file, kMaxScriptBytes);
-}
-
-// The library's other scripts whose plugin has `id`, by name. The player
-// offers one plugin per ID (the first it finds), so a name among them may
-// not be the code that plays.
-std::vector<std::string> scriptsWithId(const Host& a, const std::string& id,
-                                       const std::string& except) {
-    std::vector<std::string> out;
-    for (const auto& name : scriptNames(a.scriptDir)) {
-        if (name == except) continue;
-        auto text = readTextFile(scriptPath(a, name), kMaxScriptBytes);
-        if (!text) continue;
-        const scriptc::Result r = scriptc::compile(*text);
-        if (r.program && r.program->info().id == id) out.push_back(name);
-    }
-    return out;
-}
-
-// An error when another script in the library has the plugin ID `id`.
-Status uniqueId(const Host& a, const std::string& id, const std::string& name,
-                const std::string& path) {
-    const std::vector<std::string> others = scriptsWithId(a, id, name);
-    if (others.empty()) return {};
-    std::string list;
-    for (const auto& n : others) list += (list.empty() ? "" : ", ") + n;
-    return Error("dsp.id_taken",
-                 "the script " + list + " already has the id " + id +
-                     ", and the player plays one plugin per id",
-                 path, "give Info.id a value no other script in the library has");
-}
-
-Result<host::PluginInfo> scriptPlugin(const Host& s, const std::string& id, const char* hint) {
-    if (auto info = s.findPlugin(id)) return info;
-    (void)s.rescan();  // A script may have been written since the last scan.
-    if (auto info = s.findPlugin(id)) return info;
-    return Error("dsp.not_listed", "no plugin has the id " + id, "/script", hint);
-}
-
-Result<host::PluginInfo> resolvePlugin(const Host& s, const std::optional<std::string>& plugin,
-                                       const std::optional<std::string>& script, const char* hint) {
-    if (plugin) {
-        auto info = s.findPlugin(*plugin);
-        if (!info) return std::move(info).error().at("/plugin");
-        return info;
-    }
-    auto text = readScript(s, *script, "/script");
-    if (!text) return std::move(text).error();
-    auto compiled = compile(*text);
-    if (!compiled.plugin)
-        return Error("dsp.compile", "the script does not compile", "/script",
-                     "dsp.check {name: \"" + *script + "\"} gives its diagnostics");
-    const auto& id = compiled.plugin->id;
-    SUPPLE_TRY(uniqueId(s, id, *script, "/script"));
-    return scriptPlugin(s, id, hint);
-}
-
 // Saves `source` as the library's script `name` and compiles it: what
 // dsp.write and dsp.edit return. `path` is the argument the source came from.
 Result<WriteResult> saveScript(const Host& owner, const std::string& name,
@@ -260,7 +80,7 @@ Result<WriteResult> saveScript(const Host& owner, const std::string& name,
     return out;
 }
 
-inline schema::Schema<Diagnostic> diagnosticSchema() {
+schema::Schema<Diagnostic> diagnosticSchema() {
     return schema::object<Diagnostic>("dsp_diagnostic")
         .field("severity", &Diagnostic::severity, schema::string().doc("error or warning"))
         .field("code", &Diagnostic::code, schema::string().doc("script.<area>.<what>"))
@@ -271,7 +91,7 @@ inline schema::Schema<Diagnostic> diagnosticSchema() {
         .build();
 }
 
-inline schema::Schema<PluginSummary> pluginSchema() {
+schema::Schema<PluginSummary> pluginSchema() {
     auto param = schema::object<ParamEntry>("dsp_param")
                      .field("key", &ParamEntry::key, schema::string().doc("the patch key"))
                      .field("name", &ParamEntry::name)
@@ -306,7 +126,7 @@ inline schema::Schema<PluginSummary> pluginSchema() {
         .build();
 }
 
-inline schema::Schema<WriteResult> writeResultSchema() {
+schema::Schema<WriteResult> writeResultSchema() {
     return schema::object<WriteResult>("dsp_write_result")
         .field("name", &WriteResult::name)
         .field("path", &WriteResult::path)
@@ -318,11 +138,9 @@ inline schema::Schema<WriteResult> writeResultSchema() {
                                      "path)"))
         .build();
 }
-
-}  // namespace detail
+}  // namespace
 
 void registerScripts(cmd::Registry& registry, Access app, cmd::Exposure exposure) {
-    using namespace detail;
     using cmd::Command;
     using cmd::Context;
     using cmd::Kind;

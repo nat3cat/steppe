@@ -6,6 +6,8 @@
 #include <string>
 #include <string_view>
 
+#include "supple/base/hash.h"
+
 namespace supple::dsp_commands {
 inline std::string artifactId(std::string_view id) {
     std::string readable;
@@ -15,9 +17,7 @@ inline std::string artifactId(std::string_view id) {
         for (const char c : id.substr(id.size() - 16))
             reserved &= (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
     bool altered = id.size() > 64 || reserved;
-    std::uint64_t hash = 14695981039346656037ull;  // FNV-1a, stable across platforms
     for (const unsigned char c : id) {
-        hash = (hash ^ c) * 1099511628211ull;
         const bool safe = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
                           (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
         altered |= !safe;
@@ -29,6 +29,7 @@ inline std::string artifactId(std::string_view id) {
     }
     if (altered) {
         readable += '-';
+        const std::uint64_t hash = fnv1a(id);
         constexpr char hex[] = "0123456789abcdef";
         for (int shift = 60; shift >= 0; shift -= 4) readable += hex[(hash >> shift) & 15];
     }

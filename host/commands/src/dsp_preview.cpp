@@ -1,30 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// dsp.preview, a plugin's editor as a picture (ADR-0032 §8), shared by the
-// engine and the sandbox: a fresh instance, set by a patch, plays a test
-// signal (or notes) while its editor is watched, so meters and the
-// script's own displays show what played; then the editor takes the
-// pointer actions given (clicks, drags, turns of the wheel), is drawn
-// without a window (com.suppleaudio.editor-picture/1) and saved as a PNG for
-// an agent to look at, with what the actions edited as a merge patch.
-#pragma once
-
+// dsp.preview, a plug-in's editor as a picture (ADR-0032 §8): a fresh instance, set by a patch,
+// plays a test signal while its editor is watched, so that meters and the script's own displays
+// show what played. The editor then takes the pointer actions given and is drawn without a window,
+// with what they edited as a merge patch.
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "artifact_name.h"
-#include "dsp_test.h"
+#include "dsp_commands.h"
+#include "fresh_instance.h"
+#include "script_store.h"
 #include "supple/base/files.h"
+#include "supple/clap/editor_picture.h"
 #include "supple/json/merge.h"
 #include "supple/png/encode.h"
+#include "test_signals.h"
 
 namespace supple::dsp_commands {
-
-namespace preview {
+namespace {
+using namespace test;
+namespace fs = std::filesystem;
 
 // What the pointer does before the picture, in the editor's design units.
 enum class Action { Move, Press, Release, Click, DoubleClick, Drag, Wheel };
@@ -58,8 +59,7 @@ struct PreviewResult {
 
 // The steps as a mouse would make them: a click is a move there, a press
 // and a release; a drag, a press, moves in eight steps, and a release.
-inline std::vector<clap_supple_pointer_input_t> pointerInput(
-    const std::vector<PointerStep>& steps) {
+std::vector<clap_supple_pointer_input_t> pointerInput(const std::vector<PointerStep>& steps) {
     std::vector<clap_supple_pointer_input_t> out;
     for (const PointerStep& s : steps) {
         const std::uint32_t keys = (s.shift ? std::uint32_t{CLAP_SUPPLE_POINTER_SHIFT} : 0u) |
@@ -103,11 +103,134 @@ inline std::vector<clap_supple_pointer_input_t> pointerInput(
     return out;
 }
 
-}  // namespace preview
+Status checkSteps(const std::vector<PointerStep>& steps) {
+    if (steps.size() > kMaxSteps)
+        return Error(
+            "dsp.pointer",
+            std::to_string(steps.size()) + " pointer steps; at most " + std::to_string(kMaxSteps),
+            "/pointer", "split the actions over more than one call");
+    for (std::size_t i = 0; i < steps.size(); ++i)
+        if (steps[i].action == Action::Drag && !(steps[i].toX && steps[i].toY))
+            return Error("dsp.pointer", "a drag needs where it ends",
+                         "/pointer/" + std::to_string(i),
+                         "give to_x and to_y: the drag goes from (x, y) to there");
+    return {};
+}
+
+Status playThrough(host::Instance& instance, Signal signal, const PreviewArgs& a,
+                   const sandbox::RenderSettings& settings, std::vector<std::string>& log) {
+    if (a.seconds <= 0.0 && signal != Signal::File) return {};
+    const double rate = settings.sampleRate;
+    sandbox::RenderRequest request;
+    audio::AudioData input;
+    if (instance.audioInputChannels() == 0) {
+        request.events = noteEvents(signal, rate, a.seconds);
+        request.lengthSamples = static_cast<std::int64_t>(std::llround(a.seconds * rate));
+    } else {
+        if (signal == Signal::File) {
+            auto loaded = fileSignal(*a.audioFile, rate, log);
+            if (!loaded) return std::move(loaded).error();
+            input = std::move(*loaded);
+        } else {
+            input = stimulus(signal, rate, a.seconds, a.levelDb, a.frequencyHz);
+        }
+        request.input = &input;
+    }
+    host::Instance* chain[] = {&instance};
+    auto r = sandbox::render(chain, settings, request);
+    if (!r) return std::move(r).error();
+    log.insert(log.end(), r->log.begin(), r->log.end());
+    return {};
+}
+
+// An empty document when the plug-in has none.
+json::Value patchOf(host::Instance& instance) {
+    auto none = json::Value::object();
+    if (!instance.info().semantic) return none;
+    auto text = instance.getPatch(false);
+    if (!text) return none;
+    auto parsed = json::parse(*text);
+    return parsed ? std::move(*parsed) : none;
+}
+
+Status savePicture(const fs::path& file, const host::Instance::Picture& picture) {
+    if (picture.width > 16384 || picture.height > 16384)
+        return Error("io.png", "the picture exceeds the preview size limit", {},
+                     "reduce the preview scale");
+    const auto bytes = png::encode(picture.width, picture.height, picture.rgba);
+    if (bytes.empty())
+        return Error("io.png", "the picture could not be encoded", {},
+                     "check the editor dimensions and pixels");
+    if (auto written = writeFileAtomic(file, bytes); !written)
+        return Error("io.write", written.error().message, {}, written.error().hint);
+    return {};
+}
+
+// What drawing without a window needs here.
+const char* rendererHint() {
+#if defined(__APPLE__)
+    return "drawing without a window needs an editor build and an available Metal device";
+#elif defined(_WIN32)
+    return "drawing without a window needs an editor build and an OpenGL driver with "
+           "framebuffer objects; Windows' GDI Generic driver is insufficient";
+#else
+    return "drawing without a window needs an editor build and EGL (Mesa's libEGL), "
+           "with or without a GPU";
+#endif
+}
+
+Result<PreviewResult> draw(const Host& s, const PreviewArgs& a) {
+    if (a.plugin.has_value() == a.script.has_value())
+        return Error("dsp.args", "give exactly one of plugin and script", "",
+                     "plugin is an id from plugin.list; script is a name from dsp.list");
+    const char* const which = a.plugin ? "/plugin" : "/script";
+    const auto steps = a.pointer.value_or(std::vector<PointerStep>{});
+    SUPPLE_TRY(checkSteps(steps));
+    auto info = detail::resolvePlugin(
+        s, a.plugin, a.script, "the script player must be on the plugin path (--plugin-path)");
+    if (!info) return std::move(info).error();
+    auto made = freshInstance(s, *info, a.patch);
+    if (!made) return std::move(made).error();
+    host::Instance& instance = **made;
+    if (!instance.drawsEditor())
+        return Error("dsp.no_picture", info->name + " cannot draw its editor without a window",
+                     which,
+                     "scripts can, through the script player; other plugins need "
+                     "com.suppleaudio.editor-picture/1");
+    const bool instrument = instance.audioInputChannels() == 0;
+    const Signal signal = a.signal.value_or(instrument    ? Signal::Notes
+                                            : a.audioFile ? Signal::File
+                                                          : Signal::Sine);
+    SUPPLE_TRY(checkPlayable(signal, instrument, info->name, a.audioFile.has_value(), "/signal"));
+
+    PreviewResult out;
+    out.plugin = info->id;
+    SUPPLE_TRY(instance.watchEditor(true));
+    SUPPLE_TRY(playThrough(instance, signal, a, s.settings, out.log));
+    const json::Value before = steps.empty() ? json::Value() : patchOf(instance);
+    auto picture = instance.drawEditor(a.scale, pointerInput(steps));
+    (void)instance.watchEditor(false);
+    if (!picture) return Error("dsp.no_picture", picture.error().message, which, rendererHint());
+    if (!steps.empty())
+        if (auto edits = json::createMergePatch(before, patchOf(instance)))
+            out.edits = std::move(*edits);
+    for (auto& line : instance.takeLog()) {
+        if (line.find("loop budget") != std::string::npos ||
+            line.find("outside an array") != std::string::npos)
+            out.problems.push_back(line);
+        out.log.push_back(info->name + ": " + line);
+    }
+    const fs::path file = s.outputDir / ("dsp-preview-" + artifactId(info->id) + ".png");
+    SUPPLE_TRY(savePicture(file, *picture));
+    out.path = file.string();
+    out.width = picture->width;
+    out.height = picture->height;
+    return out;
+}
+}  // namespace
 
 void registerDspPreview(cmd::Registry& registry, Access app, cmd::Exposure exposure) {
     using namespace test;
-    using namespace preview;
     using cmd::Command;
     using cmd::Context;
     using cmd::Kind;
@@ -166,15 +289,7 @@ void registerDspPreview(cmd::Registry& registry, Access app, cmd::Exposure expos
                  .field("plugin", &PreviewArgs::plugin, schema::string().minLength(1))
                  .field("script", &PreviewArgs::script, schema::string().minLength(1))
                  .field("patch", &PreviewArgs::patch)
-                 .field("signal", &PreviewArgs::signal,
-                        schema::enumeration<Signal>({{Signal::Sine, "sine"},
-                                                     {Signal::Sweep, "sweep"},
-                                                     {Signal::Impulse, "impulse"},
-                                                     {Signal::Noise, "noise"},
-                                                     {Signal::Silence, "silence"},
-                                                     {Signal::Notes, "notes"},
-                                                     {Signal::Note, "note"},
-                                                     {Signal::File, "file"}}))
+                 .field("signal", &PreviewArgs::signal, signalSchema())
                  .field("audio_file", &PreviewArgs::audioFile,
                         schema::string().minLength(1).doc(
                             "the absolute path of a WAV, FLAC or MP3 (10 minutes at most) the file "
@@ -232,133 +347,7 @@ void registerDspPreview(cmd::Registry& registry, Access app, cmd::Exposure expos
                                      "log":"<any>"})"),
                        "dsp_player_editor"}};
     }
-    c.run = [app](const PreviewArgs& a, Context& ctx) -> Result<PreviewResult> {
-        const auto s = app(ctx);
-        if (a.plugin.has_value() == a.script.has_value())
-            return Error("dsp.args", "give exactly one of plugin and script", "",
-                         "plugin is an id from plugin.list; script is a name from dsp.list");
-        const std::vector<PointerStep> steps = a.pointer.value_or(std::vector<PointerStep>{});
-        if (steps.size() > kMaxSteps)
-            return Error("dsp.pointer",
-                         std::to_string(steps.size()) + " pointer steps; at most " +
-                             std::to_string(kMaxSteps),
-                         "/pointer", "split the actions over more than one call");
-        for (std::size_t i = 0; i < steps.size(); ++i)
-            if (steps[i].action == Action::Drag && !(steps[i].toX && steps[i].toY))
-                return Error("dsp.pointer", "a drag needs where it ends",
-                             "/pointer/" + std::to_string(i),
-                             "give to_x and to_y: the drag goes from (x, y) to there");
-        auto info = detail::resolvePlugin(
-            s, a.plugin, a.script, "the script player must be on the plugin path (--plugin-path)");
-        if (!info) return std::move(info).error();
-        auto created = host::Instance::create(*info, s.identity);
-        if (!created) return std::move(created).error();
-        host::Instance& instance = **created;
-        if (!instance.drawsEditor())
-            return Error("dsp.no_picture", info->name + " cannot draw its editor without a window",
-                         a.plugin ? "/plugin" : "/script",
-                         "scripts can, through the script player; other plugins need "
-                         "com.suppleaudio.editor-picture/1");
-        const bool instrument = instance.audioInputChannels() == 0;
-        const Signal sig = a.signal.value_or(instrument    ? Signal::Notes
-                                             : a.audioFile ? Signal::File
-                                                           : Signal::Sine);
-        if (sig != Signal::Silence && forInstruments(sig) != instrument)
-            return Error("dsp.signal",
-                         info->name +
-                             (instrument ? " is an instrument: it plays notes, not "
-                                         : " takes audio, not ") +
-                             signalName(sig),
-                         "/signal",
-                         instrument ? "use notes, note or silence"
-                                    : "use sine, sweep, impulse, noise, silence or file");
-        if (sig == Signal::File && !a.audioFile)
-            return Error("dsp.file", "the file signal plays audio_file, which is not given",
-                         "/audio_file", "give audio_file a WAV, FLAC or MP3 to play");
-        if (a.patch) {
-            if (!instance.info().semantic)
-                return Error("dsp.not_semantic", info->name + " takes no patch", "/patch",
-                             "set it by plugin.load and param.set instead");
-            auto applied = instance.setPatch(json::writeCompact(*a.patch), CLAP_SUPPLE_SET_MERGE);
-            if (!applied) return patchError(std::move(applied).error());
-        }
-
-        PreviewResult out;
-        out.plugin = info->id;
-        SUPPLE_TRY(instance.watchEditor(true));
-        if (a.seconds > 0.0 || sig == Signal::File) {
-            const sandbox::RenderSettings settings = s.settings;
-            audio::AudioData input;
-            if (sig == Signal::File) {
-                auto loaded = fileSignal(*a.audioFile, settings.sampleRate, out.log);
-                if (!loaded) return std::move(loaded).error();
-                input = std::move(*loaded);
-            } else if (!instrument) {
-                input = stimulus(sig, settings.sampleRate, a.seconds, a.levelDb, a.frequencyHz);
-            }
-            sandbox::RenderRequest request;
-            if (instrument) {
-                request.events = noteEvents(sig, settings.sampleRate, a.seconds);
-                request.lengthSamples =
-                    static_cast<std::int64_t>(std::llround(a.seconds * settings.sampleRate));
-            } else {
-                request.input = &input;
-            }
-            host::Instance* chain[] = {&instance};
-            auto r = sandbox::render(chain, settings, request);
-            if (!r) return std::move(r).error();
-            out.log.insert(out.log.end(), r->log.begin(), r->log.end());
-        }
-        // What the pointer edits: the patch before and after.
-        auto patchNow = [&]() -> json::Value {
-            if (steps.empty() || !instance.info().semantic) return json::Value::object();
-            auto text = instance.getPatch(false);
-            if (!text) return json::Value::object();
-            auto parsed = json::parse(*text);
-            return parsed ? std::move(*parsed) : json::Value::object();
-        };
-        const json::Value before = patchNow();
-        const std::vector<clap_supple_pointer_input_t> input = pointerInput(steps);
-        auto picture = instance.drawEditor(a.scale, input);
-        (void)instance.watchEditor(false);
-        if (!picture)
-            return Error(
-                "dsp.no_picture", picture.error().message, a.plugin ? "/plugin" : "/script",
-#if defined(__APPLE__)
-                "drawing without a window needs an editor build and an available Metal device"
-#elif defined(_WIN32)
-                "drawing without a window needs an editor build and an OpenGL driver with "
-                "framebuffer objects; Windows' GDI Generic driver is insufficient"
-#else
-                "drawing without a window needs an editor build and EGL (Mesa's libEGL), "
-                "with or without a GPU"
-#endif
-            );
-        if (!steps.empty())
-            if (auto edits = json::createMergePatch(before, patchNow()))
-                out.edits = std::move(*edits);
-        for (auto& line : instance.takeLog()) {
-            if (line.find("loop budget") != std::string::npos ||
-                line.find("outside an array") != std::string::npos)
-                out.problems.push_back(line);
-            out.log.push_back(info->name + ": " + line);
-        }
-        const std::filesystem::path file =
-            s.outputDir / ("dsp-preview-" + artifactId(info->id) + ".png");
-        if (picture->width > 16384 || picture->height > 16384)
-            return Error("io.png", "the picture exceeds the preview size limit", {},
-                         "reduce the preview scale");
-        const auto bytes = png::encode(picture->width, picture->height, picture->rgba);
-        if (bytes.empty())
-            return Error("io.png", "the picture could not be encoded", {},
-                         "check the editor dimensions and pixels");
-        if (auto written = writeFileAtomic(file, bytes); !written)
-            return Error("io.write", written.error().message, {}, written.error().hint);
-        out.path = file.string();
-        out.width = picture->width;
-        out.height = picture->height;
-        return out;
-    };
+    c.run = [app](const PreviewArgs& a, Context& ctx) { return draw(app(ctx), a); };
     registry.add(std::move(c));
 }
 

@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "supple/commands/dsp.h"
+
+namespace supple::dsp_commands {
+namespace {
+// The line, from 1, that holds byte `at` of `text`.
+std::int64_t lineAt(const std::string& text, std::size_t at) {
+    return 1 + std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(at), '\n');
+}
+
+// A few characters of `text` from `at`, line breaks and tabs shown.
+std::string excerpt(const std::string& text, std::size_t at) {
+    std::string out;
+    for (std::size_t i = at; i < text.size() && i < at + 24; ++i)
+        out += text[i] == '\n'   ? "\\n"
+               : text[i] == '\r' ? "\\r"
+               : text[i] == '\t' ? "\\t"
+                                 : std::string(1, text[i]);
+    return out;
+}
+
+}  // namespace
+
+// The edits in turn, each old text found exactly once in the script as the ones before it left it;
+// errors carry `code` and name `getter`, the command that shows the text as it stands.
+Result<std::string> applyEdits(std::string text, const std::vector<Replacement>& edits,
+                               const std::string& code, const std::string& getter) {
+    // Plain line ends as Windows ones, where the script has those.
+    auto crlf = [](const std::string& from) {
+        std::string out;
+        for (std::size_t i = 0; i < from.size(); ++i) {
+            if (from[i] == '\n' && (i == 0 || from[i - 1] != '\r')) out += '\r';
+            out += from[i];
+        }
+        return out;
+    };
+    for (std::size_t k = 0; k < edits.size(); ++k) {
+        std::string old = edits[k].before, replacement = edits[k].after;
+        // A script saved with Windows line ends, edited with text copied
+        // without them (as a caller usually has it).
+        if (text.find(old) == std::string::npos && old.find('\n') != std::string::npos &&
+            old.find('\r') == std::string::npos && text.find("\r\n") != std::string::npos) {
+            old = crlf(old);
+            replacement = crlf(replacement);
+        }
+        const std::string path = "/edits/" + std::to_string(k) + "/old";
+        const std::string which = "edit " + std::to_string(k) + "'s old text";
+        const std::size_t at = text.find(old);
+        if (at == std::string::npos) {
+            // The longest start of it that the script has, to say where it
+            // parts, when that start is in one place.
+            std::size_t lo = 0, hi = old.size();
+            while (lo < hi) {
+                const std::size_t mid = (lo + hi + 1) / 2;
+                if (text.find(old.data(), 0, mid) != std::string::npos)
+                    lo = mid;
+                else
+                    hi = mid - 1;
+            }
+            std::string message = which + " is not in the script";
+            const std::size_t from = lo > 0 ? text.find(old.data(), 0, lo) : std::string::npos;
+            if (from != std::string::npos &&
+                text.find(old.data(), from + 1, lo) == std::string::npos) {
+                message += ": its first " + std::to_string(lo) + " characters are, at line " +
+                           std::to_string(lineAt(text, from)) + ", where the script goes on \"" +
+                           excerpt(text, from + lo) + "\" and old with \"" + excerpt(old, lo) +
+                           "\"";
+            }
+            return Error(code, message, path,
+                         getter +
+                             " gives the script as it stands; copy old from it exactly, "
+                             "spaces and line breaks included");
+        }
+        if (text.find(old, at + 1) != std::string::npos) {
+            std::string lines;
+            std::size_t count = 0;
+            for (std::size_t p = at; p != std::string::npos; p = text.find(old, p + 1))
+                if (++count <= 5)
+                    lines += (lines.empty() ? "" : ", ") + std::to_string(lineAt(text, p));
+            return Error(code,
+                         which + " is in the script " + std::to_string(count) +
+                             " times (at lines " + lines + (count > 5 ? ", ..." : "") + ")",
+                         path, "give old more of the text around the place, so it is in one place");
+        }
+        text.replace(at, old.size(), replacement);
+    }
+    return text;
+}
+
+}  // namespace supple::dsp_commands
