@@ -3,13 +3,16 @@
 supple_add_library(model
   SOURCES
     src/audio_warp.cpp
+    src/automation.cpp
     src/comp.cpp
     src/context.cpp
     src/follow.cpp
     src/freeze.cpp
     src/groups.cpp
     src/heal.cpp
+    src/ids.cpp
     src/item_edits.cpp
+    src/item_time.cpp
     src/launcher.cpp
     src/migration.cpp
     src/music_recipe.cpp
@@ -20,7 +23,10 @@ supple_add_library(model
     src/render_settings.cpp
     src/schemas.cpp
     src/session.cpp
+    src/session_check.cpp
+    src/session_diff.cpp
     src/session_edits.cpp
+    src/session_queries.cpp
     src/strips.cpp
     src/take_copy.cpp
     src/take_owner.cpp
