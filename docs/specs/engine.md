@@ -5772,8 +5772,7 @@ state is zero, the default converter can skip the FFTs. It still advances
 overlap normalization and the portable SplitMix64 phase sequence. Seeking
 or resetting clears this history. Streaming supports `reset`, `seek` and
 `process` only. Whole-file variants retain their existing schedule and seed.
-See [ADR-0119](../decisions/0119-streaming-stretch.md) for the skip conditions
-and [THIRD_PARTY.md](../../THIRD_PARTY.md) for the patches.
+See [THIRD_PARTY.md](../../THIRD_PARTY.md) for the patches.
 
 `test_playrate_dsp.cpp` compares spread and reference output bit for bit
 after compensating for `D`, including through silence, very quiet signals,

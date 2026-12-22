@@ -98,7 +98,7 @@ The boolean `process` wrapper returns true for `Ok` and `Late`. Lost bridge
 output is silent at the host boundary and marks the output event sink
 `lost`. The host reports the outcome to the caller. The live engine can
 quarantine a single instance and substitute compensated dry audio, as
-specified in [ADR-0112](../decisions/0112-per-stage-process-fault-containment.md).
+described in [ADR-0013](../decisions/0013-plugin-isolation.md).
 A failed processor leaves other instances in its bridge running.
 
 `ParamInfo::flags` uses CLAP parameter bits for both formats. In particular,
@@ -1135,7 +1135,6 @@ interpreter copy the same layout ranges. The stock catalog generates typed
 assignments from the same analysis. Classes, modules, editable source
 exports and handwritten native adapters without a copy routine keep the
 full copy, as do scripts with no eligible split. See
-[ADR-0113](../decisions/0113-shared-player-and-script-reset.md),
 `script-compiler.tests` and `plugin.player.processor`.
 
 `ScriptProcessor::loadFile`

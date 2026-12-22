@@ -5,7 +5,7 @@ builds on:
 ADR-0005 (SDL3 windows, GL3 + NanoVG, own retained toolkit, performance
 gates), ADR-0039 (native windowing, scaling and keys), ADR-0007 (command bus), ADR-0008 (versions, branches, undo),
 ADR-0019 (typed strips), ADR-0030 (main-thread notifications/deadlines),
-[ADR-0158](../decisions/0158-appearance.md) (workspace designs),
+[ADR-0158](../decisions/0158-workspace-designs.md) (workspace designs),
 and `ARCHITECTURE.md` §3 (threads, event delivery) and §10.
 
 Goal: a complete track can be produced in Steppe without falling back to
@@ -632,7 +632,7 @@ of 480 units and above. Go to start, play/stop, record, loop, punch,
 metronome, count-in and follow precede one display containing bars,
 elapsed time, time signature and tempo. The display is centred on the
 window where space permits. At narrower widths it stays between the keys
-and playrate without splitting the four fields ([ADR-0159](../decisions/0159-transport-bar.md)).
+and playrate without splitting the four fields.
 Below 570 units only the rate readout folds under its dial.
 The readout reserves space for all four decimal places at any width.
 At 730 units the horizontal stereo master meter appears. At 948 units
@@ -854,7 +854,7 @@ only on its channels, arm on its channels and masters); a fader or pan drag move
 the same amount from where it started (clamped). A click is one undo step, a drag is
 one. A control on a track outside the selection acts on that track alone.
 
-**Buss groups** ([ADR-0160](../decisions/0160-buss-groups.md)). Walk the
+**Buss groups.** Walk the
 stored child order under each master, indenting members beneath their buss.
 Dragging an empty part of a row reorders siblings, including busses with their
 subtrees. The marker shows the insertion point. Escape cancels and a no-op
@@ -5344,9 +5344,8 @@ least one audio system, or is listed as the message alone (`backend.config`,
 
 ## 7. Visual identity
 
-[ADR-0158](../decisions/0158-appearance.md) defines four built-in designs.
-[ADR-0159](../decisions/0159-transport-bar.md) keeps one transport bar in
-every design. Four rising mint blades on graphite identify the
+[ADR-0158](../decisions/0158-workspace-designs.md) defines four built-in designs
+and one transport bar in every design. Four rising mint blades on graphite identify the
 desktop icon. `tools/gui/mockups.py` builds a project over MCP and runs the
 native application offscreen to show the same work in each design.
 To reproduce the four live mix previews linked from the manual, build the dev preset and

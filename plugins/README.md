@@ -49,7 +49,7 @@ symbols and strict floating-point behavior.
 `dsp.export` and a typed audio reset routine. The compiler embeds
 `<supple/sampler.h>` for Coppice and Pollard. The four-character state tag
 comes from the script ID, so patches transfer between native and player
-builds. See [ADR-0113](../docs/decisions/0113-shared-player-and-script-reset.md).
+builds. See [ADR-0011](../docs/decisions/0011-stock-plugins-from-template.md).
 
 Maintain `plugins/template/` here. Keep it self-contained for `dsp.export`
 source builds, tested by `plugin.export.source`. The export kit bundles the

@@ -10,7 +10,7 @@ import unittest
 
 import check
 
-INDEX = "| [0003](0003-toolchain.md) | Toolchain |\n\n## Retired numbers\n\n| ADR | Now in |\n|---|---|\n| 0001 | here |\n"
+INDEX = "| [0003](0003-toolchain.md) | Toolchain |\n\n## Retired numbers\n\n| ADR | Now in |\n|---|---|\n| 0001, 0002 | here |\n"
 SPEC = "# Spec: mixer\n\n## 1. Strips\n\n### 1.2 Pan law\n\n## Same\n\n## Same\n"
 REFERENCE = "## `track.add@1`\n\n## `track.set@1`\n"
 
@@ -24,7 +24,7 @@ class DocsCheck(unittest.TestCase):
             "docs/decisions/README.md": INDEX,
             "docs/decisions/0003-toolchain.md": "# Toolchain\n",
             "skill/generated/engine/track.md": REFERENCE,
-            "host/mixer.cpp": "// docs/specs/mixer.md#1-strips, mixer.md §1.2 and ADR-0001\n",
+            "host/mixer.cpp": "// docs/specs/mixer.md#1-strips, mixer.md §1.2, ADR-0001 and ADR-0002\n",
             **files,
         }
         with tempfile.TemporaryDirectory() as folder:

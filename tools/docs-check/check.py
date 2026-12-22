@@ -38,8 +38,8 @@ DOTTED = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$")
 MCP_METHODS = {"tools/list", "tools/call"}
 # Documents and files of the plug-in framework, which name paths in the products made with it.
 FRAMEWORK = ("plugins/template/", "plugins/suite/export/")
-# Decision records written before this check, which still name files and commands of their time.
-UNCHECKED = ("docs/decisions/0", "docs/decisions/1")
+# The music decisions still name files and commands of their time.
+UNCHECKED = tuple(f"docs/decisions/{number:04d}-" for number in range(121, 158))
 
 
 def blank(match):
@@ -142,7 +142,8 @@ def check_decisions(tree, errors):
         return
     listing, _, retired_text = tree.text[index].partition("\n## Retired numbers")
     records = {m.group(1): f for f in tree.files if (m := re.fullmatch(r"docs/decisions/(\d{4})-[\w-]+\.md", f))}
-    retired = set(re.findall(r"^\|\s*(\d{4})\s*\|", retired_text, re.MULTILINE))
+    retired = {number for row in re.findall(r"^\|([\d, ]+)\|", retired_text, re.MULTILINE)
+               for number in re.findall(r"\d{4}", row)}
     for number, record in sorted(records.items()):
         if f"({record.rsplit('/', 1)[-1]})" not in listing:
             errors.append(f"{index}: does not list {record}")

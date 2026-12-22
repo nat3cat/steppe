@@ -1,7 +1,7 @@
 # ADR-0155. Let generated delay memory skip the reset clear
 
 **Status** Accepted for development on 2026-12-17. Amends
-[ADR-0113](0113-shared-player-and-script-reset.md) for one internal type.
+[ADR-0113](0011-stock-plugins-from-template.md) for one internal type.
 Contracts: [sandbox](../specs/sandbox.md) (reset image),
 [music-delay](../specs/music-delay.md) (live pools), `supple/script.h`.
 

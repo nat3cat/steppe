@@ -3,8 +3,9 @@
 **Status:** DSP and editor complete. Implemented: the synthesis engine,
 its fit and closed-loop calibration, ten factory patches, the plugin's
 scaffolding (phase 2A) and the drawn, playable kit editor (§4, phase 2B).
-Drumlin was a drum machine until 2026-12-08; ADR-0108 records the
-replacement and what it means for sessions saved before it.
+Up to 0.7.3 Drumlin was a drum machine. The kit kept its name, identifiers
+and note keys, so old parts still play; saved pad settings are refused
+(`params.unknown_key`), and the plugin has to be added again.
 **Plugin:** `plugins/drumlin`, CLAP id `com.suppleaudio.drumlin`,
 instrument, 32 hit slots playing into 18 persistent pieces. A DSP script
 compiled natively (ADR-0047), `plugins/drumlin/script/drumlin.cpp`. State
