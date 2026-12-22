@@ -450,7 +450,7 @@ void admitSynthesis(lua_State* L, std::size_t frames, std::size_t size, std::siz
 
 // buffer.istft(count, hop, fn [, length]): frame k comes from fn(k) and is
 // added as soon as it arrives, so only the result and one frame need to be
-// alive. Long freezes and stretches no longer keep a list of every frame.
+// alive. A long freeze or stretch keeps no list of its frames.
 int istftStream(lua_State* L) {
     arity(L, 3, 4, "use buffer.istft(count, hop, function(k) return frame end [, length])");
     const auto frames =

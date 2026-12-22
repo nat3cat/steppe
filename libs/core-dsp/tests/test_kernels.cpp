@@ -62,7 +62,7 @@ double frameworkHermite(double xm1, double x0, double x1, double x2, double t) {
 }
 }  // namespace
 
-TEST_CASE("kernel windows and Bessel match their former private copies bit for bit") {
+TEST_CASE("kernel windows and Bessel match their reference forms bit for bit") {
     for (double x : {0.0, 1e-13, 0.25, 0.5, 1.0, 3.7, -2.25, 15.5, 31.0})
         CHECK(kernel::sinc(x) == oldSinc(x));
     for (double x : {0.0, 0.5, 4.3, 8.6, 10.5, 11.0, 20.0})

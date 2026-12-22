@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Supple Audio
 // Launches around a trajectory change: one queued across an
 // envelope edit, one switching just before a change of preserve pitch, and
-// one in a later loop cycle when preserve pitch is turned on. Split from
-// test_clip_player_rate_trajectory.cpp to keep each entry well inside its
-// limit under ThreadSanitizer.
+// one in a later loop cycle when preserve pitch is turned on. Its own
+// entry, apart from test_clip_player_rate_trajectory.cpp, to stay well
+// inside the limit under ThreadSanitizer.
 #include "launcher/clip_player_support.h"
 
 using namespace supple;

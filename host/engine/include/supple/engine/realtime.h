@@ -409,8 +409,8 @@ class Engine {
     // second end replaces it. A relocation (a seek, a stop, a loop change)
     // ends a capture that has run any frames, ending or not; one that has
     // not starts again where the transport goes. Under a master playrate it
-    // runs on the song's count, through rate edits (S3 B), and while the
-    // pitch is kept, over launched audio too.
+    // runs on the song's count, through rate edits, and while the pitch is
+    // kept, over launched audio too.
     Status captureLaunches(bool on, std::optional<model::LaunchQuantize> quantize = std::nullopt);
     // Main thread: the running capture, else the last one; none before the
     // first. Collects the executors' acknowledgements first.

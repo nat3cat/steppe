@@ -580,9 +580,9 @@ TEST_CASE("launcher: a refused take's words name the launch its refusal met") {
 }
 
 TEST_CASE("launcher: a take whose commit was undone is declined: a click arms over it") {
-    // Q1 (co-director): the undone take is not committed again, not shown
-    // kept; a click arms, and the take stays the app's (redo restores it)
-    // until the new capture hears a frame, which the status line says once.
+    // The undone take is not committed again, not shown kept; a click arms,
+    // and the take stays the app's (redo restores it) until the new capture
+    // hears a frame, which the status line says once.
     LauncherFixture f;
     f.song();
     gui::CaptureControl capture(*f.app, *f.dispatcher);

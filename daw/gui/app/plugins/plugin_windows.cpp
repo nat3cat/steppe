@@ -428,8 +428,8 @@ void PluginWindows::closeAll() {
 
 bool PluginWindows::handle(const SDL_Event& e) {
     // Every event of an editor window is consumed here: the plug-in gets its
-    // input from X11 directly, and the app's UI must not see it (a drag in an
-    // editor moved the edit cursor, a click opened what was under it).
+    // input from X11 directly, and the app's UI must not see it, or a drag in
+    // an editor moves the edit cursor and a click opens what is under it.
     SDL_Window* target = SDL_GetWindowFromEvent(&e);
     if (!target) return false;
     for (std::size_t i = 0; i < editors_.size(); ++i) {

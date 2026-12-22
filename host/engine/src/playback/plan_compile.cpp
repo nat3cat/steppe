@@ -504,7 +504,7 @@ void compileEdges(Plan& p, const Session& s, const std::map<Id, std::size_t>& in
 }
 
 // Modulation routes, in route id order. Every route is an edge, enabled or
-// not (amendment M-l).
+// not.
 void compileModulations(Plan& p, const Session& s, const std::map<Id, std::size_t>& index) {
     for (const auto& e : s.modulations) {
         const model::Modulation& m = *e.value;

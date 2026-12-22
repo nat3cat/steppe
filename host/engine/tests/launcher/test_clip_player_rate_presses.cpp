@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Supple Audio
 // Presses during an audio launch's warm-up under a pitch-keeping master
 // playrate: each lands after the warm-up's switch and plays as the offline
-// replay. Split from test_clip_player_rate_stretch.cpp, which ran 573 s under
-// ThreadSanitizer at -j 2 with them.
+// replay. Its own entry, apart from test_clip_player_rate_stretch.cpp:
+// together they come close to the limit under ThreadSanitizer.
 #include "launcher/clip_player_support.h"
 
 using namespace supple;

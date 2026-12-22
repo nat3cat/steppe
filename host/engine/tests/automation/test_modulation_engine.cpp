@@ -586,7 +586,7 @@ model::Session latentPair(model::Isolation isolation) {
                            [&](model::Track& tr) { tr.chain.insert(tr.chain.begin(), latent); });
     t.modify<model::FxInstance>(emit.gain, [&](model::FxInstance& f) { f.isolation = isolation; });
     modulate(t, emit.modOut, latent, "gain", -0.1);
-    // And B's volume and pan, interpolated between grid points (M-i).
+    // And B's volume and pan, interpolated between grid points.
     modulate(t, emit.modOut, emit.b, "volume", -9.0);
     modulate(t, emit.modOut, emit.b, "pan", 40.0);
     return commit(t);
@@ -722,8 +722,8 @@ TEST_CASE("modulation: from a seek and over loop wraps, both executors play it a
 
 TEST_CASE("modulation: a target handed to the live executor mid-play keeps its offsets" *
           doctest::description("rt")) {
-    // Arming B makes it live (M-f): its plug-ins and the rack that modulates
-    // them move to the callback, carrying the memo and held values.
+    // Arming B makes it live: its plug-ins and the rack that modulates them
+    // move to the callback, carrying the memo and held values.
     const model::Session s = latentPair(model::Isolation::InProcess);
     model::EditTxn t(s, 3);
     const Id b = s.tracks.find(kMaster)->children.at(1);
@@ -1603,10 +1603,9 @@ TEST_CASE("modulation through an envelope: the events fall on the grid whatever 
 TEST_CASE(
     "modulation through an envelope: across a plan swap the lane holds its sum while the "
     "rack is elsewhere") {
-    // M-f: while another executor still owns the source rack's modules, a
-    // lane holds its last sum, as Mod Outs and the PARAM_MOD memo do. The
-    // sum comes with the plan swap; a fresh one would send its envelope's
-    // base alone.
+    // While another executor still owns the source rack's modules, a lane
+    // holds its last sum, as Mod Outs and the PARAM_MOD memo do. The sum comes
+    // with the plan swap; a fresh one would send its envelope's base alone.
     const model::Session s = throughEnvelope("beat_phase", 0.2);
     InstancePool pool = makePool();
     MediaCache media;
@@ -1648,10 +1647,10 @@ TEST_CASE(
 
 TEST_CASE("modulation through an envelope: a target handed to the live executor keeps its sum" *
           doctest::description("rt")) {
-    // Arming B moves it, and the rack that modulates it, to the callback
-    // (M-f). While the rack's modules are still the renderer's, the lane
-    // holds its last sum, carried with the plan, as the PARAM_MOD memo
-    // does; it never falls back to its envelope's base.
+    // Arming B moves it, and the rack that modulates it, to the callback.
+    // While the rack's modules are still the renderer's, the lane holds its
+    // last sum, carried with the plan, as the PARAM_MOD memo does; it never
+    // falls back to its envelope's base.
     const model::Session s = throughEnvelope("beat_phase", 0.2);
     model::EditTxn t(s, 3);
     const Id b = s.tracks.find(kMaster)->children.at(1);

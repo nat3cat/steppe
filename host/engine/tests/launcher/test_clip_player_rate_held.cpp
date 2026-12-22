@@ -2,9 +2,8 @@
 // Copyright (c) 2026 Supple Audio
 // A held track's audio items under a master playrate (ADR-0097): while a
 // launched clip holds a track, its items' stretch converters keep converting,
-// on a pitch-keeping plan and through a switch to tape's crossfade. Split
-// from test_clip_player_rate.cpp so each entry stays well under its limit
-// under ThreadSanitizer (candidate batch-c's run-all).
+// on a pitch-keeping plan and through a switch to tape's crossfade. Its own
+// entry, to stay well under the limit under ThreadSanitizer.
 #include "launcher/clip_player_support.h"
 
 using namespace supple;
@@ -97,11 +96,11 @@ TEST_CASE("after a switch to tape a held track's items come back through the cro
     // items read the old stretch converters (RateClipState::previous) until
     // the switch and through its crossfade. A clip holds tr_2 over the swap
     // and returns to the arrangement at bar 3; the edit's loads step over
-    // the frames where its switch lands just before the return (a skipped
-    // old converter then refused the jump: process errors from the return
-    // on, at 9984 and 10112 frames before bar 3 in the callback executor
-    // and 10240 in the anticipative one when it was found; the steps reach
-    // some 770 frames past those either way, should placement move them).
+    // the frames where its switch lands just before the return (an old
+    // converter that is skipped there refuses the jump: process errors from
+    // the return on, about 10,000 frames before bar 3 in the callback executor
+    // and 10240 in the anticipative one; the steps reach some 770 frames past
+    // those either way, should placement move them).
     Project p;
     twoTracks(p);
     p.run("scene.add", "{}");  // sc_2

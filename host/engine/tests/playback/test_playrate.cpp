@@ -1105,8 +1105,7 @@ TEST_CASE("master playrate edits: inserting multi-second latent FX preserves pla
                             [&](auto& track) { track.chain.push_back(id); });
                     session = insert.commit().value();
                     REQUIRE(engine.load(session));
-                    // The old engine used to reject this insertion in the callback
-                    // executor; both executors must now adopt it automatically.
+                    // Both executors must adopt this insertion by themselves.
                     run(static_cast<int>(latency / 128) + 100);
                     CHECK(engine.transport().playing);
                     CHECK(engine.transport().seconds > before);

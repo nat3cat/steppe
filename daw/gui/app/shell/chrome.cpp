@@ -278,9 +278,8 @@ std::set<std::string, std::less<>> ChromeLayout::defaultIds() { return defaults(
 namespace {
 
 // Defaults that came after layouts began saving what they knew: a file
-// without "known" is taken to know every default but these. ui.rack came
-// into View and the toolbar together; the toolbar no longer has it, so such
-// a file gains it in View only.
+// without "known" is taken to know every default but these. The toolbar has
+// no ui.rack by default, so such a file gains it in View only.
 const std::set<std::string, std::less<>>& addedSinceKnown() {
     static const std::set<std::string, std::less<>> ids = {"ui.rack",
                                                            "ui.theme",

@@ -48,11 +48,12 @@ struct SafeLoadRig {
     bool stock = false, bridgeable = true, listed = true;
     bool second = false;  // a second suspect plug-in in the same listing
     int checks = 0;
-    json::Value lastArgs;                       // what the last check asked about
-    std::function<void()> afterCheck;           // runs once the check has read the file
-    std::string failFor;                        // a plug-in id whose override the engine refuses
-    std::map<std::string, std::string> modes;   // the mode each plug-in was last set to
-    std::string canaryId = "com.acme.canary";   // the suspect plug-in's id (a real one for F4)
+    json::Value lastArgs;                      // what the last check asked about
+    std::function<void()> afterCheck;          // runs once the check has read the file
+    std::string failFor;                       // a plug-in id whose override the engine refuses
+    std::map<std::string, std::string> modes;  // the mode each plug-in was last set to
+    std::string canaryId =
+        "com.acme.canary";  // the suspect plug-in's id (a real one in the tests of the real engine)
     std::vector<std::function<void()>> posted;  // the app's later passes (FileActions' post)
     // project.plugins answers as the engine does: an override's mode (it
     // holds until the app quits), and no suspect once its reports are
@@ -396,10 +397,10 @@ TEST_CASE("safe-load: nothing reaches the engine until the open happens") {
     }
 }
 
-TEST_CASE("safe-load: the app reads plugin.override's changed from the real dispatcher (F4)") {
-    // F1's undo rests on the field `changed` of the engine's answer; a rename on either side
-    // would make every override read as a change (the safe default) and the fix return silently.
-    // The default override, wired to the real command, must say false for a mode already held.
+TEST_CASE("safe-load: the app reads plugin.override's changed from the real dispatcher") {
+    // Undo's restore rests on the field `changed` of the engine's answer; a rename on either
+    // side would make every override read as a change (the safe default) without a sound. The
+    // default override, wired to the real command, must say false for a mode already held.
     App a(1000, 640, gui::Platform::Driver::Offscreen);
     REQUIRE(a.ok);
     gui::SafeLoad load(*a.root, *a.commands, a.dir / "diagnostics");
@@ -419,11 +420,11 @@ TEST_CASE("safe-load: the app reads plugin.override's changed from the real disp
     CHECK_FALSE(say("normal"));
 }
 
-TEST_CASE("safe-load: a refused second open leaves the override in the real engine (F4)") {
-    // The reviewer's sequence through the real dispatcher: a remembered choice is applied by the
-    // first open, the second open is refused, and `plugin.overrides` still lists the plug-in.
-    // A reader of plugin.override that stopped finding `changed` would read the second open's
-    // override as a change and set the plug-in back to normal.
+TEST_CASE("safe-load: a refused second open leaves the override in the real engine") {
+    // Through the real dispatcher: a remembered choice is applied by the first open, the second
+    // open is refused, and `plugin.overrides` still lists the plug-in. A reader of
+    // plugin.override that stopped finding `changed` would read the second open's override as a
+    // change and set the plug-in back to normal.
     SafeLoadRig r;
     auto listed = requireValue(r.a.dispatcher->execute({"plugin.list", json::Value::object(), {}}));
     std::string id;

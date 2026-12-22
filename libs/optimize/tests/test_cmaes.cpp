@@ -152,7 +152,7 @@ TEST_CASE("nonfinite losses stagnate without counting as improvements") {
     CHECK(std::isinf(result.bestLoss));
 }
 
-TEST_CASE("R15 singleton population is clamped to two deterministically") {
+TEST_CASE("singleton population is clamped to two deterministically") {
     Options one = unbounded(40, -1);
     one.lambda = 1;
     one.seed = 123;

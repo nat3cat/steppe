@@ -484,7 +484,7 @@ TEST_CASE("a sidechain key reaches CLAP and VST3 plug-ins, in process and isolat
 
 TEST_CASE("a plugin found in two places resolves to the first on the search path") {
     // The same id in an explicit path and in ~/.clap (an older install): the
-    // explicit one must win however the paths sort (they used to sort by name).
+    // explicit one must win however the paths sort.
     namespace fs = std::filesystem;
     const fs::path base =
         fs::temp_directory_path() / ("supple-shadow-" + std::to_string(::getpid()));

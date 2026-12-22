@@ -670,8 +670,8 @@ TEST_CASE("every edit command a saved branch may replay has been audited") {
 }
 
 TEST_CASE("a recording committed on a branch reaches main through a replayed merge") {
-    // Out of scope of item A, found then: a recording's commit logged no
-    // step, so a merge that replays the branch dropped the takes.
+    // A recording's commit logs a step: without one, a merge that replays the
+    // branch drops the takes.
     Project p;
     EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);

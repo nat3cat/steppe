@@ -544,7 +544,7 @@ TEST_CASE("a pass over a whole comp joins the pieces: flat across the old seams"
             std::max(seam ? around : elsewhere, double(std::fabs(out[n])));
     }
     CHECK(elsewhere > 0.1);
-    CHECK(around <= elsewhere * 1.001);  // no 3 dB swell where the pieces used to meet
+    CHECK(around <= elsewhere * 1.001);  // no 3 dB swell where the pieces meet
 }
 
 TEST_CASE("a refused commit leaves the session editable and the project as it was") {

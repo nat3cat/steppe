@@ -481,8 +481,7 @@ TEST_CASE("inspector: one item's Timebase, and Written in while its take has a c
     REQUIRE(timebase);
     CHECK(timebase->text() == "Timebase");
     CHECK_FALSE(f.inView("inspector.row.written_in"));  // no context: no row
-    // The take given a context in D minor through a save and an open (no
-    // command sets one before X4d).
+    // The take given a context in D minor through a save and an open.
     const auto itemId = model::Id::parse(item);
     REQUIRE(itemId);
     const std::string take = f.app->head().items.find(*itemId)->activeTake->str();

@@ -524,9 +524,9 @@ TEST_CASE("pending hit detection does not overwrite newer manual candidates") {
         }
     } release{mutex, wake, released};
     auto job = h.run("take.hits.detect", R"({"takes":["tk_1"]})");
-    // execute() flushes posted work before returning: a worker that finished
-    // by then had its result applied before the manual edit below (seen on
-    // macOS CI). Hold it until that flush has passed, as the test above does.
+    // execute() flushes posted work before returning: a worker that has
+    // finished by then has its result applied before the manual edit below.
+    // Hold it until that flush has passed, as the test above does.
     {
         std::unique_lock lock(mutex);
         wake.wait(lock, [&] { return entered; });

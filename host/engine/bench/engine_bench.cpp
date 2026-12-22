@@ -140,9 +140,9 @@ SchedSnapshot schedSnapshot(bool reset = false) {
 
 // The interval's real-time threads (and the busiest others) with their deltas.
 // `intervalMs` bounds the schedstat waits: no wait in the interval is longer.
-// A thread reset while it waited for a CPU has been seen to report about the
-// uptime (its wait start cleared, it seems); such a thread's waits are null
-// and flagged `wait_stale`.
+// A thread reset while it waited for a CPU can report about the uptime (its
+// wait start cleared, it seems); such a thread's waits are null and flagged
+// `wait_stale`.
 json::Value schedDelta(const SchedSnapshot& before, const SchedSnapshot& after, double intervalMs) {
     auto threads = json::Value::array();
     for (const auto& [id, t] : after) {

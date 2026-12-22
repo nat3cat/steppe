@@ -371,15 +371,14 @@ TEST_CASE("a bridge that faults as the host lets go is its own end, not the host
 
 #if !defined(_WIN32)
 // A bridge the host lets go of that is still there once the wait for its end has run out is
-// ended by the host, and its status is read: the kill's. Before, the wait running out left the
-// end as "the host's, status 0", so a bridge that was dying of a fault all along (its dump
-// outlasting the wait) read as the host's end too. The state of dying in a dump cannot be held
-// by a test (nothing here makes a dump take longer than a wait), so the case that is held is the
-// one beside it: a bridge that cannot end by itself, stopped with SIGSTOP, so that it outlasts
-// any wait. Whatever the wait, the host ends it, and the end says how (the host's, with the
-// kill's status); the rule that a fault's status wins over a kill's is classifyBridgeEnd's, by
-// the first case of this file. Windows has no counterpart (no stop here that cannot be
-// answered); the shared code is the same.
+// ended by the host, and its status is read: the kill's. Without that status, a bridge that was
+// dying of a fault all along (its dump outlasting the wait) would read as the host's end too.
+// The state of dying in a dump cannot be held by a test (nothing here makes a dump take longer
+// than a wait), so the case that is held is the one beside it: a bridge that cannot end by
+// itself, stopped with SIGSTOP, so that it outlasts any wait. Whatever the wait, the host ends
+// it, and the end says how (the host's, with the kill's status); the rule that a fault's status
+// wins over a kill's is classifyBridgeEnd's, by the first case of this file. Windows has no
+// counterpart (no stop here that cannot be answered); the shared code is the same.
 TEST_CASE("a bridge still there after the wait is ended by the host, and its status is read") {
     setBridgeExecutable(BRIDGE_PATH);
     setBridgeExitWaitForTests(0);

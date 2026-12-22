@@ -510,7 +510,7 @@ if(SUPPLE_BUILD_TESTS)
   # The variables mean nothing on macOS and Windows. SUPPLE_TEST_TRANSPORT_PATIENT
   # (every platform): the engine waits as long as a test may for a device to
   # act on a transport request, so a starved runner is never a refusal
-  # (realtime.h, transportWaitSeconds; Windows CI 45186989443).
+  # (realtime.h, transportWaitSeconds).
   get_property(gui_tests DIRECTORY PROPERTY TESTS)
   foreach(test ${gui_tests})
     set_property(TEST ${test} APPEND PROPERTY ENVIRONMENT "SUPPLE_TEST_TRANSPORT_PATIENT=1"

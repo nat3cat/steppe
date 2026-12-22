@@ -1206,7 +1206,7 @@ TEST_CASE("claimOwner takes a free instance for exactly one owner") {
     in.setOwner(nullptr);
     // Contended: every round, threads released together race for it. The
     // waits yield: a busy spin starves the threads it waits for on a loaded
-    // machine with fewer cores than threads (it timed out on Windows CI).
+    // machine with fewer cores than threads.
     constexpr int kThreads = 4, kRounds = 2000;
     std::array<char, kThreads> tokens{};
     for (int round = 0; round < kRounds; ++round) {

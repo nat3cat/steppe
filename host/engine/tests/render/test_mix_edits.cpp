@@ -517,8 +517,8 @@ TEST_CASE("a latch pass holds what it writes without compiling, until the pass e
 }
 
 TEST_CASE("automation a pass wrote on a branch reaches main through a replayed merge") {
-    // Out of scope of item A, found then: the pass's writes logged no step,
-    // so a merge that replays the branch dropped them.
+    // The pass's writes log a step: without one, a merge that replays the
+    // branch drops them.
     WriteHost h("latch");
     h.run("transport.pause");
     REQUIRE(h.app->history().store().createBranch("agent/claude/ride", "main"));
@@ -1030,7 +1030,7 @@ TEST_CASE(
     // stream; in between all three would be silent, which neither session
     // is. So while the first is still ahead of what the callback played, the
     // second compiles, and the two switch together as two compiled reloads
-    // do. That holds after the renderer has taken the first, too (gap 8).
+    // do. That holds after the renderer has taken the first, too.
     const Wet w = wetSession();
     const Mix& m = w.m;
     auto edit = [](const model::Session& s, auto change) {

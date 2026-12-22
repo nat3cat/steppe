@@ -3,9 +3,9 @@
 // Launched audio under a pitch-keeping master playrate: the stretch
 // converter's warm-up before a switch, cold starts, the readers' carry and
 // placement around a warm-up (a capture over them:
-// test_launch_capture_stretch.cpp). Its own ctest entry, split from
-// test_clip_player_rate.cpp, which ran past 600 s under ThreadSanitizer with
-// them; the presses during a warm-up are in
+// test_launch_capture_stretch.cpp). Its own entry, apart from
+// test_clip_player_rate.cpp: together they pass the limit under
+// ThreadSanitizer. The presses during a warm-up are in
 // test_clip_player_rate_presses.cpp.
 #include <supple/test/result.h>
 #include "engine_test_access.h"

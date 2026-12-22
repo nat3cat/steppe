@@ -76,7 +76,7 @@ bool sameFrom(const std::vector<float>& a, const std::vector<float>& b, std::int
 TEST_CASE("a launched clip follows the project's key and chords as placement lays it") {
     // Launched on bar 2 for two bars, cl_1 plays a pass in C minor and one in
     // E minor; laid on bars 2 and 3 by item.add {clip}, placement maps the
-    // same notes (X2). The renders agree past the switch's fade.
+    // same notes. The renders agree past the switch's fade.
     for (const char* follow : {"key", "chords"}) {
         CAPTURE(follow);
         Project p;

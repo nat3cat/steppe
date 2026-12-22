@@ -172,38 +172,38 @@ if (SUPPLE_BUILD_PLUGIN)
         endif()
     endforeach()
 
-    # The patches (Pins.cmake lists them; vst3-surround, vst3-midi-out,
-    # auv2-restart and auv2-parameter-queue were fixed upstream in 0.18.0):
-    # - vst3-all-points: clap-wrapper 0.18.0 keeps only the last VST3
+    # The patches (Pins.cmake lists them), each against what 0.18.0 does:
+    # - vst3-all-points: the wrapper keeps only the last VST3
     #   automation point in each parameter queue, so a host's sample-accurate
     #   automation arrives once per block.
     # - vst3-timer-floor: register_timer() clamps every request to 30 ms,
     #   capping a VST3 editor at 33 fps however fast it asked to run.
-    # - vst3-self-handle: on Linux the wrapper reopened its own module and
-    #   kept the handle, pinning it against the host's dlclose and then
+    # - vst3-self-handle: on Linux the wrapper reopens its own module and
+    #   keeps the handle, pinning it against the host's dlclose and then
     #   unmapping it from inside its own static destructors at exit; and it
-    #   looked up clap_entry with a null handle, which searches the whole
+    #   looks up clap_entry with a null handle, which searches the whole
     #   process and can find another plugin's.
     # - vst3-tail-on-main: a tail change (CLAP calls it on the audio thread)
-    #   still called the host's IComponentHandler synchronously on that thread;
-    #   it now goes from the idle loop on the UI thread.
-    # - vst3-note-capacity: the notes a host left sounding were kept in a
-    #   vector reserved for 32 that grew on the audio thread; it now holds
-    #   1024, made at activation, and recycles a slot when full. Polyphonic
-    #   pressure for a note it does not know is dropped, not sent half-made.
+    #   calls the host's IComponentHandler synchronously on that thread;
+    #   patched, it goes from the idle loop on the UI thread.
+    # - vst3-note-capacity: the notes a host leaves sounding are kept in a
+    #   vector reserved for 32 that grows on the audio thread; patched, it
+    #   holds 1024, made at activation, and recycles a slot when full.
+    #   Polyphonic pressure for a note it does not know is dropped, not sent
+    #   half-made.
     # - vst3-linux-exit: join the idle thread even when the host leaves an
     #   activated module loaded until process exit and skips ModuleExit.
-    # - auv2-state-errors: a state the plugin refused to save or load was
+    # - auv2-state-errors: a state the plugin refuses to save or load is
     #   reported to the host as saved or restored.
-    # - auv2-bypass-sync: upstream 0.18.0 now syncs the native BypassEffect
-    #   property with the bypass parameter, but left _bypassParamID and
-    #   _isBypassed non-atomic, cleared _bypassParamID mid-rescan, and
-    #   hardcoded the midpoint to 0.5; the patch makes them atomic, settles
-    #   the ID at the end of setupParameters, and uses 0.5*(min+max).
+    # - auv2-bypass-sync: the wrapper syncs the native BypassEffect property
+    #   with the bypass parameter, but leaves _bypassParamID and _isBypassed
+    #   non-atomic, clears _bypassParamID mid-rescan, and hardcodes the
+    #   midpoint to 0.5; the patch makes them atomic, settles the ID at the
+    #   end of setupParameters, and uses 0.5*(min+max).
     # - auv2-rescan-race: every state load rescans the parameters, and the
-    #   rescan rewrote each parameter's info, which SetParameter reads
-    #   unlocked; now only when it changed. GetParameterList takes the
-    #   tree's lock. (au-parameter-race, under tsan, found both.)
+    #   rescan rewrites each parameter's info, which SetParameter reads
+    #   unlocked; patched, only when it changed. GetParameterList takes the
+    #   tree's lock. (au-parameter-race tests both under tsan.)
     # - auv2-notify-on-main: v0.18.0 holds _mainThreadMutex across AUBase
     #   property dispatch while RestoreState, preset_loaded, param_rescan,
     #   latency_changed and tail_changed invoke PropertyChanged /
@@ -224,8 +224,9 @@ if (SUPPLE_BUILD_GUI)
     # modules. NULL selects another module's class; keep creation and cleanup
     # tied to the DLL that registered it, so unloading one cannot strand a
     # window procedure in the other. And on macOS, a drop lands where the
-    # mouse would: pugl passed the window's coordinates through unconverted.
-    # puglRejectOffer, declared everywhere, was only defined for X11.
+    # mouse would: unpatched, pugl passes the window's coordinates through
+    # unconverted, and defines puglRejectOffer, declared everywhere, for X11
+    # only.
     supple_apply_patches(pugl)
     if (SUPPLE_METAL)
         supple_declare(nanovg_metal)

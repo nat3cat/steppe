@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Clips with their own fades captured under a master playrate: the commit and
-// the replay against what played. Split from test_clip_player_rate_commit.cpp
-// so no ctest entry runs much past a minute in dev (the two cases together
-// ran past 600 s under ThreadSanitizer).
+// the replay against what played. Its own entry, apart from
+// test_clip_player_rate_commit.cpp: together they pass the limit under
+// ThreadSanitizer.
 #include "launcher/clip_player_support.h"
 
 using namespace supple;

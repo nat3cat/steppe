@@ -118,7 +118,8 @@ TEST_CASE("a rack knob's rack.param refusal is worded by the argument it is refu
           "The knob's MIDI controller could not be set: its knobs are a plug-in's.");
 }
 
-TEST_CASE("modulation words: each M5 code a command the GUI runs declares has the GUI's words") {
+TEST_CASE(
+    "modulation words: each modulation code a command the GUI runs declares has the GUI's words") {
     // The registry gives each
     // command's declared codes; every one among modulation.limit,
     // modulation.cycle and item.heal_fx on a command the GUI runs has words
@@ -168,8 +169,8 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
     const char* text = "engine text tr_3 it_4";
     const char* hint = "a hint for command callers";
     const model::Session s = f.app->head();
-    // A command not known here keeps its caller's words for every M5 code (a
-    // generic verb worded a send as a take's move).
+    // A command not known here keeps its caller's words for every modulation
+    // code: a generic verb would word a send as a take's move.
     for (const char* code : {"modulation.limit", "modulation.cycle", "item.heal_fx"})
         for (const char* other : {"track.add", "route.remove", "item.merge", "clip.remove"}) {
             INFO(other << " " << code);

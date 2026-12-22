@@ -998,7 +998,7 @@ TEST_CASE("the render dialog: the Preset dropdown shows what Delete preset delet
     f.frame();
     auto* preset = dynamic_cast<ui::Dropdown*>(f.uiRoot().find("render.preset"));
     REQUIRE(preset);
-    // M2: choose A, save B: B is listed and shown.
+    // Choose A, save B: B is listed and shown.
     preset->choose("A");
     f.frame();
     REQUIRE(f.render->savePreset("B"));
@@ -1335,8 +1335,7 @@ TEST_CASE("the render dialog: a looped capture's range ends at the loop's end") 
     f.render->setPlays(gui::RenderDialog::Plays::Capture);
     f.frame();
     // The span in bars, and the time the render runs: the wraps make it
-    // longer than the span, and the line says it looped (co-director's
-    // ruling on render 198).
+    // longer than the span, and the line says it looped.
     const std::string head = "Bars 1.1.000 – 2.1.000, looped · 0:";
     const double ran = static_cast<double>(capture->capture.frames) / 48000;  // about 3 s
     const auto lineSeconds = [&] {

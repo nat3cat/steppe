@@ -207,7 +207,7 @@ TEST_CASE("rack voices: a held note follows its pitch cable per voice, and only 
     // Around 0.2 and 0.8 octaves above C4: about 30 and 46 cycles in 0.1 s.
     CHECK(early == doctest::Approx(261.63 * std::pow(2.0, 0.2) * 0.1).epsilon(0.08));
     CHECK(late == doctest::Approx(261.63 * std::pow(2.0, 0.8) * 0.1).epsilon(0.08));
-    // Off, the key struck at the rise (C4) holds, as it always did.
+    // Off, the key struck at the rise (C4) holds.
     CHECK(std::abs(crossings(legacy, 2400, 7200) - crossings(legacy, 16800, 21600)) <= 1);
     CHECK(crossings(legacy, 16800, 21600) == doctest::Approx(26.2).epsilon(0.08));
     // Sampled on the rack's grid: the host's blocks do not move it.

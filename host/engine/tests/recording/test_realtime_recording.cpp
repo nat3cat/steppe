@@ -607,8 +607,8 @@ TEST_CASE("a long, dense MIDI performance records without overflow (the writer d
     CHECK(t.midi.size() > 4096);
 }
 
-// Linux only for now: it fails the header write by dup2-ing over the recorder's
-// descriptor, found through /proc/self/fd; a portable fault seam is to come.
+// Linux only: it fails the header write by dup2-ing over the recorder's
+// descriptor, found through /proc/self/fd.
 #if defined(__linux__)
 TEST_CASE("recording header errors retain the first error and spare other targets") {
     using Access = detail::RecorderTestAccess;

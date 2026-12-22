@@ -614,7 +614,7 @@ TEST_CASE("profile weighted means stay finite with very large valid weights") {
     CHECK(result.loss == doctest::Approx(2.5));
 }
 
-TEST_CASE("R20 short audible buffers are not summarized as silence") {
+TEST_CASE("short audible buffers are not summarized as silence") {
     Audio audible = sine(440, 0.5, 0.1);
     auto report = run(audible);
     REQUIRE(report.loudness);

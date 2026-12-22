@@ -360,9 +360,9 @@ TEST_CASE("oversized acknowledged bridge output count fails silently without are
         auto* header = new (arena) bridge::Header{};
         // A bridge that lives: adopted with no child, alive() is false and any
         // call the peer answers after one 10 ms wait counts as a dead bridge
-        // ("the plugin bridge exited", not the protocol violation under test;
-        // CI 45303761407). The peer is a scripted one, so a child that only
-        // waits stands for the bridge's process.
+        // ("the plugin bridge exited", not the protocol violation under test). The
+        // peer is a scripted one, so a child that only waits stands for the
+        // bridge's process.
         const pid_t sleeper = ::fork();
         REQUIRE(sleeper >= 0);
         if (sleeper == 0)

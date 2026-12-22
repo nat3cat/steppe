@@ -150,9 +150,9 @@ FedSession fedSession(model::Isolation isolation, const char* file, std::int64_t
 
 }  // namespace
 
-// Execution scopes (topic 5b) are compiled into every plug-in entry. They must not change a
-// sample, must be open whenever plug-in code runs (so a crash inside it is attributable),
-// and must leave nothing behind, in both executors and the offline render.
+// Execution scopes are compiled into every plug-in entry. They must not change a sample,
+// must be open whenever plug-in code runs (so a crash inside it is attributable), and must
+// leave nothing behind, in both executors and the offline render.
 TEST_CASE(
     "execution scopes are open while a plug-in processes and change nothing, in both "
     "executors and offline" *

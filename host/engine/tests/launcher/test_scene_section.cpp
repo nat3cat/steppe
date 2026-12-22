@@ -917,10 +917,10 @@ TEST_CASE(
 TEST_CASE("scene.insert lays a clip take's FX envelope in timeline beats, pass after pass") {
     // cl_1, a four-beat loop,
     // has the gain fixture on its take with an envelope from 0 dB at beat 0
-    // to -24 dB at beat 3, in clip time (C2). Laid at bar 3 for two bars,
-    // the item's copy repeats it each pass from the item's start: the value
-    // at the period held to the boundary, the next pass from its first
-    // point there, and the span's end taking the next pass's start.
+    // to -24 dB at beat 3, in clip time. Laid at bar 3 for two bars, the
+    // item's copy repeats it each pass from the item's start: the value at the
+    // period held to the boundary, the next pass from its first point there,
+    // and the span's end taking the next pass's start.
     Song l;
     l.verseClips();  // cl_1: four beats, loop mode
     const model::Id take = *l.head().clips.find(id("cl_1"))->activeTake;

@@ -551,7 +551,7 @@ struct Engine::Impl {
         // puts back if the deferred edit fails to compile.
         std::shared_ptr<const model::Session> latest_;
         // Main thread: a scalar playrate edit while stopped made the seek
-        // transport.stop prepared stale (it holds the old rate: D2).
+        // transport.stop prepared stale (it holds the old rate).
         bool preparedSeekStale_ = false;
         std::optional<std::shared_ptr<const model::Session>> rateDeferredFrom_;
         // Whether a refused playrate move was pending when the deferral began:

@@ -46,8 +46,8 @@ using gui::test::App;
 using gui::test::ids;
 
 // The engine waits for a device to act on a transport request (1 s, then
-// engine.transport); on a starved runner a healthy dummy device took longer
-// (Windows CI 45186989443), so this binary waits as long as a test may.
+// engine.transport); a healthy dummy device on a starved machine can take
+// longer, so this binary waits as long as a test may.
 namespace {
 [[maybe_unused]] const bool kTransportPatient = [] {
     supple::engine::setTransportWaitSeconds(supple::engine::kPatientTransportSeconds);
@@ -303,7 +303,7 @@ TEST_CASE("the Item menu is built by its source; an older file's item entries ar
     REQUIRE(loaded);
     const gui::ChromeLayout& layout = *loaded;
     CHECK(layout.menus.front().items == std::vector<std::string>{"track.add:buss"});
-    // The Track menu no longer holds a track's own edits (its right-click menu does).
+    // A track's own edits are in its right-click menu, not here.
     CHECK(layout.menus[1].items == std::vector<std::string>{"track.add:channel"});
     gui::Chrome chrome(*a.root, *a.actions, layout, {});
     chrome.setMenuSource("Item", [] { return std::vector<ui::MenuItem>{{"Built", "", [] {}}}; });
@@ -324,7 +324,7 @@ TEST_CASE("a saved layout gains defaults added since, in their place, but not on
     gui::test::ScratchDir scratch("layout");
     const auto& dir = scratch.path;
     // Saved before the rack window: no "known"; Racks appears where the
-    // defaults put it: in View. The toolbar no longer has it by default, so
+    // defaults put it: in View. The toolbar does not have it by default, so
     // the file's own toolbar is kept as it was.
     const auto old = dir / "old.json";
     REQUIRE(writeFileAtomic(old, R"({"schema":"supple.menus/1.0","menus":[{"title":"View",

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // saved_music/ is a collected project written by an earlier build (schema
-// 2.29, commit 66ec7c8ba): takes and a drawing with their programs, four
-// installed voices and a rack voice, one take saved with the
-// limits it needed (recipe.profile), a custom module, a library program and mix.flac, how it
-// sounded. Never save it again with a newer build: it stands for the songs people have.
+// 2.29): takes and a drawing with their programs, four installed voices and a rack voice,
+// one take saved with the limits it needed (recipe.profile), a custom module, a library
+// program and mix.flac, how it sounded. Never save it again with a newer build: it stands
+// for the songs people have.
 #include <doctest/doctest.h>
 #include <supple/audio/audio_file.h>
 #include <supple/base/files.h>

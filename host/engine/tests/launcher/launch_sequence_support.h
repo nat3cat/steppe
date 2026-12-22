@@ -1402,13 +1402,12 @@ inline Sets sets() {
     const t::TestSet set = t::testSet();
     if (set == t::TestSet::Full) return {8, 400, 1200, 200, {9, 10, 11, 12}, 400, 200};
     if (set == t::TestSet::Reduced) {
-        // (The full set took 24 minutes under AddressSanitizer.)
         if (kTsan) return {2, 400, 300, 100, {9, 12}, 400, 100};
         return {2, 200, 150, 100, {9, 12}, 200, 100};
     }
-    // Short: the seeds that caught faults, as long as they ran when they did
-    // (seed 12 at 400 steps, seed 10's repeat at 200), and one Notes seed, a
-    // short long play and a short Notes repeat.
+    // Short: the seeds that reach the rarest orders, for as many steps as
+    // those need (seed 12 at 400, seed 10's repeat at 200), and one Notes
+    // seed, a short long play and a short Notes repeat.
     return {1, 100, 100, 50, {12}, 400, 200};
 }
 

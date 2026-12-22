@@ -78,12 +78,12 @@ struct Stopper {
 
 // Holds a render's watch between killing the bridges and recording that it
 // did, until the render ends the watch: the render has then seen its
-// instance fail and decided, or is about to decide, its outcome. This is
-// the order CI 44135770973 met on Windows by chance (a cancel reported as
-// a failed FX); here it is the order every time.
-// `holds` counts the times the watch was held: if the render's thread saw
-// the request before the watch killed anything, nothing was ordered, and the
-// test says so rather than passing.
+// instance fail and decided, or is about to decide, its outcome. A loaded
+// machine meets this order by chance, and must not report the cancel as a
+// failed FX; here it is the order every time. `holds` counts the times the
+// watch was held: if the render's thread saw the request before the watch
+// killed anything, nothing was ordered, and the test says so rather than
+// passing.
 struct WatchHeldAfterKills {
     std::atomic<bool> finishing{false};
     std::atomic<int> holds{0};

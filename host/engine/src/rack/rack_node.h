@@ -98,7 +98,7 @@ struct RackNode {
     std::vector<std::vector<double>> modValues;
     std::vector<double> modHeld;
     // This block the modules were the other executor's: Mod Outs held their
-    // last values and emitters send nothing (M-f).
+    // last values and emitters send nothing.
     bool modStale = false;
     std::vector<NotesFeed> notes;
     std::vector<NotesOutBinding> notesOut;

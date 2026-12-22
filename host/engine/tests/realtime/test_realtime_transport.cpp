@@ -697,8 +697,8 @@ TEST_CASE("a pause preempted halfway through its write resets each plug-in once,
 
 TEST_CASE("a count-in preempted halfway through its write is taken whole, and a pause ends it" *
           doctest::description("rt")) {
-    // Reading a new count alongside a stale stop used to cancel the
-    // count and start playback immediately.
+    // A new count read alongside a stale stop: it must not cancel the count
+    // and start playback at once.
     constexpr std::uint32_t kBlock = 256;
     constexpr std::int64_t kBar = 96000;
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {

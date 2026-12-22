@@ -4,12 +4,13 @@
 // factory, ModuleExit, dlclose, and confirm the module really left the
 // process; then load it once more and exit with it still mapped.
 //
-// It guards two failures that only show once a host unloads plugins. The
-// wrapper used to hold a second reference to its own image, which pinned the
-// module against dlclose and then unmapped it from inside its own static
-// destructors at process exit. And an exported GNU unique symbol makes glibc
-// mark the module NODELETE, which hides that first failure rather than
-// fixing it -- so this test also fails if the module cannot be unloaded.
+// It guards two failures that only show once a host unloads plugins.
+// Upstream's wrapper holds a second reference to its own image, which pins
+// the module against dlclose and then unmaps it from inside its own static
+// destructors at process exit (vst3-self-handle in cmake/Dependencies.cmake). And an
+// exported GNU unique symbol makes glibc mark the module NODELETE, which
+// hides that first failure rather than fixing it -- so this test also fails
+// if the module cannot be unloaded.
 //
 // The factory is walked through its raw vtable so the probe needs no VST3 SDK:
 // FUnknown is queryInterface/addRef/release, IPluginFactory continues with
@@ -57,7 +58,8 @@ int cycle(const char* path, bool keep) {
     Factory* factory = get();
     if (!factory) return fail("GetPluginFactory returned null");
     auto count = reinterpret_cast<int (*)(Factory*)>(factory->vtable[kCountClasses]);
-    auto info = reinterpret_cast<int (*)(Factory*, int, PClassInfo*)>(factory->vtable[kGetClassInfo]);
+    auto info =
+        reinterpret_cast<int (*)(Factory*, int, PClassInfo*)>(factory->vtable[kGetClassInfo]);
     auto release = reinterpret_cast<unsigned (*)(Factory*)>(factory->vtable[kRelease]);
     if (count(factory) < 1) return fail("the factory lists no classes");
     PClassInfo first{};

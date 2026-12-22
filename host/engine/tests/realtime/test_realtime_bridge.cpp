@@ -151,7 +151,7 @@ TEST_CASE("isolation: the dry signal and its sibling survive a bridge crash" *
 TEST_CASE("live bridged effects play in the callback as in-process ones do") {
     // A bridged effect on a monitored track is processed by the callback (or
     // its live helpers) under the cycle's bridge deadline, with the in-process
-    // output; it used to pass through with a warning.
+    // output.
     host::setBridgeExecutable(BRIDGE_PATH);
     auto monitored = [](model::Isolation isolation, Id& fxId) {
         auto base = monitoring(synthSession(0, "com.suppleaudio.test.gain"));
@@ -240,14 +240,13 @@ TEST_CASE("a bridged start answered after its live deadline is not taken for a r
     // its deadline with the start unanswered. So any later cycle may be late
     // too on a loaded machine. A late block plays the stage's compensated dry
     // (here the input: no latency) and is counted in bridgeLateCycles(),
-    // which bounds them here (CI 44147509934: the third cycle was late).
-    // Until the bridge's answer to the start is seen, the stage passes audio
-    // through and those cycles are not late: on a slow runner the answer came
-    // three cycles after the release (CI 45267253541), which this case once
-    // counted as late. A guard against a bridge that never answers: after the
-    // release, a cycle still awaiting the start's answer sleeps 10 ms, so half
-    // of these outlast the 7 s lifecycle deadline at which the engine fails it
-    // as hung; how fast cycles spin decides nothing.
+    // which bounds them here. Until the bridge's answer to the start is seen,
+    // the stage passes audio through and those cycles are not late: on a slow
+    // machine the answer can come cycles after the release. A guard against a
+    // bridge that never answers: after the release, a cycle still awaiting the
+    // start's answer sleeps 10 ms, so half of these outlast the 7 s lifecycle
+    // deadline at which the engine fails it as hung; how fast cycles spin
+    // decides nothing.
     constexpr int kCycles = 2048;
     auto [pool, media, backend, engine] =
         ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 128, .inputs = 2},
@@ -267,9 +266,9 @@ TEST_CASE("a bridged start answered after its live deadline is not taken for a r
     const auto ramping = [&](int cycle) { return at(cycle) > processed && at(cycle) < 0.5; };
     host::Instance* instance = pool.find(fxId);
     REQUIRE(instance);
-    // The start held over three more cycles, as a slow runner's answer came
-    // (CI 45267253541): each passes audio through and only looks for the
-    // answer, so none is late.
+    // The start held over three more cycles, as a slow machine's answer can
+    // come: each passes audio through and only looks for the answer, so none
+    // is late.
     constexpr int kHeld = 3;
     int cycle = 1, unprocessed = 0, starting = 0, ramped = 0;
     for (; cycle <= kHeld; ++cycle) {
@@ -472,8 +471,7 @@ TEST_CASE("a cycle late before its bridged call is not blamed on the bridge") {
     REQUIRE_FALSE(pool.find(crash)->isolated());
     // Until the gain has started: a start the live deadline passed is
     // answered on a later cycle, and until then no process call is posted,
-    // so nothing could be blamed (Windows CI 45186989443 measured the two
-    // cycles below before it had started).
+    // so nothing could be blamed.
     for (int cycles = 0; !pool.find(gainId)->processing(); ++cycles) {
         REQUIRE_MESSAGE(cycles < kStartRoom, "the gain's start was never answered");
         REQUIRE_FALSE(pool.find(gainId)->failed());
@@ -530,11 +528,10 @@ TEST_CASE("a hung bridged plug-in on a live track fails within the bound; the re
     // The cycles until the hung plug-in had started, and the late cycles by
     // then. Its start is asked in the callback with the live deadline; a
     // loaded machine can answer it cycles later, and until then each cycle
-    // looks for the answer without waiting, so only the first is late
-    // (CI 44201655657 and the Windows runs on 4809de6c). The cycle that finds
-    // the answer also asks its first process() with the live deadline
-    // (startFree runs before the plan), which a loaded machine can answer late
-    // too (CI 45330926905): one more late cycle.
+    // looks for the answer without waiting, so only the first is late. The
+    // cycle that finds the answer also asks its first process() with the live
+    // deadline (startFree runs before the plan), which a loaded machine can
+    // answer late too: one more late cycle.
     int started = 0;
     std::uint64_t lateWhileStarting = 0, lateBeforeHang = 0;
     auto run = [&](bool hung, InstancePool& pool, Engine*& out, std::uint64_t& late) {

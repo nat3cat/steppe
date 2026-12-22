@@ -1880,8 +1880,7 @@ TEST_CASE("FX native title follows track switches, renames and take headers") {
     REQUIRE(f.fx->openTake(sampleTake));
     CHECK(title() == "Take FX: Take track / kick");
     // In an item of several takes, an unnamed take is "Take N" by its place,
-    // as the inspector's take list says it (second re-check R1): not the
-    // heard take's file.
+    // as the inspector's take list says it, not the heard take's file.
     const auto extra =
         requireValue(f.run("take.add", f.args({{"item", sample.find("item")->asString()}})));
     const auto otherTake = *model::Id::parse(extra.find("id")->asString());

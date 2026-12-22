@@ -1077,7 +1077,7 @@ TEST_CASE("the stdio loop runs the service tick while it waits for a request") {
     closePipe(fds[0]);
 }
 
-TEST_CASE("R16 malformed envelopes without ids return Invalid Request") {
+TEST_CASE("malformed envelopes without ids return Invalid Request") {
     auto commands = registry();
     Host host;
     cmd::Dispatcher dispatcher(commands, host);

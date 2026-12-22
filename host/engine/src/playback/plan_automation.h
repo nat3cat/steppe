@@ -123,10 +123,10 @@ struct VcaControls {
 };
 
 // A modulation route (ADR-0096): from a rack's Mod Out input to the node
-// that applies its target. Every route is an edge, enabled or not
-// (amendment M-l): it orders its source first, runs both in one executor
-// (liveness goes both ways) and is compensated as a sidechain into its
-// target stage. It carries no audio.
+// that applies its target. Every route is an edge, enabled or not: it
+// orders its source first, runs both in one executor (liveness goes both
+// ways) and is compensated as a sidechain into its target stage. It
+// carries no audio.
 struct ModEdge {
     Id route;                      // mr_*
     std::size_t from = 0, to = 0;  // node indices: the source rack, the target's node

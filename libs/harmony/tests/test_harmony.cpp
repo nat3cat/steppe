@@ -618,12 +618,11 @@ TEST_CASE("follow in chords mode: slash basses, other notes, the octave, and the
 }
 
 TEST_CASE("follow in chords mode: a figure moves as a block by its roots' interval") {
-    // E1 (the GUI lead's third walk): the octave came from the key-followed
-    // pitch, so a Bm figure written in D major, under B7 in A minor (the keys
-    // -5 apart, a tritone from three of its four targets), split across
-    // octaves: B3 A4 F#3 D#3. Under B7 in E minor it was B4 A4 F#4 D#4. The
-    // reference is now the pitch moved by the roots' interval, so the figure
-    // keeps its contour whatever the keys.
+    // The octave's reference is the pitch moved by the roots' interval, so a
+    // figure keeps its contour whatever the keys. Taken from the key-followed
+    // pitch instead, a Bm figure written in D major would split across octaves
+    // under B7 in A minor (the keys -5 apart, a tritone from three of its four
+    // targets): B3 A4 F#3 D#3, where B7 in E minor gives B4 A4 F#4 D#4.
     const std::vector<int> figure = {note("B4"), note("A4"), note("F#4"), note("D4")};
     const std::vector<int> heard = {note("B4"), note("A4"), note("F#4"), note("D#4")};
     const Place written = keyChord("D", Scale::Major, "Bm");
@@ -696,8 +695,8 @@ TEST_CASE("follow never fails: any pitch, any pair of places, lands in range") {
 
 #ifndef HARMONY_NO_ALLOCATION_COUNT
 TEST_CASE("follow allocates nothing, the first call included") {
-    // harmony.md#following: X4 builds its tables from follow, so it must not touch the heap.
-    // The places are built first; only the calls are counted.
+    // harmony.md#following: the engine builds its tables from follow, so it must not touch
+    // the heap. The places are built first; only the calls are counted.
     const Place cmaj7 = keyChord("C", Scale::Major, "Cmaj7");
     const Place dm7 = keyChord("D", Scale::Minor, "Dm7");
     const Place c11 = keyChord("Eb", Scale::Major, "C11/Bb");
@@ -946,7 +945,7 @@ TEST_CASE("a place spells a pitch with its octave and the octave stays in the co
     CHECK(spell(0, Place{std::nullopt, chord("G#")}) == "C-1");
     CHECK(spell(12, Place{std::nullopt, chord("G#")}) == "B#-1");
     CHECK(spell(60, Place{std::nullopt, chord("G#")}) == "B#3");
-    // The same octave rule holds for a key alone (it used to give B#-2).
+    // The same octave rule holds for a key alone: not B#-2.
     CHECK(spell(0, key("C#", Scale::Major)) == "C-1");
     CHECK(spell(60, key("C#", Scale::Major)) == "B#3");
 }

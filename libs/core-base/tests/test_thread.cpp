@@ -224,8 +224,8 @@ TEST_CASE("page faults are counted for a thread on Linux and for the process eve
 }
 
 TEST_CASE("macOS task counts that reached their limit are saturated, not counts") {
-    // Round 23: TASK_EVENTS_INFO's 32-bit counts stop at INT32_MAX, which gave
-    // negative deltas; the conversion says so instead.
+    // TASK_EVENTS_INFO's 32-bit counts stop at INT32_MAX: the conversion says
+    // so instead of giving a negative delta.
     const auto normal = supple::pageFaultsFromTaskCounts(100, 5);
     CHECK(normal.minor == 95);
     CHECK(normal.major == 5);

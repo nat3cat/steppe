@@ -1008,7 +1008,7 @@ TEST_CASE("playrate timeline: adopting again plays the history still ahead once,
 }
 
 TEST_CASE("playrate timeline: two executors and a publisher on threads play one trajectory") {
-    // R1 with real threads: the control thread proposes from the frontiers it
+    // With real threads: the control thread proposes from the frontiers it
     // reads, stalls (yields) before committing or resolving, while both
     // executors advance in their own steps. Each edit resolves once, past
     // whatever either played (a sequenced edit is never late: asserted in

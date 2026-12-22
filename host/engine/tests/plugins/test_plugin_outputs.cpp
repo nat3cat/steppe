@@ -193,8 +193,8 @@ TEST_CASE("app converts semantic output values to physical patches without sette
 TEST_CASE_FIXTURE(AppRig, "a semantic plug-in's output equal to its patch value is not an edit") {
     // A semantic FX keeps its values in its patch, not in raw params: an
     // output reporting the value the patch already holds (as the overflow
-    // recovery re-reads every parameter) must not commit. It did, for each
-    // parameter, because raw params gained the id (item D, 96 bridged tracks).
+    // recovery re-reads every parameter) must not commit, or the id lands in
+    // the raw params: a commit for each parameter.
     run("track.add", R"({"name":"Gain"})");
     run("fx.add", R"({"track":"tr_1","plugin":"Test Gain"})");
     REQUIRE(d.execute(

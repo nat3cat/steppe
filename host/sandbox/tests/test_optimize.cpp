@@ -289,10 +289,9 @@ TEST_CASE("a render depends only on the patch, not on the session's history") {
     double worst = 0.0;
     for (std::size_t i = 0; i < x.size(); ++i)
         worst = std::max(worst, std::fabs(static_cast<double>(x[i]) - static_cast<double>(y[i])));
-    // This covers the dispatcher path. The same sequence driven through the MCP
-    // server once differed in the first ~40 ms after a level change (decay20_ms
-    // 348 vs 585): a stale installed copy of the plugin shadowed the build's,
-    // fixed by letting the first location on the search path win.
+    // This covers the dispatcher path. Through the MCP server the same sequence
+    // can only differ if another copy of the plugin is found first (clap-host's
+    // search order test).
     INFO("worst sample difference: " << worst);
     CHECK(worst == 0.0);
 }
@@ -312,8 +311,7 @@ TEST_CASE("plugin.describe reports parameter activity from the current patch") {
     REQUIRE(after["params"].find("filter1.cutoff") != nullptr);
     CHECK(after["params"]["filter1.cutoff"].find("active") == nullptr);
     CHECK(after["params"]["filter1.cutoff"]["type"].asString() == "float");
-    // The optimizer reads the instance's live schema, so the two agree; before
-    // the fix they disagreed, which is what made this confusing to an agent.
+    // The optimizer reads the instance's live schema, so the two agree.
     json::Value probe = h.call("optimize.start",
                                R"({"instance": "in_1", "params": ["filter1.cutoff"],
             "target": {"profile": {"schema": "supple.analysis-profile/1.0",
@@ -600,11 +598,8 @@ TEST_CASE("job.cancel stops a generation after the current candidate") {
 }
 
 TEST_CASE("a flat params merge renders the same whether or not the session rendered before") {
-    // The eval harness's sequence (reference.sub-bass), from an MCP origin: the
-    // starting patch, optionally a render, then one flat merge of the amp
-    // envelope + level. (What the harness saw was a stale synth in ~/.clap
-    // shadowing the built one — fixed in the catalogue order, see clap-host's
-    // test; this pins the sandbox side.)
+    // An agent's sequence, from an MCP origin: the starting patch, optionally a
+    // render, then one flat merge of the amp envelope + level.
     const std::string start = R"({"instance": "in_1", "patch": {"schema": "supple.marram-patch/1.0",
         "params": {"voice.mode": "mono", "voice.glide": "20 ms", "osc1.wave": "sine",
                    "osc1.to": "direct", "amp.attack": "3 ms", "amp.sustain": "100 %",

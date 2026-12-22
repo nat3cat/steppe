@@ -1085,7 +1085,7 @@ TEST_CASE("a damaged or stale branches section opens main alone") {
         CHECK(opened.store.branches() == std::vector<std::string>{"main"});
         CHECK_FALSE(projectFileFromJson(doc, nullptr, edits)->branchesDropped);  // the real one
     }
-    SUBCASE("a version that is a replay of itself (review of item A #3)") {
+    SUBCASE("a version that is a replay of itself") {
         auto damaged = doc;
         auto& versions = damaged["branches"]["versions"].asObject();
         REQUIRE(versions.begin() != versions.end());
@@ -1104,7 +1104,7 @@ TEST_CASE("a damaged or stale branches section opens main alone") {
         versions.begin()->value["replay_of"] = json::parse(newest).value();
         CHECK(open(damaged) == "history.saved");
     }
-    SUBCASE("a redo step that does not continue the head (review of item A #4)") {
+    SUBCASE("a redo step that does not continue the head") {
         auto damaged = doc;
         auto& main = damaged["branches"]["refs"]["main"];
         REQUIRE(main.find("head")->asDouble() == main.find("base")->asDouble());

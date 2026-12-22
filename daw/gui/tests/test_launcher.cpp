@@ -785,7 +785,7 @@ std::set<model::Id> agreeWithEngine(LauncherFixture& f, const char* when) {
 }  // namespace
 
 TEST_CASE("launcher: the pane dims what a press would be refused for, as the engine answers") {
-    // The pane no longer copies the engine's rule; it asks
+    // The pane keeps no copy of the engine's rule: it asks
     // EngineApp::launchRefusal and sceneLaunchRefusal, again whenever
     // launchRefusalGeneration moves. Audio clips launch under a pitch-keeping
     // playrate, one read through a take chain (here a take envelope) too. A

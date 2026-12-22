@@ -202,8 +202,8 @@ TEST_CASE_FIXTURE(
     AppRig,
     "transport round trips through a paced device (their milliseconds are printed, not asserted)") {
     // A transport command waits for the audio thread to act on it (Engine::awaitTransport polls
-    // with supple::sleepFor). On Windows that wait ended on the 15.6 ms system tick before the
-    // helper; the numbers go to the log for a CI run to read, and nothing here decides by them.
+    // with supple::sleepFor). On Windows a plain sleep there would end on the 15.6 ms system
+    // tick; the numbers go to the log for a CI run to read, and nothing here decides by them.
     run("track.add", R"({"name":"A"})");
     DummyBackend backend({.mode = DummyBackend::Mode::Thread, .paced = true});
     REQUIRE(app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128},

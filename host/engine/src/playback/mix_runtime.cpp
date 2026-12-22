@@ -265,7 +265,7 @@ bool Engine::Impl::applyPatches(const model::Session& session,
 
 bool Engine::Impl::applyMixValues(detail::Plan& plan, const model::Session& session) {
     // Editing a route into an FX whose routes a latency change turned off
-    // turns them on again (M-d): that takes a compile.
+    // turns them on again: that takes a compile.
     if (!control().latest_->modulations.sameStorage(session.modulations))
         for (const auto& e : session.modulations) {
             const model::Modulation* was = control().latest_->modulations.find(e.id);

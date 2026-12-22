@@ -76,7 +76,7 @@ TEST_CASE(
     CHECK(f.editor->writtenButton()->visible);
     CHECK_FALSE(f.editor->passButton()->visible);  // one pass
     CHECK(f.editor->keyText() == "E minor");
-    CHECK(f.editor->keyButton()->enabled);  // degrees count in the take's key (X4d)
+    CHECK(f.editor->keyButton()->enabled);  // degrees count in the take's key
     CHECK(labelText(f, "midi.title")
               .find("follows C major " + std::string(views::kFollowMark) + " E minor") !=
           std::string::npos);

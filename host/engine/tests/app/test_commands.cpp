@@ -786,8 +786,7 @@ TEST_CASE_FIXTURE(Commands, "track.move re-parents, reorders, and refuses a cycl
     CHECK(back[2].str() == "tr_2");
 }
 
-TEST_CASE_FIXTURE(Commands,
-                  "item.set rejects a conflicting position and a zero length (review 14 D1)") {
+TEST_CASE_FIXTURE(Commands, "item.set rejects a conflicting position and a zero length") {
     run(bus, "track.add", R"({"name":"A"})");
     run(bus, "item.add", R"({"track":"tr_1","notation":"voice a; 1: C4:w"})");
     CHECK(fails(bus, "item.set", R"({"item":"it_1","position":1,"bar":2})") == "item.position");
@@ -799,15 +798,10 @@ TEST_CASE_FIXTURE(Commands,
     CHECK(app->view().items.find(*model::Id::parse("it_1"))->position > 0);
 }
 
-TEST_CASE_FIXTURE(Commands,
-                  "fx.move names a real command in its hint, and stops at the first chain (D2)") {
+TEST_CASE_FIXTURE(Commands, "fx.move reorders a track's chain and refuses an index past its end") {
     run(bus, "track.add", R"({"name":"A"})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.sine"})");
     run(bus, "item.add", R"({"track":"tr_1","notation":"voice a; 1: C4:w"})");
-    // The "not in a track chain" rejection (whose hint used to name a command
-    // that does not exist) needs an fx that only a take chain holds, and no
-    // command can put one there yet: the fix is covered by fx.move on a track
-    // chain (the first chain that holds it) staying correct.
     run(bus, "take.add", R"({"item":"it_1","from":"tk_1"})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
     CHECK(app->view().tracks.find(*model::Id::parse("tr_1"))->chain.size() == 2);
@@ -3329,8 +3323,8 @@ TEST_CASE("plug-in parameter references: one resolver for keys, ids and names") 
     auto unknown = requireError(resolveParam(list, nullptr, "nope", "Ferric"));
     CHECK(unknown.code == "param.unknown");
     CHECK(unknown.message == "Ferric has no parameter \"nope\"");
-    // On a semantic plug-in every spelling is stored as the key (review round
-    // 75); an id or a name still gives plain values (`semantic` null).
+    // On a semantic plug-in every spelling is stored as the key; an id or a
+    // name still gives plain values (`semantic` null).
     const auto schema = *json::parse(R"({"params":{"mix":{"id":2}}})");
     auto byKey = requireValue(resolveParam(list, &schema, "mix", "P"));
     CHECK(byKey.canonical == "mix");
@@ -3504,7 +3498,7 @@ TEST_CASE_FIXTURE(
 
 TEST_CASE_FIXTURE(Commands,
                   "plug-in parameter references: a parameter the plug-in does not automate") {
-    // The refusal no longer tells the caller to automate what cannot be
+    // The refusal does not send the caller to automate what cannot be
     // automated, and env.add refuses it too; fx.param.set still sets it.
     run(bus, "track.add", R"({"name":"Fx"})");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.manual-gain"})");

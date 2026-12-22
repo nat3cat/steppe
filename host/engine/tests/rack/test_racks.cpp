@@ -799,9 +799,9 @@ TEST_CASE("racks: a seek, or a play after a restart, starts the modules afresh a
     }
 }
 
-// Round-13 review, finding 3: a feedback cable's last samples live in the
-// rack's schedule, not in a module. A seek restarts them with the modules,
-// so a warm feedback rack plays from there as a fresh offline render does.
+// A feedback cable's last samples live in the rack's schedule, not in a
+// module. A seek restarts them with the modules, so a warm feedback rack
+// plays from there as a fresh offline render does.
 TEST_CASE("racks: a seek starts a feedback rack afresh, as offline" * doctest::description("rt")) {
     for (const bool feedback : {false, true})
         for (const bool anticipative : {false, true})
@@ -3310,8 +3310,7 @@ TEST_CASE("MIDI bus: post-FX sends carry the bus after the chain, compensated" *
 }
 
 TEST_CASE(
-    "carries pair what the pairwise scans paired: MIDI sends, a live region, reordered nodes "
-    "(route E stage 6)") {
+    "carries pair what the pairwise scans paired: MIDI sends, a live region, reordered nodes") {
     // The soak's sequences (test_plan_soak.cpp) have no MIDI send and no live
     // region. Here: MIDI sends from one source into two channels, two of them
     // into one (two candidates, matched in order), an audio send into a

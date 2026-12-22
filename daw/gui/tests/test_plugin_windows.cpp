@@ -302,8 +302,8 @@ TEST_CASE("editor show and hide requests preserve the offscreen parent window") 
 TEST_CASE("an editor follows its effect onto a replacement instance (needs a display)") {
     // fx.restart (or a VST3 key change) replaces the instance: the engine
     // closes the old editor while its window exists, and the window shows the
-    // new instance's editor (it used to keep a dead editor parented to a
-    // destroyed window, which crashed plug-ins and sometimes the app).
+    // new instance's editor. An editor left parented to a destroyed window
+    // crashes plug-ins, and the app with them.
     if (!displayTestsEnabled()) {
         MESSAGE("skipped: set SUPPLE_GUI_DISPLAY_TEST=1 in a native desktop session");
         return;

@@ -54,7 +54,7 @@ TEST_CASE("child timeout and output overflow are structured and clean up the chi
         const std::array<std::string, 1> args{mode};
         auto child = requireValue(ChildProcess::spawn(CHILD_FIXTURE_PATH, args));
         // The flood ends at the output limit, so its deadline only has to
-        // outlast a slow child start (a loaded Windows runner took 500 ms).
+        // outlast a slow child start (500 ms and more on a loaded machine).
         auto output =
             requireError(child->collect(std::chrono::steady_clock::now() +
                                             std::chrono::milliseconds(mode == "hang" ? 500 : 30000),

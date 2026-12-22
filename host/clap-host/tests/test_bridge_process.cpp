@@ -215,7 +215,7 @@ int bridgeAudioThreadPolicy(int pid) {
 
 TEST_CASE("a bridged audio thread takes the class each call asks for, and says when refused") {
     // Live calls run in the callback's class, others in the background class;
-    // a refusal is reported (it used to leave no trace).
+    // a refusal is reported.
     setBridgeExecutable(BRIDGE_PATH);
     auto inst = create(find("com.suppleaudio.test.gain"), true);
     Instance& g = *inst;

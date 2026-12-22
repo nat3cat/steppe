@@ -76,7 +76,7 @@ namespace {
 // Another executor still runs the rack's modules, whose DSP and port bindings
 // every plan shares: a new renderer plan can come before the callback adopts
 // it. Until it lets go of all of them, this plan touches only its own output:
-// silence, and Mod Outs that hold (ADR-0096, M-f).
+// silence, and Mod Outs that hold (ADR-0096).
 void processUnowned(Plan& p, Node& n, std::uint32_t frames) SUPPLE_RT {
     RackNode& r = *n.rack;
     for (auto& out : n.rackOuts) out.clear(frames);
@@ -301,7 +301,7 @@ void sendOut(const Plan& p, const Node& n, Edge& e, std::int64_t pos,
         double g = e.staticGain;
         if (volumeCurve || modulated) {
             double db = volumeCurve ? e.autoVolume.at(at) : e.volumeDb;
-            // Modulation after automation, kept in range (M-i).
+            // Modulation after automation, kept in range.
             if (modulated && db > model::kSilenceDb)
                 db = std::clamp(db + n.modOffset(e.modVolume, i), model::kSilenceDb, kMixMaxDb);
             g = db <= model::kSilenceDb ? 0.0 : console9::faderGain(db);

@@ -363,7 +363,7 @@ TEST_CASE("ruler: its height is the rows' sum, read by the header, the lanes and
     REQUIRE(f.app->head().regions.size() == 1);
     const auto region = f.app->head().regions.begin()->id;
     const float before = standard.markerTop() + standard.marker / 2;
-    f.drag(f.at(6, before), f.at(8.12, before));  // previously the marker row, now the region
+    f.drag(f.at(6, before), f.at(8.12, before));  // at the standard marker row: here the region's
     CHECK(f.app->head().regions.find(region)->start == 6);
     f.view->setPlayhead(2);
     f.root->key(SDLK_M);

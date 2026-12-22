@@ -51,10 +51,10 @@ void requirePlansKept(const Engine& engine) {
 
 TEST_CASE("a stage that leaves processing mid-ramp does not replay the ramp" *
           doctest::description("rt")) {
-    // Review-14 A4. While a stage is not processed (it belongs to the other
-    // executor) its applied wet level is dropped; the ramp in flight must be
-    // dropped with it, or the block where it comes back applies the old ramp's
-    // start (a step up to nearly full wet).
+    // While a stage is not processed (it belongs to the other executor) its
+    // applied wet level is dropped; the ramp in flight must be dropped with
+    // it, or the block where it comes back applies the old ramp's start (a
+    // step up to nearly full wet).
     model::Session s = synthSession(0.0, "com.suppleaudio.test.gain");
     auto pool = makePool();
     auto compiled = requireValue(detail::compile(s, pool, 0.0, 256, 48000));

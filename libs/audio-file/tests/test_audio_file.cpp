@@ -598,7 +598,7 @@ TEST_CASE("FLAC encoding decodes to exactly what the same WAV holds (16 and 24 b
     CHECK(readAudio(minimumBlock)->frames() == tiny.frames());
 }
 
-TEST_CASE("R6 inspect rejects inconsistent PCM and float block alignment") {
+TEST_CASE("inspect rejects inconsistent PCM and float block alignment") {
     const auto path = fs::temp_directory_path() /
                       ("supple-align-" + std::to_string(supple::test::processId()) + ".wav");
     const std::uint8_t formats[][2] = {{1, 8}, {1, 16}, {1, 24}, {1, 32}, {3, 32}, {3, 64}};
@@ -693,8 +693,8 @@ TEST_CASE("recording creation is exclusive and native paths survive recovery") {
 
 #if !defined(_WIN32)
 TEST_CASE("a recording's WAV stream is read and repaired only as a regular file") {
-    // Round-9 review: crash recovery must never wait in open() on a named
-    // pipe left where a recording was.
+    // Crash recovery must never wait in open() on a named pipe left where a
+    // recording was.
     const fs::path dir = fs::temp_directory_path() /
                          ("supple-wav-pipe-" + std::to_string(supple::test::processId()));
     fs::remove_all(dir);

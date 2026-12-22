@@ -2663,7 +2663,7 @@ TEST_CASE("midi.edit quantize puts a note of a looped part on the grid it plays 
     CHECK(firstHeard() == doctest::Approx(40.0 + 0.25 / 1.5));
     l.run("midi.edit",
           R"({"item": ")" + right.str() + R"(", "ops": [{"op": "quantize", "grid": 1}]})");
-    // The note the roll draws at 0.1667 plays on the beat, not at 8.333 as before the fix.
+    // The note the roll draws at 0.1667 plays on the beat, not at 8.333.
     CHECK(firstHeard() == doctest::Approx(40.0));
     // A second pass is the same note, a loop later.
     int passes = 0;

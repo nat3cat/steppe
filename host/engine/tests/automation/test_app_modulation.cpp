@@ -478,10 +478,9 @@ TEST_CASE_FIXTURE(
 
 TEST_CASE_FIXTURE(ModulationRig,
                   "modulate: a shared rack that would close a loop is passed over for another") {
-    // ADR-0096 (2026-11-20): modulate refuses only a real cycle. The
-    // Modulators rack drives Drums, so a follower on Drums cannot live in
-    // it; nor can an LFO on Keys once that rack hears Keys. Each takes
-    // another rack, and the session stays acyclic.
+    // modulate refuses only a real cycle. The Modulators rack drives Drums, so
+    // a follower on Drums cannot live in it; nor can an LFO on Keys once that
+    // rack hears Keys. Each takes another rack, and the session stays acyclic.
     setupFixture(*app, d, "song");
     run("track.add", R"({"name": "Drums"})");  // tr_2
     run("track.add", R"({"name": "Keys"})");   // tr_3

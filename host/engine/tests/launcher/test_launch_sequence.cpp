@@ -474,9 +474,8 @@ TEST_CASE(
     // settles, a second seek ends the capture, and the next epoch's leave
     // settles in its turn at that epoch's first frame (as on a device) before
     // the capture is read. The capture began over frames rendered before the
-    // late leave settled: not as heard, whenever it is read (the late span's
-    // end was once kept apart from its epoch and taken over by the next
-    // settle).
+    // late leave settled: not as heard, whenever it is read: the late span's
+    // end stays with its epoch, whatever the next settle brings.
     Project p;
     project(p, false);
     const model::Session s = p.app->head();

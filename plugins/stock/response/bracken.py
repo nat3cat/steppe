@@ -19,9 +19,9 @@ CASES = [
     ({"sync": "free", "time": 250, "feedback": 50, "low_cut": 20, "high_cut": 20000, "age": 0}, "decay", 2491.4, 1.0),
 ]
 
-# Regression: the nominal 1 s echo decays in 24.012 s, but offset +50% makes
-# the right-hand loop last 36.018 s. This failed on the old binary, which
-# used the nominal time for both decay and the host's tail.
+# The nominal 1 s echo decays in 24.012 s, but offset +50% makes the
+# right-hand loop last 36.018 s. Both the decay and the host's tail must
+# follow the loop, not the nominal time.
 OFFSET = {"sync": "free", "time": 1000, "feedback": 75, "offset": 50, "low_cut": 20, "high_cut": 20000,
           "age": 0, "mix": 100}
 PING_PONG = {**OFFSET, "routing": "ping_pong"}

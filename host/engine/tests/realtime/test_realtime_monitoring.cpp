@@ -484,7 +484,7 @@ TEST_CASE("anticipative Auto monitoring keeps callback state off renderer nodes"
 TEST_CASE("input FX process the armed input: monitored and recorded, aligned with the plain input" *
           doctest::description("rt")) {
     host::setBridgeExecutable(BRIDGE_PATH);
-    // In process and bridged (a bridged input FX used to pass through).
+    // In process and bridged.
     for (const auto isolation :
          {model::Isolation::InProcess, model::Isolation::SharedBridge, model::Isolation::Dedicated})
         for (const EngineOptions& options : {patient(kInCallback), patient({})}) {

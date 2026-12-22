@@ -438,11 +438,11 @@ TEST_CASE("rack.probe: names follow a tempo change and a playrate envelope insid
     f.run("key.set", R"({"at": 2.5, "tonic": "Ab", "scale": "major"})");
     CHECK(probe("voice v; 1: r:h r:e C#4:e r:q", 2) == std::vector<std::string>{"Db4"});
     // The rate is 0.5, doubles to 2 at song sample 20 and falls back to 0.5 at sample 48, all
-    // inside one 64-frame block. (The case is red on the midpoint-only clock only with this exact
-    // alignment: the beats round to samples 20 and 48 at 120 bpm and 48 kHz, and the old
-    // bisection's midpoint 47 then cancels; another tempo, rate or beat can pass on the old code.)
-    // The note is at tick 2 (song sample 50, device frame 58), where the key changes. The clock is
-    // read at every frame, so both opposite bends are found.
+    // inside one 64-frame block. (A clock read only at a midpoint fails with this exact alignment
+    // alone: the beats round to samples 20 and 48 at 120 bpm and 48 kHz, and at the midpoint, 47,
+    // the two bends cancel. Another tempo, rate or beat can hide it.) The note is at tick 2 (song
+    // sample 50, device frame 58), where the key changes. The clock is read at every frame, so
+    // both opposite bends are found.
     f.run("key.remove", R"({"at": 2.5})");
     f.run("key.set", R"({"at": 0.0020833333333333333, "tonic": "Ab", "scale": "major"})");
     f.run("env.points.set", R"({"env": "en_1", "points": [
@@ -1174,7 +1174,8 @@ TEST_CASE("module library: a project keeps copies of the modules it plays") {
 }
 
 TEST_CASE("module library: a save keeps the modules every kept version plays") {
-    // Review of item A, finding 2: only the current head's modules were copied.
+    // The modules of every kept version are copied, not only the current
+    // head's.
     Fixture here;
     here.write("level", kLevel);
     here.run("project.set", R"({"console9": false})");
@@ -2364,8 +2365,8 @@ struct Deferral {
 TEST_CASE("a playrate move lands just past what the converters read ahead, never late") {
     // The timelines are prepared ahead of each window by what their
     // converters read (Plan::rateHorizon: nothing for tape, a stretch
-    // converter's lookahead), no longer a blanket 150 ms besides: a move is
-    // placed that much sooner after what was heard, and plays exactly there.
+    // converter's lookahead) and no more: a move is placed that soon after
+    // what was heard, and plays exactly there.
     for (const bool stretch : {false, true})
         for (const bool anticipative : {false, true}) {
             CAPTURE(stretch);

@@ -740,7 +740,7 @@ TEST_CASE("take playrate: varispeed resamples, the stretch keeps the pitch") {
     std::filesystem::remove_all(dir);
 }
 
-TEST_CASE("offline renders are bit-identical for any thread count (B4)") {
+TEST_CASE("offline renders are bit-identical for any thread count") {
     auto pool = makePool();
     model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id folder = addTrack(t, "Folder", kMaster, model::StripType::Buss);

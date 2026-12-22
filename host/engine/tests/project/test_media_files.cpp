@@ -253,9 +253,9 @@ TEST_CASE("a copied media folder leaves out what no job finished") {
 }
 
 TEST_CASE("crash recovery reads regular files only, and never waits on a named pipe") {
-    // Round-9 review: a sidecar that was a named pipe parked recovery in
-    // open() until something wrote to it. Every recovery read (autosaves,
-    // kept copies, sidecars, MIDI journals) goes through these helpers.
+    // A sidecar that is a named pipe would park recovery in open() until
+    // something writes to it. Every recovery read (autosaves, kept copies,
+    // sidecars, MIDI journals) goes through these helpers.
     const fs::path root = fs::temp_directory_path() /
                           ("supple-recovery-files-" + std::to_string(supple::test::processId()));
     fs::remove_all(root);

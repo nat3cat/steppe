@@ -374,7 +374,7 @@ TEST_CASE("default type hint and quantity pattern") {
     CHECK_FALSE(std::regex_match(std::string("2 ms"), pattern));
 }
 
-TEST_CASE("R3 integer constraints compare exactly with floating bounds") {
+TEST_CASE("integer constraints compare exactly with floating bounds") {
     constexpr std::int64_t b = 9007199254740992LL;
     const auto s = integer();
     CHECK_FALSE(s.max(double(b)).decode(json::Value(static_cast<long long>(b + 1))));

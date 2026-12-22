@@ -109,7 +109,7 @@ TEST_CASE("SMF writing enforces the encoded byte budget for payloads") {
     CHECK(encoded.code == "midi.smf_too_large");
 }
 
-TEST_CASE("R14 malformed time signatures are skipped and valid meters remain exact") {
+TEST_CASE("malformed time signatures are skipped and valid meters remain exact") {
     for (const std::vector<std::uint8_t>& payload : {std::vector<std::uint8_t>{},
                                                      {3},
                                                      {3, 2},

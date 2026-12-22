@@ -16,9 +16,8 @@ namespace supple::host {
 // A module stays loaded for the life of the process once opened (scan or
 // instance), and is never unloaded, not even at exit: modules can bind to
 // each other's GNU-unique symbols (two plugins built with the same fmt), so
-// unloading one leaves the other calling unmapped code — a crash at exit
-// seen with two locally built plugins. Hosts commonly keep VST3 modules
-// loaded for the same reason.
+// unloading one leaves the other calling unmapped code: a crash at exit.
+// Hosts commonly keep VST3 modules loaded for the same reason.
 std::shared_ptr<VST3::Hosting::Module> moduleFor(const std::filesystem::path& path);
 
 Result<std::vector<PluginInfo>> scanVst3Module(const std::filesystem::path& path);
