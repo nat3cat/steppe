@@ -527,6 +527,13 @@ Kind: `query`. Exposure: `mcp-tool`.
     "problems": {
       "description": "Current plugin problems: code, message, scope, line when known, hint, silent; scope host when unreadable"
     },
+    "log": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The newest 20 messages the live instance logged, oldest first"
+    },
     "sidechain_channels": {
       "type": "integer",
       "description": "The plug-in's key input: route.add {fx} feeds it"
