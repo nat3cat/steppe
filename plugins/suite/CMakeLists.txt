@@ -78,6 +78,26 @@ if(SUPPLE_BUILD_TESTS)
   target_compile_definitions(script-examples.tests PRIVATE SUPPLE_SCRIPT_EXAMPLES="${CMAKE_CURRENT_SOURCE_DIR}/examples")
   add_test(NAME script-examples.tests COMMAND script-examples.tests)
   set_tests_properties(script-examples.tests PROPERTIES LABELS "script-compiler")
+  # Random scripts, each compiled as C++ too (compiler/tests/fuzz). The suite
+  # runs these seeds; other ones look for new disagreements.
+  set(SUPPLE_SCRIPT_FUZZ_FIRST 0 CACHE STRING "First seed of script-fuzz.tests")
+  set(SUPPLE_SCRIPT_FUZZ_COUNT 40 CACHE STRING "How many seeds script-fuzz.tests runs")
+  set(fuzz "${CMAKE_CURRENT_SOURCE_DIR}/compiler/tests/fuzz")
+  add_custom_command(OUTPUT fuzzed_scripts.cpp
+    COMMAND ${Python3_EXECUTABLE} "${fuzz}/generate_scripts.py" ${SUPPLE_SCRIPT_FUZZ_FIRST}
+            ${SUPPLE_SCRIPT_FUZZ_COUNT} "${CMAKE_CURRENT_BINARY_DIR}/fuzzed_scripts.cpp"
+    DEPENDS "${fuzz}/generate_scripts.py" VERBATIM)
+  add_executable(script-fuzz.tests "${fuzz}/test_fuzz.cpp" fuzzed_scripts.cpp)
+  target_include_directories(script-fuzz.tests PRIVATE "${fuzz}" compiler/tests)
+  target_link_libraries(script-fuzz.tests PRIVATE supple::script-compiler supple::doctest-main)
+  target_compile_features(script-fuzz.tests PRIVATE cxx_std_20)
+  supple_compile_options(script-fuzz.tests PRIVATE -ffp-contract=off -fwrapv ${_supple_sanitize_flags})
+  # The C++ half is the reference, so it is compiled as written: Clang 23 at
+  # -O1 folds (0.0f / b) * n to 0 even when b is false and the value is NaN.
+  supple_compile_options(script-fuzz.tests PRIVATE -O0 -w)
+  target_link_options(script-fuzz.tests PRIVATE ${_supple_sanitize_flags})
+  add_test(NAME script-fuzz.tests COMMAND script-fuzz.tests)
+  set_tests_properties(script-fuzz.tests PROPERTIES LABELS "script-compiler")
   # The skill's copy of the examples (skill/generated/dsp-examples.md).
   add_test(NAME script-examples.guide-drift
     COMMAND ${CMAKE_COMMAND} -DEXAMPLES=${CMAKE_CURRENT_SOURCE_DIR}/examples
