@@ -57,6 +57,7 @@ struct Header {
     std::uint32_t outSink, outEventCapacity;
     std::uint32_t outEventCount, outEventsDropped, outEventsUnsupported;
     std::uint32_t processing;  // the plugin's processing state after the command
+    std::uint32_t sleeping;    // Process: it asked to rest until something new comes
     // Every command: the class the audio thread runs it in (ADR-0026,
     // ADR-0081). audioClass 1: background, ThreadPolicy kind and priority in
     // audioPolicy/audioPriority (kind 0, None, keeps the current one); 2: live,

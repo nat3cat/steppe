@@ -446,6 +446,7 @@ static_assert(kMaxEvents == Instance::kBridgeBlockEvents, "the engine plans arou
 Instance::ProcessResult RemoteInstance::process(const ProcessBlock& b,
                                                 OutputEvents* out) SUPPLE_RT {
     const std::uint32_t frames = std::min(b.frames, layout_.maxFrames);
+    sleeping_.store(false, std::memory_order_relaxed);  // unless this block says so
     auto silence = [&] {
         for (std::uint32_t c = 0; c < b.outputChannels; ++c)
             std::fill_n(b.outputs[c], b.frames, 0.0f);
@@ -553,6 +554,7 @@ Instance::ProcessResult RemoteInstance::process(const ProcessBlock& b,
         out->dropped += hdr_->outEventsDropped;
         out->unsupported += hdr_->outEventsUnsupported;
     }
+    sleeping_.store(hdr_->sleeping != 0, std::memory_order_relaxed);
     // The bridge's word for the plug-in's call (Header::result): 1 processed,
     // 0 its error (the bridge's instance is local, never late).
     return hdr_->result != 0 ? Instance::ProcessResult::Ok : Instance::ProcessResult::Fault;

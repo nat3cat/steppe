@@ -616,6 +616,26 @@ TEST_CASE("a publication from a bridged audio thread reaches its instance throug
     stopAndDeactivate(*x);
 }
 
+TEST_CASE("a plug-in that asks to rest is asleep, in process and in a bridge") {
+    setBridgeExecutable(BRIDGE_PATH);
+    const auto info = nativePlugin(FIXTURE_CLAP_PATH, "com.suppleaudio.test.edge");
+    for (const bool isolated : {false, true}) {
+        CAPTURE(isolated);
+        const auto instance = requireValue(Instance::create(info, {}, isolated));
+        const auto rests = [&](std::uint8_t mode) {
+            REQUIRE(instance->loadState(std::array<std::uint8_t, 4>{mode, 0, 0, 0}));
+            activateAndStart(*instance);
+            Audio audio;
+            REQUIRE(instance->process(audio.block()));
+            const bool asleep = instance->sleeping();
+            stopAndDeactivate(*instance);
+            return asleep;
+        };
+        CHECK(rests(11));  // answers CLAP_PROCESS_SLEEP
+        CHECK_FALSE(rests(0));
+    }
+}
+
 TEST_CASE("a destroyed bridged instance is not named by the next ACK") {
     setBridgeExecutable(BRIDGE_PATH);
     auto process = requireValue(createBridgeProcess());

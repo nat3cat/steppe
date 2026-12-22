@@ -69,7 +69,7 @@ const char* howName(diagctx::BridgeHow how) {
     }
     return "none";
 }
-bool died(const bridge::BridgeEnd& end) {
+[[maybe_unused]] bool died(const bridge::BridgeEnd& end) {
     return end.how == diagctx::BridgeHow::Signal || end.how == diagctx::BridgeHow::Exception;
 }
 // The live plug-ins the crash record says are in bridge `ordinal`.

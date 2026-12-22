@@ -65,6 +65,7 @@ class RemoteInstance final : public Backend {
     bool takeRestart() override { return false; }
     Instance::Notifications takeNotifications() override { return std::exchange(notes_, {}); }
     Instance::IdleOutputs takeIdleOutputs() override;
+    bool sleeping() const SUPPLE_RT override { return sleeping_.load(std::memory_order_relaxed); }
     bool needsAudioFlush() const SUPPLE_RT override {
         return needsAudioFlush_.load(std::memory_order_acquire);
     }
@@ -203,6 +204,7 @@ class RemoteInstance final : public Backend {
     // Control servicing publishes this flag while audio checks for idle work.
     std::atomic<bool> needsAudioFlush_{false};
     std::atomic<bool> processRequested_{false};
+    std::atomic<bool> sleeping_{false};  // it asked to rest with its last block
     std::atomic<bool> classRefused_{false};
     std::atomic<int> callDeadlineMs_{0};  // 0: the process-wide deadline
 };

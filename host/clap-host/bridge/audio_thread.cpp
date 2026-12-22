@@ -230,6 +230,7 @@ bool AudioThread::process(Instance& instance) {
                                 std::min(header_->outEventCapacity, kMaxOutEvents))};
     const dsp::DenormalGuard denormals;  // as the engine's nodes have it (ADR-0025)
     const bool ok = instance.process(block, header_->outSink ? &sink : nullptr);
+    header_->sleeping = instance.sleeping() ? 1 : 0;
     header_->outEventCount = static_cast<std::uint32_t>(sink.count);
     header_->outEventsDropped = static_cast<std::uint32_t>(sink.dropped);
     header_->outEventsUnsupported = static_cast<std::uint32_t>(sink.unsupported);
