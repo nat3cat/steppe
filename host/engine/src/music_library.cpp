@@ -205,7 +205,7 @@ Result<Document> read(const fs::path& dir, const std::string& name) {
     auto kind = typeOf(path);
     if (!kind) return kind.error();
     if (*kind == fs::file_type::not_found)
-        return Error("music.library.missing", "no such music program", "/name",
+        return Error("music.library.missing", "no such score in the library", "/name",
                      "choose a name from music.library.list");
     if (*kind != fs::file_type::regular || !detail::resolvedInside(dir, path))
         return Error("music.library.path", "unavailable music file", "/name",
@@ -492,7 +492,7 @@ void registerLibrary(cmd::Registry& registry) {
                 .field("limit", &List::limit, schema::integerOf<int>().min(1).max(128))
                 .defaultValue(64)
                 .build();
-        cmd.summary = "Browse saved music programs without running them.";
+        cmd.summary = "Browse saved scores without running them.";
         cmd.description =
             "Each entry gives its name, hash, length, seed, description and whether it has "
             "functions, a recording or a MIDI part. Check skipped for invalid files and pass next "

@@ -468,7 +468,7 @@ std::string missingHint(std::string_view message) {
                    "sample_rate";
         if (key == "require" || key == "load" || key == "loadstring" || key == "dofile" ||
             key == "package")
-            return "a music program is self-contained; define helpers in the same source";
+            return "a score is self-contained; define helpers in the same source";
         if (key == "coroutine") return "coroutines are not available; use loops and tables";
         if (key == "debug" || key == "collectgarbage" || key == "utf8" || key == "_G" ||
             key == "_ENV")
@@ -498,7 +498,7 @@ Error diagnostic(lua_State* L, const Builder& b, int status) {
             "music.memory",
             "music code exceeded its " + mebibytes(b.budget.heapBytes) + " Lua memory budget",
             "/source", b.budgetHint("reuse expressions and keep large buffers out of the score"));
-    std::string message = "music program raised an error";
+    std::string message = "the score raised an error";
     if (lua_type(L, -1) == LUA_TSTRING) {
         size_t size = 0;
         const char* bytes = lua_tolstring(L, -1, &size);
@@ -512,7 +512,7 @@ Error diagnostic(lua_State* L, const Builder& b, int status) {
     Error result(b.errorCode.empty() ? (status == LUA_ERRSYNTAX ? "music.syntax" : "music.runtime")
                                      : b.errorCode,
                  message, b.errorPath,
-                 hint.empty() ? "check the indicated line in the music program" : hint);
+                 hint.empty() ? "check the indicated line of the score" : hint);
     if (message.find("bad argument #") != std::string::npos && b.errorCode.empty())
         result.code = "music.arguments";
     constexpr std::string_view prefix = "music:";

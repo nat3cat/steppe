@@ -556,7 +556,7 @@ void MusicEditor::schedule(Clock::time_point when) {
         w_.cost->setText({});
         if (blank)
             status_ = draft_.env
-                          ? "Try curve(0, base(0)) or choose Examples to draw a gesture."
+                          ? "Try curve(0, base(0)) or choose Examples to start a drawing."
                           : "Try note(0, 'C4', 1) or choose Examples to hear a complete phrase.";
     }
     refresh();

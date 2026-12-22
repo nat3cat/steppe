@@ -71,7 +71,7 @@ Result<json::Value> install(const ModuleArgs& a, Context& ctx) {
     auto& e = ctx.service<EngineApp>();
     if (a.source.has_value() == a.library.has_value())
         return Error("command.invalid_args", "give source or library", "/source",
-                     "source: a music program; library: a saved program's name");
+                     "source: a score; library: a saved score's name");
     std::string text;
     double length = 4;
     int seed = 1;
@@ -159,12 +159,11 @@ constexpr const char* kClayProgram =
 }  // namespace
 
 void registerModuleExport(cmd::Registry& registry) {
-    auto c = rackCommand<ModuleArgs>(
-        "music.module", Kind::Action,
-        "Install a music program's module() export as a custom rack module.");
+    auto c = rackCommand<ModuleArgs>("music.module", Kind::Action,
+                                     "Install a score's module() export as a custom rack module.");
     c.tags = {"music", "rack", "modular"};
     c.description =
-        "source (a music program) or library (a saved one's name). Use a standalone program "
+        "source (a score) or library (a saved one's name). Use a standalone score "
         "without a recording or MIDI part. A module('Name', component, {inputs = {x = 'audio', "
         "heat = 'cv'}, "
         "output = 'audio'}) declaration in it only marks an export, and only this command "
@@ -176,26 +175,25 @@ void registerModuleExport(cmd::Registry& registry) {
         "module.add takes its id and racks playing it are rebuilt. Installing again replaces the "
         "module with the same id. dry_run checks and compiles it and returns its source, saving "
         "nothing.";
-    c.args =
-        schema::object<ModuleArgs>("music_module_args")
-            .field("source", &ModuleArgs::source,
-                   schema::string().minLength(1).maxLength(music::kSourceBytes))
-            .field("library", &ModuleArgs::library,
-                   schema::string().minLength(1).maxLength(96).doc("A saved music program's name."))
-            .field("export", &ModuleArgs::exported,
-                   schema::string().minLength(1).maxLength(63).doc(
-                       "The module() declaration's name; optional with one export."))
-            .field("name", &ModuleArgs::name,
-                   schema::string().minLength(1).maxLength(64).doc(
-                       "Library name: lower case, digits, '_' or '-'."))
-            .field("id", &ModuleArgs::id,
-                   schema::string().minLength(3).maxLength(255).doc(
-                       "ModuleInfo.id, a reverse-DNS name."))
-            .field("dry_run", &ModuleArgs::dryRun)
-            .defaultValue(false)
-            .field("include_source", &ModuleArgs::includeSource)
-            .defaultValue(false)
-            .build();
+    c.args = schema::object<ModuleArgs>("music_module_args")
+                 .field("source", &ModuleArgs::source,
+                        schema::string().minLength(1).maxLength(music::kSourceBytes))
+                 .field("library", &ModuleArgs::library,
+                        schema::string().minLength(1).maxLength(96).doc("A saved score's name."))
+                 .field("export", &ModuleArgs::exported,
+                        schema::string().minLength(1).maxLength(63).doc(
+                            "The module() declaration's name; optional with one export."))
+                 .field("name", &ModuleArgs::name,
+                        schema::string().minLength(1).maxLength(64).doc(
+                            "Library name: lower case, digits, '_' or '-'."))
+                 .field("id", &ModuleArgs::id,
+                        schema::string().minLength(3).maxLength(255).doc(
+                            "ModuleInfo.id, a reverse-DNS name."))
+                 .field("dry_run", &ModuleArgs::dryRun)
+                 .defaultValue(false)
+                 .field("include_source", &ModuleArgs::includeSource)
+                 .defaultValue(false)
+                 .build();
     c.errors = {{"music.module", "no such export, a refused declaration, a bad id or a taken name",
                  "the message names what to change"},
                 {"module.id_taken", "a built-in or another library module has the id",

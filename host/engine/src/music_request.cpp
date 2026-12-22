@@ -351,8 +351,8 @@ Result<Request> request(EngineApp& host, const ScoreSpec& a, Operation op) {
         auto entry = readLibraryScore(host, library->name);
         if (!entry) return entry.error();
         if (library->hash && *library->hash != entry->hash)
-            return Error("music.library.changed", "the saved music program has changed",
-                         "/library_hash", "inspect the current program with music.library.get");
+            return Error("music.library.changed", "the saved score has changed", "/library_hash",
+                         "inspect the current score with music.library.get");
         // A part-aware library score follows the selected performance.
         // Other programs keep their own example span, even with a part.
         if (!entry->usesPart) usePartLength = false;
@@ -426,7 +426,7 @@ Result<Request> request(EngineApp& host, const ScoreSpec& a, Operation op) {
         work.recipeHash = recipeHash(*prior);
         if (a.expectHash && *a.expectHash != work.recipeHash)
             return Error("music.stale", "the saved recipe has changed", "/expect_hash",
-                         "read the current program with music.get before revising it");
+                         "read the current score with music.get before revising it");
         if (prior->language != music::kLanguage)
             return Error("music.language", "cannot run " + prior->language + " in this build",
                          drawn ? "/automation_item" : "/item",

@@ -140,7 +140,7 @@ Result<Lane> laneFor(const Session& s, Id envId, std::optional<Id> item, double 
         lane.maximum = 100;
         lane.unit = "%";
     } else
-        return Error("music.lane", "this lane cannot take a music gesture", "/env",
+        return Error("music.lane", "a score cannot draw on this lane", "/env",
                      "choose volume, pan, stereo width or a dual pan position");
     if (env->points.empty())
         return Error("music.base", "the automation lane has no underlying value", "/env",

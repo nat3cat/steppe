@@ -547,8 +547,7 @@ void registerMusicCommands(cmd::Registry& registry) {
              "check the source line, controls and the available item span"},
             {"job.cancelled", "a background render was cancelled", "run again when ready"}};
         if (op == Operation::Automate) {
-            command.summary =
-                "Draw or regenerate an editable automation item from a music program.";
+            command.summary = "Draw or regenerate an editable automation item from a score.";
             command.tags.push_back("automation");
             command.description =
                 "Give env for an active mixer lane with an underlying point, "
@@ -623,7 +622,7 @@ void registerMusicCommands(cmd::Registry& registry) {
             command.summary = "Inspect the sound path, source lines and levels inside one note.";
             command.description +=
                 "Choose one dry event by its 1-based outline number, or a test key on a named "
-                "instrument. Give word to compare another gesture on that event or key. "
+                "instrument. Give word to compare another word on that event or key. "
                 "Give seconds from note-on for sample readings and bins for waveforms. "
                 "Use window_seconds to see a few cycles near the cursor. "
                 "Stages run from inputs to output. Read the corresponding code in lines. "
@@ -736,8 +735,7 @@ void registerMusicCommands(cmd::Registry& registry) {
             "reports whether the original notes are available. Guard the performance with "
             "midi_hash. part.status compares the saved part with its source item.";
         get.args = refSchema();
-        get.errors = {
-            {"music.missing", "the active take has no generator", "activate a music take"}};
+        get.errors = {{"music.missing", "the active take has no score", "activate a music take"}};
         get.examples = {{"Inspect an existing score", j(R"({"item":"it_1"})"), Value("<any>"),
                          "song_with_music"}};
         get.run = [](const ItemRef& a, Context& ctx) -> Result<Value> {
@@ -755,7 +753,7 @@ void registerMusicCommands(cmd::Registry& registry) {
         detach.summary = "Keep the sound, notes or automation and remove the music code.";
         detach.args = refSchema();
         detach.errors = {
-            {"music.missing", "the active take has no generator", "activate a music take"}};
+            {"music.missing", "the active take has no score", "activate a music take"}};
         detach.examples = {
             {"Detach a performance", j(R"({"item":"it_1"})"), j("{}"), "song_with_music"}};
         detach.run = [](const ItemRef& a, Context& ctx) -> Result<Empty> {
