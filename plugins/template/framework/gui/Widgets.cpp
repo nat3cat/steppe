@@ -119,12 +119,6 @@ float fittedNumber(NVGcontext* vg, float x, float y, const char* text, float siz
     return textWidth(vg, fitted.c_str(), at, face);
 }
 
-const char* optionLabel(const ParamDef& p, int index, char* scratch, size_t size) {
-    if (p.labels && index >= 0 && index < p.labelCount) return p.labels[index];
-    std::snprintf(scratch, size, "%d", static_cast<int>(p.hostMin()) + index);
-    return scratch;
-}
-
 // The text field's face: a value in Plex Mono, text in Inter.
 void textEntryFont(NVGcontext* vg, bool ascii) {
     nvgFontFace(vg, ascii ? font::kMonoMedium : font::kUi);
@@ -728,7 +722,7 @@ void toggle(NVGcontext* vg, const Theme& t, const Control& c, const ControlState
 void segmented(NVGcontext* vg, const Theme& t, const Control& c, const ControlState& s) {
     const Rect b = c.bounds;
     const ParamDef& p = *s.def;
-    const int n = static_cast<int>(std::lround(p.hostMax() - p.hostMin())) + 1;
+    const int n = p.optionCount();
     const int selected = static_cast<int>(std::lround(s.value - p.hostMin()));
     const float radius = std::min(6.0f, b.h * 0.5f);
     nvgSave(vg);
@@ -754,7 +748,7 @@ void segmented(NVGcontext* vg, const Theme& t, const Control& c, const ControlSt
         if (i > 0 && !isSelected && i - 1 != selected)
             hairline(vg, seg.x, seg.y + 6.0f, seg.x, seg.bottom() - 6.0f, rgba(t.line, 0.9f));
         char scratch[16];
-        const char* text = optionLabel(p, i, scratch, sizeof(scratch));
+        const char* text = p.optionText(i, scratch, sizeof(scratch));
         fittedLabel(vg, seg.cx(), seg.cy() + 0.5f, text, 11.0f, 8.5f, w - 10.0f,
                     isSelected ? rgb(t.text) : isHover ? lerp(rgb(t.textMuted), rgb(t.text), 0.5f) : rgb(t.textMuted),
                     Align::Center, true);

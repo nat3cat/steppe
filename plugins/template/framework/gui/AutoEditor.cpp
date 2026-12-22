@@ -61,7 +61,7 @@ Cell cellFor(const ParamDef& p) {
         c.w = 120.0f;
         c.h = 30.0f;
     } else if (p.kind == ParamKind::Choice) {
-        const int options = static_cast<int>(p.hostMax() - p.hostMin()) + 1;
+        const int options = p.optionCount();
         c.caption = true;
         if (options <= 4) {
             c.widget = Widget::Segmented;

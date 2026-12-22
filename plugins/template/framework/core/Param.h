@@ -36,6 +36,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <cstdint>
 #include <iterator>
 
@@ -154,6 +155,14 @@ struct ParamDef {
     constexpr double hostMin() const { return hostTapered() ? 0.0 : min; }
     constexpr double hostMax() const { return hostTapered() ? 1.0 : max; }
     constexpr bool isOutput() const { return is(pflag::kOutput); }
+    // A stepped parameter's values, and how a menu or a switch names one:
+    // its label, or the number alone.
+    constexpr int optionCount() const { return static_cast<int>(hostMax() - hostMin() + 0.5) + 1; }
+    const char* optionText(int index, char* scratch, size_t size) const {
+        if (labels && index >= 0 && index < labelCount) return labels[index];
+        std::snprintf(scratch, size, "%d", static_cast<int>(min) + index);
+        return scratch;
+    }
     // Off, for a parameter marked offAtMinimum(): exactly its minimum.
     constexpr bool off(double plain) const { return is(pflag::kOffAtMin) && plain <= min; }
 

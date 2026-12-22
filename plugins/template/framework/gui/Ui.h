@@ -374,6 +374,8 @@ class Ui {
     struct EnvelopeShape {
         float x[5], y[5];  // start, peak, corner, sustain end, release end
         bool has[3];       // which handles exist
+        Rect area;         // where the curve is drawn
+        float segment;     // the widest an attack, a decay or a release draws
     };
     static EnvelopeShape envelopeShape(const Control& c, const ControlState& s);
 
@@ -407,6 +409,16 @@ class Ui {
         }
     };
 
+    // A menu's rows, each with what choosing it does.
+    struct MenuRows {
+        std::vector<MenuItem> items;
+        std::vector<std::function<void()>> actions;
+        void add(MenuItem item, std::function<void()> action = nullptr) {
+            items.push_back(std::move(item));
+            actions.push_back(std::move(action));
+        }
+    };
+
     const ParamDef* def(int i, int slot = 0) const;
     uint32_t paramOf(int i, int slot) const;
     double currentValue(int i, int slot = 0) const;
@@ -424,10 +436,20 @@ class Ui {
     void drawingEdit(int i, double host, bool timed);
     void oneShot(int i, double host) { oneShot(i, 0, host); }
     void oneShot(int i, int slot, double host);
+    void resetSlot(int i, int slot);
     void resetAll(int i);
-    void timedEdit(int i, double host) { edit(i, 0, host, true); }
+    void cycle(int i);
     void step(int i, double normalDelta, int steps, int slot = 0);
 
+    void press(int i, float x, float y, uint32_t mods, bool doubleClick);
+    void anchorDrag(float x, float y);
+    void dragTo(float x, float y, bool fine);
+    bool hoverAt(float x, float y);
+    bool controlKey(int i, uint32_t code, bool shift);
+
+    void popup(Rect anchor, MenuRows rows, float minWidth, int control);
+    void addHostRows(MenuRows& rows, uint32_t param);
+    void openFileMenu(int i, float x, float y);
     void closeMenu();
     void chooseMenu(int row);
     bool selectableRow(int row) const;
@@ -437,10 +459,16 @@ class Ui {
     void openPresetMenu(int control);
     void presetAction(int control, int part);
     int presetPartAt(int control, float x) const;
+    Rect presetName(int control) const;
+    void confirmPreset(int control, const std::string& question, const char* yes, std::function<void()> action);
+    void savePresetAs(int control);
+    void importPreset();
+    void exportPreset();
     void syncPresets(bool force);
     void commitText();
     void cancelText();
     void cancelInactiveOverlays();
+    void pressText(float x, float y, int button, uint32_t mods, bool doubleClick);
     bool textKey(uint32_t code, uint32_t mods);
     void insertText(std::string_view bytes);
     void eraseSelection();
