@@ -33,6 +33,8 @@ Status validateSyncSettings(const SyncSettings& settings);
 // keep `base`'s values.
 Result<SyncSettings> parseSyncSettings(const json::Value& value, SyncSettings base = {});
 json::Value syncSettingsJson(const SyncSettings& settings);
+// Their JSON Schema, every member optional.
+json::Value syncSettingsSchema();
 
 // What sync is doing (engine.status, sync.get).
 struct SyncReport {

@@ -248,6 +248,7 @@ supple_add_library(engine
     src/suspects.cpp
     src/sync_commands.cpp
     src/sync_runtime.cpp
+    src/sync_settings.cpp
     src/take_bake_command.cpp
     src/take_commands.cpp
     src/take_hits_commands.cpp

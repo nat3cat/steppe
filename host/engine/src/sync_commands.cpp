@@ -1,140 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// External sync (ADR-0071): its settings, and sync.get / sync.set.
-#include <cmath>
-#include <cstdio>
-#include <utility>
-
-#include "command_validation.h"
-#include "supple/json/parse.h"
+// sync.get and sync.set: external sync, how this machine is wired (ADR-0071).
+#include "command_helpers.h"
 #include "supple/product.h"
 
 namespace supple::engine {
-namespace {
 
-Error settingsError(const std::string& field, std::string message, std::string hint) {
-    return Error("sync.settings", std::move(message), "/" + field, std::move(hint));
-}
-
-}  // namespace
-
-std::optional<SyncSource> syncSourceNamed(std::string_view name) {
-    for (SyncSource s : {SyncSource::Off, SyncSource::MidiClock, SyncSource::Mtc, SyncSource::Ltc})
-        if (syncSourceName(s) == name) return s;
-    return std::nullopt;
-}
-
-Status validateSyncSettings(const SyncSettings& s) {
-    if (!syncSourceNamed(s.source))
-        return settingsError("source", "source is off, midi_clock, mtc or ltc",
-                             "choose one of off, midi_clock, mtc and ltc");
-    if (s.ltcInput < 1 || s.ltcInput > 64)
-        return settingsError("ltc_input", "ltc_input is a device input channel from 1 to 64",
-                             "use the input channel the LTC cable is on, 1-based");
-    if (!std::isfinite(s.offsetMs) || s.offsetMs < -10000 || s.offsetMs > 10000)
-        return settingsError(
-            "offset_ms", "offset_ms is from -10000 to 10000",
-            "use a small offset in milliseconds; positive plays behind the master");
-    if (s.onLoss != "stop" && s.onLoss != "freewheel")
-        return settingsError("on_loss", "on_loss is stop or freewheel",
-                             "stop stops the transport when the signal stops; freewheel keeps "
-                             "going for freewheel_frames first");
-    if (s.freewheelFrames < 1 || s.freewheelFrames > 300)
-        return settingsError("freewheel_frames", "freewheel_frames is from 1 to 300",
-                             "the timecode frames to keep playing after the signal stops");
-    if (s.ltcOutputChannel < 1 || s.ltcOutputChannel > 64)
-        return settingsError("ltc_output_channel",
-                             "ltc_output_channel is a device output channel from 1 to 64",
-                             "use a free output channel (not one a master plays to), 1-based");
-    if (!std::isfinite(s.ltcLevelDb) || s.ltcLevelDb < -60 || s.ltcLevelDb > 0)
-        return settingsError("ltc_level_db", "ltc_level_db is from -60 to 0",
-                             "-18 dBFS is the usual line-up level");
-    return {};
-}
-
-Result<SyncSettings> parseSyncSettings(const json::Value& value, SyncSettings s) {
-    if (!value.isObject())
-        return settingsError("", "sync settings must be an object",
-                             "e.g. {\"source\": \"mtc\", \"midi_input\": \"Interface\"}");
-    for (const auto& member : value.asObject()) {
-        const std::string& k = member.key;
-        const json::Value& v = member.value;
-        auto text = [&](std::string& out) -> Status {
-            if (!v.isString())
-                return settingsError(k, k + " must be a string", "give it as a string");
-            out = v.asString();
-            return {};
-        };
-        auto flag = [&](bool& out) -> Status {
-            if (!v.isBool()) return settingsError(k, k + " must be true or false", "use a boolean");
-            out = v.asBool();
-            return {};
-        };
-        auto integer = [&](int& out) -> Status {
-            if (!v.isNumber() || !std::isfinite(v.asDouble()) ||
-                v.asDouble() != std::floor(v.asDouble()) || std::abs(v.asDouble()) > 1e6)
-                return settingsError(k, k + " must be a whole number", "use an integer");
-            out = static_cast<int>(v.asDouble());
-            return {};
-        };
-        auto number = [&](double& out) -> Status {
-            if (!v.isNumber()) return settingsError(k, k + " must be a number", "use a number");
-            out = v.asDouble();
-            return {};
-        };
-        if (k == "source")
-            SUPPLE_TRY(text(s.source));
-        else if (k == "midi_input")
-            SUPPLE_TRY(text(s.midiInput));
-        else if (k == "ltc_input")
-            SUPPLE_TRY(integer(s.ltcInput));
-        else if (k == "follow_tempo")
-            SUPPLE_TRY(flag(s.followTempo));
-        else if (k == "offset_ms")
-            SUPPLE_TRY(number(s.offsetMs));
-        else if (k == "on_loss")
-            SUPPLE_TRY(text(s.onLoss));
-        else if (k == "freewheel_frames")
-            SUPPLE_TRY(integer(s.freewheelFrames));
-        else if (k == "ltc_output")
-            SUPPLE_TRY(flag(s.ltcOutput));
-        else if (k == "ltc_output_channel")
-            SUPPLE_TRY(integer(s.ltcOutputChannel));
-        else if (k == "ltc_level_db")
-            SUPPLE_TRY(number(s.ltcLevelDb));
-        else
-            return settingsError(k, "unknown sync setting " + k,
-                                 "the settings are source, midi_input, ltc_input, follow_tempo, "
-                                 "offset_ms, on_loss, freewheel_frames, ltc_output, "
-                                 "ltc_output_channel and ltc_level_db");
-    }
-    SUPPLE_TRY(validateSyncSettings(s));
-    return s;
-}
-
-json::Value syncSettingsJson(const SyncSettings& s) {
-    return json::Value::object({{"source", s.source},
-                                {"midi_input", s.midiInput},
-                                {"ltc_input", s.ltcInput},
-                                {"follow_tempo", s.followTempo},
-                                {"offset_ms", s.offsetMs},
-                                {"on_loss", s.onLoss},
-                                {"freewheel_frames", s.freewheelFrames},
-                                {"ltc_output", s.ltcOutput},
-                                {"ltc_output_channel", s.ltcOutputChannel},
-                                {"ltc_level_db", s.ltcLevelDb}});
-}
-
-// --- commands ----------------------------------------------------------------
-
-namespace {
-using cmd::NoArgs;
-struct SyncInfo {
-    json::Value settings;
-    SyncReport status;
-};
-
-schema::Schema<SyncReport> syncReportSchema() {
+schema::Schema<SyncReport> syncStatusSchema() {
     return schema::object<SyncReport>("sync_status")
         .field("source", &SyncReport::source)
         .field("input", &SyncReport::input)
@@ -153,109 +25,111 @@ schema::Schema<SyncReport> syncReportSchema() {
         .build();
 }
 
+namespace {
+
+struct SyncInfo {
+    json::Value settings;
+    SyncReport status;
+};
+
 schema::Schema<SyncInfo> syncInfoSchema() {
     return schema::object<SyncInfo>("sync_info")
         .field("settings", &SyncInfo::settings)
-        .field("status", &SyncInfo::status, syncReportSchema())
+        .field("status", &SyncInfo::status, syncStatusSchema())
         .build();
 }
 
-json::Value parsed(std::string_view text) { return json::parse(text).value(); }
-}  // namespace
+SyncInfo syncInfo(EngineApp& app) {
+    return {syncSettingsJson(app.sync().settings()), app.sync().report()};
+}
 
-schema::Schema<SyncReport> syncStatusSchema() { return syncReportSchema(); }
+std::string settingsDoc() {
+    return std::string(
+               "source: off, midi_clock, mtc or ltc. midi_input: the MIDI input port the "
+               "master's clock or MTC arrives on (its name, or a part of it). ltc_input: the "
+               "device input channel carrying LTC (1-based). follow_tempo (midi_clock): chase "
+               "the master's tempo with the live playrate (pitch preserved); off follows "
+               "Start, Continue, Stop and Song Position only. offset_ms: positive plays ") +
+           std::string(product::kName) +
+           " that much behind the master. on_loss: stop, or freewheel for freewheel_frames "
+           "timecode frames, when the signal stops. ltc_output: write LTC of the transport (the "
+           "project's timecode) to ltc_output_channel, replacing whatever a master plays there, at "
+           "ltc_level_db.";
+}
 
-void registerSyncCommands(cmd::Registry& registry) {
-    const std::string settingsDoc =
-        std::string(
-            "source: off, midi_clock, mtc or ltc. midi_input: the MIDI input port the "
-            "master's clock or MTC arrives on (its name, or a part of it). ltc_input: the "
-            "device input channel carrying LTC (1-based). follow_tempo (midi_clock): chase "
-            "the master's tempo with the live playrate (pitch preserved); off follows "
-            "Start, Continue, Stop and Song Position only. offset_ms: positive plays ") +
-        std::string(product::kName) +
-        " that much behind the master. on_loss: stop, or freewheel for freewheel_frames "
-        "timecode frames, when the signal stops. ltc_output: write LTC of the transport (the "
-        "project's timecode) to ltc_output_channel, replacing whatever a master plays there, at "
-        "ltc_level_db.";
-    [&] {
-        cmd::Command<NoArgs, SyncInfo> c("sync.get", cmd::Kind::Query);
-        c.summary = "Show external sync settings and what the engine hears from the master.";
-        c.description = std::string(settingsDoc) +
-                        " status: present (the signal arrives), running, locked, state (idle, "
-                        "acquiring, relocating, chasing, locked), the master's bpm (midi_clock) "
-                        "or timecode and rate (mtc, ltc), chase_rate (the live playrate the "
-                        "chase applies on top of the saved one) and error_ms.";
-        c.tags = {"transport", "sync"};
-        c.result = syncInfoSchema();
-        c.examples = {{"Off", parsed("{}"),
-                       parsed(R"({"settings": {"source": "off", "midi_input": "", "ltc_input": 1,
-                                  "follow_tempo": true, "offset_ms": 0.0, "on_loss": "stop",
-                                  "freewheel_frames": 25, "ltc_output": false,
-                                  "ltc_output_channel": 3, "ltc_level_db": -18.0},
-                                  "status": "<any>"})"),
-                       "empty"}};
-        c.run = [](const NoArgs&, cmd::Context& ctx) -> Result<SyncInfo> {
-            auto& app = ctx.service<EngineApp>();
-            return SyncInfo{syncSettingsJson(app.sync().settings()), app.sync().report()};
-        };
-        addChecked(registry, std::move(c));
-    }();
-    [&] {
-        cmd::Command<json::Value, SyncInfo> c("sync.set", cmd::Kind::Action);
-        c.summary = "Set external sync (MIDI clock, MTC, LTC) and LTC output; returns them.";
-        c.description = std::string(settingsDoc) +
-                        " Omitted members keep their values. Machine settings: not an undo step, "
-                        "not saved in the project (the app keeps them with its preferences).";
-        c.tags = {"transport", "sync"};
-        json::Value spec = json::Value::object();
-        spec["type"] = "object";
-        spec["properties"] = parsed(R"({
-            "source": {"type": "string", "enum": ["off", "midi_clock", "mtc", "ltc"]},
-            "midi_input": {"type": "string"},
-            "ltc_input": {"type": "integer", "minimum": 1, "maximum": 64},
-            "follow_tempo": {"type": "boolean"},
-            "offset_ms": {"type": "number", "minimum": -10000, "maximum": 10000},
-            "on_loss": {"type": "string", "enum": ["stop", "freewheel"]},
-            "freewheel_frames": {"type": "integer", "minimum": 1, "maximum": 300},
-            "ltc_output": {"type": "boolean"},
-            "ltc_output_channel": {"type": "integer", "minimum": 1, "maximum": 64},
-            "ltc_level_db": {"type": "number", "minimum": -60, "maximum": 0}})");
-        spec["additionalProperties"] = false;
-        c.args = schema::Schema<json::Value>(
-            "sync_settings",
+void addSyncGet(cmd::Registry& registry) {
+    Command<NoArgs, SyncInfo> c("sync.get", Kind::Query);
+    c.summary = "Show external sync settings and what the engine hears from the master.";
+    c.description = settingsDoc() +
+                    " status: present (the signal arrives), running, locked, state (idle, "
+                    "acquiring, relocating, chasing, locked), the master's bpm (midi_clock) "
+                    "or timecode and rate (mtc, ltc), chase_rate (the live playrate the "
+                    "chase applies on top of the saved one) and error_ms.";
+    c.tags = {"transport", "sync"};
+    c.result = syncInfoSchema();
+    c.examples = {{"Off", j("{}"),
+                   j(R"({"settings": {"source": "off", "midi_input": "", "ltc_input": 1,
+                              "follow_tempo": true, "offset_ms": 0.0, "on_loss": "stop",
+                              "freewheel_frames": 25, "ltc_output": false,
+                              "ltc_output_channel": 3, "ltc_level_db": -18.0},
+                              "status": "<any>"})"),
+                   "empty"}};
+    c.run = [](const NoArgs&, Context& ctx) -> Result<SyncInfo> { return syncInfo(app(ctx)); };
+    addChecked(registry, std::move(c));
+}
+
+// The members to change, checked here and laid over the current settings when the command runs.
+schema::Schema<json::Value> changeSchema() {
+    return {"sync_settings",
             [](const json::Value& v, json::Value& out, schema::DecodeCtx& ctx,
-               const std::string& p) {
-                auto checked = parseSyncSettings(v);
-                if (!checked) {
+               const std::string& path) {
+                if (auto checked = parseSyncSettings(v); !checked) {
                     const Error& e = checked.error();
-                    ctx.error(e.code, e.message, p + e.path, e.hint);
+                    ctx.error(e.code, e.message, path + e.path, e.hint);
                     return false;
                 }
                 out = v;
                 return true;
             },
-            [](const json::Value& v) { return v; }, spec);
-        c.result = syncInfoSchema();
-        c.examples = {{"Chase MTC from a MIDI interface",
-                       parsed(R"({"source": "mtc", "midi_input": "Interface"})"),
-                       parsed(R"({"settings": {"source": "mtc", "midi_input": "Interface",
-                                  "ltc_input": 1, "follow_tempo": true, "offset_ms": 0.0,
-                                  "on_loss": "stop", "freewheel_frames": 25,
-                                  "ltc_output": false, "ltc_output_channel": 3,
-                                  "ltc_level_db": -18.0}, "status": "<any>"})"),
-                       "empty"}};
-        c.run = [](const json::Value& a, cmd::Context& ctx) -> Result<SyncInfo> {
-            auto& app = ctx.service<EngineApp>();
-            auto next = parseSyncSettings(a, app.sync().settings());
-            if (!next) return std::move(next).error();
-            SUPPLE_TRY(app.sync().set(*next));
-            SyncInfo info{syncSettingsJson(app.sync().settings()), app.sync().report()};
-            for (const auto& w : info.status.warnings) ctx.warn("sync.warning", w, "");
-            return info;
-        };
-        addChecked(registry, std::move(c));
-    }();
+            [](const json::Value& v) { return v; }, syncSettingsSchema()};
+}
+
+Result<SyncInfo> setSync(const json::Value& change, Context& ctx) {
+    EngineApp& app = engine::app(ctx);
+    auto next = parseSyncSettings(change, app.sync().settings());
+    if (!next) return std::move(next).error();
+    SUPPLE_TRY(app.sync().set(*next));
+    auto info = syncInfo(app);
+    for (const auto& w : info.status.warnings) ctx.warn("sync.warning", w, "");
+    return info;
+}
+
+void addSyncSet(cmd::Registry& registry) {
+    Command<json::Value, SyncInfo> c("sync.set", Kind::Action);
+    c.summary = "Set external sync (MIDI clock, MTC, LTC) and LTC output; returns them.";
+    c.description = settingsDoc() +
+                    " Omitted members keep their values. Machine settings: not an undo step, "
+                    "not saved in the project (the app keeps them with its preferences).";
+    c.tags = {"transport", "sync"};
+    c.args = changeSchema();
+    c.result = syncInfoSchema();
+    c.examples = {{"Chase MTC from a MIDI interface",
+                   j(R"({"source": "mtc", "midi_input": "Interface"})"),
+                   j(R"({"settings": {"source": "mtc", "midi_input": "Interface",
+                              "ltc_input": 1, "follow_tempo": true, "offset_ms": 0.0,
+                              "on_loss": "stop", "freewheel_frames": 25,
+                              "ltc_output": false, "ltc_output_channel": 3,
+                              "ltc_level_db": -18.0}, "status": "<any>"})"),
+                   "empty"}};
+    c.run = setSync;
+    addChecked(registry, std::move(c));
+}
+
+}  // namespace
+
+void registerSyncCommands(cmd::Registry& registry) {
+    addSyncGet(registry);
+    addSyncSet(registry);
 }
 
 }  // namespace supple::engine
