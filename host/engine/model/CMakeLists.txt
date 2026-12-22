@@ -14,6 +14,7 @@ supple_add_library(model
     src/music_recipe.cpp
     src/note_turns.cpp
     src/project_file.cpp
+    src/project_json.cpp
     src/render_settings.cpp
     src/schemas.cpp
     src/session.cpp
