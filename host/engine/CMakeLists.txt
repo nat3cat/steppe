@@ -130,6 +130,7 @@ supple_add_library(engine
     src/owner_args.cpp
     src/page_fault_watch.cpp
     src/param_ref.cpp
+    src/performance_layout.cpp
     src/plan.cpp
     src/plan_compile.cpp
     src/plan_prepare.cpp
