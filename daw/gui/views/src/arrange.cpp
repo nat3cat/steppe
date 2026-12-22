@@ -67,6 +67,69 @@ class Playhead : public ui::Node {
     const ArrangeView& view_;
 };
 
+// The tracks whose header in the track panel shows something else.
+std::set<model::Id> changedHeaders(const model::Session& before, const model::Session& now,
+                                   std::set<model::Id> tracks,
+                                   const std::vector<model::Change>* changes) {
+    // An effect's patch does not affect the chain badge.
+    for (auto id : changedObjects(before.fx, now.fx, changes)) {
+        const auto *was = before.fx.find(id), *is = now.fx.find(id);
+        if (was && is && was->bypass == is->bypass && was->offline == is->offline) continue;
+        for (const model::Session* at : {&before, &now})
+            if (const auto track = model::trackOfFx(*at, id)) tracks.insert(*track);
+    }
+    // A route's change: its target's chain mark and the lanes' "mod" cells.
+    for (auto id : changedObjects(before.modulations, now.modulations, changes))
+        for (const model::Session* at : {&before, &now})
+            if (const model::Modulation* m = at->modulations.find(id)) {
+                if (auto track = model::trackOfFx(*at, m->target.object)) tracks.insert(*track);
+                if (m->target.object.kind == model::Kind::Track) tracks.insert(m->target.object);
+            }
+    // A group's colour and state are tabs on its members' rows.
+    for (auto id : changedObjects(before.groups, now.groups, changes))
+        for (const model::Session* at : {&before, &now})
+            if (const model::TrackGroup* g = at->groups.find(id))
+                tracks.insert(g->members.begin(), g->members.end());
+    return tracks;
+}
+
+// The envelopes that draw something else: their own points, or their items.
+std::set<model::Id> changedEnvelopes(const model::Session& before, const model::Session& now,
+                                     const std::vector<model::Change>* changes) {
+    auto out = changedObjects(before.envelopes, now.envelopes, changes);
+    for (auto id : changedObjects(before.autoItems, now.autoItems, changes))
+        for (const model::Session* at : {&before, &now})
+            if (const auto* item = at->autoItems.find(id)) out.insert(item->envelope);
+    return out;
+}
+
+// The items to draw again: those that changed, and those with a take that did
+// (its media, its notes or an envelope of its own).
+std::set<model::Id> redrawnItems(const model::Session& before, const model::Session& now,
+                                 std::set<model::Id> items, const std::set<model::Id>& envelopes,
+                                 const std::vector<model::Change>* changes) {
+    auto takes = changedObjects(before.takes, now.takes, changes);
+    auto sources = changedObjects(before.midi, now.midi, changes);
+    sources.merge(changedObjects(before.media, now.media, changes));
+    for (const model::Session* at : {&before, &now}) {
+        for (auto id : envelopes)
+            if (const auto* env = at->envelopes.find(id);
+                env && env->target.object.kind == model::Kind::Take)
+                takes.insert(env->target.object);
+        if (!sources.empty())
+            for (const auto& take : at->takes)
+                if (take.value->source && sources.contains(*take.value->source))
+                    takes.insert(take.id);
+    }
+    if (!takes.empty())
+        for (const model::Session* at : {&before, &now})
+            for (const auto& item : at->items)
+                if (std::ranges::any_of(item.value->takes,
+                                        [&](auto take) { return takes.contains(take); }))
+                    items.insert(item.id);
+    return items;
+}
+
 // Where the last item, region or marker ends, in seconds.
 double contentEnd(const model::Session& s) {
     double end = 0;
@@ -164,13 +227,7 @@ void ArrangeView::show(const model::Session& session, const std::vector<model::C
     const bool rebuilt = layout_.show(session, generation);
     syncChordRow();
     syncLauncher();
-    if (!landing_.empty()) {
-        std::vector<model::Id> made;
-        for (const Cell& cell : landing_)
-            if (const auto clip = launcherGrid_.clip(cell.track, cell.scene)) made.push_back(*clip);
-        landing_.clear();
-        if (!made.empty()) selectClips(std::move(made));
-    }
+    selectLanded();
     if (rebuilt) {
         lanes_->rebuild();
         tcp_->setSession(session);
@@ -180,130 +237,116 @@ void ArrangeView::show(const model::Session& session, const std::vector<model::C
         damageViews();
         return;
     }
-    auto tracks = changedObjects(before.tracks, session.tracks, changes);
-    const auto changedItems = changedObjects(before.items, session.items, changes);
-    auto items = changedItems;
-    auto takes = changedObjects(before.takes, session.takes, changes);
-    const auto envelopes = changedObjects(before.envelopes, session.envelopes, changes);
+    showChanges(before, changes);
+}
+
+// The clips a drop, a paste or a duplicate made, once they are there.
+void ArrangeView::selectLanded() {
+    if (landing_.empty()) return;
+    std::vector<model::Id> made;
+    for (const Cell& cell : std::exchange(landing_, {}))
+        if (const auto clip = launcherGrid_.clip(cell.track, cell.scene)) made.push_back(*clip);
+    if (!made.empty()) selectClips(std::move(made));
+}
+
+// Redraws what differs between `before` and the session shown now, whose rows
+// are the same.
+void ArrangeView::showChanges(const model::Session& before,
+                              const std::vector<model::Change>* changes) {
+    const model::Session& session = this->session();
+    const auto tracks = changedObjects(before.tracks, session.tracks, changes);
     const auto routes = changedObjects(before.routes, session.routes, changes);
-    const auto midi = changedObjects(before.midi, session.midi, changes);
-    const auto media = changedObjects(before.media, session.media, changes);
-    const bool timing = !before.tempo.sameStorage(session.tempo) ||
-                        !before.meters.sameStorage(session.meters) ||
-                        before.project->timebase != session.project->timebase;
-    std::set<model::Id> timebaseTracks, laneTracks, dirtyEnvelopes = envelopes;
+    const auto items = changedObjects(before.items, session.items, changes);
+    const auto envelopes = changedEnvelopes(before, session, changes);
+    std::set<model::Id> timebaseTracks, laneTracks;
     for (auto id : tracks) {
         const auto* old = before.tracks.find(id);
         const auto* now = session.tracks.find(id);
-        if (old && now && old->timebase != now->timebase) timebaseTracks.insert(id);
+        if (!old || !now) continue;
+        if (old->timebase != now->timebase) timebaseTracks.insert(id);
         // What the items of the row wear: their track's colour, its frozen
         // mark and a master's lane mute.
-        if (old && now &&
-            (old->laneMute != now->laneMute || old->color != now->color ||
-             old->freeze.has_value() != now->freeze.has_value()))
+        if (old->laneMute != now->laneMute || old->color != now->color ||
+            old->freeze.has_value() != now->freeze.has_value())
             laneTracks.insert(id);
     }
-    // FX patch/parameter edits do not affect the TCP's chain badge.
-    for (auto id : changedObjects(before.fx, session.fx, changes)) {
-        const auto* old = before.fx.find(id);
-        const auto* now = session.fx.find(id);
-        if (!old || !now || old->bypass != now->bypass || old->offline != now->offline) {
-            if (auto track = model::trackOfFx(before, id)) tracks.insert(*track);
-            if (auto track = model::trackOfFx(session, id)) tracks.insert(*track);
-        }
-    }
-    // A route's change: its target's chain mark and the lanes' "mod" cells.
-    const auto modulations = changedObjects(before.modulations, session.modulations, changes);
-    for (auto id : modulations)
-        for (const model::Session* at : {&before, &session})
-            if (const model::Modulation* m = at->modulations.find(id)) {
-                if (auto track = model::trackOfFx(*at, m->target.object)) tracks.insert(*track);
-                if (m->target.object.kind == model::Kind::Track) tracks.insert(m->target.object);
-            }
-    // A group's colour and state are tabs on its members' rows.
-    const auto groups = changedObjects(before.groups, session.groups, changes);
-    for (auto id : groups)
-        for (const model::Session* at : {&before, &session})
-            if (const model::TrackGroup* g = at->groups.find(id))
-                tracks.insert(g->members.begin(), g->members.end());
-    tcp_->updateSession(session, tracks, routes);
-    for (auto id : changedObjects(before.autoItems, session.autoItems, changes)) {
-        if (const auto* old = before.autoItems.find(id)) dirtyEnvelopes.insert(old->envelope);
-        if (const auto* now = session.autoItems.find(id)) dirtyEnvelopes.insert(now->envelope);
-    }
-    // A lane with no points draws its control's own value, and every lane its
-    // track's colour.
-    std::set<model::Id> controls = tracks;
-    controls.insert(routes.begin(), routes.end());
-    controls.insert(groups.begin(), groups.end());
-    controls.merge(changedObjects(before.fx, session.fx, changes));
-    if (before.project->playrate.rate != session.project->playrate.rate)
-        controls.insert(model::kMaster);
-    for (std::size_t i = 0; i < layout_.rowCount(); ++i) {
-        const TrackRow& row = layout_.rows()[i];
-        if (row.lane() && (controls.contains(row.target->object) || laneTracks.contains(row.track)))
-            lanes_->invalidate(lanes_->rowRect(i).intersect(lanes_->bounds()));
-    }
-    for (auto id : dirtyEnvelopes) {
-        for (const auto* snapshot : {&before, &session})
-            if (const auto* env = snapshot->envelopes.find(id))
-                if (env->target.object.kind == model::Kind::Take) takes.insert(env->target.object);
-        if (auto row = layout_.indexOfEnv(id))
-            lanes_->invalidate(lanes_->rowRect(*row).intersect(lanes_->bounds()));
-    }
-    if (!media.empty() || !midi.empty())
-        for (const auto* snapshot : {&before, &session})
-            for (const auto& entry : snapshot->takes)
-                if (entry.value->source &&
-                    (media.contains(*entry.value->source) || midi.contains(*entry.value->source)))
-                    takes.insert(entry.id);
-    if (!takes.empty())
-        for (const auto* snapshot : {&before, &session})
-            for (const auto& entry : snapshot->items)
-                if (std::any_of(entry.value->takes.begin(), entry.value->takes.end(),
-                                [&](auto take) { return takes.contains(take); }))
-                    items.insert(entry.id);
+    const auto headers = changedHeaders(before, session, tracks, changes);
+    tcp_->updateSession(session, headers, routes);
+    damageLanes(before, headers, laneTracks, envelopes, changes);
+
+    const bool timing = !before.tempo.sameStorage(session.tempo) ||
+                        !before.meters.sameStorage(session.meters) ||
+                        before.project->timebase != session.project->timebase;
     if (timing) {
         lanes_->rebuild();
         ruler_->invalidate();
     } else {
-        lanes_->updateIndex(before, items, timebaseTracks);
+        const auto drawn = redrawnItems(before, session, items, envelopes, changes);
+        lanes_->updateIndex(before, drawn, timebaseTracks);
         for (const auto* set : {&timebaseTracks, &laneTracks})
             for (auto track : *set)
-                if (auto row = layout_.indexOf(track))
-                    lanes_->invalidate(lanes_->rowRect(*row).intersect(lanes_->bounds()));
-        // Clear both the old and the new footprint (moves, deletion, undo).
-        for (auto id : items)
-            for (const auto* snapshot : {&before, &session}) {
-                const auto* item = snapshot->items.find(id);
-                if (!item) continue;
-                const auto row = layout_.indexOf(item->track);
-                if (!row) continue;
-                const auto span = model::itemSpan(*snapshot, *item);
-                const auto r = lanes_->rowRect(*row);
-                lanes_->invalidate(ui::Rect{xAt(span.startSec), r.y,
-                                            std::max(1.0f, xAt(span.endSec) - xAt(span.startSec)),
-                                            r.h}
-                                       .inset(-2)
-                                       .intersect(lanes_->bounds()));
-            }
+                if (auto row = layout_.indexOf(track)) damageRow(*row);
+        damageItems(before, drawn);
     }
     if (before.project->mediaDir != session.project->mediaDir) lanes_->invalidate();
     const bool markers = !before.markers.sameStorage(session.markers) ||
                          !before.regions.sameStorage(session.regions) ||
                          !before.context.sameStorage(session.context);
     if (markers) ruler_->invalidate();
-    bool extent = timing || markers || !timebaseTracks.empty();
-    for (auto id : changedItems) {
-        const auto* old = before.items.find(id);
-        const auto* now = session.items.find(id);
-        extent |= !old || !now ||
-                  model::itemSpan(before, *old).endSec != model::itemSpan(session, *now).endSec;
-    }
+    const bool extent =
+        timing || markers || !timebaseTracks.empty() || std::ranges::any_of(items, [&](auto id) {
+            const auto* old = before.items.find(id);
+            const auto* now = session.items.find(id);
+            return !old || !now ||
+                   model::itemSpan(before, *old).endSec != model::itemSpan(session, *now).endSec;
+        });
     if (extent) {
         clampScroll();
         syncScrollbars();
     }
+}
+
+void ArrangeView::damageRow(std::size_t row) {
+    lanes_->invalidate(lanes_->rowRect(row).intersect(lanes_->bounds()));
+}
+
+// The automation lanes: a changed envelope's, one without points on a control
+// that changed (it draws the control's own value), and every one of a track
+// whose colour did.
+void ArrangeView::damageLanes(const model::Session& before, const std::set<model::Id>& headers,
+                              const std::set<model::Id>& laneTracks,
+                              const std::set<model::Id>& envelopes,
+                              const std::vector<model::Change>* changes) {
+    const model::Session& session = this->session();
+    std::set<model::Id> controls = headers;
+    controls.merge(changedObjects(before.routes, session.routes, changes));
+    controls.merge(changedObjects(before.groups, session.groups, changes));
+    controls.merge(changedObjects(before.fx, session.fx, changes));
+    if (before.project->playrate.rate != session.project->playrate.rate)
+        controls.insert(model::kMaster);
+    for (std::size_t i = 0; i < layout_.rowCount(); ++i) {
+        const TrackRow& row = layout_.rows()[i];
+        if (row.lane() && (controls.contains(row.target->object) || laneTracks.contains(row.track)))
+            damageRow(i);
+    }
+    for (auto id : envelopes)
+        if (auto row = layout_.indexOfEnv(id)) damageRow(*row);
+}
+
+// Both the old and the new footprint (moves, deletion, undo).
+void ArrangeView::damageItems(const model::Session& before, const std::set<model::Id>& items) {
+    const model::Session& session = this->session();
+    for (auto id : items)
+        for (const auto* at : {&before, &session}) {
+            const auto* item = at->items.find(id);
+            const auto row = item ? layout_.indexOf(item->track) : std::nullopt;
+            if (!row) continue;
+            const auto span = model::itemSpan(*at, *item);
+            const float left = xAt(span.startSec), width = xAt(span.endSec) - left;
+            const ui::Rect r = lanes_->rowRect(*row);
+            lanes_->invalidate(ui::Rect{left, r.y, std::max(1.0f, width), r.h}.inset(-2).intersect(
+                lanes_->bounds()));
+        }
 }
 
 bool ArrangeView::poll(bool force, std::chrono::steady_clock::time_point at) {

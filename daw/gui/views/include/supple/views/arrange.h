@@ -15,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string_view>
 #include <vector>
 #include "supple/ui/root.h"
@@ -300,6 +301,13 @@ class ArrangeView : public ui::Node {
   private:
     void invalidateModulatedLanes();
     void damageViews();
+    void selectLanded();
+    void showChanges(const model::Session& before, const std::vector<model::Change>* changes);
+    void damageRow(std::size_t row);
+    void damageLanes(const model::Session& before, const std::set<model::Id>& headers,
+                     const std::set<model::Id>& laneTracks, const std::set<model::Id>& envelopes,
+                     const std::vector<model::Change>* changes);
+    void damageItems(const model::Session& before, const std::set<model::Id>& items);
     float scrollHeight() const;
     void clampScroll();
     void applyFollow();
