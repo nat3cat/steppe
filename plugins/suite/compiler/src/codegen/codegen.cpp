@@ -80,8 +80,8 @@ void Codegen::function(FunctionDecl* f) {
     temps_ = 0;
     frameSize_ = 0;
     locals_.clear();
-    loops_.clear();
     breaks_.clear();
+    continues_.clear();
     std::vector<MIR_var_t> vars;
     names_.push_back(std::make_unique<std::vector<std::string>>());
     auto& owned = *names_.back();

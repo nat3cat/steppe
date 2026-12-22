@@ -66,8 +66,7 @@ const std::set<std::string>& roleVocabulary() {
 
 }  // namespace
 
-void Sema::extractPlugin() {
-    PluginModel& p = out_.plugin;
+bool Sema::findPlugin() {
     std::vector<StructDecl*> plugins;
     for (StructDecl* s : allStructs_)
         if (s->base != PluginKind::None) plugins.push_back(s);
@@ -75,58 +74,71 @@ void Sema::extractPlugin() {
         error(Loc{1, 1}, "script.plugin.missing", "the script declares no plugin",
               "declare one struct that derives from Effect (audio in and out): "
               "struct MyPlugin : Effect { ... };");
-        return;
-    }
-    if (plugins.size() > 1) {
-        error(plugins[1]->loc, "script.plugin.two",
-              "a script declares one plugin; " + plugins[0]->name + " is already one",
-              "make the others plain structs and hold them as members");
-        return;
+        return false;
     }
     StructDecl* s = plugins[0];
+    if (plugins.size() > 1) {
+        error(plugins[1]->loc, "script.plugin.two",
+              "a script declares one plugin; " + s->name + " is already one",
+              "make the others plain structs and hold them as members");
+        return false;
+    }
     if (s->outer) {
         error(s->loc, "script.plugin.nested", "the plugin struct is declared at the top level",
               "move the struct that derives from Effect to the top level of the file");
-        return;
+        return false;
     }
-    p.decl = s;
-    p.kind = s->base;
-    const InStruct scope(*this, s, true);  // its members' declarations
-    // Notes out are not available yet: no note effects.
+    out_.plugin.decl = s;
+    out_.plugin.kind = s->base;
+    return true;
+}
+
+void Sema::extractPlugin() {
+    if (!findPlugin()) return;
+    PluginModel& p = out_.plugin;
+    const InStruct scope(*this, p.decl, true);  // its members' declarations
     if (p.kind == PluginKind::NoteEffect)
-        error(s->baseLoc, "script.plugin.kind",
+        error(p.decl->baseLoc, "script.plugin.kind",
               "note effects are not available to scripts yet (scripts send no notes)",
               "derive from Effect (audio in, audio out) or Instrument (notes in, audio out)");
-    // Info.
-    FieldDecl* infoField = nullptr;
+    extractInfo();
+    std::set<std::string> keys;  // of parameters and ports, which cables and patches name
+    extractParams(keys);
+    extractPorts(keys);
+    extractFiles();
+    extractSources();
+    // State the editor sees.
+    for (FieldDecl* f : p.decl->fields)
+        if (!f->isStatic && Builtins::isShared(f->qt.type))
+            p.shared.push_back(SharedModel{f->name, f->offset, f->qt.type->size});
+    extractHooks();
+}
+
+void Sema::extractInfo() {
+    const StructDecl* s = out_.plugin.decl;
+    const bool module = out_.plugin.kind == PluginKind::Module;
+    const BuiltinClass* type = module ? b_.cls("ModuleInfo") : b_.info();
     for (FieldDecl* f : s->fields)
         if (f->isStatic && f->qt.type && f->qt.type->kind == TypeKind::Object &&
-            f->qt.type->builtin ==
-                (p.kind == PluginKind::Module ? b_.cls("ModuleInfo") : b_.info()) &&
-            (p.kind != PluginKind::Module || (f->name == "info" && f->spec->isConstexpr)))
-            infoField = f;
-    if (!infoField) {
-        error(s->loc, p.kind == PluginKind::Module ? "script.module.info" : "script.plugin.info",
-              s->name + " needs its identity",
-              "add  static constexpr " +
-                  std::string(p.kind == PluginKind::Module ? "ModuleInfo" : "Info") +
-                  " info = {.name = \"" + s->name + "\", .id = \"com.example." +
-                  snakeCase(s->name) + "\"};");
-    } else {
-        evaluateInfo(infoField);
+            f->qt.type->builtin == type && (!module || (f->name == "info" && f->spec->isConstexpr)))
+            return evaluateInfo(f);
+    error(s->loc, module ? "script.module.info" : "script.plugin.info",
+          s->name + " needs its identity",
+          "add  static constexpr " + std::string(module ? "ModuleInfo" : "Info") +
+              " info = {.name = \"" + s->name + "\", .id = \"com.example." + snakeCase(s->name) +
+              "\"};");
+}
+
+void Sema::extractParams(std::set<std::string>& keys) {
+    PluginModel& p = out_.plugin;
+    for (FieldDecl* f : p.decl->fields) {
+        const Type* t = f->qt.type;
+        if (t && f->init && !f->isStatic &&
+            (t->builtin == b_.param() || (t->members && t->element->builtin == b_.param())))
+            evaluateParam(f);
     }
-    // Parameters.
-    std::set<std::string> keys;
     std::map<std::uint32_t, std::string> ids;
-    for (FieldDecl* f : s->fields) {
-        if (!f->qt.type || f->isStatic ||
-            (f->qt.type->builtin != b_.param() &&
-             !(f->qt.type->members && f->qt.type->element->builtin == b_.param())))
-            continue;
-        if (!f->init) continue;
-        evaluateParam(f);
-    }
-    for (size_t i = 0; i < p.params.size(); ++i) {
+    for (std::size_t i = 0; i < p.params.size(); ++i) {
         const ParamModel& pm = p.params[i];
         const Loc at = p.paramFields[i]->loc;
         if (pm.polyModulatable && p.kind == PluginKind::Module)
@@ -141,7 +153,7 @@ void Sema::extractPlugin() {
             error(at, p.kind == PluginKind::Module ? "script.module.key" : "script.param.key",
                   "two parameters have the key '" + pm.key + "'",
                   "rename one, or give it a key of its own: .withKey(\"other_key\")");
-        auto [it, fresh] = ids.emplace(pm.id, pm.key);
+        const auto [it, fresh] = ids.emplace(pm.id, pm.key);
         if (!fresh)
             error(at, "script.param.id",
                   "'" + pm.key + "' and '" + it->second + "' have the same id " +
@@ -149,16 +161,20 @@ void Sema::extractPlugin() {
                   "give one an explicit id: .withId(n)");
     }
     resolveActivity();
+}
+
+void Sema::extractPorts(std::set<std::string>& keys) {
+    PluginModel& p = out_.plugin;
+    if (p.kind != PluginKind::Module) return;
     int inputs = 0, outputs = 0;
-    for (FieldDecl* f : s->fields) {
+    for (FieldDecl* f : p.decl->fields) {
         const Type* t = f->qt.type;
-        if (!t || !(b_.isPort(t) || (t->members && b_.isPort(t->element))) || f->isStatic ||
-            !f->init)
+        if (!t || f->isStatic || !f->init ||
+            !(b_.isPort(t) || (t->members && b_.isPort(t->element))))
             continue;
-        if (p.kind != PluginKind::Module) continue;
-        const size_t before = p.ports.size();
+        const std::size_t before = p.ports.size();
         evaluatePort(f);
-        for (size_t j = before; j < p.ports.size(); ++j) {
+        for (std::size_t j = before; j < p.ports.size(); ++j) {
             PortModel& port = p.ports[j];
             port.index = port.output ? outputs++ : inputs++;
             if (!keys.insert(port.key).second)
@@ -171,24 +187,31 @@ void Sema::extractPlugin() {
                       "reduce the declaration arrays or split the module");
         }
     }
-    // Files.
-    for (FieldDecl* f : s->fields)
+}
+
+void Sema::extractFiles() {
+    PluginModel& p = out_.plugin;
+    for (FieldDecl* f : p.decl->fields)
         if (!f->isStatic && f->init && b_.isFile(f->qt.type)) evaluateFile(f);
-    std::set<std::string> fileKeys;
-    for (size_t i = 0; i < p.files.size(); ++i)
-        if (!fileKeys.insert(p.files[i].key).second)
+    std::set<std::string> keys;
+    for (std::size_t i = 0; i < p.files.size(); ++i)
+        if (!keys.insert(p.files[i].key).second)
             error(p.fileFields[i]->loc, "script.file.key",
                   "two files have the key '" + p.files[i].key + "'",
                   "rename one, or give it a key of its own: .withKey(\"other_key\")");
-    // Modulation sources: keys of their own, apart from an instrument's
-    // built-in ones.
-    for (FieldDecl* f : s->fields)
+}
+
+// Modulation sources: keys of their own, apart from an instrument's built-in
+// ones.
+void Sema::extractSources() {
+    PluginModel& p = out_.plugin;
+    for (FieldDecl* f : p.decl->fields)
         if (!f->isStatic && f->init && b_.isSource(f->qt.type)) evaluateSource(f);
-    std::set<std::string> sourceKeys;
-    for (size_t i = 0; i < p.sources.size(); ++i) {
+    std::set<std::string> keys;
+    for (std::size_t i = 0; i < p.sources.size(); ++i) {
         const SourceModel& sm = p.sources[i];
         const Loc at = p.sourceFields[i]->loc;
-        if (!sourceKeys.insert(sm.key).second)
+        if (!keys.insert(sm.key).second)
             error(at, "script.source.key", "two sources have the key '" + sm.key + "'",
                   "rename one, or give it a key of its own: .withKey(\"other_key\")");
         if (p.kind == PluginKind::Instrument)
@@ -205,156 +228,6 @@ void Sema::extractPlugin() {
     if (p.sources.size() > 32)
         error(p.sourceFields[32]->loc, "script.source.count", "a plugin has at most 32 sources",
               "share one source between uses");
-    // State the editor sees.
-    for (FieldDecl* f : s->fields)
-        if (!f->isStatic && Builtins::isShared(f->qt.type))
-            p.shared.push_back(SharedModel{f->name, f->offset, f->qt.type->size});
-    // Hooks.
-    for (FunctionDecl* f : s->methods) {
-        const std::string& n = f->name;
-        auto expectSignature = [&](bool ok, const std::string& want) {
-            if (!ok)
-                error(f->loc,
-                      p.kind == PluginKind::Module ? "script.module.hook" : "script.plugin.hook",
-                      n + "() is a hook the runtime calls; declare it as " + want, want);
-            return ok;
-        };
-        const bool isVoid = f->resultType.type && f->resultType.type->isVoid();
-        if (n == "factoryPatches") {
-            const bool ok = isVoid && !f->isConst && f->params.size() == 1 &&
-                            f->params[0]->qt.type == b_.cls("Patches")->type &&
-                            f->params[0]->qt.isRef && !f->params[0]->qt.isConst;
-            if (expectSignature(ok, "void factoryPatches(Patches& p)")) evaluatePatches(f);
-        } else if (n == "prepare") {
-            if (expectSignature(isVoid && f->params.empty() && !f->isConst, "void prepare()"))
-                p.prepare = f;
-        } else if (n == "update") {
-            if (expectSignature(isVoid && f->params.empty() && !f->isConst, "void update()"))
-                p.update = f;
-        } else if (n == "process" && p.kind == PluginKind::Module) {
-            const bool ok = isVoid && !f->isConst && f->params.size() == 1 &&
-                            f->params[0]->qt.type == b_.intType() && !f->params[0]->qt.isRef;
-            if (!ok)
-                error(f->loc, "script.module.process",
-                      "a module processes its ports for a frame count",
-                      "declare void process(int frames), then read Input and write Output members");
-            else
-                p.process = f;
-        } else if (n == "process") {
-            const bool ok = isVoid && f->params.size() == 1 && f->params[0]->qt.type &&
-                            f->params[0]->qt.type->kind == TypeKind::Object &&
-                            f->params[0]->qt.type->builtin == b_.block() &&
-                            f->params[0]->qt.isRef && !f->params[0]->qt.isConst && !f->isConst;
-            if (expectSignature(ok, "void process(Block& io)")) p.process = f;
-        } else if (n == "startVoice" || n == "releaseVoice" || n == "stopVoice") {
-            if (p.kind == PluginKind::Module) {
-                error(f->loc, "script.module.voice",
-                      "modules have polyphonic cables, not voice hooks",
-                      "use pitchIn() and gateIn() inputs and per-channel state in the module");
-                continue;
-            }
-            if (p.kind != PluginKind::Instrument) {
-                error(f->loc, "script.plugin.hook",
-                      n + "() is an instrument's hook, and " + s->name + " gets no notes",
-                      "derive from Instrument to play notes, or give the function another name");
-                continue;
-            }
-            auto plain = [&](size_t i, const Type* t) {
-                return f->params.size() > i && f->params[i]->qt.type == t &&
-                       !f->params[i]->qt.isRef;
-            };
-            const bool takesVoice = isVoid && !f->isConst && plain(0, b_.intType());
-            if (n == "startVoice") {
-                const bool one = takesVoice && f->params.size() == 1;
-                const bool two = takesVoice && f->params.size() == 2 && plain(1, b_.boolType());
-                if (expectSignature(one || two, "void startVoice(int v)"))
-                    (two ? p.startVoiceRetrigger : p.startVoice) = f;
-            } else if (expectSignature(takesVoice && f->params.size() == 1,
-                                       "void " + n + "(int v)")) {
-                (n == "releaseVoice" ? p.releaseVoice : p.stopVoice) = f;
-            }
-        } else if (n == "editor" && p.kind == PluginKind::Module) {
-            error(f->loc, "script.module.editor", "modules lay out a Panel",
-                  "declare void panel(Panel& p) to place module controls and jacks");
-        } else if (n == "editor" || n == "draw" || (n == "panel" && p.kind == PluginKind::Module)) {
-            const bool isDraw = n == "draw";
-            const BuiltinClass* want = isDraw         ? b_.canvas()
-                                       : n == "panel" ? b_.cls("Panel")
-                                                      : b_.editor();
-            const bool ok = isVoid && f->params.size() == 1 && f->params[0]->qt.type &&
-                            f->params[0]->qt.type->kind == TypeKind::Object &&
-                            f->params[0]->qt.type->builtin == want && f->params[0]->qt.isRef &&
-                            !f->params[0]->qt.isConst && !f->isConst;
-            if (expectSignature(ok, isDraw         ? "void draw(Canvas& g)"
-                                    : n == "panel" ? "void panel(Panel& p)"
-                                                   : "void editor(Editor& e)"))
-                (isDraw ? p.draw : p.editor) = f;
-        } else if (n == "pointer") {
-            const bool ok = isVoid && f->params.size() == 1 && f->params[0]->qt.type &&
-                            f->params[0]->qt.type->kind == TypeKind::Object &&
-                            f->params[0]->qt.type->builtin == b_.pointer() &&
-                            f->params[0]->qt.isRef && !f->isConst;
-            if (expectSignature(ok, "void pointer(const Pointer& p)")) p.pointer = f;
-        } else if (n == "mouse" || n == "onMouse" || n == "mouseDown" || n == "onMouseDown" ||
-                   n == "mouseDrag" || n == "onMouseDrag" || n == "mouseUp" || n == "onMouseUp" ||
-                   n == "mouseMove" || n == "onMouseMove" || n == "onPointer" ||
-                   n == "pointerDown" || n == "onPointerDown" || n == "onClick" || n == "onDrag" ||
-                   n == "handleMouse" || n == "onWheel" || n == "mouseWheel") {
-            error(f->loc, "script.plugin.hook_name",
-                  "the runtime calls pointer(const Pointer& p) for every press, drag, release, "
-                  "move and wheel, not " +
-                      n + "()",
-                  "rename it: void pointer(const Pointer& p), and switch on p.action()");
-        } else if (n == "paint" || n == "onDraw" || n == "drawEditor" || n == "drawUi" ||
-                   n == "drawUI" || n == "gui" || n == "ui") {
-            error(f->loc, "script.plugin.hook_name",
-                  "the runtime calls draw(Canvas& g) to draw the editor, not " + n + "()",
-                  "rename it: void draw(Canvas& g)");
-        } else if (n == "createEditor" || n == "layout" || n == "buildEditor" ||
-                   n == "setupEditor") {
-            error(f->loc, "script.plugin.hook_name",
-                  "the runtime calls editor(Editor& e) once, to size the editor and add controls, "
-                  "not " +
-                      n + "()",
-                  "rename it: void editor(Editor& e)");
-        } else if (n == "reset") {
-            error(
-                f->loc, "script.plugin.reset",
-                "reset is the runtime's: it returns every member to what prepare() left, by itself",
-                "remove reset(); clear nothing by hand");
-        } else if (n == "processBlock" || n == "processSample" || n == "processAudio" ||
-                   n == "render" || n == "run") {
-            error(f->loc, "script.plugin.hook_name",
-                  "the runtime calls process(Block& io), not " + n + "()",
-                  "rename it: void process(Block& io)");
-        } else if (n == "prepareToPlay" || n == "init" || n == "setup" || n == "initialize" ||
-                   n == "setSampleRate") {
-            error(f->loc, "script.plugin.hook_name", "the runtime calls prepare(), not " + n + "()",
-                  "rename it: void prepare()  (sampleRate() and maxBlockSize() are known there)");
-        } else if (n == "parameterChanged" || n == "onParamChange" || n == "updateParameters") {
-            error(f->loc, "script.plugin.hook_name",
-                  "the runtime calls update() after parameters change, not " + n + "()",
-                  "rename it: void update()");
-        }
-    }
-    if (p.kind == PluginKind::Instrument) {
-        if (!p.startVoice && !p.startVoiceRetrigger)
-            error(s->loc, "script.plugin.voices", s->name + " needs  void startVoice(int v)",
-                  "the runtime calls it when voice v starts a note: start its envelope there, "
-                  "reading voiceKey(v) and voiceVelocity(v)");
-        if (!p.releaseVoice)
-            error(s->loc, "script.plugin.voices", s->name + " needs  void releaseVoice(int v)",
-                  "the runtime calls it when voice v's key is up: start its release there, and "
-                  "call voiceFinished(v) in process() once it has died away");
-    }
-    if (!p.process && p.kind == PluginKind::Module)
-        error(s->loc, "script.module.process", "a module needs void process(int frames)",
-              "read Input and write Output members for frames frames");
-    else if (!p.process && p.kind != PluginKind::NoteEffect)
-        error(s->loc, "script.plugin.process", s->name + " needs  void process(Block& io)",
-              p.kind == PluginKind::Effect
-                  ? "io[channel][frame] holds the input; write the output in place"
-                  : "write the output into io[channel][frame] (it arrives silent)");
 }
 
 std::string Sema::paramMember(Expr* e) {
@@ -605,214 +478,235 @@ void Sema::evaluateRoute(CallExpr* call, FactoryPatchModel& patch, std::set<std:
         patch.routes.push_back({text, via ? via->stringValue : std::string(), amount->asDouble()});
 }
 
+namespace {
+
+// Reads the braces of Info or ModuleInfo into the model, member by member.
+class InfoReader {
+  public:
+    explicit InfoReader(Sema& sema)
+        : sema_(sema),
+          info_(sema.out_.plugin.info),
+          size_(sema.out_.plugin.moduleInfo),
+          module_(sema.out_.plugin.kind == PluginKind::Module),
+          code_(module_ ? "script.module.info" : "script.plugin.info"),
+          type_(module_ ? "ModuleInfo" : "Info") {}
+
+    void read(InitListExpr* list) {
+        const auto& members = module_ ? moduleMembers() : pluginMembers();
+        std::string order;
+        for (const Member& m : members) order += (order.empty() ? "" : ", ") + m.name;
+        std::set<std::size_t> given;
+        for (auto& item : list->items) {
+            if (item.designator.empty()) {
+                sema_.error(item.loc, code_,
+                            "name each of " + type_ + "'s members: .name = \"...\"",
+                            "{.name = \"Tilt\", .id = \"com.example.tilt\"}");
+                continue;
+            }
+            const auto at = std::find_if(members.begin(), members.end(), [&](const Member& m) {
+                return m.name == item.designator;
+            });
+            if (at == members.end()) {
+                sema_.error(item.loc, code_, type_ + " has no member '" + item.designator + "'",
+                            "its members: " + order);
+                continue;
+            }
+            const auto index = static_cast<std::size_t>(at - members.begin());
+            if (!given.insert(index).second)
+                sema_.error(item.loc, code_, "." + at->name + " is given twice",
+                            "give each member of " + type_ + " once");
+            else if (index != *given.rbegin())
+                sema_.error(item.loc, "script.type.designator_order",
+                            "designated initializers must follow " + type_ + "'s order: " + order,
+                            "move ." + at->name + " earlier");
+            auto v = sema_.evaluate(item.value);
+            if (!v) continue;
+            name_ = at->name;
+            loc_ = item.loc;
+            (this->*at->read)(*v, *at);
+        }
+    }
+
+  private:
+    struct Member {
+        std::string name;
+        void (InfoReader::*read)(const Constant&, const Member&);
+        std::string InfoModel::* text = nullptr;
+        int InfoModel::* number = nullptr;
+    };
+
+    static std::vector<Member> common() {
+        using R = InfoReader;
+        using I = InfoModel;
+        return {{"name", &R::text, &I::name},
+                {"id", &R::text, &I::id},
+                {"vendor", &R::text, &I::vendor},
+                {"version", &R::text, &I::version},
+                {"description", &R::text, &I::description},
+                {"url", &R::text, &I::url}};
+    }
+    // In the order the runtime declares them.
+    static const std::vector<Member>& pluginMembers() {
+        using R = InfoReader;
+        static const auto members = [] {
+            auto m = common();
+            m.insert(m.end(), {{"features", &R::tags},
+                               {"channels", &R::channels},
+                               {"sidechain", &R::sidechain},
+                               {"outputs", &R::outputs},
+                               {"voices", &R::number, nullptr, &InfoModel::voices},
+                               {"latency", &R::number, nullptr, &InfoModel::latency},
+                               {"tail", &R::number, nullptr, &InfoModel::tail}});
+            return m;
+        }();
+        return members;
+    }
+    static const std::vector<Member>& moduleMembers() {
+        using R = InfoReader;
+        static const auto members = [] {
+            auto m = common();
+            m.insert(m.end(),
+                     {{"tags", &R::tags}, {"width", &R::dimension}, {"height", &R::dimension}});
+            return m;
+        }();
+        return members;
+    }
+
+    void refuse(const std::string& message, const std::string& hint) {
+        sema_.error(loc_, code_, "." + name_ + message, "." + name_ + hint);
+    }
+
+    void text(const Constant& v, const Member& m) {
+        if (v.kind != Constant::Kind::String) return refuse(" is text in quotes", " = \"...\"");
+        info_.*m.text = v.stringValue;
+    }
+    void number(const Constant& v, const Member& m) {
+        if (v.kind != Constant::Kind::Int) return refuse(" is a whole number", " = 0");
+        info_.*m.number = static_cast<int>(v.intValue);
+    }
+    void dimension(const Constant& v, const Member& m) {
+        if (v.kind != Constant::Kind::Int || v.intValue < 0 || v.intValue > 2147483647)
+            return refuse(" is a whole number, 0 or more", " = 0 for automatic layout");
+        (m.name == "width" ? size_.width : size_.height) = static_cast<int>(v.intValue);
+    }
+    void sidechain(const Constant& v, const Member&) {
+        if (v.kind != Constant::Kind::Bool) return refuse(" is true or false", " = true");
+        info_.sidechain = v.boolValue;
+    }
+    void channels(const Constant& v, const Member&) {
+        if (v.kind != Constant::Kind::List)
+            return refuse(" is a list: {2, 1}", " = {2, 1}: stereo, else mono");
+        for (const Constant& c : v.list) {
+            if (c.kind != Constant::Kind::Int || c.intValue < 1 || c.intValue > 16)
+                return refuse(" lists bus widths from 1 to 16", " = {2, 1}");
+            info_.channels.push_back(static_cast<int>(c.intValue));
+        }
+        if (info_.channels.size() > 4)
+            sema_.error(loc_, code_, "at most four channel layouts",
+                        "keep the four layouts the plugin needs most");
+    }
+    // CLAP's spelling: lower case, digits and '-'.
+    void tags(const Constant& v, const Member&) {
+        if (v.kind != Constant::Kind::List)
+            return refuse(" is a list of tags: {\"utility\"}", " = {\"utility\"}");
+        for (const Constant& c : v.list) {
+            const std::string& tag = c.stringValue;
+            const bool ok =
+                c.kind == Constant::Kind::String && !tag.empty() && tag.size() <= 32 &&
+                std::all_of(tag.begin(), tag.end(), [](char ch) {
+                    return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-';
+                });
+            if (!ok)
+                return refuse(" lists tags: lower case, digits and '-'",
+                              " = {\"utility\", \"poly\"}");
+            if (!module_ && (tag == "instrument" || tag == "audio-effect" || tag == "note-effect"))
+                return sema_.error(
+                    loc_, code_, "'" + tag + "' is the main category, which the kind gives",
+                    "leave it out; list what the plugin is: .features = {\"reverb\"}");
+            info_.features.push_back(tag);
+        }
+        if (info_.features.size() > 4)
+            sema_.error(loc_, code_, "at most four " + name_,
+                        "keep the four that say most about it");
+    }
+    void outputs(const Constant& v, const Member&) {
+        if (v.kind != Constant::Kind::List)
+            return refuse(" is a list of names: {\"Kick\", \"Snare\"}", " = {\"Kick\", \"Snare\"}");
+        for (const Constant& c : v.list) {
+            if (c.kind != Constant::Kind::String || c.stringValue.empty())
+                return refuse(" lists names in quotes", " = {\"Kick\", \"Snare\"}");
+            info_.outputs.push_back(c.stringValue);
+        }
+        if (info_.outputs.size() > 8)
+            sema_.error(loc_, code_, "at most eight extra outputs",
+                        "keep eight; mix the rest into the main output");
+    }
+
+    Sema& sema_;
+    InfoModel& info_;
+    ModuleInfoModel& size_;
+    const bool module_;
+    const std::string code_, type_;
+    std::string name_;  // the member being read
+    Loc loc_;
+};
+
+// Reverse-DNS, as plugin formats and the framework take it: labels of
+// letters, digits and '-', two or more, joined by '.'.
+bool validId(const std::string& id) {
+    return id.size() <= 255 && id.find('.') != std::string::npos && id.front() != '.' &&
+           id.back() != '.' && id.find("..") == std::string::npos &&
+           std::all_of(id.begin(), id.end(), [](char c) {
+               return std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-';
+           });
+}
+
+// MAJOR.MINOR.PATCH, which every plugin format can show.
+bool validVersion(const std::string& version) {
+    int dots = 0;
+    char before = '.';
+    for (char c : version) {
+        if (c == '.' ? before == '.' : !std::isdigit(static_cast<unsigned char>(c))) return false;
+        dots += c == '.';
+        before = c;
+    }
+    return dots == 2 && before != '.';
+}
+
+}  // namespace
+
 void Sema::evaluateInfo(FieldDecl* f) {
     InfoModel& info = out_.plugin.info;
-    ModuleInfoModel& module = out_.plugin.moduleInfo;
-    const bool isModule = out_.plugin.kind == PluginKind::Module;
-    const std::string code = isModule ? "script.module.info" : "script.plugin.info";
-    const std::string identity = isModule ? "ModuleInfo" : "Info";
+    const bool module = out_.plugin.kind == PluginKind::Module;
+    const std::string family = module ? "script.module." : "script.plugin.";
+    const std::string code = family + "info", type = module ? "ModuleInfo" : "Info";
     if (!f->init || f->init->kind != ExprKind::InitList) {
-        error(f->loc, code, identity + " is written with designated members",
-              "static constexpr " + identity +
-                  " info = {.name = \"Tilt\", .id = \"com.example.tilt\"};");
+        error(
+            f->loc, code, type + " is written with designated members",
+            "static constexpr " + type + " info = {.name = \"Tilt\", .id = \"com.example.tilt\"};");
         return;
     }
-    const std::vector<std::string> order =
-        isModule
-            ? std::vector<std::string>{"name", "id",   "vendor", "version", "description",
-                                       "url",  "tags", "width",  "height"}
-            : std::vector<std::string>{"name",   "id",       "vendor",   "version",   "description",
-                                       "url",    "features", "channels", "sidechain", "outputs",
-                                       "voices", "latency",  "tail"};
-    auto* list = static_cast<InitListExpr*>(f->init);
-    size_t last = 0;
-    std::set<std::string> given;
-    for (auto& item : list->items) {
-        if (isModule && !given.insert(item.designator).second)
-            error(item.loc, code, "a ModuleInfo member is initialized twice",
-                  "give each module identity member once");
-        if (item.designator.empty()) {
-            error(item.loc, code, "name each of Info's members: .name = \"...\"",
-                  "{.name = \"Tilt\", .id = \"com.example.tilt\"}");
-            continue;
-        }
-        auto pos = std::find(order.begin(), order.end(), item.designator);
-        if (pos == order.end()) {
-            std::string all;
-            for (const auto& o : order) all += (all.empty() ? "" : ", ") + o;
-            error(item.loc, code, "Info has no member '" + item.designator + "'",
-                  "its members: " + all);
-            continue;
-        }
-        const size_t index = static_cast<size_t>(pos - order.begin());
-        if (index < last) {
-            error(item.loc, "script.type.designator_order",
-                  "designated initializers must follow Info's order: name, id, vendor, version, "
-                  "description, url, features, channels, sidechain, outputs, voices, latency, tail",
-                  "move ." + item.designator + " earlier" +
-                      (isModule ? "; ModuleInfo order: name, id, vendor, version, description, "
-                                  "url, tags, width, height"
-                                : ""));
-        }
-        last = index;
-        auto v = evaluate(item.value);
-        if (!v) continue;
-        const std::string& d = item.designator;
-        auto text = [&](std::string& target) {
-            if (v->kind != Constant::Kind::String) {
-                error(item.loc, code, "." + d + " is text in quotes", "." + d + " = \"...\"");
-                return;
-            }
-            target = v->stringValue;
-        };
-        auto integer = [&](int& target) {
-            if (v->kind != Constant::Kind::Int) {
-                error(item.loc, code, "." + d + " is a whole number", "." + d + " = 0");
-                return;
-            }
-            target = static_cast<int>(v->intValue);
-        };
-        if (isModule && (d == "width" || d == "height")) {
-            int& dimension = d == "width" ? module.width : module.height;
-            if (v->kind != Constant::Kind::Int || v->intValue < 0 || v->intValue > 2147483647)
-                error(item.loc, code, "a module dimension is a nonnegative int",
-                      "." + d + " = 0 for automatic layout");
-            else
-                dimension = static_cast<int>(v->intValue);
-        } else if (d == "name")
-            text(info.name);
-        else if (d == "id")
-            text(info.id);
-        else if (d == "vendor")
-            text(info.vendor);
-        else if (d == "version")
-            text(info.version);
-        else if (d == "description")
-            text(info.description);
-        else if (d == "url")
-            text(info.url);
-        else if (d == "sidechain") {
-            if (v->kind != Constant::Kind::Bool)
-                error(item.loc, code, ".sidechain is true or false", ".sidechain = true");
-            info.sidechain = v->boolValue;
-        } else if (d == "voices")
-            integer(info.voices);
-        else if (d == "latency")
-            integer(info.latency);
-        else if (d == "tail")
-            integer(info.tail);
-        else if (d == "channels") {
-            if (v->kind != Constant::Kind::List) {
-                error(item.loc, code, ".channels is a list: {2, 1}",
-                      ".channels = {2, 1}: stereo, else mono");
-                continue;
-            }
-            for (const Constant& c : v->list) {
-                if (c.kind != Constant::Kind::Int || c.intValue < 1 || c.intValue > 16) {
-                    error(item.loc, code, ".channels lists bus widths from 1 to 16",
-                          ".channels = {2, 1}");
-                    break;
-                }
-                info.channels.push_back(static_cast<int>(c.intValue));
-            }
-            if (info.channels.size() > 4)
-                error(item.loc, code, "at most four channel layouts",
-                      "keep the four layouts the plugin needs most");
-        } else if (d == "features" || d == "tags") {
-            // CLAP's spelling: lower case, digits and '-'. The main category
-            // comes from the kind, so it is not repeated here.
-            if (v->kind != Constant::Kind::List) {
-                error(item.loc, code, "." + d + " is a list of tags: {\"utility\"}",
-                      "." + d + " = {\"utility\"}");
-                continue;
-            }
-            for (const Constant& c : v->list) {
-                bool ok = c.kind == Constant::Kind::String && !c.stringValue.empty() &&
-                          c.stringValue.size() <= 32;
-                for (char ch : ok ? c.stringValue : std::string())
-                    ok = ok && ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-');
-                if (!ok) {
-                    error(item.loc, code, "." + d + " lists tags: lower case, digits and '-'",
-                          "." + d + " = {\"utility\", \"poly\"}");
-                    break;
-                }
-                if (!isModule &&
-                    (c.stringValue == "instrument" || c.stringValue == "audio-effect" ||
-                     c.stringValue == "note-effect")) {
-                    error(item.loc, code,
-                          "'" + c.stringValue + "' is the main category, which the kind gives",
-                          "leave it out; list what the plugin is: .features = {\"reverb\"}");
-                    break;
-                }
-                info.features.push_back(c.stringValue);
-            }
-            if (info.features.size() > 4)
-                error(item.loc, code, "at most four " + d, "keep the four that say most about it");
-        } else if (d == "outputs") {
-            if (v->kind != Constant::Kind::List) {
-                error(item.loc, code, ".outputs is a list of names: {\"Kick\", \"Snare\"}",
-                      ".outputs = {\"Kick\", \"Snare\"}");
-                continue;
-            }
-            for (const Constant& c : v->list) {
-                if (c.kind != Constant::Kind::String || c.stringValue.empty()) {
-                    error(item.loc, code, ".outputs lists names in quotes",
-                          ".outputs = {\"Kick\", \"Snare\"}");
-                    break;
-                }
-                info.outputs.push_back(c.stringValue);
-            }
-            if (info.outputs.size() > 8)
-                error(item.loc, code, "at most eight extra outputs",
-                      "keep eight; mix the rest into the main output");
-        }
-    }
+    InfoReader(*this).read(static_cast<InitListExpr*>(f->init));
+
     if (info.name.empty())
-        error(f->loc, isModule ? "script.module.name" : "script.plugin.name", "Info needs a .name",
-              ".name = \"My Effect\"");
+        error(f->loc, family + "name", type + " needs a .name", ".name = \"My Effect\"");
     if (info.name.size() > 63)
-        error(f->loc, isModule ? "script.module.name" : "script.plugin.name",
-              "the plugin's name is longer than 63 bytes",
+        error(f->loc, family + "name", "the plugin's name is longer than 63 bytes",
               "shorten it; .description holds the rest");
-    // Reverse-DNS, as plugin formats and the framework take it: labels of
-    // letters, digits and '-', two or more, joined by '.'.
-    std::string suggested = snakeCase(info.name.empty() ? std::string("plugin") : info.name);
-    for (char& c : suggested)
-        if (c == '_') c = '-';
-    if (info.id.empty()) {
-        error(f->loc, isModule ? "script.module.id" : "script.plugin.id",
-              "Info needs an .id: a reverse-DNS name that identifies the plugin forever",
+    std::string suggested = snakeCase(info.name.empty() ? "plugin" : info.name);
+    std::replace(suggested.begin(), suggested.end(), '_', '-');
+    if (info.id.empty())
+        error(f->loc, family + "id",
+              type + " needs an .id: a reverse-DNS name that identifies the plugin forever",
               ".id = \"com.yourname." + suggested + "\"");
-    } else {
-        bool ok = info.id.size() <= 255 && info.id.find('.') != std::string::npos &&
-                  info.id.front() != '.' && info.id.back() != '.' &&
-                  info.id.find("..") == std::string::npos;
-        for (char c : info.id)
-            ok = ok && (std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-');
-        if (!ok)
-            error(f->loc, isModule ? "script.module.id" : "script.plugin.id",
-                  "Info's .id is a reverse-DNS name: words of letters, digits and '-', joined by "
-                  "'.'",
-                  ".id = \"com.yourname." + suggested + "\"");
-    }
-    {
-        // MAJOR.MINOR.PATCH, which every plugin format can show.
-        int parts = 0;
-        bool digits = false, ok = true;
-        for (char c : info.version) {
-            if (std::isdigit(static_cast<unsigned char>(c))) {
-                digits = true;
-            } else if (c == '.' && digits) {
-                ++parts;
-                digits = false;
-            } else {
-                ok = false;
-            }
-        }
-        if (!ok || !digits || parts != 2)
-            error(f->loc, code, "'" + info.version + "' is not a version",
-                  ".version = \"1.2.0\" (major, minor, patch)");
-    }
+    else if (!validId(info.id))
+        error(
+            f->loc, family + "id",
+            type + "'s .id is a reverse-DNS name: words of letters, digits and '-', joined by '.'",
+            ".id = \"com.yourname." + suggested + "\"");
+    if (!validVersion(info.version))
+        error(f->loc, code, "'" + info.version + "' is not a version",
+              ".version = \"1.2.0\" (major, minor, patch)");
     if (info.voices < 0 || info.voices > 64)
         error(f->loc, code, ".voices is from 1 to 64 (0: the default, 8)", ".voices = 8");
     if (info.latency < 0)
@@ -821,14 +715,15 @@ void Sema::evaluateInfo(FieldDecl* f) {
     if (info.tail < -1)
         error(f->loc, code, ".tail is samples, or -1 for forever",
               ".tail = 0 (it stops with its input), the tail in samples, or -1 (it rings forever)");
-    if (isModule) {
-        module.name = info.name;
-        module.id = info.id;
-        module.vendor = info.vendor;
-        module.version = info.version;
-        module.description = info.description;
-        module.url = info.url;
-        module.tags = info.features;
+    if (module) {
+        ModuleInfoModel& m = out_.plugin.moduleInfo;
+        m.name = info.name;
+        m.id = info.id;
+        m.vendor = info.vendor;
+        m.version = info.version;
+        m.description = info.description;
+        m.url = info.url;
+        m.tags = info.features;
     }
 }
 

@@ -81,6 +81,8 @@ std::string article(const std::string& type);  // "an int", "a double"
 bool reservedIdentifier(const std::string& name);
 FieldDecl* findField(StructDecl* s, const std::string& name);
 FunctionDecl* findMethod(StructDecl* s, const std::string& name);
+// A function the runtime calls in a plugin of this kind (hooks.cpp).
+bool isHook(PluginKind kind, const std::string& name);
 
 class Sema {
   public:
@@ -134,6 +136,18 @@ class Sema {
         bool whole_;
     };
 
+    // Names declared from here on are gone when it ends.
+    class Scope {
+      public:
+        explicit Scope(Sema& s) : s_(s) { s_.scopes_.emplace_back(); }
+        ~Scope() { s_.scopes_.pop_back(); }
+        Scope(const Scope&) = delete;
+        Scope& operator=(const Scope&) = delete;
+
+      private:
+        Sema& s_;
+    };
+
     void error(Loc loc, const std::string& code, const std::string& message,
                const std::string& hint = {}) {
         diags_.error(loc, code, message, hint);
@@ -155,6 +169,11 @@ class Sema {
     // Expressions (sema_expr.cpp).
     Expr* check(Expr* e);
     Expr* convert(Expr* e, QualType to, Loc loc, const std::string& what, bool braced = false);
+    Expr* convertBraces(InitListExpr* list, QualType to, Loc loc, const std::string& what);
+    void fillMembers(InitListExpr* list, StructDecl* s);
+    Expr* bindReference(Expr* e, QualType to, Loc loc, const std::string& what, bool braced);
+    Expr* convertParam(Expr* e, const Type* t, Loc loc, const std::string& what, bool braced);
+    Expr* convertScalar(Expr* e, const Type* t, Loc loc, const std::string& what, bool braced);
     Expr* condition(Expr* e);
     Expr* implicitCast(Expr* e, const Type* to, bool user = false);
     ConversionRank rank(const Expr* from, QualType to) const;
@@ -163,10 +182,25 @@ class Sema {
     const Type* promoted(const Type* t) const;
     const Type* arithmeticResult(const Type* a, const Type* b) const;
     Expr* checkName(NameExpr* n);
+    Expr* checkQualifiedName(NameExpr* n);
+    struct Qualifier;
+    bool enter(Qualifier& q, NameExpr* n);
+    void nameEnumerator(NameExpr* n, EnumDecl* e);
+    bool outerMember(NameExpr* n, const std::string& name);
     bool ownMember(NameExpr* n, const std::string& name);
     Expr* checkMember(MemberExpr* m);
     Expr* checkIndex(IndexExpr* x);
     Expr* checkCall(CallExpr* c);
+    void callMember(CallExpr* c, MemberExpr* m);
+    void callName(CallExpr* c, NameExpr* n);
+    void callFunction(CallExpr* c, FunctionDecl* f, const std::string& what);
+    void callArrayMethod(CallExpr* c, MemberExpr* m);
+    void callObjectMethod(CallExpr* c, MemberExpr* m);
+    void callPluginMethod(CallExpr* c, const std::string& name);
+    void callRuntimeFunction(CallExpr* c, NameExpr* n);
+    // How well a call's arguments fit parameters, one for one.
+    std::vector<ConversionRank> ranks(const CallExpr* c, const std::vector<QualType>& params,
+                                      bool& viable) const;
     void checkFormat(CallExpr* c);
     void checkTrace(CallExpr* c);
     std::set<std::string> traceNames_;  // the names given to trace() so far
@@ -191,6 +225,12 @@ class Sema {
 
     // Statements and functions (sema.cpp).
     void checkStmt(Stmt* s);
+    void checkScoped(Stmt* s);
+    void checkRangeFor(RangeForStmt* r);
+    bool loopVariable(RangeForStmt* r, const Type* element);
+    void checkSwitch(SwitchStmt* sw);
+    void checkCase(CaseStmt* c, const Type* switched);
+    void checkReturn(ReturnStmt* r);
     void checkBlock(CompoundStmt* c, bool newScope = true);
     void declareLocal(VarDecl* v);
     void checkLocal(VarDecl* v);
@@ -205,6 +245,14 @@ class Sema {
     void checkGlobals();
     void checkStructs();
     void extractPlugin();
+    bool findPlugin();
+    void extractInfo();
+    void extractParams(std::set<std::string>& keys);
+    void extractPorts(std::set<std::string>& keys);
+    void extractFiles();
+    void extractSources();
+    void extractHooks();
+    void extractHook(FunctionDecl* f);
     void evaluateInfo(FieldDecl* f);
     void evaluatePort(FieldDecl* f);
     void evaluateParam(FieldDecl* f);

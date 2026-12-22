@@ -221,6 +221,15 @@ MIR_op_t Codegen::value(Expr* e) {
     return zero(kindOf(t));
 }
 
+MIR_op_t Codegen::settled(Expr* e) {
+    const MIR_op_t v = value(e);
+    if (!e->lvalue || v.mode != MIR_OP_REG) return v;
+    const VK k = kindOf(e->type());
+    const MIR_reg_t copy = temp(k);
+    move(k, reg(copy), v);
+    return reg(copy);
+}
+
 // Runs an expression whose result nobody reads. It may be an object, which
 // value() has no register for.
 void Codegen::discard(Expr* e) {

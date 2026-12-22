@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 //
-// What a declaration's braces and factories say: parameters, ports, files and
-// sources, with their modifiers.
+// What a declaration's braces say: numbers, text and lists, the factories of
+// parameters, ports, files and sources, and the modifiers chained onto them.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -19,634 +19,716 @@ namespace supple::scriptc {
 
 namespace {
 
-Constant num(double v) {
-    Constant c;
-    c.kind = Constant::Kind::Double;
-    c.doubleValue = v;
-    return c;
+using Kind = Constant::Kind;
+using Unit = ParamModel::Unit;
+using Curve = ParamModel::Curve;
+using Signal = PortModel::Signal;
+
+// A function that describes a member: decibels("Gain", -24, 24, 0).
+struct Factory {
+    enum class Makes { Param, Port, AnyPort, File, Source };
+    Makes makes = Makes::Param;
+
+    // A parameter's.
+    Unit unit = Unit::None;
+    ParamModel::Kind kind = ParamModel::Kind::Continuous;
+    Curve curve = Curve::Linear;
+    std::size_t minArgs = 4, maxArgs = 4;
+    const char* example = nullptr;  // null: name("Name", min, max, default)
+
+    // A port's.
+    Signal signal = Signal::Audio;
+    bool output = false;
+
+    // A file's or a source's.
+    FileModel::Kind file = FileModel::Kind::Audio;
+    bool perVoice = false;
+    const char* label = "";  // an example of the name people see
+};
+
+Factory param(Unit unit, Curve curve = Curve::Linear) { return {.unit = unit, .curve = curve}; }
+Factory port(Signal signal, bool output) {
+    return {.makes = Factory::Makes::Port, .signal = signal, .output = output};
 }
+
+const Factory* factoryNamed(const std::string& name) {
+    using Makes = Factory::Makes;
+    using P = ParamModel::Kind;
+    static const std::map<std::string, Factory> factories = {
+        {"continuous", {.maxArgs = 5}},
+        {"decibels", param(Unit::Decibels)},
+        {"frequency", param(Unit::Hertz, Curve::Log)},
+        {"milliseconds", param(Unit::Milliseconds)},
+        {"ratio", param(Unit::Ratio, Curve::Log)},
+        {"semitones", param(Unit::Semitones)},
+        {"cents", param(Unit::Cents)},
+        {"octaves", param(Unit::Octaves)},
+        {"degrees", param(Unit::Degrees)},
+        {"integer", {.kind = P::Integer}},
+        {"percent",
+         {.unit = Unit::Percent,
+          .minArgs = 2,
+          .example = "percent(\"Mix\", 100)  (the default in percent; optional min and max)"}},
+        {"choice",
+         {.kind = P::Choice,
+          .minArgs = 3,
+          .maxArgs = 3,
+          .example = "choice(\"Mode\", {\"Clean\", \"Warm\"}, 0)"}},
+        {"toggle",
+         {.kind = P::Toggle, .minArgs = 2, .maxArgs = 2, .example = "toggle(\"Enabled\", true)"}},
+        {"audioIn", port(Signal::Audio, false)},
+        {"pitchIn", port(Signal::Pitch, false)},
+        {"gateIn", port(Signal::Gate, false)},
+        {"cvIn", port(Signal::Cv, false)},
+        {"unipolarIn", port(Signal::Unipolar, false)},
+        {"phaseIn", port(Signal::Phase, false)},
+        {"audioOut", port(Signal::Audio, true)},
+        {"pitchOut", port(Signal::Pitch, true)},
+        {"gateOut", port(Signal::Gate, true)},
+        {"cvOut", port(Signal::Cv, true)},
+        {"unipolarOut", port(Signal::Unipolar, true)},
+        {"phaseOut", port(Signal::Phase, true)},
+        {"portSpec", {.makes = Makes::AnyPort}},
+        {"audioFile", {.makes = Makes::File, .label = "Sample"}},
+        {"impulseResponse",
+         {.makes = Makes::File, .file = FileModel::Kind::Impulse, .label = "Room"}},
+        {"source", {.makes = Makes::Source, .label = "Macro 1"}},
+        {"voiceSource", {.makes = Makes::Source, .perVoice = true, .label = "LFO 1"}}};
+    const auto it = factories.find(name);
+    return it == factories.end() ? nullptr : &it->second;
+}
+
+// Curve::Log, Unit::Bpm and the like: the runtime's enums, which only
+// parameter declarations name. In the order of the model's.
+const std::vector<std::string>* builtinEnum(const std::string& name) {
+    static const std::map<std::string, std::vector<std::string>> enums = {
+        {"Curve", {"Linear", "Log", "Pow"}},
+        {"Unit",
+         {"None", "Decibels", "Hertz", "Milliseconds", "Percent", "Ratio", "Semitones", "Cents",
+          "Octaves", "Degrees", "Bpm", "Samples", "Meters"}}};
+    const auto it = enums.find(name);
+    return it == enums.end() ? nullptr : &it->second;
+}
+
+bool textList(const Constant& c) {
+    return c.kind == Kind::List && std::all_of(c.list.begin(), c.list.end(), [](const Constant& o) {
+               return o.kind == Kind::String;
+           });
+}
+
+std::vector<std::string> texts(const Constant& list) {
+    std::vector<std::string> out;
+    for (const Constant& o : list.list) out.push_back(o.stringValue);
+    return out;
+}
+
+// Reads one factory call or one modifier. Each reader reports what is wrong
+// and then returns nothing.
+class Reader {
+  public:
+    using Value = std::optional<Constant>;
+
+    Reader(Sema& sema, CallExpr* call) : sema_(sema), call_(call) {}
+
+    Value factory(const std::string& name, const Factory& f) {
+        if (hidden(name, f)) return {};
+        switch (f.makes) {
+            case Factory::Makes::Param:
+                return param(name, f);
+            case Factory::Makes::Port:
+            case Factory::Makes::AnyPort:
+                return port(f);
+            case Factory::Makes::File:
+                return file(name, f);
+            case Factory::Makes::Source:
+                return source(name, f);
+        }
+        return {};
+    }
+
+    Value modifier(MemberExpr* m) {
+        if (m->member == "repeat") return repeat(m);
+        auto base = sema_.evaluate(m->object);
+        if (!base) return {};
+        switch (base->kind) {
+            case Kind::Port:
+                return portModifier(m->member, std::move(*base));
+            case Kind::File:
+                return fileModifier(m->member, std::move(*base));
+            case Kind::Source:
+                return sourceModifier(m->member, std::move(*base));
+            case Kind::Spec:
+                return paramModifier(m, std::move(*base));
+            default:
+                return refuse(call_->loc, "script.param.modifier",
+                              "'." + m->member + "()' applies to a parameter's description",
+                              "chain it onto the factory: decibels(\"Gain\", -24, 24, 0)." +
+                                  m->member + "(...)");
+        }
+    }
+
+  private:
+    std::nullopt_t refuse(Loc loc, const std::string& code, const std::string& message,
+                          const std::string& hint) {
+        sema_.error(loc, code, message, hint);
+        return std::nullopt;
+    }
+
+    // --- arguments ---
+
+    // The call's only argument, or nothing when it has none or several.
+    Value only() { return call_->args.size() == 1 ? sema_.evaluate(call_->args[0]) : std::nullopt; }
+    std::optional<std::string> onlyText() {
+        auto v = only();
+        if (!v || v->kind != Kind::String) return {};
+        return v->stringValue;
+    }
+
+    bool evaluateAll(std::vector<Constant>& out) {
+        for (Expr* a : call_->args) {
+            auto v = sema_.evaluate(a);
+            if (!v) return false;
+            out.push_back(std::move(*v));
+        }
+        return true;
+    }
+
+    // --- factories ---
+
+    // As in C++, a member of that name hides the factory (in a member
+    // initializer, every member is in scope).
+    bool hidden(const std::string& name, const Factory& f) {
+        for (StructDecl* s = sema_.self_; s; s = s->outer) {
+            if (!findField(s, name) && !findMethod(s, name)) continue;
+            const char* type = f.makes == Factory::Makes::Source  ? "Source "
+                               : f.makes != Factory::Makes::File  ? "Param "
+                               : f.file == FileModel::Kind::Audio ? "AudioFile "
+                                                                  : "Convolver ";
+            refuse(call_->callee->loc, "script.name.hidden",
+                   "the member '" + name + "' hides the factory " + name + "() here, as in C++",
+                   "rename the member and keep its key: " + std::string(type) + name +
+                       "Member = " + name + "(...).withKey(\"" + name + "\")");
+            return true;
+        }
+        return false;
+    }
+
+    Value port(const Factory& f) {
+        const bool any = f.makes == Factory::Makes::AnyPort;
+        Value label;
+        if (call_->args.size() == (any ? 3u : 1u)) label = sema_.evaluate(call_->args[0]);
+        if (!label || label->kind != Kind::String)
+            return refuse(call_->loc, "script.module.port_declaration",
+                          "a port factory takes a name in quotes",
+                          "audioIn(\"In\"), audioOut(\"Out\") or portSpec(\"In\", "
+                          "SignalKind::Audio, false)");
+        Constant c;
+        c.kind = Kind::Port;
+        c.port.name = label->stringValue;
+        c.port.signal = f.signal;
+        c.port.output = f.output;
+        if (!any) return c;
+        const auto signal = sema_.evaluate(call_->args[1]), output = sema_.evaluate(call_->args[2]);
+        if (!signal || signal->kind != Kind::Enum ||
+            signal->enumType != sema_.b_.enumNamed("SignalKind") || signal->intValue < 0 ||
+            signal->intValue > 5 || !output || !output->numeric())
+            return refuse(call_->loc, "script.module.port_declaration",
+                          "portSpec takes a SignalKind and bool direction",
+                          "portSpec(\"In\", SignalKind::Audio, false)");
+        c.port.signal = static_cast<Signal>(signal->intValue);
+        c.port.output = output->asDouble() != 0.0;
+        return c;
+    }
+
+    // audioFile("Sample"), impulseResponse("Room")
+    Value file(const std::string& name, const Factory& f) {
+        const auto label = memberLabel(name, f, "script.file.declaration");
+        if (!label) return {};
+        Constant c;
+        c.kind = Kind::File;
+        c.file.kind = f.file;
+        c.file.name = *label;
+        return c;
+    }
+
+    // source("Macro 1"), voiceSource("LFO 1")
+    Value source(const std::string& name, const Factory& f) {
+        const auto label = memberLabel(name, f, "script.source.declaration");
+        if (!label) return {};
+        Constant c;
+        c.kind = Kind::Source;
+        c.source.name = *label;
+        c.source.perVoice = f.perVoice;
+        return c;
+    }
+
+    std::optional<std::string> memberLabel(const std::string& name, const Factory& f,
+                                           const char* code) {
+        auto label = onlyText();
+        if (!label)
+            return refuse(call_->loc, code, name + "() takes the name people see, in quotes",
+                          name + "(\"" + f.label + "\")");
+        return label;
+    }
+
+    Value param(const std::string& name, const Factory& f) {
+        std::vector<Constant> args;
+        if (!evaluateAll(args)) return {};
+        if (args.size() < f.minArgs || args.size() > f.maxArgs)
+            return refuse(
+                call_->loc, "script.param.arguments",
+                name + "() takes " + std::to_string(f.minArgs) +
+                    (f.maxArgs > f.minArgs ? " to " + std::to_string(f.maxArgs) : "") +
+                    " arguments",
+                f.example ? std::string(f.example) : name + "(\"Name\", min, max, default)");
+
+        const auto bad = [&](std::size_t i, const char* what, const char* must, const char* hint) {
+            refuse(call_->args[i]->loc, "script.param.argument",
+                   name + "(): the " + what + " must be " + must, hint);
+            return false;
+        };
+        // The numbers from `first` on, by what they are for.
+        const auto numbers = [&](std::size_t first, std::initializer_list<const char*> what) {
+            for (const char* w : what) {
+                if (first >= args.size()) break;
+                if (!args[first].numeric())
+                    return bad(first, w, "a constant number", "a literal or a constexpr constant");
+                ++first;
+            }
+            return true;
+        };
+        const auto number = [&](std::size_t i, double otherwise) {
+            return i < args.size() ? args[i].asDouble() : otherwise;
+        };
+
+        if (args[0].kind != Kind::String) {
+            bad(0, "name", "text in quotes", "write it in quotes: \"Gain\"");
+            return {};
+        }
+        Constant c;
+        c.kind = Kind::Spec;
+        ParamModel& p = c.spec;
+        p.name = args[0].stringValue;
+        p.unit = f.unit;
+        p.kind = f.kind;
+        p.curve = f.curve;
+        if (f.kind == ParamModel::Kind::Toggle) {
+            if (!numbers(1, {"default"})) return {};
+            p.min = 0;
+            p.max = 1;
+            p.def = args[1].asDouble() != 0.0 ? 1.0 : 0.0;
+            return c;
+        }
+        if (f.kind == ParamModel::Kind::Choice) {
+            if (args[1].kind != Kind::List) {
+                bad(1, "options", "a list of names in braces", "{\"Low Pass\", \"High Pass\"}");
+                return {};
+            }
+            if (!numbers(2, {"default"})) return {};
+            if (!textList(args[1]))
+                return refuse(call_->args[1]->loc, "script.param.argument",
+                              "choice(): each option is text in quotes", f.example);
+            p.choices = texts(args[1]);
+            p.min = 0;
+            p.max = static_cast<double>(p.choices.size()) - 1.0;
+            p.def = args[2].asDouble();
+            return c;
+        }
+        if (f.unit == Unit::Percent) {
+            if (!numbers(1, {"default", "minimum", "maximum"})) return {};
+            p.def = args[1].asDouble();
+            p.min = number(2, 0.0);
+            p.max = number(3, 100.0);
+            return c;
+        }
+        if (!numbers(1, {"minimum", "maximum", "default"})) return {};
+        p.min = args[1].asDouble();
+        p.max = args[2].asDouble();
+        p.def = args[3].asDouble();
+        if (f.unit == Unit::Milliseconds) {
+            // A logarithm has no zero.
+            p.curve = p.min > 0 ? Curve::Log : Curve::Pow;
+            if (p.curve == Curve::Pow) p.curveK = 3.0;
+        }
+        if (args.size() == 5) {
+            if (args[4].builtinEnum != "Unit")
+                return refuse(call_->args[4]->loc, "script.param.argument",
+                              name + "(): the unit must be a Unit",
+                              "Unit::Bpm, Unit::Meters, Unit::Samples, ... (or Unit::None)");
+            p.unit = static_cast<Unit>(args[4].intValue);
+        }
+        return c;
+    }
+
+    // --- modifiers ---
+
+    Value portModifier(const std::string& mod, Constant c) {
+        const auto arg = only();
+        std::string* text = mod == "help"      ? &c.port.description
+                            : mod == "in"      ? &c.port.group
+                            : mod == "withKey" ? &c.port.key
+                                               : nullptr;
+        if (arg && text && arg->kind == Kind::String)
+            *text = arg->stringValue;
+        else if (arg && mod == "normal" && arg->numeric())
+            c.port.normal = arg->asDouble();
+        else
+            return refuse(call_->loc, "script.module.port_modifier",
+                          "a port takes help(text), in(group), withKey(key) or normal(value)",
+                          "audioIn(\"In\").help(\"Audio to process.\").normal(0)");
+        return c;
+    }
+
+    Value fileModifier(const std::string& mod, Constant c) {
+        std::string* text = mod == "help"          ? &c.file.description
+                            : mod == "withKey"     ? &c.file.key
+                            : mod == "withDefault" ? &c.file.def
+                                                   : nullptr;
+        if (!text)
+            return refuse(
+                call_->loc, "script.file.modifier",
+                "'." + mod +
+                    "()' is a parameter's; a file takes .help(), .withKey() and .withDefault()",
+                "audioFile(\"Sample\").help(\"...\")");
+        const auto arg = onlyText();
+        if (!arg) return needsText(mod, "script.file.modifier");
+        if (mod == "withDefault" && !script::detail::factoryFileName(*arg))
+            return refuse(call_->args[0]->loc, "script.file.default",
+                          "a file's default is one of the plugin's factory files, "
+                          "\"factory:<name>\"",
+                          ".withDefault(\"factory:pad.flac\"): a file the plugin's product "
+                          "lists in PRODUCT_ASSETS");
+        *text = *arg;
+        return c;
+    }
+
+    Value sourceModifier(const std::string& mod, Constant c) {
+        if (mod == "unipolar") {
+            if (!call_->args.empty())
+                return refuse(call_->loc, "script.source.modifier", ".unipolar() takes nothing",
+                              "voiceSource(\"Env 2\").unipolar()");
+            c.source.bipolar = false;
+            return c;
+        }
+        std::string* text = mod == "help"      ? &c.source.description
+                            : mod == "withKey" ? &c.source.key
+                                               : nullptr;
+        if (!text)
+            return refuse(call_->loc, "script.source.modifier",
+                          "a source has no modifier '." + mod +
+                              "()': it takes .unipolar(), .help() and .withKey()",
+                          "voiceSource(\"LFO 1\").help(\"...\")");
+        const auto arg = onlyText();
+        if (!arg) return needsText(mod, "script.source.modifier");
+        *text = *arg;
+        return c;
+    }
+
+    std::nullopt_t needsText(const std::string& mod, const char* code) {
+        return refuse(call_->loc, code, "." + mod + "() takes text in quotes",
+                      "." + mod + "(\"...\")");
+    }
+
+    // left.repeat("Right Gain", "right.gain", "Right", -6)
+    Value repeat(MemberExpr* m) {
+        const char* example = R"(left.repeat("Right Gain", "right.gain", "Right", -6))";
+        const auto of = sema_.paramMember(m->object);
+        const auto& params = sema_.out_.plugin.params;
+        const auto it = std::find_if(params.begin(), params.end(),
+                                     [&](const ParamModel& p) { return p.member == of; });
+        if (it == params.end())
+            return refuse(call_->loc, "script.param.repeat",
+                          ".repeat() needs an earlier parameter of this plugin", example);
+        std::vector<Constant> args;
+        if (!evaluateAll(args)) return {};
+        const auto text = [&](std::size_t i) { return args[i].kind == Kind::String; };
+        if ((args.size() != 3 && args.size() != 4) || !text(0) || !text(1) ||
+            args[1].stringValue.empty() || !text(2) || (args.size() == 4 && !args[3].numeric()))
+            return refuse(call_->loc, "script.param.repeat",
+                          ".repeat() takes a name, patch key, group and optional numeric default",
+                          example);
+        Constant c;
+        c.kind = Kind::Spec;
+        c.repeated = true;
+        c.spec = it->repeated(args[0].stringValue, args[1].stringValue, args[2].stringValue,
+                              args.size() == 4 ? args[3].asDouble() : it->def);
+        return c;
+    }
+
+    // .activeAbove(voices, 1). The number it depends on is a member, not a
+    // constant.
+    Value activeBeyond(const std::string& mod, Constant c) {
+        const std::string example = "." + mod + "(voices, 1)";
+        Value bound;
+        if (call_->args.size() == 2) bound = sema_.evaluate(call_->args[1]);
+        if (call_->args.size() != 2 || sema_.paramMember(call_->args[0]).empty())
+            return refuse(call_->loc, "script.param.active",
+                          "." + mod + "() names a number of this plugin and a value", example);
+        if (!bound) return {};
+        if (!bound->numeric() || bound->kind == Kind::Bool || !std::isfinite(bound->asDouble()))
+            return refuse(call_->args[1]->loc, "script.param.active",
+                          "." + mod + "() takes a finite constant number",
+                          example + ", in the parameter's unit (a percent as 30)");
+        Constant::Condition condition;
+        condition.member = sema_.paramMember(call_->args[0]);
+        condition.numeric = true;
+        condition.below = mod == "activeBelow";
+        condition.bound = bound->asDouble();
+        condition.loc = call_->args[0]->loc;
+        c.conditions.push_back(std::move(condition));
+        return c;
+    }
+
+    // .activeWhen(shape, {"Bell", "Shelf"}). The parameter it depends on is a
+    // member, not a constant.
+    Value activeWhen(const std::string& mod, Constant c) {
+        const std::string example =
+            "." + mod + "(bandOn), or ." + mod + "(shape, {\"Bell\", \"Shelf\"})";
+        if (call_->args.empty() || call_->args.size() > 2 ||
+            sema_.paramMember(call_->args[0]).empty())
+            return refuse(call_->loc, "script.param.active",
+                          "." + mod + "() names a toggle or a choice of this plugin", example);
+        Constant::Condition condition;
+        condition.member = sema_.paramMember(call_->args[0]);
+        condition.unless = mod == "activeUnless";
+        condition.loc = call_->args[0]->loc;
+        if (call_->args.size() == 2) {
+            const auto options = sema_.evaluate(call_->args[1]);
+            if (!options) return {};
+            if (!textList(*options) || options->list.empty())
+                return refuse(call_->args[1]->loc, "script.param.active",
+                              "." + mod + "()'s options are a list of the choice's labels",
+                              example);
+            condition.options = texts(*options);
+            condition.listed = true;
+        }
+        c.conditions.push_back(std::move(condition));
+        return c;
+    }
+
+    // What a parameter's modifier takes, and what it does with it.
+    struct Modifier {
+        std::size_t minArgs = 0, maxArgs = 0;
+        std::string usage{};  // how to write it, for a wrong number of arguments
+        bool (Reader::*apply)(const Modifier&, const std::string& mod, ParamModel&,
+                              const std::vector<Constant>&) = nullptr;
+        void (*flag)(ParamModel&) = nullptr;
+        std::string ParamModel::* text = nullptr;
+        std::vector<std::string> ParamModel::* list = nullptr;
+        const char* each = "";  // what a list's entries are
+    };
+
+    static const std::map<std::string, Modifier>& modifiers() {
+        const auto flag = [](void (*set)(ParamModel&)) { return Modifier{.flag = set}; };
+        const auto text = [](std::string ParamModel::* field) {
+            return Modifier{.minArgs = 1, .maxArgs = 1, .apply = &Reader::setText, .text = field};
+        };
+        static const std::map<std::string, Modifier> table = {
+            {"in", text(&ParamModel::group)},
+            {"help", text(&ParamModel::description)},
+            {"withKey", text(&ParamModel::key)},
+            {"modulated", flag([](ParamModel& p) { p.modulatable = true; })},
+            {"polyModulated",
+             flag([](ParamModel& p) { p.modulatable = p.polyModulatable = true; })},
+            {"offAtMin", flag([](ParamModel& p) { p.offAtMinimum = true; })},
+            {"notAutomatable", flag([](ParamModel& p) { p.automatable = false; })},
+            {"meter", flag([](ParamModel& p) {
+                 p.output = true;
+                 p.automatable = false;
+             })},
+            {"restarts", flag([](ParamModel& p) {
+                 p.restarts = true;
+                 p.automatable = false;
+             })},
+            {"role",
+             {.minArgs = 1,
+              .maxArgs = 1,
+              .usage = ".role({\"level\", \"time\"})",
+              .apply = &Reader::setList,
+              .list = &ParamModel::roles,
+              .each = "a list of roles"}},
+            {"keys",
+             {.minArgs = 1,
+              .maxArgs = 1,
+              .usage = ".keys({\"db12\", \"db24\"})",
+              .apply = &Reader::setList,
+              .list = &ParamModel::choiceKeys,
+              .each = "a list, a key for each choice"}},
+            {"smoothed", {.minArgs = 1, .maxArgs = 1, .apply = &Reader::setSmoothing}},
+            {"withId", {.minArgs = 1, .maxArgs = 1, .apply = &Reader::setId}},
+            {"routeRange",
+             {.minArgs = 2,
+              .maxArgs = 2,
+              .usage = ".routeRange(-4800, 4800)",
+              .apply = &Reader::setRouteRange}},
+            {"curved",
+             {.minArgs = 1,
+              .maxArgs = 2,
+              .usage = ".curved(Curve::Log), or .curved(Curve::Pow, 3)",
+              .apply = &Reader::setCurve}},
+        };
+        return table;
+    }
+
+    Value paramModifier(MemberExpr* m, Constant c) {
+        const std::string& mod = m->member;
+        if (mod == "activeAbove" || mod == "activeBelow") return activeBeyond(mod, std::move(c));
+        if (mod == "activeWhen" || mod == "activeUnless") return activeWhen(mod, std::move(c));
+        if (c.repeated && mod != "withId")
+            return refuse(call_->loc, "script.param.repeat",
+                          "only activity conditions and .withId() can follow .repeat()",
+                          "set the shared options on the original parameter");
+        const auto it = modifiers().find(mod);
+        if (it == modifiers().end())
+            return refuse(
+                m->loc, "script.param.modifier", "a parameter has no modifier '." + mod + "()'",
+                "the modifiers are .in(group), .help(text), .smoothed(ms), .modulated(), "
+                ".polyModulated(), .offAtMin(), .meter(), .notAutomatable(), .restarts(), "
+                ".role({...}), .keys({...}), .curved(Curve::..., k), .activeWhen(...), "
+                ".activeUnless(...), .activeAbove(...), .activeBelow(...), "
+                ".routeRange(min, max), .withKey(key), .withId(n)");
+        const Modifier& how = it->second;
+        std::vector<Constant> args;
+        if (!evaluateAll(args)) return {};
+        if (args.size() < how.minArgs || args.size() > how.maxArgs)
+            return refuse(call_->loc, "script.param.modifier",
+                          "." + mod + "() has the wrong number of arguments",
+                          !how.usage.empty() ? how.usage
+                          : how.maxArgs == 0 ? "write ." + mod + "() without arguments"
+                                             : "give ." + mod + "() exactly one argument");
+        if (how.flag)
+            how.flag(c.spec);
+        else if (!(this->*how.apply)(how, mod, c.spec, args))
+            return {};
+        return c;
+    }
+
+    bool setText(const Modifier& how, const std::string& mod, ParamModel& p,
+                 const std::vector<Constant>& args) {
+        if (args[0].kind != Kind::String) {
+            needsText(mod, "script.param.modifier");
+            return false;
+        }
+        p.*how.text = args[0].stringValue;
+        return true;
+    }
+
+    bool setList(const Modifier& how, const std::string& mod, ParamModel& p,
+                 const std::vector<Constant>& args) {
+        if (!textList(args[0])) {
+            refuse(call_->loc, "script.param.modifier",
+                   "." + mod + "() takes " + how.each + ", each as text in quotes", how.usage);
+            return false;
+        }
+        for (std::string& t : texts(args[0])) (p.*how.list).push_back(std::move(t));
+        return true;
+    }
+
+    std::optional<double> number(const std::string& mod, const Constant& arg) {
+        if (arg.numeric()) return arg.asDouble();
+        return refuse(call_->loc, "script.param.modifier", "." + mod + "() takes a constant number",
+                      "." + mod + "(20), with a literal or a constexpr constant");
+    }
+
+    bool setSmoothing(const Modifier&, const std::string& mod, ParamModel& p,
+                      const std::vector<Constant>& args) {
+        const auto v = number(mod, args[0]);
+        if (v) p.smoothingMs = *v;
+        return v.has_value();
+    }
+
+    bool setId(const Modifier&, const std::string& mod, ParamModel& p,
+               const std::vector<Constant>& args) {
+        const auto v = number(mod, args[0]);
+        if (!v) return false;
+        if (*v < 1 || *v > 4294967294.0 || *v != std::floor(*v)) {
+            refuse(call_->loc, "script.param.id",
+                   "a parameter id is a whole number from 1 to 4294967294", ".withId(7)");
+            return false;
+        }
+        p.id = static_cast<std::uint32_t>(*v);
+        return true;
+    }
+
+    bool setRouteRange(const Modifier& how, const std::string& mod, ParamModel& p,
+                       const std::vector<Constant>& args) {
+        const auto lo = number(mod, args[0]), hi = number(mod, args[1]);
+        if (!lo || !hi) return false;
+        if (!(*lo < *hi)) {
+            refuse(call_->loc, "script.param.modifier",
+                   ".routeRange() takes the lowest value routes may reach, then the highest",
+                   how.usage);
+            return false;
+        }
+        p.routeMin = *lo;
+        p.routeMax = *hi;
+        return true;
+    }
+
+    bool setCurve(const Modifier& how, const std::string& mod, ParamModel& p,
+                  const std::vector<Constant>& args) {
+        if (args[0].builtinEnum != "Curve") {
+            refuse(call_->loc, "script.param.modifier",
+                   ".curved() takes Curve::Linear, Curve::Log or Curve::Pow", how.usage);
+            return false;
+        }
+        p.curve = static_cast<Curve>(args[0].intValue);
+        p.curveK = 1.0;
+        if (args.size() < 2) return true;
+        const auto k = number(mod, args[1]);
+        if (k) p.curveK = *k;
+        return k.has_value();
+    }
+
+    Sema& sema_;
+    CallExpr* call_;
+};
 
 }  // namespace
 
-// Evaluates what a declaration's value may be: numbers, text, lists, and the
-// parameter factories and their modifiers.
 std::optional<Constant> Sema::evaluate(Expr* e) {
     if (!e) return std::nullopt;
+    Constant c;
     if (e->kind == ExprKind::StringLit) {
-        Constant c;
-        c.kind = Constant::Kind::String;
+        c.kind = Kind::String;
         c.stringValue = static_cast<StringLitExpr*>(e)->value;
         return c;
     }
     if (e->kind == ExprKind::InitList) {
-        Constant c;
-        c.kind = Constant::Kind::List;
+        c.kind = Kind::List;
         for (auto& item : static_cast<InitListExpr*>(e)->items) {
             auto v = evaluate(item.value);
             if (!v) return std::nullopt;
-            c.list.push_back(*v);
+            c.list.push_back(std::move(*v));
             c.designators.push_back(item.designator);
         }
         return c;
     }
     if (e->kind == ExprKind::Call) {
         auto* call = static_cast<CallExpr*>(e);
-        // A factory: decibels("Gain", -24, 24, 0).
-        if (call->callee->kind == ExprKind::Name &&
-            static_cast<NameExpr*>(call->callee)->path.size() == 1) {
-            const std::string& name = static_cast<NameExpr*>(call->callee)->path[0];
-            static const std::map<std::string, std::pair<ParamModel::Unit, int>> factories = {
-                {"continuous", {ParamModel::Unit::None, 4}},
-                {"decibels", {ParamModel::Unit::Decibels, 4}},
-                {"frequency", {ParamModel::Unit::Hertz, 4}},
-                {"milliseconds", {ParamModel::Unit::Milliseconds, 4}},
-                {"percent", {ParamModel::Unit::Percent, 2}},
-                {"ratio", {ParamModel::Unit::Ratio, 4}},
-                {"semitones", {ParamModel::Unit::Semitones, 4}},
-                {"cents", {ParamModel::Unit::Cents, 4}},
-                {"octaves", {ParamModel::Unit::Octaves, 4}},
-                {"degrees", {ParamModel::Unit::Degrees, 4}},
-                {"integer", {ParamModel::Unit::None, 4}},
-                {"choice", {ParamModel::Unit::None, 3}},
-                {"toggle", {ParamModel::Unit::None, 2}}};
-            auto it = factories.find(name);
-            const bool fileFactory = name == "audioFile" || name == "impulseResponse";
-            const bool sourceFactory = name == "source" || name == "voiceSource";
-            static const std::vector<std::string> portFactories = {
-                "audioIn",  "pitchIn",  "gateIn",  "cvIn",  "unipolarIn",  "phaseIn",
-                "audioOut", "pitchOut", "gateOut", "cvOut", "unipolarOut", "phaseOut"};
-            auto portFactory = std::find(portFactories.begin(), portFactories.end(), name);
-            const bool isPortFactory = name == "portSpec" || portFactory != portFactories.end();
-            // As in C++, a member of that name hides the factory (in a member
-            // initializer, every member is in scope).
-            if (it != factories.end() || fileFactory || sourceFactory || isPortFactory)
-                for (StructDecl* s = self_; s; s = s->outer)
-                    if (findField(s, name) || findMethod(s, name)) {
-                        error(call->callee->loc, "script.name.hidden",
-                              "the member '" + name + "' hides the factory " + name +
-                                  "() here, as in C++",
-                              "rename the member and keep its key: " +
-                                  std::string(fileFactory     ? name == "audioFile" ? "AudioFile "
-                                                                                    : "Convolver "
-                                              : sourceFactory ? "Source "
-                                                              : "Param ") +
-                                  name + "Member = " + name + "(...).withKey(\"" + name + "\")");
-                        return std::nullopt;
-                    }
-            if (isPortFactory) {
-                const bool generic = name == "portSpec";
-                std::optional<Constant> label;
-                if (call->args.size() == (generic ? 3u : 1u)) label = evaluate(call->args[0]);
-                if (!label || label->kind != Constant::Kind::String) {
-                    error(call->loc, "script.module.port_declaration",
-                          "a port factory takes a name in quotes",
-                          "audioIn(\"In\"), audioOut(\"Out\") or portSpec(\"In\", "
-                          "SignalKind::Audio, false)");
-                    return std::nullopt;
-                }
-                Constant c;
-                c.kind = Constant::Kind::Port;
-                c.port.name = label->stringValue;
-                if (generic) {
-                    auto signal = evaluate(call->args[1]), output = evaluate(call->args[2]);
-                    if (!signal || signal->kind != Constant::Kind::Enum ||
-                        signal->enumType != b_.enumNamed("SignalKind") || signal->intValue < 0 ||
-                        signal->intValue > 5 || !output || !output->numeric()) {
-                        error(call->loc, "script.module.port_declaration",
-                              "portSpec takes a SignalKind and bool direction",
-                              "portSpec(\"In\", SignalKind::Audio, false)");
-                        return std::nullopt;
-                    }
-                    c.port.signal = static_cast<PortModel::Signal>(signal->intValue);
-                    c.port.output = output->asDouble() != 0.0;
-                } else {
-                    const auto n = portFactory - portFactories.begin();
-                    c.port.signal = static_cast<PortModel::Signal>(n % 6);
-                    c.port.output = n >= 6;
-                }
-                return c;
-            }
-            // A source member's: source("Macro 1"), voiceSource("LFO 1").
-            if (sourceFactory) {
-                std::optional<Constant> label;
-                if (call->args.size() == 1) label = evaluate(call->args[0]);
-                if (!label || label->kind != Constant::Kind::String) {
-                    error(call->loc, "script.source.declaration",
-                          name + "() takes the name people see, in quotes",
-                          name + "(\"" + (name == "source" ? "Macro 1" : "LFO 1") + "\")");
-                    return std::nullopt;
-                }
-                Constant c;
-                c.kind = Constant::Kind::Source;
-                c.source.name = label->stringValue;
-                c.source.perVoice = name == "voiceSource";
-                return c;
-            }
-            // A file member's: audioFile("Sample"), impulseResponse("Room").
-            if (fileFactory) {
-                std::optional<Constant> label;
-                if (call->args.size() == 1) label = evaluate(call->args[0]);
-                if (!label || label->kind != Constant::Kind::String) {
-                    error(call->loc, "script.file.declaration",
-                          name + "() takes the name people see, in quotes",
-                          name + "(\"" + (name == "audioFile" ? "Sample" : "Room") + "\")");
-                    return std::nullopt;
-                }
-                Constant c;
-                c.kind = Constant::Kind::File;
-                c.file.kind =
-                    name == "audioFile" ? FileModel::Kind::Audio : FileModel::Kind::Impulse;
-                c.file.name = label->stringValue;
-                return c;
-            }
-            if (it != factories.end()) {
-                Constant c;
-                c.kind = Constant::Kind::Spec;
-                ParamModel& p = c.spec;
-                std::vector<Constant> args;
-                for (Expr* a : call->args) {
-                    auto v = evaluate(a);
-                    if (!v) return std::nullopt;
-                    args.push_back(*v);
-                }
-                auto need = [&](size_t i, Constant::Kind kind, const char* what) -> bool {
-                    if (i >= args.size()) return false;
-                    if (kind == Constant::Kind::Double ? !args[i].numeric()
-                                                       : args[i].kind != kind) {
-                        error(call->args[i]->loc, "script.param.argument",
-                              name + "(): the " + what + " must be " +
-                                  (kind == Constant::Kind::String ? "text in quotes"
-                                   : kind == Constant::Kind::List ? "a list of names in braces"
-                                                                  : "a constant number"),
-                              kind == Constant::Kind::String
-                                  ? std::string("write it in quotes: \"Gain\"")
-                              : kind == Constant::Kind::List
-                                  ? std::string("{\"Low Pass\", \"High Pass\"}")
-                                  : std::string("a literal or a constexpr constant"));
-                        return false;
-                    }
-                    return true;
-                };
-                const size_t minArgs = name == "percent" || name == "toggle" ? 2
-                                       : name == "choice"                    ? 3
-                                                                             : 4;
-                const size_t maxArgs = name == "percent" ? 4 : name == "continuous" ? 5 : minArgs;
-                if (args.size() < minArgs || args.size() > maxArgs) {
-                    std::string example = name + "(\"Name\", min, max, default)";
-                    if (name == "percent")
-                        example =
-                            "percent(\"Mix\", 100)  (the default in percent; optional min and max)";
-                    if (name == "toggle") example = "toggle(\"Enabled\", true)";
-                    if (name == "choice") example = "choice(\"Mode\", {\"Clean\", \"Warm\"}, 0)";
-                    error(call->loc, "script.param.arguments",
-                          name + "() takes " + std::to_string(minArgs) +
-                              (maxArgs > minArgs ? " to " + std::to_string(maxArgs) : "") +
-                              " arguments",
-                          example);
-                    return std::nullopt;
-                }
-                if (!need(0, Constant::Kind::String, "name")) return std::nullopt;
-                p.name = args[0].stringValue;
-                p.unit = it->second.first;
-                if (name == "toggle") {
-                    if (!need(1, Constant::Kind::Double, "default")) return std::nullopt;
-                    p.kind = ParamModel::Kind::Toggle;
-                    p.min = 0;
-                    p.max = 1;
-                    p.def = args[1].asDouble() != 0.0 ? 1.0 : 0.0;
-                } else if (name == "choice") {
-                    if (!need(1, Constant::Kind::List, "options") ||
-                        !need(2, Constant::Kind::Double, "default"))
-                        return std::nullopt;
-                    p.kind = ParamModel::Kind::Choice;
-                    for (const Constant& o : args[1].list) {
-                        if (o.kind != Constant::Kind::String) {
-                            error(call->args[1]->loc, "script.param.argument",
-                                  "choice(): each option is text in quotes",
-                                  "choice(\"Mode\", {\"Clean\", \"Warm\"}, 0)");
-                            return std::nullopt;
-                        }
-                        p.choices.push_back(o.stringValue);
-                    }
-                    p.min = 0;
-                    p.max = static_cast<double>(p.choices.size()) - 1.0;
-                    p.def = args[2].asDouble();
-                } else if (name == "percent") {
-                    for (size_t i = 1; i < args.size(); ++i)
-                        if (!need(i, Constant::Kind::Double,
-                                  i == 1   ? "default"
-                                  : i == 2 ? "minimum"
-                                           : "maximum"))
-                            return std::nullopt;
-                    p.def = args[1].asDouble();
-                    p.min = args.size() > 2 ? args[2].asDouble() : 0.0;
-                    p.max = args.size() > 3 ? args[3].asDouble() : 100.0;
-                } else {
-                    for (size_t i = 1; i <= 3; ++i)
-                        if (!need(i, Constant::Kind::Double,
-                                  i == 1   ? "minimum"
-                                  : i == 2 ? "maximum"
-                                           : "default"))
-                            return std::nullopt;
-                    p.min = args[1].asDouble();
-                    p.max = args[2].asDouble();
-                    p.def = args[3].asDouble();
-                    if (name == "integer") p.kind = ParamModel::Kind::Integer;
-                    if (name == "frequency" || name == "ratio") p.curve = ParamModel::Curve::Log;
-                    if (name == "milliseconds") {
-                        if (p.min > 0)
-                            p.curve = ParamModel::Curve::Log;
-                        else {
-                            p.curve = ParamModel::Curve::Pow;
-                            p.curveK = 3.0;
-                        }
-                    }
-                    if (name == "continuous" && args.size() == 5) {
-                        if (args[4].builtinEnum != "Unit") {
-                            error(call->args[4]->loc, "script.param.argument",
-                                  "continuous(): the unit must be a Unit",
-                                  "Unit::Bpm, Unit::Meters, Unit::Samples, ... (or Unit::None)");
-                            return std::nullopt;
-                        }
-                        p.unit = static_cast<ParamModel::Unit>(args[4].intValue);
-                    }
-                }
-                return c;
-            }
+        if (call->callee->kind == ExprKind::Name) {
+            const auto& path = static_cast<NameExpr*>(call->callee)->path;
+            if (const Factory* f = path.size() == 1 ? factoryNamed(path[0]) : nullptr)
+                return Reader(*this, call).factory(path[0], *f);
         }
-        // A modifier on a spec: spec.smoothed(20).
-        if (call->callee->kind == ExprKind::Member) {
-            auto* m = static_cast<MemberExpr*>(call->callee);
-            if (m->member == "repeat") {
-                const auto source = paramMember(m->object);
-                const auto& params = out_.plugin.params;
-                const auto it =
-                    std::find_if(params.begin(), params.end(),
-                                 [&](const ParamModel& p) { return p.member == source; });
-                const char* example = R"(left.repeat("Right Gain", "right.gain", "Right", -6))";
-                if (it == params.end()) {
-                    error(call->loc, "script.param.repeat",
-                          ".repeat() needs an earlier parameter of this plugin", example);
-                    return std::nullopt;
-                }
-                std::vector<Constant> args;
-                for (Expr* a : call->args) {
-                    auto v = evaluate(a);
-                    if (!v) return std::nullopt;
-                    args.push_back(std::move(*v));
-                }
-                if ((args.size() != 3 && args.size() != 4) ||
-                    args[0].kind != Constant::Kind::String ||
-                    args[1].kind != Constant::Kind::String || args[1].stringValue.empty() ||
-                    args[2].kind != Constant::Kind::String ||
-                    (args.size() == 4 && !args[3].numeric())) {
-                    error(call->loc, "script.param.repeat",
-                          ".repeat() takes a name, patch key, group and optional numeric default",
-                          example);
-                    return std::nullopt;
-                }
-                Constant c;
-                c.kind = Constant::Kind::Spec;
-                c.repeated = true;
-                c.spec = it->repeated(args[0].stringValue, args[1].stringValue, args[2].stringValue,
-                                      args.size() == 4 ? args[3].asDouble() : it->def);
-                return c;
-            }
-            auto base = evaluate(m->object);
-            if (!base) return std::nullopt;
-            if (base->kind == Constant::Kind::Port) {
-                Constant c = *base;
-                std::optional<Constant> arg;
-                if (call->args.size() == 1) arg = evaluate(call->args[0]);
-                const std::string& mod = m->member;
-                if (!arg ||
-                    (mod == "normal" ? !arg->numeric() : arg->kind != Constant::Kind::String) ||
-                    (mod != "normal" && mod != "help" && mod != "in" && mod != "withKey")) {
-                    error(call->loc, "script.module.port_modifier",
-                          "a port takes help(text), in(group), withKey(key) or normal(value)",
-                          "audioIn(\"In\").help(\"Audio to process.\").normal(0)");
-                    return std::nullopt;
-                }
-                if (mod == "normal")
-                    c.port.normal = arg->asDouble();
-                else if (mod == "help")
-                    c.port.description = arg->stringValue;
-                else if (mod == "in")
-                    c.port.group = arg->stringValue;
-                else
-                    c.port.key = arg->stringValue;
-                return c;
-            }
-            if (base->kind == Constant::Kind::File) {
-                Constant c = *base;
-                std::optional<Constant> arg;
-                if (call->args.size() == 1) arg = evaluate(call->args[0]);
-                if (m->member != "help" && m->member != "withKey" && m->member != "withDefault") {
-                    error(call->loc, "script.file.modifier",
-                          "'." + m->member +
-                              "()' is a parameter's; a file takes .help(), .withKey() and "
-                              ".withDefault()",
-                          "audioFile(\"Sample\").help(\"...\")");
-                    return std::nullopt;
-                }
-                if (!arg || arg->kind != Constant::Kind::String) {
-                    error(call->loc, "script.file.modifier",
-                          "." + m->member + "() takes text in quotes",
-                          "." + m->member + "(\"...\")");
-                    return std::nullopt;
-                }
-                if (m->member == "withDefault") {
-                    if (!script::detail::factoryFileName(arg->stringValue)) {
-                        error(call->args[0]->loc, "script.file.default",
-                              "a file's default is one of the plugin's factory files, "
-                              "\"factory:<name>\"",
-                              ".withDefault(\"factory:pad.flac\"): a file the plugin's product "
-                              "lists in PRODUCT_ASSETS");
-                        return std::nullopt;
-                    }
-                    c.file.def = arg->stringValue;
-                    return c;
-                }
-                (m->member == "help" ? c.file.description : c.file.key) = arg->stringValue;
-                return c;
-            }
-            if (base->kind == Constant::Kind::Source) {
-                Constant c = *base;
-                if (m->member == "unipolar") {
-                    if (!call->args.empty()) {
-                        error(call->loc, "script.source.modifier", ".unipolar() takes nothing",
-                              "voiceSource(\"Env 2\").unipolar()");
-                        return std::nullopt;
-                    }
-                    c.source.bipolar = false;
-                    return c;
-                }
-                std::optional<Constant> arg;
-                if (call->args.size() == 1) arg = evaluate(call->args[0]);
-                if (m->member != "help" && m->member != "withKey") {
-                    error(call->loc, "script.source.modifier",
-                          "a source has no modifier '." + m->member +
-                              "()': it takes .unipolar(), .help() and .withKey()",
-                          "voiceSource(\"LFO 1\").help(\"...\")");
-                    return std::nullopt;
-                }
-                if (!arg || arg->kind != Constant::Kind::String) {
-                    error(call->loc, "script.source.modifier",
-                          "." + m->member + "() takes text in quotes",
-                          "." + m->member + "(\"...\")");
-                    return std::nullopt;
-                }
-                (m->member == "help" ? c.source.description : c.source.key) = arg->stringValue;
-                return c;
-            }
-            if (base->kind != Constant::Kind::Spec) {
-                error(call->loc, "script.param.modifier",
-                      "'." + m->member + "()' applies to a parameter's description",
-                      "chain it onto the factory: decibels(\"Gain\", -24, 24, 0)." + m->member +
-                          "(...)");
-                return std::nullopt;
-            }
-            Constant c = *base;
-            ParamModel& p = c.spec;
-            if (m->member == "activeAbove" || m->member == "activeBelow") {
-                // The number it depends on is a member, not a constant.
-                const std::string example = "." + m->member + "(voices, 1)";
-                std::optional<Constant> bound;
-                if (call->args.size() == 2) bound = evaluate(call->args[1]);
-                if (call->args.size() != 2 || paramMember(call->args[0]).empty()) {
-                    error(call->loc, "script.param.active",
-                          "." + m->member + "() names a number of this plugin and a value",
-                          example);
-                    return std::nullopt;
-                }
-                if (!bound) return std::nullopt;
-                if (!bound->numeric() || bound->kind == Constant::Kind::Bool ||
-                    !std::isfinite(bound->asDouble())) {
-                    error(call->args[1]->loc, "script.param.active",
-                          "." + m->member + "() takes a finite constant number",
-                          example + ", in the parameter's unit (a percent as 30)");
-                    return std::nullopt;
-                }
-                Constant::Condition condition;
-                condition.member = paramMember(call->args[0]);
-                condition.numeric = true;
-                condition.below = m->member == "activeBelow";
-                condition.bound = bound->asDouble();
-                condition.loc = call->args[0]->loc;
-                c.conditions.push_back(std::move(condition));
-                return c;
-            }
-            if (m->member == "activeWhen" || m->member == "activeUnless") {
-                // The parameter it depends on is a member, not a constant.
-                const std::string example = "." + m->member + "(bandOn), or ." + m->member +
-                                            "(shape, {\"Bell\", \"Shelf\"})";
-                if (call->args.empty() || call->args.size() > 2 ||
-                    paramMember(call->args[0]).empty()) {
-                    error(call->loc, "script.param.active",
-                          "." + m->member + "() names a toggle or a choice of this plugin",
-                          example);
-                    return std::nullopt;
-                }
-                Constant::Condition condition;
-                condition.member = paramMember(call->args[0]);
-                condition.unless = m->member == "activeUnless";
-                condition.loc = call->args[0]->loc;
-                if (call->args.size() == 2) {
-                    auto options = evaluate(call->args[1]);
-                    if (!options) return std::nullopt;
-                    bool text = options->kind == Constant::Kind::List && !options->list.empty();
-                    for (const Constant& o : options->list)
-                        text = text && o.kind == Constant::Kind::String;
-                    if (!text) {
-                        error(call->args[1]->loc, "script.param.active",
-                              "." + m->member + "()'s options are a list of the choice's labels",
-                              example);
-                        return std::nullopt;
-                    }
-                    for (const Constant& o : options->list)
-                        condition.options.push_back(o.stringValue);
-                    condition.listed = true;
-                }
-                c.conditions.push_back(std::move(condition));
-                return c;
-            }
-            if (c.repeated && m->member != "withId") {
-                error(call->loc, "script.param.repeat",
-                      "only activity conditions and .withId() can follow .repeat()",
-                      "set the shared options on the original parameter");
-                return std::nullopt;
-            }
-            std::vector<Constant> args;
-            for (Expr* a : call->args) {
-                auto v = evaluate(a);
-                if (!v) return std::nullopt;
-                args.push_back(*v);
-            }
-            auto text = [&](size_t i) -> std::optional<std::string> {
-                if (i < args.size() && args[i].kind == Constant::Kind::String)
-                    return args[i].stringValue;
-                error(call->loc, "script.param.modifier",
-                      "." + m->member + "() takes text in quotes", "." + m->member + "(\"...\")");
-                return std::nullopt;
-            };
-            auto number = [&](size_t i) -> std::optional<double> {
-                if (i < args.size() && args[i].numeric()) return args[i].asDouble();
-                error(call->loc, "script.param.modifier",
-                      "." + m->member + "() takes a constant number",
-                      "." + m->member + "(20), with a literal or a constexpr constant");
-                return std::nullopt;
-            };
-            const std::string& mod = m->member;
-            const bool flag = mod == "modulated" || mod == "polyModulated" || mod == "offAtMin" ||
-                              mod == "meter" || mod == "notAutomatable" || mod == "restarts";
-            const bool single = mod == "in" || mod == "help" || mod == "withKey" ||
-                                mod == "withId" || mod == "smoothed" || mod == "role" ||
-                                mod == "keys";
-            if ((flag && !args.empty()) || (single && args.size() != 1) ||
-                (mod == "curved" && (args.empty() || args.size() > 2)) ||
-                (mod == "routeRange" && args.size() != 2)) {
-                error(call->loc, "script.param.modifier",
-                      "." + mod + "() has the wrong number of arguments",
-                      flag                  ? "write ." + mod + "() without arguments"
-                      : mod == "curved"     ? ".curved(Curve::Log), or .curved(Curve::Pow, 3)"
-                      : mod == "routeRange" ? ".routeRange(-4800, 4800)"
-                                            : "give ." + mod + "() exactly one argument");
-                return std::nullopt;
-            }
-            if (mod == "in") {
-                auto t = text(0);
-                if (!t) return std::nullopt;
-                p.group = *t;
-            } else if (mod == "help") {
-                auto t = text(0);
-                if (!t) return std::nullopt;
-                p.description = *t;
-            } else if (mod == "withKey") {
-                auto t = text(0);
-                if (!t) return std::nullopt;
-                p.key = *t;
-            } else if (mod == "withId") {
-                auto v = number(0);
-                if (!v) return std::nullopt;
-                if (*v < 1 || *v > 4294967294.0 || *v != std::floor(*v)) {
-                    error(call->loc, "script.param.id",
-                          "a parameter id is a whole number from 1 to 4294967294", ".withId(7)");
-                    return std::nullopt;
-                }
-                p.id = static_cast<std::uint32_t>(*v);
-            } else if (mod == "smoothed") {
-                auto v = number(0);
-                if (!v) return std::nullopt;
-                p.smoothingMs = *v;
-            } else if (mod == "modulated") {
-                p.modulatable = true;
-            } else if (mod == "polyModulated") {
-                p.modulatable = true;
-                p.polyModulatable = true;
-            } else if (mod == "offAtMin") {
-                p.offAtMinimum = true;
-            } else if (mod == "meter") {
-                p.output = true;
-                p.automatable = false;
-            } else if (mod == "notAutomatable") {
-                p.automatable = false;
-            } else if (mod == "restarts") {
-                p.restarts = true;
-                p.automatable = false;
-            } else if (mod == "role") {
-                if (args.size() != 1 || args[0].kind != Constant::Kind::List) {
-                    error(call->loc, "script.param.modifier",
-                          ".role() takes a list: .role({\"level\"})", ".role({\"level\"})");
-                    return std::nullopt;
-                }
-                for (const Constant& r : args[0].list) {
-                    if (r.kind != Constant::Kind::String) {
-                        error(call->loc, "script.param.modifier", ".role(): each role is text",
-                              ".role({\"level\", \"time\"})");
-                        return std::nullopt;
-                    }
-                    p.roles.push_back(r.stringValue);
-                }
-            } else if (mod == "keys") {
-                if (args[0].kind != Constant::Kind::List) {
-                    error(call->loc, "script.param.modifier",
-                          ".keys() takes a list, a key for each choice",
-                          ".keys({\"db12\", \"db24\"})");
-                    return std::nullopt;
-                }
-                for (const Constant& k : args[0].list) {
-                    if (k.kind != Constant::Kind::String) {
-                        error(call->loc, "script.param.modifier", ".keys(): each key is text",
-                              ".keys({\"db12\", \"db24\"})");
-                        return std::nullopt;
-                    }
-                    p.choiceKeys.push_back(k.stringValue);
-                }
-            } else if (mod == "routeRange") {
-                auto lo = number(0);
-                auto hi = number(1);
-                if (!lo || !hi) return std::nullopt;
-                if (!(*lo < *hi)) {
-                    error(call->loc, "script.param.modifier",
-                          ".routeRange() takes the lowest value routes may reach, then the "
-                          "highest",
-                          ".routeRange(-4800, 4800)");
-                    return std::nullopt;
-                }
-                p.routeMin = *lo;
-                p.routeMax = *hi;
-            } else if (mod == "curved") {
-                if (args.empty() || args[0].builtinEnum != "Curve") {
-                    error(call->loc, "script.param.modifier",
-                          ".curved() takes Curve::Linear, Curve::Log or Curve::Pow",
-                          ".curved(Curve::Log), or .curved(Curve::Pow, 3)");
-                    return std::nullopt;
-                }
-                p.curve = static_cast<ParamModel::Curve>(args[0].intValue);
-                p.curveK = 1.0;
-                if (args.size() > 1) {
-                    auto k = number(1);
-                    if (!k) return std::nullopt;
-                    p.curveK = *k;
-                }
-            } else {
-                error(m->loc, "script.param.modifier",
-                      "a parameter has no modifier '." + mod + "()'",
-                      "the modifiers are .in(group), .help(text), .smoothed(ms), .modulated(), "
-                      ".polyModulated(), .offAtMin(), "
-                      ".meter(), .notAutomatable(), .restarts(), .role({...}), .keys({...}), "
-                      ".curved(Curve::..., k), .activeWhen(...), .activeUnless(...), "
-                      ".activeAbove(...), .activeBelow(...), .routeRange(min, max), "
-                      ".withKey(key), .withId(n)");
-                return std::nullopt;
-            }
-            return c;
-        }
+        if (call->callee->kind == ExprKind::Member)
+            return Reader(*this, call).modifier(static_cast<MemberExpr*>(call->callee));
     }
-    // Curve::Log, Unit::Bpm and the like, inside parameter declarations.
     if (e->kind == ExprKind::Name) {
         auto* n = static_cast<NameExpr*>(e);
-        static const std::map<std::string, std::vector<std::string>> builtinEnums = {
-            {"Curve", {"Linear", "Log", "Pow"}},
-            {"Unit",
-             {"None", "Decibels", "Hertz", "Milliseconds", "Percent", "Ratio", "Semitones", "Cents",
-              "Octaves", "Degrees", "Bpm", "Samples", "Meters"}}};
-        const auto known = n->path.size() == 2 ? builtinEnums.find(n->path[0]) : builtinEnums.end();
-        if (known != builtinEnums.end()) {
-            const auto& names = known->second;
-            const auto at = std::find(names.begin(), names.end(), n->path[1]);
-            if (at == names.end()) {
+        if (const auto* names = n->path.size() == 2 ? builtinEnum(n->path[0]) : nullptr) {
+            const std::string& type = n->path[0];
+            const auto at = std::find(names->begin(), names->end(), n->path[1]);
+            if (at == names->end()) {
                 std::string all;
-                for (const auto& v : names)
-                    all += (all.empty() ? "" : ", ") + known->first + "::" + v;
-                error(n->loc, known->first == "Curve" ? "script.param.curve" : "script.param.unit",
-                      known->first + " has no '" + n->path[1] + "'", "one of " + all);
+                for (const auto& v : *names) all += (all.empty() ? "" : ", ") + type + "::" + v;
+                error(n->loc, type == "Curve" ? "script.param.curve" : "script.param.unit",
+                      type + " has no '" + n->path[1] + "'", "one of " + all);
                 return std::nullopt;
             }
-            Constant c;
-            c.kind = Constant::Kind::Enum;
-            c.intValue = at - names.begin();
-            c.builtinEnum = known->first;
+            c.kind = Kind::Enum;
+            c.intValue = at - names->begin();
+            c.builtinEnum = type;
             return c;
         }
     }
@@ -657,20 +739,25 @@ std::optional<Constant> Sema::evaluate(Expr* e) {
               "use literals, constexpr constants and arithmetic on them");
         return std::nullopt;
     }
-    Constant c;
     const Type* t = checked->type();
-    if (t->kind == TypeKind::Enum) {
-        c.kind = Constant::Kind::Enum;
-        c.intValue = checked->constInt;
-        c.enumType = t;
-    } else if (t->kind == TypeKind::Bool) {
-        c.kind = Constant::Kind::Bool;
-        c.boolValue = checked->constInt != 0;
-    } else if (t->kind == TypeKind::Int) {
-        c.kind = Constant::Kind::Int;
-        c.intValue = checked->constInt;
-    } else {
-        c = num(checked->constValue);
+    switch (t->kind) {
+        case TypeKind::Enum:
+            c.kind = Kind::Enum;
+            c.intValue = checked->constInt;
+            c.enumType = t;
+            break;
+        case TypeKind::Bool:
+            c.kind = Kind::Bool;
+            c.boolValue = checked->constInt != 0;
+            break;
+        case TypeKind::Int:
+            c.kind = Kind::Int;
+            c.intValue = checked->constInt;
+            break;
+        default:
+            c.kind = Kind::Double;
+            c.doubleValue = checked->constValue;
+            break;
     }
     return c;
 }

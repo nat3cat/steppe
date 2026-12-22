@@ -3,7 +3,9 @@
 //
 // Where values live: variables, members, elements and channels; and what is
 // written there.
+#include <algorithm>
 #include <cstring>
+#include <functional>
 #include <new>
 
 #include "codegen/codegen.h"
@@ -173,23 +175,10 @@ Codegen::Place Codegen::placeOf(Expr* e) {
                 MIR_reg_t object = addressOf(base);
                 MIR_reg_t items = ptemp(), size = ptemp(), spare = ptemp();
                 const Type* el = ot->element;
-                int itemsOff = 0, sizeOff = 0, spareOff = 0;
-                if (el->kind == TypeKind::Double) {
-                    itemsOff = D::Layout::bufferItems<double>();
-                    sizeOff = D::Layout::bufferSize<double>();
-                    spareOff = D::Layout::bufferSpare<double>();
-                } else if (el->kind == TypeKind::Float) {
-                    itemsOff = D::Layout::bufferItems<float>();
-                    sizeOff = D::Layout::bufferSize<float>();
-                    spareOff = D::Layout::bufferSpare<float>();
-                } else {
-                    itemsOff = D::Layout::bufferItems<int>();
-                    sizeOff = D::Layout::bufferSize<int>();
-                    spareOff = D::Layout::bufferSpare<int>();
-                }
-                emit(MIR_MOV, reg(items), mem(MIR_T_P, object, itemsOff));
-                emit(MIR_MOV, reg(size), mem(MIR_T_I32, object, sizeOff));
-                emit(MIR_ADD, reg(spare), reg(object), imm(spareOff));
+                const BufferLayout at = bufferLayout(el);
+                emit(MIR_MOV, reg(items), mem(MIR_T_P, object, at.items));
+                emit(MIR_MOV, reg(size), mem(MIR_T_I32, object, at.size));
+                emit(MIR_ADD, reg(spare), reg(object), imm(at.spare));
                 MIR_reg_t index = toReg(value(x->index), VK::I);
                 return checkedElement(items, index, -1, size, el->size, spare, el, x->loc.line,
                                       true);
@@ -227,6 +216,19 @@ Codegen::Place Codegen::placeOf(Expr* e) {
     }
     // A value that is not an lvalue but lives in memory: a temporary.
     return Place{false, aggregate(e), 0};
+}
+
+Codegen::Items Codegen::itemsOf(const Type* container, MIR_reg_t object) {
+    const Items items{ptemp(), ptemp()};
+    if (container->kind == TypeKind::Array) {
+        emit(MIR_MOV, reg(items.first), reg(object));
+        emit(MIR_MOV, reg(items.count), imm(container->count));
+    } else {
+        const BufferLayout at = bufferLayout(container->element);
+        emit(MIR_MOV, reg(items.first), mem(MIR_T_P, object, at.items));
+        emit(MIR_MOV, reg(items.count), mem(MIR_T_I32, object, at.size));
+    }
+    return items;
 }
 
 // The address of a value of class type, materialised when it is a temporary.

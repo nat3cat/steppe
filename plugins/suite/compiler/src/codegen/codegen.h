@@ -163,6 +163,23 @@ class Codegen {
         emit(MIR_new_insn_arr(ctx_, MIR_CALL, ops.size(), ops.data()));
     }
 
+    // Where a Buffer of `element` keeps what the generated code reads.
+    struct BufferLayout {
+        int items = 0, size = 0, spare = 0;
+    };
+    static BufferLayout bufferLayout(const Type* element) {
+        using L = script::detail::Layout;
+        switch (element->kind) {
+            case TypeKind::Double:
+                return {L::bufferItems<double>(), L::bufferSize<double>(),
+                        L::bufferSpare<double>()};
+            case TypeKind::Float:
+                return {L::bufferItems<float>(), L::bufferSize<float>(), L::bufferSpare<float>()};
+            default:
+                return {L::bufferItems<int>(), L::bufferSize<int>(), L::bufferSpare<int>()};
+        }
+    }
+
     // --- places ------------------------------------------------------------------------
     struct Place {
         bool inReg = false;
@@ -213,7 +230,16 @@ class Codegen {
     MIR_reg_t aggregate(Expr* e);
     MIR_op_t value(Expr* e);
     MIR_op_t convertValue(MIR_op_t v, const Type* from, const Type* to);
+    // A value that no later expression changes: a local's register is copied.
+    MIR_op_t settled(Expr* e);
     MIR_op_t call(CallExpr* c);
+    MIR_op_t callFunction(CallExpr* c);
+    MIR_op_t callRuntime(CallExpr* c);
+    MIR_op_t callMethod(CallExpr* c);
+    MIR_op_t callContainer(CallExpr* c);
+    MIR_op_t callThunk(void* thunk, const std::vector<Abi>& abi, const std::vector<MIR_op_t>& args,
+                       const Type* result);
+    void fill(CallExpr* c);
     MIR_op_t intrinsic(CallExpr* c, Intrinsic which);
     MIR_op_t arithmetic(Op op, const Type* t, MIR_op_t a, MIR_op_t b);
     Place checkedElement(MIR_reg_t base, MIR_reg_t index, int count, MIR_reg_t countReg,
@@ -222,7 +248,18 @@ class Codegen {
     void channelOf(Expr* blockOrChannel, MIR_reg_t& data, MIR_reg_t& frames, MIR_reg_t& spare);
     Place channelElement(Expr* indexExpr, bool clearSpare);
     void initialize(MIR_reg_t address, const Type* t, Expr* init, int line);
+    // An Array's or a Buffer's elements, from the container's address.
+    struct Items {
+        MIR_reg_t first = 0, count = 0;
+    };
+    Items itemsOf(const Type* container, MIR_reg_t object);
     void statement(Stmt* s);
+    void declare(VarDecl* v);
+    void rangeFor(RangeForStmt* r);
+    void loopVariable(VarDecl* v, const Type* element, MIR_reg_t at);
+    void switchOn(SwitchStmt* sw);
+    // A loop's body: break leaves for `done`, continue for `next`.
+    void loopBody(Stmt* body, MIR_label_t done, MIR_label_t next);
     void discard(Expr* e);
     void budgetCheck(int line);
     void abortCheck();
@@ -261,8 +298,7 @@ class Codegen {
     int temps_ = 0;
     std::map<const VarDecl*, Local> locals_;
     MIR_label_t exit_ = nullptr;
-    std::vector<std::pair<MIR_label_t, MIR_label_t>> loops_;  // break, continue
-    std::vector<MIR_label_t> breaks_;
+    std::vector<MIR_label_t> breaks_, continues_;  // where each goes, innermost last
 };
 
 }  // namespace supple::scriptc

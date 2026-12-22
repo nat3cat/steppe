@@ -3,8 +3,11 @@
 //
 // What a name means: C++'s lookup through locals, the struct around the code and
 // its outer structs, then the file, and the order it wants declarations in.
+#include <algorithm>
 #include <map>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "sema.h"
 #include "supple/script.h"
@@ -109,269 +112,265 @@ bool Sema::ownMember(NameExpr* n, const std::string& name) {
     return false;
 }
 
-Expr* Sema::checkName(NameExpr* n) {
-    const std::string& first = n->path[0];
-    if (n->path.size() == 1) {
-        if (declaring_ && first == declaring_->name) {
-            error(
-                n->loc, "script.name.self",
-                "'" + first +
-                    "' in its own initializer is the new variable, which has no value yet (as "
-                    "in C++), not the '" +
-                    first + "' outside",
-                "give the new variable another name: double " + first + "Now = " + first + " ...;");
-            return n;
-        }
-        if (VarDecl* v = lookupLocal(first)) {
-            n->ref = RefKind::Local;
-            n->var = v;
-            n->qt = v->qt;
-            n->qt.isRef = false;
-            n->lvalue = true;
-            if (v->qt.isConst && v->init && v->init->constant && v->qt.type &&
-                v->qt.type->isScalar() && !v->isParam) {
-                n->constant = true;
-                n->constValue = v->init->constValue;
-                n->constInt = v->init->constInt;
-            }
-            return n;
-        }
-        if (self_ && ownMember(n, first)) return n;
-        // An enclosing struct's constants. Its other members need an object.
-        for (StructDecl* s = self_ ? self_->outer : nullptr; s; s = s->outer) {
-            FieldDecl* f = findField(s, first);
-            if (f && f->isStatic) {
-                declaredBefore(f, n->loc);
-                n->ref = RefKind::StaticConst;
-                n->field = f;
-                setConstant(n, f);
-                return n;
-            }
-            if (f || findMethod(s, first)) {
-                error(n->loc, "script.name.outer_member",
-                      "'" + first + "' belongs to " + s->name + ", not to " + self_->name,
-                      f ? "pass it to the function as a parameter"
-                        : "call it from a member function of " + s->name);
-                return n;
-            }
-        }
-        if (auto g = globals_.find(first); g != globals_.end()) {
-            VarDecl* v = g->second;
-            declaredBefore(v, n->loc);
-            n->ref = RefKind::Global;
-            n->var = v;
-            setConstant(n, v);
-            return n;
-        }
-        if (auto f = functions_.find(first); f != functions_.end()) {
-            declaredBefore(f->second, n->loc);
-            n->ref = RefKind::Function;
-            n->function = f->second;
-            return n;
-        }
-        if (first == "pi" || first == "twoPi") {
-            n->ref = RefKind::Builtin;
-            n->qt = QualType{b_.doubleType(), true, false};
-            n->constant = true;
-            n->constValue = first == "pi" ? 3.14159265358979323846 : 6.28318530717958647692;
-            return n;
-        }
-        auto fns = b_.functions(first);
-        if (!fns.empty()) {
-            n->ref = RefKind::Builtin;
-            n->builtins = fns;
-            return n;
-        }
-        if (findStruct(first) || findEnum(first) || b_.cls(first)) {
-            n->ref = RefKind::Type;
-            return n;
-        }
-        std::string hint;
-        if (first == "M_PI" || first == "PI")
-            hint = "use pi (and twoPi for 2 pi)";
-        else if (first == "fabs" || first == "fabsf")
-            hint = "use abs(x)";
-        else if (first == "fmin" || first == "fminf")
-            hint = "use min(a, b)";
-        else if (first == "fmax" || first == "fmaxf")
-            hint = "use max(a, b)";
-        else if (first == "powf" || first == "expf" || first == "sinf" || first == "cosf" ||
-                 first == "tanhf" || first == "sqrtf" || first == "logf")
-            hint = "use " + first.substr(0, first.size() - 1) + "(x): math works in double";
-        else if (first == "getSampleRate" || first == "samplerate" || first == "fs" ||
-                 first == "srate")
-            hint = "use sampleRate()";
-        else if (first == "printf" || first == "cout" || first == "std")
-            hint = "a script cannot print; report values with a meter() parameter";
-        else if (first == "isnan" || first == "isinf" || first == "isfinite")
-            hint = "use isFinite(x)";
-        else if (first == "rand" || first == "random")
-            hint = "declare a Random member: Random rng; ... rng.next()";
-        else if (first == "db2gain" || first == "dB2gain" || first == "decibelsToGain" ||
-                 first == "dbtoa")
-            hint = "use dbToGain(db)";
-        else if (first == "gain2db" || first == "gainToDecibels" || first == "atodb")
-            hint = "use gainToDb(gain)";
-        else if (first == "midiToHz" || first == "noteToHz" || first == "mtoh")
-            hint = "use mtof(note)";
-        error(n->loc, "script.name.unknown", "unknown name '" + first + "'", hint);
-        return n;
-    }
+// What to write for a name C, C++ or another framework has. Null: no idea.
+static const std::string* knownElsewhere(const std::string& name) {
+    static const auto table = [] {
+        std::map<std::string, std::string> t;
+        const auto add = [&](const std::string& hint, const std::vector<std::string>& names) {
+            for (const auto& n : names) t.emplace(n, hint);
+        };
+        add("use pi (and twoPi for 2 pi)", {"M_PI", "PI"});
+        add("use abs(x)", {"fabs", "fabsf"});
+        add("use min(a, b)", {"fmin", "fminf"});
+        add("use max(a, b)", {"fmax", "fmaxf"});
+        for (const std::string f : {"pow", "exp", "sin", "cos", "tanh", "sqrt", "log"})
+            add("use " + f + "(x): math works in double", {f + "f"});
+        add("use sampleRate()", {"getSampleRate", "samplerate", "fs", "srate"});
+        add("a script cannot print; report values with a meter() parameter",
+            {"printf", "cout", "std"});
+        add("use isFinite(x)", {"isnan", "isinf", "isfinite"});
+        add("declare a Random member: Random rng; ... rng.next()", {"rand", "random"});
+        add("use dbToGain(db)", {"db2gain", "dB2gain", "decibelsToGain", "dbtoa"});
+        add("use gainToDb(gain)", {"gain2db", "gainToDecibels", "atodb"});
+        add("use mtof(note)", {"midiToHz", "noteToHz", "mtoh"});
+        return t;
+    }();
+    const auto it = table.find(name);
+    return it == table.end() ? nullptr : &it->second;
+}
 
-    // Qualified: Enum::Value, Struct::kConstant, Oscillator::Shape::Saw.
-    const std::string& last = n->path.back();
-    // Find the scope the qualifier names.
-    StructDecl* scopeStruct = nullptr;
-    EnumDecl* scopeEnum = nullptr;
-    const BuiltinClass* scopeClass = nullptr;
-    const Type* scopeBuiltinEnum = nullptr;
-    const std::map<std::string, int>* scopeConstants = nullptr;
-    for (size_t i = 0; i + 1 < n->path.size(); ++i) {
-        const std::string& part = n->path[i];
-        if (i == 0) {
-            if ((scopeConstants = b_.constants(part)) && n->path.size() == 2) continue;
-            if ((scopeStruct = findStruct(part))) {
-                declaredBefore(scopeStruct, n->loc);
-                continue;
-            }
-            if ((scopeEnum = findEnum(part))) {
-                declaredBefore(scopeEnum, n->loc);
-                continue;
-            }
-            if ((scopeClass = b_.cls(part))) continue;
-            if ((scopeBuiltinEnum = b_.enumNamed(part))) continue;
-            if (part == "supple" || part == "script") continue;
-        } else if (scopeStruct) {
-            StructDecl* inner = nullptr;
-            for (StructDecl* s : scopeStruct->nested)
-                if (s->name == part) inner = s;
-            if (inner) {
-                scopeStruct = inner;
-                continue;
-            }
-            EnumDecl* e = nullptr;
-            for (EnumDecl* x : scopeStruct->enums)
-                if (x->name == part) e = x;
-            if (e) {
-                scopeEnum = e;
-                scopeStruct = nullptr;
-                continue;
-            }
-        } else if (scopeClass) {
-            auto it = scopeClass->nestedTypes.find(part);
-            if (it != scopeClass->nestedTypes.end()) {
-                scopeBuiltinEnum = it->second;
-                scopeClass = nullptr;
-                continue;
-            }
-        } else if (part == "script" || part == "supple") {
-            continue;
-        }
-        error(
-            n->loc, "script.name.unknown",
-            "unknown name '" + part + "' in '" +
-                [&] {
-                    std::string s;
-                    for (size_t k = 0; k < n->path.size(); ++k) s += (k ? "::" : "") + n->path[k];
-                    return s;
-                }() +
-                "'",
-            "check the spelling; write the runtime's names without a namespace");
+template <typename Names>
+static std::string listed(const Names& values) {
+    std::string out;
+    for (const auto& v : values) out += (out.empty() ? "" : ", ") + v.first;
+    return out;
+}
+
+static void setInt(NameExpr* n, const Type* type, std::int64_t value) {
+    n->qt = QualType{type, true, false};
+    n->constant = true;
+    n->constInt = value;
+    n->constValue = static_cast<double>(value);
+}
+
+Expr* Sema::checkName(NameExpr* n) {
+    if (n->path.size() > 1) return checkQualifiedName(n);
+    const std::string& name = n->path[0];
+    if (declaring_ && name == declaring_->name) {
+        error(n->loc, "script.name.self",
+              "'" + name +
+                  "' in its own initializer is the new variable, which has no value yet (as "
+                  "in C++), not the '" +
+                  name + "' outside",
+              "give the new variable another name: double " + name + "Now = " + name + " ...;");
         return n;
     }
-    if (scopeConstants) {
-        auto it = scopeConstants->find(last);
-        if (it == scopeConstants->end()) {
-            std::string names;
-            for (const auto& [name, value] : *scopeConstants)
-                names += (names.empty() ? "" : ", ") + name;
-            error(n->loc, "script.name.qualified", n->path[0] + " has no '" + last + "'",
-                  "it has " + names);
-            return n;
+    if (VarDecl* v = lookupLocal(name)) {
+        n->ref = RefKind::Local;
+        n->var = v;
+        n->qt = v->qt;
+        n->qt.isRef = false;
+        n->lvalue = true;
+        if (v->qt.isConst && v->init && v->init->constant && v->qt.type && v->qt.type->isScalar() &&
+            !v->isParam) {
+            n->constant = true;
+            n->constValue = v->init->constValue;
+            n->constInt = v->init->constInt;
         }
+        return n;
+    }
+    if (self_ && ownMember(n, name)) return n;
+    if (self_ && outerMember(n, name)) return n;
+    if (auto g = globals_.find(name); g != globals_.end()) {
+        declaredBefore(g->second, n->loc);
         n->ref = RefKind::Global;
-        n->qt = QualType{b_.intType(), true, false};
+        n->var = g->second;
+        setConstant(n, g->second);
+        return n;
+    }
+    if (auto f = functions_.find(name); f != functions_.end()) {
+        declaredBefore(f->second, n->loc);
+        n->ref = RefKind::Function;
+        n->function = f->second;
+        return n;
+    }
+    if (name == "pi" || name == "twoPi") {
+        n->ref = RefKind::Builtin;
+        n->qt = QualType{b_.doubleType(), true, false};
         n->constant = true;
-        n->constInt = it->second;
-        n->constValue = it->second;
+        n->constValue = name == "pi" ? 3.14159265358979323846 : 6.28318530717958647692;
         return n;
     }
-    if (scopeEnum) {
-        settle(scopeEnum);
-        for (size_t k = 0; k < scopeEnum->enumerators.size(); ++k)
-            if (scopeEnum->enumerators[k].first == last) {
-                n->ref = RefKind::Enumerator;
-                n->qt = QualType{scopeEnum->type, true, false};
-                if (k >= scopeEnum->values.size()) {  // read by its own enum
-                    error(n->loc, "script.constant.cycle",
-                          "the value of '" + last + "' depends on itself",
-                          "use only the values " + scopeEnum->name + " lists before this one");
-                    return n;
-                }
-                n->enumValue = scopeEnum->values[k];
-                n->constant = true;
-                n->constInt = n->enumValue;
-                n->constValue = n->enumValue;
-                return n;
-            }
-        error(n->loc, "script.name.enumerator", scopeEnum->name + " has no value '" + last + "'",
-              "check the spelling against " + scopeEnum->name + "'s declaration");
+    n->builtins = b_.functions(name);
+    if (!n->builtins.empty()) {
+        n->ref = RefKind::Builtin;
         return n;
     }
-    if (scopeBuiltinEnum) {
-        const BuiltinEnum* be = b_.enumOf(scopeBuiltinEnum);
-        for (const auto& [name, value] : be->values)
-            if (name == last) {
-                n->ref = RefKind::Enumerator;
-                n->enumValue = value;
-                n->qt = QualType{scopeBuiltinEnum, true, false};
-                n->constant = true;
-                n->constInt = value;
-                n->constValue = value;
-                return n;
-            }
-        std::string names;
-        for (const auto& [name, value] : be->values) names += (names.empty() ? "" : ", ") + name;
-        error(n->loc, "script.name.enumerator",
-              scopeBuiltinEnum->name + " has no value '" + last + "'", "its values are " + names);
+    if (findStruct(name) || findEnum(name) || b_.cls(name)) {
+        n->ref = RefKind::Type;
         return n;
     }
-    if (scopeStruct) {
-        if (FieldDecl* f = findField(scopeStruct, last); f && f->isStatic) {
+    const std::string* hint = knownElsewhere(name);
+    error(n->loc, "script.name.unknown", "unknown name '" + name + "'", hint ? *hint : "");
+    return n;
+}
+
+// An enclosing struct's constants. Its other members need an object.
+bool Sema::outerMember(NameExpr* n, const std::string& name) {
+    for (StructDecl* s = self_->outer; s; s = s->outer) {
+        FieldDecl* f = findField(s, name);
+        if (f && f->isStatic) {
             declaredBefore(f, n->loc);
             n->ref = RefKind::StaticConst;
             n->field = f;
             setConstant(n, f);
-            return n;
+            return true;
         }
-        for (EnumDecl* e : scopeStruct->enums)
-            if (e->name == last) {
-                n->ref = RefKind::Type;
-                return n;
-            }
-        for (StructDecl* s : scopeStruct->nested)
-            if (s->name == last) {
-                n->ref = RefKind::Type;
-                return n;
-            }
-        error(n->loc, "script.name.qualified",
-              "'" + scopeStruct->name + "::" + last + "' is not a static constant",
-              "only static constexpr members and nested types are named with ::");
+        if (f || findMethod(s, name)) {
+            error(n->loc, "script.name.outer_member",
+                  "'" + name + "' belongs to " + s->name + ", not to " + self_->name,
+                  f ? "pass it to the function as a parameter"
+                    : "call it from a member function of " + s->name);
+            return true;
+        }
+    }
+    return false;
+}
+
+// What the parts before a name's last :: lead to. All null: the runtime's
+// namespace.
+struct Sema::Qualifier {
+    StructDecl* structure = nullptr;
+    EnumDecl* enumeration = nullptr;
+    const BuiltinClass* cls = nullptr;
+    const Type* builtinEnum = nullptr;
+    const std::map<std::string, int>* constants = nullptr;
+};
+
+// The outermost part.
+bool Sema::enter(Qualifier& q, NameExpr* n) {
+    const std::string& part = n->path[0];
+    if (n->path.size() == 2 && (q.constants = b_.constants(part))) return true;
+    if ((q.structure = findStruct(part))) {
+        declaredBefore(q.structure, n->loc);
+        return true;
+    }
+    if ((q.enumeration = findEnum(part))) {
+        declaredBefore(q.enumeration, n->loc);
+        return true;
+    }
+    return (q.cls = b_.cls(part)) || (q.builtinEnum = b_.enumNamed(part)) || part == "supple" ||
+           part == "script";
+}
+
+// Enum::Value, Struct::kConstant, Oscillator::Shape::Saw.
+Expr* Sema::checkQualifiedName(NameExpr* n) {
+    const auto named = [](const auto& list, const std::string& name) {
+        const auto it =
+            std::find_if(list.begin(), list.end(), [&](auto* d) { return d->name == name; });
+        return it == list.end() ? nullptr : *it;
+    };
+    Qualifier q;
+    for (std::size_t i = 0; i + 1 < n->path.size(); ++i) {
+        const std::string& part = n->path[i];
+        bool found = false;
+        if (i == 0) {
+            found = enter(q, n);
+        } else if (q.structure) {
+            StructDecl* outer = std::exchange(q.structure, named(q.structure->nested, part));
+            if (!q.structure) q.enumeration = named(outer->enums, part);
+            found = q.structure || q.enumeration;
+        } else if (q.cls) {
+            const auto it = q.cls->nestedTypes.find(part);
+            if ((found = it != q.cls->nestedTypes.end())) q = {.builtinEnum = it->second};
+        } else {
+            found = !q.enumeration && !q.builtinEnum && (part == "script" || part == "supple");
+        }
+        if (found) continue;
+        std::string whole;
+        for (const auto& p : n->path) whole += (whole.empty() ? "" : "::") + p;
+        error(n->loc, "script.name.unknown", "unknown name '" + part + "' in '" + whole + "'",
+              "check the spelling; write the runtime's names without a namespace");
         return n;
     }
-    if (scopeClass) {
-        auto it = scopeClass->nestedTypes.find(last);
-        if (it != scopeClass->nestedTypes.end()) {
-            n->ref = RefKind::Type;
+
+    const std::string& last = n->path.back();
+    if (q.constants) {
+        const auto it = q.constants->find(last);
+        if (it == q.constants->end()) {
+            error(n->loc, "script.name.qualified", n->path[0] + " has no '" + last + "'",
+                  "it has " + listed(*q.constants));
             return n;
         }
-        error(n->loc, "script.name.qualified", scopeClass->name + " has no '" + last + "'",
-              "check the spelling, or drop the " + scopeClass->name + ":: prefix");
+        n->ref = RefKind::Global;
+        setInt(n, b_.intType(), it->second);
+        return n;
+    }
+    if (q.enumeration) {
+        nameEnumerator(n, q.enumeration);
+        return n;
+    }
+    if (q.builtinEnum) {
+        for (const auto& [name, value] : b_.enumOf(q.builtinEnum)->values)
+            if (name == last) {
+                n->ref = RefKind::Enumerator;
+                n->enumValue = value;
+                setInt(n, q.builtinEnum, value);
+                return n;
+            }
+        error(n->loc, "script.name.enumerator",
+              q.builtinEnum->name + " has no value '" + last + "'",
+              "its values are " + listed(b_.enumOf(q.builtinEnum)->values));
+        return n;
+    }
+    if (q.structure) {
+        if (FieldDecl* f = findField(q.structure, last); f && f->isStatic) {
+            declaredBefore(f, n->loc);
+            n->ref = RefKind::StaticConst;
+            n->field = f;
+            setConstant(n, f);
+        } else if (named(q.structure->enums, last) || named(q.structure->nested, last)) {
+            n->ref = RefKind::Type;
+        } else {
+            error(n->loc, "script.name.qualified",
+                  "'" + q.structure->name + "::" + last + "' is not a static constant",
+                  "only static constexpr members and nested types are named with ::");
+        }
+        return n;
+    }
+    if (q.cls) {
+        if (q.cls->nestedTypes.count(last))
+            n->ref = RefKind::Type;
+        else
+            error(n->loc, "script.name.qualified", q.cls->name + " has no '" + last + "'",
+                  "check the spelling, or drop the " + q.cls->name + ":: prefix");
         return n;
     }
     // supple::script::name: the runtime's, explicitly.
     n->path = {last};
     return checkName(n);
+}
+
+void Sema::nameEnumerator(NameExpr* n, EnumDecl* e) {
+    const std::string& name = n->path.back();
+    settle(e);
+    const auto it = std::find_if(e->enumerators.begin(), e->enumerators.end(),
+                                 [&](const auto& v) { return v.first == name; });
+    if (it == e->enumerators.end()) {
+        error(n->loc, "script.name.enumerator", e->name + " has no value '" + name + "'",
+              "check the spelling against " + e->name + "'s declaration");
+        return;
+    }
+    n->ref = RefKind::Enumerator;
+    n->qt = QualType{e->type, true, false};
+    const auto k = static_cast<std::size_t>(it - e->enumerators.begin());
+    if (k >= e->values.size()) {  // read by its own enum
+        error(n->loc, "script.constant.cycle", "the value of '" + name + "' depends on itself",
+              "use only the values " + e->name + " lists before this one");
+        return;
+    }
+    n->enumValue = e->values[k];
+    setInt(n, e->type, n->enumValue);
 }
 
 }  // namespace supple::scriptc

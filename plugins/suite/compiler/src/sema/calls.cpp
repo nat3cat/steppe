@@ -44,11 +44,12 @@ std::vector<Expr*> Sema::callArguments(CallExpr* c, const std::vector<QualType>&
 }
 
 Expr* Sema::checkCall(CallExpr* c) {
-    const auto* target = c->callee;
-    if ((target->kind == ExprKind::Name &&
-         static_cast<const NameExpr*>(target)->path.back() == "factoryPatches") ||
-        (target->kind == ExprKind::Member &&
-         static_cast<const MemberExpr*>(target)->member == "factoryPatches")) {
+    Expr* callee = c->callee;
+    const std::string* called =
+        callee->kind == ExprKind::Name     ? &static_cast<NameExpr*>(callee)->path.back()
+        : callee->kind == ExprKind::Member ? &static_cast<MemberExpr*>(callee)->member
+                                           : nullptr;
+    if (called && *called == "factoryPatches") {
         error(c->loc, "script.patch.context",
               "factoryPatches() is metadata, not an executable hook",
               "declare its patches once; never call factoryPatches() from script code");
@@ -59,368 +60,320 @@ Expr* Sema::checkCall(CallExpr* c) {
             a = check(a);
         else
             a->qt = QualType{b_.initListType(), false, false};
-    Expr* callee = c->callee;
-    std::string calleeName;
 
-    // A member call: object.method(args). (this->method arrives here as a
-    // plain name: check() rewrote it.)
-    if (callee->kind == ExprKind::Member) {
-        {
-            auto* m = static_cast<MemberExpr*>(callee);
-            c->callee = m;
-            calleeName = m->member;
-            const Type* ot = m->object->type();
-            if (!ot) return c;
-            if (m->ref == RefKind::Method) {
-                FunctionDecl* f = m->method;
-                c->function = f;
-                c->object = m->object;
-                if (f->isConst == false && m->object->qt.isConst)
-                    error(c->loc, "script.call.const",
-                          "calling " + f->name + "(), which changes " + ot->name +
-                              ", on something read-only",
-                          "declare " + f->name + "() const if it changes nothing");
-                if (!m->object->lvalue)
-                    error(c->loc, "script.type.temporary",
-                          "calling a member function on a temporary value",
-                          "store the value in a variable first, then call it");
-                std::vector<QualType> params;
-                std::vector<Expr*> defaults;
-                for (VarDecl* p : f->params) {
-                    params.push_back(p->qt);
-                    defaults.push_back(p->init);
-                }
-                c->args = callArguments(c, params, defaults, ot->name + "::" + f->name + "()");
-                c->qt = f->resultType;
-                c->lvalue = f->resultType.isRef;
-                c->qt.isRef = false;
-                if (fn_) fn_->calls.push_back(f);
-                return c;
-            }
-            if (m->ref == RefKind::BuiltinMethod &&
-                (ot->kind == TypeKind::Array || ot->kind == TypeKind::Buffer)) {
-                c->object = m->object;
-                if (m->member == "size") {
-                    if (!c->args.empty())
-                        error(c->loc, "script.call.arguments", "size() takes no arguments",
-                              "write size()");
-                    c->qt = QualType{b_.intType(), false, false};
-                    if (ot->kind == TypeKind::Array) {
-                        // size() is static constexpr, but C++ still evaluates
-                        // its object expression. In particular, subscripting
-                        // calls non-constexpr operator[] and may change an index.
-                        Expr* object = m->object;
-                        while (object->kind == ExprKind::Member)
-                            object = static_cast<MemberExpr*>(object)->object;
-                        c->constant =
-                            object->kind == ExprKind::Name || object->kind == ExprKind::This;
-                        c->constInt = ot->count;
-                        c->constValue = ot->count;
-                    }
-                    return c;
-                }
-                if (m->member == "fill") {
-                    if (c->args.size() != 1) {
-                        error(c->loc, "script.call.arguments", "fill() takes one value",
-                              "fill(0.0)");
-                        return c;
-                    }
-                    if (m->object->qt.isConst)
-                        error(c->loc, "script.call.const", "fill() on something read-only",
-                              "fill a member or variable that is not const");
-                    if (!copyable(ot->element))
-                        error(c->loc, "script.type.copy",
-                              "fill() would copy " + ot->element->name + ", which holds memory",
-                              "set each element in a loop instead");
-                    c->args[0] = convert(c->args[0], QualType{ot->element, true, true},
-                                         c->args[0]->loc, "fill()");
-                    c->qt = QualType{b_.voidType(), false, false};
-                    return c;
-                }
-                if (m->member == "resize") {
-                    if (c->args.size() != 1) {
-                        error(c->loc, "script.call.arguments", "resize() takes the new size",
-                              "resize(n), in prepare()");
-                        return c;
-                    }
-                    if (m->object->qt.isConst)
-                        error(c->loc, "script.call.const", "resize() on something read-only",
-                              "resize a member that is not const, in prepare()");
-                    c->args[0] = convert(c->args[0], QualType{b_.intType(), false, false},
-                                         c->args[0]->loc, "resize()");
-                    c->qt = QualType{b_.voidType(), false, false};
-                    return c;
-                }
-            }
-            if (m->ref == RefKind::BuiltinMethod && ot->kind == TypeKind::Object) {
-                // Overloads of a runtime method (Editor's file()): by arity,
-                // then the one whose parameters the arguments fit best.
-                const BuiltinMethod* chosen = nullptr;
-                std::vector<ConversionRank> chosenRanks;
-                for (const BuiltinMethod* bm : m->builtinMethods) {
-                    if (bm->params.size() != c->args.size()) continue;
-                    std::vector<ConversionRank> ranks;
-                    bool viable = true;
-                    for (size_t i = 0; i < c->args.size(); ++i) {
-                        ranks.push_back(rank(c->args[i], bm->params[i]));
-                        viable = viable && ranks.back().rank != ConversionRank::NotViable;
-                    }
-                    if (!chosen ||
-                        (viable && (chosenRanks.empty() || better(ranks, chosenRanks)))) {
-                        chosen = bm;
-                        chosenRanks = viable ? ranks : std::vector<ConversionRank>{};
-                    }
-                }
-                if (!chosen) {
-                    const BuiltinMethod* any = m->builtinMethods.front();
-                    error(c->loc, "script.call.arguments",
-                          ot->name + "::" + any->name + " takes " +
-                              std::to_string(any->params.size()) + " argument" +
-                              (any->params.size() == 1 ? "" : "s") + ", not " +
-                              std::to_string(c->args.size()),
-                          any->doc);
-                    return c;
-                }
-                c->builtinMethod = chosen;
-                if (chosen->owner == b_.param() && chosen->name == "at" && c->args.size() == 2 &&
-                    out_.plugin.kind != PluginKind::Module)
-                    error(c->loc, "script.plugin.param_channel",
-                          "at(i, c) is a module's polyphonic value",
-                          "use at(i) for a plugin parameter");
-                if (chosen->owner == b_.cls("Panel") && out_.plugin.kind != PluginKind::Module)
-                    error(c->loc, "script.plugin.panel", "Panel belongs to modules",
-                          "use editor(Editor& e) for a plugin's controls");
-                c->object = m->object;
-                if (!chosen->isConst && m->object->qt.isConst)
-                    error(c->loc, "script.call.const",
-                          "calling " + chosen->name + "(), which changes the " + ot->name +
-                              ", on something read-only",
-                          "call it on a member or variable that is not const");
-                if (!m->object->lvalue && !chosen->isConst)
-                    error(c->loc, "script.type.temporary",
-                          "calling " + chosen->name + "() on a temporary value",
-                          "store it in a variable first, then call " + chosen->name + "()");
-                c->args =
-                    callArguments(c, chosen->params, {}, ot->name + "::" + chosen->name + "()");
-                // A transform's size is checked again at run time; a constant
-                // one is checked here, where the script can still be fixed.
-                if (chosen->owner == b_.cls("Fft") && chosen->name == "prepare" &&
-                    c->args.size() == 1) {
-                    std::int64_t size = 0;
-                    if (constantInt(c->args[0], size) &&
-                        (size < 16 || size > 65536 || (size & (size - 1)) != 0))
-                        error(c->args[0]->loc, "script.call.fft_size",
-                              "an Fft's size is a power of two from 16 to 65536, not " +
-                                  std::to_string(size),
-                              "prepare(1024), or another power of two such as 512 or 2048");
-                }
-                c->qt = chosen->result;
-                c->qt.isRef = false;
-                return c;
-            }
-            if (m->ref == RefKind::BuiltinField) {
-                error(c->loc, "script.call.not_function",
-                      "'" + m->member + "' is a value, not a function",
-                      "write " + m->member + " without ()");
-                return c;
-            }
-            if (m->ref == RefKind::Field) {
-                error(c->loc, "script.call.not_function",
-                      "'" + m->member + "' is a member, not a function",
-                      "drop the (): " + m->member);
-                return c;
-            }
-            return c;
-        }
-    }
-
-    if (callee->kind == ExprKind::Name) {
-        auto* n = static_cast<NameExpr*>(callee);
-        c->callee = n;
-        calleeName = n->path.back();
-        switch (n->ref) {
-            case RefKind::Function:
-            case RefKind::Method: {
-                FunctionDecl* f = n->function;
-                c->function = f;
-                if (n->ref == RefKind::Method) {
-                    c->implicitThis = true;
-                    if (fn_ && fn_->isConst && !f->isConst)
-                        error(c->loc, "script.call.const",
-                              "calling " + f->name +
-                                  "(), which changes members, from a const member function",
-                              "declare " + f->name + "() const if it changes nothing");
-                }
-                std::vector<QualType> params;
-                std::vector<Expr*> defaults;
-                for (VarDecl* p : f->params) {
-                    params.push_back(p->qt);
-                    defaults.push_back(p->init);
-                }
-                c->args = callArguments(c, params, defaults, f->name + "()");
-                c->qt = f->resultType;
-                c->lvalue = f->resultType.isRef;
-                c->qt.isRef = false;
-                if (fn_) fn_->calls.push_back(f);
-                static const std::set<std::string> hooks = {
-                    "prepare",   "update", "process", "startVoice", "releaseVoice",
-                    "stopVoice", "draw",   "editor",  "pointer"};
-                if (hooks.count(f->name) ||
-                    (f->name == "panel" && self_ && self_->base == PluginKind::Module)) {
-                    if (self_ && self_->base != PluginKind::None && f->owner == self_)
-                        error(c->loc, "script.call.hook",
-                              f->name + "() is called by the runtime, not by the script",
-                              f->name == "prepare"
-                                  ? "the runtime calls prepare() itself; put the shared work in a "
-                                    "member function"
-                                  : "move the shared work into a member function both can call");
-                }
-                return c;
-            }
-            case RefKind::BuiltinMethod: {
-                // A plugin base method: sampleRate() and friends (intrinsics),
-                // and an instrument's voice methods. Of overloads (trace()),
-                // the one taking as many arguments as the call gives.
-                const BuiltinMethod* named = nullptr;
-                for (const auto& bm : b_.pluginBase()->methods)
-                    if (bm.name == calleeName &&
-                        (!named || (named->params.size() != c->args.size() &&
-                                    bm.params.size() == c->args.size())))
-                        named = &bm;
-                if (named) {
-                    const BuiltinMethod& bm = *named;
-                    c->builtinMethod = &bm;
-                    c->implicitThis = true;
-                    if (bm.module && self_ && self_->base != PluginKind::Module)
-                        error(
-                            c->loc, "script.plugin.module", calleeName + "() belongs to modules",
-                            "a plugin reads transport from io.transport and seeds its own Random");
-                    if (self_ && self_->base == PluginKind::Module &&
-                        (bm.instrument || calleeName == "setLatency" || calleeName == "setTail"))
-                        error(c->loc,
-                              bm.instrument                ? "script.module.voice"
-                              : calleeName == "setLatency" ? "script.module.latency"
-                                                           : "script.module.tail",
-                              calleeName + "() is not a module method",
-                              "modules use polyphonic pitch/gate cables and a fixed grid without "
-                              "latency or tail reporting");
-                    else if (bm.instrument && self_ && self_->base != PluginKind::Instrument)
-                        error(c->loc, "script.plugin.instrument",
-                              calleeName + "() is an instrument's, and " + self_->name +
-                                  " has no voices",
-                              "derive from Instrument to play notes: struct Synth : "
-                              "Instrument { ... }");
-                    if (fn_ && fn_->isConst && !bm.isConst)
-                        error(c->loc, "script.call.const",
-                              "calling " + calleeName + "() from a const member function",
-                              "drop the const from the member function");
-                    c->args = callArguments(c, bm.params, {}, calleeName + "()");
-                    c->qt = bm.result;
-                    if (calleeName == "trace") checkTrace(c);
-                    return c;
-                }
-                return c;
-            }
-            case RefKind::Builtin: {
-                if (n->builtins.empty()) {
-                    error(c->loc, "script.call.not_function",
-                          "'" + calleeName + "' is a value, not a function",
-                          "drop the (): " + calleeName);
-                    return c;
-                }
-                // Overload resolution among the runtime's functions.
-                const BuiltinFunction* best = nullptr;
-                std::vector<ConversionRank> bestRanks;
-                std::vector<const BuiltinFunction*> tied;
-                std::vector<const BuiltinFunction*> viable;
-                for (const BuiltinFunction* f : n->builtins) {
-                    if (f->params.size() != c->args.size()) continue;
-                    std::vector<ConversionRank> ranks;
-                    bool ok = true;
-                    for (size_t i = 0; i < c->args.size(); ++i) {
-                        ranks.push_back(rank(c->args[i], f->params[i]));
-                        ok = ok && ranks.back().rank != ConversionRank::NotViable;
-                    }
-                    if (!ok) continue;
-                    viable.push_back(f);
-                    if (!best || better(ranks, bestRanks)) {
-                        best = f;
-                        bestRanks = ranks;
-                    }
-                }
-                // Ambiguity: another viable candidate the best does not beat.
-                for (const BuiltinFunction* f : viable) {
-                    if (f == best) continue;
-                    std::vector<ConversionRank> ranks;
-                    for (size_t i = 0; i < c->args.size(); ++i)
-                        ranks.push_back(rank(c->args[i], f->params[i]));
-                    if (!better(bestRanks, ranks)) tied.push_back(f);
-                }
-                auto signatureOf = [&](const BuiltinFunction* f) {
-                    std::string s = f->result.type->name + " " + f->name + "(";
-                    for (size_t i = 0; i < f->params.size(); ++i)
-                        s += (i ? ", " : "") + typeName(f->params[i]);
-                    return s + ")";
-                };
-                std::string argTypes;
-                for (size_t i = 0; i < c->args.size(); ++i)
-                    argTypes += (i ? ", " : "") +
-                                (c->args[i]->type() ? c->args[i]->type()->name : std::string("?"));
-                if (!best) {
-                    std::string cands;
-                    for (const BuiltinFunction* f : n->builtins)
-                        cands += (cands.empty() ? "" : "; ") + signatureOf(f);
-                    error(c->loc, "script.call.no_match",
-                          "no " + calleeName + " takes (" + argTypes + ")",
-                          "the runtime has: " + cands);
-                    return c;
-                }
-                if (!tied.empty()) {
-                    std::string cands = signatureOf(best);
-                    for (const BuiltinFunction* f : tied) cands += " and " + signatureOf(f);
-                    std::string fix =
-                        calleeName == "min" || calleeName == "max" || calleeName == "clamp"
-                            ? "give every argument the same type: 0.5 for doubles, double(i) for "
-                              "an int"
-                            : "convert the arguments so one matches exactly: 1.0 rather than 1";
-                    error(
-                        c->loc, "script.call.ambiguous",
-                        calleeName + "(" + argTypes + ") is ambiguous in C++: it could be " + cands,
-                        fix);
-                    return c;
-                }
-                c->builtin = best;
-                n->builtin = best;
-                c->args = callArguments(c, best->params, {}, calleeName + "()");
-                c->qt = best->result;
-                if (calleeName == "format") checkFormat(c);
-                // Constant folding of a few pure intrinsics keeps size
-                // expressions constant: max(1, kVoices).
-                return c;
-            }
-            case RefKind::Type: {
-                error(c->loc, "script.unsupported.constructor_call",
-                      "'" + calleeName + "(...)' would construct " + calleeName +
-                          "; the subset has no constructors",
-                      "declare a variable and set its members, or use braces: " + calleeName +
-                          "{...}");
-                return c;
-            }
-            case RefKind::Local:
-            case RefKind::Field:
-            case RefKind::Global:
-            case RefKind::StaticConst:
-                error(c->loc, "script.call.not_function",
-                      "'" + calleeName + "' is a value, not a function",
-                      "drop the (): " + calleeName);
-                return c;
-            default:
-                return c;
-        }
-    }
-    error(c->loc, "script.call.callee", "this cannot be called",
-          "call a function by its name: f(x)");
+    if (callee->kind == ExprKind::Member)
+        callMember(c, static_cast<MemberExpr*>(callee));
+    else if (callee->kind == ExprKind::Name)
+        callName(c, static_cast<NameExpr*>(callee));
+    else
+        error(c->loc, "script.call.callee", "this cannot be called",
+              "call a function by its name: f(x)");
     return c;
+}
+
+// object.method(args). this->method arrives as a plain name: check() rewrote it.
+void Sema::callMember(CallExpr* c, MemberExpr* m) {
+    const Type* ot = m->object->type();
+    if (!ot) return;
+    switch (m->ref) {
+        case RefKind::Method:
+            c->object = m->object;
+            if (!m->method->isConst && m->object->qt.isConst)
+                error(c->loc, "script.call.const",
+                      "calling " + m->member + "(), which changes " + ot->name +
+                          ", on something read-only",
+                      "declare " + m->member + "() const if it changes nothing");
+            if (!m->object->lvalue)
+                error(c->loc, "script.type.temporary",
+                      "calling a member function on a temporary value",
+                      "store the value in a variable first, then call it");
+            callFunction(c, m->method, ot->name + "::" + m->member + "()");
+            break;
+        case RefKind::BuiltinMethod:
+            if (ot->kind == TypeKind::Object)
+                callObjectMethod(c, m);
+            else if (ot->kind == TypeKind::Array || ot->kind == TypeKind::Buffer)
+                callArrayMethod(c, m);
+            break;
+        case RefKind::BuiltinField:
+            error(c->loc, "script.call.not_function",
+                  "'" + m->member + "' is a value, not a function",
+                  "write " + m->member + " without ()");
+            break;
+        case RefKind::Field:
+            error(c->loc, "script.call.not_function",
+                  "'" + m->member + "' is a member, not a function", "drop the (): " + m->member);
+            break;
+        default:
+            break;
+    }
+}
+
+// A function of the script's own.
+void Sema::callFunction(CallExpr* c, FunctionDecl* f, const std::string& what) {
+    c->function = f;
+    std::vector<QualType> params;
+    std::vector<Expr*> defaults;
+    for (VarDecl* p : f->params) {
+        params.push_back(p->qt);
+        defaults.push_back(p->init);
+    }
+    c->args = callArguments(c, params, defaults, what);
+    c->qt = f->resultType;
+    c->lvalue = f->resultType.isRef;
+    c->qt.isRef = false;
+    if (fn_) fn_->calls.push_back(f);
+}
+
+// size(), fill() and resize() of an Array or a Buffer.
+void Sema::callArrayMethod(CallExpr* c, MemberExpr* m) {
+    const Type* ot = m->object->type();
+    c->object = m->object;
+    if (m->member == "size") {
+        if (!c->args.empty())
+            error(c->loc, "script.call.arguments", "size() takes no arguments", "write size()");
+        c->qt = QualType{b_.intType(), false, false};
+        if (ot->kind != TypeKind::Array) return;
+        // size() is static constexpr, but C++ still evaluates its object
+        // expression. In particular, subscripting calls non-constexpr
+        // operator[] and may change an index.
+        Expr* object = m->object;
+        while (object->kind == ExprKind::Member) object = static_cast<MemberExpr*>(object)->object;
+        c->constant = object->kind == ExprKind::Name || object->kind == ExprKind::This;
+        c->constInt = ot->count;
+        c->constValue = ot->count;
+        return;
+    }
+    const bool fill = m->member == "fill";
+    if (!fill && m->member != "resize") return;
+    if (c->args.size() != 1) {
+        error(c->loc, "script.call.arguments",
+              fill ? "fill() takes one value" : "resize() takes the new size",
+              fill ? "fill(0.0)" : "resize(n), in prepare()");
+        return;
+    }
+    if (m->object->qt.isConst)
+        error(c->loc, "script.call.const", m->member + "() on something read-only",
+              fill ? "fill a member or variable that is not const"
+                   : "resize a member that is not const, in prepare()");
+    if (fill && !copyable(ot->element))
+        error(c->loc, "script.type.copy",
+              "fill() would copy " + ot->element->name + ", which holds memory",
+              "set each element in a loop instead");
+    c->args[0] = convert(
+        c->args[0], fill ? QualType{ot->element, true, true} : QualType{b_.intType(), false, false},
+        c->args[0]->loc, m->member + "()");
+    c->qt = QualType{b_.voidType(), false, false};
+}
+
+std::vector<ConversionRank> Sema::ranks(const CallExpr* c, const std::vector<QualType>& params,
+                                        bool& viable) const {
+    std::vector<ConversionRank> out;
+    viable = true;
+    for (std::size_t i = 0; i < c->args.size(); ++i) {
+        out.push_back(rank(c->args[i], params[i]));
+        viable = viable && out.back().rank != ConversionRank::NotViable;
+    }
+    return out;
+}
+
+// A method of a runtime class. Of overloads (Editor's file()): by arity, then
+// the one whose parameters the arguments fit best.
+void Sema::callObjectMethod(CallExpr* c, MemberExpr* m) {
+    const Type* ot = m->object->type();
+    const BuiltinMethod* chosen = nullptr;
+    std::vector<ConversionRank> chosenRanks;
+    for (const BuiltinMethod* bm : m->builtinMethods) {
+        if (bm->params.size() != c->args.size()) continue;
+        bool viable = false;
+        auto fit = ranks(c, bm->params, viable);
+        if (!chosen || (viable && (chosenRanks.empty() || better(fit, chosenRanks)))) {
+            chosen = bm;
+            chosenRanks = viable ? std::move(fit) : std::vector<ConversionRank>{};
+        }
+    }
+    if (!chosen) {
+        const BuiltinMethod* any = m->builtinMethods.front();
+        error(c->loc, "script.call.arguments",
+              ot->name + "::" + any->name + " takes " + std::to_string(any->params.size()) +
+                  " argument" + (any->params.size() == 1 ? "" : "s") + ", not " +
+                  std::to_string(c->args.size()),
+              any->doc);
+        return;
+    }
+    c->builtinMethod = chosen;
+    c->object = m->object;
+    const bool module = out_.plugin.kind == PluginKind::Module;
+    if (!module && chosen->owner == b_.param() && chosen->name == "at" && c->args.size() == 2)
+        error(c->loc, "script.plugin.param_channel", "at(i, c) is a module's polyphonic value",
+              "use at(i) for a plugin parameter");
+    if (!module && chosen->owner == b_.cls("Panel"))
+        error(c->loc, "script.plugin.panel", "Panel belongs to modules",
+              "use editor(Editor& e) for a plugin's controls");
+    if (!chosen->isConst && m->object->qt.isConst)
+        error(c->loc, "script.call.const",
+              "calling " + chosen->name + "(), which changes the " + ot->name +
+                  ", on something read-only",
+              "call it on a member or variable that is not const");
+    if (!m->object->lvalue && !chosen->isConst)
+        error(c->loc, "script.type.temporary",
+              "calling " + chosen->name + "() on a temporary value",
+              "store it in a variable first, then call " + chosen->name + "()");
+    c->args = callArguments(c, chosen->params, {}, ot->name + "::" + chosen->name + "()");
+    // A transform's size is checked again at run time; a constant one is
+    // checked here, where the script can still be fixed.
+    std::int64_t size = 0;
+    if (chosen->owner == b_.cls("Fft") && chosen->name == "prepare" && c->args.size() == 1 &&
+        constantInt(c->args[0], size) && (size < 16 || size > 65536 || (size & (size - 1)) != 0))
+        error(c->args[0]->loc, "script.call.fft_size",
+              "an Fft's size is a power of two from 16 to 65536, not " + std::to_string(size),
+              "prepare(1024), or another power of two such as 512 or 2048");
+    c->qt = chosen->result;
+    c->qt.isRef = false;
+}
+
+void Sema::callName(CallExpr* c, NameExpr* n) {
+    const std::string& name = n->path.back();
+    const auto notFunction = [&] {
+        error(c->loc, "script.call.not_function", "'" + name + "' is a value, not a function",
+              "drop the (): " + name);
+    };
+    switch (n->ref) {
+        case RefKind::Method:
+            c->implicitThis = true;
+            if (fn_ && fn_->isConst && !n->function->isConst)
+                error(c->loc, "script.call.const",
+                      "calling " + name + "(), which changes members, from a const member function",
+                      "declare " + name + "() const if it changes nothing");
+            [[fallthrough]];
+        case RefKind::Function:
+            callFunction(c, n->function, name + "()");
+            if (self_ && self_->base != PluginKind::None && n->function->owner == self_ &&
+                isHook(self_->base, name))
+                error(c->loc, "script.call.hook",
+                      name + "() is called by the runtime, not by the script",
+                      name == "prepare" ? "the runtime calls prepare() itself; put the shared work "
+                                          "in a member function"
+                                        : "move the shared work into a member function both can "
+                                          "call");
+            break;
+        case RefKind::BuiltinMethod:
+            callPluginMethod(c, name);
+            break;
+        case RefKind::Builtin:
+            if (n->builtins.empty())
+                notFunction();
+            else
+                callRuntimeFunction(c, n);
+            break;
+        case RefKind::Type:
+            error(
+                c->loc, "script.unsupported.constructor_call",
+                "'" + name + "(...)' would construct " + name + "; the subset has no constructors",
+                "declare a variable and set its members, or use braces: " + name + "{...}");
+            break;
+        case RefKind::Local:
+        case RefKind::Field:
+        case RefKind::Global:
+        case RefKind::StaticConst:
+            notFunction();
+            break;
+        default:
+            break;
+    }
+}
+
+// What a plugin inherits: sampleRate() and friends, and an instrument's voice
+// methods. Of overloads (trace()), the one taking as many arguments as the
+// call gives.
+void Sema::callPluginMethod(CallExpr* c, const std::string& name) {
+    const BuiltinMethod* method = nullptr;
+    for (const auto& bm : b_.pluginBase()->methods)
+        if (bm.name == name && (!method || (method->params.size() != c->args.size() &&
+                                            bm.params.size() == c->args.size())))
+            method = &bm;
+    if (!method) return;
+    c->builtinMethod = method;
+    c->implicitThis = true;
+    const PluginKind kind = self_ ? self_->base : PluginKind::None;
+    if (method->module && self_ && kind != PluginKind::Module)
+        error(c->loc, "script.plugin.module", name + "() belongs to modules",
+              "a plugin reads transport from io.transport and seeds its own Random");
+    if (kind == PluginKind::Module &&
+        (method->instrument || name == "setLatency" || name == "setTail"))
+        error(c->loc,
+              method->instrument     ? "script.module.voice"
+              : name == "setLatency" ? "script.module.latency"
+                                     : "script.module.tail",
+              name + "() is not a module method",
+              "modules use polyphonic pitch/gate cables and a fixed grid without "
+              "latency or tail reporting");
+    else if (method->instrument && self_ && kind != PluginKind::Instrument)
+        error(c->loc, "script.plugin.instrument",
+              name + "() is an instrument's, and " + self_->name + " has no voices",
+              "derive from Instrument to play notes: struct Synth : Instrument { ... }");
+    if (fn_ && fn_->isConst && !method->isConst)
+        error(c->loc, "script.call.const", "calling " + name + "() from a const member function",
+              "drop the const from the member function");
+    c->args = callArguments(c, method->params, {}, name + "()");
+    c->qt = method->result;
+    if (name == "trace") checkTrace(c);
+}
+
+// One of the runtime's free functions, by C++'s overload resolution.
+void Sema::callRuntimeFunction(CallExpr* c, NameExpr* n) {
+    const std::string& name = n->path.back();
+    struct Candidate {
+        const BuiltinFunction* function;
+        std::vector<ConversionRank> ranks;
+    };
+    std::vector<Candidate> viable;
+    for (const BuiltinFunction* f : n->builtins) {
+        if (f->params.size() != c->args.size()) continue;
+        bool fits = false;
+        auto fit = ranks(c, f->params, fits);
+        if (fits) viable.push_back({f, std::move(fit)});
+    }
+    const Candidate* best = nullptr;
+    for (const Candidate& v : viable)
+        if (!best || better(v.ranks, best->ranks)) best = &v;
+
+    const auto signature = [&](const BuiltinFunction* f) {
+        std::string s = f->result.type->name + " " + f->name + "(";
+        for (std::size_t i = 0; i < f->params.size(); ++i)
+            s += (i ? ", " : "") + typeName(f->params[i]);
+        return s + ")";
+    };
+    const auto given = [&] {
+        std::string s = "(";
+        for (std::size_t i = 0; i < c->args.size(); ++i)
+            s += (i ? ", " : "") + (c->args[i]->type() ? c->args[i]->type()->name : "?");
+        return s + ")";
+    };
+    if (!best) {
+        std::string all;
+        for (const BuiltinFunction* f : n->builtins)
+            all += (all.empty() ? "" : "; ") + signature(f);
+        error(c->loc, "script.call.no_match", "no " + name + " takes " + given(),
+              "the runtime has: " + all);
+        return;
+    }
+    std::string tied;
+    for (const Candidate& v : viable)
+        if (&v != best && !better(best->ranks, v.ranks)) tied += " and " + signature(v.function);
+    if (!tied.empty()) {
+        error(c->loc, "script.call.ambiguous",
+              name + given() + " is ambiguous in C++: it could be " + signature(best->function) +
+                  tied,
+              name == "min" || name == "max" || name == "clamp"
+                  ? "give every argument the same type: 0.5 for doubles, double(i) for an int"
+                  : "convert the arguments so one matches exactly: 1.0 rather than 1");
+        return;
+    }
+    c->builtin = n->builtin = best->function;
+    c->args = callArguments(c, best->function->params, {}, name + "()");
+    c->qt = best->function->result;
+    if (name == "format") checkFormat(c);
 }
 
 // trace(name, value[, i]): a literal name, short enough to keep whole, and

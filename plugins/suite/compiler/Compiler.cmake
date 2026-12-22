@@ -27,6 +27,8 @@ function(supple_script_compiler target framework)
     ${compiler}/src/sema/declarations.cpp
     ${compiler}/src/sema/expressions.cpp
     ${compiler}/src/sema/flow.cpp
+    ${compiler}/src/sema/hooks.cpp
+    ${compiler}/src/sema/member_rules.cpp
     ${compiler}/src/sema/plugin_model.cpp
     ${compiler}/src/sema/scope.cpp
     ${compiler}/src/sema/sema.cpp

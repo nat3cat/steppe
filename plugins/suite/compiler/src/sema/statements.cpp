@@ -295,14 +295,13 @@ void Sema::checkBody(Stmt* s) {
 void Sema::checkStmt(Stmt* s) {
     if (!s) return;
     switch (s->kind) {
-        case StmtKind::Compound:
-            checkBlock(static_cast<CompoundStmt*>(s));
-            return;
         case StmtKind::Empty:
             return;
+        case StmtKind::Compound:
+            return checkBlock(static_cast<CompoundStmt*>(s));
         case StmtKind::Expr: {
-            auto* e = static_cast<ExprStmt*>(s);
-            e->expr = check(e->expr);
+            Expr*& e = static_cast<ExprStmt*>(s)->expr;
+            e = check(e);
             return;
         }
         case StmtKind::Decl:
@@ -314,179 +313,41 @@ void Sema::checkStmt(Stmt* s) {
                 error(i->loc, "script.unsupported.if_constexpr",
                       "if constexpr is not in the subset", "write if");
             i->cond = condition(i->cond);
-            scopes_.emplace_back();
-            checkStmt(i->then);
-            scopes_.pop_back();
-            scopes_.emplace_back();
-            checkStmt(i->otherwise);
-            scopes_.pop_back();
+            checkScoped(i->then);
+            checkScoped(i->otherwise);
             return;
         }
         case StmtKind::For: {
             auto* f = static_cast<ForStmt*>(s);
-            scopes_.emplace_back();
+            const Scope scope(*this);
             checkStmt(f->init);
             if (f->cond) f->cond = condition(f->cond);
             for (Expr*& step : f->steps) step = check(step);
             ++loopDepth_;
             checkBody(f->body);
             --loopDepth_;
-            scopes_.pop_back();
             return;
         }
-        case StmtKind::RangeFor: {
-            auto* r = static_cast<RangeForStmt*>(s);
-            r->range = check(r->range);
-            const Type* rt = r->range->type();
-            scopes_.emplace_back();
-            if (rt && (rt->kind == TypeKind::Array || rt->kind == TypeKind::Buffer)) {
-                if (!r->range->lvalue)
-                    error(r->range->loc, "script.loop.range",
-                          "loop over a variable or a member, not a temporary",
-                          "store it in a variable first, then loop over that");
-                const Type* et = rt->element;
-                VarDecl* v = r->var;
-                TypeSpec* spec = v->spec;
-                const Type* vt = spec->isAuto ? et : resolve(spec);
-                if (vt) {
-                    v->qt = QualType{vt, spec->isConst || (r->range->qt.isConst && spec->isRef),
-                                     spec->isRef};
-                    if (spec->isRef) {
-                        if (vt != et)
-                            error(v->loc, "script.loop.reference",
-                                  "the reference's type must be the elements' type, " + et->name,
-                                  "or write auto&");
-                        if (!spec->isConst && r->range->qt.isConst)
-                            error(v->loc, "script.loop.const", "the elements are read-only here",
-                                  "write const auto&");
-                        markAddressTaken(r->range);
-                    } else {
-                        if (!copyable(et))
-                            error(v->loc, "script.type.copy", et->name + " cannot be copied",
-                                  "write auto& instead");
-                        if (et->isScalar() && vt != et) {
-                            // A converting copy: double x : floats.
-                            ConversionRank rk = standardRank(et, vt);
-                            if (rk.rank == ConversionRank::NotViable ||
-                                (et->isFloating() && vt->kind == TypeKind::Int))
-                                error(v->loc, "script.loop.type",
-                                      "the elements are " + et->name + ", not " + vt->name,
-                                      "declare the loop variable as " + et->name);
-                        } else if (vt != et) {
-                            error(v->loc, "script.loop.type",
-                                  "the elements are " + et->name + ", not " + vt->name,
-                                  "declare the loop variable as " + et->name);
-                        }
-                    }
-                    declareLocal(v);
-                }
-            } else if (rt) {
-                error(r->range->loc, "script.loop.range",
-                      "a range-based for walks an Array or a Buffer, not " + rt->name,
-                      rt->kind == TypeKind::Object && rt->builtin == b_.block()
-                          ? "loop over channels and frames: for (int c = 0; c < io.channels; ++c)"
-                          : "loop with an index: for (int i = 0; i < n; ++i)");
-            }
-            ++loopDepth_;
-            checkBody(r->body);
-            --loopDepth_;
-            scopes_.pop_back();
-            return;
-        }
+        case StmtKind::RangeFor:
+            return checkRangeFor(static_cast<RangeForStmt*>(s));
         case StmtKind::While: {
             auto* w = static_cast<WhileStmt*>(s);
             w->cond = condition(w->cond);
             ++loopDepth_;
-            scopes_.emplace_back();
-            checkStmt(w->body);
-            scopes_.pop_back();
+            checkScoped(w->body);
             --loopDepth_;
             return;
         }
         case StmtKind::DoWhile: {
             auto* d = static_cast<DoWhileStmt*>(s);
             ++loopDepth_;
-            scopes_.emplace_back();
-            checkStmt(d->body);
-            scopes_.pop_back();
+            checkScoped(d->body);
             --loopDepth_;
             d->cond = condition(d->cond);
             return;
         }
-        case StmtKind::Switch: {
-            auto* sw = static_cast<SwitchStmt*>(s);
-            sw->cond = check(sw->cond);
-            const Type* t = sw->cond->type();
-            if (t) {
-                if (t->kind == TypeKind::Object && t->builtin == b_.param())
-                    error(sw->cond->loc, "script.switch.param",
-                          "switch on a parameter needs its index",
-                          "switch (mode.index()) { case 0: ... }");
-                else if (!(t->isIntegral() || t->kind == TypeKind::Enum))
-                    error(sw->cond->loc, "script.switch.type",
-                          "switch needs an int or an enum, not " + t->name,
-                          t->isFloating() ? "compare with if/else instead"
-                                          : "switch on an int or an enum value");
-                else if (t->kind == TypeKind::Bool)
-                    sw->cond = convert(sw->cond, QualType{b_.intType(), false, false},
-                                       sw->cond->loc, "the switch");
-            }
-            if (!sw->body) return;
-            ++switchDepth_;
-            scopes_.emplace_back();
-            std::set<std::int64_t> seen;
-            bool hasDefault = false;
-            bool declaredSinceCase = false;
-            Loc declLoc;
-            for (Stmt* st : sw->body->body) {
-                if (st->kind == StmtKind::Case) {
-                    auto* c = static_cast<CaseStmt*>(st);
-                    if (declaredSinceCase)
-                        error(c->loc, "script.switch.jump",
-                              "this case jumps over the declaration on line " +
-                                  std::to_string(declLoc.line) + " (C++ forbids it)",
-                              "wrap that case's statements in braces: case 1: { ... break; }");
-                    if (!c->value) {
-                        if (hasDefault)
-                            error(c->loc, "script.switch.default", "two default labels",
-                                  "keep one default: label");
-                        hasDefault = true;
-                        continue;
-                    }
-                    c->value = check(c->value);
-                    const Type* ct = c->value->type();
-                    if (!c->value->constant || !ct ||
-                        !(ct->isIntegral() || ct->kind == TypeKind::Enum)) {
-                        error(c->value->loc, "script.switch.case",
-                              "a case label must be a constant int or enum value",
-                              "use a literal, a constexpr int or an enum value: case 2:");
-                        continue;
-                    }
-                    if (t && t->kind == TypeKind::Enum && ct != t)
-                        error(c->value->loc, "script.switch.case",
-                              "a case label of " + t->name + " must be one of its values",
-                              "name one of its values: case " + t->name + "::...:");
-                    if (t && t->kind != TypeKind::Enum && ct->kind == TypeKind::Enum)
-                        error(c->value->loc, "script.switch.case",
-                              "an enum value as the case of an int switch",
-                              "switch on the enum value itself, so its cases are its values");
-                    c->constValue = c->value->constInt;
-                    if (!seen.insert(c->constValue).second)
-                        error(c->value->loc, "script.switch.duplicate",
-                              "two cases with the value " + std::to_string(c->constValue),
-                              "merge the two cases, or give one another value");
-                    continue;
-                }
-                if (st->kind == StmtKind::Decl && !declaredSinceCase) {
-                    declaredSinceCase = true;
-                    declLoc = st->loc;
-                }
-                checkStmt(st);
-            }
-            scopes_.pop_back();
-            --switchDepth_;
-            return;
-        }
+        case StmtKind::Switch:
+            return checkSwitch(static_cast<SwitchStmt*>(s));
         case StmtKind::Case:
             error(s->loc, "script.switch.case_outside",
                   "a case label belongs directly inside a switch's braces",
@@ -502,56 +363,186 @@ void Sema::checkStmt(Stmt* s) {
                 error(s->loc, "script.statement.continue", "continue outside a loop",
                       "remove it: continue only skips to a loop's next turn");
             return;
-        case StmtKind::Return: {
-            auto* r = static_cast<ReturnStmt*>(s);
-            const QualType rt = fn_->resultType;
-            if (!rt.type) return;
-            if (rt.type->isVoid()) {
-                if (r->value) {
-                    r->value = check(r->value);
-                    if (!r->value->type() || !r->value->type()->isVoid())
-                        error(r->loc, "script.return.value", fn_->name + "() returns nothing",
-                              "write return;");
-                }
-                return;
-            }
-            if (!r->value) {
-                error(r->loc, "script.return.missing",
-                      fn_->name + "() must return " + rt.type->name,
-                      "end with return and a value: return x;");
-                return;
-            }
-            if (rt.isRef) {
-                r->value = check(r->value);
-                // Param objects live in the plugin. A const Param& argument
-                // binds only to an existing parameter, never a temporary.
-                bool parameter = false;
-                if (r->value->kind == ExprKind::Name) {
-                    const auto* n = static_cast<NameExpr*>(r->value);
-                    parameter = (n->ref == RefKind::Field && n->field->owner == fn_->owner &&
-                                 !n->field->isStatic) ||
-                                (n->ref == RefKind::Local && n->var->isParam &&
-                                 n->var->qt.isConst && n->var->qt.isRef);
-                } else if (r->value->kind == ExprKind::Call) {
-                    const auto* c = static_cast<CallExpr*>(r->value);
-                    parameter =
-                        c->function && c->function->owner == fn_->owner &&
-                        c->function->resultType.isRef &&
-                        (c->implicitThis || (c->object && c->object->kind == ExprKind::This));
-                }
-                if (!parameter || r->value->type() != rt.type)
-                    error(r->loc, "script.function.result_reference",
-                          "a parameter selector must return a parameter of this plugin",
-                          "return a parameter member, a const Param& argument or another "
-                          "selector's result");
-                return;
-            }
-            const bool braced = r->value->kind == ExprKind::InitList;
-            r->value = convert(check(r->value), QualType{rt.type, false, false}, r->loc,
-                               "the result of " + fn_->name + "()", braced);
-            return;
+        case StmtKind::Return:
+            return checkReturn(static_cast<ReturnStmt*>(s));
+    }
+}
+
+// A branch or a loop's body: a scope of its own, with or without braces.
+void Sema::checkScoped(Stmt* s) {
+    const Scope scope(*this);
+    checkStmt(s);
+}
+
+void Sema::checkRangeFor(RangeForStmt* r) {
+    r->range = check(r->range);
+    const Type* rt = r->range->type();
+    const Scope scope(*this);
+    if (rt && (rt->kind == TypeKind::Array || rt->kind == TypeKind::Buffer)) {
+        if (!r->range->lvalue)
+            error(r->range->loc, "script.loop.range",
+                  "loop over a variable or a member, not a temporary",
+                  "store it in a variable first, then loop over that");
+        if (loopVariable(r, rt->element)) declareLocal(r->var);
+    } else if (rt) {
+        error(r->range->loc, "script.loop.range",
+              "a range-based for walks an Array or a Buffer, not " + rt->name,
+              rt->kind == TypeKind::Object && rt->builtin == b_.block()
+                  ? "loop over channels and frames: for (int c = 0; c < io.channels; ++c)"
+                  : "loop with an index: for (int i = 0; i < n; ++i)");
+    }
+    ++loopDepth_;
+    checkBody(r->body);
+    --loopDepth_;
+}
+
+// Gives a range-based for's variable its type.
+bool Sema::loopVariable(RangeForStmt* r, const Type* element) {
+    VarDecl* v = r->var;
+    TypeSpec* spec = v->spec;
+    const Type* vt = spec->isAuto ? element : resolve(spec);
+    if (!vt) return false;
+    const bool readOnly = r->range->qt.isConst;
+    v->qt = QualType{vt, spec->isConst || (readOnly && spec->isRef), spec->isRef};
+    if (spec->isRef) {
+        if (vt != element)
+            error(v->loc, "script.loop.reference",
+                  "the reference's type must be the elements' type, " + element->name,
+                  "or write auto&");
+        if (!spec->isConst && readOnly)
+            error(v->loc, "script.loop.const", "the elements are read-only here",
+                  "write const auto&");
+        markAddressTaken(r->range);
+        return true;
+    }
+    if (!copyable(element))
+        error(v->loc, "script.type.copy", element->name + " cannot be copied",
+              "write auto& instead");
+    // A converting copy: double x : floats.
+    const bool converts = element->isScalar() &&
+                          standardRank(element, vt).rank != ConversionRank::NotViable &&
+                          !(element->isFloating() && vt->kind == TypeKind::Int);
+    if (vt != element && !converts)
+        error(v->loc, "script.loop.type", "the elements are " + element->name + ", not " + vt->name,
+              "declare the loop variable as " + element->name);
+    return true;
+}
+
+void Sema::checkSwitch(SwitchStmt* sw) {
+    sw->cond = check(sw->cond);
+    const Type* t = sw->cond->type();
+    if (t) {
+        if (t->kind == TypeKind::Object && t->builtin == b_.param())
+            error(sw->cond->loc, "script.switch.param", "switch on a parameter needs its index",
+                  "switch (mode.index()) { case 0: ... }");
+        else if (!(t->isIntegral() || t->kind == TypeKind::Enum))
+            error(sw->cond->loc, "script.switch.type",
+                  "switch needs an int or an enum, not " + t->name,
+                  t->isFloating() ? "compare with if/else instead"
+                                  : "switch on an int or an enum value");
+        else if (t->kind == TypeKind::Bool)
+            sw->cond = convert(sw->cond, QualType{b_.intType(), false, false}, sw->cond->loc,
+                               "the switch");
+    }
+    if (!sw->body) return;
+    ++switchDepth_;
+    const Scope scope(*this);
+    std::set<std::int64_t> seen;
+    bool hasDefault = false;
+    const Stmt* declared = nullptr;  // the first declaration since the last label
+    for (Stmt* st : sw->body->body) {
+        if (st->kind != StmtKind::Case) {
+            if (st->kind == StmtKind::Decl && !declared) declared = st;
+            checkStmt(st);
+            continue;
+        }
+        auto* c = static_cast<CaseStmt*>(st);
+        if (declared)
+            error(c->loc, "script.switch.jump",
+                  "this case jumps over the declaration on line " +
+                      std::to_string(declared->loc.line) + " (C++ forbids it)",
+                  "wrap that case's statements in braces: case 1: { ... break; }");
+        if (c->value) {
+            checkCase(c, t);
+            if (c->value->constant && !seen.insert(c->constValue).second)
+                error(c->value->loc, "script.switch.duplicate",
+                      "two cases with the value " + std::to_string(c->constValue),
+                      "merge the two cases, or give one another value");
+        } else {
+            if (hasDefault)
+                error(c->loc, "script.switch.default", "two default labels",
+                      "keep one default: label");
+            hasDefault = true;
         }
     }
+    --switchDepth_;
+}
+
+void Sema::checkCase(CaseStmt* c, const Type* switched) {
+    c->value = check(c->value);
+    const Type* t = c->value->type();
+    if (!c->value->constant || !t || !(t->isIntegral() || t->kind == TypeKind::Enum)) {
+        error(c->value->loc, "script.switch.case",
+              "a case label must be a constant int or enum value",
+              "use a literal, a constexpr int or an enum value: case 2:");
+        c->value->constant = false;
+        return;
+    }
+    c->constValue = c->value->constInt;
+    if (!switched || t == switched) return;
+    if (switched->kind == TypeKind::Enum)
+        error(c->value->loc, "script.switch.case",
+              "a case label of " + switched->name + " must be one of its values",
+              "name one of its values: case " + switched->name + "::...:");
+    else if (t->kind == TypeKind::Enum)
+        error(c->value->loc, "script.switch.case", "an enum value as the case of an int switch",
+              "switch on the enum value itself, so its cases are its values");
+}
+
+void Sema::checkReturn(ReturnStmt* r) {
+    const QualType rt = fn_->resultType;
+    if (!rt.type) return;
+    if (rt.type->isVoid()) {
+        if (r->value) {
+            r->value = check(r->value);
+            if (!r->value->type() || !r->value->type()->isVoid())
+                error(r->loc, "script.return.value", fn_->name + "() returns nothing",
+                      "write return;");
+        }
+        return;
+    }
+    if (!r->value) {
+        error(r->loc, "script.return.missing", fn_->name + "() must return " + rt.type->name,
+              "end with return and a value: return x;");
+        return;
+    }
+    if (rt.isRef) {
+        r->value = check(r->value);
+        // Param objects live in the plugin. A const Param& argument
+        // binds only to an existing parameter, never a temporary.
+        bool parameter = false;
+        if (r->value->kind == ExprKind::Name) {
+            const auto* n = static_cast<NameExpr*>(r->value);
+            parameter = (n->ref == RefKind::Field && n->field->owner == fn_->owner &&
+                         !n->field->isStatic) ||
+                        (n->ref == RefKind::Local && n->var->isParam && n->var->qt.isConst &&
+                         n->var->qt.isRef);
+        } else if (r->value->kind == ExprKind::Call) {
+            const auto* c = static_cast<CallExpr*>(r->value);
+            parameter = c->function && c->function->owner == fn_->owner &&
+                        c->function->resultType.isRef &&
+                        (c->implicitThis || (c->object && c->object->kind == ExprKind::This));
+        }
+        if (!parameter || r->value->type() != rt.type)
+            error(r->loc, "script.function.result_reference",
+                  "a parameter selector must return a parameter of this plugin",
+                  "return a parameter member, a const Param& argument or another "
+                  "selector's result");
+        return;
+    }
+    const bool braced = r->value->kind == ExprKind::InitList;
+    r->value = convert(check(r->value), QualType{rt.type, false, false}, r->loc,
+                       "the result of " + fn_->name + "()", braced);
 }
 
 namespace {

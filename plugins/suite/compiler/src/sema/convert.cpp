@@ -131,267 +131,267 @@ Expr* Sema::implicitCast(Expr* e, const Type* to, bool user) {
     return c;
 }
 
+// List-initialization refuses narrowing ([dcl.init.list]).
+static bool narrows(const Expr* e, const Type* to) {
+    const Type* from = e->type();
+    if (to->kind == TypeKind::Bool)
+        return from->isFloating() || (from->kind == TypeKind::Int &&
+                                      !(e->constant && (e->constInt == 0 || e->constInt == 1)));
+    if (from->kind == TypeKind::Double && to->kind == TypeKind::Float)
+        return !(e->constant && std::fabs(e->constValue) <=
+                                    static_cast<double>(std::numeric_limits<float>::max()));
+    if (from->kind == TypeKind::Int && to->kind == TypeKind::Float)
+        return !(e->constant && static_cast<double>(e->constInt) ==
+                                    static_cast<double>(static_cast<float>(e->constInt)));
+    return from->kind == TypeKind::Int && to->kind == TypeKind::Double && !e->constant;
+}
+
 Expr* Sema::convert(Expr* e, QualType to, Loc loc, const std::string& what, bool braced) {
     if (!e || !e->type() || !to.type) return e;
     const Type* ft = e->type();
-    const std::string toName = typeName(to);
-    // Braces.
-    if (ft->kind == TypeKind::InitList) {
-        auto* list = static_cast<InitListExpr*>(e);
-        if (to.isRef && !to.isConst) {
-            error(loc, "script.type.reference",
-                  "a braced list cannot bind to a non-const reference",
-                  "store the list in a variable first, or take it as a const reference");
-            return e;
-        }
-        const Type* t = to.type;
-        // A braced argument creates a temporary, even for {}. Apply the
-        // same rule as for locals, including a Param inside an aggregate.
-        if (to.isRef && !declarable(t)) {
-            error(loc, "script.type.reference", "braces cannot create a temporary " + t->name,
-                  "pass an existing " + t->name + " by reference");
-            return e;
-        }
-        if (t->isScalar()) {
-            if (list->items.empty()) {
-                // {} is zero.
-                auto* z = unit_.expr<IntLitExpr>(e->loc);
-                z->value = 0;
-                z->qt = QualType{b_.intType(), false, false};
-                z->constant = true;
-                if (t->kind == TypeKind::Enum) {
-                    auto* c = unit_.expr<CastExpr>(e->loc);
-                    c->cast = CastKind::Static;
-                    c->operand = z;
-                    c->qt = QualType{t, false, false};
-                    c->constant = true;
-                    return c;
-                }
-                return convert(z, QualType{t, false, false}, loc, what, true);
-            }
-            if (list->items.size() > 1 || !list->items[0].designator.empty()) {
-                error(loc, "script.type.init_list",
-                      what + ": " + article(t->name) + " takes one value in braces",
-                      "give one value: {0.5}, or none: {}");
-                return e;
-            }
-            Expr* v = check(list->items[0].value);
-            return convert(v, QualType{t, false, false}, loc, what, true);
-        }
-        list->qt = QualType{t, false, false};
-        if (t->kind == TypeKind::Array) {
-            if (static_cast<int>(list->items.size()) > t->count)
-                error(loc, "script.type.init_list",
-                      what + ": " + std::to_string(list->items.size()) + " values for " + t->name,
-                      "give at most " + std::to_string(t->count) + " values");
-            for (auto& item : list->items) {
-                if (!item.designator.empty())
-                    error(item.loc, "script.type.designator", "an Array's elements are not named",
-                          "list the values in order");
-                item.value = convert(check(item.value), QualType{t->element, false, false},
-                                     item.loc, "an element of " + t->name, true);
-            }
-            return list;
-        }
-        if (t->kind == TypeKind::Struct) {
-            StructDecl* s = t->structDecl;
-            std::vector<FieldDecl*> fields;
-            for (FieldDecl* f : s->fields)
-                if (!f->isStatic) fields.push_back(f);
-            size_t next = 0;
-            for (auto& item : list->items) {
-                FieldDecl* target = nullptr;
-                if (!item.designator.empty()) {
-                    size_t k = next;
-                    while (k < fields.size() && fields[k]->name != item.designator) ++k;
-                    if (k == fields.size()) {
-                        bool earlier = false;
-                        for (size_t j = 0; j < next; ++j)
-                            earlier |= fields[j]->name == item.designator;
-                        if (earlier)
-                            error(item.loc, "script.type.designator_order",
-                                  "designated initializers must follow the order " + s->name +
-                                      " declares its members",
-                                  "put ." + item.designator + " earlier in the braces");
-                        else
-                            error(item.loc, "script.type.designator",
-                                  s->name + " has no member '" + item.designator + "'",
-                                  "name one of " + s->name + "'s members");
-                        continue;
-                    }
-                    next = k;
-                } else if (next >= fields.size()) {
-                    error(item.loc, "script.type.init_list", "too many values for " + s->name,
-                          "give at most one value per member of " + s->name);
-                    continue;
-                }
-                target = fields[next++];
-                if (target->qt.type && target->qt.type->kind == TypeKind::Object &&
-                    target->qt.type->builtin && !target->qt.type->builtin->declarable) {
-                    error(item.loc, "script.type.init_list",
-                          "'" + target->name + "' cannot be set in braces",
-                          "set '" + target->name + "' in prepare() instead");
-                    continue;
-                }
-                item.designator = target->name;
-                item.value = convert(check(item.value), target->qt, item.loc,
-                                     "member '" + target->name + "'", true);
-            }
-            return list;
-        }
-        if (t->kind == TypeKind::Object || t->kind == TypeKind::Buffer) {
-            if (!list->items.empty())
-                error(loc, "script.type.init_list", t->name + " is not set from values in braces",
-                      "write " + t->name + " name; and set it up with its member functions");
-            return list;
-        }
-        error(loc, "script.type.init_list", what + ": braces cannot make " + article(t->name),
-              "declare it plainly and set it up with its member functions");
-        return e;
-    }
-
-    if (ft->kind == TypeKind::String) {
-        if (to.type && to.type->kind == TypeKind::String && !to.isRef) return e;
-        error(loc, "script.type.string",
-              what + ": text is only for the editor (fillText, format) and declarations",
-              "a script computes with numbers");
-        return e;
-    }
-    if (ft->kind == TypeKind::Null) {
-        error(loc, "script.unsupported.pointer", "nullptr: pointers are not in the subset",
-              "hold an index or a flag instead: int which = -1;");
-        return e;
-    }
-    if (ft->isVoid()) {
-        error(loc, "script.type.void",
-              what + ": this expression has no value (it calls a function returning void)",
-              "call it on its own line; it returns nothing to use");
-        return e;
-    }
-
-    // References.
-    if (to.isRef) {
-        if (e->lvalue && sameType(ft, to.type)) {
-            if (!to.isConst && e->qt.isConst) {
-                error(loc, "script.type.const_reference",
-                      what + ": cannot bind a non-const reference to something read-only",
-                      "declare the reference const (const " + to.type->name +
-                          "&), or the variable without const");
-            }
-            markAddressTaken(e);
-            return e;
-        }
-        if (!to.isConst) {
-            if (!e->lvalue)
-                error(loc, "script.type.reference",
-                      what + ": a non-const reference needs a variable or a member to refer to",
-                      "store the value in a variable first, or take the parameter as const " +
-                          to.type->name + "&");
-            else
-                error(loc, "script.type.reference",
-                      what + ": cannot bind " + typeName(QualType{to.type, false, true}) + " to " +
-                          article(ft->name),
-                      "take it by value, or as const " + to.type->name + "&");
-            return e;
-        }
-        if (!to.type->isScalar()) {
-            error(loc, "script.type.reference",
-                  what + ": cannot bind " + toName + " to " + article(ft->name),
-                  "pass " + article(to.type->name));
-            return e;
-        }
-        // const T& to a converted value: C++ makes a temporary.
-        return convert(e, QualType{to.type, false, false}, loc, what, braced);
-    }
-
     const Type* t = to.type;
-    // Param's operator double.
-    if (ft->kind == TypeKind::Object && ft->builtin == b_.param()) {
-        if (!t->isArithmetic()) {
-            error(loc, "script.type.param", what + ": a parameter converts only to a number",
-                  "use its value (gain), or its .index() or .on()");
+    switch (ft->kind) {
+        case TypeKind::InitList:
+            return convertBraces(static_cast<InitListExpr*>(e), to, loc, what);
+        case TypeKind::String:
+            if (t->kind == TypeKind::String && !to.isRef) return e;
+            error(loc, "script.type.string",
+                  what + ": text is only for the editor (fillText, format) and declarations",
+                  "a script computes with numbers");
             return e;
-        }
-        if (t->kind == TypeKind::Int) {
-            error(loc, "script.type.float_to_int",
-                  what + ": a parameter is a double; converting it to int needs care",
-                  std::string("for a choice or an integer parameter use .index(); otherwise ") +
-                      kToIntHint);
+        case TypeKind::Null:
+            error(loc, "script.unsupported.pointer", "nullptr: pointers are not in the subset",
+                  "hold an index or a flag instead: int which = -1;");
             return e;
-        }
-        if (braced && t->kind != TypeKind::Double) {
-            error(loc, "script.type.narrowing",
-                  what + ": converting a parameter (a double) to " + t->name +
-                      " in braces is a narrowing conversion",
-                  "use = instead of braces, or " + t->name + "(x)");
+        case TypeKind::Void:
+            error(loc, "script.type.void",
+                  what + ": this expression has no value (it calls a function returning void)",
+                  "call it on its own line; it returns nothing to use");
             return e;
-        }
-        Expr* asDouble = implicitCast(e, b_.doubleType(), true);
-        return t->kind == TypeKind::Double ? asDouble : implicitCast(asDouble, t);
+        default:
+            break;
     }
-    if (t->isScalar()) {
-        if (!ft->isScalar()) {
-            error(loc, "script.type.mismatch",
-                  what + ": expected " + article(t->name) + ", not " + article(ft->name),
-                  ft->kind == TypeKind::Array || ft->kind == TypeKind::Buffer
-                      ? std::string("take one element: name[i]")
-                      : "give " + article(t->name) + " here");
-            return e;
-        }
-        if (ft == t) return e;
-        if (ft->kind == TypeKind::Enum || t->kind == TypeKind::Enum) {
-            error(loc, "script.type.enum",
-                  what + ": " + ft->name + " does not convert to " + t->name + " implicitly",
-                  t->kind == TypeKind::Enum ? "name a value: " + t->name + "::..."
-                                            : "convert explicitly: static_cast<int>(value)");
-            return e;
-        }
-        if (ft->isFloating() && t->kind == TypeKind::Int) {
-            error(loc, "script.type.float_to_int", what + ": converting " + ft->name + " to int",
-                  kToIntHint);
-            return e;
-        }
-        if (braced) {
-            // List-initialization refuses narrowing ([dcl.init.list]).
-            bool narrowing = false;
-            if (ft->kind == TypeKind::Double && t->kind == TypeKind::Float)
-                narrowing =
-                    !(e->constant && std::fabs(e->constValue) <=
-                                         static_cast<double>(std::numeric_limits<float>::max()));
-            else if (ft->kind == TypeKind::Int && t->isFloating())
-                narrowing =
-                    !(e->constant && static_cast<double>(e->constInt) ==
-                                         (t->kind == TypeKind::Float
-                                              ? static_cast<double>(static_cast<float>(e->constInt))
-                                              : static_cast<double>(e->constInt)));
-            else if (ft->kind == TypeKind::Int && t->kind == TypeKind::Bool)
-                narrowing = !(e->constant && (e->constInt == 0 || e->constInt == 1));
-            else if (ft->isFloating() && t->kind == TypeKind::Bool)
-                narrowing = true;
-            if (narrowing) {
-                error(loc, "script.type.narrowing",
-                      what + ": converting " + ft->name + " to " + t->name +
-                          " in braces is a narrowing conversion",
-                      "use = instead of braces, or convert explicitly: " + t->name + "(x)");
-                return e;
-            }
-        }
-        return implicitCast(e, t);
-    }
+    if (to.isRef) return bindReference(e, to, loc, what, braced);
+    if (ft->kind == TypeKind::Object && ft->builtin == b_.param())
+        return convertParam(e, t, loc, what, braced);
+    if (t->isScalar()) return convertScalar(e, t, loc, what, braced);
     // Class types: a copy of the same type.
-    if (!sameType(ft, t)) {
+    if (!sameType(ft, t))
         error(loc, "script.type.mismatch",
               what + ": expected " + article(t->name) + ", not " + article(ft->name),
               "give " + article(t->name) + " here");
-        return e;
-    }
-    if (!copyable(t)) {
+    else if (!copyable(t))
         error(loc, "script.type.copy",
               what + ": " + t->name + " holds memory and cannot be copied (a copy would allocate)",
               "refer to it instead: auto& name = ...;");
+    return e;
+}
+
+Expr* Sema::convertBraces(InitListExpr* list, QualType to, Loc loc, const std::string& what) {
+    if (to.isRef && !to.isConst) {
+        error(loc, "script.type.reference", "a braced list cannot bind to a non-const reference",
+              "store the list in a variable first, or take it as a const reference");
+        return list;
+    }
+    const Type* t = to.type;
+    // A braced argument creates a temporary, even for {}. Apply the
+    // same rule as for locals, including a Param inside an aggregate.
+    if (to.isRef && !declarable(t)) {
+        error(loc, "script.type.reference", "braces cannot create a temporary " + t->name,
+              "pass an existing " + t->name + " by reference");
+        return list;
+    }
+    if (t->isScalar()) {
+        if (list->items.empty()) {
+            // {} is zero.
+            auto* z = unit_.expr<IntLitExpr>(list->loc);
+            z->value = 0;
+            z->qt = QualType{b_.intType(), false, false};
+            z->constant = true;
+            if (t->kind == TypeKind::Enum) {
+                auto* c = unit_.expr<CastExpr>(list->loc);
+                c->cast = CastKind::Static;
+                c->operand = z;
+                c->qt = QualType{t, false, false};
+                c->constant = true;
+                return c;
+            }
+            return convert(z, QualType{t, false, false}, loc, what, true);
+        }
+        if (list->items.size() > 1 || !list->items[0].designator.empty()) {
+            error(loc, "script.type.init_list",
+                  what + ": " + article(t->name) + " takes one value in braces",
+                  "give one value: {0.5}, or none: {}");
+            return list;
+        }
+        Expr* v = check(list->items[0].value);
+        return convert(v, QualType{t, false, false}, loc, what, true);
+    }
+    list->qt = QualType{t, false, false};
+    if (t->kind == TypeKind::Array) {
+        if (static_cast<int>(list->items.size()) > t->count)
+            error(loc, "script.type.init_list",
+                  what + ": " + std::to_string(list->items.size()) + " values for " + t->name,
+                  "give at most " + std::to_string(t->count) + " values");
+        for (auto& item : list->items) {
+            if (!item.designator.empty())
+                error(item.loc, "script.type.designator", "an Array's elements are not named",
+                      "list the values in order");
+            item.value = convert(check(item.value), QualType{t->element, false, false}, item.loc,
+                                 "an element of " + t->name, true);
+        }
+        return list;
+    }
+    if (t->kind == TypeKind::Struct) {
+        fillMembers(list, t->structDecl);
+        return list;
+    }
+    if (t->kind == TypeKind::Object || t->kind == TypeKind::Buffer) {
+        if (!list->items.empty())
+            error(loc, "script.type.init_list", t->name + " is not set from values in braces",
+                  "write " + t->name + " name; and set it up with its member functions");
+        return list;
+    }
+    error(loc, "script.type.init_list", what + ": braces cannot make " + article(t->name),
+          "declare it plainly and set it up with its member functions");
+    return list;
+}
+
+// A struct's members from a braced list, by name or in order.
+void Sema::fillMembers(InitListExpr* list, StructDecl* s) {
+    std::vector<FieldDecl*> fields;
+    for (FieldDecl* f : s->fields)
+        if (!f->isStatic) fields.push_back(f);
+    size_t next = 0;
+    for (auto& item : list->items) {
+        if (!item.designator.empty()) {
+            size_t k = next;
+            while (k < fields.size() && fields[k]->name != item.designator) ++k;
+            if (k == fields.size()) {
+                bool earlier = false;
+                for (size_t j = 0; j < next; ++j) earlier |= fields[j]->name == item.designator;
+                if (earlier)
+                    error(item.loc, "script.type.designator_order",
+                          "designated initializers must follow the order " + s->name +
+                              " declares its members",
+                          "put ." + item.designator + " earlier in the braces");
+                else
+                    error(item.loc, "script.type.designator",
+                          s->name + " has no member '" + item.designator + "'",
+                          "name one of " + s->name + "'s members");
+                continue;
+            }
+            next = k;
+        } else if (next >= fields.size()) {
+            error(item.loc, "script.type.init_list", "too many values for " + s->name,
+                  "give at most one value per member of " + s->name);
+            continue;
+        }
+        FieldDecl* target = fields[next++];
+        if (target->qt.type && target->qt.type->kind == TypeKind::Object &&
+            target->qt.type->builtin && !target->qt.type->builtin->declarable) {
+            error(item.loc, "script.type.init_list",
+                  "'" + target->name + "' cannot be set in braces",
+                  "set '" + target->name + "' in prepare() instead");
+            continue;
+        }
+        item.designator = target->name;
+        item.value =
+            convert(check(item.value), target->qt, item.loc, "member '" + target->name + "'", true);
+    }
+}
+
+Expr* Sema::bindReference(Expr* e, QualType to, Loc loc, const std::string& what, bool braced) {
+    const Type* ft = e->type();
+    if (e->lvalue && sameType(ft, to.type)) {
+        if (!to.isConst && e->qt.isConst) {
+            error(loc, "script.type.const_reference",
+                  what + ": cannot bind a non-const reference to something read-only",
+                  "declare the reference const (const " + to.type->name +
+                      "&), or the variable without const");
+        }
+        markAddressTaken(e);
         return e;
     }
-    return e;
+    if (!to.isConst) {
+        if (!e->lvalue)
+            error(loc, "script.type.reference",
+                  what + ": a non-const reference needs a variable or a member to refer to",
+                  "store the value in a variable first, or take the parameter as const " +
+                      to.type->name + "&");
+        else
+            error(loc, "script.type.reference",
+                  what + ": cannot bind " + typeName(QualType{to.type, false, true}) + " to " +
+                      article(ft->name),
+                  "take it by value, or as const " + to.type->name + "&");
+        return e;
+    }
+    if (!to.type->isScalar()) {
+        error(loc, "script.type.reference",
+              what + ": cannot bind " + typeName(to) + " to " + article(ft->name),
+              "pass " + article(to.type->name));
+        return e;
+    }
+    // const T& to a converted value: C++ makes a temporary.
+    return convert(e, QualType{to.type, false, false}, loc, what, braced);
+}
+
+// Through Param's operator double.
+Expr* Sema::convertParam(Expr* e, const Type* t, Loc loc, const std::string& what, bool braced) {
+    if (!t->isArithmetic()) {
+        error(loc, "script.type.param", what + ": a parameter converts only to a number",
+              "use its value (gain), or its .index() or .on()");
+        return e;
+    }
+    if (t->kind == TypeKind::Int) {
+        error(loc, "script.type.float_to_int",
+              what + ": a parameter is a double; converting it to int needs care",
+              std::string("for a choice or an integer parameter use .index(); otherwise ") +
+                  kToIntHint);
+        return e;
+    }
+    if (braced && t->kind != TypeKind::Double) {
+        error(loc, "script.type.narrowing",
+              what + ": converting a parameter (a double) to " + t->name +
+                  " in braces is a narrowing conversion",
+              "use = instead of braces, or " + t->name + "(x)");
+        return e;
+    }
+    Expr* asDouble = implicitCast(e, b_.doubleType(), true);
+    return t->kind == TypeKind::Double ? asDouble : implicitCast(asDouble, t);
+}
+
+Expr* Sema::convertScalar(Expr* e, const Type* t, Loc loc, const std::string& what, bool braced) {
+    const Type* ft = e->type();
+    if (!ft->isScalar()) {
+        error(loc, "script.type.mismatch",
+              what + ": expected " + article(t->name) + ", not " + article(ft->name),
+              ft->kind == TypeKind::Array || ft->kind == TypeKind::Buffer
+                  ? std::string("take one element: name[i]")
+                  : "give " + article(t->name) + " here");
+        return e;
+    }
+    if (ft == t) return e;
+    if (ft->kind == TypeKind::Enum || t->kind == TypeKind::Enum) {
+        error(loc, "script.type.enum",
+              what + ": " + ft->name + " does not convert to " + t->name + " implicitly",
+              t->kind == TypeKind::Enum ? "name a value: " + t->name + "::..."
+                                        : "convert explicitly: static_cast<int>(value)");
+        return e;
+    }
+    if (ft->isFloating() && t->kind == TypeKind::Int) {
+        error(loc, "script.type.float_to_int", what + ": converting " + ft->name + " to int",
+              kToIntHint);
+        return e;
+    }
+    if (braced && narrows(e, t)) {
+        error(loc, "script.type.narrowing",
+              what + ": converting " + ft->name + " to " + t->name +
+                  " in braces is a narrowing conversion",
+              "use = instead of braces, or convert explicitly: " + t->name + "(x)");
+        return e;
+    }
+    return implicitCast(e, t);
 }
 
 Expr* Sema::condition(Expr* e) {
