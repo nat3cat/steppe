@@ -47,7 +47,7 @@ void FxWindow::buildRacks(ui::Node& body) {
                 commands_.tryRun(command, std::move(args), cmd::Origin::gui("gui", gesture));
             // In the GUI's words, never the engine's (a refusal changes
             // nothing, so the head is the session it ran on).
-            if (!done) setStatus(racks::knobRefusalWords(app_.head(), command, done.error()));
+            if (!done) setStatus(racks::knobRefusalWords(command, done.error()));
         };
         hooks.learn = [this](LearnRequest request) {
             if (hooks_.openLearn) hooks_.openLearn(std::move(request));

@@ -5829,7 +5829,6 @@ TEST_CASE("a Rack device's refusals are in the GUI's words, never the engine's")
 
 TEST_CASE("every refusal a rack knob's commands declare or answer has the GUI's words") {
     Words f;
-    const model::Session& s = f.app->head();
     const std::string text = "the engine's message", hint = "the engine's hint";
     // What their runs answer for the arguments the GUI gives (a module or
     // a lane gone, a type gone, a value, a binding or a lane changed by
@@ -5853,7 +5852,7 @@ TEST_CASE("every refusal a rack knob's commands declare or answer has the GUI's 
                                      "/args/env", "/args/visible", "/args/source"}) {
                 INFO(name << " " << code << " at " << path);
                 const std::string words =
-                    gui::racks::knobRefusalWords(s, name, Error(code, text, path, hint));
+                    gui::racks::knobRefusalWords(name, Error(code, text, path, hint));
                 CHECK_FALSE(words.empty());
                 CHECK(words.find(text) == std::string::npos);
                 CHECK(words.find(hint) == std::string::npos);
@@ -5869,9 +5868,9 @@ TEST_CASE("every refusal a rack knob's commands declare or answer has the GUI's 
     // A code with no words of its own (one the GUI's arguments never meet)
     // says what was being done and the code, never the engine's message.
     const std::string last =
-        gui::racks::knobRefusalWords(s, "module.set", Error("schema.type", text, "/args", hint));
+        gui::racks::knobRefusalWords("module.set", Error("schema.type", text, "/args", hint));
     CHECK(last == "The knob could not be set (schema.type).");
-    CHECK(gui::racks::knobRefusalWords(s, "env.set", Error("made.up", text, "", hint)) ==
+    CHECK(gui::racks::knobRefusalWords("env.set", Error("made.up", text, "", hint)) ==
           "The knob's lane could not be shown or hidden (made.up).");
 }
 
@@ -5890,7 +5889,7 @@ TEST_CASE("a rack knob's rack.param refusal is worded by the argument it is refu
         auto r = requireError(f.run(command, json::parse(args).value()));
         CHECK(r.code == "rack.param");
         CHECK(r.path.ends_with(at));
-        const std::string words = gui::racks::knobRefusalWords(f.app->head(), command, r);
+        const std::string words = gui::racks::knobRefusalWords(command, r);
         CHECK(words.find(r.message) == std::string::npos);
         return words;
     };
@@ -5914,13 +5913,11 @@ TEST_CASE("a rack knob's rack.param refusal is worded by the argument it is refu
           "The knob's MIDI controller could not be set: its module no longer has that knob.");
     // Every knob at once (a type not installed, a plug-in's module) and a
     // plug-in's module for learn, as the engine names them.
-    const model::Session& s = f.app->head();
-    CHECK(gui::racks::knobRefusalWords(s, "module.set", Error("rack.param", "x", "/params")) ==
+    CHECK(gui::racks::knobRefusalWords("module.set", Error("rack.param", "x", "/params")) ==
           "The knob could not be set: its module's type is not installed, or its knobs are a "
           "plug-in's.");
-    CHECK(
-        gui::racks::knobRefusalWords(s, "module.learn.set", Error("rack.param", "x", "/module")) ==
-        "The knob's MIDI controller could not be set: its knobs are a plug-in's.");
+    CHECK(gui::racks::knobRefusalWords("module.learn.set", Error("rack.param", "x", "/module")) ==
+          "The knob's MIDI controller could not be set: its knobs are a plug-in's.");
 }
 
 TEST_CASE("a Rack device without Macro modules shows its name and Open; knobs follow playback") {
@@ -6141,7 +6138,7 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
     for (const char* code : {"modulation.limit", "modulation.cycle", "item.heal_fx"})
         for (const char* other : {"track.add", "route.remove", "item.merge", "clip.remove"}) {
             INFO(other << " " << code);
-            CHECK_FALSE(views::modulationRefusalWords(s, other, Error(code, text, "", hint)));
+            CHECK_FALSE(views::modulationRefusalWords(other, Error(code, text, "", hint)));
         }
     std::set<std::string> worded;
     for (const cmd::CommandInfo* command : f.registry.all()) {
@@ -6159,7 +6156,7 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
                 e.code == "modulation.limit" ? runs.at(command->name) : "/items";
             INFO(e.code << " at " << path);
             const auto words = views::modulationRefusalWords(
-                s, command->name, Error(e.code, text, "/args" + path, hint));
+                command->name, Error(e.code, text, "/args" + path, hint));
             REQUIRE(words);
             CHECK_FALSE(words->empty());
             CHECK(words->find("engine text") == std::string::npos);
@@ -6172,8 +6169,8 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
             // The remedy names what the GUI offers.
             CHECK(words->find("Remove modulation") != std::string::npos);
             // modulationRefusal puts the words in and takes the hint out.
-            const Error said = views::modulationRefusal(s, command->name,
-                                                        Error(e.code, text, "/args" + path, hint));
+            const Error said =
+                views::modulationRefusal(command->name, Error(e.code, text, "/args" + path, hint));
             CHECK(said.message == *words);
             CHECK(said.hint.empty());
             worded.insert(command->name + " " + e.code);
@@ -6236,7 +6233,7 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
         INFO("cycle row " << command << " at " << at);
         if (command == "modulate" || command.starts_with("modulation.")) continue;
         const auto words = views::modulationRefusalWords(
-            s, command, Error("modulation.cycle", text, "/args" + at, hint));
+            command, Error("modulation.cycle", text, "/args" + at, hint));
         CHECK((words || notDispatched.contains({command, at})));
         if (!words) continue;
         CHECK(words->find("loop") != std::string::npos);
@@ -6328,22 +6325,19 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
         }
     CHECK(scanned > 50);
     // Any other code keeps its caller's words; so do the route commands.
+    CHECK_FALSE(views::modulationRefusalWords("item.paste", Error("item.locked", text, "/args")));
     CHECK_FALSE(
-        views::modulationRefusalWords(s, "item.paste", Error("item.locked", text, "/args")));
-    CHECK_FALSE(views::modulationRefusalWords(s, "modulate",
-                                              Error("modulation.cycle", text, "/args/target")));
-    CHECK(
-        views::modulationRefusal(s, "item.paste", Error("item.locked", text, "/args", hint)).hint ==
-        hint);
+        views::modulationRefusalWords("modulate", Error("modulation.cycle", text, "/args/target")));
+    CHECK(views::modulationRefusal("item.paste", Error("item.locked", text, "/args", hint)).hint ==
+          hint);
 }
 
 TEST_CASE("modulation words: the warnings say which route and why, from the model") {
     // gui.md §2 (ADR-0096 M5): warnings have no registry; session-model
     // lists modulation.not_copied, modulation.stacked and
     // modulation.removed. The first and the last have words at their path
-    // for every copying command (stacked is a route command's, which keep
-    // their own words), and the note says the first in full and counts the
-    // rest.
+    // (stacked is a route command's, which keep their own words), and the note says the first in
+    // full and counts the rest.
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const model::Id keys = f.addTrack("Keys");
@@ -6375,57 +6369,50 @@ TEST_CASE("modulation words: the warnings say which route and why, from the mode
         CHECK(words.find("modulation.") == std::string::npos);
         CHECK(words.find("/modulations") == std::string::npos);
     };
-    for (const char* command :
-         {"item.paste", "item.duplicate", "item.split", "item.consolidate", "item.add", "clip.add",
-          "clip.duplicate", "scene.capture", "scene.insert", "arrangement.build", "track.duplicate",
-          "launch.commit"}) {
-        INFO(command);
-        // The cause is the warning's reason, never read from the model: the
-        // route here, with its rack, reads as each reason says.
-        const std::string at = "/modulations/" + route;
-        const std::map<std::string, std::string> notCopied{
-            {"cycle", "would loop"},
-            {"source", "its rack is not where the copy is"},
-            {"limit", "the project holds the most routes it can (4096)"},
-            {"", "was not copied. Modulate the copy again"},
-            {"later_cause", "was not copied. Modulate the copy again"}};
-        for (const auto& [reason, says] : notCopied) {
-            INFO("not_copied, reason " << reason);
-            const auto words =
-                views::modulationWarningWords(s, command, "modulation.not_copied", at, reason);
-            REQUIRE(words);
-            CHECK(words->starts_with("The modulation of the "));
-            CHECK(words->find("Hickory on ") != std::string::npos);
-            CHECK(words->find(says) != std::string::npos);
-            plain(*words);
-        }
-        // A route `s` does not hold (a retained version's) is "A modulation".
-        const auto gone = views::modulationWarningWords(s, command, "modulation.not_copied",
-                                                        "/modulations/mr_999", "source");
-        REQUIRE(gone);
-        CHECK(gone->starts_with("A modulation was not copied: its rack is not where"));
-        plain(*gone);
-        const std::map<std::string, std::string> removedSays{
-            {"source_removed", "A modulation route went with it."},
-            {"target_removed", "A modulation route went with it."},
-            {"", "A modulation route went with it."},
-            {"source_unfit",
-             "A modulation route was removed: its rack's output can no longer "
-             "modulate."},
-            {"target_unfit",
-             "A modulation route was removed: what it modulated can no longer "
-             "be modulated (a send turned MIDI, for instance)."}};
-        for (const auto& [reason, says] : removedSays) {
-            INFO("removed, reason " << reason);
-            const auto removed = views::modulationWarningWords(s, command, "modulation.removed",
-                                                               "/modulations/mr_998", reason);
-            REQUIRE(removed);
-            CHECK(*removed == says);
-            plain(*removed);
-        }
-        CHECK_FALSE(views::modulationWarningWords(s, command, "modulation.stacked", "/target"));
-        CHECK_FALSE(views::modulationWarningWords(s, command, "take.comp_short", "/spans/0"));
+    // The cause is the warning's reason, never read from the model: the
+    // route here, with its rack, reads as each reason says.
+    const std::string at = "/modulations/" + route;
+    const std::map<std::string, std::string> notCopied{
+        {"cycle", "would loop"},
+        {"source", "its rack is not where the copy is"},
+        {"limit", "the project holds the most routes it can (4096)"},
+        {"", "was not copied. Modulate the copy again"},
+        {"later_cause", "was not copied. Modulate the copy again"}};
+    for (const auto& [reason, says] : notCopied) {
+        INFO("not_copied, reason " << reason);
+        const auto words = views::modulationWarningWords(s, "modulation.not_copied", at, reason);
+        REQUIRE(words);
+        CHECK(words->starts_with("The modulation of the "));
+        CHECK(words->find("Hickory on ") != std::string::npos);
+        CHECK(words->find(says) != std::string::npos);
+        plain(*words);
     }
+    // A route `s` does not hold (a retained version's) is "A modulation".
+    const auto gone =
+        views::modulationWarningWords(s, "modulation.not_copied", "/modulations/mr_999", "source");
+    REQUIRE(gone);
+    CHECK(gone->starts_with("A modulation was not copied: its rack is not where"));
+    plain(*gone);
+    const std::map<std::string, std::string> removedSays{
+        {"source_removed", "A modulation route went with it."},
+        {"target_removed", "A modulation route went with it."},
+        {"", "A modulation route went with it."},
+        {"source_unfit",
+         "A modulation route was removed: its rack's output can no longer "
+         "modulate."},
+        {"target_unfit",
+         "A modulation route was removed: what it modulated can no longer "
+         "be modulated (a send turned MIDI, for instance)."}};
+    for (const auto& [reason, says] : removedSays) {
+        INFO("removed, reason " << reason);
+        const auto removed =
+            views::modulationWarningWords(s, "modulation.removed", "/modulations/mr_998", reason);
+        REQUIRE(removed);
+        CHECK(*removed == says);
+        plain(*removed);
+    }
+    CHECK_FALSE(views::modulationWarningWords(s, "modulation.stacked", "/target"));
+    CHECK_FALSE(views::modulationWarningWords(s, "take.comp_short", "/spans/0"));
     // The note: the first not copied in full, then the count; the removed
     // counted; another command's warnings left to it.
     json::Value result = json::Value::object(), warnings = json::Value::array();
@@ -6434,16 +6421,16 @@ TEST_CASE("modulation words: the warnings say which route and why, from the mode
         if (*reason) w["reason"] = reason;
         warnings.push_back(std::move(w));
     };
-    CHECK(views::modulationNote(s, "item.paste", result).empty());
+    CHECK(views::modulationNote(s, result).empty());
     warn("take.comp_short", "/spans/0");
     result["warnings"] = warnings;
-    CHECK(views::modulationNote(s, "item.paste", result).empty());
+    CHECK(views::modulationNote(s, result).empty());
     for (int i = 0; i < 3; ++i) warn("modulation.not_copied", "/modulations/" + route, "cycle");
     warn("modulation.removed", "/modulations/mr_998");
     warn("modulation.removed", "/modulations/mr_997");
     result["warnings"] = warnings;
-    const std::string note = views::modulationNote(s, "item.paste", result);
-    CHECK(note.starts_with(*views::modulationWarningWords(s, "item.paste", "modulation.not_copied",
+    const std::string note = views::modulationNote(s, result);
+    CHECK(note.starts_with(*views::modulationWarningWords(s, "modulation.not_copied",
                                                           "/modulations/" + route, "cycle")));
     CHECK(note.find("would loop") != std::string::npos);  // the note reads the reason
     CHECK(note.find("And 2 more modulations were not copied.") != std::string::npos);
@@ -6522,9 +6509,9 @@ TEST_CASE("modulation words: a delete that takes routes with it names them in a 
     CHECK(notes.back() == padNamed + " went with it.");
     // The words: a route the session still holds is named, else said plainly.
     const model::Session now = f.app->head();
-    CHECK(*views::modulationWarningWords(now, "fx.remove", "modulation.removed",
-                                         "/modulations/" + route.str()) ==
-          "A modulation route went with it.");
+    CHECK(
+        *views::modulationWarningWords(now, "modulation.removed", "/modulations/" + route.str()) ==
+        "A modulation route went with it.");
 }
 
 TEST_CASE("names: a copy of a named take reads apart from the original") {
@@ -6625,7 +6612,7 @@ TEST_CASE(
         f.run("fx.move", f.args({{"fx", fx.str()}, {"track", drums.str()}, {"index", 0}})));
     CHECK(moved.code == "modulation.cycle");
     CHECK(f.app->head().version == version);
-    const Error said = views::modulationRefusal(f.app->head(), "fx.move", moved);
+    const Error said = views::modulationRefusal("fx.move", moved);
     INFO(said.message);
     CHECK(said.message.starts_with("Moving the plug-in there would loop its modulation"));
     CHECK(said.message.find("take") == std::string::npos);
@@ -6669,7 +6656,7 @@ TEST_CASE("modulation words: a send or a track move that would loop says so as i
         auto r = requireError(f.run(command.c_str(), edit.args));
         CHECK(r.code == "modulation.cycle");
         CHECK(r.path.ends_with(edit.at));  // declared, at its argument
-        const Error said = views::modulationRefusal(f.app->head(), command, r);
+        const Error said = views::modulationRefusal(command, r);
         INFO(said.message);
         CHECK(said.message.starts_with(edit.says));
         CHECK(said.message.find("take") == std::string::npos);
@@ -6739,10 +6726,8 @@ TEST_CASE("modulation words: every route warning reason has its own words") {
                                reason == model::RouteWarningReason::Limit;
         const char* code = notCopied ? "modulation.not_copied" : "modulation.removed";
         INFO(code << " reason " << word);
-        const auto with =
-            views::modulationWarningWords(s, "item.paste", code, "/modulations/mr_1", word);
-        const auto without =
-            views::modulationWarningWords(s, "item.paste", code, "/modulations/mr_1", "");
+        const auto with = views::modulationWarningWords(s, code, "/modulations/mr_1", word);
+        const auto without = views::modulationWarningWords(s, code, "/modulations/mr_1", "");
         REQUIRE(with);
         REQUIRE(without);
         // removed's two "removed" reasons share the plain "went with it" on

@@ -55,10 +55,10 @@ Result<json::Value> UiCommands::tryRun(const std::string& command, json::Value a
     // deleted is still named there.
     const model::Session before = app_.head();
     auto r = dispatcher_.execute({command, std::move(args), origin});
-    if (!r) return views::modulationRefusal(before, command, std::move(r).error());
+    if (!r) return views::modulationRefusal(command, std::move(r).error());
     if (open_ > 0)
-        views::appendModulationNote(note_, before, command, *r);
-    else if (const std::string note = views::modulationNote(before, command, *r); !note.empty())
+        views::appendModulationNote(note_, before, *r);
+    else if (const std::string note = views::modulationNote(before, *r); !note.empty())
         notices_.say(note);
     return r;
 }

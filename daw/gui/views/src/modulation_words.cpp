@@ -171,8 +171,7 @@ std::optional<std::string> cycleWords(std::string_view command, std::string_view
 
 }  // namespace
 
-std::optional<std::string> modulationRefusalWords(const model::Session&, std::string_view command,
-                                                  const Error& e) {
+std::optional<std::string> modulationRefusalWords(std::string_view command, const Error& e) {
     if (routeCommand(command)) return std::nullopt;
     // Only a (command, code) pair known here has words: any other keeps its
     // caller's.
@@ -191,17 +190,16 @@ std::optional<std::string> modulationRefusalWords(const model::Session&, std::st
     return std::nullopt;
 }
 
-Error modulationRefusal(const model::Session& s, std::string_view command, Error e) {
-    if (auto words = modulationRefusalWords(s, command, e)) {
+Error modulationRefusal(std::string_view command, Error e) {
+    if (auto words = modulationRefusalWords(command, e)) {
         e.message = std::move(*words);
         e.hint.clear();
     }
     return e;
 }
 
-std::optional<std::string> modulationWarningWords(const model::Session& s, std::string_view,
-                                                  std::string_view code, std::string_view path,
-                                                  std::string_view reason) {
+std::optional<std::string> modulationWarningWords(const model::Session& s, std::string_view code,
+                                                  std::string_view path, std::string_view reason) {
     if (code != "modulation.removed" && code != "modulation.not_copied") return std::nullopt;
     // The route at /modulations/<id>, named from `s` when it holds it.
     constexpr std::string_view prefix = "/modulations/";
@@ -235,8 +233,7 @@ std::optional<std::string> modulationWarningWords(const model::Session& s, std::
     return name + " was not copied. Modulate the copy again if it needs it.";
 }
 
-std::string modulationNote(const model::Session& s, std::string_view command,
-                           const json::Value& result) {
+std::string modulationNote(const model::Session& s, const json::Value& result) {
     const json::Value* warnings = result.isObject() ? result.find("warnings") : nullptr;
     if (!warnings || !warnings->isArray()) return {};
     std::vector<std::string> notCopied;
@@ -250,7 +247,7 @@ std::string modulationNote(const model::Session& s, std::string_view command,
         if (!code || !code->isString()) continue;
         const std::string at = path && path->isString() ? path->asString() : std::string();
         const std::string why = reason && reason->isString() ? reason->asString() : std::string();
-        const auto words = modulationWarningWords(s, command, code->asString(), at, why);
+        const auto words = modulationWarningWords(s, code->asString(), at, why);
         if (!words) continue;
         if (code->asString() == "modulation.not_copied")
             notCopied.push_back(*words);
@@ -271,9 +268,8 @@ std::string modulationNote(const model::Session& s, std::string_view command,
     return note;
 }
 
-void appendModulationNote(std::string& note, const model::Session& s, std::string_view command,
-                          const json::Value& result) {
-    const std::string said = modulationNote(s, command, result);
+void appendModulationNote(std::string& note, const model::Session& s, const json::Value& result) {
+    const std::string said = modulationNote(s, result);
     if (!said.empty()) note += (note.empty() ? "" : " ") + said;
 }
 

@@ -108,8 +108,7 @@ Result<json::Value> ArrangeView::runLauncher(const std::string& command, json::V
     // Refusals reach the user with names, not ids (objectNames), and what
     // ADR-0096 adds to a copy or a move in the GUI's words.
     if (!r && launcherCallbacks_.onError)
-        launcherCallbacks_.onError(
-            objectNames(before, modulationRefusal(before, command, r.error())));
+        launcherCallbacks_.onError(objectNames(before, modulationRefusal(command, r.error())));
     if (r && launcherCallbacks_.onNotice) {
         std::string notice;
         if (lays)
@@ -117,7 +116,7 @@ Result<json::Value> ArrangeView::runLauncher(const std::string& command, json::V
                 notice = *followed;
         // Named from the session before it: a route a delete (Delete scene)
         // took with it is gone after it.
-        if (const std::string mod = modulationNote(before, command, *r); !mod.empty())
+        if (const std::string mod = modulationNote(before, *r); !mod.empty())
             notice += (notice.empty() ? "" : " ") + mod;
         if (!notice.empty()) launcherCallbacks_.onNotice(notice);
     }

@@ -170,11 +170,10 @@ void Ruler::captureScene(model::Id region) {
     const auto r = callbacks.run("scene.capture", json::Value::object({{"region", region.str()}}));
     if (!r) {
         if (callbacks.onError)
-            callbacks.onError(
-                objectNames(before, modulationRefusal(before, "scene.capture", r.error())));
+            callbacks.onError(objectNames(before, modulationRefusal("scene.capture", r.error())));
         return;
     }
-    const std::string note = modulationNote(before, "scene.capture", *r);
+    const std::string note = modulationNote(before, *r);
     if (const auto& notice = view_.launcherCallbacks().onNotice; notice && !note.empty())
         notice(note);
 }

@@ -47,7 +47,7 @@ std::string recordingNote(const model::Session& session,
         warnings += (warnings.empty() ? "" : "; ") + message;
     }
     std::string out = failure;
-    for (const std::string& said : {warnings, views::modulationNote(session, "record", routes)})
+    for (const std::string& said : {warnings, views::modulationNote(session, routes)})
         if (!said.empty()) out += (out.empty() ? "" : "; ") + said;
     return out;
 }

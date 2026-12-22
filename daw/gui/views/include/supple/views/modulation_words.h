@@ -24,17 +24,16 @@
 
 namespace supple::views {
 
-// The words for `e`, refused by `command`, when its code is a
-// refusal of a copy, move or join; nullopt for any other code (its caller keeps
-// its own words). `s` is the session the command ran on.
-std::optional<std::string> modulationRefusalWords(const model::Session& s, std::string_view command,
-                                                  const Error& e);
+// The words for `e`, refused by `command`, when its code is a refusal of a
+// copy, move or join; nullopt for any other code (its caller keeps its own
+// words).
+std::optional<std::string> modulationRefusalWords(std::string_view command, const Error& e);
 // `e` with modulationRefusalWords' words as its message and no hint, or `e`
 // as it is.
-Error modulationRefusal(const model::Session& s, std::string_view command, Error e);
+Error modulationRefusal(std::string_view command, Error e);
 
 // One warning's words: `code` at `path` (as the result gives it,
-// /modulations/<id>) from `command`, its cause from `reason` (not_copied:
+// /modulations/<id>), its cause from `reason` (not_copied:
 // source, cycle or limit; removed: source_removed, target_removed,
 // source_unfit or target_unfit; none or another: the plain sentence).
 // nullopt for a code that is not modulation.not_copied or
@@ -42,18 +41,16 @@ Error modulationRefusal(const model::Session& s, std::string_view command, Error
 // the command for a delete (its route is gone after it), before or after
 // for a copy (the original is in both). A route `s` does not hold is "A
 // modulation (route)".
-std::optional<std::string> modulationWarningWords(const model::Session& s, std::string_view command,
-                                                  std::string_view code, std::string_view path,
+std::optional<std::string> modulationWarningWords(const model::Session& s, std::string_view code,
+                                                  std::string_view path,
                                                   std::string_view reason = {});
 // The status line's note for the modulation warnings in `result` (a
 // command's answer, `warnings`), "" when it has none: the first in full,
 // then how many more ("and 2 more modulations were not copied").
-std::string modulationNote(const model::Session& s, std::string_view command,
-                           const json::Value& result);
+std::string modulationNote(const model::Session& s, const json::Value& result);
 // modulationNote's words for one of a gesture's commands added to `note`
 // (a space between), for a gesture that runs several.
-void appendModulationNote(std::string& note, const model::Session& s, std::string_view command,
-                          const json::Value& result);
+void appendModulationNote(std::string& note, const model::Session& s, const json::Value& result);
 // Adds `result`'s warnings to `into`'s ({"warnings": [...]}; `into` is made
 // an object when it is not one), so a gesture of several commands is
 // noted once.

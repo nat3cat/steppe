@@ -986,7 +986,7 @@ TEST_CASE("input menu: a rack's Out that would loop a modulation is refused in t
                       R"("})"),
          origin}));
     CHECK(both.path == "/args/record_rack");
-    const std::string said = views::modulationRefusal(a.app->head(), "track.set", both).message;
+    const std::string said = views::modulationRefusal("track.set", both).message;
     CHECK(said.starts_with("Taking that rack's Out as the input would loop its modulation"));
     CHECK(a.app->head().version == version);
     a.root->setContent(std::make_unique<ui::Node>("detached"));

@@ -267,8 +267,8 @@ std::optional<std::string> knobCause(std::string_view code, std::string_view pat
 
 }  // namespace
 
-std::string knobRefusalWords(const model::Session& s, std::string_view command, const Error& e) {
-    if (auto words = views::modulationRefusalWords(s, command, e)) return *words;
+std::string knobRefusalWords(std::string_view command, const Error& e) {
+    if (auto words = views::modulationRefusalWords(command, e)) return *words;
     if (auto cause = knobCause(e.code, e.path)) return knobAction(command) + ": " + *cause + ".";
     return knobAction(command) + " (" + e.code + ").";
 }

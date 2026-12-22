@@ -96,9 +96,8 @@ inline constexpr std::array<std::string_view, 5> kKnobCommands{
 // the code and the argument it is refused at (a modulation cycle by
 // views::modulationRefusalWords), never the engine's message, its hint, a
 // command's name or an id. A code with no words here says what was being
-// done and the code: "The knob could not be set (schema.type)." `s` is the
-// session the command was refused on.
-std::string knobRefusalWords(const model::Session& s, std::string_view command, const Error& e);
+// done and the code: "The knob could not be set (schema.type)."
+std::string knobRefusalWords(std::string_view command, const Error& e);
 
 // Telemetry subscriptions (rack::Instance::watch) that several views share:
 // each view says which modules it reads now, and a module is watched while

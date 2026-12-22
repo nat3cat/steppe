@@ -117,11 +117,10 @@ void AudioEdit::pollBackground() {
     if (textAt(*job, "status") == "done") {
         // A route the job could not copy.
         const json::Value* result = job->find("result");
-        const std::string note =
-            result ? views::modulationNote(s, ended.command, *result) : std::string();
+        const std::string note = result ? views::modulationNote(s, *result) : std::string();
         notices.say(note.empty() ? ended.done : ended.done + ". " + note);
     } else if (auto error = jobError(*job)) {
-        notices.error(views::modulationRefusal(s, ended.command, std::move(*error)), ended.name);
+        notices.error(views::modulationRefusal(ended.command, std::move(*error)), ended.name);
     } else {
         notices.say(ended.cancelled);
     }

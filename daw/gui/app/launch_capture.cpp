@@ -212,8 +212,8 @@ Error CaptureControl::keep(Error refusal) {
     armed_ = capturing_ = false;
     refusal_ = refusalWords(refusal);
     refused_ = true;
-    refusal = views::objectNames(
-        app_.head(), views::modulationRefusal(app_.head(), "launch.commit", std::move(refusal)));
+    refusal = views::objectNames(app_.head(),
+                                 views::modulationRefusal("launch.commit", std::move(refusal)));
     if (refusal.message.ends_with('.')) refusal.message.pop_back();  // the GUI's sentence
     refusal.message += "; the performance is kept: fix that, then click Capture to commit it";
     return refusal;
@@ -335,8 +335,7 @@ Status CaptureControl::commit() {
     if (const auto notice =
             views::followNotice(app_.head(), "launch.commit", json::Value::object(), *r))
         said += (said.empty() ? "" : " ") + *notice;
-    if (const std::string mod = views::modulationNote(app_.head(), "launch.commit", *r);
-        !mod.empty())
+    if (const std::string mod = views::modulationNote(app_.head(), *r); !mod.empty())
         said += (said.empty() ? "" : " ") + mod;
     // Audio played under a pitch-keeping playrate (launch.commit.stretched):
     // the committed items do not play it back exactly (ADR-0097, revision
