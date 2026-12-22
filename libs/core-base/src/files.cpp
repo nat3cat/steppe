@@ -3,10 +3,12 @@
 #include "supple/base/files.h"
 
 #ifdef _WIN32
+#include <fcntl.h>
 #include <io.h>
 #include <windows.h>
 #else
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #if defined(__linux__)
 #include <sys/syscall.h>
@@ -17,82 +19,216 @@
 #endif
 
 #include <algorithm>
-
 #include <array>
 #include <atomic>
 #include <cerrno>
 #include <cstddef>
 #include <cstring>
-#include <fstream>
 #include <memory>
-#ifndef _WIN32
-#include <sys/stat.h>
-#endif
 
 namespace supple {
 
 namespace fs = std::filesystem;
 namespace {
-std::string displayPath(const fs::path& path) {
+// Readers permit delete sharing, which an atomic replacement needs on Windows.
+Result<std::vector<std::uint8_t>> readWhole(const fs::path& path, std::size_t maxBytes,
+                                            bool regularOnly) {
+    const auto name = pathToUtf8(path);
+    const auto openError = [&] {
+        return Error("file.open", "cannot open " + name, {}, "check the path");
+    };
+    const auto readError = [&](const char* what) {
+        return Error("file.read", what + name, {}, "check that the file is readable");
+    };
+    const auto tooLarge = [&] {
+        return Error("file.too_large",
+                     name + " is larger than " + std::to_string(maxBytes) + " bytes");
+    };
+    const auto notRegular = [&] {
+        return Error("file.not_regular", name + " is not a regular file", {},
+                     "name an ordinary file");
+    };
+    if (regularOnly) {
+        std::error_code ec;
+        const auto type = fs::status(path, ec).type();
+        if (type == fs::file_type::not_found) return openError();
+        if (type != fs::file_type::none && type != fs::file_type::regular) return notRegular();
+    }
 #ifdef _WIN32
-    const auto utf8 = path.u8string();
-    return {utf8.begin(), utf8.end()};
+    const HANDLE file = ::CreateFileW(path.c_str(), GENERIC_READ,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                      nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return openError();
+    const auto close = [](void* handle) { ::CloseHandle(handle); };
+    const std::unique_ptr<void, decltype(close)> owner(file, close);
+    if (regularOnly && ::GetFileType(file) != FILE_TYPE_DISK) return notRegular();
+    LARGE_INTEGER size{};
+    if (!::GetFileSizeEx(file, &size) || size.QuadPart < 0) return readError("cannot read ");
+    if (static_cast<std::uint64_t>(size.QuadPart) > maxBytes) return tooLarge();
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size.QuadPart));
+    for (std::size_t at = 0; at < bytes.size();) {
+        DWORD read = 0;
+        const DWORD count = static_cast<DWORD>(std::min<std::size_t>(bytes.size() - at, 1 << 20));
+        if (!::ReadFile(file, bytes.data() + at, count, &read, nullptr) || read == 0)
+            return readError("short read from ");
+        at += read;
+    }
 #else
-    return path.string();
+    const int file = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | (regularOnly ? O_NONBLOCK : 0));
+    if (file < 0) return openError();
+    struct Close {
+        int fd;
+        ~Close() { ::close(fd); }
+    } closer{file};
+    struct stat info{};
+    if (regularOnly && (::fstat(file, &info) != 0 || !S_ISREG(info.st_mode))) return notRegular();
+    const off_t size = ::lseek(file, 0, SEEK_END);
+    if (size < 0 || ::lseek(file, 0, SEEK_SET) != 0) return readError("cannot read ");
+    if (static_cast<std::uint64_t>(size) > maxBytes) return tooLarge();
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+    for (std::size_t at = 0; at < bytes.size();) {
+        const ssize_t got = ::read(file, bytes.data() + at, bytes.size() - at);
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) return readError("short read from ");
+        at += static_cast<std::size_t>(got);
+    }
 #endif
+    return bytes;
 }
 }  // namespace
 
 Result<std::vector<std::uint8_t>> readFile(const fs::path& path, std::size_t maxBytes) {
-#ifdef _WIN32
-    // Readers must permit delete sharing for atomic replacement on Windows.
-    const HANDLE file = ::CreateFileW(path.c_str(), GENERIC_READ,
-                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                      nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE)
-        return Error("file.open", "cannot open " + displayPath(path), {}, "check the path");
-    const auto close = [](void* handle) { ::CloseHandle(handle); };
-    const std::unique_ptr<void, decltype(close)> owner(file, close);
-    LARGE_INTEGER size{};
-    if (!::GetFileSizeEx(file, &size) || size.QuadPart < 0) {
-        return Error("file.read", "cannot read " + displayPath(path));
-    }
-    if (static_cast<std::uint64_t>(size.QuadPart) > maxBytes) {
-        return Error("file.too_large",
-                     displayPath(path) + " is larger than " + std::to_string(maxBytes) + " bytes");
-    }
-    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size.QuadPart));
-    std::size_t off = 0;
-    while (off < bytes.size()) {
-        DWORD read = 0;
-        const DWORD count = static_cast<DWORD>(std::min<std::size_t>(bytes.size() - off, 1 << 20));
-        if (!::ReadFile(file, bytes.data() + off, count, &read, nullptr) || read == 0) {
-            return Error("file.read", "short read from " + displayPath(path));
-        }
-        off += read;
-    }
-#else
-    std::ifstream in(path, std::ios::binary);
-    if (!in) return Error("file.open", "cannot open " + displayPath(path), {}, "check the path");
-    in.seekg(0, std::ios::end);
-    const auto end = in.tellg();
-    if (end < 0) return Error("file.read", "cannot read " + displayPath(path));
-    if (static_cast<std::uint64_t>(end) > maxBytes)
-        return Error("file.too_large",
-                     displayPath(path) + " is larger than " + std::to_string(maxBytes) + " bytes");
-    in.seekg(0, std::ios::beg);
-    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(end));
-    if (!bytes.empty())
-        in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    if (!in) return Error("file.read", "short read from " + displayPath(path));
-#endif
-    return bytes;
+    return readWhole(path, maxBytes, false);
+}
+
+Result<std::vector<std::uint8_t>> readRegularFile(const fs::path& path, std::size_t maxBytes) {
+    return readWhole(path, maxBytes, true);
 }
 
 Result<std::string> readTextFile(const fs::path& path, std::size_t maxBytes) {
     auto bytes = readFile(path, maxBytes);
     if (!bytes) return std::move(bytes).error();
     return std::string(bytes->begin(), bytes->end());
+}
+
+std::FILE* openRegular(const fs::path& path, FileOpen how, std::error_code& error) {
+    const bool create = how == FileOpen::Create || how == FileOpen::Append;
+    const char* mode = how == FileOpen::Read ? "rb" : how == FileOpen::Append ? "ab" : "r+b";
+    error.clear();
+#ifdef _WIN32
+    const auto refuse = [&](DWORD code) {
+        error = std::error_code(static_cast<int>(code), std::system_category());
+        return nullptr;
+    };
+    const DWORD access = how == FileOpen::Read     ? GENERIC_READ
+                         : how == FileOpen::Append ? GENERIC_WRITE
+                                                   : GENERIC_READ | GENERIC_WRITE;
+    const HANDLE handle =
+        ::CreateFileW(path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                      nullptr, create ? CREATE_NEW : OPEN_EXISTING,
+                      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) return refuse(::GetLastError());
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (::GetFileType(handle) != FILE_TYPE_DISK || !::GetFileInformationByHandle(handle, &info) ||
+        (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))) {
+        ::CloseHandle(handle);
+        return refuse(ERROR_BAD_FILE_TYPE);
+    }
+    const int flags = how == FileOpen::Read     ? _O_RDONLY
+                      : how == FileOpen::Append ? _O_WRONLY | _O_APPEND
+                                                : _O_RDWR;
+    const int fd = ::_open_osfhandle(reinterpret_cast<intptr_t>(handle), _O_BINARY | flags);
+    if (fd < 0) {
+        error = std::error_code(errno, std::generic_category());
+        ::CloseHandle(handle);
+        return nullptr;
+    }
+    std::FILE* stream = ::_fdopen(fd, mode);
+    if (!stream) {
+        error = std::error_code(errno, std::generic_category());
+        ::_close(fd);
+    }
+#else
+    const auto refuse = [&](int code) {
+        error = std::error_code(code, std::generic_category());
+        return nullptr;
+    };
+    // Opening a device can act on it, so what is there now is checked first;
+    // what replaces it meanwhile is opened without waiting, then refused.
+    struct stat info{};
+    if (!create && ::lstat(path.c_str(), &info) == 0 && !S_ISREG(info.st_mode))
+        return refuse(EINVAL);
+    const int access = how == FileOpen::Read     ? O_RDONLY
+                       : how == FileOpen::Append ? O_WRONLY | O_APPEND
+                                                 : O_RDWR;
+    const int fd = ::open(
+        path.c_str(),
+        access | (create ? O_CREAT | O_EXCL : 0) | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0644);
+    if (fd < 0) return refuse(errno);
+    if (::fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) ||
+        ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) & ~O_NONBLOCK) != 0) {
+        ::close(fd);
+        return refuse(EINVAL);
+    }
+    std::FILE* stream = ::fdopen(fd, mode);
+    if (!stream) {
+        refuse(errno);
+        ::close(fd);
+    }
+#endif
+    return stream;
+}
+
+std::string uniqueFileTag() {
+    static std::atomic<std::uint64_t> counter{0};
+#ifdef _WIN32
+    const auto process = ::GetCurrentProcessId();
+#else
+    const auto process = ::getpid();
+#endif
+    return std::to_string(process) + "-" + std::to_string(counter.fetch_add(1));
+}
+
+std::optional<std::string> fileIdentity(const fs::path& path, bool withChange) {
+    std::string out = "file";
+    const auto add = [&](auto value) { out += ":" + std::to_string(value); };
+#ifdef _WIN32
+    const HANDLE file = ::CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                      nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return std::nullopt;
+    BY_HANDLE_FILE_INFORMATION info{};
+    FILE_BASIC_INFO basic{};
+    const bool read =
+        ::GetFileInformationByHandle(file, &info) &&
+        (!withChange || ::GetFileInformationByHandleEx(file, FileBasicInfo, &basic, sizeof(basic)));
+    ::CloseHandle(file);
+    if (!read) return std::nullopt;
+    const auto combine = [](DWORD high, DWORD low) { return (std::uint64_t{high} << 32) | low; };
+    add(info.dwVolumeSerialNumber);
+    add(combine(info.nFileIndexHigh, info.nFileIndexLow));
+    add(combine(info.nFileSizeHigh, info.nFileSizeLow));
+    add(combine(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime));
+    if (withChange) add(basic.ChangeTime.QuadPart);
+#else
+    struct stat info{};
+    if (::stat(path.c_str(), &info) != 0) return std::nullopt;
+#if defined(__APPLE__)
+    const auto modified = info.st_mtimespec, changed = info.st_ctimespec;
+#else
+    const auto modified = info.st_mtim, changed = info.st_ctim;
+#endif
+    add(info.st_dev);
+    add(info.st_ino);
+    add(info.st_size);
+    add(modified.tv_sec);
+    add(modified.tv_nsec);
+    if (withChange) {
+        add(changed.tv_sec);
+        add(changed.tv_nsec);
+    }
+#endif
+    return out;
 }
 
 #ifdef _WIN32
@@ -114,10 +250,6 @@ bool isBusyCode(const fs::path& target, DWORD code) {
 }
 }  // namespace
 
-bool isFileBusyError(const fs::path& target, unsigned long winError) {
-    return isBusyCode(target, static_cast<DWORD>(winError));
-}
-
 bool retryWhileFileBusy(const fs::path& target, const std::function<bool()>& attempt,
                         unsigned long& winError) {
     const ULONGLONG start = ::GetTickCount64();
@@ -135,16 +267,6 @@ bool retryWhileFileBusy(const fs::path& target, const std::function<bool()>& att
         delay = std::min(delay * 2, kMaxDelayMs);
     }
 }
-
-Error fileBusyError(const fs::path& target, unsigned long winError) {
-    return Error("file.write",
-                 "cannot replace " + displayPath(target) +
-                     ": another program has the file open (Windows error " +
-                     std::to_string(winError) + ")",
-                 displayPath(target),
-                 "close the program using the file (a viewer, sync client, backup or antivirus "
-                 "scan), or wait a moment, then save again; the previous file is unchanged");
-}
 #endif
 
 namespace {
@@ -160,8 +282,6 @@ std::function<bool(const fs::path&, bool)>& durabilityHook() {
 bool durabilityAllowed(const fs::path& path, bool directory) {
     return !durabilityHook() || durabilityHook()(path, directory);
 }
-
-Status writeFile(const fs::path& path, std::span<const std::uint8_t> bytes, bool replace);
 }  // namespace
 
 void setFileSyncHookForTesting(std::function<bool(const fs::path&)> hook) {
@@ -183,7 +303,7 @@ bool syncDescriptor(int fd) {
 #endif
 Error syncError(const fs::path& path, bool directory, const std::string& reason) {
     return Error(directory ? "file.sync_directory" : "file.sync",
-                 "cannot sync " + displayPath(path) + ": " + reason, displayPath(path),
+                 "cannot sync " + pathToUtf8(path) + ": " + reason, pathToUtf8(path),
                  "check free space, permissions and storage health; keep the original media");
 }
 }  // namespace
@@ -233,6 +353,13 @@ Status syncParentDirectories(const fs::path& file) {
     // Resolve the real parent before processing '..': lexical normalization
     // can select another directory when a preceding component is a symlink.
     auto directory = fs::canonical(absolute.parent_path(), ec);
+#ifdef _WIN32
+    // Some virtual drives cannot resolve a path; there is no barrier to lose.
+    if (ec) {
+        directory = absolute.parent_path();
+        ec.clear();
+    }
+#endif
     if (ec) return syncError(file, true, ec.message());
     for (; !directory.empty();) {
         if (!durabilityAllowed(directory, true))
@@ -261,6 +388,174 @@ Status syncParentDirectories(const fs::path& file) {
     return okStatus();
 }
 
+namespace {
+Error writeError(const std::string& what, const std::string& reason) {
+    return Error("file.write", what + ": " + reason, {}, "check free disk space and permissions");
+}
+Error existsError(const fs::path& path) {
+    return Error("file.exists", pathToUtf8(path) + " exists", {}, "choose another name");
+}
+// The new name is there, but not certain to survive a power cut.
+Error uncertainError(const fs::path& target, const std::string& reason) {
+    return Error(
+        "file.sync_published", reason, pathToUtf8(target),
+        "the new file may already exist; keep its media and check storage before retrying");
+}
+
+Status syncPublished(const fs::path& target) {
+#ifdef _WIN32
+    if (!durabilityAllowed(target, false))
+        return uncertainError(target, "cannot sync " + pathToUtf8(target));
+#endif
+    if (auto synced = syncParentDirectories(target); !synced)
+        return uncertainError(target, synced.error().message);
+    return okStatus();
+}
+
+#ifdef _WIN32
+Error renameError(const fs::path& target, const std::string& what, unsigned long code) {
+    if (!isBusyCode(target, code)) return writeError(what, "Windows error " + std::to_string(code));
+    return Error("file.write",
+                 "cannot replace " + pathToUtf8(target) +
+                     ": another program has the file open (Windows error " + std::to_string(code) +
+                     ")",
+                 pathToUtf8(target),
+                 "close the program using the file (a viewer, sync client, backup or antivirus "
+                 "scan), or wait a moment, then save again; the previous file is unchanged");
+}
+
+// One try at the replacing rename, with the reason of a failure in
+// GetLastError(). NTFS takes POSIX semantics: a name others still have open is
+// replaced, so they cannot stop the next writer. FAT, exFAT and many shares
+// know only the plain rename. `flushed`: whether the renamed file is on disk.
+bool replaceOnce(const fs::path& temp, const fs::path& target, bool& flushed) {
+    const auto name = target.native();
+    FILE_RENAME_INFO rename{};
+    constexpr DWORD kReplaceIfExists = 0x1, kPosixSemantics = 0x2;
+    rename.Flags = kReplaceIfExists | kPosixSemantics;
+    rename.FileNameLength = static_cast<DWORD>(name.size() * sizeof(wchar_t));
+    std::vector<std::uint8_t> request(sizeof(rename) + rename.FileNameLength + sizeof(wchar_t));
+    std::memcpy(request.data(), &rename, sizeof(rename));
+    std::memcpy(request.data() + offsetof(FILE_RENAME_INFO, FileName), name.data(),
+                rename.FileNameLength);
+    const HANDLE file = ::CreateFileW(temp.c_str(), GENERIC_WRITE | DELETE,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                      nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    const bool renamed = ::SetFileInformationByHandle(file, FileRenameInfoEx, request.data(),
+                                                      static_cast<DWORD>(request.size())) != 0;
+    const DWORD code = renamed ? ERROR_SUCCESS : ::GetLastError();
+    flushed = renamed && ::FlushFileBuffers(file) != 0;
+    ::CloseHandle(file);
+    if (renamed) return true;
+    if (code != ERROR_INVALID_PARAMETER && code != ERROR_INVALID_FUNCTION &&
+        code != ERROR_NOT_SUPPORTED) {
+        ::SetLastError(code);
+        return false;
+    }
+    flushed = true;  // the write-through rename returns once it is on the disk
+    return ::MoveFileExW(temp.c_str(), target.c_str(),
+                         MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING) != 0;
+}
+#else
+// `temp` takes the free name `target`: 0 or an errno.
+int renameToNew(const fs::path& temp, const fs::path& target) {
+    int done = -1;
+    errno = ENOSYS;
+#if defined(__linux__) && defined(SYS_renameat2)
+    done = static_cast<int>(::syscall(SYS_renameat2, AT_FDCWD, temp.c_str(), AT_FDCWD,
+                                      target.c_str(), 1U /* RENAME_NOREPLACE */));
+#elif defined(__APPLE__)
+    done = ::renamex_np(temp.c_str(), target.c_str(), RENAME_EXCL);
+#endif
+    if (done == 0) return 0;
+    if (errno == EEXIST) return EEXIST;
+    // A hard link refuses a taken name as well.
+    if (::link(temp.c_str(), target.c_str()) == 0) {
+        ::unlink(temp.c_str());
+        return 0;
+    }
+    if (errno == EEXIST) return EEXIST;
+    // exFAT, FAT and many network shares have neither: take the name with an
+    // empty file, then replace that.
+    const int reserved = ::open(target.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    if (reserved < 0) return errno;
+    ::close(reserved);
+    if (::rename(temp.c_str(), target.c_str()) == 0) return 0;
+    const int error = errno;
+    ::unlink(target.c_str());
+    return error;
+}
+#endif
+}  // namespace
+
+Status moveFileNew(const fs::path& from, const fs::path& to) {
+    const std::string what = "cannot move " + pathToUtf8(from) + " to " + pathToUtf8(to);
+#ifdef _WIN32
+    unsigned long code = 0;
+    if (retryWhileFileBusy(
+            to,
+            [&] { return ::MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH) != 0; },
+            code))
+        return {};
+    if (code == ERROR_ALREADY_EXISTS || code == ERROR_FILE_EXISTS) return existsError(to);
+    return renameError(to, what, code);
+#else
+    const int error = renameToNew(from, to);
+    if (error == EEXIST) return existsError(to);
+    if (error) return writeError(what, std::strerror(error));
+    return {};
+#endif
+}
+
+Status publishFile(const fs::path& temp, const fs::path& target) {
+    const std::string what = "cannot move " + pathToUtf8(temp) + " into place";
+#ifdef _WIN32
+    std::error_code ec;
+    const auto destination = fs::absolute(target, ec);
+    if (ec) return writeError(what, ec.message());
+    bool flushed = false;
+    unsigned long code = 0;
+    if (!retryWhileFileBusy(
+            destination, [&] { return replaceOnce(temp, destination, flushed); }, code))
+        return renameError(destination, what, code);
+    if (!flushed) return uncertainError(target, "cannot sync " + pathToUtf8(target));
+#else
+    if (::rename(temp.c_str(), target.c_str()) != 0) return writeError(what, std::strerror(errno));
+#endif
+    return syncPublished(target);
+}
+
+namespace {
+Status writeFile(const fs::path& path, std::span<const std::uint8_t> bytes, bool replace) {
+    std::error_code ec;
+    fs::create_directories(path.has_parent_path() ? path.parent_path() : fs::path("."), ec);
+    fs::path temp = path;
+    temp += "." + uniqueFileTag() + ".tmp";
+    std::FILE* file = openRegular(temp, FileOpen::Create, ec);
+    if (!file)
+        return Error("file.write", "cannot create " + pathToUtf8(temp) + ": " + ec.message(), {},
+                     "check that the directory exists and is writable");
+    std::string failed;
+    errno = 0;
+    if (!bytes.empty() && std::fwrite(bytes.data(), 1, bytes.size(), file) != bytes.size())
+        failed = "cannot write ";
+    else if (!syncAllowed(path) || !syncFileStream(file))
+        failed = "cannot sync ";
+    const int reason = errno ? errno : EIO;
+    if (std::fclose(file) != 0 && failed.empty()) failed = "cannot close ";
+    Status done = okStatus();
+    if (!failed.empty())
+        done = writeError(failed + pathToUtf8(temp), std::strerror(reason));
+    else if (replace)
+        done = publishFile(temp, path);
+    else if (done = moveFileNew(temp, path); done)
+        done = syncPublished(path);
+    if (!done) fs::remove(temp, ec);
+    return done;
+}
+}  // namespace
+
 Status writeFileAtomic(const fs::path& path, std::span<const std::uint8_t> bytes) {
     return writeFile(path, bytes, true);
 }
@@ -268,149 +563,6 @@ Status writeFileAtomic(const fs::path& path, std::span<const std::uint8_t> bytes
 Status writeFileNew(const fs::path& path, std::span<const std::uint8_t> bytes) {
     return writeFile(path, bytes, false);
 }
-
-namespace {
-Status writeFile(const fs::path& path, std::span<const std::uint8_t> bytes, bool replace) {
-    std::error_code ec;
-    const fs::path dir = path.has_parent_path() ? path.parent_path() : fs::path(".");
-    fs::create_directories(dir, ec);
-    // A unique temporary name per writer (pid + counter), created exclusively,
-    // so concurrent writers of the same target never share a temp file.
-    static std::atomic<std::uint64_t> counter{0};
-#ifdef _WIN32
-    fs::path tmp = path;
-    tmp += "." + std::to_string(::GetCurrentProcessId()) + "." +
-           std::to_string(counter.fetch_add(1)) + ".tmp";
-    bool published = false;
-    auto error = [&](const std::string& what, DWORD code) {
-        if (!published) fs::remove(tmp, ec);
-        return Error(published ? "file.sync_published" : "file.write",
-                     what + " " + displayPath(path) + ": Windows error " + std::to_string(code), {},
-                     published ? "the new file may already exist; check storage before retrying"
-                               : "check free disk space and permissions");
-    };
-    const auto destination = fs::absolute(path, ec).native();
-    if (ec) {
-        fs::remove(tmp, ec);
-        return Error("file.write", "cannot resolve the destination path", {}, "check the path");
-    }
-    // Rename the open file with POSIX replacement semantics (Windows 10+).
-    // Concurrent writers may still hold the file they just published; they
-    // must not prevent the next writer from atomically replacing that name.
-    FILE_RENAME_INFO rename{};
-    constexpr DWORD kReplaceIfExists = 0x1, kPosixSemantics = 0x2;
-    rename.Flags = replace ? kReplaceIfExists | kPosixSemantics : kPosixSemantics;
-    rename.FileNameLength = static_cast<DWORD>(destination.size() * sizeof(wchar_t));
-    std::vector<std::uint8_t> renameBytes(sizeof(rename) + rename.FileNameLength + sizeof(wchar_t));
-    std::memcpy(renameBytes.data(), &rename, sizeof(rename));
-    std::memcpy(renameBytes.data() + offsetof(FILE_RENAME_INFO, FileName), destination.data(),
-                rename.FileNameLength);
-    const HANDLE file =
-        ::CreateFileW(tmp.c_str(), GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE,
-                      nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE)
-        return Error("file.write",
-                     "cannot create " + displayPath(tmp) + ": Windows error " +
-                         std::to_string(::GetLastError()),
-                     {}, "check that the directory exists and is writable");
-    std::size_t off = 0;
-    while (off < bytes.size()) {
-        DWORD written = 0;
-        const DWORD count = static_cast<DWORD>(std::min<std::size_t>(bytes.size() - off, 1 << 20));
-        if (!::WriteFile(file, bytes.data() + off, count, &written, nullptr) || written == 0) {
-            const DWORD code = ::GetLastError();
-            ::CloseHandle(file);
-            return error("cannot write", code);
-        }
-        off += written;
-    }
-    if (!syncAllowed(path) || !::FlushFileBuffers(file)) {
-        const DWORD code = ::GetLastError();
-        ::CloseHandle(file);
-        return error("cannot sync", code);
-    }
-    unsigned long renameError = 0;
-    if (!retryWhileFileBusy(
-            path,
-            [&] {
-                return ::SetFileInformationByHandle(file, FileRenameInfoEx, renameBytes.data(),
-                                                    static_cast<DWORD>(renameBytes.size())) != 0;
-            },
-            renameError)) {
-        ::CloseHandle(file);
-        if (!replace && (renameError == ERROR_ALREADY_EXISTS || renameError == ERROR_FILE_EXISTS)) {
-            fs::remove(tmp, ec);
-            return Error("file.exists", displayPath(path) + " exists", {}, "choose another name");
-        }
-        if (isFileBusyError(path, renameError)) {
-            fs::remove(tmp, ec);
-            return fileBusyError(path, renameError);
-        }
-        return error("cannot rename temporary file into place", renameError);
-    }
-    published = true;
-    const bool allowed = durabilityAllowed(path, false);
-    if (!allowed || !::FlushFileBuffers(file)) {
-        const DWORD code = allowed ? ::GetLastError() : ERROR_WRITE_FAULT;
-        ::CloseHandle(file);
-        return error("cannot sync renamed file", code);
-    }
-    if (!::CloseHandle(file)) return error("cannot close", ::GetLastError());
-#else
-    const fs::path tmp = path.string() + "." + std::to_string(::getpid()) + "." +
-                         std::to_string(counter.fetch_add(1)) + ".tmp";
-    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
-    if (fd < 0)
-        return Error("file.write",
-                     "cannot create " + displayPath(tmp) + ": " + std::strerror(errno), {},
-                     "check that the directory exists and is writable");
-    auto fail = [&](const std::string& what) {
-        const std::string reason = std::strerror(errno);
-        ::close(fd);
-        fs::remove(tmp, ec);
-        return Error("file.write", what + " " + displayPath(tmp) + ": " + reason, {},
-                     "check free disk space and permissions");
-    };
-    std::size_t off = 0;
-    while (off < bytes.size()) {
-        const ssize_t n = ::write(fd, bytes.data() + off, bytes.size() - off);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) return fail("cannot write");
-        off += static_cast<std::size_t>(n);
-    }
-    // Durability: the data reaches the disk before the rename makes it visible.
-    if (!syncAllowed(path)) {
-        errno = EIO;
-        return fail("cannot sync");
-    }
-    if (::fsync(fd) != 0) return fail("cannot sync");
-    if (::close(fd) != 0) {
-        fs::remove(tmp, ec);
-        return Error("file.write", "cannot close " + displayPath(tmp));
-    }
-    if (replace) {
-        if (::rename(tmp.c_str(), path.c_str()) != 0) {
-            const std::string reason = std::strerror(errno);
-            fs::remove(tmp, ec);
-            return Error("file.write",
-                         "cannot move " + displayPath(tmp) + " into place: " + reason);
-        }
-    } else {
-        if (auto moved = moveFileNew(tmp, path); !moved) {
-            fs::remove(tmp, ec);
-            return moved;
-        }
-    }
-    // Publication already happened. Distinguish an uncertain checkpoint from
-    // a failure before publication, so callers retain any referenced media.
-    if (auto synced = syncParentDirectories(path); !synced)
-        return Error(
-            "file.sync_published", synced.error().message, displayPath(path),
-            "the new file may already exist; keep its media and check storage before retrying");
-#endif
-    return okStatus();
-}
-}  // namespace
 
 Status writeFileAtomic(const fs::path& path, std::string_view text) {
     return writeFileAtomic(
@@ -429,49 +581,6 @@ int decodeChar(char c) {
     return -1;
 }
 }  // namespace
-
-Status moveFileNew(const fs::path& from, const fs::path& to) {
-    const auto exists = [&] {
-        return Error("file.exists", displayPath(to) + " exists", {}, "choose another name");
-    };
-#ifdef _WIN32
-    unsigned long code = 0;
-    if (retryWhileFileBusy(
-            to,
-            [&] { return ::MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH) != 0; },
-            code))
-        return {};
-    if (code == ERROR_ALREADY_EXISTS || code == ERROR_FILE_EXISTS) return exists();
-    if (isFileBusyError(to, code)) return fileBusyError(to, code);
-    const std::string reason = "Windows error " + std::to_string(code);
-#else
-    int moved = -1;
-    errno = ENOSYS;
-#if defined(__linux__) && defined(SYS_renameat2)
-    moved = static_cast<int>(::syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(),
-                                       1U /* RENAME_NOREPLACE */));
-#elif defined(__APPLE__)
-    moved = ::renamex_np(from.c_str(), to.c_str(), RENAME_EXCL);
-#endif
-    // Where there is no such rename, a hard link refuses a name in use as well.
-    if (moved != 0 && errno != EEXIST) {
-        moved = ::link(from.c_str(), to.c_str());
-        if (moved == 0) ::unlink(from.c_str());
-    }
-    // Some volumes (exFAT, network shares) have neither.
-    if (moved != 0 && errno != EEXIST && errno != ENOENT) {
-        std::error_code ec;
-        if (fs::exists(fs::symlink_status(to, ec))) return exists();
-        moved = ::rename(from.c_str(), to.c_str());
-    }
-    if (moved == 0) return {};
-    if (errno == EEXIST) return exists();
-    const std::string reason = std::strerror(errno);
-#endif
-    return Error("file.write",
-                 "cannot move " + displayPath(from) + " to " + displayPath(to) + ": " + reason, {},
-                 "check free disk space and permissions");
-}
 
 std::vector<std::filesystem::directory_entry> listFolder(const std::filesystem::path& folder,
                                                          std::error_code& ec) {

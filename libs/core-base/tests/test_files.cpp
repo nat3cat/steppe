@@ -439,3 +439,96 @@ TEST_CASE("a finished file takes a free name only") {
     CHECK(supple::moveFileNew(dir / "none", dir / "b").error().code == "file.write");
     std::filesystem::remove_all(dir);
 }
+
+TEST_CASE("a finished file replaces another only through publishFile") {
+    const fs::path dir =
+        fs::temp_directory_path() /
+        fs::path(u8"supple-publish-音-" + fs::path(std::to_string(getpid())).u8string());
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const fs::path temp = dir / "render.tmp", target = dir / "render.wav";
+    std::ofstream(target, std::ios::binary) << "first";
+    std::ofstream(temp, std::ios::binary) << "second";
+    REQUIRE(publishFile(temp, target));
+    CHECK_FALSE(fs::exists(temp));
+    CHECK(*readTextFile(target) == "second");
+
+    const auto missing = publishFile(temp, target);
+    REQUIRE_FALSE(missing);
+    CHECK(missing.error().code == "file.write");
+    CHECK(*readTextFile(target) == "second");
+    fs::remove_all(dir);
+}
+
+TEST_CASE("openRegular creates, appends and refuses links, folders and taken names") {
+    const fs::path dir = fs::temp_directory_path() / ("supple-open-" + std::to_string(getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const fs::path file = dir / "a.bin", link = dir / "link.bin";
+    std::error_code error;
+    std::FILE* made = openRegular(file, FileOpen::Create, error);
+    REQUIRE(made);
+    CHECK_FALSE(error);
+    CHECK(std::fwrite("abcd", 1, 4, made) == 4);
+    CHECK(std::fclose(made) == 0);
+    CHECK_FALSE(openRegular(file, FileOpen::Create, error));
+    CHECK(error == std::errc::file_exists);
+    CHECK_FALSE(openRegular(file, FileOpen::Append, error));
+    CHECK(error == std::errc::file_exists);
+
+    std::FILE* update = openRegular(file, FileOpen::Update, error);
+    REQUIRE(update);
+    CHECK(std::fwrite("X", 1, 1, update) == 1);
+    CHECK(std::fclose(update) == 0);
+    CHECK(*readTextFile(file) == "Xbcd");
+
+    std::FILE* journal = openRegular(dir / "journal", FileOpen::Append, error);
+    REQUIRE(journal);
+    CHECK(std::fputs("one", journal) >= 0);
+    std::fseek(journal, 0, SEEK_SET);
+    CHECK(std::fputs("two", journal) >= 0);
+    CHECK(std::fclose(journal) == 0);
+    CHECK(*readTextFile(dir / "journal") == "onetwo");
+
+    CHECK_FALSE(openRegular(dir, FileOpen::Read, error));
+    CHECK(error);
+    CHECK_FALSE(openRegular(dir / "missing", FileOpen::Read, error));
+    CHECK(error == std::errc::no_such_file_or_directory);
+    fs::create_symlink(file, link, error);
+    if (!error) {
+        CHECK_FALSE(openRegular(link, FileOpen::Read, error));
+        CHECK(error);
+        CHECK(readRegularFile(link, 100)->size() == 4);
+    }
+    const auto folder = readRegularFile(dir, 100);
+    REQUIRE_FALSE(folder);
+    CHECK(folder.error().code == "file.not_regular");
+    const auto large = readRegularFile(file, 3);
+    REQUIRE_FALSE(large);
+    CHECK(large.error().code == "file.too_large");
+    fs::remove_all(dir);
+}
+
+TEST_CASE("a file's identity follows links and changes with its contents") {
+    const fs::path dir = fs::temp_directory_path() / ("supple-id-" + std::to_string(getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const fs::path a = dir / "a", b = dir / "b";
+    std::ofstream(a) << "same";
+    std::ofstream(b) << "same";
+    const auto first = fileIdentity(a, true);
+    REQUIRE(first);
+    CHECK(fileIdentity(a, true) == first);
+    CHECK(fileIdentity(b, true) != first);
+    CHECK_FALSE(fileIdentity(dir / "missing"));
+    std::ofstream(a) << "longer";
+    CHECK(fileIdentity(a) != fileIdentity(b));
+    CHECK(fileIdentity(a, true) != first);
+    fs::remove_all(dir);
+}
+
+TEST_CASE("file tags never repeat") {
+    const auto first = uniqueFileTag(), second = uniqueFileTag();
+    CHECK(first != second);
+    CHECK(first.starts_with(std::to_string(getpid()) + "-"));
+}

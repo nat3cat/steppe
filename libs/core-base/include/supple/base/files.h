@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
-// Small whole-file helpers (main/I-O threads only).
+// File operations, with every platform's differences in one place (main and
+// I/O threads only).
 #pragma once
 
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -22,6 +24,28 @@ Result<std::vector<std::uint8_t>> readFile(const std::filesystem::path& path,
                                            std::size_t maxBytes = std::size_t(1) << 30);
 Result<std::string> readTextFile(const std::filesystem::path& path,
                                  std::size_t maxBytes = std::size_t(1) << 30);
+// readFile for a folder other programs write to: only a regular file (or a
+// link to one) is read, and a named pipe or device put in its place, even
+// after the first check, is refused without waiting on it.
+// "file.not_regular", else as readFile.
+Result<std::vector<std::uint8_t>> readRegularFile(const std::filesystem::path& path,
+                                                  std::size_t maxBytes);
+
+// Create and Append make a new file and refuse a taken name.
+enum class FileOpen : std::uint8_t { Read, Update, Create, Append };
+// Opens a regular file as a binary stream, never through a link and never
+// waiting on a pipe or device. Null on failure, with the reason in `error`.
+std::FILE* openRegular(const std::filesystem::path& path, FileOpen how, std::error_code& error);
+
+// "<process id>-<n>", new on every call: names a temporary or staged file
+// that no other call and no other running process names.
+std::string uniqueFileTag();
+
+// Which file this is and the state it is in, to tell a changed or replaced
+// file from the one read before; follows links. `withChange` also notices a
+// change that kept size and modification time. None when it cannot be read.
+// Not for storage: another start may name the same file differently.
+std::optional<std::string> fileIdentity(const std::filesystem::path& path, bool withChange = false);
 
 // Non-RT durable checkpoints. The stream helper flushes buffered bytes first.
 bool syncFileStream(std::FILE* stream);
@@ -44,16 +68,19 @@ Status syncParentDirectories(const std::filesystem::path& file);
 Status writeFileAtomic(const std::filesystem::path& path, std::span<const std::uint8_t> bytes);
 Status writeFileAtomic(const std::filesystem::path& path, std::string_view text);
 
-// As writeFileAtomic, but never replaces: the synced temporary file is
-// published under `path` only if nothing is there, atomically (renameat2
-// RENAME_NOREPLACE or link() on Linux, renamex_np RENAME_EXCL or link() on
-// macOS, a rename without replace on Windows). "file.exists" when `path` is
-// taken, at any moment up to the publication; nothing is written then.
+// As writeFileAtomic, but never replaces: "file.exists" when `path` is taken,
+// at any moment up to the publication; nothing is written then.
 Status writeFileNew(const std::filesystem::path& path, std::span<const std::uint8_t> bytes);
 
-// Gives a finished file its name, in the same volume, unless something has that
-// name already: "file.exists", decided in one step wherever the file system can.
+// Gives a finished file its name, in the same volume, unless something has
+// that name already: "file.exists", decided in one step wherever the system can.
+// Does not sync the directory (syncParentDirectories).
 Status moveFileNew(const std::filesystem::path& from, const std::filesystem::path& to);
+
+// The publication step of writeFileAtomic, for a file written by other means:
+// `temp`, complete, synced and in the target's folder, replaces `target` and the
+// directory is synced. After "file.write" the caller still has `temp` to remove.
+Status publishFile(const std::filesystem::path& temp, const std::filesystem::path& target);
 
 // Tests only: called with the destination before each atomic write syncs its
 // data; returning false fails that write as a failed sync would. An empty
@@ -75,12 +102,6 @@ void setDurabilityHookForTesting(std::function<bool(const std::filesystem::path&
 // error. Non-RT threads only: it sleeps.
 bool retryWhileFileBusy(const std::filesystem::path& target, const std::function<bool()>& attempt,
                         unsigned long& winError);
-// Whether `winError` (after retryWhileFileBusy gave up) means another program
-// holds the file; `target` is the destination that was being replaced.
-bool isFileBusyError(const std::filesystem::path& target, unsigned long winError);
-// The structured "file.write" error for a replace that stayed blocked: it says
-// another program has the file open and what to do about it.
-Error fileBusyError(const std::filesystem::path& target, unsigned long winError);
 #endif
 
 // A folder's entries by name. Never throws, as a range-for over a

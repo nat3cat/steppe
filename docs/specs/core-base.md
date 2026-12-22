@@ -36,7 +36,8 @@ thread, which signals the native event the main loop waits on: an eventfd, a pip
 ## Files that survive
 
 `writeFileAtomic` writes a temporary file, syncs it and renames it. A reader sees the old file or the new one.
-`writeFileNew` does the same and never replaces anything.
+`writeFileNew` does the same and never replaces anything. `publishFile` and `moveFileNew` are those last steps for
+a file something else wrote.
 
 - An error `file.write` means that nothing changed. **`file.sync_published` means that the new file may be there**, so
   the caller must keep everything it refers to.
@@ -44,6 +45,9 @@ thread, which signals the native event the main loop waits on: an eventfd, a pip
   new name can be lost in a power cut there. We say so rather than promise it.
 - On Windows a scanner or a sync client often holds a new file open. Replacing it is tried for about a second and
   then fails with an error that says who to blame.
+- exFAT, FAT and many network shares can neither rename without replacing nor link. There the name is taken with an
+  empty file first, so a crash at that moment leaves an empty file, but nothing is ever replaced.
+- `openRegular` and `readRegularFile` never wait on a pipe or a device that someone put in a file's place.
 
 ## Where files go
 

@@ -883,6 +883,7 @@ TEST_CASE("each render.* command declares every code its sources answer") {
         "freeze.tail_pending",  // track.freeze
         "file.exists",          // files.cpp's create-exclusive, which no render.* uses
         "base64.invalid",       // files.cpp's base64 decoder, likewise
+        "file.not_regular",     // files.cpp's readRegularFile, only for recovery
         "audio.range",          // negative firstFrame in readAudioHead, never the full-file reader
         "fx.state",             // InstancePool::currentState, only for capturing live edits
         "engine.media_supply",  // MediaCache::supply, only the private music.preview cache
@@ -919,7 +920,7 @@ TEST_CASE("each render.* command declares every code its sources answer") {
     for (const auto& [c, file] :
          codesIn({"host/engine/src/render_settings.cpp", "libs/core-base/src/files.cpp",
                   "libs/core-json/src/parse.cpp"})) {
-        if (c == "file.exists" || c == "base64.invalid") continue;
+        if (c == "file.exists" || c == "base64.invalid" || c == "file.not_regular") continue;
         bool any = false;
         for (const char* name : {"render.preset.list", "render.preset.save", "render.preset.load",
                                  "render.preset.delete", "render.settings"})
