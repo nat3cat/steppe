@@ -624,6 +624,34 @@ int fakeListener(const std::filesystem::path& path, int backlog) {
     return listener;
 }
 
+TEST_CASE("a refusal the server could not attribute is the call's own error") {
+    auto path = testSocket("null-id");
+    int listener = fakeListener(path, 1);
+    REQUIRE(listener >= 0);
+    std::thread fake([&] {
+        int peer = ::accept(listener, nullptr, nullptr);
+        if (peer < 0) return;
+        std::string pending;
+        if (readLine(peer, pending) &&
+            sendAll(peer, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n") &&
+            readLine(peer, pending))
+            (void)sendAll(peer,
+                          "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":"
+                          "\"Message too large\",\"data\":{\"code\":\"rpc.message_size\","
+                          "\"message\":\"message exceeds 16 MiB\"}}}\n");
+        (void)peerClosed(peer);
+        ::close(peer);
+    });
+    rpc::Client client;
+    CHECK(client.connect(path, "null-id-client"));
+    auto refused = client.call("counter.add", parse(R"({"value":1})"));
+    client.close();
+    fake.join();
+    ::close(listener);
+    std::filesystem::remove(path);
+    CHECK(requireError(refused).code == "rpc.message_size");
+}
+
 TEST_CASE("a server that stops reading ends a call's write at its timeout") {
     auto path = testSocket("stalled");
     int listener = fakeListener(path, 4);

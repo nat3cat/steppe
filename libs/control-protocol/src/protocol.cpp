@@ -81,7 +81,9 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
     struct Peer {
         std::atomic<net::Socket> fd = net::invalid;
         std::thread thread;
+        net::Wake wake;  // output was queued, room returned or the server stops
         std::mutex outputMutex;
+        bool paused = false;  // the I/O thread reads no more until room returns
         std::deque<std::string> output;
         std::size_t outputBytes = 0;
         std::size_t pendingRequests = 0;
@@ -122,6 +124,7 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
             --peer->pendingRequests;
             peer->pendingBytes -= frame.size();
             peerReleased = true;
+            if (peer->paused) peer->wake.notify();
         }
         ~Admission() {
             begin();
@@ -136,6 +139,7 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
     net::Identity socketIdentity;
     std::unique_ptr<net::EndpointLock> ownership;  // held from start() until stop()
     std::thread acceptThread;
+    net::Wake acceptWake;  // the server stops
     std::mutex peersMutex;
     std::vector<std::shared_ptr<Peer>> peers;
     std::map<std::string, std::uint64_t> topicSequence;
@@ -204,6 +208,7 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
                                           "/id", "use a shorter request ID")));
         peer->outputBytes += message.size();
         peer->output.push_back(std::move(message));
+        if (peer->output.size() == 1) peer->wake.notify();
     }
     void dropNotice(const std::shared_ptr<Peer>& peer) {
         std::lock_guard lock(peer->outputMutex);
@@ -418,10 +423,13 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
                 if (!closing && input.empty() && peer->hasRoom(1)) events |= POLLIN;
                 if (!sending.empty() || !peer->output.empty()) events |= POLLOUT;
                 if (closing && !events) break;
+                peer->paused = !(events & POLLIN);
             }
-            net::PollFd pfd{peer->fd, events, 0};
-            int ready = net::poll(&pfd, 1, 25);
+            net::PollFd fds[]{{peer->fd, events, 0}, {peer->wake.fd(), POLLIN, 0}};
+            const auto& pfd = fds[0];
+            const int ready = net::poll(fds, 2, -1);
             if (ready < 0 && errno == EINTR) continue;
+            if (fds[1].revents) peer->wake.drain();
             if (ready < 0 || (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))) break;
             if (pfd.revents & POLLIN) {
                 auto count = net::recv(peer->fd, bytes, sizeof(bytes));
@@ -458,13 +466,15 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
     }
     void acceptLoop() {
         while (running) {
-            net::PollFd pfd{listener, POLLIN, 0};
-            int ready = net::poll(&pfd, 1, 50);
-            if (ready < 0 && errno == EINTR) continue;
-            if (ready <= 0) continue;
-            if (!(pfd.revents & POLLIN)) continue;
+            net::PollFd fds[]{{listener, POLLIN, 0}, {acceptWake.fd(), POLLIN, 0}};
+            if (net::poll(fds, 2, -1) <= 0 || !(fds[0].revents & POLLIN)) continue;
             auto fd = net::accept(listener);
-            if (fd == net::invalid) continue;
+            if (fd == net::invalid) {
+                // Out of descriptors, the connection stays pending: do not spin on it.
+                if (errno != EINTR && errno != EAGAIN && errno != ECONNABORTED)
+                    net::poll(&fds[1], 1, 50);
+                continue;
+            }
             std::vector<std::shared_ptr<Peer>> retired;
             {
                 std::lock_guard lock(peersMutex);
@@ -480,6 +490,10 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
             for (auto& old : retired)
                 if (old->thread.joinable()) old->thread.join();
             auto peer = std::make_shared<Peer>();
+            if (peer->wake.fd() == net::invalid) {
+                net::close(fd);
+                continue;
+            }
             peer->fd = fd;
             {
                 std::lock_guard lock(peersMutex);
@@ -494,6 +508,7 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
     }
     Status start(const std::filesystem::path& requested) {
         if (running) return Error("rpc.running", "server is already running");
+        if (acceptWake.fd() == net::invalid) return Error("rpc.socket", "no wake descriptor");
         std::error_code ec;
         auto path = std::filesystem::absolute(requested, ec);
         if (ec) return Error("rpc.path", ec.message(), requested.string());
@@ -586,9 +601,10 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
     }
     void stop() {
         if (!running.exchange(false)) return;
-        // The accept and peer loops poll with short timeouts. Join before
-        // closing descriptors so neither loop observes a reused fd.
+        // Join before closing descriptors so neither loop observes a reused fd.
+        acceptWake.notify();
         if (acceptThread.joinable()) acceptThread.join();
+        acceptWake.drain();
         net::close(listener);
         listener = net::invalid;
         std::vector<std::shared_ptr<Peer>> copy;
@@ -597,6 +613,7 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
             copy = peers;
             peers.clear();
         }
+        for (auto& peer : copy) peer->wake.notify();
         for (auto& peer : copy)
             if (peer->thread.joinable()) peer->thread.join();
         net::Identity current{};
@@ -821,12 +838,16 @@ Result<json::Value> Client::exchange(std::string_view method, const json::Value&
             if (!parsed) return fail(parsed.error());
             auto* responseId = parsed->isObject() ? parsed->find("id") : nullptr;
             if (!responseId) continue;  // subscribed event
+            const auto* error = parsed->find("error");
+            const auto refusal = [&] {
+                const auto* data = error->find("data");
+                return data ? errorFromJson(*data) : Error("rpc.remote", "remote command failed");
+            };
+            // The server could not read the request's id: the refusal is this call's.
+            if (error && responseId->isNull()) return fail(refusal());
             if (!responseId->isInt() || responseId->asInt() != static_cast<std::int64_t>(id))
                 return fail(Error("rpc.id", "unexpected response id"));
-            if (auto* error = parsed->find("error")) {
-                auto* data = error->find("data");
-                return data ? errorFromJson(*data) : Error("rpc.remote", "remote command failed");
-            }
+            if (error) return refusal();
             auto* result = parsed->find("result");
             if (!result) return fail(Error("rpc.response", "missing result"));
             return Result<json::Value>(*result);

@@ -6,6 +6,7 @@
 #include <climits>
 #include <cstdint>
 #include <filesystem>
+#include <string>
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -24,6 +25,8 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
+
+#include "supple/base/waitable.h"
 #endif
 
 namespace supple::rpc::net {
@@ -151,6 +154,41 @@ inline int bind(Socket fd, const sockaddr_un& address) {
                                                                                          : failed();
 }
 inline int listen(Socket fd) { return ::listen(fd, 16) == 0 ? 0 : failed(); }
+// Ends another thread's poll(). WSAPoll takes only sockets, so this is a
+// loopback datagram socket connected to itself.
+class Wake {
+  public:
+    Wake() {
+        if (!initialized()) return;
+        fd_ = WSASocketW(AF_INET, SOCK_DGRAM, IPPROTO_UDP, nullptr, 0, WSA_FLAG_NO_HANDLE_INHERIT);
+        if (fd_ == invalid) return;
+        sockaddr_in self{};
+        self.sin_family = AF_INET;
+        self.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        auto* address = reinterpret_cast<sockaddr*>(&self);
+        int size = sizeof(self);
+        if (::bind(fd_, address, size) != 0 || ::getsockname(fd_, address, &size) != 0 ||
+            ::connect(fd_, address, size) != 0 || nonblocking(fd_) != 0) {
+            net::close(fd_);
+            fd_ = invalid;
+        }
+    }
+    ~Wake() {
+        if (fd_ != invalid) net::close(fd_);
+    }
+    Wake(const Wake&) = delete;
+    Wake& operator=(const Wake&) = delete;
+    Socket fd() const { return fd_; }
+    void notify() const { ::send(fd_, "w", 1, 0); }
+    void drain() const {
+        char bytes[64];
+        while (::recv(fd_, bytes, sizeof(bytes), 0) > 0) {
+        }
+    }
+
+  private:
+    Socket fd_ = invalid;
+};
 #else
 using Socket = int;
 using PollFd = pollfd;
@@ -222,5 +260,15 @@ inline int bind(Socket fd, const sockaddr_un& address) {
     return ::bind(fd, reinterpret_cast<const sockaddr*>(&address), sizeof(address));
 }
 inline int listen(Socket fd) { return ::listen(fd, 16); }
+// Ends another thread's poll().
+class Wake {
+  public:
+    Socket fd() const { return event_.waitable().fd(); }
+    void notify() const { event_.notify(); }
+    void drain() { event_.drain(); }
+
+  private:
+    WakeEvent event_;
+};
 #endif
 }  // namespace supple::rpc::net
