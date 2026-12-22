@@ -34,7 +34,6 @@ enum class StemTap { PostFader, PreFader, PreFx };
 enum class IfExists { Overwrite, Number, Skip, Error };
 
 inline constexpr int kChannelsPerTrack = 0;  // channels: "track"
-inline constexpr std::size_t kMaxOutputs = 4;
 
 struct Mp3 {
     std::optional<Mp3Mode> mode;
@@ -138,7 +137,6 @@ schema::Schema<Settings> settingsSchema();
 schema::Schema<Output> outputSchema();
 schema::Schema<Normalize> normalizeSchema();
 schema::Schema<Stems> stemsSchema();
-schema::Schema<Pattern> patternSchema();
 schema::Schema<Format> formatSchema();  // wav | aiff | flac | mp3 | vorbis
 std::string_view formatName(Format format);
 std::string_view extension(Format format);  // ".wav", ".aif", ".flac", ".mp3", ".ogg"
@@ -148,7 +146,5 @@ std::string_view extension(Format format);  // ".wav", ".aif", ".flac", ".mp3", 
 Status migrateLegacy(json::Value& render, const std::string& path = "");
 // The canonical JSON of the settings (members absent when unset).
 json::Value toJson(const Settings& settings);
-// The MP3 constant bit rates LAME accepts (kbps).
-std::span<const std::int64_t> mp3Bitrates();
 
 }  // namespace supple::model::render

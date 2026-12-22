@@ -91,7 +91,7 @@ Schema<Mp3> mp3Schema() {
         .build();
 }
 
-Schema<Pattern> patternSchemaImpl() {
+Schema<Pattern> patternSchema() {
     auto perSource = schema::object<Pattern>("pattern per source")
                          .field("mix", &Pattern::mix)
                          .field("stems", &Pattern::stems)
@@ -157,7 +157,6 @@ Status typeError(const std::string& path, std::string expected) {
 }  // namespace
 
 std::span<const std::string_view> fieldNames() { return kFields; }
-std::span<const std::int64_t> mp3Bitrates() { return kMp3Bitrates; }
 
 std::string_view formatName(Format format) {
     switch (format) {
@@ -260,8 +259,6 @@ Schema<Stems> stemsSchema() {
         .build();
 }
 
-Schema<Pattern> patternSchema() { return patternSchemaImpl(); }
-
 Schema<Settings> settingsSchema() {
     static const Schema<Settings> s = [] {
         return schema::object<Settings>("render settings")
@@ -285,14 +282,14 @@ Schema<Settings> settingsSchema() {
             .field("end_beat", &Settings::endBeat, schema::number().exclusiveMin(0).max(1e9))
             .field("tail_s", &Settings::tailS,
                    schema::number().range(0, 600).doc("Seconds rendered past the end"))
-            .field("pattern", &Settings::pattern, patternSchemaImpl())
+            .field("pattern", &Settings::pattern, patternSchema())
             .field("sample_rate", &Settings::sampleRate,
                    schema::integer().range(8000, 384000).doc("Default: the project rate"))
             .field("channels", &Settings::channels, channelsSchema())
             .field("outputs", &Settings::outputs,
                    schema::arrayOf(outputSchema())
                        .minItems(1)
-                       .maxItems(kMaxOutputs)
+                       .maxItems(4)
                        .doc("1-4 encodings of the same audio [[{format: wav, bit_depth: 32}]]"))
             .field("normalize", &Settings::normalize, normalizeSchema())
             .field("limit_true_peak_db", &Settings::limitTruePeakDb,

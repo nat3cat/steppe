@@ -13,6 +13,13 @@
 namespace supple::model {
 namespace {
 
+// The bounds a take's context keeps to, so no reader can be sent round a loop that does not end:
+// a context_period is on the 1/960 grid and at least one grid step, a context_phase
+// within a billion beats, and contextOver walks at most kMaxContextRepeats repeats.
+constexpr double kMinContextPeriod = 1.0 / 960.0;
+constexpr double kMaxContextPhase = 1e9;
+constexpr long kMaxContextRepeats = 1 << 20;
+
 const ContextPoint* held(std::span<const ContextPoint> points, ContextType type, double beat) {
     const double limit = beat + kPlaceSlack;
     const ContextPoint* last = nullptr;
