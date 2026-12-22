@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -60,10 +61,11 @@ struct Session {
     std::vector<std::function<void()>> posted;
     std::mutex m;
 
-    bool build(int trackCount) {
+    // `name` keeps two songs of a program apart on disk.
+    bool build(int trackCount, const std::string& name = {}) {
         dir = std::filesystem::temp_directory_path() /
               ("supple-arrange-test-" + std::to_string(testProcessId()) + "-" +
-               std::to_string(trackCount));
+               std::to_string(trackCount) + name);
         std::error_code ec;
         std::filesystem::remove_all(dir, ec);
         std::filesystem::create_directories(dir, ec);

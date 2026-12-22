@@ -229,6 +229,14 @@ TEST_CASE("an old arrange sidecar clamps tiny heights and keeps the TCP top line
 
 namespace {
 
+// These tests edit their song, so it is not the one that pictures are taken of.
+Session& panelSong() {
+    static Session s;
+    static const bool once = s.build(6, "-panel");
+    (void)once;
+    return s;
+}
+
 // A press on a row's own ground, between its mix and connections lines: at
 // the default height a row's centre is on its fader.
 void pressRow(ui::Root& root, ui::Node* row, int clicks = 1, unsigned mods = 0) {
@@ -248,7 +256,7 @@ double trackDb(Session& s, const char* id) {
 TEST_CASE("the TCP renames a strip in place through the bus") {
     Gl& g = gl();
     if (!g.ok) return;
-    Session& s = session6();
+    Session& s = panelSong();
     if (!s.app) return;
     ui::Root root(*g.window, g.fonts, ui::Theme::dark());
     TcpHarness tcp;
@@ -292,7 +300,7 @@ TEST_CASE("the TCP renames a strip in place through the bus") {
 TEST_CASE("the TCP toggles mute, solo, arm and monitor on the strip") {
     Gl& g = gl();
     if (!g.ok) return;
-    Session& s = session6();
+    Session& s = panelSong();
     if (!s.app) return;
     ui::Root root(*g.window, g.fonts, ui::Theme::dark());
     TcpHarness tcp;
@@ -376,7 +384,7 @@ TEST_CASE("the TCP toggles mute, solo, arm and monitor on the strip") {
 TEST_CASE("a fader drag is one undo step and lands on the moved value") {
     Gl& g = gl();
     if (!g.ok) return;
-    Session& s = session6();
+    Session& s = panelSong();
     if (!s.app) return;
     ui::Root root(*g.window, g.fonts, ui::Theme::dark());
     TcpHarness tcp;
@@ -420,7 +428,7 @@ TEST_CASE("a fader drag is one undo step and lands on the moved value") {
 TEST_CASE("a pan drag is one undo step") {
     Gl& g = gl();
     if (!g.ok) return;
-    Session& s = session6();
+    Session& s = panelSong();
     if (!s.app) return;
     ui::Root root(*g.window, g.fonts, ui::Theme::dark());
     TcpHarness tcp;
@@ -446,7 +454,7 @@ TEST_CASE("a pan drag is one undo step") {
 TEST_CASE("TCP selection follows click, Ctrl+click and Shift+click") {
     Gl& g = gl();
     if (!g.ok) return;
-    Session& s = session6();
+    Session& s = panelSong();
     if (!s.app) return;
     ui::Root root(*g.window, g.fonts, ui::Theme::dark());
     TcpHarness tcp;
@@ -547,7 +555,7 @@ TEST_CASE("a TCP row's meter stands at its right edge, clear of the controls") {
 TEST_CASE("golden: the TCP with one strip of each type") {
     Gl& g = gl();
     if (!g.ok) return;
-    Session& s = session6();
+    Session& s = panelSong();
     if (!s.app) return;
     const cmd::Origin test{cmd::Origin::Type::Test, "gui-test", {}};
     auto run = [&](const char* command, json::Value args) {
@@ -595,7 +603,7 @@ TEST_CASE("golden: the TCP with one strip of each type") {
 TEST_CASE("the TCP header's Add track offers exactly Channel, Buss and Master, below it") {
     Gl& g = gl();
     if (!g.ok) return;
-    Session& s = session6();
+    Session& s = panelSong();
     if (!s.app) return;
     ui::Root root(*g.window, g.fonts, ui::Theme::dark());
     TcpHarness tcp;
@@ -630,7 +638,7 @@ TEST_CASE("the TCP header's Add track offers exactly Channel, Buss and Master, b
 TEST_CASE("the TCP header holds Add track over the Mixer, Racks, Chords and Clips toggles") {
     Gl& g = gl();
     if (!g.ok) return;
-    Session& s = session6();
+    Session& s = panelSong();
     if (!s.app) return;
     ui::Root root(*g.window, g.fonts, ui::Theme::dark());
     TcpHarness tcp;
@@ -768,7 +776,7 @@ TEST_CASE("a double-click on the TCP's empty space adds a channel; on a row it d
 TEST_CASE("the TCP meters take readings from the feed and hold peaks") {
     Gl& g = gl();
     if (!g.ok) return;
-    Session& s = session6();
+    Session& s = panelSong();
     if (!s.app) return;
     std::vector<gui::StripReading> readings;
     gui::MeterFeed feed([&readings] { return readings; });
@@ -812,7 +820,7 @@ TEST_CASE("the TCP meters take readings from the feed and hold peaks") {
 TEST_CASE("the meters repaint only themselves, not the arrange content") {
     Gl& g = gl();
     if (!g.ok) return;
-    Session& s = session6();
+    Session& s = panelSong();
     if (!s.app) return;
     std::vector<gui::StripReading> readings;
     gui::MeterFeed feed([&readings] { return readings; });
@@ -843,7 +851,7 @@ TEST_CASE("the meters repaint only themselves, not the arrange content") {
 TEST_CASE("the strip's input button names the ports and hands the anchor to the app") {
     Gl& g = gl();
     if (!g.ok) return;
-    Session& s = session6();
+    Session& s = panelSong();
     if (!s.app) return;
     const cmd::Origin test{cmd::Origin::Type::Test, "gui-test", {}};
     auto add = json::Value::object({{"name", "Rec"}});
