@@ -63,9 +63,9 @@ struct Fixture {
 
     void checkSilentPlay() const {
         CHECK(D::ParamBinding::reported(script.integrated) == -70.0);
-        CHECK(script.gatedBlocks == 0);
-        CHECK(script.monoBlocks == 0);
-        CHECK(script.rangeBlocks == 0);
+        CHECK(script.momentaries.blocks == 0);
+        CHECK(script.monoMomentaries.blocks == 0);
+        CHECK(script.shortTerms.blocks == 0);
         CHECK(script.framesAll == 0);
         CHECK(script.centroidFrames == 0);
         CHECK(D::ParamBinding::reported(script.momentaryMax) == -70.0);
@@ -126,16 +126,16 @@ TEST(only_complete_post_restart_loudness_windows_enter_the_histograms) {
     f->feed(19200, true, true);
     // The fourth completed energy block still straddles the restart. The
     // fifth one is the first whose entire 400 ms window belongs to this play.
-    CHECK(f->script.gatedBlocks == 0);
-    CHECK(f->script.monoBlocks == 0);
+    CHECK(f->script.momentaries.blocks == 0);
+    CHECK(f->script.monoMomentaries.blocks == 0);
     f->feed(4800, true, true);
-    CHECK(f->script.gatedBlocks == 1);
-    CHECK(f->script.monoBlocks == 1);
+    CHECK(f->script.momentaries.blocks == 1);
+    CHECK(f->script.monoMomentaries.blocks == 1);
     f->feed(120000, true, true);
-    CHECK(f->script.rangeBlocks == 0);
+    CHECK(f->script.shortTerms.blocks == 0);
     CHECK(D::ParamBinding::reported(f->script.shortTermMax) == -70.0);
     f->feed(4800, true, true);
-    CHECK(f->script.rangeBlocks == 1);
+    CHECK(f->script.shortTerms.blocks == 1);
     CHECK(D::ParamBinding::reported(f->script.shortTermMax) > -20.0);
 }
 

@@ -2,6 +2,9 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/palette_earth.h"
+#include "../../common/script/widgets.h"
+
 // Yarrow: an eight-band equaliser with zero latency.
 //
 // Each band is a bell, a shelf, a cut, a notch or a tilt, on both channels,
@@ -415,20 +418,8 @@ int bandColour(int b) {
     }
 }
 
-constexpr int kInk = 0x1A1411;        // text on a lit colour, unlit wells
-constexpr int kGroundTop = 0x2B221B;  // the walnut ground, lighter at the top
-constexpr int kGroundBottom = 0x201914;
-constexpr int kGraphTop = 0x1D1713;  // the graph's soil
-constexpr int kGraphBottom = 0x130F0C;
-constexpr int kGrid = 0x2B231D;
-constexpr int kGridLit = 0x3E332A;
 constexpr int kSpectrum = 0xE3D5BE;  // the analyser's line: unbleached linen
-constexpr int kCurve = 0xF7EEDF;
 constexpr int kTip = 0x2C231C;
-constexpr int kMeterLow = 0x6E7A4B;  // moss to dry grass
-constexpr int kMeterHigh = 0xD8CE9C;
-constexpr int kKnobLight = 0x54463B;
-constexpr int kKnobDark = 0x2A221C;
 constexpr int kIdle = 0x76675A;
 
 // Fields of a band, for editing one from the editor.
@@ -1793,15 +1784,6 @@ struct Yarrow : Effect {
         g.fillCircle(cx, cy - 6.3, 1.25);
     }
 
-    void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
-              int colour, bool enabled) {
-        g.globalAlpha(enabled ? 1.0 : 0.35);
-        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : Theme::raised, !lit,
-                     lit ? kInk : Theme::textMuted, 9.5);
-        g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
-        g.globalAlpha(1.0);
-    }
-
     // A knob: an arc from 7 to 5 o'clock, lit to the value; bipolar ones
     // light from the top.
     void dial(Canvas& g, double cx, double cy, double norm, int colour, bool bipolar, bool enabled,
@@ -1907,8 +1889,9 @@ struct Yarrow : Effect {
         g.fillStyle(Theme::textMuted);
         g.serifItalicFont(11.5);
         drawKindName(g, s.kind, bx + 48, rowY + 21);
-        pill(g, bx + 118, rowY + 2, 42, 22, s.on ? "ON" : "OFF", s.on, colour, true);
-        pill(g, bx + 166, rowY + 2, 54, 22, "LISTEN", listening && dragging == 3, colour, s.on);
+        optionalPill(g, bx + 118, rowY + 2, 42, 22, s.on ? "ON" : "OFF", s.on, colour, true);
+        optionalPill(g, bx + 166, rowY + 2, 54, 22, "LISTEN", listening && dragging == 3, colour,
+                     s.on);
 
         // Type.
         for (int k = 0; k < 7; ++k) {
@@ -1972,14 +1955,15 @@ struct Yarrow : Effect {
             const double x = slopeX + imod(k, 3) * 38;
             const double y = knobY - 20 + idiv(k, 3) * 26;
             const int order = orderOf(k);
-            pill(g, x, y, 34, 20,
-                 order == 1
-                     ? "6"
-                     : (order == 2
-                            ? "12"
-                            : (order == 3 ? "18"
-                                          : (order == 4 ? "24" : (order == 6 ? "36" : "48")))),
-                 cut && s.order == order, colour, cut);
+            optionalPill(
+                g, x, y, 34, 20,
+                order == 1
+                    ? "6"
+                    : (order == 2
+                           ? "12"
+                           : (order == 3 ? "18"
+                                         : (order == 4 ? "24" : (order == 6 ? "36" : "48")))),
+                cut && s.order == order, colour, cut);
         }
 
         g.strokeStyle(Theme::line);
@@ -1988,7 +1972,7 @@ struct Yarrow : Effect {
         // Dynamics.
         const bool can = canBeDynamic(s.kind);
         const bool dyn = s.dynamic && can;
-        pill(g, dynX, knobY - 34, 84, 22, "DYNAMIC", dyn, colour, can);
+        optionalPill(g, dynX, knobY - 34, 84, 22, "DYNAMIC", dyn, colour, can);
         const double mx = dynX, my = knobY + 2, mw = 150;
         g.globalAlpha(dyn ? 1.0 : 0.35);
         g.fillStyle(kInk);
@@ -2050,7 +2034,8 @@ struct Yarrow : Effect {
         g.serifFont(14);
         g.align(TextAlign::Left, TextBaseline::Middle);
         g.fillText("Output", ox + 16, rowY + 13);
-        pill(g, ox + ow - 104, rowY + 2, 88, 22, "AUTO GAIN", autoGain.on(), Theme::accent, true);
+        optionalPill(g, ox + ow - 104, rowY + 2, 88, 22, "AUTO GAIN", autoGain.on(), Theme::accent,
+                     true);
         g.setStroke(Theme::line, 1);
         g.strokeLine(ox + 14, by + 46, ox + ow - 14, by + 46);
         dial(g, knobX(4), knobY, knobParam(4).normalized(), Theme::accent, false, true,
@@ -2077,15 +2062,7 @@ struct Yarrow : Effect {
 
     void drawHeader(Canvas& g) {
         drawMark(g, 30, 29);
-        g.fillStyle(Theme::text);
-        g.serifFont(23);
-        g.align(TextAlign::Left, TextBaseline::Alphabetic);
-        g.fillText("Yarrow", 50, 37);
-        const double tw = g.measureText("Yarrow");
-        g.fillStyle(Theme::textMuted);
-        g.serifItalicFont(13);
-        g.fillText("equaliser", 58 + tw, 37);
-        g.textBaseline(TextBaseline::Middle);
+        title(g, "Yarrow", "equaliser", 50);
         // The bands, to pick one and see which are on.
         for (int b = 0; b < 8; ++b) {
             const double x = 336 + b * 42, y = 17;
@@ -2103,10 +2080,11 @@ struct Yarrow : Effect {
             g.textAlign(TextAlign::Center);
             g.fillText(format("%.0f", b + 1.0), x + 18, y + 13.5);
         }
-        pill(g, 780, 18, 84, 24, "ANALYSER", analyser, Theme::accent, true);
-        pill(g, 872, 18, 78, 24,
-             range == 0 ? "±6 dB" : (range == 1 ? "±12 dB" : (range == 2 ? "±24 dB" : "±30 dB")),
-             false, Theme::accent, true);
+        optionalPill(g, 780, 18, 84, 24, "ANALYSER", analyser, Theme::accent, true);
+        optionalPill(
+            g, 872, 18, 78, 24,
+            range == 0 ? "±6 dB" : (range == 1 ? "±12 dB" : (range == 2 ? "±24 dB" : "±30 dB")),
+            false, Theme::accent, true);
     }
 
     void draw(Canvas& g) {

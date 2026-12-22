@@ -2,6 +2,12 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/blend.h"
+#include "../../common/script/hash.h"
+#include "../../common/script/knee.h"
+#include "../../common/script/palette_earth.h"
+#include "../../common/script/widgets.h"
+
 // Pollia: a phaser, from a slow four-stage swirl to a resonant, endlessly
 // rising barber pole.
 //
@@ -111,13 +117,6 @@ double syncBeats(int k, double barBeats) {
     }
 }
 
-// A smooth random value per cycle, the same for a cycle wherever it plays.
-double hashUnit(int n) {
-    double x = wrap(n, 65521) + 17.0;
-    for (int k = 0; k < 4; ++k) x = fmod(x * x + 12345.0 + k, 65521.0);
-    return x / 32760.0 - 1.0;
-}
-
 // The LFO's shapes, from its phase (0..1) and the cycle it is in: -1..1.
 // Every corner is rounded, so no shape jumps.
 double lfoShape(int shape, double ph, int cycle) {
@@ -145,14 +144,6 @@ double lfoShape(int shape, double ph, int cycle) {
             return a + (b - a) * (0.5 - 0.5 * cos(pi * ph));
         }
     }
-}
-
-// What the loop feeds back: untouched to -4.4 dBFS, then easing toward full
-// scale, so a loop driven hard rounds over instead of running away.
-double guard(double x) {
-    const double a = abs(x);
-    if (a <= 0.6) return x;
-    return sign(x) * (0.6 + 0.4 * tanh((a - 0.6) / 0.4));
 }
 
 // One all-pass stage, trapezoidal: its corner (as G = g / (1 + g), g =
@@ -204,18 +195,6 @@ struct Side {
 
 // --- the look ----------------------------------------------------------------------------
 
-constexpr int kInk = 0x1A1411;
-constexpr int kGroundTop = 0x2B221B;
-constexpr int kGroundBottom = 0x201914;
-constexpr int kGraphTop = 0x1D1713;
-constexpr int kGraphBottom = 0x130F0C;
-constexpr int kGrid = 0x2B231D;
-constexpr int kGridLit = 0x3E332A;
-constexpr int kLinen = 0xE3D5BE;
-constexpr int kKnobLight = 0x54463B;
-constexpr int kKnobDark = 0x2A221C;
-constexpr int kMeterLow = 0x6E7A4B;
-constexpr int kMeterHigh = 0xD8CE9C;
 constexpr int kStem = 0x7E6A4E;
 constexpr int kBerry = 0x2C3550;  // the berry's dark body
 constexpr int kBerryLight = 0x46557A;
@@ -228,16 +207,6 @@ constexpr int kPeak = 0xD97757;     // clay: the peaks feedback raises
 constexpr int kLamp = 0xE8B85C;     // the photocell's lamp
 constexpr int kLampOff = 0x3E3229;  // ... and unlit, as Theme::raised
 constexpr int kEnvelope = 0xD8B46A;
-
-// A colour between two, t of the way from a to b.
-int blend(int a, int b, double t) {
-    const double u = clamp(t, 0.0, 1.0);
-    const int ar = idiv(a, 65536), ag = imod(idiv(a, 256), 256), ab = imod(a, 256);
-    const int br = idiv(b, 65536), bg = imod(idiv(b, 256), 256), bb = imod(b, 256);
-    const int r = roundToInt(ar + (br - ar) * u), g = roundToInt(ag + (bg - ag) * u);
-    const int bl = roundToInt(ab + (bb - ab) * u);
-    return r * 65536 + g * 256 + bl;
-}
 
 struct Pollia : Effect {
     static constexpr Info info = {
@@ -705,7 +674,7 @@ struct Pollia : Effect {
                 const double kept = keep > 20.5 ? lowPart : 0.0;
                 const double dry = x - kept;
                 // The chain, with the loop around it.
-                double u = dry + fb * guard(h.fed);
+                double u = dry + fb * knee(h.fed, 0.6, 0.4);
                 double tapFrom = u, tapTo = u;
                 for (int k = 0; k < run; ++k) {
                     h.G[k] += h.step[k];
@@ -826,56 +795,14 @@ struct Pollia : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
-              int colour, bool hot) {
-        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : (hot ? 0x3A2F27 : Theme::raised), !lit,
-                     lit ? kInk : Theme::textMuted, 9.5);
-        g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
-    }
-
     bool hovered(double x, double y, double w, double h) const {
         return dragging == 0 && hoverX >= x && hoverX <= x + w && hoverY >= y && hoverY <= y + h;
     }
 
-    // A knob: an arc from 7 to 5 o'clock, lit to the value; a bipolar one
-    // lights from the top.
-    void dial(Canvas& g, double x, double y, double r, double norm, int colour, bool bipolar,
-              bool hot, const char* name) {
-        const double start = 0.75 * pi, sweep = 1.5 * pi;
-        g.lineCap(LineCap::Round);
-        g.setStroke(kInk, r > 26 ? 6 : 5);
-        g.strokeArc(x, y, r, start, start + sweep);
-        g.setStroke(colour, r > 26 ? 4.5 : 3.5);
-        const double at = g.dialArc(x, y, r, norm, bipolar ? 0.5 : 0.0);
-        g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x5E4E41 : kKnobLight, kKnobDark);
-        g.fillCircle(x, y, r - 7);
-        g.setStroke(Theme::text, 2);
-        g.strokeLine(x + cos(at) * (r - 15), y + sin(at) * (r - 15), x + cos(at) * (r - 9),
-                     y + sin(at) * (r - 9));
+    void knob(Canvas& g, int k, double value, double from, int colour, const char* name) {
+        const double x = knobX(k), y = knobY(k), r = knobR(k);
+        dial(g, x, y, r, value, from, colour, hotKnob == k, 26, 15);
         g.label(name, x, y - r - 12, TextAlign::Center);
-    }
-
-    void valueStyle(Canvas& g) {
-        g.fillStyle(Theme::text);
-        g.monoFont(10.5);
-        g.align(TextAlign::Center, TextBaseline::Middle);
-    }
-
-    void fillHz(Canvas& g, double hz, double x, double y) {
-        if (hz < 100.0)
-            g.fillText(format("%.1f Hz", hz), x, y);
-        else if (hz < 1000.0)
-            g.fillText(format("%.0f Hz", hz), x, y);
-        else
-            g.fillText(format("%.1f kHz", hz * 0.001), x, y);
-    }
-
-    // A signed level; one that rounds to nothing reads 0.0.
-    void fillDb(Canvas& g, double db, double x, double y) {
-        if (abs(db) < 0.05)
-            g.fillText("0.0 dB", x, y);
-        else
-            g.fillText(format("%+.1f dB", db), x, y);
     }
 
     void fillOctaves(Canvas& g, double oct, double x, double y, bool withSign) {
@@ -1111,19 +1038,12 @@ struct Pollia : Effect {
 
     void drawHeader(Canvas& g) {
         drawMark(g, 30, 32);
-        g.fillStyle(Theme::text);
-        g.serifFont(23);
-        g.align(TextAlign::Left, TextBaseline::Alphabetic);
-        g.fillText("Pollia", 60, 39);
-        const double nameWidth = g.measureText("Pollia");
-        g.fillStyle(Theme::textMuted);
-        g.serifItalicFont(13);
         const int mode = motion.index();
         const char* what = mode == 1               ? "notches rising, forever"
                            : mode == 2             ? "notches falling, forever"
                            : response.index() == 1 ? "a photocell sweep"
                                                    : "a sweep of notches";
-        g.fillText(what, 68 + nameWidth, 39);
+        title(g, "Pollia", what, 60, 39);
         drawLevel(g, 760, 26, 100, inShown.get(), "IN");
         drawLevel(g, 924, 26, 100, outShown.get(), "OUT");
     }
@@ -1460,8 +1380,7 @@ struct Pollia : Effect {
         pill(g, mx + 208, 100, 88, 24, "FALL", mode == 2, kSheenBlue,
              hovered(mx + 208, 100, 88, 24));
         drawWave(g);
-        dial(g, knobX(4), knobY(4), knobR(4), rate.normalized(), kLeft, false, hotKnob == 4,
-             "RATE");
+        knob(g, 4, rate.normalized(), 0.0, kLeft, "RATE");
         valueStyle(g);
         if (synced) {
             g.fillStyle(Theme::textFaint);
@@ -1475,7 +1394,7 @@ struct Pollia : Effect {
             const int col = imod(k, 4), row = idiv(k, 4);
             const double cx = mx + 108 + col * 48, cy = 220 + row * 24;
             const bool on = sync.index() == k;
-            g.fillStyle(on ? kLeft : (hovered(cx, cy, 44, 20) ? 0x3A2F27 : Theme::raised));
+            g.fillStyle(on ? kLeft : (hovered(cx, cy, 44, 20) ? kRaisedHot : Theme::raised));
             g.fillRoundRect(cx, cy, 44, 20, 5);
             g.fillStyle(on ? kInk : Theme::textMuted);
             g.boldFont(8.5);
@@ -1486,7 +1405,7 @@ struct Pollia : Effect {
         for (int k = 0; k < 6; ++k) {
             const double cx = mx + 16 + k * 47.5;
             const bool on = shape.index() == k;
-            g.fillStyle(on ? kLeft : (hovered(cx, 322, 44, 20) ? 0x3A2F27 : Theme::raised));
+            g.fillStyle(on ? kLeft : (hovered(cx, 322, 44, 20) ? kRaisedHot : Theme::raised));
             g.fillRoundRect(cx, 322, 44, 20, 10);
             g.fillStyle(on ? kInk : Theme::textMuted);
             g.boldFont(8.5);
@@ -1494,10 +1413,8 @@ struct Pollia : Effect {
             fillShape(g, k, cx + 22, 332.5);
         }
         g.globalAlpha(1.0);
-        dial(g, knobX(5), knobY(5), knobR(5), phase.normalized(), kLinen, false, hotKnob == 5,
-             "PHASE");
-        dial(g, knobX(6), knobY(6), knobR(6), stereo.normalized(), kRight, false, hotKnob == 6,
-             "STEREO");
+        knob(g, 5, phase.normalized(), 0.0, kLinen, "PHASE");
+        knob(g, 6, stereo.normalized(), 0.0, kRight, "STEREO");
         valueStyle(g);
         g.fillText(format("%.0f°", phase.value()), knobX(5), knobY(5) + 30);
         g.fillText(format("%.0f°", stereo.value()), knobX(6), knobY(6) + 30);
@@ -1548,7 +1465,7 @@ struct Pollia : Effect {
             const double cx = 32 + k * 47;
             const bool on = n == stagePick(k);
             g.fillStyle(on ? kSheenBlue
-                           : (hovered(cx, py + 38, 43, 22) ? 0x3A2F27 : Theme::raised));
+                           : (hovered(cx, py + 38, 43, 22) ? kRaisedHot : Theme::raised));
             g.fillRoundRect(cx, py + 38, 43, 22, 11);
             g.fillStyle(on ? kInk : Theme::textMuted);
             g.boldFont(9.5);
@@ -1570,14 +1487,10 @@ struct Pollia : Effect {
         } else {
             g.fillText(format("%.0f stages, all at the centre", n * 1.0), 32, py + 80);
         }
-        dial(g, knobX(0), knobY(0), knobR(0), centre.normalized(), kLinen, false, hotKnob == 0,
-             "CENTRE");
-        dial(g, knobX(1), knobY(1), knobR(1), range.normalized(), kLeft, false, hotKnob == 1,
-             "RANGE");
-        dial(g, knobX(2), knobY(2), knobR(2), spread.normalized(), kSheenBlue, false, hotKnob == 2,
-             "SPREAD");
-        dial(g, knobX(3), knobY(3), knobR(3), feedback.normalized(), kPeak, true, hotKnob == 3,
-             "FEEDBACK");
+        knob(g, 0, centre.normalized(), 0.0, kLinen, "CENTRE");
+        knob(g, 1, range.normalized(), 0.0, kLeft, "RANGE");
+        knob(g, 2, spread.normalized(), 0.0, kSheenBlue, "SPREAD");
+        knob(g, 3, feedback.normalized(), 0.5, kPeak, "FEEDBACK");
         valueStyle(g);
         fillHz(g, centre.value(), knobX(0), knobY(0) + 46);
         fillOctaves(g, range.value(), knobX(1), knobY(1) + 40, false);
@@ -1614,12 +1527,9 @@ struct Pollia : Effect {
         valueStyle(g);
         g.textAlign(TextAlign::Left);
         g.fillText(format("%.0f%%", envShown.get() * 100.0), sx + 8, sy + 12);
-        dial(g, knobX(7), knobY(7), knobR(7), envelope.normalized(), kEnvelope, true, hotKnob == 7,
-             "ENVELOPE");
-        dial(g, knobX(8), knobY(8), knobR(8), attack.normalized(), kLinen, false, hotKnob == 8,
-             "ATTACK");
-        dial(g, knobX(9), knobY(9), knobR(9), release.normalized(), kLinen, false, hotKnob == 9,
-             "RELEASE");
+        knob(g, 7, envelope.normalized(), 0.5, kEnvelope, "ENVELOPE");
+        knob(g, 8, attack.normalized(), 0.0, kLinen, "ATTACK");
+        knob(g, 9, release.normalized(), 0.0, kLinen, "RELEASE");
         valueStyle(g);
         fillOctaves(g, envelope.value(), knobX(7), knobY(7) + 46, true);
         g.fillText(format("%.0f ms", attack.value()), knobX(8), knobY(8) + 36);
@@ -1631,12 +1541,9 @@ struct Pollia : Effect {
         g.shadedPanel(x, py, w, ph, kGroundBottom);
         g.heading("Output", x + 16, py + 20, 14);
         g.aside("50% is the deepest notch", x + w - 16, py + 20, TextAlign::Right, 10.5);
-        dial(g, knobX(10), knobY(10), knobR(10), keepBelow.normalized(), kLinen, false,
-             hotKnob == 10, "KEEP BELOW");
-        dial(g, knobX(11), knobY(11), knobR(11), mix.normalized(), kLeft, false, hotKnob == 11,
-             "MIX");
-        dial(g, knobX(12), knobY(12), knobR(12), output.normalized(), kLinen, true, hotKnob == 12,
-             "OUTPUT");
+        knob(g, 10, keepBelow.normalized(), 0.0, kLinen, "KEEP BELOW");
+        knob(g, 11, mix.normalized(), 0.0, kLeft, "MIX");
+        knob(g, 12, output.normalized(), 0.5, kLinen, "OUTPUT");
         valueStyle(g);
         if (keepBelow.value() <= 20.5)
             g.fillText("off", knobX(10), knobY(10) + 40);

@@ -2,6 +2,10 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/blend.h"
+#include "../../common/script/palette_moss.h"
+#include "../../common/script/widgets.h"
+
 // Lichen: an analyser that listens and never touches.
 //
 // Lichens grow on stone and bark and take nothing from them; what they
@@ -30,139 +34,10 @@
 
 // --- measuring ------------------------------------------------------------------------
 
-constexpr int kPhases = 4;  // the true-peak detector: each sample and three points after it
-constexpr int kTaps = 32;   // taps of each phase's interpolator
-constexpr int kHalf = 16;   // the interpolator's centre
+constexpr int kTaps = 32;  // taps of each phase's interpolator
+constexpr int kHalf = 16;  // the interpolator's centre
 
-double besselI0(double x) {
-    double sum = 1.0, term = 1.0;
-    for (int k = 1; k < 32; ++k) {
-        const double q = x / (2.0 * k);
-        term *= q * q;
-        sum += term;
-    }
-    return sum;
-}
-
-// The top of a peak through three neighbouring points: the vertex of the
-// parabola through them, when b is the highest.
-double vertex(double a, double b, double c) {
-    const double bend = a - 2.0 * b + c;
-    if (bend >= 0.0) return b;
-    return b - 0.125 * (a - c) * (a - c) / bend;
-}
-
-// One channel's true peak: the signal interpolated at three points between
-// each pair of samples (a Kaiser-windowed sinc per phase), each local top
-// refined by a parabola. push() returns the peak around sample n - kHalf.
-// Where the samples there are all below `gate` it returns the sample alone:
-// a peak between samples of real audio rises at most about 3 dB above its
-// neighbours, so 6 dB under the highest peak so far (or full scale) the
-// interpolation would change nothing it reports.
-struct TruePeak {
-    Array<double, 64> hist;  // the last kTaps inputs, twice over, read as one run
-    int at = 0;
-    double before = 0.0;
-    double lastPoint = 0.0;
-
-    void clear() {
-        hist.fill(0.0);
-        at = 0;
-        before = 0.0;
-        lastPoint = 0.0;
-    }
-
-    double push(double x, const Array<Array<double, 4>, 32>& h, double gate) {
-        at = at == 0 ? kTaps - 1 : at - 1;
-        hist[at] = x;
-        hist[at + kTaps] = x;
-        const double a = abs(hist[at + kHalf]), b = abs(hist[at + kHalf - 1]);
-        const double around =
-            max(max(a, b), max(abs(hist[at + kHalf + 1]), abs(hist[at + kHalf - 2])));
-        if (around < gate) {
-            lastPoint = b;
-            before = 0.0;
-            return a;
-        }
-        Array<double, 6> s;
-        s[0] = lastPoint;
-        s[1] = abs(hist[at + kHalf]);
-        // Read the history once for all phases, keeping each sum's tap order.
-        double y1 = 0.0, y2 = 0.0, y3 = 0.0;
-        for (int j = 0; j < kTaps; ++j) {
-            const double xj = hist[at + j];
-            y1 += h[j][1] * xj;
-            y2 += h[j][2] * xj;
-            y3 += h[j][3] * xj;
-        }
-        s[2] = abs(y1);
-        s[3] = abs(y2);
-        s[4] = abs(y3);
-        s[5] = abs(hist[at + kHalf - 1]);
-        double top = 0.0;
-        for (int k = 1; k <= 4; ++k)
-            if (s[k] >= s[k - 1] && s[k] >= s[k + 1])
-                top = max(top, vertex(s[k - 1], s[k], s[k + 1]));
-        top = max(top, max(s[2], max(s[3], s[4])));
-        lastPoint = s[4];
-        const double peak = max(s[1], max(top, before));
-        before = top;
-        return peak;
-    }
-};
-
-// A second-order section, transposed direct form II, with its coefficients given.
-struct Section {
-    double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0;
-    double z1 = 0.0, z2 = 0.0;
-    void clear() {
-        z1 = 0.0;
-        z2 = 0.0;
-    }
-    double process(double x) {
-        const double y = b0 * x + z1;
-        z1 = b1 * x - a1 * y + z2;
-        z2 = b2 * x - a2 * y;
-        return y;
-    }
-};
-
-// BS.1770's K-weighting at any sample rate: its high shelf and its
-// high-pass, each the analogue prototype behind the standard's 48 kHz
-// coefficients, through the bilinear transform.
-struct KWeighting {
-    Section shelf, high;
-    void design(double fs) {
-        double k = tan(pi * 1681.974450955533 / fs);
-        double q = 0.7071752369554196;
-        const double vh = pow(10.0, 3.999843853973347 / 20.0);
-        const double vb = pow(vh, 0.4996667741545416);
-        double a0 = 1.0 + k / q + k * k;
-        shelf.b0 = (vh + vb * k / q + k * k) / a0;
-        shelf.b1 = 2.0 * (k * k - vh) / a0;
-        shelf.b2 = (vh - vb * k / q + k * k) / a0;
-        shelf.a1 = 2.0 * (k * k - 1.0) / a0;
-        shelf.a2 = (1.0 - k / q + k * k) / a0;
-        k = tan(pi * 38.13547087602444 / fs);
-        q = 0.5003270373238773;
-        a0 = 1.0 + k / q + k * k;
-        high.b0 = 1.0;
-        high.b1 = -2.0;
-        high.b2 = 1.0;
-        high.a1 = 2.0 * (k * k - 1.0) / a0;
-        high.a2 = (1.0 - k / q + k * k) / a0;
-    }
-    void clear() {
-        shelf.clear();
-        high.clear();
-    }
-    double process(double x) { return high.process(shelf.process(x)); }
-};
-
-// Loudness in LUFS of a mean square (K-weighted, summed over channels).
-double lufs(double meanSquare) {
-    return meanSquare > 1e-12 ? -0.691 + 10.0 * log10(meanSquare) : -120.0;
-}
+#include "../../common/script/loudness.h"
 
 // A power as dB, floored.
 double powerDb(double p) { return p > 1e-30 ? 10.0 * log10(p) : -300.0; }
@@ -174,7 +49,6 @@ constexpr int kPoints = 240;        // the drawn spectrum: 20 Hz to 20 kHz, 24 p
 constexpr int kSmooth = 12;         // smoothed over a twelfth of an octave
 constexpr int kThirds = 31;         // third-octave bands
 constexpr int kNamed = 7;           // sub, low, low mid, mid, high mid, presence, air
-constexpr int kBins = 900;          // loudness histograms: -70 to +20 LUFS in tenths
 constexpr int kCentroids = 300;     // the centroid's histogram, 20 Hz to 20 kHz
 constexpr int kHistory = 600;       // a minute of loudness, tenths of a second
 constexpr int kScope = 1024;        // the vectorscope's samples
@@ -232,16 +106,6 @@ constexpr double kMinor8 = 0.062, kMinor9 = 0.022, kMinor10 = 0.061, kMinor11 = 
 
 // --- the look --------------------------------------------------------------------------
 
-constexpr int kInk = 0x17150F;
-constexpr int kGroundTop = 0x24221A;
-constexpr int kGroundBottom = 0x1A1913;
-constexpr int kGraphTop = 0x1A1914;
-constexpr int kGraphBottom = 0x11100C;
-constexpr int kGrid = 0x2A281F;
-constexpr int kGridLit = 0x3B3829;
-constexpr int kMeterLow = 0x6B7A4A;
-constexpr int kMeterHigh = 0xD6CF9E;
-constexpr int kLinen = 0xE6DAC2;   // the spectrum as it is now
 constexpr int kLichen = 0xB2BF8E;  // the mark, the momentary loudness, all is well
 constexpr int kLichenDeep = 0x6F7D52;
 constexpr int kRust = 0xD98A4C;      // a caution (the orange lichen on old roofs)
@@ -249,15 +113,6 @@ constexpr int kClay = 0xD4664E;      // a problem
 constexpr int kMarigold = 0xE6B656;  // loudness, the long-term spectrum
 constexpr int kSky = 0x8DB3C7;       // the side
 constexpr int kBark = 0x9C7550;
-
-int blend(int a, int b, double t) {
-    const double u = clamp(t, 0.0, 1.0);
-    const int ar = idiv(a, 65536), ag = imod(idiv(a, 256), 256), ab = imod(a, 256);
-    const int br = idiv(b, 65536), bg = imod(idiv(b, 256), 256), bb = imod(b, 256);
-    const int r = roundToInt(ar + (br - ar) * u), g = roundToInt(ag + (bg - ag) * u);
-    const int bl = roundToInt(ab + (bb - ab) * u);
-    return r * 65536 + g * 256 + bl;
-}
 
 struct Lichen : Effect {
     static constexpr Info info = {
@@ -473,7 +328,7 @@ struct Lichen : Effect {
 
     // --- audio ------------------------------------------------------------------------------
 
-    Array<Array<double, 4>, 32> fir;  // tap, then phase: the three weights are adjacent
+    Array<Array<double, 4>, 48> fir;
     Array<TruePeak, 2> detect;
     Array<KWeighting, 2> kw, playKw;
     Array<Stft, 2> stft;
@@ -515,12 +370,9 @@ struct Lichen : Effect {
     int blockAt = 0, blocksFilled = 0, blockLength = 4800, blockCount = 0;
     double sumE = 0.0, sumMono = 0.0, blockPeak = 0.0;
     double sumPlayE = 0.0, sumPlayMono = 0.0;
-    Array<double, kBins> gatedEnergy, monoEnergy;
-    Array<int, kBins> gatedCount, monoCount, rangeCount;
-    double gatedTotal = 0.0, monoTotal = 0.0, rangeTotal = 0.0;
-    int gatedBlocks = 0, monoBlocks = 0, rangeBlocks = 0;
+    GatedBlocks momentaries, monoMomentaries, shortTerms;
     double momentaryNow = -120.0, shortNow = -120.0, integratedNow = -120.0;
-    double monoIntegrated = -120.0, rangeNow = 0.0, rangeLow = -120.0, rangeHigh = -120.0;
+    double monoIntegrated = -120.0, rangeNow = 0.0;
     double momentaryTop = -120.0, shortTop = -120.0;
     // Peaks, problems and the stereo sums: the window's, or since play.
     double peakTrue = 0.0, peakSample = 0.0, peakReference = 0.0;
@@ -563,21 +415,7 @@ struct Lichen : Effect {
 
     void prepare() {
         rate = sampleRate();
-        // The true-peak interpolators: a sinc under a Kaiser window, one per
-        // phase, each summing to 1.
-        const double beta = 8.0;
-        for (int k = 0; k < kPhases; ++k) {
-            double sum = 0.0;
-            for (int j = 0; j < kTaps; ++j) {
-                const double u = j - kHalf + k / (1.0 * kPhases);
-                const double s = u == 0.0 ? 1.0 : sin(pi * u) / (pi * u);
-                const double r = 1.0 - (u / kHalf) * (u / kHalf);
-                const double w = r > 0.0 ? besselI0(beta * sqrt(r)) / besselI0(beta) : 0.0;
-                fir[j][k] = s * w;
-                sum += s * w;
-            }
-            for (int j = 0; j < kTaps; ++j) fir[j][k] /= sum;
-        }
+        designTruePeak(fir);
         // The transform: about a third of a second (16384 at 44.1 and 48 kHz),
         // a new frame every quarter of it.
         int size = 16;
@@ -672,22 +510,12 @@ struct Lichen : Effect {
         secondAt = 0;
         winAt = 0;
         winFilled = 0;
-        gatedEnergy.fill(0.0);
-        monoEnergy.fill(0.0);
-        gatedCount.fill(0);
-        monoCount.fill(0);
-        rangeCount.fill(0);
-        gatedTotal = 0.0;
-        monoTotal = 0.0;
-        rangeTotal = 0.0;
-        gatedBlocks = 0;
-        monoBlocks = 0;
-        rangeBlocks = 0;
+        momentaries.clear();
+        monoMomentaries.clear();
+        shortTerms.clear();
         integratedNow = -120.0;
         monoIntegrated = -120.0;
         rangeNow = 0.0;
-        rangeLow = -120.0;
-        rangeHigh = -120.0;
         momentaryTop = -120.0;
         shortTop = -120.0;
         peakTrue = 0.0;
@@ -871,21 +699,6 @@ struct Lichen : Effect {
 
     // --- loudness ---------------------------------------------------------------------------
 
-    // The highest bin's level whose count passes the gate, for the gated mean.
-    double gatedMean(const Array<double, kBins>& energy, const Array<int, kBins>& count,
-                     double total, int blocks) const {
-        if (blocks == 0) return -120.0;
-        const double gate = lufs(total / blocks) - 10.0;
-        double e = 0.0;
-        int n = 0;
-        for (int b = 0; b < kBins; ++b) {
-            if (count[b] == 0 || -70.0 + (b + 0.5) * 0.1 <= gate) continue;
-            e += energy[b];
-            n += count[b];
-        }
-        return n > 0 ? lufs(e / n) : -120.0;
-    }
-
     // A hundred milliseconds: the momentary (400 ms) block enters the gates
     // of the integrated loudness and the fold-down's, the short-term (3 s)
     // the range's.
@@ -968,60 +781,35 @@ struct Lichen : Effect {
     // loudness and the fold-down's.
     void countMomentary(double level, double energy, double monoLevel, double monoE) {
         momentaryTop = max(momentaryTop, level);
-        if (level > -70.0) {
-            const int bin = clamp(floorToInt((level + 70.0) * 10.0), 0, kBins - 1);
-            gatedEnergy[bin] += energy;
-            gatedCount[bin] += 1;
-            gatedTotal += energy;
-            gatedBlocks += 1;
-        }
-        if (monoLevel > -70.0) {
-            const int bin = clamp(floorToInt((monoLevel + 70.0) * 10.0), 0, kBins - 1);
-            monoEnergy[bin] += monoE;
-            monoCount[bin] += 1;
-            monoTotal += monoE;
-            monoBlocks += 1;
-        }
+        momentaries.add(level, energy);
+        monoMomentaries.add(monoLevel, monoE);
     }
 
     // A complete short-term block (3 s) into the range's.
     void countShort(double level, double energy) {
         shortTop = max(shortTop, level);
         if (level > -70.0) {
-            const int bin = clamp(floorToInt((level + 70.0) * 10.0), 0, kBins - 1);
-            rangeCount[bin] += 1;
-            rangeTotal += energy;
-            rangeBlocks += 1;
+            shortTerms.add(level, energy);
             const int lu = floorToInt(level + 60.0);
             if (lu >= 0 && lu < kSpread) spreadShown[lu] += 1.0f;
         }
     }
 
     void loudnessReadings() {
-        integratedNow = gatedMean(gatedEnergy, gatedCount, gatedTotal, gatedBlocks);
-        monoIntegrated = gatedMean(monoEnergy, monoCount, monoTotal, monoBlocks);
-        if (rangeBlocks > 0) loudnessRange();
+        integratedNow = momentaries.integrated();
+        monoIntegrated = monoMomentaries.integrated();
+        rangeNow = shortTerms.range();
     }
 
     // The window's loudness: the gates rebuilt from the last minute's blocks,
     // oldest first.
     void windowLoudness() {
-        gatedEnergy.fill(0.0);
-        monoEnergy.fill(0.0);
-        gatedCount.fill(0);
-        monoCount.fill(0);
-        rangeCount.fill(0);
-        gatedTotal = 0.0;
-        monoTotal = 0.0;
-        rangeTotal = 0.0;
-        gatedBlocks = 0;
-        monoBlocks = 0;
-        rangeBlocks = 0;
+        momentaries.clear();
+        monoMomentaries.clear();
+        shortTerms.clear();
         momentaryTop = -120.0;
         shortTop = -120.0;
         rangeNow = 0.0;
-        rangeLow = -120.0;
-        rangeHigh = -120.0;
         spreadShown.fill(0.0f);
         for (int k = winFilled; k > 0; --k) {
             const int b = wrap(winAt - k, kWindowBlocks);
@@ -1094,34 +882,6 @@ struct Lichen : Effect {
         findKey();
         tone();
         share();
-    }
-
-    // EBU 3342: short-term values gated at -70 LUFS and 20 LU under their
-    // mean, from the 10th to the 95th percentile.
-    void loudnessRange() {
-        const double gate = lufs(rangeTotal / rangeBlocks) - 20.0;
-        int n = 0;
-        for (int b = 0; b < kBins; ++b)
-            if (-70.0 + (b + 0.5) * 0.1 > gate) n += rangeCount[b];
-        if (n < 2) return;
-        int seen = 0;
-        double lo = 0.0, hi = 0.0;
-        bool loFound = false;
-        for (int b = 0; b < kBins; ++b) {
-            if (-70.0 + (b + 0.5) * 0.1 <= gate) continue;
-            seen += rangeCount[b];
-            if (!loFound && seen >= 0.10 * n) {
-                lo = -70.0 + (b + 0.5) * 0.1;
-                loFound = true;
-            }
-            if (seen >= 0.95 * n) {
-                hi = -70.0 + (b + 0.5) * 0.1;
-                break;
-            }
-        }
-        rangeNow = max(0.0, hi - lo);
-        rangeLow = lo;
-        rangeHigh = hi;
     }
 
     // --- the spectrum -----------------------------------------------------------------------
@@ -1533,8 +1293,8 @@ struct Lichen : Effect {
         key.set(keyNow);
         keyStrength.set(keyFit);
         measured.set(1000.0 * frames / rate);
-        lraLowShown.set(rangeLow);
-        lraHighShown.set(rangeHigh);
+        lraLowShown.set(shortTerms.low);
+        lraHighShown.set(shortTerms.high);
     }
 
     double relative(int n) const { return clamp(powerDb(namedM[n] / totalM), -80.0, 0.0); }
@@ -1578,13 +1338,6 @@ struct Lichen : Effect {
     void editor(Editor& e) { e.size(kW, kH); }
 
     // --- drawing helpers ----------------------------------------------------------------------
-
-    void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
-              int colour, bool hot) {
-        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : (hot ? 0x38352A : Theme::raised), !lit,
-                     lit ? kInk : Theme::textMuted, 9);
-        g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
-    }
 
     bool hovered(double x, double y, double w, double h) const {
         return dragging == 0 && hoverX >= x && hoverX <= x + w && hoverY >= y && hoverY <= y + h;
@@ -1744,27 +1497,17 @@ struct Lichen : Effect {
 
     void drawHeader(Canvas& g) {
         drawMark(g, 32, 27);
-        g.fillStyle(Theme::text);
-        g.serifFont(23);
-        g.align(TextAlign::Left, TextBaseline::Alphabetic);
-        g.fillText("Lichen", 58, 37);
-        const double nameWidth = g.measureText("Lichen");
-        g.fillStyle(Theme::textMuted);
-        g.serifItalicFont(13);
         const int state = stateShown.get();
         const char* what = state == 2   ? "holding the last play"
                            : state == 1 ? "measuring the play"
                                         : "listening";
-        g.fillText(what, 66 + nameWidth, 37);
-        const double w2 = g.measureText(what);
-        g.textBaseline(TextBaseline::Middle);
-        clockX = 90 + nameWidth + w2;
+        clockX = title(g, "Lichen", what, 58) + 24;
         drawClock(g);
         drawLevel(g, 680, 22, 150, levelLeft.get(), levelRight.get(), "LEVEL");
         pill(g, restartX, pillY, 120, pillH, "RESTART ON PLAY", restartOnPlay.on(), kLichen,
-             hovered(restartX, pillY, 120, pillH));
+             hovered(restartX, pillY, 120, pillH), 9);
         pill(g, resetX, pillY, 64, pillH, "RESET", false, kLichen,
-             hovered(resetX, pillY, 64, pillH));
+             hovered(resetX, pillY, 64, pillH), 9);
     }
 
     // The timer and its clock: accumulating since play started (lit, the
@@ -1904,16 +1647,16 @@ struct Lichen : Effect {
             const bool lit = abs(target - v) < 0.05;
             if (k == 0)
                 pill(g, x, chipY, chipW, chipH, "-23", lit, kMarigold,
-                     hovered(x, chipY, chipW, chipH));
+                     hovered(x, chipY, chipW, chipH), 9);
             if (k == 1)
                 pill(g, x, chipY, chipW, chipH, "-16", lit, kMarigold,
-                     hovered(x, chipY, chipW, chipH));
+                     hovered(x, chipY, chipW, chipH), 9);
             if (k == 2)
                 pill(g, x, chipY, chipW, chipH, "-14", lit, kMarigold,
-                     hovered(x, chipY, chipW, chipH));
+                     hovered(x, chipY, chipW, chipH), 9);
             if (k == 3)
                 pill(g, x, chipY, chipW, chipH, "-9", lit, kMarigold,
-                     hovered(x, chipY, chipW, chipH));
+                     hovered(x, chipY, chipW, chipH), 9);
         }
         const bool hot = dragging == 1 || hovered(lx + lw - 84, chipY - 4, 70, chipH + 8);
         g.fillStyle(hot ? kMarigold : Theme::text);
@@ -2222,11 +1965,11 @@ struct Lichen : Effect {
         g.label("PEAK", sx + 736, sy + 20, TextAlign::Left);
         g.label("SLOPE", slopeX - 8, slopeY + 9, TextAlign::Right);
         pill(g, slopeX, slopeY, 46, 18, "FLAT", slope.index() == 0, kLinen,
-             hovered(slopeX, slopeY, 46, 18));
+             hovered(slopeX, slopeY, 46, 18), 9);
         pill(g, slopeX + 52, slopeY, 46, 18, "3 dB", slope.index() == 1, kLinen,
-             hovered(slopeX + 52, slopeY, 46, 18));
+             hovered(slopeX + 52, slopeY, 46, 18), 9);
         pill(g, slopeX + 104, slopeY, 56, 18, "4.5 dB", slope.index() == 2, kLinen,
-             hovered(slopeX + 104, slopeY, 56, 18));
+             hovered(slopeX + 104, slopeY, 56, 18), 9);
 
         g.shadedWell(fx, fy, fw, fh, kGraphTop, kGraphBottom);
         g.save();

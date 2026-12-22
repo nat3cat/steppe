@@ -2,6 +2,10 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/lfo.h"
+#include "../../common/script/note_name.h"
+#include "../../common/script/palette_earth.h"
+
 // Coppice: Steppe's sampler.
 //
 // A coppiced wood is cut back to its stools and grows again from them, every
@@ -47,6 +51,8 @@ constexpr int kTrigger = 0;
 constexpr int kThru = 2;
 
 #include <supple/sampler.h>
+
+#include "../../common/script/synth.h"
 
 struct Coppice : Instrument {
     static constexpr Info info = {
@@ -477,18 +483,7 @@ struct Coppice : Instrument {
     int notes = 0;
     int quiet = 0;
     int tail = 0;  // the tail last reported, in samples
-    // Free LFO phase anchors and whole frames since the last rate change;
-    // a playing song's anchors (see Marram).
-    Array<double, 2> freePhase;
-    Array<int, 2> freeCycle;
-    Array<double, 2> freeFrames;
-    Array<double, 2> freeRate;
-    Array<bool, 2> syncActive;
-    Array<double, 2> syncBeats;
-    Array<double, 2> syncPhase;
-    Array<double, 2> syncFrames;
-    Array<double, 2> syncTempo;
-    Array<double, 2> syncDivision;
+    Array<FreeLfo, 2> freeLfo;
     double tempo = 120.0;
     double beats = 0.0;
     bool playing = false;
@@ -528,8 +523,6 @@ struct Coppice : Instrument {
         mixR.resize(maxBlockSize() * 4);
         restFade = exp(-1.0 / (0.003 * rate));
         reportTail(false);
-        syncTempo.fill(120.0);
-        syncDivision.fill(1.0);
     }
 
     void update() {
@@ -842,14 +835,11 @@ struct Coppice : Instrument {
         int cycle = 0;
         int seed = n + 1;
         if (lfoMode.index() == 1) {
-            double total = 0.0;
-            if (sync.on() && playing) {
-                total = syncedPhase(n, i) + phase / 360.0;
-            } else {
-                total =
-                    freePhase[n] + freeRate[n] * (freeFrames[n] + i) / sampleRate() + phase / 360.0;
-                cycle = freeCycle[n];
-            }
+            const bool song = sync.on() && playing;
+            const double total = (song ? freeLfo[n].songPhase(i, sampleRate())
+                                       : freeLfo[n].freePhase(i, sampleRate())) +
+                                 phase / 360.0;
+            if (!song) cycle = freeLfo[n].cycle;
             const double whole = floor(total);
             t = total - whole;
             cycle += toInt(whole);
@@ -866,40 +856,13 @@ struct Coppice : Instrument {
         return lfoWave(shape.index(), t, cycle, seed) * fade;
     }
 
-    void freeOn(int n, const Param& sync, const Param& rateParam, const Param& division) {
-        const double hz =
-            sync.on() ? tempo / 60.0 / divisionBeats(division.index()) : rateParam.value();
-        if (hz == freeRate[n]) return;
-        const double total = freePhase[n] + freeRate[n] * freeFrames[n] / sampleRate();
-        const double whole = floor(total);
-        freePhase[n] = total - whole;
-        freeCycle[n] += toInt(whole);
-        freeFrames[n] = 0.0;
-        freeRate[n] = hz;
-    }
-
-    double syncedPhase(int n, int i) {
-        return syncPhase[n] +
-               (syncFrames[n] + i) * syncTempo[n] / 60.0 / sampleRate() / syncDivision[n];
-    }
-
-    void syncOn(int n, const Param& sync, const Param& division) {
-        if (!playing || !sync.on()) {
-            syncActive[n] = false;
-            return;
-        }
+    void runFree(int n, const Param& sync, const Param& rateParam, const Param& division) {
         const double span = divisionBeats(division.index());
-        const double predicted = syncBeats[n] + syncFrames[n] * syncTempo[n] / 60.0 / sampleRate();
-        const bool jump = !syncActive[n] || abs(beats - predicted) > 1e-9;
-        if (jump || span != syncDivision[n] || tempo != syncTempo[n]) {
-            const double anchorBeat = jump ? beats : predicted;
-            syncPhase[n] = jump || span != syncDivision[n] ? anchorBeat / span : syncedPhase(n, 0);
-            syncBeats[n] = anchorBeat;
-            syncTempo[n] = tempo;
-            syncDivision[n] = span;
-            syncFrames[n] = 0.0;
-        }
-        syncActive[n] = true;
+        freeLfo[n].run(sync.on() ? tempo / 60.0 / span : rateParam.value(), sampleRate());
+        if (playing && sync.on())
+            freeLfo[n].follow(beats, tempo, span, sampleRate());
+        else
+            freeLfo[n].synced = false;
     }
 
     // --- Playing ------------------------------------------------------------------------------
@@ -928,10 +891,8 @@ struct Coppice : Instrument {
         beats = io.transport.beats;
         playing = io.transport.playing;
         places();
-        freeOn(0, l1Sync, l1Rate, l1Division);
-        freeOn(1, l2Sync, l2Rate, l2Division);
-        syncOn(0, l1Sync, l1Division);
-        syncOn(1, l2Sync, l2Division);
+        runFree(0, l1Sync, l1Rate, l1Division);
+        runFree(1, l2Sync, l2Rate, l2Division);
         macro1.set(m1);
         macro2.set(m2);
         macro3.set(m3);
@@ -989,10 +950,10 @@ struct Coppice : Instrument {
             }
             const double g = kHeadroom * dbToGain(output.at(i));
             if (io.channels == 1) {
-                io[0][i] = safety((l + r) * 0.5 * g);
+                io[0][i] = ceiling((l + r) * 0.5 * g);
             } else {
-                io[0][i] = safety(l * g);
-                io[1][i] = safety(r * g);
+                io[0][i] = ceiling(l * g);
+                io[1][i] = ceiling(r * g);
             }
             peakL = max(abs(io[0][i]), peakL * peakFall);
             peakR = max(abs(io[io.channels - 1][i]), peakR * peakFall);
@@ -1001,10 +962,7 @@ struct Coppice : Instrument {
         for (int v = 0; v < voiceCount(); ++v)
             if (voice[v].sounding && voicePlaying(v)) sounding = true;
         reportTail(sounding);
-        for (int k = 0; k < 2; ++k) {
-            freeFrames[k] += io.frames;
-            if (syncActive[k]) syncFrames[k] += io.frames;
-        }
+        for (FreeLfo& l : freeLfo) l.advance(io.frames);
         show();
     }
 
@@ -1055,9 +1013,7 @@ struct Coppice : Instrument {
             const bool free = (k == 0 ? l1Mode.index() : l2Mode.index()) == 1;
             const double phase = (k == 0 ? l1Phase.value() : l2Phase.value()) / 360.0;
             lfoShown[k] =
-                free ? wrap01((freeCycle[k] + freePhase[k] +
-                               freeRate[k] * freeFrames[k] / sampleRate()) *
-                              0.5)
+                free ? wrap01((freeLfo[k].cycle + freeLfo[k].freePhase(0, sampleRate())) * 0.5)
                 : on ? wrap01((voice[newest].lfoCycle[k] + voice[newest].lfoPhase[k] - phase) * 0.5)
                      : -1.0;
         }
@@ -1109,15 +1065,6 @@ struct Coppice : Instrument {
                 pane[kPane + j] = frames > 0 && x >= 0.0 && x < frames ? sample.read(0, x) : 0.0;
             }
         }
-    }
-
-    // Untouched below -1 dBFS, then bent smoothly toward full scale.
-    double safety(double x) {
-        const double t = 0.891250938;
-        const double a = abs(x);
-        if (a <= t) return x;
-        const double y = t + (1.0 - t) * fastTanh((a - t) / (1.0 - t));
-        return x < 0.0 ? -y : y;
     }
 
     // --- The editor ---------------------------------------------------------------------------
@@ -1190,29 +1137,15 @@ struct Coppice : Instrument {
     static constexpr double cycleH = 104;
 
     // The palette: the theme's, and the wood's.
-    static constexpr int kInk = 0x1A1411;
-    static constexpr int kGroundBottom = 0x201914;
-    static constexpr int kGraphTop = 0x1D1713;
-    static constexpr int kGraphBottom = 0x130F0C;
-    static constexpr int kKnobLight = 0x54463B;
-    static constexpr int kKnobDark = 0x2A221C;
-    static constexpr int kKnobHot = 0x5E4E41;
-    static constexpr int kLinen = 0xE3D5BE;
-    static constexpr int kMeterLow = 0x6E7A4B;
-    static constexpr int kMeterHigh = 0xD8CE9C;
     static constexpr int kHazel = 0xC9A46A;  // the sample: hazel wood
     static constexpr int kShoot = 0xA9BC72;  // the loop and the slices: new shoots
     static constexpr int kBark = 0x8C7553;
     static constexpr int kSand = 0xDDBA80;      // the filter
     static constexpr int kSeaGlass = 0x8FB3AC;  // pitch and voice
 
-    // The editor's own codes and the buttons' looks.
+    // The editor's own codes.
     static constexpr int eEnvTab = -1;
     static constexpr int eLfoTab = -2;
-    static constexpr int bChoice = 0;  // lit while its parameter holds its value
-    static constexpr int bToggle = 1;  // lit while its parameter is on
-    static constexpr int bSmallTab = 3;
-    static constexpr int bShape = 5;  // an LFO shape's icon
 
     int envTab = 0;
     int lfoTab = 0;
@@ -1228,15 +1161,8 @@ struct Coppice : Instrument {
     int hotDial = -1;
     int hotButton = -1;
     int hotHandle = -1;  // the waveform's handle under the pointer
-    Array<int, 64> dialCode;
-    Array<double, 64> dialX, dialY, dialR;
-    Array<int, 64> dialColour;
-    Array<bool, 64> dialLive;  // false: dimmed, as its setting does not apply
-    int dials = 0;
-    Array<int, 64> buttonCode, buttonValue, buttonStyle, buttonColour;
-    Array<double, 64> buttonX, buttonY, buttonW, buttonH;
-    Array<bool, 64> buttonLive;  // false: dimmed, as its setting does not apply
-    int buttons = 0;
+    Controls controls;
+    EnvelopePicture shape;
 
     void editor(Editor& e) {
         e.size(kW, kH);
@@ -1251,24 +1177,6 @@ struct Coppice : Instrument {
 
     bool bipolar(int code) const {
         return code == 8 || code == 25 || code == 36 || code == 46 || code == 54;
-    }
-
-    // A key's name: 60 is C4.
-    void fillNote(Canvas& g, int key, double x, double y) const {
-        const int octave = idiv(key, 12) - 1;
-        const int n = imod(key, 12);
-        if (n == 0) g.fillText(format("C%d", octave), x, y);
-        if (n == 1) g.fillText(format("C#%d", octave), x, y);
-        if (n == 2) g.fillText(format("D%d", octave), x, y);
-        if (n == 3) g.fillText(format("D#%d", octave), x, y);
-        if (n == 4) g.fillText(format("E%d", octave), x, y);
-        if (n == 5) g.fillText(format("F%d", octave), x, y);
-        if (n == 6) g.fillText(format("F#%d", octave), x, y);
-        if (n == 7) g.fillText(format("G%d", octave), x, y);
-        if (n == 8) g.fillText(format("G#%d", octave), x, y);
-        if (n == 9) g.fillText(format("A%d", octave), x, y);
-        if (n == 10) g.fillText(format("A#%d", octave), x, y);
-        if (n == 11) g.fillText(format("B%d", octave), x, y);
     }
 
     // --- parameters by code -------------------------------------------------------------------
@@ -1567,52 +1475,12 @@ struct Coppice : Instrument {
 
     // --- what the editor shows, laid out -----------------------------------------------------
 
-    void dial(int code, double x, double y, double r, int colour, bool live) {
-        if (dials >= 64) return;
-        dialCode[dials] = code;
-        dialX[dials] = x;
-        dialY[dials] = y;
-        dialR[dials] = r;
-        dialColour[dials] = colour;
-        dialLive[dials] = live;
-        ++dials;
-    }
-
-    void button(int code, int value, double x, double y, double w, double h, int style,
-                int colour) {
-        if (buttons >= 64) return;
-        buttonCode[buttons] = code;
-        buttonValue[buttons] = value;
-        buttonX[buttons] = x;
-        buttonY[buttons] = y;
-        buttonW[buttons] = w;
-        buttonH[buttons] = h;
-        buttonStyle[buttons] = style;
-        buttonColour[buttons] = colour;
-        buttonLive[buttons] = true;
-        ++buttons;
-    }
-
-    // Dims the buttons placed since `first` was the count.
-    void dimSince(int first) {
-        for (int k = first; k < buttons; ++k) buttonLive[k] = false;
-    }
-
-    // n buttons for `code`'s values first .. first + n - 1, across w.
-    void row(int code, int first, int n, double x, double y, double w, double h, int colour) {
-        const double gap = 5.0;
-        const double each = (w - gap * (n - 1)) / n;
-        for (int k = 0; k < n; ++k)
-            button(code, first + k, x + k * (each + gap), y, each, h, bChoice, colour);
-    }
-
     // Everything the editor shows for the settings now.
     void place() {
-        dials = 0;
-        buttons = 0;
-        row(1, 0, 3, 404, 20, 300, 24, kHazel);
-        for (int k = 0; k < 4; ++k) dial(80 + k, 752 + 52 * k, 36, 13, Theme::modulation, true);
-        dial(84, 966, 36, 13, kLinen, true);
+        controls.clear();
+        controls.row(1, 0, 3, 404, 20, 300, 24, kHazel);
+        for (int k = 0; k < 4; ++k) controls.dial(80 + k, 752 + 52 * k, 36, 13, Theme::modulation);
+        controls.dial(84, 966, 36, 13, kLinen);
         layoutSample();
         layoutPitch();
         layoutFilter();
@@ -1623,28 +1491,28 @@ struct Coppice : Instrument {
     // Under the waveform: where it starts and ends and its gain, then the
     // mode's own: the loop, or how it is sliced and how a slice plays.
     void layoutSample() {
-        button(4, 0, smpX + smpW - 212, smpY + 14, 92, 22, bToggle, kHazel);
-        button(5, 0, smpX + smpW - 112, smpY + 14, 96, 22, bToggle, kHazel);
+        controls.button(4, 0, smpX + smpW - 212, smpY + 14, 92, 22, bToggle, kHazel);
+        controls.button(5, 0, smpX + smpW - 112, smpY + 14, 96, 22, bToggle, kHazel);
         const double r = 17;
-        dial(2, smpX + 36, rowY, r, kHazel, true);
-        dial(3, smpX + 96, rowY, r, kHazel, true);
-        dial(6, smpX + 156, rowY, r, kHazel, true);
+        controls.dial(2, smpX + 36, rowY, r, kHazel);
+        controls.dial(3, smpX + 96, rowY, r, kHazel);
+        controls.dial(6, smpX + 156, rowY, r, kHazel);
         const int m = choiceOf(1);
         if (m == kClassic) {
-            row(10, 0, 3, smpX + 200, rowY - 11, 252, 22, kShoot);
+            controls.row(10, 0, 3, smpX + 200, rowY - 11, 252, 22, kShoot);
             const bool on = choiceOf(10) != kLoopOff;
-            dial(11, smpX + 492, rowY, r, kShoot, on);
-            dial(12, smpX + 552, rowY, r, kShoot, on);
-            dial(13, smpX + 612, rowY, r, kShoot, choiceOf(10) == kForward);
-            const int first = buttons;
-            button(14, 0, smpX + 652, rowY - 25, 76, 21, bToggle, kShoot);
-            button(15, 0, smpX + 652, rowY + 4, 76, 21, bToggle, kShoot);
-            if (!on) dimSince(first);
+            controls.dial(11, smpX + 492, rowY, r, kShoot, on);
+            controls.dial(12, smpX + 552, rowY, r, kShoot, on);
+            controls.dial(13, smpX + 612, rowY, r, kShoot, choiceOf(10) == kForward);
+            const int first = controls.buttonCount;
+            controls.button(14, 0, smpX + 652, rowY - 25, 76, 21, bToggle, kShoot);
+            controls.button(15, 0, smpX + 652, rowY + 4, 76, 21, bToggle, kShoot);
+            if (!on) controls.dimSince(first);
         } else if (m == kSlice) {
-            row(16, 0, 2, smpX + 200, rowY - 11, 176, 22, kShoot);
-            dial(choiceOf(16) == 0 ? 17 : 18, smpX + 418, rowY, r, kShoot, true);
-            dial(19, smpX + 478, rowY, r, kShoot, true);
-            row(20, 0, 3, smpX + 518, rowY - 11, 210, 22, kShoot);
+            controls.row(16, 0, 2, smpX + 200, rowY - 11, 176, 22, kShoot);
+            controls.dial(choiceOf(16) == 0 ? 17 : 18, smpX + 418, rowY, r, kShoot);
+            controls.dial(19, smpX + 478, rowY, r, kShoot);
+            controls.row(20, 0, 3, smpX + 518, rowY - 11, 210, 22, kShoot);
         }
     }
 
@@ -1656,15 +1524,15 @@ struct Coppice : Instrument {
     void layoutPitch() {
         const bool sliced = choiceOf(1) == kSlice;
         const double r = 19;
-        dial(7, pitX + 48, pRow1, r, kSeaGlass, !sliced);
-        dial(8, pitX + 124, pRow1, r, kSeaGlass, true);
-        dial(25, pitX + 200, pRow1, r, kSeaGlass, true);
-        dial(24, pitX + 276, pRow1, r, kSeaGlass, true);
-        if (!sliced) button(9, 0, pitX + 176, pRow2 - 11, 92, 22, bToggle, kSeaGlass);
-        dial(22, pitX + 48, pRow2, r, kSeaGlass, choiceOf(21) == 0);
-        dial(23, pitX + 124, pRow2, r, kSeaGlass, true);
-        row(21, 0, 3, pitX + 400, pRow1 - 11, 188, 22, kSeaGlass);
-        row(26, 0, 3, pitX + 400, pRow2 - 11, 188, 22, kSeaGlass);
+        controls.dial(7, pitX + 48, pRow1, r, kSeaGlass, !sliced);
+        controls.dial(8, pitX + 124, pRow1, r, kSeaGlass);
+        controls.dial(25, pitX + 200, pRow1, r, kSeaGlass);
+        controls.dial(24, pitX + 276, pRow1, r, kSeaGlass);
+        if (!sliced) controls.button(9, 0, pitX + 176, pRow2 - 11, 92, 22, bToggle, kSeaGlass);
+        controls.dial(22, pitX + 48, pRow2, r, kSeaGlass, choiceOf(21) == 0);
+        controls.dial(23, pitX + 124, pRow2, r, kSeaGlass);
+        controls.row(21, 0, 3, pitX + 400, pRow1 - 11, 188, 22, kSeaGlass);
+        controls.row(26, 0, 3, pitX + 400, pRow2 - 11, 188, 22, kSeaGlass);
     }
 
     // The filter's type over its response; its dials in two rows: the
@@ -1677,26 +1545,26 @@ struct Coppice : Instrument {
 
     // Off, all of it stays in place dimmed, with the ladder's slope.
     void layoutFilter() {
-        row(30, 0, 3, filX + filW - 256, filY + 13, 240, 22, kSand);
+        controls.row(30, 0, 3, filX + filW - 256, filY + 13, 240, 22, kSand);
         const int type = choiceOf(30);
         const bool on = type != kOff;
         const double r = 19;
-        dial(31, fCol, fRow1, r, kSand, on);
-        dial(32, fCol + fStep, fRow1, r, kSand, on);
+        controls.dial(31, fCol, fRow1, r, kSand, on);
+        controls.dial(32, fCol + fStep, fRow1, r, kSand, on);
         if (type != kSvf) {
-            const int first = buttons;
-            row(33, 0, 2, fCol + fStep + 40, fRow1 - 11, 136, 22, kSand);
-            if (!on) dimSince(first);
+            const int first = controls.buttonCount;
+            controls.row(33, 0, 2, fCol + fStep + 40, fRow1 - 11, 136, 22, kSand);
+            if (!on) controls.dimSince(first);
         } else {
             const double half = 65.5;
             for (int k = 0; k < 4; ++k)
-                button(34, k, fCol + fStep + 40 + imod(k, 2) * (half + 5),
-                       fRow1 - 24 + idiv(k, 2) * 26, half, 22, bChoice, kSand);
+                controls.button(34, k, fCol + fStep + 40 + imod(k, 2) * (half + 5),
+                                fRow1 - 24 + idiv(k, 2) * 26, half, 22, bChoice, kSand);
         }
-        dial(35, fCol, fRow2, r, kSand, on);
-        dial(36, fCol + fStep, fRow2, r, kSand, on);
-        dial(37, fCol + 2 * fStep, fRow2, r, kSand, on);
-        dial(38, fCol + 3 * fStep, fRow2, r, kSand, on);
+        controls.dial(35, fCol, fRow2, r, kSand, on);
+        controls.dial(36, fCol + fStep, fRow2, r, kSand, on);
+        controls.dial(37, fCol + 2 * fStep, fRow2, r, kSand, on);
+        controls.dial(38, fCol + 3 * fStep, fRow2, r, kSand, on);
     }
 
     int envColour(int k) const { return k == 0 ? Theme::accent : kSand; }
@@ -1704,52 +1572,45 @@ struct Coppice : Instrument {
 
     void layoutEnv() {
         for (int k = 0; k < 2; ++k)
-            button(eEnvTab, k, envX + envW - 148 + k * 66, envY + 13, 62, 22, bSmallTab,
-                   envColour(k));
+            controls.button(eEnvTab, k, envX + envW - 148 + k * 66, envY + 13, 62, 22, bSmallTab,
+                            envColour(k));
         const int base = envBase(envTab);
+        shape.x = shapeX;
+        shape.y = shapeY;
+        shape.w = shapeW;
+        shape.h = shapeH;
+        shape.attack = valueOf(base);
+        shape.decay = valueOf(base + 1);
+        shape.sustain = valueOf(base + 2);
+        shape.release = valueOf(base + 3);
         const int colour = envColour(envTab);
         const int n = envTab == 0 ? 7 : 5;
         // The amp's release does not apply where notes play on whatever the key does.
         const bool unheld =
             choiceOf(1) == kOneShot || (choiceOf(1) == kSlice && choiceOf(20) == kTrigger);
         for (int k = 0; k < n; ++k)
-            dial(base + k, shapeX + 26 + k * 52, envY + 158, 15, colour,
-                 !(envTab == 0 && k == 3 && unheld));
+            controls.dial(base + k, shapeX + 26 + k * 52, envY + 158, 15, colour,
+                          !(envTab == 0 && k == 3 && unheld));
     }
 
     void layoutLfo() {
         const int l = lfoTab;
         for (int k = 0; k < 2; ++k)
-            button(eLfoTab, k, lfoX + lfoW - 82 + k * 34, lfoY + 13, 30, 22, bSmallTab,
-                   Theme::modulation);
+            controls.button(eLfoTab, k, lfoX + lfoW - 82 + k * 34, lfoY + 13, 30, 22, bSmallTab,
+                            Theme::modulation);
         const double each = (lfoW - 32 - 6 * 4.0) / 7.0;
         for (int k = 0; k < 7; ++k)
-            button(lc(l, 0), k, lfoX + 16 + k * (each + 4), lfoY + 42, each, 24, bShape,
-                   Theme::modulation);
+            controls.button(lc(l, 0), k, lfoX + 16 + k * (each + 4), lfoY + 42, each, 24, bShape,
+                            Theme::modulation);
         const double x0 = cycleX + cycleW + 12, w = lfoX + lfoW - 16 - x0;
         const bool synced = valueOf(lc(l, 1)) > 0.5;
         const double y = cycleY + 34;
-        dial(lc(l, synced ? 3 : 2), x0 + w / 6.0, y, 15, Theme::modulation, true);
-        dial(lc(l, 5), x0 + w * 0.5, y, 15, Theme::modulation, true);
-        dial(lc(l, 6), x0 + w * 5.0 / 6.0, y, 15, Theme::modulation, true);
+        controls.dial(lc(l, synced ? 3 : 2), x0 + w / 6.0, y, 15, Theme::modulation);
+        controls.dial(lc(l, 5), x0 + w * 0.5, y, 15, Theme::modulation);
+        controls.dial(lc(l, 6), x0 + w * 5.0 / 6.0, y, 15, Theme::modulation);
         const double by = cycleY + cycleH - 22;
-        row(lc(l, 4), 0, 2, x0, by, w - 50, 22, Theme::modulation);
-        button(lc(l, 1), 0, x0 + w - 46, by, 46, 22, bToggle, Theme::modulation);
-    }
-
-    int dialAt(double x, double y) const {
-        for (int k = 0; k < dials; ++k) {
-            const double dx = x - dialX[k], dy = y - dialY[k], r = dialR[k] + 6;
-            if (dialLive[k] && dx * dx + dy * dy <= r * r) return k;
-        }
-        return -1;
-    }
-    int buttonAt(double x, double y) const {
-        for (int k = 0; k < buttons; ++k)
-            if (buttonLive[k] && x >= buttonX[k] && x < buttonX[k] + buttonW[k] &&
-                y >= buttonY[k] && y < buttonY[k] + buttonH[k])
-                return k;
-        return -1;
+        controls.row(lc(l, 4), 0, 2, x0, by, w - 50, 22, Theme::modulation);
+        controls.button(lc(l, 1), 0, x0 + w - 46, by, 46, 22, bToggle, Theme::modulation);
     }
 
     // --- drawing --------------------------------------------------------------------------------
@@ -1758,84 +1619,42 @@ struct Coppice : Instrument {
         return dragging == 0 && hoverX >= x && hoverX < x + w && hoverY >= y && hoverY < y + h;
     }
 
-    // A dial: an arc from 7 to 5 o'clock, lit to the value (a bipolar one
-    // from the top), its name over it and its value under it.
+    // A knob, its name over it and its value under it.
     void drawDial(Canvas& g, int k) {
-        const int code = dialCode[k];
-        const double x = dialX[k], y = dialY[k], r = dialR[k];
+        const Dial& d = controls.dials[k];
         const bool hot = k == hotDial || (dragging == 1 && k == dragDial);
-        if (!dialLive[k]) g.globalAlpha(0.35);
-        const double from0 = 0.75 * pi, sweep = 1.5 * pi;
-        g.lineCap(LineCap::Round);
-        g.setStroke(kInk, r > 16 ? 5.0 : 4.0);
-        g.strokeArc(x, y, r, from0, from0 + sweep);
-        g.setStroke(dialColour[k], r > 16 ? 3.6 : 3.0);
-        const double at = g.dialArc(x, y, r, readParam(code, 0), bipolar(code) ? 0.5 : 0.0);
-        g.radialGradient(x, y - r * 0.25, 2, r - 3, hot ? kKnobHot : kKnobLight, kKnobDark);
-        g.fillCircle(x, y, r - 5.5);
-        g.setStroke(Theme::text, 1.8);
-        g.strokeLine(x + cos(at) * (r - 12), y + sin(at) * (r - 12), x + cos(at) * (r - 7),
-                     y + sin(at) * (r - 7));
+        if (!d.live) g.globalAlpha(0.35);
+        dialFace(g, d, readParam(d.code, 0), bipolar(d.code) ? 0.5 : 0.0, hot);
         g.fillStyle(Theme::textFaint);
         g.boldFont(8);
         g.align(TextAlign::Center, TextBaseline::Middle);
-        fillDialName(g, code, x, y - r - 9);
+        fillDialName(g, d.code, d.x, d.y - d.r - 9);
         g.fillStyle(hot ? Theme::text : Theme::textMuted);
         g.monoFont(9.5);
-        fillParam(g, code, x, y + r + 9);
+        fillParam(g, d.code, d.x, d.y + d.r + 9);
         g.globalAlpha(1.0);
     }
 
     bool buttonLit(int k) const {
-        const int code = buttonCode[k], value = buttonValue[k];
+        const int code = controls.buttons[k].code, value = controls.buttons[k].value;
         if (code == eEnvTab) return value == envTab;
         if (code == eLfoTab) return value == lfoTab;
         if (code < 0) return false;
-        if (buttonStyle[k] == bToggle) return valueOf(code) > 0.5;
+        if (controls.buttons[k].style == bToggle) return valueOf(code) > 0.5;
         return choiceOf(code) == value;
     }
 
-    // A button's face, and the style its text takes.
-    void pill(Canvas& g, double x, double y, double w, double h, bool lit, int colour, bool hot) {
-        g.buttonFace(x, y, w, h, min(h * 0.5, 11.0),
-                     lit ? colour : (hot ? 0x3A2F27 : Theme::raised), !lit,
-                     lit ? kInk : (hot ? Theme::text : Theme::textMuted), 9);
-    }
-
-    // An LFO shape's icon: a cycle of it.
-    void shapeIcon(Canvas& g, int shape, double x, double y, double w, double h, int colour) {
-        g.setStroke(colour, 1.4);
-        g.lineJoin(LineJoin::Round);
-        g.beginPath();
-        for (int i = 0; i <= 24; ++i) {
-            const double t = i / 24.0;
-            const double v = lfoWave(shape, t * 0.999, shape >= 5 ? floorToInt(t * 3.0) : 0, 3);
-            const double vy = shape == 5 ? lfoWave(5, 0.0, floorToInt(t * 3.0), 3) : v;
-            if (i == 0)
-                g.moveTo(x + t * w, y + h * 0.5 - vy * h * 0.4);
-            else
-                g.lineTo(x + t * w, y + h * 0.5 - vy * h * 0.4);
-        }
-        g.stroke();
-    }
-
     void drawButton(Canvas& g, int k) {
-        const int style = buttonStyle[k];
-        const double x = buttonX[k], y = buttonY[k], w = buttonW[k], h = buttonH[k];
+        const Button& b = controls.buttons[k];
         const bool hot = k == hotButton;
         const bool lit = buttonLit(k);
-        if (style == bShape) {
-            g.fillStyle(lit ? 0x3A2F3F : (hot ? 0x3A2F27 : Theme::raised));
-            g.fillRoundRect(x, y, w, h, 6);
-            g.setStroke(lit ? buttonColour[k] : Theme::line, 1);
-            g.stroke();
-            shapeIcon(g, buttonValue[k], x + 8, y + 4, w - 16, h - 8,
-                      lit ? buttonColour[k] : (hot ? Theme::text : Theme::textFaint));
+        if (b.style == bShape) {
+            drawShapeButton(g, b, lit, hot);
             return;
         }
-        if (!buttonLive[k]) g.globalAlpha(0.35);
-        pill(g, x, y, w, h, lit, buttonColour[k], hot);
-        fillButton(g, buttonCode[k], buttonValue[k], x + w * 0.5, y + h * 0.5 + 0.5);
+        if (!b.live) g.globalAlpha(0.35);
+        buttonFace(g, b, lit, hot);
+        fillButton(g, b.code, b.value, b.x + b.w * 0.5, b.y + b.h * 0.5 + 0.5);
         g.globalAlpha(1.0);
     }
 
@@ -1905,12 +1724,8 @@ struct Coppice : Instrument {
         g.align(TextAlign::Left, TextBaseline::Alphabetic);
         g.fillText("Coppice", 60, 41);
         drawSummary(g, 68 + g.measureText("Coppice"), 41);
-        g.label("VOICES", 1032, 24, TextAlign::Center);
-        g.fillStyle(Theme::text);
-        g.monoFont(13);
-        g.align(TextAlign::Center, TextBaseline::Middle);
         const int most = choiceOf(21) == 0 ? roundToInt(valueOf(22)) : 1;
-        g.fillText(format("%d / %d", soundingNow.get(), most), 1032, 42);
+        drawVoices(g, 1032, soundingNow.get(), most);
         g.label("OUT", 1080, 30, TextAlign::Right);
         g.stereoMeter(1088, 25, 120, outLeft.get(), outRight.get(), kInk, kMeterLow, kMeterHigh);
     }
@@ -2244,78 +2059,13 @@ struct Coppice : Instrument {
 
     // --- the envelopes ------------------------------------------------------------------------
 
-    // How wide a stage of `ms` is drawn, before fitting.
-    double stageWidth(double ms) const { return 10.0 + 22.0 * log2(1.0 + ms / 5.0); }
-
-    double envScale(int base) const {
-        const double hold = shapeW * 0.16;
-        const double total = stageWidth(valueOf(base)) + stageWidth(valueOf(base + 1)) +
-                             stageWidth(valueOf(base + 3));
-        return min(1.0, (shapeW - 16 - hold) / total);
-    }
-    double cornerX(int base, int k) const {
-        const double s = envScale(base);
-        double x = shapeX + 8 + stageWidth(valueOf(base)) * s;
-        if (k == 0) return x;
-        x += stageWidth(valueOf(base + 1)) * s;
-        if (k == 1) return x;
-        return x + shapeW * 0.16 + stageWidth(valueOf(base + 3)) * s;
-    }
-    double levelY(double level) const { return shapeY + shapeH - 8 - (shapeH - 18) * level; }
-
     void drawEnvPanel(Canvas& g) {
         g.shadedPanel(envX, envY, envW, envH, kGroundBottom);
         g.heading("Envelopes", envX + 18, envY + 25, 15);
         g.shadedWell(shapeX, shapeY, shapeW, shapeH, kGraphTop, kGraphBottom);
-        const int base = envBase(envTab);
-        const int colour = envColour(envTab);
-        const double s = valueOf(base + 2);
-        const double x0 = shapeX + 8, xa = cornerX(base, 0), xd = cornerX(base, 1);
-        const double xs = xd + shapeW * 0.16, xr = cornerX(base, 2);
-        const double bottom = levelY(0.0), top = levelY(1.0), sy = levelY(s);
-        g.beginPath();
-        g.moveTo(x0, bottom);
-        g.lineTo(xa, top);
-        for (int i = 1; i <= 24; ++i) {
-            const double t = i / 24.0;
-            g.lineTo(xa + (xd - xa) * t, levelY(s + (1.0 - s) * (1.0 - t) * (1.0 - t) * (1.0 - t)));
-        }
-        g.lineTo(xs, sy);
-        for (int i = 1; i <= 24; ++i) {
-            const double t = i / 24.0;
-            g.lineTo(xs + (xr - xs) * t, levelY(s * (1.0 - t) * (1.0 - t) * (1.0 - t)));
-        }
-        g.lineTo(x0, bottom);
-        g.closePath();
-        g.fillStyle(colour);
-        g.globalAlpha(0.12);
-        g.fill();
-        g.globalAlpha(1.0);
-        g.setStroke(colour, 1.8);
-        g.lineJoin(LineJoin::Round);
-        g.stroke();
-        for (int k = 0; k < 3; ++k) {
-            const double hx = k == 0 ? xa : k == 1 ? xd : xr;
-            const double hy = k == 0 ? top : k == 1 ? sy : bottom;
-            const bool hot = (dragging == 3 && handle == k) || hovered(hx - 9, hy - 9, 18, 18);
-            g.fillStyle(kInk);
-            g.fillCircle(hx, hy, hot ? 6 : 5);
-            g.setStroke(colour, 1.8);
-            g.stroke();
-        }
-        // Where the newest note is.
-        const int stage = stageShown[envTab];
-        if (stage > 0) {
-            const double level = clamp(envShown[envTab], 0.0, 1.0);
-            double x = xd;
-            if (stage == 1) x = x0 + (xa - x0) * level;
-            if (stage == 2)
-                x = xa + (xd - xa) * clamp(1.0 - cbrt((level - s) / max(1.0 - s, 1e-6)), 0.0, 1.0);
-            if (stage == 3) x = xd + 0.5 * (xs - xd);
-            if (stage == 4) x = xs + (xr - xs) * clamp(1.0 - cbrt(level / max(s, 1e-6)), 0.0, 1.0);
-            g.fillStyle(kLinen);
-            g.fillCircle(x, levelY(level), 3.5);
-        }
+        shape.draw(g, envColour(envTab), dragging == 3 ? handle : -1,
+                   dragging == 0 ? hoverX : -99.0, hoverY);
+        shape.drawNote(g, stageShown[envTab], envShown[envTab]);
     }
 
     // --- the LFOs -----------------------------------------------------------------------------
@@ -2384,8 +2134,8 @@ struct Coppice : Instrument {
         drawLfoPanel(g);
         drawModPanel(g);
         drawStrip(g);
-        for (int k = 0; k < buttons; ++k) drawButton(g, k);
-        for (int k = 0; k < dials; ++k) drawDial(g, k);
+        for (int k = 0; k < controls.buttonCount; ++k) drawButton(g, k);
+        for (int k = 0; k < controls.dialCount; ++k) drawDial(g, k);
     }
 
     // --- over the keyboard --------------------------------------------------------------------
@@ -2475,8 +2225,8 @@ struct Coppice : Instrument {
         hoverX = p.x();
         hoverY = p.y();
         if (a == PointerAction::Move) {
-            hotDial = dialAt(p.x(), p.y());
-            hotButton = buttonAt(p.x(), p.y());
+            hotDial = controls.dialAt(p.x(), p.y());
+            hotButton = controls.buttonAt(p.x(), p.y());
             hotHandle = waveHandle(p.x(), p.y());
             return;
         }
@@ -2487,7 +2237,7 @@ struct Coppice : Instrument {
         if (a == PointerAction::Drag) {
             if (dragging == 1) {
                 dialPos = clamp(dialPos - p.dy() * fine / 200.0, 0.0, 1.0);
-                editParam(dialCode[dragDial], 1, dialPos);
+                editParam(controls.dials[dragDial].code, 1, dialPos);
             } else if (dragging == 2) {
                 const double across = (p.x() - pressX) * fine / curveW;
                 const double up = -(p.y() - pressY) * fine / (curveH - 24);
@@ -2512,15 +2262,15 @@ struct Coppice : Instrument {
         }
         if (a == PointerAction::Release) {
             dragging = 0;
-            hotDial = dialAt(p.x(), p.y());
+            hotDial = controls.dialAt(p.x(), p.y());
             hotHandle = waveHandle(p.x(), p.y());
             return;
         }
         if (a == PointerAction::Wheel) {
             const double notches = p.wheel();
-            const int k = dialAt(p.x(), p.y());
+            const int k = controls.dialAt(p.x(), p.y());
             if (k >= 0) {
-                const int code = dialCode[k];
+                const int code = controls.dials[k].code;
                 editParam(code, 1, clamp(readParam(code, 0) + notches * 0.02 * fine, 0.0, 1.0));
                 return;
             }
@@ -2531,18 +2281,18 @@ struct Coppice : Instrument {
 
     void pressed(const Pointer& p) {
         const double x = p.x(), y = p.y();
-        const int k = dialAt(x, y);
+        const int k = controls.dialAt(x, y);
         if (k >= 0) {
             if (p.doubleClick()) {
-                editParam(dialCode[k], 2, 0.0);
+                editParam(controls.dials[k].code, 2, 0.0);
                 return;
             }
             dragging = 1;
             dragDial = k;
-            dialPos = readParam(dialCode[k], 0);
+            dialPos = readParam(controls.dials[k].code, 0);
             return;
         }
-        const int b = buttonAt(x, y);
+        const int b = controls.buttonAt(x, y);
         if (b >= 0) {
             press(b);
             return;
@@ -2575,35 +2325,23 @@ struct Coppice : Instrument {
             return;
         }
         if (p.over(shapeX, shapeY, shapeW, shapeH)) {
-            const int base = envBase(envTab);
-            const double s = valueOf(base + 2);
-            int best = -1;
-            double closest = 400.0;
-            for (int c = 0; c < 3; ++c) {
-                const double hx = cornerX(base, c);
-                const double hy = c == 0 ? levelY(1.0) : c == 1 ? levelY(s) : levelY(0.0);
-                const double d = (x - hx) * (x - hx) + (y - hy) * (y - hy);
-                if (d < closest) {
-                    closest = d;
-                    best = c;
-                }
-            }
+            const int best = shape.handleAt(x, y);
             if (best < 0) return;
             dragging = 3;
             handle = best;
             pressX = x;
             pressY = y;
-            pressA = valueOf(base + (best == 0 ? 0 : best == 1 ? 1 : 3));
-            pressB = s;
+            pressA = valueOf(envBase(envTab) + (best == 2 ? 3 : best));
+            pressB = shape.sustain;
         }
     }
 
     void press(int b) {
-        const int code = buttonCode[b], value = buttonValue[b];
+        const int code = controls.buttons[b].code, value = controls.buttons[b].value;
         if (code == eEnvTab) envTab = value;
         if (code == eLfoTab) lfoTab = value;
         if (code < 0) return;
-        if (buttonStyle[b] == bToggle) {
+        if (controls.buttons[b].style == bToggle) {
             editParam(code, 0, valueOf(code) > 0.5 ? 0.0 : 1.0);
             return;
         }

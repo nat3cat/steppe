@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/palette_earth.h"
+
 // Gain: a level change and nothing else, at the point in a chain where a
 // fader cannot reach: to drive the next plugin harder, or trim after one.
 //
@@ -16,12 +18,6 @@
 
 // --- the look --------------------------------------------------------------------------
 
-constexpr int kInk = 0x1A1411;
-constexpr int kGroundTop = 0x2B221B;
-constexpr int kGroundBottom = 0x201914;
-constexpr int kKnobLight = 0x54463B;
-constexpr int kKnobHot = 0x5E4E41;
-constexpr int kKnobDark = 0x2A221C;
 constexpr int kClay = 0xD49A5B;
 
 constexpr double kW = 180;

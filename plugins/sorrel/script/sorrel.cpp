@@ -2,6 +2,11 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/history.h"
+#include "../../common/script/lookahead.h"
+#include "../../common/script/palette_earth.h"
+#include "../../common/script/widgets.h"
+
 // Sorrel: a gate, or a gentle downward expander.
 //
 // It turns down what falls under the threshold (spill between hits, hiss
@@ -39,79 +44,8 @@ constexpr int kShown = 800;         // four seconds across
 constexpr double kSilence = -90.0;  // where a gate set to silence lets go to zero
 constexpr double kFollowMs = 50.0;  // the stretch Follow measures a decay over
 
-// The largest of the last `hold` values: a monotonic queue, its times and
-// values in rings.
-struct PeakHold {
-    Buffer<double> value;
-    Buffer<int> time;
-    int size = 1, head = 0, tail = 0, clock = 0;
-
-    void prepare(int n) {
-        size = max(2, n);
-        value.resize(size);
-        time.resize(size);
-        clear();
-    }
-    void clear() {
-        value.fill(0.0);
-        time.fill(0);
-        head = 0;
-        tail = 0;
-        clock = 0;
-    }
-    double push(double x, int hold) {
-        while (head != tail && clock - time[head] >= hold) head = head + 1 == size ? 0 : head + 1;
-        while (head != tail) {
-            const int back = tail == 0 ? size - 1 : tail - 1;
-            if (value[back] > x) break;
-            tail = back;
-        }
-        value[tail] = x;
-        time[tail] = clock;
-        tail = tail + 1 == size ? 0 : tail + 1;
-        clock += 1;
-        return value[head];
-    }
-};
-
-// All Sorrel's delays are whole samples: no interpolation is needed.
-struct SampleDelay {
-    Buffer<double> samples;
-    int size = 1, at = 0;
-
-    void prepare(int n) {
-        size = max(1, n + 1);
-        samples.resize(size);
-        at = 0;
-    }
-    void clear() { samples.fill(0.0); }
-    void push(double x) {
-        at = at + 1 == size ? 0 : at + 1;
-        samples[at] = x;
-    }
-    double read(int delay) const {
-        const int i = at - delay;
-        // Match the interpolated line's addition at an integer position,
-        // including its handling of signed zero.
-        return 0.0 + samples[i < 0 ? i + size : i];
-    }
-};
-
 // --- the look --------------------------------------------------------------------------
 
-constexpr int kInk = 0x1A1411;
-constexpr int kGroundTop = 0x2B221B;
-constexpr int kGroundBottom = 0x201914;
-constexpr int kGraphTop = 0x1D1713;
-constexpr int kGraphBottom = 0x130F0C;
-constexpr int kGrid = 0x2B231D;
-constexpr int kGridLit = 0x3E332A;
-constexpr int kLinen = 0xE3D5BE;
-constexpr int kCurve = 0xF7EEDF;
-constexpr int kKnobLight = 0x54463B;
-constexpr int kKnobDark = 0x2A221C;
-constexpr int kMeterLow = 0x6E7A4B;
-constexpr int kMeterHigh = 0xD8CE9C;
 constexpr int kLeaf = 0x9DBA6A;   // what passes: the leaves
 constexpr int kPetal = 0xD99CA6;  // what it takes away: the flowers
 constexpr int kStem = 0x5F7A5A;
@@ -788,55 +722,21 @@ struct Sorrel : Effect {
     int dragKnob = -1;
     double knobPos = 0.0;
     int hotKnob = -1;
+    HistoryGraph levels;
     double hoverX = -1.0, hoverY = -1.0;
 
     void editor(Editor& e) { e.size(kW, kH); }
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
-              int colour, bool hot) {
-        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : (hot ? 0x3A2F27 : Theme::raised), !lit,
-                     lit ? kInk : Theme::textMuted, 9.5);
-        g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
-    }
-
     bool hovered(double x, double y, double w, double h) const {
         return dragging == 0 && hoverX >= x && hoverX <= x + w && hoverY >= y && hoverY <= y + h;
     }
 
-    // A knob: an arc from 7 to 5 o'clock, lit to the value.
-    void dial(Canvas& g, double x, double y, double r, double norm, int colour, bool hot,
-              const char* name) {
-        const double start = 0.75 * pi, sweep = 1.5 * pi;
-        g.lineCap(LineCap::Round);
-        g.setStroke(kInk, 5);
-        g.strokeArc(x, y, r, start, start + sweep);
-        g.setStroke(colour, 3.5);
-        const double at = g.dialArc(x, y, r, norm, 0.0);
-        g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x5E4E41 : kKnobLight, kKnobDark);
-        g.fillCircle(x, y, r - 7);
-        g.setStroke(Theme::text, 2);
-        g.strokeLine(x + cos(at) * (r - 16), y + sin(at) * (r - 16), x + cos(at) * (r - 9),
-                     y + sin(at) * (r - 9));
+    void knob(Canvas& g, int k, double value, double from, int colour, const char* name) {
+        const double x = knobX(k), y = knobY(k), r = kKnobR;
+        dial(g, x, y, r, value, from, colour, hotKnob == k);
         g.label(name, x, y - r - 12, TextAlign::Center);
-    }
-
-    void valueStyle(Canvas& g) {
-        g.fillStyle(Theme::text);
-        g.monoFont(10.5);
-        g.align(TextAlign::Center, TextBaseline::Middle);
-    }
-
-    void fillTime(Canvas& g, double ms, double x, double y) {
-        if (ms < 1.0)
-            g.fillText(format("%.2f ms", ms), x, y);
-        else if (ms < 10.0)
-            g.fillText(format("%.1f ms", ms), x, y);
-        else if (ms < 1000.0)
-            g.fillText(format("%.0f ms", ms), x, y);
-        else
-            g.fillText(format("%.2f s", ms * 0.001), x, y);
     }
 
     void fillHz(Canvas& g, double hz, double x, double y) {
@@ -903,72 +803,24 @@ struct Sorrel : Effect {
 
     // --- the header -------------------------------------------------------------------------
 
-    void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
-                   const char* name) {
-        g.label(name, x - 8, y + 4, TextAlign::Right);
-        g.stereoMeter(x, y, w, left, right, kInk, kMeterLow, kMeterHigh);
-    }
-
     void drawHeader(Canvas& g) {
         drawMark(g, 30, 22, openness.get());
-        g.fillStyle(Theme::text);
-        g.serifFont(23);
-        g.align(TextAlign::Left, TextBaseline::Alphabetic);
-        g.fillText("Sorrel", 52, 37);
-        const double nameWidth = g.measureText("Sorrel");
-        g.fillStyle(Theme::textMuted);
-        g.serifItalicFont(13);
-        g.fillText(mode.index() == 1 ? "expander" : "gate", 60 + nameWidth, 37);
-        g.textBaseline(TextBaseline::Middle);
+        title(g, "Sorrel", mode.index() == 1 ? "expander" : "gate", 52);
         drawLevel(g, 620, 23, 140, inLeft.get(), inRight.get(), "IN");
         drawLevel(g, 824, 23, 140, outLeft.get(), outRight.get(), "OUT");
     }
 
     // --- the main view ------------------------------------------------------------------------
 
-    double levelY(double db) const {
-        return gy + gh * clamp((kTop - db) / (kTop - kFloor), 0.0, 1.0);
-    }
+    void placeGraphs() { levels.place(gx, gy, gw, gh, kTop, kFloor, gy + gh); }
     double levelAt(double y) const { return kTop - (y - gy) / gh * (kTop - kFloor); }
     double laneY(double db) const { return ly + 4 + (lh - 8) * clamp(-db / 80.0, 0.0, 1.0); }
     double closeLevel() const { return threshold - hysteresis; }
     bool keyShaped() const { return key.index() == 1 || keyHpf > 20.5 || keyLpf < 19900.0; }
 
-    // Column j back from the newest, averaged with its neighbours.
-    double eased(const SharedArray<float, 1024>& v, int head, int j, int count) const {
-        const double here = v[wrap(head - 1 - j, kCols)];
-        const double newer = j > 0 ? v[wrap(head - j, kCols)] : here;
-        const double older = j + 1 < count ? v[wrap(head - 2 - j, kCols)] : here;
-        return 0.25 * newer + 0.5 * here + 0.25 * older;
-    }
-
-    // A level history as a path through the midpoints of its columns.
-    void historyPath(Canvas& g, const SharedArray<float, 1024>& v, int head, int count, double step,
-                     bool fromEdge) {
-        double qx = gx + gw, qy = levelY(eased(v, head, 0, count));
-        if (fromEdge) {
-            g.moveTo(qx, gy + gh);
-            g.lineTo(qx, qy);
-        } else {
-            g.moveTo(qx, qy);
-        }
-        for (int j = 1; j < count; ++j) {
-            const double x = gx + gw - j * step;
-            const double y = levelY(eased(v, head, j, count));
-            g.quadraticCurveTo(qx, qy, 0.5 * (qx + x), 0.5 * (qy + y));
-            qx = x;
-            qy = y;
-        }
-        g.lineTo(qx, qy);
-        if (fromEdge) {
-            g.lineTo(qx, gy + gh);
-            g.closePath();
-        }
-    }
-
     void grid(Canvas& g, double x, double w) {
         for (int k = 0; k <= 7; ++k) {
-            const double y = levelY(-12.0 * k);
+            const double y = levels.at(-12.0 * k);
             g.setStroke(k == 0 ? 0x4C3F34 : (imod(k, 2) == 0 ? kGridLit : kGrid), 1);
             g.strokeLine(x, y + 0.5, x + w, y + 0.5);
         }
@@ -977,10 +829,10 @@ struct Sorrel : Effect {
     // The threshold, and the close level or Expand's floor, across a plot.
     void levelLines(Canvas& g, double x, double w, bool hotOpen, bool hotClose) {
         const bool exp = mode.index() == 1;
-        const double ty = levelY(threshold);
+        const double ty = levels.at(threshold);
         const double cy =
-            exp ? levelY(threshold + max(-80.0, range.value()) / max(0.01, ratioSet - 1.0))
-                : levelY(closeLevel());
+            exp ? levels.at(threshold + max(-80.0, range.value()) / max(0.01, ratioSet - 1.0))
+                : levels.at(closeLevel());
         if (!exp) {
             g.fillStyle(kLeaf);
             g.globalAlpha(0.07);
@@ -1023,7 +875,7 @@ struct Sorrel : Effect {
         g.shadedWell(gx, gy, gw, gh, kGraphTop, kGraphBottom);
         g.shadedWell(gx, ly, gw, lh, kGraphTop, kGraphBottom);
         const bool exp = mode.index() == 1;
-        const double ty = levelY(threshold), cy = levelY(closeLevel());
+        const double ty = levels.at(threshold), cy = levels.at(closeLevel());
         const bool inPlot = hovered(gx, gy, gw, gh) || hovered(bx, gy, bw, gh);
         const bool hotClose = dragging == 3 || (inPlot && !exp && abs(hoverY - cy) < 6 &&
                                                 abs(hoverY - ty) >= abs(hoverY - cy));
@@ -1038,30 +890,30 @@ struct Sorrel : Effect {
             // What came in, in the colour of what was taken; what goes out
             // over it, so the rose left showing is what the gate removed.
             g.beginPath();
-            historyPath(g, hIn, head, count, step, true);
+            levels.trace(g, hIn, head, count, true);
             g.fillStyle(kPetal);
             g.globalAlpha(0.45);
             g.fill();
             g.globalAlpha(1.0);
             g.beginPath();
-            historyPath(g, hOut, head, count, step, true);
+            levels.trace(g, hOut, head, count, true);
             g.linearGradient(0, gy, 0, gy + gh, 0x625749, 0x2A231D);
             g.fill();
             g.lineJoin(LineJoin::Round);
             g.beginPath();
-            historyPath(g, hIn, head, count, step, false);
+            levels.trace(g, hIn, head, count, false);
             g.strokeStyle(kPetal);
             g.globalAlpha(0.55);
             g.lineWidth(1);
             g.stroke();
             g.globalAlpha(1.0);
             g.beginPath();
-            historyPath(g, hOut, head, count, step, false);
+            levels.trace(g, hOut, head, count, false);
             g.setStroke(kCurve, 1.2);
             g.stroke();
             if (keyShaped()) {
                 g.beginPath();
-                historyPath(g, hKey, head, count, step, false);
+                levels.trace(g, hKey, head, count, false);
                 g.strokeStyle(Theme::accent2);
                 g.globalAlpha(0.85);
                 g.lineWidth(1);
@@ -1081,7 +933,7 @@ struct Sorrel : Effect {
         g.fillStyle(Theme::textFaint);
         for (int k = 0; k <= 7; ++k) {
             const double db = -12.0 * k;
-            g.fillText(k == 0 ? "0" : format("%.0f", db), gx + gw + 8, levelY(db));
+            g.fillText(k == 0 ? "0" : format("%.0f", db), gx + gw + 8, levels.at(db));
         }
         drawLane(g, head, count, step);
         drawHistogram(g, hotOpen, hotClose);
@@ -1149,7 +1001,7 @@ struct Sorrel : Effect {
         g.aside("the key, ten seconds", bx + bw, my + 20, TextAlign::Right, 10.5);
         g.shadedWell(bx, gy, bw, gh, kGraphTop, kGraphBottom);
         const bool exp = mode.index() == 1;
-        const double ty = levelY(threshold), cy = exp ? ty : levelY(closeLevel());
+        const double ty = levels.at(threshold), cy = exp ? ty : levels.at(closeLevel());
         g.save();
         g.clip(bx, gy, bw, gh);
         grid(g, bx, bw);
@@ -1162,10 +1014,10 @@ struct Sorrel : Effect {
                 if (part == 1) g.clip(bx, ty, bw, max(0.0, cy - ty));
                 if (part == 2) g.clip(bx, cy, bw, gy + gh - cy);
                 g.beginPath();
-                g.moveTo(bx, levelY(-95.5));
+                g.moveTo(bx, levels.at(-95.5));
                 for (int b = 0; b < kBins; ++b)
-                    g.lineTo(bx + 2 + (bw - 6) * hist[b], levelY(b - 95.5));
-                g.lineTo(bx, levelY(-0.5));
+                    g.lineTo(bx + 2 + (bw - 6) * hist[b], levels.at(b - 95.5));
+                g.lineTo(bx, levels.at(-0.5));
                 g.closePath();
                 g.fillStyle(part == 0 ? kLeaf : (part == 1 ? kLinen : kPetal));
                 g.globalAlpha(part == 1 ? 0.35 : 0.55);
@@ -1175,7 +1027,7 @@ struct Sorrel : Effect {
             }
             g.beginPath();
             for (int b = 0; b < kBins; ++b) {
-                const double x = bx + 2 + (bw - 6) * hist[b], y = levelY(b - 95.5);
+                const double x = bx + 2 + (bw - 6) * hist[b], y = levels.at(b - 95.5);
                 if (b == 0)
                     g.moveTo(x, y);
                 else
@@ -1191,7 +1043,7 @@ struct Sorrel : Effect {
         levelLines(g, bx, bw, hotOpen, hotClose);
         const double sug = suggestShown.get();
         if (any && sug > -95.0) {
-            const double y = levelY(sug);
+            const double y = levels.at(sug);
             g.strokeStyle(Theme::accent);
             g.globalAlpha(0.8);
             g.lineWidth(1);
@@ -1260,15 +1112,13 @@ struct Sorrel : Effect {
             pill(g, x, py + 9, 72, 22, m == 0 ? "GATE" : "EXPAND", mode.index() == m, kLeaf,
                  hovered(x, py + 9, 72, 22));
         }
-        dial(g, knobX(0), knobY(0), kKnobR, threshold.normalized(), kLeaf, hotKnob == 0,
-             "THRESHOLD");
+        knob(g, 0, threshold.normalized(), 0.0, kLeaf, "THRESHOLD");
         g.globalAlpha(exp ? 0.35 : 1.0);
-        dial(g, knobX(1), knobY(1), kKnobR, hysteresis.normalized(), kLeaf, hotKnob == 1,
-             "HYSTERESIS");
+        knob(g, 1, hysteresis.normalized(), 0.0, kLeaf, "HYSTERESIS");
         g.globalAlpha(1.0);
-        dial(g, knobX(2), knobY(2), kKnobR, range.normalized(), kPetal, hotKnob == 2, "RANGE");
+        knob(g, 2, range.normalized(), 0.0, kPetal, "RANGE");
         g.globalAlpha(exp ? 1.0 : 0.35);
-        dial(g, knobX(3), knobY(3), kKnobR, ratioSet.normalized(), kPetal, hotKnob == 3, "RATIO");
+        knob(g, 3, ratioSet.normalized(), 0.0, kPetal, "RATIO");
         g.globalAlpha(1.0);
         valueStyle(g);
         const double vy = knobY(0) + 40;
@@ -1498,16 +1348,13 @@ struct Sorrel : Effect {
         g.aside("one sound, sketched", tx + tw - 16, py + 20, TextAlign::Right, 10.5);
         drawSketch(g);
         const bool exp = mode.index() == 1;
-        dial(g, knobX(4), knobY(4), kKnobR, attack.normalized(), Theme::accent2, hotKnob == 4,
-             "ATTACK");
-        dial(g, knobX(5), knobY(5), kKnobR, hold.normalized(), Theme::accent2, hotKnob == 5,
-             "HOLD");
-        dial(g, knobX(6), knobY(6), kKnobR, release.normalized(), Theme::accent2, hotKnob == 6,
-             "RELEASE");
+        knob(g, 4, attack.normalized(), 0.0, Theme::accent2, "ATTACK");
+        knob(g, 5, hold.normalized(), 0.0, Theme::accent2, "HOLD");
+        knob(g, 6, release.normalized(), 0.0, Theme::accent2, "RELEASE");
         valueStyle(g);
-        fillTime(g, attack, knobX(4), knobY(4) + 42);
-        fillTime(g, hold, knobX(5), knobY(5) + 42);
-        fillTime(g, release, knobX(6), knobY(6) + 42);
+        fillMs(g, attack, knobX(4), knobY(4) + 42);
+        fillMs(g, hold, knobX(5), knobY(5) + 42);
+        fillMs(g, release, knobX(6), knobY(6) + 42);
         const double fx = tx + tw - 70;
         g.globalAlpha(exp ? 0.35 : 1.0);
         pill(g, fx, knobY(6) - 11, 56, 22, "FOLLOW", follow.on(), kLeaf,
@@ -1534,10 +1381,8 @@ struct Sorrel : Effect {
                  Theme::accent2, hovered(x, py + 38, 98, 22));
         }
         const bool hpOff = keyHpf <= 20.5, lpOff = keyLpf >= 19900.0;
-        dial(g, knobX(7), knobY(7), kKnobR, keyHpf.normalized(), Theme::accent2, hotKnob == 7,
-             "HIGH-PASS");
-        dial(g, knobX(8), knobY(8), kKnobR, 1.0 - keyLpf.normalized(), Theme::accent2, hotKnob == 8,
-             "LOW-PASS");
+        knob(g, 7, keyHpf.normalized(), 0.0, Theme::accent2, "HIGH-PASS");
+        knob(g, 8, 1.0 - keyLpf.normalized(), 0.0, Theme::accent2, "LOW-PASS");
         valueStyle(g);
         if (hpOff)
             g.fillText("off", knobX(7), knobY(7) + 42);
@@ -1563,6 +1408,7 @@ struct Sorrel : Effect {
     }
 
     void draw(Canvas& g) {
+        placeGraphs();
         g.linearGradient(0, 0, 0, kH, kGroundTop, kGroundBottom);
         g.fillRect(0, 0, kW, kH);
         drawHeader(g);
@@ -1603,6 +1449,7 @@ struct Sorrel : Effect {
     }
 
     void pointer(const Pointer& p) {
+        placeGraphs();
         const PointerAction a = p.action();
         const double fine = p.shift() ? 0.2 : 1.0;
         if (a == PointerAction::Leave) {
@@ -1665,7 +1512,7 @@ struct Sorrel : Effect {
         }
         if (p.over(gx, gy, gw, gh) || p.over(bx, gy, bw, gh)) {
             const bool exp = mode.index() == 1;
-            const double ty = levelY(threshold), cy = levelY(closeLevel());
+            const double ty = levels.at(threshold), cy = levels.at(closeLevel());
             if (!exp && abs(y - cy) < 6 && abs(y - ty) >= abs(y - cy)) {
                 if (p.doubleClick())
                     hysteresis.reset();

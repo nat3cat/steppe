@@ -2,6 +2,9 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/note_name.h"
+#include "../../common/script/palette_earth.h"
+
 // Pollard: Steppe's drum sampler.
 //
 // A pollard is a tree cut back at head height, which grows a crown of new
@@ -34,6 +37,8 @@ constexpr int kOneShot = 0;
 constexpr int kGated = 1;
 
 #include <supple/sampler.h>
+
+#include "../../common/script/synth.h"
 
 // A pad's settings as numbers, read from its parameters once they change.
 struct Pad {
@@ -1130,10 +1135,10 @@ struct Pollard : Instrument {
             const double r = over[2 * b + 1].down();
             const double g = kHeadroom * dbToGain(output.at(i));
             if (io.channels == 1) {
-                left[i] = safety((l + r) * 0.5 * g);
+                left[i] = ceiling((l + r) * 0.5 * g);
             } else {
-                left[i] = safety(l * g);
-                right[i] = safety(r * g);
+                left[i] = ceiling(l * g);
+                right[i] = ceiling(r * g);
             }
             if (b == 0) {
                 peakL = max(abs(left[i]), peakL * peakFall);
@@ -1185,15 +1190,6 @@ struct Pollard : Instrument {
         newestPad.set(newest >= 0 && padOf[newest] >= 0 ? padOf[newest] : -1);
     }
 
-    // Untouched below -1 dBFS, then bent smoothly toward full scale.
-    double safety(double x) {
-        const double t = 0.891250938;
-        const double a = abs(x);
-        if (a <= t) return x;
-        const double y = t + (1.0 - t) * fastTanh((a - t) / (1.0 - t));
-        return x < 0.0 ? -y : y;
-    }
-
     // --- The editor ---------------------------------------------------------------------------
     //
     // A header with the level; the sixteen pads, four by four with pad 1 at
@@ -1235,16 +1231,6 @@ struct Pollard : Instrument {
     static constexpr double paneH = 84;
 
     // The palette: the theme's, and the wood's.
-    static constexpr int kInk = 0x1A1411;
-    static constexpr int kGroundBottom = 0x201914;
-    static constexpr int kGraphTop = 0x1D1713;
-    static constexpr int kGraphBottom = 0x130F0C;
-    static constexpr int kKnobLight = 0x54463B;
-    static constexpr int kKnobDark = 0x2A221C;
-    static constexpr int kKnobHot = 0x5E4E41;
-    static constexpr int kLinen = 0xE3D5BE;
-    static constexpr int kMeterLow = 0x6E7A4B;
-    static constexpr int kMeterHigh = 0xD8CE9C;
     static constexpr int kWillow = 0xC9A46A;  // the sound: pollarded willow
     static constexpr int kShoot = 0xA9BC72;   // the pads' crowns of new stems
     static constexpr int kBark = 0x8C7553;
@@ -1273,8 +1259,6 @@ struct Pollard : Instrument {
     static constexpr int cFirstKey = 100;
     static constexpr int cOversampling = 101;
     static constexpr int cOut = 102;
-    static constexpr int bChoice = 0;  // lit while its parameter holds its value
-    static constexpr int bToggle = 1;  // lit while its parameter is on
 
     int selected = 0;
     double hoverX = -1.0, hoverY = -1.0;
@@ -1288,15 +1272,7 @@ struct Pollard : Instrument {
     int hotButton = -1;
     int hotHandle = -1;
     int hotPad = -1;
-    Array<int, 64> dialCode;
-    Array<double, 64> dialX, dialY, dialR;
-    Array<int, 64> dialColour;
-    Array<bool, 64> dialLive;  // false: dimmed, as its setting does not apply
-    int dials = 0;
-    Array<int, 64> buttonCode, buttonValue, buttonStyle, buttonColour;
-    Array<double, 64> buttonX, buttonY, buttonW, buttonH;
-    Array<bool, 64> buttonLive;
-    int buttons = 0;
+    Controls controls;
 
     void editor(Editor& e) {
         e.size(kW, kH);
@@ -1420,24 +1396,6 @@ struct Pollard : Instrument {
 
     bool bipolar(int code) const { return code == cPan || code == cTune; }
 
-    // A key's name: 60 is C4.
-    void fillNote(Canvas& g, int key, double x, double y) const {
-        const int octave = idiv(key, 12) - 1;
-        const int n = imod(key, 12);
-        if (n == 0) g.fillText(format("C%d", octave), x, y);
-        if (n == 1) g.fillText(format("C#%d", octave), x, y);
-        if (n == 2) g.fillText(format("D%d", octave), x, y);
-        if (n == 3) g.fillText(format("D#%d", octave), x, y);
-        if (n == 4) g.fillText(format("E%d", octave), x, y);
-        if (n == 5) g.fillText(format("F%d", octave), x, y);
-        if (n == 6) g.fillText(format("F#%d", octave), x, y);
-        if (n == 7) g.fillText(format("G%d", octave), x, y);
-        if (n == 8) g.fillText(format("G#%d", octave), x, y);
-        if (n == 9) g.fillText(format("A%d", octave), x, y);
-        if (n == 10) g.fillText(format("A#%d", octave), x, y);
-        if (n == 11) g.fillText(format("B%d", octave), x, y);
-    }
-
     void fillParam(Canvas& g, int code, double x, double y) {
         if (code == cFirstKey) {
             fillNote(g, firstKey.index(), x, y);
@@ -1490,40 +1448,6 @@ struct Pollard : Instrument {
 
     // --- what the editor shows, laid out -----------------------------------------------------
 
-    void dial(int code, double x, double y, double r, int colour, bool live) {
-        if (dials >= 64) return;
-        dialCode[dials] = code;
-        dialX[dials] = x;
-        dialY[dials] = y;
-        dialR[dials] = r;
-        dialColour[dials] = colour;
-        dialLive[dials] = live;
-        ++dials;
-    }
-
-    void button(int code, int value, double x, double y, double w, double h, int style,
-                int colour) {
-        if (buttons >= 64) return;
-        buttonCode[buttons] = code;
-        buttonValue[buttons] = value;
-        buttonX[buttons] = x;
-        buttonY[buttons] = y;
-        buttonW[buttons] = w;
-        buttonH[buttons] = h;
-        buttonStyle[buttons] = style;
-        buttonColour[buttons] = colour;
-        buttonLive[buttons] = true;
-        ++buttons;
-    }
-
-    // n buttons for `code`'s values first .. first + n - 1, across w.
-    void row(int code, int first, int n, double x, double y, double w, double h, int colour) {
-        const double gap = 5.0;
-        const double each = (w - gap * (n - 1)) / n;
-        for (int k = 0; k < n; ++k)
-            button(code, first + k, x + k * (each + gap), y, each, h, bChoice, colour);
-    }
-
     // The rows of the selected pad's panel, and every pad's bar.
     static constexpr double soundY = selY + 302;
     static constexpr double envY = selY + 404;
@@ -1531,44 +1455,28 @@ struct Pollard : Instrument {
     static constexpr double routeY = selY + 566;
 
     void place() {
-        dials = 0;
-        buttons = 0;
+        controls.clear();
         const double r = 17;
-        dial(cLevel, selX + 44, soundY, r, kWillow, true);
-        dial(cPan, selX + 108, soundY, r, kWillow, true);
-        dial(cTune, selX + 172, soundY, r, kWillow, true);
-        dial(cVelocity, selX + 236, soundY, r, kWillow, true);
-        dial(cVary, selX + 300, soundY, r, kWillow, true);
-        row(cPlay, 0, 2, selX + 340, soundY - 24, 160, 22, kWillow);
-        button(cReverse, 0, selX + 340, soundY + 4, 160, 22, bToggle, kWillow);
+        controls.dial(cLevel, selX + 44, soundY, r, kWillow);
+        controls.dial(cPan, selX + 108, soundY, r, kWillow);
+        controls.dial(cTune, selX + 172, soundY, r, kWillow);
+        controls.dial(cVelocity, selX + 236, soundY, r, kWillow);
+        controls.dial(cVary, selX + 300, soundY, r, kWillow);
+        controls.row(cPlay, 0, 2, selX + 340, soundY - 24, 160, 22, kWillow);
+        controls.button(cReverse, 0, selX + 340, soundY + 4, 160, 22, bToggle, kWillow);
         const bool gated = editorParam(cPlay).index() == kGated;
-        dial(cAttack, selX + 44, envY, r, kWillow, true);
-        dial(cDecay, selX + 108, envY, r, kWillow, true);
-        dial(cRelease, selX + 172, envY, r, kWillow, gated);
+        controls.dial(cAttack, selX + 44, envY, r, kWillow);
+        controls.dial(cDecay, selX + 108, envY, r, kWillow);
+        controls.dial(cRelease, selX + 172, envY, r, kWillow, gated);
         const bool on = editorParam(cFilter).index() != 0;
-        row(cFilter, 0, 4, selX + 24, filterY - 11, 190, 22, kSand);
-        dial(cCutoff, selX + 262, filterY, r, kSand, on);
-        dial(cResonance, selX + 326, filterY, r, kSand, on);
-        row(cChoke, 0, 9, selX + 92, routeY - 30, 300, 20, kSeaGlass);
-        row(cOutput, 0, 9, selX + 92, routeY + 2, 300, 20, kSeaGlass);
-        dial(cFirstKey, padsX + 52, barY + barH * 0.5 + 4, 15, kLinen, true);
-        row(cOversampling, 0, 3, padsX + 150, barY + barH * 0.5 - 8, 210, 22, kLinen);
-        dial(cOut, padsX + 430, barY + barH * 0.5 + 4, 15, kLinen, true);
-    }
-
-    int dialAt(double x, double y) const {
-        for (int k = 0; k < dials; ++k) {
-            const double dx = x - dialX[k], dy = y - dialY[k];
-            if (dialLive[k] && dx * dx + dy * dy <= (dialR[k] + 4) * (dialR[k] + 4)) return k;
-        }
-        return -1;
-    }
-    int buttonAt(double x, double y) const {
-        for (int k = 0; k < buttons; ++k)
-            if (buttonLive[k] && x >= buttonX[k] && x < buttonX[k] + buttonW[k] &&
-                y >= buttonY[k] && y < buttonY[k] + buttonH[k])
-                return k;
-        return -1;
+        controls.row(cFilter, 0, 4, selX + 24, filterY - 11, 190, 22, kSand);
+        controls.dial(cCutoff, selX + 262, filterY, r, kSand, on);
+        controls.dial(cResonance, selX + 326, filterY, r, kSand, on);
+        controls.row(cChoke, 0, 9, selX + 92, routeY - 30, 300, 20, kSeaGlass);
+        controls.row(cOutput, 0, 9, selX + 92, routeY + 2, 300, 20, kSeaGlass);
+        controls.dial(cFirstKey, padsX + 52, barY + barH * 0.5 + 4, 15, kLinen);
+        controls.row(cOversampling, 0, 3, padsX + 150, barY + barH * 0.5 - 8, 210, 22, kLinen);
+        controls.dial(cOut, padsX + 430, barY + barH * 0.5 + 4, 15, kLinen);
     }
 
     // Pad p's cell: four across, pad 1 at the bottom left.
@@ -1585,53 +1493,32 @@ struct Pollard : Instrument {
 
     // --- drawing --------------------------------------------------------------------------------
 
-    // A dial: an arc from 7 to 5 o'clock, lit to the value (a bipolar one
-    // from the top), its name over it and its value under it.
+    // A knob, its name over it and its value under it.
     void drawDial(Canvas& g, int k) {
-        const int code = dialCode[k];
-        const double x = dialX[k], y = dialY[k], r = dialR[k];
+        const Dial& d = controls.dials[k];
         const bool hot = k == hotDial || (dragging == 1 && k == dragDial);
-        if (!dialLive[k]) g.globalAlpha(0.35);
-        const double from0 = 0.75 * pi, sweep = 1.5 * pi;
-        g.lineCap(LineCap::Round);
-        g.setStroke(kInk, r > 16 ? 5.0 : 4.0);
-        g.strokeArc(x, y, r, from0, from0 + sweep);
-        g.setStroke(dialColour[k], r > 16 ? 3.6 : 3.0);
-        const double at =
-            g.dialArc(x, y, r, editorParam(code).normalized(), bipolar(code) ? 0.5 : 0.0);
-        g.radialGradient(x, y - r * 0.25, 2, r - 3, hot ? kKnobHot : kKnobLight, kKnobDark);
-        g.fillCircle(x, y, r - 5.5);
-        g.setStroke(Theme::text, 1.8);
-        g.strokeLine(x + cos(at) * (r - 12), y + sin(at) * (r - 12), x + cos(at) * (r - 7),
-                     y + sin(at) * (r - 7));
+        if (!d.live) g.globalAlpha(0.35);
+        dialFace(g, d, editorParam(d.code).normalized(), bipolar(d.code) ? 0.5 : 0.0, hot);
         g.fillStyle(Theme::textFaint);
         g.boldFont(8);
         g.align(TextAlign::Center, TextBaseline::Middle);
-        fillDialName(g, code, x, y - r - 9);
+        fillDialName(g, d.code, d.x, d.y - d.r - 9);
         g.fillStyle(hot ? Theme::text : Theme::textMuted);
         g.monoFont(9.5);
-        fillParam(g, code, x, y + r + 9);
+        fillParam(g, d.code, d.x, d.y + d.r + 9);
         g.globalAlpha(1.0);
     }
 
     bool buttonLit(int k) const {
-        if (buttonStyle[k] == bToggle) return editorParam(buttonCode[k]).value() > 0.5;
-        return editorParam(buttonCode[k]).index() == buttonValue[k];
-    }
-
-    // A button's face, and the style its text takes.
-    void pill(Canvas& g, double x, double y, double w, double h, bool lit, int colour, bool hot) {
-        g.buttonFace(x, y, w, h, min(h * 0.5, 11.0),
-                     lit ? colour : (hot ? 0x3A2F27 : Theme::raised), !lit,
-                     lit ? kInk : (hot ? Theme::text : Theme::textMuted), 9);
+        if (controls.buttons[k].style == bToggle)
+            return editorParam(controls.buttons[k].code).value() > 0.5;
+        return editorParam(controls.buttons[k].code).index() == controls.buttons[k].value;
     }
 
     void drawButton(Canvas& g, int k) {
-        const double x = buttonX[k], y = buttonY[k], w = buttonW[k], h = buttonH[k];
-        if (!buttonLive[k]) g.globalAlpha(0.35);
-        pill(g, x, y, w, h, buttonLit(k), buttonColour[k], k == hotButton);
-        fillButton(g, buttonCode[k], buttonValue[k], x + w * 0.5, y + h * 0.5 + 0.5);
-        g.globalAlpha(1.0);
+        const Button& b = controls.buttons[k];
+        buttonFace(g, b, buttonLit(k), k == hotButton);
+        fillButton(g, b.code, b.value, b.x + b.w * 0.5, b.y + b.h * 0.5 + 0.5);
     }
 
     // --- the mark and the header --------------------------------------------------------------
@@ -1673,11 +1560,7 @@ struct Pollard : Instrument {
         g.serifItalicFont(13);
         g.fillText("sixteen pads from ", x, 41);
         fillNote(g, firstKey.index(), x + g.measureText("sixteen pads from "), 41);
-        g.label("VOICES", 1032, 24, TextAlign::Center);
-        g.fillStyle(Theme::text);
-        g.monoFont(13);
-        g.align(TextAlign::Center, TextBaseline::Middle);
-        g.fillText(format("%d / %d", soundingNow.get(), kVoices), 1032, 42);
+        drawVoices(g, 1032, soundingNow.get(), kVoices);
         g.label("MAIN", 1080, 30, TextAlign::Right);
         g.stereoMeter(1088, 25, 120, outLeft.get(), outRight.get(), kInk, kMeterLow, kMeterHigh);
     }
@@ -1721,7 +1604,7 @@ struct Pollard : Instrument {
         const bool sel = p == selected;
         const bool hot = p == hotPad || (dragging == 3 && playedKey - firstKey.index() == p);
         const double lit = glow[p];
-        g.linearGradient(0, y, 0, y + faceH, hot ? 0x3A2F27 : Theme::raised, kInk);
+        g.linearGradient(0, y, 0, y + faceH, hot ? kRaisedHot : Theme::raised, kInk);
         g.fillRoundRect(x, y, cellW, faceH, 7);
         if (lit > 0.001) {
             g.fillStyle(kShoot);
@@ -1924,8 +1807,8 @@ struct Pollard : Instrument {
         drawPadsPanel(g);
         drawSelectedPanel(g);
         drawBar(g);
-        for (int k = 0; k < buttons; ++k) drawButton(g, k);
-        for (int k = 0; k < dials; ++k) drawDial(g, k);
+        for (int k = 0; k < controls.buttonCount; ++k) drawButton(g, k);
+        for (int k = 0; k < controls.dialCount; ++k) drawDial(g, k);
     }
 
     // --- the pointer --------------------------------------------------------------------------
@@ -1960,8 +1843,8 @@ struct Pollard : Instrument {
         hoverX = p.x();
         hoverY = p.y();
         if (a == PointerAction::Move) {
-            hotDial = dialAt(p.x(), p.y());
-            hotButton = buttonAt(p.x(), p.y());
+            hotDial = controls.dialAt(p.x(), p.y(), 4);
+            hotButton = controls.buttonAt(p.x(), p.y());
             hotHandle = waveHandle(p.x(), p.y());
             hotPad = padAt(p.x(), p.y());
             return;
@@ -1973,7 +1856,7 @@ struct Pollard : Instrument {
         if (a == PointerAction::Drag) {
             if (dragging == 1) {
                 dialPos = clamp(dialPos - p.dy() * fine / 200.0, 0.0, 1.0);
-                editorParam(dialCode[dragDial]).editNormalized(dialPos);
+                editorParam(controls.dials[dragDial].code).editNormalized(dialPos);
             } else if (dragging == 2) {
                 editorParam(handle).edit(clamp(pressA + (p.x() - pressX) * fine / inW, 0.0, 1.0));
             }
@@ -1983,16 +1866,16 @@ struct Pollard : Instrument {
             if (dragging == 3) playNote(playedKey, 0.0, false);
             dragging = 0;
             playedKey = -1;
-            hotDial = dialAt(p.x(), p.y());
+            hotDial = controls.dialAt(p.x(), p.y(), 4);
             hotHandle = waveHandle(p.x(), p.y());
             hotPad = padAt(p.x(), p.y());
             return;
         }
         if (a == PointerAction::Wheel) {
             const double notches = p.wheel();
-            const int k = dialAt(p.x(), p.y());
+            const int k = controls.dialAt(p.x(), p.y(), 4);
             if (k >= 0) {
-                const auto& param = editorParam(dialCode[k]);
+                const auto& param = editorParam(controls.dials[k].code);
                 param.editNormalized(clamp(param.normalized() + notches * 0.02 * fine, 0.0, 1.0));
                 return;
             }
@@ -2006,18 +1889,18 @@ struct Pollard : Instrument {
 
     void pressed(const Pointer& p) {
         const double x = p.x(), y = p.y();
-        const int k = dialAt(x, y);
+        const int k = controls.dialAt(x, y, 4);
         if (k >= 0) {
             if (p.doubleClick()) {
-                editorParam(dialCode[k]).reset();
+                editorParam(controls.dials[k].code).reset();
                 return;
             }
             dragging = 1;
             dragDial = k;
-            dialPos = editorParam(dialCode[k]).normalized();
+            dialPos = editorParam(controls.dials[k].code).normalized();
             return;
         }
-        const int b = buttonAt(x, y);
+        const int b = controls.buttonAt(x, y);
         if (b >= 0) {
             press(b);
             return;
@@ -2048,8 +1931,8 @@ struct Pollard : Instrument {
     // A button: its choice, or its toggle flipped. A filter type chosen here
     // takes the cutoff where that type is open, if it was where the last was.
     void press(int b) {
-        const int code = buttonCode[b], value = buttonValue[b];
-        if (buttonStyle[b] == bToggle) {
+        const int code = controls.buttons[b].code, value = controls.buttons[b].value;
+        if (controls.buttons[b].style == bToggle) {
             const auto& param = editorParam(code);
             param.edit(param.value() > 0.5 ? 0.0 : 1.0);
             return;

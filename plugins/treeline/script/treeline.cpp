@@ -2,6 +2,12 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/gain_cache.h"
+#include "../../common/script/history.h"
+#include "../../common/script/lookahead.h"
+#include "../../common/script/palette_earth.h"
+#include "../../common/script/widgets.h"
+
 // Treeline: a true-peak limiter for the end of a mix.
 //
 // Three controls and an engine that listens. Gain drives the mix into the
@@ -35,113 +41,12 @@
 
 // --- the true-peak detector ------------------------------------------------------------
 
-constexpr int kPhases = 4;  // oversampling: each sample and three points after it
-constexpr int kTaps = 48;   // taps of each phase's interpolator
-constexpr int kHalf = 24;   // the detector's delay, samples
+constexpr int kTaps = 48;  // taps of each phase's interpolator
+constexpr int kHalf = 24;  // the detector's delay, samples
 
-double besselI0(double x) {
-    double sum = 1.0, term = 1.0;
-    for (int k = 1; k < 32; ++k) {
-        const double q = x / (2.0 * k);
-        term *= q * q;
-        sum += term;
-    }
-    return sum;
-}
-
-// The top of a peak through three neighbouring points: the vertex of the
-// parabola through them, when b is the highest.
-double vertex(double a, double b, double c) {
-    const double bend = a - 2.0 * b + c;
-    if (bend >= 0.0) return b;
-    return b - 0.125 * (a - c) * (a - c) / bend;
-}
-
-// One channel's true peak: the signal interpolated at three points between
-// each pair of samples (a windowed sinc, its phases made in prepare()), every
-// local top refined by a parabola. push() returns the peak around sample
-// n - kHalf: its own value and the highest point on either side of it.
-struct TruePeak {
-    Array<double, 96> hist;  // the last kTaps inputs, twice over, read as one run
-    int at = 0;
-    double before = 0.0;     // the highest point between the previous pair
-    double lastPoint = 0.0;  // the last interpolated point of the previous pair
-
-    void clear() {
-        hist.fill(0.0);
-        at = 0;
-        before = 0.0;
-        lastPoint = 0.0;
-    }
-
-    double push(double x, const Array<Array<double, 48>, 4>& h) {
-        at = at == 0 ? kTaps - 1 : at - 1;
-        hist[at] = x;
-        hist[at + kTaps] = x;
-        // hist[at + j] is x[n - j]; the pair is x[n - kHalf] and x[n - kHalf + 1].
-        Array<double, 6> s;
-        s[0] = lastPoint;
-        s[1] = abs(hist[at + kHalf]);
-        // All three phases read the same history. Keep each phase's sum in
-        // tap order while sharing that read and its bounds check.
-        double y1 = 0.0, y2 = 0.0, y3 = 0.0;
-        for (int j = 0; j < kTaps; ++j) {
-            const double v = hist[at + j];
-            y1 += h[1][j] * v;
-            y2 += h[2][j] * v;
-            y3 += h[3][j] * v;
-        }
-        s[2] = abs(y1);
-        s[3] = abs(y2);
-        s[4] = abs(y3);
-        s[5] = abs(hist[at + kHalf - 1]);
-        double top = 0.0;
-        for (int k = 1; k <= 4; ++k)
-            if (s[k] >= s[k - 1] && s[k] >= s[k + 1])
-                top = max(top, vertex(s[k - 1], s[k], s[k + 1]));
-        top = max(top, max(s[2], max(s[3], s[4])));
-        lastPoint = s[4];
-        const double peak = max(s[1], max(top, before));
-        before = top;
-        return peak;
-    }
-};
+#include "../../common/script/loudness.h"
 
 // --- the gain path ---------------------------------------------------------------------
-
-// A moving average over the last `length` values: one box of a cascade.
-struct Box {
-    Buffer<double> ring;
-    int length = 1;
-    int at = 0;
-    int age = 0;
-    double sum = 0.0;
-
-    void prepare(int n) {
-        ring.resize(max(1, n));
-        length = max(1, n);
-        clear();
-    }
-    void clear() {
-        ring.fill(0.0);
-        at = 0;
-        age = 0;
-        sum = 0.0;
-    }
-    double step(double x) {
-        sum += x - ring[at];
-        ring[at] = x;
-        at = at + 1 == length ? 0 : at + 1;
-        // Now and then, the sum afresh, so rounding never builds up.
-        age += 1;
-        if (age >= 65536) {
-            age = 0;
-            sum = 0.0;
-            for (int k = 0; k < length; ++k) sum += ring[k];
-        }
-        return sum / length;
-    }
-};
 
 // Three boxes in a row: a bell-shaped average whose span is the sum of
 // their lengths, less two. Each output is an average of inputs, so it is no
@@ -201,91 +106,11 @@ struct Hold {
     }
 };
 
-// A second-order section, transposed direct form II, with its coefficients given.
-struct Section {
-    double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0;
-    double z1 = 0.0, z2 = 0.0;
-    void clear() {
-        z1 = 0.0;
-        z2 = 0.0;
-    }
-    double process(double x) {
-        const double y = b0 * x + z1;
-        z1 = b1 * x - a1 * y + z2;
-        z2 = b2 * x - a2 * y;
-        return y;
-    }
-};
-
-// BS.1770's K-weighting at any sample rate: its high shelf and its
-// high-pass, each the analogue prototype behind the standard's 48 kHz
-// coefficients, through the bilinear transform.
-struct KWeighting {
-    Section shelf, high;
-    void design(double fs) {
-        double k = tan(pi * 1681.974450955533 / fs);
-        double q = 0.7071752369554196;
-        const double vh = pow(10.0, 3.999843853973347 / 20.0);
-        const double vb = pow(vh, 0.4996667741545416);
-        double a0 = 1.0 + k / q + k * k;
-        shelf.b0 = (vh + vb * k / q + k * k) / a0;
-        shelf.b1 = 2.0 * (k * k - vh) / a0;
-        shelf.b2 = (vh - vb * k / q + k * k) / a0;
-        shelf.a1 = 2.0 * (k * k - 1.0) / a0;
-        shelf.a2 = (1.0 - k / q + k * k) / a0;
-        k = tan(pi * 38.13547087602444 / fs);
-        q = 0.5003270373238773;
-        a0 = 1.0 + k / q + k * k;
-        high.b0 = 1.0;
-        high.b1 = -2.0;
-        high.b2 = 1.0;
-        high.a1 = 2.0 * (k * k - 1.0) / a0;
-        high.a2 = (1.0 - k / q + k * k) / a0;
-    }
-    void clear() {
-        shelf.clear();
-        high.clear();
-    }
-    double process(double x) { return high.process(shelf.process(x)); }
-};
-
 // The share of the way a one-pole moves each sample, for a time constant.
 double stepFor(double ms, double fs) { return 1.0 - exp(-1000.0 / (ms * fs)); }
 
-// Loudness in LUFS of a mean square (K-weighted, summed over channels).
-double lufs(double meanSquare) {
-    return meanSquare > 1e-12 ? -0.691 + 10.0 * log10(meanSquare) : -120.0;
-}
-
-// A level can stay still for many samples, including after a glide lands.
-// Reuse exactly the same conversion until its dB value changes.
-struct LevelGain {
-    double db = 0.0, linear = 1.0;
-
-    double get(double value) {
-        if (value != db) {
-            db = value;
-            linear = dbToGain(value);
-        }
-        return linear;
-    }
-};
-
 // --- the look --------------------------------------------------------------------------
 
-constexpr int kInk = 0x1A1411;
-constexpr int kGroundTop = 0x2B221B;
-constexpr int kGroundBottom = 0x201914;
-constexpr int kGraphTop = 0x1D1713;
-constexpr int kGraphBottom = 0x130F0C;
-constexpr int kGrid = 0x2B231D;
-constexpr int kGridLit = 0x3E332A;
-constexpr int kLinen = 0xE3D5BE;
-constexpr int kCurve = 0xF7EEDF;
-constexpr int kKnobLight = 0x54463B;
-constexpr int kKnobDark = 0x2A221C;
-constexpr int kMeterLow = 0x6E7A4B;
-constexpr int kMeterHigh = 0xD8CE9C;
 constexpr int kMoss = 0x9DB36E;      // the sustained reduction
 constexpr int kClay = 0xD9775A;      // the peaks' reduction
 constexpr int kMarigold = 0xE2B04F;  // loudness
@@ -293,7 +118,6 @@ constexpr int kSpruce = 0x5F7A5A;    // the mark's trees
 
 constexpr int kCols = 1024;      // history columns, a hundredth of a second each
 constexpr int kShown = 800;      // eight seconds across the graph
-constexpr int kBins = 900;       // loudness histograms: -70 to +20 LUFS in tenths
 constexpr int kRecent = 300;     // the recent meters' window: 30 s in tenths of a second
 constexpr int kRecentPeak = 20;  // the recent true peak's: 2 s
 
@@ -388,7 +212,7 @@ struct Treeline : Effect {
     static constexpr double kHoldMs = 3.0;   // the hold past the broad attack
     static constexpr double kMargin = 0.0;   // dB kept under the ceiling
 
-    Array<Array<double, 48>, 4> fir;
+    Array<Array<double, 4>, 48> fir;
     Array<TruePeak, 2> detect, outDetect;
     Hold hold;
     Bell broad, sharp;
@@ -421,10 +245,7 @@ struct Treeline : Effect {
     Array<TruePeak, 2> totalsDetect;
     int totalsAt = 0, totalsFilled = 0, totalsCount = 0, freshPeakSamples = 0;
     double totalsSum = 0.0;
-    Array<double, kBins> gatedEnergy;
-    Array<int, kBins> gatedCount, rangeCount;
-    double gatedTotal = 0.0, rangeTotal = 0.0;
-    int gatedBlocks = 0, rangeBlocks = 0;
+    GatedBlocks momentaries, shortTerms;
     double momentaryNow = -120.0, shortNow = -120.0, integratedNow = -120.0, rangeNow = 0.0;
     double shortIn = -120.0, peakHeld = 0.0, measuredSeconds = 0.0;
     int overs = 0;
@@ -438,7 +259,7 @@ struct Treeline : Effect {
     int recentOvers = 0, overAge = 0, overHold = 240000;
     // Listening.
     int listenMode = 0;
-    LevelGain driveGain, overGain, matchGain;
+    GainCache driveGain, overGain, matchGain;
     double matchDb = 0.0, kMatch = 0.0, kMatchOff = 0.0, deltaMix = 0.0, deltaStep = 0.001;
     bool unplayed = true;
     bool wasPlaying = false;
@@ -465,21 +286,7 @@ struct Treeline : Effect {
 
     void prepare() {
         rate = sampleRate();
-        // The detector's interpolators: a sinc under a Kaiser window, one per
-        // phase, each summing to 1.
-        const double beta = 8.0;
-        for (int k = 0; k < kPhases; ++k) {
-            double sum = 0.0;
-            for (int j = 0; j < kTaps; ++j) {
-                const double u = j - kHalf + k / (1.0 * kPhases);
-                const double s = u == 0.0 ? 1.0 : sin(pi * u) / (pi * u);
-                const double r = 1.0 - (u / kHalf) * (u / kHalf);
-                const double w = r > 0.0 ? besselI0(beta * sqrt(r)) / besselI0(beta) : 0.0;
-                fir[k][j] = s * w;
-                sum += s * w;
-            }
-            for (int j = 0; j < kTaps; ++j) fir[k][j] /= sum;
-        }
+        designTruePeak(fir);
         broadSpan = max(2, roundToInt(kBroadMs * 0.001 * rate));
         sharpSpan = max(1, min(broadSpan, roundToInt(kSharpMs * 0.001 * rate)));
         baseHold = broadSpan + roundToInt(kHoldMs * 0.001 * rate);
@@ -540,13 +347,8 @@ struct Treeline : Effect {
         // After this many inputs the rolling interpolator contains only
         // post-restart samples, including its two cached peak neighbours.
         freshPeakSamples = kTaps + 2;
-        gatedEnergy.fill(0.0);
-        gatedCount.fill(0);
-        rangeCount.fill(0);
-        gatedTotal = 0.0;
-        rangeTotal = 0.0;
-        gatedBlocks = 0;
-        rangeBlocks = 0;
+        momentaries.clear();
+        shortTerms.clear();
         integratedNow = -120.0;
         rangeNow = 0.0;
         peakHeld = 0.0;
@@ -883,51 +685,13 @@ struct Treeline : Effect {
         }
         const double momentary = lufs(m / min(4, totalsFilled));
         const double shortTerm = lufs(s / totalsFilled);
-        if (totalsFilled >= 4 && momentary > -70.0) {
-            const int bin = clamp(floorToInt((momentary + 70.0) * 10.0), 0, kBins - 1);
-            gatedEnergy[bin] += m / 4.0;
-            gatedCount[bin] += 1;
-            gatedTotal += m / 4.0;
-            gatedBlocks += 1;
-            // Gated twice: at -70 LUFS, then 10 LU under what passed.
-            const double gate = lufs(gatedTotal / gatedBlocks) - 10.0;
-            double e = 0.0;
-            int n = 0;
-            for (int b = 0; b < kBins; ++b) {
-                if (gatedCount[b] == 0 || -70.0 + (b + 0.5) * 0.1 <= gate) continue;
-                e += gatedEnergy[b];
-                n += gatedCount[b];
-            }
-            integratedNow = n > 0 ? lufs(e / n) : -120.0;
+        if (totalsFilled >= 4) {
+            momentaries.add(momentary, m / 4.0);
+            integratedNow = momentaries.integrated();
         }
-        if (totalsFilled >= 30 && shortTerm > -70.0) {
-            const int bin = clamp(floorToInt((shortTerm + 70.0) * 10.0), 0, kBins - 1);
-            rangeCount[bin] += 1;
-            rangeTotal += s / 30.0;
-            rangeBlocks += 1;
-            // Gated at -70 LUFS and 20 LU under; then the 10th to the 95th percentile.
-            const double gate = lufs(rangeTotal / rangeBlocks) - 20.0;
-            int n = 0;
-            for (int b = 0; b < kBins; ++b)
-                if (-70.0 + (b + 0.5) * 0.1 > gate) n += rangeCount[b];
-            if (n > 1) {
-                int seen = 0;
-                double low = 0.0, high = 0.0;
-                bool lowFound = false;
-                for (int b = 0; b < kBins; ++b) {
-                    if (-70.0 + (b + 0.5) * 0.1 <= gate) continue;
-                    seen += rangeCount[b];
-                    if (!lowFound && seen >= 0.10 * n) {
-                        low = -70.0 + (b + 0.5) * 0.1;
-                        lowFound = true;
-                    }
-                    if (seen >= 0.95 * n) {
-                        high = -70.0 + (b + 0.5) * 0.1;
-                        break;
-                    }
-                }
-                rangeNow = max(0.0, high - low);
-            }
+        if (totalsFilled >= 30) {
+            shortTerms.add(shortTerm, s / 30.0);
+            rangeNow = shortTerms.range();
         }
     }
 
@@ -1024,6 +788,7 @@ struct Treeline : Effect {
     int dragKnob = -1;
     double knobPos = 0.0;
     int hotKnob = -1;
+    HistoryGraph levels, lane;
     double hoverX = -1.0, hoverY = -1.0;
     double sharpEased = 0.0, guardEased = 0.0, grEased = 0.0, grPeak = 0.0;
     int grAge = 0;
@@ -1035,13 +800,6 @@ struct Treeline : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
-              int colour) {
-        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : Theme::raised, !lit,
-                     lit ? kInk : Theme::textMuted, 9.5);
-        g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
-    }
-
     // A knob: an arc from 7 to 5 o'clock, lit to the value.
     void dial(Canvas& g, double x, double y, double r, double norm, int colour, bool hot,
               const char* name) {
@@ -1052,42 +810,12 @@ struct Treeline : Effect {
         const double at = start + sweep * clamp(norm, 0.0, 1.0);
         g.setStroke(colour, r > 34 ? 4.5 : 3.5);
         g.strokeArc(x, y, r, start, max(start + 0.001, at));
-        g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x5E4E41 : kKnobLight, kKnobDark);
+        g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? kKnobHot : kKnobLight, kKnobDark);
         g.fillCircle(x, y, r - 7);
         g.setStroke(Theme::text, 2);
         g.strokeLine(x + cos(at) * (r - 16), y + sin(at) * (r - 16), x + cos(at) * (r - 9),
                      y + sin(at) * (r - 9));
         g.label(name, x, y - r - 12, TextAlign::Center);
-    }
-
-    void valueStyle(Canvas& g, double size) {
-        g.fillStyle(Theme::text);
-        g.monoFont(size);
-        g.align(TextAlign::Center, TextBaseline::Middle);
-    }
-
-    // A small horizontal slider: a track lit to the value and a round thumb.
-    void slider(Canvas& g, double x, double y, double w, double norm, int colour) {
-        g.fillStyle(kInk);
-        g.fillRoundRect(x, y - 3, w, 6, 3);
-        const double at = x + w * clamp(norm, 0.0, 1.0);
-        g.fillStyle(colour);
-        g.globalAlpha(0.85);
-        g.fillRoundRect(x, y - 3, at - x, 6, 3);
-        g.globalAlpha(1.0);
-        g.radialGradient(at, y - 2, 1, 7, 0x6B5B4C, kKnobDark);
-        g.fillCircle(at, y, 6.5);
-        g.setStroke(Theme::text, 1.2);
-        g.strokeCircle(at, y, 6.5);
-    }
-
-    // A signed level, where the fill style and alignment are set; one that
-    // rounds to nothing reads 0.0, not -0.0 or +0.0.
-    void fillDb(Canvas& g, double db, double x, double y) {
-        if (abs(db) < 0.05)
-            g.fillText("0.0 dB", x, y);
-        else
-            g.fillText(format("%+.1f dB", db), x, y);
     }
 
     void fillTime(Canvas& g, double ms, double x, double y) {
@@ -1140,67 +868,18 @@ struct Treeline : Effect {
 
     // --- the header -------------------------------------------------------------------------
 
-    void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
-                   const char* name) {
-        g.label(name, x - 8, y + 4, TextAlign::Right);
-        g.stereoMeter(x, y, w, left, right, kInk, kMeterLow, kMeterHigh);
-    }
-
     void drawHeader(Canvas& g) {
         drawMark(g, 32, 30);
-        g.fillStyle(Theme::text);
-        g.serifFont(23);
-        g.align(TextAlign::Left, TextBaseline::Alphabetic);
-        g.fillText("Treeline", 56, 37);
-        const double tw = g.measureText("Treeline");
-        g.fillStyle(Theme::textMuted);
-        g.serifItalicFont(13);
-        g.fillText("limiter", 64 + tw, 37);
-        g.textBaseline(TextBaseline::Middle);
+        title(g, "Treeline", "limiter", 56);
         drawLevel(g, 620, 23, 140, inLeft.get(), inRight.get(), "IN");
         drawLevel(g, 824, 23, 140, outLeft.get(), outRight.get(), "OUT");
     }
 
     // --- the history ----------------------------------------------------------------------
 
-    double levelY(double db) const {
-        return gy + gh * clamp((kTop - db) / (kTop - kFloor), 0.0, 1.0);
-    }
-    double laneY(double db) const { return ly + 4 + (lh - 8) * clamp(-db / kLane, 0.0, 1.0); }
-
-    // Column j back from the newest, averaged with its neighbours.
-    double eased(const SharedArray<float, 1024>& v, int head, int j, int count) const {
-        const double here = v[wrap(head - 1 - j, kCols)];
-        const double newer = j > 0 ? v[wrap(head - j, kCols)] : here;
-        const double older = j + 1 < count ? v[wrap(head - 2 - j, kCols)] : here;
-        return 0.25 * newer + 0.5 * here + 0.25 * older;
-    }
-
-    // A history as a path through the midpoints of its columns: the level
-    // graph's (lane false) or the lane's.
-    void trace(Canvas& g, const SharedArray<float, 1024>& v, int head, int count, double step,
-               bool lane, bool fromEdge) {
-        double px = gx + gw;
-        double py = lane ? laneY(eased(v, head, 0, count)) : levelY(eased(v, head, 0, count));
-        if (fromEdge) {
-            g.moveTo(px, lane ? ly : gy + gh);
-            g.lineTo(px, py);
-        } else {
-            g.moveTo(px, py);
-        }
-        for (int j = 1; j < count; ++j) {
-            const double x = gx + gw - j * step;
-            const double y =
-                lane ? laneY(eased(v, head, j, count)) : levelY(eased(v, head, j, count));
-            g.quadraticCurveTo(px, py, 0.5 * (px + x), 0.5 * (py + y));
-            px = x;
-            py = y;
-        }
-        g.lineTo(px, py);
-        if (fromEdge) {
-            g.lineTo(px, lane ? ly : gy + gh);
-            g.closePath();
-        }
+    void placeGraphs() {
+        levels.place(gx, gy, gw, gh, kTop, kFloor, gy + gh);
+        lane.place(gx, ly + 4, gw, lh - 8, 0.0, -kLane, ly);
     }
 
     void drawHistory(Canvas& g) {
@@ -1210,7 +889,7 @@ struct Treeline : Effect {
         const int head = hHead.get();
         const int count = min(hFilled.get(), kShown);
         const double step = gw / (kShown - 1.0);
-        const double cy = levelY(ceiling);
+        const double cy = levels.at(ceiling);
         g.save();
         g.clip(gx, gy, gw, gh);
         // The grid, every 6 dB, full scale a little brighter; above the
@@ -1222,7 +901,7 @@ struct Treeline : Effect {
         for (int k = 0; k < 7; ++k) {
             const double db = 6.0 - 6.0 * k;
             if (db >= kTop || db <= kFloor) continue;
-            const double y = levelY(db);
+            const double y = levels.at(db);
             g.setStroke(db == 0.0 ? 0x4C3F34 : (imod(k, 2) == 0 ? kGridLit : kGrid), 1);
             g.strokeLine(gx, y + 0.5, gx + gw, y + 0.5);
         }
@@ -1242,7 +921,7 @@ struct Treeline : Effect {
             g.save();
             g.clip(gx, gy, gw, cy - gy);
             g.beginPath();
-            trace(g, hIn, head, count, step, false, true);
+            levels.trace(g, hIn, head, count, true);
             g.fillStyle(kClay);
             g.globalAlpha(0.42);
             g.fill();
@@ -1250,20 +929,20 @@ struct Treeline : Effect {
             g.restore();
             // What goes out.
             g.beginPath();
-            trace(g, hOut, head, count, step, false, true);
+            levels.trace(g, hOut, head, count, true);
             g.linearGradient(0, gy, 0, gy + gh, 0x6A5F52, 0x2A231D);
             g.globalAlpha(0.8);
             g.fill();
             g.globalAlpha(1.0);
             g.beginPath();
-            trace(g, hOut, head, count, step, false, false);
+            levels.trace(g, hOut, head, count, false);
             g.strokeStyle(kCurve);
             g.globalAlpha(0.8);
             g.lineWidth(1.1);
             g.lineJoin(LineJoin::Round);
             g.stroke();
             g.beginPath();
-            trace(g, hIn, head, count, step, false, false);
+            levels.trace(g, hIn, head, count, false);
             g.strokeStyle(kLinen);
             g.globalAlpha(0.3);
             g.lineWidth(1);
@@ -1271,7 +950,7 @@ struct Treeline : Effect {
             g.globalAlpha(1.0);
             // The momentary loudness.
             g.beginPath();
-            trace(g, hLoud, head, count, step, false, false);
+            levels.trace(g, hLoud, head, count, false);
             g.strokeStyle(kInk);
             g.globalAlpha(0.6);
             g.lineWidth(4);
@@ -1281,7 +960,7 @@ struct Treeline : Effect {
             g.stroke();
         }
         // The target, dotted, in the loudness's colour.
-        const double ty = levelY(target);
+        const double ty = levels.at(target);
         const bool hotTarget =
             dragging == 3 || (dragging == 0 && abs(hoverY - ty) < 6 && hoverX > gx &&
                               hoverX < gx + gw && abs(hoverY - cy) >= 6);
@@ -1308,9 +987,9 @@ struct Treeline : Effect {
         for (int k = 0; k < 6; ++k) {
             const double db = 6.0 - 6.0 * k;
             g.fillStyle(Theme::textFaint);
-            g.fillText(db == 0.0 ? "0" : format("%+.0f", db), gx + gw + 30, levelY(db));
+            g.fillText(db == 0.0 ? "0" : format("%+.0f", db), gx + gw + 30, levels.at(db));
         }
-        drawLane(g, head, count, step);
+        drawLane(g, head, count);
         // The legend, on a dark backing so the levels under it do not show through.
         const double lgY = gy + 13;
         g.fillStyle(kInk);
@@ -1376,29 +1055,29 @@ struct Treeline : Effect {
     }
 
     // The reduction lane: the sustained part in moss, the peaks' in clay below it.
-    void drawLane(Canvas& g, int head, int count, double step) {
+    void drawLane(Canvas& g, int head, int count) {
         g.save();
         g.clip(gx, ly, gw, lh);
         for (int k = 1; k < 3; ++k) {
-            const double y = laneY(-3.0 * k);
+            const double y = lane.at(-3.0 * k);
             g.setStroke(kGrid, 1);
             g.strokeLine(gx, y + 0.5, gx + gw, y + 0.5);
         }
         if (count > 1) {
             g.beginPath();
-            trace(g, hGr, head, count, step, true, true);
+            lane.trace(g, hGr, head, count, true);
             g.fillStyle(kClay);
             g.globalAlpha(0.3);
             g.fill();
             g.globalAlpha(1.0);
             g.beginPath();
-            trace(g, hPlateau, head, count, step, true, true);
+            lane.trace(g, hPlateau, head, count, true);
             g.fillStyle(kMoss);
             g.globalAlpha(0.55);
             g.fill();
             g.globalAlpha(1.0);
             g.beginPath();
-            trace(g, hGr, head, count, step, true, false);
+            lane.trace(g, hGr, head, count, false);
             g.setStroke(kClay, 1.6);
             g.lineJoin(LineJoin::Round);
             g.stroke();
@@ -1408,7 +1087,7 @@ struct Treeline : Effect {
         g.align(TextAlign::Right, TextBaseline::Middle);
         g.fillStyle(Theme::textFaint);
         for (int k = 1; k < 3; ++k)
-            g.fillText(format("%.0f", -3.0 * k), gx + gw + 30, laneY(-3.0 * k));
+            g.fillText(format("%.0f", -3.0 * k), gx + gw + 30, lane.at(-3.0 * k));
         g.fillText("GR", gx + gw + 30, ly + 8);
     }
 
@@ -1544,7 +1223,7 @@ struct Treeline : Effect {
         // One click towards the target: the gain the difference suggests.
         const double step = suggestedGain() - gain;
         if (abs(step) >= 0.05)
-            pill(g, applyX, applyY, 86, 20, format("GAIN %+.1f", step), false, kMarigold);
+            pill(g, applyX, applyY, 86, 20, format("GAIN %+.1f", step), false, kMarigold, false);
         loudBar(g, hy + 164, momentaryShown.get(), "M");
         loudBar(g, hy + 184, shortShown.get(), "S");
         g.fillStyle(Theme::textFaint);
@@ -1605,9 +1284,9 @@ struct Treeline : Effect {
         fillTime(g, release, knobX(2), knobY + 48);
         g.label("LISTEN", hx + 18, pillY + 11, TextAlign::Left);
         const int mode = listen.index();
-        pill(g, hx + 72, pillY, 90, 22, "OUTPUT", mode == 0, Theme::text);
-        pill(g, hx + 170, pillY, 90, 22, "MATCHED", mode == 1, Theme::accent);
-        pill(g, hx + 268, pillY, 90, 22, "DELTA", mode == 2, Theme::accent);
+        pill(g, hx + 72, pillY, 90, 22, "OUTPUT", mode == 0, Theme::text, false);
+        pill(g, hx + 170, pillY, 90, 22, "MATCHED", mode == 1, Theme::accent, false);
+        pill(g, hx + 268, pillY, 90, 22, "DELTA", mode == 2, Theme::accent, false);
     }
 
     // --- the engine ---------------------------------------------------------------------------
@@ -1827,6 +1506,7 @@ struct Treeline : Effect {
     }
 
     void draw(Canvas& g) {
+        placeGraphs();
         g.linearGradient(0, 0, 0, kH, kGroundTop, kGroundBottom);
         g.fillRect(0, 0, kW, kH);
         drawHeader(g);
@@ -1858,6 +1538,7 @@ struct Treeline : Effect {
     }
 
     void pointer(const Pointer& p) {
+        placeGraphs();
         const PointerAction a = p.action();
         const double fine = p.shift() ? 0.2 : 1.0;
         if (a == PointerAction::Leave) {
@@ -1933,7 +1614,7 @@ struct Treeline : Effect {
             return;
         }
         if (p.over(gx, gy, gw, gh)) {
-            const double cy = levelY(ceiling), ty = levelY(target);
+            const double cy = levels.at(ceiling), ty = levels.at(target);
             if (abs(y - cy) < 6) {
                 if (p.doubleClick())
                     ceiling.reset();

@@ -2,6 +2,9 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/lfo.h"
+#include "../../common/script/palette_earth.h"
+
 // Marram: Steppe's synthesizer.
 //
 // Marram grass holds a dune together by its roots; under the wind its blades
@@ -245,6 +248,8 @@ double divisionBeats(int d) {
     if (d == 10) return 8.0;
     return 16.0;
 }
+
+#include "../../common/script/synth.h"
 
 // --- the voice ---------------------------------------------------------------------------
 
@@ -1243,20 +1248,7 @@ struct Marram : Instrument {
     int quiet = 0;
     int tail = 0;  // the tail last reported, in samples
     bool tablesMade = false;
-    // Free LFO phase anchors and whole frames since the last rate change.
-    // Summing fractional phase once per block would depend on block size.
-    Array<double, 3> freePhase;
-    Array<int, 3> freeCycle;
-    Array<double, 3> freeFrames;
-    Array<double, 3> freeRate;
-    // Playing-transport anchors: host beats detect jumps, phase stays
-    // continuous across tempo changes, and whole frames avoid block drift.
-    Array<bool, 3> syncActive;
-    Array<double, 3> syncBeats;
-    Array<double, 3> syncPhase;
-    Array<double, 3> syncFrames;
-    Array<double, 3> syncTempo;
-    Array<double, 3> syncDivision;
+    Array<FreeLfo, 3> freeLfo;
     double tempo = 120.0;
     double beats = 0.0;
     bool playing = false;
@@ -1294,8 +1286,6 @@ struct Marram : Instrument {
         }
         restFade = exp(-1.0 / (0.003 * rate));
         reportTail(false);
-        syncTempo.fill(120.0);
-        syncDivision.fill(1.0);
         if (!tablesMade) makeTables();
         tablesMade = true;
     }
@@ -1675,14 +1665,11 @@ struct Marram : Instrument {
         if (mode.index() == 1) {
             // Free: one for every voice, from where it was at the block's
             // start, or synced to a playing song, from the song's position.
-            double total = 0.0;
-            if (sync.on() && playing) {
-                total = syncedPhase(n, i) + phase / 360.0;
-            } else {
-                total =
-                    freePhase[n] + freeRate[n] * (freeFrames[n] + i) / sampleRate() + phase / 360.0;
-                cycle = freeCycle[n];
-            }
+            const bool song = sync.on() && playing;
+            const double total = (song ? freeLfo[n].songPhase(i, sampleRate())
+                                       : freeLfo[n].freePhase(i, sampleRate())) +
+                                 phase / 360.0;
+            if (!song) cycle = freeLfo[n].cycle;
             const double whole = floor(total);
             t = total - whole;
             cycle += toInt(whole);
@@ -1699,45 +1686,13 @@ struct Marram : Instrument {
         return lfoWave(shape.index(), t, cycle, seed) * fade;
     }
 
-    // Anchor at a rate change, keeping phase continuous. Between changes,
-    // whole-frame counts give the same phase regardless of block partition.
-    void freeOn(int n, const Param& sync, const Param& rate, const Param& division) {
-        const double hz = sync.on() ? tempo / 60.0 / divisionBeats(division.index()) : rate.value();
-        if (hz == freeRate[n]) return;
-        const double total = freePhase[n] + freeRate[n] * freeFrames[n] / sampleRate();
-        const double whole = floor(total);
-        freePhase[n] = total - whole;
-        freeCycle[n] += toInt(whole);
-        freeFrames[n] = 0.0;
-        freeRate[n] = hz;
-    }
-
-    double syncedPhase(int n, int i) {
-        return syncPhase[n] +
-               (syncFrames[n] + i) * syncTempo[n] / 60.0 / sampleRate() / syncDivision[n];
-    }
-
-    void syncOn(int n, const Param& sync, const Param& division) {
-        if (!playing || !sync.on()) {
-            syncActive[n] = false;
-            return;
-        }
+    void runFree(int n, const Param& sync, const Param& rate, const Param& division) {
         const double span = divisionBeats(division.index());
-        const double predicted = syncBeats[n] + syncFrames[n] * syncTempo[n] / 60.0 / sampleRate();
-        // Ignore host rounding below a billionth of a beat. A larger
-        // difference is a seek or loop jump and takes the host's phase.
-        const bool jump = !syncActive[n] || abs(beats - predicted) > 1e-9;
-        if (jump || span != syncDivision[n] || tempo != syncTempo[n]) {
-            // Carry the predicted beat through continuous changes too: a
-            // division automation event may split a differently sized block.
-            const double anchorBeat = jump ? beats : predicted;
-            syncPhase[n] = jump || span != syncDivision[n] ? anchorBeat / span : syncedPhase(n, 0);
-            syncBeats[n] = anchorBeat;
-            syncTempo[n] = tempo;
-            syncDivision[n] = span;
-            syncFrames[n] = 0.0;
-        }
-        syncActive[n] = true;
+        freeLfo[n].run(sync.on() ? tempo / 60.0 / span : rate.value(), sampleRate());
+        if (playing && sync.on())
+            freeLfo[n].follow(beats, tempo, span, sampleRate());
+        else
+            freeLfo[n].synced = false;
     }
 
     // An oscillator's settings for voice v, with their routes: only those
@@ -2002,12 +1957,9 @@ struct Marram : Instrument {
         tempo = io.transport.tempo;
         beats = io.transport.beats;
         playing = io.transport.playing;
-        freeOn(0, l1Sync, l1Rate, l1Division);
-        freeOn(1, l2Sync, l2Rate, l2Division);
-        freeOn(2, l3Sync, l3Rate, l3Division);
-        syncOn(0, l1Sync, l1Division);
-        syncOn(1, l2Sync, l2Division);
-        syncOn(2, l3Sync, l3Division);
+        runFree(0, l1Sync, l1Rate, l1Division);
+        runFree(1, l2Sync, l2Rate, l2Division);
+        runFree(2, l3Sync, l3Rate, l3Division);
         macro1.set(m1);
         macro2.set(m2);
         macro3.set(m3);
@@ -2065,10 +2017,10 @@ struct Marram : Instrument {
             }
             const double g = dbToGain(output.at(i));
             if (io.channels == 1) {
-                io[0][i] = safety((l + r) * 0.5 * g);
+                io[0][i] = ceiling((l + r) * 0.5 * g);
             } else {
-                io[0][i] = safety(l * g);
-                io[1][i] = safety(r * g);
+                io[0][i] = ceiling(l * g);
+                io[1][i] = ceiling(r * g);
             }
             peakL = max(abs(io[0][i]), peakL * peakFall);
             peakR = max(abs(io[io.channels - 1][i]), peakR * peakFall);
@@ -2077,10 +2029,7 @@ struct Marram : Instrument {
         for (int v = 0; v < voiceCount(); ++v)
             if (voice[v].sounding && voicePlaying(v)) sounding = true;
         reportTail(sounding);
-        for (int n = 0; n < 3; ++n) {
-            freeFrames[n] += io.frames;
-            if (syncActive[n]) syncFrames[n] += io.frames;
-        }
+        for (FreeLfo& l : freeLfo) l.advance(io.frames);
         show();
     }
 
@@ -2125,21 +2074,9 @@ struct Marram : Instrument {
     // 0..1, so its dot crosses both: a free one from its anchor and the frames
     // since, a note's from the newest note's start. -1 with no note sounding.
     double lfoPlace(int n, bool free, bool on, double start) const {
-        if (free) return wrap01((freeCycle[n] + freeNow(n)) * 0.5);
+        if (free) return wrap01((freeLfo[n].cycle + freeLfo[n].freePhase(0, sampleRate())) * 0.5);
         if (!on) return -1.0;
         return wrap01((voice[newest].lfoCycle[n] + voice[newest].lfoPhase[n] - start) * 0.5);
-    }
-    double freeNow(int n) const {
-        return freePhase[n] + freeRate[n] * freeFrames[n] / sampleRate();
-    }
-
-    // Untouched below -1 dBFS, then bent smoothly toward full scale.
-    double safety(double x) {
-        const double t = 0.891250938;
-        const double a = abs(x);
-        if (a <= t) return x;
-        const double y = t + (1.0 - t) * fastTanh((a - t) / (1.0 - t));
-        return x < 0.0 ? -y : y;
     }
 
     // --- The wavetables -----------------------------------------------------------------------
@@ -2466,16 +2403,6 @@ struct Marram : Instrument {
     static constexpr double cycleH = 122;
 
     // The palette: the theme's, and the dune's.
-    static constexpr int kInk = 0x1A1411;
-    static constexpr int kGroundBottom = 0x201914;
-    static constexpr int kGraphTop = 0x1D1713;
-    static constexpr int kGraphBottom = 0x130F0C;
-    static constexpr int kKnobLight = 0x54463B;
-    static constexpr int kKnobDark = 0x2A221C;
-    static constexpr int kKnobHot = 0x5E4E41;
-    static constexpr int kLinen = 0xE3D5BE;
-    static constexpr int kMeterLow = 0x6E7A4B;
-    static constexpr int kMeterHigh = 0xD8CE9C;
     static constexpr int kGrass = 0xA9BC72;     // the oscillators: marram's blades
     static constexpr int kSand = 0xDDBA80;      // the filters: the dune
     static constexpr int kSeaGlass = 0x8FB3AC;  // the voice
@@ -2546,13 +2473,9 @@ struct Marram : Instrument {
     static constexpr int eLfoTab = -4;
     static constexpr int eTableStep = -5;
     static constexpr int eCombSign = -6;  // the comb's feedback: + all harmonics, - odd ones
-    // A button's look.
-    static constexpr int bChoice = 0;  // lit while its parameter holds its value
-    static constexpr int bToggle = 1;  // lit while its parameter is on
-    static constexpr int bTab = 2;     // an oscillator's or a filter's tab, drawn by its panel
-    static constexpr int bSmallTab = 3;
-    static constexpr int bStep = 4;   // an arrow
-    static constexpr int bShape = 5;  // an LFO shape's icon
+    // The looks only its own buttons have.
+    static constexpr int bTab = 4;   // an oscillator's or a filter's tab, drawn by its panel
+    static constexpr int bStep = 5;  // an arrow
 
     // The editor's own.
     int oscTab = 0;
@@ -2567,16 +2490,9 @@ struct Marram : Instrument {
     double pressX = 0.0, pressY = 0.0, pressA = 0.0, pressB = 0.0;
     int hotDial = -1;
     int hotButton = -1;
-    // What the editor shows now, laid out by place(): the dials and the
-    // buttons, where they are and what they edit.
-    Array<int, 64> dialCode;
-    Array<double, 64> dialX, dialY, dialR;
-    Array<int, 64> dialColour;
-    Array<bool, 64> dialLive;  // false: dimmed, as its setting does not apply
-    int dials = 0;
-    Array<int, 96> buttonCode, buttonValue, buttonStyle, buttonColour;
-    Array<double, 96> buttonX, buttonY, buttonW, buttonH;
-    int buttons = 0;
+    // What the editor shows now, laid out by place().
+    Controls controls;
+    EnvelopePicture shape;
     // A wavetable frame's harmonics, for its picture; the digital table's
     // two frames as steps (none: the saw) and the way between them.
     Array<double, 257> frameAmp;
@@ -2806,46 +2722,13 @@ struct Marram : Instrument {
 
     // --- layout -------------------------------------------------------------------------------
 
-    void dial(int code, double x, double y, double r, int colour, bool live) {
-        if (dials >= 64) return;
-        dialCode[dials] = code;
-        dialX[dials] = x;
-        dialY[dials] = y;
-        dialR[dials] = r;
-        dialColour[dials] = colour;
-        dialLive[dials] = live;
-        ++dials;
-    }
-
-    void button(int code, int value, double x, double y, double w, double h, int style,
-                int colour) {
-        if (buttons >= 96) return;
-        buttonCode[buttons] = code;
-        buttonValue[buttons] = value;
-        buttonX[buttons] = x;
-        buttonY[buttons] = y;
-        buttonW[buttons] = w;
-        buttonH[buttons] = h;
-        buttonStyle[buttons] = style;
-        buttonColour[buttons] = colour;
-        ++buttons;
-    }
-
-    // n buttons for `code`'s values first .. first + n - 1, across w.
-    void row(int code, int first, int n, double x, double y, double w, double h, int colour) {
-        const double gap = 5.0;
-        const double each = (w - gap * (n - 1)) / n;
-        for (int k = 0; k < n; ++k)
-            button(code, first + k, x + k * (each + gap), y, each, h, bChoice, colour);
-    }
-
     // Everything the editor shows for the settings now.
     void place() {
-        dials = 0;
-        buttons = 0;
+        controls.clear();
         // The header: the macros and the output.
-        for (int k = 0; k < 4; ++k) dial(cMacro + k, 604 + 62 * k, 36, 14, Theme::modulation, true);
-        dial(cOutput, 960, 36, 14, kLinen, true);
+        for (int k = 0; k < 4; ++k)
+            controls.dial(cMacro + k, 604 + 62 * k, 36, 14, Theme::modulation);
+        controls.dial(cOutput, 960, 36, 14, kLinen);
         layoutOsc();
         layoutFilter();
         layoutEnv();
@@ -2856,45 +2739,47 @@ struct Marram : Instrument {
     void layoutOsc() {
         const int o = oscTab;
         for (int k = 0; k < 4; ++k)
-            button(eOscTab, k, oscX + 16 + k * 145, oscY + 42, 137, 38, bTab, kGrass);
-        row(oc(o, oType), 0, 6, oscX + 16, oscY + 92, oscW - 32, 22, kGrass);
+            controls.button(eOscTab, k, oscX + 16 + k * 145, oscY + 42, 137, 38, bTab, kGrass);
+        controls.row(oc(o, oType), 0, 6, oscX + 16, oscY + 92, oscW - 32, 22, kGrass);
         const int type = choiceOf(oc(o, oType));
         if (type == kOff) return;
         const double c0 = oscX + 312, step = 78, r1 = oscY + 162, r2 = oscY + 240;
         const double r = 21;
-        dial(oc(o, oLevel), c0, r1, r, kGrass, true);
-        dial(oc(o, oPan), c0 + step, r1, r, kGrass, true);
+        controls.dial(oc(o, oLevel), c0, r1, r, kGrass);
+        controls.dial(oc(o, oPan), c0 + step, r1, r, kGrass);
         const bool pitched = type == kAnalog || type == kWavetable || type == kFm;
         if (pitched) {
-            dial(oc(o, oCoarse), c0 + 2 * step, r1, r, kGrass, true);
-            dial(oc(o, oFine), c0 + 3 * step, r1, r, kGrass, true);
-            dial(oc(o, oFm), c0 + 3 * step, r2, r, kGrass, true);
+            controls.dial(oc(o, oCoarse), c0 + 2 * step, r1, r, kGrass);
+            controls.dial(oc(o, oFine), c0 + 3 * step, r1, r, kGrass);
+            controls.dial(oc(o, oFm), c0 + 3 * step, r2, r, kGrass);
         }
         const double sx = waveX, sy = waveY + waveH + 8, sw = waveW, sh = 22;
-        if (type == kAnalog || type == kSub) row(oc(o, oWave), 0, 5, sx, sy, sw, sh, kGrass);
-        if (type == kAnalog) dial(oc(o, oWidth), c0, r2, r, kGrass, choiceOf(oc(o, oWave)) == 2);
+        if (type == kAnalog || type == kSub)
+            controls.row(oc(o, oWave), 0, 5, sx, sy, sw, sh, kGrass);
+        if (type == kAnalog)
+            controls.dial(oc(o, oWidth), c0, r2, r, kGrass, choiceOf(oc(o, oWave)) == 2);
         if (type == kWavetable) {
-            button(eTableStep, -1, sx, sy, 24, sh, bStep, kGrass);
-            button(eTableStep, 1, sx + sw - 24, sy, 24, sh, bStep, kGrass);
-            dial(oc(o, oPosition), c0, r2, r, kGrass, true);
+            controls.button(eTableStep, -1, sx, sy, 24, sh, bStep, kGrass);
+            controls.button(eTableStep, 1, sx + sw - 24, sy, 24, sh, bStep, kGrass);
+            controls.dial(oc(o, oPosition), c0, r2, r, kGrass);
         }
         if (type == kFm) {
-            dial(oc(o, oRatio), c0, r2, r, kGrass, true);
-            dial(oc(o, oFeedback), c0 + step, r2, r, kGrass, true);
+            controls.dial(oc(o, oRatio), c0, r2, r, kGrass);
+            controls.dial(oc(o, oFeedback), c0 + step, r2, r, kGrass);
         }
-        if (type == kNoise) row(oc(o, oColor), 0, 4, sx, sy, sw, sh, kGrass);
+        if (type == kNoise) controls.row(oc(o, oColor), 0, 4, sx, sy, sw, sh, kGrass);
         if (type == kSub) {
-            button(oc(o, oOctave), -1, c0 - 34, r2 - 11, 68, 22, bChoice, kGrass);
-            button(oc(o, oOctave), -2, c0 + step - 34, r2 - 11, 68, 22, bChoice, kGrass);
+            controls.button(oc(o, oOctave), -1, c0 - 34, r2 - 11, 68, 22, bChoice, kGrass);
+            controls.button(oc(o, oOctave), -2, c0 + step - 34, r2 - 11, 68, 22, bChoice, kGrass);
         }
         // The bottom row: where it goes, what modulates it, sync, retrigger.
         const double by = oscY + oscH - 38;
-        row(oc(o, oTo), 0, 4, oscX + 40, by, 228, 22, kGrass);
-        if (pitched) row(oc(o, oFmFrom), 0, 3, oscX + 336, by, 132, 22, kGrass);
+        controls.row(oc(o, oTo), 0, 4, oscX + 40, by, 228, 22, kGrass);
+        if (pitched) controls.row(oc(o, oFmFrom), 0, 3, oscX + 336, by, 132, 22, kGrass);
         if (type != kNoise)
-            button(oc(o, oRetrigger), 0, oscX + oscW - 70, by, 54, 22, bToggle, kGrass);
+            controls.button(oc(o, oRetrigger), 0, oscX + oscW - 70, by, 54, 22, bToggle, kGrass);
         if (o > 0 && type == kAnalog)
-            button(oc(o, oSync), 0, oscX + oscW - 124, by, 48, 22, bToggle, kGrass);
+            controls.button(oc(o, oSync), 0, oscX + oscW - 124, by, 48, 22, bToggle, kGrass);
     }
 
     // The filter's controls: a grid of four columns. The top row is the
@@ -2908,11 +2793,11 @@ struct Marram : Instrument {
 
     void layoutFilter() {
         const int f = filterTab;
-        button(cRouting, 0, filX + filW - 146, filY + 13, 62, 22, bChoice, kSand);
-        button(cRouting, 1, filX + filW - 80, filY + 13, 62, 22, bChoice, kSand);
+        controls.button(cRouting, 0, filX + filW - 146, filY + 13, 62, 22, bChoice, kSand);
+        controls.button(cRouting, 1, filX + filW - 80, filY + 13, 62, 22, bChoice, kSand);
         for (int k = 0; k < 2; ++k)
-            button(eFilterTab, k, filX + 16 + k * 188, filY + 42, 180, 38, bTab, kSand);
-        row(fc(f, fType), 0, 5, filX + 16, filY + 92, filW - 32, 22, kSand);
+            controls.button(eFilterTab, k, filX + 16 + k * 188, filY + 42, 180, 38, bTab, kSand);
+        controls.row(fc(f, fType), 0, 5, filX + 16, filY + 92, filW - 32, 22, kSand);
         const int type = choiceOf(fc(f, fType));
         if (type == kOff) return;
         const double r = 21;
@@ -2921,28 +2806,30 @@ struct Marram : Instrument {
         const double bx = fCol + 2 * fStep - 34, bw = fStep + 68;
         const double half = (bw - 5) * 0.5;
         if (type == kFormant) {
-            dial(fc(f, fVowel), fCol, fRow1, r, kSand, true);
-            dial(fc(f, fShift), fCol + fStep, fRow1, r, kSand, true);
-            row(fc(f, fVowel), 0, 5, bx, fRow1 - 11, bw, 22, kSand);
+            controls.dial(fc(f, fVowel), fCol, fRow1, r, kSand);
+            controls.dial(fc(f, fShift), fCol + fStep, fRow1, r, kSand);
+            controls.row(fc(f, fVowel), 0, 5, bx, fRow1 - 11, bw, 22, kSand);
         } else {
-            dial(fc(f, fCutoff), fCol, fRow1, r, kSand, true);
-            dial(fc(f, type == kComb ? fFeedback : fResonance), fCol + fStep, fRow1, r, kSand,
-                 true);
+            controls.dial(fc(f, fCutoff), fCol, fRow1, r, kSand);
+            controls.dial(fc(f, type == kComb ? fFeedback : fResonance), fCol + fStep, fRow1, r,
+                          kSand);
         }
-        if (type == kLadder) row(fc(f, fSlope), 0, 2, bx, fRow1 - 11, bw, 22, kSand);
+        if (type == kLadder) controls.row(fc(f, fSlope), 0, 2, bx, fRow1 - 11, bw, 22, kSand);
         if (type == kSvf)
             for (int k = 0; k < 4; ++k)
-                button(fc(f, fMode), k, bx + imod(k, 2) * (half + 5), fRow1 - 18 + idiv(k, 2) * 26,
-                       half, 22, bChoice, kSand);
+                controls.button(fc(f, fMode), k, bx + imod(k, 2) * (half + 5),
+                                fRow1 - 18 + idiv(k, 2) * 26, half, 22, bChoice, kSand);
         if (type == kComb) {
-            dial(fc(f, fDamping), fCol + 2 * fStep, fRow1, r, kSand, true);
-            button(eCombSign, 1, fCol + 3 * fStep - 30, fRow1 - 18, 60, 22, bChoice, kSand);
-            button(eCombSign, -1, fCol + 3 * fStep - 30, fRow1 + 8, 60, 22, bChoice, kSand);
+            controls.dial(fc(f, fDamping), fCol + 2 * fStep, fRow1, r, kSand);
+            controls.button(eCombSign, 1, fCol + 3 * fStep - 30, fRow1 - 18, 60, 22, bChoice,
+                            kSand);
+            controls.button(eCombSign, -1, fCol + 3 * fStep - 30, fRow1 + 8, 60, 22, bChoice,
+                            kSand);
         }
-        dial(fc(f, fKeytrack), fCol, fRow2, r, kSand, true);
-        dial(fc(f, fEnv), fCol + fStep, fRow2, r, kSand, true);
-        dial(fc(f, fVelocity), fCol + 2 * fStep, fRow2, r, kSand, true);
-        dial(fc(f, fDrive), fCol + 3 * fStep, fRow2, r, kSand, true);
+        controls.dial(fc(f, fKeytrack), fCol, fRow2, r, kSand);
+        controls.dial(fc(f, fEnv), fCol + fStep, fRow2, r, kSand);
+        controls.dial(fc(f, fVelocity), fCol + 2 * fStep, fRow2, r, kSand);
+        controls.dial(fc(f, fDrive), fCol + 3 * fStep, fRow2, r, kSand);
     }
 
     int envColour(int k) const {
@@ -2959,19 +2846,29 @@ struct Marram : Instrument {
 
     void layoutEnv() {
         for (int k = 0; k < 3; ++k)
-            button(eEnvTab, k, envX + envW - 214 + k * 66, envY + 13, 62, 22, bSmallTab,
-                   envColour(k));
+            controls.button(eEnvTab, k, envX + envW - 214 + k * 66, envY + 13, 62, 22, bSmallTab,
+                            envColour(k));
         const int base = envBase(envTab);
+        shape.x = shapeX;
+        shape.y = shapeY;
+        shape.w = shapeW;
+        shape.h = shapeH;
+        shape.foot = 10.0;
+        shape.head = 12.0;
+        shape.attack = valueOf(base);
+        shape.decay = valueOf(base + 1);
+        shape.sustain = valueOf(base + 2);
+        shape.release = valueOf(base + 3);
         const int colour = envColour(envTab);
         for (int k = 0; k < 4; ++k)
-            dial(base + k, shapeX + shapeW * (2 * k + 1) / 8.0, eRow2, 17, colour, true);
+            controls.dial(base + k, shapeX + shapeW * (2 * k + 1) / 8.0, eRow2, 17, colour);
         if (envTab == 0) {
-            dial(cAmp + 4, eColA, eRow1, 17, colour, true);
-            dial(cAmp + 5, eColB, eRow1, 17, colour, true);
-            dial(cAmp + 6, (eColA + eColB) * 0.5, eRow2, 17, colour, true);
+            controls.dial(cAmp + 4, eColA, eRow1, 17, colour);
+            controls.dial(cAmp + 5, eColB, eRow1, 17, colour);
+            controls.dial(cAmp + 6, (eColA + eColB) * 0.5, eRow2, 17, colour);
         } else if (envTab == 1) {
-            dial(cEnv2 + 4, eColA, eRow1, 17, colour, true);
-            dial(cEnv2 + 5, eColB, eRow1, 17, colour, true);
+            controls.dial(cEnv2 + 4, eColA, eRow1, 17, colour);
+            controls.dial(cEnv2 + 5, eColB, eRow1, 17, colour);
         }
     }
 
@@ -2980,22 +2877,23 @@ struct Marram : Instrument {
     void layoutLfo() {
         const int l = lfoTab;
         for (int k = 0; k < 3; ++k)
-            button(eLfoTab, k, lfoX + lfoW - 112 + k * 32, lfoY + 13, 28, 22, bSmallTab,
-                   Theme::modulation);
+            controls.button(eLfoTab, k, lfoX + lfoW - 112 + k * 32, lfoY + 13, 28, 22, bSmallTab,
+                            Theme::modulation);
         const double each = (cycleW - 6 * 5.0) / 7.0;
         for (int k = 0; k < 7; ++k)
-            button(lc(l, lShape), k, cycleX + k * (each + 5), lfoY + 44, each, 26, bShape,
-                   Theme::modulation);
+            controls.button(lc(l, lShape), k, cycleX + k * (each + 5), lfoY + 44, each, 26, bShape,
+                            Theme::modulation);
         const double x0 = cycleX + cycleW + 16, w = lfoX + lfoW - 16 - x0;
         const bool synced = valueOf(lc(l, lSync)) > 0.5;
         const double y = lfoY + 112;
-        dial(lc(l, synced ? lDivision : lRate), x0 + w / 6.0, y, 19, Theme::modulation, true);
-        dial(lc(l, lPhase), x0 + w * 0.5, y, 19, Theme::modulation, true);
-        dial(lc(l, lDelay), x0 + w * 5.0 / 6.0, y, 19, Theme::modulation, true);
+        controls.dial(lc(l, synced ? lDivision : lRate), x0 + w / 6.0, y, 19, Theme::modulation);
+        controls.dial(lc(l, lPhase), x0 + w * 0.5, y, 19, Theme::modulation);
+        controls.dial(lc(l, lDelay), x0 + w * 5.0 / 6.0, y, 19, Theme::modulation);
         const double by = cycleY + cycleH - 22;
         const double third = (w - 10) / 3.0;
-        row(lc(l, lMode), 0, 2, x0, by, 2 * third + 5, 22, Theme::modulation);
-        button(lc(l, lSync), 0, x0 + 2 * (third + 5), by, third, 22, bToggle, Theme::modulation);
+        controls.row(lc(l, lMode), 0, 2, x0, by, 2 * third + 5, 22, Theme::modulation);
+        controls.button(lc(l, lSync), 0, x0 + 2 * (third + 5), by, third, 22, bToggle,
+                        Theme::modulation);
     }
 
     // How the voices play (mode, oversampling) on the left; the dials in two
@@ -3005,8 +2903,8 @@ struct Marram : Instrument {
     static constexpr double vRow2 = voiY + 164;
 
     void layoutVoice() {
-        row(cMode, 0, 3, voiX + 16, vRow1 - 11, 210, 22, kSeaGlass);
-        row(cOversampling, 0, 3, voiX + 16, vRow2 - 11, 210, 22, kSeaGlass);
+        controls.row(cMode, 0, 3, voiX + 16, vRow1 - 11, 210, 22, kSeaGlass);
+        controls.row(cOversampling, 0, 3, voiX + 16, vRow2 - 11, 210, 22, kSeaGlass);
         const int many = roundToInt(valueOf(cUnison));
         for (int k = 0; k < 8; ++k) {
             const int code = k == 0   ? cPolyphony
@@ -3018,23 +2916,9 @@ struct Marram : Instrument {
                              : k == 6 ? cSpread
                                       : cDrift;
             const bool live = (k != 0 || choiceOf(cMode) == 0) && ((k != 5 && k != 6) || many > 1);
-            dial(code, voiX + 298 + 80 * imod(k, 4), k < 4 ? vRow1 : vRow2, 17, kSeaGlass, live);
+            controls.dial(code, voiX + 298 + 80 * imod(k, 4), k < 4 ? vRow1 : vRow2, 17, kSeaGlass,
+                          live);
         }
-    }
-
-    int dialAt(double x, double y) const {
-        for (int k = 0; k < dials; ++k) {
-            const double dx = x - dialX[k], dy = y - dialY[k], r = dialR[k] + 6;
-            if (dialLive[k] && dx * dx + dy * dy <= r * r) return k;
-        }
-        return -1;
-    }
-    int buttonAt(double x, double y) const {
-        for (int k = 0; k < buttons; ++k)
-            if (x >= buttonX[k] && x < buttonX[k] + buttonW[k] && y >= buttonY[k] &&
-                y < buttonY[k] + buttonH[k])
-                return k;
-        return -1;
     }
 
     // --- names --------------------------------------------------------------------------------
@@ -3565,16 +3449,16 @@ struct Marram : Instrument {
     // A dial: an arc from 7 to 5 o'clock, lit to the value (a bipolar one
     // from the top), its name over it and its value under it.
     void drawDial(Canvas& g, int k) {
-        const int code = dialCode[k];
-        const double x = dialX[k], y = dialY[k], r = dialR[k];
+        const Dial& d = controls.dials[k];
+        const double x = d.x, y = d.y, r = d.r;
         const bool hot = k == hotDial || (dragging == 1 && k == dragDial);
-        if (!dialLive[k]) g.globalAlpha(0.35);
+        if (!d.live) g.globalAlpha(0.35);
         const double start = 0.75 * pi, sweep = 1.5 * pi;
         g.lineCap(LineCap::Round);
         g.setStroke(kInk, r > 20 ? 5.5 : 4.5);
         g.strokeArc(x, y, r, start, start + sweep);
-        g.setStroke(dialColour[k], r > 20 ? 4.0 : 3.2);
-        const double at = g.dialArc(x, y, r, readParam(code, 0), bipolar(code) ? 0.5 : 0.0);
+        g.setStroke(d.colour, r > 20 ? 4.0 : 3.2);
+        const double at = g.dialArc(x, y, r, readParam(d.code, 0), bipolar(d.code) ? 0.5 : 0.0);
         g.radialGradient(x, y - r * 0.25, 2, r - 3, hot ? kKnobHot : kKnobLight, kKnobDark);
         g.fillCircle(x, y, r - 6);
         g.setStroke(Theme::text, 1.8);
@@ -3583,88 +3467,58 @@ struct Marram : Instrument {
         g.fillStyle(Theme::textFaint);
         g.boldFont(8.5);
         g.align(TextAlign::Center, TextBaseline::Middle);
-        fillDialName(g, code, x, y - r - 9);
+        fillDialName(g, d.code, x, y - r - 9);
         g.fillStyle(hot ? Theme::text : Theme::textMuted);
         g.monoFont(9.5);
-        g.align(TextAlign::Center, TextBaseline::Middle);
-        fillParam(g, code, x, y + r + 9);
+        fillParam(g, d.code, x, y + r + 9);
         g.globalAlpha(1.0);
     }
 
     bool buttonLit(int k) const {
-        const int code = buttonCode[k], value = buttonValue[k];
+        const int code = controls.buttons[k].code, value = controls.buttons[k].value;
         if (code == eOscTab) return value == oscTab;
         if (code == eFilterTab) return value == filterTab;
         if (code == eEnvTab) return value == envTab;
         if (code == eLfoTab) return value == lfoTab;
         if (code == eCombSign) return (valueOf(fc(filterTab, fFeedback)) < 0.0) == (value < 0);
         if (code < 0) return false;
-        if (buttonStyle[k] == bToggle) return valueOf(code) > 0.5;
+        if (controls.buttons[k].style == bToggle) return valueOf(code) > 0.5;
         if (code >= 200 && imod(code - 200, 20) == fVowel) return abs(valueOf(code) - value) < 0.5;
         if (code >= 100 && code < 200 && imod(code - 100, 20) == oOctave)
             return roundToInt(valueOf(code)) == value;
         return choiceOf(code) == value;
     }
 
-    // A button's face, and the style its text takes.
-    void pill(Canvas& g, double x, double y, double w, double h, bool lit, int colour, bool hot) {
-        g.buttonFace(x, y, w, h, min(h * 0.5, 11.0),
-                     lit ? colour : (hot ? 0x3A2F27 : Theme::raised), !lit,
-                     lit ? kInk : (hot ? Theme::text : Theme::textMuted), 9);
-    }
-
-    // An LFO shape's icon: a cycle of it.
-    void shapeIcon(Canvas& g, int shape, double x, double y, double w, double h, int colour) {
-        g.setStroke(colour, 1.4);
-        g.lineJoin(LineJoin::Round);
-        g.beginPath();
-        for (int i = 0; i <= 24; ++i) {
-            const double t = i / 24.0;
-            const double v = lfoWave(shape, t * 0.999, shape >= 5 ? floorToInt(t * 3.0) : 0, 3);
-            const double vy = shape == 5 ? lfoWave(5, 0.0, floorToInt(t * 3.0), 3) : v;
-            if (i == 0)
-                g.moveTo(x + t * w, y + h * 0.5 - vy * h * 0.4);
-            else
-                g.lineTo(x + t * w, y + h * 0.5 - vy * h * 0.4);
-        }
-        g.stroke();
-    }
-
     void drawButton(Canvas& g, int k) {
-        const int style = buttonStyle[k];
-        if (style == bTab) return;  // its panel draws it
-        const double x = buttonX[k], y = buttonY[k], w = buttonW[k], h = buttonH[k];
+        const Button& b = controls.buttons[k];
         const bool hot = k == hotButton;
         const bool lit = buttonLit(k);
-        if (style == bStep) {
+        if (b.style == bTab) return;  // its panel draws it
+        if (b.style == bStep) {
             g.setStroke(hot ? Theme::text : Theme::textMuted, 1.6);
             g.lineCap(LineCap::Round);
-            const double cx = x + w * 0.5, cy = y + h * 0.5, d = buttonValue[k] < 0 ? 1.0 : -1.0;
+            const double cx = b.x + b.w * 0.5, cy = b.y + b.h * 0.5, way = b.value < 0 ? 1.0 : -1.0;
             g.beginPath();
-            g.moveTo(cx + 3 * d, cy - 5);
-            g.lineTo(cx - 3 * d, cy);
-            g.lineTo(cx + 3 * d, cy + 5);
+            g.moveTo(cx + 3 * way, cy - 5);
+            g.lineTo(cx - 3 * way, cy);
+            g.lineTo(cx + 3 * way, cy + 5);
             g.stroke();
             return;
         }
-        if (style == bShape) {
-            g.fillStyle(lit ? 0x3A2F3F : (hot ? 0x3A2F27 : Theme::raised));
-            g.fillRoundRect(x, y, w, h, 6);
-            g.setStroke(lit ? buttonColour[k] : Theme::line, 1);
-            g.stroke();
-            shapeIcon(g, buttonValue[k], x + 8, y + 4, w - 16, h - 8,
-                      lit ? buttonColour[k] : (hot ? Theme::text : Theme::textFaint));
+        if (b.style == bShape) {
+            drawShapeButton(g, b, lit, hot);
             return;
         }
-        pill(g, x, y, w, h, lit, buttonColour[k], hot);
-        fillButton(g, buttonCode[k], buttonValue[k], x + w * 0.5, y + h * 0.5 + 0.5);
+        buttonFace(g, b, lit, hot);
+        fillButton(g, b.code, b.value, b.x + b.w * 0.5, b.y + b.h * 0.5 + 0.5);
     }
 
     // A tab of the oscillators or the filters: its name, its type, a dot
     // lit while it plays.
     void drawTab(Canvas& g, int k, int type, bool on) {
-        const bool osc = buttonCode[k] == eOscTab;
-        const double x = buttonX[k], y = buttonY[k], w = buttonW[k], h = buttonH[k];
+        const Button& b = controls.buttons[k];
+        const bool osc = b.code == eOscTab;
+        const double x = b.x, y = b.y, w = b.w, h = b.h;
         const bool lit = buttonLit(k);
         const bool hot = k == hotButton;
         g.fillStyle(lit ? Theme::raised : (hot ? 0x2E251E : kInk));
@@ -3672,23 +3526,23 @@ struct Marram : Instrument {
         g.setStroke(lit ? Theme::lineLit : Theme::line, 1);
         g.stroke();
         if (lit) {
-            g.setStroke(buttonColour[k], 2);
+            g.setStroke(b.colour, 2);
             g.strokeLine(x + 10, y + h - 1.5, x + w - 10, y + h - 1.5);
         }
         g.fillStyle(lit ? Theme::text : Theme::textMuted);
         g.boldFont(10.5);
         g.align(TextAlign::Left, TextBaseline::Middle);
         if (osc)
-            fillOsc(g, buttonValue[k], x + 12, y + 13);
+            fillOsc(g, b.value, x + 12, y + 13);
         else
-            g.fillText(buttonValue[k] == 0 ? "Filter 1" : "Filter 2", x + 12, y + 13);
-        g.fillStyle(on ? (lit ? buttonColour[k] : Theme::textMuted) : Theme::textFaint);
+            g.fillText(b.value == 0 ? "Filter 1" : "Filter 2", x + 12, y + 13);
+        g.fillStyle(on ? (lit ? b.colour : Theme::textMuted) : Theme::textFaint);
         g.serifItalicFont(11);
         if (osc)
             fillType(g, type, x + 12, y + 27);
         else
             fillFilter(g, type, x + 12, y + 27);
-        g.fillStyle(on ? buttonColour[k] : kInk);
+        g.fillStyle(on ? b.colour : kInk);
         g.fillCircle(x + w - 14, y + h * 0.5, 3.5);
         if (!on) {
             g.setStroke(Theme::lineLit, 1);
@@ -3779,13 +3633,8 @@ struct Marram : Instrument {
         g.align(TextAlign::Left, TextBaseline::Alphabetic);
         g.fillText("Marram", 62, 41);
         drawSummary(g, 70 + g.measureText("Marram"), 41);
-        // The voices playing, of how many.
-        g.label("VOICES", 880, 24, TextAlign::Center);
-        g.fillStyle(Theme::text);
-        g.monoFont(13);
-        g.align(TextAlign::Center, TextBaseline::Middle);
         const int most = choiceOf(cMode) == 0 ? roundToInt(valueOf(cPolyphony)) : 1;
-        g.fillText(format("%d / %d", soundingNow.get(), most), 880, 42);
+        drawVoices(g, 880, soundingNow.get(), most);
         g.label("OUT", 1004, 30, TextAlign::Right);
         g.stereoMeter(1012, 25, 200, outLeft.get(), outRight.get(), kInk, kMeterLow, kMeterHigh);
     }
@@ -3914,9 +3763,9 @@ struct Marram : Instrument {
         g.shadedPanel(oscX, oscY, oscW, oscH, kGroundBottom);
         g.heading("Oscillators", oscX + 18, oscY + 24, 15);
         g.aside("what each note is made of", oscX + oscW - 18, oscY + 24, TextAlign::Right, 10.5);
-        for (int k = 0; k < buttons; ++k)
-            if (buttonCode[k] == eOscTab) {
-                const int o = buttonValue[k];
+        for (int k = 0; k < controls.buttonCount; ++k)
+            if (controls.buttons[k].code == eOscTab) {
+                const int o = controls.buttons[k].value;
                 const int t = choiceOf(oc(o, oType));
                 drawTab(g, k, t, t != kOff);
             }
@@ -4070,9 +3919,9 @@ struct Marram : Instrument {
     void drawFilterPanel(Canvas& g) {
         g.shadedPanel(filX, filY, filW, filH, kGroundBottom);
         g.heading("Filters", filX + 18, filY + 24, 15);
-        for (int k = 0; k < buttons; ++k)
-            if (buttonCode[k] == eFilterTab) {
-                const int f = buttonValue[k];
+        for (int k = 0; k < controls.buttonCount; ++k)
+            if (controls.buttons[k].code == eFilterTab) {
+                const int f = controls.buttons[k].value;
                 const int t = choiceOf(fc(f, fType));
                 drawTab(g, k, t, t != kOff);
             }
@@ -4155,80 +4004,13 @@ struct Marram : Instrument {
 
     // --- the envelopes ------------------------------------------------------------------------
 
-    // How wide a stage of `ms` is drawn, before fitting.
-    double stageWidth(double ms) const { return 10.0 + 22.0 * log2(1.0 + ms / 5.0); }
-
-    // The envelope's corners: where attack, decay and release end.
-    double envScale(int base) const {
-        const double hold = shapeW * 0.16;
-        const double total = stageWidth(valueOf(base)) + stageWidth(valueOf(base + 1)) +
-                             stageWidth(valueOf(base + 3));
-        return min(1.0, (shapeW - 16 - hold) / total);
-    }
-    double cornerX(int base, int k) const {
-        const double s = envScale(base);
-        double x = shapeX + 8 + stageWidth(valueOf(base)) * s;
-        if (k == 0) return x;
-        x += stageWidth(valueOf(base + 1)) * s;
-        if (k == 1) return x;
-        return x + shapeW * 0.16 + stageWidth(valueOf(base + 3)) * s;
-    }
-    double levelY(double level) const { return shapeY + shapeH - 10 - (shapeH - 22) * level; }
-
     void drawEnvPanel(Canvas& g) {
         g.shadedPanel(envX, envY, envW, envH, kGroundBottom);
         g.heading("Envelopes", envX + 18, envY + 24, 15);
         g.shadedWell(shapeX, shapeY, shapeW, shapeH, kGraphTop, kGraphBottom);
-        const int base = envBase(envTab);
-        const int colour = envColour(envTab);
-        const double s = valueOf(base + 2);
-        const double x0 = shapeX + 8, xa = cornerX(base, 0), xd = cornerX(base, 1);
-        const double xs = xd + shapeW * 0.16, xr = cornerX(base, 2);
-        const double bottom = levelY(0.0), top = levelY(1.0), sy = levelY(s);
-        g.beginPath();
-        g.moveTo(x0, bottom);
-        g.lineTo(xa, top);
-        for (int i = 1; i <= 24; ++i) {
-            const double t = i / 24.0;
-            g.lineTo(xa + (xd - xa) * t, levelY(s + (1.0 - s) * (1.0 - t) * (1.0 - t) * (1.0 - t)));
-        }
-        g.lineTo(xs, sy);
-        for (int i = 1; i <= 24; ++i) {
-            const double t = i / 24.0;
-            g.lineTo(xs + (xr - xs) * t, levelY(s * (1.0 - t) * (1.0 - t) * (1.0 - t)));
-        }
-        g.lineTo(x0, bottom);
-        g.closePath();
-        g.fillStyle(colour);
-        g.globalAlpha(0.12);
-        g.fill();
-        g.globalAlpha(1.0);
-        g.setStroke(colour, 1.8);
-        g.lineJoin(LineJoin::Round);
-        g.stroke();
-        // The handles: the attack's peak, the decay's end, the release's.
-        for (int k = 0; k < 3; ++k) {
-            const double hx = k == 0 ? xa : k == 1 ? xd : xr;
-            const double hy = k == 0 ? top : k == 1 ? sy : bottom;
-            const bool hot = (dragging == 3 && handle == k) || hovered(hx - 9, hy - 9, 18, 18);
-            g.fillStyle(kInk);
-            g.fillCircle(hx, hy, hot ? 6 : 5);
-            g.setStroke(colour, 1.8);
-            g.stroke();
-        }
-        // Where the newest note is.
-        const int stage = stageShown[envTab];
-        if (stage > 0) {
-            const double level = clamp(envShown[envTab], 0.0, 1.0);
-            double x = xd;
-            if (stage == 1) x = x0 + (xa - x0) * level;
-            if (stage == 2)
-                x = xa + (xd - xa) * clamp(1.0 - cbrt((level - s) / max(1.0 - s, 1e-6)), 0.0, 1.0);
-            if (stage == 3) x = xd + 0.5 * (xs - xd);
-            if (stage == 4) x = xs + (xr - xs) * clamp(1.0 - cbrt(level / max(s, 1e-6)), 0.0, 1.0);
-            g.fillStyle(kLinen);
-            g.fillCircle(x, levelY(level), 3.5);
-        }
+        shape.draw(g, envColour(envTab), dragging == 3 ? handle : -1,
+                   dragging == 0 ? hoverX : -99.0, hoverY);
+        shape.drawNote(g, stageShown[envTab], envShown[envTab]);
         if (envTab == 1) {
             const double mid = (eColA + eColB) * 0.5;
             g.aside("it moves each cutoff", mid, eRow2 - 8, TextAlign::Center, 10.5);
@@ -4317,8 +4099,8 @@ struct Marram : Instrument {
         drawLfoPanel(g);
         drawModPanel(g);
         drawVoicePanel(g);
-        for (int k = 0; k < buttons; ++k) drawButton(g, k);
-        for (int k = 0; k < dials; ++k) drawDial(g, k);
+        for (int k = 0; k < controls.buttonCount; ++k) drawButton(g, k);
+        for (int k = 0; k < controls.dialCount; ++k) drawDial(g, k);
     }
 
     // --- the pointer --------------------------------------------------------------------------
@@ -4337,8 +4119,8 @@ struct Marram : Instrument {
         hoverX = p.x();
         hoverY = p.y();
         if (a == PointerAction::Move) {
-            hotDial = dialAt(p.x(), p.y());
-            hotButton = buttonAt(p.x(), p.y());
+            hotDial = controls.dialAt(p.x(), p.y());
+            hotButton = controls.buttonAt(p.x(), p.y());
             return;
         }
         if (a == PointerAction::Press) {
@@ -4348,7 +4130,7 @@ struct Marram : Instrument {
         if (a == PointerAction::Drag) {
             if (dragging == 1) {
                 dialPos = clamp(dialPos - p.dy() * fine / 200.0, 0.0, 1.0);
-                editParam(dialCode[dragDial], 1, dialPos);
+                editParam(controls.dials[dragDial].code, 1, dialPos);
             } else if (dragging == 2) {
                 dragCurve(p.x() - pressX, p.y() - pressY, fine);
             } else if (dragging == 3) {
@@ -4358,14 +4140,14 @@ struct Marram : Instrument {
         }
         if (a == PointerAction::Release) {
             dragging = 0;
-            hotDial = dialAt(p.x(), p.y());
+            hotDial = controls.dialAt(p.x(), p.y());
             return;
         }
         if (a == PointerAction::Wheel) {
             const double notches = p.wheel();
-            const int k = dialAt(p.x(), p.y());
+            const int k = controls.dialAt(p.x(), p.y());
             if (k >= 0) {
-                const int code = dialCode[k];
+                const int code = controls.dials[k].code;
                 editParam(code, 1, clamp(readParam(code, 0) + notches * 0.02 * fine, 0.0, 1.0));
                 return;
             }
@@ -4384,18 +4166,18 @@ struct Marram : Instrument {
 
     void pressed(const Pointer& p) {
         const double x = p.x(), y = p.y();
-        const int k = dialAt(x, y);
+        const int k = controls.dialAt(x, y);
         if (k >= 0) {
             if (p.doubleClick()) {
-                editParam(dialCode[k], 2, 0.0);
+                editParam(controls.dials[k].code, 2, 0.0);
                 return;
             }
             dragging = 1;
             dragDial = k;
-            dialPos = readParam(dialCode[k], 0);
+            dialPos = readParam(controls.dials[k].code, 0);
             return;
         }
-        const int b = buttonAt(x, y);
+        const int b = controls.buttonAt(x, y);
         if (b >= 0) {
             press(b);
             return;
@@ -4413,31 +4195,19 @@ struct Marram : Instrument {
             return;
         }
         if (p.over(shapeX, shapeY, shapeW, shapeH)) {
-            const int base = envBase(envTab);
-            const double s = valueOf(base + 2);
-            int best = -1;
-            double closest = 400.0;
-            for (int h = 0; h < 3; ++h) {
-                const double hx = cornerX(base, h);
-                const double hy = h == 0 ? levelY(1.0) : h == 1 ? levelY(s) : levelY(0.0);
-                const double d = (x - hx) * (x - hx) + (y - hy) * (y - hy);
-                if (d < closest) {
-                    closest = d;
-                    best = h;
-                }
-            }
+            const int best = shape.handleAt(x, y);
             if (best < 0) return;
             dragging = 3;
             handle = best;
             pressX = x;
             pressY = y;
-            pressA = valueOf(base + (best == 0 ? 0 : best == 1 ? 1 : 3));
-            pressB = s;
+            pressA = valueOf(envBase(envTab) + (best == 2 ? 3 : best));
+            pressB = shape.sustain;
         }
     }
 
     void press(int b) {
-        const int code = buttonCode[b], value = buttonValue[b];
+        const int code = controls.buttons[b].code, value = controls.buttons[b].value;
         if (code == eOscTab) oscTab = value;
         if (code == eFilterTab) filterTab = value;
         if (code == eEnvTab) envTab = value;
@@ -4451,7 +4221,7 @@ struct Marram : Instrument {
             editParam(feedback, 0, value * abs(valueOf(feedback)));
         }
         if (code < 0) return;
-        if (buttonStyle[b] == bToggle) {
+        if (controls.buttons[b].style == bToggle) {
             editParam(code, 0, valueOf(code) > 0.5 ? 0.0 : 1.0);
             return;
         }

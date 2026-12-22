@@ -2,6 +2,12 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/blend.h"
+#include "../../common/script/gain_cache.h"
+#include "../../common/script/palette_moss.h"
+#include "../../common/script/ring.h"
+#include "../../common/script/widgets.h"
+
 // Ghyll: a room to stand in, built from its walls.
 //
 // In a ghyll, a narrow ravine with a stream at its foot, sound comes back
@@ -534,46 +540,6 @@ struct Room {
 
 // --- the parts ------------------------------------------------------------------------
 
-// A line of the past. read(d) is d samples before the sample about to be
-// pushed, between samples by a cubic (Hermite); d stays 2 or more.
-struct Ring {
-    Buffer<float> data;
-    int size = 4, at = 0;
-    int readAt = 2;  // floor of the last read: the slow wander usually stays in this interval
-
-    void prepare(int n) {
-        data.resize(n);
-        size = n;
-        clear();
-    }
-    void clear() {
-        data.fill(0.0f);
-        at = 0;
-        readAt = 2;
-    }
-    void push(double x) {
-        data[at] = static_cast<float>(x);
-        at = at + 1;
-        if (at >= size) at = 0;
-    }
-    double tap(int d) const {
-        int i = at - d;
-        if (i < 0) i += size;
-        return data[i];
-    }
-    double read(double d) {
-        const double c = clamp(d, 2.0, size - 3.0);
-        if (!(c >= readAt && c < readAt + 1.0)) readAt = floorToInt(c);
-        const int k = readAt;
-        const double f = c - k;
-        const double ym = tap(k - 1), y0 = tap(k), y1 = tap(k + 1), y2 = tap(k + 2);
-        const double c1 = 0.5 * (y1 - ym);
-        const double c2 = ym - 2.5 * y0 + 2.0 * y1 - 0.5 * y2;
-        const double c3 = 0.5 * (y2 - ym) + 1.5 * (y0 - y1);
-        return ((c3 * f + c2) * f + c1) * f + y0;
-    }
-};
-
 // An allpass whose length glides, a whole sample at a time (a fraction
 // would dull it).
 struct Allpass {
@@ -655,19 +621,6 @@ struct Bands {
     }
 };
 
-// A level's conversion stays the same until its smoothed value moves.
-struct DbGain {
-    double at = 1000.0, gain = 1.0;
-
-    double get(double db) {
-        if (db != at) {
-            at = db;
-            gain = dbToGain(db);
-        }
-        return gain;
-    }
-};
-
 // A sum of signals over a block's frame: the tail's sixteen at once.
 void hadamard(Array<double, 16>& v) {
     for (int span = 1; span < 16; span *= 2)
@@ -738,33 +691,12 @@ struct ReflectedMic {
 
 // --- the look --------------------------------------------------------------------------
 
-constexpr int kInk = 0x17150F;
-constexpr int kGroundTop = 0x24221A;
-constexpr int kGroundBottom = 0x1A1913;
-constexpr int kGraphTop = 0x1A1914;
-constexpr int kGraphBottom = 0x11100C;
-constexpr int kGrid = 0x2A281F;
-constexpr int kLinen = 0xE6DAC2;  // first-order paths, the listener
-constexpr int kKnobLight = 0x4F4A3B;
-constexpr int kKnobDark = 0x26241C;
-constexpr int kMeterLow = 0x6B7A4A;
-constexpr int kMeterHigh = 0xD6CF9E;
 constexpr int kLeaf = 0x9DB86A;   // fern: second-order paths, the decay
 constexpr int kMoss = 0x5F7448;   // third-order paths, scatter
 constexpr int kSun = 0xE8B65C;    // the source, the direct path
 constexpr int kBark = 0xA0714A;   // the lows
 constexpr int kSky = 0x8DB3C7;    // the highs
 constexpr int kFrost = 0xB7CFD6;  // held
-
-// A colour between two, t of the way from a to b.
-int blend(int a, int b, double t) {
-    const double u = clamp(t, 0.0, 1.0);
-    const int ar = idiv(a, 65536), ag = imod(idiv(a, 256), 256), ab = imod(a, 256);
-    const int br = idiv(b, 65536), bg = imod(idiv(b, 256), 256), bb = imod(b, 256);
-    const int r = roundToInt(ar + (br - ar) * u), g = roundToInt(ag + (bg - ag) * u);
-    const int bl = roundToInt(ab + (bb - ab) * u);
-    return r * 65536 + g * 256 + bl;
-}
 
 struct Ghyll : Effect {
     static constexpr Info info = {
@@ -1176,7 +1108,7 @@ struct Ghyll : Effect {
     double peakIn0 = 0.0, peakIn1 = 0.0, peakOut0 = 0.0, peakOut1 = 0.0, peakRoom = 0.0,
            peakRoom0 = 0.0, peakRoom1 = 0.0, fall = 0.999;
     double atLow = -1.0, atHigh = -1.0;
-    DbGain earlyGain, lateGain, outputGain;
+    GainCache earlyGain, lateGain, outputGain;
 
     void prepare() {
         rate = sampleRate();
@@ -1659,7 +1591,7 @@ struct Ghyll : Effect {
     }
 
     // A level that reaches nothing at -30 dB: the last 6 dB fade out.
-    double levelGain(double db, DbGain& cache) const {
+    double levelGain(double db, GainCache& cache) const {
         if (db <= -29.99) return 0.0;
         const double g = cache.get(db);
         return db < -24.0 ? g * (db + 30.0) / 6.0 : g;
@@ -1823,61 +1755,14 @@ struct Ghyll : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
-              int colour, bool hot) {
-        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : (hot ? 0x38352A : Theme::raised), !lit,
-                     lit ? kInk : Theme::textMuted, 9.5);
-        g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
-    }
-
     bool hovered(double x, double y, double w, double h) const {
         return dragging == 0 && hoverX >= x && hoverX <= x + w && hoverY >= y && hoverY <= y + h;
     }
 
-    // A knob: an arc from 7 to 5 o'clock, lit to the value; a bipolar one
-    // lights from the top.
-    void dial(Canvas& g, double x, double y, double r, double norm, int colour, bool bipolar,
-              bool hot, const char* name) {
-        const double start = 0.75 * pi, sweep = 1.5 * pi;
-        g.lineCap(LineCap::Round);
-        g.setStroke(kInk, r > 24 ? 6 : 5);
-        g.strokeArc(x, y, r, start, start + sweep);
-        g.setStroke(colour, r > 24 ? 4.5 : 3.5);
-        const double at = g.dialArc(x, y, r, norm, bipolar ? 0.5 : 0.0);
-        g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x5B5444 : kKnobLight, kKnobDark);
-        g.fillCircle(x, y, r - 7);
-        g.setStroke(Theme::text, 2);
-        g.strokeLine(x + cos(at) * (r - 15), y + sin(at) * (r - 15), x + cos(at) * (r - 9),
-                     y + sin(at) * (r - 9));
+    void knob(Canvas& g, int k, double value, double from, int colour, const char* name) {
+        const double x = knobX(k), y = knobY(k), r = knobR(k);
+        dial(g, x, y, r, value, from, colour, hotKnob == k, 24, 15);
         g.label(name, x, y - r - 11, TextAlign::Center);
-    }
-
-    void valueStyle(Canvas& g) {
-        g.fillStyle(Theme::text);
-        g.monoFont(10.5);
-        g.align(TextAlign::Center, TextBaseline::Middle);
-    }
-
-    void fillHz(Canvas& g, double hz, double x, double y) {
-        if (hz < 100.0)
-            g.fillText(format("%.1f Hz", hz), x, y);
-        else if (hz < 1000.0)
-            g.fillText(format("%.0f Hz", hz), x, y);
-        else
-            g.fillText(format("%.1f kHz", hz * 0.001), x, y);
-    }
-
-    void fillDb(Canvas& g, double db, double x, double y) {
-        if (abs(db) < 0.05)
-            g.fillText("0.0 dB", x, y);
-        else
-            g.fillText(format("%+.1f dB", db), x, y);
-    }
-
-    void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
-                   const char* name) {
-        g.label(name, x - 8, y + 4, TextAlign::Right);
-        g.stereoMeter(x, y, w, left, right, kInk, kMeterLow, kMeterHigh);
     }
 
     // --- the mark -----------------------------------------------------------------------------
@@ -1927,13 +1812,6 @@ struct Ghyll : Effect {
 
     void drawHeader(Canvas& g) {
         drawMark(g, 30, 26);
-        g.fillStyle(Theme::text);
-        g.serifFont(23);
-        g.align(TextAlign::Left, TextBaseline::Alphabetic);
-        g.fillText("Ghyll", 56, 37);
-        const double nameWidth = g.measureText("Ghyll");
-        g.fillStyle(Theme::textMuted);
-        g.serifItalicFont(13);
         const double v = shown.volume;
         const char* what = frozenShown.get() ? "a held room"
                            : v < 40.0        ? "a booth or small room"
@@ -1941,11 +1819,11 @@ struct Ghyll : Effect {
                            : v < 3000.0      ? "a large room"
                            : v < 25000.0     ? "a hall"
                                              : "a vast space";
-        g.fillText(what, 64 + nameWidth, 37);
-        const double w2 = g.measureText(what);
+        const double end = title(g, "Ghyll", what, 56);
+        g.textBaseline(TextBaseline::Alphabetic);
         g.fillStyle(Theme::textFaint);
         g.serifItalicFont(11);
-        g.fillText(format("%.0f m³, %.2f s", v, shown.rtMid()), 74 + nameWidth + w2, 37);
+        g.fillText(format("%.0f m³, %.2f s", v, shown.rtMid()), end + 10, 37);
         g.textBaseline(TextBaseline::Middle);
         drawLevel(g, 604, 23, 120, inLeft.get(), inRight.get(), "IN");
         drawLevel(g, 776, 23, 120, roomLeft.get(), roomRight.get(), "ROOM");
@@ -2248,7 +2126,7 @@ struct Ghyll : Effect {
                 const double x = chipX(m);
                 const bool lit = m == now;
                 const bool hot = hotChip == row * 16 + m;
-                g.fillStyle(lit ? materialColour(m) : (hot ? 0x38352A : Theme::raised));
+                g.fillStyle(lit ? materialColour(m) : (hot ? kRaisedHot : Theme::raised));
                 g.fillRoundRect(x, y + 8, 44, 24, 5);
                 if (!lit) {
                     g.setStroke(Theme::line, 1);
@@ -2562,32 +2440,21 @@ struct Ghyll : Effect {
         g.fillStyle(Theme::text);
         g.monoFont(11);
         g.textAlign(TextAlign::Left);
-        fillSecondsLeft(g, shown.rt[0], nx, 442);
+        fillSeconds(g, shown.rt[0], nx, 442);
         g.monoFont(15);
         g.fillStyle(kLeaf);
-        fillSecondsLeft(g, shown.rtMid(), nx, 484);
+        fillSeconds(g, shown.rtMid(), nx, 484);
         g.monoFont(11);
         g.fillStyle(Theme::text);
-        fillSecondsLeft(g, shown.rt[5], nx, 522);
-        dial(g, knobX(0), knobY(0), knobR(0), decay.normalized(), kLeaf, false, hotKnob == 0,
-             "DECAY");
-        dial(g, knobX(1), knobY(1), knobR(1), scatter.normalized(), kMoss, false, hotKnob == 1,
-             "SCATTER");
+        fillSeconds(g, shown.rt[5], nx, 522);
+        knob(g, 0, decay.normalized(), 0.0, kLeaf, "DECAY");
+        knob(g, 1, scatter.normalized(), 0.0, kMoss, "SCATTER");
         valueStyle(g);
         g.fillText(format("%.0f%%", decay.value() * 100.0), knobX(0), knobY(0) + 36);
         g.fillText(format("%.0f%%", scatter.value() * 100.0), knobX(1), knobY(1) + 30);
         const bool fr = freeze.on();
         pill(g, 924, 524, 124, 22, fr ? "HELD: LET GO" : "FREEZE", fr, kFrost,
              hovered(924, 524, 124, 22));
-    }
-
-    void fillSecondsLeft(Canvas& g, double s, double x, double y) {
-        if (s < 1.0)
-            g.fillText(format("%.0f ms", s * 1000.0), x, y);
-        else if (s < 10.0)
-            g.fillText(format("%.2f s", s), x, y);
-        else
-            g.fillText(format("%.1f s", s), x, y);
     }
 
     // --- the sound panel
@@ -2604,21 +2471,14 @@ struct Ghyll : Effect {
                  k == 0 ? "ORTF PAIR" : (k == 1 ? "SPACED PAIR" : (k == 2 ? "HEAD" : "MONO")),
                  mic.index() == k, kLinen, hovered(x, 606, 104, 22));
         }
-        dial(g, knobX(2), knobY(2), knobR(2), predelay.normalized(), kSun, false, hotKnob == 2,
-             "PREDELAY");
-        dial(g, knobX(3), knobY(3), knobR(3), early.normalized(), kLinen, false, hotKnob == 3,
-             "EARLY");
-        dial(g, knobX(4), knobY(4), knobR(4), late.normalized(), kLeaf, false, hotKnob == 4,
-             "LATE");
-        dial(g, knobX(5), knobY(5), knobR(5), lowCut.normalized(), kBark, false, hotKnob == 5,
-             "LOW CUT");
-        dial(g, knobX(6), knobY(6), knobR(6), 1.0 - highCut.normalized(), kSky, false, hotKnob == 6,
-             "HIGH CUT");
-        dial(g, knobX(7), knobY(7), knobR(7), width.normalized(), kLinen, false, hotKnob == 7,
-             "WIDTH");
-        dial(g, knobX(8), knobY(8), knobR(8), mix.normalized(), kLinen, false, hotKnob == 8, "MIX");
-        dial(g, knobX(9), knobY(9), knobR(9), output.normalized(), kLinen, true, hotKnob == 9,
-             "OUTPUT");
+        knob(g, 2, predelay.normalized(), 0.0, kSun, "PREDELAY");
+        knob(g, 3, early.normalized(), 0.0, kLinen, "EARLY");
+        knob(g, 4, late.normalized(), 0.0, kLeaf, "LATE");
+        knob(g, 5, lowCut.normalized(), 0.0, kBark, "LOW CUT");
+        knob(g, 6, 1.0 - highCut.normalized(), 0.0, kSky, "HIGH CUT");
+        knob(g, 7, width.normalized(), 0.0, kLinen, "WIDTH");
+        knob(g, 8, mix.normalized(), 0.0, kLinen, "MIX");
+        knob(g, 9, output.normalized(), 0.5, kLinen, "OUTPUT");
         valueStyle(g);
         g.monoFont(9.5);
         const double vy = knobY(2) + 31;

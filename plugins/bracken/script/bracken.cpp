@@ -2,6 +2,13 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/blend.h"
+#include "../../common/script/hash.h"
+#include "../../common/script/knee.h"
+#include "../../common/script/palette_earth.h"
+#include "../../common/script/ring.h"
+#include "../../common/script/widgets.h"
+
 // Bracken: echoes, from a clean slapback to a smeared, shifting, reversed wash.
 //
 // A bracken frond repeats itself down its stem, each leaflet a smaller copy
@@ -99,30 +106,6 @@ double mediumCurve(int m, double x) {
     return (tanh(x + b) - t) / (1.0 - t * t);
 }
 
-// The loop's guard, on what each half hands on (never the first echo):
-// untouched up to -4.4 dBFS, then easing toward full scale, where a loop fed
-// back past 100% settles.
-double guard(double x) {
-    const double a = abs(x);
-    if (a <= 0.6) return x;
-    return sign(x) * (0.6 + 0.4 * tanh((a - 0.6) / 0.4));
-}
-
-// The echoes' guard as they leave: two halves each held near full scale
-// would sum past it. Untouched up to -1.9 dBFS, never past full scale.
-double ceiling(double x) {
-    const double a = abs(x);
-    if (a <= 0.8) return x;
-    return sign(x) * (0.8 + 0.2 * tanh((a - 0.8) / 0.2));
-}
-
-// A smooth random value per cycle, the same for a cycle wherever it plays.
-double hashUnit(int n) {
-    double x = wrap(n, 65521) + 17.0;
-    for (int k = 0; k < 4; ++k) x = fmod(x * x + 12345.0 + k, 65521.0);
-    return x / 32760.0 - 1.0;
-}
-
 // The random endpoints stay fixed for a whole cycle. Only the interpolation
 // moves each sample; both sides keep the same hashes as a direct lookup.
 struct CycleNoise {
@@ -143,43 +126,6 @@ struct CycleNoise {
 };
 
 // --- the loop's parts --------------------------------------------------------------------
-
-// A line of the past. read(d) is d samples before the sample about to be
-// pushed, between samples by a cubic (Hermite); d stays 2 or more.
-struct Ring {
-    Buffer<float> data;
-    int size = 4, at = 0;
-
-    void prepare(int n) {
-        data.resize(n);
-        size = n;
-        clear();
-    }
-    void clear() {
-        data.fill(0.0f);
-        at = 0;
-    }
-    void push(double x) {
-        data[at] = static_cast<float>(x);
-        at = at + 1;
-        if (at >= size) at = 0;
-    }
-    double tap(int d) const {
-        int i = at - d;
-        if (i < 0) i += size;
-        return data[i];
-    }
-    double read(double d) const {
-        const double c = clamp(d, 2.0, size - 3.0);
-        const int k = floorToInt(c);
-        const double f = c - k;
-        const double ym = tap(k - 1), y0 = tap(k), y1 = tap(k + 1), y2 = tap(k + 2);
-        const double c1 = 0.5 * (y1 - ym);
-        const double c2 = ym - 2.5 * y0 + 2.0 * y1 - 0.5 * y2;
-        const double c3 = 0.5 * (y2 - ym) + 1.5 * (y0 - y1);
-        return ((c3 * f + c2) * f + c1) * f + y0;
-    }
-};
 
 // Two heads half a window apart, each fading in and out over its window
 // (sin^2, so the two always sum to one). A head's time is held for its window
@@ -223,9 +169,11 @@ struct Heads {
             w0 = s * s;
         }
     }
-    double sample(const Ring& r, double less) const {
+    double sample(Ring& r, double less) const {
         if (one) return r.read(d0 - less);
-        return w0 * r.read(d0 - less) + (1.0 - w0) * r.read(d1 - less);
+        const double y0 = r.read(d0 - less);
+        const double y1 = r.read(d1 - less);
+        return w0 * y0 + (1.0 - w0) * y1;
     }
 };
 
@@ -272,7 +220,7 @@ struct Slices {
             w = sin(0.5 * pi * max(0.0, length[h] - e) / fo);
         return w * w;
     }
-    double sample(const Ring& r, double speed, double mod, double less) const {
+    double sample(Ring& r, double speed, double mod, double less) const {
         double y = 0.0;
         for (int h = 0; h < 2; ++h)
             if (on[h]) y += weight(h) * r.read(from[h] + (1.0 + speed) * elapsed[h] + mod - less);
@@ -469,33 +417,11 @@ struct Half {
 
 // --- the look ----------------------------------------------------------------------------
 
-constexpr int kInk = 0x1A1411;
-constexpr int kGroundTop = 0x2B221B;
-constexpr int kGroundBottom = 0x201914;
-constexpr int kGraphTop = 0x1D1713;
-constexpr int kGraphBottom = 0x130F0C;
-constexpr int kGrid = 0x2B231D;
-constexpr int kGridLit = 0x3E332A;
-constexpr int kLinen = 0xE3D5BE;
-constexpr int kKnobLight = 0x54463B;
-constexpr int kKnobDark = 0x2A221C;
-constexpr int kMeterLow = 0x6E7A4B;
-constexpr int kMeterHigh = 0xD8CE9C;
 constexpr int kFrond = 0xA3BC6E;   // a young frond: clean, and the right side's echoes
 constexpr int kStraw = 0xD8B46A;   // tape
 constexpr int kCopper = 0xC27C4A;  // the frond in autumn: analog, and a darkened echo
 constexpr int kFrost = 0xB7CFD6;   // held
 constexpr int kStem = 0x7E6A4E;
-
-// A colour between two, t of the way from a to b.
-int blend(int a, int b, double t) {
-    const double u = clamp(t, 0.0, 1.0);
-    const int ar = idiv(a, 65536), ag = imod(idiv(a, 256), 256), ab = imod(a, 256);
-    const int br = idiv(b, 65536), bg = imod(idiv(b, 256), 256), bb = imod(b, 256);
-    const int r = roundToInt(ar + (br - ar) * u), g = roundToInt(ag + (bg - ag) * u);
-    const int bl = roundToInt(ab + (bb - ab) * u);
-    return r * 65536 + g * 256 + bl;
-}
 
 struct Bracken : Effect {
     static constexpr Info info = {
@@ -1208,8 +1134,8 @@ struct Bracken : Effect {
                 wl = half[0].out + half[1].out;
                 wr = wl;
             }
-            wl = ceiling(wl);
-            wr = ceiling(wr);
+            wl = knee(wl, 0.8, 0.2);
+            wr = knee(wr, 0.8, 0.2);
             const double wd = width.at(i);
             if (wd != 1.0) {
                 const double mid = 0.5 * (wl + wr), side = 0.5 * (wl - wr) * wd;
@@ -1282,7 +1208,7 @@ struct Bracken : Effect {
         const double clock = bbdClock(s.time / rate, ag);
         if (analogW > 0.0) retuneBbd(s.pass, clock);
         const double y = s.pass.process(x, tone, clock, rate);
-        const double sent = guard(fb * y);
+        const double sent = knee(fb * y, 0.6, 0.4);
         s.feed = sent + frozenW * (held - sent);
         // Reversed: its own heads, slices as long as the time (2.5 s at most).
         double out = y;
@@ -1398,65 +1324,14 @@ struct Bracken : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
-              int colour, bool hot) {
-        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : (hot ? 0x3A2F27 : Theme::raised), !lit,
-                     lit ? kInk : Theme::textMuted, 9.5);
-        g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
-    }
-
     bool hovered(double x, double y, double w, double h) const {
         return dragging == 0 && hoverX >= x && hoverX <= x + w && hoverY >= y && hoverY <= y + h;
     }
 
-    // A knob: an arc from 7 to 5 o'clock, lit to the value; a bipolar one
-    // lights from the top.
-    void dial(Canvas& g, double x, double y, double r, double norm, int colour, bool bipolar,
-              bool hot, const char* name) {
-        const double start = 0.75 * pi, sweep = 1.5 * pi;
-        g.lineCap(LineCap::Round);
-        g.setStroke(kInk, r > 34 ? 6 : 5);
-        g.strokeArc(x, y, r, start, start + sweep);
-        g.setStroke(colour, r > 34 ? 4.5 : 3.5);
-        const double at = g.dialArc(x, y, r, norm, bipolar ? 0.5 : 0.0);
-        g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x5E4E41 : kKnobLight, kKnobDark);
-        g.fillCircle(x, y, r - 7);
-        g.setStroke(Theme::text, 2);
-        g.strokeLine(x + cos(at) * (r - 16), y + sin(at) * (r - 16), x + cos(at) * (r - 9),
-                     y + sin(at) * (r - 9));
+    void knob(Canvas& g, int k, double value, double from, int colour, const char* name) {
+        const double x = knobX(k), y = knobY(k), r = knobR(k);
+        dial(g, x, y, r, value, from, colour, hotKnob == k);
         g.label(name, x, y - r - 12, TextAlign::Center);
-    }
-
-    void valueStyle(Canvas& g) {
-        g.fillStyle(Theme::text);
-        g.monoFont(10.5);
-        g.align(TextAlign::Center, TextBaseline::Middle);
-    }
-
-    void fillHz(Canvas& g, double hz, double x, double y) {
-        if (hz < 100.0)
-            g.fillText(format("%.1f Hz", hz), x, y);
-        else if (hz < 1000.0)
-            g.fillText(format("%.0f Hz", hz), x, y);
-        else
-            g.fillText(format("%.1f kHz", hz * 0.001), x, y);
-    }
-
-    // A signed level; one that rounds to nothing reads 0.0.
-    void fillDb(Canvas& g, double db, double x, double y) {
-        if (abs(db) < 0.05)
-            g.fillText("0.0 dB", x, y);
-        else
-            g.fillText(format("%+.1f dB", db), x, y);
-    }
-
-    void fillSeconds(Canvas& g, double s, double x, double y) {
-        if (s < 1.0)
-            g.fillText(format("%.0f ms", s * 1000.0), x, y);
-        else if (s < 10.0)
-            g.fillText(format("%.2f s", s), x, y);
-        else
-            g.fillText(format("%.1f s", s), x, y);
     }
 
     void fillNote(Canvas& g, int k, double x, double y) {
@@ -1558,28 +1433,14 @@ struct Bracken : Effect {
         g.globalAlpha(1.0);
     }
 
-    void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
-                   const char* name) {
-        g.label(name, x - 8, y + 4, TextAlign::Right);
-        g.stereoMeter(x, y, w, left, right, kInk, kMeterLow, kMeterHigh);
-    }
-
     void drawHeader(Canvas& g) {
         drawMark(g, 28, 28);
-        g.fillStyle(Theme::text);
-        g.serifFont(23);
-        g.align(TextAlign::Left, TextBaseline::Alphabetic);
-        g.fillText("Bracken", 54, 37);
-        const double nameWidth = g.measureText("Bracken");
-        g.fillStyle(Theme::textMuted);
-        g.serifItalicFont(13);
         const int m = medium.index();
         const char* what = frozenShown.get() ? "held echoes"
                            : m == 0          ? "clean echoes"
                            : m == 1          ? "tape echoes"
                                              : "bucket-brigade echoes";
-        g.fillText(what, 62 + nameWidth, 37);
-        g.textBaseline(TextBaseline::Middle);
+        title(g, "Bracken", what, 54);
         drawLevel(g, 560, 23, 120, inLeft.get(), inRight.get(), "IN");
         drawLevel(g, 748, 23, 120, echoShown.get(), echoShown.get(), "ECHOES");
         drawLevel(g, 936, 23, 120, outLeft.get(), outRight.get(), "OUT");
@@ -1884,7 +1745,7 @@ struct Bracken : Effect {
                 const double w = row == 3 && col == 2 ? 2 * cellW + 4 : cellW;
                 const bool lit = sync.index() == k;
                 const bool hot = hovered(x, y, w, cellH);
-                g.fillStyle(lit ? kFrond : (hot ? 0x3A2F27 : Theme::raised));
+                g.fillStyle(lit ? kFrond : (hot ? kRaisedHot : Theme::raised));
                 g.fillRoundRect(x, y, w, cellH, 5);
                 if (!lit) {
                     g.setStroke(Theme::line, 1);
@@ -1895,12 +1756,9 @@ struct Bracken : Effect {
                 g.align(TextAlign::Center, TextBaseline::Middle);
                 fillNote(g, k, x + w * 0.5, y + cellH * 0.5 + 0.5);
             }
-        dial(g, knobX(0), knobY(0), knobR(0), time.normalized(), kLinen, false, hotKnob == 0,
-             "TIME");
-        dial(g, knobX(1), knobY(1), knobR(1), groove.normalized(), kFrond, true, hotKnob == 1,
-             "GROOVE");
-        dial(g, knobX(2), knobY(2), knobR(2), offset.normalized(), kFrond, true, hotKnob == 2,
-             "OFFSET");
+        knob(g, 0, time.normalized(), 0.0, kLinen, "TIME");
+        knob(g, 1, groove.normalized(), 0.5, kFrond, "GROOVE");
+        knob(g, 2, offset.normalized(), 0.5, kFrond, "OFFSET");
         valueStyle(g);
         g.globalAlpha(synced ? 0.45 : 1.0);
         fillSeconds(g, time.value() * 0.001, knobX(0), knobY(0) + 31);
@@ -1965,16 +1823,11 @@ struct Bracken : Effect {
         g.shadedPanel(lx, py, lw, ph, kGroundBottom);
         g.heading("Loop", lx + 16, py + 20, 14);
         g.aside("what every echo passes through", lx + lw - 16, py + 20, TextAlign::Right, 10.5);
-        dial(g, knobX(3), knobY(3), knobR(3), feedback.normalized(), kFrond, false, hotKnob == 3,
-             "FEEDBACK");
-        dial(g, knobX(4), knobY(4), knobR(4), lowCut.normalized(), kLinen, false, hotKnob == 4,
-             "LOW CUT");
-        dial(g, knobX(5), knobY(5), knobR(5), 1.0 - highCut.normalized(), kLinen, false,
-             hotKnob == 5, "HIGH CUT");
-        dial(g, knobX(6), knobY(6), knobR(6), diffusion.normalized(), kFrond, false, hotKnob == 6,
-             "DIFFUSION");
-        dial(g, knobX(7), knobY(7), knobR(7), shift.normalized(), kStraw, true, hotKnob == 7,
-             "SHIFT");
+        knob(g, 3, feedback.normalized(), 0.0, kFrond, "FEEDBACK");
+        knob(g, 4, lowCut.normalized(), 0.0, kLinen, "LOW CUT");
+        knob(g, 5, 1.0 - highCut.normalized(), 0.0, kLinen, "HIGH CUT");
+        knob(g, 6, diffusion.normalized(), 0.0, kFrond, "DIFFUSION");
+        knob(g, 7, shift.normalized(), 0.5, kStraw, "SHIFT");
         valueStyle(g);
         g.fillText(format("%.0f%%", feedback.value() * 100.0), knobX(3), knobY(3) + 50);
         if (lowCut < 20.5)
@@ -2054,7 +1907,8 @@ struct Bracken : Effect {
         for (int k = 0; k < 3; ++k) {
             const double x = cx + 16 + k * 92, y = py + 38;
             const bool lit = m == k;
-            g.fillStyle(lit ? mediumColour(k) : (hovered(x, y, 84, 58) ? 0x3A2F27 : Theme::raised));
+            g.fillStyle(lit ? mediumColour(k)
+                            : (hovered(x, y, 84, 58) ? kRaisedHot : Theme::raised));
             g.fillRoundRect(x, y, 84, 58, 8);
             if (!lit) {
                 g.setStroke(Theme::line, 1);
@@ -2066,10 +1920,8 @@ struct Bracken : Effect {
             g.align(TextAlign::Center, TextBaseline::Middle);
             g.fillText(k == 0 ? "CLEAN" : (k == 1 ? "TAPE" : "ANALOG"), x + 42, y + 44);
         }
-        dial(g, knobX(8), knobY(8), knobR(8), age.normalized(), mediumColour(m), false,
-             hotKnob == 8, "AGE");
-        dial(g, knobX(9), knobY(9), knobR(9), drive.normalized(), kCopper, false, hotKnob == 9,
-             "DRIVE");
+        knob(g, 8, age.normalized(), 0.0, mediumColour(m), "AGE");
+        knob(g, 9, drive.normalized(), 0.0, kCopper, "DRIVE");
         valueStyle(g);
         g.fillText(format("%.0f%%", age.value() * 100.0), knobX(8), knobY(8) + 41);
         if (drive.value() < 0.05)
@@ -2103,10 +1955,8 @@ struct Bracken : Effect {
                 mid, py + 232, TextAlign::Center, 10.5);
         g.label("MODULATION", wvx, wvy - 12, TextAlign::Left);
         drawWave(g);
-        dial(g, knobX(10), knobY(10), knobR(10), modulation.normalized(), mediumColour(m), false,
-             hotKnob == 10, "DEPTH");
-        dial(g, knobX(11), knobY(11), knobR(11), modRate.normalized(), mediumColour(m), false,
-             hotKnob == 11, "RATE");
+        knob(g, 10, modulation.normalized(), 0.0, mediumColour(m), "DEPTH");
+        knob(g, 11, modRate.normalized(), 0.0, mediumColour(m), "RATE");
         valueStyle(g);
         g.fillText(format("%.1f ms", modulation.value() * kModReach * 1000.0), knobX(10),
                    knobY(10) + 32);
@@ -2211,16 +2061,11 @@ struct Bracken : Effect {
         g.heading("Output", ox + 16, py + 20, 14);
         g.aside("ducking, width and level", ox + ow - 16, py + 20, TextAlign::Right, 10.5);
         drawTrail(g);
-        dial(g, knobX(12), knobY(12), knobR(12), duck.normalized(), kCopper, false, hotKnob == 12,
-             "DUCK");
-        dial(g, knobX(13), knobY(13), knobR(13), width.normalized(), kLinen, false, hotKnob == 13,
-             "WIDTH");
-        dial(g, knobX(14), knobY(14), knobR(14), input.normalized(), kLinen, false, hotKnob == 14,
-             "INPUT");
-        dial(g, knobX(15), knobY(15), knobR(15), mix.normalized(), kLinen, false, hotKnob == 15,
-             "MIX");
-        dial(g, knobX(16), knobY(16), knobR(16), output.normalized(), kLinen, true, hotKnob == 16,
-             "OUTPUT");
+        knob(g, 12, duck.normalized(), 0.0, kCopper, "DUCK");
+        knob(g, 13, width.normalized(), 0.0, kLinen, "WIDTH");
+        knob(g, 14, input.normalized(), 0.0, kLinen, "INPUT");
+        knob(g, 15, mix.normalized(), 0.0, kLinen, "MIX");
+        knob(g, 16, output.normalized(), 0.5, kLinen, "OUTPUT");
         valueStyle(g);
         if (duck.value() < 0.05)
             g.fillText("off", knobX(12), knobY(12) + 32);

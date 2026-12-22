@@ -2,6 +2,9 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/blend.h"
+#include "../../common/script/paint.h"
+
 // Drumlin: Steppe's acoustic drum kit.
 //
 // A drumlin is a long, low hill shaped by a glacier, smooth and streamlined,
@@ -10082,32 +10085,6 @@ struct Drumlin : Instrument {
 
     // --- Drawing helpers --------------------------------------------------------------------
 
-    int mixColour(int a, int b, double t) const {
-        const double u = clamp(t, 0.0, 1.0);
-        const int rd = roundToInt(((a >> 16) & 255) * (1.0 - u) + ((b >> 16) & 255) * u);
-        const int gr = roundToInt(((a >> 8) & 255) * (1.0 - u) + ((b >> 8) & 255) * u);
-        const int bl = roundToInt((a & 255) * (1.0 - u) + (b & 255) * u);
-        return (rd << 16) | (gr << 8) | bl;
-    }
-
-    // A fixed scatter, 0..1, for the textures.
-    double grainAt(int i) const {
-        const double v = sin(i * 12.9898 + 78.233) * 43758.5453;
-        return v - floor(v);
-    }
-
-    // Soft light: stacked faint discs, so it fades out with no edge.
-    void glow(Canvas& g, double x, double y, double radius, int colour, double strength,
-              int steps) {
-        g.fillStyle(colour);
-        for (int i = 0; i < steps; ++i) {
-            const double t = 1.0 - static_cast<double>(i) / steps;
-            g.globalAlpha(clamp(strength, 0.0, 1.0) / steps * 2.2);
-            g.fillCircle(x, y, radius * t * t + 1.0);
-        }
-        g.globalAlpha(1.0);
-    }
-
     // The same, flattened: light or shade lying on the floor.
     void pool(Canvas& g, double x, double y, double rx, double ry, int colour, double strength,
               int steps) {
@@ -10208,9 +10185,9 @@ struct Drumlin : Instrument {
             const double y0 = top + 44.0 + (h - 44.0) * pow(static_cast<double>(i) / rows, 1.3);
             const double y1 = top + 44.0 + (h - 44.0) * pow(static_cast<double>(i + 1) / rows, 1.3);
             const double depth = static_cast<double>(i) / rows;
-            const int wood = mixColour(0x341a0e, 0x6e3c1c, 0.25 + 0.6 * grainAt(i + 11));
-            g.linearGradient(0, y0, 0, y1, mixColour(0x0d0705, wood, 0.35 + 0.65 * depth),
-                             mixColour(0x0d0705, wood, 0.25 + 0.6 * depth));
+            const int wood = blend(0x341a0e, 0x6e3c1c, 0.25 + 0.6 * grainAt(i + 11));
+            g.linearGradient(0, y0, 0, y1, blend(0x0d0705, wood, 0.35 + 0.65 * depth),
+                             blend(0x0d0705, wood, 0.25 + 0.6 * depth));
             g.fillRect(0, y0, kEdW, y1 - y0 - 0.7);
             // The boards' ends.
             g.fillStyle(0x080504);
@@ -10383,8 +10360,8 @@ struct Drumlin : Instrument {
         const double lit = pow(max(0.0, cos(a - 0.62 * pi)), 1.4);
         const double vary = (grainAt(seed) - 0.5) * 0.16;
         const double b = clamp(0.1 + 0.9 * lit + vary, 0.0, 1.0);
-        return b < 0.5 ? mixColour(woodDark(wood), woodMid(wood), b * 2.0)
-                       : mixColour(woodMid(wood), woodLit(wood), (b - 0.5) * 1.5);
+        return b < 0.5 ? blend(woodDark(wood), woodMid(wood), b * 2.0)
+                       : blend(woodMid(wood), woodLit(wood), (b - 0.5) * 1.5);
     }
 
     // A hoop's dark wood, lit from above.
@@ -10549,8 +10526,8 @@ struct Drumlin : Instrument {
             const double a0 = pi * (1.0 - static_cast<double>(i) / staves);
             const double a1 = pi * (1.0 - static_cast<double>(i + 1) / staves);
             const int colour = staveColour(wood, 0.5 * (a0 + a1), o * 31 + i);
-            g.linearGradient(0, cy, 0, cy + h + by, mixColour(colour, woodLit(wood), 0.16),
-                             mixColour(colour, woodDark(wood), 0.42));
+            g.linearGradient(0, cy, 0, cy + h + by, blend(colour, woodLit(wood), 0.16),
+                             blend(colour, woodDark(wood), 0.42));
             g.beginPath();
             g.moveTo(cx + rx * cos(a0), cy + ry * sin(a0));
             g.lineTo(cx + rx * cos(a1), cy + ry * sin(a1));
@@ -10623,7 +10600,7 @@ struct Drumlin : Instrument {
         const bool on = amount > 0.0;
         if (on) {
             if (rattle > 0.01) pool(g, cx, cy + by + 3.0, bx * 0.9, 9.0, 0xdfe9f4, 0.3 * rattle, 7);
-            g.strokeStyle(mixColour(0x9aa3ad, 0xffffff, rattle));
+            g.strokeStyle(blend(0x9aa3ad, 0xffffff, rattle));
             g.globalAlpha(0.8 + 0.2 * rattle);
             g.lineWidth(1.1);
             g.beginPath();
@@ -10652,7 +10629,7 @@ struct Drumlin : Instrument {
             g.lineTo(sx + 8.5, sy + 4.0);
         g.stroke();
         g.lineCap(LineCap::Butt);
-        g.fillStyle(on ? mixColour(0xcfd6de, 0xffffff, rattle) : 0x3a2a22);
+        g.fillStyle(on ? blend(0xcfd6de, 0xffffff, rattle) : 0x3a2a22);
         g.fillCircle(sx, sy + 3.2, 1.3);
     }
 
@@ -10693,8 +10670,8 @@ struct Drumlin : Instrument {
             const double a0 = pi * (1.0 - static_cast<double>(i) / staves);
             const double a1 = pi * (1.0 - static_cast<double>(i + 1) / staves);
             const int colour = staveColour(0, 0.5 * (a0 + a1), i + 3);
-            g.linearGradient(0, fy - fry, 0, cy, mixColour(colour, woodDark(0), 0.3),
-                             mixColour(colour, woodLit(0), 0.12));
+            g.linearGradient(0, fy - fry, 0, cy, blend(colour, woodDark(0), 0.3),
+                             blend(colour, woodLit(0), 0.12));
             g.beginPath();
             g.moveTo(cx + fx * cos(a0), fy - fry * sin(a0));
             g.lineTo(cx + fx * cos(a1), fy - fry * sin(a1));
@@ -10897,7 +10874,7 @@ struct Drumlin : Instrument {
         const double thick = 1.7 / pieceFlat[o];
         g.fillStyle(0x3a2710);
         g.fillCircle(0, thick, r);
-        g.radialGradient(-0.2 * r, -0.3 * r, 0.12 * r, 1.2 * r, mixColour(lit, deep, 0.25), deep);
+        g.radialGradient(-0.2 * r, -0.3 * r, 0.12 * r, 1.2 * r, blend(lit, deep, 0.25), deep);
         g.fillCircle(0, 0, r);
         if (under) {
             g.strokeStyle(lit);
@@ -11000,11 +10977,11 @@ struct Drumlin : Instrument {
         g.fillCircle(0.06 * bell, 0.1 * bell, bell * 1.07);
         g.globalAlpha(1.0);
         g.radialGradient(-0.32 * bell, -rise - 0.36 * bell, 0.08 * bell, 1.25 * bell,
-                         mixColour(lit, 0xffffff, 0.35), deep);
+                         blend(lit, 0xffffff, 0.35), deep);
         g.fillCircle(0, -rise * 0.5, bell);
         if (kind == 2) {
-            g.linearGradient(0, -rise - bell, 0, -rise + bell, mixColour(lit, 0xffffff, 0.3),
-                             mixColour(lit, deep, 0.6));
+            g.linearGradient(0, -rise - bell, 0, -rise + bell, blend(lit, 0xffffff, 0.3),
+                             blend(lit, deep, 0.6));
             g.fillCircle(0, -rise, bell * 0.72);
         }
         g.fillStyle(0xffffff);
@@ -11520,9 +11497,9 @@ struct Drumlin : Instrument {
     // The main output's two peaks, -60 to +6 dBFS: green rising through
     // amber to red, over a scale.
     int meterColour(double db) const {
-        if (db < -20.0) return mixColour(0x2a9457, 0x74cf6c, (db + 60.0) / 40.0);
-        if (db < -6.0) return mixColour(0x74cf6c, 0xf6b93b, (db + 20.0) / 14.0);
-        return mixColour(0xf6b93b, 0xea4630, (db + 6.0) / 7.0);
+        if (db < -20.0) return blend(0x2a9457, 0x74cf6c, (db + 60.0) / 40.0);
+        if (db < -6.0) return blend(0x74cf6c, 0xf6b93b, (db + 20.0) / 14.0);
+        return blend(0xf6b93b, 0xea4630, (db + 6.0) / 7.0);
     }
     void drawMeter(Canvas& g) {
         const double x0 = 944.0, x1 = 1176.0;
@@ -11548,7 +11525,7 @@ struct Drumlin : Instrument {
             for (int i = 0; i < segs; ++i) {
                 const bool lit = level * segs > i + 0.05;
                 const int hue = meterColour(-60.0 + 66.0 * (i + 0.5) / segs);
-                g.fillStyle(lit ? hue : mixColour(0x1a1714, hue, 0.1));
+                g.fillStyle(lit ? hue : blend(0x1a1714, hue, 0.1));
                 g.fillRect(x0 + i * sw + 0.5, y, sw - 1.0, 7.0);
             }
         }
@@ -11570,14 +11547,6 @@ struct Drumlin : Instrument {
     }
 
     // --- The console below: the group's controls, and Kit, Space and Bus ------------------
-
-    // A thin brass rule.
-    void hairline(Canvas& g, double x0, double x1, double y, double alpha) {
-        g.fillStyle(kBrass);
-        g.globalAlpha(alpha);
-        g.fillRect(min(x0, x1), y - 0.35, abs(x1 - x0), 0.7);
-        g.globalAlpha(1.0);
-    }
 
     // How loud a group's pieces are now, for its tab's lamp.
     double groupEnergy(int j) const {
@@ -11608,8 +11577,8 @@ struct Drumlin : Instrument {
         g.globalAlpha(0.6);
         g.fillRect(0, y - 3.0, kEdW, 3.0);
         g.globalAlpha(1.0);
-        hairline(g, 0.0, kEdW, y + 0.4, 0.55);
-        hairline(g, 0.0, kEdW, y + 5.2, 0.25);
+        hairline(g, 0.0, kEdW, y + 0.4, kBrass, 0.55);
+        hairline(g, 0.0, kEdW, y + 5.2, kBrass, 0.25);
         // The divide between the group and the kit's own controls, and
         // between Kit, Space and Bus.
         g.fillStyle(0x000000);
@@ -11634,8 +11603,8 @@ struct Drumlin : Instrument {
             const double half = 0.5 * g.measureText(titles[j]) + 9.0;
             g.fillStyle(kBrass);
             g.fillText(titles[j], cx, ty);
-            hairline(g, left[j], cx - half, ty, 0.4);
-            hairline(g, cx + half, right[j], ty, 0.4);
+            hairline(g, left[j], cx - half, ty, kBrass, 0.4);
+            hairline(g, cx + half, right[j], ty, kBrass, 0.4);
         }
         drawTabs(g);
         drawPills(g);
@@ -11730,7 +11699,7 @@ struct Drumlin : Instrument {
                 const double e = groupEnergy(j);
                 g.fillStyle(on ? 0x3a2a0c : 0x0a0908);
                 g.fillCircle(x + 8.0, y + kTabH * 0.5, 2.4);
-                g.fillStyle(mixColour(on ? 0x6a4c18 : 0x3a3020, on ? 0xfff6d8 : kAmber, e));
+                g.fillStyle(blend(on ? 0x6a4c18 : 0x3a3020, on ? 0xfff6d8 : kAmber, e));
                 g.fillCircle(x + 8.0, y + kTabH * 0.5, 1.7);
                 if (e > 0.02 && !on) glow(g, x + 8.0, y + kTabH * 0.5, 9.0, kAmber, 0.25 * e, 5);
             }

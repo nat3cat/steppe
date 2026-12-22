@@ -94,8 +94,8 @@ TEST(mode_restart_excludes_old_windows_partial_blocks_and_detector_history_from_
     setAccumulating(script, true);
     silence(script, script.blockLength / 2);
     CHECK_NEAR(script.integratedNow, -120.0, 1e-9);
-    CHECK(script.gatedBlocks == 0);
-    CHECK(script.rangeBlocks == 0);
+    CHECK(script.momentaries.blocks == 0);
+    CHECK(script.shortTerms.blocks == 0);
     CHECK_NEAR(script.peakHeld, 0.0, 0.0);
     CHECK(script.overs == 0);
     CHECK_NEAR(script.secondsShown.get(), 0.05, 1e-9);
@@ -104,8 +104,8 @@ TEST(mode_restart_excludes_old_windows_partial_blocks_and_detector_history_from_
     CHECK(script.momentaryNow > -20.0);
     CHECK(script.recentOvers > 0);
     silence(script, 30 * script.blockLength);
-    CHECK(script.gatedBlocks == 0);
-    CHECK(script.rangeBlocks == 0);
+    CHECK(script.momentaries.blocks == 0);
+    CHECK(script.shortTerms.blocks == 0);
     CHECK_NEAR(script.integratedNow, -120.0, 1e-9);
     CHECK_NEAR(script.secondsShown.get(), 3.05, 1e-9);
 }
@@ -116,8 +116,8 @@ TEST(play_restart_excludes_old_weighting_and_peak_detector_history_from_totals) 
     setAccumulating(script, true);
     oldMeterHistory(script);
     silence(script, 4 * script.blockLength, true);
-    CHECK(script.gatedBlocks == 0);
-    CHECK(script.rangeBlocks == 0);
+    CHECK(script.momentaries.blocks == 0);
+    CHECK(script.shortTerms.blocks == 0);
     CHECK_NEAR(script.integratedNow, -120.0, 1e-9);
     CHECK_NEAR(script.peakHeld, 0.0, 0.0);
     CHECK(script.overs == 0);
@@ -137,15 +137,15 @@ TEST(restarted_totals_match_a_fresh_measurement_including_the_first_partial_roll
         tone(*script, 2400, 0, 0.3);
         tone(*script, 16800, 2400, 0.03);
     }
-    CHECK(fresh.gatedBlocks == 1);
-    CHECK(restarted.gatedBlocks == fresh.gatedBlocks);
-    CHECK(restarted.rangeBlocks == 0);
+    CHECK(fresh.momentaries.blocks == 1);
+    CHECK(restarted.momentaries.blocks == fresh.momentaries.blocks);
+    CHECK(restarted.shortTerms.blocks == 0);
     CHECK_NEAR(restarted.integratedNow, fresh.integratedNow, 1e-12);
     CHECK_NEAR(restarted.peakHeld, fresh.peakHeld, 0.0);
     for (Script* script : {&fresh, &restarted}) tone(*script, 129600, 19200, 0.03);
-    CHECK(fresh.rangeBlocks == 2);
-    CHECK(restarted.rangeBlocks == fresh.rangeBlocks);
-    CHECK(restarted.gatedBlocks == fresh.gatedBlocks);
+    CHECK(fresh.shortTerms.blocks == 2);
+    CHECK(restarted.shortTerms.blocks == fresh.shortTerms.blocks);
+    CHECK(restarted.momentaries.blocks == fresh.momentaries.blocks);
     CHECK_NEAR(restarted.integratedNow, fresh.integratedNow, 1e-12);
     CHECK_NEAR(restarted.rangeNow, fresh.rangeNow, 0.0);
     CHECK_NEAR(restarted.peakHeld, fresh.peakHeld, 0.0);

@@ -14,7 +14,6 @@ stock plugins, DSP scripting suite and shared template).
 - `template/` holds the standalone framework. `suite/` contains the compiler,
   runtime (including `<supple/sampler.h>`), semantic layer, shared CLAP
   extension headers (`suite/semantic/include/supple/clap/`), and Script Player.
-  Keep `suite/player/targets.cmake` usable in standalone template builds.
 - `common/` exports `supple::semantic-params-abi` from
   `suite/semantic/include/`. It also holds `plugins/common/tests/test_module.h`, test
   harnesses (`clap-reset-check`, `clap-block-check`, `clap-state-check`,

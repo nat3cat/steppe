@@ -2,6 +2,9 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/palette_earth.h"
+#include "../../common/script/widgets.h"
+
 // Hickory: the stereo utility, the plain tool every chain needs now and then.
 //
 //   Polarity  either channel flipped, first, so a flipped pair is fixed
@@ -60,18 +63,6 @@ struct Ramp {
 
 // --- the look --------------------------------------------------------------------------
 
-constexpr int kInk = 0x1A1411;
-constexpr int kGroundTop = 0x2B221B;
-constexpr int kGroundBottom = 0x201914;
-constexpr int kGraphTop = 0x1D1713;
-constexpr int kGraphBottom = 0x130F0C;
-constexpr int kGrid = 0x2B231D;
-constexpr int kGridLit = 0x3E332A;
-constexpr int kLinen = 0xE3D5BE;
-constexpr int kKnobLight = 0x54463B;
-constexpr int kKnobDark = 0x2A221C;
-constexpr int kMeterLow = 0x6E7A4B;
-constexpr int kMeterHigh = 0xD8CE9C;
 constexpr int kHickory = 0xD49A5B;  // the heartwood
 constexpr int kLeaf = 0xA9B86C;     // the leaves: mono, in phase
 constexpr int kRust = 0xC4673F;     // out of phase
@@ -494,38 +485,14 @@ struct Hickory : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
-              int colour, bool hot) {
-        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : (hot ? 0x3A2F27 : Theme::raised), !lit,
-                     lit ? kInk : Theme::textMuted, 9.5);
-        g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
-    }
-
     bool hovering(double x, double y, double w, double h) const {
         return hoverX >= x && hoverX <= x + w && hoverY >= y && hoverY <= y + h;
     }
 
-    // A knob: an arc from 7 to 5 o'clock, lit from `from` (a position) to the value.
-    void dial(Canvas& g, double x, double y, double r, double norm, double from, int colour,
-              bool hot, const char* name) {
-        const double start = 0.75 * pi, sweep = 1.5 * pi;
-        g.lineCap(LineCap::Round);
-        g.setStroke(kInk, r > 32 ? 6 : 5);
-        g.strokeArc(x, y, r, start, start + sweep);
-        g.setStroke(colour, r > 32 ? 4.5 : 3.5);
-        const double at = g.dialArc(x, y, r, norm, from);
-        g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x5E4E41 : kKnobLight, kKnobDark);
-        g.fillCircle(x, y, r - 7);
-        g.setStroke(Theme::text, 2);
-        g.strokeLine(x + cos(at) * (r - 16), y + sin(at) * (r - 16), x + cos(at) * (r - 9),
-                     y + sin(at) * (r - 9));
+    void knob(Canvas& g, int k, double value, double from, int colour, const char* name) {
+        const double x = knobX(k), y = knobY(k), r = knobR(k);
+        dial(g, x, y, r, value, from, colour, hotKnob == k, 32);
         g.label(name, x, y - r - 12, TextAlign::Center);
-    }
-
-    void valueStyle(Canvas& g, double size) {
-        g.fillStyle(Theme::text);
-        g.monoFont(size);
-        g.align(TextAlign::Center, TextBaseline::Middle);
     }
 
     // The mark: a hickory leaf, its leaflets in pairs and one at the tip.
@@ -565,23 +532,9 @@ struct Hickory : Effect {
 
     // --- the header ---------------------------------------------------------------------------
 
-    void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
-                   const char* name) {
-        g.label(name, x - 8, y + 4, TextAlign::Right);
-        g.stereoMeter(x, y, w, left, right, kInk, kMeterLow, kMeterHigh);
-    }
-
     void drawHeader(Canvas& g) {
         drawMark(g, 31, 30);
-        g.fillStyle(Theme::text);
-        g.serifFont(23);
-        g.align(TextAlign::Left, TextBaseline::Alphabetic);
-        g.fillText("Hickory", 52, 37);
-        const double tw = g.measureText("Hickory");
-        g.fillStyle(Theme::textMuted);
-        g.serifItalicFont(13);
-        g.fillText("stereo utility", 60 + tw, 37);
-        g.textBaseline(TextBaseline::Middle);
+        title(g, "Hickory", "stereo utility", 52);
         drawLevel(g, 520, 23, 140, inLeft.get(), inRight.get(), "IN");
         drawLevel(g, 724, 23, 140, outLeft.get(), outRight.get(), "OUT");
     }
@@ -858,10 +811,8 @@ struct Hickory : Effect {
     void drawLevelPanel(Canvas& g) {
         g.shadedPanel(lx, ly, lw, lh, kGroundBottom);
         g.heading("Level", lx + 16, ly + 18, 14);
-        dial(g, knobX(0), knobY(0), knobR(0), gain.normalized(), 60.0 / 84.0, kHickory,
-             hotKnob == 0, "GAIN");
-        dial(g, knobX(1), knobY(1), knobR(1), delay.normalized(), 0.0, kHickory, hotKnob == 1,
-             "DELAY");
+        knob(g, 0, gain.normalized(), 60.0 / 84.0, kHickory, "GAIN");
+        knob(g, 1, delay.normalized(), 0.0, kHickory, "DELAY");
         drawKnobValue(g, 0);
         drawKnobValue(g, 1);
         if (delay.value() >= 0.005) {
@@ -893,12 +844,9 @@ struct Hickory : Effect {
             pill(g, x, pillY, 80, 24, name, mode == k, k == 0 ? kLeaf : kHickory,
                  hovering(x, pillY, 80, 24));
         }
-        dial(g, knobX(2), knobY(2), knobR(2), width.normalized(), 0.5, kHickory, hotKnob == 2,
-             "WIDTH");
-        dial(g, knobX(3), knobY(3), knobR(3), balance.normalized(), 0.5, kHickory, hotKnob == 3,
-             "BALANCE");
-        dial(g, knobX(4), knobY(4), knobR(4), monoBelow.normalized(), 0.0,
-             bassMono.on() ? kLeaf : kBark, hotKnob == 4, "MONO BELOW");
+        knob(g, 2, width.normalized(), 0.5, kHickory, "WIDTH");
+        knob(g, 3, balance.normalized(), 0.5, kHickory, "BALANCE");
+        knob(g, 4, monoBelow.normalized(), 0.0, bassMono.on() ? kLeaf : kBark, "MONO BELOW");
         for (int k = 2; k < 5; ++k) drawKnobValue(g, k);
         const double px = tx + 290;
         g.label("POLARITY", px + 50, knobY(2) - knobR(2) - 12, TextAlign::Center);

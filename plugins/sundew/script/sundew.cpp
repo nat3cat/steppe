@@ -2,6 +2,9 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/palette_earth.h"
+#include "../../common/script/widgets.h"
+
 // Sundew: a compressor with six characters.
 //
 // Each character is a whole gain cell, not a preset: its own detector, its
@@ -254,22 +257,9 @@ double syncBeats(int sync, double barBeats) {
 
 // --- the look ----------------------------------------------------------------------------
 
-constexpr int kInk = 0x1A1411;
-constexpr int kGroundTop = 0x2B221B;
-constexpr int kGroundBottom = 0x201914;
-constexpr int kGraphTop = 0x1D1713;
-constexpr int kGraphBottom = 0x130F0C;
-constexpr int kGrid = 0x2B231D;
-constexpr int kGridLit = 0x3E332A;
-constexpr int kLinen = 0xE3D5BE;
-constexpr int kCurve = 0xF7EEDF;
-constexpr int kKnobLight = 0x54463B;
-constexpr int kKnobDark = 0x2A221C;
 constexpr int kFaceTop = 0xF3E7CD;  // the meter's face: lamp-lit parchment
 constexpr int kFaceBottom = 0xD9C49C;
 constexpr int kFaceInk = 0x2B1F17;
-constexpr int kMeterLow = 0x6E7A4B;
-constexpr int kMeterHigh = 0xD8CE9C;
 
 int characterColour(int ch) {
     if (ch == kGlue) return 0x9DB36E;    // moss
@@ -872,15 +862,6 @@ struct Sundew : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
-              int colour, bool enabled) {
-        g.globalAlpha(enabled ? 1.0 : 0.35);
-        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : Theme::raised, !lit,
-                     lit ? kInk : Theme::textMuted, 9.5);
-        g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
-        g.globalAlpha(1.0);
-    }
-
     // A knob: an arc from 7 to 5 o'clock, lit to the value; bipolar ones
     // light from the top.
     void dial(Canvas& g, double x, double y, double r, double norm, int colour, bool bipolar,
@@ -899,7 +880,7 @@ struct Sundew : Effect {
         else
             g.arc(x, y, r, at, from);
         g.stroke();
-        g.radialGradient(x, y - 6, 2, r - 4, hot ? 0x5E4E41 : kKnobLight, kKnobDark);
+        g.radialGradient(x, y - 6, 2, r - 4, hot ? kKnobHot : kKnobLight, kKnobDark);
         g.fillCircle(x, y, r - 6);
         g.setStroke(Theme::text, 2);
         g.strokeLine(x + cos(at) * (r - 14), y + sin(at) * (r - 14), x + cos(at) * (r - 8),
@@ -915,21 +896,6 @@ struct Sundew : Effect {
         g.align(TextAlign::Center, TextBaseline::Middle);
         g.fillText(text, x, y);
         g.globalAlpha(1.0);
-    }
-
-    // A small horizontal slider: a track lit to the value and a round thumb.
-    void slider(Canvas& g, double x, double y, double w, double norm, int colour) {
-        g.fillStyle(kInk);
-        g.fillRoundRect(x, y - 3, w, 6, 3);
-        const double at = x + w * clamp(norm, 0.0, 1.0);
-        g.fillStyle(colour);
-        g.globalAlpha(0.85);
-        g.fillRoundRect(x, y - 3, at - x, 6, 3);
-        g.globalAlpha(1.0);
-        g.radialGradient(at, y - 2, 1, 7, 0x6B5B4C, kKnobDark);
-        g.fillCircle(at, y, 6.5);
-        g.setStroke(Theme::text, 1.2);
-        g.strokeCircle(at, y, 6.5);
     }
 
     // The mark: a sundew's round leaf, its tentacles each holding a drop of dew.
@@ -956,23 +922,9 @@ struct Sundew : Effect {
 
     // --- the header -----------------------------------------------------------------------
 
-    void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
-                   const char* name) {
-        g.label(name, x - 8, y + 4, TextAlign::Right);
-        g.stereoMeter(x, y, w, left, right, kInk, kMeterLow, kMeterHigh);
-    }
-
     void drawHeader(Canvas& g) {
         drawMark(g, 30, 30);
-        g.fillStyle(Theme::text);
-        g.serifFont(23);
-        g.align(TextAlign::Left, TextBaseline::Alphabetic);
-        g.fillText("Sundew", 52, 37);
-        const double tw = g.measureText("Sundew");
-        g.fillStyle(Theme::textMuted);
-        g.serifItalicFont(13);
-        g.fillText("compressor", 60 + tw, 37);
-        g.textBaseline(TextBaseline::Middle);
+        title(g, "Sundew", "compressor", 52);
         drawLevel(g, 620, 23, 140, inLeft.get(), inRight.get(), "IN");
         drawLevel(g, 824, 23, 140, outLeft.get(), outRight.get(), "OUT");
     }
@@ -1327,8 +1279,8 @@ struct Sundew : Effect {
             g.textAlign(TextAlign::Left);
             g.fillText(live ? "connected" : "not connected", kKey + 34, ly);
         }
-        pill(g, kKey, cy - 11, 70, 22, "INTERNAL", !ext, Theme::accent, true);
-        pill(g, kKey + 76, cy - 11, 70, 22, "EXTERNAL", ext, Theme::accent, true);
+        optionalPill(g, kKey, cy - 11, 70, 22, "INTERNAL", !ext, Theme::accent, true);
+        optionalPill(g, kKey + 76, cy - 11, 70, 22, "EXTERNAL", ext, Theme::accent, true);
 
         g.label("KEY HPF", kHpf, ly, TextAlign::Left);
         slider(g, kHpf, cy, kSliderW, keyHpf.normalized(), Theme::accent2);
@@ -1346,15 +1298,17 @@ struct Sundew : Effect {
         g.fillText(format("%.0f%%", link * 100.0), kLink + kSliderW + 12, cy);
 
         g.label("STEREO", kStereo, ly, TextAlign::Left);
-        pill(g, kStereo, cy - 11, 44, 22, "L / R", stereo.index() == 0, Theme::accent, true);
-        pill(g, kStereo + 50, cy - 11, 44, 22, "M / S", stereo.index() == 1, Theme::accent, true);
+        optionalPill(g, kStereo, cy - 11, 44, 22, "L / R", stereo.index() == 0, Theme::accent,
+                     true);
+        optionalPill(g, kStereo + 50, cy - 11, 44, 22, "M / S", stereo.index() == 1, Theme::accent,
+                     true);
 
         g.label("LOOKAHEAD", kAhead, ly, TextAlign::Left);
         const int la = lookahead.index();
-        pill(g, kAhead, cy - 11, 36, 22, "OFF", la == 0, Theme::accent, true);
-        pill(g, kAhead + 40, cy - 11, 30, 22, "1", la == 1, Theme::accent, true);
-        pill(g, kAhead + 74, cy - 11, 30, 22, "2", la == 2, Theme::accent, true);
-        pill(g, kAhead + 108, cy - 11, 30, 22, "5", la == 3, Theme::accent, true);
+        optionalPill(g, kAhead, cy - 11, 36, 22, "OFF", la == 0, Theme::accent, true);
+        optionalPill(g, kAhead + 40, cy - 11, 30, 22, "1", la == 1, Theme::accent, true);
+        optionalPill(g, kAhead + 74, cy - 11, 30, 22, "2", la == 2, Theme::accent, true);
+        optionalPill(g, kAhead + 108, cy - 11, 30, 22, "5", la == 3, Theme::accent, true);
         g.fillStyle(Theme::textFaint);
         g.monoFont(9);
         g.textAlign(TextAlign::Left);
@@ -1362,9 +1316,9 @@ struct Sundew : Effect {
 
         g.label("LISTEN", kListen, ly, TextAlign::Left);
         const int li = listen.index();
-        pill(g, kListen, cy - 11, 40, 22, "OFF", li == 0, Theme::alert, true);
-        pill(g, kListen + 44, cy - 11, 44, 22, "KEY", li == 1, Theme::alert, true);
-        pill(g, kListen + 92, cy - 11, 54, 22, "DELTA", li == 2, Theme::alert, true);
+        optionalPill(g, kListen, cy - 11, 40, 22, "OFF", li == 0, Theme::alert, true);
+        optionalPill(g, kListen + 44, cy - 11, 44, 22, "KEY", li == 1, Theme::alert, true);
+        optionalPill(g, kListen + 92, cy - 11, 54, 22, "DELTA", li == 2, Theme::alert, true);
     }
 
     // --- character -----------------------------------------------------------------------------
@@ -1501,17 +1455,6 @@ struct Sundew : Effect {
     double knobYOf(int k) const { return k < 6 ? knobY : outKnobY; }
     double knobR(int k) const { return k < 4 ? 23 : 21; }
 
-    void fillTime(Canvas& g, double ms, double x, double y) {
-        if (ms < 1.0)
-            g.fillText(format("%.2f ms", ms), x, y);
-        else if (ms < 10.0)
-            g.fillText(format("%.1f ms", ms), x, y);
-        else if (ms < 1000.0)
-            g.fillText(format("%.0f ms", ms), x, y);
-        else
-            g.fillText(format("%.2f s", ms * 0.001), x, y);
-    }
-
     void fillSync(Canvas& g, int s, double x, double y) {
         g.fillText(s == 1   ? "1/32"
                    : s == 2 ? "1/16"
@@ -1555,11 +1498,11 @@ struct Sundew : Effect {
         value(g, format("%.1f dB", threshold.value()), knobX(0), knobY + 36, true);
         valueStyle(g, true);
         fillRatio(g, knobX(1), knobY + 36);
-        fillTime(g, attack, knobX(2), knobY + 36);
+        fillMs(g, attack, knobX(2), knobY + 36);
         if (synced)
             fillSync(g, sync.index(), knobX(3), knobY + 36);
         else
-            fillTime(g, release, knobX(3), knobY + 36);
+            fillMs(g, release, knobX(3), knobY + 36);
         g.globalAlpha(1.0);
         value(g, format("%.1f dB", knee.value()), knobX(4), knobY + 36, true);
         value(g, format("%.0f dB", range.value()), knobX(5), knobY + 36, true);
@@ -1616,8 +1559,8 @@ struct Sundew : Effect {
         g.fillStyle(Theme::textFaint);
         g.monoFont(8);
         g.textAlign(TextAlign::Right);
-        fillTime(g, segSeconds[2] * 1000.0, glx + glw * segAt[3] - 4, gly + glh - 8);
-        fillTime(g, segSeconds[4] * 1000.0, glx + glw - 5, gly + glh - 8);
+        fillMs(g, segSeconds[2] * 1000.0, glx + glw * segAt[3] - 4, gly + glh - 8);
+        fillMs(g, segSeconds[4] * 1000.0, glx + glw - 5, gly + glh - 8);
         // The gain change.
         for (int pass = 0; pass < 2; ++pass) {
             g.beginPath();
@@ -1654,15 +1597,15 @@ struct Sundew : Effect {
         for (int k = 0; k < 7; ++k) {
             const double x = sx + imod(k, 4) * 36;
             const double y = sy + 12 + idiv(k, 4) * 27;
-            pill(g, x, y, 32, 22,
-                 k == 1   ? "1/32"
-                 : k == 2 ? "1/16"
-                 : k == 3 ? "1/8"
-                 : k == 4 ? "1/4"
-                 : k == 5 ? "1/2"
-                 : k == 6 ? "BAR"
-                          : "OFF",
-                 s == k, Theme::accent, true);
+            optionalPill(g, x, y, 32, 22,
+                         k == 1   ? "1/32"
+                         : k == 2 ? "1/16"
+                         : k == 3 ? "1/8"
+                         : k == 4 ? "1/4"
+                         : k == 5 ? "1/2"
+                         : k == 6 ? "BAR"
+                                  : "OFF",
+                         s == k, Theme::accent, true);
         }
         g.fillStyle(Theme::textFaint);
         g.monoFont(9);
@@ -1754,19 +1697,10 @@ struct Sundew : Effect {
         fillDb(g, needle, x + w * 0.5, y + h - 10.5);
     }
 
-    // A signed level, where the fill style and alignment are set; one that
-    // rounds to nothing reads 0.0, not -0.0 or +0.0.
-    void fillDb(Canvas& g, double db, double x, double y) {
-        if (abs(db) < 0.05)
-            g.fillText("0.0 dB", x, y);
-        else
-            g.fillText(format("%+.1f dB", db), x, y);
-    }
-
     void drawOutput(Canvas& g) {
         g.shadedPanel(ox, by, ow, bh, kGroundBottom);
         g.heading("Output", ox + 16, by + 20, 14);
-        pill(g, ox + ow - 82, by + 9, 66, 22, "MATCH", match.on(), Theme::accent, true);
+        optionalPill(g, ox + ow - 82, by + 9, 66, 22, "MATCH", match.on(), Theme::accent, true);
         const int c = character.index();
         const int tone = characterColour(c);
         // The needle: quick to fall, a little slower back, as a meter's coil.

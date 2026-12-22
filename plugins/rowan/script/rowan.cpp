@@ -2,6 +2,10 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/blend.h"
+#include "../../common/script/knee.h"
+#include "../../common/script/paint.h"
+
 // Rowan, an electric bass: a vintage dual-pickup neck-through bass (a long
 // 33.25-inch scale, a single-coil pickup at the neck and one near the
 // bridge) synthesized from physics, with no samples.
@@ -1939,8 +1943,8 @@ struct Rowan : Instrument {
                 volNow = volDb <= -48.0 ? 0.0 : dbToGain(volDb + kOutTrimDb);
             }
             const double vol = volNow;
-            l = safety(l * vol);
-            r = safety(r * vol);
+            l = ceiling(l * vol);
+            r = ceiling(r * vol);
             if (io.channels == 1) {
                 io[0][i] = (l + r) * 0.5;
             } else {
@@ -2019,14 +2023,6 @@ struct Rowan : Instrument {
             cab4[c].clear();
             cab5[c].clear();
         }
-    }
-
-    // A ceiling for the rare pile-up: nothing changes up to +6 dBFS, and
-    // beyond it the peaks bend smoothly towards +12 dBFS.
-    double safety(double x) const {
-        const double a = abs(x);
-        if (a <= 2.0) return x;
-        return sign(x) * (2.0 + 2.0 * tanh((a - 2.0) * 0.5));
     }
 
     // What the editor shows: each string's vibration and fret, the pickups.
@@ -2197,16 +2193,6 @@ struct Rowan : Instrument {
         return volume;
     }
 
-    // how: 1 a knob position (0..1), 2 the default.
-    void knobSet(int k, int how, double v) {
-        if (k < 0 || k >= kKnobs) return;
-        const auto& p = knobParam(k);
-        if (how == 1)
-            p.editNormalized(clamp(v, 0.0, 1.0));
-        else
-            p.reset();
-    }
-
     // Bass, Mid and Treble centre on 0 dB.
     bool knobBipolar(int k) const { return k == 11 || k == 12 || k == 13; }
 
@@ -2219,10 +2205,6 @@ struct Rowan : Instrument {
             "CLANK",    "GROWL",      "MUTE",      "SUSTAIN",     "GLIDE",
             "DRIVE",    "BASS",       "MID",       "TREBLE",      "VOLUME"};
         g.fillText(names[k], x, y);
-    }
-
-    void knobValue(Canvas& g, int k, double x, double y) const {
-        if (k >= 0 && k < kKnobs) g.fillText(knobParam(k).text(), x, y);
     }
 
     void switchTitle(Canvas& g, int s, double x, double y) const {
@@ -2385,37 +2367,6 @@ struct Rowan : Instrument {
 
     // --- Drawing helpers ------------------------------------------------------------------
 
-    int mixColour(int a, int b, double t) const {
-        const double u = clamp(t, 0.0, 1.0);
-        const int r = roundToInt(((a >> 16) & 255) * (1.0 - u) + ((b >> 16) & 255) * u);
-        const int gr = roundToInt(((a >> 8) & 255) * (1.0 - u) + ((b >> 8) & 255) * u);
-        const int bl = roundToInt((a & 255) * (1.0 - u) + (b & 255) * u);
-        return (r << 16) | (gr << 8) | bl;
-    }
-
-    // A fixed scatter, 0..1, for the textures.
-    double grainAt(int n) const {
-        const double s = sin(n * 12.9898 + 78.233) * 43758.5453;
-        return s - floor(s);
-    }
-
-    // A small slotted chrome screw.
-    void screw(Canvas& g, double x, double y, double r, int seed) {
-        g.fillStyle(0x000000);
-        g.globalAlpha(0.3);
-        g.fillCircle(x + 0.5, y + 0.8, r + 0.6);
-        g.globalAlpha(1.0);
-        g.radialGradient(x - r * 0.35, y - r * 0.4, 0.2, r * 1.4, 0xfbfcfd, 0x7d838b);
-        g.fillCircle(x, y, r);
-        g.setStroke(0x4d5359, 0.6);
-        g.stroke();
-        const double a = grainAt(seed) * pi;
-        g.setStroke(0x3a3f45, max(0.7, r * 0.28));
-        g.lineCap(LineCap::Butt);
-        g.strokeLine(x - cos(a) * r * 0.75, y - sin(a) * r * 0.75, x + cos(a) * r * 0.75,
-                     y + sin(a) * r * 0.75);
-    }
-
     // Polished chrome: the light from above, a bright reflection, the dark
     // horizon below it, a dark edge and a lit bevel.
     void chrome(Canvas& g, double x, double y, double w, double h, double r) {
@@ -2453,8 +2404,8 @@ struct Rowan : Instrument {
         g.globalAlpha(1.0);
         g.radialGradient(x - r * 0.3, y - r * 0.35, 0.3, r * 1.6, 0xfbfcfd, 0x6a7078);
         g.fillCircle(x, y, r + 1.8);
-        g.radialGradient(x - r * 0.25, y - r * 0.3, 0.2, r * 1.2,
-                         mixColour(0x7a1e14, 0xfff0c0, lit), mixColour(0x2a0604, 0xc4520e, lit));
+        g.radialGradient(x - r * 0.25, y - r * 0.3, 0.2, r * 1.2, blend(0x7a1e14, 0xfff0c0, lit),
+                         blend(0x2a0604, 0xc4520e, lit));
         g.fillCircle(x, y, r);
         g.fillStyle(0xffffff);
         g.globalAlpha(0.55);
@@ -2500,7 +2451,7 @@ struct Rowan : Instrument {
             g.fillStyle(knobActive(k) ? 0xf2ece4 : 0x857c78);
             g.monoFont(11);
             g.textAlign(TextAlign::Right);
-            knobValue(g, k, x + w - 14, cy);
+            g.fillText(knobParam(k).text(), x + w - 14, cy);
             return;
         }
         if (hotSwitch >= 0) {
@@ -2599,15 +2550,15 @@ struct Rowan : Instrument {
             const double s = 1.0 - (1.0 - low) * t;
             int c = 0;
             if (t < 0.22)
-                c = mixColour(0x4a070b, 0x8a1514, t / 0.22);
+                c = blend(0x4a070b, 0x8a1514, t / 0.22);
             else if (t < 0.45)
-                c = mixColour(0x8a1514, 0xb8301b, (t - 0.22) / 0.23);
+                c = blend(0x8a1514, 0xb8301b, (t - 0.22) / 0.23);
             else if (t < 0.65)
-                c = mixColour(0xb8301b, 0xd06a31, (t - 0.45) / 0.2);
+                c = blend(0xb8301b, 0xd06a31, (t - 0.45) / 0.2);
             else if (t < 0.83)
-                c = mixColour(0xd06a31, 0xe2a35c, (t - 0.65) / 0.18);
+                c = blend(0xd06a31, 0xe2a35c, (t - 0.65) / 0.18);
             else
-                c = mixColour(0xe2a35c, 0xedc27c, (t - 0.83) / 0.17);
+                c = blend(0xe2a35c, 0xedc27c, (t - 0.83) / 0.17);
             g.save();
             g.translate(cx, cy);
             g.scale(s, s);
@@ -2761,7 +2712,7 @@ struct Rowan : Instrument {
                                       158.0, 152.0, 0.0,   0.0,   0.0,   0.0,   0.0,   0.0};
         const Array<double, 16> sy = {130.0, 130.0, 206.0, 208.0, 224.0, 262.0, 310.0, 320.0,
                                       312.0, 238.0, 0.0,   0.0,   0.0,   0.0,   0.0,   0.0};
-        for (int i = 0; i < 10; ++i) screw(g, sx[i], sy[i], 2.3, 61 + i);
+        for (int i = 0; i < 10; ++i) screw(g, sx[i], sy[i], 2.3, 61 + i, 0.3, 0.7);
     }
 
     // --- The hardware on the body ---------------------------------------------------------
@@ -2815,10 +2766,10 @@ struct Rowan : Instrument {
             g.setStroke(0x5c636a, 1.4);
             g.strokeLine(x + 5.0, y + 0.5, 128.0, y + 0.5);
         }
-        screw(g, 115.0, kMid - 36.0, 2.4, 7);
-        screw(g, 115.0, kMid + 36.0, 2.4, 8);
-        screw(g, 76.0, kMid - 31.0, 2.2, 9);
-        screw(g, 76.0, kMid + 31.0, 2.2, 10);
+        screw(g, 115.0, kMid - 36.0, 2.4, 7, 0.3, 0.7);
+        screw(g, 115.0, kMid + 36.0, 2.4, 8, 0.3, 0.7);
+        screw(g, 76.0, kMid - 31.0, 2.2, 9, 0.3, 0.7);
+        screw(g, 76.0, kMid + 31.0, 2.2, 10, 0.3, 0.7);
     }
 
     void tailpiece(Canvas& g, double dx, double dy) const {
@@ -2870,10 +2821,10 @@ struct Rowan : Instrument {
             g.radialGradient(kBridgePickup - 1.0, py - 1.2, 0.2, 3.6, 0xffffff, 0x8b9299);
             g.fillCircle(kBridgePickup, py, 2.6);
         }
-        screw(g, x + 5.5, y + 5.5, 2.1, 21);
-        screw(g, x + w - 5.5, y + 5.5, 2.1, 22);
-        screw(g, x + 5.5, y + h - 5.5, 2.1, 23);
-        screw(g, x + w - 5.5, y + h - 5.5, 2.1, 24);
+        screw(g, x + 5.5, y + 5.5, 2.1, 21, 0.3, 0.7);
+        screw(g, x + w - 5.5, y + 5.5, 2.1, 22, 0.3, 0.7);
+        screw(g, x + 5.5, y + h - 5.5, 2.1, 23, 0.3, 0.7);
+        screw(g, x + w - 5.5, y + h - 5.5, 2.1, 24, 0.3, 0.7);
     }
 
     void drawNeckPickup(Canvas& g) {
@@ -3238,8 +3189,8 @@ struct Rowan : Instrument {
         g.fill();
         g.setStroke(0x6e675c, 0.7);
         g.stroke();
-        screw(g, x0 + 4.0, kMid, 1.6, 31);
-        screw(g, x1 - 5.0, kMid, 1.6, 32);
+        screw(g, x0 + 4.0, kMid, 1.6, 31, 0.3, 0.7);
+        screw(g, x1 - 5.0, kMid, 1.6, 32, 0.3, 0.7);
         g.save();
         g.translate(888.0, kMid + 0.5);
         g.rotate(-0.05);
@@ -3473,7 +3424,7 @@ struct Rowan : Instrument {
             const double a1 = twoPi * (j + 1) / n + 0.02;
             const double am = 0.5 * (a0 + a1);
             const double lum = 0.52 + 0.28 * cos(2.0 * (am + 0.95)) - 0.2 * sin(am);
-            g.fillStyle(mixColour(0x7c838b, 0xfafbfc, lum));
+            g.fillStyle(blend(0x7c838b, 0xfafbfc, lum));
             g.beginPath();
             g.moveTo(x, y);
             g.arc(x, y, r, a0, a1);
@@ -3738,7 +3689,7 @@ struct Rowan : Instrument {
         if (a == PointerAction::Drag) {
             if (dragging == 1) {
                 knobPos = clamp(knobPos - p.dy() * fine / 200.0, 0.0, 1.0);
-                knobSet(dragKnob, 1, knobPos);
+                knobParam(dragKnob).editNormalized(clamp(knobPos, 0.0, 1.0));
             } else if (dragging == 2) {
                 const int s = stringAt(p.x(), p.y());
                 const int f = s >= 0 ? fretAt(p.x()) : -1;
@@ -3763,7 +3714,9 @@ struct Rowan : Instrument {
         }
         if (a == PointerAction::Wheel) {
             const int k = knobAt(p.x(), p.y());
-            if (k >= 0) knobSet(k, 1, knobParam(k).normalized() + p.wheel() * 0.025 * fine);
+            if (k >= 0)
+                knobParam(k).editNormalized(
+                    clamp(knobParam(k).normalized() + p.wheel() * 0.025 * fine, 0.0, 1.0));
         }
     }
 
@@ -3786,7 +3739,7 @@ struct Rowan : Instrument {
         const int k = knobAt(x, y);
         if (k >= 0) {
             if (p.doubleClick()) {
-                knobSet(k, 2, 0.0);
+                knobParam(k).reset();
                 return;
             }
             dragging = 1;

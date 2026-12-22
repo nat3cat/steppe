@@ -2,6 +2,12 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/gain_cache.h"
+#include "../../common/script/history.h"
+#include "../../common/script/lookahead.h"
+#include "../../common/script/palette_earth.h"
+#include "../../common/script/widgets.h"
+
 // Gorse: a transient shaper.
 //
 // Attack raises or softens each hit's onset, Sustain its tail, and neither
@@ -61,114 +67,6 @@ double binAt(double ms) {
 
 // --- the gain path -----------------------------------------------------------------------
 
-// Every delay here is a fixed whole number of samples. A ring reads that
-// sample directly, without the fractional delay's unused interpolation.
-struct SampleDelay {
-    Buffer<double> ring;
-    int length = 1;
-    int at = 0;
-
-    void prepare(int samples) {
-        length = samples + 1;
-        ring.resize(length);
-        ring.fill(0.0);
-        at = 0;
-    }
-    double step(double x) {
-        ring[at] = x;
-        at = at + 1 == length ? 0 : at + 1;
-        return ring[at];
-    }
-};
-
-// Reuse the exact conversion while its input stays still, including after
-// a smoothed parameter arrives. A moving value is converted every sample.
-struct CachedGain {
-    double db = 0.0;
-    double gain = 1.0;
-
-    void clear() {
-        db = 0.0;
-        gain = 1.0;
-    }
-    double step(double value) {
-        if (value != db) {
-            db = value;
-            gain = dbToGain(value);
-        }
-        return gain;
-    }
-};
-
-// A moving average over the last `length` values: one box of a cascade.
-struct Box {
-    Buffer<double> ring;
-    int length = 1;
-    int at = 0;
-    int age = 0;
-    double sum = 0.0;
-
-    void prepare(int n) {
-        ring.resize(max(1, n));
-        length = max(1, n);
-        clear();
-    }
-    void clear() {
-        ring.fill(0.0);
-        at = 0;
-        age = 0;
-        sum = 0.0;
-    }
-    double step(double x) {
-        sum += x - ring[at];
-        ring[at] = x;
-        at = at + 1 == length ? 0 : at + 1;
-        // Now and then, the sum afresh, so rounding never builds up.
-        age += 1;
-        if (age >= 65536) {
-            age = 0;
-            sum = 0.0;
-            for (int k = 0; k < length; ++k) sum += ring[k];
-        }
-        return sum / length;
-    }
-};
-
-// The largest of the last `hold` values, for a hold that changes as it
-// goes: a monotonic queue, its times and values in rings.
-struct PeakHold {
-    Buffer<double> value;
-    Buffer<int> time;
-    int size = 1, head = 0, tail = 0, clock = 0;
-
-    void prepare(int n) {
-        size = max(2, n);
-        value.resize(size);
-        time.resize(size);
-        clear();
-    }
-    void clear() {
-        value.fill(0.0);
-        time.fill(0);
-        head = 0;
-        tail = 0;
-        clock = 0;
-    }
-    double push(double x, int hold) {
-        while (head != tail && clock - time[head] >= hold) head = head + 1 == size ? 0 : head + 1;
-        while (head != tail) {
-            const int back = tail == 0 ? size - 1 : tail - 1;
-            if (value[back] > x) break;
-            tail = back;
-        }
-        value[tail] = x;
-        time[tail] = clock;
-        tail = tail + 1 == size ? 0 : tail + 1;
-        clock += 1;
-        return value[head];
-    }
-};
-
 // The soft clip: straight to the knee, then a tanh bend towards 1.
 constexpr double kKnee = 0.5;  // -6 dBFS
 double bend(double x) {
@@ -180,19 +78,6 @@ double bend(double x) {
 
 // --- the look --------------------------------------------------------------------------
 
-constexpr int kInk = 0x1A1411;
-constexpr int kGroundTop = 0x2B221B;
-constexpr int kGroundBottom = 0x201914;
-constexpr int kGraphTop = 0x1D1713;
-constexpr int kGraphBottom = 0x130F0C;
-constexpr int kGrid = 0x2B231D;
-constexpr int kGridLit = 0x3E332A;
-constexpr int kLinen = 0xE3D5BE;
-constexpr int kCurve = 0xF7EEDF;
-constexpr int kKnobLight = 0x54463B;
-constexpr int kKnobDark = 0x2A221C;
-constexpr int kMeterLow = 0x6E7A4B;
-constexpr int kMeterHigh = 0xD8CE9C;
 constexpr int kGorse = 0xE9B949;  // the onset: the flowers
 constexpr int kMoss = 0x9DB36E;   // the tail: the bush
 constexpr int kStem = 0x5F7A5A;
@@ -307,7 +192,7 @@ struct Gorse : Effect {
     bool started = false;
     double reference = 0.0, fast = 0.0, slow = 0.0;
     double detectorPeak = 0.0, detectorLevel = -120.0;
-    CachedGain shapeGain, outputGain;
+    GainCache shapeGain, outputGain;
     double lengthNow = 0.0, fastAttack = 0.0, fastRelease = 0.0, slowRelease = 0.0;
     double clipMix = 0.0, clipStep = 0.001;
     bool unplayed = true;
@@ -532,8 +417,8 @@ struct Gorse : Effect {
             // The audio, delayed to meet its gain; mixed, then the clip.
             const double dl = delay[0].step(l);
             const double dr = delay[1].step(r);
-            const double gain = shapeGain.step(gainDb);
-            const double m = mix.at(i), out = outputGain.step(output.at(i));
+            const double gain = shapeGain.get(gainDb);
+            const double m = mix.at(i), out = outputGain.get(output.at(i));
             const double ml = dl + m * (dl * gain - dl);
             const double mr = dr + m * (dr * gain - dr);
             const double sl = ml * out, sr = mr * out;
@@ -772,6 +657,7 @@ struct Gorse : Effect {
     int dragKnob = -1;
     double knobPos = 0.0;
     int hotKnob = -1;
+    HistoryGraph levels;
     double hoverX = -1.0, hoverY = -1.0;
     // The model hit, while no hits have played: worked out again when a
     // setting it depends on changes.
@@ -786,44 +672,10 @@ struct Gorse : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
-              int colour, bool hot) {
-        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : (hot ? 0x3A2F27 : Theme::raised), !lit,
-                     lit ? kInk : Theme::textMuted, 9.5);
-        g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
-    }
-
-    // A knob: an arc from 7 to 5 o'clock, lit to the value; a bipolar one
-    // lights from the top.
-    void dial(Canvas& g, double x, double y, double r, double norm, int colour, bool bipolar,
-              bool hot, const char* name) {
-        const double start = 0.75 * pi, sweep = 1.5 * pi;
-        g.lineCap(LineCap::Round);
-        g.setStroke(kInk, r > 34 ? 6 : 5);
-        g.strokeArc(x, y, r, start, start + sweep);
-        g.setStroke(colour, r > 34 ? 4.5 : 3.5);
-        const double at = g.dialArc(x, y, r, norm, bipolar ? 0.5 : 0.0);
-        g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x5E4E41 : kKnobLight, kKnobDark);
-        g.fillCircle(x, y, r - 7);
-        g.setStroke(Theme::text, 2);
-        g.strokeLine(x + cos(at) * (r - 16), y + sin(at) * (r - 16), x + cos(at) * (r - 9),
-                     y + sin(at) * (r - 9));
+    void knob(Canvas& g, int k, double value, double from, int colour, const char* name) {
+        const double x = knobX(k), y = knobY(k), r = knobR(k);
+        dial(g, x, y, r, value, from, colour, hotKnob == k);
         g.label(name, x, y - r - 12, TextAlign::Center);
-    }
-
-    void valueStyle(Canvas& g, double size) {
-        g.fillStyle(Theme::text);
-        g.monoFont(size);
-        g.align(TextAlign::Center, TextBaseline::Middle);
-    }
-
-    // A signed level, where the fill style and alignment are set; one that
-    // rounds to nothing reads 0.0, not -0.0 or +0.0.
-    void fillDb(Canvas& g, double db, double x, double y) {
-        if (abs(db) < 0.05)
-            g.fillText("0.0 dB", x, y);
-        else
-            g.fillText(format("%+.1f dB", db), x, y);
     }
 
     void fillTime(Canvas& g, double ms, double x, double y) {
@@ -861,23 +713,9 @@ struct Gorse : Effect {
 
     // --- the header -------------------------------------------------------------------------
 
-    void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
-                   const char* name) {
-        g.label(name, x - 8, y + 4, TextAlign::Right);
-        g.stereoMeter(x, y, w, left, right, kInk, kMeterLow, kMeterHigh);
-    }
-
     void drawHeader(Canvas& g) {
         drawMark(g, 31, 30);
-        g.fillStyle(Theme::text);
-        g.serifFont(23);
-        g.align(TextAlign::Left, TextBaseline::Alphabetic);
-        g.fillText("Gorse", 52, 37);
-        const double tw = g.measureText("Gorse");
-        g.fillStyle(Theme::textMuted);
-        g.serifItalicFont(13);
-        g.fillText("transient shaper", 60 + tw, 37);
-        g.textBaseline(TextBaseline::Middle);
+        title(g, "Gorse", "transient shaper", 52);
         drawLevel(g, 620, 23, 140, inLeft.get(), inRight.get(), "IN");
         drawLevel(g, 824, 23, 140, outLeft.get(), outRight.get(), "OUT");
     }
@@ -1201,17 +1039,13 @@ struct Gorse : Effect {
         g.shadedPanel(sx, vy, sw, vh, kGroundBottom);
         g.heading("Shape", sx + 16, vy + 20, 14);
         g.aside("the same at any level", sx + sw - 16, vy + 20, TextAlign::Right, 10.5);
-        dial(g, knobX(0), knobY(0), knobR(0), attack.normalized(), kGorse, true, hotKnob == 0,
-             "ATTACK");
-        dial(g, knobX(1), knobY(1), knobR(1), sustain.normalized(), kMoss, true, hotKnob == 1,
-             "SUSTAIN");
+        knob(g, 0, attack.normalized(), 0.5, kGorse, "ATTACK");
+        knob(g, 1, sustain.normalized(), 0.5, kMoss, "SUSTAIN");
         valueStyle(g, 12);
         fillDb(g, attack, knobX(0), knobY(0) + 60);
         fillDb(g, sustain, knobX(1), knobY(1) + 60);
-        dial(g, knobX(2), knobY(2), knobR(2), length.normalized(), Theme::accent2, false,
-             hotKnob == 2, "LENGTH");
-        dial(g, knobX(3), knobY(3), knobR(3), sensitivity.normalized(), Theme::accent2, false,
-             hotKnob == 3, "SENSITIVITY");
+        knob(g, 2, length.normalized(), 0.0, Theme::accent2, "LENGTH");
+        knob(g, 3, sensitivity.normalized(), 0.0, Theme::accent2, "SENSITIVITY");
         valueStyle(g, 10.5);
         fillTime(g, length, knobX(2), knobY(2) + 44);
         g.fillText(format("%.0f%%", sensitivity * 100.0), knobX(3), knobY(3) + 44);
@@ -1234,10 +1068,8 @@ struct Gorse : Effect {
     void drawOutput(Canvas& g) {
         g.shadedPanel(ox, hy, ow, hh, kGroundBottom);
         g.heading("Output", ox + 16, hy + 20, 14);
-        dial(g, knobX(4), knobY(4), knobR(4), mix.normalized(), Theme::text, false, hotKnob == 4,
-             "MIX");
-        dial(g, knobX(5), knobY(5), knobR(5), output.normalized(), Theme::text, true, hotKnob == 5,
-             "OUTPUT");
+        knob(g, 4, mix.normalized(), 0.0, Theme::text, "MIX");
+        knob(g, 5, output.normalized(), 0.5, Theme::text, "OUTPUT");
         valueStyle(g, 10.5);
         g.fillText(format("%.0f%%", mix * 100.0), knobX(4), knobY(4) + 48);
         fillDb(g, output, knobX(5), knobY(5) + 48);
@@ -1276,43 +1108,9 @@ struct Gorse : Effect {
 
     // --- the history ----------------------------------------------------------------------
 
-    double levelY(double db) const {
-        return gy + gh * clamp((kTop - db) / (kTop - kFloor), 0.0, 1.0);
-    }
+    void placeGraphs() { levels.place(gx, gy, gw, gh, kTop, kFloor, gy + gh); }
     double laneY(double db) const {
         return ly + lh * 0.5 - (lh * 0.5 - 4) * clamp(db / 12.0, -1.0, 1.0);
-    }
-
-    // Column j back from the newest, averaged with its neighbours.
-    double eased(const SharedArray<float, 1024>& v, int head, int j, int count) const {
-        const double here = v[wrap(head - 1 - j, kCols)];
-        const double newer = j > 0 ? v[wrap(head - j, kCols)] : here;
-        const double older = j + 1 < count ? v[wrap(head - 2 - j, kCols)] : here;
-        return 0.25 * newer + 0.5 * here + 0.25 * older;
-    }
-
-    // A level history as a path through the midpoints of its columns.
-    void historyPath(Canvas& g, const SharedArray<float, 1024>& v, int head, int count, double step,
-                     bool fromEdge) {
-        double qx = gx + gw, qy = levelY(eased(v, head, 0, count));
-        if (fromEdge) {
-            g.moveTo(qx, gy + gh);
-            g.lineTo(qx, qy);
-        } else {
-            g.moveTo(qx, qy);
-        }
-        for (int j = 1; j < count; ++j) {
-            const double x = gx + gw - j * step;
-            const double y = levelY(eased(v, head, j, count));
-            g.quadraticCurveTo(qx, qy, 0.5 * (qx + x), 0.5 * (qy + y));
-            qx = x;
-            qy = y;
-        }
-        g.lineTo(qx, qy);
-        if (fromEdge) {
-            g.lineTo(qx, gy + gh);
-            g.closePath();
-        }
     }
 
     // The gain lane's part for one side: the onset's columns (onset true) or the tail's.
@@ -1348,7 +1146,7 @@ struct Gorse : Effect {
         for (int k = 0; k < 8; ++k) {
             const double db = 6.0 - 6.0 * k;
             if (db >= kTop || db <= kFloor) continue;
-            const double y = levelY(db);
+            const double y = levels.at(db);
             g.setStroke(db == 0.0 ? 0x4C3F34 : (imod(k, 2) == 0 ? kGridLit : kGrid), 1);
             g.strokeLine(gx, y + 0.5, gx + gw, y + 0.5);
         }
@@ -1364,20 +1162,20 @@ struct Gorse : Effect {
         }
         if (count > 1) {
             g.beginPath();
-            historyPath(g, hOut, head, count, step, true);
+            levels.trace(g, hOut, head, count, true);
             g.linearGradient(0, gy, 0, gy + gh, 0x6A5F52, 0x2A231D);
             g.globalAlpha(0.8);
             g.fill();
             g.globalAlpha(1.0);
             g.beginPath();
-            historyPath(g, hOut, head, count, step, false);
+            levels.trace(g, hOut, head, count, false);
             g.strokeStyle(kCurve);
             g.globalAlpha(0.8);
             g.lineWidth(1.1);
             g.lineJoin(LineJoin::Round);
             g.stroke();
             g.beginPath();
-            historyPath(g, hIn, head, count, step, false);
+            levels.trace(g, hIn, head, count, false);
             g.strokeStyle(kLinen);
             g.globalAlpha(0.35);
             g.lineWidth(1);
@@ -1396,7 +1194,7 @@ struct Gorse : Effect {
         g.fillStyle(Theme::textFaint);
         for (int k = 0; k < 4; ++k) {
             const double db = -12.0 * k;
-            g.fillText(db == 0.0 ? "0" : format("%.0f", db), gx + gw + 6, levelY(db));
+            g.fillText(db == 0.0 ? "0" : format("%.0f", db), gx + gw + 6, levels.at(db));
         }
         // The gain lane: raised above the middle, lowered below it.
         g.save();
@@ -1421,6 +1219,7 @@ struct Gorse : Effect {
     }
 
     void draw(Canvas& g) {
+        placeGraphs();
         g.linearGradient(0, 0, 0, kH, kGroundTop, kGroundBottom);
         g.fillRect(0, 0, kW, kH);
         drawHeader(g);
@@ -1448,6 +1247,7 @@ struct Gorse : Effect {
     }
 
     void pointer(const Pointer& p) {
+        placeGraphs();
         const PointerAction a = p.action();
         const double fine = p.shift() ? 0.2 : 1.0;
         if (a == PointerAction::Leave) {

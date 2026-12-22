@@ -2,6 +2,10 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/gain_cache.h"
+#include "../../common/script/palette_earth.h"
+#include "../../common/script/widgets.h"
+
 // Hornbeam: a guitar amplifier and the cabinet it plays into, every part a
 // model of the physics, with no recordings of either.
 //
@@ -41,7 +45,7 @@ constexpr double kC = 343.0;                    // the speed of sound, m/s
 constexpr double kRho = 1.2;                    // air, kg/m3
 constexpr double kRef = 0.12589254117941673;    // -18 dBFS RMS
 constexpr double kIn = 1.3333333333333333;      // 0 dBFS is 2 V at the jack; a grid's bias 1.5 V
-constexpr double kGrid = 0.8;                   // where grid current starts, in bias units
+constexpr double kGridStart = 0.8;              // where grid current starts, in bias units
 constexpr double kCut = 1.7;                    // where the valve cuts off
 constexpr double kCutPow = 2.2165264084143254;  // kCut^1.5
 constexpr double kSlope = 0.5113031862366004;   // 1 / (1.5 sqrt(kCut))
@@ -105,19 +109,6 @@ struct Cx {
         im = sin(ph);
     }
     double norm() const { return re * re + im * im; }
-};
-
-// Gains often hold still for many frames. Cache only exact repeats, so a
-// parameter glide still gets every distinct gain it asks for.
-struct GainCache {
-    double at = 1e100, value = 1.0;
-    double get(double db) {
-        if (db != at) {
-            at = db;
-            value = dbToGain(db);
-        }
-        return value;
-    }
 };
 
 // --- filters whose responses the editor can draw exactly ----------------------------------
@@ -222,14 +213,14 @@ void bqPeak(Bq& f, double hz, double q, double db, double rate) {
 double audioTaper(double x) { return (pow(81.0, clamp(x, 0.0, 1.0)) - 1.0) / 80.0; }
 
 // A triode's grid against its plate current, in units of its bias: Child's
-// law, (v + cut)^1.5, cut off below -cut; above kGrid grid current holds
+// law, (v + cut)^1.5, cut off below -cut; above kGridStart grid current holds
 // the grid back. Normalized to a slope of 1 at rest; the plate's swing is
 // its negative (each stage inverts).
 double triode(double u) {
     double v = u;
-    if (u > kGrid) {
-        const double e = u - kGrid;
-        v = kGrid + e / (1.0 + 3.0 * e);
+    if (u > kGridStart) {
+        const double e = u - kGridStart;
+        v = kGridStart + e / (1.0 + 3.0 * e);
     }
     const double w = v + kCut;
     if (w <= 0.0) return -kCutPow * kSlope;
@@ -1321,16 +1312,6 @@ double hear(const Model& md, const Taps& t, const CabDesign& d, CabLane& c) {
 
 // --- the look --------------------------------------------------------------------------------
 
-constexpr int kInk = 0x1A1411;
-constexpr int kGroundTop = 0x2B221B;
-constexpr int kGroundBottom = 0x201914;
-constexpr int kGraphTop = 0x1D1713;
-constexpr int kGraphBottom = 0x130F0C;
-constexpr int kKnobLight = 0x54463B;
-constexpr int kKnobDark = 0x2A221C;
-constexpr int kMeterLow = 0x6E7A4B;
-constexpr int kMeterHigh = 0xD8CE9C;
-
 struct Hornbeam : Effect {
     static constexpr Info info = {
         .name = "Hornbeam",
@@ -1936,7 +1917,7 @@ struct Hornbeam : Effect {
                 // coupling's own time); the shift saturates as the grid
                 // stopper starves the charging.
                 u = u + s.bias - s.charge * s.q / (1.0 + s.q * (1.0 / kShiftMax));
-                s.q = s.q * s.keep + chargeStep * max(0.0, u - kGrid);
+                s.q = s.q * s.keep + chargeStep * max(0.0, u - kGridStart);
                 y = triode(u);
                 v = -s.lp.process(y - s.rest);
             }
@@ -2309,7 +2290,7 @@ struct Hornbeam : Effect {
     // A pill whose words are words(group, k).
     void choicePill(Canvas& g, double x, double y, double w, double h, int group, int k, bool lit,
                     int colour) {
-        g.fillStyle(lit ? colour : (hovered(x, y, w, h) ? 0x3A2F27 : Theme::raised));
+        g.fillStyle(lit ? colour : (hovered(x, y, w, h) ? kRaisedHot : Theme::raised));
         g.fillRoundRect(x, y, w, h, h * 0.5);
         if (!lit) {
             g.setStroke(Theme::line, 1);
@@ -2325,36 +2306,13 @@ struct Hornbeam : Effect {
         return dragging == 0 && hoverX >= x && hoverX <= x + w && hoverY >= y && hoverY <= y + h;
     }
 
-    // A knob: an arc from 7 to 5 o'clock, lit to the value.
-    void dial(Canvas& g, double x, double y, double r, double norm, int colour, bool hot,
+    void knob(Canvas& g, double x, double y, double r, double value, int colour, bool hot,
               int name) {
-        const double start = 0.75 * pi, sweep = 1.5 * pi;
-        g.lineCap(LineCap::Round);
-        g.setStroke(kInk, 5);
-        g.strokeArc(x, y, r, start, start + sweep);
-        g.setStroke(colour, 3.5);
-        const double at = g.dialArc(x, y, r, norm, 0.0);
-        g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x5E4E41 : kKnobLight, kKnobDark);
-        g.fillCircle(x, y, r - 7);
-        g.setStroke(Theme::text, 2);
-        g.strokeLine(x + cos(at) * (r - 16), y + sin(at) * (r - 16), x + cos(at) * (r - 9),
-                     y + sin(at) * (r - 9));
+        dial(g, x, y, r, value, 0.0, colour, hot, r);
         g.fillStyle(Theme::textFaint);
         g.boldFont(8.5);
         g.align(TextAlign::Center, TextBaseline::Middle);
         words(g, 6, name, x, y - r - 12);
-    }
-
-    void valueStyle(Canvas& g) {
-        g.fillStyle(Theme::text);
-        g.monoFont(10.5);
-        g.align(TextAlign::Center, TextBaseline::Middle);
-    }
-
-    void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
-                   const char* name) {
-        g.label(name, x - 8, y + 4, TextAlign::Right);
-        g.stereoMeter(x, y, w, left, right, kInk, kMeterLow, kMeterHigh);
     }
 
     // A hornbeam leaf: ovate, double-toothed, its veins straight and parallel.
@@ -2398,15 +2356,7 @@ struct Hornbeam : Effect {
 
     void drawHeader(Canvas& g) {
         drawMark(g, 30, 29);
-        g.fillStyle(Theme::text);
-        g.serifFont(23);
-        g.align(TextAlign::Left, TextBaseline::Alphabetic);
-        g.fillText("Hornbeam", 54, 37);
-        const double nameWidth = g.measureText("Hornbeam");
-        g.fillStyle(Theme::textMuted);
-        g.serifItalicFont(13);
-        g.fillText("a valve amp and its cabinet", 64 + nameWidth, 37);
-        g.textBaseline(TextBaseline::Middle);
+        title(g, "Hornbeam", "a valve amp and its cabinet", 54, 37, 10);
         drawLevel(g, 680, 23, 150, inLeft.get(), inRight.get(), "IN");
         drawLevel(g, 898, 23, 150, outLeft.get(), outRight.get(), "OUT");
     }
@@ -2449,7 +2399,7 @@ struct Hornbeam : Effect {
                            : (k == 2 ? mid
                                      : (k == 3 ? treble
                                                : (k == 4 ? presence : (k == 5 ? sag : master)))));
-            dial(g, dialX(k), dialY(k), dialR(k), p.normalized(),
+            knob(g, dialX(k), dialY(k), dialR(k), p.normalized(),
                  k == 0 || k == 6 ? Theme::accent : Theme::accent2,
                  hotDial == k || (dragging == 1 && dragDial == k), k);
             valueStyle(g);
@@ -2713,7 +2663,7 @@ struct Hornbeam : Effect {
         for (int k = 0; k < 3; ++k)
             choicePill(g, rx + 66 + k * 82, kRowY + 96, 78, 24, 3, k, mic.index() == k,
                        Theme::accent2);
-        dial(g, dialX(7), dialY(7), dialR(7), room.normalized(), Theme::accent2,
+        knob(g, dialX(7), dialY(7), dialR(7), room.normalized(), Theme::accent2,
              hotDial == 7 || (dragging == 1 && dragDial == 7), 7);
         valueStyle(g);
         g.textAlign(TextAlign::Left);
@@ -2731,9 +2681,9 @@ struct Hornbeam : Effect {
         for (int k = 0; k < 2; ++k)
             choicePill(g, 344 + k * 68, kFootY + 34, 64, 24, 9, k, channelMode.index() == k,
                        Theme::accent2);
-        dial(g, dialX(8), dialY(8), dialR(8), mix.normalized(), Theme::accent2,
+        knob(g, dialX(8), dialY(8), dialR(8), mix.normalized(), Theme::accent2,
              hotDial == 8 || (dragging == 1 && dragDial == 8), 8);
-        dial(g, dialX(9), dialY(9), dialR(9), output.normalized(), Theme::accent2,
+        knob(g, dialX(9), dialY(9), dialR(9), output.normalized(), Theme::accent2,
              hotDial == 9 || (dragging == 1 && dragDial == 9), 9);
         valueStyle(g);
         g.textAlign(TextAlign::Left);

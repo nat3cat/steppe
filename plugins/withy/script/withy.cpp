@@ -2,6 +2,12 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/hash.h"
+#include "../../common/script/knee.h"
+#include "../../common/script/note_values.h"
+#include "../../common/script/palette_earth.h"
+#include "../../common/script/widgets.h"
+
 // Withy: a chorus, from a still widening to a choir of eight and a vibrato.
 //
 // A withy is a willow rod, cut green and woven: a basket is many of them
@@ -38,45 +44,6 @@ constexpr int kTrail = 256;           // the strands' points: 3 s
 
 // --- small helpers -----------------------------------------------------------------------
 
-// Quarter notes in a cycle for each synced rate (0: free).
-double syncBeats(int k, double barBeats) {
-    switch (k) {
-        case 1:
-            return 4.0 * barBeats;
-        case 2:
-            return 2.0 * barBeats;
-        case 3:
-            return barBeats;
-        case 4:
-            return 2.0;
-        case 5:
-            return 1.0;
-        case 6:
-            return 0.5;
-        case 7:
-            return 0.25;
-        case 8:
-            return 0.125;
-        case 9:
-            return 2.0 / 3.0;
-        case 10:
-            return 1.0 / 3.0;
-        case 11:
-            return 1.0 / 6.0;
-        case 12:
-            return 1.5;
-        default:
-            return 0.75;
-    }
-}
-
-// A smooth random value per cycle, the same for a cycle wherever it plays: -1..1.
-double hashUnit(int n) {
-    double x = wrap(n, 65521) + 17.0;
-    for (int k = 0; k < 4; ++k) x = fmod(x * x + 12345.0 + k, 65521.0);
-    return x / 32760.0 - 1.0;
-}
-
 // The modified Bessel function I0, for the interpolator's Kaiser window.
 double besselI0(double x) {
     double sum = 1.0, term = 1.0;
@@ -99,13 +66,6 @@ double shapeSlope(int shape) { return shape == 0 ? twoPi : twoPi * kRound / asin
 double bbdCurve(double x) {
     const double b = 0.25, t = tanh(b);
     return (tanh(x + b) - t) / (1.0 - t * t);
-}
-
-// What the loop hands back: untouched to -6 dBFS, easing toward full scale.
-double guard(double x) {
-    const double a = abs(x);
-    if (a <= 0.5) return x;
-    return sign(x) * (0.5 + 0.5 * tanh((a - 0.5) / 0.5));
 }
 
 // A step from x toward a target, never past it.
@@ -137,18 +97,6 @@ struct Line {
 
 // --- the editor's colours ------------------------------------------------------------------
 
-constexpr int kInk = 0x1A1411;
-constexpr int kGroundTop = 0x2B221B;
-constexpr int kGroundBottom = 0x201914;
-constexpr int kGraphTop = 0x1D1713;
-constexpr int kGraphBottom = 0x130F0C;
-constexpr int kGrid = 0x2B231D;
-constexpr int kGridLit = 0x3E332A;
-constexpr int kLinen = 0xE3D5BE;
-constexpr int kKnobLight = 0x54463B;
-constexpr int kKnobDark = 0x2A221C;
-constexpr int kMeterLow = 0x6E7A4B;
-constexpr int kMeterHigh = 0xD8CE9C;
 constexpr int kBark = 0x8A6A4A;  // the stakes
 constexpr int kLeaf = 0xA3B27C;  // a willow leaf
 
@@ -991,8 +939,8 @@ struct Withy : Effect {
             // brigade's lean.
             const double fb = feedback.at(i);
             const double drive = 0.35 + 1.15 * age.at(i);
-            double inL = srcL + fb * guard(feedBack[0]);
-            double inR = srcR + fb * guard(feedBack[1]);
+            double inL = srcL + fb * knee(feedBack[0], 0.5, 0.5);
+            double inR = srcR + fb * knee(feedBack[1], 0.5, 0.5);
             if (bbdW > 0.0) {
                 inL = lerp(inL, bbdCurve(drive * inL) / drive, bbdW);
                 inR = lerp(inR, bbdCurve(drive * inR) / drive, bbdW);
@@ -1217,35 +1165,8 @@ struct Withy : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
-              int colour, bool hot) {
-        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : (hot ? 0x3A2F27 : Theme::raised), !lit,
-                     lit ? kInk : Theme::textMuted, 8.5);
-        g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
-    }
-
     bool hovered(double x, double y, double w, double h) const {
         return dragging == 0 && hoverX >= x && hoverX <= x + w && hoverY >= y && hoverY <= y + h;
-    }
-
-    // A knob: an arc from 7 to 5 o'clock, lit to the value; a bipolar one
-    // lights from the top. A knob that does not apply now is dimmed.
-    void dial(Canvas& g, double x, double y, double r, double norm, int colour, bool bipolar,
-              bool hot, bool live, const char* name) {
-        const double start = 0.75 * pi, sweep = 1.5 * pi;
-        g.globalAlpha(live ? 1.0 : 0.4);
-        g.lineCap(LineCap::Round);
-        g.setStroke(kInk, r > 30 ? 6 : 5);
-        g.strokeArc(x, y, r, start, start + sweep);
-        g.setStroke(colour, r > 30 ? 4.5 : 3.5);
-        const double at = g.dialArc(x, y, r, norm, bipolar ? 0.5 : 0.0);
-        g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x5E4E41 : kKnobLight, kKnobDark);
-        g.fillCircle(x, y, r - 7);
-        g.setStroke(Theme::text, 2);
-        g.strokeLine(x + cos(at) * (r - 15), y + sin(at) * (r - 15), x + cos(at) * (r - 9),
-                     y + sin(at) * (r - 9));
-        g.label(name, x, y - r - 11, TextAlign::Center);
-        g.globalAlpha(1.0);
     }
 
     void valueStyle(Canvas& g, bool live) {
@@ -1272,25 +1193,12 @@ struct Withy : Effect {
             g.fillText(format("%.1f ms", ms), x, y);
     }
 
-    void fillSync(Canvas& g, int k, double x, double y) {
-        const Array<const char*, 14> labels = {"FREE",  "4 BARS", "2 BARS", "1 BAR", "1/2",
-                                               "1/4",   "1/8",    "1/16",   "1/32",  "1/4 T",
-                                               "1/8 T", "1/16 T", "1/4 D",  "1/8 D"};
-        g.fillText(labels[k >= 0 && k < labels.size() ? k : labels.size() - 1], x, y);
-    }
-
     void fillStyleName(Canvas& g, int st, double x, double y) {
         if (st == 0) g.fillText("Classic", x, y);
         if (st == 1) g.fillText("Dimension", x, y);
         if (st == 2) g.fillText("Ensemble", x, y);
         if (st == 3) g.fillText("Multi", x, y);
         if (st == 4) g.fillText("Vibrato", x, y);
-    }
-
-    void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
-                   const char* name) {
-        g.label(name, x - 8, y + 4, TextAlign::Right);
-        g.stereoMeter(x, y, w, left, right, kInk, kMeterLow, kMeterHigh);
     }
 
     // A voice's sway now, -1..1: where it reads within its range of the last 3 s.
@@ -1359,24 +1267,16 @@ struct Withy : Effect {
 
     void drawHeader(Canvas& g) {
         drawMark(g, 34, 32);
-        g.fillStyle(Theme::text);
-        g.serifFont(23);
-        g.align(TextAlign::Left, TextBaseline::Alphabetic);
-        g.fillText("Withy", 66, 41);
-        const double nameWidth = g.measureText("Withy");
-        g.fillStyle(Theme::textMuted);
-        g.serifItalicFont(13);
         const int st = styleShown.get();
         const int n = shownVoices();
         const bool bbd = medium.index() == 1;
-        const double nx = 74 + nameWidth;
-        if (st == 0) g.fillText(bbd ? "a bucket-brigade chorus" : "a classic chorus", nx, 41);
-        if (st == 1)
-            g.fillText(bbd ? "a dimension, bucket brigade" : "a dimension widening", nx, 41);
-        if (st == 2) g.fillText(bbd ? "a string ensemble" : "a three-voice ensemble", nx, 41);
-        if (st == 3) g.fillText(format("a choir of %d voices", n), nx, 41);
-        if (st == 4) g.fillText("a vibrato", nx, 41);
-        g.textBaseline(TextBaseline::Middle);
+        const char* what = st == 0 ? (bbd ? "a bucket-brigade chorus" : "a classic chorus")
+                           : st == 1
+                               ? (bbd ? "a dimension, bucket brigade" : "a dimension widening")
+                           : st == 2 ? (bbd ? "a string ensemble" : "a three-voice ensemble")
+                           : st == 3 ? format("a choir of %d voices", n)
+                                     : "a vibrato";
+        title(g, "Withy", what, 66, 41);
         drawLevel(g, 760, 26, 110, inLeft.get(), inRight.get(), "IN");
         drawLevel(g, 920, 26, 110, outLeft.get(), outRight.get(), "OUT");
     }
@@ -1695,7 +1595,7 @@ struct Withy : Effect {
             const double y = py + 36 + k * 30;
             const bool lit = st == k;
             const bool hot = hovered(vx + 12, y, vw - 24, 26);
-            g.fillStyle(lit ? Theme::accent : (hot ? 0x3A2F27 : Theme::raised));
+            g.fillStyle(lit ? Theme::accent : (hot ? kRaisedHot : Theme::raised));
             g.fillRoundRect(vx + 12, y, vw - 24, 26, 13);
             if (!lit) {
                 g.setStroke(Theme::line, 1);
@@ -1782,7 +1682,7 @@ struct Withy : Effect {
             const double x = syncCellX(k), y = syncCellY(k);
             const bool lit = k0 == k;
             const bool hot = hovered(x, y, 40, 20);
-            g.fillStyle(lit ? Theme::accent2 : (hot ? 0x3A2F27 : Theme::raised));
+            g.fillStyle(lit ? Theme::accent2 : (hot ? kRaisedHot : Theme::raised));
             g.fillRoundRect(x, y, 40, 20, 10);
             g.fillStyle(lit ? kInk : Theme::textMuted);
             g.boldFont(8.5);
@@ -1794,7 +1694,8 @@ struct Withy : Effect {
         drawMotionWave(g);
         for (int k = 0; k < 2; ++k)
             pill(g, wx + k * 47, wy + wh + 8, 45, 18, k == 0 ? "SINE" : "TRIANGLE",
-                 shape.index() == k, Theme::accent2, hovered(wx + k * 47, wy + wh + 8, 45, 18));
+                 shape.index() == k, Theme::accent2, hovered(wx + k * 47, wy + wh + 8, 45, 18),
+                 8.5);
         knobAndValue(g, 4);
         knobAndValue(g, 5);
         knobAndValue(g, 6);
@@ -1976,9 +1877,9 @@ struct Withy : Effect {
         g.shadedPanel(cx, py, cw, ph, kGroundBottom);
         g.heading("Colour", cx + 16, py + 20, 14);
         pill(g, cx + 80, py + 11, 60, 20, "CLEAN", medium.index() == 0, Theme::accent2,
-             hovered(cx + 80, py + 11, 60, 20));
+             hovered(cx + 80, py + 11, 60, 20), 8.5);
         pill(g, cx + 146, py + 11, 128, 20, "BUCKET BRIGADE", medium.index() == 1, kBark,
-             hovered(cx + 146, py + 11, 128, 20));
+             hovered(cx + 146, py + 11, 128, 20), 8.5);
         drawResponse(g);
         knobAndValue(g, 7);
         knobAndValue(g, 8);
@@ -2091,7 +1992,11 @@ struct Withy : Effect {
         if (k == 10) name = "FEEDBACK";
         if (k == 11) name = "MIX";
         if (k == 12) name = "OUTPUT";
-        dial(g, x, y, r, knobValue(k), colour, bipolar, hot, live, name);
+        // A knob that does not apply now is dimmed.
+        g.globalAlpha(live ? 1.0 : 0.4);
+        dial(g, x, y, r, knobValue(k), bipolar ? 0.5 : 0.0, colour, hot, 30, 15);
+        g.label(name, x, y - r - 11, TextAlign::Center);
+        g.globalAlpha(1.0);
         valueStyle(g, live);
         const double ty = y + r + 11;
         if (k == 0) fillMs(g, delay.value(), x, ty);

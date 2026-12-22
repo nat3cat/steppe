@@ -2,6 +2,13 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/gain_cache.h"
+#include "../../common/script/hash.h"
+#include "../../common/script/note_name.h"
+#include "../../common/script/note_values.h"
+#include "../../common/script/palette_earth.h"
+#include "../../common/script/widgets.h"
+
 // Teasel: saturation and distortion, from a trace of warmth on a master to a
 // folded, crushed, resonating mess.
 //
@@ -48,19 +55,6 @@ constexpr int kRing = 16384;       // the spectra's rings
 constexpr int kTrace = 1024;       // the transfer plot's recent samples
 constexpr int kLevelBins = 48;     // and its histogram of levels, -72 to 0 dBFS
 constexpr double kPivot = 1000.0;  // where the emphasis tilt turns
-
-// Gains often hold still for many frames. Cache only exact repeats, so a
-// parameter glide or modulation still gets every distinct gain it asks for.
-struct GainCache {
-    double at = 1e100, value = 1.0;
-    double get(double db) {
-        if (db != at) {
-            at = db;
-            value = dbToGain(db);
-        }
-        return value;
-    }
-};
 
 // Equivalent exp form, saturated where double tanh already rounds to 1.
 double equivalentTanh(double x) {
@@ -334,14 +328,6 @@ struct Lane {
     }
 };
 
-// A smooth random value per cycle, the same for a cycle wherever it plays:
-// squares modulo a prime, exact in double.
-double hashUnit(int n) {
-    double x = wrap(n, 65521) + 17.0;
-    for (int k = 0; k < 4; ++k) x = fmod(x * x + 12345.0 + k, 65521.0);
-    return x / 32760.0 - 1.0;
-}
-
 // The LFO's shapes, from its phase (0..1) and the cycle it is in: -1..1.
 double lfoShape(int shape, double ph, int cycle) {
     switch (shape) {
@@ -371,55 +357,8 @@ double lfoShape(int shape, double ph, int cycle) {
     }
 }
 
-// Quarter notes per cycle of each synced rate (0: free).
-double syncBeats(int k, double barBeats) {
-    switch (k) {
-        case 1:
-            return 4.0 * barBeats;
-        case 2:
-            return 2.0 * barBeats;
-        case 3:
-            return barBeats;
-        case 4:
-            return 2.0;
-        case 5:
-            return 1.0;
-        case 6:
-            return 0.5;
-        case 7:
-            return 0.25;
-        case 8:
-            return 0.125;
-        case 9:
-            return 2.0 / 3.0;
-        case 10:
-            return 1.0 / 3.0;
-        case 11:
-            return 1.0 / 6.0;
-        case 12:
-            return 1.5;
-        case 13:
-            return 0.75;
-        default:
-            return 1.0;
-    }
-}
-
 // --- the look --------------------------------------------------------------------------
 
-constexpr int kInk = 0x1A1411;
-constexpr int kGroundTop = 0x2B221B;
-constexpr int kGroundBottom = 0x201914;
-constexpr int kGraphTop = 0x1D1713;
-constexpr int kGraphBottom = 0x130F0C;
-constexpr int kGrid = 0x2B231D;
-constexpr int kGridLit = 0x3E332A;
-constexpr int kLinen = 0xE3D5BE;
-constexpr int kCurve = 0xF7EEDF;
-constexpr int kKnobLight = 0x54463B;
-constexpr int kKnobDark = 0x2A221C;
-constexpr int kMeterLow = 0x6E7A4B;
-constexpr int kMeterHigh = 0xD8CE9C;
 constexpr int kWarm = 0xE2B866;  // the warm curves: straw
 constexpr int kBite = 0xE0805A;  // the biting ones: embers
 constexpr int kWild = 0xB9A0DA;  // the wild ones: the teasel's own lilac
@@ -1558,56 +1497,14 @@ struct Teasel : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
-              int colour, bool hot) {
-        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : (hot ? 0x3A2F27 : Theme::raised), !lit,
-                     lit ? kInk : Theme::textMuted, 9.5);
-        g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
-    }
-
     bool hovered(double x, double y, double w, double h) const {
         return dragging == 0 && hoverX >= x && hoverX <= x + w && hoverY >= y && hoverY <= y + h;
     }
 
-    // A knob: an arc from 7 to 5 o'clock, lit to the value; a bipolar one
-    // lights from the top.
-    void dial(Canvas& g, double x, double y, double r, double norm, int colour, bool bipolar,
-              bool hot, const char* name) {
-        const double start = 0.75 * pi, sweep = 1.5 * pi;
-        g.lineCap(LineCap::Round);
-        g.setStroke(kInk, r > 34 ? 6 : 5);
-        g.strokeArc(x, y, r, start, start + sweep);
-        g.setStroke(colour, r > 34 ? 4.5 : 3.5);
-        const double at = g.dialArc(x, y, r, norm, bipolar ? 0.5 : 0.0);
-        g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x5E4E41 : kKnobLight, kKnobDark);
-        g.fillCircle(x, y, r - 7);
-        g.setStroke(Theme::text, 2);
-        g.strokeLine(x + cos(at) * (r - 16), y + sin(at) * (r - 16), x + cos(at) * (r - 9),
-                     y + sin(at) * (r - 9));
+    void knob(Canvas& g, int k, double value, double from, int colour, const char* name) {
+        const double x = knobX(k), y = knobY(k), r = knobR(k);
+        dial(g, x, y, r, value, from, colour, hotKnob == k);
         g.label(name, x, y - r - 12, TextAlign::Center);
-    }
-
-    void valueStyle(Canvas& g) {
-        g.fillStyle(Theme::text);
-        g.monoFont(10.5);
-        g.align(TextAlign::Center, TextBaseline::Middle);
-    }
-
-    void fillHz(Canvas& g, double hz, double x, double y) {
-        if (hz < 100.0)
-            g.fillText(format("%.1f Hz", hz), x, y);
-        else if (hz < 1000.0)
-            g.fillText(format("%.0f Hz", hz), x, y);
-        else
-            g.fillText(format("%.1f kHz", hz * 0.001), x, y);
-    }
-
-    // A signed level; one that rounds to nothing reads 0.0.
-    void fillDb(Canvas& g, double db, double x, double y) {
-        if (abs(db) < 0.05)
-            g.fillText("0.0 dB", x, y);
-        else
-            g.fillText(format("%+.1f dB", db), x, y);
     }
 
     void fillPercent(Canvas& g, double v, double x, double y) {
@@ -1615,49 +1512,6 @@ struct Teasel : Effect {
             g.fillText(format("%.2f%%", v * 100.0), x, y);
         else
             g.fillText(format("%.1f%%", v * 100.0), x, y);
-    }
-
-    // A pitch's note: A4 is 440 Hz.
-    void fillNote(Canvas& g, double hz, double x, double y) {
-        const int m = roundToInt(ftom(hz));
-        const int octave = idiv(m - imod(m, 12), 12) - 1;
-        switch (imod(m, 12)) {
-            case 0:
-                g.fillText(format("C%d", octave), x, y);
-                break;
-            case 1:
-                g.fillText(format("C#%d", octave), x, y);
-                break;
-            case 2:
-                g.fillText(format("D%d", octave), x, y);
-                break;
-            case 3:
-                g.fillText(format("D#%d", octave), x, y);
-                break;
-            case 4:
-                g.fillText(format("E%d", octave), x, y);
-                break;
-            case 5:
-                g.fillText(format("F%d", octave), x, y);
-                break;
-            case 6:
-                g.fillText(format("F#%d", octave), x, y);
-                break;
-            case 7:
-                g.fillText(format("G%d", octave), x, y);
-                break;
-            case 8:
-                g.fillText(format("G#%d", octave), x, y);
-                break;
-            case 9:
-                g.fillText(format("A%d", octave), x, y);
-                break;
-            case 10:
-                g.fillText(format("A#%d", octave), x, y);
-                break;
-            default:
-                g.fillText(format("B%d", octave), x, y);
-        }
     }
 
     // What character does to the style now, in its own words.
@@ -1703,13 +1557,6 @@ struct Teasel : Effect {
                 else
                     g.fillText(format("held at %.1f kHz", aliasHz(c) * 0.001), x, y);
         }
-    }
-
-    void fillSync(Canvas& g, int k, double x, double y) {
-        const Array<const char*, 14> labels = {"FREE",  "4 BARS", "2 BARS", "1 BAR", "1/2",
-                                               "1/4",   "1/8",    "1/16",   "1/32",  "1/4 T",
-                                               "1/8 T", "1/16 T", "1/4 D",  "1/8 D"};
-        g.fillText(labels[k >= 0 && k < labels.size() ? k : labels.size() - 1], x, y);
     }
 
     // --- the mark -----------------------------------------------------------------------------
@@ -1760,25 +1607,11 @@ struct Teasel : Effect {
 
     // --- the header ---------------------------------------------------------------------------
 
-    void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
-                   const char* name) {
-        g.label(name, x - 8, y + 4, TextAlign::Right);
-        g.stereoMeter(x, y, w, left, right, kInk, kMeterLow, kMeterHigh);
-    }
-
     void drawHeader(Canvas& g) {
         drawMark(g, 30, 27);
-        g.fillStyle(Theme::text);
-        g.serifFont(23);
-        g.align(TextAlign::Left, TextBaseline::Alphabetic);
-        g.fillText("Teasel", 54, 37);
-        const double nameWidth = g.measureText("Teasel");
-        g.fillStyle(Theme::textMuted);
-        g.serifItalicFont(13);
         const int f = family();
-        g.fillText(f == 0 ? "warm saturation" : (f == 1 ? "biting distortion" : "wild distortion"),
-                   62 + nameWidth, 37);
-        g.textBaseline(TextBaseline::Middle);
+        title(g, "Teasel",
+              f == 0 ? "warm saturation" : (f == 1 ? "biting distortion" : "wild distortion"), 54);
         drawLevel(g, 680, 23, 150, inLeft.get(), inRight.get(), "IN");
         drawLevel(g, 898, 23, 150, outLeft.get(), outRight.get(), "OUT");
     }
@@ -2016,12 +1849,9 @@ struct Teasel : Effect {
     void drawTone(Canvas& g) {
         g.heading("Tone", 772, 80, 14);
         g.aside("around the curve", 1048, 80, TextAlign::Right, 10.5);
-        dial(g, knobX(8), knobY(8), knobR(8), emphasis.normalized(), kWarm, true, hotKnob == 8,
-             "EMPHASIS");
-        dial(g, knobX(9), knobY(9), knobR(9), lowCut.normalized(), kLinen, false, hotKnob == 9,
-             "LOW CUT");
-        dial(g, knobX(10), knobY(10), knobR(10), 1.0 - highCut.normalized(), kLinen, false,
-             hotKnob == 10, "HIGH CUT");
+        knob(g, 8, emphasis.normalized(), 0.5, kWarm, "EMPHASIS");
+        knob(g, 9, lowCut.normalized(), 0.0, kLinen, "LOW CUT");
+        knob(g, 10, 1.0 - highCut.normalized(), 0.0, kLinen, "HIGH CUT");
         valueStyle(g);
         fillDb(g, emphasis, knobX(8), knobY(8) + 38);
         if (lowCut <= 20.5)
@@ -2034,11 +1864,9 @@ struct Teasel : Effect {
             fillHz(g, highCut, knobX(10), knobY(10) + 38);
         g.heading("Feedback", 772, 206, 14);
         g.aside("a tuned ring through the curve", 1048, 206, TextAlign::Right, 10.5);
-        dial(g, knobX(6), knobY(6), knobR(6), feedback.normalized(), kWild, true, hotKnob == 6,
-             "FEEDBACK");
+        knob(g, 6, feedback.normalized(), 0.5, kWild, "FEEDBACK");
         g.globalAlpha(abs(feedback.value()) > 0.0005 ? 1.0 : 0.4);
-        dial(g, knobX(7), knobY(7), knobR(7), feedbackPitch.normalized(), kWild, false,
-             hotKnob == 7, "PITCH");
+        knob(g, 7, feedbackPitch.normalized(), 0.0, kWild, "PITCH");
         g.globalAlpha(1.0);
         valueStyle(g);
         g.fillText(format("%+.0f%%", feedback.value() * 100.0), knobX(6), knobY(6) + 38);
@@ -2047,7 +1875,7 @@ struct Teasel : Effect {
         g.fillStyle(abs(feedback.value()) > 0.0005 ? kWild : Theme::textFaint);
         g.serifFont(22);
         g.textAlign(TextAlign::Center);
-        fillNote(g, feedbackPitch, 1000, knobY(7) - 4);
+        fillNote(g, roundToInt(ftom(feedbackPitch)), 1000, knobY(7) - 4);
         g.label(feedback.value() < -0.0005 ? "AN OCTAVE DOWN" : "RINGS AT", 1000, knobY(7) + 20,
                 TextAlign::Center);
     }
@@ -2063,7 +1891,7 @@ struct Teasel : Effect {
         const bool lit = style.index() == st;
         const bool hot = hovered(x, y, w, h);
         const int colour = familyColour(st);
-        g.fillStyle(lit ? colour : (hot ? 0x3A2F27 : Theme::raised));
+        g.fillStyle(lit ? colour : (hot ? kRaisedHot : Theme::raised));
         g.fillRoundRect(x, y, w, h, 8);
         if (!lit) {
             g.setStroke(Theme::line, 1);
@@ -2139,12 +1967,9 @@ struct Teasel : Effect {
         drawTransfer(g);
         drawHarmonics(g);
         const int colour = familyColour(style.index());
-        dial(g, knobX(0), knobY(0), knobR(0), drive.normalized(), colour, false, hotKnob == 0,
-             "DRIVE");
-        dial(g, knobX(1), knobY(1), knobR(1), character.normalized(), colour, false, hotKnob == 1,
-             "CHARACTER");
-        dial(g, knobX(2), knobY(2), knobR(2), bias.normalized(), colour, true, hotKnob == 2,
-             "BIAS");
+        knob(g, 0, drive.normalized(), 0.0, colour, "DRIVE");
+        knob(g, 1, character.normalized(), 0.0, colour, "CHARACTER");
+        knob(g, 2, bias.normalized(), 0.5, colour, "BIAS");
         valueStyle(g);
         g.monoFont(12);
         fillDb(g, drive, knobX(0), knobY(0) + 52);
@@ -2469,8 +2294,7 @@ struct Teasel : Effect {
     void drawMovement(Canvas& g) {
         g.shadedPanel(mvx, py, mvw, ph, kGroundBottom);
         g.heading("Movement", mvx + 16, py + 20, 14);
-        dial(g, knobX(3), knobY(3), knobR(3), dynamics.normalized(), kBite, true, hotKnob == 3,
-             "DYNAMICS");
+        knob(g, 3, dynamics.normalized(), 0.5, kBite, "DYNAMICS");
         valueStyle(g);
         if (abs(dynamics.value()) < 0.005)
             g.fillText("0%", knobX(3), knobY(3) + 38);
@@ -2484,7 +2308,7 @@ struct Teasel : Effect {
             const double x = shapeX(k);
             const bool lit = motionShape.index() == k;
             const bool hot = hovered(x, kShapeY, 32, 20);
-            g.fillStyle(lit ? kWild : (hot ? 0x3A2F27 : Theme::raised));
+            g.fillStyle(lit ? kWild : (hot ? kRaisedHot : Theme::raised));
             g.fillRoundRect(x, kShapeY, 32, 20, 10);
             if (!lit) {
                 g.setStroke(Theme::line, 1);
@@ -2499,11 +2323,9 @@ struct Teasel : Effect {
                  hovered(x, kTargetY, 56, 20));
         }
         const bool synced = motionSync.index() > 0;
-        dial(g, knobX(4), knobY(4), knobR(4), motion.normalized(), kWild, false, hotKnob == 4,
-             "DEPTH");
+        knob(g, 4, motion.normalized(), 0.0, kWild, "DEPTH");
         g.globalAlpha(synced ? 0.4 : 1.0);
-        dial(g, knobX(5), knobY(5), knobR(5), motionRate.normalized(), kWild, false, hotKnob == 5,
-             "RATE");
+        knob(g, 5, motionRate.normalized(), 0.0, kWild, "RATE");
         g.globalAlpha(1.0);
         valueStyle(g);
         g.fillText(format("%.0f%%", motion.value() * 100.0), knobX(4), knobY(4) + 38);
@@ -2539,10 +2361,8 @@ struct Teasel : Effect {
     void drawOutput(Canvas& g) {
         g.shadedPanel(ox, py, ow, ph, kGroundBottom);
         g.heading("Output", ox + 16, py + 20, 14);
-        dial(g, knobX(11), knobY(11), knobR(11), mix.normalized(), kLinen, false, hotKnob == 11,
-             "MIX");
-        dial(g, knobX(12), knobY(12), knobR(12), output.normalized(), kLinen, true, hotKnob == 12,
-             "OUTPUT");
+        knob(g, 11, mix.normalized(), 0.0, kLinen, "MIX");
+        knob(g, 12, output.normalized(), 0.5, kLinen, "OUTPUT");
         valueStyle(g);
         g.fillText(format("%.0f%%", mix.value() * 100.0), knobX(11), knobY(11) + 40);
         fillDb(g, output, knobX(12), knobY(12) + 40);

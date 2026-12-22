@@ -2,6 +2,10 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/gain_cache.h"
+#include "../../common/script/palette_earth.h"
+#include "../../common/script/widgets.h"
+
 // Umber: a tape machine, from the faint rounding of peaks that a well-kept
 // modern machine gives a mix to a worn, underbiased, warbling cassette.
 //
@@ -55,19 +59,11 @@ constexpr int kScope = 512;  // the scope's trail: field and flux at about 8 kHz
 constexpr int kTrail = 256;  // the transport's trace: 64 points a second
 constexpr int kTick = 32;    // frames between the slow parts' updates
 
-// Gains often hold still for many frames. Cache only exact repeats, so a
-// glide still gets every distinct gain it asks for.
-struct GainCache {
+// GainCache for a level whose lowest setting is off.
+struct LevelCache {
     double at = 1e100, value = 1.0;
-    double get(double db) {
-        if (db != at) {
-            at = db;
-            value = dbToGain(db);
-        }
-        return value;
-    }
-    double offAt(double db, double minimum) {
-        if (db <= minimum) return 0.0;
+    double get(double db, double off) {
+        if (db <= off) return 0.0;
         if (db != at) {
             at = db;
             // Keep Param::gain()'s arithmetic for unchanged patches.
@@ -518,17 +514,7 @@ struct Track {
 };
 
 // The palette: the house's earth, with umber and its oxides.
-constexpr int kInk = 0x1A1411;
-constexpr int kGroundTop = 0x2B221B;
-constexpr int kGroundBottom = 0x201914;
-constexpr int kGraphTop = 0x1D1713;
-constexpr int kGraphBottom = 0x130F0C;
-constexpr int kGrid = 0x2B231D;
-constexpr int kGridLit = 0x3E332A;
-constexpr int kKnobLight = 0x54463B;
-constexpr int kKnobDark = 0x2A221C;
-constexpr int kMeterLow = 0x6E7A4B;
-constexpr int kMeterHigh = 0xD8CE9C;
+
 constexpr int kUmber = 0xC08A55;  // burnt umber, lit
 constexpr int kOxide = 0x7A4A2E;  // the tape's coat
 constexpr int kRust = 0xC4673F;
@@ -871,7 +857,7 @@ struct Umber : Effect {
     double peakField = 0.0, peakKeep = 0.9999, rounding = 0.0, roundKeep = 0.9999;
     double roundRatio = 1.0;  // the rounding as a ratio, refreshed every kTick frames
     GainCache driveCache, outputCache;
-    GainCache printCache, crossCache, hissCache, humCache, modCache;
+    LevelCache printCache, crossCache, hissCache, humCache, modCache;
     double autoMix = 1.0, autoFrom = 1.0, autoTarget = 1.0;
     int autoLeft = 0, autoSamples = 960;
     double vuCoef = 0.001;
@@ -1542,11 +1528,11 @@ struct Umber : Effect {
                 if (fade == 1.0) switching = choicesChanged() ? 1 : 0;
             }
             // The levels glide on their own; the tape's factors with it.
-            const double printGain = printCache.offAt(printThrough.at(i), -80.0) * printTapeGain;
-            const double crossGain = channels == 2 ? crossCache.offAt(crosstalk.at(i), -80.0) : 0.0;
-            const double hissOn = hissCache.offAt(hiss.at(i), -30.0);
-            const double humGain = humCache.offAt(hum.at(i), -100.0) * kRefRms * kHumNorm;
-            const double modGain = modTapeGain * modCache.offAt(modNoise.at(i), -30.0);
+            const double printGain = printCache.get(printThrough.at(i), -80.0) * printTapeGain;
+            const double crossGain = channels == 2 ? crossCache.get(crosstalk.at(i), -80.0) : 0.0;
+            const double hissOn = hissCache.get(hiss.at(i), -30.0);
+            const double humGain = humCache.get(hum.at(i), -100.0) * kRefRms * kHumNorm;
+            const double modGain = modTapeGain * modCache.get(modNoise.at(i), -30.0);
             if (autoLeft > 0) {
                 --autoLeft;
                 autoMix = autoLeft == 0 ? autoTarget
@@ -1783,40 +1769,8 @@ struct Umber : Effect {
 
     // --- drawing helpers ----------------------------------------------------------------------
 
-    void pill(Canvas& g, double x, double y, double w, double h, const char* text, bool lit,
-              int colour, bool hot) {
-        g.buttonFace(x, y, w, h, h * 0.5, lit ? colour : (hot ? 0x3A2F27 : Theme::raised), !lit,
-                     lit ? kInk : Theme::textMuted, 9.5);
-        g.fillText(text, x + w * 0.5, y + h * 0.5 + 0.5);
-    }
-
     bool hovering(double x, double y, double w, double h) const {
         return dragging == 0 && hoverX >= x && hoverX <= x + w && hoverY >= y && hoverY <= y + h;
-    }
-
-    // A knob: an arc from 7 to 5 o'clock, lit from `from` (a position) to the value.
-    void dial(Canvas& g, double x, double y, double r, double norm, double from, int colour,
-              bool hot) {
-        const double start = 0.75 * pi, sweep = 1.5 * pi;
-        g.lineCap(LineCap::Round);
-        g.setStroke(kInk, r > 30 ? 6 : 5);
-        g.strokeArc(x, y, r, start, start + sweep);
-        g.setStroke(colour, r > 30 ? 4.5 : 3.5);
-        const double at = g.dialArc(x, y, r, norm, from);
-        g.radialGradient(x, y - r * 0.25, 2, r - 4, hot ? 0x5E4E41 : kKnobLight, kKnobDark);
-        g.fillCircle(x, y, r - 7);
-        g.setStroke(Theme::text, 2);
-        g.strokeLine(x + cos(at) * (r - 14), y + sin(at) * (r - 14), x + cos(at) * (r - 9),
-                     y + sin(at) * (r - 9));
-        g.fillStyle(Theme::textFaint);
-        g.boldFont(8.5);
-        g.align(TextAlign::Center, TextBaseline::Middle);
-    }
-
-    void valueStyle(Canvas& g, double size) {
-        g.fillStyle(Theme::text);
-        g.monoFont(size);
-        g.align(TextAlign::Center, TextBaseline::Middle);
     }
 
     // The mark: a reel of tape, its pack in umber.
@@ -1834,23 +1788,9 @@ struct Umber : Effect {
         g.fillCircle(x, y, 2.2);
     }
 
-    void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
-                   const char* name) {
-        g.label(name, x - 8, y + 4, TextAlign::Right);
-        g.stereoMeter(x, y, w, left, right, kInk, kMeterLow, kMeterHigh);
-    }
-
     void drawHeader(Canvas& g) {
         drawMark(g, 31, 30);
-        g.fillStyle(Theme::text);
-        g.serifFont(23);
-        g.align(TextAlign::Left, TextBaseline::Alphabetic);
-        g.fillText("Umber", 52, 37);
-        const double tw = g.measureText("Umber");
-        g.fillStyle(Theme::textMuted);
-        g.serifItalicFont(13);
-        g.fillText("tape machine", 60 + tw, 37);
-        g.textBaseline(TextBaseline::Middle);
+        title(g, "Umber", "tape machine", 52);
         drawLevel(g, 800, 23, 150, inLeft.get(), inRight.get(), "IN");
         drawLevel(g, 1030, 23, 150, outLeft.get(), outRight.get(), "OUT");
     }
@@ -2208,7 +2148,10 @@ struct Umber : Effect {
         if (dim) colour = 0x6B5A48;
         g.globalAlpha(dim ? 0.6 : 1.0);
         dial(g, knobX(k), knobY(k), knobR(k), knobParam(k).normalized(), knobFrom(k), colour,
-             hotKnob == k);
+             hotKnob == k, 30, 14);
+        g.fillStyle(Theme::textFaint);
+        g.boldFont(8.5);
+        g.align(TextAlign::Center, TextBaseline::Middle);
         knobLabel(g, k, knobX(k), knobY(k) - knobR(k) - 12);
         valueStyle(g, k == 0 ? 12 : 10);
         knobText(g, k, knobX(k), knobY(k) + knobR(k) + 12);

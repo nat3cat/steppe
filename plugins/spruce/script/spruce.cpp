@@ -2,6 +2,13 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/blend.h"
+#include "../../common/script/keyboard.h"
+#include "../../common/script/knee.h"
+#include "../../common/script/paint.h"
+#include "../../common/script/ramp.h"
+#include "../../common/script/room.h"
+
 // Spruce, a modern concert grand piano synthesized from physics, with no
 // samples and no impulse responses. Each note is a bank of decaying
 // partials at the stiff string's inharmonic frequencies. The lowest are
@@ -59,16 +66,7 @@ constexpr double kOutTrimDb = -6.0;  // output trim to match the other stock ins
 constexpr double kLn10Over20 = 0.11512925464970229;
 constexpr double kChord = 0.708;  // the action's level, -3 dB, for chords as for single notes
 
-// One partial (or one string's share of it): its state and its step.
-struct Ph {
-    double re = 0.0;
-    double im = 0.0;
-    double c = 1.0;  // the step now: r cos w, r sin w (with any pitch change)
-    double s = 0.0;
-    double cb = 1.0;  // the step at the note's own pitch
-    double sb = 0.0;
-    double th = 0.0;  // w, radians a sample
-};
+#include "../../common/script/phasors.h"
 
 struct Voice {
     Array<Ph, kHalf> pa;  // in phase at the right microphone
@@ -600,22 +598,10 @@ struct Spruce : Instrument {
     // The room: early reflections from one stereo ring, and eight feedback
     // lines through a Hadamard matrix, each with its own low shelf (longer
     // in the bass) and a gentle high cut.
-    Buffer<double> earlyL;
-    Buffer<double> earlyR;
-    int earlyMask = 0;
-    int earlyWrite = 0;
-    Buffer<double> lineBuf;
-    int lineStride = 0;
-    int lineMask = 0;
-    int lineWrite = 0;
+    RoomDelays room;
     Array<Biquad, kLines> lineShelf;
     Array<OnePole, kLines> lineCut;
-    Array<int, kLines> lineLength;
     Array<double, kLines> lineGain;
-    Array<int, kTaps> tapL;
-    Array<int, kTaps> tapR;
-    Array<double, kTaps> tapGainL;
-    Array<double, kTaps> tapGainR;
     Array<Biquad, 2> roomIn;  // the room's input, a gentle high-pass
     double feedIn = 0.0;      // the lines' input gain
     double tailGain = 0.0;    // the late field against the reflections
@@ -728,13 +714,6 @@ struct Spruce : Instrument {
     }
 
     // --- Curves -------------------------------------------------------------------------
-
-    // Straight from (m0, y0) to (m1, y1), held outside.
-    double ramp(double m, double m0, double y0, double m1, double y1) const {
-        if (m <= m0) return y0;
-        if (m >= m1) return y1;
-        return y0 + (y1 - y0) * (m - m0) / (m1 - m0);
-    }
 
     // An anchor table's value at key m, straight between the measured keys.
     double atKey(const Array<double, kAnchors>& t, double m) const {
@@ -908,18 +887,7 @@ struct Spruce : Instrument {
             dupR[j] = 1.0;
         }
         // The room's delays, sized for the concert hall.
-        const int needEarly = ceilToInt(0.14 * fs) + 4;
-        int eSize = 64;
-        while (eSize < needEarly) eSize *= 2;
-        earlyL.resize(eSize);
-        earlyR.resize(eSize);
-        earlyMask = eSize - 1;
-        const int needLine = ceilToInt(0.1 * fs) + 4;
-        int lSize = 64;
-        while (lSize < needLine) lSize *= 2;
-        lineStride = lSize;
-        lineMask = lSize - 1;
-        lineBuf.resize(kLines * lineStride);
+        room.prepare(0.14 * fs, 0.1 * fs);
         for (int c = 0; c < 2; ++c) {
             roomIn[c].highpass(80.0, 0.6);
         }
@@ -976,11 +944,11 @@ struct Spruce : Instrument {
         const double erLevel = close ? -17.0 : (hall ? -11.0 : -9.0);
         for (int j = 0; j < kTaps; ++j) {
             const double ms = erMs[j] * spread;
-            tapL[j] = max(1, roundToInt(ms * 0.001 * fs));
-            tapR[j] = max(1, roundToInt((ms + (j % 2 == 0 ? 0.31 : -0.27)) * 0.001 * fs));
+            room.tapL[j] = max(1, roundToInt(ms * 0.001 * fs));
+            room.tapR[j] = max(1, roundToInt((ms + (j % 2 == 0 ? 0.31 : -0.27)) * 0.001 * fs));
             const double g = dbToGain(erDb[j] + erLevel) * (j % 3 == 1 ? -1.0 : 1.0);
-            tapGainL[j] = g * dbToGain(0.5 * erPan[j]);
-            tapGainR[j] = g * dbToGain(-0.5 * erPan[j]);
+            room.gainL[j] = g * dbToGain(0.5 * erPan[j]);
+            room.gainR[j] = g * dbToGain(-0.5 * erPan[j]);
         }
         // The lines' decay: the studio's T60 0.8 s in the middle and 1.1 s
         // at 125 Hz; the hall's 2.2 s (2.8 s); the close room's 0.5 s (0.7 s);
@@ -992,8 +960,8 @@ struct Spruce : Instrument {
         const double lscale = hall ? 1.7 : (close ? 0.75 : 1.0);
         const Array<double, kLines> ms = {23.3, 27.1, 31.7, 35.9, 39.1, 43.7, 47.9, 53.3};
         for (int j = 0; j < kLines; ++j) {
-            lineLength[j] = max(2, roundToInt(ms[j] * lscale * 0.001 * fs));
-            const double d = lineLength[j] / fs;
+            room.length[j] = max(2, roundToInt(ms[j] * lscale * 0.001 * fs));
+            const double d = room.length[j] / fs;
             const double midDb = -60.0 * d / tMid;
             const double lowDb = -60.0 * d / tLow;
             lineGain[j] = dbToGain(midDb);
@@ -1285,16 +1253,8 @@ struct Spruce : Instrument {
         if (inA && s.na >= kHalf) inA = false;
         if (!inA && s.nb >= kHalf) inA = true;
         if (inA && s.na >= kHalf) return;
-        const double th = twoPi * f * dt;
-        const double r = exp(-min(rate, 400.0) * kLn10Over20 * dt);
         Ph p;
-        p.re = a * cos(phase);
-        p.im = a * sin(phase);
-        p.cb = r * cos(th);
-        p.sb = r * sin(th);
-        p.c = p.cb;
-        p.s = p.sb;
-        p.th = th;
+        p.start(a, twoPi * f * dt, exp(-min(rate, 400.0) * kLn10Over20 * dt), phase);
         if (inA) {
             s.pa[s.na] = p;
             s.na += 1;
@@ -1555,10 +1515,10 @@ struct Spruce : Instrument {
         const double thr = s.cullThr / max(scale, 1e-30);
         const double thr2 = thr * thr;
         double energy = 0.0;
-        energy += cull(s.pa, s.na, thr2);
-        energy += cull(s.pb, s.nb, thr2);
-        const int keepA = cullCount(s.pa, s.na, thr2);
-        const int keepB = cullCount(s.pb, s.nb, thr2);
+        energy += energyOver(s.pa, s.na, thr2);
+        energy += energyOver(s.pb, s.nb, thr2);
+        const int keepA = cull(s.pa, s.na, thr2);
+        const int keepB = cull(s.pb, s.nb, thr2);
         phasors += (keepA + keepB) - (s.na + s.nb);
         s.na = keepA;
         s.nb = keepB;
@@ -1591,60 +1551,6 @@ struct Spruce : Instrument {
             p.c *= g;
             p.s *= g;
         }
-    }
-
-    // The steps of the first `count` phasors for a pitch change eps: a small
-    // change by series (drift), a large one exactly (a bend).
-    void retune(Array<Ph, kHalf>& ps, int count, double eps) {
-        int k = 0;
-        const bool exact = abs(eps) > 0.004;
-        for (Ph& p : ps) {
-            if (k == count) break;
-            ++k;
-            const double d = p.th * eps;
-            double cd = 0.0;
-            double sd = 0.0;
-            if (exact) {
-                cd = cos(d);
-                sd = sin(d);
-            } else {
-                const double d2 = d * d;
-                cd = 1.0 - 0.5 * d2 + d2 * d2 / 24.0;
-                sd = d * (1.0 - d2 / 6.0 + d2 * d2 / 120.0);
-            }
-            p.c = p.cb * cd - p.sb * sd;
-            p.s = p.sb * cd + p.cb * sd;
-        }
-    }
-
-    // The energy of the phasors that stay.
-    double cull(Array<Ph, kHalf>& ps, int count, double thr2) {
-        double e = 0.0;
-        int k = 0;
-        for (Ph& p : ps) {
-            if (k == count) break;
-            ++k;
-            const double a2 = p.re * p.re + p.im * p.im;
-            if (a2 >= thr2) e += a2;
-        }
-        return e;
-    }
-
-    // Drops those below the threshold (the last takes each one's place):
-    // how many stay.
-    int cullCount(Array<Ph, kHalf>& ps, int count, double thr2) {
-        int n = count;
-        int j = 0;
-        while (j < n) {
-            const double a2 = ps[j].re * ps[j].re + ps[j].im * ps[j].im;
-            if (a2 < thr2) {
-                ps[j] = ps[n - 1];
-                --n;
-            } else {
-                ++j;
-            }
-        }
-        return n;
     }
 
     // The buses: the stolen voices' tails, the top strings and the harp, the
@@ -1749,56 +1655,18 @@ struct Spruce : Instrument {
                 if (l != 0.0 || r != 0.0) roomQuiet = 0;
                 const double inL = roomOn ? roomIn[0].process(l) : 0.0;
                 const double inR = roomOn ? roomIn[1].process(r) : 0.0;
-                earlyWrite = (earlyWrite + 1) & earlyMask;
-                earlyL[earlyWrite] = inL;
-                earlyR[earlyWrite] = inR;
-                double el = 0.0;
-                double er = 0.0;
-                for (int j = 0; j < kTaps; ++j) {
-                    el += tapGainL[j] * earlyL[(earlyWrite - tapL[j]) & earlyMask];
-                    er += tapGainR[j] * earlyR[(earlyWrite - tapR[j]) & earlyMask];
-                }
-                // The lines, through a Hadamard matrix (8 x 8, scaled).
+                room.reflect(inL, inR);
+                // The lines, each through its shelf, cut and decay.
                 Array<double, kLines> o = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
                 for (int j = 0; j < kLines; ++j) {
-                    const double rd =
-                        lineBuf[j * lineStride + ((lineWrite - (lineLength[j] - 1)) & lineMask)];
-                    o[j] = lineCut[j].lowpass(lineShelf[j].process(rd)) * lineGain[j];
+                    o[j] = lineCut[j].lowpass(lineShelf[j].process(room.line(j))) * lineGain[j];
                 }
-                const double a0 = o[0] + o[1];
-                const double a1 = o[0] - o[1];
-                const double a2 = o[2] + o[3];
-                const double a3 = o[2] - o[3];
-                const double a4 = o[4] + o[5];
-                const double a5 = o[4] - o[5];
-                const double a6 = o[6] + o[7];
-                const double a7 = o[6] - o[7];
-                const double b0 = a0 + a2;
-                const double b1 = a1 + a3;
-                const double b2 = a0 - a2;
-                const double b3 = a1 - a3;
-                const double b4 = a4 + a6;
-                const double b5 = a5 + a7;
-                const double b6 = a4 - a6;
-                const double b7 = a5 - a7;
-                const double hh = 0.35355339059327373;  // 1 / sqrt(8)
-                const double xin = feedIn * (inL + inR + 0.5 * (el + er));
-                const double xd = feedIn * (inL - inR + 0.5 * (el - er));
-                lineWrite = (lineWrite + 1) & lineMask;
-                lineBuf[0 * lineStride + lineWrite] = hh * (b0 + b4) + xin;
-                lineBuf[1 * lineStride + lineWrite] = hh * (b1 + b5) + xd;
-                lineBuf[2 * lineStride + lineWrite] = hh * (b2 + b6) - xin;
-                lineBuf[3 * lineStride + lineWrite] = hh * (b3 + b7) + xd;
-                lineBuf[4 * lineStride + lineWrite] = hh * (b0 - b4) + xin;
-                lineBuf[5 * lineStride + lineWrite] = hh * (b1 - b5) - xd;
-                lineBuf[6 * lineStride + lineWrite] = hh * (b2 - b6) + xin;
-                lineBuf[7 * lineStride + lineWrite] = hh * (b3 - b7) - xd;
-                // The late field at the spaced pair: two orthogonal sums of
-                // the lines, nearly uncorrelated.
-                const double tl = o[0] - o[2] + o[4] + o[6] + o[1] - o[3] - o[5] + o[7];
-                const double tr = o[1] + o[3] - o[5] + o[7] - o[0] - o[2] - o[4] + o[6];
-                wl = lidEr * el + tailGain * tl;
-                wr = lidEr * er + tailGain * tr;
+                room.feed(o, feedIn * (inL + inR + 0.5 * (room.el + room.er)),
+                          feedIn * (inL - inR + 0.5 * (room.el - room.er)));
+                // The late field at the spaced pair: the lines' sums, nearly
+                // uncorrelated.
+                wl = lidEr * room.el + tailGain * room.tl;
+                wr = lidEr * room.er + tailGain * room.tr;
                 if (abs(wl) + abs(wr) > 1e-10)
                     roomQuiet = 0;
                 else
@@ -1813,8 +1681,8 @@ struct Spruce : Instrument {
             l = mid + sd;
             r = mid - sd;
             const double vol = volume.at(i) <= -48.0 ? 0.0 : dbToGain(volume.at(i) + kOutTrimDb);
-            l = safety(knee(l) * vol);
-            r = safety(knee(r) * vol);
+            l = ceiling(knee(l, 0.75, 0.25) * vol);
+            r = ceiling(knee(r, 0.75, 0.25) * vol);
             if (io.channels == 1) {
                 io[0][i] = 0.5 * (l + r);
             } else {
@@ -1829,23 +1697,6 @@ struct Spruce : Instrument {
         for (int i = 0; i < kHarp * harpStride; ++i) harpBuf[i] = 0.0;
         for (int j = 0; j < kHarp; ++j) harpLow[j] = 0.0;
         harpWrite = 0;
-    }
-
-    // The piano's own peaks, before Volume and the -6 dB output trim: nothing
-    // changes up to -2.5 dBFS, and the rare pile-up of struck chords bends
-    // smoothly towards 0 dBFS.
-    double knee(double x) const {
-        const double a = abs(x);
-        if (a <= 0.75) return x;
-        return sign(x) * (0.75 + 0.25 * tanh((a - 0.75) / 0.25));
-    }
-
-    // A ceiling for the rare pile-up: nothing changes up to +6 dBFS, and
-    // beyond it the peaks bend smoothly towards +12 dBFS.
-    double safety(double x) const {
-        const double a = abs(x);
-        if (a <= 2.0) return x;
-        return sign(x) * (2.0 + 2.0 * tanh((a - 2.0) * 0.5));
     }
 
     // What an editor shows: each key's level, the output, the harp.
@@ -1919,10 +1770,7 @@ struct Spruce : Instrument {
     Array<double, 3> sectionW = {380.0, 315.0, 329.0};
 
     // The editor's own state.
-    Array<double, 88> keyL;
-    Array<double, 88> keyR;
-    Array<bool, 88> keyBlack;
-    bool keysLaid = false;
+    PianoKeys keys;
     bool plateShadow = false;  // drawing the plate's shadow, not the plate
     int hotKnob = -1;
     int hotPill = -1;
@@ -1958,16 +1806,6 @@ struct Spruce : Instrument {
         return volume;
     }
 
-    // how: 1 a knob position (0..1), 2 the default.
-    void knobSet(int k, int how, double v) {
-        if (k < 0 || k >= kKnobs) return;
-        const auto& p = knobParam(k);
-        if (how == 1)
-            p.editNormalized(clamp(v, 0.0, 1.0));
-        else
-            p.reset();
-    }
-
     // Tone centres on 0 dB.
     bool knobBipolar(int k) const { return k == 3; }
 
@@ -1994,55 +1832,14 @@ struct Spruce : Instrument {
         knobLabel(g, k, x, y);
     }
 
-    void knobValue(Canvas& g, int k, double x, double y) const {
-        if (k >= 0 && k < kKnobs) g.fillText(knobParam(k).text(), x, y);
-    }
-
     // --- Geometry -------------------------------------------------------------------------
 
-    // The 88 keys from A0: 52 white, 36 black, the black ones set a little
-    // off their gaps as a piano's are.
     void layoutKeys() {
-        if (keysLaid) return;
-        const double ww = (kKeysRight - kKeysLeft) / 52.0;
-        const double bw = ww * 0.58;
-        int white = 0;
-        for (int k = 0; k < kKeys; ++k) {
-            const int pc = (kLowKey + k) % 12;
-            const bool black = pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10;
-            keyBlack[k] = black;
-            if (black) {
-                double off = 0.0;
-                if (pc == 1) off = -0.1;
-                if (pc == 3) off = 0.1;
-                if (pc == 6) off = -0.13;
-                if (pc == 10) off = 0.13;
-                const double cx = kKeysLeft + (white + off) * ww;
-                keyL[k] = cx - 0.5 * bw;
-                keyR[k] = cx + 0.5 * bw;
-            } else {
-                keyL[k] = kKeysLeft + white * ww;
-                keyR[k] = keyL[k] + ww;
-                ++white;
-            }
-        }
-        keysLaid = true;
-    }
-
-    int keyAt(double x, double y) const {
-        if (y < kKeysTop || y >= kKeysBottom || x < kKeysLeft || x >= kKeysRight) return -1;
-        if (y < kKeysTop + kBlackLength)
-            for (int k = 0; k < kKeys; ++k)
-                if (keyBlack[k] && x >= keyL[k] && x < keyR[k]) return k;
-        for (int k = 0; k < kKeys; ++k)
-            if (!keyBlack[k] && x >= keyL[k] && x < keyR[k]) return k;
-        return -1;
-    }
-
-    // Soft near the felt, hard at the front of the key.
-    double keyVelocity(int k, double y) const {
-        const double length = keyBlack[k] ? kBlackLength : kKeysBottom - kKeysTop;
-        return 0.25 + 0.75 * clamp((y - kKeysTop) / length, 0.0, 1.0);
+        if (keys.count > 0) return;
+        keys.top = kKeysTop;
+        keys.bottom = kKeysBottom;
+        keys.blackLength = kBlackLength;
+        keys.lay(kLowKey, kKeys, kKeysLeft, kKeysRight, 0.58);
     }
 
     int knobAt(double x, double y) const {
@@ -2089,40 +1886,6 @@ struct Spruce : Instrument {
     double lidRise() const { return 14.0 + 70.0 * lidOpen(); }
 
     // --- Drawing helpers ------------------------------------------------------------------
-
-    int mixColour(int a, int b, double t) const {
-        const double u = clamp(t, 0.0, 1.0);
-        const int rd = roundToInt(((a >> 16) & 255) * (1.0 - u) + ((b >> 16) & 255) * u);
-        const int gr = roundToInt(((a >> 8) & 255) * (1.0 - u) + ((b >> 8) & 255) * u);
-        const int bl = roundToInt((a & 255) * (1.0 - u) + (b & 255) * u);
-        return (rd << 16) | (gr << 8) | bl;
-    }
-
-    // A fixed scatter, 0..1, for the textures.
-    double grainAt(int i) const {
-        const double v = sin(i * 12.9898 + 78.233) * 43758.5453;
-        return v - floor(v);
-    }
-
-    // Soft light: stacked faint discs, so it fades out with no edge.
-    void glow(Canvas& g, double x, double y, double radius, int colour, double strength,
-              int steps) {
-        g.fillStyle(colour);
-        for (int i = 0; i < steps; ++i) {
-            const double t = 1.0 - static_cast<double>(i) / steps;
-            g.globalAlpha(clamp(strength, 0.0, 1.0) / steps * 2.2);
-            g.fillCircle(x, y, radius * t * t + 1.0);
-        }
-        g.globalAlpha(1.0);
-    }
-
-    // A thin brushed-gold rule.
-    void hairline(Canvas& g, double x0, double x1, double y, double alpha) {
-        g.fillStyle(kChampagne);
-        g.globalAlpha(alpha);
-        g.fillRect(min(x0, x1), y - 0.35, abs(x1 - x0), 0.7);
-        g.globalAlpha(1.0);
-    }
 
     // A small gold diamond.
     void diamond(Canvas& g, double x, double y, double s, double alpha) {
@@ -2813,7 +2576,7 @@ struct Spruce : Instrument {
         g.boldFont(8.0);
         g.fillStyle(kChampagne);
         g.fillText("SPRUCE   ·   CONCERT GRAND", cx, kDeskTop + 14.0);
-        hairline(g, lx, rx, kDeskTop + 23.0, 0.3);
+        hairline(g, lx, rx, kDeskTop + 23.0, kChampagne, 0.3);
         diamond(g, cx, kDeskTop + 23.0, 2.2, 0.7);
         const double cy = kDeskTop + 38.0;
         const int k = dragging == 1 ? dragKnob : hotKnob;
@@ -2826,7 +2589,7 @@ struct Spruce : Instrument {
             g.fillStyle(knobActive(k) ? kChampagneLit : 0x8a7a5c);
             g.monoFont(12.0);
             g.textAlign(TextAlign::Right);
-            knobValue(g, k, rx, cy);
+            g.fillText(knobParam(k).text(), rx, cy);
             if (!knobActive(k)) {
                 g.fillStyle(0x8a7a5c);
                 g.boldFont(7.0);
@@ -2892,7 +2655,7 @@ struct Spruce : Instrument {
             const double sx = x0 + i * sw;
             const bool lit = level * segs > i + 0.05;
             const double t = static_cast<double>(i) / (segs - 1);
-            const int hue = i >= segs - 2 ? 0xffb35a : mixColour(0xa8681e, 0xffe2a0, t);
+            const int hue = i >= segs - 2 ? 0xffb35a : blend(0xa8681e, 0xffe2a0, t);
             g.fillStyle(lit ? hue : 0x262320);
             g.fillRoundRect(sx + 0.6, y - 2.2, sw - 1.6, 4.4, 1.0);
             if (lit) {
@@ -2954,8 +2717,8 @@ struct Spruce : Instrument {
             const double half = 0.5 * g.measureText(titles[j]) + 10.0;
             g.fillStyle(kChampagne);
             g.fillText(titles[j], cx, ty);
-            hairline(g, sectionX[j] + 10.0, cx - half, ty, 0.4);
-            hairline(g, cx + half, sectionX[j] + sectionW[j] - 10.0, ty, 0.4);
+            hairline(g, sectionX[j] + 10.0, cx - half, ty, kChampagne, 0.4);
+            hairline(g, cx + half, sectionX[j] + sectionW[j] - 10.0, ty, kChampagne, 0.4);
         }
     }
 
@@ -3083,7 +2846,7 @@ struct Spruce : Instrument {
         g.monoFont(9.0);
         g.fillStyle(hot ? kChampagneLit : kIvoryText);
         g.globalAlpha(fade * (hot ? 1.0 : 0.8));
-        knobValue(g, k, x, y + r + 30.0);
+        g.fillText(knobParam(k).text(), x, y + r + 30.0);
         g.globalAlpha(1.0);
         g.lineCap(LineCap::Butt);
     }
@@ -3118,8 +2881,8 @@ struct Spruce : Instrument {
             g.fillText(letters[i], lx, cy);
             lx += g.measureText(letters[i]) + gap;
         }
-        hairline(g, start - 70.0, start - 14.0, cy, 0.45);
-        hairline(g, lx - gap + 14.0, lx - gap + 70.0, cy, 0.45);
+        hairline(g, start - 70.0, start - 14.0, cy, kChampagne, 0.45);
+        hairline(g, lx - gap + 14.0, lx - gap + 70.0, cy, kChampagne, 0.45);
         diamond(g, start - 10.0, cy, 1.8, 0.7);
         diamond(g, lx - gap + 10.0, cy, 1.8, 0.7);
     }
@@ -3144,7 +2907,7 @@ struct Spruce : Instrument {
             if (lv <= 0.0) continue;
             g.fillStyle(kGlowGold);
             g.globalAlpha(0.15 + 0.4 * lv);
-            g.fillRect(keyL[k] + 1.0, y + 1.0, keyR[k] - keyL[k] - 2.0, h - 2.0);
+            g.fillRect(keys.left[k] + 1.0, y + 1.0, keys.right[k] - keys.left[k] - 2.0, h - 2.0);
         }
         g.globalAlpha(1.0);
     }
@@ -3190,7 +2953,7 @@ struct Spruce : Instrument {
         g.fillStyle(0x1a1a1c);
         g.fillRect(kKeysLeft, top, kKeysRight - kKeysLeft, bottom - top);
         for (int k = 0; k < kKeys; ++k)
-            if (!keyBlack[k]) drawWhiteKey(g, k);
+            if (!keys.black[k]) drawWhiteKey(g, k);
         // The felt's shadow across the tops of the keys.
         g.fillStyle(0x1a0405);
         for (int i = 0; i < 7; ++i) {
@@ -3200,15 +2963,16 @@ struct Spruce : Instrument {
         // The black keys' cast shadows, then the keys.
         g.fillStyle(0x000000);
         for (int k = 0; k < kKeys; ++k) {
-            if (!keyBlack[k]) continue;
+            if (!keys.black[k]) continue;
             g.globalAlpha(0.14);
-            g.fillRect(keyL[k] + 1.5, top, keyR[k] - keyL[k] + 3.5, kBlackLength + 6);
+            g.fillRect(keys.left[k] + 1.5, top, keys.right[k] - keys.left[k] + 3.5,
+                       kBlackLength + 6);
             g.globalAlpha(0.2);
-            g.fillRect(keyL[k] + 1, top, keyR[k] - keyL[k] + 1.5, kBlackLength + 2);
+            g.fillRect(keys.left[k] + 1, top, keys.right[k] - keys.left[k] + 1.5, kBlackLength + 2);
         }
         g.globalAlpha(1.0);
         for (int k = 0; k < kKeys; ++k)
-            if (keyBlack[k]) drawBlackKey(g, k);
+            if (keys.black[k]) drawBlackKey(g, k);
         // The cheek blocks' shadows over the end keys.
         g.fillStyle(0x000000);
         for (int i = 0; i < 4; ++i) {
@@ -3227,7 +2991,7 @@ struct Spruce : Instrument {
 
     void drawWhiteKey(Canvas& g, int k) {
         const double top = kKeysTop, bottom = kKeysBottom;
-        const double x = keyL[k] + 0.6, w = keyR[k] - keyL[k] - 1.2;
+        const double x = keys.left[k] + 0.6, w = keys.right[k] - keys.left[k] - 1.2;
         const double lv = keyLevel(k);
         const bool down = lv > 0.0;
         const double lipTop = down ? bottom - 6.0 : bottom - 10.0;
@@ -3271,7 +3035,7 @@ struct Spruce : Instrument {
 
     void drawBlackKey(Canvas& g, int k) {
         const double top = kKeysTop;
-        const double x = keyL[k], w = keyR[k] - keyL[k];
+        const double x = keys.left[k], w = keys.right[k] - keys.left[k];
         const double lv = keyLevel(k);
         const bool down = lv > 0.0;
         const double end = top + kBlackLength;
@@ -3340,14 +3104,14 @@ struct Spruce : Instrument {
         if (act == PointerAction::Drag) {
             if (dragging == 1) {
                 knobPos = clamp(knobPos - p.dy() * fine / 200.0, 0.0, 1.0);
-                knobSet(dragKnob, 1, knobPos);
+                knobParam(dragKnob).editNormalized(clamp(knobPos, 0.0, 1.0));
             } else if (dragging == 2) {
-                const int k = keyAt(p.x(), p.y());
+                const int k = keys.at(p.x(), p.y());
                 if (k != heldKey) {
                     if (heldKey >= 0) playNote(kLowKey + heldKey, 0.0, false);
                     heldKey = k;
                     if (k >= 0) {
-                        heldVelocity = keyVelocity(k, p.y());
+                        heldVelocity = keys.velocity(k, p.y());
                         playNote(kLowKey + k, heldVelocity, true);
                     }
                 }
@@ -3364,7 +3128,9 @@ struct Spruce : Instrument {
         }
         if (act == PointerAction::Wheel) {
             const int k = knobAt(p.x(), p.y());
-            if (k >= 0) knobSet(k, 1, knobParam(k).normalized() + p.wheel() * 0.025 * fine);
+            if (k >= 0)
+                knobParam(k).editNormalized(
+                    clamp(knobParam(k).normalized() + p.wheel() * 0.025 * fine, 0.0, 1.0));
         }
     }
 
@@ -3372,7 +3138,7 @@ struct Spruce : Instrument {
         const double x = p.x(), y = p.y();
         hotKnob = knobAt(x, y);
         hotPill = pillAt(x, y);
-        hotKey = keyAt(x, y);
+        hotKey = keys.at(x, y);
     }
 
     void pressed(const Pointer& p) {
@@ -3381,7 +3147,7 @@ struct Spruce : Instrument {
         const int k = knobAt(x, y);
         if (k >= 0) {
             if (p.doubleClick()) {
-                knobSet(k, 2, 0.0);
+                knobParam(k).reset();
                 return;
             }
             dragging = 1;
@@ -3395,10 +3161,10 @@ struct Spruce : Instrument {
             space.edit(j);
             return;
         }
-        const int key = keyAt(x, y);
+        const int key = keys.at(x, y);
         if (key >= 0) {
             heldKey = key;
-            heldVelocity = keyVelocity(key, y);
+            heldVelocity = keys.velocity(key, y);
             playNote(kLowKey + key, heldVelocity, true);
             dragging = 2;
         }

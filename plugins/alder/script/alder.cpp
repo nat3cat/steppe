@@ -2,6 +2,12 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/blend.h"
+#include "../../common/script/keyboard.h"
+#include "../../common/script/knee.h"
+#include "../../common/script/paint.h"
+#include "../../common/script/ramp.h"
+
 // Alder, an electric piano: a 73-key stage tine piano synthesized from
 // physics, with no samples. Each note is one decaying tine (plus its
 // cantilever bell overtones and a low coupled mode) seen through a
@@ -451,13 +457,6 @@ struct Alder : Instrument {
                 return ys[j - 1] + (ys[j] - ys[j - 1]) * t;
             }
         return ys[14];
-    }
-
-    // Straight from (m0, y0) to (m1, y1), held outside.
-    double ramp(double m, double m0, double y0, double m1, double y1) const {
-        if (m <= m0) return y0;
-        if (m >= m1) return y1;
-        return y0 + (y1 - y0) * (m - m0) / (m1 - m0);
     }
 
     // The tine's base decay in dB/s: x1.38 an octave, steeply faster above D6
@@ -1037,8 +1036,8 @@ struct Alder : Instrument {
             l += wet * wl;
             r += wet * wr;
             const double vol = volume.at(i) <= -48.0 ? 0.0 : dbToGain(volume.at(i));
-            l = safety(l * vol);
-            r = safety(r * vol);
+            l = ceiling(l * vol);
+            r = ceiling(r * vol);
             if (io.channels == 1) {
                 io[0][i] = (l + r) * 0.5;
             } else {
@@ -1131,14 +1130,6 @@ struct Alder : Instrument {
         roomR = 0.0;
     }
 
-    // A ceiling for the rare pile-up: nothing changes up to +6 dBFS, and
-    // beyond it the peaks bend smoothly towards +12 dBFS.
-    double safety(double x) const {
-        const double a = abs(x);
-        if (a <= 2.0) return x;
-        return sign(x) * (2.0 + 2.0 * tanh((a - 2.0) * 0.5));
-    }
-
     // What the editor shows: each key's level, the vibrato's lamp, the output.
     void show(int mode) {
         for (int k = 0; k < kKeys; ++k) activeKeys[k] = 0.0f;
@@ -1213,10 +1204,7 @@ struct Alder : Instrument {
     static constexpr double kOsTravel = 9.0;
 
     // The editor's own state.
-    Array<double, 73> keyL;
-    Array<double, 73> keyR;
-    Array<bool, 73> keyBlack;
-    bool keysLaid = false;
+    PianoKeys keys;
     int hotKnob = -1;
     int hotMode = -1;
     int hotKey = -1;
@@ -1254,16 +1242,6 @@ struct Alder : Instrument {
         return detune;
     }
 
-    // how: 1 a knob position (0..1), 2 the default.
-    void knobSet(int k, int how, double v) {
-        if (k < 0 || k >= kKnobs) return;
-        const auto& p = knobParam(k);
-        if (how == 1)
-            p.editNormalized(clamp(v, 0.0, 1.0));
-        else
-            p.reset();
-    }
-
     // Bass Boost, Treble and Bell centre on 0 dB.
     bool knobBipolar(int k) const { return k == 1 || k == 2 || k == 6; }
 
@@ -1294,55 +1272,14 @@ struct Alder : Instrument {
         knobLabel(g, k, x, y);
     }
 
-    void knobValue(Canvas& g, int k, double x, double y) const {
-        if (k >= 0 && k < kKnobs) g.fillText(knobParam(k).text(), x, y);
-    }
-
     // --- Geometry -------------------------------------------------------------------------
 
-    // The 73 keys from E1: 43 white, 30 black, the black ones set a little
-    // off their gaps as a piano's are.
     void layoutKeys() {
-        if (keysLaid) return;
-        const double ww = (kKeysRight - kKeysLeft) / 43.0;
-        const double bw = ww * 0.6;
-        int white = 0;
-        for (int k = 0; k < kKeys; ++k) {
-            const int pc = (kLowKey + k) % 12;
-            const bool black = pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10;
-            keyBlack[k] = black;
-            if (black) {
-                double off = 0.0;
-                if (pc == 1) off = -0.1;
-                if (pc == 3) off = 0.1;
-                if (pc == 6) off = -0.13;
-                if (pc == 10) off = 0.13;
-                const double cx = kKeysLeft + (white + off) * ww;
-                keyL[k] = cx - 0.5 * bw;
-                keyR[k] = cx + 0.5 * bw;
-            } else {
-                keyL[k] = kKeysLeft + white * ww;
-                keyR[k] = keyL[k] + ww;
-                ++white;
-            }
-        }
-        keysLaid = true;
-    }
-
-    int keyAt(double x, double y) const {
-        if (y < kKeysTop || y >= kKeysBottom || x < kKeysLeft || x >= kKeysRight) return -1;
-        if (y < kKeysTop + kBlackLength)
-            for (int k = 0; k < kKeys; ++k)
-                if (keyBlack[k] && x >= keyL[k] && x < keyR[k]) return k;
-        for (int k = 0; k < kKeys; ++k)
-            if (!keyBlack[k] && x >= keyL[k] && x < keyR[k]) return k;
-        return -1;
-    }
-
-    // Soft near the felt, hard at the front of the key.
-    double keyVelocity(int k, double y) const {
-        const double length = keyBlack[k] ? kBlackLength : kKeysBottom - kKeysTop;
-        return 0.25 + 0.75 * clamp((y - kKeysTop) / length, 0.0, 1.0);
+        if (keys.count > 0) return;
+        keys.top = kKeysTop;
+        keys.bottom = kKeysBottom;
+        keys.blackLength = kBlackLength;
+        keys.lay(kLowKey, kKeys, kKeysLeft, kKeysRight, 0.6);
     }
 
     int knobAt(double x, double y) const {
@@ -1367,20 +1304,6 @@ struct Alder : Instrument {
     }
 
     // --- Drawing helpers ------------------------------------------------------------------
-
-    int mixColour(int a, int b, double t) const {
-        const double u = clamp(t, 0.0, 1.0);
-        const int r = roundToInt(((a >> 16) & 255) * (1.0 - u) + ((b >> 16) & 255) * u);
-        const int gr = roundToInt(((a >> 8) & 255) * (1.0 - u) + ((b >> 8) & 255) * u);
-        const int bl = roundToInt((a & 255) * (1.0 - u) + (b & 255) * u);
-        return (r << 16) | (gr << 8) | bl;
-    }
-
-    // A fixed scatter, 0..1, for the textures.
-    double grainAt(int n) const {
-        const double s = sin(n * 12.9898 + 78.233) * 43758.5453;
-        return s - floor(s);
-    }
 
     // Tolex: a faint weave and pebbling over a dark ground (each layer one
     // path, so one fill).
@@ -1423,23 +1346,6 @@ struct Alder : Instrument {
             g.fill();
         }
         g.globalAlpha(1.0);
-    }
-
-    // A small slotted chrome screw.
-    void screw(Canvas& g, double x, double y, double r, int seed) {
-        g.fillStyle(0x000000);
-        g.globalAlpha(0.25);
-        g.fillCircle(x + 0.5, y + 0.8, r + 0.6);
-        g.globalAlpha(1.0);
-        g.radialGradient(x - r * 0.35, y - r * 0.4, 0.2, r * 1.4, 0xfbfcfd, 0x7d838b);
-        g.fillCircle(x, y, r);
-        g.setStroke(0x4d5359, 0.6);
-        g.stroke();
-        const double a = grainAt(seed) * pi;
-        g.setStroke(0x3a3f45, max(0.8, r * 0.28));
-        g.lineCap(LineCap::Butt);
-        g.strokeLine(x - cos(a) * r * 0.75, y - sin(a) * r * 0.75, x + cos(a) * r * 0.75,
-                     y + sin(a) * r * 0.75);
     }
 
     // Chrome lettering: a cast shadow, a dark edge, the bright face and its
@@ -1544,7 +1450,7 @@ struct Alder : Instrument {
             g.fillStyle(knobActive(k) ? 0xeef0f2 : 0x80868e);
             g.monoFont(11);
             g.textAlign(TextAlign::Right);
-            knobValue(g, k, x + w - 14, cy);
+            g.fillText(knobParam(k).text(), x + w - 14, cy);
             return;
         }
         if (hotOs) {
@@ -1652,10 +1558,10 @@ struct Alder : Instrument {
         g.globalAlpha(1.0);
         g.setStroke(0x3b3f45, 1);
         g.strokeRoundRect(x, y, w, h, 6);
-        screw(g, x + 8, y + 8, 3.2, seed + 1);
-        screw(g, x + w - 8, y + 8, 3.2, seed + 2);
-        screw(g, x + 8, y + h - 8, 3.2, seed + 3);
-        screw(g, x + w - 8, y + h - 8, 3.2, seed + 4);
+        screw(g, x + 8, y + 8, 3.2, seed + 1, 0.25, 0.8);
+        screw(g, x + w - 8, y + 8, 3.2, seed + 2, 0.25, 0.8);
+        screw(g, x + 8, y + h - 8, 3.2, seed + 3, 0.25, 0.8);
+        screw(g, x + w - 8, y + h - 8, 3.2, seed + 4, 0.25, 0.8);
     }
 
     void drawPreampPlate(Canvas& g) {
@@ -1866,8 +1772,8 @@ struct Alder : Instrument {
         g.setStroke(0x4a4f56, 0.7);
         g.strokeCircle(x, y, 14);
         // The glass.
-        const int rim = mixColour(0x3a0507, 0xb01810, glow);
-        const int core = mixColour(0x8c1a1c, 0xffd27a, glow);
+        const int rim = blend(0x3a0507, 0xb01810, glow);
+        const int core = blend(0x8c1a1c, 0xffd27a, glow);
         g.radialGradient(x - 1.2, y - 1.5, 0.5, 10.5, core, rim);
         g.fillCircle(x, y, 9.6);
         // Its facets.
@@ -1975,7 +1881,7 @@ struct Alder : Instrument {
             const double a1 = twoPi * (j + 1) / n + 0.02;
             const double am = 0.5 * (a0 + a1);
             const double lum = 0.52 + 0.28 * cos(2.0 * (am + 0.95)) - 0.2 * sin(am);
-            g.fillStyle(mixColour(0x7c838b, 0xfafbfc, lum));
+            g.fillStyle(blend(0x7c838b, 0xfafbfc, lum));
             g.beginPath();
             g.moveTo(x, y);
             g.arc(x, y, r, a0, a1);
@@ -2106,7 +2012,7 @@ struct Alder : Instrument {
         g.fillStyle(0x2b2621);
         g.fillRect(kKeysLeft, top, kKeysRight - kKeysLeft, bottom - top);
         for (int k = 0; k < kKeys; ++k)
-            if (!keyBlack[k]) drawWhiteKey(g, k);
+            if (!keys.black[k]) drawWhiteKey(g, k);
         // The felt's shadow across the tops of the keys.
         g.fillStyle(0x1a0405);
         for (int i = 0; i < 8; ++i) {
@@ -2116,15 +2022,16 @@ struct Alder : Instrument {
         // The black keys' cast shadows, then the keys.
         g.fillStyle(0x000000);
         for (int k = 0; k < kKeys; ++k) {
-            if (!keyBlack[k]) continue;
+            if (!keys.black[k]) continue;
             g.globalAlpha(0.18);
-            g.fillRect(keyL[k] + 1.5, top, keyR[k] - keyL[k] + 3.5, kBlackLength + 5);
+            g.fillRect(keys.left[k] + 1.5, top, keys.right[k] - keys.left[k] + 3.5,
+                       kBlackLength + 5);
             g.globalAlpha(0.22);
-            g.fillRect(keyL[k] + 1, top, keyR[k] - keyL[k] + 1.5, kBlackLength + 2);
+            g.fillRect(keys.left[k] + 1, top, keys.right[k] - keys.left[k] + 1.5, kBlackLength + 2);
         }
         g.globalAlpha(1.0);
         for (int k = 0; k < kKeys; ++k)
-            if (keyBlack[k]) drawBlackKey(g, k);
+            if (keys.black[k]) drawBlackKey(g, k);
         // The cheeks' shadows over the end keys.
         g.fillStyle(0x000000);
         for (int i = 0; i < 3; ++i) {
@@ -2143,7 +2050,7 @@ struct Alder : Instrument {
 
     void drawWhiteKey(Canvas& g, int k) {
         const double top = kKeysTop, bottom = kKeysBottom;
-        const double x = keyL[k] + 0.6, w = keyR[k] - keyL[k] - 1.2;
+        const double x = keys.left[k] + 0.6, w = keys.right[k] - keys.left[k] - 1.2;
         const double lv = keyLevel(k);
         const bool down = lv > 0.0;
         const double lipTop = down ? bottom - 6.0 : bottom - 10.0;
@@ -2187,7 +2094,7 @@ struct Alder : Instrument {
 
     void drawBlackKey(Canvas& g, int k) {
         const double top = kKeysTop;
-        const double x = keyL[k], w = keyR[k] - keyL[k];
+        const double x = keys.left[k], w = keys.right[k] - keys.left[k];
         const double lv = keyLevel(k);
         const bool down = lv > 0.0;
         const double end = top + kBlackLength;
@@ -2263,7 +2170,7 @@ struct Alder : Instrument {
             g.globalAlpha(0.3);
             g.fillRect(side == 0 ? x0 : inner, 441.0, 30.0, 4.0);
             g.globalAlpha(1.0);
-            screw(g, x0 + dir * 14.5, 428.0, 4.6, 911 + side);
+            screw(g, x0 + dir * 14.5, 428.0, 4.6, 911 + side, 0.25, 0.8);
         }
     }
 
@@ -2307,14 +2214,14 @@ struct Alder : Instrument {
         if (a == PointerAction::Drag) {
             if (dragging == 1) {
                 knobPos = clamp(knobPos - p.dy() * fine / 200.0, 0.0, 1.0);
-                knobSet(dragKnob, 1, knobPos);
+                knobParam(dragKnob).editNormalized(clamp(knobPos, 0.0, 1.0));
             } else if (dragging == 2) {
-                const int k = keyAt(p.x(), p.y());
+                const int k = keys.at(p.x(), p.y());
                 if (k != heldKey) {
                     if (heldKey >= 0) playNote(kLowKey + heldKey, 0.0, false);
                     heldKey = k;
                     if (k >= 0) {
-                        heldVelocity = keyVelocity(k, p.y());
+                        heldVelocity = keys.velocity(k, p.y());
                         playNote(kLowKey + k, heldVelocity, true);
                     }
                 }
@@ -2331,7 +2238,9 @@ struct Alder : Instrument {
         }
         if (a == PointerAction::Wheel) {
             const int k = knobAt(p.x(), p.y());
-            if (k >= 0) knobSet(k, 1, knobParam(k).normalized() + p.wheel() * 0.025 * fine);
+            if (k >= 0)
+                knobParam(k).editNormalized(
+                    clamp(knobParam(k).normalized() + p.wheel() * 0.025 * fine, 0.0, 1.0));
         }
     }
 
@@ -2339,7 +2248,7 @@ struct Alder : Instrument {
         const double x = p.x(), y = p.y();
         hotKnob = knobAt(x, y);
         hotMode = modeAt(x, y);
-        hotKey = keyAt(x, y);
+        hotKey = keys.at(x, y);
         hotLamp = p.within(kLampX, kLampY, 15);
         hotOs = osAt(x, y);
     }
@@ -2350,7 +2259,7 @@ struct Alder : Instrument {
         const int k = knobAt(x, y);
         if (k >= 0) {
             if (p.doubleClick()) {
-                knobSet(k, 2, 0.0);
+                knobParam(k).reset();
                 return;
             }
             dragging = 1;
@@ -2368,10 +2277,10 @@ struct Alder : Instrument {
             oversampling.edit(oversampling.index() == 1 ? 0 : 1);
             return;
         }
-        const int key = keyAt(x, y);
+        const int key = keys.at(x, y);
         if (key >= 0) {
             heldKey = key;
-            heldVelocity = keyVelocity(key, y);
+            heldVelocity = keys.velocity(key, y);
             playNote(kLowKey + key, heldVelocity, true);
             dragging = 2;
         }
