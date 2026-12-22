@@ -20,6 +20,8 @@ if { cmake --preset "$preset" -DFETCHCONTENT_FULLY_DISCONNECTED=ON &&
   echo "clean-clone: PASS"
 else
   tail -40 "$tmp/build.log"
-  echo "clean-clone: FAIL"
+  mkdir -p "$repo/build"
+  cp "$tmp/build.log" "$repo/build/clean-clone.log"
+  echo "clean-clone: FAIL (all of it: $repo/build/clean-clone.log)"
   exit 1
 fi
