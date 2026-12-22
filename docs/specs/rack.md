@@ -320,20 +320,14 @@ but discouraged. Each refusal names the module way (`script.module.*`).
 
 ### 3.7 Code interface
 
-`scriptc::moduleCode(std::shared_ptr<const Program>)` returns a retaining
-adapter implementing `supple::script::detail::ModuleCode`; null for a plugin
-or null Program. `NativeModuleCode<T>` implements the same interface for
-C++ modules. It exposes `valid()` and `error()` for native description
-validation: above 256 parameters or 32 ports per direction it retains the
-inspectable description but refuses `create()` (null) and all hooks (null),
-without throwing a validation exception.
-
-`ModuleCode` (`supple/script_module.h`) describes the `ModuleInfoModel`,
-parameters (`ParamModel`), ports (`PortModel`), shared state and factory
-patches, and exposes create/destroy/copy and hooks `prepare`, `update`,
-`process(ctx, self, frames)`, `panel`, `draw`, `pointer`. Array elements are
-flat models with independent keys and offsets. `Program::kind()` reports
-`PluginKind::Module`; its plugin `process()` hook is null for a module.
+A module, like a plug-in, is a `script::detail::Code` (`supple/script_code.h`):
+its description (identity, parameters, ports, shared state, factory patches) and
+its hooks `prepare`, `update`, `processFrames(ctx, self, frames)`, `panel`, `draw`
+and `pointer`. Its `kind()` is `PluginKind::Module`. The script compiler's
+`Program` is one, and `NativeCode<T>` makes one from C++. Past 256 parameters or
+32 ports in a direction, a `NativeCode` can still be read, but `valid()` is false
+and `create()` and every hook are null. The elements of a declaration array are
+models of their own, with their own keys and offsets.
 The runtime record is `supple::script::detail::Instance`: `PortBinding`
 binds ports, `ParamBinding` binds parameters and cable modulation, and
 `Instance::channels`, `transport`, `seed` carry the module's context. The
@@ -381,7 +375,7 @@ saying when the library version is used instead or the type is unavailable.
 
 ### 4.1 Types
 
-- `rack::ModuleType`: one module type: its code (a `ModuleCode`, or a host
+- `rack::ModuleType`: one module type: its code (a `Code`, or a host
   module's descriptor), its description and its automatic layout.
 - `rack::Catalog`: module types by id (stock, library, project, host), with
   generations so racks notice changed code.

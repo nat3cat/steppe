@@ -27,7 +27,7 @@ namespace sd = script::detail;
 std::shared_ptr<const rack::ModuleType> pluginModuleType() {
     using Signal = sd::PortModel::Signal;
     static const auto t = [] {
-        sd::ModuleInfoModel info;
+        sd::InfoModel info;
         info.name = "Plugin";
         info.id = std::string(model::kPluginModule);
         info.vendor = "Supple Audio";
@@ -138,7 +138,7 @@ namespace supple::engine::detail {
 
 std::shared_ptr<const rack::ModuleType> probeModuleType() {
     static const auto t = [] {
-        sd::ModuleInfoModel info;
+        sd::InfoModel info;
         info.name = "Probe";
         info.id = std::string(kProbeModule);
         info.vendor = "Supple Audio";
@@ -170,7 +170,7 @@ void ProbeModule::process(const rack::HostContext& ctx) SUPPLE_RT {
 
 std::shared_ptr<const rack::ModuleType> captureModuleType() {
     static const auto t = [] {
-        sd::ModuleInfoModel info;
+        sd::InfoModel info;
         info.name = "Capture";
         info.id = std::string(kCaptureModule);
         info.vendor = "Supple Audio";

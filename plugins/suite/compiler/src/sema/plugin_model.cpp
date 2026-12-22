@@ -493,7 +493,6 @@ class InfoReader {
     explicit InfoReader(Sema& sema)
         : sema_(sema),
           info_(sema.out_.plugin.info),
-          size_(sema.out_.plugin.moduleInfo),
           module_(sema.out_.plugin.kind == PluginKind::Module),
           code_(module_ ? "script.module.info" : "script.plugin.info"),
           type_(module_ ? "ModuleInfo" : "Info") {}
@@ -594,7 +593,7 @@ class InfoReader {
     void dimension(const Constant& v, const Member& m) {
         if (v.kind != Constant::Kind::Int || v.intValue < 0 || v.intValue > 2147483647)
             return refuse(" is a whole number, 0 or more", " = 0 for automatic layout");
-        (m.name == "width" ? size_.width : size_.height) = static_cast<int>(v.intValue);
+        (m.name == "width" ? info_.width : info_.height) = static_cast<int>(v.intValue);
     }
     void sidechain(const Constant& v, const Member&) {
         if (v.kind != Constant::Kind::Bool) return refuse(" is true or false", " = true");
@@ -616,6 +615,7 @@ class InfoReader {
     void tags(const Constant& v, const Member&) {
         if (v.kind != Constant::Kind::List)
             return refuse(" is a list of tags: {\"utility\"}", " = {\"utility\"}");
+        auto& tags = module_ ? info_.tags : info_.features;
         for (const Constant& c : v.list) {
             const std::string& tag = c.stringValue;
             const bool ok =
@@ -630,9 +630,9 @@ class InfoReader {
                 return sema_.error(
                     loc_, code_, "'" + tag + "' is the main category, which the kind gives",
                     "leave it out; list what the plugin is: .features = {\"reverb\"}");
-            info_.features.push_back(tag);
+            tags.push_back(tag);
         }
-        if (info_.features.size() > 4)
+        if (tags.size() > 4)
             sema_.error(loc_, code_, "at most four " + name_,
                         "keep the four that say most about it");
     }
@@ -651,7 +651,6 @@ class InfoReader {
 
     Sema& sema_;
     InfoModel& info_;
-    ModuleInfoModel& size_;
     const bool module_;
     const std::string code_, type_;
     std::string name_;  // the member being read
@@ -722,16 +721,6 @@ void Sema::evaluateInfo(FieldDecl* f) {
     if (info.tail < -1)
         error(f->loc, code, ".tail is samples, or -1 for forever",
               ".tail = 0 (it stops with its input), the tail in samples, or -1 (it rings forever)");
-    if (module) {
-        ModuleInfoModel& m = out_.plugin.moduleInfo;
-        m.name = info.name;
-        m.id = info.id;
-        m.vendor = info.vendor;
-        m.version = info.version;
-        m.description = info.description;
-        m.url = info.url;
-        m.tags = info.features;
-    }
 }
 
 void Sema::evaluatePort(FieldDecl* f) {

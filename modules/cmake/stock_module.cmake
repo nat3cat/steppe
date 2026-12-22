@@ -10,7 +10,7 @@
 # what the script compiler gives: each Param, Input and Output member's name
 # in snake_case, unless the member's withKey() says otherwise. C++ cannot see
 # member names, so they are read from the declarations here and handed to
-# NativeModuleCode (modules/tests/test_jit.cpp checks they agree).
+# NativeCode (modules/tests/test_jit.cpp checks they agree).
 
 file(STRINGS ${SCRIPT} _decl REGEX "^struct [A-Za-z_][A-Za-z0-9_]* : Module")
 list(LENGTH _decl _count)

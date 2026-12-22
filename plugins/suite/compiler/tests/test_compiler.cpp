@@ -48,7 +48,7 @@ namespace {
 // Only the generated hook is an audio entry point; compilation and test
 // buffers are prepared outside it. The interpreter is a test and diagnostic
 // backend, not real-time safe: it allocates on its first call.
-void callRealtime(scriptc::Program::ProcessHook hook, void* instance, void* self, void* block)
+void callRealtime(script::detail::Hooks::ProcessHook hook, void* instance, void* self, void* block)
 #if defined(__clang__) && __has_cpp_attribute(clang::nonblocking)
     [[clang::nonblocking]]
 #endif

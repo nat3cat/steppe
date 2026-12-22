@@ -360,7 +360,7 @@ std::unique_ptr<ModuleFace> ModuleFace::make(std::shared_ptr<const rack::ModuleT
     if (!type || !type->code() || (!type->code()->draw() && !type->code()->pointer()))
         return nullptr;
     std::unique_ptr<ModuleFace> f(new ModuleFace());
-    const sd::ModuleCode& code = *type->code();
+    const sd::Code& code = *type->code();
     f->type_ = std::move(type);
     f->self_ = code.create();
     f->record_ = std::make_unique<sd::Instance>();
@@ -379,7 +379,7 @@ ModuleFace::~ModuleFace() {
 }
 
 void ModuleFace::update(const RackScene::Module& m) {
-    const sd::ModuleCode& code = *type_->code();
+    const sd::Code& code = *type_->code();
     auto* base = static_cast<unsigned char*>(self_);
     const auto& params = code.params();
     for (std::size_t i = 0; i < params.size() && i < m.values.size(); ++i) {

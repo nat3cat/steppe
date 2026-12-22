@@ -30,7 +30,7 @@ struct FixedClock final : Clock {
 
 std::shared_ptr<const ModuleType> vcaType() {
     static const auto t = ModuleType::fromCode(
-        std::shared_ptr<const sd::ModuleCode>(&test::stock("vca"), [](const sd::ModuleCode*) {}),
+        std::shared_ptr<const sd::Code>(&test::stock("vca"), [](const sd::Code*) {}),
         Origin::Stock);
     return t;
 }
@@ -314,7 +314,7 @@ class Constant final : public HostModule {
     }
 };
 std::unique_ptr<Instance> constant(Constant*& module) {
-    sd::ModuleInfoModel info;
+    sd::InfoModel info;
     info.id = "test.rack.constant";
     info.name = "Constant";
     sd::PortModel out;
@@ -391,7 +391,7 @@ class PolyLevel final : public HostModule {
 
 TEST_CASE("rack: output levels cover every poly channel without a telemetry watch" *
           doctest::description("rt")) {
-    sd::ModuleInfoModel info;
+    sd::InfoModel info;
     info.id = "com.example.poly-level";
     info.name = "Poly level";
     sd::PortModel out;
@@ -453,7 +453,7 @@ class NoteSignal final : public HostModule {
 
 TEST_CASE("rack: Note Out shares capture rules, latches its notes and ends them on locate" *
           doctest::description("rt")) {
-    sd::ModuleInfoModel info;
+    sd::InfoModel info;
     info.id = "com.example.note-signal";
     info.name = "Note signal";
     std::vector<sd::PortModel> ports(3);

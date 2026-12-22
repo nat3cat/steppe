@@ -42,7 +42,7 @@ TEST_CASE("Draw Curve preserves lines and avoids overshoot on adjacent steep and
 namespace {
 // Reflect edits into the UI copy immediately, as the real editor does.
 struct CurveEditor final : sd::EditorServices {
-    const sd::ModuleCode& code = stock("curve");
+    const sd::Code& code = stock("curve");
     ModuleHarness h{code};
     unsigned char* self = &h.as<unsigned char>();
 

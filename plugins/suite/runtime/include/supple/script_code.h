@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 //
-// A plugin made from a script, as the glue that runs it sees it, however it
-// was built: by the script compiler (the player's JIT, scriptc::Program) or
-// by a C++ compiler (a source export, supple/script_native.h). Its
-// description -- identity, buses, parameters, files and shared state, as the
-// script declares them -- and what an instance needs to be made, copied,
-// destroyed and run, and its editor drawn.
+// A plugin or a rack module made from a script, as what runs it sees it (the
+// glue, a rack), however it was built: by the script compiler
+// (scriptc::Program) or by a C++ compiler (NativeCode, supple/script_native.h).
+// Its description -- identity, buses, parameters, ports, files and shared
+// state, as the script declares them -- and what an instance needs to be made,
+// copied, destroyed and run, and its editor or face drawn.
 // Scripts never see it.
 #pragma once
 
@@ -180,6 +180,20 @@ struct FileModel {
 // framework's core/Files.h), by a name without separators.
 bool factoryFileName(std::string_view reference);
 
+// A port as the module declares it (script.h's PortSpec, evaluated).
+struct PortModel {
+    enum class Signal { Audio, Pitch, Gate, Cv, Unipolar, Phase };
+    std::string member;  // the member's name (empty when compiled as C++)
+    std::string key;     // its key (the member's name in snake_case unless given)
+    std::string name, description, group;
+    Signal signal = Signal::Audio;
+    bool output = false;
+    double normal = 0.0;  // an input's value while nothing is connected
+    int index = 0;        // among the module's inputs, or among its outputs
+    int offset = 0;       // of the Input or Output member in the module struct
+    bool operator==(const PortModel&) const = default;
+};
+
 // A Shared or SharedArray member: bytes the audio code sends the editor.
 struct SharedModel {
     std::string member;  // the member's name (empty when compiled as C++)
@@ -189,11 +203,16 @@ struct SharedModel {
 
 struct InfoModel {
     std::string name, id, vendor, version = "1.0.0", description, url;
+    // A module's:
+    std::vector<std::string> tags;
+    int width = 0, height = 0;  // design units; 0: the automatic layout's
+    // A plugin's:
     std::vector<std::string> features;  // after the main category, what the plugin is first
     std::vector<int> channels;  // main bus widths, the default first; empty: the kind's default
     bool sidechain = false;
     std::vector<std::string> outputs;
     int voices = 0, latency = 0, tail = 0;
+    bool operator==(const InfoModel&) const = default;
 };
 
 // Parameter values in patch/physical units, keyed by the permanent CLAP id.
@@ -250,24 +269,72 @@ inline std::string stateTag(std::string_view id) {
     return tag;
 }
 
+// What a script declares, each list in declaration order.
+struct Description {
+    PluginKind kind = PluginKind::None;
+    InfoModel info;
+    std::vector<ParamModel> params;
+    std::vector<FileModel> files;
+    std::vector<SourceModel> sources;
+    std::vector<PortModel> ports;  // a module's, each with its index in its direction
+    std::vector<SharedModel> shared;
+    std::vector<FactoryPatchModel> factoryPatches;
+};
+
+// The functions of a script that others call; null where it has none. `ctx` is
+// the instance's runtime record (script_runtime.h's Instance) and `self` the
+// struct. The caller sets the current instance (CurrentScope) around each call.
+struct Hooks {
+    using Hook = void (*)(void* ctx, void* self);
+    using ProcessHook = void (*)(void* ctx, void* self, void* block);  // a script::Block
+    using FramesHook = void (*)(void* ctx, void* self, std::int64_t frames);
+    using VoiceHook = void (*)(void* ctx, void* self, std::int64_t v);
+    using StartHook = void (*)(void* ctx, void* self, std::int64_t v, std::int64_t retrigger);
+    using UiHook = void (*)(void* ctx, void* self, void* object);
+
+    Hook prepare = nullptr, update = nullptr;
+    ProcessHook process = nullptr;       // a plugin's
+    FramesHook processFrames = nullptr;  // a module's process(int frames)
+    // An instrument's, with the voice's index. startVoice is the one-argument
+    // form, startVoiceRetrigger the two-argument one; a script has at most one.
+    VoiceHook startVoice = nullptr, releaseVoice = nullptr, stopVoice = nullptr;
+    StartHook startVoiceRetrigger = nullptr;
+    // On the main thread, in the editor's own instance, with the script::Editor,
+    // Panel, Canvas or Pointer. A plugin with neither editor() nor draw() has
+    // the automatic editor (and pointer() is never called); a module without
+    // panel() the automatic face.
+    UiHook editor = nullptr, panel = nullptr, draw = nullptr, pointer = nullptr;
+};
+
 // Immutable once made; any number of instances share it, on any thread.
 class Code {
   public:
     virtual ~Code() = default;
 
-    virtual const InfoModel& info() const = 0;
-    virtual PluginKind kind() const = 0;
-    // In declaration order.
-    virtual const std::vector<ParamModel>& params() const = 0;
-    virtual const std::vector<FileModel>& files() const = 0;
-    // In declaration order.
-    virtual const std::vector<SourceModel>& sources() const = 0;
-    virtual const std::vector<FactoryPatchModel>& factoryPatches() const = 0;
-    // In declaration order.
-    virtual const std::vector<SharedModel>& shared() const = 0;
+    PluginKind kind() const { return about_.kind; }
+    const InfoModel& info() const { return about_.info; }
+    const std::vector<ParamModel>& params() const { return about_.params; }
+    const std::vector<FileModel>& files() const { return about_.files; }
+    const std::vector<SourceModel>& sources() const { return about_.sources; }
+    const std::vector<PortModel>& ports() const { return about_.ports; }
+    const std::vector<SharedModel>& shared() const { return about_.shared; }
+    const std::vector<FactoryPatchModel>& factoryPatches() const { return about_.factoryPatches; }
 
-    // An instance: the plugin struct, constructed (each Param at its
-    // default). Main thread: it allocates.
+    Hooks::Hook prepare() const { return hooks_.prepare; }
+    Hooks::Hook update() const { return hooks_.update; }
+    Hooks::ProcessHook process() const { return hooks_.process; }
+    Hooks::FramesHook processFrames() const { return hooks_.processFrames; }
+    Hooks::VoiceHook startVoice() const { return hooks_.startVoice; }
+    Hooks::StartHook startVoiceRetrigger() const { return hooks_.startVoiceRetrigger; }
+    Hooks::VoiceHook releaseVoice() const { return hooks_.releaseVoice; }
+    Hooks::VoiceHook stopVoice() const { return hooks_.stopVoice; }
+    Hooks::UiHook editor() const { return hooks_.editor; }
+    Hooks::UiHook panel() const { return hooks_.panel; }
+    Hooks::UiHook draw() const { return hooks_.draw; }
+    Hooks::UiHook pointer() const { return hooks_.pointer; }
+
+    // An instance: the struct, constructed (each Param at its default). Main
+    // thread: it allocates.
     virtual void* create() const = 0;
     virtual void destroy(void* self) const = 0;
     // The whole struct, as its copy assignment does it: runtime objects by
@@ -281,35 +348,9 @@ class Code {
     // Allocates no more than copy() does.
     virtual void copyAudioState(void* dst, const void* src) const { copy(dst, src); }
 
-    // The hooks: (ctx: the instance's runtime record, self: the struct
-    // [, block: a script::Block]). Null when the script has none. The glue
-    // sets the current instance (CurrentScope) around each call.
-    using Hook = void (*)(void* ctx, void* self);
-    using ProcessHook = void (*)(void* ctx, void* self, void* block);
-    virtual Hook prepare() const = 0;
-    virtual Hook update() const = 0;
-    virtual ProcessHook process() const = 0;
-
-    // An instrument's voice hooks (script.h's Instrument), with the voice's
-    // index (and for startVoice, whether to retrigger) as 64-bit integers.
-    // startVoice is the one-argument form, startVoiceRetrigger the
-    // two-argument one; a script has at most one of them.
-    using VoiceHook = void (*)(void* ctx, void* self, std::int64_t v);
-    using StartHook = void (*)(void* ctx, void* self, std::int64_t v, std::int64_t retrigger);
-    virtual VoiceHook startVoice() const { return nullptr; }
-    virtual StartHook startVoiceRetrigger() const { return nullptr; }
-    virtual VoiceHook releaseVoice() const { return nullptr; }
-    virtual VoiceHook stopVoice() const { return nullptr; }
-
-    // The editor's hooks, on the main thread in the editor's own instance:
-    // editor(Editor&), draw(Canvas&) and pointer(const Pointer&), the object
-    // a script::Editor, script::Canvas or script::Pointer. Null when the
-    // script has none; with neither editor() nor draw(), the plugin has the
-    // automatic editor (and pointer() is never called).
-    using UiHook = void (*)(void* ctx, void* self, void* object);
-    virtual UiHook editor() const { return nullptr; }
-    virtual UiHook draw() const { return nullptr; }
-    virtual UiHook pointer() const { return nullptr; }
+  protected:
+    Description about_;
+    Hooks hooks_;
 };
 
 }  // namespace supple::script::detail

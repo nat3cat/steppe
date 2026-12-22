@@ -21,7 +21,7 @@
 #include "racks_fixture.h"
 #include "supple/gui/window.h"
 #include "supple/rack/stock.h"
-#include "supple/script_module.h"
+#include "supple/script_code.h"
 #include "supple/ui/canvas.h"
 #include "supple/ui/forms.h"
 #include "supple/ui/root.h"

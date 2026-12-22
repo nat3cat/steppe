@@ -35,7 +35,7 @@ class Codegen {
     std::shared_ptr<const Program> run();
 
   private:
-    bool generateProgram();
+    bool generateProgram(script::detail::Hooks& hooks);
 
     // --- types ---------------------------------------------------------------------
     static VK kindOf(const Type* t) {

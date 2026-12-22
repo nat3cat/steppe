@@ -21,7 +21,7 @@
 #include "rack_window.h"
 #include "supple/gui/window.h"
 #include "supple/script_compiler.hpp"
-#include "supple/script_module.h"
+#include "supple/script_program.hpp"
 #include "supple/ui/canvas.h"
 #include "supple/ui/forms.h"
 #include "supple/ui/popup.h"
@@ -128,9 +128,7 @@ inline std::shared_ptr<const rack::ModuleType> compiled(const char* source) {
     auto r = scriptc::compile(source);
     INFO(scriptc::toText(r.diagnostics));
     REQUIRE(r.program);
-    auto code = scriptc::moduleCode(r.program);
-    REQUIRE(code);
-    return rack::ModuleType::fromCode(code, rack::Origin::Library, source);
+    return rack::ModuleType::fromCode(r.program, rack::Origin::Library, source);
 }
 
 struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui::test::UiDriver {

@@ -58,9 +58,9 @@ sd::PortModel port(const char* key, const char* name, Signal signal, bool output
     return p;
 }
 
-sd::ModuleInfoModel info(std::string_view id, const char* name, const char* description,
-                         std::vector<std::string> tags) {
-    sd::ModuleInfoModel i;
+sd::InfoModel info(std::string_view id, const char* name, const char* description,
+                   std::vector<std::string> tags) {
+    sd::InfoModel i;
     i.id = std::string(id);
     i.name = name;
     i.vendor = "Supple Audio";

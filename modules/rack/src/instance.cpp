@@ -157,7 +157,7 @@ void Instance::prepare() {
     // so copying it back is in place). A buffer or delay line still all zero
     // is kept as its size alone, and restart() clears it in place: a long
     // delay is not held twice.
-    const sd::ModuleCode& code = *type_->code();
+    const sd::Code& code = *type_->code();
     if (!pristine_) {
         pristine_ = code.create();
         sd::Instance::bind(*reinterpret_cast<script::Plugin*>(pristine_), &record_);
@@ -182,7 +182,7 @@ void Instance::reset() {
         first_ = true;
         return;
     }
-    const sd::ModuleCode& code = *type_->code();
+    const sd::Code& code = *type_->code();
     code.destroy(self_);
     self_ = code.create();
     sd::Instance::bind(*reinterpret_cast<script::Plugin*>(self_), &record_);

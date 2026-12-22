@@ -8,7 +8,7 @@
 // module that works here works in a rack; it is not the rack runtime
 // (modules/rack), which also orders modules, sums cables and keeps feedback.
 //
-//   ModuleHarness h(code);                       // a ModuleCode: native or JIT
+//   ModuleHarness h(code);                       // a Code: native or JIT
 //   h.set("cutoff", 800);                        // physical: Hz, a percent as 30
 //   h.input("in", 1, [](int, std::int64_t n) { return std::sin(n * 0.05); });
 //   h.modulate("cutoff", 1, lfo, 2.0);           // +-2 octaves
@@ -27,7 +27,7 @@
 #include <string_view>
 #include <vector>
 
-#include "supple/script_module.h"
+#include "supple/script_code.h"
 #include "supple/script_runtime.h"
 
 namespace supple::rack::test {
@@ -43,8 +43,7 @@ class ModuleHarness {
     using Signal = std::function<double(int c, std::int64_t n)>;
     using Transport = ss::Transport;
 
-    explicit ModuleHarness(const sd::ModuleCode& code, double sampleRate = 48000.0,
-                           int seed = 12345)
+    explicit ModuleHarness(const sd::Code& code, double sampleRate = 48000.0, int seed = 12345)
         : code_(code) {
         record_.sampleRate = sampleRate;
         record_.maxBlockSize = kGrid;
@@ -234,7 +233,7 @@ class ModuleHarness {
             if (outputs_[i].model->key == key) return i;
         throw std::out_of_range("no output " + std::string(key));
     }
-    void call(sd::ModuleCode::Hook hook, std::int64_t budget) {
+    void call(sd::Hooks::Hook hook, std::int64_t budget) {
         if (!hook) return;
         sd::CurrentScope scope(&record_);
         record_.budget = budget;
@@ -315,7 +314,7 @@ class ModuleHarness {
             sd::PortBinding::bindOutput(outputPort(*out.model), out.buffer.data(), out.spare.data(),
                                         kGrid, width, n);
         }
-        if (auto process = code_.process()) {
+        if (auto process = code_.processFrames()) {
             sd::CurrentScope scope(&record_);
             record_.budget = std::int64_t{65536} * n;
             process(&record_, self_, n);
@@ -333,7 +332,7 @@ class ModuleHarness {
         frame_ += n;
     }
 
-    const sd::ModuleCode& code_;
+    const sd::Code& code_;
     sd::Instance record_;
     void* self_ = nullptr;
     std::vector<ParamState> params_;

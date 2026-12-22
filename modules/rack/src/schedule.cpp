@@ -345,7 +345,7 @@ void Schedule::run(ModulePlan& m, int f0, int n, const HostContext& ctx) SUPPLE_
         c.grid.offset = ctx.grid.offset + f0;
         host->process(c);
     } else if (!in.status().silent.load(std::memory_order_relaxed)) {
-        if (auto process = in.type().code()->process()) {
+        if (auto process = in.type().code()->processFrames()) {
             sd::Instance& record = in.record();
             const std::uint32_t before =
                 record.status.budgetExceeded.load(std::memory_order_relaxed);

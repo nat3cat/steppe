@@ -77,7 +77,7 @@ class Copy final : public D::EditorServices {
     }
 
     // A hook, in the copy, on its budget. False when it was stopped.
-    bool run(D::Code::UiHook hook, void* object) {
+    bool run(D::Hooks::UiHook hook, void* object) {
         used_ = 0;
         D::CurrentScope scope(&record_);
         record_.budget = kBudget;

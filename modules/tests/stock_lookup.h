@@ -11,7 +11,7 @@
 
 namespace supple::rack::test {
 
-inline const script::detail::ModuleCode& stock(std::string_view name) {
+inline const script::detail::Code& stock(std::string_view name) {
     for (const StockModule* m : stockModules())
         if (m->name == name) return *m->code;
     throw std::out_of_range("no stock module " + std::string(name));

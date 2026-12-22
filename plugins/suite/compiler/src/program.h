@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 //
-// What a Program holds (internal): its description, its instances' layout,
-// its hooks, and the MIR context that owns its code.
+// What a Program holds beside its description and hooks (internal): its
+// instances' layout, and the MIR context that owns its code.
 #pragma once
 
 #include <memory>
@@ -16,16 +16,7 @@
 namespace supple::scriptc {
 
 struct ProgramData {
-    InfoModel info;
-    ModuleInfoModel moduleInfo;
-    std::vector<PortModel> ports;
     std::string typeName;
-    PluginKind kind = PluginKind::None;
-    std::vector<ParamModel> params;
-    std::vector<FileModel> files;
-    std::vector<SourceModel> sources;
-    std::vector<FactoryPatchModel> factoryPatches;
-    std::vector<SharedModel> shared;
     int size = 0, align = 8;
     std::vector<ObjectSlot> objects;
     std::vector<InitialValue> initial;
@@ -41,12 +32,6 @@ struct ProgramData {
     };
     std::vector<CopyRange> audioCopy;
     std::vector<std::string> audioStateMembers;
-    Program::Hook prepare = nullptr, update = nullptr;
-    Program::ProcessHook process = nullptr;
-    script::detail::ModuleCode::ProcessHook moduleProcess = nullptr;
-    Program::VoiceHook startVoice = nullptr, releaseVoice = nullptr, stopVoice = nullptr;
-    Program::StartHook startVoiceRetrigger = nullptr;
-    Program::UiHook editor = nullptr, draw = nullptr, pointer = nullptr;
     // String literals the code points at.
     std::vector<std::unique_ptr<std::string>> strings;
     void* mir = nullptr;  // MIR_context_t: owns the code

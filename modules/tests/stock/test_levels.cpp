@@ -93,12 +93,12 @@ bool isTriggerInput(const std::string& key) {
     return key == "trigger" || key == "gate" || key == "ping" || key == "strike" || key == "pluck";
 }
 
-bool hasAudioOut(const sd::ModuleCode& code) {
+bool hasAudioOut(const sd::Code& code) {
     for (const sd::PortModel& m : code.ports())
         if (m.output && m.signal == sd::PortModel::Signal::Audio) return true;
     return false;
 }
-bool hasMainInput(const sd::ModuleCode& code) {
+bool hasMainInput(const sd::Code& code) {
     for (const sd::PortModel& m : code.ports())
         if (!m.output && m.signal == sd::PortModel::Signal::Audio && isMainInput(m.key))
             return true;
@@ -111,7 +111,7 @@ struct Loudest {
 
 // Runs the module with one factory patch's values (none: its defaults) and
 // reports its loudest audio output.
-Loudest run(const sd::ModuleCode& code, const sd::FactoryPatchModel* patch) {
+Loudest run(const sd::Code& code, const sd::FactoryPatchModel* patch) {
     ModuleHarness h(code, kRate);
     if (patch) {
         for (const auto& [id, value] : patch->values)
@@ -151,7 +151,7 @@ Loudest run(const sd::ModuleCode& code, const sd::FactoryPatchModel* patch) {
 TEST_CASE("stock levels: every audio output under the ceiling, no effect silent at its defaults") {
     int modules = 0, runs = 0;
     for (const supple::rack::StockModule* stockModule : supple::rack::stockModules()) {
-        const sd::ModuleCode& code = *stockModule->code;
+        const sd::Code& code = *stockModule->code;
         if (!hasAudioOut(code)) continue;
         ++modules;
         const std::string name(stockModule->name);

@@ -16,7 +16,7 @@
 #include <vector>
 
 #include "compile_checks.h"
-#include "supple/script_module.h"
+#include "supple/script_native.h"
 #include "supple/script_program.hpp"
 
 namespace supple::script::module_test {
@@ -103,8 +103,7 @@ TEST_CASE("modules describe ports, identity, parameters, presets and face hooks"
     CHECK(r.program->kind() == scriptc::PluginKind::Module);
     CHECK(r.program->process() == nullptr);
     CHECK(r.program->editor() == nullptr);
-    auto module = scriptc::moduleCode(r.program);
-    REQUIRE(module);
+    const auto& module = r.program;
     CHECK(module->info().tags == std::vector<std::string>{"utility", "poly"});
     CHECK(module->info().width == 120);
     CHECK(module->info().height == 300);
@@ -122,13 +121,11 @@ TEST_CASE("modules describe ports, identity, parameters, presets and face hooks"
     CHECK(module->factoryPatches().size() == 1);
     CHECK(module->prepare());
     CHECK(module->update());
-    CHECK(module->process());
+    CHECK(module->processFrames());
     CHECK(module->panel());
     CHECK(module->draw());
     CHECK(module->pointer());
-    CHECK_FALSE(scriptc::moduleCode(nullptr));
-    auto plugin = compileOk(kGain);
-    CHECK_FALSE(scriptc::moduleCode(plugin.program));
+    CHECK(compileOk(kGain).program->processFrames() == nullptr);
 }
 
 TEST_CASE("modules reject plugin-only declarations with module diagnostics") {
@@ -217,8 +214,7 @@ namespace {
 namespace sd = script::detail;
 namespace ss = script;
 
-void callRealtimeModule(sd::ModuleCode::ProcessHook hook, void* instance, void* self,
-                        std::int64_t frames)
+void callRealtimeModule(sd::Hooks::FramesHook hook, void* instance, void* self, std::int64_t frames)
 #if defined(__clang__) && __has_cpp_attribute(clang::nonblocking)
     [[clang::nonblocking]]
 #endif
@@ -227,7 +223,7 @@ void callRealtimeModule(sd::ModuleCode::ProcessHook hook, void* instance, void* 
 }
 
 struct ModuleRun {
-    const sd::ModuleCode& code;
+    const sd::Code& code;
     sd::Instance record;
     void* self;
     std::array<double, 64> input{}, output{};
@@ -235,7 +231,7 @@ struct ModuleRun {
     std::array<double, 4> zero{}, glide{0.4, 0.3, 0.2, 0.1};
     double spare = 0;
 
-    ModuleRun(const sd::ModuleCode& codeIn, int inputChannels, int modChannels)
+    ModuleRun(const sd::Code& codeIn, int inputChannels, int modChannels)
         : code(codeIn), self(code.create()) {
         REQUIRE(self != nullptr);
         record.channels = 4;
@@ -269,9 +265,9 @@ struct ModuleRun {
         sd::CurrentScope scope(&record);
         record.budget = 65536 * 4;
         if (interpret)
-            code.process()(&record, self, 4);
+            code.processFrames()(&record, self, 4);
         else
-            callRealtimeModule(code.process(), &record, self, 4);
+            callRealtimeModule(code.processFrames(), &record, self, 4);
     }
 };
 
@@ -296,11 +292,10 @@ TEST_CASE("module bounds, modulation fallbacks, transport and panel match native
     REQUIRE(in);
     std::stringstream text;
     text << in.rdbuf();
-    const sd::NativeModuleCode<script::module_test::ModuleSurface> native;
+    const sd::NativeCode<script::module_test::ModuleSurface> native;
     for (bool interpret : {false, true}) {
         auto r = compileOk(text.str(), {.interpret = interpret});
-        auto compiled = scriptc::moduleCode(std::move(r.program));
-        REQUIRE(compiled);
+        const auto& compiled = r.program;
         // Only the adapter retains this Program now, including string literals and thunks.
         for (int inputChannels : {0, 1, 2, 4}) {
             for (int modChannels : {0, 1, 2, 4}) {
@@ -338,9 +333,9 @@ TEST_CASE("module bounds, modulation fallbacks, transport and panel match native
                     sd::CurrentScope scope(&b.record);
                     b.record.budget = 65536 * 4;
                     if (interpret)
-                        compiled->process()(&b.record, copy, 4);
+                        compiled->processFrames()(&b.record, copy, 4);
                     else
-                        callRealtimeModule(compiled->process(), &b.record, copy, 4);
+                        callRealtimeModule(compiled->processFrames(), &b.record, copy, 4);
                 }
                 for (std::size_t i = 0; i < next.size(); ++i)
                     CHECK(std::bit_cast<std::uint64_t>(next[i]) ==
@@ -357,7 +352,7 @@ TEST_CASE("a module process hook receives its frame count and respects its budge
         "void process(int frames) { for (int i = 0; i < frames * 70000; ++i) out[0][0] = i; }");
     for (bool interpret : {false, true}) {
         auto r = compileOk(source, {.interpret = interpret});
-        auto module = scriptc::moduleCode(r.program);
+        auto module = r.program;
         void* self = module->create();
         sd::Instance instance;
         sd::Instance::bind(*static_cast<ss::Plugin*>(self), &instance);
@@ -369,7 +364,7 @@ TEST_CASE("a module process hook receives its frame count and respects its budge
             instance.status.clear();
             instance.budget = 65536 * frames;
             sd::CurrentScope scope(&instance);
-            module->process()(&instance, self, frames);
+            module->processFrames()(&instance, self, frames);
             CHECK(instance.status.budgetExceeded.load() == 1);
             CHECK(instance.budget < 0);
             CHECK(data[0] >= 65000 * frames);
@@ -452,7 +447,7 @@ TEST_CASE("defined 32-bit helpers cover every shift count without UB") {
         })");
     for (bool interpret : {false, true}) {
         auto r = compileOk(source, {.interpret = interpret});
-        auto code = scriptc::moduleCode(r.program);
+        auto code = r.program;
         void* self = code->create();
         sd::Instance record;
         sd::Instance::bind(*static_cast<ss::Plugin*>(self), &record);
@@ -462,9 +457,9 @@ TEST_CASE("defined 32-bit helpers cover every shift count without UB") {
         sd::PortBinding::bindOutput(port, &sample, &spare, 1, 1, 1);
         sd::CurrentScope scope(&record);
         if (interpret)
-            code->process()(&record, self, 1);
+            code->processFrames()(&record, self, 1);
         else
-            callRealtimeModule(code->process(), &record, self, 1);
+            callRealtimeModule(code->processFrames(), &record, self, 1);
         double expected = 0;
         for (int n = -2; n < 34; ++n) {
             int x = n - 2;
@@ -521,7 +516,7 @@ TEST_CASE("module declaration arrays flatten metadata and preserve helper refere
     REQUIRE(in);
     std::stringstream text;
     text << in.rdbuf();
-    const sd::NativeModuleCode<script::module_test::ArrayModule> native(
+    const sd::NativeCode<script::module_test::ArrayModule> native(
         [](const script::module_test::ArrayModule& m) {
             return sd::NamedMembers{{&m.pitch, "pitch"},           {&m.enabled, "enabled"},
                                     {&m.amount, "amount"},         {&m.signalIn, "signal_in"},
@@ -539,7 +534,7 @@ TEST_CASE("module declaration arrays flatten metadata and preserve helper refere
     CHECK(native.ports()[3].key == "signal_out_2");
     for (bool interpret : {false, true}) {
         auto r = compileOk(text.str(), {.interpret = interpret});
-        auto code = scriptc::moduleCode(r.program);
+        auto code = r.program;
         REQUIRE(code->params().size() == native.params().size());
         for (std::size_t i = 0; i < native.params().size(); ++i) {
             CHECK(native.params()[i].name == code->params()[i].name);
@@ -582,18 +577,18 @@ struct NativeOverLimit : ss::Module {
 }  // namespace
 
 TEST_CASE("declaration arrays respect total module limits and storage rules") {
-    const sd::NativeModuleCode<NativeAtLimit> atLimit(
+    const sd::NativeCode<NativeAtLimit> atLimit(
         [](const NativeAtLimit& m) { return sd::NamedMembers{{&m.values, "values"}}; });
     REQUIRE(atLimit.valid());
     REQUIRE(atLimit.params().size() == 256);
     CHECK(atLimit.params().back().key == "values_256");
-    const sd::NativeModuleCode<NativeOverLimit> overLimit;
+    const sd::NativeCode<NativeOverLimit> overLimit;
     CHECK_FALSE(overLimit.valid());
     CHECK(overLimit.error() == "script.module.param_limit: a module has at most 256 parameters");
     CHECK(overLimit.params().size() == 257);
     CHECK(overLimit.create() == nullptr);
-    CHECK(overLimit.process() == nullptr);
-    const sd::NativeModuleCode<NativeOverPorts> tooManyPorts;
+    CHECK(overLimit.processFrames() == nullptr);
+    const sd::NativeCode<NativeOverPorts> tooManyPorts;
     CHECK_FALSE(tooManyPorts.valid());
     CHECK(tooManyPorts.error() ==
           "script.module.port_limit: a module has at most 32 inputs and 32 outputs");
@@ -645,7 +640,7 @@ TEST_CASE("declaration arrays respect total module limits and storage rules") {
 
 TEST_CASE("invalid declaration-array elements are reset zero-valued disconnected spares") {
     using T = script::module_test::ArrayBounds;
-    const sd::NativeModuleCode<T> native([](const T& m) {
+    const sd::NativeCode<T> native([](const T& m) {
         return sd::NamedMembers{{&m.knobs, "knobs"}, {&m.in, "in"}, {&m.out, "out"}};
     });
     const std::string file = __FILE__;
@@ -655,11 +650,11 @@ TEST_CASE("invalid declaration-array elements are reset zero-valued disconnected
     source << in.rdbuf();
     for (bool interpret : {false, true}) {
         auto r = compileOk(source.str(), {.interpret = interpret});
-        auto jit = scriptc::moduleCode(r.program);
+        auto jit = r.program;
         std::array<double, 8> expected{};
         std::uint32_t faults = 0;
-        for (const sd::ModuleCode* code :
-             {static_cast<const sd::ModuleCode*>(&native), jit.get()}) {
+        for (const sd::Code* code :
+             {static_cast<const sd::Code*>(&native), static_cast<const sd::Code*>(jit.get())}) {
             void* self = code->create();
             sd::Instance record;
             record.channels = 1;
@@ -683,9 +678,9 @@ TEST_CASE("invalid declaration-array elements are reset zero-valued disconnected
             sd::CurrentScope scope(&record);
             record.budget = 65536 * 4;
             if (interpret)
-                code->process()(&record, self, 4);
+                code->processFrames()(&record, self, 4);
             else
-                callRealtimeModule(code->process(), &record, self, 4);
+                callRealtimeModule(code->processFrames(), &record, self, 4);
             CHECK(audio[0] == 0.75);
             CHECK(audio[1] == 0);
             CHECK(audio[2] == 0);
@@ -707,7 +702,7 @@ TEST_CASE("invalid declaration-array elements are reset zero-valued disconnected
 
 TEST_CASE("module banks and gate helpers run in real-time native and generated hooks") {
     using T = script::module_test::ArrayModule;
-    const sd::NativeModuleCode<T> native([](const T& m) {
+    const sd::NativeCode<T> native([](const T& m) {
         return sd::NamedMembers{{&m.pitch, "pitch"},           {&m.enabled, "enabled"},
                                 {&m.amount, "amount"},         {&m.signalIn, "signal_in"},
                                 {&m.signalOut, "signal_out"},  {&m.gate, "gate"},
@@ -719,9 +714,10 @@ TEST_CASE("module banks and gate helpers run in real-time native and generated h
     std::stringstream source;
     source << in.rdbuf();
     auto r = compileOk(source.str());
-    auto jit = scriptc::moduleCode(r.program);
+    auto jit = r.program;
     std::array<double, 192> expected{};
-    for (const sd::ModuleCode* code : {static_cast<const sd::ModuleCode*>(&native), jit.get()}) {
+    for (const sd::Code* code :
+         {static_cast<const sd::Code*>(&native), static_cast<const sd::Code*>(jit.get())}) {
         void* self = code->create();
         sd::Instance record;
         record.channels = 4;
@@ -747,7 +743,7 @@ TEST_CASE("module banks and gate helpers run in real-time native and generated h
         }
         sd::CurrentScope scope(&record);
         record.budget = 65536 * 4;
-        callRealtimeModule(code->process(), &record, self, 4);
+        callRealtimeModule(code->processFrames(), &record, self, 4);
         CHECK(record.status.outOfRange.load() == 0);
         CHECK(record.status.budgetExceeded.load() == 0);
         CHECK(audio[128] == 1);  // Trigger -> Pulse at 44.1 kHz, independently for each channel.
@@ -768,7 +764,7 @@ TEST_CASE("a step clock starts each of the song's steps once") {
     std::stringstream text;
     text << in.rdbuf();
     using Song = script::module_test::ModuleSong;
-    const sd::NativeModuleCode<Song> native(
+    const sd::NativeCode<Song> native(
         [](const Song& s) { return sd::NamedMembers{{&s.length, "length"}, {&s.out, "out"}}; });
     constexpr double kStep = 0.001;  // quarter notes: 21 frames at 137.5 BPM
     constexpr double kRate = 48000.0;
@@ -779,7 +775,7 @@ TEST_CASE("a step clock starts each of the song's steps once") {
     };
     // Plays `intervals` of the rack's 32-frame grid in calls of 4 frames.
     // move(k, song) sets the transport of interval k.
-    const auto play = [&](const sd::ModuleCode& code, bool interpret, int intervals, auto move) {
+    const auto play = [&](const sd::Code& code, bool interpret, int intervals, auto move) {
         ModuleRun run(code, 2, 0);
         Heard heard;
         script::Transport song;
@@ -838,8 +834,7 @@ TEST_CASE("a step clock starts each of the song's steps once") {
     for (bool interpret : {false, true}) {
         CAPTURE(interpret);
         auto r = compileOk(text.str(), {.interpret = interpret});
-        auto compiled = scriptc::moduleCode(std::move(r.program));
-        REQUIRE(compiled);
+        const auto& compiled = r.program;
         CHECK(play(*compiled, interpret, 40, steady).all == play(native, false, 40, steady).all);
         CHECK(play(*compiled, interpret, 40, ramp).all == play(native, false, 40, ramp).all);
         CHECK(play(*compiled, interpret, 12, jumps).all == jumped.all);

@@ -15,7 +15,7 @@
 #include <string_view>
 #include <vector>
 
-#include "supple/script_module.h"
+#include "supple/script_code.h"
 
 namespace supple::rack {
 
@@ -63,17 +63,17 @@ inline constexpr double kMargin = 8;
 class ModuleType {
   public:
     // A script's (stock, library or project), described by its code.
-    static std::shared_ptr<const ModuleType> fromCode(std::shared_ptr<const sd::ModuleCode> code,
+    static std::shared_ptr<const ModuleType> fromCode(std::shared_ptr<const sd::Code> code,
                                                       Origin origin, std::string source = {},
                                                       std::string path = {});
     // A host module's: its description; the host makes its instances.
-    static std::shared_ptr<const ModuleType> host(sd::ModuleInfoModel info,
+    static std::shared_ptr<const ModuleType> host(sd::InfoModel info,
                                                   std::vector<sd::ParamModel> params,
                                                   std::vector<sd::PortModel> ports);
 
     const std::string& id() const { return info_.id; }
     Origin origin() const { return origin_; }
-    const sd::ModuleInfoModel& info() const { return info_; }
+    const sd::InfoModel& info() const { return info_; }
     const std::vector<sd::ParamModel>& params() const { return params_; }
     // Every port in declaration order; inputs() and outputs() index them by
     // direction (a PortModel's `index`).
@@ -87,7 +87,7 @@ class ModuleType {
         return ports_[static_cast<std::size_t>(outputs_[static_cast<std::size_t>(k)])];
     }
     // Null for a host module.
-    const std::shared_ptr<const sd::ModuleCode>& code() const { return code_; }
+    const std::shared_ptr<const sd::Code>& code() const { return code_; }
     const std::string& source() const { return source_; }
     const std::string& path() const { return path_; }
     const PanelLayout& layout() const { return layout_; }
@@ -104,12 +104,12 @@ class ModuleType {
   private:
     ModuleType() = default;
     void index();
-    sd::ModuleInfoModel info_;
+    sd::InfoModel info_;
     Origin origin_ = Origin::Host;
     std::vector<sd::ParamModel> params_;
     std::vector<sd::PortModel> ports_;
     std::vector<int> inputs_, outputs_;
-    std::shared_ptr<const sd::ModuleCode> code_;
+    std::shared_ptr<const sd::Code> code_;
     std::string source_, path_;
     PanelLayout layout_;
 };
@@ -126,7 +126,7 @@ PanelLayout automaticLayout(const std::vector<sd::ParamModel>& params,
                             const std::vector<sd::PortModel>& ports, int width = 0, int height = 0);
 // The layout a module's panel() makes, run on a probe instance; the
 // automatic one when it has none. Main thread.
-PanelLayout layoutOf(const sd::ModuleCode& code);
+PanelLayout layoutOf(const sd::Code& code);
 
 // Module types by id: the host's, the stock ones, the user's library and the
 // project's. Main thread. Each change bumps the generation of what it

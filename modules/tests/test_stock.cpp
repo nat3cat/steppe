@@ -56,7 +56,7 @@ double probe(int input, int c, std::int64_t n) {
     return 0.5 * tone + 0.3 * noise + ((n / 2400) % 2 ? 0.2 : -0.2);
 }
 
-void drive(ModuleHarness& h, const sd::ModuleCode& code, int channels) {
+void drive(ModuleHarness& h, const sd::Code& code, int channels) {
     int k = 0;
     for (const sd::PortModel& p : code.ports())
         if (!p.output) {
@@ -71,8 +71,8 @@ TEST_CASE("stock modules are described for agents") {
     REQUIRE_FALSE(stockModules().empty());
     for (const StockModule* m : stockModules()) {
         CAPTURE(m->name);
-        const sd::ModuleCode& code = *m->code;
-        const sd::ModuleInfoModel& info = code.info();
+        const sd::Code& code = *m->code;
+        const sd::InfoModel& info = code.info();
         CHECK(info.id == "com.suppleaudio.rack." + std::string(m->name));
         CHECK_FALSE(info.name.empty());
         CHECK(info.vendor == "Supple Audio");

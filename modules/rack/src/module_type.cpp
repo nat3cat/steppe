@@ -25,10 +25,10 @@ std::string_view originName(Origin origin) {
     return "host";
 }
 
-std::shared_ptr<const ModuleType> ModuleType::fromCode(std::shared_ptr<const sd::ModuleCode> code,
+std::shared_ptr<const ModuleType> ModuleType::fromCode(std::shared_ptr<const sd::Code> code,
                                                        Origin origin, std::string source,
                                                        std::string path) {
-    if (!code) return nullptr;
+    if (!code || code->kind() != sd::PluginKind::Module) return nullptr;
     auto t = std::shared_ptr<ModuleType>(new ModuleType());
     t->info_ = code->info();
     t->origin_ = origin;
@@ -42,7 +42,7 @@ std::shared_ptr<const ModuleType> ModuleType::fromCode(std::shared_ptr<const sd:
     return t;
 }
 
-std::shared_ptr<const ModuleType> ModuleType::host(sd::ModuleInfoModel info,
+std::shared_ptr<const ModuleType> ModuleType::host(sd::InfoModel info,
                                                    std::vector<sd::ParamModel> params,
                                                    std::vector<sd::PortModel> ports) {
     auto t = std::shared_ptr<ModuleType>(new ModuleType());
@@ -306,7 +306,7 @@ class Collector final : public sd::PanelBuilder {
 
 }  // namespace
 
-PanelLayout layoutOf(const sd::ModuleCode& code) {
+PanelLayout layoutOf(const sd::Code& code) {
     const auto& info = code.info();
     if (!code.panel()) return automaticLayout(code.params(), code.ports(), info.width, info.height);
     PanelLayout l;

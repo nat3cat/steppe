@@ -18,6 +18,7 @@
 #include "restart_check.h"
 #include "supple/rack/stock.h"
 #include "supple/script_compiler.hpp"
+#include "supple/script_native.h"
 #include "supple/script_program.hpp"
 
 namespace supple::script::array_test {
@@ -37,7 +38,7 @@ auto description(const sd::ParamModel& p) {
                     p.restarts, p.roles, p.activeWhen, p.routeMin, p.routeMax);
 }
 
-void sameDescription(const sd::ModuleCode& native, const sd::ModuleCode& jit) {
+void sameDescription(const sd::Code& native, const sd::Code& jit) {
     CHECK(native.info() == jit.info());
     REQUIRE(native.params().size() == jit.params().size());
     for (std::size_t i = 0; i < native.params().size(); ++i) {
@@ -60,7 +61,7 @@ void sameDescription(const sd::ModuleCode& native, const sd::ModuleCode& jit) {
     CHECK(native.factoryPatches() == jit.factoryPatches());
     CHECK(bool(native.prepare()) == bool(jit.prepare()));
     CHECK(bool(native.update()) == bool(jit.update()));
-    CHECK(bool(native.process()) == bool(jit.process()));
+    CHECK(bool(native.processFrames()) == bool(jit.processFrames()));
     CHECK(bool(native.panel()) == bool(jit.panel()));
     CHECK(bool(native.draw()) == bool(jit.draw()));
     CHECK(bool(native.pointer()) == bool(jit.pointer()));
@@ -81,7 +82,7 @@ double signal(sd::PortModel::Signal kind, int c, std::int64_t n) {
     }
 }
 
-void drive(ModuleHarness& h, const sd::ModuleCode& code, int channels, int stage) {
+void drive(ModuleHarness& h, const sd::Code& code, int channels, int stage) {
     for (const auto& p : code.ports()) {
         if (p.output) continue;
         if (stage == 0) {
@@ -114,7 +115,7 @@ void drive(ModuleHarness& h, const sd::ModuleCode& code, int channels, int stage
     h.transport(t);
 }
 
-void sameAudio(const ModuleHarness& a, const ModuleHarness& b, const sd::ModuleCode& code) {
+void sameAudio(const ModuleHarness& a, const ModuleHarness& b, const sd::Code& code) {
     CHECK(a.status().budgetExceeded.load() == 0);
     CHECK(b.status().budgetExceeded.load() == 0);
     CHECK(a.status().outOfRange.load() == 0);
@@ -149,7 +150,7 @@ TEST_CASE("every stock module agrees with JIT and MIR interpreter") {
             auto result = supple::scriptc::compile(stock->source, {.interpret = interpret});
             REQUIRE_MESSAGE(result.program, supple::scriptc::toText(result.diagnostics));
             REQUIRE(result.program->kind() == supple::scriptc::PluginKind::Module);
-            auto jit = supple::scriptc::moduleCode(std::move(result.program));
+            auto jit = std::move(result.program);
             REQUIRE(jit);
             sameDescription(*stock->code, *jit);
             const auto fork = ModuleType::fromCode(jit, Origin::Library);
@@ -187,7 +188,7 @@ TEST_CASE("every stock module compiled as a script restarts to its prepared stat
         CAPTURE(stock->name);
         auto result = supple::scriptc::compile(stock->source, {});
         REQUIRE_MESSAGE(result.program, supple::scriptc::toText(result.diagnostics));
-        auto jit = supple::scriptc::moduleCode(std::move(result.program));
+        auto jit = std::move(result.program);
         REQUIRE(jit);
         restarted +=
             supple::rack::test::replaysAfterRestart(std::move(jit), supple::rack::Origin::Library);
@@ -198,7 +199,7 @@ TEST_CASE("every stock module compiled as a script restarts to its prepared stat
 TEST_CASE(
     "module arrays, bit operations, gate helpers and reference arguments agree in all backends") {
     using T = supple::script::array_test::ArrayModule;
-    const sd::NativeModuleCode<T> native([](const T& m) {
+    const sd::NativeCode<T> native([](const T& m) {
         return sd::NamedMembers{{&m.pitch, "pitch"},           {&m.enabled, "enabled"},
                                 {&m.amount, "amount"},         {&m.signalIn, "signal_in"},
                                 {&m.signalOut, "signal_out"},  {&m.gate, "gate"},
@@ -215,7 +216,7 @@ TEST_CASE(
     for (bool interpret : {false, true}) {
         auto result = supple::scriptc::compile(source.str(), {.interpret = interpret});
         REQUIRE_MESSAGE(result.program, supple::scriptc::toText(result.diagnostics));
-        auto jit = supple::scriptc::moduleCode(result.program);
+        auto jit = result.program;
         sameDescription(native, *jit);
         for (int channels : {1, 4}) {
             ModuleHarness a(native), b(*jit);
@@ -276,7 +277,7 @@ struct Primed : Module {
 )";
     auto result = supple::scriptc::compile(source, {});
     REQUIRE_MESSAGE(result.program, supple::scriptc::toText(result.diagnostics));
-    auto jit = supple::scriptc::moduleCode(std::move(result.program));
+    auto jit = std::move(result.program);
     REQUIRE(jit);
     {
         // The instance's two buffers, and the prepared table kept beside them:
@@ -314,7 +315,7 @@ std::vector<double> songPhase(const std::string& body, int block, bool feedback,
         "};\n";
     auto result = supple::scriptc::compile(source, {.interpret = interpret});
     REQUIRE_MESSAGE(result.program, supple::scriptc::toText(result.diagnostics));
-    auto code = supple::scriptc::moduleCode(std::move(result.program));
+    auto code = std::move(result.program);
     REQUIRE(code);
     if (interpret) {
         // MIR's interpreter is a test backend that builds each function's

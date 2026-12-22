@@ -11,7 +11,6 @@
 #include <vector>
 
 #include "ast.h"
-#include "supple/script_module.h"
 #include "supple/script_program.hpp"
 
 namespace supple::scriptc {
@@ -51,18 +50,10 @@ struct MemberSpare {
     const BuiltinClass* cls = nullptr;
 };
 
-struct PluginModel {
+struct PluginModel : script::detail::Description {
     StructDecl* decl = nullptr;
-    PluginKind kind = PluginKind::None;
-    InfoModel info;
-    ModuleInfoModel moduleInfo;
-    std::vector<PortModel> ports;
-    std::vector<ParamModel> params;
-    std::vector<FieldDecl*> paramFields;  // params[i]'s member
-    std::vector<FileModel> files;
-    std::vector<FactoryPatchModel> factoryPatches;
-    std::vector<FieldDecl*> fileFields;  // files[i]'s member
-    std::vector<SourceModel> sources;
+    std::vector<FieldDecl*> paramFields;   // params[i]'s member
+    std::vector<FieldDecl*> fileFields;    // files[i]'s member
     std::vector<FieldDecl*> sourceFields;  // sources[i]'s member
     FunctionDecl* prepare = nullptr;
     FunctionDecl* update = nullptr;
@@ -76,7 +67,6 @@ struct PluginModel {
     FunctionDecl* editor = nullptr;
     FunctionDecl* draw = nullptr;
     FunctionDecl* pointer = nullptr;
-    std::vector<SharedModel> shared;  // Shared and SharedArray members, in order
     int size = 0, align = 8;
     std::vector<ObjectSlot> objects;
     std::vector<InitialValue> initial;

@@ -160,7 +160,8 @@ std::shared_ptr<const Program> Codegen::run() {
     // on every return, including an error during import resolution.
     auto program = std::shared_ptr<Program>(new Program());
     program_ = program->d_.get();
-    const bool ok = generateProgram();
+    program->about_ = an_.plugin;
+    const bool ok = generateProgram(program->hooks_);
     tImports = nullptr;
     tMirJump = nullptr;
     program_ = nullptr;
@@ -168,19 +169,10 @@ std::shared_ptr<const Program> Codegen::run() {
     return program;
 }
 
-bool Codegen::generateProgram() {
+bool Codegen::generateProgram(D::Hooks& hooks) {
     PluginModel& model = an_.plugin;
     ProgramData& d = *program_;
-    d.info = model.info;
-    d.moduleInfo = model.moduleInfo;
-    d.ports = model.ports;
     d.typeName = model.decl ? model.decl->name : std::string();
-    d.kind = model.kind;
-    d.params = model.params;
-    d.factoryPatches = model.factoryPatches;
-    d.files = model.files;
-    d.sources = model.sources;
-    d.shared = model.shared;
     d.size = model.size;
     d.align = model.align;
     d.objects = model.objects;
@@ -308,19 +300,23 @@ bool Codegen::generateProgram() {
         auto it = f ? items_.find(f) : items_.end();
         return it == items_.end() ? nullptr : it->second->addr;
     };
-    d.prepare = reinterpret_cast<Program::Hook>(hook(model.prepare));
-    d.update = reinterpret_cast<Program::Hook>(hook(model.update));
-    if (model.kind == PluginKind::Module)
-        d.moduleProcess = reinterpret_cast<D::ModuleCode::ProcessHook>(hook(model.process));
+    const auto bind = [&](auto& to, FunctionDecl* f) {
+        to = reinterpret_cast<std::remove_reference_t<decltype(to)>>(hook(f));
+    };
+    const bool module = model.kind == PluginKind::Module;
+    bind(hooks.prepare, model.prepare);
+    bind(hooks.update, model.update);
+    if (module)
+        bind(hooks.processFrames, model.process);
     else
-        d.process = reinterpret_cast<Program::ProcessHook>(hook(model.process));
-    d.startVoice = reinterpret_cast<Program::VoiceHook>(hook(model.startVoice));
-    d.startVoiceRetrigger = reinterpret_cast<Program::StartHook>(hook(model.startVoiceRetrigger));
-    d.releaseVoice = reinterpret_cast<Program::VoiceHook>(hook(model.releaseVoice));
-    d.stopVoice = reinterpret_cast<Program::VoiceHook>(hook(model.stopVoice));
-    d.editor = reinterpret_cast<Program::UiHook>(hook(model.editor));
-    d.draw = reinterpret_cast<Program::UiHook>(hook(model.draw));
-    d.pointer = reinterpret_cast<Program::UiHook>(hook(model.pointer));
+        bind(hooks.process, model.process);
+    bind(hooks.startVoice, model.startVoice);
+    bind(hooks.startVoiceRetrigger, model.startVoiceRetrigger);
+    bind(hooks.releaseVoice, model.releaseVoice);
+    bind(hooks.stopVoice, model.stopVoice);
+    bind(module ? hooks.panel : hooks.editor, model.editor);
+    bind(hooks.draw, model.draw);
+    bind(hooks.pointer, model.pointer);
     return true;
 }
 

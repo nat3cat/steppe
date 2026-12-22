@@ -30,35 +30,10 @@ Program::~Program() {
     }
 }
 
-const InfoModel& Program::info() const { return d_->info; }
 const std::string& Program::typeName() const { return d_->typeName; }
-PluginKind Program::kind() const { return d_->kind; }
-const std::vector<ParamModel>& Program::params() const { return d_->params; }
-const std::vector<FactoryPatchModel>& Program::factoryPatches() const { return d_->factoryPatches; }
-const std::vector<FileModel>& Program::files() const { return d_->files; }
-const std::vector<SourceModel>& Program::sources() const { return d_->sources; }
-const std::vector<SharedModel>& Program::shared() const { return d_->shared; }
 bool Program::interpreted() const { return d_->interpreted; }
 const std::string& Program::listing() const { return d_->listing; }
 std::size_t Program::size() const { return static_cast<std::size_t>(d_->size); }
-Program::Hook Program::prepare() const { return d_->prepare; }
-Program::Hook Program::update() const { return d_->update; }
-Program::ProcessHook Program::process() const { return d_->process; }
-Program::VoiceHook Program::startVoice() const { return d_->startVoice; }
-Program::StartHook Program::startVoiceRetrigger() const { return d_->startVoiceRetrigger; }
-Program::VoiceHook Program::releaseVoice() const { return d_->releaseVoice; }
-Program::VoiceHook Program::stopVoice() const { return d_->stopVoice; }
-Program::UiHook Program::editor() const {
-    return d_->kind == PluginKind::Module ? nullptr : d_->editor;
-}
-Program::UiHook Program::panel() const {
-    return d_->kind == PluginKind::Module ? d_->editor : nullptr;
-}
-const ModuleInfoModel& Program::moduleInfo() const { return d_->moduleInfo; }
-const std::vector<PortModel>& Program::ports() const { return d_->ports; }
-D::ModuleCode::ProcessHook Program::moduleProcess() const { return d_->moduleProcess; }
-Program::UiHook Program::draw() const { return d_->draw; }
-Program::UiHook Program::pointer() const { return d_->pointer; }
 
 void* Program::create() const {
     const std::size_t bytes = (static_cast<std::size_t>(d_->size) + 63) / 64 * 64;
@@ -105,7 +80,7 @@ void* Program::create() const {
         spec.bipolar = s.bipolar;
         new (base + s.offset) S::Source(spec);
     }
-    for (const PortModel& port : d_->ports) {
+    for (const PortModel& port : ports()) {
         S::PortSpec spec;
         spec.output = port.output;
         spec.signal = static_cast<S::SignalKind>(port.signal);

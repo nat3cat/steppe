@@ -9,13 +9,13 @@
 #include <string_view>
 #include <vector>
 
-#include "supple/script_module.h"
+#include "supple/script_code.h"
 
 namespace supple::rack {
 
 struct StockModule {
     std::string_view name;  // its file's: modules/stock/<name>.cpp
-    std::shared_ptr<const script::detail::ModuleCode> code;
+    std::shared_ptr<const script::detail::Code> code;
     std::string_view source;
 };
 

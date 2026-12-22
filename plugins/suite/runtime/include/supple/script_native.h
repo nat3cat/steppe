@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 //
-// A script compiled as C++ (a source export), as the glue's Code
-// (supple/script_code.h): the glue runs it as it runs the scripts the player
-// compiles, and describes the same plugin.
+// A script compiled as C++ (a source export, a stock module), as a Code
+// (supple/script_code.h): what runs it cannot tell it from one the script
+// compiler made, and it describes the same plugin or module.
 //
 //   namespace supple::script::user {
 //   #include "script/tilt.cpp"
@@ -26,7 +26,6 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
-#include <deque>
 #include <limits>
 #include <memory>
 #include <string>
@@ -66,7 +65,7 @@ class NamedMember {
 using NamedMembers = std::vector<NamedMember>;
 
 // What a script compiled as C++ declares, collected while one instance is
-// made (a plugin's, NativeCode; a module's, NativeModuleCode).
+// made.
 namespace native {
 
 struct FactoryCollector final : PatchBuilder {
@@ -112,6 +111,7 @@ struct FactoryCollector final : PatchBuilder {
 
 static_assert(static_cast<int>(FileSpec::Kind::Impulse) ==
               static_cast<int>(FileModel::Kind::Impulse));
+static_assert(static_cast<int>(SignalKind::Phase) == static_cast<int>(PortModel::Signal::Phase));
 
 // What the script compiler makes of the same spec. The enums match
 // script.h's, value for value.
@@ -158,22 +158,22 @@ struct Collector final : ParamRegistrar {
     std::vector<FileModel> fileModels;
     std::vector<std::pair<const void*, int>> shared;
     void declareShared(void* member, int bytes) override { shared.emplace_back(member, bytes); }
-    // A module's ports (ADR-0062), in declaration order.
     std::vector<const void*> ports;
-    std::vector<PortSpec> portSpecs;
-    std::deque<std::string> portText;
+    std::vector<PortModel> portModels;
+    int inputs = 0, outputs = 0;
     void declarePort(void* member, const PortSpec& spec) override {
+        const auto text = [](const char* s) { return std::string(s ? s : ""); };
         ports.push_back(member);
-        PortSpec copy = spec;
-        auto own = [&](const char* text) {
-            portText.emplace_back(text ? text : "");
-            return portText.back().c_str();
-        };
-        copy.name = own(spec.name);
-        copy.description = own(spec.description);
-        copy.key = own(spec.key);
-        copy.group = own(spec.group);
-        portSpecs.push_back(copy);
+        PortModel m;
+        m.key = text(spec.key);
+        m.name = text(spec.name);
+        m.description = text(spec.description);
+        m.group = text(spec.group);
+        m.signal = static_cast<PortModel::Signal>(spec.signal);
+        m.output = spec.output;
+        m.normal = spec.normalValue;
+        m.index = spec.output ? outputs++ : inputs++;
+        portModels.push_back(std::move(m));
     }
     int indexOf(const Param* param) const {
         const auto found = std::find(params.begin(), params.end(), param);
@@ -273,6 +273,96 @@ inline std::vector<SharedModel> sharedMembers(const void* object, const Collecto
     return result;
 }
 
+inline InfoModel model(const Info& i) {
+    InfoModel m;
+    m.name = i.name;
+    m.id = i.id;
+    m.vendor = i.vendor;
+    m.version = i.version;
+    m.description = i.description;
+    m.url = i.url;
+    for (const char* f : i.features)
+        if (f && *f) m.features.emplace_back(f);
+    for (int w : i.channels)
+        if (w > 0) m.channels.push_back(w);
+    m.sidechain = i.sidechain;
+    for (const char* o : i.outputs)
+        if (o && *o) m.outputs.emplace_back(o);
+    m.voices = i.voices;
+    m.latency = i.latency;
+    m.tail = i.tail;
+    return m;
+}
+inline InfoModel model(const ModuleInfo& i) {
+    const auto text = [](const char* s) { return std::string(s ? s : ""); };
+    InfoModel m;
+    m.name = text(i.name);
+    m.id = text(i.id);
+    m.vendor = text(i.vendor);
+    m.version = text(i.version);
+    m.description = text(i.description);
+    m.url = text(i.url);
+    for (const char* t : i.tags)
+        if (t && *t) m.tags.emplace_back(t);
+    m.width = i.width;
+    m.height = i.height;
+    return m;
+}
+
+// The hooks a struct has, by the signatures script.h gives them.
+template <class T>
+Hooks hooks() {
+    Hooks h;
+    if constexpr (requires(T& t) { t.prepare(); })
+        h.prepare = [](void*, void* self) { static_cast<T*>(self)->prepare(); };
+    if constexpr (requires(T& t) { t.update(); })
+        h.update = [](void*, void* self) { static_cast<T*>(self)->update(); };
+    if constexpr (requires(T& t, Canvas& g) { t.draw(g); })
+        h.draw = [](void*, void* self, void* g) {
+            static_cast<T*>(self)->draw(*static_cast<Canvas*>(g));
+        };
+    if constexpr (requires(T& t, Pointer& p) { t.pointer(p); })
+        h.pointer = [](void*, void* self, void* p) {
+            static_cast<T*>(self)->pointer(*static_cast<Pointer*>(p));
+        };
+    if constexpr (std::is_base_of_v<Module, T>) {
+        if constexpr (requires(T& t) { t.process(0); })
+            h.processFrames = [](void*, void* self, std::int64_t frames) {
+                static_cast<T*>(self)->process(static_cast<int>(frames));
+            };
+        if constexpr (requires(T& t, Panel& p) { t.panel(p); })
+            h.panel = [](void*, void* self, void* p) {
+                static_cast<T*>(self)->panel(*static_cast<Panel*>(p));
+            };
+        return h;
+    }
+    if constexpr (requires(T& t, Block& b) { t.process(b); })
+        h.process = [](void*, void* self, void* block) {
+            static_cast<T*>(self)->process(*static_cast<Block*>(block));
+        };
+    if constexpr (requires(T& t, Editor& e) { t.editor(e); })
+        h.editor = [](void*, void* self, void* e) {
+            static_cast<T*>(self)->editor(*static_cast<Editor*>(e));
+        };
+    if constexpr (requires(T& t) { t.startVoice(0); })
+        h.startVoice = [](void*, void* self, std::int64_t v) {
+            static_cast<T*>(self)->startVoice(static_cast<int>(v));
+        };
+    if constexpr (requires(T& t) { t.startVoice(0, true); })
+        h.startVoiceRetrigger = [](void*, void* self, std::int64_t v, std::int64_t retrigger) {
+            static_cast<T*>(self)->startVoice(static_cast<int>(v), retrigger != 0);
+        };
+    if constexpr (requires(T& t) { t.releaseVoice(0); })
+        h.releaseVoice = [](void*, void* self, std::int64_t v) {
+            static_cast<T*>(self)->releaseVoice(static_cast<int>(v));
+        };
+    if constexpr (requires(T& t) { t.stopVoice(0); })
+        h.stopVoice = [](void*, void* self, std::int64_t v) {
+            static_cast<T*>(self)->stopVoice(static_cast<int>(v));
+        };
+    return h;
+}
+
 }  // namespace native
 
 template <class T>
@@ -282,47 +372,53 @@ class NativeCode final : public Code {
     // change, by assignment. A stock build generates it from the script
     // compiler's Program::audioStateMembers(); without it, the whole struct.
     using AudioState = void (*)(T& dst, const T& src);
-
     using Names = NamedMembers (*)(const T&);
 
     explicit NativeCode(Names names = nullptr, AudioState audioState = nullptr)
         : audioState_(audioState) {
-        static_assert(std::is_base_of_v<Plugin, T>, "a plugin struct derives from Effect");
-        describe(T::info);
-        kind_ = std::is_base_of_v<Instrument, T>   ? PluginKind::Instrument
-                : std::is_base_of_v<NoteEffect, T> ? PluginKind::NoteEffect
-                                                   : PluginKind::Effect;
-        // One instance, made to watch its parameters declare themselves.
+        static_assert(std::is_base_of_v<Plugin, T> || std::is_base_of_v<Module, T>,
+                      "a script's struct derives from Effect, Instrument or Module");
+        about_.kind = std::is_base_of_v<Module, T>       ? PluginKind::Module
+                      : std::is_base_of_v<Instrument, T> ? PluginKind::Instrument
+                      : std::is_base_of_v<NoteEffect, T> ? PluginKind::NoteEffect
+                                                         : PluginKind::Effect;
+        about_.info = native::model(T::info);
+        // One instance, made to watch its members declare themselves.
         native::Collector collector;
         auto probe = collectMembers<T>(collector);
-        params_ = std::move(collector.models);
-        files_ = std::move(collector.fileModels);
-        sources_ = std::move(collector.sourceModels);
+        about_.params = std::move(collector.models);
+        about_.files = std::move(collector.fileModels);
+        about_.sources = std::move(collector.sourceModels);
+        about_.ports = std::move(collector.portModels);
         const NamedMembers named = names ? names(*probe) : NamedMembers{};
-        native::bindMembers(*probe, named, collector.params, params_);
-        native::bindMembers(*probe, named, collector.files, files_);
-        native::bindMembers(*probe, named, collector.sources, sources_);
-        shared_ = native::sharedMembers(probe.get(), collector);
+        native::bindMembers(*probe, named, collector.params, about_.params);
+        native::bindMembers(*probe, named, collector.files, about_.files);
+        native::bindMembers(*probe, named, collector.sources, about_.sources);
+        native::bindMembers(*probe, named, collector.ports, about_.ports);
+        about_.shared = native::sharedMembers(probe.get(), collector);
         if constexpr (requires(T& t, Patches& p) { t.factoryPatches(p); }) {
-            native::FactoryCollector builder(params_, collector.params, factoryPatches_);
+            native::FactoryCollector builder(about_.params, collector.params,
+                                             about_.factoryPatches);
             builder.fileMembers = collector.files;
-            builder.fileModels = files_;
+            builder.fileModels = about_.files;
             Patches patches(builder);
             probe->factoryPatches(patches);
         }
+        if (about_.kind == PluginKind::Module) {
+            if (about_.params.size() > 256)
+                error_ = "script.module.param_limit: a module has at most 256 parameters";
+            else if (collector.inputs > 32 || collector.outputs > 32)
+                error_ = "script.module.port_limit: a module has at most 32 inputs and 32 outputs";
+        }
+        if (valid()) hooks_ = native::hooks<T>();
     }
 
-    const InfoModel& info() const override { return info_; }
-    PluginKind kind() const override { return kind_; }
-    const std::vector<ParamModel>& params() const override { return params_; }
-    const std::vector<FileModel>& files() const override { return files_; }
-    const std::vector<SourceModel>& sources() const override { return sources_; }
-    const std::vector<FactoryPatchModel>& factoryPatches() const override {
-        return factoryPatches_;
-    }
-    const std::vector<SharedModel>& shared() const override { return shared_; }
+    // A module past its limits can be read, but not made or run: create()
+    // and every hook are null.
+    bool valid() const { return error_.empty(); }
+    const std::string& error() const { return error_; }
 
-    void* create() const override { return new T(); }
+    void* create() const override { return valid() ? new T() : nullptr; }
     void destroy(void* self) const override { delete static_cast<T*>(self); }
     void copy(void* dst, const void* src) const override {
         *static_cast<T*>(dst) = *static_cast<const T*>(src);
@@ -332,110 +428,21 @@ class NativeCode final : public Code {
     // a reset stays complete as their authors add members).
     void copyAudioState(void* dst, const void* src) const override {
         if (!audioState_) return copy(dst, src);
-        static_assert(sizeof(Effect) == sizeof(Plugin) && sizeof(Instrument) == sizeof(Plugin) &&
-                          sizeof(NoteEffect) == sizeof(Plugin),
-                      "the runtime bases hold only Plugin's record");
-        T& to = *static_cast<T*>(dst);
-        const T& from = *static_cast<const T*>(src);
-        static_cast<Plugin&>(to) = static_cast<const Plugin&>(from);
-        audioState_(to, from);
-    }
-
-    Hook prepare() const override {
-        if constexpr (requires(T& t) { t.prepare(); })
-            return [](void*, void* self) { static_cast<T*>(self)->prepare(); };
-        return nullptr;
-    }
-    Hook update() const override {
-        if constexpr (requires(T& t) { t.update(); })
-            return [](void*, void* self) { static_cast<T*>(self)->update(); };
-        return nullptr;
-    }
-    ProcessHook process() const override {
-        if constexpr (requires(T& t, Block& b) { t.process(b); })
-            return [](void*, void* self, void* block) {
-                static_cast<T*>(self)->process(*static_cast<Block*>(block));
-            };
-        return nullptr;
-    }
-    VoiceHook startVoice() const override {
-        if constexpr (requires(T& t) { t.startVoice(0); })
-            return [](void*, void* self, std::int64_t v) {
-                static_cast<T*>(self)->startVoice(static_cast<int>(v));
-            };
-        return nullptr;
-    }
-    StartHook startVoiceRetrigger() const override {
-        if constexpr (requires(T& t) { t.startVoice(0, true); })
-            return [](void*, void* self, std::int64_t v, std::int64_t retrigger) {
-                static_cast<T*>(self)->startVoice(static_cast<int>(v), retrigger != 0);
-            };
-        return nullptr;
-    }
-    VoiceHook releaseVoice() const override {
-        if constexpr (requires(T& t) { t.releaseVoice(0); })
-            return [](void*, void* self, std::int64_t v) {
-                static_cast<T*>(self)->releaseVoice(static_cast<int>(v));
-            };
-        return nullptr;
-    }
-    VoiceHook stopVoice() const override {
-        if constexpr (requires(T& t) { t.stopVoice(0); })
-            return [](void*, void* self, std::int64_t v) {
-                static_cast<T*>(self)->stopVoice(static_cast<int>(v));
-            };
-        return nullptr;
-    }
-    UiHook editor() const override {
-        if constexpr (requires(T& t, Editor& e) { t.editor(e); })
-            return [](void*, void* self, void* e) {
-                static_cast<T*>(self)->editor(*static_cast<Editor*>(e));
-            };
-        return nullptr;
-    }
-    UiHook draw() const override {
-        if constexpr (requires(T& t, Canvas& g) { t.draw(g); })
-            return [](void*, void* self, void* g) {
-                static_cast<T*>(self)->draw(*static_cast<Canvas*>(g));
-            };
-        return nullptr;
-    }
-    UiHook pointer() const override {
-        if constexpr (requires(T& t, Pointer& p) { t.pointer(p); })
-            return [](void*, void* self, void* p) {
-                static_cast<T*>(self)->pointer(*static_cast<Pointer*>(p));
-            };
-        return nullptr;
+        if constexpr (std::is_base_of_v<Plugin, T>) {
+            static_assert(sizeof(Effect) == sizeof(Plugin) &&
+                              sizeof(Instrument) == sizeof(Plugin) &&
+                              sizeof(NoteEffect) == sizeof(Plugin),
+                          "the runtime bases hold only Plugin's record");
+            T& to = *static_cast<T*>(dst);
+            const T& from = *static_cast<const T*>(src);
+            static_cast<Plugin&>(to) = static_cast<const Plugin&>(from);
+            audioState_(to, from);
+        }
     }
 
   private:
-    void describe(const Info& i) {
-        info_.name = i.name;
-        info_.id = i.id;
-        info_.vendor = i.vendor;
-        info_.version = i.version;
-        info_.description = i.description;
-        info_.url = i.url;
-        for (const char* f : i.features)
-            if (f && *f) info_.features.emplace_back(f);
-        for (int w : i.channels)
-            if (w > 0) info_.channels.push_back(w);
-        info_.sidechain = i.sidechain;
-        for (const char* o : i.outputs)
-            if (o && *o) info_.outputs.emplace_back(o);
-        info_.voices = i.voices;
-        info_.latency = i.latency;
-        info_.tail = i.tail;
-    }
-
     AudioState audioState_ = nullptr;
-    InfoModel info_;
-    PluginKind kind_ = PluginKind::Effect;
-    std::vector<ParamModel> params_;
-    std::vector<FileModel> files_;
-    std::vector<SourceModel> sources_;
-    std::vector<FactoryPatchModel> factoryPatches_;
-    std::vector<SharedModel> shared_;
+    std::string error_;
 };
 
 }  // namespace supple::script::detail

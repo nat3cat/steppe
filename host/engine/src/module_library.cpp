@@ -30,14 +30,8 @@ CompiledModule compileModule(std::string_view source, rack::Origin origin, const
             "process(int frames) (module.get com.suppleaudio.rack.vca shows one)";
         return out;
     }
-    auto code = scriptc::moduleCode(std::move(r.program));
-    if (!code) {
-        out.diagnostics.push_back(
-            {"error", "rack.module", "the module could not be built", "", 0, 0});
-        return out;
-    }
-    auto type =
-        rack::ModuleType::fromCode(std::move(code), origin, std::string(source), path.string());
+    auto type = rack::ModuleType::fromCode(std::move(r.program), origin, std::string(source),
+                                           path.string());
     if (const std::string problems = type->problems(); !problems.empty()) {
         out.diagnostics.push_back({"error", "rack.description", problems,
                                    "fix the ModuleInfo, the keys or the counts it names", 0, 0});

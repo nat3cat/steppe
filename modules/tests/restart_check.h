@@ -33,8 +33,7 @@ struct SongClock final : Clock {
 };
 
 // False when the module has no output to compare (nothing is checked).
-inline bool replaysAfterRestart(std::shared_ptr<const script::detail::ModuleCode> code,
-                                Origin origin) {
+inline bool replaysAfterRestart(std::shared_ptr<const script::detail::Code> code, Origin origin) {
     const auto type = ModuleType::fromCode(std::move(code), origin);
     REQUIRE(type);
     Instance::Setup setup;

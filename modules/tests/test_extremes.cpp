@@ -22,7 +22,7 @@ namespace sd = supple::script::detail;
 using supple::rack::test::ModuleHarness;
 constexpr int kWidth = ModuleHarness::kChannels;
 
-void patch(ModuleHarness& h, const sd::ModuleCode& code, int setting) {
+void patch(ModuleHarness& h, const sd::Code& code, int setting) {
     h.startAt(-31);
     ModuleHarness::Transport t;
     t.playing = true;
@@ -52,7 +52,7 @@ void patch(ModuleHarness& h, const sd::ModuleCode& code, int setting) {
             });
 }
 
-void check(const ModuleHarness& h, const sd::ModuleCode& code) {
+void check(const ModuleHarness& h, const sd::Code& code) {
     CHECK(h.status().budgetExceeded.load() == 0);
     CHECK(h.status().outOfRange.load() == 0);
     for (const auto& p : code.ports()) {
@@ -74,11 +74,11 @@ TEST_CASE("stock modules take full-width patches at extreme rates and settings")
     const bool full = env && std::string_view(env) == "1";
     for (const auto* m : supple::rack::stockModules()) {
         CAPTURE(m->name);
-        std::shared_ptr<const sd::ModuleCode> jit;
+        std::shared_ptr<const sd::Code> jit;
         if (full) {
             const auto result = supple::scriptc::compile(m->source, {});
             REQUIRE_MESSAGE(result.program, supple::scriptc::toText(result.diagnostics));
-            jit = supple::scriptc::moduleCode(result.program);
+            jit = result.program;
             REQUIRE(jit);
         }
         for (double rate : {8000.0, 384000.0}) {
