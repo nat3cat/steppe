@@ -1554,3 +1554,26 @@ TEST_CASE("simultaneous plugin browsers preserve each other's favourite toggles"
     first.close();
     second.close();
 }
+
+TEST_CASE("plugin browser: a favourites file it cannot read is kept as a copy, and it says so") {
+    Fixture f;
+    if (!f.ok || !f.stockPlugins()) return;
+    const auto file = gui::Favourites::defaultFile(gui::test::slug());
+    std::filesystem::create_directories(file.parent_path());
+    std::ofstream(file) << "{\"favourites\": [";
+    gui::PluginBrowser browser(*f.commands, *f.root, file);
+    browser.open([](const std::string&) {});
+    f.root->frame(false);
+    f.root->focus(f.root->find("browser.search"));
+    f.root->text("Hickory");
+    f.root->frame(false);
+    REQUIRE(f.root->click("browser.fav"));
+    const auto* status = dynamic_cast<ui::Label*>(f.root->find("browser.status"));
+    REQUIRE(status);
+    auto copy = file;
+    copy += ".bak";
+    CHECK(status->text().find("kept as " + copy.filename().string()) != std::string::npos);
+    CHECK(std::filesystem::exists(copy));
+    CHECK(gui::Favourites::load(file)->has(f.pluginId("Hickory")));
+    browser.close();
+}

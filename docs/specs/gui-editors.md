@@ -36,8 +36,8 @@ launcher clip and on the timeline in an item.
 
 - **The browser asks no questions.** From a strip's "+" it adds to that strip,
   from the action to every selected track. Both browsers read the favourites file
-  before they change it, so two open at once keep each other's changes, and a
-  file that cannot be read is not overwritten.
+  before they change it, so two open at once keep each other's changes. A file that
+  cannot be read is kept as a copy, and the browser says so.
 - **When an effect holds another plug-in** (a replacement, an undo), what belonged to
   the old one ends: parameter drags, typed values, menus and preset prompts. The wet
   level is the effect's, so its drag goes on. Ranges and names are read again, even

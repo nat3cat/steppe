@@ -99,6 +99,11 @@ class PluginBrowser {
         bool favourite;
     };
     std::unique_ptr<ui::Node> buildPage();
+    void addFilters(ui::Node& page);
+    void addFooter(ui::Node& page);
+    void paintRow(ui::Canvas& c, std::size_t row, const ui::Rect& r) const;
+    void dragRow(std::size_t row, ui::DragPhase phase, ui::Point at);
+    void toggleFavourite();
     void sortAndFilter();
     void activate(std::size_t row);
     void runScan();

@@ -126,7 +126,33 @@ std::unique_ptr<ui::Node> PluginBrowser::buildPage() {
     search_ = &page->emplace<ui::TextField>(id("search"), "", "Search plugins…");
     search_->search = true;
     search_->layout.height = ui::SizeRule::fixed(32);
-    auto& filters = page->emplace<ui::CommandRow>(id("filters"));
+    addFilters(*page);
+    list_ = &page->emplace<ui::List>(id("results"));
+    list_->rowHeight = embedded_ ? 38 : 43;
+    list_->paintRow = [this](ui::Canvas& c, std::size_t i, const ui::Rect& r, bool) {
+        if (i < rows_.size()) paintRow(c, i, r);
+    };
+    search_->onChange = [this](const std::string&) { sortAndFilter(); };
+    search_->onSubmit = [this](const std::string&) { activateChosen(); };
+    search_->onOtherKey = [this](const ui::KeyEvent& e) { return list_->onKey(e); };
+    list_->onActivate = [this](std::size_t row) { activate(row); };
+    list_->onSelect = [this](std::size_t) { updateDetail(); };
+    if (onDrag)
+        list_->onDrag = [this](std::size_t row, ui::DragPhase phase, ui::Point at) {
+            dragRow(row, phase, at);
+        };
+    addFooter(*page);
+    detailLabel_ =
+        &page->emplace<ui::Label>(id("detail"), "", ui::Font::Mono, "caption", "ink-quiet");
+    detailLabel_->layout.width = ui::SizeRule::fraction();
+    if (embedded_) detailLabel_->layout.height = ui::SizeRule::fixed(16);
+    refresh();
+    return page;
+}
+
+void PluginBrowser::addFilters(ui::Node& page) {
+    auto id = [this](const char* name) { return prefix_ + "." + name; };
+    auto& filters = page.emplace<ui::CommandRow>(id("filters"));
     filters.layout.gap = 3;
     auto filter = [&](const char* key, Filter group, ui::Icon icon, const char* name) {
         auto& button = filters.emplace<ui::TabButton>(
@@ -152,83 +178,11 @@ std::unique_ptr<ui::Node> PluginBrowser::buildPage() {
     count_ = &filters.emplace<ui::Label>(id("count"), "", ui::Font::Mono, "caption", "ink-quiet");
     count_->layout.minWidth = 24;
     count_->align = ui::kRight | ui::kMiddle;
-    list_ = &page->emplace<ui::List>(id("results"));
-    list_->rowHeight = embedded_ ? 38 : 43;
-    list_->paintRow = [this](ui::Canvas& c, std::size_t i, const ui::Rect& r, bool) {
-        if (i >= rows_.size()) return;
-        const ui::Theme& t = c.theme();
-        const RowText text = rowText(i);
-        const auto& entry = *rows_[i].entry;
-        const auto& kind = entry.kind;
-        const bool time =
-            kind == "reverb" || kind == "delay" || kind == "chorus" || kind == "phaser";
-        const bool level = kind == "compressor" || kind == "limiter" || kind == "gate";
-        const bool synth = entry.instrument || kind == "sampler" || kind == "drum machine";
-        const auto symbol = entry.shadowed           ? ui::Icon::Warning
-                            : rows_[i].favourite     ? ui::Icon::Favorite
-                            : kind == "drum machine" ? ui::Icon::Launcher
-                            : kind == "sampler"      ? ui::Icon::Audio
-                            : synth                  ? ui::Icon::Piano
-                            : time                   ? ui::Icon::Clock
-                            : level                  ? ui::Icon::Mixer
-                            : kind == "eq"           ? ui::Icon::Automation
-                            : kind == "analyzer"     ? ui::Icon::Audio
-                                                     : ui::Icon::Effects;
-        const auto tint = t.color(entry.shadowed       ? "meter-clip"
-                                  : rows_[i].favourite ? "solo"
-                                  : synth              ? "track-violet"
-                                  : time               ? "track-blue"
-                                  : level              ? "track-orange"
-                                                       : "track-teal");
-        const ui::Rect tile{r.x + 8, r.y + (r.h - 26) / 2, 26, 26};
-        c.fillRound(tile, t.radius("s"), tint.withAlpha(.12f));
-        ui::drawIcon(c, symbol, tile, tint, 17);
-        // Keep the vendor and identifier out of the name's text box, even
-        // for a long third-party name or a narrow embedded browser.
-        const auto suffix = text.format.empty() ? text.vendor : text.vendor + " · " + text.format;
-        const float available = std::max(0.f, r.w - 52);
-        const float tag =
-            std::min(available * 0.4f, c.textWidth(suffix, ui::Font::Ui, t.type("caption")) + 14);
-        const bool secondary = !kind.empty() || !embedded_;
-        c.text({r.x + 42, r.y + (secondary ? 2 : 0), std::max(0.f, available - tag - 7),
-                secondary ? r.h * 0.49f : r.h},
-               entry.name, ui::Font::UiBold, t.type("small"),
-               t.color(entry.shadowed ? "ink-quiet" : "ink"));
-        if (secondary) {
-            const std::string description =
-                embedded_ ? kind : (kind.empty() ? text.id : kind + "  ·  " + text.id);
-            c.text(
-                {r.x + 42, r.y + r.h * 0.48f, available - (embedded_ ? tag + 4 : 0), r.h * 0.45f},
-                description, ui::Font::Ui, t.type("caption"), t.color("ink-quiet"));
-        }
-        if (!suffix.empty()) {
-            const ui::Rect badge{r.right() - tag - 8, r.y + (embedded_ ? (r.h - 18) / 2 : 4), tag,
-                                 18};
-            c.fillRound(badge, t.radius("s"), t.color("ground").withAlpha(.66f));
-            c.text({badge.x + 5, badge.y, badge.w - 10, badge.h}, suffix, ui::Font::Ui,
-                   t.type("caption"), t.color(entry.shadowed ? "meter-clip" : "ink-quiet"),
-                   ui::kCenter | ui::kMiddle);
-        }
-    };
-    search_->onChange = [this](const std::string&) { sortAndFilter(); };
-    search_->onSubmit = [this](const std::string&) { activateChosen(); };
-    search_->onOtherKey = [this](const ui::KeyEvent& e) { return list_->onKey(e); };
-    list_->onActivate = [this](std::size_t row) { activate(row); };
-    list_->onSelect = [this](std::size_t) { updateDetail(); };
-    if (onDrag)
-        list_->onDrag = [this](std::size_t row, ui::DragPhase phase, ui::Point at) {
-            // The plugin is the one the drag began on, whatever the rows
-            // have become since (a search, a rescan).
-            if (phase == ui::DragPhase::Begin) {
-                if (row >= rows_.size()) return;
-                dragged_ = {rows_[row].entry->id, rows_[row].entry->name};
-            }
-            if (dragged_.first.empty()) return;
-            const auto [plugin, name] = dragged_;
-            if (phase == ui::DragPhase::End || phase == ui::DragPhase::Cancel) dragged_ = {};
-            if (auto drag = onDrag) drag(plugin, name, phase, at);
-        };
-    auto& footer = page->emplace<ui::Node>(id("footer"));
+}
+
+void PluginBrowser::addFooter(ui::Node& page) {
+    auto id = [this](const char* name) { return prefix_ + "." + name; };
+    auto& footer = page.emplace<ui::Node>(id("footer"));
     footer.layout.dir = ui::Layout::Dir::Row;
     footer.layout.height = ui::SizeRule::fixed(28);
     footer.layout.gap = 6;
@@ -237,20 +191,8 @@ std::unique_ptr<ui::Node> PluginBrowser::buildPage() {
         runScan();
         root_.damageAll();
     });
-    auto& favourite = footer.emplace<ui::Button>(id("fav"), "Favourite", [this] {
-        const auto row = list_->selected();
-        if (!row || *row >= rows_.size()) return;
-        const std::string plugin = rows_[*row].entry->id;
-        // Another open browser may have saved since this one was opened.
-        favourites_ = Favourites::load(favouritesFile_).value;  // another browser's change
-        const bool now = favourites_.toggle(plugin);
-        if (auto saved = favourites_.save(favouritesFile_); !saved)
-            setStatus("favourites: " + saved.error().message);
-        else
-            setStatus(now ? "Added to favourites" : "Removed from favourites");
-        sortAndFilter();
-        root_.damageAll();
-    });
+    auto& favourite =
+        footer.emplace<ui::Button>(id("fav"), "Favourite", [this] { toggleFavourite(); });
     // The secondary buttons are quiet (§7); in a panel they are symbols and Add is at the right.
     rescan.icon = ui::Icon::Refresh;
     favourite.icon = ui::Icon::Favorite;
@@ -264,7 +206,7 @@ std::unique_ptr<ui::Node> PluginBrowser::buildPage() {
     if (embedded_) {
         footer.emplace<ui::Node>(id("footer.rest")).layout.width = ui::SizeRule::fraction();
         // The status has a line of its own: the footer is three buttons wide.
-        status_ = &page->emplace<ui::Label>(id("status"), "", ui::Font::Ui, "caption", "ink-quiet");
+        status_ = &page.emplace<ui::Label>(id("status"), "", ui::Font::Ui, "caption", "ink-quiet");
         status_->layout.height = ui::SizeRule::fixed(16);
     } else {
         status_ =
@@ -276,12 +218,93 @@ std::unique_ptr<ui::Node> PluginBrowser::buildPage() {
     add_->icon = ui::Icon::Plus;
     add_->primary = true;
     if (!embedded_) add_->layout.width = ui::SizeRule::fixed(92);
-    detailLabel_ =
-        &page->emplace<ui::Label>(id("detail"), "", ui::Font::Mono, "caption", "ink-quiet");
-    detailLabel_->layout.width = ui::SizeRule::fraction();
-    if (embedded_) detailLabel_->layout.height = ui::SizeRule::fixed(16);
-    refresh();
-    return page;
+}
+
+void PluginBrowser::toggleFavourite() {
+    const auto row = list_->selected();
+    if (!row || *row >= rows_.size()) return;
+    const std::string plugin = rows_[*row].entry->id;
+    // Another open browser may have saved since this one was opened.
+    const auto stored = Favourites::load(favouritesFile_);
+    if (!stored && stored.copy.empty())  // saving would lose what it holds
+        return setStatus("favourites: " + stored.error().message);
+    favourites_ = stored.value;
+    const bool now = favourites_.toggle(plugin);
+    if (auto saved = favourites_.save(favouritesFile_); !saved)
+        setStatus("favourites: " + saved.error().message);
+    else
+        setStatus((now ? "Added to favourites" : "Removed from favourites") +
+                  (stored ? std::string()
+                          : ". The old list could not be read: it is kept as " +
+                                stored.copy.filename().string()));
+    sortAndFilter();
+    root_.damageAll();
+}
+
+void PluginBrowser::dragRow(std::size_t row, ui::DragPhase phase, ui::Point at) {
+    // The plugin is the one the drag began on, whatever the rows
+    // have become since (a search, a rescan).
+    if (phase == ui::DragPhase::Begin) {
+        if (row >= rows_.size()) return;
+        dragged_ = {rows_[row].entry->id, rows_[row].entry->name};
+    }
+    if (dragged_.first.empty()) return;
+    const auto [plugin, name] = dragged_;
+    if (phase == ui::DragPhase::End || phase == ui::DragPhase::Cancel) dragged_ = {};
+    if (auto drag = onDrag) drag(plugin, name, phase, at);
+}
+
+void PluginBrowser::paintRow(ui::Canvas& c, std::size_t i, const ui::Rect& r) const {
+    const ui::Theme& t = c.theme();
+    const RowText text = rowText(i);
+    const auto& entry = *rows_[i].entry;
+    const auto& kind = entry.kind;
+    const bool time = kind == "reverb" || kind == "delay" || kind == "chorus" || kind == "phaser";
+    const bool level = kind == "compressor" || kind == "limiter" || kind == "gate";
+    const bool synth = entry.instrument || kind == "sampler" || kind == "drum machine";
+    const auto symbol = entry.shadowed           ? ui::Icon::Warning
+                        : rows_[i].favourite     ? ui::Icon::Favorite
+                        : kind == "drum machine" ? ui::Icon::Launcher
+                        : kind == "sampler"      ? ui::Icon::Audio
+                        : synth                  ? ui::Icon::Piano
+                        : time                   ? ui::Icon::Clock
+                        : level                  ? ui::Icon::Mixer
+                        : kind == "eq"           ? ui::Icon::Automation
+                        : kind == "analyzer"     ? ui::Icon::Audio
+                                                 : ui::Icon::Effects;
+    const auto tint = t.color(entry.shadowed       ? "meter-clip"
+                              : rows_[i].favourite ? "solo"
+                              : synth              ? "track-violet"
+                              : time               ? "track-blue"
+                              : level              ? "track-orange"
+                                                   : "track-teal");
+    const ui::Rect tile{r.x + 8, r.y + (r.h - 26) / 2, 26, 26};
+    c.fillRound(tile, t.radius("s"), tint.withAlpha(.12f));
+    ui::drawIcon(c, symbol, tile, tint, 17);
+    // Keep the vendor and identifier out of the name's text box, even
+    // for a long third-party name or a narrow embedded browser.
+    const auto suffix = text.format.empty() ? text.vendor : text.vendor + " · " + text.format;
+    const float available = std::max(0.f, r.w - 52);
+    const float tag =
+        std::min(available * 0.4f, c.textWidth(suffix, ui::Font::Ui, t.type("caption")) + 14);
+    const bool secondary = !kind.empty() || !embedded_;
+    c.text({r.x + 42, r.y + (secondary ? 2 : 0), std::max(0.f, available - tag - 7),
+            secondary ? r.h * 0.49f : r.h},
+           entry.name, ui::Font::UiBold, t.type("small"),
+           t.color(entry.shadowed ? "ink-quiet" : "ink"));
+    if (secondary) {
+        const std::string description =
+            embedded_ ? kind : (kind.empty() ? text.id : kind + "  ·  " + text.id);
+        c.text({r.x + 42, r.y + r.h * 0.48f, available - (embedded_ ? tag + 4 : 0), r.h * 0.45f},
+               description, ui::Font::Ui, t.type("caption"), t.color("ink-quiet"));
+    }
+    if (!suffix.empty()) {
+        const ui::Rect badge{r.right() - tag - 8, r.y + (embedded_ ? (r.h - 18) / 2 : 4), tag, 18};
+        c.fillRound(badge, t.radius("s"), t.color("ground").withAlpha(.66f));
+        c.text({badge.x + 5, badge.y, badge.w - 10, badge.h}, suffix, ui::Font::Ui,
+               t.type("caption"), t.color(entry.shadowed ? "meter-clip" : "ink-quiet"),
+               ui::kCenter | ui::kMiddle);
+    }
 }
 
 std::unique_ptr<ui::Node> PluginBrowser::buildEmbedded(
@@ -315,8 +338,6 @@ PluginBrowser::RowText PluginBrowser::rowText(std::size_t row) const {
     return text;
 }
 
-// The selected plugin's own file: a shadowed copy is the one a `fx.add` would
-// not use, which is why it is called out.
 void PluginBrowser::activateChosen() {
     if (const auto row = list_->selected())
         activate(*row);
@@ -324,6 +345,8 @@ void PluginBrowser::activateChosen() {
         activate(0);
 }
 
+// The selected plugin's own file: a shadowed copy is the one a `fx.add` would
+// not use, which is why it is called out.
 void PluginBrowser::updateDetail() {
     // In the panel Add waits for a chosen row.
     const auto chosen = list_ ? list_->selected() : std::nullopt;
