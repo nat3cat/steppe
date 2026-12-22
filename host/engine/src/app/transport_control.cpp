@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include "supple/engine/transport_control.h"
+#include <cmath>
+#include <utility>
+#include "app/record_targets.h"
+#include "recording.h"
+#include "supple/model/numeric.h"
+
+namespace supple::engine {
+namespace {
+
+Result<RecordedPunch> punchFrames(const TransportRange& punch, double rate) {
+    const long double start =
+        static_cast<long double>(punch.start) * static_cast<long double>(rate);
+    const long double end = static_cast<long double>(punch.end) * static_cast<long double>(rate);
+    if (!std::isfinite(start) || !std::isfinite(end) || start < 0 || end < 0 ||
+        start >= static_cast<long double>(detail::kRecordingClockLimit) + .5L ||
+        end >= static_cast<long double>(detail::kRecordingClockLimit) + .5L)
+        return Error("record.punch", "the punch is outside the recording clock range", "/punch",
+                     "clear the punch or use a nonnegative range within 2^48 recording frames");
+    RecordedPunch frames{punch.enabled, static_cast<std::int64_t>(std::llround(start)),
+                         static_cast<std::int64_t>(std::llround(end))};
+    SUPPLE_TRY(detail::validateRecordingPunch(frames));
+    return frames;
+}
+
+json::Value failureEvent(const RecordingError& failure) {
+    const Error& error = failure.error;
+    return json::Value::object(
+        {{"track", failure.track.str()},
+         {"file", failure.file.string()},
+         {"error", error.toString()},
+         {"code", error.code},
+         {"message", error.message},
+         {"path", error.path.empty() ? "/recording/" + failure.track.str() : error.path},
+         {"hint",
+          error.hint.empty()
+              ? "save the retained audio; check free space and storage before recording again"
+              : error.hint}});
+}
+}  // namespace
+
+TransportControl::TransportControl(const AppEnv& env, AutomationWriter& automation, Client& client)
+    : env_(env), automation_(automation), client_(client) {}
+
+// --- following the app ---------------------------------------------------------------------
+
+Status TransportControl::engineStarted(Engine& engine, const model::Session& atRate) {
+    for (const auto& range : {loop_, punch_})
+        if (range.end > range.start)
+            SUPPLE_TRY(model::checkedSeconds(atRate, range.end, "/end_seconds"));
+    engine_ = &engine;
+    playStart_ = 0;
+    if (loop_.enabled || loop_.end > loop_.start)
+        engine.setLoop(loop_.start, loop_.end, loop_.enabled);
+    engine.setMetronome(metronome_.enabled, metronome_.volumeDb);
+    return okStatus();
+}
+
+void TransportControl::engineStopped(Result<std::vector<RecordedTake>> takes) {
+    engine_ = nullptr;
+    recordingFiles_.clear();
+    recordingMasters_ = false;
+    if (!takes) return;
+    if (auto committed = client_.commitRecording(*takes); !committed) {
+        const Error& error = committed.error();
+        env_.emit("record.error", json::Value::object({{"code", error.code},
+                                                       {"message", error.message},
+                                                       {"path", error.path},
+                                                       {"hint", error.hint}}));
+    }
+}
+
+void TransportControl::projectReplaced() {
+    loop_ = punch_ = {};
+    playStart_ = 0;
+    failuresReported_.clear();
+}
+
+void TransportControl::headChanged() {
+    const model::Session& head = client_.head();
+    const auto envelope = model::activePlayrateEnvelope(head);
+    if (!envelope) {
+        playrateCurve_.reset();
+        return;
+    }
+    playrateCurve_ = PlayrateCurve{*envelope, head.envelopes.find(*envelope)->timebase,
+                                   model::effectivePoints(head, *envelope)};
+}
+
+void TransportControl::service() {
+    if (!engine_) return;
+    for (const RecordingError& failure : engine_->takeRecordingErrors()) reportFailure(failure);
+}
+
+void TransportControl::reportFailure(const RecordingError& failure) {
+    if (failuresReported_.insert(failure.file).second)
+        env_.emit("record.error", failureEvent(failure));
+}
+
+// --- the transport -------------------------------------------------------------------------
+
+Status TransportControl::requireEngine() const {
+    if (engine_) return okStatus();
+    return Error("engine.stopped", "the real-time engine is not running", {}, "engine.start first");
+}
+
+Result<TransportInfo> TransportControl::play() {
+    SUPPLE_TRY(requireEngine());
+    // Already playing: the write pass and the point stop() returns to stay.
+    if (!engine_->playRequested()) {
+        SUPPLE_TRY(engine_->preparePlay());
+        playStart_ = engine_->transport().seconds;
+        automation_.beginPass(playStart_);
+        startPlaying(metronome_.countInPlayback ? metronome_.countInBars : 0);
+    }
+    return settled();
+}
+
+Result<TransportInfo> TransportControl::pause() { return halt(false); }
+Result<TransportInfo> TransportControl::stop() { return halt(true); }
+
+Result<TransportInfo> TransportControl::halt(bool rewind) {
+    SUPPLE_TRY(requireEngine());
+    const TransportState before = engine_->transport();
+    engine_->pause();
+    // A position that cannot be restored is reported once the take and the automation pass are
+    // safe.
+    const Status moved = rewind ? engine_->prepareSeek(playStart_) : okStatus();
+    std::optional<std::vector<RecordedInfo>> recorded;
+    if (engine_->recording()) {
+        auto ended = endRecording();
+        if (!ended) return std::move(ended).error();
+        recorded = std::move(*ended);
+    }
+    if (before.playing) SUPPLE_TRY(automation_.finishPass(before.seconds));
+    if (automation_.updateHolds()) client_.reloadPlan();  // the pass is over: its curves play
+    if (!moved) return moved.error();
+    auto info = settled();
+    if (info) info->recorded = std::move(recorded);
+    return info;
+}
+
+Result<TransportInfo> TransportControl::seek(double seconds) {
+    SUPPLE_TRY(requireEngine());
+    SUPPLE_TRY(engine_->prepareSeek(seconds));
+    if (!engine_->transport().playing) playStart_ = seconds;
+    return settled();
+}
+
+Result<TransportInfo> TransportControl::settled() {
+    SUPPLE_TRY(engine_->awaitTransport());
+    return state();
+}
+
+Result<TransportInfo> TransportControl::state() {
+    SUPPLE_TRY(requireEngine());
+    engine_->service();
+    const TransportState now = engine_->transport();
+    TransportInfo info;
+    info.playing = now.playing;
+    info.recording = engine_->recording();
+    info.countingIn = now.countingIn;
+    info.seconds = now.seconds;
+    info.beat = client_.view().timeMap->beatAt(now.seconds);
+    info.sample = now.sample;
+    info.loop = loop_;
+    info.punch = punch_;
+    return info;
+}
+
+void TransportControl::startPlaying(int countInBars) {
+    if (countInBars <= 0) {
+        engine_->play();
+        return;
+    }
+    // Whole bars of the meter at the start position, at its tempo.
+    const model::Session session = client_.view();
+    const time::TimeMap& tm = *session.timeMap;
+    const double beat = tm.beatAt(engine_->transport().seconds);
+    const time::MeterChange meter = tm.meterAt(tm.barBeat(beat).bar);
+    const PlayrateState rate = playrate();
+    const double beatSeconds = 4.0 / static_cast<double>(meter.denominator) * 60.0 /
+                               (tm.bpmAt(beat) * rate.envelopeValue.value_or(rate.requestedRate));
+    const auto beatFrames =
+        static_cast<std::int64_t>(std::llround(beatSeconds * engine_->config().sampleRate));
+    engine_->playCountIn(beatFrames * meter.numerator * countInBars, beatFrames, meter.numerator);
+}
+
+// --- recording -----------------------------------------------------------------------------
+
+Result<TransportInfo> TransportControl::record() {
+    SUPPLE_TRY(requireEngine());
+    const model::Session session = client_.view();
+    SUPPLE_TRY(model::validateRecordingPlayrate(session));
+    auto targets = recordTargets(session, client_.recordDir(), engine_->midiPorts());
+    if (!targets) return std::move(targets).error();
+    const auto punch = punchFrames(punch_, engine_->config().sampleRate);
+    if (!punch) return punch.error();
+    std::vector<std::filesystem::path> files;
+    // A recording master's own items are silent where it records: in the punch range, else
+    // everywhere (ADR-0057). The plan changes before the recording starts.
+    std::vector<RecordingMaster> masters;
+    for (const RecordTarget& target : *targets) {
+        files.push_back(target.file);
+        if (target.output)
+            masters.push_back({target.track, !punch_.enabled, punch_.start, punch_.end});
+    }
+    if (!masters.empty()) {
+        engine_->setRecordingMasters(std::move(masters));
+        recordingMasters_ = true;
+        client_.reloadPlan();
+    }
+    if (Status started = engine_->startRecording(std::move(*targets), *punch); !started) {
+        if (std::exchange(recordingMasters_, false)) {
+            engine_->setRecordingMasters({});
+            client_.reloadPlan();
+        }
+        return started.error();
+    }
+    recordingFiles_ = std::move(files);
+    failuresReported_.clear();
+    playStart_ = engine_->transport().seconds;
+    startPlaying(metronome_.countInBars);
+    return settled();
+}
+
+Result<std::vector<RecordedInfo>> TransportControl::endRecording() {
+    auto takes = engine_->stopRecording();
+    if (!takes) return std::move(takes).error();  // record.busy: still recording
+    recordingFiles_.clear();
+    const bool masters = std::exchange(recordingMasters_, false);
+    if (masters) engine_->setRecordingMasters({});
+    const auto before = client_.head().version;
+    auto committed = client_.commitRecording(*takes);
+    // The masters' own items play everywhere again. A commit has reloaded the plan already.
+    if (masters && client_.head().version == before) client_.reloadPlan();
+    return committed;
+}
+
+// --- ranges, metronome, playrate -----------------------------------------------------------
+
+void TransportControl::setLoop(const TransportRange& loop) {
+    loop_ = loop;
+    if (engine_) engine_->setLoop(loop.start, loop.end, loop.enabled);
+}
+
+Status TransportControl::setPunch(const TransportRange& punch) {
+    if (engine_ && engine_->recording()) {
+        const auto frames = punchFrames(punch, engine_->config().sampleRate);
+        if (!frames) return frames.error();
+        SUPPLE_TRY(engine_->setRecordingPunch(*frames));
+    }
+    punch_ = punch;
+    return okStatus();
+}
+
+void TransportControl::setMetronome(const MetronomeSettings& metronome) {
+    metronome_ = metronome;
+    if (engine_) engine_->setMetronome(metronome.enabled, metronome.volumeDb);
+}
+
+PlayrateState TransportControl::playrate() const {
+    const model::Session& head = client_.head();
+    PlayrateState state;
+    state.requestedRate = head.project->playrate.rate;
+    state.preservePitch = head.project->playrate.preservePitch;
+    state.effectiveRate = engine_ ? engine_->effectivePlayrate() : 1.;
+    if (!playrateCurve_) return state;
+    state.envelope = playrateCurve_->envelope;
+    const double seconds = engine_ ? engine_->transport().seconds : playStart_;
+    const double pos =
+        playrateCurve_->timebase == model::Timebase::Time ? seconds : head.timeMap->beatAt(seconds);
+    state.envelopeValue = model::pointsValueAt(playrateCurve_->points, pos, state.requestedRate);
+    return state;
+}
+}  // namespace supple::engine

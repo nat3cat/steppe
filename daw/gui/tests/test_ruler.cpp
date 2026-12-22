@@ -80,9 +80,9 @@ struct RulerFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     }
     void sync() {
         view->show(app->head());
-        const auto loop = app->loop();
+        const auto loop = app->transport().loop();
         view->setLoopRange(loop.start, loop.end, loop.enabled);
-        const auto punch = app->punch();
+        const auto punch = app->transport().punch();
         view->setPunchRange(punch.start, punch.end, punch.enabled);
         root->frame(false);
     }
@@ -196,20 +196,20 @@ TEST_CASE("ruler: loop selection, seek, edges, body and cancellation are transpo
     const auto n = f.history();
     f.pointer(Pointer::Down, f.at(2.1));
     f.pointer(Pointer::Move, f.at(6.12));
-    CHECK(f.app->loop().end == 0);
+    CHECK(f.app->transport().loop().end == 0);
     f.pointer(Pointer::Up, f.at(6.12));
     f.sync();
-    CHECK_FALSE(f.app->loop().enabled);
-    CHECK(f.app->loop().start == doctest::Approx(1));
-    CHECK(f.app->loop().end == doctest::Approx(3));
+    CHECK_FALSE(f.app->transport().loop().enabled);
+    CHECK(f.app->transport().loop().start == doctest::Approx(1));
+    CHECK(f.app->transport().loop().end == doctest::Approx(3));
     CHECK(f.ran == std::vector<std::string>{"transport.loop"});
     f.drag(f.at(2), f.at(1));
-    CHECK(f.app->loop().start == doctest::Approx(0.5));
+    CHECK(f.app->transport().loop().start == doctest::Approx(0.5));
     f.drag(f.at(6), f.at(7));
-    CHECK(f.app->loop().end == doctest::Approx(3.5));
+    CHECK(f.app->transport().loop().end == doctest::Approx(3.5));
     f.drag(f.at(3), f.at(5));
-    CHECK(f.app->loop().start == doctest::Approx(1.5));
-    CHECK(f.app->loop().end == doctest::Approx(4.5));
+    CHECK(f.app->transport().loop().start == doctest::Approx(1.5));
+    CHECK(f.app->transport().loop().end == doctest::Approx(4.5));
     // The range's ends say they are dragged; its body and the punch row
     // (which has no range) keep the arrow.
     {
@@ -226,10 +226,10 @@ TEST_CASE("ruler: loop selection, seek, edges, body and cancellation are transpo
         CHECK(f.root->cursor() == ui::Cursor::ResizeHorizontal);
         f.pointer(Pointer::Cancel, f.at(10, 60));
         f.root->capture(nullptr);
-        CHECK(f.app->loop().end == doctest::Approx(4.5));
+        CHECK(f.app->transport().loop().end == doctest::Approx(4.5));
     }
     f.drag(f.at(9), f.at(11.13), ui::kShift);
-    CHECK(f.app->loop().end == doctest::Approx(5.565));
+    CHECK(f.app->transport().loop().end == doctest::Approx(5.565));
     f.click(f.at(12.13));
     auto t =
         requireValue(f.dispatcher->execute({"transport.get", json::Value::object(), kRulerUi}));
@@ -265,9 +265,9 @@ TEST_CASE("ruler: a range drawn to the lanes' edge scrolls on, and ends where th
     CHECK_FALSE(f.view->autoScrolling());
     // The range starts where it was pressed, at beat 2, and reaches the
     // pointer, past what the view showed at the press (snapped to the grid).
-    CHECK(f.app->loop().start == doctest::Approx(1));
-    CHECK(f.app->loop().end > shown);
-    CHECK(f.app->loop().end == doctest::Approx(under).epsilon(0.05));
+    CHECK(f.app->transport().loop().start == doctest::Approx(1));
+    CHECK(f.app->transport().loop().end > shown);
+    CHECK(f.app->transport().loop().end == doctest::Approx(under).epsilon(0.05));
 }
 
 TEST_CASE("ruler: a range keeps its first end when the view scrolls under the drag") {
@@ -280,8 +280,8 @@ TEST_CASE("ruler: a range keeps its first end when the view scrolls under the dr
     f.view->setViewport(on);
     f.pointer(Pointer::Up, to);
     f.sync();
-    CHECK(f.app->loop().start == doctest::Approx(1));
-    CHECK(f.app->loop().end == doctest::Approx(4));
+    CHECK(f.app->transport().loop().start == doctest::Approx(1));
+    CHECK(f.app->transport().loop().end == doctest::Approx(4));
     // One moved as a whole goes as far as the pointer went over the content.
     const ui::Point body = f.at(4), there = f.at(5);
     f.pointer(Pointer::Down, body);
@@ -290,8 +290,8 @@ TEST_CASE("ruler: a range keeps its first end when the view scrolls under the dr
     f.view->setViewport(on);
     f.pointer(Pointer::Up, there);
     f.sync();
-    CHECK(f.app->loop().start == doctest::Approx(2.5));
-    CHECK(f.app->loop().end == doctest::Approx(5.5));
+    CHECK(f.app->transport().loop().start == doctest::Approx(2.5));
+    CHECK(f.app->transport().loop().end == doctest::Approx(5.5));
 }
 
 TEST_CASE("ruler: enabled reversed selection, tiny drag and grid at different zooms") {
@@ -299,9 +299,9 @@ TEST_CASE("ruler: enabled reversed selection, tiny drag and grid at different zo
     f.loop(2, 4, true);
     const auto n = f.history();
     f.drag(f.at(12), f.at(8));
-    CHECK(f.app->loop().enabled);
-    CHECK(f.app->loop().start == doctest::Approx(4));
-    CHECK(f.app->loop().end == doctest::Approx(6));
+    CHECK(f.app->transport().loop().enabled);
+    CHECK(f.app->transport().loop().start == doctest::Approx(4));
+    CHECK(f.app->transport().loop().end == doctest::Approx(6));
     f.drag(f.at(15), f.at(15.1));  // both ends snap to the same point; no invalid command
     CHECK(f.errors.empty());
     f.loop(2, 4, false);
@@ -310,8 +310,8 @@ TEST_CASE("ruler: enabled reversed selection, tiny drag and grid at different zo
     f.view->setViewport(v);
     f.sync();
     f.drag(f.at(8.4), f.at(12.4));
-    CHECK(f.app->loop().start == doctest::Approx(4));
-    CHECK(f.app->loop().end == doctest::Approx(6));
+    CHECK(f.app->transport().loop().start == doctest::Approx(4));
+    CHECK(f.app->transport().loop().end == doctest::Approx(6));
     CHECK(f.history() == n);
 }
 
@@ -528,10 +528,10 @@ TEST_CASE("ruler: moving a loop across tempo changes preserves its beat span") {
     f.loop(4, 8, false);
     const auto n = f.history();
     f.drag(f.at(6), f.at(10));
-    CHECK(f.app->loop().start == doctest::Approx(4));  // beat 8
-    CHECK(f.app->loop().end == doctest::Approx(8));    // beat 12
+    CHECK(f.app->transport().loop().start == doctest::Approx(4));  // beat 8
+    CHECK(f.app->transport().loop().end == doctest::Approx(8));    // beat 12
     CHECK(f.history() == n);
-    CHECK_FALSE(f.app->loop().enabled);
+    CHECK_FALSE(f.app->transport().loop().enabled);
 }
 
 TEST_CASE("ruler: Alt+click on a tempo point toggles its ramp") {
@@ -913,20 +913,21 @@ TEST_CASE("ruler: a drag in the time row sets the punch range; the menu copies r
     const auto n = f.history();
     // Bars 2-3 at 120 BPM: 2 s .. 6 s; the time row is y 22..37.
     f.drag(f.at(4.0, 30), f.at(12.0, 30));
-    auto punch = f.app->punch();
+    auto punch = f.app->transport().punch();
     CHECK(punch.enabled);  // a new punch range is meant to be used
     CHECK(punch.start == doctest::Approx(2.0));
     CHECK(punch.end == doctest::Approx(6.0));
     CHECK(f.view->punchEnd() == doctest::Approx(6.0));
-    CHECK_FALSE(f.app->loop().end > f.app->loop().start);  // the loop is untouched
+    CHECK_FALSE(f.app->transport().loop().end >
+                f.app->transport().loop().start);  // the loop is untouched
     // Its right edge moves it.
     f.drag(f.at(12.0, 30), f.at(16.0, 30));
-    CHECK(f.app->punch().end == doctest::Approx(8.0));
-    CHECK(f.app->punch().start == doctest::Approx(2.0));
+    CHECK(f.app->transport().punch().end == doctest::Approx(8.0));
+    CHECK(f.app->transport().punch().start == doctest::Approx(2.0));
     // A bars-row drag still sets the loop.
     f.drag(f.at(16.0, 10), f.at(20.0, 10));
-    CHECK(f.app->loop().start == doctest::Approx(8.0));
-    CHECK(f.app->loop().end == doctest::Approx(10.0));
+    CHECK(f.app->transport().loop().start == doctest::Approx(8.0));
+    CHECK(f.app->transport().loop().end == doctest::Approx(10.0));
     // Right-click in the time row: "Punch range = loop range" (row 2).
     ui::PointerEvent e;
     e.type = Pointer::Down;
@@ -943,7 +944,7 @@ TEST_CASE("ruler: a drag in the time row sets the punch range; the menu copies r
     f.pointer(Pointer::Down, row);
     f.pointer(Pointer::Up, row);
     f.sync();
-    punch = f.app->punch();
+    punch = f.app->transport().punch();
     CHECK(punch.start == doctest::Approx(8.0));
     CHECK(punch.end == doctest::Approx(10.0));
     CHECK(punch.enabled);
@@ -956,10 +957,10 @@ TEST_CASE("ruler: an edge dragged onto the other removes a range; the menu delet
     // A punch range at 2 s .. 6 s turns punch on; its left edge dragged past
     // its right one removes it and turns punch off.
     f.drag(f.at(4.0, 30), f.at(12.0, 30));
-    REQUIRE(f.app->punch().enabled);
+    REQUIRE(f.app->transport().punch().enabled);
     f.drag(f.at(4.0, 30), f.at(16.0, 30));
-    CHECK_FALSE(f.app->punch().enabled);
-    CHECK_FALSE(f.app->punch().end > f.app->punch().start);
+    CHECK_FALSE(f.app->transport().punch().enabled);
+    CHECK_FALSE(f.app->transport().punch().end > f.app->transport().punch().start);
     CHECK_FALSE(f.view->punchEnd() > f.view->punchStart());
     // Right-click in the ruler: Delete loop (row 4), Delete punch (row 5),
     // Delete loop and punch (row 6).
@@ -983,18 +984,18 @@ TEST_CASE("ruler: an edge dragged onto the other removes a range; the menu delet
     f.loop(2, 4, true);
     f.drag(f.at(4.0, 30), f.at(12.0, 30));
     choose(5);
-    CHECK_FALSE(f.app->punch().enabled);
-    CHECK_FALSE(f.app->punch().end > f.app->punch().start);
-    CHECK(f.app->loop().enabled);  // the loop is untouched
+    CHECK_FALSE(f.app->transport().punch().enabled);
+    CHECK_FALSE(f.app->transport().punch().end > f.app->transport().punch().start);
+    CHECK(f.app->transport().loop().enabled);  // the loop is untouched
     choose(4);
-    CHECK_FALSE(f.app->loop().enabled);
-    CHECK_FALSE(f.app->loop().end > f.app->loop().start);
+    CHECK_FALSE(f.app->transport().loop().enabled);
+    CHECK_FALSE(f.app->transport().loop().end > f.app->transport().loop().start);
     f.loop(2, 4, true);
     f.drag(f.at(4.0, 30), f.at(12.0, 30));
     choose(6);
-    CHECK_FALSE(f.app->loop().end > f.app->loop().start);
-    CHECK_FALSE(f.app->punch().enabled);
-    CHECK_FALSE(f.app->punch().end > f.app->punch().start);
+    CHECK_FALSE(f.app->transport().loop().end > f.app->transport().loop().start);
+    CHECK_FALSE(f.app->transport().punch().enabled);
+    CHECK_FALSE(f.app->transport().punch().end > f.app->transport().punch().start);
     CHECK(f.errors.empty());
 }
 

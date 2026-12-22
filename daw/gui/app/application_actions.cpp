@@ -124,7 +124,7 @@ Status Application::newMidiItem() {
     if (!track) return Error("action.selection", "add a channel first", "/track");
     double from = playheadBeat();
     std::optional<double> to;
-    if (const auto& over = app->loop(); over.enabled && over.end > over.start) {
+    if (const auto& over = app->transport().loop(); over.enabled && over.end > over.start) {
         from = s.timeMap->beatAt(over.start);
         to = s.timeMap->beatAt(over.end);
     }

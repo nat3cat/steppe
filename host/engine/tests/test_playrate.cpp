@@ -374,7 +374,7 @@ TEST_CASE("master playrate Lua bindings expose nested commands and tempo bake") 
 
 TEST_CASE("master playrate UI accessor reads cached curves without commands or history") {
     PlayrateHost h;
-    auto state = h.app->playrateState();
+    auto state = h.app->transport().playrate();
     CHECK(state.requestedRate == 1);
     CHECK(state.effectiveRate == 1);
     CHECK_FALSE(state.envelope);
@@ -385,7 +385,7 @@ TEST_CASE("master playrate UI accessor reads cached curves without commands or h
     const auto version = h.app->head().version;
     const auto steps = h.app->versions().history().size();
     for (int i = 0; i < 1000; ++i) {
-        state = h.app->playrateState();
+        state = h.app->transport().playrate();
         CHECK(state.requestedRate == 1.137);
         CHECK(state.preservePitch);
         CHECK(state.envelope == model::Id{model::Kind::Envelope, 1});
@@ -394,9 +394,9 @@ TEST_CASE("master playrate UI accessor reads cached curves without commands or h
     CHECK(h.app->head().version == version);
     CHECK(h.app->versions().history().size() == steps);
     h.run("env.set", R"({"env":"en_1","active":false})");
-    CHECK_FALSE(h.app->playrateState().envelopeValue);
+    CHECK_FALSE(h.app->transport().playrate().envelopeValue);
     REQUIRE(h.app->history().undo());
-    CHECK(h.app->playrateState().envelopeValue == .5);
+    CHECK(h.app->transport().playrate().envelopeValue == .5);
 }
 
 TEST_CASE("master playrate writing: a failed batch cannot leave a later latch hold") {
@@ -472,7 +472,7 @@ TEST_CASE("master playrate audio: scalar conversion is exact offline and in both
                         CHECK(maxDiff == 0);
                     }
                     CHECK(h.app->engine()->effectivePlayrate() == rate);
-                    CHECK(h.app->playrateState().effectiveRate == rate);
+                    CHECK(h.app->transport().playrate().effectiveRate == rate);
                     CHECK(h.app->engine()->transport().seconds ==
                           doctest::Approx(double(cycles * 128) * rate / 48000));
                     h.run("transport.stop");
@@ -816,7 +816,7 @@ TEST_CASE(
     h.start();
     h.run("transport.play");
     h.backend.run(8);
-    REQUIRE(h.app->playrateState().effectiveRate == 2);
+    REQUIRE(h.app->transport().playrate().effectiveRate == 2);
     h.run("transport.playrate.set", R"({"rate":1})");
     REQUIRE(h.app->head().project->playrate.rate == 1);
     const auto files = h.files();

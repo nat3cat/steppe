@@ -256,7 +256,7 @@ TEST_CASE("playrate transport: context menu actions, errors and key-bindable act
     a.exec("env.add", std::move(args));
     // The active authored curve is 1.5x and the requested scalar is 2x,
     // while the control-stage engine still consumes at 1x.
-    CHECK(a.app->playrateState().envelopeValue == 1.5);
+    CHECK(a.app->transport().playrate().envelopeValue == 1.5);
     CHECK(a.root->find("transport.rate.value")->valueText() == "1.0");
     const auto records = a.app->records().size();
     a.bar->sync();
@@ -297,14 +297,14 @@ TEST_CASE(
             R"({"track":"tr_0","param":"playrate","points":[{"beat":0,"value":1},{"beat":4,"value":2}]})"));
     const auto id = added.find("env")->asString();
     a.exec("transport.seek", *json::parse(R"({"beat":2})"));
-    CHECK(a.app->playrateState().envelopeValue == 1.5);
+    CHECK(a.app->transport().playrate().envelopeValue == 1.5);
     CHECK(a.root->find("transport.rate.value")->valueText() == "1.0");
     CHECK(a.knob().value() == 0.5);
     json::Value args = *json::parse(
         R"({"position":0,"length":4,"points":[{"beat":0,"value":2},{"beat":4,"value":4}]})");
     args["env"] = id;
     a.exec("autoitem.add", std::move(args));
-    CHECK(a.app->playrateState().envelopeValue == 3.0);
+    CHECK(a.app->transport().playrate().envelopeValue == 3.0);
     CHECK(a.root->find("transport.rate.value")->valueText() == "1.0");
     const auto records = a.app->records().size();
     for (int i = 0; i < 4; ++i) a.bar->sync(false);
@@ -405,11 +405,11 @@ TEST_CASE("the transport bar drives the transport, the tempo and the meter") {
     // The count-in button cycles none, 1, 2, 4 bars (transport.metronome).
     CHECK(a.root->find("transport.count")->valueText() == "count");
     a.root->click("transport.count");
-    CHECK(a.app->metronome().countInBars == 1);
+    CHECK(a.app->transport().metronome().countInBars == 1);
     CHECK(a.root->find("transport.count")->valueText() == "count 1");
     for (int expected : {2, 4, 0}) {
         a.root->click("transport.count");
-        CHECK(a.app->metronome().countInBars == expected);
+        CHECK(a.app->transport().metronome().countInBars == expected);
     }
     a.root->click("transport.record");
     CHECK(get()["recording"].asBool());

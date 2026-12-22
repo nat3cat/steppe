@@ -63,8 +63,8 @@ RenderArgs pinnedArgs(EngineApp& app, const RenderArgs& args, const RenderPlan& 
     } else if (pinned.settings.bounds == rs::Bounds::Loop) {
         const auto& session = planned.tasks.empty() ? app.view() : planned.tasks[0].session;
         pinned.settings.bounds = rs::Bounds::Custom;
-        pinned.settings.startBeat = session.timeMap->beatAt(app.loop().start);
-        pinned.settings.endBeat = session.timeMap->beatAt(app.loop().end);
+        pinned.settings.startBeat = session.timeMap->beatAt(app.transport().loop().start);
+        pinned.settings.endBeat = session.timeMap->beatAt(app.transport().loop().end);
     }
     return pinned;
 }

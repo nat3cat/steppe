@@ -345,17 +345,19 @@ std::unique_ptr<ui::Node> TransportBar::build() {
     punch_ = symbolButton("transport.punch", Symbol::Punch, "punch", [this] {
         // No action: the punch range is set elsewhere; the button only toggles
         // it.
-        commands_.run("transport.punch", json::Value::object({{"enabled", !app_.punch().enabled}}),
+        commands_.run("transport.punch",
+                      json::Value::object({{"enabled", !app_.transport().punch().enabled}}),
                       "Punch");
     });
     click_ = symbolButton("transport.metronome", Symbol::Click, "click", [this] {
         commands_.run("transport.metronome",
-                      json::Value::object({{"enabled", !app_.metronome().enabled}}), "Metronome");
+                      json::Value::object({{"enabled", !app_.transport().metronome().enabled}}),
+                      "Metronome");
         sync();
     });
     // Count-in before recording: none, 1, 2 or 4 bars (transport.metronome).
     count_ = symbolButton("transport.count", Symbol::CountIn, "count", [this] {
-        const int now = app_.metronome().countInBars;
+        const int now = app_.transport().metronome().countInBars;
         json::Value args = json::Value::object();
         args["count_in_bars"] = static_cast<std::int64_t>(now == 0  ? 1
                                                           : now < 2 ? 2
@@ -432,7 +434,7 @@ void TransportBar::sync(bool event, std::chrono::steady_clock::time_point now) {
     }
     if (branch_) setIfChanged(branch_, app_.versions().branch());
     engine::TransportInfo info;
-    if (auto r = app_.transport("get")) info = *r;
+    if (auto r = app_.transport().state()) info = *r;
     if (position_) setIfChanged(position_, barsText(info.beat, *s.timeMap));
     if (time_) setIfChanged(time_, timeText(info.seconds));
     if (auto* tempo = static_cast<TempoButton*>(tempo_)) {
@@ -463,7 +465,7 @@ void TransportBar::sync(bool event, std::chrono::steady_clock::time_point now) {
                       info.countingIn ? "count" : "rec",
                       info.recording || info.countingIn ? "armed" : "");
     if (count_) {
-        const int bars = app_.metronome().countInBars;
+        const int bars = app_.transport().metronome().countInBars;
         count_->show(Symbol::CountIn, countText(bars), bars > 0 ? "accent" : "",
                      bars > 0 ? std::to_string(bars) : "");
     }
@@ -474,8 +476,8 @@ void TransportBar::sync(bool event, std::chrono::steady_clock::time_point now) {
         punch_->show(Symbol::Punch, info.punch.enabled ? "punch on" : "punch",
                      info.punch.enabled ? "accent" : "");
     if (click_)
-        click_->show(Symbol::Click, app_.metronome().enabled ? "click on" : "click",
-                     app_.metronome().enabled ? "accent" : "");
+        click_->show(Symbol::Click, app_.transport().metronome().enabled ? "click on" : "click",
+                     app_.transport().metronome().enabled ? "accent" : "");
     if (followButton_ && follow_) {  // lit away from the default (page)
         switch (follow_()) {
             case views::Follow::Page:
@@ -492,7 +494,7 @@ void TransportBar::sync(bool event, std::chrono::steady_clock::time_point now) {
     if (rate_ && !rate_->dragging()) {
         // Automation follows consumption telemetry, not the latest authored
         // curve or renderer lookahead. The accessor executes no logged command.
-        const auto state = app_.playrateState();
+        const auto state = app_.transport().playrate();
         const double shown = state.envelope ? state.effectiveRate : state.requestedRate;
         rate_->setValue(ratePosition(shown, actions_.controls().playrateRange));
         if (rateValue_) setIfChanged(rateValue_, rateText(shown));

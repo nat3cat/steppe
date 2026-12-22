@@ -23,7 +23,7 @@ std::string RenderSpan::duration() const {
 
 RenderSpan renderSpan(const engine::EngineApp& app, const json::Value& settings) {
     const auto& s = app.head();
-    const auto& loop = app.loop();
+    const auto& loop = app.transport().loop();
     const auto bounds = json::text(settings, "bounds", "project");
     double first = 0, last = model::lastItemBeat(s);
     if (bounds == "loop" && loop.end > loop.start) {

@@ -46,7 +46,7 @@ TEST_CASE("a launch queued across a trajectory change" * doctest::description("r
         constexpr std::uint32_t block = 128;
         const EngineOptions options = c.anticipative ? kAnticipative : kInCallback;
         AppLive live(p, options, block, 48000 * 9 + 16384);
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(20 * block);
         p.run("launch.clip", R"({"clip": "cl_2"})");
         live.until(200000);
@@ -106,7 +106,7 @@ TEST_CASE("a launch switching just before a change of preserve pitch" *
                                                     : R"({"rate": 0.75, "preserve_pitch": false})");
                 constexpr std::uint32_t block = 128;
                 AppLive live(p, options, block, 48000 * 8 + 16384);
-                REQUIRE(p.app->transport("play"));
+                REQUIRE(p.app->transport().play());
                 live.until(20 * block);
                 p.run("launch.clip", R"({"clip": "cl_2"})");
                 live.until(200000);
@@ -171,7 +171,7 @@ TEST_CASE("turning preserve pitch on just after a launch in a later loop cycle" 
                       R"({"start_seconds": 0, "end_seconds": 4, "enabled": true})");
                 p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": false})");
                 AppLive live(p, options, 128, 48000 * 10 + 16384);
-                REQUIRE(p.app->transport("play"));
+                REQUIRE(p.app->transport().play());
                 const std::int64_t offset = cycle * 256000;
                 live.until(offset + 20 * 128);
                 p.run("launch.clip", R"({"clip": "cl_2"})");  // bar 2 of this cycle
@@ -239,7 +239,7 @@ TEST_CASE("a launch not yet begun when the rate changes, after a seek and withou
                     p.run("transport.seek", R"({"seconds": 3})");
                     live.until(stopped);
                 }
-                REQUIRE(p.app->transport("play"));
+                REQUIRE(p.app->transport().play());
                 live.until(stopped + 20 * 128);
                 p.run("launch.clip", R"({"clip": "cl_2"})");  // the next bar
                 const std::int64_t bar = seek > 0 ? 64000 : 128000;

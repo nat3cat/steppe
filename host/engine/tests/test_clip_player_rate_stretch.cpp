@@ -220,7 +220,7 @@ TEST_CASE("a rate change during a launch's warm-up" * doctest::description("rt")
         p.run("track.set", R"({"track": "tr_1", "mute": true})");
         p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
         AppLive live(p, options, 128, 48000 * 6 + 16384);
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(20 * 128);
         p.run("launch.clip", R"({"clip": "cl_2"})");  // bar 2: running frame 128000
         live.until(128000 - 1500);                    // inside its warm-up (from 124544)
@@ -293,7 +293,7 @@ TEST_CASE("a launched audio clip's converter carries over plan swaps under a pit
         twoTracks(p);
         p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
         AppLive live(p, options, 128, 48000 * 7 + 16384);
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(20 * 128);
         p.run("launch.clip", R"({"clip": "cl_2"})");  // bar 2: running frame 128000
         live.until(128000 - 1500);                    // inside its warm-up
@@ -366,7 +366,7 @@ TEST_CASE("after a seek a launched clip's converter still warms up ahead of its 
                 p.runArgs("transport.seek", a);
                 live.until(8 * 128);
             }
-            REQUIRE(p.app->transport("play"));
+            REQUIRE(p.app->transport().play());
             live.until(40 * 128);
             p.run("launch.clip", R"({"clip": "cl_2"})");  // the next bar
             // Each window begins where the last ended: the renderer primes
@@ -419,7 +419,7 @@ TEST_CASE("a plan that moves a track's shift during its launch's warm-up keeps t
         p.runArgs("clip.add", args);  // cl_3
         p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
         AppLive live(p, options, 128, 48000 * 6);
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(20 * 128);
         p.run("launch.clip", R"({"clip": "cl_3"})");  // bar 2: running frame 128000
         // The swap reaches the executors about this long after the edit, so
@@ -486,7 +486,7 @@ TEST_CASE(
             p.runArgs("clip.add", args);  // cl_3
             p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
             AppLive live(p, options, 128, 48000 * 6);
-            REQUIRE(p.app->transport("play"));
+            REQUIRE(p.app->transport().play());
             live.until(20 * 128);
             REQUIRE(p.app->engine()->captureLaunches(true));
             p.run("launch.clip", R"({"clip": "cl_3"})");  // bar 2: running frame 128000

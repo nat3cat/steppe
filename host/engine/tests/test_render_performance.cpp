@@ -65,7 +65,7 @@ TEST_CASE("a capture from a play start renders as heard, bit for bit, and queues
     AppLive live(p, kInCallback, kBlock, 48000 * 5);
     // Armed while stopped: it begins where playing begins.
     p.run("launch.capture", R"({"on": true})");
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(20 * kBlock);
     p.run("launch.clip", R"({"clip": "cl_1"})");
     p.run("launch.clip", R"({"clip": "cl_2"})");
@@ -296,8 +296,8 @@ TEST_CASE(
             p.runArgs("transport.playrate.set", set);
             {  // The arrangement alone, against a render from the seek.
                 AppLive live(p, options, kBlock, 48000 * 3);
-                REQUIRE(p.app->transport("seek", kWhere));
-                REQUIRE(p.app->transport("play"));
+                REQUIRE(p.app->transport().seek(kWhere));
+                REQUIRE(p.app->transport().play());
                 live.until(100000);
                 const std::vector<float> heard = live.stop();
                 InstancePool pool = makePool();
@@ -314,9 +314,9 @@ TEST_CASE(
             }
             // A capture armed there, with launches: as heard, and so it is.
             AppLive live(p, options, kBlock, 48000 * 4);
-            REQUIRE(p.app->transport("seek", kWhere));
+            REQUIRE(p.app->transport().seek(kWhere));
             p.run("launch.capture", R"({"on": true})");
-            REQUIRE(p.app->transport("play"));
+            REQUIRE(p.app->transport().play());
             live.until(20 * kBlock);
             p.run("launch.clip", R"({"clip": "cl_1"})");
             p.run("launch.clip", R"({"clip": "cl_2"})");
@@ -391,7 +391,7 @@ TEST_CASE("a clip removed and restored within one block leaves the capture edite
     twoTracks(p);
     AppLive live(p, kInCallback, kBlock, 48000 * 4);
     p.run("launch.capture", R"({"on": true})");
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(20 * kBlock);
     p.run("launch.clip", R"({"clip": "cl_1"})");
     live.until(800 * kBlock);
@@ -420,7 +420,7 @@ std::string playsOf(Project& p, const char* track) {
 // from 115200 to 128000, begun with no edit since.
 template <class F>
 json::Value laterCapture(Project& p, AppLive& live, F&& edit) {
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(20 * kBlock);
     p.run("launch.clip", R"({"clip": "cl_1"})");
     live.until(800 * kBlock);
@@ -496,7 +496,7 @@ TEST_CASE("a plug-in that failed before the capture leaves it not as heard (roun
         if (!crash->failed()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     p.run("launch.capture", R"({"on": true})");
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(live.cycles * kBlock + 20 * kBlock);
     p.run("launch.clip", R"({"clip": "cl_1"})");
     live.until(live.cycles * kBlock + 1000 * kBlock);
@@ -515,7 +515,7 @@ TEST_CASE("a launch ack lost to a full ring leaves every later capture not as he
     twoTracks(p);
     AppLive live(p, kInCallback, kBlock, 48000 * 6);
     p.run("launch.capture", R"({"on": true})");  // from the play start
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(20 * kBlock);
     CHECK_FALSE(p.run("launch.state", "{}")["unlogged"].asBool());
     p.run("launch.clip", R"({"clip": "cl_1"})");  // on bar 2, frame 96000
@@ -560,12 +560,12 @@ TEST_CASE(
             R"({"track": "tr_1", "armed": true, "record_midi": "*", "monitor": "on"})";
         if (off) p.run("track.set", monitorOn);
         AppLive live(p, EngineOptions{.workers = 0}, kBlock, 48000 * 8);
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(live.cycles * kBlock + 20 * kBlock);
         p.run("launch.clip", R"({"clip": "cl_1"})");
         live.until(live.cycles * kBlock + 1000 * kBlock);
         CHECK(playsOf(p, "tr_1") == "clip");
-        REQUIRE(p.app->transport("stop"));
+        REQUIRE(p.app->transport().stop());
         live.until(live.cycles * kBlock + 50 * kBlock);
         if (off)
             p.run("track.set", R"({"track": "tr_1", "monitor": "off"})");
@@ -581,7 +581,7 @@ TEST_CASE(
         REQUIRE(returns.size() == 1);
         CHECK(returns[0].track == id("tr_1"));
         p.run("launch.capture", R"({"on": true})");
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(live.cycles * kBlock + 400 * kBlock);
         p.run("launch.capture", R"({"on": false})");
         live.until(live.cycles * kBlock + 10 * kBlock);
@@ -637,7 +637,7 @@ TEST_CASE(
         twoTracks(p);
         AppLive live(p, EngineOptions{.workers = 0}, kBlock, 48000 * 8);
         Engine& e = *p.app->engine();
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(live.cycles * kBlock + 20 * kBlock);
         p.run("launch.clip", R"({"clip": "cl_1"})");
         live.until(live.cycles * kBlock + 1000 * kBlock);
@@ -650,7 +650,7 @@ TEST_CASE(
         if (seek)
             p.run("transport.seek", R"({"seconds": 1})");
         else
-            REQUIRE(p.app->transport("stop"));
+            REQUIRE(p.app->transport().stop());
         live.until(live.cycles * kBlock + 100 * kBlock);
         // Live nodes are the callback's, which runs on this thread (Manual).
         const detail::Node* n = detail::findNode(EngineTestAccess::latestPlan(e), id("tr_1"));
@@ -689,7 +689,7 @@ TEST_CASE("a rate handoff the callback skips leaves each class move acked once (
         if (k.liveFirst) p.run("track.set", monitorOn);
         AppLive live(p, EngineOptions{.workers = 0}, kBlock, 48000 * 8);
         Engine& e = *p.app->engine();
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(live.cycles * kBlock + 20 * kBlock);
         p.run("launch.clip", R"({"clip": "cl_1"})");
         live.until(live.cycles * kBlock + 1500 * kBlock);  // bar 2: device 160000 at 0.6
@@ -732,7 +732,7 @@ TEST_CASE("a rate handoff the callback skips leaves each class move acked once (
             REQUIRE(b.liveCarried);
         } else {
             // Stopped, the callback takes the stop's plans: A. Then B.
-            REQUIRE(p.app->transport("stop"));
+            REQUIRE(p.app->transport().stop());
             live.until(live.cycles * kBlock + 50 * kBlock);
             REQUIRE(playsOf(p, "tr_1") == "clip");
             REQUIRE(liveIn(&EngineTestAccess::latestPlan(e)) == k.liveFirst);
@@ -804,7 +804,7 @@ TEST_CASE("a launch ack lost just before the capture ends still marks it (round 
     twoTracks(p);
     AppLive live(p, kInCallback, kBlock, 48000 * 6);
     p.run("launch.capture", R"({"on": true})");
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(20 * kBlock);
     p.run("launch.clip", R"({"clip": "cl_1"})");  // on bar 2, frame 96000
     // Filled after the launch, which reads the acks first (round 205 F2).
@@ -1080,7 +1080,7 @@ TEST_CASE("a capture begun while playing inside a sounding note says began_in_no
             Project p;
             twoTracks(p);
             AppLive live(p, kInCallback, kBlock, 48000 * 9);
-            REQUIRE(p.app->transport("play"));
+            REQUIRE(p.app->transport().play());
             live.until(at);
             p.run("launch.capture", R"({"on": true})");
             live.until(at + 9600);
@@ -1097,7 +1097,7 @@ TEST_CASE("a capture begun while playing inside a sounding note says began_in_no
             Project p;
             twoTracks(p);
             AppLive live(p, kInCallback, kBlock, 48000 * 9);
-            REQUIRE(p.app->transport("play"));
+            REQUIRE(p.app->transport().play());
             live.until(20 * kBlock);
             p.run("launch.clip", R"({"clip": "cl_1"})");
             live.until(at);
@@ -1113,7 +1113,7 @@ TEST_CASE("a capture begun while playing inside a sounding note says began_in_no
         Project p;
         twoTracks(p);
         AppLive live(p, kInCallback, kBlock, 48000 * 9);
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(48000);
         p.run("launch.capture", R"({"on": true})");
         live.until(48000 + 9600);
@@ -1165,7 +1165,7 @@ TEST_CASE("a capture begun while playing inside a sounding note says began_in_no
             clip["notation"] = "voice bass; 1: G3:q r:q r:h" + clipLane;
             p.runArgs("clip.add", clip);
             AppLive live(p, kInCallback, kBlock, 48000 * 9);
-            REQUIRE(p.app->transport("play"));
+            REQUIRE(p.app->transport().play());
             live.until(20 * kBlock);
             if (k.clip) p.run("launch.clip", R"({"clip": "cl_1"})");  // bar 2
             live.until(k.at);
@@ -1181,7 +1181,7 @@ TEST_CASE("a capture begun while playing inside a sounding note says began_in_no
         AppLive live(p, kInCallback, kBlock, 48000 * 9);
         p.run("transport.seek", R"({"seconds": 1})");
         p.run("launch.capture", R"({"on": true})");
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(9600);
         CHECK(reasons(p).empty());
     }

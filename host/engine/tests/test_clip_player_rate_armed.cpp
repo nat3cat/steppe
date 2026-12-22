@@ -33,7 +33,7 @@ TEST_CASE("a capture armed while clips play under a master playrate commits from
                     live.until((live.cycles + 16) * block);
                 REQUIRE(p.app->engine()->launchLog().size() == n);
             };
-            REQUIRE(p.app->transport("play"));
+            REQUIRE(p.app->transport().play());
             live.until(20 * block);
             p.run("launch.scene", R"({"scene": "sc_1"})");  // bar 2: device 128000
             logged(2);
@@ -102,7 +102,7 @@ TEST_CASE("a capture armed while a launched clip's note sounds commits it struck
                     live.until((live.cycles + 16) * block);
                 REQUIRE(p.app->engine()->launchLog().size() == n);
             };
-            REQUIRE(p.app->transport("play"));
+            REQUIRE(p.app->transport().play());
             live.until(20 * block);
             p.run("launch.scene", R"({"scene": "sc_1"})");  // bar 2
             logged(2);

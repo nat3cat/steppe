@@ -127,7 +127,7 @@ struct LauncherFixture : gui::test::OffscreenWindow, gui::test::TestEngine {
     }
     // The song beat the transport is at while it plays, else -1.
     double playingBeat() {
-        const auto t = app->transport("get");
+        const auto t = app->transport().state();
         return t && t->playing ? t->beat : -1;
     }
     // Runs the app's main-loop service (EngineApp::tick, which services the
@@ -1611,7 +1611,7 @@ void captureFromCrossfade(LauncherFixture& f, gui::CaptureControl& capture, bool
         f.app->tick();
         capture.service();
     };
-    REQUIRE(f.app->transport("play"));
+    REQUIRE(f.app->transport().play());
     until(20 * block);
     CHECK(f.exec("launch.clip", R"({"clip":"cl_1"})")["beat"].asDouble() == 4);  // bar 2
     until(96000 + 4000);

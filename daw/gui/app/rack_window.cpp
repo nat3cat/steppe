@@ -2235,7 +2235,7 @@ std::optional<NoteOutputs> noteOutputs(const rack::ModuleType& type) {
 }
 // The bar the playhead is in (1: the song's start).
 int playheadBar(engine::EngineApp& app) {
-    const auto t = app.transport("get");
+    const auto t = app.transport().state();
     return app.head().timeMap->barBeat(t ? t->beat : 0.0).bar;
 }
 }  // namespace

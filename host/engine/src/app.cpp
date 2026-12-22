@@ -130,29 +130,6 @@ void EngineApp::stopJobs() {
     jobs_.clear();  // jthread joins before the command bus destroys JobManager
 }
 
-PlayrateState EngineApp::playrateState() const {
-    PlayrateState state;
-    state.requestedRate = head().project->playrate.rate;
-    state.preservePitch = head().project->playrate.preservePitch;
-    state.effectiveRate = engine() ? engine()->effectivePlayrate() : 1.;
-    state.envelope = playrateEnvelope_;
-    if (state.envelope) {
-        const double seconds = engine() ? engine()->transport().seconds : playStart_;
-        const double pos =
-            playrateTimebase_ == model::Timebase::Time ? seconds : head().timeMap->beatAt(seconds);
-        state.envelopeValue = model::pointsValueAt(playratePoints_, pos, state.requestedRate);
-    }
-    return state;
-}
-
-void EngineApp::endMasterRecording() {
-    if (!recordingMasters_) return;
-    recordingMasters_ = false;
-    if (!engine()) return;
-    engine()->setRecordingMasters({});
-    headChanged();
-}
-
 rack::Instance* EngineApp::moduleInstance(model::Id module) const {
     return pool_->racks().find(module);
 }
@@ -203,12 +180,7 @@ void EngineApp::headChanged() {
     if (const model::FrozenObjects frozen(head()); !frozen.empty())
         for (const auto& e : head().fx)
             if (frozen.owner(e.id)) scratch_.erase(e.value->plugin.id);
-    playrateEnvelope_ = model::activePlayrateEnvelope(head());
-    playratePoints_.clear();
-    if (playrateEnvelope_) {
-        playrateTimebase_ = head().envelopes.find(*playrateEnvelope_)->timebase;
-        playratePoints_ = model::effectivePoints(head(), *playrateEnvelope_);
-    }
+    transport_.headChanged();
     mainWake_.notify();
     if (!engine()) {
         pool_->pruneInactiveTakes(head());

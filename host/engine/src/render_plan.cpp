@@ -351,7 +351,7 @@ class RenderPlanner {
                 range = {0, model::lastItemBeat(s)};
                 break;
             case rs::Bounds::Loop: {
-                const auto& loop = app.loop();
+                const auto& loop = app.transport().loop();
                 if (!(loop.end > loop.start))
                     return Error(
                         "render.empty", "no loop is set", "/bounds",

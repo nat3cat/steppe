@@ -144,7 +144,7 @@ void RenderPerformance::settle() {
 void RenderPerformance::defaultRange() {
     const model::Session& s = app_.head();
     const time::TimeMap& tm = *s.timeMap;
-    const auto transport = app_.transport("get");
+    const auto transport = app_.transport().state();
     const int firstBar = tm.barBeat(transport ? std::max(0.0, transport->beat) : 0.0).bar;
     const double start = tm.beatOfBar(firstBar);
     // The longest clip playing, in beats: a MIDI clip's length is in beats, an

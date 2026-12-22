@@ -1947,7 +1947,7 @@ void MidiEditor::openContextMenu(double rollBeat, std::optional<double> rollChor
     }
     items.push_back(ui::MenuItem::divider());
     // The project's key and chords from the playhead, for the clip's length.
-    const auto t = app_.transport("get");
+    const auto t = app_.transport().state();
     const double from = t ? t->beat : 0.0;
     add("Take from the project at bar " + std::to_string(tm.barBeat(from).bar), true, [this, from] {
         json::Value args = json::Value::object(), place = json::Value::object();
@@ -1982,7 +1982,7 @@ void MidiEditor::openAudioKeyMenu() {
                 (void)setClipContext(withContextPoint(o->clip->context, gone, true));
         });
     }
-    const auto t = app_.transport("get");
+    const auto t = app_.transport().state();
     const double from = t ? t->beat : 0.0;
     const time::TimeMap& tm = *app_.head().timeMap;
     add("Take from the project at bar " + std::to_string(tm.barBeat(std::max(0.0, from)).bar),
@@ -2622,7 +2622,7 @@ void MidiEditor::follow(std::optional<std::chrono::steady_clock::time_point> pas
             state_.playheadBeat = beat;
             root_.requestAnimationFrame();
         }
-    } else if (auto t = app_.transport("get")) {
+    } else if (auto t = app_.transport().state()) {
         const double beat = t->playing ? t->beat : -1;
         if (beat != state_.playheadBeat) {
             state_.playheadBeat = beat;

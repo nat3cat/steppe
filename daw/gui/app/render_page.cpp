@@ -377,7 +377,7 @@ void RenderDialog::buildBounds(ui::Node& body) {
     const std::string bounds = json::text(settings(), "bounds", "project");
     // The time selection is the loop range drawn on the ruler, whether or not
     // looping is on.
-    const auto& loop = app_.loop();
+    const auto& loop = app_.transport().loop();
     auto& range = line.first.emplace<ui::Dropdown>(
         "render.range",
         std::vector<Choice>{{"project", "Entire project"},

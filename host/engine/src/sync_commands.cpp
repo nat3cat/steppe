@@ -311,8 +311,8 @@ void EngineApp::serviceSync() {
     const double ahead = syncSeekSeconds_ * std::max(s.externalRate, 0.25);
     auto locateAndPlay = [&](double seconds) {
         timing([&] {
-            (void)transport("seek", std::max(0.0, seconds + ahead));
-            if (!engine()->transport().playing) (void)transport("play");
+            (void)transport().seek(std::max(0.0, seconds + ahead));
+            if (!engine()->transport().playing) (void)transport().play();
         });
     };
     const model::Session session = view();
@@ -321,7 +321,7 @@ void EngineApp::serviceSync() {
             return session.timeMap->secondsAt(std::max(beat, 0.0)) - c.offsetSeconds;
         };
         if (s.stops != was.stops && t.playing) {
-            (void)transport("pause");
+            (void)transport().pause();
         } else if (s.running && !was.running && !t.playing) {
             // The first clock after Start or Continue: play from the beat the
             // master will be at when the audio is heard, ahead by the seek's
@@ -332,30 +332,30 @@ void EngineApp::serviceSync() {
                 s.bpm > 0 ? s.bpm : session.timeMap->bpmAt(std::max(s.position, 0.0));
             const double lead = (syncSeekSeconds_ + s.heardLatency) * bpm / 60.0;
             timing([&] {
-                (void)transport("seek", std::max(0.0, beatSeconds(s.position + lead)));
-                (void)transport("play");
+                (void)transport().seek(std::max(0.0, beatSeconds(s.position + lead)));
+                (void)transport().play();
             });
         } else if (!s.running && s.jumps != was.jumps && !t.playing) {
-            (void)transport("seek", std::max(0.0, beatSeconds(s.songPosition)));  // SPP stopped
+            (void)transport().seek(std::max(0.0, beatSeconds(s.songPosition)));  // SPP stopped
         } else if (c.followTempo && t.playing && s.relocates != was.relocates) {
-            timing([&] { (void)transport("seek", std::max(0.0, s.relocateSeconds + ahead)); });
+            timing([&] { (void)transport().seek(std::max(0.0, s.relocateSeconds + ahead)); });
         }
     } else {
         if (s.running && !t.playing && !(was.running && s.losses != was.losses)) {
             locateAndPlay(s.relocateSeconds);
         } else if (t.playing && s.direction < 0) {
-            (void)transport("pause");  // the master runs backwards: Steppe stops
+            (void)transport().pause();  // the master runs backwards: Steppe stops
         } else if (t.playing && s.relocates != was.relocates) {
-            timing([&] { (void)transport("seek", std::max(0.0, s.relocateSeconds + ahead)); });
+            timing([&] { (void)transport().seek(std::max(0.0, s.relocateSeconds + ahead)); });
         } else if (c.source == SyncSource::Mtc && !t.playing && !s.running &&
                    s.jumps != was.jumps) {
             // MTC's full frame: the master located while stopped. It names a
             // position, with no quarter frames to track.
-            (void)transport(
-                "seek", std::max(0.0, s.position - c.timecode.startSeconds() - c.offsetSeconds));
+            (void)transport().seek(
+                std::max(0.0, s.position - c.timecode.startSeconds() - c.offsetSeconds));
         }
     }
-    if (s.losses != was.losses && engine()->transport().playing) (void)transport("pause");
+    if (s.losses != was.losses && engine()->transport().playing) (void)transport().pause();
     // The chase rate, while the transport plays with the master.
     engine()->setSyncRate(engine()->transport().playing ? s.chaseRate : 1.0);
 }

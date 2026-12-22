@@ -50,9 +50,9 @@ TEST_CASE("capacity session uses command defaults, stock chain topology and nota
         }
     }
     CHECK(monitored == 1);
-    CHECK(app->loop().enabled);
-    CHECK(app->loop().start == 0);
-    CHECK(app->loop().end == 8);
+    CHECK(app->transport().loop().enabled);
+    CHECK(app->transport().loop().start == 0);
+    CHECK(app->transport().loop().end == 8);
     for (const auto& source : s.midi) {
         CHECK(source.value->sequence.length == 16 * 960);
         CHECK(source.value->sequence.notes.size() == 32);
@@ -114,7 +114,7 @@ TEST_CASE("bench effect fixture uses requested identity, live state and serial c
     const auto& s = app->head();
     CHECK(s.fx.size() == 6);
     CHECK(s.items.size() == 2);
-    CHECK(app->loop().end == 4);
+    CHECK(app->transport().loop().end == 4);
     for (const auto& t : s.tracks) {
         if (t.id == model::kMaster) continue;
         CHECK(t.value->record.armed);

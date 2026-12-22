@@ -244,7 +244,7 @@ TEST_CASE("app actions: the context reads the playhead without servicing the eng
     gui::test::EngineStop stop{app};
     REQUIRE(
         app.startEngine(backend, {.sampleRate = 48000, .blockSize = 64}, {.anticipative = false}));
-    REQUIRE(app.transport("play"));
+    REQUIRE(app.transport().play());
     backend.run(300);  // the manual device stands still between runs
     app.tick();
     auto* instance = app.instanceOf(*model::Id::parse("fx_1"));
@@ -257,7 +257,7 @@ TEST_CASE("app actions: the context reads the playhead without servicing the eng
     host->request_callback(host);  // main-thread work the engine's service would run
     const actions::Context c = actions.context();
     CHECK(instance->serviceMainThread());  // still pending: context() serviced nothing
-    const auto t = requireValue(app.transport("get"));
+    const auto t = requireValue(app.transport().state());
     CHECK(t.playing);
     CHECK(t.seconds > 0.0);
     CHECK(c.playheadSeconds == t.seconds);

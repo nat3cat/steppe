@@ -191,7 +191,7 @@ void AudioDeviceDialog::open() {
 }
 
 bool AudioDeviceDialog::recording() const {
-    const auto transport = app_.transport("get");
+    const auto transport = app_.transport().state();
     return transport && transport->recording;
 }
 

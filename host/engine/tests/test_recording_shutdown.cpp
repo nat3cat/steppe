@@ -176,7 +176,7 @@ TEST_CASE("audio write failure wakes the model before stop and retains the physi
     REQUIRE(app.commitTransaction(txn));
     REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 1},
                             {.anticipative = false, .workers = 0}));
-    REQUIRE(app.transport("record"));
+    REQUIRE(app.transport().record());
     RecordingErrorTestAccess::failNextAudioWrite(*app.engine(), fault);
     backend.run(2);
     RecordingErrorTestAccess::awaitError(*app.engine());
@@ -195,7 +195,7 @@ TEST_CASE("audio write failure wakes the model before stop and retains the physi
     CHECK(errors == 1);
     CHECK(app.engine()->recording());
     backend.run(2);
-    const auto stopped = requireValue(app.transport("stop"));
+    const auto stopped = requireValue(app.transport().stop());
     REQUIRE(stopped.recorded);
     REQUIRE(stopped.recorded->size() == 2);
     for (const auto& info : *stopped.recorded)
@@ -316,9 +316,9 @@ TEST_CASE("simultaneous recording names are distinct after ASCII case folding") 
     REQUIRE(app.commitTransaction(txn));
     REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 2},
                             {.anticipative = false, .workers = 0}));
-    REQUIRE(app.transport("record"));
+    REQUIRE(app.transport().record());
     backend.run(4);
-    REQUIRE(app.transport("stop"));
+    REQUIRE(app.transport().stop());
     CHECK(fs::exists(app.recordDir() / "Vocal-1.wav"));
     CHECK(fs::exists(app.recordDir() / "vocal-2.wav"));
     const auto first = audio::readAudio(app.recordDir() / "Vocal-1.wav");
@@ -362,7 +362,7 @@ TEST_CASE("output record mode loads but recording fails before creating files") 
     CHECK(app.head().tracks.find(output)->record.mode == model::RecordMode::Output);
     REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = 256, .inputs = 2},
                             {.anticipative = false, .workers = 0}));
-    const auto result = app.transport("record");
+    const auto result = app.transport().record();
     CHECK_FALSE(result);
     if (!result) {
         CHECK(result.error().code == "record.output_unsupported");
@@ -975,8 +975,8 @@ TEST_CASE("audio crash recovery trusts journal runs and progress instead of flat
     auto list = app.recoverable();
     REQUIRE(list.size() == 1);
     CHECK(list[0].seconds == doctest::Approx(256. / 48000));
-    REQUIRE(
-        app.setPunch({true, 100000. / 48000, 100100. / 48000}));  // legacy metadata has no punch
+    REQUIRE(app.transport().setPunch(
+        {true, 100000. / 48000, 100100. / 48000}));  // legacy metadata has no punch
     auto recovered = requireValue(app.recover({}, std::nullopt));
     REQUIRE(recovered.size() == 1);
     CHECK(recovered.front().takes.size() == 4);
@@ -1139,11 +1139,11 @@ TEST_CASE("audio placement journals retire only owned durable save and autosave 
     if (mode >= 2) REQUIRE(app.save(first));
     REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = 64, .inputs = 1},
                             {.anticipative = anticipative, .workers = anticipative ? 2 : 0}));
-    REQUIRE(app.transport("record"));
+    REQUIRE(app.transport().record());
     if (anticipative)
         REQUIRE_MESSAGE(app.engine()->awaitRendered(192), "renderer watchdog aborted the test");
     backend.run(3);
-    REQUIRE(app.transport("stop"));
+    REQUIRE(app.transport().stop());
     app.stopEngine();
     const auto journal = app.recordDir() / "Audio-1.audio.jsonl";
     REQUIRE(fs::exists(journal));
@@ -1169,9 +1169,9 @@ TEST_CASE("audio placement journals retire only owned durable save and autosave 
             REQUIRE(
                 app.startEngine(backend, {.sampleRate = 48000, .blockSize = 64, .inputs = 1},
                                 {.anticipative = anticipative, .workers = anticipative ? 2 : 0}));
-            REQUIRE(app.transport("record"));
+            REQUIRE(app.transport().record());
             const auto emptyJournal = app.recordDir() / "Audio-1.audio.jsonl";
-            REQUIRE(app.transport("stop"));
+            REQUIRE(app.transport().stop());
             app.stopEngine();
             REQUIRE(fs::exists(emptyJournal));
             REQUIRE(app.save(next));
@@ -1254,16 +1254,17 @@ TEST_CASE("recording recovery preserves the take punch instead of the current tr
     REQUIRE(app.commitTransaction(txn));
     const auto before = root / "before.json";
     REQUIRE(app.save(before));
-    REQUIRE(app.setPunch({true, 64. / 48000, 448. / 48000}));
+    REQUIRE(app.transport().setPunch({true, 64. / 48000, 448. / 48000}));
     REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 1},
                             {.anticipative = anticipative, .workers = anticipative ? 2 : 0}));
-    REQUIRE(app.transport("record"));
-    const auto refusedPunch =
-        app.setPunch({true, 0, static_cast<double>(detail::kRecordingClockLimit + 1) / 48000});
+    REQUIRE(app.transport().record());
+    const auto refusedPunch = app.transport().setPunch(
+        {true, 0, static_cast<double>(detail::kRecordingClockLimit + 1) / 48000});
     REQUIRE_FALSE(refusedPunch);
     CHECK(refusedPunch.error().code == "record.punch");
     CHECK_FALSE(refusedPunch.error().hint.empty());
-    CHECK(app.punch().end == 448. / 48000);  // failed edits change neither model nor recorder
+    CHECK(app.transport().punch().end ==
+          448. / 48000);  // failed edits change neither model nor recorder
     if (!anticipative && mode == 0 && recoveringPunch == 0) {
         EngineRegistry registry;
         cmd::Dispatcher dispatcher(registry, app);
@@ -1273,12 +1274,13 @@ TEST_CASE("recording recovery preserves the take punch instead of the current tr
                                 {cmd::Origin::Type::Test, "punch", ""}}));
         CHECK(refused.code == "record.punch");
         CHECK(refused.path == "/args/end_seconds");
-        CHECK(app.punch().end == 448. / 48000);
+        CHECK(app.transport().punch().end == 448. / 48000);
     }
 
     if (anticipative) REQUIRE_MESSAGE(app.engine()->awaitRendered(512), "renderer watchdog abort");
     backend.run(2);
-    REQUIRE(app.setPunch({true, 128. / 48000, 384. / 48000}));  // supported commit-time punch edit
+    REQUIRE(app.transport().setPunch(
+        {true, 128. / 48000, 384. / 48000}));  // supported commit-time punch edit
     backend.run(2);
     RecordingErrorTestAccess::passes(*app.engine());
     fs::path recoveryBase = before;
@@ -1292,7 +1294,7 @@ TEST_CASE("recording recovery preserves the take punch instead of the current tr
         fs::copy_file(app.recordDir() / "Audio-1.audio.jsonl", rec / "Audio-1.audio.jsonl");
     }
     failSidecar.store(failedFinalSidecar);
-    REQUIRE(app.transport("stop"));
+    REQUIRE(app.transport().stop());
     app.stopEngine();
     failSidecar.store(false);
     REQUIRE(app.head().items.size() == 1);
@@ -1307,8 +1309,10 @@ TEST_CASE("recording recovery preserves the take punch instead of the current tr
     auto reopened = createApp({.workdir = root});
     auto& recover = *reopened;
     REQUIRE(recover.open(recoveryBase));
-    if (recoveringPunch == 1) REQUIRE(recover.setPunch({true, 192. / 48000, 256. / 48000}));
-    if (recoveringPunch == 2) REQUIRE(recover.setPunch({true, 1024. / 48000, 2048. / 48000}));
+    if (recoveringPunch == 1)
+        REQUIRE(recover.transport().setPunch({true, 192. / 48000, 256. / 48000}));
+    if (recoveringPunch == 2)
+        REQUIRE(recover.transport().setPunch({true, 1024. / 48000, 2048. / 48000}));
     REQUIRE(recover.recoverable().size() == 1);
     const auto result = recover.recover({}, std::nullopt);
     REQUIRE(result);
@@ -1358,7 +1362,7 @@ TEST_CASE("mixed recovered punches survive one undo step and record commit repla
             writeFileAtomic(detail::audioJournalPath(wave),
                             json::writeCompact(header) + "\n{\"captured\":512,\"frames\":512}\n"));
     }
-    REQUIRE(app.setPunch({true, 1, 2}));
+    REQUIRE(app.transport().setPunch({true, 1, 2}));
     auto recovered = requireValue(app.recover({}, std::nullopt));
     REQUIRE(recovered.size() == 2);
     const auto* version = app.versions().version(app.head().version);

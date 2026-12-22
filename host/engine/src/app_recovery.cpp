@@ -1198,7 +1198,7 @@ std::vector<RecoverableInfo> EngineApp::recoverable(std::vector<RecordingWarning
             }
         }
     });
-    for (const fs::path& f : recordingFiles_) used.insert(comparable(f));
+    for (const fs::path& f : transport_.recordingFiles()) used.insert(comparable(f));
     for (const fs::path& f : recordingJournalsPending_) used.insert(comparable(f));
     std::vector<fs::path> files;
     for (auto it = fs::directory_iterator(dir, ec); !ec && it != fs::directory_iterator();

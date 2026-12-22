@@ -144,7 +144,7 @@ Result<json::Value> exportSession(EngineApp& app) {
                      : law.db == -3.0 ? std::numbers::sqrt2 / 2
                      : law.db == -6.0 ? 0.5
                                       : std::pow(10.0, law.db / 20);
-    out["loop_seconds"] = app.loop().end;
+    out["loop_seconds"] = app.transport().loop().end;
     auto chain = [&](const model::Track& track) -> Result<json::Value> {
         auto list = json::Value::array();
         for (const auto id : track.chain) {

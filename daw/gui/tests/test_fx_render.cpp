@@ -986,7 +986,7 @@ TEST_CASE("the render dialog's Launcher range starts at the playhead's bar, for 
     f.render->setPlays(gui::RenderDialog::Plays::Launcher);
     f.frame();
     json::Value p = f.render->renderArguments()["performance"];
-    const auto transport = requireValue(f.app->transport("get"));
+    const auto transport = requireValue(f.app->transport().state());
     const time::TimeMap& tm = *f.app->head().timeMap;
     const double start = tm.beatOfBar(tm.barBeat(transport.beat).bar);
     CHECK(p["start_beat"].asDouble() == doctest::Approx(start));

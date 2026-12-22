@@ -56,7 +56,7 @@ TEST_CASE("registered engine argument mutations fail structurally without changi
                              origin}));
         REQUIRE(app->startEngine(backend, {.blockSize = 128, .inputs = 1},
                                  {.anticipative = anticipative, .workers = 0}));
-        REQUIRE(app->transport("record"));
+        REQUIRE(app->transport().record());
         backend.run(2);
         REQUIRE(app->save(dir / "project.json"));
     }
@@ -108,7 +108,7 @@ TEST_CASE("registered engine argument mutations fail structurally without changi
               << " schema-accepted-not-executed=" << accepted << " recording=" << recording
               << " anticipative=" << anticipative << '\n';
     if (recording) {
-        REQUIRE(app->transport("stop"));
+        REQUIRE(app->transport().stop());
         app->stopEngine();
     }
 }

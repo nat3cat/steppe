@@ -43,7 +43,7 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
     // A recording that cannot be saved keeps the project open. From there on the old project goes
     // and nothing stops it.
     if (engine())
-        if (auto stopped = transport("stop"); !stopped) return std::move(stopped).error();
+        if (auto stopped = transport_.stop(); !stopped) return std::move(stopped).error();
     projectGeneration_.fetch_add(1, std::memory_order_acq_rel);
     // A control still moving belongs to the old project's effects.
     learnCommits_.clear();
@@ -59,14 +59,13 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
     host_.suspend();
     host_.forgetPosition();
     captures_.clear();  // the GUI asked first about an uncommitted one
-    loop_ = punch_ = {};
+    transport_.projectReplaced();
     const bool first = history_.empty();
     if (!first && projectPath_.empty()) clearScratch();
     loadedHead_.reset();
     media_ = MediaCache{};
     scratch_.clear();
     reportedFailures_.clear();
-    recordingErrorsReported_.clear();
     // Not saved: a saved project's journals stay, offered on its next open;
     // an unsaved one's went with its folder above (ADR-0078, ADR-0080).
     recordingJournalsPending_.clear();

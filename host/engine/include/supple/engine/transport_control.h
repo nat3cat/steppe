@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#pragma once
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <set>
+#include <span>
+#include <string>
+#include <vector>
+#include "supple/engine/app_env.h"
+#include "supple/engine/automation_writer.h"
+#include "supple/engine/realtime.h"
+#include "supple/model/session.h"
+
+namespace supple::engine {
+
+struct RecordingWarning {
+    std::string code, message, path, hint, track, file;
+    // The cause, where the code names its causes (modulation.not_copied:
+    // session-model.md), written as its word.
+    std::optional<model::RouteWarningReason> reason = std::nullopt;
+};
+
+struct RecordedInfo {
+    std::string track, item, take, file;  // take: the active one
+    double seconds = 0;
+    std::int64_t lostFrames = 0;     // input lost (the disk fell behind, playback dropped out)
+    std::vector<std::string> takes;  // every take (one per loop pass)
+    bool stacked = false;            // the takes went into an existing item (ADR-0103)
+    std::optional<std::vector<RecordingWarning>> warnings;
+};
+
+// A transport range (loop or punch), in seconds (ADR-0015).
+struct TransportRange {
+    bool enabled = false;
+    double start = 0, end = 0;
+};
+
+// The metronome (transport state like the loop: not versioned, not saved).
+struct MetronomeSettings {
+    bool enabled = false;
+    double volumeDb = -6.0;
+    int countInBars = 0;           // clicks before a recording starts (0 = none)
+    bool countInPlayback = false;  // and before plain playback
+};
+
+struct TransportInfo {
+    bool playing = false, recording = false;
+    bool countingIn = false;
+    double seconds = 0, beat = 0;
+    std::int64_t sample = 0;
+    TransportRange loop, punch;
+    std::optional<std::vector<RecordedInfo>> recorded;  // takes a stop/pause just committed
+};
+
+struct PlayrateState {
+    double requestedRate = 1, effectiveRate = 1;
+    bool preservePitch = false;
+    std::optional<model::Id> envelope;
+    // Latest model curve at the consumed timeline position, not the renderer's
+    // lookahead position. Absent when no active nonempty envelope exists.
+    std::optional<double> envelopeValue;
+};
+
+// The transport: playing, stopping and recording the engine's timeline, its loop and punch ranges
+// and the metronome. None of it is versioned or saved. Model thread.
+class TransportControl {
+  public:
+    class Client {
+      public:
+        virtual ~Client() = default;
+        virtual const model::Session& head() const = 0;
+        virtual model::Session view() const = 0;
+        // Where new recordings go.
+        virtual std::filesystem::path recordDir() const = 0;
+        // Puts recorded takes on their tracks, as one version.
+        virtual Result<std::vector<RecordedInfo>> commitRecording(
+            const std::vector<RecordedTake>& takes) = 0;
+        // What plays has changed though the head has not: give the engine a plan of it.
+        virtual void reloadPlan() = 0;
+    };
+
+    TransportControl(const AppEnv& env, AutomationWriter& automation, Client& client);
+
+    // With a device, each waits (at most a second) until the audio thread has acted on it, so the
+    // answer is the new state. "engine.stopped" without an engine.
+    Result<TransportInfo> play();   // after the metronome's count-in, if one is set for playback
+    Result<TransportInfo> pause();  // ends a recording
+    Result<TransportInfo> stop();   // ends a recording and returns to where playing started
+    Result<TransportInfo> seek(double seconds);
+    // Plays and records every armed track's input or master's output. Nothing is created when the
+    // recording is refused.
+    Result<TransportInfo> record();
+    Result<TransportInfo> state();
+
+    // The loop reaches the engine now and on every start. The punch range trims what is recorded;
+    // changing it is refused where a recording under way cannot follow.
+    const TransportRange& loop() const { return loop_; }
+    void setLoop(const TransportRange& loop);
+    const TransportRange& punch() const { return punch_; }
+    Status setPunch(const TransportRange& punch);
+    const MetronomeSettings& metronome() const { return metronome_; }
+    void setMetronome(const MetronomeSettings& metronome);
+    // Allocation-free, for the GUI's frames. The effective rate is what is heard now.
+    PlayrateState playrate() const;
+
+    // The files a recording under way writes, which project.recover leaves alone.
+    std::span<const std::filesystem::path> recordingFiles() const { return recordingFiles_; }
+    // Emits record.error, once for each file.
+    void reportFailure(const RecordingError& failure);
+
+    // --- called by the app ------------------------------------------------------------
+    // Refuses ranges that `atRate`, the head at the engine's rate, cannot count.
+    Status engineStarted(Engine& engine, const model::Session& atRate);
+    // `takes`: what the engine that is gone was recording.
+    void engineStopped(Result<std::vector<RecordedTake>> takes);
+    void projectReplaced();
+    void headChanged();
+    void service();  // reports recordings that fail while they run
+
+  private:
+    Status requireEngine() const;
+    Result<TransportInfo> settled();  // state(), once the device has acted
+    Result<TransportInfo> halt(bool rewind);
+    Result<std::vector<RecordedInfo>> endRecording();
+    void startPlaying(int countInBars);
+
+    const AppEnv& env_;
+    AutomationWriter& automation_;
+    Client& client_;
+    Engine* engine_ = nullptr;
+    TransportRange loop_, punch_;
+    MetronomeSettings metronome_;
+    double playStart_ = 0;  // stop() returns here
+    std::vector<std::filesystem::path> recordingFiles_;
+    std::set<std::filesystem::path> failuresReported_;
+    bool recordingMasters_ = false;  // armed masters record their output (ADR-0057)
+    // The head's master playrate envelope, expanded.
+    struct PlayrateCurve {
+        model::Id envelope;
+        model::Timebase timebase = model::Timebase::Beats;
+        std::vector<model::EnvPoint> points;
+    };
+    std::optional<PlayrateCurve> playrateCurve_;
+};
+}  // namespace supple::engine

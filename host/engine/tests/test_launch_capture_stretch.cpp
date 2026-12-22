@@ -71,7 +71,7 @@ json::Value captureAndRender(Project& p, const EngineOptions& options, bool pitc
     const std::int64_t length = kBar * std::int64_t(presses.size() + 2);
     AppLive live(p, options, kBlock, length + 48000);
     p.run("launch.capture", R"({"on": true})");
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(20 * kBlock);
     for (std::size_t k = 0; k < presses.size(); ++k) {
         INFO("press " << k << ": " << presses[k].command << " " << presses[k].args);

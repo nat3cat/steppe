@@ -165,7 +165,7 @@ TEST_CASE("a launched take-FX clip's converter warms up ahead of its input, a pr
                 p.runArgs("transport.seek", a);
                 live.until(8 * 128);
             }
-            REQUIRE(p.app->transport("play"));
+            REQUIRE(p.app->transport().play());
             live.until(40 * 128);
             const char* order[] = {"cl_3", "cl_3", "cl_2", "cl_3"};
             std::size_t pressed = 0;
@@ -214,7 +214,7 @@ TEST_CASE("a take-FX clip's converters carry over a plan swap during its warm-up
         chainedTracks(p);
         p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
         AppLive live(p, options, 128, 48000 * 7 + 16384);
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(20 * 128);
         p.run("launch.clip", R"({"clip": "cl_3"})");  // bar 2: running frame 128000
         // The swap reaches the executors about this long after the edit
@@ -261,7 +261,7 @@ TEST_CASE("a plan that moves a track's shift during a take-FX clip's warm-up kee
         REQUIRE(clip == "cl_3");
         p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
         AppLive live(p, options, 128, 48000 * 6);
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(20 * 128);
         p.run("launch.clip", R"({"clip": "cl_3"})");  // bar 2: running frame 128000
         const std::int64_t lag = options.anticipative ? 9793 : 9601;
@@ -310,7 +310,7 @@ TEST_CASE("a take-FX clip playing across a change of the trajectory stays contin
         chainedTracks(p);
         p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
         AppLive live(p, options, 128, 48000 * 6 + 16384);
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(20 * 128);
         p.run("launch.clip", R"({"clip": "cl_3"})");  // bar 2
         live.until(150016);

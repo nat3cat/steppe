@@ -43,7 +43,7 @@ FadesCommitted fadesCommitted(Project& p, const EngineOptions& options, std::uin
                               double seconds, std::int64_t compareTo = 0) {
     AppLive live(p, options, block, heardTo + 16384);
     p.run("launch.capture", R"({"on": true})");
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(20 * block);
     perform(live);
     live.until(stop);

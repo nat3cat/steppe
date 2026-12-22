@@ -28,7 +28,7 @@ ChangeRun changeRun(const EngineOptions& options, std::uint32_t block, Change ki
                                         ? R"({"rate": 0.75, "preserve_pitch": false})"
                                         : R"({"rate": 0.75, "preserve_pitch": true})");
     AppLive live(p, options, block, 48000 * 6 + 16384);
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(20 * 128);
     p.run("launch.clip", R"({"clip": "cl_2"})");  // bar 2
     live.until(at);
@@ -157,7 +157,7 @@ TEST_CASE("a trajectory change primes launched audio ahead, none inside the call
         p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
         constexpr std::uint32_t block = 128;
         AppLive live(p, kInCallback, block, 48000 * 6 + 16384);
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(20 * block);
         p.run("launch.clip", R"({"clip": "cl_2"})");
         if (c.tracks == 2) p.run("launch.clip", R"({"clip": "cl_3"})");
@@ -221,7 +221,7 @@ TEST_CASE("launches after a trajectory change still warm up" * doctest::descript
     p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
     constexpr std::uint32_t block = 128;
     AppLive live(p, kInCallback, block, 48000 * 16 + 16384);
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(20 * block);
     p.run("launch.clip", R"({"clip": "cl_2"})");
     live.until(150016);
@@ -263,7 +263,7 @@ RelaunchRun relaunchRun(bool playing) {
     p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
     constexpr std::uint32_t block = 128;
     AppLive live(p, kInCallback, block, 48000 * 7 + 16384);
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(20 * block);
     if (playing) p.run("launch.clip", R"({"clip": "cl_2"})");  // bar 2
     live.until(200064);
@@ -455,7 +455,7 @@ TEST_CASE("a loop set while a trajectory change waits for adoption takes no spar
             twoTracks(p);
             p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
             AppLive live(p, options, 128, 48000 * 7);
-            REQUIRE(p.app->transport("play"));
+            REQUIRE(p.app->transport().play());
             live.until(20 * 128);
             p.run("launch.clip", R"({"clip": "cl_2"})");  // bar 2
             live.until(200064);
@@ -492,7 +492,7 @@ TEST_CASE("a warming launch placed while a trajectory change is pending waits fo
     p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
     constexpr std::uint32_t block = 128;
     AppLive live(p, kInCallback, block, 48000 * 6 + 16384);
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(20 * block);
     p.run("launch.clip", R"({"clip": "cl_2"})");
     live.until(200000);
@@ -686,7 +686,7 @@ TEST_CASE("a launched clip restarting cold just before its first wrap keeps the 
         p.runArgs("transport.loop", loop);
         p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
         AppLive live(p, options, 128, 48000 * 16 + 16384);
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(20 * 128);
         p.run("launch.clip", R"({"clip": "cl_2"})");  // bar 2
         live.until(unmute - 20000);
@@ -799,7 +799,7 @@ TEST_CASE("a launched clip unread across a trajectory change catches up within i
         twoTracks(p);
         p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
         AppLive live(p, options, 128, 48000 * 7);
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(20 * 128);
         p.run("launch.clip", R"({"clip": "cl_2"})");  // bar 2: running frame 128000
         live.until(180000);

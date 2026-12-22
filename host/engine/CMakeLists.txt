@@ -12,7 +12,9 @@ supple_add_library(engine
     src/app/engine_host.cpp
     src/app/launch_captures.cpp
     src/app/plan_media.cpp
+    src/app/record_targets.cpp
     src/app/render_registry.cpp
+    src/app/transport_control.cpp
     src/app_autosave.cpp
     src/app_engine.cpp
     src/app_fixtures.cpp
@@ -359,6 +361,7 @@ set(_engine_test_sources
   tests/test_realtime_lookahead.cpp
   tests/test_realtime_playrate.cpp
   tests/test_realtime_threaded.cpp
+  tests/test_record_targets.cpp
   tests/test_recording_commit.cpp
   tests/test_recording_shutdown.cpp
   tests/test_render.cpp

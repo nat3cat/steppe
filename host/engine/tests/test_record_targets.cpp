@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include <doctest/doctest.h>
+
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "app/record_targets.h"
+#include "app_rig.h"
+#include "supple/base/ascii.h"
+#include "supple/test/result.h"
+
+using namespace supple;
+using namespace supple::engine;
+using namespace app_test;
+
+namespace {
+struct TargetRig : AppRig {
+    const std::filesystem::path folder = root.path / "rec";
+    TargetRig() { std::filesystem::create_directories(folder); }
+
+    void track(const std::string& name, const std::string& fields) {
+        run("track.add", json::Value::object({{"name", name}}));
+        const auto id = "tr_" + std::to_string(++tracks);
+        run("track.set", R"({"track":")" + id + R"(",)" + fields + "}");
+    }
+    std::vector<RecordTarget> targets(const std::vector<std::string>& ports = {}) {
+        return requireValue(recordTargets(app->head(), folder, ports));
+    }
+    void occupy(const std::string& name) { std::ofstream(folder / name) << "x"; }
+    int tracks = 0;
+};
+}  // namespace
+
+TEST_CASE_FIXTURE(TargetRig, "recording targets: every armed track with an input, and only those") {
+    track("Vocal", R"("armed":true,"record_input":[3,4])");
+    track("Idle", R"("record_input":[1])");
+    track("No input", R"("armed":true)");
+    const auto found = targets();
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].track == model::Id{model::Kind::Track, 1});
+    CHECK(found[0].inputs == std::vector<int>{2, 3});  // counted from 0
+    CHECK(found[0].file == folder / "Vocal-1.wav");
+    CHECK_FALSE(found[0].midi);
+    CHECK_FALSE(found[0].output);
+}
+
+TEST_CASE_FIXTURE(TargetRig, "recording targets: an armed master records its output") {
+    run("track.set", R"({"track":"tr_0","armed":true})");
+    const auto found = targets();
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].output);
+    CHECK(found[0].inputs.empty());
+}
+
+TEST_CASE_FIXTURE(TargetRig, "recording targets: a name is free only when nothing there uses it") {
+    track("Lead vox", R"("armed":true,"record_input":[1])");
+    track("lead VOX", R"("armed":true,"record_input":[2])");
+    occupy("Lead-vox-1.wav");
+    occupy("Lead-vox-2.rec.json");
+    occupy("Lead-vox-3.midi.jsonl");
+    occupy("Lead-vox-4.audio.jsonl");
+    std::error_code ec;
+    std::filesystem::create_symlink(folder / "gone", folder / "Lead-vox-5.wav", ec);
+    if (ec) occupy("Lead-vox-5.wav");  // no permission for links here
+    const auto found = targets();
+    REQUIRE(found.size() == 2);
+    CHECK(found[0].file == folder / "Lead-vox-6.wav");
+    // Names that differ in case only are one file on some systems.
+    CHECK(ascii::lower(found[1].file.filename().string()) != "lead-vox-6.wav");
+}
+
+TEST_CASE_FIXTURE(TargetRig, "recording targets: the MIDI modes record notes other tracks send") {
+    track("Chords", R"("name":"Chords")");
+    track("Synth", R"("armed":true,"record_mode":"midi_overdub")");
+    CHECK(targets().empty());
+    run("route.add", R"({"from":"tr_1","to":"tr_2","midi":{}})");
+    const auto found = targets();
+    REQUIRE(found.size() == 1);
+    REQUIRE(found[0].midi);
+    CHECK(found[0].midi->routed);
+    CHECK(found[0].midi->ports == 0);  // no device
+    CHECK(found[0].file == folder / "Synth-1.midi.jsonl");
+    run("track.set", R"({"track":"tr_2","record_mode":"input"})");
+    CHECK(targets().empty());
+}

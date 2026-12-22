@@ -47,6 +47,7 @@
 #include "supple/engine/offline.h"
 #include "supple/engine/realtime.h"
 #include "supple/engine/render_registry.h"
+#include "supple/engine/transport_control.h"
 #include "supple/lua/runtime.h"
 #include "supple/model/versions.h"
 
@@ -65,36 +66,6 @@ struct FxFailure {
     bool operator==(const FxFailure&) const = default;
 };
 using FxFailures = std::map<model::Id, FxFailure>;
-
-struct RecordingWarning {
-    std::string code, message, path, hint, track, file;
-    // The cause, where the code names its causes (modulation.not_copied:
-    // session-model.md), written as its word.
-    std::optional<model::RouteWarningReason> reason = std::nullopt;
-};
-
-struct RecordedInfo {
-    std::string track, item, take, file;  // take: the active one
-    double seconds = 0;
-    std::int64_t lostFrames = 0;     // input lost (the disk fell behind, playback dropped out)
-    std::vector<std::string> takes;  // every take (one per loop pass)
-    bool stacked = false;            // the takes went into an existing item (ADR-0103)
-    std::optional<std::vector<RecordingWarning>> warnings;
-};
-
-// A transport range (loop or punch), in seconds (ADR-0015).
-struct TransportRange {
-    bool enabled = false;
-    double start = 0, end = 0;
-};
-
-// The metronome (transport state like the loop: not versioned, not saved).
-struct MetronomeSettings {
-    bool enabled = false;
-    double volumeDb = -6.0;
-    int countInBars = 0;           // clicks before a recording starts (0 = none)
-    bool countInPlayback = false;  // and before plain playback
-};
 
 // A recording no version of the session uses (after a crash: a take that
 // was never committed, or committed but never saved), and where its sidecar
@@ -129,24 +100,6 @@ struct SessionRecovery {
     std::vector<RecordingWarning> warnings;
 };
 
-struct TransportInfo {
-    bool playing = false, recording = false;
-    bool countingIn = false;
-    double seconds = 0, beat = 0;
-    std::int64_t sample = 0;
-    TransportRange loop, punch;
-    std::optional<std::vector<RecordedInfo>> recorded;  // takes a stop/pause just committed
-};
-
-struct PlayrateState {
-    double requestedRate = 1, effectiveRate = 1;
-    bool preservePitch = false;
-    std::optional<model::Id> envelope;
-    // Latest model curve at the consumed timeline position, not the renderer's
-    // lookahead position. Absent when no active nonempty envelope exists.
-    std::optional<double> envelopeValue;
-};
-
 // One strip's meter reading (P5.3c): the peak and RMS of the audio of that
 // strip's post signal (post-fader, post-pan) that has been *heard* since the
 // last call. The engine does no decay or peak hold — the GUI does. A strip
@@ -157,7 +110,10 @@ struct MeterReading {
     float rms[2] = {0.0f, 0.0f};
 };
 
-class EngineApp : public cmd::Host, private EditHistory::Client, private EngineHost::Client {
+class EngineApp : public cmd::Host,
+                  private EditHistory::Client,
+                  private EngineHost::Client,
+                  private TransportControl::Client {
   public:
     static Result<std::unique_ptr<EngineApp>> create(AppOptions options,
                                                      model::Project project = {});
@@ -170,9 +126,10 @@ class EngineApp : public cmd::Host, private EditHistory::Client, private EngineH
     EditHistory& history() { return history_; }
     const EditHistory& history() const { return history_; }
     const model::VersionStore& versions() const { return history_.versions(); }
-    const model::Session& head() const { return history_.head(); }
-    model::Session view() const { return history_.view(); }  // the open transaction's preview
-    model::EditTxn& txn() { return history_.txn(); }         // edit commands only
+    const model::Session& head() const override { return history_.head(); }
+    // The open transaction's preview, else the head.
+    model::Session view() const override { return history_.view(); }
+    model::EditTxn& txn() { return history_.txn(); }  // edit commands only
     const AppOptions& options() const { return options_; }
     const std::filesystem::path& projectPath() const { return projectPath_; }
     bool projectUnsaved() const { return projectPath_.empty() || fileHeads_ != versions().heads(); }
@@ -581,7 +538,7 @@ class EngineApp : public cmd::Host, private EditHistory::Client, private EngineH
     // Where media lives: next to the project file, or the work directory's
     // media/ before the project has one. Recordings go to its rec/.
     std::filesystem::path mediaDir() const;
-    std::filesystem::path recordDir() const { return mediaDir() / "rec"; }
+    std::filesystem::path recordDir() const override { return mediaDir() / "rec"; }
     // Makes the media folder and checks that it resolves, links followed, inside the project's own
     // folder: a file's media_dir may name any folder. Error: "history.media_outside". What a
     // replayed edit or generated music writes goes only there.
@@ -603,27 +560,14 @@ class EngineApp : public cmd::Host, private EditHistory::Client, private EngineH
                                               std::vector<RecordingWarning>* warnings = nullptr);
     // The real-time engine's instance of `fx` (tests and tools), or null.
     host::Instance* instanceOf(model::Id fx) const { return pool_ ? pool_->find(fx) : nullptr; }
-    // Transport requests. With a device, each waits (at most a second) until
-    // the audio thread has acted on it, so the answer is the new state.
-    Result<TransportInfo> transport(std::string_view action, std::optional<double> seconds = {});
-    // Model/UI thread, allocation-free read; no command/log/history entry.
-    // Effective rate is consumption telemetry; envelope points are cached when
-    // the model head changes, never expanded during GUI synchronization.
-    PlayrateState playrateState() const;
+    // Playing, stopping, recording, the loop and punch ranges and the metronome.
+    TransportControl& transport() { return transport_; }
+    const TransportControl& transport() const { return transport_; }
     // Automation recorded from moves of the controls while the transport plays.
     AutomationWriter& automation() { return automation_; }
-    // transport.loop / transport.punch (ADR-0015): transport state, not
-    // versioned; the loop reaches the engine (now, and whenever it starts),
-    // the punch range trims takes when a recording is committed.
-    void setLoop(const TransportRange& loop);
-    Status setPunch(const TransportRange& punch);
-    const TransportRange& loop() const { return loop_; }
-    const MetronomeSettings& metronome() const { return metronome_; }
-    void setMetronome(const MetronomeSettings& m);  // reaches the engine now and on every start
     // audition.*: a file, or audio made in memory, played outside the project.
     AuditionPlayer& audition() { return audition_; }
     const AuditionPlayer& audition() const { return audition_; }
-    const TransportRange& punch() const { return punch_; }
     // External sync (ADR-0071): the settings reach the engine now and on
     // every start; tick() turns what the engine hears into transport changes
     // and the live chase rate.
@@ -767,7 +711,6 @@ class EngineApp : public cmd::Host, private EditHistory::Client, private EngineH
     model::Monitor defaultMonitor_ = model::Monitor::On;
     void finalizeRecordingHash(model::Id source, model::MediaSource expected, RecordedTake take,
                                std::string hash, std::string branch, std::uint64_t generation);
-    void startPlaying(int countInBars);  // engine play(), after a count-in when > 0
     explicit EngineApp(AppOptions options);
     Result<host::Instance*> scratch(const model::FxInstance& fx);
     Result<host::Instance*> scratch(const host::PluginInfo& info, std::string key);
@@ -781,9 +724,8 @@ class EngineApp : public cmd::Host, private EditHistory::Client, private EngineH
     };
     Result<Probe> probeFor(const host::PluginInfo& info, const model::FxInstance& fx);
     bool inRecordDir(const std::filesystem::path& file) const;
-    void headChanged();         // reload the real-time engine
-    void noteUnplayedEdit();    // a deferred edit failed to compile: engine.error
-    void endMasterRecording();  // masters' items play everywhere again (ADR-0057)
+    void headChanged();       // reload the real-time engine
+    void noteUnplayedEdit();  // a deferred edit failed to compile: engine.error
     // EngineHost::Client
     std::unique_ptr<Engine> makeEngine(const EngineOptions& options) override;
     Status engineStarted(Engine& engine) override;
@@ -824,6 +766,13 @@ class EngineApp : public cmd::Host, private EditHistory::Client, private EngineH
     EditHistory history_{env_, *this};
     LaunchCaptures captures_{history_};
     AutomationWriter automation_{env_, history_};
+    TransportControl transport_{env_, automation_, *this};
+    // TransportControl::Client
+    Result<std::vector<RecordedInfo>> commitRecording(
+        const std::vector<RecordedTake>& takes) override {
+        return commitTakes(takes);
+    }
+    void reloadPlan() override { headChanged(); }
     // EditHistory::Client
     Status headAllowed(const model::Session& next) const override;
     Status replayAllowed() override { return mediaInsideProject(); }
@@ -898,10 +847,6 @@ class EngineApp : public cmd::Host, private EditHistory::Client, private EngineH
     // launchRefusal(clip)'s answer from `s` (the batch shares it).
     std::optional<Error> clipRefusal(const model::Session& s, model::Id clip) const;
     mutable std::uint64_t refusalGeneration_ = 0;
-    double playStart_ = 0.0;  // transport.stop returns here
-    std::optional<model::Id> playrateEnvelope_;
-    model::Timebase playrateTimebase_ = model::Timebase::Beats;
-    std::vector<model::EnvPoint> playratePoints_;
     struct OutputGesture {
         std::optional<PluginOutput> latest;
         std::vector<PluginOutput> recording;
@@ -949,8 +894,6 @@ class EngineApp : public cmd::Host, private EditHistory::Client, private EngineH
     void applyControlLearn(const std::vector<ControlEvent>& events);  // control_learn.cpp
     // Commits the plain parameters that rested (all of them: `all`).
     void commitLearned(bool all);
-    TransportRange loop_, punch_;  // kept across engine restarts (not in the session)
-    MetronomeSettings metronome_;
     // External sync (ADR-0071, sync_commands.cpp).
     SyncSettings syncSettings_;
     SyncConfig syncConfigFor(std::vector<std::string>* warnings) const;
@@ -968,9 +911,6 @@ class EngineApp : public cmd::Host, private EditHistory::Client, private EngineH
     SyncStatus syncSeen_;            // what serviceSync last acted on
     double syncSeekSeconds_ = 0.05;  // how long a seek takes to be heard (measured)
     std::vector<std::string> syncWarnings_;
-    std::vector<std::filesystem::path> recordingFiles_;  // while recording
-    std::set<std::filesystem::path> recordingErrorsReported_;
-    void emitRecordingError(const RecordingError& error);
     // Audio/MIDI journals (ADR-0080/0082) of takes committed in this project and not
     // yet in a saved file or autosave: not leftovers; deleted once one is.
     std::vector<std::filesystem::path> recordingJournalsPending_;
@@ -980,7 +920,6 @@ class EngineApp : public cmd::Host, private EditHistory::Client, private EngineH
     // to publish: a retry finds these already there, yet they are still this
     // project's copies (its journals among them retire once a save holds them).
     std::vector<std::filesystem::path> unpublishedCopies_;
-    bool recordingMasters_ = false;  // armed masters record their output (ADR-0057)
     FxFailures reportedFailures_;
     std::filesystem::path projectPath_;
     model::VersionStore::Heads fileHeads_;

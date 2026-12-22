@@ -88,12 +88,12 @@ void Shell::buildArrange(ui::Node& body, AppActions& actions) {
         },
         [this] {
             views::Transport t;
-            t.loopEnabled = app_.loop().enabled;
-            t.loopStart = app_.loop().start;
-            t.loopEnd = app_.loop().end;
-            t.punchEnabled = app_.punch().enabled;
-            t.punchStart = app_.punch().start;
-            t.punchEnd = app_.punch().end;
+            t.loopEnabled = app_.transport().loop().enabled;
+            t.loopStart = app_.transport().loop().start;
+            t.loopEnd = app_.transport().loop().end;
+            t.punchEnabled = app_.transport().punch().enabled;
+            t.punchStart = app_.transport().punch().start;
+            t.punchEnd = app_.transport().punch().end;
             if (engine::Engine* e = app_.engine()) {
                 const engine::TransportState st = e->transport();
                 t.playing = st.playing;

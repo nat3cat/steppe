@@ -550,7 +550,7 @@ TEST_CASE("a capture under a master playrate runs through a rate edit and over a
         p.run("transport.loop", R"({"start_seconds": 0, "end_seconds": 4, "enabled": true})");
         AppLive live(p, options, 128, 48000 * 9 + 16384);
         p.run("launch.capture", R"({"on": true})");
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(20 * 128);
         p.run("launch.scene", R"({"scene": "sc_1"})");  // bar 2
         live.until(256000 + 20000);                     // the wrap: song 192000 at 256000
@@ -591,7 +591,7 @@ TEST_CASE("a capture armed while the rate glides to 1 commits each launch on its
         twoTracks(p);
         p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": false})");
         AppLive live(p, options, 128, 48000 * 9 + 16384);
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(20000);
         p.run("transport.playrate.set", R"({"rate": 1, "preserve_pitch": false})");
         live.until(20000 + 1280);
@@ -631,7 +631,7 @@ TEST_CASE("under a pitch-keeping master playrate a MIDI capture commits as heard
         p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
         AppLive live(p, options, 128, 48000 * 7 + 16384);
         p.run("launch.capture", R"({"on": true})");
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(20 * 128);
         p.run("launch.clip", R"({"clip": "cl_1"})");  // bar 2: device 128000
         live.until(128000 + 8000);
@@ -682,7 +682,7 @@ TEST_CASE(
             launchIt["clip"] = clip;
             p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
             AppLive live(p, options, 128, 48000 * 9 + 16384);
-            REQUIRE(p.app->transport("play"));
+            REQUIRE(p.app->transport().play());
             live.until(20 * 128);
             const double from = p.run("launch.capture", R"({"on": true})")["from"].asDouble();
             live.until(256000 + 8000);           // into bar 3

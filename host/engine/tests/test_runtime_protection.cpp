@@ -294,7 +294,7 @@ TEST_CASE(
         CHECK(fake.locks == 1);
         CHECK(app->engineStatus().memoryLock.active);
         CHECK(app->engineStatus().thpOptOut.active);
-        REQUIRE(app->transport("stop"));
+        REQUIRE(app->transport().stop());
         CHECK(fake.unlocks == 0);  // transport stop still processes monitored inputs
         REQUIRE(app->newProject(model::Project::linear()));
         CHECK(fake.unlocks == 1);
@@ -488,7 +488,7 @@ TEST_CASE("CPU latency follows EngineApp startup, project replacement, stop and 
         CHECK(fake.opens == 0);
         REQUIRE(app->startEngine(backend, {}, {.anticipative = false, .workers = 0}));
         CHECK(app->engineStatus().cpuIdleLatency.active);
-        REQUIRE(app->transport("stop"));
+        REQUIRE(app->transport().stop());
         CHECK(fake.closes == 0);
         REQUIRE(app->newProject(model::Project::linear()));
         CHECK(fake.closes == 1);

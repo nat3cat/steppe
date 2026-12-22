@@ -656,7 +656,7 @@ inline Captured captureAndCommit(Project& p, const EngineOptions& options, std::
                                  double seconds, bool replayLog, Perform&& perform) {
     AppLive live(p, options, block, std::int64_t(48000 * seconds) + 16384);
     CHECK(p.run("launch.capture", R"({"on": true})")["from"].asDouble() == 0);
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(20 * block);
     perform(live);
     REQUIRE_FALSE(p.app->engine()->launchLog().empty());

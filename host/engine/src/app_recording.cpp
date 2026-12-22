@@ -812,7 +812,7 @@ Result<std::vector<RecordedInfo>> EngineApp::commitTakesNow(const std::vector<Re
     const fs::path media =
         projectDir().empty() ? fs::path() : projectDir() / head().project->mediaDir;
     auto punchFor = [&](const RecordedTake& take) {
-        if (!take.punch) return punch_;
+        if (!take.punch) return transport_.punch();
         const auto& p = *take.punch;
         const double rate = take.sampleRate > 0 ? take.sampleRate : initial.project->sampleRate;
         return TransportRange{p.enabled, static_cast<double>(p.start) / rate,
@@ -838,7 +838,8 @@ Result<std::vector<RecordedInfo>> EngineApp::commitTakesNow(const std::vector<Re
         first = last;
     }
     if (takes.empty())
-        history_.record("record.commit", detail::recordCommitArgs(takes, punch_, media, stack));
+        history_.record("record.commit",
+                        detail::recordCommitArgs(takes, transport_.punch(), media, stack));
     rollback.armed = false;
     SUPPLE_TRY(commitTransaction(*txnId));
     // A pass's own warnings went out as record.warning events as it was placed. The commit's
@@ -1028,7 +1029,7 @@ Result<std::vector<RecordedInfo>> EngineApp::placeTakes(
                 emit("record.warning", std::move(ev));
             }
         if (live && !r.error.empty())
-            emitRecordingError(
+            transport_.reportFailure(
                 {r.track, r.file, r.failure.value_or(Error("record.write", r.error))});
         const double rate = r.sampleRate > 0 ? r.sampleRate : s.project->sampleRate;
         if (r.frames <= 0) continue;

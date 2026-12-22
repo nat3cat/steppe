@@ -155,7 +155,7 @@ actions::Context AppActions::context(std::vector<std::string> sections) const {
     c.selectedTracks = texts(selection_.tracks());
     c.selectedItems = texts(selection_.items());
     c.sections = std::move(sections);
-    // The engine's published position, read without transport("get"): that
+    // The engine's published position, read without transport().state(): that
     // services the engine (plug-in timers, failures), and context() runs from
     // paint (a toolbar toggle's checked). A plug-in editor drawing there
     // leaves another GL context current mid-frame (gui.md §1: the UI reads).

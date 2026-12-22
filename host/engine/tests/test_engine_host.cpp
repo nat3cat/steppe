@@ -51,10 +51,10 @@ TEST_CASE_FIXTURE(HostRig, "a project opens on the running device, stopped at it
     CHECK(at["seconds"].asDouble() == 0);
     CHECK_FALSE(at["playing"].asBool());
     // The ranges belong to the project they were set in.
-    CHECK_FALSE(app->loop().enabled);
-    CHECK(app->loop().end == 0);
-    CHECK_FALSE(app->punch().enabled);
-    CHECK(app->punch().end == 0);
+    CHECK_FALSE(app->transport().loop().enabled);
+    CHECK(app->transport().loop().end == 0);
+    CHECK_FALSE(app->transport().punch().enabled);
+    CHECK(app->transport().punch().end == 0);
 }
 
 TEST_CASE_FIXTURE(HostRig,
@@ -100,7 +100,7 @@ TEST_CASE_FIXTURE(HostRig, "plug-in outputs one project dropped are not the next
     // It emits 900 output events a block, more than the engine carries.
     REQUIRE(
         app->instanceOf({model::Kind::Fx, 1})->loadState(std::array<std::uint8_t, 4>{13, 0, 0, 0}));
-    REQUIRE(app->transport("play"));
+    REQUIRE(app->transport().play());
     for (int i = 0; i < 4; ++i) {
         backend.run(2);
         app->tick();

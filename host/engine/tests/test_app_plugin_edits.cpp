@@ -238,12 +238,12 @@ TEST_CASE("the values the host sends a plug-in are not its edits, though it echo
                 REQUIRE(app.modulationOffsets().count(*model::Id::parse(rig.modulation)));
                 blocks.seconds(2);  // stopped: the LFO runs on
                 CHECK(app.head().version == version);
-                REQUIRE(app.transport("play"));
+                REQUIRE(app.transport().play());
                 blocks.seconds(2);
                 CHECK(app.head().version == version);
                 CHECK(newest() == history);
                 CHECK(app.head().envelopes.find(rig.env)->points.size() == points);
-                REQUIRE(app.transport("stop"));
+                REQUIRE(app.transport().stop());
                 app.stopEngine();
             }
 }
@@ -258,7 +258,7 @@ TEST_CASE("a plug-in's own edit during modulation is still recorded, once") {
         EchoRig rig(true, mode, nullptr);
         EngineApp& app = *rig.app;
         Stepped blocks(app, 512, {.anticipative = false});
-        REQUIRE(app.transport("play"));
+        REQUIRE(app.transport().play());
         blocks.cycles(50);
         const auto version = app.head().version;
         auto* instance = app.instanceOf(rig.fx);
@@ -269,7 +269,7 @@ TEST_CASE("a plug-in's own edit during modulation is still recorded, once") {
         blocks.cycles(50);
         CHECK(app.head().version == version + 1);
         CHECK(app.versions().history(1).front()->txn.label == "Plug-in parameter edit");
-        REQUIRE(app.transport("stop"));
+        REQUIRE(app.transport().stop());
         app.stopEngine();
     }
 }
@@ -299,11 +299,11 @@ TEST_CASE("echoes of several moving lanes, at once or a block late, are not edit
         const auto history = newest();
         blocks.seconds(1);
         CHECK(app.head().version == version);
-        REQUIRE(app.transport("play"));
+        REQUIRE(app.transport().play());
         blocks.seconds(1.5);
         CHECK(app.head().version == version);
         CHECK(newest() == history);
-        REQUIRE(app.transport("stop"));
+        REQUIRE(app.transport().stop());
         app.stopEngine();
     }
 }
@@ -325,10 +325,10 @@ TEST_CASE("a stepped VST3 parameter on a ramp reports its steps, and they are no
         Stepped blocks(app, 512, {.anticipative = anticipative});
         blocks.seconds(0.2);
         const auto version = app.head().version;
-        REQUIRE(app.transport("play"));
+        REQUIRE(app.transport().play());
         blocks.seconds(2.5);  // the ramp crosses every step
         CHECK(app.head().version == version);
-        REQUIRE(app.transport("stop"));
+        REQUIRE(app.transport().stop());
         app.stopEngine();
     }
 }
@@ -368,7 +368,7 @@ TEST_CASE("a VST3 editor's edit of a parameter no lane is sending is one step, i
                     rig.run("fx.set", iso);
                 }
                 Stepped blocks(app, 512, engine::test::patient({.anticipative = anticipative}));
-                REQUIRE(app.transport("play"));
+                REQUIRE(app.transport().play());
                 blocks.cycles(50);
                 const auto version = app.head().version;
                 const auto points = app.head().envelopes.find(env)->points.size();
@@ -403,7 +403,7 @@ TEST_CASE("a VST3 editor's edit of a parameter no lane is sending is one step, i
                     CHECK(now[points + 2].value == doctest::Approx(0.5));
                 } else
                     CHECK(now[points + 1].value == doctest::Approx(0.7));
-                REQUIRE(app.transport("stop"));
+                REQUIRE(app.transport().stop());
                 app.stopEngine();
             }
 }
@@ -423,7 +423,7 @@ TEST_CASE("a VST3 editor closed right after a move ends its drag after that move
             EngineApp& app = rig.app();
             const model::Id env = levelLane(rig, mode);
             Stepped blocks(app, 512, {.anticipative = anticipative});
-            REQUIRE(app.transport("play"));
+            REQUIRE(app.transport().play());
             blocks.cycles(50);
             const auto version = app.head().version;
             const auto points = app.head().envelopes.find(env)->points.size();
@@ -452,7 +452,7 @@ TEST_CASE("a VST3 editor closed right after a move ends its drag after that move
                 CHECK(now[points + 1].value == doctest::Approx(0.3));
                 CHECK(now[points + 2].value == doctest::Approx(0.5));
             }
-            REQUIRE(app.transport("stop"));
+            REQUIRE(app.transport().stop());
             app.stopEngine();
         }
 }
@@ -477,7 +477,7 @@ TEST_CASE("a bypassed VST3's editor edit is the plug-in's, recorded once") {
         if (isolation) set["isolation"] = isolation;
         rig.run("fx.set", set);
         Stepped blocks(app, 512, engine::test::patient({.anticipative = anticipative}));
-        REQUIRE(app.transport("play"));
+        REQUIRE(app.transport().play());
         blocks.cycles(50);
         const auto version = app.head().version;
         auto* instance = app.instanceOf(*model::Id::parse("fx_1"));
@@ -500,7 +500,7 @@ TEST_CASE("a bypassed VST3's editor edit is the plug-in's, recorded once") {
         blocks.cycles(100);
         CHECK(app.head().version == version + 1);
         CHECK(app.versions().history(1).front()->txn.label == "Plug-in parameter edit");
-        REQUIRE(app.transport("stop"));
+        REQUIRE(app.transport().stop());
         app.stopEngine();
     }
 }
@@ -515,7 +515,7 @@ TEST_CASE("an editor edit a plan swap drops before it is heard is kept as the pl
     rig.run("track.add");
     rig.run("fx.add", R"({"track":"tr_1","plugin":"Test VST3 Stepped Echo"})");
     Stepped blocks(app, 512, {.anticipative = true});
-    REQUIRE(app.transport("play"));
+    REQUIRE(app.transport().play());
     blocks.cycles(50);
     auto* instance = app.instanceOf(*model::Id::parse("fx_1"));
     REQUIRE(instance);
@@ -527,7 +527,7 @@ TEST_CASE("an editor edit a plan swap drops before it is heard is kept as the pl
     blocks.cycles(100);
     CHECK(app.head().version == version + 1);
     CHECK(app.head().fx.find(*model::Id::parse("fx_1"))->state != before);
-    REQUIRE(app.transport("stop"));
+    REQUIRE(app.transport().stop());
     app.stopEngine();
 }
 
@@ -552,7 +552,7 @@ TEST_CASE("a VST3 editor's edit during modulation is the plug-in's, recorded onc
             EchoRig rig(false, mode, isolation, 36, {}, "Test VST3 Stepped Echo", "Level");
             EngineApp& app = *rig.app;
             Stepped blocks(app, 512, engine::test::patient({.anticipative = anticipative}));
-            REQUIRE(app.transport("play"));
+            REQUIRE(app.transport().play());
             blocks.cycles(50);
             const auto version = app.head().version;
             auto* instance = app.instanceOf(rig.fx);
@@ -561,7 +561,7 @@ TEST_CASE("a VST3 editor's edit during modulation is the plug-in's, recorded onc
             blocks.cycles(100);
             CHECK(app.head().version == version + 1);
             CHECK(app.versions().history(1).front()->txn.label == "Plug-in parameter edit");
-            REQUIRE(app.transport("stop"));
+            REQUIRE(app.transport().stop());
             app.stopEngine();
         }
 }
@@ -633,7 +633,7 @@ TEST_CASE(
         if (shared) CHECK((pid > 0 && crash->bridgePid() == pid));
         (void)app.takeEvents();
         CHECK(app.reportedFailures().empty());
-        REQUIRE(app.transport("play"));
+        REQUIRE(app.transport().play());
 
         // Past the fault (64 blocks, unticked), its executor has let go of
         // it: the first tick reports it and deactivates it.
@@ -710,7 +710,7 @@ TEST_CASE(
         CHECK(recoveredStatus.find("failed_errors")->size() == 0);
         CHECK(recoveredStatus.find("process_errors")->asInt() == 1);
         CHECK(app.engine()->bridgeLateCycles() == 0);
-        REQUIRE(app.transport("stop"));
+        REQUIRE(app.transport().stop());
         app.stopEngine();
         CHECK(app.engineHost().device().running == false);
         CHECK(app.engineHost().device().xruns == 0);
@@ -744,7 +744,7 @@ TEST_CASE("a preset picked in a VST3's own editor is one undoable step with its 
         rig.run("fx.add", R"({"track":"tr_1","plugin":"Test VST3 Presets"})");
         rig.run("fx.set", json::Value::object({{"fx", "fx_1"}, {"isolation", isolation}}));
         Stepped blocks(app, 512, engine::test::patient({}));
-        if (playing) REQUIRE(app.transport("play"));
+        if (playing) REQUIRE(app.transport().play());
         blocks.cycles(20);
         const auto fx = *model::Id::parse("fx_1");
         auto* instance = app.instanceOf(fx);
@@ -762,7 +762,7 @@ TEST_CASE("a preset picked in a VST3's own editor is one undoable step with its 
         CHECK(requireValue(instance->paramValue(1)) == doctest::Approx(0.9));
         rig.run("history.undo");
         CHECK(app.head().fx.find(fx)->state == before);
-        if (playing) REQUIRE(app.transport("stop"));
+        if (playing) REQUIRE(app.transport().stop());
         app.stopEngine();
     }
 }

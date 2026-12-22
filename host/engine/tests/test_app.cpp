@@ -1691,7 +1691,7 @@ TEST_CASE_FIXTURE(AppRig, "recorded MIDI notes are clipped at punch and overdub 
     r.frames = 48000;
     r.segments = {{0, 0}};
     r.midi = {{9600, 0, {0x90, 72, 100}}, {38400, 0, {0x80, 72, 0}}};
-    REQUIRE(app->setPunch({true, 0.4, 0.6}));
+    REQUIRE(app->transport().setPunch({true, 0.4, 0.6}));
     REQUIRE(app->commitTakes({r}));
     const auto& punched = app->head();
     REQUIRE(punched.items.size() == 1);
@@ -3126,7 +3126,7 @@ TEST_CASE("app consumes editor gestures as one undo step without echoing to the 
         if (mode == 35) rig.run("branch.create", R"({"name":"editor"})");
         DummyBackend backend({.mode = DummyBackend::Mode::Manual});
         startInCallback(*app, backend);
-        REQUIRE(app->transport("play"));
+        REQUIRE(app->transport().play());
         backend.run(1);
         app->tick();
         auto* instance = app->instanceOf(fx);
@@ -3197,11 +3197,11 @@ TEST_CASE_FIXTURE(
     CHECK(app->instanceOf(fx) == instance);
     CHECK(*instance->paramValue(8) == 0);
     instance->closeEditor();
-    REQUIRE(app->transport("play"));
+    REQUIRE(app->transport().play());
     backend.run(1);
     REQUIRE(instance->openEditor({nativeWindowKind(), 0x123456789abULL}, 1));
     backend.run(1);  // queued begin/value, then a seek abandons this epoch
-    REQUIRE(app->transport("seek", 2));
+    REQUIRE(app->transport().seek(2));
     const auto afterSeek = app->head().version;
     app->tick();
     CHECK(app->head().version == afterSeek);
@@ -3239,7 +3239,7 @@ TEST_CASE("app converts semantic output values to physical patches without sette
         DummyBackend backend({.mode = DummyBackend::Mode::Manual});
         startInCallback(*app, backend);
         if (playing) {
-            REQUIRE(app->transport("play"));
+            REQUIRE(app->transport().play());
             backend.run(1);
             app->tick();
         }
@@ -3314,7 +3314,7 @@ TEST_CASE_FIXTURE(AppRig, "an output overflow recovers only the FX whose outputs
     const auto before = *app->head().fx.find(gainFx);
     REQUIRE(gain->setParam(gainParam, gain->params().front().min));
     REQUIRE(app->instanceOf(edgeFx)->loadState(std::array<std::uint8_t, 4>{13, 0, 0, 0}));
-    REQUIRE(app->transport("play"));
+    REQUIRE(app->transport().play());
     for (int i = 0; i < 4; ++i) {
         backend.run(2);  // the edge emits 900 outputs a block: most are dropped
         app->tick();
@@ -3335,7 +3335,7 @@ TEST_CASE_FIXTURE(AppRig, "an FX replacement retires the old editor and its unfi
     startInCallback(*app, backend);
     bool stopped = false;
     SUBCASE("while the old plan is playing") {
-        REQUIRE(app->transport("play"));
+        REQUIRE(app->transport().play());
         backend.run(1);
     }
     SUBCASE("after engine.stop, while the editor can still send an idle flush") {
@@ -3395,7 +3395,7 @@ TEST_CASE_FIXTURE(AppRig, "app rejects plug-in outputs from a replaced plan and 
     startInCallback(*app, backend);
     auto* instance = app->instanceOf(fx);
     REQUIRE(instance->loadState(std::array<std::uint8_t, 4>{30, 0, 0, 0}));
-    REQUIRE(app->transport("play"));
+    REQUIRE(app->transport().play());
     backend.run(1);
     REQUIRE(instance->openEditor({nativeWindowKind(), 0x123456789abULL}, 1));
     backend.run(1);  // an undrained begin/value belongs to the older plan
@@ -3425,7 +3425,7 @@ TEST_CASE_FIXTURE(AppRig,
     const auto fx = *model::Id::parse("fx_1");
     DummyBackend backend({.mode = DummyBackend::Mode::Manual});
     startInCallback(*app, backend);
-    REQUIRE(app->transport("play"));
+    REQUIRE(app->transport().play());
     backend.run(1);
     app->tick();
     auto* instance = app->instanceOf(fx);
@@ -3455,7 +3455,7 @@ TEST_CASE_FIXTURE(AppRig,
     REQUIRE(app->startEngine(
         backend, {.sampleRate = 48000, .blockSize = 64},
         {.anticipative = true, .renderBlock = 64, .renderAheadMs = 4, .workers = 0}));
-    REQUIRE(app->transport("play"));
+    REQUIRE(app->transport().play());
     auto& engine = *app->engine();
     REQUIRE(engine.awaitRendered(1 << 20));
     engine.holdRenderer(true);
@@ -3719,7 +3719,7 @@ TEST_CASE_FIXTURE(AppRig,
     run("branch.create", R"({"name":"timed"})");
     DummyBackend backend({.mode = DummyBackend::Mode::Manual});
     startInCallback(*app, backend);
-    REQUIRE(app->transport("play"));
+    REQUIRE(app->transport().play());
     backend.run(1);
     app->tick();
     auto* instance = app->instanceOf(fx);
@@ -3767,7 +3767,7 @@ TEST_CASE_FIXTURE(
     REQUIRE(app->commitTransaction(setup));
     DummyBackend backend({.mode = DummyBackend::Mode::Manual});
     startInCallback(*app, backend);
-    REQUIRE(app->transport("play"));
+    REQUIRE(app->transport().play());
     backend.run(1);
     app->tick();
     // Depth 1e-9 of the 1e9 range: an offset of 1. The commands read the
@@ -3820,7 +3820,7 @@ TEST_CASE("a touch over a moving plug-in lane records the hand's values, modulat
             const model::Id fx{model::Kind::Fx, 1}, env{model::Kind::Envelope, 1};
             DummyBackend backend({.mode = DummyBackend::Mode::Manual});
             startInCallback(*app, backend);
-            REQUIRE(app->transport("play"));
+            REQUIRE(app->transport().play());
             backend.run(1);
             app->tick();
             if (modulated) {
@@ -3858,7 +3858,7 @@ TEST_CASE("a touch over a moving plug-in lane records the hand's values, modulat
             const bool heldByPass =
                 std::find(holds.begin(), holds.end(), model::EnvTarget{fx, "0"}) != holds.end();
             CHECK(heldByPass == (std::string(mode) == "latch"));  // a touch let go at its end
-            REQUIRE(app->transport("pause"));
+            REQUIRE(app->transport().pause());
             CHECK(app->engine()->writeHolds().empty());
             app->stopEngine();
         }
@@ -3909,7 +3909,7 @@ TEST_CASE("an envelope added by id on a semantic plug-in is stored by its key an
         rig.run("env.set", R"({"env":"en_1","mode":"latch"})");
         DummyBackend backend({.mode = DummyBackend::Mode::Manual});
         startInCallback(*app, backend);
-        REQUIRE(app->transport("play"));
+        REQUIRE(app->transport().play());
         backend.run(1);
         app->tick();
         const std::size_t before = app->head().envelopes.find(env)->points.size();
@@ -3947,7 +3947,7 @@ TEST_CASE("an envelope added by id on a semantic plug-in is stored by its key an
             CHECK(std::find(holds.begin(), holds.end(), model::EnvTarget{fx, "gain"}) !=
                   holds.end());
         }
-        REQUIRE(app->transport("pause"));
+        REQUIRE(app->transport().pause());
         app->stopEngine();
     }
 }

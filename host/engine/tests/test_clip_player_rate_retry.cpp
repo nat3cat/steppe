@@ -45,7 +45,7 @@ RetryRun queuedRun(const EngineOptions& options, std::int64_t d, int late) {
     p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
     constexpr std::uint32_t block = 128;
     AppLive live(p, options, block, 48000 * 9 + 16384);
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(20 * block);
     p.run("launch.clip", R"({"clip": "cl_2"})");
     live.until(200000);
@@ -116,7 +116,7 @@ TEST_CASE("a play the engine cannot prepare fails, and so does the launch that a
     AppLive live(p, kInCallback, 128, 48000);
     live.backend.run(4);
     planQueueFullForTests(*p.app->engine(), true);
-    const auto played = p.app->transport("play");
+    const auto played = p.app->transport().play();
     REQUIRE_FALSE(played);
     CHECK(played.error().code == "playrate.busy");
     const auto launched = p.bus->execute({"launch.clip", j(R"({"clip": "cl_2"})"), kOrigin});
@@ -126,7 +126,7 @@ TEST_CASE("a play the engine cannot prepare fails, and so does the launch that a
     // Once the queue has room, play works, and the clip launched while stopped
     // starts there.
     planQueueFullForTests(*p.app->engine(), false);
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.backend.run(8);
     p.app->tick();
     REQUIRE(p.app->engine()->launchLog().size() == 1);

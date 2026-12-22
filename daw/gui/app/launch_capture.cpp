@@ -282,7 +282,7 @@ Status CaptureControl::set(bool on) {
     // (service). Off again while it is ending ends it now (commit), also
     // when the end was another caller's.
     engine::Engine* engine = app_.engine();
-    const auto transport = app_.transport("get");
+    const auto transport = app_.transport().state();
     if (!ending() && engine && engine->launchCapturing() && transport && transport->playing) {
         json::Value args = json::Value::object();
         args["on"] = false;
@@ -362,7 +362,7 @@ Status CaptureControl::commit() {
     // plays the take just committed, not the clips again. While playing (a
     // seek or a loop change ended it, or the toggle went off mid-take) the
     // tracks keep what they play. A refusal here is not the commit's.
-    if (auto transport = app_.transport("get"); transport && !transport->playing)
+    if (auto transport = app_.transport().state(); transport && !transport->playing)
         if (auto back = run("launch.arrangement", json::Value::object()); !back && onError)
             onError(back.error());
     return {};

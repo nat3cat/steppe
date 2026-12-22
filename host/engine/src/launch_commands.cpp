@@ -128,7 +128,7 @@ Result<LaunchDone> launchNow(EngineApp& app, Action action,
     out.beat = placed->anchorBeat;
     out.seconds = double(placed->anchorSample) / (*engine)->config().sampleRate;
     if (action == Action::Clip && !(*engine)->transport().playing) {
-        auto played = app.transport("play");
+        auto played = app.transport().play();
         if (!played) return std::move(played).error();
         out.started = true;
     }

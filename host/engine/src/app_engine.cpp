@@ -33,32 +33,6 @@ using model::Id;
 
 // --- real-time engine -----------------------------------------------------------------------
 
-namespace {
-Result<RecordedPunch> punchFrames(const TransportRange& punch, double rate) {
-    const long double start =
-        static_cast<long double>(punch.start) * static_cast<long double>(rate);
-    const long double end = static_cast<long double>(punch.end) * static_cast<long double>(rate);
-    if (!std::isfinite(start) || !std::isfinite(end) || start < 0 || end < 0 ||
-        start >= static_cast<long double>(detail::kRecordingClockLimit) + .5L ||
-        end >= static_cast<long double>(detail::kRecordingClockLimit) + .5L)
-        return Error("record.punch", "the punch is outside the recording clock range", "/punch",
-                     "clear the punch or use a nonnegative range within 2^48 recording frames");
-    RecordedPunch frames{punch.enabled, static_cast<std::int64_t>(std::llround(start)),
-                         static_cast<std::int64_t>(std::llround(end))};
-    SUPPLE_TRY(detail::validateRecordingPunch(frames));
-    return frames;
-}
-}  // namespace
-Status EngineApp::setPunch(const TransportRange& punch) {
-    if (engine() && engine()->recording()) {
-        auto frames = punchFrames(punch, engine()->config().sampleRate);
-        if (!frames) return std::move(frames).error();
-        SUPPLE_TRY(engine()->setRecordingPunch(*frames));
-    }
-    punch_ = punch;
-    return okStatus();
-}
-
 // --- EngineHost::Client -----------------------------------------------------------------------
 
 std::unique_ptr<Engine> EngineApp::makeEngine(const EngineOptions& options) {
@@ -74,16 +48,10 @@ Status EngineApp::engineStarted(Engine& engine) {
     project.sampleRate = engine.config().sampleRate;
     atRate.project = std::make_shared<const model::Project>(std::move(project));
     SUPPLE_TRY(model::validateNumeric(atRate));
-    for (const auto& range : {loop_, punch_})
-        if (range.end > range.start)
-            SUPPLE_TRY(model::checkedSeconds(atRate, range.end, "/end_seconds"));
+    SUPPLE_TRY(transport_.engineStarted(engine, atRate));
     automation_.engineStarted(engine);
     captures_.engineStarted(engine);
     audition_.engineStarted(engine);
-    playStart_ = 0.0;
-    if (loop_.enabled || loop_.end > loop_.start)
-        engine.setLoop(loop_.start, loop_.end, loop_.enabled);
-    engine.setMetronome(metronome_.enabled, metronome_.volumeDb);
     applySync();  // before the first plan: a sync plan from the start (ADR-0071)
     SUPPLE_TRY(engine.load(head(), projectDir()));
     loadedHead_ = versions().head();
@@ -98,17 +66,7 @@ void EngineApp::engineStopping(CaptureEnd why) {
 }
 
 void EngineApp::engineStopped(Result<std::vector<RecordedTake>> takes) {
-    recordingFiles_.clear();
-    recordingMasters_ = false;  // the engine that held them is gone
-    if (takes) {
-        if (auto committed = commitTakes(*takes); !committed) {
-            const auto& error = committed.error();
-            emit("record.error", json::Value::object({{"code", error.code},
-                                                      {"message", error.message},
-                                                      {"path", error.path},
-                                                      {"hint", error.hint}}));
-        }
-    }
+    transport_.engineStopped(std::move(takes));
     pool_->prune(head());  // nothing processes now: replaced instances can go
     outputGestures_.clear();
     pendingOutputs_.clear();
@@ -119,23 +77,6 @@ void EngineApp::engineStopped(Result<std::vector<RecordedTake>> takes) {
 }
 
 // --- main-thread service ------------------------------------------------------------
-
-void EngineApp::emitRecordingError(const RecordingError& failure) {
-    if (!recordingErrorsReported_.insert(failure.file).second) return;
-    const auto& error = failure.error;
-    auto event = json::Value::object(
-        {{"track", failure.track.str()},
-         {"file", failure.file.string()},
-         {"error", error.toString()},
-         {"code", error.code},
-         {"message", error.message},
-         {"path", error.path.empty() ? "/recording/" + failure.track.str() : error.path}});
-    event["hint"] =
-        error.hint.empty()
-            ? "save the retained audio; check free space and storage before recording again"
-            : error.hint;
-    emit("record.error", std::move(event));
-}
 
 void EngineApp::tick() {
     mainWake_.drain();  // re-arm before inspecting producer queues
@@ -155,7 +96,7 @@ void EngineApp::tick() {
     };
     if (engine()) {
         noteUnplayedEdit();
-        for (const auto& error : engine()->takeRecordingErrors()) emitRecordingError(error);
+        transport_.service();
         serviceSync();  // what the sync master did, to the transport (ADR-0071)
         if (!history_.open() && automation_.updateHolds()) headChanged();  // a touch hold ended
     } else {
@@ -340,194 +281,6 @@ std::uint64_t EngineApp::meterActivitySequence() const {
 void EngineApp::armMeterActivity(std::uint64_t observed, float minimumPeak) {
     if (engine())
         if (const auto bank = engine()->meterBank()) bank->armActivity(observed, minimumPeak);
-}
-
-Result<TransportInfo> EngineApp::transport(std::string_view action, std::optional<double> seconds) {
-    if (!engine())
-        return Error("engine.stopped", "the real-time engine is not running", {},
-                     "engine.start first");
-    std::optional<std::vector<RecordedInfo>> recorded;
-    if (action == "record") {
-        const model::Session s = view();
-        SUPPLE_TRY(model::validateRecordingPlayrate(s));  // before creating a record folder/file
-        const fs::path dir = recordDir();
-        std::vector<RecordTarget> targets;
-        std::set<std::string> reservedStems;
-        for (const auto& e : s.tracks) {
-            const model::Track& tr = *e.value;
-            if (tr.record.armed && tr.record.mode == model::RecordMode::Output)
-                return Error("record.output_unsupported", "output recording is not supported yet",
-                             "/tracks/" + e.id.str() + "/record/mode",
-                             "output recording is not supported yet; use track.set {track: \"" +
-                                 e.id.str() + "\", record_mode: \"input\"}");
-            if (!tr.record.armed) continue;
-            const bool output = tr.type == model::StripType::Master;  // ADR-0057
-            const bool routed =
-                !output &&
-                (tr.record.mode == model::RecordMode::MidiOverdub ||
-                 tr.record.mode == model::RecordMode::MidiReplace) &&
-                std::any_of(s.routes.begin(), s.routes.end(), [&](const auto& route) {
-                    return route.value->to.track == e.id && route.value->midi &&
-                           (route.value->from.module || route.value->from.track);
-                });
-            const model::Route* in =
-                output || !tr.record.input ? nullptr : s.routes.find(*tr.record.input);
-            const auto* midi = output ? nullptr : model::midiInputRoute(s, e.id);
-            // Explicit MIDI record modes capture sends independently of the selected input.
-            std::string base;
-            for (char c : tr.name.empty() ? e.id.str() : tr.name)
-                base += std::isalnum(static_cast<unsigned char>(c)) ? c : '-';
-            // <base>-<n> free for a WAV, its sidecar and a MIDI journal alike
-            // (the writer also creates each exclusively).
-            // Any entry takes a name, a dangling link too (fs::exists
-            // follows it and says no).
-            auto occupied = [](const fs::path& p) {
-                std::error_code ec;
-                return fs::exists(fs::symlink_status(p, ec));
-            };
-            auto freeName = [&](const char* extension) {
-                for (int n = 1;; ++n) {
-                    const std::string stem = base + "-" + std::to_string(n);
-                    auto folded = stem;
-                    for (char& c : folded)
-                        if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
-                    const fs::path file = dir / (stem + extension);
-                    const bool taken = reservedStems.contains(folded) ||
-                                       occupied(dir / (stem + ".wav")) ||
-                                       occupied(dir / (stem + ".rec.json")) ||
-                                       occupied(dir / (stem + ".midi.jsonl")) ||
-                                       occupied(dir / (stem + ".audio.jsonl"));
-                    if (!taken) {
-                        reservedStems.insert(std::move(folded));
-                        return file;
-                    }
-                }
-            };
-            if (routed || midi) {  // MIDI (ADR-0016): events; a journal for recovery (ADR-0080)
-                RecordTarget t;
-                t.track = e.id;
-                t.midi = RecordTarget::Midi{
-                    midi ? midiPortMask(engine()->midiPorts(), *midi->from.midiDevice) : 0,
-                    midi && midi->midi ? midi->midi->fromChannel : 0,
-                    midi && midi->midi ? midi->midi->toChannel : 0, routed};
-                t.file = freeName(".midi.jsonl");
-                targets.push_back(std::move(t));
-                continue;
-            }
-            if (!output && (!in || (!in->from.hwChannels && !in->from.module))) continue;
-            RecordTarget t;
-            t.track = e.id;
-            t.output = output;
-            t.rackInput = in && in->from.module.has_value();
-            if (in && in->from.hwChannels)
-                for (int ch : *in->from.hwChannels) t.inputs.push_back(ch - 1);
-            t.file = freeName(".wav");
-            targets.push_back(std::move(t));
-        }
-        auto recordPunch = punchFrames(punch_, engine()->config().sampleRate);
-        if (!recordPunch) return std::move(recordPunch).error();
-        std::vector<fs::path> files;  // WAVs and MIDI journals: not leftovers while recording
-        for (const RecordTarget& t : targets)
-            if (!t.file.empty()) files.push_back(t.file);
-        // A recording master's own items are silent where it records: in the
-        // punch range, else everywhere (ADR-0057). The plan changes first.
-        std::vector<RecordingMaster> masters;
-        for (const RecordTarget& t : targets)
-            if (t.output) masters.push_back({t.track, !punch_.enabled, punch_.start, punch_.end});
-        if (!masters.empty()) {
-            engine()->setRecordingMasters(std::move(masters));
-            recordingMasters_ = true;
-            headChanged();
-        }
-        if (auto started = engine()->startRecording(std::move(targets), *recordPunch); !started) {
-            endMasterRecording();
-            return std::move(started).error();
-        }
-        recordingFiles_ = std::move(files);
-        recordingErrorsReported_.clear();
-        playStart_ = engine()->transport().seconds;
-        startPlaying(metronome_.countInBars);
-    } else if (action == "play") {
-        // Already playing: the write pass and the point stop returns to stay.
-        if (!engine()->playRequested()) {
-            SUPPLE_TRY(engine()->preparePlay());
-            playStart_ = engine()->transport().seconds;
-            automation_.beginPass(playStart_);
-            startPlaying(metronome_.countInPlayback ? metronome_.countInBars : 0);
-        }
-    } else if (action == "pause" || action == "stop") {
-        const double stopSeconds = engine()->transport().seconds;
-        const bool wasPlaying = engine()->transport().playing;
-        engine()->pause();
-        // A position that cannot be restored is reported once the take and the
-        // automation pass are safe.
-        const Status moved = action == "stop" ? engine()->prepareSeek(playStart_) : okStatus();
-        if (engine()->recording()) {
-            auto takes = engine()->stopRecording();
-            if (!takes) return std::move(takes).error();  // record.busy: still recording
-            recordingFiles_.clear();
-            const auto before = head().version;
-            const bool masters = recordingMasters_;
-            if (masters) {
-                engine()->setRecordingMasters({});
-                recordingMasters_ = false;
-            }
-            auto committed = commitTakes(*takes);
-            // The masters' items play everywhere again (a commit reloads anyway).
-            if (masters && head().version == before) headChanged();
-            if (!committed) return std::move(committed).error();
-            recorded = std::move(*committed);
-        }
-        if (wasPlaying) SUPPLE_TRY(automation_.finishPass(stopSeconds));
-        if (automation_.updateHolds()) headChanged();  // the pass is over: its curves play again
-        if (!moved) return moved.error();
-    } else if (action == "seek") {
-        SUPPLE_TRY(engine()->prepareSeek(seconds.value_or(0.0)));
-        if (!engine()->transport().playing) playStart_ = seconds.value_or(0.0);
-    }
-    if (action != "get") SUPPLE_TRY(engine()->awaitTransport());
-    engine()->service();
-    checkFailures();
-    const TransportState t = engine()->transport();
-    TransportInfo info;
-    info.playing = t.playing;
-    info.recording = engine()->recording();
-    info.countingIn = t.countingIn;
-    info.seconds = t.seconds;
-    info.beat = view().timeMap->beatAt(t.seconds);
-    info.sample = t.sample;
-    info.loop = loop_;
-    info.punch = punch_;
-    info.recorded = std::move(recorded);
-    return info;
-}
-
-void EngineApp::startPlaying(int countInBars) {
-    if (countInBars <= 0) {
-        engine()->play();
-        return;
-    }
-    // Whole bars of the meter at the start position, at its tempo.
-    const time::TimeMap& tm = *view().timeMap;
-    const double beat = tm.beatAt(engine()->transport().seconds);
-    const time::MeterChange m = tm.meterAt(tm.barBeat(beat).bar);
-    const auto state = playrateState();
-    const double rate = state.envelopeValue.value_or(state.requestedRate);
-    const double beatSeconds =
-        4.0 / static_cast<double>(m.denominator) * 60.0 / (tm.bpmAt(beat) * rate);
-    const auto beatFrames =
-        static_cast<std::int64_t>(std::llround(beatSeconds * engine()->config().sampleRate));
-    engine()->playCountIn(beatFrames * m.numerator * countInBars, beatFrames, m.numerator);
-}
-
-void EngineApp::setMetronome(const MetronomeSettings& m) {
-    metronome_ = m;
-    if (engine()) engine()->setMetronome(m.enabled, m.volumeDb);
-}
-
-void EngineApp::setLoop(const TransportRange& loop) {
-    loop_ = loop;
-    if (engine()) engine()->setLoop(loop.start, loop.end, loop.enabled);
 }
 
 }  // namespace supple::engine

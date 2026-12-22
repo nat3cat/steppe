@@ -1304,7 +1304,7 @@ TEST_CASE("the launch log and a performance say which launches were a scene's" *
         twoTracks(p);
         AppLive live(p, options, 128, 48000 * 5 + 16384);
         p.run("launch.capture", R"({"on": true})");
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(20 * 128);
         p.run("launch.scene", R"({"scene": "sc_1"})");  // bar 2, both tracks
         live.until(96000 + 4000);
@@ -1349,7 +1349,7 @@ TEST_CASE("a captured performance commits as items that play as it was heard" *
             const std::int64_t frames = 48000 * 5 + 16384;
             AppLive live(p, options, block, frames);
             CHECK(p.run("launch.capture", R"({"on": true})")["from"].asDouble() == 0);
-            REQUIRE(p.app->transport("play"));
+            REQUIRE(p.app->transport().play());
             live.until(20 * block);
             p.run("launch.scene", R"({"scene": "sc_1"})");
             live.until(96000 + 4000);
@@ -1408,7 +1408,7 @@ TEST_CASE("a capture over a loop wrap lays out by running time, each clip at its
         AppLive live(p, options, 128, frames);
         p.run("transport.loop", R"({"start_seconds": 0, "end_seconds": 4, "enabled": true})");
         p.run("launch.capture", R"({"on": true})");
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(20 * 128);
         p.run("launch.scene", R"({"scene": "sc_1"})");  // bar 2
         live.until(48000 * 7);
@@ -1531,7 +1531,7 @@ TEST_CASE("a capture ended on a quantize boundary ends exactly there, without it
             twoTracks(p);
             AppLive live(p, options, block, 48000 * 5 + 16384);
             p.run("launch.capture", R"({"on": true})");
-            REQUIRE(p.app->transport("play"));
+            REQUIRE(p.app->transport().play());
             live.until(20 * block);
             p.run("launch.scene", R"({"scene": "sc_1"})");  // bar 2
             live.until(150000);
@@ -1593,7 +1593,7 @@ TEST_CASE("a quantized capture end's ends_at is the commit's to; past a loop wra
             }
             AppLive live(p, options, 128, 48000 * 8 + 16384);
             p.run("launch.capture", R"({"on": true})");
-            REQUIRE(p.app->transport("play"));
+            REQUIRE(p.app->transport().play());
             live.until(20 * 128);
             p.run("launch.scene", R"({"scene": "sc_1"})");  // bar 2
             const std::int64_t loopEnd = 196923;            // bar 3's sample
@@ -1758,7 +1758,7 @@ TEST_CASE("a capture of clips with fades commits as heard: their fades stand in 
             const std::int64_t frames = 48000 * 10 + 16384;
             AppLive live(p, options, block, frames);
             p.run("launch.capture", R"({"on": true})");
-            REQUIRE(p.app->transport("play"));
+            REQUIRE(p.app->transport().play());
             live.until(20 * block);
             const auto logged = [&](int n) {
                 if (n < 0) {
@@ -2003,7 +2003,7 @@ TEST_CASE("a clip take's FX envelope commits as it was heard, pass after pass (C
             const std::int64_t frames = 48000 * 5 + 16384;
             AppLive live(p, options, 128, frames);
             p.run("launch.capture", R"({"on": true})");
-            REQUIRE(p.app->transport("play"));
+            REQUIRE(p.app->transport().play());
             live.until(20 * 128);
             p.run("launch.clip", R"({"clip": "cl_1"})");  // bar 2
             live.until(48000 * 5);
@@ -2038,7 +2038,7 @@ TEST_CASE("a clip take's own envelope commits as it was heard, pass after pass" 
         const std::int64_t frames = 48000 * 5 + 16384;
         AppLive live(p, options, 128, frames);
         p.run("launch.capture", R"({"on": true})");
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(20 * 128);
         p.run("launch.clip", R"({"clip": "cl_1"})");  // bar 2
         live.until(48000 * 5);
@@ -2431,7 +2431,7 @@ TEST_CASE("a followed performance commits as it was heard" * doctest::descriptio
             const std::int64_t frames = 48000 * 6 + 16384;
             AppLive live(p, options, 128, frames);
             if (c != Case::MidPeriod) p.run("launch.capture", R"({"on": true})");
-            REQUIRE(p.app->transport("play"));
+            REQUIRE(p.app->transport().play());
             live.until(20 * 128);
             const json::Value launched = p.run("launch.clip", R"({"clip": "cl_1"})");  // bar 2
             if (c == Case::Budget) {
@@ -2478,7 +2478,7 @@ TEST_CASE("a clip take's own envelope commits as heard over a short span across 
         p.runArgs("env.add", env);
         const std::int64_t frames = 48000 * 5 + 16384;
         AppLive live(p, options, 128, frames);
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(20 * 128);
         p.run("launch.clip", R"({"clip": "cl_1"})");  // bar 2: frame 96000
         live.until(96000 + 36000);                    // 0.75 into the first pass
@@ -2521,7 +2521,7 @@ TEST_CASE("a clip take's own envelope commits as heard from within a pass" *
         p.runArgs("env.add", env);
         const std::int64_t frames = 48000 * 5 + 16384;
         AppLive live(p, options, 128, frames);
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(20 * 128);
         p.run("launch.clip", R"({"clip": "cl_1"})");  // bar 2: frame 96000
         live.until(96000 + 12000);                    // 0.25 into the first pass
@@ -2566,7 +2566,7 @@ TEST_CASE("a MIDI clip take's envelope commits as heard over a short span across
         p.runArgs("env.add", env);
         const std::int64_t frames = 48000 * 5 + 16384;
         AppLive live(p, options, 128, frames);
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(20 * 128);
         p.run("launch.clip", R"({"clip": "cl_1"})");  // bar 2: frame 96000
         live.until(96000 + 36000);                    // 0.75 into the first pass
@@ -2615,7 +2615,7 @@ TEST_CASE("launch.commit lays a clip whose loop plays only drums as following no
     p.run("clip.set", R"({"clip": "cl_1", "length": 2})");
     AppLive live(p, kInCallback, 128, 48000 * 5 + 16384);
     p.run("launch.capture", R"({"on": true})");
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(20 * 128);
     p.run("launch.clip", R"({"clip": "cl_1"})");  // bar 2
     live.until(48000 * 4);

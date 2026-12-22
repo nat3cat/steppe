@@ -88,7 +88,8 @@ void registerTransportCommands(cmd::Registry& registry) {
             "and graph/backend output latency; it is 1.0 without a running engine. While the "
             "transport is stopped, a steady rate reads as the rate playing starts at (an "
             "envelope or a sync chase reads as last heard). GUI clients "
-            "can use EngineApp::playrateState() without executing/logging a query each sync.";
+            "can use EngineApp::transport().playrate() without executing/logging a query each "
+            "sync.";
         c.tags = {"transport", "automation"};
         c.result = playrateSchema();
         c.examples = {{"Factory settings", j("{}"),
@@ -203,13 +204,16 @@ void registerTransportCommands(cmd::Registry& registry) {
     }();
 
     // ---------------------------------------------------------------- transport.*
-    for (const auto& [action, summary, playing] :
-         {std::tuple{"play", "Start playback from the current position.", true},
-          std::tuple{"pause", "Pause playback where it is (ends a recording).", false},
-          std::tuple{"stop", "Stop playback and return to where it started (ends a recording).",
-                     false},
-          std::tuple{"record", "Play and record every armed track's input or master's output.",
-                     true}}) {
+    using Transport = Result<TransportInfo> (TransportControl::*)();
+    for (const auto& [action, summary, playing, perform] :
+         {std::tuple<const char*, const char*, bool, Transport>{
+              "play", "Start playback from the current position.", true, &TransportControl::play},
+          {"pause", "Pause playback where it is (ends a recording).", false,
+           &TransportControl::pause},
+          {"stop", "Stop playback and return to where it started (ends a recording).", false,
+           &TransportControl::stop},
+          {"record", "Play and record every armed track's input or master's output.", true,
+           &TransportControl::record}}) {
         Command<NoArgs, TransportInfo> c(std::string("transport.") + action, Kind::Action);
         c.exposure = c.name == "transport.play" || c.name == "transport.stop"
                          ? cmd::Exposure::McpTool
@@ -254,8 +258,8 @@ void registerTransportCommands(cmd::Registry& registry) {
                          R"(, "seconds": "<any>", "beat": "<any>", "sample": "<any>",)"
                          R"( "loop": "<any>", "punch": "<any>", "counting_in": false})"),
                        rec ? "engine_armed" : "engine_running"}};
-        c.run = [act = std::string(action)](const NoArgs&, Context& ctx) -> Result<TransportInfo> {
-            return app(ctx).transport(act);
+        c.run = [perform = perform](const NoArgs&, Context& ctx) -> Result<TransportInfo> {
+            return (app(ctx).transport().*perform)();
         };
         addChecked(registry, std::move(c));
     }
@@ -296,7 +300,7 @@ void registerTransportCommands(cmd::Registry& registry) {
                 : a.bar   ? "/bar"
                           : "/beat",
                 app.engine() ? app.engine()->config().sampleRate : s.project->sampleRate));
-            return app.transport("seek", seconds);
+            return app.transport().seek(seconds);
         };
         addChecked(registry, std::move(c));
     }();
@@ -314,7 +318,7 @@ void registerTransportCommands(cmd::Registry& registry) {
                     "counting_in": false})"),
              "engine_running"}};
         c.run = [](const NoArgs&, Context& ctx) -> Result<TransportInfo> {
-            return app(ctx).transport("get");
+            return app(ctx).transport().state();
         };
         addChecked(registry, std::move(c));
     }();
@@ -361,12 +365,12 @@ void registerTransportCommands(cmd::Registry& registry) {
                        "empty"}};
         c.run = [](const MetronomeArgs& a, Context& ctx) -> Result<MetronomeSettings> {
             EngineApp& app = engine::app(ctx);
-            MetronomeSettings m = app.metronome();
+            MetronomeSettings m = app.transport().metronome();
             if (a.enabled) m.enabled = *a.enabled;
             if (a.volumeDb) m.volumeDb = *a.volumeDb;
             if (a.countInBars) m.countInBars = *a.countInBars;
             if (a.countInPlayback) m.countInPlayback = *a.countInPlayback;
-            app.setMetronome(m);
+            app.transport().setMetronome(m);
             return m;
         };
         addChecked(registry, std::move(c));
@@ -413,7 +417,7 @@ void registerTransportCommands(cmd::Registry& registry) {
              j(R"({"enabled": false, "start_seconds": 0, "end_seconds": 0})"), "empty"}};
         c.run = [loop](const RangeArgs& a, Context& ctx) -> Result<TransportRange> {
             EngineApp& app = engine::app(ctx);
-            TransportRange r = loop ? app.loop() : app.punch();
+            TransportRange r = loop ? app.transport().loop() : app.transport().punch();
             const int starts =
                 a.startSeconds.has_value() + a.startBeat.has_value() + a.startBar.has_value();
             const int ends =
@@ -465,9 +469,9 @@ void registerTransportCommands(cmd::Registry& registry) {
                 r.enabled = *a.enabled;
             }
             if (loop)
-                app.setLoop(r);
+                app.transport().setLoop(r);
             else {
-                auto changed = app.setPunch(r);
+                auto changed = app.transport().setPunch(r);
                 if (!changed) {
                     auto error = std::move(changed).error();
                     error.path = a.endSeconds ? "/end_seconds"

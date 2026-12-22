@@ -19,7 +19,7 @@ constexpr std::uint32_t kBlock = 128;
 // Plays, captures from frame 2560, launches cl_1 and cl_2 (bar 2, frame
 // 96000) and plays on to `until`; `endFirst` ends the capture there.
 void take(Project& p, AppLive& live, std::int64_t until, bool endFirst) {
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(20 * kBlock);
     p.run("launch.capture", R"({"on": true})");
     live.until(40 * kBlock);
@@ -175,7 +175,7 @@ TEST_CASE("a newer capture replaces an uncommitted one only once it begins, and 
     CHECK(still->capture.launches.size() == 2);
     // One that begins replaces it.
     p.run("launch.capture", R"({"on": true})");
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(160128);
     const auto newer = p.app->captures().current();
     REQUIRE(newer);
@@ -480,7 +480,7 @@ namespace {
 // capture.
 template <class F>
 void heldTake(Project& p, AppLive& live, F&& midway, std::int64_t at = 938) {
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(20 * kBlock);
     p.run("launch.clip", R"({"clip": "cl_1"})");
     live.until(782 * kBlock);  // 100096
@@ -603,7 +603,7 @@ template <class F>
 void longTake(Project& p, AppLive& live, std::int64_t until, F&& midway) {
     p.run("clip.add",
           R"({"track": "tr_1", "scene": "sc_2", "notation": "voice bass; 1: D3:q F3:q A3:h"})");
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(20 * kBlock);
     p.run("launch.clip", R"({"clip": "cl_1"})");
     live.until(782 * kBlock);  // 100096
@@ -702,7 +702,7 @@ TEST_CASE("a clip removed as its capture began returns where the executor took t
     Project p;
     twoTracks(p);
     AppLive live(p, kInCallback, kBlock, 48000 * 4);
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(20 * kBlock);
     p.run("launch.clip", R"({"clip": "cl_1"})");
     live.until(782 * kBlock);
@@ -728,7 +728,7 @@ TEST_CASE("under a master playrate a removed clip's return is where its plan han
     twoTracks(p);
     p.run("transport.playrate.set", R"({"rate": 0.8, "preserve_pitch": false})");
     AppLive live(p, kInCallback, kBlock, 48000 * 6);
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(20 * kBlock);
     p.run("launch.clip", R"({"clip": "cl_1"})");  // bar 2: device 120000
     live.until(1000 * kBlock);
@@ -758,7 +758,7 @@ TEST_CASE("an ack drained late does not move a removed clip's return (round 172 
     Project p;
     twoTracks(p);
     AppLive live(p, kInCallback, kBlock, 48000 * 4);
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(20 * kBlock);
     p.run("launch.clip", R"({"clip": "cl_1"})");
     live.until(782 * kBlock);
@@ -794,7 +794,7 @@ TEST_CASE("acks drained in and out of order sort the log by epoch and frame, tie
     Project p;
     twoTracks(p);
     AppLive live(p, kInCallback, kBlock, 48000 * 4);
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(20 * kBlock);
     p.run("launch.clip", R"({"clip": "cl_1"})");
     live.until(782 * kBlock);
@@ -840,7 +840,7 @@ TEST_CASE("a removed clip's return is logged where its executor adopted the plan
     Project p;
     twoTracks(p);
     AppLive live(p, kInCallback, kBlock, 48000 * 4);
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(20 * kBlock);
     p.run("launch.clip", R"({"clip": "cl_1"})");
     live.until(782 * kBlock);
@@ -869,7 +869,7 @@ TEST_CASE("a lost return ack leaves the track on the arrangement and the capture
     Project p;
     twoTracks(p);
     AppLive live(p, kInCallback, kBlock, 48000 * 4);
-    REQUIRE(p.app->transport("play"));
+    REQUIRE(p.app->transport().play());
     live.until(20 * kBlock);
     p.run("launch.clip", R"({"clip": "cl_1"})");
     live.until(782 * kBlock);
@@ -911,7 +911,7 @@ TEST_CASE(
         Project p;
         twoTracks(p);  // tr_1 cl_1 and tr_2 cl_2 in sc_1
         AppLive live(p, options, kBlock, 48000 * 4);
-        REQUIRE(p.app->transport("play"));
+        REQUIRE(p.app->transport().play());
         live.until(20 * kBlock);
         p.run("launch.scene", R"({"scene": "sc_1"})");  // bar 2 (96000)
         live.until(96000 + 128);
@@ -960,7 +960,7 @@ TEST_CASE("a capture holding only a return's crossfade holds no performance (rou
             Project p;
             twoTracks(p);
             AppLive live(p, options, kBlock, 48000 * 8);
-            REQUIRE(p.app->transport("play"));
+            REQUIRE(p.app->transport().play());
             live.until(20 * kBlock);
             p.run("launch.scene", R"({"scene": "sc_1"})");  // bar 2
             live.until(96000 + 4000);

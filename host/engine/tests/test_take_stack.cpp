@@ -388,7 +388,7 @@ std::string objectsOf(const model::Session& s) {
 
 TEST_CASE("a punch into bar 5 of an eight-bar item: the old take around it, the new one in it") {
     StackFixture f(16.0);  // 120 bpm, 4/4: eight bars of two seconds
-    REQUIRE(f.app->setPunch({true, 8.0, 10.0}));
+    REQUIRE(f.app->transport().setPunch({true, 8.0, 10.0}));
     const model::Session before = f.app->head();
     const auto old = f.render(before, 16.0);
     // Recorded from 7 s to 11 s (a second of pre-roll and tail); the punch keeps [8, 10) of it.

@@ -248,7 +248,7 @@ struct LiveRig : ProcessingRig {
         anticipative = ahead;
         REQUIRE(app->startEngine(backend, {.sampleRate = 48000, .blockSize = kBlock},
                                  {.anticipative = ahead, .workers = 0}));
-        REQUIRE(app->transport("play"));
+        REQUIRE(app->transport().play());
         settle();
     }
     // Until the newest plan is the one heard and the main thread has serviced the engine after it.
