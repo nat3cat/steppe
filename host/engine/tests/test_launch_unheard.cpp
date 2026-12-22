@@ -598,6 +598,9 @@ TEST_CASE("a long play without a stop never runs out of launch slots (round 205 
         int refused = 0;
         for (int i = 0; i < 300; ++i) {
             e.engine.service();
+            // At rest: a launch placed while the renderer fills its span can
+            // miss, wait for the next boundary and be replaced by the next.
+            e.settle();
             const Engine::LaunchRequest r = request("tr_1", i % 2 ? "cl_2" : "cl_1");
             const auto placed = e.engine.launch(std::span(&r, 1), model::LaunchQuantize::Sixteenth);
             if (!placed) {
