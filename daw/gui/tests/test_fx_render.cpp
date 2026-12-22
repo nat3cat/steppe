@@ -111,7 +111,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         };
         fx = std::make_unique<gui::FxWindow>(*app, *dispatcher, *root, *panel, std::move(hooks),
                                              gui::Favourites::defaultFile(gui::test::slug()));
-        render = std::make_unique<gui::RenderDialog>(*app, *dispatcher, *root);
+        render = std::make_unique<gui::RenderDialog>(*root, *commands, dialogs);
         actions->addUi("ui.fx.chain", "FX: chain…", "track",
                        [this](const json::Value& v) -> Status { return fx->openFor(ui, v); });
         actions->addUi("ui.render", "File: render…", [this] { render->open(); });
@@ -3192,7 +3192,7 @@ TEST_CASE("the short Browser sidebar preserves a full result in all four catalog
     Fixture f;
     if (!f.ok) return;
     gui::PluginDrag drag(*f.root, *f.dispatcher);
-    gui::SideBrowser browser(*f.root, *f.app, *f.dispatcher, f.ui, *f.fx, drag);
+    gui::SideBrowser browser(*f.root, *f.commands, f.ui, *f.fx, drag);
     gui::SidePanel side(*f.root);
     side.addTab("browser", "Browser", ui::Icon::Browser, browser.build(),
                 [&](bool on) { browser.setVisible(on); });
@@ -3241,7 +3241,7 @@ TEST_CASE("the side panel's browser has kinds: saved FX chains go on tracks by A
         if (p.x >= 100) return std::nullopt;
         return gui::TrackTarget{two, {0, 0, 100, 400}};
     });
-    gui::SideBrowser browser(*f.root, *f.app, *f.dispatcher, f.ui, *f.fx, drag);
+    gui::SideBrowser browser(*f.root, *f.commands, f.ui, *f.fx, drag);
     gui::SidePanel side(*f.root);
     side.addTab("browser", "Browser", ui::Icon::Browser, browser.build(),
                 [&](bool on) { browser.setVisible(on); });
@@ -3427,7 +3427,7 @@ TEST_CASE("the side panel's browser lists a folder's files; a file is added or d
     touch(media / "Loops" / "x.mp3");
 
     gui::PluginDrag drag(*f.root, *f.dispatcher);
-    gui::SideBrowser browser(*f.root, *f.app, *f.dispatcher, f.ui, *f.fx, drag);
+    gui::SideBrowser browser(*f.root, *f.commands, f.ui, *f.fx, drag);
     std::vector<std::filesystem::path> added;
     std::vector<std::pair<std::filesystem::path, ui::Point>> dropped;
     bool refuse = false;
@@ -3697,7 +3697,7 @@ TEST_CASE("the side panel's browser lists the project's media; one is added or d
     };
 
     gui::PluginDrag drag(*f.root, *f.dispatcher);
-    gui::SideBrowser browser(*f.root, *f.app, *f.dispatcher, f.ui, *f.fx, drag);
+    gui::SideBrowser browser(*f.root, *f.commands, f.ui, *f.fx, drag);
     std::vector<std::filesystem::path> added;
     std::vector<std::pair<std::filesystem::path, ui::Point>> dropped;
     bool refuse = false;
@@ -3915,7 +3915,7 @@ TEST_CASE("the side panel's browser finds a project's own copy of its media") {
     REQUIRE(std::filesystem::path(stored).is_relative());  // the project's own copy
 
     gui::PluginDrag drag(*f.root, *f.dispatcher);
-    gui::SideBrowser browser(*f.root, *f.app, *f.dispatcher, f.ui, *f.fx, drag);
+    gui::SideBrowser browser(*f.root, *f.commands, f.ui, *f.fx, drag);
     std::vector<std::filesystem::path> added;
     browser.files.add = [&](const std::filesystem::path& file) -> Status {
         added.push_back(file);
@@ -3996,7 +3996,7 @@ TEST_CASE("the side panel's browser lists the opened project's media, not the la
     REQUIRE(f.app->open(f.dir / "one.json"));
 
     gui::PluginDrag drag(*f.root, *f.dispatcher);
-    gui::SideBrowser browser(*f.root, *f.app, *f.dispatcher, f.ui, *f.fx, drag);
+    gui::SideBrowser browser(*f.root, *f.commands, f.ui, *f.fx, drag);
     gui::SidePanel side(*f.root);
     side.addTab("browser", "Browser", ui::Icon::Browser, browser.build(),
                 [&](bool on) { browser.setVisible(on); });
@@ -4068,7 +4068,7 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     std::ofstream(sounds / "tune.mid") << "MThd";
 
     gui::PluginDrag drag(*f.root, *f.dispatcher);
-    gui::SideBrowser browser(*f.root, *f.app, *f.dispatcher, f.ui, *f.fx, drag);
+    gui::SideBrowser browser(*f.root, *f.commands, f.ui, *f.fx, drag);
     std::vector<std::filesystem::path> added;
     browser.files.add = [&](const std::filesystem::path& file) -> Status {
         added.push_back(file);

@@ -63,8 +63,7 @@ Result<double> inspectorParseNumber(std::string_view text, std::string_view unit
 
 class Inspector {
   public:
-    Inspector(ui::Root& root, engine::EngineApp& app, const UiState& selection,
-              cmd::Dispatcher& dispatcher, AppActions& actions);
+    Inspector(ui::Root& root, AppActions& actions);
     std::unique_ptr<ui::Node> build();
     void setVisible(bool visible);  // the side panel tells it; it reads nothing while hidden
     void sync();                    // every loop pass
@@ -90,12 +89,12 @@ class Inspector {
     // A comp's crossfade, at every seam (take.comp with the comp's spans):
     // a new length, or a new shape (linear, else equal power).
     void setCrossfade(std::optional<double> seconds, std::optional<bool> linear);
-    // One take.comp, its warnings to the status line (actions' onNotice).
+    // One take.comp, its warnings to the status line.
     // take.comp from the inspector; `pick` for a Takes list pick, whose
     // refusal names Alt (views::compRefusal).
     void runComp(json::Value args, bool pick = false);
     void bake();
-    void run(const char* command, json::Value args);
+    void runOne(const char* command, json::Value args);
     void finish(const Result<json::Value>& result);
     void fail(const std::string& message);
     // The fields from the session; a focused field keeps its text.
@@ -118,8 +117,8 @@ class Inspector {
     ui::Root& root_;
     engine::EngineApp& app_;
     const UiState& selection_;
-    cmd::Dispatcher& dispatcher_;
     AppActions& actions_;
+    UiCommands& commands_;
     ui::Node* itemBox_ = nullptr;    // the item fields; hidden otherwise
     ui::Node* trackBox_ = nullptr;   // the track fields
     ui::Node* colors_ = nullptr;     // the track colour swatches

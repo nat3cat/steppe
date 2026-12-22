@@ -29,8 +29,6 @@ namespace supple::gui {
 
 namespace {
 
-const cmd::Origin kUiOrigin{cmd::Origin::Type::Ui, "gui", {}};
-
 struct Kind {
     const char* id;
     const char* title;
@@ -217,9 +215,9 @@ std::string effectsText(int count) {
 
 }  // namespace
 
-SideBrowser::SideBrowser(ui::Root& root, engine::EngineApp& app, cmd::Dispatcher& dispatcher,
-                         const UiState& ui, FxWindow& fx, PluginDrag& drag)
-    : root_(root), app_(app), dispatcher_(dispatcher), ui_(ui), fx_(fx), drag_(drag) {}
+SideBrowser::SideBrowser(ui::Root& root, UiCommands& commands, const UiState& ui, FxWindow& fx,
+                         PluginDrag& drag)
+    : root_(root), commands_(commands), app_(commands.app()), ui_(ui), fx_(fx), drag_(drag) {}
 
 std::unique_ptr<ui::Node> SideBrowser::build() {
     auto page = std::make_unique<BrowserPane>();
@@ -791,7 +789,7 @@ void SideBrowser::togglePlay() {
     const auto file = playable(kind_);
     if (!file) return;
     auto args = json::Value::object({{"path", file->path.string()}});
-    const auto played = dispatcher_.execute({"audition.play", args, kUiOrigin});
+    const auto played = commands_.tryRun("audition.play", args);
     if (!played) {
         setPlayStatus(played.error().message);
         return;
@@ -818,7 +816,7 @@ void SideBrowser::stopPlay() {
     // started is not this page's to stop.
     const engine::AuditionStatus now = app_.auditionStatus();
     if (now.playing && std::filesystem::path(now.path) == auditioned_)
-        (void)dispatcher_.execute({"audition.stop", json::Value::object(), kUiOrigin});
+        (void)commands_.tryRun("audition.stop");
     playEnded({});
 }
 
@@ -911,7 +909,7 @@ void SideBrowser::reload() {
         return;
     }
     chains_.clear();
-    auto listed = dispatcher_.execute({"fx.chain.list", json::Value::object(), kUiOrigin});
+    auto listed = commands_.tryRun("fx.chain.list");
     if (!listed) {
         setChainStatus(listed.error().message);
     } else if (const json::Value* chains = listed->find("chains"); chains && chains->isArray()) {
@@ -965,20 +963,14 @@ void SideBrowser::filterChains() {
 }
 
 Status SideBrowser::loadChain(const Chain& chain, const std::vector<model::Id>& tracks) {
-    auto one = [&](const model::Id& track) {
-        auto args = json::Value::object({{"track", track.str()}, {"path", chain.path}});
-        return dispatcher_.execute({"fx.chain.load", std::move(args), kUiOrigin});
-    };
     // Several tracks: all of them or none, as one undo step.
-    auto result = tracks.size() == 1
-                      ? one(tracks.front())
-                      : dispatcher_.transact("Load chain", kUiOrigin, [&]() -> Result<json::Value> {
-                            for (const model::Id& track : tracks)
-                                if (auto r = one(track); !r) return r;
-                            return json::Value::object();
-                        });
-    if (!result) return result.error();
-    return {};
+    return commands_.tryTransact("Load chain", [&]() -> Status {
+        for (const model::Id& track : tracks)
+            SUPPLE_TRY(commands_.tryRun(
+                "fx.chain.load",
+                json::Value::object({{"track", track.str()}, {"path", chain.path}})));
+        return {};
+    });
 }
 
 void SideBrowser::addChain(std::size_t row) {

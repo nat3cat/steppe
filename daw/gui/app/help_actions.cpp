@@ -94,17 +94,6 @@ class OutputScroll : public ui::ScrollView {
         return {available.w, std::min(size.h, maxHeight)};
     }
 };
-struct FolderRequest {
-    std::function<void(DialogLifetime::Paths)> done;
-    std::function<void(std::string)> error;
-};
-void SDLCALL folderResult(void* userdata, const char* const* files, int) {
-    std::unique_ptr<FolderRequest> request(static_cast<FolderRequest*>(userdata));
-    if (!files) return request->error(SDL_GetError());
-    if (*files)
-        request->done(
-            {std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t*>(*files)))});
-}
 std::string skillOutcome(const std::optional<std::filesystem::path>& source,
                          help::Harness harness) {
     if (!source)
@@ -131,16 +120,15 @@ std::string skillOutcome(const std::optional<std::filesystem::path>& source,
     return {};
 }
 }  // namespace
-HelpActions::HelpActions(ui::Root& root, AppActions& actions, SDL_Window* window,
-                         DialogLifetime::Post post, std::filesystem::path executable,
-                         FolderPicker picker, std::filesystem::path diagnostics)
+HelpActions::HelpActions(ui::Root& root, AppActions& actions, NativeDialogs& dialogs,
+                         NativeDialogs::Post post, std::filesystem::path executable,
+                         std::filesystem::path diagnostics)
     : root_(root),
-      window_(window),
+      dialogs_(dialogs),
       post_(std::move(post)),
       executables_(help::executables(executable, help::nativePlatform())),
-      picker_(std::move(picker)),
       translocated_(help::isTranslocated(pathText(executable))),
-      crash_(root, actions, std::move(diagnostics), window, post_) {
+      crash_(root, actions, dialogs, std::move(diagnostics)) {
     actions.addUi("ui.help.skill", "Help: download skill…", [this] { download(false); });
     actions.addUi("ui.help.skill_link", "Help: download skill link…", [this] { download(true); });
     actions.addUi("ui.help.mcp", "Help: MCP server…", [this] { mcp(); });
@@ -237,28 +225,9 @@ void HelpActions::download(bool link) {
 void HelpActions::chooseFolder() {
     if (busy_) return status("An operation is still running.");
     const auto generation = generation_;
-    auto done = dialogs_.guard(post_, [this, generation](auto paths) {
+    dialogs_.show({NativeDialogs::Request::Kind::Folder}, [this, generation](const auto& paths) {
         if (generation == generation_) chosen(paths.front());
     });
-    auto state = lifetime_;
-    auto error = [this, state, post = post_, generation](std::string message) {
-        if (state->alive.load())
-            post([this, state, generation, message = std::move(message)] {
-                if (state->alive.load() && generation == generation_)
-                    notice("Download skill", "Folder picker failed: " + message +
-                                                 ". Try again or choose another folder.");
-            });
-    };
-    if (picker_) {
-        picker_(
-            [done](std::filesystem::path path) {
-                if (!path.empty()) done({std::move(path)});
-            },
-            std::move(error));
-        return;
-    }
-    SDL_ShowOpenFolderDialog(folderResult, new FolderRequest{std::move(done), std::move(error)},
-                             window_, nullptr, false);
 }
 void HelpActions::chosen(const std::filesystem::path& parent) {
     folder_ = parent;
@@ -300,11 +269,9 @@ void HelpActions::mcp() {
     if (translocationWarning("MCP server")) return;
     auto form = panel("MCP server");
     auto& scroll = form->body().emplace<OutputScroll>("help.mcp.scroll");
-    int windowHeight = 0;
-    SDL_GetWindowSize(window_, nullptr, &windowHeight);
-    const float height = root_.overlay().bounds().h > 0 ? root_.overlay().bounds().h
-                                                        : static_cast<float>(windowHeight);
-    scroll.maxHeight = std::min(620.0f, std::max(100.0f, height - 200.0f));
+    constexpr float kMost = 620.0f;  // before the first layout as well
+    const float height = root_.overlay().bounds().h;
+    scroll.maxHeight = height > 0 ? std::clamp(height - 200.0f, 100.0f, kMost) : kMost;
     auto& content = scroll.content();
     content.layout.gap = 12;
     const auto platform = help::nativePlatform();

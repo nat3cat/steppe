@@ -17,7 +17,6 @@
 
 namespace supple::gui {
 namespace {
-const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "gui", {}};
 
 std::string textAt(const json::Value& v, const char* key) {
     const json::Value* x = v.isObject() ? v.find(key) : nullptr;
@@ -238,14 +237,12 @@ struct SafeLoad::Run {
     std::function<bool(const json::Value&)> proceed;
 };
 
-SafeLoad::SafeLoad(ui::Root& root, cmd::Dispatcher& dispatcher, std::filesystem::path diagnostics)
-    : root_(root), dispatcher_(dispatcher), diagnostics_(std::move(diagnostics)) {
-    plugins = [this](const json::Value& args) {
-        return dispatcher_.execute({"project.plugins", args, kOrigin});
-    };
+SafeLoad::SafeLoad(ui::Root& root, UiCommands& commands, std::filesystem::path diagnostics)
+    : root_(root), commands_(commands), diagnostics_(std::move(diagnostics)) {
+    plugins = [this](const json::Value& args) { return commands_.tryRun("project.plugins", args); };
     override_ = [this](const std::string& id, const std::string& mode) -> Result<bool> {
         auto args = json::Value::object({{"plugin", id}, {"mode", mode}});
-        auto r = dispatcher_.execute({"plugin.override", std::move(args), kOrigin});
+        auto r = commands_.tryRun("plugin.override", std::move(args));
         if (!r) return r.error();
         // A result without the field is read as a change: setting back is then the safe side.
         const json::Value* changed = r->find("changed");
@@ -257,7 +254,7 @@ SafeLoad::SafeLoad(ui::Root& root, cmd::Dispatcher& dispatcher, std::filesystem:
     };
     settle = [this](const std::string& incident) -> Status {
         auto args = json::Value::object({{"incident", incident}});
-        auto r = dispatcher_.execute({"crash.settle", std::move(args), kOrigin});
+        auto r = commands_.tryRun("crash.settle", std::move(args));
         if (!r) return r.error();
         return {};
     };

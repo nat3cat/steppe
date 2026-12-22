@@ -516,12 +516,13 @@ int frontendMain(int argc, char** argv) {
     // The side panel (gui.md §4.14): the inspector and the history as tabs at
     // the window's right edge, shown only when asked.
     gui::SidePanel side(root);
-    gui::Inspector inspector(root, **app, uiState, dispatcher, appActions);
+    gui::Inspector inspector(root, appActions);
     history.host = [&side] { side.toggle("history"); };
     side.addToggleAction(appActions);
     appActions.addUi("ui.inspector", "View: inspector", [&side] { side.toggle("inspector"); });
-    gui::FileActions fileActions(root, appActions, dispatcher, **app, uiState, (*window)->sdl(),
-                                 [&](std::function<void()> f) { loop.post(std::move(f)); });
+    const gui::NativeDialogs::Post later = [&](auto work) { loop.post(std::move(work)); };
+    gui::NativeDialogs dialogs((*window)->sdl(), later, notices);
+    gui::FileActions fileActions(root, appActions, dialogs, later);
     // The unsaved-work question finalizes and counts the launcher's take.
     fileActions.setCapture(&shell.capture());
     fileActions.setMusicDraft([&] { return musicEditor.draftKey(); });
@@ -536,10 +537,8 @@ int frontendMain(int argc, char** argv) {
         (!(*app)->newerAutosave((*app)->projectPath()).empty() || !(*app)->recoverable().empty());
     if ((o.project.empty() && (*app)->recoverableSessionCount() > 0) || projectLeftovers)
         o.actions.insert(o.actions.begin(), "ui.file.recover");
-    gui::HelpActions helpActions(
-        root, appActions, (*window)->sdl(),
-        [&](std::function<void()> f) { loop.post(std::move(f)); }, gui::help::ownExecutable(), {},
-        (*app)->diagnosticsDir());
+    gui::HelpActions helpActions(root, appActions, dialogs, later, gui::help::ownExecutable(),
+                                 (*app)->diagnosticsDir());
     // The restart notice's "Show report" opens the viewer on the incident it names.
     shell.showCrashReport = [&](const std::string& incident) {
         helpActions.crashReports().open(incident);
@@ -579,7 +578,7 @@ int frontendMain(int argc, char** argv) {
     gui::PluginDrag pluginDrag(root, dispatcher);
     pluginDrag.addTargets([&mixer](ui::Point p) { return mixer.trackTargetAt(p); });
     pluginDrag.addTargets([&shell](ui::Point p) { return shell.trackTargetAt(p); });
-    gui::SideBrowser sideBrowser(root, **app, dispatcher, uiState, fxWindow, pluginDrag);
+    gui::SideBrowser sideBrowser(root, commands, uiState, fxWindow, pluginDrag);
     eventBrowser = &sideBrowser;  // a file it plays that cannot be read after all
     // A file from the browser: Add is File > Import's own path; a drag lands
     // as a file dropped from outside the app does.
@@ -656,7 +655,7 @@ int frontendMain(int argc, char** argv) {
     appActions.addUiFor(
         "ui.fx.add", "FX: add plugin…", "track",
         [&](const json::Value& v) -> Status { return fxWindow.openToAdd(uiState, v); });
-    gui::RenderDialog renderDialog(**app, dispatcher, root);
+    gui::RenderDialog renderDialog(root, commands, dialogs);
     appActions.addUi("ui.render", "File: render…", [&] { renderDialog.open(); });
     // File → Mix: the project's render settings, as a job; the label names the
     // file it will write (gui.md §4.8).
@@ -730,12 +729,12 @@ int frontendMain(int argc, char** argv) {
     appActions.addUi("ui.preferences", "Edit: preferences…", [&] { preferences.open(workspace); });
     // Before File > Open, a recovery or a template loads, a plug-in a crash report points at is
     // asked about (safe-load, topic 7d); a choice kept for its exact build is the preferences'.
-    gui::SafeLoad safeLoad(root, dispatcher, (*app)->diagnosticsDir());
+    gui::SafeLoad safeLoad(root, commands, (*app)->diagnosticsDir());
     safeLoad.remembered = [&] { return preferences.preferences().rememberedLoads; };
     safeLoad.setRemembered = [&](std::vector<gui::RememberedLoad> loads) {
         return preferences.setRememberedLoads(std::move(loads));
     };
-    safeLoad.onStatus = [&](const std::string& message) { shell.setStatus(message); };
+    safeLoad.onStatus = [&](const std::string& message) { notices.say(message); };
     fileActions.setSafeLoad(&safeLoad);
     // Enable, on a plug-in this run has disabled (the strip's menu, the FX window's row).
     appActions.addUi(
@@ -766,7 +765,7 @@ int frontendMain(int argc, char** argv) {
         root, commands, [&](const engine::SyncSettings& s) { return preferences.setSync(s); });
     syncDialog.onTimecode = [&] { timecodeDialog.open(); };
     appActions.addUi("ui.sync.settings", "Transport: sync settings…", [&] { syncDialog.open(); });
-    renderDialog.onStatus = [&](const std::string& message) { shell.setStatus(message); };
+    renderDialog.onStatus = [&](const std::string& message) { notices.say(message); };
     // A refusal the dialog has no words for: in full to the log, as the audio
     // device dialog's.
     renderDialog.onLog = [](const std::string& detail) {
@@ -780,13 +779,13 @@ int frontendMain(int argc, char** argv) {
     renderDialog.onChooseCover = [&] {
         const fs::path folder = (*app)->projectPath().empty() ? fs::path() : (*app)->projectDir();
         if (folder.empty()) {
-            shell.setStatus("Cover: save the project first; the cover lives in its folder");
+            notices.error("Cover: save the project first; the cover lives in its folder");
             return;
         }
         fileActions.chooseImage(folder, [&, folder](const fs::path& image) {
             const fs::path relative = image.lexically_relative(folder);
             if (relative.empty() || *relative.begin() == "..") {
-                shell.setStatus("Cover: choose an image inside the project folder");
+                notices.error("Cover: choose an image inside the project folder");
                 return;
             }
             renderDialog.setCover(relative.generic_string());
@@ -799,8 +798,7 @@ int frontendMain(int argc, char** argv) {
             renderDialog.showFolder();
         });
     };
-    gui::AudioEdit audioEdit(**app, dispatcher);
-    audioEdit.onStatus = [&](const std::string& message) { shell.setStatus(message); };
+    gui::AudioEdit audioEdit(commands);
     {
         views::ItemGestures& g = shell.arrange()->gestures();
         g.onAudioEdit = [&](const auto& items, const auto& operation, double grid) {
@@ -818,13 +816,11 @@ int frontendMain(int argc, char** argv) {
             commands.run("take.set", std::move(*args), "Follow");
         };
         g.onBake = [&](const std::vector<model::Id>& items) {
-            auto baked = gui::bakeItems(dispatcher, cmd::Origin::gui(), (*app)->head(), items);
+            auto baked = gui::bakeItems(commands, items);
             if (!baked) return notices.error(baked.error(), "Bake");
             notices.say(*baked);
         };
-        g.onExport = [&](model::Id item) {
-            fileActions.exportItem(item, [&](const std::string& text) { shell.setStatus(text); });
-        };
+        g.onExport = [&](model::Id item) { fileActions.exportItem(item); };
         g.pinVersion = [&app](std::uint64_t version) { return (*app)->versions().pin(version); };
         if (auto mouse = views::MouseMap::load(mouseFile))
             g.mouse = std::move(*mouse);
@@ -1121,10 +1117,8 @@ int frontendMain(int argc, char** argv) {
     appActions.addUi("ui.item.export", "Item: export the selected item\u2019s audio or MIDI\u2026",
                      [&] {
                          const auto& g = shell.arrange()->gestures();
-                         if (g.selection().empty())
-                             return shell.setStatus("Export: select an item");
-                         fileActions.exportItem(g.selection().front(),
-                                                [&](const std::string& t) { shell.setStatus(t); });
+                         if (g.selection().empty()) return notices.error("Export: select an item");
+                         fileActions.exportItem(g.selection().front());
                      });
     appActions.addUi("ui.item.mix-to-track", "Item: mix to new track",
                      [&] { audioEdit.mixToTrack(shell.arrange()->gestures().selection()); });
@@ -1579,9 +1573,9 @@ int frontendMain(int argc, char** argv) {
             } else if (e.type == SDL_EVENT_DROP_COMPLETE) {
                 if (!musicEditor.dropInstrument(dropped) && !dropped.empty()) {
                     if (!shell.arrange()->visibleInTree())
-                        shell.setStatus("Open Arrange to drop audio or MIDI files.");
+                        notices.error("Open Arrange to drop audio or MIDI files.");
                     else if (auto r = shell.arrange()->gestures().drop(dropped, dropAt); !r)
-                        std::fprintf(stderr, "drop: %s\n", r.error().toString().c_str());
+                        notices.error(r.error(), "Drop");
                 }
                 dropped.clear();
             } else

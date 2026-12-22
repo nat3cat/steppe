@@ -122,6 +122,7 @@ add_library(gui-app STATIC
   app/app_actions.cpp
   app/appearance.cpp
   app/audio_device.cpp
+  app/audio_edit.cpp
   app/chrome.cpp
   app/clip_context_edit.cpp
   app/control_map.cpp
@@ -178,6 +179,7 @@ add_library(gui-app STATIC
   app/music_voice_file.cpp
   app/music_wires.cpp
   app/music_words.cpp
+  app/native_dialogs.cpp
   app/pan_menu.cpp
   app/param_menu.cpp
   app/plugin_browser.cpp
@@ -290,6 +292,7 @@ if(SUPPLE_BUILD_TESTS)
     tests/test_midi_editor.cpp
     tests/test_mixer.cpp
     tests/test_music_editor.cpp
+    tests/test_native_dialogs.cpp
     tests/test_plugin_windows.cpp
     tests/test_racks.cpp
     tests/test_ruler.cpp

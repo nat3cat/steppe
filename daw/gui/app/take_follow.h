@@ -13,10 +13,10 @@
 #include <vector>
 
 #include "supple/base/result.h"
-#include "supple/cmd/bus.h"
 #include "supple/json/json.h"
 #include "supple/model/objects.h"
 #include "supple/model/session.h"
+#include "ui_commands.h"
 
 namespace supple::gui {
 
@@ -51,7 +51,6 @@ std::vector<model::Id> bakeable(const model::Session& s, const std::vector<model
 // take.bake on the heard take of each item of `items` that follows, as one
 // undo step; the status line's words (views::bakeNotice). Nothing to bake
 // is an error that says so.
-Result<std::string> bakeItems(cmd::Dispatcher& dispatcher, const cmd::Origin& origin,
-                              const model::Session& before, const std::vector<model::Id>& items);
+Result<std::string> bakeItems(UiCommands& commands, const std::vector<model::Id>& items);
 
 }  // namespace supple::gui

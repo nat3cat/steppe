@@ -148,6 +148,8 @@ TEST_CASE("GUI settings report filesystem lookup errors without throwing") {
 
 namespace {
 
+using Paths = gui::NativeDialogs::Paths;
+
 struct App : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::filesystem::path dir;
     gui::UiState ui;
@@ -883,47 +885,6 @@ TEST_CASE("the mouse modifiers dialog edits the live map and saves it (gap log #
     a.snapshot("mouse-midi-wheel.png");
 }
 
-TEST_CASE("native dialog completions respect shutdown before posting and running") {
-    int posts = 0, completions = 0;
-    std::vector<std::function<void()>> queued;
-    auto lifetime = std::make_unique<gui::DialogLifetime>();
-    auto complete = lifetime->guard(
-        [&](auto task) {
-            ++posts;
-            queued.push_back(std::move(task));
-        },
-        [&](auto) { ++completions; });
-    SUBCASE("shutdown before the native callback") {
-        lifetime.reset();
-        complete({"example.json"});
-        CHECK(posts == 0);
-    }
-    SUBCASE("shutdown after posting") {
-        complete({"example.json"});
-        REQUIRE(queued.size() == 1);
-        lifetime.reset();
-        queued.front()();
-        CHECK(completions == 0);
-    }
-    SUBCASE("live completion") {
-        complete({"example.json"});
-        REQUIRE(queued.size() == 1);
-        queued.front()();
-        CHECK(completions == 1);
-    }
-    SUBCASE("a post that runs the work at once does not wait on the lifetime's lock") {
-        // Round 6b suggestion 1: the guard no longer holds its lock across the post, so a post
-        // that is inline (a test's, or a later one) cannot deadlock on the posted check.
-        int inlineRuns = 0;
-        auto direct = lifetime->guard([](auto task) { task(); }, [&](auto) { ++inlineRuns; });
-        direct({"example.json"});
-        CHECK(inlineRuns == 1);
-        lifetime.reset();
-        direct({"example.json"});  // after shutdown: nothing runs
-        CHECK(inlineRuns == 1);
-    }
-}
-
 TEST_CASE("hidden docks release their own focus and preserve focus elsewhere") {
     App a;
     if (!a.ok) return;
@@ -1321,12 +1282,14 @@ TEST_CASE("file dialogs: completions belong to their project and discard revisio
     std::vector<std::function<void()>> posted;
     std::string notice;
     a.actions->onError = [&](const std::string& text) { notice = text; };
-    gui::FileActions files(*a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
-                           [&](auto task) { posted.push_back(std::move(task)); });
+    a.post = [&](auto work) { posted.push_back(std::move(work)); };
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     int delivered = 0;
-    auto result = files.guardDialog([&](auto) { ++delivered; }, true);
+    gui::NativeDialogs::Answer result;
+    a.dialogs.onShow = [&](const auto&, auto answer) { result = std::move(answer); };
+    files.ask({}, [&](auto) { ++delivered; }, true);
     auto deliver = [&] {
-        result({a.dir / "chosen.json"});
+        result(Paths{a.dir / "chosen.json"});
         REQUIRE(posted.size() == 1);
         posted.front()();
         posted.clear();
@@ -1341,8 +1304,8 @@ TEST_CASE("file dialogs: completions belong to their project and discard revisio
         CHECK_FALSE(a.root->popupOpen());
     }
     SUBCASE("replacement before the posted completion drops any dialog result") {
-        result = files.guardDialog([&](auto) { ++delivered; });  // Save/import/folder too
-        result({a.dir / "chosen.json"});
+        files.ask({}, [&](auto) { ++delivered; });  // Save, import and folders too
+        result(Paths{a.dir / "chosen.json"});
         replace();
         REQUIRE(posted.size() == 1);
         posted.front()();
@@ -1379,24 +1342,24 @@ TEST_CASE("file actions: instrument saves keep the suffix and guard the native a
     App a;
     REQUIRE(a.ok);
     std::vector<std::function<void()>> posted;
-    std::function<void(gui::DialogLifetime::Paths)> answer;
-    std::string suggestion, path;
-    gui::FileActions files(
-        *a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
-        [&](auto task) { posted.push_back(std::move(task)); },
-        [&](const auto& name, auto done) {
-            suggestion = name;
-            answer = std::move(done);
-        });
+    gui::NativeDialogs::Answer answer;
+    std::filesystem::path suggestion;
+    std::string path;
+    a.post = [&](auto work) { posted.push_back(std::move(work)); };
+    a.dialogs.onShow = [&](const auto& request, auto done) {
+        suggestion = request.start;
+        answer = std::move(done);
+    };
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     files.chooseInstrument("Beat / Reed:2", [&](auto chosen) { path = std::move(chosen); });
-    CHECK(std::filesystem::path(suggestion).filename() == "Beat - Reed-2.instrument");
+    CHECK(suggestion.filename() == "Beat - Reed-2.instrument");
     REQUIRE(answer);
     auto picked = a.dir / "Stage 1.4";
     bool stale = false;
     SUBCASE("add extension") {}
     SUBCASE("already named") { picked += ".instrument"; }
     SUBCASE("the project changes before delivery") { stale = true; }
-    answer({picked});
+    answer(Paths{picked});
     REQUIRE(posted.size() == 1);
     CHECK(path.empty());
     if (stale) a.exec("project.new");
@@ -1419,11 +1382,10 @@ TEST_CASE("file actions: stale discard buttons cannot affect a replacement proje
     SUBCASE("Save As completion") { saveAsCompletion = true; }
     SUBCASE("a stale decision must not stop the replacement's recording") { recording = true; }
     std::vector<std::function<void()>> posted;
-    std::function<void(gui::DialogLifetime::Paths)> saveAnswer;
-    gui::FileActions files(
-        *a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
-        [&](auto task) { posted.push_back(std::move(task)); },
-        [&](const auto&, auto done) { saveAnswer = std::move(done); });
+    gui::NativeDialogs::Answer saveAnswer;
+    a.post = [&](auto work) { posted.push_back(std::move(work)); };
+    a.dialogs.onShow = [&](const auto&, auto done) { saveAnswer = std::move(done); };
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     a.key("Ctrl+T");
     const auto version = a.app->head().version;
     REQUIRE(a.actions->run("ui.file.new"));
@@ -1452,7 +1414,7 @@ TEST_CASE("file actions: stale discard buttons cannot affect a replacement proje
     a.actions->onError = [&](const auto& message) { notice = message; };
     a.root->frame(false);
     if (saveAsCompletion) {
-        saveAnswer({a.dir / "stale-save"});
+        saveAnswer(Paths{a.dir / "stale-save"});
         REQUIRE(posted.size() == 1);
         posted.front()();
         CHECK_FALSE(std::filesystem::exists(a.dir / "stale-save"));
@@ -1487,14 +1449,13 @@ TEST_CASE("file actions: a late recording renews the discard decision before sav
                                {.anticipative = false}));
     a.exec("track.add", R"({"name":"Recorded"})", origin);
     a.exec("track.set", R"({"track":"tr_1","armed":true,"record_input":[1,2]})", origin);
-    std::function<void(gui::DialogLifetime::Paths)> saveAnswer;
+    gui::NativeDialogs::Answer saveAnswer;
     std::vector<std::function<void()>> posted;
-    gui::FileActions files(
-        *a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
-        [&](auto task) { posted.push_back(std::move(task)); },
-        [&](const auto&, auto done) { saveAnswer = std::move(done); });
+    a.post = [&](auto work) { posted.push_back(std::move(work)); };
+    a.dialogs.onShow = [&](const auto&, auto done) { saveAnswer = std::move(done); };
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     auto answerSave = [&] {
-        saveAnswer({a.dir / "recorded"});
+        saveAnswer(Paths{a.dir / "recorded"});
         REQUIRE(posted.size() == 1);
         auto task = std::move(posted.back());
         posted.clear();
@@ -1675,8 +1636,7 @@ TEST_CASE("the status line's note goes after a while and with its project") {
 TEST_CASE("file actions: changed versions and branches renew the discard decision") {
     App a;
     REQUIRE(a.ok);
-    gui::FileActions files(*a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
-                           [](auto task) { task(); });
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     a.key("Ctrl+T");
     bool continued = false;
     files.confirmDiscard("Quit?", [&] { continued = true; });
@@ -1729,8 +1689,7 @@ TEST_CASE(
     // project; a take whose commit the user undid is declined, not counted.
     App a;
     REQUIRE(a.ok);
-    gui::FileActions files(*a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
-                           [](auto task) { task(); });
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     gui::CaptureControl capture(*a.app, *a.dispatcher);
     files.setCapture(&capture);
     bool quit = false;
@@ -1816,8 +1775,7 @@ TEST_CASE(
 TEST_CASE("file actions: a take whose commit was undone is not counted by Quit") {
     App a;
     REQUIRE(a.ok);
-    gui::FileActions files(*a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
-                           [](auto task) { task(); });
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     gui::CaptureControl capture(*a.app, *a.dispatcher);
     files.setCapture(&capture);
     bool quit = false;
@@ -1858,8 +1816,8 @@ TEST_CASE("file dialogs: Open asks again for a capture begun or refused while th
     App a;
     REQUIRE(a.ok);
     std::vector<std::function<void()>> posted;
-    gui::FileActions files(*a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
-                           [&](auto task) { posted.push_back(std::move(task)); });
+    a.post = [&](auto work) { posted.push_back(std::move(work)); };
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     gui::CaptureControl capture(*a.app, *a.dispatcher);
     files.setCapture(&capture);
     addCaptureClip(a);
@@ -1878,7 +1836,9 @@ TEST_CASE("file dialogs: Open asks again for a capture begun or refused while th
     a.startManualPlayback();
     // Open's question found nothing to ask: the native dialog opens.
     int delivered = 0;
-    auto result = files.guardDialog([&](auto) { ++delivered; }, true);
+    gui::NativeDialogs::Answer result;
+    a.dialogs.onShow = [&](const auto&, auto answer) { result = std::move(answer); };
+    files.ask({}, [&](auto) { ++delivered; }, true);
     // Meanwhile a capture runs: an agent's, or the pane's own, which a stop
     // ends and whose commit the lock refuses.
     if (refusedMeanwhile)
@@ -1895,7 +1855,7 @@ TEST_CASE("file dialogs: Open asks again for a capture begun or refused while th
         REQUIRE(a.app->head().version == before);
     }
     // The file is chosen: not opened unasked.
-    result({a.dir / "other.json"});
+    result(Paths{a.dir / "other.json"});
     REQUIRE(posted.size() == 1);
     posted.front()();
     posted.clear();
@@ -1923,8 +1883,7 @@ TEST_CASE("file dialogs: Open asks again for a capture begun or refused while th
 TEST_CASE("file actions: an unwritten music draft is asked about, also in a clean project") {
     App a;
     REQUIRE(a.ok);
-    gui::FileActions files(*a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
-                           [](auto task) { task(); });
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     std::string draft = "draft:1";
     files.setMusicDraft([&] { return draft; });
     bool quit = false;
@@ -2011,10 +1970,9 @@ TEST_CASE("file actions: an unwritten music draft is asked about, also in a clea
 TEST_CASE("file actions: a music draft revised while a question is open is asked about again") {
     App a;
     REQUIRE(a.ok);
-    std::function<void(gui::DialogLifetime::Paths)> saveAnswer;
-    gui::FileActions files(
-        *a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
-        [](auto task) { task(); }, [&](const auto&, auto done) { saveAnswer = std::move(done); });
+    gui::NativeDialogs::Answer dialogAnswer;
+    a.dialogs.onShow = [&](const auto&, auto done) { dialogAnswer = std::move(done); };
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     std::string draft = "draft:1";
     files.setMusicDraft([&] { return draft; });
     int continued = 0;
@@ -2054,34 +2012,34 @@ TEST_CASE("file actions: a music draft revised while a question is open is asked
         a.key("Ctrl+T");
         ask();
         click("file.confirm.save");
-        REQUIRE(saveAnswer);
+        REQUIRE(dialogAnswer);
         draft = "draft:2";
-        saveAnswer({a.dir / "drafted"});
+        dialogAnswer(Paths{a.dir / "drafted"});
         CHECK(continued == 0);
         CHECK(a.app->projectPath().empty());
         click("file.confirm.save");
-        saveAnswer({a.dir / "drafted"});
+        dialogAnswer(Paths{a.dir / "drafted"});
         CHECK(continued == 1);
         CHECK_FALSE(a.app->projectPath().empty());
     }
     SUBCASE("Open's native dialog") {
-        auto result = files.guardDialog([&](auto) { ++continued; }, true);
+        files.ask({}, [&](auto) { ++continued; }, true);
         SUBCASE("an unchanged draft was already decided") {
-            result({a.dir / "other.json"});
+            dialogAnswer(Paths{a.dir / "other.json"});
             CHECK(continued == 1);
         }
         SUBCASE("a revised one is asked about") {
             draft = "draft:2";
-            result({a.dir / "other.json"});
+            dialogAnswer(Paths{a.dir / "other.json"});
             CHECK(continued == 0);
             click("file.confirm.cancel");
             CHECK(continued == 0);
         }
     }
     SUBCASE("other dialogs do not ask") {
-        auto result = files.guardDialog([&](auto) { ++continued; });
+        files.ask({}, [&](auto) { ++continued; });
         draft = "draft:2";
-        result({a.dir / "other.json"});
+        dialogAnswer(Paths{a.dir / "other.json"});
         CHECK(continued == 1);
     }
 }
@@ -2089,8 +2047,7 @@ TEST_CASE("file actions: a music draft revised while a question is open is asked
 TEST_CASE("file actions: registered Quit shares the popup and prompt policy") {
     App a;
     REQUIRE(a.ok);
-    gui::FileActions files(*a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
-                           [](auto task) { task(); });
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     bool quit = false;
     files.registerQuit([&] { quit = true; });
     SUBCASE("a clean project quits with an open popup") {
@@ -2122,8 +2079,7 @@ TEST_CASE("file actions: recording is finalized before discard decisions") {
     const cmd::Origin origin{cmd::Origin::Type::Ui, "gui", {}};
     a.exec("track.add", R"({"name":"Recorded"})", origin);
     a.exec("track.set", R"({"track":"tr_1","armed":true,"record_input":[1,2]})", origin);
-    gui::FileActions files(*a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
-                           [](std::function<void()> f) { f(); });
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     files.saveAs(a.dir / "recorded");
     REQUIRE_FALSE(files.dirty());
     a.exec("transport.record", "{}", origin);
@@ -2193,8 +2149,8 @@ TEST_CASE(
     App a;
     if (!a.ok) return;
     std::vector<std::function<void()>> posted;
-    gui::FileActions files(*a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
-                           [&](std::function<void()> f) { posted.push_back(std::move(f)); });
+    a.post = [&](auto work) { posted.push_back(std::move(work)); };
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     CHECK_FALSE(files.dirty());
     a.key("Ctrl+T");
     CHECK(files.dirty());
@@ -2275,8 +2231,7 @@ TEST_CASE("save as gives each project a folder of its own") {
     CHECK(gui::projectFolderPath(home / "Song" / "Song.json", {}) == home / "Song" / "Song.json");
     App a;
     if (!a.ok) return;
-    gui::FileActions files(*a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
-                           [](std::function<void()> f) { f(); });
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     files.saveAs(a.dir / "Song");
     REQUIRE(a.app->projectPath() == a.dir / "Song" / "Song.json");
     // A new name chosen from inside it goes beside it, not inside.
@@ -2295,8 +2250,7 @@ TEST_CASE("save as gives each project a folder of its own") {
 TEST_CASE("file actions: Save with undo history keeps main's undo steps in the file") {
     App a;
     if (!a.ok) return;
-    gui::FileActions files(*a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
-                           [](std::function<void()> f) { f(); });
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     std::string error;
     a.actions->onError = [&](const std::string& message) { error = message; };
     // A project with a file: an edit, then File > Save with undo history.
@@ -2335,8 +2289,7 @@ TEST_CASE("file actions: Save with undo history keeps main's undo steps in the f
 TEST_CASE("file actions: project templates save, start a new project and delete") {
     App a;
     if (!a.ok) return;
-    gui::FileActions files(*a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
-                           [](std::function<void()> f) { f(); });
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     const auto dir = a.app->options().projectTemplateDir;
     a.key("Ctrl+T");
     const std::size_t tracks = a.tracks();
@@ -2402,8 +2355,7 @@ TEST_CASE("file actions: project templates save, start a new project and delete"
 TEST_CASE("file actions: track templates save the selected track, add it back and delete") {
     App a;
     if (!a.ok) return;
-    gui::FileActions files(*a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
-                           [](std::function<void()> f) { f(); });
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     const auto dir = a.app->options().templateDir;
     std::string error;
     a.actions->onError = [&](const std::string& message) { error = message; };
@@ -3823,12 +3775,14 @@ TEST_CASE("Help opens the folder picker directly and shows compact results") {
     };
     std::filesystem::path destination;
     bool picked = false;
-    gui::HelpActions help(*a.root, *a.actions, a.window->sdl(), post, gui::help::ownExecutable(),
-                          [&](auto done, auto) {
-                              picked = true;
-                              CHECK_FALSE(a.root->find("help.panel"));
-                              done(destination);
-                          });
+    a.post = post;
+    a.dialogs.onShow = [&](const auto& request, auto answer) {
+        picked = true;
+        CHECK(request.kind == gui::NativeDialogs::Request::Kind::Folder);
+        CHECK_FALSE(a.root->find("help.panel"));
+        answer(Paths{destination});
+    };
+    gui::HelpActions help(*a.root, *a.actions, a.dialogs, post, gui::help::ownExecutable());
     const auto layout = gui::ChromeLayout::defaults();
     REQUIRE(layout.menus.back().title == "Help");
     for (const auto& action : layout.menus.back().items)
@@ -3927,10 +3881,10 @@ TEST_CASE("Help blocks connection commands and skill links from a macOS transloc
     App a;
     REQUIRE(a.ok);
     bool picked = false;
+    a.dialogs.onShow = [&](const auto&, auto) { picked = true; };
     gui::HelpActions help(
-        *a.root, *a.actions, a.window->sdl(), [](auto task) { task(); },
-        std::filesystem::path("/private/AppTranslocation/id/d/Example.app/Contents/MacOS/app"),
-        [&](auto, auto) { picked = true; });
+        *a.root, *a.actions, a.dialogs, a.post,
+        std::filesystem::path("/private/AppTranslocation/id/d/Example.app/Contents/MacOS/app"));
     for (const auto* action : {"ui.help.mcp", "ui.help.agent", "ui.help.skill_link"}) {
         REQUIRE(a.actions->run(action));
         a.root->frame(false);
@@ -3954,8 +3908,7 @@ TEST_CASE("Help identifies only the missing MCP helper") {
     const auto helpers = gui::help::executables(executable, gui::help::nativePlatform());
     std::filesystem::create_directories(executable.parent_path());
     REQUIRE(writeFileAtomic(helpers.mcp, "fixture"));
-    gui::HelpActions help(
-        *a.root, *a.actions, a.window->sdl(), [](auto task) { task(); }, executable);
+    gui::HelpActions help(*a.root, *a.actions, a.dialogs, a.post, executable);
     REQUIRE(a.actions->run("ui.help.mcp"));
     a.root->frame(false);
     const auto message = a.root->find("help.mcp.missing")->valueText();
@@ -4012,7 +3965,7 @@ TEST_CASE("Help connect links the skill once beside the MCP registration") {
         }
         task();
     };
-    gui::HelpActions help(*a.root, *a.actions, a.window->sdl(), post, gui::help::ownExecutable());
+    gui::HelpActions help(*a.root, *a.actions, a.dialogs, post, gui::help::ownExecutable());
     const auto target = config / "skills" / std::string(product::kSlug);
     REQUIRE(a.actions->run("ui.help.agent"));
     a.root->frame(false);
@@ -4596,8 +4549,7 @@ TEST_CASE("file actions: unsaved work a run left behind is offered, never opened
         REQUIRE(std::filesystem::exists(o.scratchDir / "autosave-1.json"));
     }  // gone without discarding its project, as after a crash
     REQUIRE(a.app->recoverableSessionCount() == 1);
-    gui::FileActions files(*a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
-                           [](auto task) { task(); });
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     const std::size_t tracksBefore = a.app->head().tracks.size();
 
     REQUIRE(a.actions->run("ui.file.recover"));
@@ -4659,8 +4611,7 @@ TEST_CASE("file actions: opening a saved project offers its newer autosave, neve
     a.app->setFixedClock(1'061'000);
     a.app->tick();
     REQUIRE(!a.app->newerAutosave(file).empty());
-    gui::FileActions files(*a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
-                           [](auto task) { task(); });
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     files.openPath(file);  // as after a crash: the file as saved
     a.root->frame(false);
     CHECK(a.app->head().project->name == "Saved");
@@ -4712,8 +4663,7 @@ TEST_CASE("file actions: saving first still opens the autosave that was offered"
         autosave, std::filesystem::file_time_type::clock::now() - std::chrono::hours(1));
     std::vector<std::string> errors;
     a.actions->onError = [&](const std::string& e) { errors.push_back(e); };
-    gui::FileActions files(*a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
-                           [](auto task) { task(); });
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     files.openPath(file);
     a.root->frame(false);
     REQUIRE(a.root->find("file.recover.autosave"));
@@ -4757,8 +4707,7 @@ TEST_CASE("file actions: an offered autosave is never applied to another project
                                      now - std::chrono::hours(2));
     std::vector<std::string> errors;
     a.actions->onError = [&](const std::string& e) { errors.push_back(e); };
-    gui::FileActions files(*a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
-                           [](auto task) { task(); });
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     files.openPath(first);
     a.root->frame(false);
     REQUIRE(a.root->find("file.recover.autosave"));
@@ -4804,8 +4753,7 @@ TEST_CASE("file actions: Save before Open autosave works after a first save") {
     REQUIRE(saved);
     std::vector<std::string> errors;
     a.actions->onError = [&](const std::string& e) { errors.push_back(e); };
-    gui::FileActions files(*a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
-                           [](auto task) { task(); });
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     a.exec("project.set", R"({"name":"Autosaved"})");
     a.app->setFixedClock(1'061'000);
     a.app->tick();
@@ -5541,19 +5489,6 @@ TEST_CASE("a plugin dragged from the browser lands on the track row or strip und
 // ---------------------------------------------------------------- the crash report viewer
 
 namespace {
-// What a Help action posts to the UI thread runs at once in these tests.
-// What a dialog's answer posts to the UI thread: held until the test pumps it (running it inside
-// the dialog's own guard would take its lock twice).
-std::vector<std::function<void()>>& posted() {
-    static std::vector<std::function<void()>> queue;
-    return queue;
-}
-void runNow(std::function<void()> f) { posted().push_back(std::move(f)); }
-void pumpPosted() {
-    auto queue = std::move(posted());
-    posted().clear();
-    for (auto& f : queue) f();
-}
 std::string rowText(App& a, std::size_t i) {
     auto* row = a.root->find("crash.viewer.row." + std::to_string(i));
     return row ? row->valueText() : std::string();
@@ -5691,12 +5626,11 @@ TEST_CASE("Help > Crash reports lists what earlier runs left and shows one in pl
     App a(1280, 800);
     REQUIRE(a.ok);
     const auto dir = a.app->diagnosticsDir();
-    gui::HelpActions help(*a.root, *a.actions, a.window->sdl(), runNow, gui::help::ownExecutable(),
-                          {}, dir);
+    gui::HelpActions help(*a.root, *a.actions, a.dialogs, a.post, gui::help::ownExecutable(), dir);
     std::string copied;
     std::filesystem::path revealed;
     help.crashReports().copyText = [&](const std::string& text) { copied = text; };
-    help.crashReports().openFolder = [&](const std::filesystem::path& p) { revealed = p; };
+    a.dialogs.onReveal = [&](const std::filesystem::path& p) { revealed = p; };
     const auto layout = gui::ChromeLayout::defaults();
     CHECK(std::find(layout.menus.back().items.begin(), layout.menus.back().items.end(),
                     "ui.help.crash_reports") != layout.menus.back().items.end());
@@ -5768,15 +5702,14 @@ TEST_CASE("Help > Crash reports lists what earlier runs left and shows one in pl
         const auto target = a.dir / "copy" / "report.json";
         std::filesystem::create_directories(target.parent_path());
         std::string suggested;
-        help.crashReports().saveDialog = [&](const std::string& start, auto done) {
-            suggested = start;
-            done({target});
+        a.dialogs.onShow = [&](const auto& request, auto answer) {
+            suggested = request.start.string();
+            answer(Paths{target});
         };
         REQUIRE(a.actions->run("ui.help.crash_reports"));
         a.root->frame(false);
         REQUIRE(a.root->find("crash.viewer.save")->visible);
         REQUIRE(a.root->click("crash.viewer.save"));
-        pumpPosted();
         a.root->frame(false);
         // The dialog was offered a name that says what it is, and the copy is the file itself.
         CHECK(suggested.find(std::string(product::kSlug) + "-crash-00000000.json") !=
@@ -5808,7 +5741,7 @@ TEST_CASE("Help > Crash reports lists what earlier runs left and shows one in pl
             std::ofstream out(target, std::ios::binary);
             out << previous;
         }
-        help.crashReports().saveDialog = [&](const std::string&, auto done) { done({target}); };
+        a.dialogs.onShow = [&](const auto&, auto answer) { answer(Paths{target}); };
         // The write is refused when it syncs, as a full disk refuses it part-way.
         int refused = 0;
         setFileSyncHookForTesting([&](const std::filesystem::path& f) {
@@ -5819,7 +5752,6 @@ TEST_CASE("Help > Crash reports lists what earlier runs left and shows one in pl
         REQUIRE(a.actions->run("ui.help.crash_reports"));
         a.root->frame(false);
         REQUIRE(a.root->click("crash.viewer.save"));
-        pumpPosted();
         a.root->frame(false);
         setFileSyncHookForTesting({});
         CHECK(refused >= 1);
@@ -5840,7 +5772,6 @@ TEST_CASE("Help > Crash reports lists what earlier runs left and shows one in pl
         CHECK(files == 1);
         // And once the disk takes it, the same choice replaces the file with the report.
         REQUIRE(a.root->click("crash.viewer.save"));
-        pumpPosted();
         a.root->frame(false);
         const auto original = requireValue(diagnostics::readReport(kNoticeOne, dir));
         CHECK(readTarget() == original);
@@ -5914,8 +5845,7 @@ TEST_CASE("the banner's Show report opens the viewer on the incident the banner 
                                           diagnostics::Role::Gui));
     ageFile(dir / (std::string(kNoticeOne) + ".json"), 6);
     NoticeShell s(a);
-    gui::HelpActions help(*a.root, *a.actions, a.window->sdl(), runNow, gui::help::ownExecutable(),
-                          {}, dir);
+    gui::HelpActions help(*a.root, *a.actions, a.dialogs, a.post, gui::help::ownExecutable(), dir);
     s.shell.showCrashReport = [&](const std::string& incident) {
         help.crashReports().open(incident);
     };
@@ -5954,8 +5884,8 @@ TEST_CASE("the crash viewer over the app, in both themes (for review: SUPPLE_TES
         ageFile(dir / (std::string(kNoticeTwo) + ".json"), 6);
         REQUIRE(diagnostics::acknowledge(kNoticeOne, dir));
         NoticeShell s(a, true);
-        gui::HelpActions help(*a.root, *a.actions, a.window->sdl(), runNow,
-                              gui::help::ownExecutable(), {}, dir);
+        gui::HelpActions help(*a.root, *a.actions, a.dialogs, a.post, gui::help::ownExecutable(),
+                              dir);
         s.shell.showCrashReport = [&](const std::string& incident) {
             help.crashReports().open(incident);
         };
@@ -6009,7 +5939,7 @@ struct SafeLoadRig {
     explicit SafeLoadRig(int width = 1000, int height = 640,
                          const std::filesystem::path& scratch = {})
         : a(width, height, gui::Platform::Driver::Offscreen, scratch),
-          load(*a.root, *a.dispatcher, a.dir / "diagnostics") {
+          load(*a.root, *a.commands, a.dir / "diagnostics") {
         REQUIRE(a.ok);
         file = a.dir / "song" / "song.json";
         REQUIRE(
@@ -6102,9 +6032,8 @@ struct SafeLoadRig {
         };
         load.onStatus = [this](const std::string& text) { statuses.push_back(text); };
         load.now = [] { return std::int64_t{1763400000000}; };
-        files = std::make_unique<gui::FileActions>(
-            *a.root, *a.actions, *a.dispatcher, *a.app, a.ui, a.window->sdl(),
-            [this](auto task) { posted.push_back(std::move(task)); });
+        a.post = [this](auto work) { posted.push_back(std::move(work)); };
+        files = std::make_unique<gui::FileActions>(*a.root, *a.actions, a.dialogs, a.post);
         files->setSafeLoad(&load);
     }
     std::string mode(const std::string& id) const {
@@ -6351,7 +6280,7 @@ TEST_CASE("safe-load: the app reads plugin.override's changed from the real disp
     // The default override, wired to the real command, must say false for a mode already held.
     App a(1000, 640, gui::Platform::Driver::Offscreen);
     REQUIRE(a.ok);
-    gui::SafeLoad load(*a.root, *a.dispatcher, a.dir / "diagnostics");
+    gui::SafeLoad load(*a.root, *a.commands, a.dir / "diagnostics");
     auto listed = requireValue(a.dispatcher->execute({"plugin.list", json::Value::object(), {}}));
     std::string id;
     for (const json::Value& p : listed["plugins"].asArray())
@@ -6382,7 +6311,7 @@ TEST_CASE("safe-load: a refused second open leaves the override in the real engi
             break;
         }
     if (id.empty()) return;  // a partial build has no stock plug-ins to override
-    gui::SafeLoad real(*r.a.root, *r.a.dispatcher, r.a.dir / "diagnostics");
+    gui::SafeLoad real(*r.a.root, *r.a.commands, r.a.dir / "diagnostics");
     r.load.override_ = real.override_;  // the default: the real plugin.override
     r.canaryId = id;
     r.stock = true;
@@ -6948,8 +6877,7 @@ TEST_CASE("the crash viewer opened on a report that is gone says so and keeps th
     REQUIRE(a.ok);
     const auto dir = a.app->diagnosticsDir();
     REQUIRE(diagnostics::writeSampleReport(kNoticeTwo, dir, diagnostics::Role::Gui));
-    gui::HelpActions help(*a.root, *a.actions, a.window->sdl(), runNow, gui::help::ownExecutable(),
-                          {}, dir);
+    gui::HelpActions help(*a.root, *a.actions, a.dialogs, a.post, gui::help::ownExecutable(), dir);
     help.crashReports().open(kNoticeOne);  // not there
     a.root->frame(false);
     REQUIRE(a.root->find("crash.viewer"));

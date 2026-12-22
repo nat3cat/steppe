@@ -16,15 +16,11 @@
 
 namespace supple::gui {
 
-namespace {
-const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "gui", {}};
-}  // namespace
-
 CaptureControl::CaptureControl(engine::EngineApp& app, cmd::Dispatcher& dispatcher)
     : app_(app), dispatcher_(dispatcher) {}
 
 Result<json::Value> CaptureControl::run(const std::string& command, json::Value args) {
-    return dispatcher_.execute({command, std::move(args), kOrigin});
+    return dispatcher_.execute({command, std::move(args), cmd::Origin::gui()});
 }
 
 namespace {
@@ -35,8 +31,7 @@ using CaptureEnd = engine::EngineApp::CaptureEnd;
 // A take kept for the pane: uncommitted as the app judges it
 // (captureUncommitted: a performance to write, holdsPerformance), and not
 // declined (an undo took its commit back). Never the pane's own count: a
-// capture holding only a return's crossfade has nothing to commit (round
-// 221 F1).
+// capture holding only a return's crossfade has nothing to commit.
 bool pending(const std::optional<CaptureView>& v) {
     return v && v->holdsPerformance && v->commit == CaptureCommit::None;
 }

@@ -237,8 +237,6 @@ const char* stripWord(model::StripType type) {
     return "Track";
 }
 
-const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "gui", {}};
-
 std::string_view trimmed(std::string_view text) {
     while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.remove_prefix(1);
     while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) text.remove_suffix(1);
@@ -468,9 +466,12 @@ Result<double> inspectorParseNumber(std::string_view text, std::string_view unit
                      (unit.empty() ? std::string() : ", for example 1.5 " + std::string(unit)));
 }
 
-Inspector::Inspector(ui::Root& root, engine::EngineApp& app, const UiState& selection,
-                     cmd::Dispatcher& dispatcher, AppActions& actions)
-    : root_(root), app_(app), selection_(selection), dispatcher_(dispatcher), actions_(actions) {}
+Inspector::Inspector(ui::Root& root, AppActions& actions)
+    : root_(root),
+      app_(actions.app()),
+      selection_(actions.ui()),
+      actions_(actions),
+      commands_(actions.commands()) {}
 
 namespace {
 
@@ -703,7 +704,7 @@ std::unique_ptr<ui::Node> Inspector::build() {
         }
         auto args =
             json::Value::object({{"item", ids_.front().str()}, {"take", takeIds_[i].str()}});
-        run("take.activate", std::move(args));
+        runOne("take.activate", std::move(args));
     };
     file_ =
         &box.emplace<ui::TextBlock>("inspector.file", "", ui::Font::Mono, "caption", "ink-quiet");
@@ -951,8 +952,7 @@ void Inspector::readItems(bool force) {
         const auto from = comp ? views::compDiffersFrom(
                                      s, itemId,
                                      [this](const json::Value& args) -> std::optional<json::Value> {
-                                         auto r =
-                                             dispatcher_.execute({"take.comp.get", args, kOrigin});
+                                         auto r = commands_.tryRun("take.comp.get", args);
                                          if (!r) return std::nullopt;
                                          return std::move(*r);
                                      })
@@ -1135,7 +1135,7 @@ void Inspector::buildModulation(ui::Node& parent, ModRow& mod) {
 void Inspector::readModulation(ModRow& mod, const std::vector<model::Id>& routes) {
     const model::Session& s = app_.head();
     rows_[mod.key + ".modulation"]->visible = !routes.empty();
-    if (!scales_) scales_ = std::make_unique<PluginScales>(dispatcher_, &app_);
+    if (!scales_) scales_ = std::make_unique<PluginScales>(commands_.dispatcher(), &app_);
     const auto catalog = racks::catalog(app_);
     // Each route: its parameter as its lane names it, and its source.
     std::vector<std::tuple<model::Id, std::string, std::string>> shown;
@@ -1197,7 +1197,7 @@ void Inspector::commitNotes(const std::string& text) {
 }
 
 void Inspector::fail(const std::string& message) {
-    if (actions_.onError) actions_.onError(message);
+    commands_.notices().error(message);
     read(true);
     root_.relayout();
     panel_->invalidate();
@@ -1216,8 +1216,8 @@ void Inspector::finish(const Result<json::Value>& result) {
     panel_->invalidate();
 }
 
-void Inspector::run(const char* command, json::Value args) {
-    finish(dispatcher_.execute({command, std::move(args), kOrigin}));
+void Inspector::runOne(const char* command, json::Value args) {
+    finish(commands_.tryRun(command, std::move(args)));
 }
 
 void Inspector::set(const std::string& key, json::Value value) {
@@ -1227,7 +1227,7 @@ void Inspector::set(const std::string& key, json::Value value) {
         json::Value args = json::Value::object();
         args["clip"] = ids_.front().str();
         args[key.rfind("clip.", 0) == 0 ? key.substr(5) : key] = std::move(value);
-        run("clip.set", std::move(args));
+        runOne("clip.set", std::move(args));
         return;
     }
     const bool tracks = kind_ == Kind::Track || kind_ == Kind::Tracks;
@@ -1236,7 +1236,7 @@ void Inspector::set(const std::string& key, json::Value value) {
         json::Value args = json::Value::object();
         args[tracks ? "track" : "item"] = id.str();
         args[key] = value;
-        return dispatcher_.execute({command, std::move(args), kOrigin});
+        return commands_.tryRun(command, std::move(args));
     };
     if (ids_.size() == 1) {
         finish(one(ids_.front()));
@@ -1244,7 +1244,7 @@ void Inspector::set(const std::string& key, json::Value value) {
     }
     // Several: all of them or none, as one undo step.
     const std::vector<model::Id> ids = ids_;
-    finish(dispatcher_.transact(editLabel(tracks, key), kOrigin, [&]() -> Result<json::Value> {
+    const Status all = commands_.tryTransact(editLabel(tracks, key), [&]() -> Status {
         for (const model::Id& id : ids) {
             const model::Session& s = app_.head();
             if (tracks ? s.tracks.find(id) == nullptr : s.items.find(id) == nullptr)
@@ -1254,11 +1254,11 @@ void Inspector::set(const std::string& key, json::Value value) {
             if (!tracks && key == "locked" && value.isBool() && value.asBool() &&
                 s.items.find(id)->locked)
                 continue;
-            auto r = one(id);
-            if (!r) return r;
+            SUPPLE_TRY(one(id));
         }
-        return json::Value::object();
-    }));
+        return {};
+    });
+    finish(all ? Result<json::Value>(json::Value::object()) : Result<json::Value>(all.error()));
 }
 
 void Inspector::setTake(const std::string& key, json::Value value) {
@@ -1268,7 +1268,7 @@ void Inspector::setTake(const std::string& key, json::Value value) {
     json::Value args = json::Value::object();
     args["take"] = item->activeTake->str();
     args[key] = std::move(value);
-    run("take.set", std::move(args));
+    runOne("take.set", std::move(args));
 }
 
 void Inspector::setFollow(const std::string& value) {
@@ -1281,7 +1281,7 @@ void Inspector::setFollow(const std::string& value) {
         fail(args.error().message);
         return;
     }
-    run("take.set", std::move(*args));
+    runOne("take.set", std::move(*args));
 }
 
 void Inspector::setCrossfade(std::optional<double> seconds, std::optional<bool> linear) {
@@ -1297,26 +1297,26 @@ void Inspector::setCrossfade(std::optional<double> seconds, std::optional<bool> 
 }
 
 void Inspector::runComp(json::Value args, bool pick) {
-    auto r = dispatcher_.execute({"take.comp", std::move(args), kOrigin});
+    auto r = commands_.tryRun("take.comp", std::move(args));
     // A Takes pick a group track cannot follow: the hint says to hold Alt,
     // which a pick sends, not the argument. A typed Crossfade has no Alt, so
     // its refusal keeps the engine's words.
     if (!r && pick) r = views::compRefusal(r.error());
     // Its warnings (a crossfade clamped or skipped) go to the status line.
-    if (r && actions_.onNotice)
-        if (const std::string w = views::resultWarnings(*r); !w.empty()) actions_.onNotice(w);
+    if (r)
+        if (const std::string w = views::resultWarnings(*r); !w.empty()) commands_.notices().say(w);
     finish(r);
 }
 
 void Inspector::bake() {
     if (kind_ != InspectorSubject::Kind::Item || ids_.empty()) return;
-    auto r = bakeItems(dispatcher_, kOrigin, app_.head(), {ids_.front()});
+    auto r = bakeItems(commands_, {ids_.front()});
     if (!r) {
         fail(r.error().hint.empty() ? r.error().message
                                     : r.error().message + ": " + r.error().hint);
         return;
     }
-    if (actions_.onNotice) actions_.onNotice(*r);
+    commands_.notices().say(*r);
     finish(json::Value::object());
 }
 

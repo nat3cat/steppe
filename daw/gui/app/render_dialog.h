@@ -23,8 +23,10 @@
 #include <utility>
 #include <vector>
 
+#include "native_dialogs.h"
 #include "supple/engine/app.h"
 #include "supple/ui/node.h"
+#include "ui_commands.h"
 
 namespace supple::ui {
 struct Choice;
@@ -38,15 +40,9 @@ class ScrollView;
 
 namespace supple::gui {
 
-// A file URL for a path in generic form (forward slashes): "file:///home/a"
-// on POSIX, "file:///C:/Users/a" for a drive path, "file://server/share/a"
-// for a UNC path. Every byte but unreserved characters and "/" (the drive's
-// colon too) is percent-encoded, UTF-8 included.
-std::string fileUrl(std::string_view genericPath);
-
 class RenderDialog {
   public:
-    RenderDialog(engine::EngineApp& app, cmd::Dispatcher& dispatcher, ui::Root& root);
+    RenderDialog(ui::Root& root, UiCommands& commands, NativeDialogs& dialogs);
     ~RenderDialog();
 
     void open();
@@ -142,8 +138,6 @@ class RenderDialog {
     // with its path relative to the project folder.
     std::function<void()> onChooseCover;
     void setCover(const std::string& relative);
-    // Opens a folder in the file manager (default: SDL_OpenURL).
-    std::function<void(const std::filesystem::path&)> openFolder;
     // The status bar (File → Mix progress and result).
     std::function<void(const std::string&)> onStatus;
     // The app's log: a refusal the dialog has no words for, in full (code,
@@ -255,7 +249,8 @@ class RenderDialog {
     std::optional<CaptureKey> captureKey() const;
 
     engine::EngineApp& app_;
-    cmd::Dispatcher& dispatcher_;
+    UiCommands& commands_;
+    NativeDialogs& dialogs_;
     ui::Root& root_;
     json::Value settings_ = json::Value::object(), initial_ = json::Value::object();
     json::Value from_ = json::Value::object();

@@ -34,7 +34,6 @@
 namespace supple::gui {
 namespace {
 
-const cmd::Origin kUiOrigin{cmd::Origin::Type::Ui, "gui", {}};
 using ui::Choice;
 
 std::uint64_t nowMs() {
@@ -419,51 +418,15 @@ ui::Label& heading(ui::Node& parent, const std::string& id, const std::string& l
 }
 }  // namespace
 
-std::string fileUrl(std::string_view path) {
-    static constexpr char kHex[] = "0123456789ABCDEF";
-    std::string out = "file://";
-    std::size_t from = 0;
-    const auto drive = [&](std::string_view p) {
-        return p.size() >= 2 && p[1] == ':' &&
-               ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z'));
-    };
-    if (path.starts_with("//")) {  // UNC: the server is the URL's host
-        from = 2;
-    } else if (drive(path)) {
-        out += '/';
-        out += path.substr(0, 2);  // "C:"
-        from = 2;
-    }
-    for (std::size_t i = from; i < path.size(); ++i) {
-        const auto c = static_cast<unsigned char>(path[i]);
-        const bool plain = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-                           (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~' ||
-                           c == '/';
-        if (plain) {
-            out += static_cast<char>(c);
-        } else {
-            out += '%';
-            out += kHex[c >> 4];
-            out += kHex[c & 15];
-        }
-    }
-    return out;
-}
-
-RenderDialog::RenderDialog(engine::EngineApp& app, cmd::Dispatcher& dispatcher, ui::Root& root)
-    : app_(app), dispatcher_(dispatcher), root_(root) {
-    openFolder = [](const std::filesystem::path& dir) {
-        const std::string url = fileUrl(dir.generic_string());
-        (void)SDL_OpenURL(url.c_str());
-    };
-}
+RenderDialog::RenderDialog(ui::Root& root, UiCommands& commands, NativeDialogs& dialogs)
+    : app_(commands.app()), commands_(commands), dialogs_(dialogs), root_(root) {}
 
 RenderDialog::~RenderDialog() = default;
 
 // ------------------------------------------------------------------ state
 
 Status RenderDialog::load(const json::Value& args, bool show) {
-    auto result = dispatcher_.execute({"render.settings", args, kUiOrigin});
+    auto result = commands_.tryRun("render.settings", args);
     if (!result) {
         if (show)
             showRefusal(refusalWords(result.error(), "The render settings could not be read."));
@@ -886,10 +849,10 @@ Status RenderDialog::writeSettings() {
     }
     if (!changed) return {};
     auto args = json::Value::object({{"render", projectSettings()}});
-    auto done = dispatcher_.transact("Render settings", kUiOrigin, [&]() -> Result<json::Value> {
-        return dispatcher_.execute({"project.set", std::move(args), kUiOrigin});
-    });
-    if (!done) return std::move(done).error();
+    SUPPLE_TRY(commands_.tryTransact("Render settings", [&]() -> Status {
+        SUPPLE_TRY(commands_.tryRun("project.set", std::move(args)));
+        return {};
+    }));
     initial_ = settings_;
     initialOwned_ = owned_;
     return {};
@@ -1031,7 +994,7 @@ void RenderDialog::buildHeader(ui::Node& page) {
 
 std::vector<ui::Choice> RenderDialog::presetChoices(std::optional<Error>& refused) const {
     std::vector<Choice> presets{{"", "—"}};
-    auto list = dispatcher_.execute({"render.preset.list", json::Value::object(), kUiOrigin});
+    auto list = commands_.tryRun("render.preset.list");
     if (!list) {
         refused = std::move(list).error();
         return presets;
@@ -1353,9 +1316,8 @@ void RenderDialog::buildOutput(ui::Node& body) {
     folderRow.emplace<ui::Button>("render.folder.choose", "Choose folder…", [this] {
         if (auto choose = onChooseFolder) choose();
     });
-    folderRow.emplace<ui::Button>("render.folder.open", "Open", [this] {
-        if (auto opener = openFolder) opener(app_.rendersDir());
-    });
+    folderRow.emplace<ui::Button>("render.folder.open", "Open",
+                                  [this] { dialogs_.reveal(app_.rendersDir()); });
     auto& name = row(body, "render.name.row");
     caption(name, "render.pattern.label", "File name", 130);
     patternField_ =
@@ -1862,7 +1824,7 @@ void RenderDialog::openPresetName() {
 }
 
 void RenderDialog::chooseVersion() {
-    auto history = dispatcher_.execute({"history.list", json::Value::object(), kUiOrigin});
+    auto history = commands_.tryRun("history.list");
     std::vector<ui::MenuItem> items;
     if (history)
         if (const auto* versions = history->find("versions"); versions && versions->isArray())
@@ -1920,7 +1882,7 @@ void RenderDialog::openExisting(const json::Value& existing) {
 // ------------------------------------------------------------------ presets
 
 Status RenderDialog::loadPreset(const std::string& name) {
-    auto list = dispatcher_.execute({"render.preset.list", json::Value::object(), kUiOrigin});
+    auto list = commands_.tryRun("render.preset.list");
     if (!list) return std::move(list).error();
     for (const auto& p : (*list)["presets"].asArray())
         if (text(p.find("name")) == name) {
@@ -1960,7 +1922,7 @@ Error RenderDialog::damagedPreset(const json::Value& damaged) {
 
 Status RenderDialog::savePreset(const std::string& name) {
     auto a = json::Value::object({{"name", name}, {"settings", settings_}});
-    auto saved = dispatcher_.execute({"render.preset.save", std::move(a), kUiOrigin});
+    auto saved = commands_.tryRun("render.preset.save", std::move(a));
     if (!saved) return std::move(saved).error();
     presetName_ = name;
     if (page_) rebuild();
@@ -1971,7 +1933,7 @@ Status RenderDialog::savePreset(const std::string& name) {
 
 Status RenderDialog::saveAsDefault() {
     auto a = json::Value::object({{"default", true}, {"settings", settings_}});
-    auto saved = dispatcher_.execute({"render.preset.save", std::move(a), kUiOrigin});
+    auto saved = commands_.tryRun("render.preset.save", std::move(a));
     if (!saved) return std::move(saved).error();
     actionDone("saved as your default");
     // What the sentence for a default that cannot be read advises: every
@@ -1985,7 +1947,7 @@ Status RenderDialog::saveAsDefault() {
 Status RenderDialog::deletePreset(std::string name) {
     // By value: the caller passes presetName_, which this clears.
     auto a = json::Value::object({{"name", name}});
-    auto deleted = dispatcher_.execute({"render.preset.delete", std::move(a), kUiOrigin});
+    auto deleted = commands_.tryRun("render.preset.delete", std::move(a));
     if (!deleted) return std::move(deleted).error();
     presetName_.clear();
     if (page_) rebuild();
@@ -2007,7 +1969,7 @@ void RenderDialog::refreshPreview() {
     json::Value args = renderArgs(false);
     args.asObject().erase("analyze");
     args["operation"] = sourceKey(source());
-    auto result = dispatcher_.execute({"render.dry-run", std::move(args), kUiOrigin});
+    auto result = commands_.tryRun("render.dry-run", std::move(args));
     lastPerfMs_ = nowMs();
     if (!result) {
         // In the dialog's words (never a path, the message or the hint,
@@ -2103,7 +2065,7 @@ void RenderDialog::refreshPreview() {
 }
 
 void RenderDialog::startJob(std::string command, json::Value args) {
-    auto result = dispatcher_.execute({command, std::move(args), kUiOrigin});
+    auto result = commands_.tryRun(command, std::move(args));
     if (!result) {
         showRefusal(refusalWords(result.error()), true);
         return;
@@ -2133,7 +2095,7 @@ void RenderDialog::run() {
         args.asObject().erase("analyze");
         args["operation"] = sourceKey(source());
         args["if_exists"] = "overwrite";
-        auto dry = dispatcher_.execute({"render.dry-run", std::move(args), kUiOrigin});
+        auto dry = commands_.tryRun("render.dry-run", std::move(args));
         if (!dry) {
             showRefusal(refusalWords(dry.error()), true);
             return;
@@ -2188,7 +2150,7 @@ void RenderDialog::addToQueue() {
                      ", bars " + std::to_string(a0) + "\u2013" + std::to_string(a1);
     }
     q["args"] = std::move(a);
-    auto result = dispatcher_.execute({"render.queue.add", std::move(q), kUiOrigin});
+    auto result = commands_.tryRun("render.queue.add", std::move(q));
     if (!result) {
         showRefusal(refusalWords(result.error(), "The render could not be queued."));
         return;
@@ -2257,8 +2219,8 @@ void RenderDialog::openQueue() {
         head.emplace<ui::Button>(prefix + ".remove", "Remove " + q.id,
                                  [this, id = q.id] {
                                      auto args = json::Value::object({{"id", id}});
-                                     auto removed = dispatcher_.execute(
-                                         {"render.queue.remove", std::move(args), kUiOrigin});
+                                     auto removed =
+                                         commands_.tryRun("render.queue.remove", std::move(args));
                                      root_.closePopup();
                                      refreshQueueButton();
                                      if (!removed)
@@ -2283,7 +2245,7 @@ void RenderDialog::openQueue() {
     auto& buttons = panel->actions();
     auto& clear = buttons.emplace<ui::Button>("render.queue.clear", "Clear queue", [this] {
         auto args = json::Value::object({{"all", true}});
-        auto cleared = dispatcher_.execute({"render.queue.remove", std::move(args), kUiOrigin});
+        auto cleared = commands_.tryRun("render.queue.remove", std::move(args));
         root_.closePopup();
         refreshQueueButton();
         if (!cleared)
@@ -2325,7 +2287,7 @@ void RenderDialog::mixJob() {
         return;
     }
     auto a = json::Value::object({{"job", true}});
-    auto result = dispatcher_.execute({"render.mix", std::move(a), kUiOrigin});
+    auto result = commands_.tryRun("render.mix", std::move(a));
     if (!result) {
         if (auto status = onStatus) status("Mix: " + refusalWords(result.error()));
         return;
@@ -2459,23 +2421,20 @@ void RenderDialog::openResultMenu(std::size_t index, const ui::Rect& anchor) {
     const json::Value entry = results_.at(index);
     const std::filesystem::path path = text(entry.find("path"));
     std::vector<ui::MenuItem> items;
-    items.push_back({"Open folder", "", [this, path] {
-                         if (auto opener = openFolder) opener(path.parent_path());
-                     }});
+    items.push_back({"Open folder", "", [this, path] { dialogs_.reveal(path.parent_path()); }});
     items.push_back(
         {"Add to project", "", [this, entry] {
-             auto done = dispatcher_.transact(
-                 "Add render to project", kUiOrigin, [&]() -> Result<json::Value> {
-                     json::Value track = json::Value::object();
-                     track["name"] =
-                         std::filesystem::path(text(entry.find("path"))).stem().string();
-                     auto t = dispatcher_.execute({"track.add", track, kUiOrigin});
-                     if (!t) return t;
-                     auto item = json::Value::object({{"track", (*t)["track"]},
+             const Status done = commands_.tryTransact("Add render to project", [&]() -> Status {
+                 const std::filesystem::path file = text(entry.find("path"));
+                 auto t = commands_.tryRun("track.add",
+                                           json::Value::object({{"name", file.stem().string()}}));
+                 if (!t) return std::move(t).error();
+                 SUPPLE_TRY(commands_.tryRun(
+                     "item.add", json::Value::object({{"track", (*t)["track"]},
                                                       {"position", num(entry.find("start_beat"))},
-                                                      {"audio_file", text(entry.find("path"))}});
-                     return dispatcher_.execute({"item.add", item, kUiOrigin});
-                 });
+                                                      {"audio_file", text(entry.find("path"))}})));
+                 return {};
+             });
              if (done)
                  actionDone("added to the project");
              else
@@ -2492,7 +2451,7 @@ void RenderDialog::openResultMenu(std::size_t index, const ui::Rect& anchor) {
                  a["name"] =
                      "from-v" + std::to_string(version) + (n > 1 ? "-" + std::to_string(n) : "");
                  a["version"] = version;
-                 auto made = dispatcher_.execute({"branch.create", a, kUiOrigin});
+                 auto made = commands_.tryRun("branch.create", a);
                  if (made) {
                      actionDone("switched to branch " + a["name"].asString());
                      return;
@@ -2512,7 +2471,7 @@ void RenderDialog::openResultMenu(std::size_t index, const ui::Rect& anchor) {
 void RenderDialog::pollJob() {
     if (job_.empty()) return;
     auto argsJson = json::Value::object({{"job", job_}});
-    auto status = dispatcher_.execute({"job.get", std::move(argsJson), kUiOrigin});
+    auto status = commands_.tryRun("job.get", std::move(argsJson));
     if (!status) {
         showRefusal(refusalWords(status.error()));
         job_.clear();
@@ -2557,8 +2516,7 @@ void RenderDialog::pollJob() {
     }
     mixJob_ = false;
     if (!cancelled && !resultFiles_.empty() && openFolderWhenDone && openFolderWhenDone())
-        if (auto opener = openFolder)
-            opener(std::filesystem::path(resultFiles_.front()).parent_path());
+        dialogs_.reveal(std::filesystem::path(resultFiles_.front()).parent_path());
 }
 
 bool RenderDialog::performance() const {

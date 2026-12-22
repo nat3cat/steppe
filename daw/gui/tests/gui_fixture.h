@@ -74,6 +74,7 @@ struct OffscreenWindow {
 #include <map>
 #include <utility>
 #include <vector>
+#include "native_dialogs.h"
 #include "supple/cmd/bus.h"
 #include "supple/engine/app.h"
 #include "supple/engine/dummy_backend.h"
@@ -121,6 +122,10 @@ struct TestEngine {
     std::unique_ptr<cmd::Dispatcher> dispatcher;
     gui::Notices notices;  // unset: what a window says goes nowhere
     std::unique_ptr<gui::UiCommands> commands;
+    // Work for a later pass of the app; a test that wants to hold it back
+    // sets its own. A dialog's stand-in is dialogs.onShow.
+    gui::NativeDialogs::Post post = [](auto work) { work(); };
+    gui::NativeDialogs dialogs{nullptr, [this](auto work) { post(std::move(work)); }, notices};
 
     // Capture tests can drive the device as fast as the renderer fills it.
     void startManualPlayback() {

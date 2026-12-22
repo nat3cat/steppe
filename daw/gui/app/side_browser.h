@@ -39,8 +39,8 @@ class FxWindow;
 class SideBrowser {
   public:
     // `ui` (the selection) and the others outlive the browser.
-    SideBrowser(ui::Root& root, engine::EngineApp& app, cmd::Dispatcher& dispatcher,
-                const UiState& ui, FxWindow& fx, PluginDrag& drag);
+    SideBrowser(ui::Root& root, UiCommands& commands, const UiState& ui, FxWindow& fx,
+                PluginDrag& drag);
     // What the Files page does with a file; set before build(). The app
     // gives File > Import's own path and the arrange view's file drop.
     struct FileHooks {
@@ -167,8 +167,8 @@ class SideBrowser {
     void setChainStatus(std::string text);
 
     ui::Root& root_;
+    UiCommands& commands_;
     engine::EngineApp& app_;
-    cmd::Dispatcher& dispatcher_;
     const UiState& ui_;
     FxWindow& fx_;
     PluginDrag& drag_;

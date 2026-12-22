@@ -37,7 +37,7 @@ enum class LoadChoice { Bridge, Disable, Normal };
 
 class SafeLoad {
   public:
-    SafeLoad(ui::Root& root, cmd::Dispatcher& dispatcher, std::filesystem::path diagnostics);
+    SafeLoad(ui::Root& root, UiCommands& commands, std::filesystem::path diagnostics);
 
     // The remembered choices, owned by the preferences.
     std::function<std::vector<RememberedLoad>()> remembered;
@@ -78,7 +78,7 @@ class SafeLoad {
     void finish(std::shared_ptr<Run> run);
     void status(const std::string& text);
     ui::Root& root_;
-    cmd::Dispatcher& dispatcher_;
+    UiCommands& commands_;
     std::filesystem::path diagnostics_;
     bool asking_ = false;
 };

@@ -2648,9 +2648,9 @@ TEST_CASE("arrange menu consolidates audio and heals compatible splits with shar
     CHECK(f.steps() == steps + 1);
     CHECK_FALSE(f.app->head().items.contains(right));
     CHECK(f.view->gestures().selection() == std::vector<model::Id>{audio});
-    gui::AudioEdit edit(*f.app, *f.dispatcher);
+    gui::AudioEdit edit(*f.commands);
     std::string status;
-    edit.onStatus = [&](const auto& text) { status = text; };
+    f.notices.onSay = f.notices.onError = [&](const auto& text) { status = text; };
     f.view->gestures().onConsolidate = [&](const auto& selected) { edit.consolidate(selected); };
     rightClick(f, onItem(f, audio, f.rectOf(audio).y + f.rectOf(audio).h / 2));
     menu = f.root->find("item.menu");
@@ -3872,9 +3872,9 @@ TEST_CASE("audio slice menu workflow detects missing hits then commits its pure 
     const auto item = *model::Id::parse(added.find("item")->asString());
     const auto count = f.app->head().items.size();
     const auto steps = f.steps();
-    gui::AudioEdit edits(*f.app, *f.dispatcher);
+    gui::AudioEdit edits(*f.commands);
     std::string message;
-    edits.onStatus = [&](const auto& status) { message = status; };
+    f.notices.onSay = f.notices.onError = [&](const auto& text) { message = text; };
     edits.run({item}, "slice", .25);
     {
         std::unique_lock lock(mutex);

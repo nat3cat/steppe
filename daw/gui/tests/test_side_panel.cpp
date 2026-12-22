@@ -76,7 +76,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         actions = std::make_unique<gui::AppActions>(
             registry, *commands, ui, actions::Keymap::defaultFile(gui::test::slug()));
         history = std::make_unique<gui::HistoryPanel>(*root, *actions);
-        inspector = std::make_unique<gui::Inspector>(*root, *app, ui, *dispatcher, *actions);
+        inspector = std::make_unique<gui::Inspector>(*root, *actions);
         side = std::make_unique<gui::SidePanel>(*root);
         side->addToggleAction(*actions);
         history->host = [this] { side->toggle("history"); };

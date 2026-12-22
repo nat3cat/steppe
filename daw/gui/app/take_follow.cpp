@@ -112,8 +112,8 @@ std::vector<model::Id> bakeable(const model::Session& s, const std::vector<model
     return out;
 }
 
-Result<std::string> bakeItems(cmd::Dispatcher& dispatcher, const cmd::Origin& origin,
-                              const model::Session& before, const std::vector<model::Id>& items) {
+Result<std::string> bakeItems(UiCommands& commands, const std::vector<model::Id>& items) {
+    const model::Session before = commands.app().head();
     const std::vector<model::Id> ids = bakeable(before, items);
     if (ids.empty())
         return Error("take.not_following", "nothing to bake: no selected item's take follows",
@@ -136,19 +136,15 @@ Result<std::string> bakeItems(cmd::Dispatcher& dispatcher, const cmd::Origin& or
     std::vector<std::string> takes;
     for (model::Id id : ids) takes.push_back(before.items.find(id)->activeTake->str());
     bool unrolled = false;
-    auto r = dispatcher.transact("Bake into notes", origin, [&]() -> Result<json::Value> {
-        json::Value last = json::Value::object();
+    SUPPLE_TRY(commands.tryTransact("Bake into notes", [&]() -> Status {
         for (const std::string& take : takes) {
-            auto args = json::Value::object({{"take", take}});
-            auto one = dispatcher.execute({"take.bake", std::move(args), origin});
-            if (!one) return one;
+            auto one = commands.tryRun("take.bake", json::Value::object({{"take", take}}));
+            if (!one) return std::move(one).error();
             if (const json::Value* u = one->find("unrolled"); u && u->isBool() && u->asBool())
                 unrolled = true;
-            last = std::move(*one);
         }
-        return last;
-    });
-    if (!r) return std::move(r).error();
+        return {};
+    }));
     if (ids.size() > 1)
         return std::to_string(ids.size()) + " items baked: their notes written as they sound";
     return views::bakeNotice(name, notes, passes, unrolled);

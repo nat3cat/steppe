@@ -247,19 +247,6 @@ ui::Node& row(ui::Node& parent, const std::string& id, float height = 28) {
     return r;
 }
 
-struct SaveRequest {
-    std::function<void(DialogLifetime::Paths)> done;
-};
-void SDLCALL saveAnswer(void* userdata, const char* const* files, int) {
-    std::unique_ptr<SaveRequest> request(static_cast<SaveRequest*>(userdata));
-    DialogLifetime::Paths paths;
-    if (files)
-        for (const char* const* f = files; *f; ++f)
-            paths.emplace_back(std::u8string_view(reinterpret_cast<const char8_t*>(*f)));
-    if (!paths.empty()) request->done(std::move(paths));  // nothing: cancelled
-}
-const SDL_DialogFileFilter kReportFilter[] = {{"Crash reports", "json"}, {"All files", "*"}};
-
 std::string kindLabel(const diagnostics::ReportSummary& r) {
     std::string label;
     switch (r.kind) {
@@ -304,14 +291,10 @@ std::string timeText(fs::file_time_type time) {
     return text;
 }
 
-CrashViewer::CrashViewer(ui::Root& root, AppActions& actions, fs::path directory,
-                         SDL_Window* window, DialogLifetime::Post post)
-    : root_(root), window_(window), post_(std::move(post)), directory_(std::move(directory)) {
+CrashViewer::CrashViewer(ui::Root& root, AppActions& actions, NativeDialogs& dialogs,
+                         fs::path directory)
+    : root_(root), dialogs_(dialogs), directory_(std::move(directory)) {
     copyText = [](const std::string& text) { (void)SDL_SetClipboardText(text.c_str()); };
-    openFolder = [](const fs::path& dir) {
-        const std::string url = fileUrl(dir.generic_string());
-        (void)SDL_OpenURL(url.c_str());
-    };
     actions.addUi("ui.help.crash_reports", "Help: crash reports…", [this] { open(); });
 }
 
@@ -393,7 +376,7 @@ void CrashViewer::rebuild() {
         line.emplace<ui::Label>("crash.viewer.status", kIntro, ui::Font::Ui, "small", "ink-quiet");
     message.layout.width = ui::SizeRule::fraction();
     auto& folder = line.emplace<ui::Button>("crash.viewer.folder", "Open folder", [this] {
-        if (openFolder && !directory_.empty()) openFolder(directory_);
+        if (!directory_.empty()) dialogs_.reveal(directory_);
     });
     folder.quiet = true;
     folder.icon = ui::Icon::Folder;
@@ -607,10 +590,9 @@ void CrashViewer::saveCopy() {
     const std::string name =
         std::string(product::kSlug) + "-crash-" + incident.substr(0, 8) + ".json";
     const fs::path documents = mediaHome().parent_path();
-    std::error_code ec;
-    const fs::path start =
-        !documents.empty() && fs::is_directory(documents, ec) ? documents / name : fs::path(name);
-    auto answer = dialogs_.guard(post_, [this, incident](DialogLifetime::Paths paths) {
+    using Request = NativeDialogs::Request;
+    const Request request{Request::Kind::Save, {{"Crash reports", "json"}}, documents / name};
+    dialogs_.show(request, [this, incident](const NativeDialogs::Paths& paths) {
         auto text = diagnostics::readReport(incident, directory_);
         if (!text) return status("Could not save a copy: " + text.error().message);
         // Written beside the chosen file and renamed over it: a file the user chose to replace
@@ -619,12 +601,6 @@ void CrashViewer::saveCopy() {
             return status("Could not save a copy to " + paths.front().filename().string() + ".");
         status("Saved a copy as " + paths.front().filename().string() + ".");
     });
-    const auto startText = start.u8string();
-    const std::string startPath(startText.begin(), startText.end());
-    if (saveDialog) return saveDialog(startPath, std::move(answer));
-    if (!window_ || !post_) return status("No file dialog is available here.");
-    SDL_ShowSaveFileDialog(saveAnswer, new SaveRequest{std::move(answer)}, window_, kReportFilter,
-                           2, startPath.c_str());
 }
 
 void CrashViewer::armDelete(bool all) {

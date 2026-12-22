@@ -3,8 +3,6 @@
 #include "file_actions.h"
 #include <supple/base/paths.h>
 
-#include <SDL3/SDL.h>
-
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -26,32 +24,20 @@
 namespace supple::gui {
 namespace {
 
-const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "gui", {}};
+using Request = NativeDialogs::Request;
 
-// A dialog's answer, delivered on the UI thread through `post`.
-struct DialogRequest {
-    std::function<void(std::vector<std::filesystem::path>)> done;
-};
+const NativeDialogs::Filter kProjects{"Projects", "json"};
+const NativeDialogs::Filter kInstruments{"Instruments", "instrument"};
+const NativeDialogs::Filter kMidiFiles{"MIDI files", "mid;midi"};
 
-void SDLCALL onDialog(void* userdata, const char* const* files, int) {
-    std::unique_ptr<DialogRequest> req(static_cast<DialogRequest*>(userdata));
-    std::vector<std::filesystem::path> paths;
-    if (files)
-        for (const char* const* f = files; *f; ++f) paths.emplace_back(*f);
-    if (paths.empty()) return;  // cancelled (or an error SDL reported)
-    req->done(std::move(paths));
+// `name` as a file name: what a file system refuses in one becomes "-".
+std::string fileName(std::string name) {
+    for (char& c : name)
+        if (static_cast<unsigned char>(c) < 32 ||
+            std::string_view("/\\:*?\"<>|").find(c) != std::string_view::npos)
+            c = '-';
+    return name;
 }
-
-const SDL_DialogFileFilter kProjectFilter[] = {{"Projects", "json"}, {"All files", "*"}};
-const SDL_DialogFileFilter kImportFilter[] = {{"Audio and MIDI", "wav;flac;mp3;mid;midi"},
-                                              {"Audio", "wav;flac;mp3"},
-                                              {"MIDI files", "mid;midi"},
-                                              {"All files", "*"}};
-const SDL_DialogFileFilter kImageFilter[] = {{"Images", "png;jpg;jpeg"}, {"All files", "*"}};
-const SDL_DialogFileFilter kInstrumentFilter[] = {{"Instruments", "instrument"},
-                                                  {"All files", "*"}};
-const SDL_DialogFileFilter kWavFilter[] = {{"WAV audio", "wav"}, {"All files", "*"}};
-const SDL_DialogFileFilter kMidiFilter[] = {{"MIDI files", "mid;midi"}, {"All files", "*"}};
 
 // The saved project templates: a click starts a new project from one, a right
 // click offers to delete it (`remove` is true when the file is gone).
@@ -127,82 +113,43 @@ std::optional<model::Id> templateTrack(const model::Session& s, const UiState& u
 
 }  // namespace
 
-std::filesystem::path mediaHome() {
-    const auto home = paths::home();
-    if (home.empty()) return {};
-    return std::filesystem::path(home) / "Documents" / (std::string(product::kSlug) + "-media");
-}
-
-DialogLifetime::~DialogLifetime() {
-    std::lock_guard lock(state_->mutex);
-    state_->active = false;
-}
-
-std::function<void(DialogLifetime::Paths)> DialogLifetime::guard(
-    Post post, std::function<void(Paths)> done) const {
-    return [weak = std::weak_ptr<State>(state_), post = std::move(post),
-            done = std::move(done)](Paths paths) {
-        auto state = weak.lock();
-        if (!state) return;
-        {
-            // Checked here and posted outside the lock: a post that runs the work inline (a test's)
-            // takes the lock itself. The posted work checks again on the UI thread.
-            std::lock_guard lock(state->mutex);
-            if (!state->active) return;
-        }
-        post([weak, done, paths = std::move(paths)] {
-            auto current = weak.lock();
-            if (!current) return;
-            {
-                std::lock_guard check(current->mutex);
-                if (!current->active) return;
-            }
-            done(paths);
-        });
-    };
-}
-
-FileActions::FileActions(ui::Root& root, AppActions& actions, cmd::Dispatcher& dispatcher,
-                         engine::EngineApp& app, UiState& ui, SDL_Window* window, Post post,
-                         SaveDialog saveDialog)
+FileActions::FileActions(ui::Root& root, AppActions& actions, NativeDialogs& dialogs,
+                         NativeDialogs::Post post)
     : root_(root),
       actions_(actions),
-      dispatcher_(dispatcher),
-      app_(app),
-      ui_(ui),
-      window_(window),
-      post_(std::move(post)),
-      saveDialog_(std::move(saveDialog)) {
+      commands_(actions.commands()),
+      app_(actions.app()),
+      ui_(actions.ui()),
+      dialogs_(dialogs),
+      post_(std::move(post)) {
     markSaved();
     actions_.addUi("ui.file.new", "File: new project", [this] {
         confirmDiscard("Start a new project?", [this] {
-            if (exec("project.new", json::Value::object())) markSaved();
+            if (commands_.run("project.new", json::Value::object(), "New project")) markSaved();
         });
     });
     actions_.addUi("ui.file.open", "File: open project…", [this] {
         confirmDiscard("Open another project?", [this] {
-            auto* req = new DialogRequest{
-                guardDialog([this](auto paths) { openPath(paths.front()); }, true)};
-            const std::string start = dialogStart();
-            SDL_ShowOpenFileDialog(onDialog, req, window_, kProjectFilter, 2,
-                                   start.empty() ? nullptr : start.c_str(), false);
+            ask(
+                {Request::Kind::Open, {kProjects}, dialogStart()},
+                [this](auto paths) { openPath(paths.front()); }, true);
         });
     });
     actions_.addUi("ui.file.recover", "File: recover unsaved work…", [this] { openRecovery(); });
     actions_.addUi("ui.file.save", "File: save", [this] {
-        if (app_.projectPath().empty()) return (void)actions_.run("ui.file.save_as");
-        if (exec("project.save", json::Value::object())) markSaved();
+        if (app_.projectPath().empty())
+            return chooseProjectFile([this](const auto& path) { saveAs(path); });
+        if (save()) markSaved();
     });
     actions_.addUi("ui.file.save_as", "File: save as…",
-                   [this] { chooseSave([this](auto paths) { saveAs(paths.front()); }); });
+                   [this] { chooseProjectFile([this](const auto& path) { saveAs(path); }); });
     // Main's undo and redo steps kept in the file too (project.save
     // {history: true}, ADR-0076): in place, or where the user chooses for a
     // project that has no file yet. A refusal says why in the status line.
     actions_.addUi("ui.file.save_history", "File: save with undo history", [this] {
         if (app_.projectPath().empty())
-            return chooseSave([this](auto paths) { saveAs(paths.front(), true); });
-        auto args = json::Value::object({{"history", true}});
-        if (exec("project.save", std::move(args))) markSaved();
+            return chooseProjectFile([this](const auto& path) { saveAs(path, true); });
+        if (save(json::Value::object({{"history", true}}))) markSaved();
     });
     actions_.addUi("ui.file.template.save", "File: save template…", [this] { openSaveTemplate(); });
     actions_.addUi("ui.file.template.load", "File: load template…", [this] { openTemplateList(); });
@@ -211,8 +158,9 @@ FileActions::FileActions(ui::Root& root, AppActions& actions, cmd::Dispatcher& d
     actions_.addUi("ui.track.template.load", "Track: add from template…",
                    [this] { openTemplateList(Template::Track); });
     actions_.addUi("ui.file.import", "File: import…", [this] {
-        auto* req = new DialogRequest{guardDialog([this](auto paths) { (void)import(paths); })};
-        SDL_ShowOpenFileDialog(onDialog, req, window_, kImportFilter, 4, nullptr, true);
+        ask({Request::Kind::OpenSeveral,
+             {{"Audio and MIDI", "wav;flac;mp3;mid;midi"}, {"Audio", "wav;flac;mp3"}, kMidiFiles}},
+            [this](const auto& paths) { (void)import(paths); });
     });
 }
 
@@ -228,23 +176,22 @@ void FileActions::registerQuit(std::function<void()> quit, bool prompt) {
 
 bool FileActions::currentProject(std::uint64_t generation) {
     if (app_.projectGeneration() == generation) return true;
-    showError("The project changed while the dialog was open. Please try again.");
+    commands_.notices().error("The project changed while the dialog was open. Please try again.");
     return false;
 }
 
-std::function<void(DialogLifetime::Paths)> FileActions::guardDialog(
-    std::function<void(DialogLifetime::Paths)> done, bool opening) {
+void FileActions::ask(Request request, std::function<void(NativeDialogs::Paths)> done,
+                      bool opening) {
     const auto generation = app_.projectGeneration();
     const auto version = app_.head().version;
     const auto branch = app_.versions().branch();
     // The launcher's take the first question finalized (or was told it
     // would lose): a capture begun, or a take refused, while the dialog is
-    // open needs the question again (review round 170 F1).
+    // open needs the question again.
     const std::string take = opening ? keptTake() : std::string();
     const std::string draft = opening ? musicDraft() : std::string();
-    return dialogs_.guard(post_, [this, generation, version, branch, take, draft, opening,
-                                  done = std::move(done)](auto paths) {
-        if (paths.empty()) return;
+    dialogs_.show(std::move(request), [this, generation, version, branch, take, draft, opening,
+                                       done = std::move(done)](auto paths) {
         auto current = [this, generation] { return currentProject(generation); };
         if (!current()) return;
         auto complete = [current, done, paths = std::move(paths)] {
@@ -261,16 +208,13 @@ std::function<void(DialogLifetime::Paths)> FileActions::guardDialog(
     });
 }
 
-Result<json::Value> FileActions::exec(const std::string& command, json::Value args) {
-    auto r = dispatcher_.execute({command, std::move(args), kOrigin});
-    if (!r)
-        showError(command + ": " + r.error().message);
-    else if (command == "project.save")
-        showSaveWarnings(command, *r);
-    return r;
+bool FileActions::save(json::Value args) {
+    const auto saved = commands_.run("project.save", std::move(args), "Save");
+    if (saved) showSaveWarnings("Save", *saved);
+    return saved.has_value();
 }
 
-void FileActions::showSaveWarnings(const std::string& command, const json::Value& result) {
+void FileActions::showSaveWarnings(const std::string& what, const json::Value& result) {
     // A plug-in whose state could not be read: saved, but with its old state.
     // Said in a popup: a project that reopens without it is otherwise a surprise.
     const json::Value* warnings = result.find("warnings");
@@ -279,7 +223,7 @@ void FileActions::showSaveWarnings(const std::string& command, const json::Value
     for (const auto& w : warnings->asArray())
         if (const json::Value* m = w.find("message"); m && m->isString())
             text += (text.empty() ? "" : "\n") + m->asString();
-    showError(command + ": " + text);
+    commands_.notices().error(what + ": " + text);
     showNotice("file.warning", ui::Icon::Warning, "Saved, but a plug-in's state could not be read",
                text);
 }
@@ -317,7 +261,7 @@ constexpr std::size_t kRecoveryRows = 6;
 
 void FileActions::openRecovery() {
     if (root_.popupOpen()) root_.closePopups();
-    auto listed = exec("project.recoverable", json::Value::object());
+    auto listed = commands_.run("project.recoverable", json::Value::object(), "Recover");
     if (!listed) return;
     std::vector<const json::Value*> sessions;
     if (const json::Value* list = listed->find("sessions"); list && list->isArray())
@@ -327,7 +271,7 @@ void FileActions::openRecovery() {
     // file, and recordings a crash left out of it.
     bool newerAutosave = false;
     std::int64_t recordings = 0;
-    if (auto info = exec("project.get", json::Value::object())) {
+    if (auto info = commands_.tryRun("project.get")) {
         const json::Value* a = info->find("autosave_available");
         newerAutosave = a && a->isBool() && a->asBool();
         recordings = integerAt(*info, "recoverable");
@@ -449,14 +393,14 @@ void FileActions::recoverProjectAutosave(const std::string& autosave, std::uint6
         return app_.projectGeneration() == generation && app_.projectPath() == path;
     };
     if (!same()) {
-        showError(
+        commands_.notices().error(
             "Another project was opened after this autosave was offered; nothing was "
             "loaded. Use File > Recover unsaved work… for the open project's own.");
         return;
     }
     confirmDiscard("Open the newer autosave?", [this, autosave, same] {
         if (!same()) {
-            showError(
+            commands_.notices().error(
                 "Another project was opened while the question was open; nothing was "
                 "loaded.");
             return;
@@ -467,7 +411,7 @@ void FileActions::recoverProjectAutosave(const std::string& autosave, std::uint6
             "Open the newer autosave?", std::move(check),
             [this, autosave, same](const json::Value& found) {
                 if (!same()) {
-                    showError(
+                    commands_.notices().error(
                         "Another project was opened while the question was open; nothing was "
                         "loaded.");
                     return false;
@@ -478,7 +422,7 @@ void FileActions::recoverProjectAutosave(const std::string& autosave, std::uint6
                     args["autosave_file"] = autosave;
                 else if (const json::Value* read = found.find("autosave"); read && read->isString())
                     args["autosave_file"] = read->asString();
-                auto r = exec("project.recover", std::move(args));
+                auto r = commands_.run("project.recover", std::move(args), "Recover");
                 if (!r) return false;
                 ui_.selectedTracks.clear();
                 ui_.selectedItems.clear();
@@ -499,7 +443,7 @@ void FileActions::recoverProjectAutosave(const std::string& autosave, std::uint6
 
 void FileActions::recoverProjectRecordings() {
     root_.closePopup();
-    auto r = exec("project.recover", json::Value::object());
+    auto r = commands_.run("project.recover", json::Value::object(), "Recover");
     if (!r) return;
     std::int64_t count = 0;
     if (const json::Value* back = r->find("recovered"); back && back->isArray())
@@ -516,7 +460,7 @@ void FileActions::recoverSession(const std::string& session, const std::string& 
         checked("Recover \"" + title + "\"?", std::move(check),
                 [this, session, title](const json::Value&) {
                     auto args = json::Value::object({{"session", session}});
-                    auto r = exec("project.recover", std::move(args));
+                    auto r = commands_.run("project.recover", std::move(args), "Recover");
                     if (!r) return false;
                     ui_.selectedTracks.clear();
                     ui_.selectedItems.clear();
@@ -563,7 +507,7 @@ void FileActions::confirmDeleteSession(const std::string& session, const std::st
     auto& erase = row.emplace<ui::Button>("file.recover.confirm.delete", "Delete", [this, session] {
         root_.closePopup();
         auto args = json::Value::object({{"session", session}});
-        (void)exec("project.recoverable.delete", std::move(args));
+        commands_.run("project.recoverable.delete", std::move(args), "Delete");
         openRecovery();  // the rest, or that nothing is left
     });
     erase.icon = ui::Icon::Trash;
@@ -593,10 +537,6 @@ bool FileActions::dirty() const {
     return app_.projectGeneration() != projectGeneration_ || app_.versions().heads() != savedHeads_;
 }
 
-void FileActions::showError(const std::string& message) {
-    if (actions_.onError) actions_.onError(message);
-}
-
 void FileActions::checked(const std::string& what, json::Value args,
                           std::function<bool(const json::Value&)> then) {
     if (!safeLoad_) {
@@ -606,12 +546,12 @@ void FileActions::checked(const std::string& what, json::Value args,
     // The safe-load question stays open as long as the person leaves it: what
     // the discard decision covered can change meanwhile (an agent's edit or
     // capture, a take refused). Then the decision is asked again, which
-    // finalizes, instead of loading (review round 171 F1). The load that did
+    // finalizes, instead of loading. The load that did
     // not happen sets back the overrides its answers made (SafeLoad::finish's
     // undo, once this returns false), so the new decision is asked on a later
     // pass, never from inside the answer: a load run now would see the
     // plug-in still overridden, ask nothing, open, and then have its choice
-    // reverted under it (review round 173 F1). A "normally" answer has
+    // reverted under it. A "normally" answer has
     // settled the plug-in's reports already, so only the others are asked
     // again.
     const auto generation = app_.projectGeneration();
@@ -644,7 +584,7 @@ void FileActions::openPath(const std::filesystem::path& path) {
         // The bytes the check read are the bytes opened.
         if (const json::Value* hash = found.find("hash"); hash && hash->isString())
             args["expect_hash"] = hash->asString();
-        auto opened = exec("project.open", std::move(args));
+        auto opened = commands_.run("project.open", std::move(args), "Open");
         if (opened) {
             ui_.selectedTracks.clear();
             ui_.selectedItems.clear();
@@ -656,7 +596,7 @@ void FileActions::openPath(const std::filesystem::path& path) {
             if ((a && a->isBool() && a->asBool()) || integerAt(*opened, "recoverable") > 0)
                 openRecovery();
         }
-        return static_cast<bool>(opened);
+        return opened.has_value();
     });
 }
 
@@ -684,106 +624,82 @@ void FileActions::saveAs(const std::filesystem::path& path, bool history) {
     const std::filesystem::path p = projectFolderPath(path, app_.projectPath());
     std::error_code ec;
     if (std::filesystem::exists(p, ec) && p != app_.projectPath()) {
-        showError("save as: " + p.string() + " already exists; choose another name");
+        commands_.notices().error("Save as: " + p.string() +
+                                  " already exists. Choose another name.");
         return;
     }
     auto args = json::Value::object({{"path", p.string()}});
     if (history) args["history"] = true;
-    if (exec("project.save", std::move(args))) markSaved();
+    if (save(std::move(args))) markSaved();
 }
 
-std::string FileActions::dialogStart() const {
-    if (!app_.projectPath().empty()) return app_.projectPath().string();
+std::filesystem::path FileActions::dialogStart() const {
+    if (!app_.projectPath().empty()) return app_.projectPath();
     const std::filesystem::path home = mediaHome();
     if (home.empty()) return {};
     std::error_code ec;
     std::filesystem::create_directories(home, ec);  // a dialog cannot start in a missing folder
-    return ec ? std::string() : home.string() + "/";
+    return home;
 }
 
-void FileActions::chooseSave(std::function<void(DialogLifetime::Paths)> done) {
-    const std::string start = dialogStart();
-    auto guarded = guardDialog(std::move(done));
-    if (saveDialog_) return saveDialog_(start, std::move(guarded));
-    auto* req = new DialogRequest{std::move(guarded)};
-    SDL_ShowSaveFileDialog(onDialog, req, window_, kProjectFilter, 2,
-                           start.empty() ? nullptr : start.c_str());
+void FileActions::chooseProjectFile(std::function<void(const std::filesystem::path&)> save) {
+    ask({Request::Kind::Save, {kProjects}, dialogStart()},
+        [save = std::move(save)](const auto& paths) { save(paths.front()); });
 }
 
 void FileActions::chooseFolder(const std::filesystem::path& start,
                                std::function<void(std::filesystem::path)> done) {
-    auto* req = new DialogRequest{
-        guardDialog([done = std::move(done)](auto paths) { done(paths.front()); })};
-    std::error_code ec;
-    std::string where;
-    if (!start.empty() && std::filesystem::is_directory(start, ec)) where = start.string() + "/";
-    SDL_ShowOpenFolderDialog(onDialog, req, window_, where.empty() ? nullptr : where.c_str(),
-                             false);
+    ask({Request::Kind::Folder, {}, start},
+        [done = std::move(done)](const auto& paths) { done(paths.front()); });
 }
 
 void FileActions::chooseImage(const std::filesystem::path& start,
                               std::function<void(std::filesystem::path)> done) {
-    auto* req = new DialogRequest{
-        guardDialog([done = std::move(done)](auto paths) { done(paths.front()); })};
-    std::error_code ec;
-    std::string where;
-    if (!start.empty() && std::filesystem::is_directory(start, ec)) where = start.string() + "/";
-    SDL_ShowOpenFileDialog(onDialog, req, window_, kImageFilter, 2,
-                           where.empty() ? nullptr : where.c_str(), false);
+    ask({Request::Kind::Open, {{"Images", "png;jpg;jpeg"}}, start},
+        [done = std::move(done)](const auto& paths) { done(paths.front()); });
 }
 
-void FileActions::chooseInstrument(std::string name, std::function<void(std::string)> done) {
-    const bool save = !name.empty();
-    auto guarded = guardDialog([done = std::move(done), save](auto paths) {
-        auto& path = paths.front();
-        if (save && !supple::paths::extensionIs(path, ".instrument")) path += ".instrument";
-        done(path.string());
-    });
-    if (!save) {
-        auto* req = new DialogRequest{std::move(guarded)};
-        SDL_ShowOpenFileDialog(onDialog, req, window_, kInstrumentFilter, 2, nullptr, false);
-        return;
-    }
-    for (char& c : name)
-        if (static_cast<unsigned char>(c) < 32 ||
-            std::string_view("/\\:*?\"<>|").find(c) != std::string_view::npos)
-            c = '-';
-    auto folder = mediaHome();
-    std::error_code ec;
-    if (!folder.empty() && !std::filesystem::is_directory(folder, ec)) folder.clear();
+void FileActions::chooseInstrument(std::string suggested, std::function<void(std::string)> done) {
+    if (suggested.empty())
+        return ask({Request::Kind::Open, {kInstruments}},
+                   [done = std::move(done)](const auto& paths) { done(paths.front().string()); });
+    const std::string name = fileName(std::move(suggested));
+    const auto folder = mediaHome();
     auto candidate = folder / (name + ".instrument");
+    std::error_code ec;
     for (int n = 2; !folder.empty() && n <= 1000 && std::filesystem::exists(candidate, ec); ++n)
         candidate = folder / (name + " " + std::to_string(n) + ".instrument");
-    const auto start = candidate.string();
-    if (saveDialog_) return saveDialog_(start, std::move(guarded));
-    auto* req = new DialogRequest{std::move(guarded)};
-    SDL_ShowSaveFileDialog(onDialog, req, window_, kInstrumentFilter, 2, start.c_str());
+    ask({Request::Kind::Save, {kInstruments}, candidate},
+        [done = std::move(done)](const auto& paths) {
+            auto path = paths.front();
+            if (!supple::paths::extensionIs(path, ".instrument")) path += ".instrument";
+            done(path.string());
+        });
 }
 
-void FileActions::exportItem(model::Id item, std::function<void(const std::string&)> status) {
+void FileActions::exportItem(model::Id item) {
     const model::Session& s = app_.head();
     const model::Item* it = s.items.find(item);
     const model::Take* take = it && it->activeTake ? s.takes.find(*it->activeTake) : nullptr;
-    if (!take || !take->source) return status("Export: the item has no material");
+    if (!take || !take->source)
+        return commands_.notices().error("Export: the item has no material");
     const bool midi = take->source->kind == model::Kind::Midi;
     // The file is named as the item is referred to (views::objectName).
-    std::string name = take->name.empty() ? views::objectName(s, item) : take->name;
-    for (char& c : name)
-        if (std::string_view("/\\:*?\"<>|").find(c) != std::string_view::npos) c = '-';
-    std::filesystem::path folder = app_.projectPath().empty() ? mediaHome() : app_.projectDir();
+    const std::string name = fileName(take->name.empty() ? views::objectName(s, item) : take->name);
+    const auto folder = app_.projectPath().empty() ? mediaHome() : app_.projectDir();
     std::error_code ec;
     if (!folder.empty()) std::filesystem::create_directories(folder, ec);
-    const std::string start = (folder / (name + (midi ? ".mid" : ".wav"))).string();
-    auto guarded = guardDialog([this, item, status = std::move(status)](auto paths) {
-        auto args = json::Value::object({{"item", item.str()}, {"path", paths.front().string()}});
-        auto r = dispatcher_.execute({"item.export", std::move(args), kOrigin});
-        if (!r) return status("Export failed: " + r.error().message);
-        status("Exported " + std::filesystem::path((*r)["path"].asString()).filename().string());
-    });
-    if (saveDialog_) return saveDialog_(start, std::move(guarded));
-    auto* req = new DialogRequest{std::move(guarded)};
-    SDL_ShowSaveFileDialog(onDialog, req, window_, midi ? kMidiFilter : kWavFilter, 2,
-                           start.c_str());
+    ask({Request::Kind::Save,
+         {midi ? kMidiFiles : NativeDialogs::Filter{"WAV audio", "wav"}},
+         folder / (name + (midi ? ".mid" : ".wav"))},
+        [this, item](const auto& paths) {
+            auto args =
+                json::Value::object({{"item", item.str()}, {"path", paths.front().string()}});
+            const auto r = commands_.run("item.export", std::move(args), "Export");
+            if (!r) return;
+            const std::filesystem::path written = r->find("path")->asString();
+            commands_.notices().say("Exported " + written.filename().string());
+        });
 }
 
 void FileActions::openSaveTemplate(Template kind) {
@@ -793,7 +709,8 @@ void FileActions::openSaveTemplate(Template kind) {
     std::string title = "Save project template";
     if (kind == Template::Track) {
         const auto track = templateTrack(app_.head(), ui_);
-        if (!track) return showError("Save track template: select a channel or buss first");
+        if (!track)
+            return commands_.notices().error("Save track template: select a channel or buss first");
         title = "Save " + model::trackLabel(app_.head(), *track) + " as a track template";
     }
     auto form = std::make_unique<ui::Dialog>(ids + ".save", ui::Icon::Save, title, 520);
@@ -822,19 +739,20 @@ void FileActions::saveTemplate(const std::string& name, Template kind) {
     json::Value args = json::Value::object();
     if (kind == Template::Track) {
         const auto track = templateTrack(app_.head(), ui_);
-        if (!track) return showError(command + ": select a channel or buss first");
+        if (!track)
+            return commands_.notices().error("Save track template: select a channel or buss first");
         args["track"] = track->str();
     }
     args["name"] = name;
     args["replace"] = !name.empty() && name == replaceTemplate_;
-    auto saved = dispatcher_.execute({command, std::move(args), kOrigin});
+    auto saved = commands_.tryRun(command, std::move(args));
     if (saved) {
         replaceTemplate_.clear();
         if (root_.find(ids + ".save")) root_.closePopup();
-        if (kind == Template::Project) showSaveWarnings(command, *saved);
+        if (kind == Template::Project) showSaveWarnings("Save template", *saved);
         return;
     }
-    if (!status) return showError(command + ": " + saved.error().message);
+    if (!status) return commands_.notices().error(saved.error(), "Save template");
     if (saved.error().code == "template.exists") {
         replaceTemplate_ = name;
         status->setText("\"" + name + "\" exists. Save again to replace it.");
@@ -848,7 +766,7 @@ void FileActions::openTemplateList(Template kind) {
     if (root_.popupOpen()) root_.closePopups();
     const bool track = kind == Template::Track;
     const std::string ids = templateIds(kind), command = templateCommand(kind);
-    auto listed = exec(command + ".list", json::Value::object());
+    auto listed = commands_.run(command + ".list", json::Value::object(), "Templates");
     if (!listed) return;
     std::vector<std::string> names;
     for (const json::Value& t : (*listed)["templates"].asArray())
@@ -873,7 +791,8 @@ void FileActions::openTemplateList(Template kind) {
             },
             [this, command](const std::string& name) {
                 auto args = json::Value::object({{"name", name}});
-                return exec(command + ".delete", std::move(args)).ok();
+                return commands_.run(command + ".delete", std::move(args), "Delete template")
+                    .has_value();
             });
     if (form->find(ids + ".list"))
         form->body().emplace<ui::Label>(ids + "s.hint", "Right-click a template to delete it.",
@@ -887,14 +806,14 @@ void FileActions::openTemplateList(Template kind) {
 // A track template's strip goes last under the master, selected.
 void FileActions::loadTrackTemplate(const std::string& name) {
     auto args = json::Value::object({{"name", name}});
-    if (auto added = exec("track.template.load", std::move(args)))
+    if (auto added = commands_.run("track.template.load", std::move(args), "Add from template"))
         ui_.selectedTracks = {(*added)["track"].asString()};
 }
 
 void FileActions::loadTemplate(const std::string& name) {
     auto load = [this, name](const json::Value&) {
         auto args = json::Value::object({{"name", name}});
-        if (!exec("project.template.load", std::move(args))) return false;
+        if (!commands_.run("project.template.load", std::move(args), "Load template")) return false;
         ui_.selectedTracks.clear();
         ui_.selectedItems.clear();
         markSaved();
@@ -907,8 +826,7 @@ void FileActions::loadTemplate(const std::string& name) {
     // The plug-ins a template names are checked where the template is; a template that cannot be
     // found is for the load itself to report.
     std::string where;
-    if (auto listed =
-            dispatcher_.execute({"project.template.list", json::Value::object(), kOrigin}))
+    if (auto listed = commands_.tryRun("project.template.list"))
         if (const json::Value* all = listed->find("templates"); all && all->isArray())
             for (const auto& t : all->asArray()) {
                 const json::Value* n = t.find("name");
@@ -928,28 +846,25 @@ Status FileActions::import(const std::vector<std::filesystem::path>& files) {
     // One file: onto the selected track (or a new one) at the playhead. Several:
     // a new track each, all at the playhead — one undo step.
     const actions::Context ctx = actions_.context();
-    auto imported = dispatcher_.transact("Import", kOrigin, [&]() -> Result<json::Value> {
+    const Status imported = commands_.tryTransact("Import", [&]() -> Status {
         for (std::size_t i = 0; i < files.size(); ++i) {
             std::string track;
             if (files.size() == 1 && !ui_.selectedTracks.empty()) {
                 track = ui_.selectedTracks.front();
             } else {
                 auto add = json::Value::object({{"name", files[i].stem().string()}});
-                auto t = dispatcher_.execute({"track.add", std::move(add), kOrigin});
-                if (!t) return t;
+                auto t = commands_.tryRun("track.add", std::move(add));
+                if (!t) return std::move(t).error();
                 track = (*t)["track"].asString();
             }
             auto item = json::Value::object({{"track", track}, {"position", ctx.playheadBeats}});
             item[views::importArg(files[i])] = files[i].string();
-            if (auto r = dispatcher_.execute({"item.add", std::move(item), kOrigin}); !r) return r;
+            SUPPLE_TRY(commands_.tryRun("item.add", std::move(item)));
         }
-        return json::Value::object();
+        return {};
     });
-    if (!imported) {
-        showError("import: " + imported.error().message);
-        return imported.error();
-    }
-    return {};
+    if (!imported) commands_.notices().error(imported.error(), "Import");
+    return imported;
 }
 
 struct FileActions::DiscardRequest {
@@ -967,7 +882,7 @@ bool FileActions::finalize() {
     // whether anything would be lost only after them; a refused commit keeps
     // the take, which the question then names.
     if (app_.engine() && app_.engine()->recording() &&
-        !exec("transport.stop", json::Value::object()))
+        !commands_.run("transport.stop", json::Value::object(), "Stop"))
         return false;
     if (capture_) (void)capture_->finalize();
     return true;
@@ -1032,7 +947,7 @@ void FileActions::showDiscard(const std::string& what, std::function<void()> the
             if (unsaved) text += " Save project includes only completed takes.";
         }
     }
-    const std::string save = draft ? "Save project" : "Save";
+    const std::string saveLabel = draft ? "Save project" : "Save";
     const std::string verb = what.substr(0, what.find_first_of(" ?"));
     auto form = std::make_unique<ui::Dialog>("file.confirm", ui::Icon::Warning, what, 494);
     form->body().emplace<ui::TextBlock>("file.confirm.text", text, ui::Font::Ui, "small", "ink");
@@ -1040,21 +955,21 @@ void FileActions::showDiscard(const std::string& what, std::function<void()> the
     row.emplace<ui::Node>("file.confirm.space");
     // Each button copies what it needs first: closePopup destroys the button.
     if (unsaved)
-        row.emplace<ui::Button>("file.confirm.save", save,
+        row.emplace<ui::Button>("file.confirm.save", saveLabel,
                                 [this, request] {
                                     auto keep = request;
                                     root_.closePopup();
                                     if (!revalidateDiscard(keep)) return;
                                     if (app_.projectPath().empty()) {
                                         // Save as first; continue after the dialog answers.
-                                        chooseSave([this, keep](auto paths) {
+                                        chooseProjectFile([this, keep](const auto& path) {
                                             if (!revalidateDiscard(keep)) return;
-                                            saveAs(paths.front());
+                                            saveAs(path);
                                             if (!dirty() && revalidateDiscard(keep)) keep->then();
                                         });
                                         return;
                                     }
-                                    if (exec("project.save", json::Value::object())) {
+                                    if (save()) {
                                         markSaved();
                                         if (revalidateDiscard(keep)) keep->then();
                                     }

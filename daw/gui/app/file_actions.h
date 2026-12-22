@@ -1,51 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The File actions (new, open, save, save as, project templates, import
-// audio) with the system's file dialogs (SDL3: the desktop portal or a native
-// dialog, asynchronous — the UI thread never waits on them) and a confirmation
-// before unsaved changes are discarded. Every change goes through the bus.
+// audio) with the system's file dialogs and a confirmation before unsaved
+// changes are discarded.
 #pragma once
 
 #include <filesystem>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <string>
 
 #include "app_actions.h"
+#include "native_dialogs.h"
 #include "supple/model/versions.h"
 #include "supple/ui/design.h"
 #include "supple/ui/root.h"
-
-struct SDL_Window;
 
 namespace supple::gui {
 
 class CaptureControl;
 class SafeLoad;
-
-// Native callbacks may race shutdown; posted completions run on the UI thread.
-class DialogLifetime {
-  public:
-    using Paths = std::vector<std::filesystem::path>;
-    using Post = std::function<void(std::function<void()>)>;
-    DialogLifetime() = default;
-    DialogLifetime(const DialogLifetime&) = delete;
-    DialogLifetime& operator=(const DialogLifetime&) = delete;
-    ~DialogLifetime();
-    std::function<void(Paths)> guard(Post post, std::function<void(Paths)> done) const;
-
-  private:
-    struct State {
-        std::mutex mutex;
-        bool active = true;
-    };
-    std::shared_ptr<State> state_ = std::make_shared<State>();
-};
-
-// Where projects and renders go unless the user picks another folder:
-// ~/Documents/<slug>-media (empty without HOME).
-std::filesystem::path mediaHome();
 
 // Where Save as puts a project: a folder of its own named after it, with its
 // own media folder — <chosen folder>/<name>/<name>.json — unless the chosen
@@ -55,13 +29,9 @@ std::filesystem::path projectFolderPath(std::filesystem::path chosen,
 
 class FileActions {
   public:
-    using Post = std::function<void(std::function<void()>)>;
-    // Injectable native Save As boundary; completions still use the UI/lifetime guard.
-    using SaveDialog =
-        std::function<void(const std::string&, std::function<void(DialogLifetime::Paths)>)>;
-    FileActions(ui::Root& root, AppActions& actions, cmd::Dispatcher& dispatcher,
-                engine::EngineApp& app, UiState& ui, SDL_Window* window, Post post,
-                SaveDialog saveDialog = {});
+    // `post` runs work on a later pass of the UI thread.
+    FileActions(ui::Root& root, AppActions& actions, NativeDialogs& dialogs,
+                NativeDialogs::Post post);
 
     // Menu/shortcut and native window-close requests share the registered action.
     void registerQuit(std::function<void()> quit, bool prompt = true);
@@ -75,12 +45,13 @@ class FileActions {
     // aborts. Hidden/finite test runs suppress the prompt, but still finalize
     // recording and the capture.
     void confirmDiscard(const std::string& what, std::function<void()> then, bool prompt = true);
-    // Native results belong to the project that opened the dialog. For Open,
-    // changed revisions require a fresh discard decision before delivery.
-    std::function<void(DialogLifetime::Paths)> guardDialog(
-        std::function<void(DialogLifetime::Paths)> done, bool opening = false);
+    // Shows a dialog whose answer belongs to the project open now: when another
+    // has replaced it meanwhile, the answer is dropped and that is said. For
+    // Open, an answer to a project edited since asks about its changes again.
+    void ask(NativeDialogs::Request request, std::function<void(NativeDialogs::Paths)> done,
+             bool opening = false);
     // Before a project, a recovery or a template loads, ask about the plug-ins a crash report
-    // points at (safe-load, topic 7d). Without one nothing is asked.
+    // points at (safe-load). Without one nothing is asked.
     void setSafeLoad(SafeLoad* safeLoad) { safeLoad_ = safeLoad; }
     // The launcher's Capture (the shell's, which outlives this), whose take
     // the unsaved-work question finalizes and counts. Without one, none is.
@@ -122,8 +93,8 @@ class FileActions {
     void chooseInstrument(std::string suggested, std::function<void(std::string)> done);
     // The item menu's Export…: the system's save dialog (WAV or MIDI), named
     // after the heard take, in the project's folder (else mediaHome()), then
-    // item.export; `status` gets the outcome (the status bar).
-    void exportItem(model::Id item, std::function<void(const std::string&)> status);
+    // item.export.
+    void exportItem(model::Id item);
     // A save's (or template's) warnings, if it has any, in a popup: a plug-in
     // whose state could not be read keeps its earlier state.
     void showSaveWarnings(const std::string& command, const json::Value& result);
@@ -146,11 +117,11 @@ class FileActions {
     // A draft the decision made about `decided` does not cover. One that is
     // gone (written or cleared) leaves nothing more to lose.
     bool newMusicDraft(const std::string& decided) const;
-    void chooseSave(std::function<void(DialogLifetime::Paths)> done);
-    std::string dialogStart() const;  // the project's file, else mediaHome()
-    Result<json::Value> exec(const std::string& command, json::Value args);
+    void chooseProjectFile(std::function<void(const std::filesystem::path&)> save);
+    std::filesystem::path dialogStart() const;  // the project's file, else mediaHome()
+    // project.save, whose warnings are shown; false when refused.
+    bool save(json::Value args = json::Value::object());
     void markSaved();
-    void showError(const std::string& message);
     void recoverSession(const std::string& session, const std::string& title);
     // `autosave`: the one the popup offered for the project at `path` in
     // `generation`, opened even if the question before it saves the file
@@ -174,13 +145,11 @@ class FileActions {
     std::function<std::string()> musicDraft_;
     ui::Root& root_;
     AppActions& actions_;
-    cmd::Dispatcher& dispatcher_;
+    UiCommands& commands_;
     engine::EngineApp& app_;
     UiState& ui_;
-    SDL_Window* window_;
-    Post post_;
-    SaveDialog saveDialog_;
-    DialogLifetime dialogs_;
+    NativeDialogs& dialogs_;
+    NativeDialogs::Post post_;
     model::VersionStore::Heads savedHeads_;  // the branch heads when last saved
     std::uint64_t projectGeneration_ = ~std::uint64_t{0};
     std::string replaceTemplate_;  // a name that exists: Save again replaces it
