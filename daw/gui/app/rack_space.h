@@ -10,7 +10,7 @@
 // vertically (Shift: fine) and show their modulated value as an arc.
 //
 // The node only draws and gestures; what an edit means is the window's
-// (Hooks), which dispatches commands.
+// (Host), which dispatches commands.
 #pragma once
 
 #include <chrono>
@@ -45,59 +45,57 @@ class RackSpace : public ui::Node {
         model::Id module;
         double x = 0, y = 0;  // its new top-left
     };
-    struct Hooks {
-        // Modules dragged to new places (one undo step).
-        std::function<void(const std::vector<Move>&)> move;
-        // A plugin module's body clicked (not dragged): its editor.
-        std::function<void(model::Id module)> open;
-        // A right-click on a module (selected first), or on the space.
-        std::function<void(model::Id module, ui::Point at)> moduleMenu;
-        std::function<void(ui::Point at, ui::Point space)> spaceMenu;
-        // A knob or other control moved: parameter `param` of `module`, physical.
-        std::function<void(model::Id module, int param, double value, ui::Gesture g)> param;
-        // A right-click on a control: its MIDI learn and automation menu.
-        std::function<void(model::Id module, int param, ui::Point at)> paramMenu;
-        // A cable drawn from `from` (an output) to `to` (an input or a
-        // parameter); `replace`: the cable it moves, if any.
-        std::function<void(const model::CableEnd& from, const model::CableEnd& to,
-                           std::optional<model::Id> replace)>
-            connect;
-        // A cable dragged off its input and dropped on nothing.
-        std::function<void(model::Id cable)> disconnect;
-        // A cable from `from` dropped on a plugin module's body (at a window
-        // point): which of its plug-in's parameters it modulates is asked.
-        std::function<void(const model::CableEnd& from, model::Id module,
-                           std::optional<model::Id> replace, ui::Point at)>
-            pickParam;
-        // A right-click on a cable, or on a plug-in parameter's socket.
-        std::function<void(model::Id cable, ui::Point at)> cableMenu;
-        // A module's pointer() changed knobs on its display: one undo step
-        // per `gesture` (a press to its release, or a burst of the wheel).
-        std::function<void(model::Id module, const std::vector<ModuleFace::Edit>& edits,
-                           const std::string& gesture)>
-            displayEdit;
-        // A modulation cable's amount dragged on the ring around its knob, or
-        // on a plug-in parameter's socket.
-        std::function<void(model::Id cable, double amount, ui::Gesture g)> amount;
-        std::function<void(const std::set<model::Id>&)> selectionChanged;
-        std::function<void(const View&)> viewChanged;
-        std::function<void()> deleteSelected;
-        std::function<void()> spaceTap;  // Space pressed and released without a drag
-        // Add a module where the pointer is (window and space points): typed
-        // into the space (`text`, the first letters), a double-click on it,
-        // or a new cable let go on nothing (`from`: its end, an output when
-        // `fromOutput`), which the module added then takes.
-        std::function<void(ui::Point at, ui::Point space, const std::string& text,
-                           std::optional<model::CableEnd> from, bool fromOutput)>
-            quickAdd;
-        // Ctrl+C, Ctrl+X, Ctrl+D: the selection; Ctrl+V at a space point.
-        std::function<void()> copy, cut, duplicate;
-        std::function<void(ui::Point space)> paste;
-        // The start hint's links: add a module (false) or start from a patch.
-        std::function<void(bool patch)> start;
+    // A cable's end that hangs on the pointer: an output, or an input or
+    // parameter it was drawn backwards from.
+    struct LooseEnd {
+        model::CableEnd from;
+        bool output = true;
+    };
+    // What the gestures mean: the window's. `step` names the undo step the
+    // edits of one drag share (empty: a step of its own).
+    class Host {
+      public:
+        virtual void moveModules(const std::vector<Move>& moves) = 0;  // one undo step
+        virtual void setParams(model::Id module, const std::vector<ModuleFace::Edit>& edits,
+                               const std::string& step) = 0;
+        virtual void setAmount(model::Id cable, double amount, const std::string& step) = 0;
+        // A cable from `from` (an output) to `to` (an input or a parameter),
+        // in place of `replace`.
+        virtual void connect(const model::CableEnd& from, const model::CableEnd& to,
+                             std::optional<model::Id> replace) = 0;
+        virtual void disconnect(model::Id cable) = 0;
+        // A cable from `from` dropped on a plugin module's body: which of its
+        // plug-in's parameters it modulates is asked.
+        virtual void pickParam(const model::CableEnd& from, model::Id module,
+                               std::optional<model::Id> replace, ui::Point at) = 0;
+        // Adds a module where the pointer is (window and space points): typed
+        // into the space (`text`, the first letters), a double-click on it, or
+        // a new cable let go on nothing, which the module then takes.
+        virtual void quickAdd(ui::Point at, ui::Point space, const std::string& text,
+                              std::optional<LooseEnd> cable) = 0;
+        virtual void openModule(model::Id module) = 0;  // a plugin module, clicked
+        // Right-clicks; a module is selected first.
+        virtual void moduleMenu(model::Id module, ui::Point at) = 0;
+        virtual void paramMenu(model::Id module, int param, ui::Point at) = 0;
+        virtual void cableMenu(model::Id cable, ui::Point at) = 0;
+        virtual void spaceMenu(ui::Point at, ui::Point space) = 0;
+        // The selection's keys, and a paste at a space point.
+        virtual void copySelected() = 0;
+        virtual void cutSelected() = 0;
+        virtual void duplicateSelected() = 0;
+        virtual void deleteSelected() = 0;
+        virtual void pasteAt(ui::Point space) = 0;
+        virtual void selectionChanged() = 0;
+        virtual void viewChanged(const View& view) = 0;
+        virtual void spaceTapped() = 0;  // Space pressed and released without a drag
+        // The start hint's links: add a module, or start from a patch.
+        virtual void start(bool patch) = 0;
+
+      protected:
+        ~Host() = default;
     };
 
-    explicit RackSpace(Hooks hooks);
+    explicit RackSpace(Host& host);
 
     // The rack to draw. Selection and gestures on modules that stay are kept.
     void setScene(RackScene scene);
@@ -111,8 +109,10 @@ class RackSpace : public ui::Node {
 
     const View& view() const { return view_; }
     void setView(View v);
-    // Zoom `factor` around a window point (the pointer).
+    // Zoom `factor` around a window point (the pointer), or the middle.
     void zoomAt(ui::Point at, double factor);
+    void zoomBy(double factor) { zoomAt(middle(), factor); }
+    ui::Point middle() const;  // window
     // Everything in view, at most 100 % (an empty rack: the origin at 100 %).
     void frameAll();
     // `ids` filling the view, at most 150 % (F: the selection).
@@ -197,7 +197,6 @@ class RackSpace : public ui::Node {
     void paintNames(ui::Canvas& c) const;  // below kWordsZoom
     std::optional<ui::Rect> boundsOf(const std::set<model::Id>& ids) const;
     void centreOn(const ui::Rect& r, double zoom);
-    ui::Point middle() const;           // window
     ui::Point pointerOrMiddle() const;  // window
     void nudge(double dx, double dy);
     std::optional<std::size_t> cableNear(ui::Point space) const;
@@ -227,11 +226,11 @@ class RackSpace : public ui::Node {
         double wheel = 0;
         bool doubleClick = false;
         unsigned mods = 0;
-        std::string gesture = {};  // the undo step of what it changes
+        std::string step = {};  // the undo step of what it changes
     };
     void tellDisplay(model::Id module, const DisplayEvent& event);
     void leaveDisplay();  // the display under the pointer hears it go
-    std::string nextDisplayGesture(model::Id module);
+    std::string nextStep(const char* what, model::Id id);
 
     // What a press has in hand.
     struct Pan {};
@@ -246,6 +245,7 @@ class RackSpace : public ui::Node {
     // vertical drag: `held` at the drag's start, `now` where it is.
     struct Turn {
         double held = 0, now = 0;
+        std::string step;
     };
     struct TurnControl : Turn {
         model::Id module;
@@ -262,7 +262,7 @@ class RackSpace : public ui::Node {
     };
     struct PlayDisplay {
         model::Id module;
-        std::string gesture;
+        std::string step;
     };
     struct Drag {
         ui::Point start, last;  // window
@@ -300,7 +300,7 @@ class RackSpace : public ui::Node {
     void clickModule(model::Id module, unsigned mods);
     void dropCable(const DrawCable& cable, ui::Point at);
 
-    Hooks hooks_;
+    Host& host_;
     RackScene scene_;
     // Displays: each drawing module's copy, made when first painted.
     mutable std::map<model::Id, std::unique_ptr<ModuleFace>> faces_;
@@ -317,6 +317,7 @@ class RackSpace : public ui::Node {
     std::string dropName_;
     std::optional<ui::Point> dropAt_;
     std::optional<Drag> drag_;
+    int steps_ = 0;  // undo steps named so far
     void noteDragEdge();
     bool edgeDrag() const;           // a drag that scrolls at the edges
     float edgeVx_ = 0, edgeVy_ = 0;  // window units per second
@@ -326,10 +327,9 @@ class RackSpace : public ui::Node {
     // and the wheel's burst.
     std::optional<model::Id> displayHot_;
     ui::Point displayLast_;
-    int displayGesture_ = 0;
     std::optional<model::Id> wheelModule_;
     std::chrono::steady_clock::time_point wheelAt_;
-    std::string wheelGesture_;
+    std::string wheelStep_;
 };
 
 }  // namespace supple::gui

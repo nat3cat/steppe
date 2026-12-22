@@ -28,7 +28,7 @@ using namespace rack_detail;
 
 namespace {
 
-constexpr float kHeaderH = RackTabs::kHeight, kStatusH = 28;
+constexpr float kStatusH = 28;
 constexpr auto kTelemetryInterval = std::chrono::milliseconds(33);
 
 // The mouse reminders that end a patch's status.
@@ -148,39 +148,19 @@ void RackWindow::report(const Error& e) {
     if (!isOpen() && actions_.onError) actions_.onError("rack: " + error_);
 }
 
-std::vector<std::string> RackWindow::tagChips() const {
-    return browser_ ? browser_->tagChips() : std::vector<std::string>{};
-}
-
-std::optional<ui::Point> RackWindow::tagChipAt(const std::string& label) const {
-    return browser_ ? browser_->tagChipAt(label) : std::nullopt;
-}
-
-std::vector<std::string> RackWindow::browserShows() const {
-    return browser_ ? browser_->shown() : std::vector<std::string>{};
+void RackWindow::showBrowser(bool on) {
+    browserVisible_ = on;
+    if (!browser_) return;
+    if (!on) browser_->dismissCard();
+    browser_->visible = on;
+    browser_->relayout();
 }
 
 void RackWindow::showPatches(bool patches) {
     if (!browser_) return;
-    if (!browserVisible_) {
-        browserVisible_ = true;
-        if (browserColumn_) {
-            browserColumn_->visible = true;
-            browserColumn_->relayout();
-        }
-    }
+    showBrowser(true);
     browser_->setPatches(patches);
     browser_->focusSearch();
-}
-
-bool RackWindow::patchesShown() const { return browser_ && browser_->patches(); }
-
-std::optional<ui::Point> RackWindow::browserViewAt(bool patches) const {
-    return browser_ ? std::optional(browser_->viewAt(patches)) : std::nullopt;
-}
-
-std::optional<ui::Point> RackWindow::browserRowAt(const std::string& id) const {
-    return browser_ ? browser_->rowAt(id) : std::nullopt;
 }
 
 std::string RackWindow::status() const {
@@ -240,203 +220,109 @@ void RackWindow::open(std::optional<model::Id> rack) {
     presetsRead_ = false;  // saved elsewhere meanwhile (an agent's rack.preset.save)
     auto content = std::make_unique<ui::Node>("rack");
     content->layout.dir = ui::Layout::Dir::Column;
-    auto& header = content->emplace<ui::PanelBar>("rack.header", kHeaderH);
+    addHeader(*content);
+    auto& body = content->emplace<ui::Node>("rack.body");
+    body.layout.dir = ui::Layout::Dir::Row;
+    addBrowser(body);
+    space_ = &body.emplace<RackSpace>(static_cast<RackSpace::Host&>(*this));
+    addStatusBar(*content);
+    panel_.open(std::move(content), [this] {
+        watchers_.set({});
+        space_ = nullptr;
+        tabs_ = nullptr;
+        browser_ = nullptr;
+        status_ = nullptr;
+        stop_ = nullptr;
+        zoom_ = nullptr;
+        nextTelemetry_.reset();
+        plugins_.reset();
+    });
+    reload();
+    root().focus(space_);
+    showCapture();
+}
+
+void RackWindow::addHeader(ui::Node& content) {
+    auto& header = content.emplace<ui::PanelBar>("rack.header", RackTabs::kHeight);
     header.layout.padding = ui::Insets::xy(8, 0);
     header.layout.gap = 4;
-    browserToggle_ = &header.emplace<ui::Button>("rack.browser.toggle", "Browser", [this] {
-        browserVisible_ = !browserVisible_;
-        if (browser_ && !browserVisible_) browser_->dismissCard();
-        if (browserColumn_) {
-            browserColumn_->visible = browserVisible_;
-            browserColumn_->relayout();
-        }
+    auto& browser = header.emplace<ui::Button>("rack.browser.toggle", "Browser",
+                                               [this] { showBrowser(!browserVisible_); });
+    browser.icon = ui::Icon::Browser;
+    browser.quiet = true;
+    tabs_ = &header.emplace<RackTabs>(
+        RackTabs::Hooks{.select = [this](model::Id id) { show(id); },
+                        .rename = [this](model::Id id) { renameRack(id); },
+                        .menu = [this](model::Id id, ui::Point at) { tabMenu(id, at); },
+                        .add = [this] { (void)addRack(); }});
+    auto& add = header.emplace<ui::Button>("rack.quick", "Add module", [this] {
+        const ui::Point at = space_->middle();
+        quickAdd(at, space_->toSpace(at), {}, std::nullopt);
     });
-    browserToggle_->icon = ui::Icon::Browser;
-    browserToggle_->quiet = true;
-    RackTabs::Hooks th;
-    th.select = [this](model::Id id) { show(id); };
-    th.rename = [this](model::Id id) { renameRack(id); };
-    th.menu = [this](model::Id id, ui::Point at) { tabMenu(id, at); };
-    th.add = [this] { (void)addRack(); };
-    tabs_ = &header.emplace<RackTabs>(std::move(th));
-    auto centre = [this] {
-        const auto b = space_->bounds();
-        return ui::Point{b.x + b.w / 2, b.y + b.h / 2};
-    };
-    auto& quick = header.emplace<ui::Button>("rack.quick", "Add module", [this, centre] {
-        if (!space_) return;
-        const auto at = centre();
-        quickAdd(at, space_->toSpace(at), {}, std::nullopt, true);
-    });
-    quick.icon = ui::Icon::Plus;
-    quick.primary = true;
+    add.icon = ui::Icon::Plus;
+    add.primary = true;
     auto& tidy = header.emplace<ui::Button>("rack.tidy", "Tidy up", [this] { tidyUp(); });
     tidy.icon = ui::Icon::Grid;
     tidy.quiet = true;
     header.showFrom(tidy, 860);
-    auto& fit = header.emplace<ui::Button>("rack.frame", "Fit rack", [this] {
-        if (space_) space_->frameAll();
-    });
-    fit.symbol(ui::Icon::Expand);
-    header.showFrom(fit, 765);
-    header
-        .emplace<ui::Button>("rack.zoom.out", "Zoom out",
-                             [this, centre] {
-                                 if (space_) space_->zoomAt(centre(), 0.8);
-                             })
-        .symbol(ui::Icon::Minus);
+    auto key = [&](const char* id, const char* label, ui::Icon icon,
+                   std::function<void()> run) -> ui::Button& {
+        auto& button = header.emplace<ui::Button>(id, label, std::move(run));
+        button.symbol(icon);
+        return button;
+    };
+    header.showFrom(key("rack.frame", "Fit rack", ui::Icon::Expand, [this] { space_->frameAll(); }),
+                    765);
+    key("rack.zoom.out", "Zoom out", ui::Icon::Minus, [this] { space_->zoomBy(0.8); });
     zoom_ = &header.emplace<ui::Button>("rack.zoom", "100 %", [this] {
-        if (!space_) return;
         if (std::fabs(space_->view().zoom - 1) < 1e-6)
             space_->frameAll();
-        else {
-            const ui::Rect b = space_->bounds();
-            space_->zoomAt({b.x + b.w / 2, b.y + b.h / 2}, 1 / space_->view().zoom);
-        }
+        else
+            space_->zoomBy(1 / space_->view().zoom);
     });
     zoom_->layout.width = ui::SizeRule::fixed(62);
-    header
-        .emplace<ui::Button>("rack.zoom.in", "Zoom in",
-                             [this, centre] {
-                                 if (space_) space_->zoomAt(centre(), 1.25);
-                             })
-        .symbol(ui::Icon::Plus);
-    auto& options = header.emplace<ui::Button>("rack.options", "Rack options", [this, centre] {
-        if (space_) {
-            const auto r = root().find("rack.options")->bounds();
-            spaceMenu({r.right(), r.bottom()}, space_->toSpace(centre()));
-        }
-    });
-    options.symbol(ui::Icon::More);
-    auto& body = content->emplace<ui::Node>("rack.body");
-    body.layout.dir = ui::Layout::Dir::Row;
-    RackBrowser::Hooks bh;
-    bh.add = [this](const std::string& type) { (void)addModule(type); };
-    bh.menu = [this](const std::string& type, ui::Point at) { browserMenu(type, at); };
-    bh.dragOver = [this](const std::string& name, std::optional<ui::Point> at) {
-        const bool lands = space_ && at && space_->bounds().contains(*at);
-        if (space_) space_->dragTypeOver(name, lands ? at : std::nullopt);
-        // In hand: the move cursor over the space and over the list it came
-        // from (no point: back over the list), "not allowed" elsewhere.
-        root().setDragCursor(
-            name.empty() ? std::nullopt
-                         : std::optional(lands || !at ? ui::Cursor::Move : ui::Cursor::NotAllowed));
+    key("rack.zoom.in", "Zoom in", ui::Icon::Plus, [this] { space_->zoomBy(1.25); });
+    auto& more = key("rack.options", "Rack options", ui::Icon::More, {});
+    more.onClick = [this, &more] {
+        spaceMenu({more.bounds().right(), more.bounds().bottom()},
+                  space_->toSpace(space_->middle()));
     };
-    bh.drop = [this](const std::string& type, ui::Point at) {
-        if (space_ && space_->bounds().contains(at)) (void)addModule(type, space_->toSpace(at));
-    };
-    browser_ = &body.emplace<RackBrowser>(std::move(bh));
-    browserColumn_ = browser_;
-    browserColumn_->visible = browserVisible_;
-    RackSpace::Hooks sh;
-    sh.move = [this](const std::vector<RackSpace::Move>& moves) { move(moves); };
-    sh.open = [this](model::Id module) {
-        const model::RackModule* m = app_.head().modules.find(module);
-        if (!m || !m->fx) return;
-        // A failed plug-in has no editor to open: say why, and how to restart it.
-        if (const model::FxInstance* f = app_.head().fx.find(*m->fx);
-            f && attention_.markOf(*m->fx, *f) == FxAttention::Mark::Failed) {
-            const auto* shown = space_ ? space_->scene().module(module) : nullptr;
-            report(Error("fx.failed",
-                         attention_.failureMessage(*m->fx, shown ? shown->title : m->fx->str(),
-                                                   "Right-click the module and choose Restart.")));
-            return;
-        }
-        if (!openEditor) return;
-        if (auto r = openEditor(*m->fx); !r) report(r.error());
-    };
-    sh.displayEdit = [this](model::Id module, const std::vector<ModuleFace::Edit>& edits,
-                            const std::string& gesture) {
-        const auto* m = space_ ? space_->scene().module(module) : nullptr;
-        if (!m || !m->type) return;
-        json::Value params = json::Value::object();
-        for (const auto& e : edits)
-            if (e.param >= 0 && static_cast<std::size_t>(e.param) < m->type->params().size()) {
-                const auto& p = m->type->params()[static_cast<std::size_t>(e.param)];
-                params[p.key] = engine::moduleParamJson(p, e.value);
-            }
-        auto args = json::Value::object({{"module", module.str()}, {"params", std::move(params)}});
-        (void)exec("module.set", std::move(args), gesture);
-    };
-    sh.moduleMenu = [this](model::Id module, ui::Point at) { moduleMenu(module, at); };
-    sh.spaceMenu = [this](ui::Point at, ui::Point sp) { spaceMenu(at, sp); };
-    sh.param = [this](model::Id module, int index, double value, ui::Gesture g) {
-        param(module, index, value, g);
-    };
-    sh.paramMenu = [this](model::Id module, int index, ui::Point at) {
-        paramMenu(module, index, at);
-    };
-    sh.connect = [this](const model::CableEnd& from, const model::CableEnd& to,
-                        std::optional<model::Id> replace) { connect(from, to, replace); };
-    sh.pickParam = [this](const model::CableEnd& from, model::Id module,
-                          std::optional<model::Id> replace,
-                          ui::Point at) { pickParam(from, module, replace, at); };
-    sh.cableMenu = [this](model::Id cable, ui::Point at) { cableMenu(cable, at); };
-    sh.quickAdd = [this](ui::Point at, ui::Point sp, const std::string& text,
-                         std::optional<model::CableEnd> from,
-                         bool fromOutput) { quickAdd(at, sp, text, from, fromOutput); };
-    sh.copy = [this] { copySelected(); };
-    sh.cut = [this] {
-        if (copySelected()) deleteSelected();
-    };
-    sh.duplicate = [this] { duplicateSelected(); };
-    sh.paste = [this](ui::Point sp) {
-        if (auto r = paste(sp); !r) report(r.error());
-    };
-    sh.disconnect = [this](model::Id cable) {
-        auto args = json::Value::object({{"cable", cable.str()}});
-        (void)exec("cable.remove", std::move(args));
-    };
-    sh.amount = [this](model::Id cable, double amount, ui::Gesture g) {
-        if (g == ui::Gesture::Begin) ++gesture_;
-        if (g != ui::Gesture::Move) return;
-        auto args = json::Value::object({{"cable", cable.str()}, {"amount", amount}});
-        (void)exec("cable.set", std::move(args),
-                   "rack.amount:" + cable.str() + ":" + std::to_string(gesture_));
-    };
-    sh.selectionChanged = [this](const std::set<model::Id>&) {
-        if (status_) status_->setText(status());
-    };
-    sh.viewChanged = [this](const RackSpace::View& v) {
-        if (rack_) views_[*rack_] = v;
-        if (zoom_)
-            zoom_->setText(std::to_string(static_cast<int>(std::lround(v.zoom * 100))) + " %");
-        // What is in view changed: watch it from the next tick.
-        nextTelemetry_ = std::chrono::steady_clock::now();
-    };
-    sh.deleteSelected = [this] { deleteSelected(); };
-    sh.start = [this](bool patch) { showPatches(patch); };
-    sh.spaceTap = [this] {
-        if (spaceTap) spaceTap();
-    };
-    space_ = &body.emplace<RackSpace>(std::move(sh));
-    auto& bar = content->emplace<StatusBar>();
+}
+
+void RackWindow::addBrowser(ui::Node& body) {
+    browser_ = &body.emplace<RackBrowser>(RackBrowser::Hooks{
+        .add = [this](const std::string& type) { (void)addModule(type); },
+        .menu = [this](const std::string& type, ui::Point at) { browserMenu(type, at); },
+        .dragOver =
+            [this](const std::string& name, std::optional<ui::Point> at) {
+                const bool lands = at && space_->bounds().contains(*at);
+                space_->dragTypeOver(name, lands ? at : std::nullopt);
+                // In hand: the move cursor over the space and over the list it
+                // came from (no point: back over the list), "not allowed"
+                // elsewhere.
+                root().setDragCursor(
+                    name.empty()
+                        ? std::nullopt
+                        : std::optional(lands || !at ? ui::Cursor::Move : ui::Cursor::NotAllowed));
+            },
+        .drop =
+            [this](const std::string& type, ui::Point at) {
+                if (space_->bounds().contains(at)) (void)addModule(type, space_->toSpace(at));
+            }});
+    browser_->visible = browserVisible_;
+}
+
+void RackWindow::addStatusBar(ui::Node& content) {
+    auto& bar = content.emplace<StatusBar>();
     status_ = &bar.emplace<RackStatus>();
     status_->layout.width = ui::SizeRule::fraction();
     stop_ = &bar.emplace<ui::Button>("rack.capture.stop", "Stop", [this] { stopCapture(); });
     stop_->layout.height = ui::SizeRule::fixed(22);
     stop_->icon = ui::Icon::Stop;
     stop_->setTextColor("armed");
-    panel_.open(std::move(content), [this] {
-        watch(false);
-        space_ = nullptr;
-        tabs_ = nullptr;
-        browser_ = nullptr;
-        browserColumn_ = nullptr;
-        status_ = nullptr;
-        stop_ = nullptr;
-        zoom_ = nullptr;
-        browserToggle_ = nullptr;
-        nextTelemetry_.reset();
-        plugins_.reset();
-    });
-    version_ = projectGeneration_ = ~std::uint64_t{0};
-    if (auto r = reload(); !r) report(r.error());
-    root().focus(space_);
-    showCapture();
 }
 
-Status RackWindow::reload() {
+void RackWindow::reload() {
     const model::Session& s = app_.head();
     auto catalog = app_.modules();
     browserStale_ = browserStale_ || catalog != catalog_;
@@ -447,53 +333,45 @@ Status RackWindow::reload() {
     if (rack_ && !s.racks.find(*rack_)) rack_.reset();
     if (!rack_ && !s.racks.empty()) rack_ = s.racks.begin()->id;
     refreshTabs();
-    if (browser_) {
-        if (!presetsRead_) readPresets();
-        // Not on every version: a new list starts at its top.
-        if (std::exchange(browserStale_, false))
-            browser_->setEntries(entriesOf(*catalog_, presets_));
-    }
-    if (!space_) return {};
-    const bool other = !(rack_ ? space_->scene().rack == *rack_ : false);
-    // Whether a plug-in plays notes: from the scan, which adding a plugin
-    // module (or loading one) has made.
-    auto instrument = [this](const model::PluginRef& ref) {
-        auto list = app_.plugins();
-        if (!list) return false;
-        for (const auto& p : *list)
-            if (p.id == ref.id) return p.instrument;
-        return false;
-    };
-    RackScene scene =
-        rack_ ? RackScene::build(s, *rack_, *catalog_, attention_, instrument) : RackScene{};
-    // Cables that close a loop carry the previous frame; they are drawn so.
-    if (rack_ && !scene.cables.empty()) {
-        auto args = json::Value::object({{"rack", rack_->str()}});
-        if (auto got = dispatcher_.execute({"rack.get", std::move(args), kOrigin}))
-            for (const auto& c : json::items(*got, "cables")) {
-                if (!json::flag(c, "feedback")) continue;
-                const auto id = model::Id::parse(json::text(c, "cable"));
-                for (auto& k : scene.cables)
-                    if (id && k.id == *id) k.feedback = true;
-            }
-    }
-    // A plug-in parameter's socket shows the parameter's name.
-    for (auto& m : scene.modules)
-        if (m.fx && !m.mods.empty()) {
-            for (const std::string& key : m.mods) m.modNames[key] = pluginParams_.name(*m.fx, key);
-        }
-    space_->setScene(std::move(scene));
+    if (!presetsRead_) readPresets();
+    // Not on every version: a new list starts at its top.
+    if (std::exchange(browserStale_, false)) browser_->setEntries(entriesOf(*catalog_, presets_));
+    const bool other = rack_ && space_->scene().rack != *rack_;
+    space_->setScene(makeScene());
     space_->setEmptyText(s.racks.empty() ? "The rack opens on the selected channel." : "");
     space_->setStartHint(s.racks.empty() || rackEmpty());
-    if (other && rack_) {
+    if (other) {
         if (const auto v = views_.find(*rack_); v != views_.end())
             space_->setView(v->second);
         else
             space_->frameAllWhenLaidOut();
     }
     nextTelemetry_ = std::chrono::steady_clock::now();
-    if (status_) status_->setText(status());
-    return {};
+    status_->setText(status());
+}
+
+RackScene RackWindow::makeScene() {
+    if (!rack_) return {};
+    // Whether a plug-in plays notes: from the scan, which adding a plugin
+    // module (or loading one) has made.
+    auto instrument = [this](const model::PluginRef& ref) {
+        const auto list = app_.plugins();
+        return list && std::ranges::any_of(
+                           *list, [&](const auto& p) { return p.id == ref.id && p.instrument; });
+    };
+    RackScene scene = RackScene::build(app_.head(), *rack_, *catalog_, attention_, instrument);
+    // Cables that close a loop carry the previous frame; they are drawn so.
+    if (!scene.cables.empty())
+        if (auto got = dispatcher_.execute(
+                {"rack.get", json::Value::object({{"rack", rack_->str()}}), kOrigin}))
+            for (const auto& c : json::items(*got, "cables"))
+                if (const auto id = model::Id::parse(json::text(c, "cable")))
+                    if (auto* k = scene.cable(*id)) k->feedback = json::flag(c, "feedback");
+    // A plug-in parameter's socket shows the parameter's name.
+    for (auto& m : scene.modules)
+        if (m.fx)
+            for (const std::string& key : m.mods) m.modNames[key] = pluginParams_.name(*m.fx, key);
+    return scene;
 }
 
 void RackWindow::refreshTabs() {
@@ -513,27 +391,25 @@ void RackWindow::refreshTabs() {
 
 void RackWindow::show(std::optional<model::Id> rack) {
     if (rack && !app_.head().racks.find(*rack)) return;
-    if (rack == rack_ && space_ && space_->scene().rack == rack_.value_or(model::Id{})) return;
-    watch(false);
+    if (rack == rack_ && space_->scene().rack == rack_.value_or(model::Id{})) return;
+    watchers_.set({});
     rack_ = rack;
     error_.clear();
-    version_ = ~std::uint64_t{0};
-    (void)reload();
+    reload();
 }
 
 void RackWindow::sync() {
     if (!isOpen()) return;
     const bool marks = attention_.poll();  // an override, a failure or a recovery
-    if (app_.projectGeneration() != projectGeneration_ || app_.head().version != version_ ||
-        marks) {
-        error_.clear();
-        (void)reload();
-    }
+    if (app_.projectGeneration() == projectGeneration_ && app_.head().version == version_ && !marks)
+        return;
+    error_.clear();
+    reload();
 }
 
-void RackWindow::watch(bool on) {
-    if (on) return;
-    watchers_.set({});
+void RackWindow::refresh() {
+    version_ = ~std::uint64_t{0};
+    sync();
 }
 
 bool RackWindow::tick(std::chrono::steady_clock::time_point now) {
@@ -546,14 +422,21 @@ bool RackWindow::tick(std::chrono::steady_clock::time_point now) {
     } else {
         edgeClock_.reset();
     }
-    const bool captured = pollCapture();  // with the window closed too
-    bool shown = captured;
-    if (isOpen() && waitsForPlay() != waiting_) {  // played or stopped, from anywhere
+    bool shown = pollCapture();  // with the window closed too
+    if (!isOpen()) return shown;
+    if (waitsForPlay() != waiting_) {  // played or stopped, from anywhere
         waiting_ = !waiting_;
-        if (status_) status_->setText(status());
+        status_->setText(status());
         shown = true;
     }
-    if (!isOpen() || !nextTelemetry_ || now < *nextTelemetry_) return shown;
+    if (nextTelemetry_ && now >= *nextTelemetry_ && readTelemetry(now)) {
+        space_->telemetryChanged();
+        shown = true;
+    }
+    return shown;
+}
+
+bool RackWindow::readTelemetry(std::chrono::steady_clock::time_point now) {
     nextTelemetry_ = now + kTelemetryInterval;
     bool changed = false;
     const ui::Rect seen = space_->visibleSpace();
@@ -599,8 +482,7 @@ bool RackWindow::tick(std::chrono::steady_clock::time_point now) {
     const bool none = watching.empty();
     watchers_.set(std::move(watching));  // and off for those no view reads
     if (none && !measuring) nextTelemetry_ = now + std::chrono::milliseconds(250);
-    if (changed) space_->telemetryChanged();
-    return changed || shown;
+    return changed;
 }
 
 std::optional<std::chrono::steady_clock::time_point> RackWindow::nextDeadline() const {
@@ -642,15 +524,10 @@ void RackWindow::loadLayout(const json::Value& layout) {
                            std::clamp(json::number(m.value, "zoom", 1), RackSpace::kMinZoom,
                                       RackSpace::kMaxZoom)};
         }
-    if (isOpen()) {
-        version_ = ~std::uint64_t{0};
-        if (browserColumn_) {
-            browserColumn_->visible = browserVisible_;
-            browserColumn_->relayout();
-        }
-        if (space_) space_->setScene({});  // so the saved view applies
-        (void)reload();
-    }
+    if (!isOpen()) return;
+    showBrowser(browserVisible_);
+    space_->setScene({});  // so the saved view applies
+    reload();
 }
 
 // --- edits ---------------------------------------------------------------------------
@@ -671,115 +548,137 @@ Status RackWindow::addRack(std::optional<model::Id> track) {
     return {};
 }
 
-Status RackWindow::addModule(const std::string& type, std::optional<ui::Point> at) {
-    if (!rack_) {
-        if (auto r = addRack(); !r) return r;
-    }
-    if (type.starts_with(kPresetPrefix)) return loadPreset(type.substr(kPresetPrefix.size()), at);
-    if (type == model::kPluginModule && isOpen()) {  // which plug-in: the browser says
-        if (!plugins_)
-            plugins_ = std::make_unique<PluginBrowser>(app_, dispatcher_, root(), favouritesFile);
-        plugins_->open(
-            [this, at](const std::string& id) {
-                if (plugins_) plugins_->close();
-                auto args = json::Value::object({{"rack", rack_->str()}, {"plugin", id}});
-                std::optional<ui::Point> place = at;
-                if (!place && space_) {
-                    const ui::Rect v = space_->visibleSpace();
-                    place = ui::Point{v.x + v.w / 2 - 80, v.y + v.h / 2 - 60};
-                }
-                if (place) {
-                    args["x"] = std::round(static_cast<double>(place->x));
-                    args["y"] = std::round(static_cast<double>(place->y));
-                }
-                if (auto r = exec("module.add", std::move(args)); r && space_) {
-                    sync();
-                    if (auto made = model::Id::parse(json::text(*r, "module")))
-                        space_->select({*made});
-                }
-            },
-            "Add a plug-in to the rack");
-        return {};
-    }
-    auto args = json::Value::object({{"rack", rack_->str()}, {"type", type}});
-    if (!at && space_) {  // the middle of the view
+// Adds a module (`args` says which) with its top left at `at`, else in the
+// middle of the view, and selects it.
+Status RackWindow::addTo(json::Value args, std::optional<ui::Point> at, float halfWidth) {
+    if (!rack_) SUPPLE_TRY(addRack());
+    args["rack"] = rack_->str();
+    if (!at && space_) {
         const ui::Rect v = space_->visibleSpace();
-        at = ui::Point{v.x + v.w / 2 - 50, v.y + v.h / 2 - 60};
+        at = ui::Point{v.x + v.w / 2 - halfWidth, v.y + v.h / 2 - 60};
     }
-    if (at) {
-        args["x"] = std::round(static_cast<double>(at->x));
-        args["y"] = std::round(static_cast<double>(at->y));
-    }
+    if (at) place(args, *at);
     auto r = exec("module.add", std::move(args));
     if (!r) return std::move(r).error();
     sync();
-    if (space_)
-        if (auto id = model::Id::parse(json::text(*r, "module"))) space_->select({*id});
+    if (auto id = model::Id::parse(json::text(*r, "module")); id && space_) space_->select({*id});
     return {};
 }
 
-void RackWindow::move(const std::vector<RackSpace::Move>& moves) {
-    auto r = dispatcher_.transact(
-        moves.size() == 1 ? "Move module" : "Move modules", kOrigin, [&]() -> Result<json::Value> {
-            for (const auto& m : moves) {
-                auto args =
-                    json::Value::object({{"module", m.module.str()}, {"x", m.x}, {"y", m.y}});
-                SUPPLE_TRY(dispatcher_.execute({"module.set", std::move(args), kOrigin}));
-            }
-            return json::Value::object();
-        });
-    if (!r) {
-        report(r.error());
-        version_ = ~std::uint64_t{0};  // back to where the session has them
-        sync();
-    }
+Status RackWindow::addModule(const std::string& type, std::optional<ui::Point> at) {
+    if (!rack_) SUPPLE_TRY(addRack());
+    if (type.starts_with(kPresetPrefix)) return loadPreset(type.substr(kPresetPrefix.size()), at);
+    if (type != model::kPluginModule || !isOpen())
+        return addTo(json::Value::object({{"type", type}}), at, 50);
+    // Which plug-in: the plug-in browser says.
+    if (!plugins_)
+        plugins_ = std::make_unique<PluginBrowser>(app_, dispatcher_, root(), favouritesFile);
+    plugins_->open(
+        [this, at](const std::string& id) {
+            if (plugins_) plugins_->close();
+            (void)addTo(json::Value::object({{"plugin", id}}), at, 80);
+        },
+        "Add a plug-in to the rack");
+    return {};
 }
 
-void RackWindow::param(model::Id module, int index, double value, ui::Gesture g) {
-    if (g == ui::Gesture::Begin) {
-        ++gesture_;
-        return;
-    }
-    if (g == ui::Gesture::End) return;
-    const auto* m = space_ ? space_->scene().module(module) : nullptr;
-    if (!m || !m->type || index < 0 || static_cast<std::size_t>(index) >= m->type->params().size())
-        return;
-    const auto& p = m->type->params()[static_cast<std::size_t>(index)];
+void RackWindow::moveModules(const std::vector<RackSpace::Move>& moves) {
+    auto r = dispatcher_.transact(
+        moves.size() == 1 ? "Move module" : "Move modules", kOrigin, [&]() -> Result<json::Value> {
+            for (const auto& m : moves)
+                SUPPLE_TRY(dispatcher_.execute(
+                    {"module.set",
+                     json::Value::object({{"module", m.module.str()}, {"x", m.x}, {"y", m.y}}),
+                     kOrigin}));
+            return json::Value::object();
+        });
+    if (r) return;
+    refresh();  // back to where the session has them
+    report(r.error());
+}
+
+void RackWindow::setParams(model::Id module, const std::vector<ModuleFace::Edit>& edits,
+                           const std::string& step) {
+    const auto* m = moduleShown(module);
+    if (!m) return;
     json::Value params = json::Value::object();
-    params[p.key] = engine::moduleParamJson(p, value);
-    auto args = json::Value::object({{"module", module.str()}, {"params", std::move(params)}});
-    (void)exec("module.set", std::move(args),
-               g == ui::Gesture::Move
-                   ? "rack.param:" + module.str() + ":" + p.key + ":" + std::to_string(gesture_)
-                   : std::string());
+    for (const auto& e : edits)
+        if (const auto* p = m->param(e.param))
+            params[p->key] = engine::moduleParamJson(*p, e.value);
+    (void)exec("module.set",
+               json::Value::object({{"module", module.str()}, {"params", std::move(params)}}),
+               step);
+}
+
+void RackWindow::setAmount(model::Id cable, double amount, const std::string& step) {
+    (void)exec("cable.set", json::Value::object({{"cable", cable.str()}, {"amount", amount}}),
+               step);
+}
+
+void RackWindow::disconnect(model::Id cable) {
+    (void)exec("cable.remove", json::Value::object({{"cable", cable.str()}}));
 }
 
 void RackWindow::connect(const model::CableEnd& from, const model::CableEnd& to,
-                         std::optional<model::Id> replace, std::optional<double> amount) {
+                         std::optional<model::Id> replace) {
+    addCable(from, to, replace, std::nullopt);
+}
+
+void RackWindow::addCable(const model::CableEnd& from, const model::CableEnd& to,
+                          std::optional<model::Id> replace, std::optional<double> amount) {
     if (replace)
         if (const model::Cable* old = app_.head().cables.find(*replace);
             old && old->from == from && old->to == to)
             return;  // dropped back where it was
-    auto add = [&]() -> Result<json::Value> {
-        auto args = json::Value::object({{"from", from.str()}, {"to", to.str()}});
-        if (amount) args["amount"] = *amount;
-        return dispatcher_.execute({"cable.add", std::move(args), kOrigin});
-    };
-    Result<json::Value> r = json::Value();
-    if (replace)
-        r = dispatcher_.transact("Move cable", kOrigin, [&]() -> Result<json::Value> {
-            auto args = json::Value::object({{"cable", replace->str()}});
-            SUPPLE_TRY(dispatcher_.execute({"cable.remove", std::move(args), kOrigin}));
-            return add();
-        });
-    else
-        r = add();
+    auto args = json::Value::object({{"from", from.str()}, {"to", to.str()}});
+    if (amount) args["amount"] = *amount;
+    if (!replace) {
+        (void)exec("cable.add", std::move(args));
+        return;
+    }
+    auto r = dispatcher_.transact("Move cable", kOrigin, [&]() -> Result<json::Value> {
+        SUPPLE_TRY(dispatcher_.execute(
+            {"cable.remove", json::Value::object({{"cable", replace->str()}}), kOrigin}));
+        return dispatcher_.execute({"cable.add", args, kOrigin});
+    });
     if (!r) report(r.error());
+}
+
+void RackWindow::openModule(model::Id module) {
+    const model::RackModule* m = app_.head().modules.find(module);
+    if (!m || !m->fx) return;
+    // A failed plug-in has no editor to open: say why, and how to restart it.
+    if (const model::FxInstance* f = app_.head().fx.find(*m->fx);
+        f && attention_.markOf(*m->fx, *f) == FxAttention::Mark::Failed) {
+        const auto* shown = moduleShown(module);
+        return report(Error(
+            "fx.failed", attention_.failureMessage(*m->fx, shown ? shown->title : m->fx->str(),
+                                                   "Right-click the module and choose Restart.")));
+    }
+    if (!openEditor) return;
+    if (auto r = openEditor(*m->fx); !r) report(r.error());
+}
+
+void RackWindow::selectionChanged() { status_->setText(status()); }
+
+void RackWindow::viewChanged(const RackSpace::View& v) {
+    if (rack_) views_[*rack_] = v;
+    zoom_->setText(std::to_string(static_cast<int>(std::lround(v.zoom * 100))) + " %");
+    // What is in view changed: watch it from the next tick.
+    nextTelemetry_ = std::chrono::steady_clock::now();
+}
+
+void RackWindow::spaceTapped() {
+    if (spaceTap) spaceTap();
+}
+
+const RackScene::Module* RackWindow::moduleShown(model::Id module) const {
+    return space_ ? std::as_const(*space_).scene().module(module) : nullptr;
 }
 
 void RackWindow::pickParam(const model::CableEnd& from, model::Id module,
                            std::optional<model::Id> replace, ui::Point at) {
-    const auto* m = space_ ? space_->scene().module(module) : nullptr;
+    const auto* m = moduleShown(module);
     if (!m || !m->fx) return;
     // A parameter cable moved here keeps its amount.
     std::optional<double> amount;
@@ -788,23 +687,26 @@ void RackWindow::pickParam(const model::CableEnd& from, model::Id module,
             old && old->to.object.kind == model::Kind::Fx)
             amount = old->amount;
     const model::Id fx = *m->fx;
-    const racks::PluginParams& params = paramsOf(fx);
+    const racks::PluginParams& params = pluginParams_.of(fx);
     std::vector<PickRow> rows;
     for (const auto& q : params.params)
         if (q.modulatable) rows.push_back({q.name, q.group, q.key, {}});
-    auto picker = std::make_unique<PickList>(
-        root(), "rack.params", "Modulate " + m->title, std::move(rows), params.note, "",
-        "Search parameters…", 300.0f, [this, from, fx, replace, amount](const PickRow& row) {
-            connect(from, model::CableEnd{fx, row.key}, replace, amount);
-        });
-    ui::TextField* search = picker->search();
-    root().openPopup(std::move(picker), {at.x, at.y, 0, 0});
-    if (search) root().focus(search);
+    openPickList(root(),
+                 {.id = "rack.params",
+                  .title = "Modulate " + m->title,
+                  .rows = std::move(rows),
+                  .note = params.note,
+                  .placeholder = "Search parameters…",
+                  .width = 300,
+                  .chosen =
+                      [this, from, fx, replace, amount](const PickRow& row) {
+                          addCable(from, model::CableEnd{fx, row.key}, replace, amount);
+                      }},
+                 at);
 }
 
 void RackWindow::quickAdd(ui::Point at, ui::Point sp, const std::string& text,
-                          std::optional<model::CableEnd> from, bool fromOutput) {
-    if (!catalog_ || !space_) return;
+                          std::optional<RackSpace::LooseEnd> cable) {
     if (!rack_) {
         if (auto r = addRack(); !r) return report(r.error());
     }
@@ -812,108 +714,109 @@ void RackWindow::quickAdd(ui::Point at, ui::Point sp, const std::string& text,
     std::vector<PickRow> rows;
     for (const auto& e : entriesOf(*catalog_, presets_)) {
         // A cable needs a module it can plug into now: no plug-in browser, no preset.
-        if (from && (e.preset || e.id == model::kPluginModule)) continue;
+        if (cable && (e.preset || e.id == model::kPluginModule)) continue;
         rows.push_back({e.name, e.description, e.id, e.terms(), e.tags, e.related});
     }
-    const std::string title = !from        ? "Add a module"
-                              : fromOutput ? "Add a module for this cable"
-                                           : "Add a module to feed this input";
-    auto list = std::make_unique<PickList>(
-        root(), "rack.add", title, std::move(rows), "Nothing to add.", text,
-        "Type a module’s name…", 380.0f, [this, sp, from, fromOutput](const PickRow& row) {
-            if (auto r = addWired(row.key, sp, from, fromOutput); !r) report(r.error());
-        });
-    ui::TextField* search = list->search();
-    root().openPopup(std::move(list), {at.x, at.y, 0, 0});
-    if (search) {
-        root().focus(search);
-        if (!text.empty()) search->setText(text);  // the letter typed, the cursor after it
-    }
+    openPickList(root(),
+                 {.id = "rack.add",
+                  .title = !cable          ? "Add a module"
+                           : cable->output ? "Add a module for this cable"
+                                           : "Add a module to feed this input",
+                  .rows = std::move(rows),
+                  .note = "Nothing to add.",
+                  .text = text,
+                  .placeholder = "Type a module’s name…",
+                  .width = 380,
+                  .chosen =
+                      [this, sp, cable](const PickRow& row) {
+                          if (auto r = addWired(row.key, sp, cable); !r) report(r.error());
+                      }},
+                 at);
 }
 
 Status RackWindow::addWired(const std::string& type, ui::Point sp,
-                            std::optional<model::CableEnd> from, bool fromOutput) {
-    const rack::Catalog::Entry* entry = catalog_ ? catalog_->find(type) : nullptr;
-    if (!entry || !from) {
-        // Its top centred at the point, the title under the pointer.
-        const double w = entry ? entry->type->layout().width : 0;
-        return addModule(
-            type, ui::Point{static_cast<float>(static_cast<double>(sp.x) - w / 2), sp.y - 12});
-    }
-    const rack::ModuleType& t = *entry->type;
+                            const std::optional<RackSpace::LooseEnd>& cable) {
+    const rack::Catalog::Entry* entry = catalog_->find(type);
+    const auto w = entry ? static_cast<float>(entry->type->layout().width) : 0;
+    // Its top centred at the point, the title under the pointer.
+    if (!entry || !cable) return addModule(type, ui::Point{sp.x - w / 2, sp.y - 12});
     // The port the cable takes: the first of its signal, else the first.
-    const Signal want = space_ ? space_->scene().signalOf(*from, fromOutput) : Signal::Audio;
+    const rack::ModuleType& t = *entry->type;
+    const Signal want = space_->scene().signalOf(cable->from, cable->output);
     std::string key;
-    const int count = static_cast<int>(fromOutput ? t.inputs().size() : t.outputs().size());
-    for (int k = 0; k < count && key.empty(); ++k) {
-        const auto& port = fromOutput ? t.input(k) : t.output(k);
-        if (port.signal == want) key = port.key;
+    bool matched = false;
+    const int count = static_cast<int>(cable->output ? t.inputs().size() : t.outputs().size());
+    for (int k = 0; k < count && !matched; ++k) {
+        const auto& port = cable->output ? t.input(k) : t.output(k);
+        matched = port.signal == want;
+        if (matched || k == 0) key = port.key;
     }
-    if (key.empty() && count > 0) key = (fromOutput ? t.input(0) : t.output(0)).key;
     // The module sits beside the pointer, on the side the cable comes from.
-    const double w = t.layout().width;
-    const double px = static_cast<double>(sp.x), py = static_cast<double>(sp.y);
-    const double x = fromOutput ? px - 12 : px - w + 12;
-    json::Value made;
+    auto args = json::Value::object({{"rack", rack_->str()}, {"type", type}});
+    place(args, {cable->output ? sp.x - 12 : sp.x - w + 12, sp.y - 20});
+    std::optional<model::Id> made;
     auto r = dispatcher_.transact("Add module", kOrigin, [&]() -> Result<json::Value> {
-        auto args = json::Value::object({{"rack", rack_->str()},
-                                         {"type", type},
-                                         {"x", std::round(x)},
-                                         {"y", std::round(py - 20)}});
-        auto added = dispatcher_.execute({"module.add", std::move(args), kOrigin});
+        auto added = dispatcher_.execute({"module.add", args, kOrigin});
         if (!added) return views::modulationRefusal(app_.head(), "module.add", added.error());
-        made = *added;
-        if (key.empty()) return made;
-        model::CableEnd end{*model::Id::parse(json::text(made, "module")), key};
-        auto cable = json::Value::object(
-            {{"from", (fromOutput ? *from : end).str()}, {"to", (fromOutput ? end : *from).str()}});
-        SUPPLE_TRY(dispatcher_.execute({"cable.add", std::move(cable), kOrigin}));
-        return made;
+        made = model::Id::parse(json::text(*added, "module"));
+        if (key.empty() || !made) return added;
+        const model::CableEnd port{*made, key};
+        const auto& from = cable->output ? cable->from : port;
+        const auto& to = cable->output ? port : cable->from;
+        return dispatcher_.execute(
+            {"cable.add", json::Value::object({{"from", from.str()}, {"to", to.str()}}), kOrigin});
     });
     if (!r) return std::move(r).error();
     sync();
-    if (space_)
-        if (auto id = model::Id::parse(json::text(made, "module"))) space_->select({*id});
+    if (made && space_) space_->select({*made});
     return {};
 }
 
-bool RackWindow::copySelected() {
+bool RackWindow::copy() {
     if (!space_ || space_->selection().empty()) return false;
     auto r = exec("module.copy", json::Value::object({{"modules", listOf(space_->selection())}}));
     if (!r) return false;
     const auto n = json::integer(*r, "modules");
-    if (status_)
-        status_->setText("Copied " + std::to_string(n) + (n == 1 ? " module" : " modules"));
+    say("Copied " + std::to_string(n) + (n == 1 ? " module" : " modules"));
     return true;
+}
+
+void RackWindow::copySelected() { (void)copy(); }
+
+void RackWindow::cutSelected() {
+    if (copy()) deleteSelected();
 }
 
 void RackWindow::duplicateSelected() {
     if (!space_ || space_->selection().empty()) return;
-    auto r =
-        exec("module.duplicate", json::Value::object({{"modules", listOf(space_->selection())}}));
-    if (!r || !space_) return;
-    const std::set<model::Id> made = idsIn(*r, "modules");
+    if (auto r = exec("module.duplicate",
+                      json::Value::object({{"modules", listOf(space_->selection())}})))
+        showMade(*r);
+}
+
+// What a command added (its result's `modules`), selected and in view.
+void RackWindow::showMade(const json::Value& result) {
     sync();
+    if (!space_) return;
+    const std::set<model::Id> made = idsIn(result, "modules");
     space_->select(made);
     space_->reveal(made);
+}
+
+void RackWindow::pasteAt(ui::Point sp) {
+    if (auto r = paste(sp); !r) report(r.error());
 }
 
 Status RackWindow::paste(ui::Point sp) {
     if (!app_.rackClipboard()) return {};  // module.copy copies one or more
     if (!rack_) SUPPLE_TRY(addRack());
-    auto args = json::Value::object({{"rack", rack_->str()},
-                                     {"x", std::round(static_cast<double>(sp.x))},
-                                     {"y", std::round(static_cast<double>(sp.y))}});
+    auto args = json::Value::object({{"rack", rack_->str()}});
+    place(args, sp);
     auto r = dispatcher_.execute({"rack.paste", std::move(args), kOrigin});
     // A pasted Notes module that would loop a modulation, in the GUI's
     // words (gui.md §2); the callers report it.
     if (!r) return views::modulationRefusal(app_.head(), "rack.paste", std::move(r).error());
-    const std::set<model::Id> made = idsIn(*r, "modules");
-    sync();
-    if (space_) {
-        space_->select(made);
-        space_->reveal(made);
-    }
+    showMade(*r);
     return {};
 }
 
@@ -937,13 +840,19 @@ void RackWindow::deleteSelected() {
     noteRemoved(before, "module.remove", warnings);
 }
 
-// The routes a removal took with it (ADR-0096 M5, modulation.removed), in the
-// window's status and the app's (views::modulationNote).
+void RackWindow::say(std::string text) {
+    notice_ = std::move(text);
+    noticeVersion_ = app_.head().version;
+    if (status_) status_->setText(status());
+}
+
+// The routes a removal took with it (ADR-0096), in the window's status and
+// the app's.
 void RackWindow::noteRemoved(const model::Session& before, std::string_view command,
                              const json::Value& result) {
     const std::string note = views::modulationNote(before, command, result);
     if (note.empty()) return;
-    if (status_) status_->setText(note);
+    say(note);
     if (actions_.onNotice) actions_.onNotice(note);
 }
 
@@ -991,32 +900,21 @@ bool RackWindow::rackEmpty() const {
 
 Status RackWindow::loadPreset(const std::string& name, std::optional<ui::Point> at) {
     if (!rack_) return {};
+    const bool start = rackEmpty();
     auto args = json::Value::object({{"rack", rack_->str()}, {"name", name}});
-    if (at) {
-        args["x"] = std::round(static_cast<double>(at->x));
-        args["y"] = std::round(static_cast<double>(at->y));
-    }
-    if (rackEmpty()) {
-        // A start: the patch's Outs and Ins are the rack's own (nothing is
-        // replaced), moved to the patch's places by the load (its own
-        // layout), and all of it shown.
-        auto r = exec("rack.preset.load", std::move(args));
-        if (!r) return r.error();
-        sync();
-        if (space_) {
-            space_->select({});
-            space_->frameAll();
-        }
+    if (at) place(args, *at);
+    auto r = exec("rack.preset.load", std::move(args));
+    if (!r) return std::move(r).error();
+    if (!start) {
+        showMade(*r);
         return {};
     }
-    auto r = exec("rack.preset.load", std::move(args));
-    if (!r) return r.error();
+    // The patch's Outs and Ins are the rack's own (nothing is replaced), moved
+    // to the patch's places by the load; all of it is shown.
     sync();
-    // The preset's modules, selected and in view.
-    const std::set<model::Id> made = idsIn(*r, "modules");
-    if (space_ && !made.empty()) {
-        space_->select(made);
-        space_->reveal(made);
+    if (space_) {
+        space_->select({});
+        space_->frameAll();
     }
     return {};
 }
@@ -1027,7 +925,7 @@ void RackWindow::savePreset(std::optional<std::vector<model::Id>> modules) {
     if (!rack_ || !space_) return;
     std::string suggestion = model::rackLabel(app_.head(), *rack_);
     if (modules && modules->size() == 1)
-        if (const auto* m = space_->scene().module(modules->front())) suggestion = m->title;
+        if (const auto* m = moduleShown(modules->front())) suggestion = m->title;
     const ui::Rect b = space_->bounds();
     const ui::Rect where{b.x + b.w / 2 - 120, b.y + 12, 240, 0};
     auto save = [this, modules](const std::string& name, bool replace) -> Result<json::Value> {
@@ -1036,53 +934,56 @@ void RackWindow::savePreset(std::optional<std::vector<model::Id>> modules) {
         if (replace) args["replace"] = true;
         return dispatcher_.execute({"rack.preset.save", std::move(args), kOrigin});
     };
-    openPrompt(
-        root(), "rack.preset.name", suggestion, where,
-        [this, save, where](const std::string& name) {
-            auto r = save(name, false);
-            if (!r && r.error().code == "rack.preset_exists") {
-                std::vector<ui::MenuItem> confirm;
-                confirm.push_back({"Replace \u201c" + name + "\u201d", "", [this, save, name] {
-                                       if (auto again = save(name, true); !again)
-                                           report(again.error());
-                                       presetsSaved();
-                                   }});
-                confirm.push_back({"Cancel", "Esc", [] {}});
-                root().closePopup();  // the question takes the field's place
-                root().openMenu("rack.preset.replace", std::move(confirm), where);
-                return false;
-            }
-            if (!r) report(r.error());
-            presetsSaved();
-            return true;
-        });
+    openPrompt(root(), "rack.preset.name", suggestion, where,
+               [this, save, where](const std::string& name) {
+                   auto r = save(name, false);
+                   if (!r && r.error().code == "rack.preset_exists") {
+                       root().closePopup();  // the question takes the field's place
+                       root().openMenu("rack.preset.replace",
+                                       {{.label = "Replace \u201c" + name + "\u201d",
+                                         .run =
+                                             [this, save, name] {
+                                                 if (auto again = save(name, true); !again)
+                                                     report(again.error());
+                                                 else
+                                                     presetsSaved();
+                                             }},
+                                        {.label = "Cancel", .shortcut = "Esc", .run = [] {}}},
+                                       where);
+                       return false;
+                   }
+                   if (!r) {
+                       report(r.error());
+                       return false;
+                   }
+                   presetsSaved();
+                   return true;
+               });
 }
 
 void RackWindow::presetsSaved() {
     readPresets();
-    version_ = ~std::uint64_t{0};
-    sync();
+    refresh();
 }
 
 void RackWindow::learn(model::Id module, int index) {
-    const auto* m = space_ ? space_->scene().module(module) : nullptr;
-    if (!m || !m->type || index < 0 || static_cast<std::size_t>(index) >= m->type->params().size())
-        return;
-    const auto& p = m->type->params()[static_cast<std::size_t>(index)];
+    const auto* m = moduleShown(module);
+    const auto* p = m ? m->param(index) : nullptr;
+    if (!p) return;
     openLearnDialog(root(), actions_, app_,
-                    racks::knobLearn(app_.head(), module, m->title, p,
+                    racks::knobLearn(app_.head(), module, m->title, *p,
                                      [this](const std::string& command, json::Value args) {
                                          (void)exec(command, std::move(args));
                                      }));
 }
 
 void RackWindow::rename(model::Id module) {
-    const auto* m = space_ ? space_->scene().module(module) : nullptr;
-    if (!m) return;
-    const ui::Point a = space_->toWindow({static_cast<float>(m->x), static_cast<float>(m->y)});
+    const auto* m = moduleShown(module);
+    const model::RackModule* saved = app_.head().modules.find(module);
+    if (!m || !saved) return;
+    const ui::Point a = space_->toWindow({m->rect().x, m->rect().y});
     const float w = static_cast<float>(m->w * space_->view().zoom);
-    const model::RackModule* mm = app_.head().modules.find(module);
-    openPrompt(root(), "rack.rename", mm && !mm->label.empty() ? mm->label : m->title,
+    openPrompt(root(), "rack.rename", saved->label.empty() ? m->title : saved->label,
                {a.x, a.y, w, 0}, [this, module](const std::string& text) {
                    auto args = json::Value::object({{"module", module.str()}, {"label", text}});
                    return static_cast<bool>(exec("module.set", std::move(args)));
@@ -1090,12 +991,10 @@ void RackWindow::rename(model::Id module) {
 }
 
 void RackWindow::renameRack(model::Id rack) {
-    if (!tabs_) return;
-    const auto r = tabs_->tabRect(rack);
-    const model::Rack* rk = app_.head().racks.find(rack);
-    if (!r || !rk) return;
-    openPrompt(root(), "rack.tab.rename", model::rackLabel(app_.head(), rack),
-               {r->x, r->y, r->w, 0}, [this, rack](const std::string& text) {
+    const auto r = tabs_ ? tabs_->tabRect(rack) : std::nullopt;
+    if (!r || !app_.head().racks.find(rack)) return;
+    openPrompt(root(), "rack.tab.rename", model::rackLabel(app_.head(), rack), *r,
+               [this, rack](const std::string& text) {
                    auto args = json::Value::object({{"rack", rack.str()}, {"name", text}});
                    return static_cast<bool>(exec("rack.set", std::move(args)));
                });

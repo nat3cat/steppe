@@ -33,6 +33,12 @@ int playheadBar(engine::EngineApp& app) {
     return app.head().timeMap->barBeat(t ? t->beat : 0.0).bar;
 }
 
+std::string progressText(bool refresh, double done) {
+    std::string text = refresh ? "Refreshing capture\u2026" : "Capturing notes\u2026";
+    if (done > 0) text += " " + std::to_string(static_cast<int>(std::lround(done * 100))) + " %";
+    return text;
+}
+
 }  // namespace
 
 void RackWindow::captureNotes(model::Id module, model::Id track, int bars) {
@@ -55,53 +61,45 @@ void RackWindow::captureNotes(model::Id module, model::Id track, int bars) {
     args["link"] = true;  // Linked captures… refreshes it (rack.md §7.4)
     auto r = exec("rack.capture", std::move(args));
     if (!r) return;
-    const std::string job = json::text(*r, "job");
+    followJob(*r, track, false);
+}
+
+void RackWindow::followJob(const json::Value& started, std::optional<model::Id> track,
+                           bool refresh) {
+    const std::string job = json::text(started, "job");
     if (job.empty()) return;
-    capture_ = Capturing{job, track, "Capturing notes\u2026"};
+    capture_ = Capturing{job, track, progressText(refresh, 0), refresh};
+    error_.clear();
     notice_.clear();
     showCapture();
 }
 
 bool RackWindow::pollCapture() {
     if (!capture_) return false;
-    auto args = json::Value::object({{"job", capture_->job}});
-    auto got = dispatcher_.execute({"job.get", std::move(args), kOrigin});
-    const std::string state = got ? json::text(*got, "status") : std::string();
-    if (state == "running") {
+    auto got =
+        dispatcher_.execute({"job.get", json::Value::object({{"job", capture_->job}}), kOrigin});
+    if (got && json::text(*got, "status") == "running") {
         const json::Value* progress = got->find("progress");
-        const json::Value* fraction = progress ? progress->find("fraction") : nullptr;
-        std::string text = capture_->refresh ? "Refreshing capture\u2026" : "Capturing notes\u2026";
-        if (fraction && fraction->isNumber() && fraction->asDouble() > 0)
-            text += " " +
-                    std::to_string(static_cast<int>(std::lround(fraction->asDouble() * 100))) +
-                    " %";
+        std::string text =
+            progressText(capture_->refresh, progress ? json::number(*progress, "fraction") : 0);
         if (text == capture_->progress) return false;
         capture_->progress = std::move(text);
-        showCapture();
-        return true;
-    }
-    const std::optional<model::Id> track = capture_->track;
-    const bool refresh = capture_->refresh;
-    capture_.reset();
-    if (!got) {
-        report(got.error());
-    } else if (state == "done") {
-        const json::Value* result = got->find("result");
-        const json::Value* count = result ? result->find("notes") : nullptr;
-        const auto n = result ? json::integer(*result, "notes") : 0;
-        const std::string notes = std::to_string(n) + (n == 1 ? " note" : " notes");
-        const std::string where = track && app_.head().tracks.contains(*track)
-                                      ? model::trackLabel(app_.head(), *track)
-                                      : std::string();
-        if (refresh)
-            notice_ = (count ? "Refreshed: " + notes : std::string("Recording refreshed")) +
-                      (where.empty() ? "" : " on " + where);
+    } else {
+        const Capturing ended = *std::exchange(capture_, std::nullopt);
+        if (got)
+            captureEnded(*got, ended.track, ended.refresh);
         else
-            notice_ = n == 0 ? "No notes: the gate did not rise in those bars"
-                             : "Captured " + notes + " to " + where;
-        noticeVersion_ = app_.head().version;
-    } else if (state == "failed") {
-        const json::Value* e = got->find("error");
+            report(got.error());
+    }
+    showCapture();
+    return true;
+}
+
+void RackWindow::captureEnded(const json::Value& job, std::optional<model::Id> track,
+                              bool refresh) {
+    const std::string state = json::text(job, "status");
+    if (state == "failed") {
+        const json::Value* e = job.find("error");
         const std::string code = e ? json::text(*e, "code") : std::string();
         // The rack, the channel's items or the tempo changed while it
         // rendered: nothing was added (or replaced).
@@ -115,18 +113,27 @@ bool RackWindow::pollCapture() {
         else
             report(Error(code, e ? json::text(*e, "message") : "The capture failed", "",
                          e ? json::text(*e, "hint") : std::string()));
-    } else {
-        notice_ = refresh ? "Refresh stopped" : "Capture stopped";
-        noticeVersion_ = app_.head().version;
+        return;
     }
-    showCapture();
-    return true;
+    if (state != "done") return say(refresh ? "Refresh stopped" : "Capture stopped");
+    const json::Value* result = job.find("result");
+    const bool counted = result && result->find("notes");
+    const auto n = counted ? json::integer(*result, "notes") : 0;
+    const std::string notes = std::to_string(n) + (n == 1 ? " note" : " notes");
+    const std::string where = track && app_.head().tracks.contains(*track)
+                                  ? model::trackLabel(app_.head(), *track)
+                                  : std::string();
+    if (refresh)
+        say((counted ? "Refreshed: " + notes : "Recording refreshed") +
+            (where.empty() ? "" : " on " + where));
+    else
+        say(n == 0 ? "No notes: the gate did not rise in those bars"
+                   : "Captured " + notes + " to " + where);
 }
 
 void RackWindow::stopCapture() {
     if (!capture_) return;
-    auto args = json::Value::object({{"job", capture_->job}});
-    (void)exec("job.cancel", std::move(args));
+    (void)exec("job.cancel", json::Value::object({{"job", capture_->job}}));
     (void)pollCapture();
 }
 
@@ -263,12 +270,7 @@ void RackWindow::refreshLink(const std::string& take, const std::string& stateHa
             report(views::modulationRefusal(app_.head(), "rack.capture.refresh", r.error()));
         return;
     }
-    const std::string job = json::text(*r, "job");
-    if (job.empty()) return;
-    capture_ = Capturing{job, track, "Refreshing capture\u2026", true};
-    error_.clear();
-    notice_.clear();
-    showCapture();
+    followJob(*r, track, true);
 }
 
 }  // namespace supple::gui

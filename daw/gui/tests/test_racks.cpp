@@ -27,6 +27,7 @@
 #include "floating_panel.h"
 #include "mod_source.h"
 #include "plugin_scales.h"
+#include "rack_browser.h"
 #include "rack_device.h"
 #include "rack_labels.h"
 #include "rack_plugin_params.h"
@@ -393,7 +394,7 @@ TEST_CASE("rack window: empty, then a rack's tab with its Out module on the patc
         REQUIRE(key);
         f.click(*key, 1);
         f.frame();
-        CHECK(f.racks->patchesShown() == patches);
+        CHECK(f.racks->browser()->patches() == patches);
         CHECK(f.app->head().racks.empty());
     }
     // "+" adds a rack on a new channel; its Out module is the channel's input.
@@ -1222,7 +1223,7 @@ TEST_CASE("rack window: categories cover the catalog, narrow tags and remember e
     f.open();
     auto* category = dynamic_cast<ui::Dropdown*>(f.r().find("rack.browser.category"));
     REQUIRE(category);
-    const auto all = f.racks->browserShows();
+    const auto all = f.racks->browser()->shown();
     std::set<std::string> seen;
     const auto choices = category->choices();
     for (const auto& choice : choices) {
@@ -1231,7 +1232,7 @@ TEST_CASE("rack window: categories cover the catalog, narrow tags and remember e
         CHECK(choice.value != "Stock");  // every stock type has a more specific home
         category->choose(choice.value);
         f.frame();
-        const auto group = f.racks->browserShows();
+        const auto group = f.racks->browser()->shown();
         REQUIRE_FALSE(group.empty());
         for (const auto& id : group) CHECK(seen.insert(id).second);
     }
@@ -1248,12 +1249,12 @@ TEST_CASE("rack window: categories cover the catalog, narrow tags and remember e
     REQUIRE(f.pick("rack.browser.category.menu", circuits->label));
     f.frame();
     auto has = [&](const std::string& id) {
-        const auto shown = f.racks->browserShows();
+        const auto shown = f.racks->browser()->shown();
         return std::find(shown.begin(), shown.end(), id) != shown.end();
     };
     CHECK(has("com.suppleaudio.rack.tube"));
     CHECK_FALSE(has("com.suppleaudio.rack.vco"));
-    CHECK(f.racks->tagChips().front() == "circuit");
+    CHECK(f.racks->browser()->tagChips().front() == "circuit");
     f.snapshot("rack-circuits.png");
     f.racks->showPatches(true);
     f.frame();
@@ -1278,16 +1279,16 @@ TEST_CASE("rack window: categories cover the catalog, narrow tags and remember e
     f.r().focus(search);
     f.r().text("tone stack");
     f.frame();
-    CHECK(f.racks->browserShows() == std::vector<std::string>{"preset:Copper & Pine"});
+    CHECK(f.racks->browser()->shown() == std::vector<std::string>{"preset:Copper & Pine"});
     f.snapshot("rack-effect-search.png");
     search->selectAll();
     f.r().text("convolution");
     f.frame();
-    CHECK(f.racks->browserShows() == std::vector<std::string>{"preset:Borrowed Body"});
+    CHECK(f.racks->browser()->shown() == std::vector<std::string>{"preset:Borrowed Body"});
     search->selectAll();
     f.r().text("tonestack");
     f.frame();
-    CHECK(f.racks->browserShows() == std::vector<std::string>{"preset:Copper & Pine"});
+    CHECK(f.racks->browser()->shown() == std::vector<std::string>{"preset:Copper & Pine"});
 }
 
 TEST_CASE("rack window: the browser and quick add agree on short keys and separate search words") {
@@ -1303,7 +1304,7 @@ TEST_CASE("rack window: the browser and quick add agree on short keys and separa
         search->selectAll();
         f.r().text(text);
         f.frame();
-        const auto results = f.racks->browserShows();
+        const auto results = f.racks->browser()->shown();
         REQUIRE_FALSE(results.empty());
         CHECK(results.front() == std::string("com.suppleaudio.rack.") + key);
     };
@@ -1323,7 +1324,7 @@ TEST_CASE("rack window: the browser and quick add agree on short keys and separa
     search->selectAll();
     f.r().text("tube");
     f.frame();
-    const auto matches = f.racks->browserShows();
+    const auto matches = f.racks->browser()->shown();
     REQUIRE_FALSE(matches.empty());
     CHECK(matches.front() == "com.suppleaudio.rack.tube");
     f.r().key(SDLK_RETURN);
@@ -1354,20 +1355,21 @@ TEST_CASE("rack window: the browser's tags fold into one row, opened by +N") {
     if (!f.ok) return;
     f.open();
     auto click = [&](const std::string& label) {
-        const auto at = f.racks->tagChipAt(label);
+        const auto at = f.racks->browser()->tagChipAt(label);
         REQUIRE(at);
         f.click(*at);
     };
     // Folded: a row of the most used tags, then "+N" for the rest.
-    auto folded = f.racks->tagChips();
+    auto folded = f.racks->browser()->tagChips();
     REQUIRE(folded.size() >= 2);
     const std::string more = folded.back();
     REQUIRE(more.front() == '+');
     const std::size_t hidden = std::stoul(more.substr(1));
-    CHECK(f.racks->tagChipAt(folded.front())->y == f.racks->tagChipAt(more)->y);  // one row
+    CHECK(f.racks->browser()->tagChipAt(folded.front())->y ==
+          f.racks->browser()->tagChipAt(more)->y);  // one row
     // Open: every tag, alphabetically, and "Less".
     click(more);
-    auto open = f.racks->tagChips();
+    auto open = f.racks->browser()->tagChips();
     CHECK(open.size() == folded.size() - 1 + hidden + 1);
     CHECK(open.back() == "Less");
     CHECK(std::is_sorted(open.begin(), open.end() - 1));
@@ -1377,18 +1379,18 @@ TEST_CASE("rack window: the browser's tags fold into one row, opened by +N") {
     CHECK(f.r().find("rack.browser.list")->bounds().h >= 100);
     filters->scrollToEnd();
     f.frame();
-    REQUIRE(filters->bounds().contains(*f.racks->tagChipAt("visual")));
+    REQUIRE(filters->bounds().contains(*f.racks->browser()->tagChipAt("visual")));
     // Picking one filters the list and folds the tags, the pick first.
     click("visual");
-    folded = f.racks->tagChips();
+    folded = f.racks->browser()->tagChips();
     CHECK(folded.front() == "visual");
     CHECK(folded.back().front() == '+');
-    const auto shows = f.racks->browserShows();
+    const auto shows = f.racks->browser()->shown();
     CHECK(std::find(shows.begin(), shows.end(), "com.example.test.scope") != shows.end());
     CHECK(std::find(shows.begin(), shows.end(), "com.example.test.osc") == shows.end());
     // Again: the filter off.
     click("visual");
-    CHECK(f.racks->browserShows().size() > shows.size());
+    CHECK(f.racks->browser()->shown().size() > shows.size());
     f.snapshot("rack-tags-folded.png");
 }
 
@@ -1961,11 +1963,11 @@ TEST_CASE("rack window: modules saved as a patch load into another rack from the
     f.r().key(SDLK_RETURN);
     f.frame();
     // Not among the modules: on the Patches view, the user's before the factory's.
-    auto shows = f.racks->browserShows();
+    auto shows = f.racks->browser()->shown();
     CHECK(std::find(shows.begin(), shows.end(), "preset:Voice") == shows.end());
     f.racks->showPatches(true);
     f.frame();
-    shows = f.racks->browserShows();
+    shows = f.racks->browser()->shown();
     REQUIRE_FALSE(shows.empty());
     CHECK(shows.front() == "preset:Voice");
     CHECK(std::find(shows.begin(), shows.end(), "preset:Ink Wash") != shows.end());
@@ -2021,7 +2023,7 @@ TEST_CASE("rack window: modules saved as a patch load into another rack from the
     f.r().closePopups();
     f.racks->browserMenu("preset:Voice", {b.x + 40, b.y + 40});
     REQUIRE(f.pick("rack.browser.menu", "Delete patch"));
-    shows = f.racks->browserShows();
+    shows = f.racks->browser()->shown();
     CHECK(std::find(shows.begin(), shows.end(), "preset:Voice") == shows.end());
 }
 
@@ -2037,12 +2039,12 @@ TEST_CASE("rack window: an edit leaves the browser where it was scrolled") {
     wheel.wheelY = -20;
     f.r().pointer(wheel);
     f.frame();
-    const std::string type = f.racks->browserShows()[20];
-    const auto before = f.racks->browserRowAt(type);
+    const std::string type = f.racks->browser()->shown()[20];
+    const auto before = f.racks->browser()->rowAt(type);
     REQUIRE(before);
     f.exec("module.set", R"({"module":")" + p.vca + R"(","params":{"level":-3}})");
     f.frame();
-    const auto after = f.racks->browserRowAt(type);
+    const auto after = f.racks->browser()->rowAt(type);
     REQUIRE(after);
     CHECK(after->y == before->y);
 }
@@ -2055,23 +2057,21 @@ TEST_CASE("rack window: patches have a view of their own, searchable, with a car
            R"({"rack":")" + p.rack + R"(","name":"My Bass","modules":[")" + p.osc + R"("]})");
     f.open();
     // The default view lists module types only, so patches never move it.
-    auto shows = f.racks->browserShows();
+    auto shows = f.racks->browser()->shown();
     CHECK(std::none_of(shows.begin(), shows.end(),
                        [](const std::string& id) { return id.starts_with("preset:"); }));
     CHECK(std::find(shows.begin(), shows.end(), "com.suppleaudio.rack.vco") != shows.end());
-    CHECK_FALSE(f.racks->tagChips().empty());
+    CHECK_FALSE(f.racks->browser()->tagChips().empty());
     // Patches: the user's, then the factory's; no module types, no tags.
-    const auto view = f.racks->browserViewAt(true);
-    REQUIRE(view);
-    f.click(*view, 1);
+    f.click(f.racks->browser()->viewAt(true), 1);
     f.frame();
-    CHECK(f.racks->patchesShown());
-    shows = f.racks->browserShows();
+    CHECK(f.racks->browser()->patches());
+    shows = f.racks->browser()->shown();
     REQUIRE(shows.size() >= 2);
     CHECK(shows.front() == "preset:My Bass");
     CHECK(std::all_of(shows.begin(), shows.end(),
                       [](const std::string& id) { return id.starts_with("preset:"); }));
-    CHECK(f.racks->tagChips().empty());
+    CHECK(f.racks->browser()->tagChips().empty());
     // Searchable, by name or description.
     auto* search = dynamic_cast<ui::TextField*>(f.r().find("rack.browser.search"));
     REQUIRE(search);
@@ -2079,7 +2079,7 @@ TEST_CASE("rack window: patches have a view of their own, searchable, with a car
     f.r().focus(search);
     f.r().text("subtractive");
     f.frame();
-    shows = f.racks->browserShows();
+    shows = f.racks->browser()->shown();
     REQUIRE_FALSE(shows.empty());
     CHECK(shows.front() == "preset:Ink Wash");  // description first
     // Both use the VCO, which carries the subtractive tag.
@@ -2087,7 +2087,7 @@ TEST_CASE("rack window: patches have a view of their own, searchable, with a car
     CHECK(std::find(shows.begin(), shows.end(), "preset:Tar Bass") != shows.end());
     CHECK(std::find(shows.begin(), shows.end(), "preset:Tin Parade") == shows.end());
     // A hovered row shows its whole description beside the browser.
-    const auto row = f.racks->browserRowAt("preset:Ink Wash");
+    const auto row = f.racks->browser()->rowAt("preset:Ink Wash");
     REQUIRE(row);
     f.pointer(ui::PointerEvent::Type::Move, *row, 0);
     f.frame();
@@ -2106,13 +2106,13 @@ TEST_CASE("rack window: patches have a view of their own, searchable, with a car
     f.frame();
     CHECK(search->placeholder() == "Search modules");
     CHECK(search->text().empty());
-    CHECK(f.racks->browserShows().size() > 40);
+    CHECK(f.racks->browser()->shown().size() > 40);
     // A module type carried out of the browser: the move cursor over the
     // list it came from and over the space, "not allowed" where nothing
     // takes it; let go over the list it adds nothing and the pointer is the
     // nodes' again.
     const auto modules = f.app->head().modules.size();
-    const auto type = f.racks->browserRowAt(f.racks->browserShows()[0]);
+    const auto type = f.racks->browser()->rowAt(f.racks->browser()->shown()[0]);
     REQUIRE(type);
     f.pointer(ui::PointerEvent::Type::Move, *type, 0);
     f.pointer(ui::PointerEvent::Type::Down, *type);
@@ -2373,13 +2373,13 @@ TEST_CASE("rack window: an empty rack invites a start, and a patch lands in it w
     REQUIRE(link);
     f.click(*link, 1);
     f.frame();
-    CHECK(f.racks->patchesShown());
+    CHECK(f.racks->browser()->patches());
     // A double-click loads one: the rack's Out is its Out (nothing replaced),
     // moved into the patch's own layout, all in view, one undo step.
     // Find it via the focused search independent of the number of presets.
     f.r().text("Ink Wash");
     f.frame();
-    const auto row = f.racks->browserRowAt("preset:Ink Wash");
+    const auto row = f.racks->browser()->rowAt("preset:Ink Wash");
     REQUIRE(row);
     f.click(*row, 1);
     f.pointer(ui::PointerEvent::Type::Down, *row, 1, 0, 2);
@@ -2421,7 +2421,7 @@ TEST_CASE("rack window: an empty rack invites a start, and a patch lands in it w
     REQUIRE(add);
     f.click(*add, 1);
     f.frame();
-    CHECK_FALSE(f.racks->patchesShown());
+    CHECK_FALSE(f.racks->browser()->patches());
 }
 
 TEST_CASE("rack window: a cable glows with its source's signal, even from out of view") {

@@ -29,7 +29,7 @@
 namespace supple::ui {
 class Label;
 class Button;
-class TextField;
+class TextArea;
 }  // namespace supple::ui
 
 namespace supple::gui {
@@ -38,7 +38,7 @@ class RackTabs;
 class RackBrowser;
 class PluginBrowser;
 
-class RackWindow {
+class RackWindow final : private RackSpace::Host {
   public:
     RackWindow(FloatingPanel& panel, AppActions& actions, cmd::Dispatcher& dispatcher,
                engine::EngineApp& app, const views::Selection& selection);
@@ -80,75 +80,20 @@ class RackWindow {
     json::Value saveLayout() const;
     void loadLayout(const json::Value& layout);
 
-    // Tests.
+    // Tests; the space and the browser are null while the window is closed.
     RackSpace* space() const { return space_; }
     RackBrowser* browser() const { return browser_; }
     std::string status() const;
-    // The browser's tag chips as shown, where one is, and the types it lists.
-    std::vector<std::string> tagChips() const;
-    std::optional<ui::Point> tagChipAt(const std::string& label) const;
-    std::vector<std::string> browserShows() const;
+    // `type`: a module type, or "preset:<name>".
     Status addModule(const std::string& type, std::optional<ui::Point> at = std::nullopt);
     // The browser (shown if hidden) on its Patches view, or its Modules
     // view, with the search focused.
     void showPatches(bool patches);
-    bool patchesShown() const;
-    // Tests: the browser's Modules or Patches switch, and a row it shows.
-    std::optional<ui::Point> browserViewAt(bool patches) const;
-    std::optional<ui::Point> browserRowAt(const std::string& id) const;
     // Tests: a capture job is under way.
     bool capturing() const { return capture_.has_value(); }
     // The plugin modules' disabled and failed marks (tests set its reports).
     FxAttention& attention() { return attention_; }
 
-  private:
-    Status reload();
-    void show(std::optional<model::Id> rack);
-    void refreshTabs();
-    void watch(bool on);
-    Result<json::Value> exec(const std::string& command, json::Value args,
-                             const std::string& gesture = {});
-    void report(const Error& e);
-    void noteRemoved(const model::Session& before, std::string_view command,
-                     const json::Value& result);
-    // The space's hooks.
-    void move(const std::vector<RackSpace::Move>& moves);
-    void param(model::Id module, int index, double value, ui::Gesture g);
-    // `amount`: a parameter cable's (else the command's default).
-    void connect(const model::CableEnd& from, const model::CableEnd& to,
-                 std::optional<model::Id> replace, std::optional<double> amount = std::nullopt);
-    // A cable dropped on a plugin module: its plug-in's modulatable
-    // parameters in a searchable list; choosing one makes the cable.
-    void pickParam(const model::CableEnd& from, model::Id module, std::optional<model::Id> replace,
-                   ui::Point at);
-    // A cable's right-click: what it reaches, its amount, remove.
-    void cableMenu(model::Id cable, ui::Point at);
-    // A plug-in's parameters (asked once per fx and plug-in, shared).
-    const racks::PluginParams& paramsOf(model::Id fx) { return pluginParams_.of(fx); }
-    // A search list of what can be added, at the pointer (`text` typed so
-    // far); the choice lands at `space`, and takes `from`'s cable if given.
-    void quickAdd(ui::Point at, ui::Point space, const std::string& text,
-                  std::optional<model::CableEnd> from, bool fromOutput);
-    // Adds `type` at `space` (its top centred there) and plugs `from` into its
-    // first port of the same signal (else its first): one undo step.
-    Status addWired(const std::string& type, ui::Point space, std::optional<model::CableEnd> from,
-                    bool fromOutput);
-    // Copies the selection to the engine's module clipboard (module.copy):
-    // its modules as they are now, plug-in state and learn included, and
-    // the cables among them. False when nothing was copied.
-    bool copySelected();
-    void duplicateSelected();
-    void moduleMenu(model::Id module, ui::Point at);
-    void spaceMenu(ui::Point at, ui::Point space);
-    void paramMenu(model::Id module, int index, ui::Point at);
-    void tabMenu(model::Id rack, ui::Point at);
-    // MIDI learn for a knob: the learn dialog listens, then module.learn.set.
-    void learn(model::Id module, int index);
-    // Rack presets (rack.preset.*): listed in the browser after the types.
-    void readPresets();
-    void presetsSaved();
-
-  public:
     // Pastes the module clipboard into this rack with `space` its top-left
     // (rack.paste: one undo step), in any rack, after a cut or a copy.
     Status paste(ui::Point space);
@@ -159,23 +104,102 @@ class RackWindow {
     Status loadPreset(const std::string& name, std::optional<ui::Point> at = std::nullopt);
     // Asks a name and saves the rack, or `modules` of it, as a preset.
     void savePreset(std::optional<std::vector<model::Id>> modules);
-
-  private:
-    void rename(model::Id module);
-
-  public:
     // A type's source in a code view: a library module's saves and compiles
     // (module.write); a stock one offers an editable copy (module.fork).
     void showSource(const std::string& type);
 
   private:
-    void renameRack(model::Id rack);
+    void compile(const std::string& name, ui::TextArea& code, ui::Label& note);
+    void fork(const std::string& type, const std::string& title);
+
+    // --- the window
+    void addHeader(ui::Node& content);
+    void addBrowser(ui::Node& body);
+    void addStatusBar(ui::Node& content);
+    void showBrowser(bool on);
+    void show(std::optional<model::Id> rack);
+    void reload();   // while open
+    void refresh();  // reload even when the session's version stands
+    RackScene makeScene();
+    void refreshTabs();
+    bool readTelemetry(std::chrono::steady_clock::time_point now);
+    const RackScene::Module* moduleShown(model::Id module) const;
     // The rack shown holds only its own Outs and Ins.
     bool rackEmpty() const;
-    void deleteSelected();
+
+    // --- what an edit comes to, in the status bar
+    Result<json::Value> exec(const std::string& command, json::Value args,
+                             const std::string& step = {});
+    void report(const Error& e);
+    void say(std::string text);  // shown until the project changes
+    void noteRemoved(const model::Session& before, std::string_view command,
+                     const json::Value& result);
+
+    // --- the space's gestures (RackSpace::Host)
+    void moveModules(const std::vector<RackSpace::Move>& moves) override;
+    void setParams(model::Id module, const std::vector<ModuleFace::Edit>& edits,
+                   const std::string& step) override;
+    void setAmount(model::Id cable, double amount, const std::string& step) override;
+    void connect(const model::CableEnd& from, const model::CableEnd& to,
+                 std::optional<model::Id> replace) override;
+    void disconnect(model::Id cable) override;
+    void pickParam(const model::CableEnd& from, model::Id module, std::optional<model::Id> replace,
+                   ui::Point at) override;
+    void quickAdd(ui::Point at, ui::Point space, const std::string& text,
+                  std::optional<RackSpace::LooseEnd> cable) override;
+    void openModule(model::Id module) override;
+    void moduleMenu(model::Id module, ui::Point at) override;
+    void paramMenu(model::Id module, int index, ui::Point at) override;
+    void cableMenu(model::Id cable, ui::Point at) override;
+    void spaceMenu(ui::Point at, ui::Point space) override;
+    void copySelected() override;
+    void cutSelected() override;
+    void duplicateSelected() override;
+    void deleteSelected() override;
+    void pasteAt(ui::Point space) override;
+    void selectionChanged() override;
+    void viewChanged(const RackSpace::View& view) override;
+    void spaceTapped() override;
+    void start(bool patch) override { showPatches(patch); }
+
+    // --- edits
+    Status addTo(json::Value args, std::optional<ui::Point> at, float halfWidth);
+    // Adds `type` at `space` and plugs `cable` into its first port of the same
+    // signal (else its first): one undo step.
+    Status addWired(const std::string& type, ui::Point space,
+                    const std::optional<RackSpace::LooseEnd>& cable);
+    void showMade(const json::Value& result);
+    // `amount`: a parameter cable's (else the command's default).
+    void addCable(const model::CableEnd& from, const model::CableEnd& to,
+                  std::optional<model::Id> replace, std::optional<double> amount);
+    // Copies the selection to the engine's module clipboard (module.copy):
+    // its modules as they are now, plug-in state and learn included, and
+    // the cables among them. False when nothing was copied.
+    bool copy();
     // rack.arrange: the selection when it holds several modules, else the
     // whole rack; then shows what moved.
     void tidyUp();
+    void rename(model::Id module);
+    void renameRack(model::Id rack);
+    void setModule(model::Id module, const char* field, json::Value value);
+    void bypass(const std::set<model::Id>& modules, bool on);
+    void askAmount(model::Id cable, const std::string& shown, double scale, ui::Point at);
+    void addPluginItems(std::vector<ui::MenuItem>& items, model::Id module,
+                        const model::RackModule& m, bool one);
+    void presetsMenu(model::Id module, ui::Point at);  // the type's factory patches
+    void tabMenu(model::Id rack, ui::Point at);
+    // MIDI learn for a knob: the learn dialog listens, then module.learn.set.
+    void learn(model::Id module, int index);
+    // Rack presets (rack.preset.*): listed in the browser after the types.
+    void readPresets();
+    void presetsSaved();
+    // A Notes module's live MIDI input (`device`: None, Any or a device from
+    // engine.inputs) and the track whose MIDI it plays (`source`: Home or a
+    // channel), each `module.set`, null for the default (rack.md §2.2).
+    void notesInputMenu(model::Id module, ui::Point at);
+    void notesSourceMenu(model::Id module, ui::Point at);
+
+    // --- captures
     // rack.capture: the notes `module`'s first pitch and gate outputs play
     // (its velocity output too, when it has one) for `bars` from the
     // playhead's bar, as a MIDI item on `track` there. One undo step. It
@@ -196,19 +220,17 @@ class RackWindow {
     // when the take's state no longer hashes to `stateHash` (the listing's).
     void refreshLink(const std::string& take, const std::string& stateHash,
                      std::optional<model::Id> track);
-    // A Notes module's live MIDI input (`device`: None, Any or a device from
-    // engine.inputs) and the track whose MIDI it plays (`source`: Home or a
-    // channel), each `module.set`, null for the default (rack.md §2.2).
-    void notesInputMenu(model::Id module, ui::Point at);
-    void notesSourceMenu(model::Id module, ui::Point at);
+    void followJob(const json::Value& started, std::optional<model::Id> track, bool refresh);
     // Follows the capture job (job.get); true when what is shown changed.
     bool pollCapture();
+    void captureEnded(const json::Value& job, std::optional<model::Id> track, bool refresh);
     void stopCapture();  // job.cancel
     void showCapture();  // the Stop button and the status line
     // Stopped, with a module in the rack that follows the song: a Transport
     // module, or a type tagged sequencer or clock (they play the song's beats
     // with nothing in their clock input). The status bar says to press play.
     bool waitsForPlay() const;
+
     ui::Root& root() const { return panel_.root(); }
 
     FloatingPanel& panel_;
@@ -223,21 +245,18 @@ class RackWindow {
     std::optional<model::Id> rack_;
     std::map<model::Id, RackSpace::View> views_;
     bool browserVisible_ = true;
-    int gesture_ = 0;
     std::optional<std::chrono::steady_clock::time_point> nextTelemetry_;
     ui::EdgeScrollClock edgeClock_;  // the time tick steps the edge scroll by
     racks::Watchers watchers_;       // the modules in view (telemetry)
     RackSpace* space_ = nullptr;
     RackTabs* tabs_ = nullptr;
     RackBrowser* browser_ = nullptr;
-    ui::Node* browserColumn_ = nullptr;
     ui::Label* status_ = nullptr;
     std::unique_ptr<PluginBrowser> plugins_;  // picks a plugin module's plug-in
     ui::Button* zoom_ = nullptr;
-    ui::Button* browserToggle_ = nullptr;
     std::string error_;
-    // A result to show in the status bar (a capture's) while the project
-    // stays at the version it was set at.
+    // A result to show in the status bar while the project stays at the
+    // version it was set at.
     std::string notice_;
     std::uint64_t noticeVersion_ = 0;
     // The capture job under way (rack.capture async): polled from tick(),
@@ -254,7 +273,7 @@ class RackWindow {
     json::Value presets_ = json::Value::object();  // rack.preset.list's
     bool presetsRead_ = false;
     bool browserStale_ = false;  // the catalogue or the presets changed since it was filled
-    racks::PluginParamCache pluginParams_;  // paramsOf's, shared with other views
+    racks::PluginParamCache pluginParams_;  // asked once per fx and plug-in
 };
 
 }  // namespace supple::gui

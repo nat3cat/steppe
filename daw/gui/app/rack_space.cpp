@@ -17,7 +17,7 @@ namespace supple::gui {
 
 using namespace rack_space_detail;
 
-RackSpace::RackSpace(Hooks hooks) : Node("rack.space", ui::Role::Custom), hooks_(std::move(hooks)) {
+RackSpace::RackSpace(Host& host) : Node("rack.space", ui::Role::Custom), host_(host) {
     interactive = true;
     focusable = true;
     clipsChildren = true;
@@ -65,7 +65,7 @@ void RackSpace::setView(View v) {
     if (v == view_) return;
     view_ = v;
     invalidate();
-    if (hooks_.viewChanged) hooks_.viewChanged(view_);
+    host_.viewChanged(view_);
     if (!inHand<MoveModules>() && !inHand<Marquee>() && !inHand<DrawCable>()) return;
     // The pointer is over another place now: for what is in hand that is a move.
     drag_->moved = true;
@@ -157,7 +157,7 @@ void RackSpace::select(std::set<model::Id> ids) {
     if (ids == selection_) return;
     selection_ = std::move(ids);
     invalidate();
-    if (hooks_.selectionChanged) hooks_.selectionChanged(selection_);
+    host_.selectionChanged();
 }
 
 void RackSpace::setEmptyText(std::string text) {
@@ -403,8 +403,8 @@ ModuleFace* RackSpace::faceOf(const RackScene::Module& m) const {
     return face.get();
 }
 
-std::string RackSpace::nextDisplayGesture(model::Id module) {
-    return "rack.display:" + module.str() + ":" + std::to_string(++displayGesture_);
+std::string RackSpace::nextStep(const char* what, model::Id id) {
+    return std::string("rack.") + what + ":" + id.str() + ":" + std::to_string(++steps_);
 }
 
 void RackSpace::tellDisplay(model::Id id, const DisplayEvent& event) {
@@ -429,7 +429,7 @@ void RackSpace::tellDisplay(model::Id id, const DisplayEvent& event) {
         if (e.param >= 0 && static_cast<std::size_t>(e.param) < m->values.size())
             m->values[static_cast<std::size_t>(e.param)] = e.value;
     invalidate();  // the display redraws after every call
-    if (!edits.empty() && hooks_.displayEdit) hooks_.displayEdit(id, edits, event.gesture);
+    if (!edits.empty()) host_.setParams(id, edits, event.step);
 }
 
 void RackSpace::leaveDisplay() {
@@ -520,14 +520,14 @@ void RackSpace::wheel(const ui::PointerEvent& e) {
             const auto now = std::chrono::steady_clock::now();
             if (wheelModule_ != id || now - wheelAt_ > std::chrono::milliseconds(400)) {
                 wheelModule_ = id;
-                wheelGesture_ = nextDisplayGesture(id);
+                wheelStep_ = nextStep("display", id);
             }
             wheelAt_ = now;
             tellDisplay(id, {.action = script::PointerAction::Wheel,
                              .at = e.pos,
                              .wheel = D(e.wheelY),
                              .mods = e.mods,
-                             .gesture = wheelGesture_});
+                             .step = wheelStep_});
             return;
         }
     // The wheel scrolls up and down (a sideways wheel across), Shift+wheel
@@ -575,8 +575,7 @@ void RackSpace::hold(const ui::PointerEvent& e, decltype(Drag::what) what) {
 
 void RackSpace::press(const ui::PointerEvent& e) {
     if (e.button == 1 && !spaceHeld_)
-        if (const auto link = startLinkAt(e.pos); link && hooks_.start)
-            return hooks_.start(*link == 1);
+        if (const auto link = startLinkAt(e.pos); link) return host_.start(*link == 1);
     if (root()) root()->focus(this);
     pointer_ = e.pos;
     endDrag(false);  // one whose release was lost: what was in hand goes back
@@ -593,27 +592,26 @@ void RackSpace::press(const ui::PointerEvent& e) {
 
 void RackSpace::openMenuAt(const Hit& h, ui::Point at) {
     const auto cable = h.kind == Hit::Kind::None ? cableNear(toSpace(at)) : std::nullopt;
-    if (h.kind == Hit::Kind::Control && hooks_.paramMenu) {
+    if (h.kind == Hit::Kind::Control) {
         const auto& m = scene_.modules[h.module];
-        hooks_.paramMenu(m.id, m.face.items[h.item].index, at);
-    } else if (h.kind == Hit::Kind::Socket && h.cable && hooks_.cableMenu) {
-        hooks_.cableMenu(*h.cable, at);
-    } else if (cable && hooks_.cableMenu) {
-        hooks_.cableMenu(scene_.cables[*cable].id, at);
+        host_.paramMenu(m.id, m.face.items[h.item].index, at);
+    } else if (h.kind == Hit::Kind::Socket && h.cable) {
+        host_.cableMenu(*h.cable, at);
+    } else if (cable) {
+        host_.cableMenu(scene_.cables[*cable].id, at);
     } else if (h.kind != Hit::Kind::None) {
         const model::Id id = scene_.modules[h.module].id;
         if (!selection_.contains(id)) select({id});
-        if (hooks_.moduleMenu) hooks_.moduleMenu(id, at);
-    } else if (hooks_.spaceMenu) {
-        hooks_.spaceMenu(at, toSpace(at));
+        host_.moduleMenu(id, at);
+    } else {
+        host_.spaceMenu(at, toSpace(at));
     }
 }
 
 void RackSpace::pressOn(const Hit& h, const ui::PointerEvent& e) {
     const bool adds = e.mods & (ui::kCtrl | ui::kShift);
     if (h.kind == Hit::Kind::None) {
-        if (e.clicks >= 2 && !adds && hooks_.quickAdd)
-            return hooks_.quickAdd(e.pos, toSpace(e.pos), {}, std::nullopt, true);
+        if (e.clicks >= 2 && !adds) return host_.quickAdd(e.pos, toSpace(e.pos), {}, std::nullopt);
         if (!adds) select({});
         return hold(e, Marquee{selection_});
     }
@@ -638,21 +636,22 @@ void RackSpace::pressOn(const Hit& h, const ui::PointerEvent& e) {
             pressControl(h, e);
             break;
         case Hit::Kind::Display:
-            hold(e, PlayDisplay{m.id, nextDisplayGesture(m.id)});
+            hold(e, PlayDisplay{m.id, nextStep("display", m.id)});
             displayHot_ = m.id;
             displayLast_ = e.pos;
             tellDisplay(m.id, {.action = script::PointerAction::Press,
                                .at = e.pos,
                                .doubleClick = e.clicks >= 2,
                                .mods = e.mods,
-                               .gesture = inHand<PlayDisplay>()->gesture});
+                               .step = inHand<PlayDisplay>()->step});
             break;
         case Hit::Kind::Socket:
         case Hit::Kind::Ring: {
             const auto* k = h.cable ? scene_.cable(*h.cable) : nullptr;
             if (!k) break;
-            hold(e, SetAmount{{k->amount, k->amount}, k->id, h.kind == Hit::Kind::Socket});
-            if (hooks_.amount) hooks_.amount(k->id, k->amount, ui::Gesture::Begin);
+            hold(e, SetAmount{{k->amount, k->amount, nextStep("amount", k->id)},
+                              k->id,
+                              h.kind == Hit::Kind::Socket});
             break;
         }
         case Hit::Kind::Jack: {
@@ -679,15 +678,14 @@ void RackSpace::pressControl(const Hit& h, const ui::PointerEvent& e) {
     auto set = [&](double value) {
         if (static_cast<std::size_t>(item.index) < m.values.size())
             m.values[static_cast<std::size_t>(item.index)] = value;
-        if (hooks_.param) hooks_.param(m.id, item.index, value, ui::Gesture::Set);
+        host_.setParams(m.id, {{item.index, value}}, {});
     };
     if (item.kind == Kind::Toggle) return set(v >= 0.5 ? 0.0 : 1.0);
     if (e.clicks >= 2) return set(p->def);
     if (item.kind == Kind::Choice) return set(v + 1 > p->max ? p->min : v + 1);  // round
     if (item.kind == Kind::Readout) return;
     const double position = rack::knobPosition(*p, v);
-    hold(e, TurnControl{{position, position}, m.id, h.item});
-    if (hooks_.param) hooks_.param(m.id, item.index, v, ui::Gesture::Begin);
+    hold(e, TurnControl{{position, position, nextStep("param", m.id)}, m.id, h.item});
 }
 
 void RackSpace::moveDrag(ui::Point to, unsigned mods) {
@@ -720,7 +718,7 @@ void RackSpace::moveDrag(ui::Point to, unsigned mods) {
                                       .at = to,
                                       .moved = {to.x - from.x, to.y - from.y},
                                       .mods = mods,
-                                      .gesture = display->gesture});
+                                      .step = display->step});
     }
     noteDragEdge();
 }
@@ -749,7 +747,7 @@ void RackSpace::turnControl(TurnControl& turn, ui::Point from, unsigned mods) {
     const auto i = static_cast<std::size_t>(item.index);
     if (i >= m->values.size() || m->values[i] == value) return;
     m->values[i] = value;
-    if (hooks_.param) hooks_.param(m->id, item.index, value, ui::Gesture::Move);
+    host_.setParams(m->id, {{item.index, value}}, turn.step);
 }
 
 void RackSpace::turnAmount(SetAmount& turn, ui::Point from, unsigned mods) {
@@ -760,7 +758,7 @@ void RackSpace::turnAmount(SetAmount& turn, ui::Point from, unsigned mods) {
     turn.now = turn.held + D(drag_->start.y - drag_->last.y) / scale;
     if (turn.fraction) turn.now = std::clamp(turn.now, -1.0, 1.0);
     if (auto* k = scene_.cable(turn.cable)) k->amount = turn.now;
-    if (hooks_.amount) hooks_.amount(turn.cable, turn.now, ui::Gesture::Move);
+    host_.setAmount(turn.cable, turn.now, turn.step);
 }
 
 // A drag of what is still there carries on into a new scene: modules in hand
@@ -809,19 +807,12 @@ void RackSpace::endDrag(bool commit) {
                 moves.push_back({id, m->x, m->y});
             }
         }
-        if (!moves.empty() && hooks_.move) hooks_.move(moves);
-    } else if (const auto* turn = std::get_if<TurnControl>(&d.what)) {
-        const auto* m = scene_.module(turn->module);
-        if (!m || turn->item >= m->face.items.size() || !hooks_.param) return;
-        const int index = m->face.items[turn->item].index;
-        hooks_.param(m->id, index, m->value(index), ui::Gesture::End);
-    } else if (const auto* amount = std::get_if<SetAmount>(&d.what)) {
-        if (hooks_.amount) hooks_.amount(amount->cable, amount->now, ui::Gesture::End);
+        if (!moves.empty()) host_.moveModules(moves);
     } else if (const auto* display = std::get_if<PlayDisplay>(&d.what)) {
         tellDisplay(display->module, {.action = script::PointerAction::Release,
                                       .at = d.last,
                                       .mods = d.mods,
-                                      .gesture = display->gesture});
+                                      .step = display->step});
     } else if (const auto* cable = std::get_if<DrawCable>(&d.what)) {
         if (commit && d.moved) dropCable(*cable, d.last);
     }
@@ -830,7 +821,7 @@ void RackSpace::endDrag(bool commit) {
 // A click on a plugin module opens its editor.
 void RackSpace::clickModule(model::Id module, unsigned mods) {
     const auto* m = scene_.module(module);
-    if (m && m->plugin && !(mods & (ui::kCtrl | ui::kShift)) && hooks_.open) hooks_.open(module);
+    if (m && m->plugin && !(mods & (ui::kCtrl | ui::kShift))) host_.openModule(module);
 }
 
 void RackSpace::dropCable(const DrawCable& cable, ui::Point at) {
@@ -847,8 +838,7 @@ void RackSpace::dropCable(const DrawCable& cable, ui::Point at) {
         case Hit::Kind::Display:
             // On a plugin module's body: which of its plug-in's parameters.
             if (cable.fromOutput && m->plugin) {
-                if (hooks_.pickParam) hooks_.pickParam(cable.from, m->id, cable.replace, at);
-                return;
+                return host_.pickParam(cable.from, m->id, cable.replace, at);
             }
             break;
         case Hit::Kind::Jack:
@@ -864,16 +854,15 @@ void RackSpace::dropCable(const DrawCable& cable, ui::Point at) {
         }
     }
     if (target && !target->key.empty()) {
-        if (!hooks_.connect) return;
         if (cable.fromOutput)
-            hooks_.connect(cable.from, *target, cable.replace);
+            host_.connect(cable.from, *target, cable.replace);
         else
-            hooks_.connect(*target, cable.from, std::nullopt);
+            host_.connect(*target, cable.from, std::nullopt);
     } else if (cable.replace) {
-        if (hooks_.disconnect) hooks_.disconnect(*cable.replace);  // pulled out and let go
-    } else if (!m && hooks_.quickAdd) {
+        host_.disconnect(*cable.replace);  // pulled out and let go
+    } else if (!m) {
         // A new cable let go on nothing: a module for it to plug into.
-        hooks_.quickAdd(at, toSpace(at), {}, cable.from, cable.fromOutput);
+        host_.quickAdd(at, toSpace(at), {}, LooseEnd{cable.from, cable.fromOutput});
     }
 }
 
@@ -894,19 +883,25 @@ bool RackSpace::onKey(const ui::KeyEvent& e) {
     // window's unhandled keys never delete the arrange view's selection.
     if (((e.key == SDLK_DELETE || e.key == SDLK_BACKSPACE) && !e.mods) ||
         (e.key == SDLK_C && e.mods == ui::kAlt)) {
-        if (!selection_.empty() && hooks_.deleteSelected) hooks_.deleteSelected();
+        if (!selection_.empty()) host_.deleteSelected();
         return true;
     }
     if (e.mods & ui::kCtrl) {
-        const auto run = [](const std::function<void()>& f) {
-            if (f) f();
+        if (e.key == SDLK_V) {
+            host_.pasteAt(pastePoint());
             return true;
-        };
-        if (e.key == SDLK_C && !selection_.empty()) return run(hooks_.copy);
-        if (e.key == SDLK_X && !selection_.empty()) return run(hooks_.cut);
-        if (e.key == SDLK_D && !selection_.empty()) return run(hooks_.duplicate);
-        if (e.key == SDLK_V && hooks_.paste) {
-            hooks_.paste(pastePoint());
+        }
+        const bool some = !selection_.empty();
+        if (some && e.key == SDLK_C) {
+            host_.copySelected();
+            return true;
+        }
+        if (some && e.key == SDLK_X) {
+            host_.cutSelected();
+            return true;
+        }
+        if (some && e.key == SDLK_D) {
+            host_.duplicateSelected();
             return true;
         }
     }
@@ -955,15 +950,15 @@ void RackSpace::nudge(double dx, double dy) {
             moves.push_back({m.id, m.x, m.y});
         }
     invalidate();
-    if (!moves.empty() && hooks_.move) hooks_.move(moves);
+    if (!moves.empty()) host_.moveModules(moves);
 }
 
 // Typing a letter or digit into the space adds a module there by name.
 bool RackSpace::onText(std::string_view text) {
-    if (text.empty() || drag_ || !hooks_.quickAdd) return false;
+    if (text.empty() || drag_) return false;
     if (!std::isalnum(static_cast<unsigned char>(text.front()))) return false;
     const ui::Point at = pointerOrMiddle();
-    hooks_.quickAdd(at, toSpace(at), std::string(text), std::nullopt, true);
+    host_.quickAdd(at, toSpace(at), std::string(text), std::nullopt);
     return true;
 }
 
@@ -972,7 +967,7 @@ bool RackSpace::coalescesDrag() const { return drag_.has_value(); }
 bool RackSpace::onKeyUp(const ui::KeyEvent& e) {
     if (e.key != SDLK_SPACE || !spaceHeld_) return false;
     spaceHeld_ = false;
-    if (!spaceUsed_ && !inHand<Pan>() && hooks_.spaceTap) hooks_.spaceTap();
+    if (!spaceUsed_ && !inHand<Pan>()) host_.spaceTapped();
     return true;
 }
 

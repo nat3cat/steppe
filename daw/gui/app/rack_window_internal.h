@@ -4,6 +4,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <optional>
 #include <set>
@@ -35,6 +36,12 @@ inline std::set<model::Id> idsIn(const json::Value& result, const char* key) {
     for (const auto& x : json::items(result, key))
         if (auto id = x.isString() ? model::Id::parse(x.asString()) : std::nullopt) out.insert(*id);
     return out;
+}
+
+// Where a command puts something in the rack: whole units.
+inline void place(json::Value& args, ui::Point at) {
+    args["x"] = std::round(static_cast<double>(at.x));
+    args["y"] = std::round(static_cast<double>(at.y));
 }
 
 json::Value listOf(const auto& ids) {
