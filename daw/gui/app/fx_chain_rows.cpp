@@ -12,8 +12,8 @@
 
 namespace supple::gui::fx_detail {
 
-Row::Row(std::string id, std::function<void(unsigned mods, int clicks)> onSelect)
-    : Node(std::move(id)), onSelect_(std::move(onSelect)) {
+Row::Row(std::string id, model::Id effect, std::function<void(unsigned mods, int clicks)> onSelect)
+    : Node(std::move(id)), fx(effect), onSelect_(std::move(onSelect)) {
     interactive = true;
     focusable = true;
     layout.dir = ui::Layout::Dir::Column;
@@ -63,7 +63,7 @@ bool Row::onPointer(const ui::PointerEvent& e) {
         if (!moving_ && root()) root()->focus(this);  // Escape cancels
         moving_ = true;
         auto callback = onDrag;
-        callback(Phase::Move, e.pos);
+        callback(ui::DragPhase::Move, e.pos);
         return true;
     }
     if (e.type == T::Up && e.button == 1) {
@@ -71,7 +71,7 @@ bool Row::onPointer(const ui::PointerEvent& e) {
         pressAt_.reset();
         if (was && onDrag) {
             auto callback = onDrag;
-            callback(Phase::Drop, e.pos);  // rebuilds the rows: nothing after
+            callback(ui::DragPhase::End, e.pos);  // rebuilds the rows: nothing after
         }
         return true;
     }
@@ -136,10 +136,10 @@ bool EmptyInputSpace::onPointer(const ui::PointerEvent& e) {
     return false;
 }
 
-ui::Node& line(ui::Node& row, const std::string& id) {
+ui::Node& line(ui::Node& row, const std::string& id, float height) {
     auto& n = row.emplace<ui::Node>(id);
     n.layout.dir = ui::Layout::Dir::Row;
-    n.layout.height = ui::SizeRule::fixed(26);
+    n.layout.height = ui::SizeRule::fixed(height);
     n.layout.gap = 6;
     n.layout.align = ui::Layout::Align::Center;
     return n;

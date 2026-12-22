@@ -15,6 +15,7 @@
 #include "app_actions.h"
 #include "fx_chain_rows.h"
 #include "fx_preset_menus.h"
+#include "supple/json/get.h"
 #include "supple/ui/controls.h"
 #include "supple/ui/list.h"
 #include "supple/ui/popup.h"
@@ -60,10 +61,8 @@ FxWindow::FxWindow(engine::EngineApp& app, cmd::Dispatcher& dispatcher, ui::Root
       followed_(app.head().fx) {}
 
 bool FxWindow::shows(model::Id fx) const {
-    if (!page_) return false;
-    for (const auto& list : {chain(), take_ ? std::vector<model::Id>{} : inputChain()})
-        if (std::find(list.begin(), list.end(), fx) != list.end()) return true;
-    return false;
+    const auto rows = rowOrder();
+    return page_ && std::ranges::find(rows, fx) != rows.end();
 }
 
 bool FxWindow::hasFocus() const { return page_ && panel_.hasFocus(); }
@@ -77,84 +76,13 @@ std::unique_ptr<ui::Node> FxWindow::buildPage() {
     page->layout.width = ui::SizeRule::fraction();
     page->layout.height = ui::SizeRule::fraction();
     page->layout.gap = 4;
-
-    auto& header = page->emplace<ui::PanelBar>("fx.header", 48);
-    header.layout.gap = 5;
-    // The shown track: the arrows step through the strips in mixer order, the
-    // title opens a menu of them all.
-    header.emplace<ui::Button>("fx.track.prev", "Previous track", [this] { stepTrack(-1); })
-        .symbol(ui::Icon::Previous);
-    header.emplace<ui::Button>("fx.track.next", "Next track", [this] { stepTrack(1); })
-        .symbol(ui::Icon::Next);
-    title_ = &header.emplace<TrackButton>("fx.title", "FX", [this] { trackMenu(); });
-    title_->layout.width = ui::SizeRule::fraction();
-    presetChainButton_ = &header.emplace<ui::Button>(
-        "fx.chain.target", "Main chain", [this] { choosePresetChain(presetChain_ != "input"); });
-    header
-        .emplace<ui::Button>("fx.chain.save", "Save chain…",
-                             [this] {
-                                 if (take_) return setStatus("Chain presets are for track chains");
-                                 if (savePrompt_ && savePrompt_->visible) return hideSavePrompt();
-                                 promptSaveChain();
-                             })
-        .icon = ui::Icon::Save;
-    header
-        .emplace<LoadChainButton>([this](bool replace) {
-            if (take_) return setStatus("Chain presets are for track chains");
-            loadChainMenu(replace);
-        })
-        .icon = ui::Icon::Folder;
-    header.emplace<ui::Button>("fx.close", "Close", [this] { close(); }).symbol(ui::Icon::Close);
-
-    auto prompt = [&](std::string id, std::string title, ui::Node*& bar, ui::TextField*& name,
-                      std::function<void()> save, std::function<void()> dismiss) {
-        auto& line = page->emplace<ui::PanelBar>(id + ".prompt", 46);
-        line.layout.padding = ui::Insets::xy(14, 6);
-        line.visible = false;
-        bar = &line;
-        line.showFrom(line.emplace<ui::Heading>(id + ".label", ui::Icon::Save, title), 460);
-        name = &line.emplace<ui::TextField>(id + ".name", "", title + " name");
-        name->layout.width = ui::SizeRule::fraction();
-        name->layout.height = ui::SizeRule::fixed(32);
-        name->onSubmit = [save](const std::string&) { save(); };
-        name->onCancel = dismiss;
-        auto& accept = line.emplace<ui::Button>(id + ".commit", "Save", std::move(save));
-        accept.primary = true;
-        accept.icon = ui::Icon::Check;
-        line.emplace<ui::Button>(id + ".cancel", "Cancel", std::move(dismiss))
-            .symbol(ui::Icon::Close);
-    };
-    prompt(
-        "fx.chain", "Chain preset", savePrompt_, saveName_, [this] { saveChain(); },
-        [this] { hideSavePrompt(); });
-    prompt(
-        "fx.preset", "Preset", presetPrompt_, presetName_, [this] { savePreset(); },
-        [this] { hidePresetPrompt(); });
-
-    tabsRow_ = &page->emplace<ui::Node>("fx.tabs");
-    tabsRow_->layout.dir = ui::Layout::Dir::Row;
-    tabsRow_->layout.height = ui::SizeRule::fixed(38);
-    tabsRow_->layout.padding = ui::Insets::xy(14, 3);
-    tabsRow_->layout.gap = 6;
-    tabsRow_->layout.align = ui::Layout::Align::Center;
-    tabsRow_->emplace<ui::TabButton>(
-        "fx.tab.chain", ui::Icon::Routing, "Chain", [this] { showChainTab(); },
-        [this] { return tab_ == Tab::Chain; });
-    tabsRow_->emplace<ui::TabButton>(
-        "fx.tab.params", ui::Icon::Mixer, "Parameters", [this] { showParamsTab(); },
-        [this] { return tab_ == Tab::Params; });
-    status_ = &tabsRow_->emplace<ui::Label>("fx.status", "", ui::Font::Ui, "caption", "ink-quiet");
-    status_->layout.width = ui::SizeRule::fraction();
-    // What "FX: last touched parameter (MIDI CC)" moves (ADR-0027).
-    touched_ =
-        &tabsRow_->emplace<ui::Label>("fx.touched", "", ui::Font::Ui, "caption", "ink-quiet");
-    touched_->layout.width = ui::SizeRule::content();
-    touched_->layout.maxWidth = 224;
-    auto& add = tabsRow_->emplace<ui::Button>("fx.add", "Add plug-in", [this] { openBrowser(); });
-    add.primary = true;
-    add.icon = ui::Icon::Plus;
-    touchedSerial_ = ~std::uint64_t{0};
-
+    buildHeader(*page);
+    chainPrompt_ = &page->emplace<SavePrompt>(
+        "fx.chain", "Chain preset", [this](const std::string& name) { return saveChain(name); });
+    chainPrompt_->opener = "fx.chain.save";
+    presetPrompt_ = &page->emplace<SavePrompt>(
+        "fx.preset", "Preset", [this](const std::string& name) { return savePreset(name); });
+    buildTabs(*page);
     auto& scroll = page->emplace<EmptyChainScroll>([this](ui::Point p) {
         if (tab_ != Tab::Chain) return;
         const auto* section = root().find(take_ ? "fx.section.take" : "fx.section.chain");
@@ -173,6 +101,51 @@ std::unique_ptr<ui::Node> FxWindow::buildPage() {
     return page;
 }
 
+void FxWindow::buildHeader(ui::Node& page) {
+    auto& header = page.emplace<ui::PanelBar>("fx.header", 48);
+    header.layout.gap = 5;
+    // The shown track: the arrows step through the strips in mixer order, the
+    // title opens a menu of them all.
+    header.emplace<ui::Button>("fx.track.prev", "Previous track", [this] { stepTrack(-1); })
+        .symbol(ui::Icon::Previous);
+    header.emplace<ui::Button>("fx.track.next", "Next track", [this] { stepTrack(1); })
+        .symbol(ui::Icon::Next);
+    title_ = &header.emplace<TrackButton>("fx.title", "FX", [this] { trackMenu(); });
+    title_->layout.width = ui::SizeRule::fraction();
+    presetChainButton_ = &header.emplace<ui::Button>("fx.chain.target", "Main chain",
+                                                     [this] { choosePresetChain(!presetInput_); });
+    header.emplace<ui::Button>("fx.chain.save", "Save chain…", [this] { toggleSaveChain(); }).icon =
+        ui::Icon::Save;
+    header.emplace<LoadChainButton>([this](bool replace) { loadChainMenu(replace); }).icon =
+        ui::Icon::Folder;
+    header.emplace<ui::Button>("fx.close", "Close", [this] { close(); }).symbol(ui::Icon::Close);
+}
+
+void FxWindow::buildTabs(ui::Node& page) {
+    auto& tabs = page.emplace<ui::Node>("fx.tabs");
+    tabs.layout.dir = ui::Layout::Dir::Row;
+    tabs.layout.height = ui::SizeRule::fixed(38);
+    tabs.layout.padding = ui::Insets::xy(14, 3);
+    tabs.layout.gap = 6;
+    tabs.layout.align = ui::Layout::Align::Center;
+    tabs.emplace<ui::TabButton>(
+        "fx.tab.chain", ui::Icon::Routing, "Chain", [this] { showChainTab(); },
+        [this] { return tab_ == Tab::Chain; });
+    tabs.emplace<ui::TabButton>(
+        "fx.tab.params", ui::Icon::Mixer, "Parameters", [this] { showParamsTab(); },
+        [this] { return tab_ == Tab::Params; });
+    status_ = &tabs.emplace<ui::Label>("fx.status", "", ui::Font::Ui, "caption", "ink-quiet");
+    status_->layout.width = ui::SizeRule::fraction();
+    // What "FX: last touched parameter (MIDI CC)" moves (ADR-0027).
+    touched_ = &tabs.emplace<ui::Label>("fx.touched", "", ui::Font::Ui, "caption", "ink-quiet");
+    touched_->layout.width = ui::SizeRule::content();
+    touched_->layout.maxWidth = 224;
+    touchedSerial_ = ~std::uint64_t{0};
+    auto& add = tabs.emplace<ui::Button>("fx.add", "Add plug-in", [this] { openBrowser(); });
+    add.primary = true;
+    add.icon = ui::Icon::Plus;
+}
+
 Status FxWindow::open(model::Id track) {
     if (!app_.head().tracks.find(track))
         return Error("track.unknown", "no track " + track.str(), "/track", "use track.list");
@@ -187,20 +160,14 @@ Status FxWindow::open(model::Id track) {
     followPlugins();
     root().closePopups();
     track_ = track;
-    pendingChain_ = "main";
     take_.reset();
-    selected_ = {};
+    selected_ = anchor_ = {};
     picked_.clear();
     tab_ = Tab::Chain;
-    presetChain_ = "main";
-    if (presetChainButton_) presetChainButton_->setText("Main chain");
-    if (savePrompt_) {
-        savePrompt_->visible = false;
-        root().releaseWithin(savePrompt_);
-    }
-    if (presetPrompt_) {
-        presetPrompt_->visible = false;
-        root().releaseWithin(presetPrompt_);
+    choosePresetChain(false);
+    if (page_) {
+        chainPrompt_->dismiss();
+        presetPrompt_->dismiss();
     }
     latency_.clear();  // a fresh window measures each effect again
     if (page_) {       // already open: switch track in place
@@ -208,21 +175,14 @@ Status FxWindow::open(model::Id track) {
         panel_.raise();
         return {};
     }
-    auto page = buildPage();
-    panel_.open(std::move(page), [this] {
-        page_ = nullptr;
-        body_ = nullptr;
+    panel_.open(buildPage(), [this] {
+        page_ = body_ = nullptr;
+        title_ = presetChainButton_ = nullptr;
+        chainPrompt_ = presetPrompt_ = nullptr;
+        status_ = touched_ = nullptr;
         devices_.clear();
         watchers_.set({});
         nextFollow_.reset();
-        tabsRow_ = nullptr;
-        title_ = nullptr;
-        status_ = nullptr;
-        presetChainButton_ = nullptr;
-        savePrompt_ = nullptr;
-        saveName_ = nullptr;
-        presetPrompt_ = nullptr;
-        presetName_ = nullptr;
     });
     refresh();
     return {};
@@ -234,9 +194,7 @@ Status FxWindow::openTake(model::Id take) {
         return Error("take.unknown", "no take " + take.str(), "/take", "use take.list");
     // An item's take, or a launcher clip's (its chain plays when the clip is
     // launched, ADR-0097): the window opens on the owner's track.
-    auto owns = [&](const std::vector<model::Id>& takes) {
-        return std::find(takes.begin(), takes.end(), take) != takes.end();
-    };
+    auto owns = [&](const auto& takes) { return std::ranges::find(takes, take) != takes.end(); };
     std::optional<model::Id> track;
     for (const auto& e : s.items)
         if (owns(e.value->takes)) track = e.value->track;
@@ -266,11 +224,7 @@ Status FxWindow::openFor(const views::Selection& selection, const json::Value& p
 // track given (a strip's "+"), else of every selected track; a chain window
 // open on one of them shows it.
 Status FxWindow::openToAdd(const views::Selection& selection, const json::Value& prompt) {
-    std::string text;
-    if (prompt.isString()) text = prompt.asString();
-    if (const json::Value* t = prompt.isObject() ? prompt.find("track") : nullptr;
-        t && t->isString())
-        text = t->asString();
+    const std::string text = prompt.isString() ? prompt.asString() : json::text(prompt, "track");
     const model::Session& s = app_.head();
     std::vector<model::Id> tracks;
     if (!text.empty()) {
@@ -280,9 +234,9 @@ Status FxWindow::openToAdd(const views::Selection& selection, const json::Value&
         tracks.push_back(*id);
     } else {
         tracks = selection.tracksIn(s);
-        if (tracks.empty())
-            return Error("gui.track", "nothing is selected", "/track", "select a track first");
     }
+    if (tracks.empty())
+        return Error("gui.track", "nothing is selected", "/track", "select a track first");
     // A failure is reported where it happens (the status line, the hook).
     mainBrowser_->open(
         [this, tracks](const std::string& pluginId) { (void)addFxTo(tracks, pluginId); },
@@ -327,8 +281,7 @@ Status FxWindow::addFxTo(const std::vector<model::Id>& tracks, const std::string
             auto args = json::Value::object({{"track", track.str()}, {"plugin", pluginId}});
             auto made = dispatcher_.execute({"fx.add", std::move(args), kUiOrigin});
             if (!made) return made;
-            if (const json::Value* fx = made->find("fx"); track == track_ && fx && fx->isString())
-                shown = model::Id::parse(fx->asString());
+            if (track == track_) shown = model::Id::parse(json::text(*made, "fx"));
         }
         return json::Value::object();
     };
@@ -339,8 +292,7 @@ Status FxWindow::addFxTo(const std::vector<model::Id>& tracks, const std::string
         if (hooks_.onError) hooks_.onError(message);
         return result.error();
     }
-    if (!page_ || take_ || std::find(tracks.begin(), tracks.end(), track_) == tracks.end())
-        return {};
+    if (!page_ || take_ || std::ranges::find(tracks, track_) == tracks.end()) return {};
     if (shown) {
         selected_ = *shown;
         picked_.clear();
@@ -377,89 +329,78 @@ std::vector<model::Id> FxWindow::inputChain() const {
 
 std::string FxWindow::nameOf(model::Id fx) const { return views::objectName(app_.head(), fx); }
 
-Status FxWindow::dispatch(const char* command, json::Value args) {
-    // gesture_ carries an in-progress slider drag, so its edits coalesce into
-    // one undo step (Origin::gesture); it is empty between gestures.
-    const cmd::Origin origin{cmd::Origin::Type::Ui, "gui", {}, gesture_};
-    auto result = dispatcher_.execute({command, std::move(args), origin});
-    if (!result) {
-        // A refusal changes nothing, so the head is the session it ran on.
-        if (auto words = views::modulationRefusalWords(app_.head(), command, result.error()))
-            setStatus(*words);  // fx.move's loop (gui.md §2, "Modulation words")
-        else
-            setStatus(std::string(command) + ": " + result.error().message);
-        return std::move(result).error();
-    }
-    return {};
-}
+// --- each pass -----------------------------------------------------------------------
 
 void FxWindow::tick() {
     const bool replaced = app_.projectGeneration() != projectGeneration_;
-    if (replaced) {
-        latency_.clear();
-        selected_ = anchor_ = {};
-        picked_.clear();
-        take_.reset();
-        gesture_.clear();
-        pendingChain_ = "main";
-        presetFx_ = {};
-        presetReplace_.clear();
-        choosePresetChain(false);
-        if (page_) {
-            // These siblings of the page retain project ids in callbacks.
-            root().closePopups();
-            hideSavePrompt();
-            hidePresetPrompt();
-            if (saveName_) saveName_->setText("");
-            if (presetName_) presetName_->setText("");
-            root().releaseWithin(page_);
-        }
-        projectGeneration_ = app_.projectGeneration();
-        followed_ = app_.head().fx;  // its ids are other effects
-    }
+    if (replaced) projectReplaced();
     followPlugins();
     mainBrowser_->tick();
     sideBrowser_->tick();
     if (browser_) browser_->tick();
-    if (page_ && touched_) {
-        const auto t = app_.lastTouched();
-        const std::uint64_t serial = t ? t->serial : 0;
-        if (serial != touchedSerial_) {
-            touchedSerial_ = serial;
-            touched_->setText(t ? "Last touched: " + nameOf(t->fx) + " · " +
-                                      app_.paramName(t->fx, t->param)
-                                : std::string());
-            root().relayout();
-            root().damageAll();
-        }
+    const bool marks = attention_.poll();
+    if (page_) {
+        showTouched();
+        if (replaced || marks || app_.head().version != shownVersion_) refresh();
+        // The parameter tab's modulated sliders follow the engine (ADR-0096).
+        if (tab_ == Tab::Params) params_->tickLive();
+        showLatencies();
     }
-    const bool changed = attention_.poll();
-    if (page_ && (replaced || changed || app_.head().version != shownVersion_)) refresh();
-    // The parameter tab's modulated sliders follow the engine (ADR-0096).
-    if (page_ && tab_ == Tab::Params && params_) params_->tickLive();
-    // The Rack devices' knobs follow their Macros (automation as it plays).
+    followRacks();
+}
+
+void FxWindow::projectReplaced() {
+    projectGeneration_ = app_.projectGeneration();
+    followed_ = app_.head().fx;
+    latency_.clear();
+    notes_.clear();
+    selected_ = anchor_ = presetFx_ = {};
+    picked_.clear();
+    take_.reset();
+    gesture_.clear();
+    presetReplace_.clear();
+    choosePresetChain(false);
+    if (!page_) return;
+    // These siblings of the page retain project ids in callbacks.
+    root().closePopups();
+    chainPrompt_->dismiss();
+    presetPrompt_->dismiss();
+    root().releaseWithin(page_);
+}
+
+void FxWindow::showTouched() {
+    const auto t = app_.lastTouched();
+    if (std::exchange(touchedSerial_, t ? t->serial : 0) == (t ? t->serial : 0)) return;
+    touched_->setText(t ? "Last touched: " + nameOf(t->fx) + " · " + app_.paramName(t->fx, t->param)
+                        : "");
+    root().relayout();
+    root().damageAll();
+}
+
+void FxWindow::showLatencies() {
+    for (const auto& [fx, cached] : latency_) {
+        if (!app_.head().fx.find(fx)) continue;
+        const auto text = latencyOf(fx);
+        for (const char* prefix : {"fx.latency.", "ifx.latency."})
+            if (auto* label = dynamic_cast<ui::Label*>(body_->find(prefix + fx.str())))
+                label->setText(text);
+    }
+}
+
+void FxWindow::followRacks() {
     std::vector<model::Id> macros;
-    if (page_)
-        for (const RackDevice* d : devices_)
-            macros.insert(macros.end(), d->macroModules().begin(), d->macroModules().end());
-    const auto now = std::chrono::steady_clock::now();
+    for (const RackDevice* d : devices_)
+        macros.insert(macros.end(), d->macroModules().begin(), d->macroModules().end());
     if (macros.empty()) {
         if (!watchers_.modules().empty()) watchers_.set({});
         nextFollow_.reset();
-    } else if (!nextFollow_ || now >= *nextFollow_) {
-        watchers_.set(std::move(macros));  // again: instances made since are watched too
-        for (RackDevice* d : devices_) d->follow();
-        nextFollow_ = now + std::chrono::milliseconds(33);
+        return;
     }
-    if (page_ && body_)
-        for (const auto& [id, cached] : latency_) {
-            const auto fx = model::Id::parse(id);
-            if (!fx || !app_.head().fx.find(*fx)) continue;
-            const auto text = latencyOf(*fx);
-            for (const char* prefix : {"fx.latency.", "ifx.latency."})
-                if (auto* label = dynamic_cast<ui::Label*>(body_->find(prefix + id)))
-                    label->setText(text);
-        }
+    const auto now = std::chrono::steady_clock::now();
+    if (nextFollow_ && now < *nextFollow_) return;
+    watchers_.set(std::move(macros));  // again: instances made since are watched too
+    for (RackDevice* d : devices_) d->follow();
+    nextFollow_ = now + std::chrono::milliseconds(33);
 }
 
 // An effect keeps its id when its plug-in is replaced (or that is undone), so
@@ -479,145 +420,140 @@ void FxWindow::followPlugins() {
     };
     const bool params = tab_ == Tab::Params && replaced(selected_);
     if (params || replaced(menuFx_)) root().closePopups();
-    if (replaced(presetFx_)) hidePresetPrompt();
+    if (replaced(presetFx_)) presetPrompt_->dismiss();
     if (params) root().releaseWithin(body_);
-    const auto order = rowOrder();
-    if (!params && std::none_of(order.begin(), order.end(), replaced)) return;
+    if (!params && std::ranges::none_of(rowOrder(), replaced)) return;
     touchedSerial_ = ~std::uint64_t{0};  // the last touched parameter's name
     refresh();
 }
 
-void FxWindow::select(model::Id fx) {
-    selected_ = fx;
-    anchor_ = fx;
-    picked_.clear();
-    const auto input = inputChain();
-    choosePresetChain(std::find(input.begin(), input.end(), fx) != input.end());
-    if (tab_ == Tab::Params)
-        refresh();
-    else {
-        if (body_)
-            for (const auto& child : body_->children())
-                if (auto* row = dynamic_cast<Row*>(child.get()))
-                    row->selected =
-                        row->id() == "fx.row." + fx.str() || row->id() == "ifx.row." + fx.str();
-        root().damageAll();
+void FxWindow::refresh() {
+    if (!page_ || draggingSlider(*body_)) return;  // keep capture and previews until release
+    gesture_.clear();
+    shownVersion_ = app_.head().version;
+    projectGeneration_ = app_.projectGeneration();
+    const std::string focusId = root().focused() ? root().focused()->id() : std::string();
+    body_->clear();
+    devices_.clear();
+    if (!app_.head().tracks.find(track_)) {
+        selected_ = {};
+        setStatus("the track is gone");
+        return;
     }
+    if (take_ && !app_.head().takes.find(*take_)) take_.reset();  // the take is gone
+    showTitle();
+    // What went from the chain goes from the selection.
+    const auto order = rowOrder();
+    const auto gone = [&](model::Id fx) { return std::ranges::find(order, fx) == order.end(); };
+    std::erase_if(picked_, gone);
+    if (!hasSelected() || gone(selected_)) {
+        const auto main = chain();
+        selected_ = !main.empty() ? main.front() : !order.empty() ? order.front() : model::Id{};
+    }
+    if (tab_ == Tab::Chain)
+        buildChain(*body_);
+    else
+        buildParams(*body_);
+    root().relayout();
+    root().damageAll();
+    if (!focusId.empty())
+        if (ui::Node* node = root().find(focusId)) root().focus(node);
 }
 
-bool FxWindow::picked(model::Id fx) const {
-    return fx == selected_ || picked_.count(fx.str()) != 0;
+void FxWindow::showTitle() {
+    const std::string track = views::objectName(app_.head(), track_);
+    std::string title = "FX: " + track;
+    if (take_) {
+        // The take after its track, in the inspector's words (takeLabel:
+        // "Bass / Take 2" in an item of several takes, "Bass / kick" for a
+        // lone unnamed take called by its file or clip), unless its words
+        // already say the track ("Bass's item at bar 2").
+        const std::string words = views::takeLabel(app_.head(), *take_);
+        title = "Take FX: " + (words.starts_with(track + "'s ") ? words : track + " / " + words);
+    }
+    title_->setText(title);
+    panel_.setTitle(title);
 }
 
-std::vector<model::Id> FxWindow::selection() const {
-    std::vector<model::Id> out;
-    for (const model::Id& fx : rowOrder())
-        if (picked(fx)) out.push_back(fx);
-    return out;
-}
+// --- the selection -------------------------------------------------------------------
 
 // The rows top to bottom: the input chain, then the chain (a take: its chain).
 std::vector<model::Id> FxWindow::rowOrder() const {
-    std::vector<model::Id> order = take_ ? std::vector<model::Id>{} : inputChain();
-    for (const model::Id& fx : chain()) order.push_back(fx);
+    std::vector<model::Id> order = inputChain();
+    const auto main = chain();
+    order.insert(order.end(), main.begin(), main.end());
     return order;
 }
 
+bool FxWindow::isInput(model::Id fx) const {
+    const auto input = inputChain();
+    return std::ranges::find(input, fx) != input.end();
+}
+
+bool FxWindow::picked(model::Id fx) const { return fx == selected_ || picked_.contains(fx); }
+
+std::vector<model::Id> FxWindow::selection() const {
+    std::vector<model::Id> out;
+    std::ranges::copy_if(rowOrder(), std::back_inserter(out),
+                         [this](model::Id fx) { return picked(fx); });
+    return out;
+}
+
 std::vector<model::Id> FxWindow::targets(model::Id fx) const {
-    const std::vector<model::Id> all = selection();
+    std::vector<model::Id> all = selection();
     if (all.size() > 1 && picked(fx)) return all;
     return {fx};
 }
 
-Status FxWindow::setEach(model::Id fx, const char* field, bool value) {
-    const std::vector<model::Id> each = targets(fx);
-    auto set = dispatcher_.transact(
-        std::string(field) == "bypass" ? "Bypass effects" : "Offline effects", kUiOrigin,
-        [&]() -> Result<json::Value> {
-            for (const model::Id& one : each) {
-                json::Value args = json::Value::object();
-                args["fx"] = one.str();
-                args[field] = value;
-                SUPPLE_TRY(dispatcher_.execute({"fx.set", std::move(args), kUiOrigin}));
-            }
-            return json::Value::object();
-        });
-    if (!set) {
-        setStatus(std::string("fx.set: ") + set.error().message);
-        return std::move(set).error();
-    }
-    return {};
+void FxWindow::showPicked() {
+    if (body_)
+        for (const auto& child : body_->children())
+            if (auto* row = dynamic_cast<Row*>(child.get())) row->selected = picked(row->fx);
+    root().damageAll();
+}
+
+void FxWindow::select(model::Id fx) {
+    selected_ = anchor_ = fx;
+    picked_.clear();
+    choosePresetChain(isInput(fx));
+    if (tab_ == Tab::Params)
+        refresh();
+    else
+        showPicked();
 }
 
 // A press on a row: alone it selects the effect (a double click also opens
 // its editor, only that one); Ctrl adds or takes it out of the selection;
 // Shift selects every row from the last one clicked.
-bool FxWindow::disabledFx(model::Id fx) const {
-    const model::FxInstance* inst = app_.head().fx.find(fx);
-    return inst && app_.loadModeOf(inst->plugin) == engine::LoadMode::Disable;
-}
-
-void FxWindow::openEditor(model::Id fx) {
-    if (disabledFx(fx)) {
-        setStatus(nameOf(fx) +
-                  " is disabled for this run and not loaded. Enable it to "
-                  "open its editor.");
-        return;
-    }
-    if (attention_.failed().contains(fx)) {
-        setStatus(attention_.failureMessage(fx, nameOf(fx), "Choose Restart to try again."));
-        return;
-    }
-    if (hooks_.openEditor)
-        if (auto opened = hooks_.openEditor(fx); !opened)
-            setStatus("editor: " + opened.error().message);
-}
-
 void FxWindow::press(model::Id fx, unsigned mods, int clicks) {
     const bool ctrl = (mods & ui::kCtrl) != 0, shift = (mods & ui::kShift) != 0;
     if (!ctrl && !shift) {
-        if (clicks >= 2) {
-            if (selected_ != fx || !picked_.empty()) select(fx);
-            openEditor(fx);
-            return;
-        }
-        select(fx);
+        if (clicks < 2 || selected_ != fx || !picked_.empty()) select(fx);
+        if (clicks >= 2) openEditor(fx);
         return;
     }
     if (shift && hasSelected()) {
         const std::vector<model::Id> order = rowOrder();
-        const model::Id from = anchor_.n != 0 ? anchor_ : selected_;
-        auto a = std::find(order.begin(), order.end(), from);
-        auto b = std::find(order.begin(), order.end(), fx);
+        auto a = std::ranges::find(order, anchor_.n != 0 ? anchor_ : selected_);
+        auto b = std::ranges::find(order, fx);
         if (a != order.end() && b != order.end()) {
             if (a > b) std::swap(a, b);
-            picked_.clear();
-            for (auto it = a; it <= b; ++it) picked_.insert(it->str());
+            picked_ = {a, b + 1};
         }
         selected_ = fx;
     } else {
-        if (picked_.empty() && hasSelected()) picked_.insert(selected_.str());
-        if (picked_.erase(fx.str()) != 0) {
-            if (selected_ == fx) {
-                selected_ = {};
-                const auto remaining = selection();
-                if (!remaining.empty()) selected_ = remaining.front();
-            }
-        } else {
-            picked_.insert(fx.str());
+        if (picked_.empty() && hasSelected()) picked_.insert(selected_);
+        if (picked_.erase(fx) == 0) {
+            picked_.insert(fx);
             selected_ = fx;
+        } else if (selected_ == fx) {
+            selected_ = {};
+            const auto remaining = selection();
+            if (!remaining.empty()) selected_ = remaining.front();
         }
         anchor_ = fx;
     }
-    if (body_)
-        for (const auto& child : body_->children())
-            if (auto* row = dynamic_cast<Row*>(child.get())) {
-                const std::string& rid = row->id();
-                const auto dot = rid.rfind('.');
-                const auto id = model::Id::parse(rid.substr(dot + 1));
-                row->selected = id && picked(*id);
-            }
-    root().damageAll();
+    showPicked();
 }
 
 void FxWindow::showChainTab() {
@@ -630,95 +566,17 @@ void FxWindow::showParamsTab() {
     refresh();
 }
 
-void FxWindow::refresh() {
-    if (!page_) return;
-    if (body_ && draggingSlider(*body_)) return;  // keep capture and previews until release
-    gesture_.clear();
-    const std::string focusId = root().focused() ? root().focused()->id() : std::string();
-    const model::Track* track = app_.head().tracks.find(track_);
-    if (!track) {
-        body_->clear();
-        devices_.clear();
-        selected_ = {};
-        shownVersion_ = app_.head().version;
-        projectGeneration_ = app_.projectGeneration();
-        setStatus("the track is gone");
-        return;
-    }
-    const std::string trackName = views::objectName(app_.head(), track_);
-    if (take_ && !app_.head().takes.find(*take_)) take_.reset();  // the take is gone
-    if (title_) {
-        // The take after its track, in the inspector's words (takeLabel:
-        // "Bass / Take 2" in an item of several takes, "Bass / kick" for a
-        // lone unnamed take called by its file or clip), unless its words
-        // already say the track ("Bass's item at bar 2").
-        std::string title = "FX: " + trackName;
-        if (take_) {
-            const std::string words = views::takeLabel(app_.head(), *take_);
-            title = "Take FX: " +
-                    (words.starts_with(trackName + "'s ") ? words : trackName + " / " + words);
-        }
-        title_->setText(title);
-        panel_.setTitle(title_->valueText());
-    }
-    body_->clear();
-    devices_.clear();
-    const auto order = rowOrder();
-    const auto inChain = [&](model::Id fx) {
-        return std::find(order.begin(), order.end(), fx) != order.end();
-    };
-    if (hasSelected() && !inChain(selected_)) selected_ = {};
-    for (auto it = picked_.begin(); it != picked_.end();) {
-        const auto id = model::Id::parse(*it);
-        it = id && inChain(*id) ? std::next(it) : picked_.erase(it);
-    }
-    if (!hasSelected()) {
-        const auto main = chain(), input = inputChain();
-        if (!main.empty())
-            selected_ = main.front();
-        else if (!input.empty())
-            selected_ = input.front();
-    }
-    if (tab_ == Tab::Chain)
-        buildChain(*body_);
-    else
-        buildParams(*body_);
-    shownVersion_ = app_.head().version;
-    projectGeneration_ = app_.projectGeneration();
-    root().relayout();
-    root().damageAll();
-    if (!focusId.empty())
-        if (ui::Node* node = root().find(focusId)) root().focus(node);
-}
+// --- the parameter page --------------------------------------------------------------
 
 void FxWindow::buildParams(ui::Node& body) {
-    auto& chooser = line(body, "fx.params.chooser");
-    chooser.layout.height = ui::SizeRule::fixed(28);
-    std::string label = "No effect selected";
-    if (hasSelected()) label = nameOf(selected_);
-    auto& name = chooser.emplace<ui::Heading>("fx.params.title", ui::Icon::Effects, label);
+    auto& chooser = line(body, "fx.params.chooser", 28);
+    auto& name = chooser.emplace<ui::Heading>(
+        "fx.params.title", ui::Icon::Effects,
+        hasSelected() ? nameOf(selected_) : std::string("No effect selected"));
     name.layout.width = ui::SizeRule::fraction();
-    chooser
-        .emplace<ui::Button>("fx.params.prev", "Previous effect",
-                             [this] {
-                                 const std::vector<model::Id> c = chain();
-                                 auto it = std::find(c.begin(), c.end(), selected_);
-                                 if (it != c.end() && it != c.begin())
-                                     select(*(it - 1));
-                                 else if (!c.empty())
-                                     select(c.back());
-                             })
+    chooser.emplace<ui::Button>("fx.params.prev", "Previous effect", [this] { stepEffect(-1); })
         .symbol(ui::Icon::Previous);
-    chooser
-        .emplace<ui::Button>("fx.params.next", "Next effect",
-                             [this] {
-                                 const std::vector<model::Id> c = chain();
-                                 auto it = std::find(c.begin(), c.end(), selected_);
-                                 if (it != c.end() && it + 1 != c.end())
-                                     select(*(it + 1));
-                                 else if (!c.empty())
-                                     select(c.front());
-                             })
+    chooser.emplace<ui::Button>("fx.params.next", "Next effect", [this] { stepEffect(1); })
         .symbol(ui::Icon::Next);
     if (!hasSelected()) {
         body.emplace<ui::Label>("fx.params.note", "Add or select an effect first.", ui::Font::Ui,
@@ -730,140 +588,193 @@ void FxWindow::buildParams(ui::Node& body) {
                                 "meter-clip");
 }
 
+// The effect after or before the one shown, round the chain.
+void FxWindow::stepEffect(int delta) {
+    const std::vector<model::Id> c = chain();
+    if (c.empty()) return;
+    const auto n = std::ssize(c), at = std::ranges::find(c, selected_) - c.begin();
+    // From an effect of the input chain: its nearer end.
+    const auto to = at == n ? (delta > 0 ? 0 : n - 1) : (at + delta + n) % n;
+    select(c[static_cast<std::size_t>(to)]);
+}
+
+// --- edits ---------------------------------------------------------------------------
+
+void FxWindow::fail(const char* command, const Error& e) {
+    // A refusal changes nothing, so the head is the session it ran on; one
+    // that would loop a modulation is in the GUI's words (gui.md §2).
+    setStatus(views::modulationRefusalWords(app_.head(), command, e)
+                  .value_or(std::string(command) + ": " + e.message));
+}
+
+bool FxWindow::run(const char* command, json::Value args) {
+    // The wet drag's edits share one undo step; gesture_ is empty between drags.
+    auto done =
+        dispatcher_.execute({command, std::move(args), {kUiOrigin.type, "gui", {}, gesture_}});
+    if (!done) fail(command, done.error());
+    return static_cast<bool>(done);
+}
+
+void FxWindow::change(const char* command, json::Value args) {
+    if (run(command, std::move(args))) refresh();
+}
+
+void FxWindow::setEach(model::Id fx, const char* field, bool value) {
+    auto set = dispatcher_.transact(
+        std::string_view(field) == "bypass" ? "Bypass effects" : "Offline effects", kUiOrigin,
+        [&]() -> Result<json::Value> {
+            for (const model::Id& each : targets(fx))
+                SUPPLE_TRY(dispatcher_.execute(
+                    {"fx.set", json::Value::object({{"fx", each.str()}, {field, value}}),
+                     kUiOrigin}));
+            return json::Value::object();
+        });
+    if (!set) return fail("fx.set", set.error());
+    refresh();
+}
+
+void FxWindow::remove(model::Id fx) {
+    const std::vector<model::Id> each = targets(fx);
+    const model::Session before = app_.head();  // names a route that goes with it
+    json::Value warnings = json::Value::object();
+    auto removed = dispatcher_.transact(
+        each.size() > 1 ? "Remove effects" : "Remove effect", kUiOrigin,
+        [&]() -> Result<json::Value> {
+            for (const model::Id& one : each) {
+                auto r = dispatcher_.execute(
+                    {"fx.remove", json::Value::object({{"fx", one.str()}}), kUiOrigin});
+                if (!r) return r;
+                views::collectWarnings(warnings, *r);
+            }
+            return json::Value::object();
+        });
+    if (!removed) return fail("fx.remove", removed.error());
+    refresh();
+    if (const auto note = views::modulationNote(before, "fx.remove", warnings); !note.empty())
+        setStatus(note);
+}
+
+void FxWindow::restart(model::Id fx) {
+    if (!run("fx.restart", json::Value::object({{"fx", fx.str()}}))) return;
+    latency_.erase(fx);
+    attention_.poll();
+    setStatus({});
+    refresh();
+}
+
+void FxWindow::moveTo(model::Id fx, std::size_t index) {
+    change("fx.move",
+           json::Value::object({{"fx", fx.str()}, {"index", static_cast<std::int64_t>(index)}}));
+}
+
 void FxWindow::moveSelected(int delta) {
     if (!isOpen() || !hasSelected()) return;
     const std::vector<model::Id> c = chain();
-    auto it = std::find(c.begin(), c.end(), selected_);
-    if (it == c.end()) return;
-    const auto from = static_cast<std::ptrdiff_t>(it - c.begin());
-    const auto to = from + delta;
-    if (to < 0 || to >= static_cast<std::ptrdiff_t>(c.size())) return;
-    auto args =
-        json::Value::object({{"fx", selected_.str()}, {"index", static_cast<std::int64_t>(to)}});
-    if (dispatch("fx.move", std::move(args))) refresh();
+    const auto at = std::ranges::find(c, selected_) - c.begin(), to = at + delta;
+    if (at < std::ssize(c) && to >= 0 && to < std::ssize(c))
+        moveTo(selected_, static_cast<std::size_t>(to));
+}
+
+bool FxWindow::disabledFx(model::Id fx) const {
+    const model::FxInstance* inst = app_.head().fx.find(fx);
+    return inst && app_.loadModeOf(inst->plugin) == engine::LoadMode::Disable;
+}
+
+void FxWindow::openEditor(model::Id fx) {
+    if (disabledFx(fx))
+        return setStatus(nameOf(fx) +
+                         " is disabled for this run and not loaded. Enable it to open its editor.");
+    if (attention_.failed().contains(fx))
+        return setStatus(attention_.failureMessage(fx, nameOf(fx), "Choose Restart to try again."));
+    if (hooks_.openEditor)
+        if (auto opened = hooks_.openEditor(fx); !opened)
+            setStatus("editor: " + opened.error().message);
 }
 
 void FxWindow::openBrowser(bool input) {
-    pendingChain_ = input ? "input" : "main";
-    browser_->open([this](const std::string& pluginId) { addFx(pluginId); });
+    browser_->open([this, input](const std::string& pluginId) { addFx(pluginId, input); });
 }
 
-void FxWindow::addFx(const std::string& pluginId) {
-    json::Value args = json::Value::object();
+void FxWindow::addFx(const std::string& pluginId, bool input) {
+    auto args = json::Value::object({{"plugin", pluginId}});
     if (take_)
         args["take"] = take_->str();
     else
         args["track"] = track_.str();
-    args["plugin"] = pluginId;
-    if (pendingChain_ == "input" && !take_) args["chain"] = "input";
+    if (input && !take_) args["chain"] = "input";
     auto result = dispatcher_.execute({"fx.add", std::move(args), kUiOrigin});
-    if (!result) {
-        setStatus("fx.add: " + result.error().message);
-        return;
-    }
-    const auto* made = result->find("fx");
-    const auto added = made && made->isString() ? model::Id::parse(made->asString()) : std::nullopt;
-    if (added) {
+    if (!result) return fail("fx.add", result.error());
+    if (const auto added = model::Id::parse(json::text(*result, "fx"))) {
         selected_ = *added;
         picked_.clear();
+        setStatus("Added " + nameOf(*added));
     }
-    setStatus(added ? "Added " + nameOf(*added) : "Added plug-in");
     refresh();
 }
+
+// --- the shown track -----------------------------------------------------------------
 
 void FxWindow::showTrack(model::Id track) {
     const Tab tab = tab_;  // the Parameters tab stays open across the switch
     if (auto opened = open(track); !opened) return setStatus(opened.error().message);
-    if (tab != tab_) {
-        tab_ = tab;
-        refresh();
-    }
+    if (tab == tab_) return;
+    tab_ = tab;
+    refresh();
 }
 
 void FxWindow::stepTrack(int delta) {
     const std::vector<model::Id> order = views::stripOrder(app_.head());
     if (order.empty()) return;
-    const auto it = std::find(order.begin(), order.end(), track_);
-    const auto n = static_cast<std::ptrdiff_t>(order.size());
-    const std::ptrdiff_t at = it == order.end() ? (delta > 0 ? -1 : 0) : it - order.begin();
-    showTrack(order[static_cast<std::size_t>(((at + delta) % n + n) % n)]);
+    const auto n = std::ssize(order), at = std::ranges::find(order, track_) - order.begin();
+    const auto to = at == n ? (delta > 0 ? 0 : n - 1) : (at + delta + n) % n;
+    showTrack(order[static_cast<std::size_t>(to)]);
 }
 
+// --- saved chains and presets --------------------------------------------------------
+
 void FxWindow::choosePresetChain(bool input) {
-    presetChain_ = input ? "input" : "main";
+    presetInput_ = input;
     if (presetChainButton_) presetChainButton_->setText(input ? "Input chain" : "Main chain");
 }
 
-void FxWindow::promptSaveChain() {
-    if (!savePrompt_ || !saveName_) return;
-    hidePresetPrompt();
-    savePrompt_->visible = true;
-    saveName_->setText("");
-    root().relayout();
-    root().focus(saveName_);
-    setStatus("Save the " + presetChain_ + " chain");
+void FxWindow::toggleSaveChain() {
+    if (take_) return setStatus("Chain presets are for track chains");
+    if (chainPrompt_->visible) return chainPrompt_->dismiss();
+    presetPrompt_->dismiss();
+    chainPrompt_->ask();
+    setStatus(std::string("Save the ") + presetChain() + " chain");
 }
 
-void FxWindow::saveChain() {
-    if (!saveName_) return;
-    auto args = json::Value::object(
-        {{"track", track_.str()}, {"name", saveName_->text()}, {"chain", presetChain_}});
-    auto result = dispatcher_.execute({"fx.chain.save", std::move(args), kUiOrigin});
-    if (!result) {
-        setStatus(result.error().message);
-        return;
-    }
-    setStatus("Saved " + saveName_->text());
-    hideSavePrompt();
-}
-
-void FxWindow::hideSavePrompt() {
-    if (!savePrompt_) return;
-    savePrompt_->visible = false;
-    root().releaseWithin(savePrompt_);
-    root().focus(root().find("fx.chain.save"));
-    root().relayout();
-    root().damageAll();
+bool FxWindow::saveChain(const std::string& name) {
+    auto saved = dispatcher_.execute(
+        {"fx.chain.save",
+         json::Value::object({{"track", track_.str()}, {"name", name}, {"chain", presetChain()}}),
+         kUiOrigin});
+    setStatus(saved ? "Saved " + name : saved.error().message);
+    return static_cast<bool>(saved);
 }
 
 void FxWindow::promptSavePreset(model::Id fx) {
-    if (!presetPrompt_ || !presetName_) return;
-    if (savePrompt_ && savePrompt_->visible) hideSavePrompt();
+    chainPrompt_->dismiss();
     presetFx_ = fx;
     presetReplace_.clear();
-    presetPrompt_->visible = true;
-    presetName_->setText("");
-    root().relayout();
-    root().focus(presetName_);
+    presetPrompt_->ask();
     setStatus("Save " + nameOf(fx) + "'s settings as a preset");
 }
 
-void FxWindow::savePreset() {
-    if (!presetName_) return;
-    const std::string name = presetName_->text();
+bool FxWindow::savePreset(const std::string& name) {
     auto args = json::Value::object({{"fx", presetFx_.str()}, {"name", name}});
     if (!presetReplace_.empty() && presetReplace_ == name) args["replace"] = true;
-    auto result = dispatcher_.execute({"fx.preset.save", std::move(args), kUiOrigin});
-    if (!result) {
-        if (result.error().code == "fx.preset_exists") {
-            presetReplace_ = name;
-            setStatus("“" + name + "” exists: Save again to replace it");
-        } else {
-            setStatus(result.error().message);
-        }
-        return;
+    auto saved = dispatcher_.execute({"fx.preset.save", std::move(args), kUiOrigin});
+    if (saved) {
+        setStatus("Saved " + name);
+    } else if (saved.error().code == "fx.preset_exists") {
+        presetReplace_ = name;
+        setStatus("“" + name + "” exists: Save again to replace it");
+    } else {
+        setStatus(saved.error().message);
     }
-    setStatus("Saved " + name);
-    hidePresetPrompt();
-}
-
-void FxWindow::hidePresetPrompt() {
-    if (!presetPrompt_ || !presetPrompt_->visible) return;
-    presetPrompt_->visible = false;
-    presetReplace_.clear();
-    root().releaseWithin(presetPrompt_);
-    root().relayout();
-    root().damageAll();
+    return static_cast<bool>(saved);
 }
 
 }  // namespace supple::gui

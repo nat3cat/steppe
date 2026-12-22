@@ -24,304 +24,255 @@ const cmd::Origin kUiOrigin{cmd::Origin::Type::Ui, "gui", {}};
 }  // namespace
 
 void FxWindow::buildChain(ui::Node& body) {
-    const model::Track* track = app_.head().tracks.find(track_);
-    if (!track) return;
     if (take_) {  // a take has one chain, and no input chain
-        const auto takeChain = chain();
         body.emplace<ui::Section>("fx.section.take", "Take chain · before the track input",
                                   ui::Icon::Audio);
-        if (takeChain.empty()) body.emplace<EmptyFlow>();
-        for (std::size_t i = 0; i < takeChain.size(); ++i) buildRow(body, takeChain[i], i, false);
-        return;
+    } else {
+        const model::Track& track = *app_.head().tracks.find(track_);
+        buildRacks(body);
+        buildInputChain(body, track);
+        buildChainHeader(body, track);
     }
-    // The racks that feed the channel (its input), first: each a Rack device
-    // with its Macro modules' knobs.
+    const auto effects = chain();
+    if (effects.empty()) body.emplace<EmptyFlow>();
+    for (std::size_t i = 0; i < effects.size(); ++i) buildRow(body, effects[i], i, false);
+}
+
+// The racks that feed the channel (its input): each a Rack device with its
+// Macro modules' knobs.
+void FxWindow::buildRacks(ui::Node& body) {
     for (model::Id rack : racks::racksFeeding(app_.head(), track_)) {
-        RackDevice::Hooks rh;
-        rh.open = [this](model::Id r) {
+        RackDevice::Hooks hooks;
+        hooks.open = [this](model::Id r) {
             if (hooks_.openRack) hooks_.openRack(r);
         };
-        rh.exec = [this](const std::string& command, json::Value args, const std::string& gesture) {
-            const cmd::Origin origin{cmd::Origin::Type::Ui, "gui", {}, gesture};
-            auto r = dispatcher_.execute({command, std::move(args), origin});
+        hooks.exec = [this](const std::string& command, json::Value args,
+                            const std::string& gesture) {
+            auto done = dispatcher_.execute(
+                {command, std::move(args), {kUiOrigin.type, "gui", {}, gesture}});
             // In the GUI's words, never the engine's (a refusal changes
             // nothing, so the head is the session it ran on).
-            if (!r) setStatus(racks::knobRefusalWords(app_.head(), command, r.error()));
+            if (!done) setStatus(racks::knobRefusalWords(app_.head(), command, done.error()));
         };
-        rh.learn = [this](LearnRequest request) {
+        hooks.learn = [this](LearnRequest request) {
             if (hooks_.openLearn) hooks_.openLearn(std::move(request));
         };
-        rh.paramName = [this](model::Id fx, const std::string& key) {
+        hooks.paramName = [this](model::Id fx, const std::string& key) {
             return pluginParams_.name(fx, key);
         };
-        rh.menu = [this](std::vector<ui::MenuItem> items, ui::Point at) {
+        hooks.menu = [this](std::vector<ui::MenuItem> items, ui::Point at) {
             root().openMenu("fx.rack.menu", std::move(items), {at.x, at.y, 1, 1});
         };
-        devices_.push_back(&body.emplace<RackDevice>(app_, rack, std::move(rh)));
+        devices_.push_back(&body.emplace<RackDevice>(app_, rack, std::move(hooks)));
     }
-    // The input chain (fx.add {chain:"input"}): always shown, so it can be
-    // started from here.
-    auto& inputHeader = body.emplace<ui::Node>("fx.input.header");
-    inputHeader.layout.dir = ui::Layout::Dir::Row;
-    inputHeader.layout.height = ui::SizeRule::fixed(28);
-    inputHeader.layout.gap = 6;
-    inputHeader.layout.align = ui::Layout::Align::Center;
-    inputHeader.emplace<ui::Section>("fx.section.input", "Input chain · recorded input",
-                                     ui::Icon::Record);
-    auto& addInput = inputHeader.emplace<ui::Button>("fx.add.input", "Add input FX",
-                                                     [this] { openBrowser(true); });
-    addInput.quiet = true;
-    addInput.icon = ui::Icon::Plus;
-    for (std::size_t i = 0; i < track->inputChain.size(); ++i)
-        buildRow(body, track->inputChain[i], i, true);
+}
+
+// The input chain (fx.add {chain:"input"}): always shown, so it can be
+// started from here.
+void FxWindow::buildInputChain(ui::Node& body, const model::Track& track) {
+    auto& header = line(body, "fx.input.header", 28);
+    header.emplace<ui::Section>("fx.section.input", "Input chain · recorded input",
+                                ui::Icon::Record);
+    auto& add =
+        header.emplace<ui::Button>("fx.add.input", "Add input FX", [this] { openBrowser(true); });
+    add.quiet = true;
+    add.icon = ui::Icon::Plus;
+    for (std::size_t i = 0; i < track.inputChain.size(); ++i)
+        buildRow(body, track.inputChain[i], i, true);
     body.emplace<EmptyInputSpace>([this] { openBrowser(true); });
-    // What the chain does with the track's MIDI (ADR-0068): shown where it
-    // matters (a plug-in that sends notes, or two that take them) or where
-    // the mode is already set.
-    const bool instrumentOnly = track->chainMidi == model::ChainMidi::Instrument;
-    bool matters = false;
-    if (track->chain.size() >= 2) {
-        int accepting = 0;
-        for (model::Id fx : track->chain) {
-            matters |= outputsNotes(fx);
-            accepting += acceptsNotes(fx) ? 1 : 0;
-        }
-        matters |= accepting >= 2;
-    }
-    if (matters || instrumentOnly) {
-        auto& chainHeader = body.emplace<ui::Node>("fx.chain.header");
-        chainHeader.layout.dir = ui::Layout::Dir::Row;
-        chainHeader.layout.height = ui::SizeRule::fixed(28);
-        chainHeader.layout.gap = 6;
-        chainHeader.layout.align = ui::Layout::Align::Center;
-        chainHeader.emplace<ui::Section>("fx.section.chain", "Main chain", ui::Icon::Effects);
-        auto& midi = chainHeader.emplace<ui::Button>(
-            "fx.chain.midi", instrumentOnly ? "MIDI: instrument only" : "MIDI: through the chain");
-        midi.onClick = [this, at = &midi] { openChainMidiMenu(at->bounds()); };
-    } else {
-        body.emplace<ui::Section>("fx.section.chain", "Main chain", ui::Icon::Effects);
-    }
-    if (track->chain.empty()) body.emplace<EmptyFlow>();
-    for (std::size_t i = 0; i < track->chain.size(); ++i) buildRow(body, track->chain[i], i, false);
+}
+
+// What the chain does with the track's MIDI (ADR-0068) is shown where it
+// matters (a plug-in that sends notes, or two that take them) or where the
+// mode is already set.
+void FxWindow::buildChainHeader(ui::Node& body, const model::Track& track) {
+    const bool instrumentOnly = track.chainMidi == model::ChainMidi::Instrument;
+    const auto sends = [this](model::Id fx) { return notesOf(fx).out; };
+    const auto takes = [this](model::Id fx) { return notesOf(fx).in; };
+    const bool matters =
+        track.chain.size() >= 2 &&
+        (std::ranges::any_of(track.chain, sends) || std::ranges::count_if(track.chain, takes) >= 2);
+    const bool shown = matters || instrumentOnly;
+    ui::Node& at = shown ? line(body, "fx.chain.header", 28) : body;
+    at.emplace<ui::Section>("fx.section.chain", "Main chain", ui::Icon::Effects);
+    if (!shown) return;
+    auto& midi = at.emplace<ui::Button>(
+        "fx.chain.midi", instrumentOnly ? "MIDI: instrument only" : "MIDI: through the chain");
+    midi.onClick = [this, button = &midi] { openChainMidiMenu(button->bounds()); };
 }
 
 void FxWindow::buildRow(ui::Node& body, model::Id fx, std::size_t index, bool input) {
     const model::FxInstance* inst = app_.head().fx.find(fx);
     if (!inst) return;
-    const std::string prefix = input ? "ifx." : "fx.";
-    const std::string id = fx.str();
-    auto& row = body.emplace<Row>(
-        prefix + "row." + id, [this, fx](unsigned mods, int clicks) { press(fx, mods, clicks); });
+    const std::string prefix = input ? "ifx." : "fx.", id = fx.str();
+    auto& row = body.emplace<Row>(prefix + "row." + id, fx, [this, fx](unsigned mods, int clicks) {
+        press(fx, mods, clicks);
+    });
     row.selected = picked(fx);
     if (!input)  // drag the row to reorder the chain
-        row.onDrag = [this, fx](Row::Phase phase, ui::Point p) {
-            dragRow(fx, static_cast<int>(phase), p);
-        };
+        row.onDrag = [this, fx](ui::DragPhase phase, ui::Point p) { dragRow(fx, phase, p); };
     const auto mark = attention_.markOf(fx, *inst);
-    const bool isDisabled = mark == FxAttention::Mark::Disabled;
-    const bool isFailed = mark == FxAttention::Mark::Failed;
-    row.disabledMark = isDisabled;
+    row.disabledMark = mark == FxAttention::Mark::Disabled;
     row.slot = index + 1;
-    row.running = !isDisabled && !isFailed && !inst->bypass && !inst->offline;
+    row.running =
+        !row.disabledMark && mark != FxAttention::Mark::Failed && !inst->bypass && !inst->offline;
+    buildRowKeys(line(row, prefix + "line1." + id), prefix, fx, *inst, input);
+    buildRowState(line(row, prefix + "line2." + id), prefix, fx, *inst, input);
+}
 
-    {
-        auto& l1 = line(row, prefix + "line1." + id);
-        auto& name = l1.emplace<RowName>(prefix + "name." + id, nameOf(fx),
-                                         isDisabled ? "ink-quiet" : "ink");
-        name.layout.width = ui::SizeRule::fraction();
-        const model::Track* owner = app_.head().tracks.find(track_);
-        name.setModulation(views::fxModulated(app_.head(), fx),
-                           views::fxModulationOn(app_.head(), fx), owner && owner->freeze);
-        auto& latency = l1.emplace<ui::Label>(prefix + "latency." + id, latencyOf(fx),
-                                              ui::Font::Mono, "caption", "ink-quiet");
-        latency.layout.width = ui::SizeRule::fixed(64);
-        // A disabled plug-in has nothing to restart: what is wanted is to load it again.
-        if (isDisabled && hooks_.enableFx)
-            l1.emplace<ui::Button>(prefix + "enable." + id, "Enable",
-                                   [this, fx] { hooks_.enableFx(fx); });
-        if (isFailed)
-            l1.emplace<ui::Button>(prefix + "restart." + id, "Restart", [this, fx] {
-                auto args = json::Value::object({{"fx", fx.str()}});
-                if (dispatch("fx.restart", std::move(args))) {
-                    latency_.erase(fx.str());
-                    attention_.poll();
-                    setStatus({});
-                    refresh();
-                }
-            });
+// The row's first line: the effect's name and its buttons.
+void FxWindow::buildRowKeys(ui::Node& keys, const std::string& prefix, model::Id fx,
+                            const model::FxInstance& inst, bool input) {
+    const std::string id = fx.str();
+    const auto mark = attention_.markOf(fx, inst);
+    const bool disabled = mark == FxAttention::Mark::Disabled;
+    const auto button = [&](const char* name, const std::string& text,
+                            std::function<void()> click) -> ui::Button& {
+        return keys.emplace<ui::Button>(prefix + name + "." + id, text, std::move(click));
+    };
+
+    auto& name =
+        keys.emplace<RowName>(prefix + "name." + id, nameOf(fx), disabled ? "ink-quiet" : "ink");
+    name.layout.width = ui::SizeRule::fraction();
+    const model::Track* owner = app_.head().tracks.find(track_);
+    name.setModulation(views::fxModulated(app_.head(), fx), views::fxModulationOn(app_.head(), fx),
+                       owner && owner->freeze);
+    auto& latency = keys.emplace<ui::Label>(prefix + "latency." + id, latencyOf(fx), ui::Font::Mono,
+                                            "caption", "ink-quiet");
+    latency.layout.width = ui::SizeRule::fixed(64);
+
+    // A disabled plug-in has nothing to restart: what is wanted is to load it again.
+    if (disabled && hooks_.enableFx)
+        button("enable", "Enable", [this, fx] { hooks_.enableFx(fx); });
+    if (mark == FxAttention::Mark::Failed) {
         // The two answers to a failure side by side: restart it, or read what it left.
-        if (isFailed && hooks_.showCrashReport && !attention_.failed().at(fx).incident.empty())
-            l1.emplace<ui::Button>(prefix + "report." + id, "Show report",
-                                   [this, report = attention_.failed().at(fx).incident] {
-                                       hooks_.showCrashReport(report);
-                                   })
-                .quiet = true;
+        button("restart", "Restart", [this, fx] { restart(fx); });
+        if (const std::string report = attention_.failed().at(fx).incident;
+            hooks_.showCrashReport && !report.empty())
+            button("report", "Show report", [this, report] {
+                hooks_.showCrashReport(report);
+            }).quiet = true;
+    }
 
-        // Bypass, offline and remove act on every selected effect when the
-        // row is one of several selected (gui.md §4.5).
-        // Acting on a plug-in that is not loaded means nothing: those buttons are off, and Enable
-        // is the one boxed button the row has.
-        auto& bypassButton =
-            l1.emplace<ui::Button>(prefix + "bypass." + id, inst->bypass ? "Bypassed" : "Bypass",
-                                   [this, fx, bypass = inst->bypass] {
-                                       if (setEach(fx, "bypass", !bypass)) refresh();
-                                   });
-        bypassButton.enabled = !isDisabled;
-        bypassButton.quiet = true;
-        bypassButton.icon = ui::Icon::Power;
-        if (inst->bypass) bypassButton.setTextColor("meter-hot");
-        auto& offlineButton =
-            l1.emplace<ui::Button>(prefix + "offline." + id, inst->offline ? "Offlined" : "Offline",
-                                   [this, fx, offline = inst->offline] {
-                                       if (setEach(fx, "offline", !offline)) refresh();
-                                   });
-        offlineButton.enabled = !isDisabled;
-        offlineButton.quiet = true;
-        if (inst->offline) offlineButton.setTextColor("meter-hot");
-        // A plug-in that is not loaded has no editor to open (the row's second line says why).
-        l1.emplace<ui::Button>(prefix + "editor." + id, "Editor", [this, fx] {
-              openEditor(fx);
-          }).enabled = !isDisabled;
-        if (hooks_.editVoice && !input && !take_ && engine::isMusicInstrument(inst->plugin)) {
-            auto& code = l1.emplace<ui::Button>(prefix + "code." + id, "Code…", [this, fx] {
-                if (auto opened = hooks_.editVoice(fx); !opened) setStatus(opened.error().message);
-            });
-            code.hint.name = "Edit this instrument in Music code";
-        }
-        l1.emplace<ui::Button>(prefix + "params." + id, "Controls", [this, fx] {
-              selected_ = fx;
-              showParamsTab();
-          }).enabled = !isDisabled;
-        l1.emplace<ui::Button>(prefix + "presets." + id, "Presets", [this, fx] {
-              presetMenu(fx);
-          }).enabled = !isDisabled;
-        auto& remove = l1.emplace<ui::Button>(prefix + "remove." + id, "Remove", [this, fx] {
-            const std::vector<model::Id> each = targets(fx);
-            const model::Session before = app_.head();  // names a route that goes with it
-            json::Value warnings = json::Value::object();
-            auto removed = dispatcher_.transact(
-                each.size() > 1 ? "Remove effects" : "Remove effect", kUiOrigin,
-                [&]() -> Result<json::Value> {
-                    for (const model::Id& one : each) {
-                        auto args = json::Value::object({{"fx", one.str()}});
-                        auto r = dispatcher_.execute({"fx.remove", std::move(args), kUiOrigin});
-                        if (!r) return r;
-                        views::collectWarnings(warnings, *r);
-                    }
-                    return json::Value::object();
-                });
-            if (!removed) {
-                setStatus("fx.remove: " + removed.error().message);
-                return;
-            }
-            for (const model::Id& one : each) {
-                picked_.erase(one.str());
-                if (selected_ == one) selected_ = {};
-            }
-            refresh();
-            if (const std::string note = views::modulationNote(before, "fx.remove", warnings);
-                !note.empty())
-                setStatus(note);
-        });
-        remove.symbol(ui::Icon::Trash);
+    // Acting on a plug-in that is not loaded means nothing: these are off, and
+    // Enable is the one boxed button the row has.
+    const auto toggle = [&](const char* field, bool on, const char* set,
+                            const char* unset) -> ui::Button& {
+        auto& b =
+            button(field, on ? set : unset, [this, fx, field, on] { setEach(fx, field, !on); });
+        b.enabled = !disabled;
+        b.quiet = true;
+        if (on) b.setTextColor("meter-hot");
+        return b;
+    };
+    toggle("bypass", inst.bypass, "Bypassed", "Bypass").icon = ui::Icon::Power;
+    toggle("offline", inst.offline, "Offlined", "Offline");
+    button("editor", "Editor", [this, fx] { openEditor(fx); }).enabled = !disabled;
+    if (hooks_.editVoice && !input && !take_ && engine::isMusicInstrument(inst.plugin))
+        button("code", "Code…", [this, fx] {
+            if (auto opened = hooks_.editVoice(fx); !opened) setStatus(opened.error().message);
+        }).hint.name = "Edit this instrument in Music code";
+    button("params", "Controls", [this, fx] {
+        selected_ = fx;
+        showParamsTab();
+    }).enabled = !disabled;
+    button("presets", "Presets", [this, fx] { presetMenu(fx); }).enabled = !disabled;
+    button("remove", "Remove", [this, fx] { remove(fx); }).symbol(ui::Icon::Trash);
+}
+
+// The row's second line: how the effect runs, how wet, and where its audio
+// and MIDI go.
+void FxWindow::buildRowState(ui::Node& state, const std::string& prefix, model::Id fx,
+                             const model::FxInstance& inst, bool input) {
+    const std::string id = fx.str(), badgeId = prefix + "badge." + id;
+    const auto mark = attention_.markOf(fx, inst);
+    const std::string runs = badgeText(inst, app_.effectiveIsolation(fx), false);
+    // A disabled plug-in does not run anywhere: the badge says why instead.
+    // A failed one says "failed" in red after the mode in quiet ink, and no more red than that.
+    ui::Node* badge = nullptr;
+    if (mark == FxAttention::Mark::Disabled)
+        badge = &state.emplace<ui::Label>(
+            badgeId, "disabled after an unexpected close · audio passes through", ui::Font::Ui,
+            "caption", "ink-quiet");
+    else if (mark == FxAttention::Mark::Failed)
+        badge = &state.emplace<ui::RichText>(
+            badgeId,
+            std::vector<ui::TextRun>{{runs, ui::Font::Mono, "ink-quiet"},
+                                     {" · failed", ui::Font::Mono, "meter-clip"}},
+            "caption");
+    else
+        badge = &state.emplace<ui::Label>(badgeId, runs, ui::Font::Mono, "caption", "ink-quiet");
+    // Room for the longest: "shared bridge (default) · offline · failed".
+    badge->layout.width =
+        ui::SizeRule::fraction(mark == FxAttention::Mark::Disabled ? 1.6f : 1.15f);
+    buildWet(state, prefix, fx, inst.wet);
+
+    const auto owner = input ? std::nullopt : model::trackOfFx(app_.head(), fx);
+    const model::Track* track = owner ? app_.head().tracks.find(*owner) : nullptr;
+    if (!track) return;
+    // Pins (ADR-0020): shown where there is a choice — a strip with
+    // auxiliary channels, or pins already set.
+    if (track->channels > 2 || !inst.pins.empty()) {
+        auto& pins = state.emplace<ui::Button>(prefix + "pins." + id, pinsText(inst.pins));
+        pins.onClick = [this, fx, at = &pins] { openPinsMenu(fx, at->bounds()); };
     }
-    {
-        auto& l2 = line(row, prefix + "line2." + id);
-        // A disabled plug-in does not run anywhere: what the badge would say is replaced by why.
-        // A failed one says "failed" in red after the mode in quiet ink, and no more red than that.
-        ui::Node* badge = nullptr;
-        if (isDisabled) {
-            badge = &l2.emplace<ui::Label>(prefix + "badge." + id,
-                                           "disabled after an unexpected close \u00b7 audio passes "
-                                           "through",
-                                           ui::Font::Ui, "caption", "ink-quiet");
-        } else if (isFailed) {
-            badge = &l2.emplace<ui::RichText>(
-                prefix + "badge." + id,
-                std::vector<ui::TextRun>{{badgeText(*inst, app_.effectiveIsolation(fx), false),
-                                          ui::Font::Mono, "ink-quiet"},
-                                         {" \u00b7 failed", ui::Font::Mono, "meter-clip"}},
-                "caption");
-        } else {
-            badge = &l2.emplace<ui::Label>(prefix + "badge." + id,
-                                           badgeText(*inst, app_.effectiveIsolation(fx), false),
+    // A plug-in that sends notes on a track's chain: what the plug-ins after
+    // it, and the post-FX MIDI sends, hear (ADR-0068).
+    if (std::ranges::find(track->chain, fx) != track->chain.end() && notesOf(fx).out) {
+        const bool merge = inst.midiOutput == model::MidiOutputMode::Merge;
+        auto& midi = state.emplace<ui::Button>(prefix + "midiout." + id,
+                                               merge ? "MIDI out: merge" : "MIDI out: replace");
+        midi.onClick = [this, fx, at = &midi] { openMidiOutputMenu(fx, at->bounds()); };
+    }
+}
+
+void FxWindow::buildWet(ui::Node& state, const std::string& prefix, model::Id fx, double wet) {
+    const auto words = [](double percent) {
+        char text[24];
+        std::snprintf(text, sizeof text, "wet %3.0f%%", percent);
+        return std::string(text);
+    };
+    auto& label = state.emplace<ui::Label>(prefix + "wetlabel." + fx.str(), words(wet),
                                            ui::Font::Mono, "caption", "ink-quiet");
-        }
-        // Room for the longest: "shared bridge (default) · offline · failed".
-        badge->layout.width = ui::SizeRule::fraction(isDisabled ? 1.6f : 1.15f);
-        auto* wetLabel = &l2.emplace<ui::Label>(prefix + "wetlabel." + id, "", ui::Font::Mono,
-                                                "caption", "ink-quiet");
-        wetLabel->layout.width = ui::SizeRule::fixed(76);
-        auto* wet = &l2.emplace<ui::Slider>(prefix + "wet." + id);
-        wet->onChange = [this, fx, wetLabel](double normalized, ui::Gesture g) {
-            if (g == ui::Gesture::End) {
-                gesture_.clear();
-                return;
-            }
-            if (g == ui::Gesture::Begin) {
-                gesture_ = "fx.wet:" + fx.str() + ":" + std::to_string(++gestureSerial_);
-                return;
-            }
+    label.layout.width = ui::SizeRule::fixed(76);
+    label.align = ui::kRight | ui::kMiddle;
+    auto& slider = state.emplace<ui::Slider>(prefix + "wet." + fx.str());
+    slider.setValue(wet / 100.0);
+    slider.setDefault(1.0);  // a double click returns to fully wet
+    slider.layout.width = ui::SizeRule::fraction();
+    slider.onChange = [this, fx, words, &label](double normalized, ui::Gesture g) {
+        if (g == ui::Gesture::End) {
+            gesture_.clear();
+        } else if (g == ui::Gesture::Begin) {
+            gesture_ = "fx.wet:" + fx.str() + ":" + std::to_string(++gestureSerial_);
+        } else {
             const double percent = 100.0 * normalized;
-            char text[24];
-            std::snprintf(text, sizeof text, "wet %3.0f%%", percent);
-            wetLabel->setText(text);
-            auto args = json::Value::object({{"fx", fx.str()}, {"wet", percent}});
-            (void)dispatch("fx.set", std::move(args));
-        };
-        wet->setValue(inst->wet / 100.0);
-        wet->setDefault(1.0);  // a double click returns to fully wet
-        wet->layout.width = ui::SizeRule::fraction();
-        wetLabel->align = ui::kRight | ui::kMiddle;
-        char wetText[24];
-        std::snprintf(wetText, sizeof wetText, "wet %3.0f%%", inst->wet);
-        wetLabel->setText(wetText);
-        // Pins (ADR-0020): shown where there is a choice — a strip with
-        // auxiliary channels, or pins already set.
-        const auto owner = input ? std::nullopt : model::trackOfFx(app_.head(), fx);
-        const model::Track* tr = owner ? app_.head().tracks.find(*owner) : nullptr;
-        if (tr && (tr->channels > 2 || !inst->pins.empty())) {
-            auto& pins = l2.emplace<ui::Button>(prefix + "pins." + id, pinsText(inst->pins));
-            pins.onClick = [this, fx, at = &pins] { openPinsMenu(fx, at->bounds()); };
+            label.setText(words(percent));
+            run("fx.set", json::Value::object({{"fx", fx.str()}, {"wet", percent}}));
         }
-        // A plug-in that sends notes on a track's chain: what the plug-ins
-        // after it, and the post-FX MIDI sends, hear (ADR-0068).
-        if (tr && std::find(tr->chain.begin(), tr->chain.end(), fx) != tr->chain.end() &&
-            outputsNotes(fx)) {
-            auto& midi = l2.emplace<ui::Button>(prefix + "midiout." + id,
-                                                inst->midiOutput == model::MidiOutputMode::Merge
-                                                    ? "MIDI out: merge"
-                                                    : "MIDI out: replace");
-            midi.onClick = [this, fx, at = &midi] { openMidiOutputMenu(fx, at->bounds()); };
-        }
-    }
+    };
 }
 
 // A chain row dragged among the others: the insertion bar follows the pointer
 // (in front of the first row whose middle is below it); the drop is one fx.move.
-void FxWindow::dragRow(model::Id fx, int phase, ui::Point p) {
+void FxWindow::dragRow(model::Id fx, ui::DragPhase phase, ui::Point p) {
     const std::vector<model::Id> c = chain();
     std::vector<Row*> rows;
     for (model::Id id : c)
         if (auto* row = dynamic_cast<Row*>(root().find("fx.row." + id.str()))) rows.push_back(row);
-    if (rows.size() != c.size()) return;
-    const auto from = static_cast<std::size_t>(std::find(c.begin(), c.end(), fx) - c.begin());
-    std::size_t gap = 0;
-    for (Row* row : rows)
-        if (row->bounds().y + row->bounds().h / 2 < p.y) ++gap;
+    const auto from = static_cast<std::size_t>(std::ranges::find(c, fx) - c.begin());
+    if (rows.size() != c.size() || from >= c.size()) return;
+    const auto gap = static_cast<std::size_t>(std::ranges::count_if(
+        rows, [&](Row* row) { return row->bounds().y + row->bounds().h / 2 < p.y; }));
     const std::size_t index = gap > from ? gap - 1 : gap;
-    const auto shown = static_cast<Row::Phase>(phase);
+    const bool dragging = phase == ui::DragPhase::Move, moves = dragging && index != from;
     for (std::size_t i = 0; i < rows.size(); ++i) {
-        const bool moving = shown == Row::Phase::Move && index != from;
-        rows[i]->dragged = shown == Row::Phase::Move && i == from;
-        rows[i]->markerTop = moving && i == gap;
-        rows[i]->markerBottom = moving && gap == rows.size() && i + 1 == rows.size();
+        rows[i]->dragged = dragging && i == from;
+        rows[i]->markerTop = moves && i == gap;
+        rows[i]->markerBottom = moves && gap == rows.size() && i + 1 == rows.size();
     }
     root().damageAll();
-    if (shown != Row::Phase::Drop || index == from || from >= c.size()) return;
-    auto args =
-        json::Value::object({{"fx", fx.str()}, {"index", static_cast<std::int64_t>(index)}});
-    if (dispatch("fx.move", std::move(args))) refresh();
+    if (phase == ui::DragPhase::End && index != from) moveTo(fx, index);
 }
 
 std::string FxWindow::badgeText(const model::FxInstance& fx, model::Isolation effective,
@@ -348,13 +299,13 @@ std::string FxWindow::badgeText(const model::FxInstance& fx, model::Isolation ef
 std::string FxWindow::latencyOf(model::Id fx) {
     const auto* model = app_.head().fx.find(fx);
     if (!model) {
-        latency_.erase(fx.str());
+        latency_.erase(fx);
         return "-";
     }
     auto* live = app_.instanceOf(fx);
     const double rate = app_.head().project->sampleRate;
     const auto observed = live && live->active() ? std::optional(live->latency()) : std::nullopt;
-    auto& cached = latency_[fx.str()];
+    auto& cached = latency_[fx];
     if (cached.model == model && cached.live == live && cached.rate == rate &&
         (!observed || cached.samples == observed))
         return cached.text;
@@ -367,26 +318,15 @@ std::string FxWindow::latencyOf(model::Id fx) {
     return cached.text;
 }
 
-bool FxWindow::outputsNotes(model::Id fx) {
-    const auto* model = app_.head().fx.find(fx);
-    if (!model) {
-        notesOut_.erase(fx.str());
-        return false;
-    }
-    auto* live = app_.instanceOf(fx);
-    auto& cached = notesOut_[fx.str()];
+const FxWindow::Notes& FxWindow::notesOf(model::Id fx) {
+    Notes& cached = notes_[fx];
+    const model::FxInstance* model = app_.head().fx.find(fx);
+    if (!model) return cached = {};
+    host::Instance* live = app_.instanceOf(fx);
     if (cached.plugin == model->plugin.id && cached.live == live && !cached.plugin.empty())
-        return cached.value;
-    auto notes = app_.fxOutputsNotes(fx, *model);
-    auto accepts = app_.fxAcceptsNotes(fx, *model);
-    cached = {model->plugin.id, live, notes && *notes, accepts && *accepts};
-    return cached.value;
-}
-
-bool FxWindow::acceptsNotes(model::Id fx) {
-    (void)outputsNotes(fx);  // fills the cache
-    const auto cached = notesOut_.find(fx.str());
-    return cached != notesOut_.end() && cached->second.accepts;
+        return cached;
+    const auto out = app_.fxOutputsNotes(fx, *model), in = app_.fxAcceptsNotes(fx, *model);
+    return cached = {model->plugin.id, live, out && *out, in && *in};
 }
 
 }  // namespace supple::gui

@@ -26,6 +26,7 @@
 #include "rack_plugin_params.h"
 #include "supple/engine/app.h"
 #include "supple/model/ids.h"
+#include "supple/ui/list.h"
 #include "supple/ui/node.h"
 #include "supple/views/selection.h"
 
@@ -33,10 +34,13 @@ namespace supple::ui {
 class Root;
 class Label;
 class Button;
-class TextField;
 }  // namespace supple::ui
 
 namespace supple::gui {
+
+namespace fx_detail {
+class SavePrompt;
+}
 
 class FxWindow {
   public:
@@ -67,8 +71,8 @@ class FxWindow {
     ~FxWindow();
 
     Status open(model::Id track);
-    // A take's own chain (take FX, gap log #22): an item's take plays through
-    // it before its track's input, a launcher clip's when the clip plays.
+    // A take's own chain (take FX): an item's take plays through it before its
+    // track's input, a launcher clip's when the clip plays.
     Status openTake(model::Id take);
     std::optional<model::Id> take() const { return take_; }
     // The `ui.fx.chain` action: a track id in `prompt`, else the selected track.
@@ -154,46 +158,79 @@ class FxWindow {
 
   private:
     enum class Tab { Chain, Params };
-    bool hasSelected() const { return selected_.n != 0; }
+    // --- the page
     std::unique_ptr<ui::Node> buildPage();
+    void buildHeader(ui::Node& page);
+    void buildTabs(ui::Node& page);
+    void showTitle();
+    void showTouched();  // the last touched parameter
+    void showLatencies();
+    void projectReplaced();  // its ids are other things now
+    void followPlugins();    // drops what was made for a plug-in its effect no longer holds
+    void followRacks();      // the Rack devices' knobs follow their Macros
+    // --- the chain page
     void buildChain(ui::Node& body);
-    void buildParams(ui::Node& body);
+    void buildRacks(ui::Node& body);
+    void buildInputChain(ui::Node& body, const model::Track& track);
+    void buildChainHeader(ui::Node& body, const model::Track& track);
     void buildRow(ui::Node& body, model::Id fx, std::size_t index, bool input);
-    Status dispatch(const char* command, json::Value args);
+    void buildRowKeys(ui::Node& keys, const std::string& prefix, model::Id fx,
+                      const model::FxInstance& inst, bool input);
+    void buildRowState(ui::Node& state, const std::string& prefix, model::Id fx,
+                       const model::FxInstance& inst, bool input);
+    void buildWet(ui::Node& state, const std::string& prefix, model::Id fx, double wet);
+    void dragRow(model::Id fx, ui::DragPhase phase, ui::Point p);
+    void showPicked();
+    // --- the parameter page
+    void buildParams(ui::Node& body);
+    void stepEffect(int delta);
+    // --- the chain
+    bool hasSelected() const { return selected_.n != 0; }
+    bool isInput(model::Id fx) const;  // in the input chain
     std::string nameOf(model::Id fx) const;
     bool picked(model::Id fx) const;
     std::vector<model::Id> rowOrder() const;
     // The effects a row's bypass/offline/remove act on: the selection when
     // the row is part of a multi-selection, else the row's alone.
     std::vector<model::Id> targets(model::Id fx) const;
-    Status setEach(model::Id fx, const char* field, bool value);
     std::string latencyOf(model::Id fx);
-    bool outputsNotes(model::Id fx);                     // cached by plug-in and live instance
-    bool acceptsNotes(model::Id fx);                     // the same cache
-    void dragRow(model::Id fx, int phase, ui::Point p);  // phase: Row::Phase
+    struct Notes {
+        std::string plugin;
+        host::Instance* live = nullptr;
+        bool out = false, in = false;  // the plug-in sends notes, takes them
+    };
+    const Notes& notesOf(model::Id fx);
+    bool disabledFx(model::Id fx) const;  // its plug-in is one this run has disabled
+    // --- edits; a refusal goes to the status line
+    void fail(const char* command, const Error& e);
+    bool run(const char* command, json::Value args);
+    void change(const char* command, json::Value args);  // and shows it
+    void setEach(model::Id fx, const char* field, bool value);
+    void moveTo(model::Id fx, std::size_t index);
+    void remove(model::Id fx);
+    void restart(model::Id fx);
+    void openEditor(model::Id fx);
     void openBrowser(bool input = false);
-    void addFx(const std::string& pluginId);
+    void addFx(const std::string& pluginId, bool input);
     Status addFxTo(const std::vector<model::Id>& tracks, const std::string& pluginId);
-    void promptSaveChain();
-    void hideSavePrompt();
-    void saveChain();
-    void loadChainMenu(bool replace);
+    // --- saved chains and presets
     void choosePresetChain(bool input);
+    const char* presetChain() const { return presetInput_ ? "input" : "main"; }
+    void toggleSaveChain();
+    bool saveChain(const std::string& name);
+    void loadChainMenu(bool replace);
+    // A plugin's presets (fx.preset.*): the row's "presets" menu, and the name
+    // field its "Save preset…" shows.
+    void presetMenu(model::Id fx);
+    void promptSavePreset(model::Id fx);
+    bool savePreset(const std::string& name);
     // The header's track switch: the arrows step `delta` strips along the
     // mixer's order (wrapping), the title's menu lists every strip.
     void showTrack(model::Id track);
     void stepTrack(int delta);
     void trackMenu();
-    // A plugin's presets (fx.preset.*): the row's "presets" menu, and the name
-    // field its "Save preset…" shows.
-    void presetMenu(model::Id fx);
-    void promptSavePreset(model::Id fx);
-    void hidePresetPrompt();
-    void savePreset();
-    bool disabledFx(model::Id fx) const;  // its plug-in is one this run has disabled
-    void openEditor(model::Id fx);
-    // Drops what was made for a plug-in its effect no longer holds.
-    void followPlugins();
+    // A menu its button toggles: true, and closed, when it was open.
+    bool closed(bool& isOpen);
 
     engine::EngineApp& app_;
     cmd::Dispatcher& dispatcher_;
@@ -208,12 +245,11 @@ class FxWindow {
 
     model::Id track_, selected_;
     model::Id anchor_;               // Shift+click extends from here
-    std::set<std::string> picked_;   // a multi-selection (with selected_), else empty
+    std::set<model::Id> picked_;     // a multi-selection (with selected_), else empty
     std::optional<model::Id> take_;  // set: the window shows that take's chain
     Tab tab_ = Tab::Chain;
-    std::string gesture_;  // the active slider drag
+    std::string gesture_;  // the wet drag's undo step
     std::uint64_t gestureSerial_ = 0;
-    std::string pendingChain_ = "main";  // where Add plugin… inserts
     struct Latency {
         const model::FxInstance* model = nullptr;
         host::Instance* live = nullptr;
@@ -221,32 +257,23 @@ class FxWindow {
         std::optional<std::uint32_t> samples;
         std::string text;
     };
-    std::map<std::string, Latency> latency_;
-    struct NotesOut {
-        std::string plugin;
-        host::Instance* live = nullptr;
-        bool value = false, accepts = false;  // note output, note input
-    };
-    std::map<std::string, NotesOut> notesOut_;
+    std::map<model::Id, Latency> latency_;
+    std::map<model::Id, Notes> notes_;  // by plug-in and live instance
     FxAttention attention_{app_};
-    std::string presetChain_ = "main";
-    bool chainMenuOpen_ = false;  // the Load chain… menu is showing
-    bool trackMenuOpen_ = false;  // the title's track menu is showing
-    ui::Button* presetChainButton_ = nullptr;
-    ui::Node* savePrompt_ = nullptr;
-    ui::TextField* saveName_ = nullptr;
-    bool presetMenuOpen_ = false;
+    bool presetInput_ = false;  // Save and Load chain act on the input chain
+    bool chainMenuOpen_ = false, trackMenuOpen_ = false, presetMenuOpen_ = false;
     model::Id menuFx_;           // the effect an open presets, pins or MIDI out menu is for
-    model::Id presetFx_;         // the effect the preset name field saves
+    model::Id presetFx_;         // the effect the preset prompt saves
     std::string presetReplace_;  // a name that exists: saving it again replaces it
-    ui::Node* presetPrompt_ = nullptr;
-    ui::TextField* presetName_ = nullptr;
+    // The page's nodes, while it is open.
     ui::Node* page_ = nullptr;
     ui::Node* body_ = nullptr;
-    ui::Node* tabsRow_ = nullptr;
     ui::Button* title_ = nullptr;
+    ui::Button* presetChainButton_ = nullptr;
+    fx_detail::SavePrompt* chainPrompt_ = nullptr;
+    fx_detail::SavePrompt* presetPrompt_ = nullptr;
     ui::Label* status_ = nullptr;
-    ui::Label* touched_ = nullptr;          // the last touched parameter
+    ui::Label* touched_ = nullptr;
     std::vector<RackDevice*> devices_;      // in body_
     racks::Watchers watchers_;              // their Macro modules
     racks::PluginParamCache pluginParams_;  // the names of plug-in parameters they drive

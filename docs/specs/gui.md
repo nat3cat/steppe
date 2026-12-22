@@ -1937,7 +1937,7 @@ choice changes something (a plug-in in the chain sends notes, or two or more
 take them) or `chain_midi` is not the default, a button
 (`fx.chain.midi`) reading "MIDI: through the chain" or "MIDI: instrument
 only" whose menu (`fx.chainmidi.menu`) checks **MIDI through the chain: each
-plug-in hears it** or **Only the instrument hears MIDI (before 2.10)**
+plug-in hears it** or **Only the instrument hears MIDI**
 (`track.set {chain_midi}`, one undo step); and the plugin's own GUI (native view/child of an SDL window, or a
 bridge-owned Cocoa window; ADR-0040, `clap.timer-support`, resize negotiated from observed
 geometry). For plugins without a GUI — and always as a second tab — a

@@ -7,6 +7,7 @@
 
 #include "supple/ui/design.h"
 #include "supple/ui/root.h"
+#include "supple/ui/text_field.h"
 
 namespace supple::gui::fx_detail {
 
@@ -26,6 +27,47 @@ void TrackButton::paint(ui::Canvas& c) {
     const float width = std::max(0.f, std::min(b.w - 57, c.textWidth(text, face, size) + 2));
     c.text({b.x + 33, b.y, width, b.h}, text, face, size, t.color("ink"));
     ui::drawIcon(c, ui::Icon::Down, {b.x + 36 + width, b.y, 16, b.h}, t.color("ink-quiet"), 15);
+}
+
+SavePrompt::SavePrompt(const std::string& id, const std::string& title,
+                       std::function<bool(const std::string&)> save)
+    : PanelBar(id + ".prompt", 46), save_(std::move(save)) {
+    layout.padding = ui::Insets::xy(14, 6);
+    visible = false;
+    showFrom(emplace<ui::Heading>(id + ".label", ui::Icon::Save, title), 460);
+    name_ = &emplace<ui::TextField>(id + ".name", "", title + " name");
+    name_->layout.width = ui::SizeRule::fraction();
+    name_->layout.height = ui::SizeRule::fixed(32);
+    name_->onSubmit = [this](const std::string&) { submit(); };
+    name_->onCancel = [this] { close(); };
+    auto& accept = emplace<ui::Button>(id + ".commit", "Save", [this] { submit(); });
+    accept.primary = true;
+    accept.icon = ui::Icon::Check;
+    emplace<ui::Button>(id + ".cancel", "Cancel", [this] { close(); }).symbol(ui::Icon::Close);
+}
+
+void SavePrompt::ask() {
+    visible = true;
+    root()->relayout();
+    root()->focus(name_);
+}
+
+void SavePrompt::submit() {
+    if (save_(name_->text())) close();
+}
+
+void SavePrompt::close() {
+    dismiss();
+    if (!opener.empty()) root()->focus(root()->find(opener));
+}
+
+void SavePrompt::dismiss() {
+    if (!visible) return;
+    visible = false;
+    name_->setText("");
+    root()->releaseWithin(this);
+    root()->relayout();
+    root()->damageAll();
 }
 
 ChainMenu::ChainMenu(ui::Root& root, json::Value chains, bool replace,

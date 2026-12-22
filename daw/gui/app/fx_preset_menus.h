@@ -15,6 +15,10 @@
 #include "supple/ui/popup.h"
 #include "supple/ui/widgets.h"
 
+namespace supple::ui {
+class TextField;
+}
+
 namespace supple::gui::fx_detail {
 
 // Modifier-aware buttons and menu activation keep scripted input and SDL
@@ -41,6 +45,24 @@ class TrackButton : public ui::Button {
   public:
     using Button::Button;
     void paint(ui::Canvas& c) override;
+};
+
+// A bar that asks the name to save something under; hidden until it asks.
+class SavePrompt : public ui::PanelBar {
+  public:
+    // Its nodes are `id`'s ("fx.chain.name"). `save` says whether the name was
+    // taken; the bar stays until one is.
+    SavePrompt(const std::string& id, const std::string& title,
+               std::function<bool(const std::string& name)> save);
+    std::string opener = {};  // the node that has the keyboard after it
+    void ask();
+    void dismiss();  // and lets go of what it holds
+
+  private:
+    void submit();
+    void close();
+    std::function<bool(const std::string&)> save_;
+    ui::TextField* name_ = nullptr;
 };
 
 // The saved chains: a click loads one (Shift replaces), a right click offers
