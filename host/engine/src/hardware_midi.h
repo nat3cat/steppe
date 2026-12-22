@@ -25,7 +25,7 @@ class HardwareMidiRuntime {
     // the backend stopped. Audio acknowledges completion of the final fade.
     bool releaseHistory(bool stopped = false);
     std::size_t historySamples() const;  // control-thread allocation diagnostic
-    void begin(Backend&, std::uint32_t frames) SUPPLE_RT;
+    void begin(BackendMidi&, std::uint32_t frames) SUPPLE_RT;
     void collect(Plan&, std::int64_t pos, std::uint32_t frames, std::uint32_t offset, bool playing,
                  std::uint64_t epoch) SUPPLE_RT;
     void finish(float* const* out, std::uint32_t channels, std::uint32_t frames,
@@ -95,7 +95,7 @@ class HardwareMidiRuntime {
     std::int64_t frame_ = 0;
     std::uint64_t order_ = 0, epoch_ = 0;
     bool playing_ = false;
-    Backend* backend_ = nullptr;
+    BackendMidi* device_ = nullptr;
     Plan* plan_ = nullptr;  // identity only; a failed block may outlive this plan
     std::uint64_t planGeneration_ = 0;
     void deactivateSlotAt(std::size_t index) SUPPLE_RT;
@@ -106,7 +106,8 @@ class HardwareMidiRuntime {
     bool release(RouteState&, std::uint32_t at = 0) SUPPLE_RT;
     bool write(RouteState&, const MidiOutputEvent&) SUPPLE_RT;
 };
-Status prepareHardwareMidi(Plan&, Backend&, const MidiPortPreferences&, const MidiPortPreferences&);
+Status prepareHardwareMidi(Plan&, const Backend&, const MidiPortPreferences&,
+                           const MidiPortPreferences&);
 // The shared lead (frames) a prepared plan needs, or would need with output
 // `port`'s offset at `offsetMs` (a port of 16 or more: the plan's offsets).
 // The one calculation for preparation, `lead_ms` and the offset preview.

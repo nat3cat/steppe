@@ -98,6 +98,7 @@ struct WrittenMidi {
 std::array<WrittenMidi, 65536> g_written;
 std::atomic<unsigned> g_writtenCount{0}, g_clearCount{0};
 std::atomic<bool> g_midiWriteFail{false}, g_midiRegisterFail{false}, g_midiConnectFail{false};
+std::atomic<bool> g_midiInputFail{false}, g_midiDevice{false};
 std::string g_latencyEnv, g_rateEnv, g_propsEnv;
 std::mutex g_midiMutex;  // (not g_mutex: fakejack_stall holds that while the loop idles)
 std::vector<std::pair<int, MidiMessage>> g_midiQueue;  // (our MIDI port index, message)
@@ -263,6 +264,11 @@ void fakejack_topology() {
         g_client->portRegistration(1, 1, g_client->portRegistrationArg);
 }
 
+void fakejack_midi_device(int connected) {
+    if (g_midiDevice.exchange(connected != 0) != (connected != 0)) fakejack_topology();
+}
+void fakejack_fail_midi_input(int fail) { g_midiInputFail = fail != 0; }
+
 Port* jack_port_register(Client* c, const char* name, const char* type, unsigned long flags,
                          unsigned long) {
     if (type && std::strcmp(type, "8 bit raw midi") == 0 && (flags & 0x2) &&
@@ -354,11 +360,12 @@ const char** jack_get_ports(Client*, const char*, const char* type, unsigned lon
         static const char* kCapture[] = {"system:midi_capture_1", "USB Keyboard:midi_out"};
         static const char* kPlayback[] = {"system:midi_playback_1", "Synth:midi_in"};
         if ((flags & 0x4) == 0) return nullptr;
-        const auto* kMidi = (flags & 0x2) ? kCapture : kPlayback;
-        auto** out = static_cast<const char**>(std::malloc(3 * sizeof(const char*)));
-        out[0] = kMidi[0];
-        out[1] = kMidi[1];
-        out[2] = nullptr;
+        const bool capture = (flags & 0x2) != 0;
+        auto** out = static_cast<const char**>(std::malloc(4 * sizeof(const char*)));
+        out[0] = (capture ? kCapture : kPlayback)[0];
+        out[1] = (capture ? kCapture : kPlayback)[1];
+        out[2] = capture && g_midiDevice.load() ? "Drum Pad:midi_out" : nullptr;
+        out[3] = nullptr;
         return out;
     }
     if ((flags & 0x6) == 0x6) {
@@ -390,6 +397,7 @@ int jack_connect(Client*, const char* from, const char* to) {
         return 0;
     }
     if (Port* p = findPort(to); p && p->midi) {  // a MIDI device into our input
+        if (g_midiInputFail.load() && std::strcmp(from, "system:midi_capture_1") == 0) return 5;
         g_connections.fetch_add(1);
         return 0;
     }

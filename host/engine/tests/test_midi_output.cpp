@@ -3,7 +3,9 @@
 #include <doctest/doctest.h>
 #include <supple/base/result.h>
 #include <supple/engine/dummy_backend.h>
+#include "midi_input.h"
 #include "midi_output.h"
+#include "midi_ump.h"
 using namespace supple;
 using namespace supple::engine;
 namespace {
@@ -12,8 +14,7 @@ struct Sink : detail::MidiSink {
     std::vector<double> waits;
     std::vector<detail::TimedMidiOutput> sent;
     bool fail = false, timestamps = false;
-    Sink() { names = {"Synth", "Clock"}; }
-    Status start() override { return okStatus(); }
+    Status start(MidiPorts&) override { return okStatus(); }
     void stop() override {}
     double now() const SUPPLE_RT override { return clock; }
     bool timestamped() const override { return timestamps; }
@@ -27,10 +28,18 @@ struct Sink : detail::MidiSink {
     }
     bool changed() override { return false; }
 };
+
+// `ports` output ports, open in a period.
+void openOutputs(BackendMidi& midi, std::size_t ports, std::uint32_t frames) {
+    midi.open();
+    midi.publish({}, {std::vector<std::string>(ports, "Port"), {}});
+    CHECK(midi.begin(frames).outputs == ports);
+}
 }  // namespace
 TEST_CASE("MIDI output staging validates complete messages and sorts stable frame ties") {
-    detail::MidiOutputCycle cycle;
-    cycle.begin(64, 2);
+    BackendMidi cycle;
+    openOutputs(cycle, 2, 64);
+    cycle.block(0, 64);
     CHECK(cycle.write({63, 1, 1, {0xf8}}));
     CHECK(cycle.write({1, 0, 2, {0xf1, 7}}));
     CHECK(cycle.write({1, 1, 3, {0xf2, 0, 4}}));
@@ -43,24 +52,25 @@ TEST_CASE("MIDI output staging validates complete messages and sorts stable fram
     CHECK_FALSE(cycle.write({0, 0, 3, {0x90, 128, 0}}));
     CHECK_FALSE(cycle.write({0, 0, 2, {0xf0, 0}}));
     CHECK_FALSE(cycle.write({0, 0, 11, {0xf8}}));
-    CHECK(cycle.dropped() == 6);
-    const auto sorted = cycle.sorted();
+    CHECK(cycle.outputDropped() == 6);
+    const auto sorted = cycle.end();
     REQUIRE(sorted.size() == 7);
     CHECK(sorted[0].size == 10);
     CHECK(sorted[4].port == 0);
     CHECK(sorted[5].port == 1);
     CHECK(sorted[6].frame == 63);
     CHECK_FALSE(cycle.write({0, 0, 1, {0xf8}}));  // outside callback
-    cycle.begin(512, 1);
-    cycle.chunk(256, 128);
+    cycle.begin(512);
+    cycle.block(256, 128);
     for (std::size_t n = 0; n < kMaxMidiOutputEvents; ++n) CHECK(cycle.write({2, 0, 1, {0xf8}}));
-    cycle.chunk(384, 128);
-    CHECK_FALSE(cycle.write({0, 0, 1, {0xf8}}));  // budget spans chunks
-    CHECK(cycle.sorted().front().frame == 258);
+    cycle.block(384, 128);
+    CHECK_FALSE(cycle.write({0, 0, 1, {0xf8}}));  // the period's room, not the block's
+    CHECK(cycle.end().front().frame == 258);
 }
 TEST_CASE("native output scheduler uses fake due times and preserves port order") {
     Sink sink;
-    auto sender = std::make_unique<detail::MidiOutputSender>(sink);
+    BackendMidi midi;
+    auto sender = std::make_unique<detail::MidiOutputSender>(sink, midi);
     REQUIRE(sender->push({11, {0, 0, 1, {0xfa}}}));
     REQUIRE(sender->push({10.5, {0, 1, 1, {0xf8}}}));
     REQUIRE(sender->push({11, {0, 0, 1, {0xfc}}}));
@@ -79,7 +89,7 @@ TEST_CASE("native output scheduler uses fake due times and preserves port order"
     sender->dispatch();
     REQUIRE(sink.sent.size() == 4);
     CHECK(sink.sent.back().seconds == 11);
-    CHECK(sender->dropped() == 0);
+    CHECK(midi.outputDropped() == 0);
     sink.timestamps = true;
     REQUIRE(sender->push({12, {0, 0, 1, {0xf8}}}));
     sender->dispatch();
@@ -88,19 +98,20 @@ TEST_CASE("native output scheduler uses fake due times and preserves port order"
     sink.fail = true;
     REQUIRE(sender->push({13, {0, 0, 1, {0xf8}}}));
     sender->dispatch();
-    CHECK(sender->dropped() == 1);
-    CHECK(sender->dropped(0) == 1);
-    CHECK(sender->dropped(1) == 0);
+    CHECK(midi.outputDropped() == 1);
+    CHECK(midi.outputDropped(0) == 1);
+    CHECK(midi.outputDropped(1) == 0);
 }
 TEST_CASE("native output queue overflow and shutdown discard pending output") {
     Sink sink;
-    auto sender = std::make_unique<detail::MidiOutputSender>(sink);
+    BackendMidi midi;
+    auto sender = std::make_unique<detail::MidiOutputSender>(sink, midi);
     for (std::size_t n = 0; n < detail::kMidiOutputQueueSize; ++n)
         REQUIRE(sender->push({20, {0, 0, 1, {0xf8}}}));
     CHECK_FALSE(sender->push({20, {0, 0, 1, {0xf8}}}));
-    CHECK(sender->dropped() == 1);
+    CHECK(midi.outputDropped() == 1);
     sender->stop();
-    CHECK(sender->dropped() == detail::kMidiOutputQueueSize + 1);
+    CHECK(midi.outputDropped() == detail::kMidiOutputQueueSize + 1);
     CHECK(sink.sent.empty());
 }
 TEST_CASE("dummy MIDI output capture retains absolute frames and bounded losses") {
@@ -108,10 +119,10 @@ TEST_CASE("dummy MIDI output capture retains absolute frames and bounded losses"
         {.midiOutputPorts = {"Synth"}, .midiOutputLatency = {-15}, .midiCaptureEvents = 3});
     REQUIRE(backend.start({.blockSize = 64, .midiOutputs = true}, [&](auto, auto, unsigned n) {
         if (!n) return;
-        REQUIRE(backend.writeMidi({63, 0, 1, {0xfc}}));
-        REQUIRE(backend.writeMidi({0, 0, 1, {0xfa}}));
+        REQUIRE(backend.midi().write({63, 0, 1, {0xfc}}));
+        REQUIRE(backend.midi().write({0, 0, 1, {0xfa}}));
     }));
-    CHECK(backend.midiOutputPorts() == std::vector<std::string>{"Synth"});
+    CHECK(backend.midi().outputs().names == std::vector<std::string>{"Synth"});
     CHECK(backend.midiOutputLatency() == std::vector<std::int64_t>{-15});
     backend.run(2);
     backend.stop();
@@ -119,8 +130,8 @@ TEST_CASE("dummy MIDI output capture retains absolute frames and bounded losses"
     CHECK(backend.midiCapture()[0].frame == 0);
     CHECK(backend.midiCapture()[1].frame == 63);
     CHECK(backend.midiCapture()[2].frame == 64);
-    CHECK(backend.midiOutDropped() == 1);
-    CHECK(backend.midiOutAsyncDropped(0) == 1);
+    CHECK(backend.midi().outputDropped() == 1);
+    CHECK(backend.midi().outputDropped(0) == 1);
 }
 
 TEST_CASE("CoreMIDI wire encoding supports system, channel voice and full-frame SysEx7 UMPs") {
@@ -140,9 +151,53 @@ TEST_CASE("CoreMIDI wire encoding supports system, channel voice and full-frame 
     CHECK(encoded.count == 2);
     CHECK(encoded.words[0] == 0x30000000u);
 }
+TEST_CASE("CoreMIDI input packets are read as MIDI 1.0 messages, SysEx put together") {
+    BackendMidi midi;
+    midi.open();
+    midi.publish({{"Keys"}, {}}, {});
+    auto queues = std::make_unique<detail::MidiInputQueues>(midi);
+    detail::UmpReader reader;
+    const auto read = [&](std::vector<std::uint32_t> words) { reader.read(words, *queues, 0, 10); };
+    const auto period = [&] {
+        midi.begin(64);
+        queues->collect(10, 48000, 64);
+        midi.block(0, 64);
+    };
+    // An MTC full frame over two packets, with other messages before, between and after.
+    const std::vector<std::uint8_t> full{0xf0, 0x7f, 0x7f, 1, 1, 0x21, 2, 3, 4, 0xf7};
+    const auto packets =
+        detail::midiOutputUmp({0, 0, 10, {0xf0, 0x7f, 0x7f, 1, 1, 0x21, 2, 3, 4, 0xf7}});
+    read({0x20913c64u, packets.words[0], packets.words[1]});
+    read({0x10f80000u});
+    read({packets.words[2], packets.words[3], 0x20c20700u});
+    period();
+    REQUIRE(midi.input().size() == 2);
+    CHECK(std::equal(midi.input()[0].bytes, midi.input()[0].bytes + 3,
+                     std::vector<std::uint8_t>{0x91, 0x3c, 0x64}.begin()));
+    CHECK(midi.input()[1].size == 2);
+    CHECK(midi.input()[1].bytes[0] == 0xc2);
+    REQUIRE(midi.sync().size() == 2);
+    CHECK(midi.sync()[0].bytes[0] == 0xf8);
+    REQUIRE(midi.sync()[1].size == 10);
+    CHECK(std::equal(full.begin(), full.end(), midi.sync()[1].bytes.begin()));
+    CHECK(midi.inputDropped() == 0);
+    // Packets nothing listens to are stepped over by their length; a SysEx longer than any we use
+    // is let go whole, and the next one is read.
+    read({0x00000000u, 0x50000000u, 1, 2, 3, 0x20903c40u});
+    read({0x30160102u, 0x03040506u, 0x30260102u, 0x03040506u, 0x30310700u, 0});
+    read({packets.words[0], packets.words[1], packets.words[2], packets.words[3]});
+    period();
+    CHECK(midi.input().size() == 1);
+    CHECK(midi.sync().size() == 1);
+    CHECK(midi.inputDropped() == 0);
+    read({0x40903c00u, 0x80000000u});  // MIDI 2.0
+    read({0x30167f7fu});               // cut short
+    CHECK(midi.inputDropped() == 2);
+}
 TEST_CASE("native output shutdown sends releases now without endpoint flush") {
     Sink sink;
-    auto sender = std::make_unique<detail::MidiOutputSender>(sink);
+    BackendMidi midi;
+    auto sender = std::make_unique<detail::MidiOutputSender>(sink, midi);
     REQUIRE(sender->push({20, {0, 0, 3, {0x90, 60, 100}}}));
     REQUIRE(sender->push(
         {10, {0, 0, 3, {0x80, 60, 0}}}));  // clamped behind previously scheduled events
@@ -152,13 +207,14 @@ TEST_CASE("native output shutdown sends releases now without endpoint flush") {
     CHECK(sink.sent[0].event.bytes[0] == 0x80);
     CHECK(sink.sent[0].seconds == 10);
     CHECK(sink.sent[1].event.bytes[1] == 64);
-    CHECK(sender->dropped() == 1);
+    CHECK(midi.outputDropped() == 1);
 }
 
 TEST_CASE("timestamped closing releases follow accepted events and wait before disposal") {
     Sink sink;
+    BackendMidi midi;
     sink.timestamps = true;
-    auto sender = std::make_unique<detail::MidiOutputSender>(sink);
+    auto sender = std::make_unique<detail::MidiOutputSender>(sink, midi);
     REQUIRE(sender->push({20, {0, 0, 3, {0x90, 60, 100}}}));
     sender->dispatch();
     REQUIRE(sender->push({20, {0, 0, 3, {0x80, 60, 0}}, true}));
@@ -178,8 +234,9 @@ TEST_CASE("timestamped closing releases follow accepted events and wait before d
 TEST_CASE("timestamped native close waits the remaining plan delay up to the shared bound") {
     for (double delay : {.05, 1.}) {
         Sink sink;
+        BackendMidi midi;
         sink.timestamps = true;
-        auto sender = std::make_unique<detail::MidiOutputSender>(sink);
+        auto sender = std::make_unique<detail::MidiOutputSender>(sink, midi);
         REQUIRE(sender->push({10 + delay, {0, 0, 3, {0x90, 60, 100}}}));
         sender->dispatch();
         REQUIRE(sender->push({10, {0, 0, 3, {0x80, 60, 0}}, true}));
@@ -190,15 +247,15 @@ TEST_CASE("timestamped native close waits the remaining plan delay up to the sha
               doctest::Approx(10 + std::min(delay, detail::kMidiOutputCloseWaitSeconds)));
         sink.stop();  // port disposal follows sender's bounded wait
     }
-    CHECK(detail::midiOutputCloseDeadline(10, 9) == 10);
 }
 
 TEST_CASE("shutdown keeps a clock slave's pending Stop, ordered with the note releases") {
     for (bool timestamps : {false, true}) {
         CAPTURE(timestamps);
         Sink sink;
+        BackendMidi midi;
         sink.timestamps = timestamps;
-        auto sender = std::make_unique<detail::MidiOutputSender>(sink);
+        auto sender = std::make_unique<detail::MidiOutputSender>(sink, midi);
         // A note on Synth and a clock on Clock, both still in the future
         // when the engine stops; then the running cycle's Stop for Clock.
         REQUIRE(sender->push({10.1, {0, 0, 3, {0x90, 60, 100}}}));
@@ -249,11 +306,11 @@ void checkFrameSeqOrder(const Range& events) {
 }  // namespace
 
 TEST_CASE("MIDI output staging stably sorts reverse and run-ordered full-capacity ties") {
-    detail::MidiOutputCycle cycle;
+    BackendMidi cycle;
     for (unsigned mode : {0u, 1u, 2u}) {
         CAPTURE(mode);
-        cycle.reset();
-        cycle.begin(64, 16);
+        openOutputs(cycle, 16, 64);
+        cycle.block(0, 64);
         for (unsigned n = 0; n < kMaxMidiOutputEvents; ++n) {
             const unsigned frame = mode == 0   ? n * 64 / kMaxMidiOutputEvents
                                    : mode == 1 ? n % 64
@@ -264,8 +321,8 @@ TEST_CASE("MIDI output staging stably sorts reverse and run-ordered full-capacit
                                  {0x90, static_cast<std::uint8_t>(n / 16), 64}}));
         }
         CHECK_FALSE(cycle.write({0, 0, 1, {0xf8}}));  // capacity overflow
-        CHECK(cycle.dropped() == 1);
-        const auto events = cycle.sorted();
+        CHECK(cycle.outputDropped() == 1);
+        const auto events = cycle.end();
         REQUIRE(events.size() == kMaxMidiOutputEvents);
         checkFrameSeqOrder(events);
     }
@@ -311,8 +368,8 @@ TEST_CASE("MIDI validation guards routeMidi and dummy ingress with stable capaci
              }});
     REQUIRE(backend.start({.blockSize = 64, .midiInputs = true}, [&](auto, auto, unsigned n) {
         if (!n) return;
-        seenMidi.assign(backend.midiInput().begin(), backend.midiInput().end());
-        seenSync.assign(backend.syncMidi().begin(), backend.syncMidi().end());
+        seenMidi.assign(backend.midi().input().begin(), backend.midi().input().end());
+        seenSync.assign(backend.midi().sync().begin(), backend.midi().sync().end());
     }));
     backend.run(1);
     backend.stop();
@@ -325,5 +382,5 @@ TEST_CASE("MIDI validation guards routeMidi and dummy ingress with stable capaci
             CHECK(seenSync[i - 1].port < seenSync[i].port);
     }
     // 4 invalid MIDI + 2 MIDI overflow + 2 invalid sync + 1 sync overflow = 9.
-    CHECK(backend.midiDropped() == 9);
+    CHECK(backend.midi().inputDropped() == 9);
 }

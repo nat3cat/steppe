@@ -26,13 +26,10 @@ struct AudioDevice {
 class PortAudioBackend final : public Backend {
   public:
     explicit PortAudioBackend(PortAudioOptions options = {});
-    // Injectable driver seam. It never initializes the platform device library.
-    PortAudioBackend(PortAudioOptions options, const detail::PortAudioApi& api);
+    // A test's driver and MIDI (null: none), instead of the platform's.
     PortAudioBackend(PortAudioOptions options, const detail::PortAudioApi& api,
-                     std::unique_ptr<detail::MidiSource> midi);
-    PortAudioBackend(PortAudioOptions options, const detail::PortAudioApi& api,
-                     std::unique_ptr<detail::MidiSource> midi,
-                     std::unique_ptr<detail::MidiSink> sink);
+                     std::unique_ptr<detail::MidiSource> source = nullptr,
+                     std::unique_ptr<detail::MidiSink> sink = nullptr);
     ~PortAudioBackend() override;
     Status start(const BackendConfig&, Callback) override;
     void stop() override;
@@ -42,18 +39,7 @@ class PortAudioBackend final : public Backend {
     void setMainThreadWake(MainThreadWake*) override;
     BackendStatus status() const override;
     std::vector<std::string> inputNames() const override;
-    std::span<const MidiInputEvent> midiInput() const override;
-    std::span<const SyncMidiEvent> syncMidi() const override;
-    std::vector<std::string> midiPorts() const override;
-    std::vector<MidiInputWarning> midiWarnings() const override;
-    std::uint64_t midiDropped() const override;
-    bool writeMidi(const MidiOutputEvent&) SUPPLE_RT override;
-    std::size_t midiOutputUsed() const SUPPLE_RT override;
-    std::vector<std::string> midiOutputPorts() const override;
     std::vector<std::int64_t> midiOutputLatency() const override;
-    std::vector<MidiInputWarning> midiOutputWarnings() const override;
-    std::uint64_t midiOutDropped() const override;
-    std::uint64_t midiOutAsyncDropped(std::size_t port) const override;
     bool nativeThreadPolicy() const override;
     Status prepareCurrentThread(bool live) override;
     void releaseCurrentThread() override;

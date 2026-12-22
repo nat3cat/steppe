@@ -245,7 +245,7 @@ class Engine {
     void setSyncRate(double scale);
     double syncRate() const;
     // MIDI clock and MTC output (ADR-0073): messages written to, and refused
-    // by, each Backend::midiOutputPorts() index since start.
+    // by, each BackendMidi::outputs() index since start.
     std::uint64_t syncOutputSent(std::size_t port) const;
     std::uint64_t syncOutputDropped(std::size_t port) const;
     std::vector<std::string> midiOutputPorts() const;

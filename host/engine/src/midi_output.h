@@ -1,82 +1,82 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
+// MIDI output to an operating system that takes it from a thread of ours (CoreMIDI, WinMM).
 #pragma once
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
-#include <string>
 #include <thread>
 #include "supple/base/result.h"
 #include "supple/base/spsc.h"
-#include "supple/engine/device_midi.h"
+#include "supple/engine/backend_midi.h"
+
 namespace supple::engine::detail {
-inline constexpr std::size_t kMidiOutputPorts = 16;
+
 inline constexpr std::size_t kMidiOutputQueueSize = 2048;
-// Shared by ordered closing notes and a future final transport Stop. Keep the
-// native port/client alive for the remaining scheduled delay, at most 250 ms.
+// How long a stop waits for messages the system was given ahead of their time.
 inline constexpr double kMidiOutputCloseWaitSeconds = .250;
-double midiOutputCloseDeadline(double now, double lastScheduled);
-// What shutdown still delivers, ordered after everything accepted on its
-// port (max(now, lastDue)): note-offs, sustain and all-notes-off at zero,
-// and a clock slave's Stop (FC). The rest of a pending queue is dropped.
+
+// Whether shutdown still delivers a message that waits for its time: a note-off, sustain or all
+// notes off at zero, and a clock follower's Stop. The rest is dropped.
 bool closingMessage(const MidiOutputEvent& event) SUPPLE_RT;
+
 struct TimedMidiOutput {
-    double seconds = 0;  // sink clock; first byte's requested departure time
+    double seconds = 0;  // on the sink's clock: when its first byte should leave
     MidiOutputEvent event;
-    bool closing = false;  // final callback: ordered native releases; WinMM sends now
+    bool closing = false;  // from the final callback: it leaves as soon as its port's order allows
 };
-struct MidiOutputUmp {
-    std::array<std::uint32_t, 4> words{};
-    std::uint32_t count = 0;
-};
-// MIDI 1.0 UMP conversion, including up to two SysEx7 packets. Input validated
-// by MidiOutputCycle; shared here so native wire encoding is tested on Linux.
-MidiOutputUmp midiOutputUmp(const MidiOutputEvent&) SUPPLE_RT;
+
 class MidiSink {
   public:
     virtual ~MidiSink() = default;
-    // Called before the sender/audio threads. Best effort per destination.
-    virtual Status start() = 0;
-    virtual void stop() = 0;  // after sender joined; release the owned port/client
-    std::vector<std::string> names;
-    std::vector<MidiInputWarning> warnings;
-    std::vector<double> latencySeconds;  // unknown: zero; fixed while running
+    // Main thread, before the sender runs. Opens what it can, up to BackendMidi::kMaxPorts:
+    // `ports` names them by index and says what it left out. An error leaves the backend without
+    // MIDI output.
+    virtual Status start(MidiPorts& ports) = 0;
+    virtual void stop() = 0;  // after the sender has stopped
     virtual double now() const SUPPLE_RT = 0;
+    // True when the system takes messages ahead of their time and sends each at it; otherwise the
+    // sender waits.
     virtual bool timestamped() const { return false; }
-    virtual bool send(const TimedMidiOutput&) = 0;  // sender only, never audio
+
+    // --- the sender's thread ---
     virtual void prepareThread() {}
     virtual void releaseThread() {}
-    // Sender sleeps at most 1ms, so stop and newly enqueued events are noticed.
+    virtual bool send(const TimedMidiOutput& message) = 0;
+    // Sleeps until `seconds`, and at most 1 ms, so that a stop and new messages are noticed.
     virtual void waitUntil(double seconds);
-    virtual bool changed() = 0;  // monitor only
+
+    // Device monitor thread, a few times a second: whether the system's devices changed since the
+    // start.
+    virtual bool changed() = 0;
 };
-// Shared production/fake queue and scheduling path. One producer (audio),
-// one consumer (sender). stop only after the audio producer is joined.
+// `source`: the input whose system client the sink shares. Null: the platform has none.
+std::unique_ptr<MidiSink> nativeMidiSink(class MidiSource* source);
+
+// Takes messages from the audio thread to a sink in the order of their times, each port's in the
+// order written. Losses count as the backend's.
 class MidiOutputSender {
   public:
-    explicit MidiOutputSender(MidiSink& sink) : sink_(sink) {}
+    MidiOutputSender(MidiSink& sink, BackendMidi& midi) : sink_(sink), midi_(midi) {}
     ~MidiOutputSender() { stop(); }
     Status start();
+    // After the last push. Sends what is owed (closingMessage) and lets a timestamped sink deliver
+    // what it was given, for at most kMidiOutputCloseWaitSeconds.
     void stop();
-    bool push(const TimedMidiOutput&) SUPPLE_RT;
-    // A deterministic sender step for fake clocks (same path as run()).
+    bool push(const TimedMidiOutput& message) SUPPLE_RT;
+    // One round of the thread: sends what is due and returns when to look again.
     double dispatch();
-    std::uint64_t dropped() const { return dropped_.load(std::memory_order_relaxed); }
-    std::uint64_t dropped(std::size_t port) const {
-        return port < portDrops_.size() ? portDrops_[port].load(std::memory_order_relaxed) : 0;
-    }
 
   private:
     MidiSink& sink_;
-    std::array<SpscRing<TimedMidiOutput, kMidiOutputQueueSize>, kMidiOutputPorts> queues_;
-    std::array<double, kMidiOutputPorts> lastDue_{};  // producer only
-    double lastSent_ = 0;                             // consumer only; stop reads after joining
-    void drop(std::size_t port) {
-        dropped_.fetch_add(1, std::memory_order_relaxed);
-        if (port < portDrops_.size()) portDrops_[port].fetch_add(1, std::memory_order_relaxed);
-    }
-    std::array<std::atomic<std::uint64_t>, kMidiOutputPorts> portDrops_{};
-    std::atomic<std::uint64_t> dropped_{0};
+    BackendMidi& midi_;
+    std::array<SpscRing<TimedMidiOutput, kMidiOutputQueueSize>, BackendMidi::kMaxPorts> queues_;
+    std::array<double, BackendMidi::kMaxPorts> lastDue_{};  // the audio thread's
+    double lastSent_ = 0;                                   // the sender's, then stop()'s
     std::atomic<bool> quit_{false};
     std::thread thread_;
 };
-std::unique_ptr<MidiSink> nativeMidiSink(class MidiSource*);
+
 }  // namespace supple::engine::detail

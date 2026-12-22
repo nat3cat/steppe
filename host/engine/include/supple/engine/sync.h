@@ -23,7 +23,7 @@ namespace supple::engine {
 enum class SyncSource : std::uint8_t { Off, MidiClock, Mtc, Ltc };
 std::string_view syncSourceName(SyncSource source);  // off | midi_clock | mtc | ltc
 
-// What one MIDI output sends (ADR-0073), by Backend::midiOutputPorts() index.
+// What one MIDI output sends (ADR-0073), by BackendMidi::outputs() index.
 inline constexpr std::size_t kMaxSyncOutputs = 16;
 struct SyncOutput {
     bool clock = false;         // F8, 24 per quarter note
@@ -47,7 +47,7 @@ struct SyncOutput {
 // and channel indices, the project's timecode.
 struct SyncConfig {
     SyncSource source = SyncSource::Off;
-    int midiPort = -1;   // index into Backend::midiPorts(); -1: none
+    int midiPort = -1;   // index into BackendMidi::inputs(); -1: none
     int ltcInput = -1;   // device input channel, 0-based; -1: none
     int ltcOutput = -1;  // device output channel, 0-based; -1: no LTC output
     double ltcLevelDb = -18.0;

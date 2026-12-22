@@ -38,21 +38,6 @@ constexpr double kRate = 48000.0;
 constexpr std::uint32_t kBlock = 256;
 const cmd::Origin kOrigin{cmd::Origin::Type::Test, "sync", ""};
 
-// A dummy device whose period's MIDI buffer also holds `busy` events from
-// other writers, for the shared release reserve, or is `full` and refuses
-// every write.
-struct BusyBackend : DummyBackend {
-    using DummyBackend::DummyBackend;
-    std::size_t busy = 0;
-    bool full = false;
-    std::size_t midiOutputUsed() const SUPPLE_RT override {
-        return DummyBackend::midiOutputUsed() + busy;
-    }
-    bool writeMidi(const MidiOutputEvent& event) SUPPLE_RT override {
-        return !full && DummyBackend::writeMidi(event);
-    }
-};
-
 // A master: MIDI messages scheduled at absolute device frames, delivered in
 // the cycle that holds them, or audio on an input channel.
 struct Rig {
@@ -60,11 +45,14 @@ struct Rig {
     std::unique_ptr<EngineApp> app;
     EngineRegistry registry;
     std::unique_ptr<cmd::Dispatcher> bus;
-    std::unique_ptr<BusyBackend> backend;
+    std::unique_ptr<DummyBackend> backend;
     std::function<void(std::int64_t from, std::uint32_t n, sync::EventBuffer& out)> midi;
     std::function<void(std::int64_t from, std::span<float> out)> audio;
     std::vector<sync::MidiEvent> storage = std::vector<sync::MidiEvent>(4096);
     sync::EventBuffer events{storage};
+    // How many of a period's MIDI output events another writer takes first, on "Clock Out".
+    std::size_t otherMidi = 0;
+    static constexpr std::size_t kAllButReserve = kMaxMidiOutputEvents - kMidiReleaseReserve;
     bool anticipative;
 
     // MIDI outputs "Synth" and "Clock Out", with `midiLatency` (audio minus
@@ -88,6 +76,10 @@ struct Rig {
         o.midiPorts = {"Desk", "Clock In"};
         o.midiOutputPorts = {"Synth", "Clock Out"};
         o.midiOutputLatency = std::move(midiLatency);
+        o.midiCaptureEvents = std::size_t{1} << 18;
+        o.otherMidiOutput = [this](BackendMidi& out) {
+            for (std::size_t i = 0; i < otherMidi; ++i) REQUIRE(out.write({0, 1, 1, {0xFE}}));
+        };
         o.sync = [this](std::vector<SyncMidiEvent>& out, std::uint32_t n, std::int64_t from) {
             if (!midi) return;
             events.clear();
@@ -107,7 +99,7 @@ struct Rig {
             for (std::uint32_t c = 0; c < channels; ++c) std::fill_n(in[c], n, 0.0f);
             if (audio && channels > 0) audio(from, std::span<float>(in[0], n));
         };
-        backend = std::make_unique<BusyBackend>(o);
+        backend = std::make_unique<DummyBackend>(o);
         REQUIRE(app->startEngine(*backend,
                                  {.sampleRate = kRate,
                                   .blockSize = kBlock,
@@ -1212,7 +1204,7 @@ TEST_CASE("midi clock output: clock and MTC leave the period's release reserve t
     const auto clocksBefore = clocksFrom(sentTo(rig, 0), 0).size();
     CHECK(clocksBefore > 10);
     const auto droppedBefore = rig.app->engine()->syncOutputDropped(0);
-    rig.backend->busy = kMaxMidiOutputEvents - kMidiReleaseReserve;
+    rig.otherMidi = Rig::kAllButReserve;
     const std::int64_t full = rig.device;
     rig.seconds(0.3);
     CHECK(clocksFrom(sentTo(rig, 0), full).empty());
@@ -1247,23 +1239,23 @@ TEST_CASE("midi clock output: a Stop takes the reserve, and a refused one is owe
         REQUIRE(first(started, 0xFA));
         // Other writers fill the ordinary part of the period: clock stops
         // going out, but the Stop is a reset and takes the reserve.
-        rig.backend->busy = kMaxMidiOutputEvents - kMidiReleaseReserve;
+        rig.otherMidi = Rig::kAllButReserve;
         std::int64_t paused = rig.device;
         rig.run("transport.pause", "{}");
         rig.seconds(0.15);
         CHECK(stops(paused) == 1);
-        rig.backend->busy = 0;
+        rig.otherMidi = 0;
         // The device refuses everything as the transport stops: the Stop is
         // owed, and goes once the device takes MIDI again, once.
         rig.run("transport.play", "{}");
         rig.seconds(0.15);
-        rig.backend->full = true;
+        rig.otherMidi = kMaxMidiOutputEvents;
         paused = rig.device;
         rig.run("transport.pause", "{}");
         rig.seconds(0.15);
         CHECK(stops(paused) == 0);
         const std::int64_t cleared = rig.device;
-        rig.backend->full = false;
+        rig.otherMidi = 0;
         rig.seconds(0.15);
         CHECK(stops(paused) == 1);
         const auto sent = sentTo(rig, 0);
@@ -1283,11 +1275,11 @@ TEST_CASE("midi clock output: a Stop still owed when the engine stops is sent th
         rig.run("midi.outputs.set", R"({"port": "Synth", "clock": true, "transport": true})");
         rig.run("transport.play", "{}");
         rig.seconds(0.15);
-        rig.backend->full = true;
+        rig.otherMidi = kMaxMidiOutputEvents;
         const std::int64_t paused = rig.device;
         rig.run("transport.pause", "{}");
         rig.seconds(0.15);
-        rig.backend->full = false;
+        rig.otherMidi = 0;
         rig.app->stopEngine();
         const auto sent = sentTo(rig, 0);
         const auto* stop = first(sent, 0xFC, paused);
@@ -1306,13 +1298,13 @@ TEST_CASE("midi clock output: an owed Stop goes before a resume the device also 
         const auto started = sentTo(rig, 0);
         REQUIRE(first(started, 0xFA));
         // The device refuses everything through a pause and the resume.
-        rig.backend->full = true;
+        rig.otherMidi = kMaxMidiOutputEvents;
         const std::int64_t paused = rig.device;
         rig.run("transport.pause", "{}");
         rig.seconds(0.15);
         rig.run("transport.play", "{}");
         rig.seconds(0.15);
-        rig.backend->full = false;
+        rig.otherMidi = 0;
         rig.seconds(0.15);
         // On the wire after the pause: the owed Stop, then where the
         // transport stands and Continue, then clock; nothing ahead of it.
@@ -1339,15 +1331,14 @@ TEST_CASE("midi clock output: a refused Start goes again, as Song Position and C
             // The device refuses everything, or other writers fill the
             // ordinary part of every period: a Start has no reserve.
             if (refuseAll)
-                rig.backend->full = true;
+                rig.otherMidi = kMaxMidiOutputEvents;
             else
-                rig.backend->busy = kMaxMidiOutputEvents - kMidiReleaseReserve;
+                rig.otherMidi = Rig::kAllButReserve;
             const std::int64_t played = rig.device;
             rig.run("transport.play", "{}");
             rig.seconds(0.15);
             CHECK(sentTo(rig, 0).empty());
-            rig.backend->full = false;
-            rig.backend->busy = 0;
+            rig.otherMidi = 0;
             rig.seconds(0.15);
             // The slave is told where the transport is now, then runs.
             const auto sent = sentTo(rig, 0);

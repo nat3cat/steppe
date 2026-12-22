@@ -227,13 +227,13 @@ TEST_CASE("hardware MIDI: input offsets carry across cycles, clamp advances and 
         {{10, 0, 3, {0x90, 60, 100}}, {20, 1, 3, {0x90, 61, 100}}}};
     plan.midiInputsSettings[0].offsetMs = 2;
     plan.midiInputsSettings[1].offsetMs = -1;
-    runtime->begin(backend, 64);
+    runtime->begin(backend.midi(), 64);
     auto first = runtime->input(raw, &plan);
     REQUIRE(first.size() == 1);
     CHECK(first[0].frame == 0);
     CHECK(first[0].port == 1);
     runtime->finish(nullptr, 0, 64, false);
-    runtime->begin(backend, 64);
+    runtime->begin(backend.midi(), 64);
     auto second = runtime->input({}, &plan);
     REQUIRE(second.size() == 1);
     CHECK(second[0].frame == 42);
@@ -491,7 +491,7 @@ TEST_CASE("hardware MIDI: prepared audio history survives stop, wrap and lead ch
     float* out[] = {signal.data()};
     auto cycle = [&](bool playing, std::uint64_t epoch) {
         signal.fill(1);
-        runtime->begin(backend, 64);
+        runtime->begin(backend.midi(), 64);
         runtime->collect(plan, 0, 64, 0, playing, epoch);
         runtime->finish(out, 1, 64, false);
     };
@@ -799,7 +799,7 @@ TEST_CASE("hardware MIDI: lead changes crossfade two fixed history taps") {
     auto sample = [](std::uint32_t f) { return float((f * 17) % 101) / 101; };
     auto cycle = [&] {
         for (std::uint32_t f = 0; f < 64; ++f) signal[f] = sample(frame + f);
-        runtime->begin(backend, 64);
+        runtime->begin(backend.midi(), 64);
         runtime->collect(plan, 0, 64, 0, true, 1);
         runtime->finish(out, 1, 64, false);
         frame += 64;
@@ -834,7 +834,7 @@ TEST_CASE("hardware MIDI: zero-lead plans skip history allocation and processing
     float* out[] = {signal.data()};
     auto cycle = [&] {
         signal.fill(1);
-        runtime->begin(backend, 64);
+        runtime->begin(backend.midi(), 64);
         runtime->collect(plan, 0, 64, 0, true, 1);
         runtime->finish(out, 1, 64, false);
     };
@@ -1237,11 +1237,11 @@ TEST_CASE(
     REQUIRE(backend.start({.blockSize = 64, .midiOutputs = true},
                           [&](auto, float* const* audioOut, std::uint32_t n) {
                               if (!n) {
-                                  runtime->begin(backend, 0);
+                                  runtime->begin(backend.midi(), 0);
                                   runtime->finish(audioOut, 1, 0, true);
                                   return;
                               }
-                              runtime->begin(backend, n);
+                              runtime->begin(backend.midi(), n);
                               if (cycle == 0) {
                                   const auto in = runtime->input(raw, &plan);
                                   acceptedInput.assign(in.begin(), in.end());
@@ -1265,7 +1265,7 @@ TEST_CASE(
     CHECK(runtime->dropped(false, 0) == 4);
     CHECK(runtime->dropped(true, 0) == 9);
     CHECK(runtime->dropped(true, 1) == 3);
-    CHECK(backend.midiOutDropped() == 0);
+    CHECK(backend.midi().outputDropped() == 0);
 
     std::vector<MidiOutputEvent> port0, port1;
     for (const auto& c : backend.midiCapture())
@@ -1332,11 +1332,11 @@ TEST_CASE("hardware MIDI: active slot cache handles unpublished plans, disable, 
     REQUIRE(backend.start(
         {.blockSize = 64, .midiOutputs = true}, [&](auto, float* const* audioOut, std::uint32_t n) {
             if (!n) {
-                runtime->begin(backend, 0);
+                runtime->begin(backend.midi(), 0);
                 runtime->finish(audioOut, 1, 0, true);
                 return;
             }
-            runtime->begin(backend, n);
+            runtime->begin(backend.midi(), n);
             plan.nodes[0].midiPreFx.clear();
             bool playing = true;
             if (phase == 0) {
@@ -1387,7 +1387,7 @@ TEST_CASE("hardware MIDI: active slot cache handles unpublished plans, disable, 
                 ++plan.generation;
                 runtime->input({}, &plan);
                 for (std::size_t k = 0; k < kMaxMidiOutputEvents - kMidiReleaseReserve; ++k)
-                    (void)backend.writeMidi({0, 0, 1, {0xf8}});
+                    (void)backend.midi().write({0, 0, 1, {0xf8}});
                 runtime->collect(plan, 384, n, 0, playing, 1);
             } else if (phase == 8) {
                 // Same plan/generation/epoch: deferred release retries without starvation.

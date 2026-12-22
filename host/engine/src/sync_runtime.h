@@ -50,7 +50,7 @@ struct SyncCycle {
     std::int64_t inputLatency = 0;           // frames from the device input to the callback
     const time::TimeMap* timeMap = nullptr;  // the plan's (beats for MIDI clock)
     // MIDI clock and MTC output: the device, and each port's counts.
-    Backend* midiOut = nullptr;
+    BackendMidi* midiOut = nullptr;
     std::atomic<std::uint64_t>* outSent = nullptr;     // kMaxSyncOutputs each
     std::atomic<std::uint64_t>* outDropped = nullptr;  // likewise
 };
@@ -69,7 +69,7 @@ class SyncRuntime {
     // The runtime is leaving (replaced, or the engine stops): Stop at frame 0
     // of the current callback on every port whose transport runs, so no
     // slave is left playing; it sends nothing after (ADR-0073 §9).
-    void farewell(Backend* out, std::atomic<std::uint64_t>* sent,
+    void farewell(BackendMidi* out, std::atomic<std::uint64_t>* sent,
                   std::atomic<std::uint64_t>* dropped) SUPPLE_RT;
     // A port's transport is running (Stop would go out at a farewell).
     bool transportRunning() const SUPPLE_RT;
@@ -135,7 +135,7 @@ class SyncRuntime {
     template <typename Visit>
     void pieces(std::int64_t from, std::int64_t to, Visit&& visit) const SUPPLE_RT;
 
-    // MIDI clock and MTC output, per Backend::midiOutputPorts() index.
+    // MIDI clock and MTC output, per BackendMidi::outputs() index.
     struct Port {
         explicit Port(const sync::TimecodeMapping& m) : mtc(m) {}
         sync::ClockGenerator clock;

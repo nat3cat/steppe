@@ -388,7 +388,7 @@ bool SyncRuntime::transportRunning() const SUPPLE_RT {
     return false;
 }
 
-void SyncRuntime::farewell(Backend* out, std::atomic<std::uint64_t>* sent,
+void SyncRuntime::farewell(BackendMidi* out, std::atomic<std::uint64_t>* sent,
                            std::atomic<std::uint64_t>* dropped) SUPPLE_RT {
     if (leaving_) return;
     leaving_ = true;
@@ -403,7 +403,7 @@ void SyncRuntime::farewell(Backend* out, std::atomic<std::uint64_t>* sent,
         m.port = static_cast<std::uint16_t>(i);
         m.size = 1;
         m.bytes[0] = 0xFC;
-        if (out->writeMidi(m)) {
+        if (out->write(m)) {
             p.slaveRunning = false;
             p.stopOwed = false;
             if (sent) sent[i].fetch_add(1, std::memory_order_relaxed);
@@ -436,7 +436,7 @@ void SyncRuntime::writeMidi(const SyncCycle& c) SUPPLE_RT {
             m.port = static_cast<std::uint16_t>(i);
             m.size = 1;
             m.bytes[0] = 0xFC;
-            if (c.midiOut->writeMidi(m)) {
+            if (c.midiOut->write(m)) {
                 p.stopOwed = false;
                 p.slaveRunning = false;
                 ++sent;
@@ -470,9 +470,7 @@ void SyncRuntime::writeMidi(const SyncCycle& c) SUPPLE_RT {
             // leave its release reserve to note-offs and resets; a Stop is
             // one of those and may use it.
             const bool stop = status == 0xFC;
-            if ((stop ||
-                 c.midiOut->midiOutputUsed() < kMaxMidiOutputEvents - kMidiReleaseReserve) &&
-                c.midiOut->writeMidi(m)) {
+            if ((stop || c.midiOut->roomToWrite()) && c.midiOut->write(m)) {
                 ++sent;
                 if (stop || status == 0xFA || status == 0xFB) p.slaveRunning = !stop;
             } else {

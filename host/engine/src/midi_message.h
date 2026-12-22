@@ -2,13 +2,13 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include "supple/engine/device_midi.h"
 
 namespace supple::engine::detail {
 
-// Expected byte length of a short MIDI 1.0 message (channel voice, system
-// common, or system real-time; excludes SysEx 0xF0/0xF7), or 0 for invalid/reserved.
+// The length of the MIDI 1.0 message that starts with `status`, SysEx aside; 0 when none does.
 inline constexpr std::uint8_t shortMidiLength(std::uint8_t status) noexcept SUPPLE_RT {
     if (status < 0xf0) return channelMidiSize(status);
     switch (status) {
@@ -30,25 +30,33 @@ inline constexpr std::uint8_t shortMidiLength(std::uint8_t status) noexcept SUPP
     }
 }
 
-// Whether `e` is a complete, well-formed MIDI 1.0 output message (short
-// message or bounded SysEx up to 10 bytes) with 7-bit data bytes.
-inline bool validMidiOutput(const MidiOutputEvent& e) noexcept SUPPLE_RT {
-    if (!e.size || e.size > 10) return false;
-    if (e.bytes[0] == 0xf0) {
-        if (e.size < 2 || e.bytes[e.size - 1] != 0xf7) return false;
-        for (std::uint8_t i = 1; i + 1 < e.size; ++i)
-            if (e.bytes[i] >= 0x80) return false;
-        return true;
-    }
-    const std::uint8_t expected = shortMidiLength(e.bytes[0]);
-    if (!expected || e.size != expected) return false;
-    for (std::uint8_t i = 1; i < expected; ++i)
-        if (e.bytes[i] >= 0x80) return false;
+// Whether `bytes` is one complete MIDI 1.0 message, SysEx of any length included.
+inline bool wellFormedMidi(const std::uint8_t* bytes, std::size_t size) noexcept SUPPLE_RT {
+    if (!bytes || !size) return false;
+    const bool sysex = bytes[0] == 0xf0;
+    if (sysex ? size < 2 || bytes[size - 1] != 0xf7 : size != shortMidiLength(bytes[0]))
+        return false;
+    for (std::size_t i = 1; i < size - (sysex ? 1 : 0); ++i)
+        if (bytes[i] >= 0x80) return false;
     return true;
 }
 
-inline bool validSyncMidi(const SyncMidiEvent& e) noexcept SUPPLE_RT {
-    return e.size > 0 && e.size <= e.bytes.size() && syncMidiSize(e.bytes.data(), e.size) == e.size;
+// What the engine sends to a device: any complete message of at most ten bytes.
+inline bool validMidiOutput(const MidiOutputEvent& e) noexcept SUPPLE_RT {
+    return e.size <= sizeof(e.bytes) && wellFormedMidi(e.bytes, e.size);
+}
+
+// What a message from a device is to the engine.
+enum class MidiInputKind : std::uint8_t {
+    Channel,  // notes and controllers: BackendMidi::input()
+    Sync,     // clock, transport and timecode: BackendMidi::sync()
+    Unused,   // well-formed, and nothing listens to it: other SysEx, active sensing, …
+    Malformed,
+};
+inline MidiInputKind midiInputKind(const std::uint8_t* bytes, std::size_t size) noexcept SUPPLE_RT {
+    if (!wellFormedMidi(bytes, size)) return MidiInputKind::Malformed;
+    if (bytes[0] < 0xf0) return MidiInputKind::Channel;
+    return syncMidiSize(bytes, size) == size ? MidiInputKind::Sync : MidiInputKind::Unused;
 }
 
 }  // namespace supple::engine::detail

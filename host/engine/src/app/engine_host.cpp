@@ -373,10 +373,11 @@ void EngineHost::report(EngineStatus& st) {
     st.bridgeTiming = bridgeTimingStatus(host::bridgeTiming().live, engine_->bridgeOverruns());
 
     st.midiLeadFrames = engine_->midiLeadFrames();
-    st.midiDropped = static_cast<std::int64_t>(backend_->midiDropped());
-    st.midiWarnings = backend_->midiWarnings();
-    st.midiOutDropped = static_cast<std::int64_t>(backend_->midiOutDropped());
-    st.midiOutputWarnings = backend_->midiOutputWarnings();
+    const BackendMidi& midi = backend_->midi();
+    st.midiDropped = static_cast<std::int64_t>(midi.inputDropped());
+    st.midiWarnings = midi.inputs().warnings;
+    st.midiOutDropped = static_cast<std::int64_t>(midi.outputDropped());
+    st.midiOutputWarnings = midi.outputs().warnings;
     st.midiOutputLatency = backend_->midiOutputLatency();
     for (const auto* list : {&st.midiOutputWarnings, &st.midiWarnings})
         for (const auto& warning : *list)

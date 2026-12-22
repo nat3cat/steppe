@@ -76,9 +76,9 @@ struct EngineStatus : DeviceReadout {
     EngineBridgeTiming bridgeTiming;
     std::int64_t midiDropped = 0, midiOutDropped = 0, midiLeadFrames = 0;
     json::Value midiInputs = json::Value::array(), midiOutputs = json::Value::array();
-    std::vector<MidiInputWarning> midiOutputWarnings;
+    std::vector<MidiPortWarning> midiOutputWarnings;
     std::vector<std::int64_t> midiOutputLatency;
-    std::vector<MidiInputWarning> midiWarnings;
+    std::vector<MidiPortWarning> midiWarnings;
     bool midiDevicesChanged = false;
     std::string midiDevicesMessage;
     bool anticipative = false;  // rendering ahead on the worker pool (ADR-0012)

@@ -3,7 +3,6 @@
 // A backend without a device, for tests and tools.
 #pragma once
 
-#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -35,18 +34,19 @@ class DummyBackend : public Backend {
         std::function<void(float* const* in, std::uint32_t channels, std::uint32_t frames,
                            std::int64_t frame)>
             input;
-        // Tests: MIDI input ports and the events of each cycle (appended to
-        // `events`, frames within the cycle; `frame` as for `input`).
+        // Tests: MIDI output ports, and how much of what is written to them
+        // midiCapture() keeps; more is lost, as a device loses it.
         std::vector<std::string> midiOutputPorts;
         std::vector<std::int64_t> midiOutputLatency;
-        // Captured events use absolute frames since start. Fixed capacity
-        // chosen before start; overflow counts as output drops.
         std::size_t midiCaptureEvents = 65536;
+        // Tests: writes MIDI output before each callback, as another writer in it.
+        std::function<void(BackendMidi& midi)> otherMidiOutput;
+        // Tests: MIDI input ports and the events of each cycle (appended to
+        // `events`, frames within the cycle; `frame` as for `input`).
         std::vector<std::string> midiPorts;
         std::function<void(std::vector<MidiInputEvent>& events, std::uint32_t frames,
                            std::int64_t frame)>
             midi;
-        // Tests: the sync messages of each cycle (ADR-0071), likewise.
         std::function<void(std::vector<SyncMidiEvent>& events, std::uint32_t frames,
                            std::int64_t frame)>
             sync;
@@ -61,23 +61,7 @@ class DummyBackend : public Backend {
     bool ownsThread() const override { return options_.mode == Mode::Thread; }
     Status prepareLiveThread(std::thread::native_handle_type) override { return okStatus(); }
     ThreadPolicy callbackPolicy() override;  // Thread mode: its thread's
-    std::span<const MidiInputEvent> midiInput() const override { return midi_; }
-    std::span<const SyncMidiEvent> syncMidi() const override { return sync_; }
-    std::uint64_t midiDropped() const override {
-        return midiDropped_.load(std::memory_order_relaxed);
-    }
-    std::vector<std::string> midiPorts() const override { return options_.midiPorts; }
-
-    bool writeMidi(const MidiOutputEvent& event) SUPPLE_RT override {
-        return midiOutput_.write(event);
-    }
-    std::size_t midiOutputUsed() const SUPPLE_RT override { return midiOutput_.size(); }
-    std::vector<std::string> midiOutputPorts() const override;
     std::vector<std::int64_t> midiOutputLatency() const override;
-    std::uint64_t midiOutDropped() const override { return midiOutput_.dropped(); }
-    std::uint64_t midiOutAsyncDropped(std::size_t port) const override {
-        return port < 16 ? midiAsyncDrops_[port].load() : 0;
-    }
     struct CapturedMidi {
         std::int64_t frame = 0;
         MidiOutputEvent event;
@@ -100,15 +84,13 @@ class DummyBackend : public Backend {
     const audio::AudioData& capture() const { return capture_; }
 
   private:
-    detail::MidiOutputCycle midiOutput_;
-    std::vector<CapturedMidi> midiCapture_;
-    void captureMidi();  // this callback's MIDI output, into midiCapture_
-    std::array<std::atomic<std::uint64_t>, 16> midiAsyncDrops_{};
-    std::vector<MidiInputEvent> midi_, midiScratch_;  // this cycle's (preallocated)
-    std::vector<SyncMidiEvent> sync_, syncScratch_;   // likewise
-    std::atomic<std::uint64_t> midiDropped_{0};
     void cycle();
-    void finishMidi();
+    void finish();       // the final callback
+    void acceptMidi();   // this cycle's input
+    void captureMidi();  // what the callback wrote, into midiCapture_
+    std::vector<CapturedMidi> midiCapture_;
+    std::vector<MidiInputEvent> midiEvents_;  // the options' hooks fill them
+    std::vector<SyncMidiEvent> syncEvents_;
     Options options_;
     BackendConfig config_;
     Callback callback_;

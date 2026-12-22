@@ -59,6 +59,9 @@ struct FakeJack {
     unsigned (*midiClears)() = fn<unsigned (*)()>("fakejack_midi_clears");
     void (*midiRead)(unsigned, void*) = fn<void (*)(unsigned, void*)>("fakejack_midi_read");
     void (*topology)() = fn<void (*)()>("fakejack_topology");
+    // A third MIDI capture port of a device: plugged in, or gone again.
+    void (*midiDevice)(int) = fn<void (*)(int)>("fakejack_midi_device");
+    void (*failMidiInput)(int) = fn<void (*)(int)>("fakejack_fail_midi_input");
     void (*midiFail)(int, int, int) = fn<void (*)(int, int, int)>("fakejack_midi_fail");
 
     // Back to a healthy server at 48 kHz with the given period.
@@ -67,6 +70,8 @@ struct FakeJack {
         failOpen(0);
         failCapture(0);
         midiFail(0, 0, 0);
+        midiDevice(0);
+        failMidiInput(0);
         setInput(0.0f);
         setLatency(512, 0);
         setRate(48000);

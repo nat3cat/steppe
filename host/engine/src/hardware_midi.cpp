@@ -88,9 +88,9 @@ std::int64_t hardwareMidiLead(const Plan& plan, std::size_t port, double offsetM
                               plan.rate)));
     return lead;
 }
-Status prepareHardwareMidi(Plan& plan, Backend& backend, const MidiPortPreferences& inputs,
+Status prepareHardwareMidi(Plan& plan, const Backend& backend, const MidiPortPreferences& inputs,
                            const MidiPortPreferences& outputs) {
-    const auto ports = backend.midiOutputPorts(), sources = backend.midiPorts();
+    const auto &ports = backend.midi().outputs().names, &sources = backend.midi().inputs().names;
     const auto latency = backend.midiOutputLatency();
     for (std::size_t p = 0; p < 16; ++p) {
         plan.midiInputsSettings[p] = midiPortSettings(inputs, p < sources.size() ? sources[p] : "");
@@ -229,8 +229,8 @@ std::uint64_t HardwareMidiRuntime::dropped(bool output, std::size_t port) const 
                ? (output ? outputDrops_[port] : inputDrops_[port]).load(std::memory_order_relaxed)
                : 0;
 }
-void HardwareMidiRuntime::begin(Backend& backend, std::uint32_t frames) SUPPLE_RT {
-    backend_ = &backend;
+void HardwareMidiRuntime::begin(BackendMidi& device, std::uint32_t frames) SUPPLE_RT {
+    device_ = &device;
     frames_ = frames;
 }
 void HardwareMidiRuntime::deactivateSlotAt(std::size_t index) SUPPLE_RT {
@@ -248,11 +248,11 @@ void HardwareMidiRuntime::writeChannelResets(
             const auto channel = static_cast<unsigned>(std::countr_zero(mask));
             mask &= static_cast<std::uint16_t>(mask - 1);
             for (const auto cc : {64, 123})
-                if (!backend_->writeMidi({0,
-                                          static_cast<std::uint16_t>(p),
-                                          3,
-                                          {static_cast<std::uint8_t>(0xb0 | channel),
-                                           static_cast<std::uint8_t>(cc), 0}}))
+                if (!device_->write({0,
+                                     static_cast<std::uint16_t>(p),
+                                     3,
+                                     {static_cast<std::uint8_t>(0xb0 | channel),
+                                      static_cast<std::uint8_t>(cc), 0}}))
                     outputDrops_[p].fetch_add(1, std::memory_order_relaxed);
         }
     }
@@ -261,7 +261,7 @@ bool HardwareMidiRuntime::write(RouteState& state, const MidiOutputEvent& value)
     if (state.port < 0 || state.port >= 16) return false;
     auto event = value;
     event.port = static_cast<std::uint16_t>(state.port);
-    if (!backend_->writeMidi(event)) {
+    if (!device_->write(event)) {
         outputDrops_[event.port].fetch_add(1, std::memory_order_relaxed);
         return false;
     }
@@ -291,8 +291,7 @@ bool HardwareMidiRuntime::release(RouteState& state, std::uint32_t at) SUPPLE_RT
             while (state.held[key]) {
                 // The period's buffer, clock and MTC included, keeps the reserve
                 // for whole-port resets.
-                if (backend_->midiOutputUsed() >= kMaxMidiOutputEvents - kMidiReleaseReserve)
-                    return false;
+                if (!device_->roomToWrite()) return false;
                 if (!write(state, {at,
                                    0,
                                    3,
@@ -304,8 +303,7 @@ bool HardwareMidiRuntime::release(RouteState& state, std::uint32_t at) SUPPLE_RT
     if (state.channels) {
         for (unsigned channel = 0; channel < 16; ++channel)
             if (state.channels & (1u << channel)) {
-                if (backend_->midiOutputUsed() >= kMaxMidiOutputEvents - kMidiReleaseReserve)
-                    return false;
+                if (!device_->roomToWrite()) return false;
                 if (!write(state, {at, 0, 3, {static_cast<std::uint8_t>(0xb0 | channel), 64, 0}}))
                     return false;
             }
@@ -661,8 +659,7 @@ void HardwareMidiRuntime::finish(float* const* out, std::uint32_t channels, std:
             // Onsets and other ordinary messages leave the period's release
             // reserve to note-offs and resets, as clock and MTC do; a
             // release may use it.
-            if (!closingMessage(pending.event) &&
-                backend_->midiOutputUsed() >= kMaxMidiOutputEvents - kMidiReleaseReserve)
+            if (!closingMessage(pending.event) && !device_->roomToWrite())
                 outputDrops_[static_cast<std::size_t>(state.port)].fetch_add(
                     1, std::memory_order_relaxed);
             else

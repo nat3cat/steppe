@@ -16,7 +16,7 @@ namespace supple::engine {
 
 void Engine::Impl::sayFarewell() SUPPLE_RT {
     if (!callback().syncRt_) return;
-    callback().syncRt_->farewell(start_.midiSource_, shared_.sync.syncOutSent_.data(),
+    callback().syncRt_->farewell(&start_.midiSource_->midi(), shared_.sync.syncOutSent_.data(),
                                  shared_.sync.syncOutDropped_.data());
     shared_.sync.syncTransportRunning_.store(false, std::memory_order_relaxed);
 }
@@ -51,7 +51,7 @@ void Engine::Impl::runSync(const float* const* in, float* const* out, std::uint3
     c.out = out;
     c.outputs = start_.deviceOutputs_;
     c.frames = frames;
-    if (start_.midiSource_) c.midi = start_.midiSource_->syncMidi();
+    if (start_.midiSource_) c.midi = start_.midiSource_->midi().sync();
     c.device = callback().syncDevice_;
     c.playing = playing;
     c.timelineStart = playing ? before / rate : after / rate;
@@ -67,7 +67,7 @@ void Engine::Impl::runSync(const float* const* in, float* const* out, std::uint3
     const detail::Plan* p =
         start_.ring_ ? exec(Executor::Live).plan_ : exec(Executor::Callback).plan_;
     c.timeMap = p ? p->timeMap.get() : nullptr;
-    c.midiOut = start_.midiSource_;
+    c.midiOut = start_.midiSource_ ? &start_.midiSource_->midi() : nullptr;
     c.outSent = shared_.sync.syncOutSent_.data();
     c.outDropped = shared_.sync.syncOutDropped_.data();
     callback().syncPlayed_ = playing;

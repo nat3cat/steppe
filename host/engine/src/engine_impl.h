@@ -113,7 +113,8 @@ struct Engine::Impl {
     void takeControlMidi(std::vector<ControlMidiEvent>& out);
     std::uint64_t controlMidiDrops() const { return shared_.outputs.controlDrops_.load(); }
     std::vector<std::string> midiPorts() const {
-        return control().backend_ ? control().backend_->midiPorts() : std::vector<std::string>{};
+        return control().backend_ ? control().backend_->midi().inputs().names
+                                  : std::vector<std::string>{};
     }
     TransportState transport() const;
     bool playRequested() const {
@@ -136,7 +137,7 @@ struct Engine::Impl {
                    : 0;
     }
     std::vector<std::string> midiOutputPorts() const {
-        return control().backend_ ? control().backend_->midiOutputPorts()
+        return control().backend_ ? control().backend_->midi().outputs().names
                                   : std::vector<std::string>{};
     }
     std::vector<std::int64_t> midiOutputLatency() const {

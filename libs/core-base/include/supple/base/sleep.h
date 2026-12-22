@@ -29,8 +29,8 @@ namespace supple {
 // Callers get never early and nothing about how late: a wait can end well after, as any
 // sleep can, so a caller polls a condition and never decides by the time taken.
 //
-// The bridge's SharedSignals (host/clap-host/src/bridge_signals.h) and
-// midi_output_windows.cpp create the same timer themselves.
+// The bridge's SharedSignals (host/clap-host/src/bridge_signals.h) creates the same
+// timer itself.
 void sleepFor(std::chrono::duration<double> duration) SUPPLE_BLOCKING;
 // Until `deadline`; returns at once if it has passed.
 void sleepUntil(std::chrono::steady_clock::time_point deadline) SUPPLE_BLOCKING;

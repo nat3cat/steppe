@@ -98,13 +98,13 @@ Status EngineApp::setMidiPort(bool output, const std::string& name, const json::
 }
 json::Value EngineApp::midiPortsState(bool output) const {
     auto ports = json::Value::array();
-    const auto names = backend() ? (output ? backend()->midiOutputPorts() : backend()->midiPorts())
-                                 : std::vector<std::string>{};
+    const auto opened = !backend() ? MidiPorts{}
+                        : output   ? backend()->midi().outputs()
+                                   : backend()->midi().inputs();
+    const auto& names = opened.names;
     const auto latency =
         backend() && output ? backend()->midiOutputLatency() : std::vector<std::int64_t>{};
-    const auto warnings =
-        backend() ? (output ? backend()->midiOutputWarnings() : backend()->midiWarnings())
-                  : std::vector<MidiInputWarning>{};
+    const auto& warnings = opened.warnings;
     const auto& preferences = output ? midiOutputsPreferences_ : midiInputsPreferences_;
     const auto& loadWarnings = midiPreferencesWarnings_[output ? 1 : 0];
     const std::string sectionName = output ? "MIDI outputs" : "MIDI inputs";
@@ -160,7 +160,7 @@ json::Value EngineApp::midiPortsState(bool output) const {
         port["dropped"] =
             engine() && found != names.end()
                 ? static_cast<std::int64_t>(engine()->midiPortDropped(output, index) +
-                                            (output ? backend()->midiOutAsyncDropped(index) +
+                                            (output ? backend()->midi().outputDropped(index) +
                                                           engine()->syncOutputDropped(index)
                                                     : 0))
                 : std::int64_t{0};

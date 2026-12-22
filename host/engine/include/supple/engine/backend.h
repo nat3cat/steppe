@@ -15,7 +15,7 @@
 #include "supple/base/result.h"
 #include "supple/base/rt.h"
 #include "supple/base/thread.h"
-#include "supple/engine/device_midi.h"
+#include "supple/engine/backend_midi.h"
 
 namespace supple::engine {
 
@@ -127,28 +127,8 @@ class Backend {
     // when the backend cannot tell (a manual driver's callback is its caller).
     virtual ThreadPolicy callbackPolicy() { return {}; }
     virtual BackendStatus status() const { return {config().blockSize, 0, 0, 0, false, {}}; }
-    // MIDI (ADR-0016). Inside the callback only: this cycle's device events,
-    // sorted by frame (at most kMaxMidiInputEvents; more are dropped).
-    virtual std::span<const MidiInputEvent> midiInput() const { return {}; }
-    // Inside the callback only: this cycle's sync messages (ADR-0071), sorted
-    // by frame, from every port (at most kMaxSyncMidiEvents; more are dropped,
-    // and counted in midiDropped() where the backend reports drops).
-    virtual std::span<const SyncMidiEvent> syncMidi() const { return {}; }
-    virtual std::uint64_t midiDropped() const { return 0; }
-    // The MIDI input ports, named after their devices (fixed while running).
-    virtual std::vector<std::string> midiPorts() const { return {}; }
-    virtual std::vector<MidiInputWarning> midiWarnings() const { return {}; }
-    // Output writes are callback-only, bounded and allocation-free. False
-    // counts a rejected event; accepted events may still be lost downstream.
-    virtual bool writeMidi(const MidiOutputEvent&) SUPPLE_RT { return false; }
-    // Events accepted so far this device period, by every writer (routed
-    // MIDI, clock and MTC), for the shared release reserve.
-    virtual std::size_t midiOutputUsed() const SUPPLE_RT { return 0; }
-    virtual std::vector<std::string> midiOutputPorts() const { return {}; }
-    virtual std::uint64_t midiOutDropped() const { return 0; }
-    // Loss after callback acceptance, attributed to an output port.
-    virtual std::uint64_t midiOutAsyncDropped(std::size_t) const { return 0; }
-    virtual std::vector<MidiInputWarning> midiOutputWarnings() const { return {}; }
+    BackendMidi& midi() SUPPLE_RT { return midi_; }
+    const BackendMidi& midi() const SUPPLE_RT { return midi_; }
     // Audio output latency minus MIDI port latency, in frames (signed).
     // At equal cycle frames, positive means MIDI leaves earlier than audio.
     // Routing must DELAY MIDI by this plus the user's offset to align it.
@@ -159,6 +139,9 @@ class Backend {
     virtual std::vector<std::string> inputNames() const { return {}; }
     // What each audio output channel is connected to, likewise (ADR-0056).
     virtual std::vector<std::string> outputNames() const { return {}; }
+
+  private:
+    BackendMidi midi_;
 };
 
 }  // namespace supple::engine

@@ -48,6 +48,7 @@ supple_add_library(engine
     src/audition_commands.cpp
     src/automation_item_commands.cpp
     src/automation_points.cpp
+    src/backend_midi.cpp
     src/branch_commands.cpp
     src/buffer_pool.cpp
     src/cable_commands.cpp
@@ -71,6 +72,7 @@ supple_add_library(engine
     src/cycle_refusals.cpp
     src/describe_session.cpp
     src/device_commands.cpp
+    src/dummy_backend.cpp
     src/engine.cpp
     src/engine_status_command.cpp
     src/envelope_capture.cpp
@@ -125,6 +127,7 @@ supple_add_library(engine
     src/midi_preview.cpp
     src/midi_target.cpp
     src/midi_text_commands.cpp
+    src/midi_ump.cpp
     src/midi_turns.cpp
     src/midi_words.cpp
     src/mix_commands.cpp
@@ -215,7 +218,6 @@ supple_add_library(engine
     src/rate_runtime.cpp
     src/rate_sources.cpp
     src/realtime.cpp
-    src/realtime_dummy.cpp
     src/realtime_recording.cpp
     src/realtime_renderer.cpp
     src/record_commands.cpp
@@ -272,15 +274,15 @@ supple_precompile(engine supple/engine/app.h)
 supple_hot_sources(src/playrate_dsp.cpp src/stretch.cpp src/plan_process.cpp src/plan_stage.cpp src/plan_events.cpp src/plan_takes.cpp)
 target_include_directories(engine SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party/portaudio-19.7.0/include)
 if(APPLE)
-  target_sources(engine PRIVATE src/midi_input_mac.mm)
+  target_sources(engine PRIVATE src/midi_mac.mm)
   set(_midi_objcxx_options -fobjc-arc -std=c++20)
   if(SUPPLE_APPLE_RT_NOEXCEPT_WARNING)
     list(APPEND _midi_objcxx_options -Wno-perf-constraint-implies-noexcept)
   endif()
-  set_source_files_properties(src/midi_input_mac.mm PROPERTIES COMPILE_OPTIONS "${_midi_objcxx_options}")
+  set_source_files_properties(src/midi_mac.mm PROPERTIES COMPILE_OPTIONS "${_midi_objcxx_options}")
   target_link_libraries(engine PRIVATE "-framework CoreMIDI" "-framework CoreFoundation")
 elseif(WIN32)
-  target_sources(engine PRIVATE src/midi_input_windows.cpp src/midi_output_windows.cpp)
+  target_sources(engine PRIVATE src/midi_windows.cpp)
   target_link_libraries(engine PRIVATE winmm)
 endif()
 if(APPLE OR WIN32)

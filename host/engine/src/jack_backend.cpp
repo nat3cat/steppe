@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "jack_placement.h"
-#include "midi_input.h"
 #include "supple/base/main_thread_wake.h"
 #include "supple/engine/bench_probe.h"
 #include "supple/engine/jack.h"
@@ -59,9 +58,11 @@ struct LatencyRange {
 };
 constexpr int kNoStartServer = 0x01;
 constexpr unsigned long kPortIsInput = 0x1, kPortIsOutput = 0x2, kPortIsPhysical = 0x4;
-constexpr int kPlaybackLatency = 1;
+constexpr int kCaptureLatency = 0, kPlaybackLatency = 1;
 constexpr const char* kAudioType = "32 bit float mono audio";
 constexpr const char* kMidiType = "8 bit raw midi";
+constexpr unsigned long kCapturePorts = kPortIsPhysical | kPortIsOutput;  // devices' sources
+constexpr unsigned long kPlaybackPorts = kPortIsPhysical | kPortIsInput;
 struct MidiEvent {  // jack_midi_event_t
     Frames time;
     std::size_t size;
@@ -172,248 +173,362 @@ std::string statusText(int status) {
     return out.empty() ? "unknown error" : out;
 }
 
+// The server's ports of one type and kind, in its order.
+std::vector<std::string> portNames(const Api& api, JackClient* client, const char* type,
+                                   unsigned long flags) {
+    std::vector<std::string> names;
+    const char** ports = api.getPorts(client, nullptr, type, flags);
+    if (!ports) return names;
+    for (std::size_t i = 0; ports[i]; ++i) names.emplace_back(ports[i]);
+    api.free(static_cast<void*>(ports));
+    return names;
+}
+
+Error noServer(int status) {
+    return Error("backend.driver",
+                 "could not connect to the JACK server (" + statusText(status) + ")", {},
+                 "is PipeWire (with pipewire-jack) or a JACK server running? Use backend dummy if "
+                 "JACK is unavailable");
+}
+
+// From a client that lives for this call and is never activated.
+Result<std::vector<std::string>> audioPortNames(const JackOptions& options, unsigned long flags) {
+    auto api = loadApi(options.library);
+    if (!api) return std::move(api).error();
+    int status = 0;
+    JackClient* client =
+        (*api)->clientOpen((options.clientName + "-probe").c_str(), kNoStartServer, &status);
+    if (!client) return noServer(status);
+    auto names = portNames(**api, client, kAudioType, flags);
+    (*api)->clientClose(client);
+    return names;
+}
+
 }  // namespace
 
 struct JackBackend::Impl {
     static constexpr std::uint32_t kMaxPorts = 64;
+    static constexpr std::size_t kMaxMidiPorts = BackendMidi::kMaxPorts;
     enum State : int { kRunning, kStopping, kStopped };
 
-    const Api* api = nullptr;
+    Impl(const Api& jack, BackendMidi& backendMidi, const BackendConfig& wanted)
+        : api(&jack), midi(backendMidi), config(wanted) {}
+
+    const Api* api;
+    BackendMidi& midi;
+    const BackendConfig config;  // as asked for
+    Callback callback;
+    MainThreadWake* mainWake = nullptr;
+    BenchProbe* benchProbe = nullptr;
     JackClient* client = nullptr;
+    detail::JackPlacement placement;
+
     std::array<JackPort*, kMaxPorts> inPorts{}, outPorts{};
-    std::uint32_t inputs = 0, outputs = 0, block = 0;
-    // MIDI (ADR-0016): one input port per physical MIDI capture port; this
-    // period's events, and the current block's (frames from its start).
-    static constexpr std::uint32_t kMaxMidiPorts = 16;
-    std::array<JackPort*, kMaxMidiPorts> midiPorts{};
-    std::uint32_t midiInputs = 0;
-    std::vector<std::string> midiNames;
-    detail::MidiPeriodBuffer<MidiInputEvent, kMaxMidiInputEvents> midi;
-    detail::MidiPeriodBuffer<SyncMidiEvent, kMaxSyncMidiEvents> sync;  // ADR-0071
-    std::atomic<std::uint64_t> midiDropped{0};
-    std::array<JackPort*, kMaxMidiPorts> midiOutPorts{};
-    std::vector<std::string> midiOutNames;
-    std::vector<MidiInputWarning> midiOutWarnings;
-    std::array<std::atomic<std::uint64_t>, 16> midiAsyncDrops{};
-    detail::MidiOutputCycle midiOut;
-    std::atomic<bool> midiOutReady{false};
-    std::atomic<bool> midiTopologyChanged{false};
+    std::vector<std::string> inputNames, outputNames;  // what each is connected to
+
+    // One of our ports for each device's, by BackendMidi index. The process callback serves them
+    // from BackendMidi::publish.
+    std::array<JackPort*, kMaxMidiPorts> midiInPorts{}, midiOutPorts{};
+    // The devices' MIDI ports as we started, and whether they were others since. The server only
+    // says that some port came or went, and most of them are other programs'.
+    std::vector<std::string> midiDevices;
+    mutable std::atomic<bool> portsChanged{false}, midiDevicesChanged{false};
+
     // The rate the client runs at (read once it processes) and the latest one
     // the server reported. PipeWire reports a stale rate until the client's
     // first cycle (its default, or the latency request's denominator, before
     // activation, and flips during it), so only a later difference counts.
     std::atomic<Frames> rate{0}, reportedRate{0};
-    Callback callback;
-    MainThreadWake* mainWake = nullptr;
-    BenchProbe* benchProbe = nullptr;
-    detail::JackPlacement placement;
-
     std::atomic<int> state{kRunning};
     std::atomic<std::uint32_t> period{0};
     std::atomic<std::uint64_t> xruns{0}, cycles{0};
     std::atomic<bool> serverGone{false};
 
+    void notify() {
+        if (mainWake) mainWake->notify();
+    }
+
+    // --- the audio thread ---
+
     int process(Frames n) SUPPLE_RT {
         BenchProbe::Timer timer(benchProbe, true, n);
         std::array<float*, kMaxPorts> out;
-        std::array<const float*, kMaxPorts> in;
-        for (std::uint32_t c = 0; c < outputs; ++c)
+        for (std::uint32_t c = 0; c < config.outputs; ++c)
             out[c] = static_cast<float*>(api->portGetBuffer(outPorts[c], n));
-        for (std::uint32_t c = 0; c < inputs; ++c)
-            in[c] = static_cast<const float*>(api->portGetBuffer(inPorts[c], n));
-        std::array<void*, kMaxMidiPorts> midiBuffers{};
-        const auto midiOutputCount =
-            midiOutReady.load(std::memory_order_acquire) ? midiOutNames.size() : 0;
-        for (std::size_t p = 0; p < midiOutputCount; ++p) {
-            midiBuffers[p] = api->portGetBuffer(midiOutPorts[p], n);
-            if (midiBuffers[p]) api->midiClearBuffer(midiBuffers[p]);
+        const auto open = midi.begin(n);
+        std::array<void*, kMaxMidiPorts> midiOut{};
+        for (std::size_t p = 0; p < open.outputs; ++p) {
+            midiOut[p] = api->portGetBuffer(midiOutPorts[p], n);
+            if (midiOut[p]) api->midiClearBuffer(midiOut[p]);
         }
-        midiOut.begin(n, midiOutputCount);
-        const int s = state.load(std::memory_order_acquire);
-        if (s == kRunning) {
-            // The engine writes stereo; other opened device ports must stay silent.
-            for (std::uint32_t c = 2; c < outputs; ++c) std::fill_n(out[c], n, 0.0f);
-            collectMidi(n);
-            std::array<float*, kMaxPorts> o;
-            std::array<const float*, kMaxPorts> i;
-            for (Frames at = 0; at < n;) {
-                const Frames len = std::min<Frames>(block, n - at);
-                for (std::uint32_t c = 0; c < outputs; ++c) o[c] = out[c] + at;
-                for (std::uint32_t c = 0; c < inputs; ++c) i[c] = in[c] + at;
-                (void)midi.chunk(at, len);
-                (void)sync.chunk(at, len);
-                midiOut.chunk(at, len);
-                callback(inputs ? i.data() : nullptr, o.data(), len);
-                at += len;
-            }
-            midi.clearBlock();
-            sync.clearBlock();
+        const int now = state.load(std::memory_order_acquire);
+        if (now == kRunning) {
+            acceptMidi(open.inputs, n);
+            run(out, n);
         } else {
-            midiOut.chunk(0, 1);
-            for (std::uint32_t c = 0; c < outputs; ++c) std::fill_n(out[c], n, 0.0f);
-            if (s == kStopping) {
-                callback(nullptr, out.data(), 0);  // the final callback (Backend::stop contract)
+            for (std::uint32_t c = 0; c < config.outputs; ++c) std::fill_n(out[c], n, 0.0f);
+            if (now == kStopping) {
+                midi.block(0, 1);
+                callback(nullptr, out.data(), 0);  // the final callback (Backend::stop)
                 state.store(kStopped, std::memory_order_release);
             }
         }
-        for (const auto& event : midiOut.sorted())
-            if (!midiBuffers[event.port] ||
-                api->midiEventWrite(midiBuffers[event.port], event.frame, event.bytes,
-                                    event.size)) {
-                midiOut.drop();
-                midiAsyncDrops[event.port].fetch_add(1, std::memory_order_relaxed);
-            }
-        // Publish the first callback's observed thread to start() for placement.
+        for (const auto& event : midi.end())
+            if (!midiOut[event.port] ||
+                api->midiEventWrite(midiOut[event.port], event.frame, event.bytes, event.size))
+                midi.lostOutput(event.port);
+        // Publishes the thread of the first callback to start(), for placement.
         cycles.fetch_add(1, std::memory_order_release);
         return 0;
     }
 
-    // This period's short MIDI messages from every port, sorted by frame, and
-    // its sync messages (ADR-0071); other system messages, other SysEx,
-    // malformed channel messages and overflow are counted.
-    void collectMidi(Frames n) SUPPLE_RT {
-        midi.clear();
-        sync.clear();
-        for (std::uint32_t p = 0; p < midiInputs; ++p) {
-            void* buffer = api->portGetBuffer(midiPorts[p], n);
+    void acceptMidi(std::size_t ports, Frames n) SUPPLE_RT {
+        for (std::size_t p = 0; p < ports; ++p) {
+            void* buffer = api->portGetBuffer(midiInPorts[p], n);
             const std::uint32_t count = buffer ? api->midiGetEventCount(buffer) : 0;
             for (std::uint32_t k = 0; k < count; ++k) {
-                MidiEvent ev{};
-                if (api->midiEventGet(&ev, buffer, k) != 0) continue;
-                if (!ev.buffer || ev.size == 0) {
-                    midiDropped.fetch_add(1, std::memory_order_relaxed);
-                    continue;
-                }
-                if (const auto syncSize = syncMidiSize(ev.buffer, ev.size);
-                    syncSize && syncSize == ev.size) {
-                    if (!n) {
-                        midiDropped.fetch_add(1, std::memory_order_relaxed);
-                        continue;
-                    }
-                    SyncMidiEvent e;
-                    e.frame = std::min<Frames>(ev.time, n - 1);
-                    e.port = static_cast<std::uint16_t>(p);
-                    e.size = static_cast<std::uint8_t>(syncSize);
-                    std::copy_n(ev.buffer, syncSize, e.bytes.begin());
-                    if (!sync.push(e)) midiDropped.fetch_add(1, std::memory_order_relaxed);
-                    continue;
-                }
-                if (!n || !detail::validChannelMidi(ev.buffer, ev.size)) {
-                    midiDropped.fetch_add(1, std::memory_order_relaxed);
-                    continue;
-                }
-                MidiInputEvent e;
-                e.frame = std::min<Frames>(ev.time, n - 1);
-                e.port = static_cast<std::uint16_t>(p);
-                e.size = static_cast<std::uint8_t>(ev.size);
-                std::copy_n(ev.buffer, ev.size, e.bytes);
-                if (!midi.push(e)) midiDropped.fetch_add(1, std::memory_order_relaxed);
+                MidiEvent event{};
+                if (api->midiEventGet(&event, buffer, k) == 0)
+                    midi.accept(p, event.time, event.buffer, event.size);
             }
         }
-        midi.finalize();
-        sync.finalize();
     }
 
-    static void topologyThunk(std::uint32_t, int, void* context) {
-        auto& self = *static_cast<Impl*>(context);
-        if (!self.midiOutReady.load(std::memory_order_acquire)) return;
-        if (!self.midiTopologyChanged.exchange(true, std::memory_order_acq_rel) && self.mainWake)
-            self.mainWake->notify();
+    // A period, in blocks of the size the engine asked for.
+    void run(const std::array<float*, kMaxPorts>& out, Frames n) SUPPLE_RT {
+        // The engine writes stereo; the device's other ports stay silent.
+        for (std::uint32_t c = 2; c < config.outputs; ++c) std::fill_n(out[c], n, 0.0f);
+        std::array<const float*, kMaxPorts> in;
+        for (std::uint32_t c = 0; c < config.inputs; ++c)
+            in[c] = static_cast<const float*>(api->portGetBuffer(inPorts[c], n));
+        std::array<float*, kMaxPorts> blockOut;
+        std::array<const float*, kMaxPorts> blockIn;
+        for (Frames at = 0; at < n;) {
+            const Frames frames = std::min<Frames>(config.blockSize, n - at);
+            for (std::uint32_t c = 0; c < config.outputs; ++c) blockOut[c] = out[c] + at;
+            for (std::uint32_t c = 0; c < config.inputs; ++c) blockIn[c] = in[c] + at;
+            midi.block(at, frames);
+            callback(config.inputs ? blockIn.data() : nullptr, blockOut.data(), frames);
+            at += frames;
+        }
     }
 
-    // The graph changed (a connection made or broken, a device's latency
-    // set again): the main thread reads the latencies again (Engine::service).
-    static int graphThunk(void* self) {
-        auto* s = static_cast<Impl*>(self);
-        if (s->mainWake) s->mainWake->notify();
-        return 0;
-    }
+    // --- the server's threads ---
 
-    static int processThunk(Frames n, void* self) SUPPLE_RT {
+    static int onProcess(Frames n, void* self) SUPPLE_RT {
         return static_cast<Impl*>(self)->process(n);
     }
-    static int xrunThunk(void* self) {
-        auto* s = static_cast<Impl*>(self);
-        s->xruns.fetch_add(1, std::memory_order_relaxed);
-        if (s->mainWake) s->mainWake->notify();
+    static int onXrun(void* context) {
+        auto& self = *static_cast<Impl*>(context);
+        self.xruns.fetch_add(1, std::memory_order_relaxed);
+        self.notify();
         return 0;
     }
-    static int bufferSizeThunk(Frames n, void* self) {
-        auto* s = static_cast<Impl*>(self);
-        if (s->period.exchange(n, std::memory_order_acq_rel) != n && s->mainWake)
-            s->mainWake->notify();
+    static int onPeriod(Frames n, void* context) {
+        auto& self = *static_cast<Impl*>(context);
+        if (self.period.exchange(n, std::memory_order_acq_rel) != n) self.notify();
         return 0;
     }
-    static int sampleRateThunk(Frames n, void* self) {
-        auto* s = static_cast<Impl*>(self);
-        if (s->reportedRate.exchange(n, std::memory_order_acq_rel) != n && s->mainWake)
-            s->mainWake->notify();
+    static int onRate(Frames n, void* context) {
+        auto& self = *static_cast<Impl*>(context);
+        if (self.reportedRate.exchange(n, std::memory_order_acq_rel) != n) self.notify();
         return 0;
     }
-    static void shutdownThunk(void* self) {
-        auto* s = static_cast<Impl*>(self);
-        s->serverGone.store(true, std::memory_order_release);
-        if (s->mainWake) s->mainWake->notify();
+    static void onShutdown(void* context) {
+        auto& self = *static_cast<Impl*>(context);
+        self.serverGone.store(true, std::memory_order_release);
+        self.notify();
+    }
+    // A port came or went. Asking which is not allowed here: status() does.
+    static void onPorts(std::uint32_t, int, void* context) {
+        auto& self = *static_cast<Impl*>(context);
+        if (!self.portsChanged.exchange(true, std::memory_order_acq_rel)) self.notify();
+    }
+    // A connection was made or broken, or a device's latency set again: the
+    // engine reads the latencies again (Engine::service).
+    static int onGraph(void* context) {
+        static_cast<Impl*>(context)->notify();
+        return 0;
     }
 
+    // --- the main thread ---
+
+    static Status refused(const std::string& what) {
+        return Error("backend.open", "JACK: " + what, {},
+                     "use backend dummy if JACK is unavailable; for JACK, use a running server and "
+                     "a client/port configuration it can accept");
+    }
+
+    Status openClient(const JackOptions& options);
+    Status registerAudio();
+    MidiPorts registerMidi(bool input);
+    void setCallbacks();
+    void awaitFirstCycle();
+    void connectAudio();
+    void connectMidi(MidiPorts& ports, bool input);
+    std::vector<std::string> midiDeviceNames() const;
+    bool checkMidiDevices() const;
+    Frames latency(JackPort* port, int mode) const;
     void close() {
         if (client) api->clientClose(client);
         client = nullptr;
     }
-    std::vector<std::string> inputNames;   // what each input is connected to
-    std::vector<std::string> outputNames;  // what each output is connected to
 };
 
-JackBackend::JackBackend(Options options) : options_(std::move(options)) {}
-
-std::vector<std::string> JackBackend::outputNames() const {
-    std::vector<std::string> out = impl_ ? impl_->outputNames : std::vector<std::string>{};
-    out.resize(config_.outputs);  // unconnected channels: ""
-    return out;
-}
-
-Result<std::vector<std::string>> JackBackend::playbackNames(const Options& options) {
-    return physicalPorts(options, false);
-}
-
-std::vector<std::string> JackBackend::inputNames() const {
-    std::vector<std::string> out = impl_ ? impl_->inputNames : std::vector<std::string>{};
-    out.resize(config_.inputs);  // unconnected channels: ""
-    return out;
-}
-
-Result<std::vector<std::string>> JackBackend::captureNames(const Options& options) {
-    return physicalPorts(options, true);
-}
-
-Result<std::vector<std::string>> JackBackend::physicalPorts(const Options& options, bool capture) {
-    auto loadedApi = loadApi(options.library);
-    if (!loadedApi) return std::move(loadedApi).error();
-    const Api* api = *loadedApi;
+// The block as the client's latency, and any rate, are requests to the graph,
+// read when the client opens; forcing makes both hold while we run.
+Status JackBackend::Impl::openClient(const JackOptions& options) {
+    ClientEnvironment environment;
+    const auto block = std::to_string(config.blockSize);
+    const auto wantedRate = std::to_string(
+        static_cast<long>(options.requestRate > 0 ? options.requestRate : config.sampleRate));
+    if (options.requestLatency) environment.request("PIPEWIRE_LATENCY", block + "/" + wantedRate);
+    if (options.requestRate > 0) environment.request("PIPEWIRE_RATE", "1/" + wantedRate);
+    if (options.forceGraph)
+        environment.request("PIPEWIRE_PROPS",
+                            "{ node.force-quantum=" + block +
+                                (options.requestRate > 0 ? " node.force-rate=" + wantedRate : "") +
+                                " }");
     int status = 0;
-    JackClient* client =
-        api->clientOpen((options.clientName + "-probe").c_str(), kNoStartServer, &status);
-    if (!client)
-        return Error("backend.driver",
-                     "could not connect to the JACK server (" + statusText(status) + ")", {},
-                     "is PipeWire (with pipewire-jack) or a JACK server running? Use backend "
-                     "dummy if JACK is unavailable");
-    std::vector<std::string> names;
-    if (const char** ports =
-            api->getPorts(client, nullptr, kAudioType,
-                          kPortIsPhysical | (capture ? kPortIsOutput : kPortIsInput))) {
-        for (std::size_t c = 0; ports[c]; ++c) names.emplace_back(ports[c]);
-        api->free(static_cast<void*>(ports));
+    client = api->clientOpen(options.clientName.c_str(), kNoStartServer, &status);
+    if (!client) return noServer(status);
+    return okStatus();
+}
+
+Status JackBackend::Impl::registerAudio() {
+    const auto add = [&](auto& ports, std::uint32_t count, const std::string& prefix,
+                         unsigned long direction) -> Status {
+        for (std::uint32_t c = 0; c < count; ++c) {
+            const std::string name = prefix + std::to_string(c + 1);
+            ports[c] = api->portRegister(client, name.c_str(), kAudioType, direction, 0);
+            if (!ports[c]) return refused("could not register port " + name);
+        }
+        return okStatus();
+    };
+    SUPPLE_TRY(add(outPorts, config.outputs, "out_", kPortIsOutput));
+    return add(inPorts, config.inputs, "in_", kPortIsInput);
+}
+
+// A port of ours for each of the devices' MIDI ports. What fails is a warning, not an error.
+MidiPorts JackBackend::Impl::registerMidi(bool input) {
+    MidiPorts ports;
+    if (input ? !config.midiInputs : !config.midiOutputs) return ports;
+    if (input ? !api->midiGetEventCount || !api->midiEventGet
+              : !api->midiClearBuffer || !api->midiEventWrite) {
+        ports.warnings.push_back(
+            input
+                ? MidiPortWarning{"JACK MIDI inputs", 0, "JACK MIDI input symbols unavailable"}
+                : MidiPortWarning{"JACK MIDI outputs", 0, "JACK MIDI output symbols unavailable"});
+        return ports;
     }
-    api->clientClose(client);
+    auto& ours = input ? midiInPorts : midiOutPorts;
+    const auto devices = portNames(*api, client, kMidiType, input ? kCapturePorts : kPlaybackPorts);
+    for (std::size_t k = 0; k < std::min(devices.size(), kMaxMidiPorts); ++k) {
+        const std::string name = (input ? "midi_in_" : "midi_out_") + std::to_string(k + 1);
+        if (auto* port = api->portRegister(client, name.c_str(), kMidiType,
+                                           input ? kPortIsInput : kPortIsOutput, 0)) {
+            ours[ports.names.size()] = port;
+            ports.names.push_back(devices[k]);
+        } else {
+            ports.warnings.push_back({devices[k], 0,
+                                      input ? "could not register JACK MIDI input"
+                                            : "could not register JACK MIDI output"});
+        }
+    }
+    return ports;
+}
+
+void JackBackend::Impl::setCallbacks() {
+    api->setXrunCallback(client, &Impl::onXrun, this);
+    api->setBufferSizeCallback(client, &Impl::onPeriod, this);
+    api->setSampleRateCallback(client, &Impl::onRate, this);
+    api->onShutdown(client, &Impl::onShutdown, this);
+    if ((config.midiInputs || config.midiOutputs) && api->setPortRegistrationCallback)
+        api->setPortRegistrationCallback(client, &Impl::onPorts, this);
+    if (api->setGraphOrderCallback) api->setGraphOrderCallback(client, &Impl::onGraph, this);
+}
+
+// The rate is settled once the client has run a cycle (a few ms); a server
+// that does not run us within a second is asked anyway.
+void JackBackend::Impl::awaitFirstCycle() {
+    const auto settle = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    while (cycles.load(std::memory_order_acquire) == 0 &&
+           !serverGone.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < settle)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    rate.store(api->getSampleRate(client), std::memory_order_relaxed);
+    reportedRate.store(rate.load(std::memory_order_relaxed), std::memory_order_relaxed);
+}
+
+// The devices' audio ports and ours, in order. What a side has more of stays unconnected.
+void JackBackend::Impl::connectAudio() {
+    const auto playback = portNames(*api, client, kAudioType, kPlaybackPorts);
+    for (std::size_t c = 0; c < std::min<std::size_t>(config.outputs, playback.size()); ++c)
+        if (api->connect(client, api->portName(outPorts[c]), playback[c].c_str()) == 0)
+            outputNames[c] = playback[c];
+    const auto capture = portNames(*api, client, kAudioType, kCapturePorts);
+    for (std::size_t c = 0; c < std::min<std::size_t>(config.inputs, capture.size()); ++c)
+        if (api->connect(client, capture[c].c_str(), api->portName(inPorts[c])) == 0)
+            inputNames[c] = capture[c];
+}
+
+// Connects our MIDI ports to the devices they are named after, and leaves out those it cannot.
+void JackBackend::Impl::connectMidi(MidiPorts& ports, bool input) {
+    auto& ours = input ? midiInPorts : midiOutPorts;
+    std::size_t open = 0;
+    for (std::size_t p = 0; p < ports.names.size(); ++p) {
+        const char* device = ports.names[p].c_str();
+        const char* own = api->portName(ours[p]);
+        const int error = api->connect(client, input ? device : own, input ? own : device);
+        if (error && error != EEXIST) {
+            ports.warnings.push_back({ports.names[p], error,
+                                      input ? "could not connect JACK MIDI input"
+                                            : "could not connect JACK MIDI output"});
+            continue;
+        }
+        ours[open] = ours[p];
+        std::swap(ports.names[open++], ports.names[p]);
+    }
+    ports.names.resize(open);
+}
+
+std::vector<std::string> JackBackend::Impl::midiDeviceNames() const {
+    std::vector<std::string> names;
+    if (config.midiInputs) names = portNames(*api, client, kMidiType, kCapturePorts);
+    if (config.midiOutputs)
+        for (auto& name : portNames(*api, client, kMidiType, kPlaybackPorts))
+            names.push_back(std::move(name));
+    std::sort(names.begin(), names.end());
     return names;
 }
 
+bool JackBackend::Impl::checkMidiDevices() const {
+    if (!serverGone.load(std::memory_order_acquire) &&
+        portsChanged.exchange(false, std::memory_order_acq_rel) && midiDeviceNames() != midiDevices)
+        midiDevicesChanged.store(true, std::memory_order_release);
+    return midiDevicesChanged.load(std::memory_order_acquire);
+}
+
+Frames JackBackend::Impl::latency(JackPort* port, int mode) const {
+    LatencyRange range{0, 0};
+    if (api->portGetLatencyRange && !serverGone.load(std::memory_order_relaxed))
+        api->portGetLatencyRange(port, mode, &range);
+    return range.max;
+}
+
+JackBackend::JackBackend(Options options) : options_(std::move(options)) {}
 JackBackend::~JackBackend() { stop(); }
 
-Status JackBackend::available(const std::string& library) {
-    SUPPLE_TRY(loadApi(library));
-    return okStatus();
+std::vector<std::string> JackBackend::inputNames() const {
+    return impl_ ? impl_->inputNames : std::vector<std::string>(config_.inputs);
+}
+std::vector<std::string> JackBackend::outputNames() const {
+    return impl_ ? impl_->outputNames : std::vector<std::string>(config_.outputs);
+}
+Result<std::vector<std::string>> JackBackend::captureNames(const Options& options) {
+    return audioPortNames(options, kCapturePorts);
+}
+Result<std::vector<std::string>> JackBackend::playbackNames(const Options& options) {
+    return audioPortNames(options, kPlaybackPorts);
 }
 
 Status JackBackend::start(const BackendConfig& config, Callback callback) {
@@ -435,162 +550,37 @@ Status JackBackend::start(const BackendConfig& config, Callback callback) {
                      {},
                      "provide a positive block_size and an output/input channel count within the "
                      "backend port limit");
-    auto loadedApi = loadApi(options_.library);
-    if (!loadedApi) return std::move(loadedApi).error();
-    const Api* api = *loadedApi;
-    stoppedMidiOutDropped_ = 0;
-    auto impl = std::make_unique<Impl>();
-    impl->api = api;
-    impl->mainWake = mainWake_;
+    auto api = loadApi(options_.library);
+    if (!api) return std::move(api).error();
+    midi().open();
+    auto impl = std::make_unique<Impl>(**api, midi(), config);
     impl->callback = std::move(callback);
+    impl->mainWake = mainWake_;
     impl->benchProbe = options_.benchProbe;
-    impl->inputs = config.inputs;
-    impl->outputs = config.outputs;
-    impl->block = config.blockSize;
-
-    // The block as the client's latency, and any rate, are requests to the
-    // graph read when the client opens; forcing makes both hold while we run.
-    int status = 0;
-    {
-        ClientEnvironment environment;
-        const auto block = std::to_string(config.blockSize);
-        const auto rate = std::to_string(
-            static_cast<long>(options_.requestRate > 0 ? options_.requestRate : config.sampleRate));
-        if (options_.requestLatency) environment.request("PIPEWIRE_LATENCY", block + "/" + rate);
-        if (options_.requestRate > 0) environment.request("PIPEWIRE_RATE", "1/" + rate);
-        if (options_.forceGraph)
-            environment.request("PIPEWIRE_PROPS",
-                                "{ node.force-quantum=" + block +
-                                    (options_.requestRate > 0 ? " node.force-rate=" + rate : "") +
-                                    " }");
-        impl->client = api->clientOpen(options_.clientName.c_str(), kNoStartServer, &status);
-    }
-    if (!impl->client)
-        return Error("backend.driver",
-                     "could not connect to the JACK server (" + statusText(status) + ")", {},
-                     "is PipeWire (with pipewire-jack) or a JACK server running?");
-
-    auto fail = [&](std::string what) -> Status {
+    impl->inputNames.resize(config.inputs);
+    impl->outputNames.resize(config.outputs);
+    SUPPLE_TRY(impl->openClient(options_));
+    const auto fail = [&](Status why) {
         impl->close();
-        return Error("backend.open", "JACK: " + what, {},
-                     "use backend dummy if JACK is unavailable; for JACK, use a running server and "
-                     "a client/port configuration it can accept");
+        return why;
     };
-    for (std::uint32_t c = 0; c < config.outputs; ++c) {
-        const std::string port = "out_" + std::to_string(c + 1);
-        impl->outPorts[c] =
-            api->portRegister(impl->client, port.c_str(), kAudioType, kPortIsOutput, 0);
-        if (!impl->outPorts[c]) return fail("could not register port " + port);
-    }
-    for (std::uint32_t c = 0; c < config.inputs; ++c) {
-        const std::string port = "in_" + std::to_string(c + 1);
-        impl->inPorts[c] =
-            api->portRegister(impl->client, port.c_str(), kAudioType, kPortIsInput, 0);
-        if (!impl->inPorts[c]) return fail("could not register port " + port);
-    }
-    std::vector<std::string> midiSources;  // the physical MIDI capture ports we listen to
-    if (config.midiInputs && api->midiGetEventCount && api->midiEventGet) {
-        if (const char** ports =
-                api->getPorts(impl->client, nullptr, kMidiType, kPortIsPhysical | kPortIsOutput)) {
-            for (std::uint32_t k = 0; ports[k] && k < Impl::kMaxMidiPorts; ++k) {
-                const std::string port = "midi_in_" + std::to_string(k + 1);
-                JackPort* p =
-                    api->portRegister(impl->client, port.c_str(), kMidiType, kPortIsInput, 0);
-                if (!p) continue;  // a port we cannot open is left out
-                impl->midiPorts[impl->midiInputs++] = p;
-                impl->midiNames.emplace_back(ports[k]);
-                midiSources.emplace_back(ports[k]);
-            }
-            api->free(static_cast<void*>(ports));
-        }
-    }
-    if (config.midiOutputs) {
-        if (!api->midiClearBuffer || !api->midiEventWrite) {
-            impl->midiOutWarnings.push_back(
-                {"JACK MIDI outputs", 0, "JACK MIDI output symbols unavailable"});
-        } else if (const char** ports = api->getPorts(impl->client, nullptr, kMidiType,
-                                                      kPortIsPhysical | kPortIsInput)) {
-            for (std::uint32_t k = 0; ports[k] && k < Impl::kMaxMidiPorts; ++k) {
-                const std::string name = "midi_out_" + std::to_string(k + 1);
-                auto* port =
-                    api->portRegister(impl->client, name.c_str(), kMidiType, kPortIsOutput, 0);
-                if (!port) {
-                    impl->midiOutWarnings.push_back(
-                        {ports[k], 0, "could not register JACK MIDI output"});
-                    continue;
-                }
-                impl->midiOutPorts[impl->midiOutNames.size()] = port;
-                impl->midiOutNames.emplace_back(ports[k]);
-            }
-            api->free(static_cast<void*>(ports));
-        }
-    }
-    if (options_.forceBufferSize && api->getBufferSize(impl->client) != config.blockSize)
-        api->setBufferSize(impl->client, config.blockSize);  // granted or not: period is reported
-    impl->period = api->getBufferSize(impl->client);
-    Impl* self = impl.get();
-    if (api->setProcessCallback(impl->client, &Impl::processThunk, self) != 0)
-        return fail("could not set the process callback");
-    api->setXrunCallback(impl->client, &Impl::xrunThunk, self);
-    api->setBufferSizeCallback(impl->client, &Impl::bufferSizeThunk, self);
-    api->setSampleRateCallback(impl->client, &Impl::sampleRateThunk, self);
-    api->onShutdown(impl->client, &Impl::shutdownThunk, self);
-    if ((config.midiInputs || config.midiOutputs) && api->setPortRegistrationCallback)
-        api->setPortRegistrationCallback(impl->client, &Impl::topologyThunk, self);
-    if (api->setGraphOrderCallback)
-        api->setGraphOrderCallback(impl->client, &Impl::graphThunk, self);
-    active_.store(self, std::memory_order_release);  // midiInput() from the first callback
-    if (api->activate(impl->client) != 0) {
-        active_.store(nullptr);
-        return fail("could not activate the client");
-    }
-    // The rate is settled once the client has run a cycle (a few ms); a server
-    // that does not run us within a second is asked anyway.
-    const auto settle = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-    while (impl->cycles.load(std::memory_order_acquire) == 0 &&
-           !impl->serverGone.load(std::memory_order_acquire) &&
-           std::chrono::steady_clock::now() < settle)
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    impl->rate.store(api->getSampleRate(impl->client), std::memory_order_relaxed);
-    impl->reportedRate.store(impl->rate.load(std::memory_order_relaxed), std::memory_order_relaxed);
-
-    if (options_.connectOutputs) {
-        // Our outputs to the physical playback ports, in order; a device with
-        // fewer ports leaves the rest unconnected.
-        impl->outputNames.resize(config.outputs);
-        if (const char** ports =
-                api->getPorts(impl->client, nullptr, kAudioType, kPortIsPhysical | kPortIsInput)) {
-            for (std::uint32_t c = 0; c < config.outputs && ports[c]; ++c)
-                if (api->connect(impl->client, api->portName(impl->outPorts[c]), ports[c]) == 0)
-                    impl->outputNames[c] = ports[c];
-            api->free(static_cast<void*>(ports));
-        }
-        // The physical capture ports into our inputs, in order.
-        impl->inputNames.resize(config.inputs);
-        if (const char** ports =
-                api->getPorts(impl->client, nullptr, kAudioType, kPortIsPhysical | kPortIsOutput)) {
-            for (std::uint32_t c = 0; c < config.inputs && ports[c]; ++c)
-                if (api->connect(impl->client, ports[c], api->portName(impl->inPorts[c])) == 0)
-                    impl->inputNames[c] = ports[c];
-            api->free(static_cast<void*>(ports));
-        }
-    }
-    for (std::uint32_t k = 0; k < impl->midiInputs; ++k)  // each device into its port
-        api->connect(impl->client, midiSources[k].c_str(), api->portName(impl->midiPorts[k]));
-    std::size_t opened = 0;
-    for (std::size_t p = 0; p < impl->midiOutNames.size(); ++p) {
-        const int error = api->connect(impl->client, api->portName(impl->midiOutPorts[p]),
-                                       impl->midiOutNames[p].c_str());
-        if (error && error != EEXIST) {
-            impl->midiOutWarnings.push_back(
-                {impl->midiOutNames[p], error, "could not connect JACK MIDI output"});
-        } else {
-            impl->midiOutPorts[opened] = impl->midiOutPorts[p];
-            impl->midiOutNames[opened++] = impl->midiOutNames[p];
-        }
-    }
-    impl->midiOutNames.resize(opened);
-    impl->midiOutReady.store(true, std::memory_order_release);
+    if (auto registered = impl->registerAudio(); !registered) return fail(std::move(registered));
+    impl->midiDevices = impl->midiDeviceNames();
+    MidiPorts inputs = impl->registerMidi(true), outputs = impl->registerMidi(false);
+    if (options_.forceBufferSize && impl->api->getBufferSize(impl->client) != config.blockSize)
+        impl->api->setBufferSize(impl->client, config.blockSize);  // granted or not: see the period
+    impl->period = impl->api->getBufferSize(impl->client);
+    if (impl->api->setProcessCallback(impl->client, &Impl::onProcess, impl.get()) != 0)
+        return fail(Impl::refused("could not set the process callback"));
+    impl->setCallbacks();
+    if (impl->api->activate(impl->client) != 0)
+        return fail(Impl::refused("could not activate the client"));
+    // An active client, and only one, may connect ports.
+    impl->awaitFirstCycle();
+    if (options_.connectOutputs) impl->connectAudio();
+    impl->connectMidi(inputs, true);
+    impl->connectMidi(outputs, false);
+    midi().publish(std::move(inputs), std::move(outputs));
     config_ = config;
     config_.sampleRate = static_cast<double>(impl->rate.load(std::memory_order_relaxed));
     impl_ = std::move(impl);
@@ -614,8 +604,7 @@ void JackBackend::stop() {
         m.api->deactivate(m.client);
     }
     m.close();
-    active_.store(nullptr, std::memory_order_release);
-    stoppedMidiOutDropped_ = m.midiOut.dropped();
+    midi().close();
     impl_.reset();
 }
 
@@ -629,81 +618,32 @@ JackBackend::Stats JackBackend::stats() const {
     s.rateChanged =
         m.reportedRate.load(std::memory_order_relaxed) != m.rate.load(std::memory_order_relaxed);
     s.serverGone = m.serverGone.load(std::memory_order_relaxed);
-    if (m.api->portGetLatencyRange && m.outputs > 0 && !s.serverGone) {
-        LatencyRange range{0, 0};
-        m.api->portGetLatencyRange(m.outPorts[0], kPlaybackLatency, &range);
-        s.outputLatency = range.max;
-    }
+    s.outputLatency = m.latency(m.outPorts[0], kPlaybackLatency);
     return s;
 }
 
 BackendStatus JackBackend::status() const {
+    if (!impl_) return {};
     const Stats s = stats();
-    std::uint32_t inputLatency = 0;
-    if (impl_ && impl_->api->portGetLatencyRange && impl_->inputs > 0 && !s.serverGone) {
-        LatencyRange range{0, 0};
-        impl_->api->portGetLatencyRange(impl_->inPorts[0], 0 /* capture */, &range);
-        inputLatency = range.max;
-    }
     const std::string_view reason = s.serverGone    ? "the audio server went away"
                                     : s.rateChanged ? "the device's rate changed"
                                                     : std::string_view{};
     return {s.period,
             s.xruns,
             s.outputLatency,
-            inputLatency,
+            impl_->config.inputs ? impl_->latency(impl_->inPorts[0], kCaptureLatency) : 0,
             s.rateChanged || s.serverGone,
             reason,
-            impl_ && impl_->midiTopologyChanged.load(std::memory_order_acquire)};
+            impl_->checkMidiDevices()};
 }
 
-std::span<const MidiInputEvent> JackBackend::midiInput() const {
-    const Impl* m = active_.load(std::memory_order_acquire);  // the audio thread's view
-    return m ? m->midi.current() : std::span<const MidiInputEvent>();
-}
-
-std::span<const SyncMidiEvent> JackBackend::syncMidi() const {
-    const Impl* m = active_.load(std::memory_order_acquire);
-    return m ? m->sync.current() : std::span<const SyncMidiEvent>();
-}
-
-std::vector<std::string> JackBackend::midiPorts() const {
-    return impl_ ? impl_->midiNames : std::vector<std::string>{};
-}
-
-bool JackBackend::writeMidi(const MidiOutputEvent& event) SUPPLE_RT {
-    auto* self = active_.load(std::memory_order_acquire);
-    return self && self->midiOut.write(event);
-}
-std::size_t JackBackend::midiOutputUsed() const SUPPLE_RT {
-    auto* self = active_.load(std::memory_order_acquire);
-    return self ? self->midiOut.size() : 0;
-}
-std::vector<std::string> JackBackend::midiOutputPorts() const {
-    return impl_ ? impl_->midiOutNames : std::vector<std::string>{};
-}
 std::vector<std::int64_t> JackBackend::midiOutputLatency() const {
     std::vector<std::int64_t> result;
-    if (impl_) {
-        const auto audio = stats();
-        for (std::size_t p = 0; p < impl_->midiOutNames.size(); ++p) {
-            LatencyRange range{};
-            if (impl_->api->portGetLatencyRange && !audio.serverGone)
-                impl_->api->portGetLatencyRange(impl_->midiOutPorts[p], kPlaybackLatency, &range);
-            result.push_back(static_cast<std::int64_t>(audio.outputLatency) - range.max);
-        }
-    }
+    if (!impl_) return result;
+    const auto audio = static_cast<std::int64_t>(stats().outputLatency);
+    for (std::size_t p = 0; p < midi().outputs().names.size(); ++p)
+        result.push_back(audio - impl_->latency(impl_->midiOutPorts[p], kPlaybackLatency));
     return result;
-}
-std::vector<MidiInputWarning> JackBackend::midiOutputWarnings() const {
-    return impl_ ? impl_->midiOutWarnings : std::vector<MidiInputWarning>{};
-}
-std::uint64_t JackBackend::midiOutAsyncDropped(std::size_t port) const {
-    return impl_ && port < 16 ? impl_->midiAsyncDrops[port].load(std::memory_order_relaxed) : 0;
-}
-std::uint64_t JackBackend::midiOutDropped() const { return impl_ ? impl_->midiOut.dropped() : 0; }
-std::uint64_t JackBackend::midiDropped() const {
-    return impl_ ? impl_->midiDropped.load(std::memory_order_relaxed) : 0;
 }
 
 unsigned JackBackend::liveThreadCapacity() const {

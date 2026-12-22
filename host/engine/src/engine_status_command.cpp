@@ -154,12 +154,12 @@ schema::Schema<EngineWorkgroup> engineWorkgroupSchema() {
         .build();
 }
 
-schema::Schema<MidiInputWarning> midiInputWarningSchema() {
-    return schema::object<MidiInputWarning>("midi_input_warning")
-        .field("device", &MidiInputWarning::device)
-        .field("os_error", &MidiInputWarning::osError)
-        .field("message", &MidiInputWarning::message)
-        .field("hint", &MidiInputWarning::hint)
+schema::Schema<MidiPortWarning> midiInputWarningSchema() {
+    return schema::object<MidiPortWarning>("midi_input_warning")
+        .field("device", &MidiPortWarning::device)
+        .field("os_error", &MidiPortWarning::osError)
+        .field("message", &MidiPortWarning::message)
+        .field("hint", &MidiPortWarning::hint)
         .build();
 }
 

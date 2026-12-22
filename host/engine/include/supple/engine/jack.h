@@ -20,7 +20,6 @@
 // audio thread beyond counting.
 #pragma once
 
-#include <atomic>
 #include <memory>
 #include <string>
 
@@ -79,19 +78,7 @@ class JackBackend : public Backend {
     ThreadPolicy callbackPolicy() override;  // the client thread's (jack_client_thread_id)
     Stats stats() const;
     BackendStatus status() const override;
-    std::span<const MidiInputEvent> midiInput() const override;
-    std::span<const SyncMidiEvent> syncMidi() const override;
-    std::vector<std::string> midiPorts() const override;
-    bool writeMidi(const MidiOutputEvent&) SUPPLE_RT override;
-    std::size_t midiOutputUsed() const SUPPLE_RT override;
-    std::vector<std::string> midiOutputPorts() const override;
     std::vector<std::int64_t> midiOutputLatency() const override;
-    std::vector<MidiInputWarning> midiOutputWarnings() const override;
-    std::uint64_t midiOutDropped() const override;
-    // Input messages refused: not a channel or sync message, or past a
-    // period's bound (kMaxMidiInputEvents, kMaxSyncMidiEvents).
-    std::uint64_t midiDropped() const override;
-    std::uint64_t midiOutAsyncDropped(std::size_t port) const override;
     std::vector<std::string> inputNames() const override;
     std::vector<std::string> outputNames() const override;
     // The device's physical capture ports, in order, from a short-lived
@@ -100,19 +87,12 @@ class JackBackend : public Backend {
     // The physical playback ports (ADR-0056: one engine output each), likewise.
     static Result<std::vector<std::string>> playbackNames(const Options& options = {});
 
-    // Whether libjack can be loaded and has every symbol we use. Does not
-    // contact a server.
-    static Status available(const std::string& library = "libjack.so.0");
-
   private:
-    static Result<std::vector<std::string>> physicalPorts(const Options& options, bool capture);
     struct Impl;
     MainThreadWake* mainWake_ = nullptr;
     Options options_;
     BackendConfig config_;
-    std::uint64_t stoppedMidiOutDropped_ = 0;
     std::unique_ptr<Impl> impl_;
-    std::atomic<Impl*> active_{nullptr};  // set before activation (audio-thread reads)
 };
 
 }  // namespace supple::engine

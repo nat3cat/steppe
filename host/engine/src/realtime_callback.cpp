@@ -199,13 +199,13 @@ void Engine::Impl::cycle(const float* const* in, float* const* out,
     // After bridgeCycle, so that the quantum's time includes the hardware
     // MIDI lead's delay and the wakes (~InCycle).
     InCycle inCycle(*this, out, frames);
-    start_.hardwareMidi_->begin(*start_.midiSource_, frames);
+    start_.hardwareMidi_->begin(start_.midiSource_->midi(), frames);
     if (frames == 0) {
         finalCallback();
         return;
     }
     callback().deviceMidi_ =
-        start_.hardwareMidi_->input(start_.midiSource_->midiInput(),
+        start_.hardwareMidi_->input(start_.midiSource_->midi().input(),
                                     shared_.handoff.latestPlan_.load(std::memory_order_acquire));
     pushControlMidi();
     // External sync (ADR-0071): the runtime the main thread published, and

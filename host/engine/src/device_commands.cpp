@@ -243,8 +243,8 @@ Result<json::Value> engineInputs(const NoArgs&, Context& ctx) {
     return json::Value::object(
         {{"running", true},
          {"audio", channelsJson(backend->config().inputs, backend->inputNames())},
-         {"midi", namesJson(backend->midiPorts())},
-         {"midi_outputs", namesJson(backend->midiOutputPorts())},
+         {"midi", namesJson(backend->midi().inputs().names)},
+         {"midi_outputs", namesJson(backend->midi().outputs().names)},
          {"outputs", channelsJson(backend->config().outputs, backend->outputNames())},
          {"backend", backend->name()}});
 }

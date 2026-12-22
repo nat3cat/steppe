@@ -86,8 +86,6 @@ TEST_CASE("a missing libjack is a clean error") {
     auto st = backend.start(BackendConfig{}, rec.callback());
     REQUIRE_FALSE(st);
     CHECK(st.error().code == "backend.unavailable");
-    CHECK_FALSE(JackBackend::available(o.library));
-    CHECK(JackBackend::available(FakeJack::kPath));
     backend.stop();  // harmless when not started
 }
 
@@ -505,7 +503,7 @@ TEST_CASE("MIDI from each device reaches the callback in its block (ADR-0016)") 
         if (n == 0) return;
         const auto b = blocks.fetch_add(1);
         if (listening.load(std::memory_order_acquire))
-            for (const MidiInputEvent& e : backend.midiInput()) {
+            for (const MidiInputEvent& e : backend.midi().input()) {
                 const int k = count.load(std::memory_order_relaxed);
                 if (k >= static_cast<int>(seen.size())) break;
                 seen[static_cast<std::size_t>(k)] = {static_cast<int>(b % 4 * 256 + e.frame),
@@ -514,7 +512,7 @@ TEST_CASE("MIDI from each device reaches the callback in its block (ADR-0016)") 
             }
         for (std::uint32_t i = 0; i < n; ++i) out[0][i] = out[1][i] = 0.0f;
     }));
-    const std::vector<std::string> ports = backend.midiPorts();
+    const std::vector<std::string> ports = backend.midi().inputs().names;
     REQUIRE(ports.size() == 2);
     CHECK(ports[1] == "USB Keyboard:midi_out");
     CHECK(midiPortMask(ports, "keyboard") == 2u);
@@ -550,8 +548,8 @@ TEST_CASE("sync messages reach the callback beside the channel messages (ADR-007
         if (n == 0) return;
         const auto b = blocks.fetch_add(1);
         if (listening.load(std::memory_order_acquire)) {
-            channel.fetch_add(static_cast<int>(backend.midiInput().size()));
-            for (const SyncMidiEvent& e : backend.syncMidi()) {
+            channel.fetch_add(static_cast<int>(backend.midi().input().size()));
+            for (const SyncMidiEvent& e : backend.midi().sync()) {
                 const int k = count.load(std::memory_order_relaxed);
                 if (k >= static_cast<int>(seen.size())) break;
                 seen[static_cast<std::size_t>(k)] = {
@@ -573,20 +571,21 @@ TEST_CASE("sync messages reach the callback beside the channel messages (ADR-007
     fake.midiRaw(1, 300, quarter, 2);
     fake.midiRaw(1, 600, full, 10);
     fake.midiRaw(0, 900, spp, 3);
-    fake.midiRaw(0, 901, other, 4);    // other SysEx: dropped
-    fake.midiRaw(0, 902, sense, 1);    // active sensing: dropped
-    fake.midi(0, 950, 0x90, 60, 100);  // a note still goes to midiInput()
+    fake.midiRaw(0, 901, other, 4);  // other SysEx and active sensing: nothing listens
+    fake.midiRaw(0, 902, sense, 1);
+    fake.midiRaw(0, 903, quarter, 1);  // cut short: a loss
+    fake.midi(0, 950, 0x90, 60, 100);  // a note goes to input()
     REQUIRE(waitFor([&] { return count.load(std::memory_order_acquire) >= 5; }));
     REQUIRE(waitFor([&] { return channel.load() >= 1; }));
-    // What was left out is counted: the other SysEx and active sensing, then
-    // a period's sync messages past its bound.
-    CHECK(waitFor([&] { return backend.midiDropped() == 2; }));
+    // Losses are counted: the malformed message, then a period's sync
+    // messages past its bound.
+    CHECK(waitFor([&] { return backend.midi().inputDropped() == 1; }));
     listening.store(false, std::memory_order_release);
     fake.stall(1);  // no cycle in flight: the next period takes them all
     for (int i = 0; i < static_cast<int>(kMaxSyncMidiEvents) + 88; ++i)
         fake.midiRaw(0, static_cast<std::uint32_t>(i), clock, 1);
     fake.stall(0);
-    CHECK(waitFor([&] { return backend.midiDropped() == 2 + 88; }));
+    CHECK(waitFor([&] { return backend.midi().inputDropped() == 1 + 88; }));
     backend.stop();
     REQUIRE(count.load() == 5);
     CHECK(seen[0] == std::array<int, 6>{0, 5, 0, 1, 0xFA, 0xFA});
@@ -705,12 +704,12 @@ TEST_CASE("JACK MIDI outputs connect, clear periods, sort frames and report sign
         if (!n || !emit.load(std::memory_order_acquire)) return;
         // Two callbacks in one 211-frame period. Deliberately unsorted ties.
         if (!chunk) {
-            backend.writeMidi({63, 0, 1, {0xf8}});
-            backend.writeMidi({1, 1, 3, {0xf2, 1, 2}});
-            backend.writeMidi({1, 1, 2, {0xf1, 3}});
-            backend.writeMidi({0, 0, 10, {0xf0, 0x7f, 0x7f, 1, 1, 0, 2, 3, 4, 0xf7}});
+            backend.midi().write({63, 0, 1, {0xf8}});
+            backend.midi().write({1, 1, 3, {0xf2, 1, 2}});
+            backend.midi().write({1, 1, 2, {0xf1, 3}});
+            backend.midi().write({0, 0, 10, {0xf0, 0x7f, 0x7f, 1, 1, 0, 2, 3, 4, 0xf7}});
         } else if (chunk == 1) {
-            backend.writeMidi({0, 0, 1, {0xfa}});
+            backend.midi().write({0, 0, 1, {0xfa}});
         }
         ++chunk;
         if (chunk == 4) {
@@ -718,13 +717,10 @@ TEST_CASE("JACK MIDI outputs connect, clear periods, sort frames and report sign
             done.store(true, std::memory_order_release);
         }
     }));
-    CHECK(backend.midiOutputPorts() ==
+    CHECK(backend.midi().outputs().names ==
           std::vector<std::string>{"system:midi_playback_1", "Synth:midi_in"});
     CHECK(backend.midiOutputLatency() == std::vector<std::int64_t>{384, -256});
     CHECK(fake.connections() == 4);  // two audio + two MIDI
-    fake.topology();
-    CHECK(backend.status().midiDevicesChanged);
-    CHECK_FALSE(backend.status().restartNeeded);
     // Stall establishes the start of an entire device period.
     fake.stall(1);
     emit.store(true, std::memory_order_release);
@@ -749,7 +745,7 @@ TEST_CASE("JACK MIDI outputs connect, clear periods, sort frames and report sign
     CHECK(e.frame == 63);
     fake.midiRead(4, &e);
     CHECK(e.frame == 64);
-    CHECK(backend.midiOutDropped() == 0);
+    CHECK(backend.midi().outputDropped() == 0);
     fake.stall(0);
     while (fake.cycles() <= cycles + 1) std::this_thread::yield();
     fake.stall(1);
@@ -759,6 +755,52 @@ TEST_CASE("JACK MIDI outputs connect, clear periods, sort frames and report sign
     backend.stop();
 }
 
+TEST_CASE("JACK reports MIDI devices that came or went, not the ports of other programs") {
+    auto& fake = fakeJack();
+    fake.reset(64);
+    MainThreadWake wake;
+    JackBackend backend(fakeOptions());
+    backend.setMainThreadWake(&wake);
+    REQUIRE(backend.start({.blockSize = 64, .midiInputs = true}, [](auto, auto, auto) {}));
+    while (wake.drain()) {
+    }
+    fake.topology();  // a program opened an audio stream
+    CHECK(waitFor([&] { return wake.drain(); }));
+    CHECK_FALSE(backend.status().midiDevicesChanged);
+    fake.midiDevice(1);
+    CHECK(backend.status().midiDevicesChanged);
+    CHECK_FALSE(backend.status().restartNeeded);
+    CHECK(backend.midi().inputs().names.size() == 2);  // from the next start
+    // Back as they were, but the one that left has lost its connection to us.
+    fake.midiDevice(0);
+    CHECK(backend.status().midiDevicesChanged);
+    backend.stop();
+    REQUIRE(backend.start({.blockSize = 64, .midiInputs = true}, [](auto, auto, auto) {}));
+    CHECK_FALSE(backend.status().midiDevicesChanged);
+    backend.stop();
+    fake.reset();
+}
+
+TEST_CASE("a JACK MIDI input that does not connect is left out with a warning") {
+    auto& fake = fakeJack();
+    fake.reset(64);
+    fake.failMidiInput(1);  // the first
+    JackBackend backend(fakeOptions());
+    std::atomic<int> port{-1};
+    REQUIRE(backend.start({.blockSize = 64, .midiInputs = true}, [&](auto, auto, auto) {
+        for (const MidiInputEvent& e : backend.midi().input()) port = e.port;
+    }));
+    CHECK(backend.midi().inputs().names == std::vector<std::string>{"USB Keyboard:midi_out"});
+    const auto warnings = backend.midi().inputs().warnings;
+    REQUIRE(warnings.size() == 1);
+    CHECK(warnings[0].device == "system:midi_capture_1");
+    CHECK(warnings[0].osError == 5);
+    fake.midi(1, 0, 0x90, 60, 100);  // our second port is now the first input
+    CHECK(waitFor([&] { return port.load() == 0; }));
+    backend.stop();
+    fake.reset();
+}
+
 TEST_CASE("JACK MIDI output failures are best effort and writes count losses") {
     auto& fake = fakeJack();
     fake.reset(64);
@@ -766,9 +808,9 @@ TEST_CASE("JACK MIDI output failures are best effort and writes count losses") {
     SUBCASE("connection refusal") { fake.midiFail(0, 0, 1); }
     JackBackend backend(fakeOptions());
     REQUIRE(backend.start({.blockSize = 64, .midiOutputs = true}, [](auto, auto, auto) {}));
-    CHECK(backend.midiOutputPorts().empty());
-    REQUIRE(backend.midiOutputWarnings().size() == 2);
-    CHECK_FALSE(backend.midiOutputWarnings()[0].hint.empty());
+    CHECK(backend.midi().outputs().names.empty());
+    REQUIRE(backend.midi().outputs().warnings.size() == 2);
+    CHECK_FALSE(backend.midi().outputs().warnings[0].hint.empty());
     backend.stop();
     fake.reset(64);
     fake.midiFail(1, 0, 0);
@@ -776,16 +818,17 @@ TEST_CASE("JACK MIDI output failures are best effort and writes count losses") {
     REQUIRE(backend.start({.blockSize = 64, .midiOutputs = true}, [&](auto, auto, unsigned n) {
         if (!n || !emit.exchange(false, std::memory_order_acq_rel)) return;
         for (std::size_t k = 0; k <= kMaxMidiOutputEvents; ++k)
-            backend.writeMidi({0, 0, 1, {0xf8}});
+            backend.midi().write({0, 0, 1, {0xf8}});
         done.store(true, std::memory_order_release);
     }));
     emit.store(true, std::memory_order_release);
     while (!done.load(std::memory_order_acquire)) std::this_thread::yield();
     fake.stall(1);
-    CHECK(backend.midiOutDropped() == kMaxMidiOutputEvents + 1);
+    CHECK(backend.midi().outputDropped() == kMaxMidiOutputEvents + 1);
     CHECK(fake.midiWritten() == 0);
     fake.stall(0);
     backend.stop();
+    CHECK(backend.midi().outputDropped() == kMaxMidiOutputEvents + 1);  // still readable
     fake.reset(64);
 }
 
@@ -800,7 +843,7 @@ TEST_CASE("JACK MIDI ingress rejects malformed channel messages and stably sorts
                           [&](const float* const*, float* const* out, std::uint32_t n) {
                               if (n == 0) return;
                               if (listening.load(std::memory_order_acquire))
-                                  for (const MidiInputEvent& e : backend.midiInput()) {
+                                  for (const MidiInputEvent& e : backend.midi().input()) {
                                       const auto k = count.load(std::memory_order_relaxed);
                                       if (k < seen.size()) seen[k] = e;
                                       count.store(k + 1, std::memory_order_release);
@@ -829,7 +872,7 @@ TEST_CASE("JACK MIDI ingress rejects malformed channel messages and stably sorts
     for (const auto& m : msgs) fake.midiRaw(m.port, m.frame, m.bytes, m.size);
     fake.stall(0);
     REQUIRE(waitFor([&] { return count.load(std::memory_order_acquire) >= 4; }));
-    CHECK(waitFor([&] { return backend.midiDropped() == 5; }));
+    CHECK(waitFor([&] { return backend.midi().inputDropped() == 5; }));
     backend.stop();
     REQUIRE(count.load() == 4);
     const std::array<std::array<unsigned, 4>, 4> expected{{
