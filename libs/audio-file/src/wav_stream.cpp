@@ -2,7 +2,11 @@
 // Copyright (c) 2026 Supple Audio
 #include "supple/audio/wav_stream.h"
 
-#include "file_platform.h"
+#if defined(_WIN32)
+#include <io.h>
+#else
+#include <sys/stat.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -10,9 +14,35 @@
 #include <cstring>
 #include <limits>
 
+#include "supple/base/files.h"
+
 namespace supple::audio {
 
 namespace {
+// Positions past 2 GiB, which `long` does not hold on Windows.
+bool seekTo(std::FILE* file, std::int64_t offset, int origin) {
+#if defined(_WIN32)
+    return ::_fseeki64(file, offset, origin) == 0;
+#else
+    return ::fseeko(file, static_cast<off_t>(offset), origin) == 0;
+#endif
+}
+std::int64_t positionOf(std::FILE* file) {
+#if defined(_WIN32)
+    return ::_ftelli64(file);
+#else
+    return ::ftello(file);
+#endif
+}
+// What reached the file, without the stream's buffer; -1 when unknown.
+std::int64_t sizeOf(std::FILE* file) {
+#if defined(_WIN32)
+    return ::_filelengthi64(::_fileno(file));
+#else
+    struct stat info{};
+    return ::fstat(::fileno(file), &info) == 0 ? info.st_size : -1;
+#endif
+}
 void put16(std::uint8_t* p, std::uint16_t v) {
     p[0] = static_cast<std::uint8_t>(v);
     p[1] = static_cast<std::uint8_t>(v >> 8);
@@ -52,8 +82,7 @@ bool promotionTag(const std::uint8_t* tag, const char* before, const char* after
 }
 
 bool writeAt(std::FILE* file, std::int64_t offset, const void* bytes, std::size_t size) {
-    return detail::files::seek(file, offset, SEEK_SET) == 0 &&
-           std::fwrite(bytes, 1, size, file) == size;
+    return seekTo(file, offset, SEEK_SET) && std::fwrite(bytes, 1, size, file) == size;
 }
 bool writeSizes(std::FILE* file, std::int64_t header, std::uint64_t data, std::uint64_t frames,
                 bool rf64) {
@@ -84,10 +113,10 @@ Status WavStreamWriter::open(const std::filesystem::path& path, double sampleRat
     if (channels == 0 || channels > 64 || !std::isfinite(sampleRate) || sampleRate < 1 ||
         sampleRate > 768000)
         return Error("audio.stream", "bad channel count or rate");
-    file_ = detail::files::open(path, true, true);
+    std::error_code why;
+    file_ = openRegular(path, FileOpen::Create, why);
     if (!file_)
-        return Error("file.write",
-                     "cannot create " + detail::files::text(path) + " (does it exist?)");
+        return Error("file.write", "cannot create " + pathToUtf8(path) + " (does it exist?)");
     channels_ = channels;
     frames_ = 0;
     failed_ = synced_ = rf64_ = false;
@@ -139,9 +168,9 @@ Status WavStreamWriter::updateHeader() {
     std::clearerr(file_);
     const auto data = frames_ * channels_ * 4;
     rf64_ = rf64_ || data + kHeaderBytes - 8 > riffLimit_;
-    const auto end = detail::files::tell(file_);
+    const auto end = positionOf(file_);
     if (end < 0 || !writeSizes(file_, kHeaderBytes, data, frames_, rf64_) ||
-        detail::files::seek(file_, end, SEEK_SET) != 0) {
+        !seekTo(file_, end, SEEK_SET)) {
         failed_ = true;
         return Error("file.write", "cannot update recording header");
     }
@@ -151,7 +180,7 @@ Status WavStreamWriter::updateHeader() {
 
 void WavStreamWriter::reconcileWritten() {
     failed_ = true;
-    const auto bytes = detail::files::size(file_);
+    const auto bytes = sizeOf(file_);
     if (bytes >= kHeaderBytes)
         frames_ = static_cast<std::uint64_t>(bytes - kHeaderBytes) / (channels_ * 4);
     else if (bytes >= 0)
@@ -175,7 +204,7 @@ void WavStreamWriter::abandon() {
 Status WavStreamWriter::sync() {
     if (!file_) return okStatus();
     SUPPLE_TRY(updateHeader());
-    const bool synced = io_.sync ? io_.sync(io_.context, file_) : detail::files::sync(file_);
+    const bool synced = io_.sync ? io_.sync(io_.context, file_) : syncFileStream(file_);
     if (!synced) {
         failed_ = true;
         return Error("file.sync", "cannot sync recording data and header");
@@ -200,17 +229,17 @@ struct StreamHeader {
 };
 Result<StreamHeader> inspectStream(const std::filesystem::path& path) {
     auto invalid = [&] {
-        return Error("audio.not_stream",
-                     detail::files::text(path) + " is not a recording's WAV/RF64 file");
+        return Error("audio.not_stream", pathToUtf8(path) + " is not a recording's WAV/RF64 file");
     };
-    std::FILE* file = detail::files::open(path, false);
+    std::error_code why;
+    std::FILE* file = openRegular(path, FileOpen::Read, why);
     if (!file)
-        return Error("file.open", "cannot read " + detail::files::text(path) +
+        return Error("file.open", "cannot read " + pathToUtf8(path) +
                                       " (or it is a link or not a regular file)");
     std::array<std::uint8_t, kHeaderBytes> h{};
     const auto read = std::fread(h.data(), 1, h.size(), file);
     std::int64_t end = -1;
-    if (detail::files::seek(file, 0, SEEK_END) == 0) end = detail::files::tell(file);
+    if (seekTo(file, 0, SEEK_END)) end = positionOf(file);
     std::fclose(file);
     if (read < kLegacyHeaderBytes || end < kLegacyHeaderBytes ||
         std::memcmp(h.data() + 8, "WAVE", 4) != 0)
@@ -269,19 +298,19 @@ Result<std::uint64_t> repairWavStream(const std::filesystem::path& path) {
     auto parsed = inspectStream(path);
     if (!parsed) return std::move(parsed).error();
     if (parsed->sizesMatch) return parsed->info.fileFrames;
-    auto* file = detail::files::open(path, true);
+    std::error_code why;
+    auto* file = openRegular(path, FileOpen::Update, why);
     if (!file)
-        return Error("file.write", "cannot open " + detail::files::text(path) +
+        return Error("file.write", "cannot open " + pathToUtf8(path) +
                                        " (or it is a link or not a regular file)");
     const auto& info = parsed->info;
     const bool written = writeSizes(file, parsed->bytes, info.fileFrames * info.channels * 4,
                                     info.fileFrames, parsed->rf64);
-    const bool synced = written && detail::files::sync(file);
+    const bool synced = written && syncFileStream(file);
     const bool closed = std::fclose(file) == 0;
     if (!written || !closed)
-        return Error("file.write", "cannot rewrite the header of " + detail::files::text(path));
-    if (!synced)
-        return Error("file.sync", "cannot sync repaired header of " + detail::files::text(path));
+        return Error("file.write", "cannot rewrite the header of " + pathToUtf8(path));
+    if (!synced) return Error("file.sync", "cannot sync repaired header of " + pathToUtf8(path));
     return info.fileFrames;
 }
 }  // namespace supple::audio

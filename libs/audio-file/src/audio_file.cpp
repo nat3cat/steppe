@@ -10,8 +10,8 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <system_error>
-#include "file_platform.h"
 #include "metadata.h"
 #include "quantize.h"
 
@@ -139,16 +139,16 @@ Result<AudioData> readAudio(std::span<const std::uint8_t> bytes) {
 }
 
 Result<AudioData> readAudio(const fs::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in)
-        return Error("audio.open", "cannot open " + detail::files::text(path), {},
-                     "check the path");
-    std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)),
-                                    std::istreambuf_iterator<char>());
-    auto r = readAudio(bytes);
+    auto bytes = readFile(path, std::numeric_limits<std::size_t>::max());
+    if (!bytes) {
+        Error e = std::move(bytes).error();
+        e.code = e.code == "file.open" ? "audio.open" : "audio.read";
+        return e;
+    }
+    auto r = readAudio(*bytes);
     if (!r) {
         Error e = std::move(r).error();
-        e.message = detail::files::text(path.filename()) + ": " + e.message;
+        e.message = pathToUtf8(path.filename()) + ": " + e.message;
         return e;
     }
     return r;
@@ -192,13 +192,12 @@ Result<AudioData> readAudioHead(const fs::path& path, const HeadOptions& options
     Stream stream;
     stream.in.open(path, std::ios::binary);
     if (!stream.in)
-        return Error("audio.open", "cannot open " + detail::files::text(path), {},
-                     "check the path");
+        return Error("audio.open", "cannot open " + pathToUtf8(path), {}, "check the path");
     std::array<std::uint8_t, 16> head{};
     Stream::read(&stream, head.data(), head.size());
     if (!Stream::seek(&stream, 0, 0)) return Error("audio.read", "cannot read the file");
     const Container container = detect(head);
-    const auto name = detail::files::text(path.filename());
+    const auto name = pathToUtf8(path.filename());
     auto named = [&](Error e) {
         e.message = name + ": " + e.message;
         return e;
@@ -463,6 +462,16 @@ Result<std::vector<std::uint8_t>> encodeWav(const AudioData& data, const WavOpti
     return detail::wavWithMetadata(std::move(out), extras.metadata);
 }
 
+namespace {
+// A file written but not certain to survive a power cut keeps its own code.
+Status asWritten(Status status) {
+    if (status || status.error().code == "file.sync_published") return status;
+    Error e = std::move(status).error();
+    e.code = "audio.write";
+    return e;
+}
+}  // namespace
+
 Status writeWav(const fs::path& path, const AudioData& data, const WavOptions& options,
                 const EncodeExtras& extras) {
     const std::size_t channels = data.channelCount();
@@ -482,8 +491,9 @@ Status writeWav(const fs::path& path, const AudioData& data, const WavOptions& o
         std::error_code ec;
         fs::create_directories(path.has_parent_path() ? path.parent_path() : fs::path("."), ec);
         if (ec) return Error("audio.write", "cannot create render directory");
-        fs::path temporary;
-        std::FILE* file = detail::files::temporary(path, temporary);
+        fs::path temporary = path;
+        temporary += "." + uniqueFileTag() + ".tmp";
+        std::FILE* file = openRegular(temporary, FileOpen::Create, ec);
         if (!file)
             return Error("audio.write", "cannot create temporary WAV file", {},
                          "check that the directory is writable and has free space");
@@ -508,34 +518,18 @@ Status writeWav(const fs::path& path, const AudioData& data, const WavOptions& o
                 }
             good = std::fwrite(block.data(), 1, w, file) == w;
         }
-        good = detail::files::sync(file) && good;
+        good = syncFileStream(file) && good;
         good = std::fclose(file) == 0 && good;
-        bool busy = false;
-        if (good) good = detail::files::publish(temporary, path, &busy);
-        if (!good) {
-            fs::remove(temporary, ec);
-            if (busy)
-                return Error("audio.write",
-                             "cannot replace " + detail::files::text(path) +
-                                 ": another program has the file open",
-                             detail::files::text(path),
-                             "close the program using the file (a viewer, sync client, backup or "
-                             "antivirus scan), or wait a moment, then write again; the previous "
-                             "file is unchanged");
-            return Error("audio.write", "could not write or publish RF64 WAV", {},
-                         "check free disk space and permissions");
-        }
-        return okStatus();
+        const Status written =
+            good ? publishFile(temporary, path)
+                 : Status(Error("file.write", "cannot write " + pathToUtf8(temporary), {},
+                                "check free disk space and permissions"));
+        if (!written) fs::remove(temporary, ec);
+        return asWritten(written);
     }
     auto bytes = encodeWav(data, options, extras);
     if (!bytes) return std::move(bytes).error();
-    auto st = writeFileAtomic(path, *bytes);
-    if (!st) {
-        Error e = std::move(st).error();
-        e.code = "audio.write";
-        return e;
-    }
-    return okStatus();
+    return asWritten(writeFileAtomic(path, *bytes));
 }
 
 }  // namespace supple::audio

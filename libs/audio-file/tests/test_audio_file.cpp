@@ -19,8 +19,8 @@
 #include <supple/base/files.h>
 #include "../../../tests/file_platform.h"
 #include "../../../tests/wav_stream_test_support.h"
-#include "../src/file_platform.h"
 #if defined(_WIN32)
+#include <windows.h>
 #include <winioctl.h>
 #else
 #include <sys/stat.h>
@@ -719,25 +719,6 @@ TEST_CASE("a recording's WAV stream is read and repaired only as a regular file"
 }
 #endif
 
-TEST_CASE("streaming render files sync and publish atomically over native paths") {
-    const auto path =
-        fs::temp_directory_path() /
-        fs::path(std::u8string(u8"supple-render-音-") +
-                 fs::path(std::to_string(supple::test::processId())).u8string() + u8".wav");
-    REQUIRE(supple::writeFileAtomic(path, "old"));
-    fs::path temp;
-    auto* file = supple::audio::detail::files::temporary(path, temp);
-    REQUIRE(file);
-    CHECK(std::fwrite("replacement", 1, 11, file) == 11);
-    REQUIRE(supple::audio::detail::files::sync(file));
-    CHECK(supple::readTextFile(path).value() == "old");
-    REQUIRE(std::fclose(file) == 0);
-    REQUIRE(supple::audio::detail::files::publish(temp, path));
-    CHECK_FALSE(fs::exists(temp));
-    CHECK(supple::readTextFile(path).value() == "replacement");
-    fs::remove(path);
-}
-
 TEST_CASE("recording recovery uses 64-bit positions past Windows long range") {
     const auto path =
         fs::temp_directory_path() /
@@ -750,24 +731,24 @@ TEST_CASE("recording recovery uses 64-bit positions past Windows long range") {
         fs::path path;
         ~Cleanup() { fs::remove(path); }
     } cleanup{path};
-    auto* stream = supple::audio::detail::files::open(path, true);
-    REQUIRE(stream);
 #if defined(_WIN32)
     // Do not commit GiB of storage on the runner for a positioning test.
+    std::error_code why;
+    auto* stream = supple::openRegular(path, supple::FileOpen::Update, why);
+    REQUIRE(stream);
     DWORD bytes = 0;
     const auto handle = reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(stream)));
-    if (!DeviceIoControl(handle, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &bytes, nullptr)) {
-        std::fclose(stream);
+    const bool sparse =
+        DeviceIoControl(handle, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &bytes, nullptr) != 0;
+    std::fclose(stream);
+    if (!sparse) {
         MESSAGE("filesystem cannot create a sparse test file");
         return;
     }
 #endif
     const std::int64_t payload = GENERATE((std::int64_t{1} << 31) + 8, (std::int64_t{1} << 32) + 8);
     const std::int64_t end = payload + 80;
-    REQUIRE(supple::audio::detail::files::seek(stream, end - 1, SEEK_SET) == 0);
-    REQUIRE(std::fputc(0, stream) != EOF);
-    CHECK(supple::audio::detail::files::tell(stream) == end);
-    REQUIRE(std::fclose(stream) == 0);
+    fs::resize_file(path, static_cast<std::uintmax_t>(end));
     auto info = requireValue(inspectWavStream(path));
     CHECK(info.fileFrames == static_cast<std::uint64_t>(end - 80) / 8);
     auto repaired = requireValue(repairWavStream(path));
@@ -781,41 +762,6 @@ TEST_CASE("recording recovery uses 64-bit positions past Windows long range") {
     CHECK(std::string(marker.data(), marker.size()) ==
           (payload > UINT32_MAX - 72 ? "RF64" : "RIFF"));
 }
-
-#if defined(_WIN32)
-TEST_CASE("publish retries while another program holds the target without delete sharing") {
-    const fs::path dir = fs::temp_directory_path() / "supple-audio-busy";
-    fs::remove_all(dir);
-    fs::create_directories(dir);
-    const fs::path target = dir / "target.wav";
-    const fs::path first = dir / "first.tmp";
-    const fs::path second = dir / "second.tmp";
-    for (const auto& file : {target, first, second}) std::ofstream(file, std::ios::binary) << "x";
-    HANDLE holder = ::CreateFileW(target.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    REQUIRE(holder != INVALID_HANDLE_VALUE);
-    std::thread releaser([&] {
-        std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        ::CloseHandle(holder);
-        holder = INVALID_HANDLE_VALUE;
-    });
-    bool busy = true;
-    const bool published = detail::files::publish(first, target, &busy);
-    releaser.join();
-    CHECK(published);
-    CHECK_FALSE(busy);
-
-    holder = ::CreateFileW(target.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    REQUIRE(holder != INVALID_HANDLE_VALUE);
-    busy = false;
-    CHECK_FALSE(detail::files::publish(second, target, &busy));
-    CHECK(busy);
-    ::CloseHandle(holder);
-    std::error_code ec;
-    fs::remove_all(dir, ec);
-}
-#endif
 
 namespace {
 bool contains(const std::vector<std::uint8_t>& bytes, std::string_view text) {
