@@ -928,8 +928,8 @@ void RoutingMatrix::open(std::optional<ui::Rect> anchor) {
             anchorCol_.reset();
         },
         anchor);
-    if (auto r = reload(); !r && status_) status_->setText(r.error().message);
-    if (status_) status_->setText(status());
+    const auto loaded = reload();
+    if (status_) status_->setText(loaded ? status() : loaded.error().message);
     root().focus(grid_);
 }
 

@@ -2223,8 +2223,16 @@ TEST_CASE("the FX chain: browser, bypass/offline, reorder, remove, parameters, f
     for (int i = 1; i <= 20; ++i)
         f.uiRoot().pointer({ui::PointerEvent::Type::Move, {x0 + i * 8.0f, y}, 1});
     f.uiRoot().pointer(
+        {ui::PointerEvent::Type::Move, {slider->bounds().x + slider->bounds().w - 12, y}, 1});
+    const std::string held =
+        dynamic_cast<ui::TextField*>(f.uiRoot().find("fx.param.text.gain"))->text();
+    f.uiRoot().pointer(
         {ui::PointerEvent::Type::Up, {slider->bounds().x + slider->bounds().w - 12, y}, 1});
     CHECK(f.historyCount() == before + 1);
+    // The value beside it followed the pointer.
+    f.frame();
+    CHECK(held == dynamic_cast<ui::TextField*>(f.uiRoot().find("fx.param.text.gain"))->text());
+    CHECK(held != "-6.0 dB");
     auto moved =
         requireValue(f.run("fx.param.get", f.args({{"fx", fx1.str()}, {"param", "gain"}})));
     CHECK(moved["value"].asDouble() > -6.0);

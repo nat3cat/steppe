@@ -319,6 +319,8 @@ Result<std::size_t> ParamPanel::build(ui::Node& parent, model::Id fx) {
                 }
                 const double value = params::clampPhysical(
                     spec_keep->spec, params::fromNormalized(spec_keep->spec, normalized));
+                if (auto* text = dynamic_cast<ui::TextField*>(root_.find("fx.param.text." + key)))
+                    text->setText(params::format(spec_keep->spec, value));
                 setPhysical(value, g == ui::Gesture::Move);
             };
             slider->setValue(params::toNormalized(spec, physical));
