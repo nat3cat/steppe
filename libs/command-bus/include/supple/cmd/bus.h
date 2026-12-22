@@ -3,6 +3,7 @@
 #pragma once
 
 #include <supple/base/result.h>
+#include <supple/cmd/jobs.h>
 #include <supple/json/json.h>
 #include <supple/schema/schema.h>
 #include <atomic>
@@ -295,69 +296,6 @@ struct LogRecord {
     std::uint64_t duration_us = 0;
 };
 
-// Workers update jobs through this thread-safe store. Events are queued until
-// drainEvents() is called on the model thread, so Host::emit stays model-thread only.
-//
-// The longest `wait` blocks; a longer timeout_s is clamped to this, not
-// rejected (the result then carries timeout_clamped_s).
-inline constexpr double kMaxWaitSeconds = 30.0;
-
-class JobManager {
-  public:
-    // Install before starting workers; outlives workers. Called after releasing
-    // the store lock, only when an event was queued. Never dispatch inline.
-    void setWaker(std::function<void()> wake) { wake_ = std::move(wake); }
-    // A transient job has one local consumer. Its completion still wakes
-    // the model thread but isn't broadcast or kept in the public history.
-    // The owner calls release after consuming the result or cancelling.
-    enum class Retention { Public, Transient };
-    std::string create(Retention retention = Retention::Public);
-    void release(std::string_view id);
-    bool cancelled(std::string_view id) const;
-    std::shared_ptr<const std::atomic<bool>> cancellationFlag(std::string_view id) const;
-    std::shared_ptr<std::atomic<double>> progressFlag(std::string_view id) const;
-    Status progress(std::string_view id, double fraction, std::string message,
-                    json::Value extra = json::Value::object());
-    Status complete(std::string_view id, json::Value result);
-    // Runs publish under the job lock only if the job is still running, then
-    // makes the result visible. A concurrent cancel cannot publish afterwards.
-    Status completeWith(std::string_view id, json::Value result,
-                        const std::function<void()>& publish);
-    // `result`, when given, is what the job did before it failed (a render
-    // job's files written so far); the failed job's snapshot carries it.
-    Status fail(std::string_view id, Error error, std::optional<json::Value> result = {});
-    // A late completion may attach a result to an already cancelled job (for
-    // example render.stale_target); this never changes its cancelled status.
-    Status cancel(std::string_view id, std::optional<json::Value> result = {});
-    Result<json::Value> status(std::string_view id) const;
-    Result<json::Value> wait(std::string_view id, double timeoutSeconds);
-    json::Value list() const;
-    std::vector<std::pair<std::string, json::Value>> drainEvents();
-
-  private:
-    struct Job {
-        std::string id;
-        std::string status = "running";
-        json::Value progress = json::Value::object();
-        json::Value result;
-        Error error;
-        bool transient = false;
-        bool cancelRequested = false;
-        std::shared_ptr<std::atomic<bool>> cancelFlag = std::make_shared<std::atomic<bool>>(false);
-        std::shared_ptr<std::atomic<double>> fraction = std::make_shared<std::atomic<double>>(0.0);
-        std::chrono::steady_clock::time_point lastProgressEvent{};
-    };
-    static json::Value snapshot(const Job& job);
-    void prune();
-    mutable std::mutex mutex_;
-    std::condition_variable cv_;
-    std::map<std::string, Job> jobs_;
-    std::vector<std::string> order_;
-    std::vector<std::pair<std::string, json::Value>> events_;
-    std::uint64_t next_ = 1;
-    std::function<void()> wake_;
-};
-
 class Dispatcher;
 class Host {
   public:
@@ -456,65 +394,5 @@ class Dispatcher {
     };
     std::vector<Posted> posted_;
 };
-
-using FixtureFactory = std::function<std::unique_ptr<Host>(std::string_view)>;
-// Whether this build can provide a fixture (one that needs plugin editors,
-// say); examples whose fixture it cannot are skipped. Every fixture when absent.
-using FixtureAvailable = std::function<bool(std::string_view)>;
-Status runExamples(const Registry&, const FixtureFactory&, const FixtureAvailable& = {});
-// The agent's way into the registry, in three steps (spec command-bus.md, "Describe"): the
-// groups with one line each, one group's (or a search's) rows, then one command by
-// registry.describe. Both builders take a command's result, so the MCP server (which may only hold
-// an RPC connection) and the command line shape them alike.
-inline constexpr std::size_t kIndexRowCap = 60;
-// registry.groups' result as {columns: [group, count, summary], groups: [[...]], hint}.
-json::Value groupIndex(const json::Value& groupsResult);
-// registry.list's result as {columns: [name, kind, summary], namespaces: {group: [[...]]}}:
-// the public commands only, at most kIndexRowCap rows; a longer answer says so (truncated: true,
-// with a hint to narrow the filter) and is never cut silently.
-json::Value rowIndex(const json::Value& listResult);
-// Step 3's budget: a describe {command} answer (compact JSON bytes) stays under this. A
-// registry.describe result over it keeps `args` whole and answers with a compact view of
-// `result` instead (see compactDescribe).
-inline constexpr std::size_t kDescribeCommandBudget = 16000;
-// registry.describe's result as MCP describe {command} answers it. Unchanged while it fits under
-// `budget`; otherwise `result` becomes a compact view of the result schema: each schema keeps
-// title, type, description, enum/const, enumerating patterns, oneOf/anyOf, items and required,
-// and object properties nest as deep as fits (top-level fields always), deeper objects listing
-// only their field names under `fields`. The answer then carries result_view: "compact" and a
-// hint naming where the full schema is (registry.describe through exec, the registry export and
-// the generated Markdown reference). Replies are still validated against the full schema.
-json::Value compactDescribe(json::Value described, std::size_t budget = kDescribeCommandBudget);
-// The error for a group that does not exist, its hint listing the groups.
-Error unknownGroup(std::string_view group, const json::Value& groupsResult);
-// One definition for local registries, generated catalogues and the RPC proxy.
-json::Value mcpTool(const CommandMetadata&, json::Value input);
-// allTools includes every non-Internal command, regardless of MCP exposure.
-json::Value mcpToolList(const Registry&, bool allTools = false);
-// The whole reference (`registry --markdown`): every public command, each result schema printed
-// whole as JSON.
-std::string markdownReference(const Registry&);
-// Group files print a result schema whole while its canonical JSON fits this many bytes. A larger
-// one gets a table of each shape's top-level fields (the job form and the finished result of a
-// job command alike) and a link to <group>.results.md, which lists every nested field.
-inline constexpr std::size_t kMarkdownResultBudget = 8000;
-// The reference split by group, as the skill reads it: an index of the groups with one line each
-// (linking a group's result fields file when it has one), then one file per group (every public
-// command of the group), then markdownGroupResults: every field of the group's results over the
-// budget, nested ones as paths (`a.b`, `a[].b`, `a.<key>`); empty when the group has none.
-std::string markdownIndex(const Registry&, std::size_t resultBudget = kMarkdownResultBudget);
-std::string markdownGroup(const Registry&, std::string_view group,
-                          std::size_t resultBudget = kMarkdownResultBudget);
-std::string markdownGroupResults(const Registry&, std::string_view group,
-                                 std::size_t resultBudget = kMarkdownResultBudget);
-// Writes index.md, <group>.md for each group and <group>.results.md for each group with a large
-// result into `directory` (created if missing), removing a <group>.results.md the group no longer
-// needs. Files of other names in it are left alone.
-Status writeMarkdownDirectory(const Registry&, const std::filesystem::path& directory,
-                              std::size_t resultBudget = kMarkdownResultBudget);
-// LuaLS annotations of the generated bindings (ADR-0006): the `q` table a
-// script sees — one class per command's arguments and result, one per command
-// namespace, and the root. The script language itself is `libs/lua-bus`.
-std::string luaStubs(const Registry&);
 
 }  // namespace supple::cmd

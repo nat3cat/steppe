@@ -26,6 +26,7 @@
 #include <supple/base/files.h>
 #include <supple/base/sha256.h>
 #include <supple/base/sleep.h>
+#include <supple/cmd/examples.h>
 #include <supple/diagnostics/frontend.h>
 #include <supple/diagnostics/reports.h>
 #include <supple/engine/app.h>

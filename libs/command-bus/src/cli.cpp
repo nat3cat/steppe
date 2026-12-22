@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <supple/cmd/cli.h>
+#include <supple/cmd/describe.h>
+#include <supple/cmd/reference.h>
 #include <cstdio>
 
 #if defined(_WIN32)

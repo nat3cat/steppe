@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <supple/base/files.h>
+#include <supple/cmd/describe.h>
 #include <supple/cmd/inline_audio.h>
 #include <supple/mcp/server.h>
 #include <supple/product.h>

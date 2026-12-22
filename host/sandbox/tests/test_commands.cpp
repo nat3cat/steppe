@@ -17,6 +17,8 @@
 
 #include <supple/audio/audio_file.h>
 #include <supple/base/files.h>
+#include <supple/cmd/describe.h>
+#include <supple/cmd/examples.h>
 #include <supple/sandbox/commands.h>
 
 using namespace supple;

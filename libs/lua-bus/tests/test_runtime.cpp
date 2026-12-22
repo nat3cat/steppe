@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 
+#include "supple/cmd/examples.h"
 #include "supple/lua/runtime.h"
 #include "toy_host.h"
 

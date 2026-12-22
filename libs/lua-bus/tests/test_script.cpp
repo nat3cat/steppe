@@ -11,6 +11,7 @@
 #include <string>
 #include <thread>
 
+#include "supple/cmd/reference.h"
 #include "supple/lua/script.h"
 #include "supple/product.h"
 #include "toy_host.h"

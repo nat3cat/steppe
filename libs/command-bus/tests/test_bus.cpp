@@ -5,6 +5,9 @@
 
 #include <supple/base/environment.h>
 #include <supple/cmd/bus.h>
+#include <supple/cmd/describe.h>
+#include <supple/cmd/examples.h>
+#include <supple/cmd/reference.h>
 #include <supple/diagctx/commands.h>
 #include <supple/diagctx/inventory.h>
 #include <atomic>
