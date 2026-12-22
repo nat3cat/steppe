@@ -1,13 +1,25 @@
-# Console 9 DSP
+# Console 9
 
-`console9` / `supple::console9` implements Airwindows Console 9 Channel
-(encode) and Buss (decode), including native fader/pan, the denormal guard,
-xorshift streams and float dither. Copyright © 2018 Chris Johnson; MIT,
-see `LICENSE`. Design: ADR-0019, ADR-0066, ADR-0115 and `docs/research/console9.md`.
+`supple::console9` is an original-order port of Airwindows Console 9 Channel
+(encode) and Buss (decode), copyright © 2018 Chris Johnson, MIT (`LICENSE`).
+Why the mixer uses it and how it is staged: ADR-0019. The reference source is a
+separate test-only target; nothing of it is linked into the library.
 
-The shipped library is SDK-free and allocation-free. The original reference
-is a separate test-only target, created only with `SUPPLE_BUILD_TESTS=ON`;
-no reference objects or test stand-in are linked into `console9`.
+## What it does
+
+The two stages are a matched pair of memoryless curves with a fader in front.
+
+- **Encode:** `E(u) = ±(1 − (1 − |u|)^φ)`, clipping at ±1, with φ = 1.618….
+- **Decode:** its exact inverse, `D(v) = ±(1 − (1 − |v|)^(1/φ))`.
+
+One channel into one buss is therefore linear. The character is in the summing:
+a buss decodes a *sum of encoded* signals, so coincident peaks expand compared
+with a linear sum until the decode clips. Nothing depends on the sample rate.
+
+The fader is Airwindows' own curve: `f(t) = t²` above unity and `1 − (1 − t)²`
+below, with `t` from 0 to 2, so it spans silence to +12.04 dB.
+
+## Use
 
 ```cpp
 supple::console9::Channel channel;
@@ -17,124 +29,48 @@ channel.set(supple::console9::faderGain(volumeDb),
 channel.process(inputs, outputs, frames);
 ```
 
-`Channel` and `Buss` process stereo pointer pairs (float or double), including
-in-place buffers. To pan a mono source, pass its pointer as both inputs; both
-are read before writing either output. `MonoChannel` and `MonoBuss` process
-one input/output pointer, with the AU mono kernels' fader-only behaviour;
-their pan argument is ignored. Double mono processing follows the stereo
-reference's double convention. No stage has a sample-rate argument.
+- `Channel` and `Buss` take stereo pointers, `MonoChannel` and `MonoBuss` one;
+  float or double, in place or not. Nothing allocates.
+- **`Staging::Unity`** is what the mixer uses: no pan stage, an encode driven by
+  `x · gain · 0.618` and ×φ after the decode, so a pair is unity for small
+  signals. **`Staging::Native`** (the default) is Airwindows' own staging, kept
+  for the null tests.
+- **`setLinear(true)`** is "Console 9 off": the same gain and ramps without
+  curve, clipping, noise or dither. A linear Unity pair at 0 dB passes every bit.
+  Switching is not smoothed; the engine crossfades plans.
+- Gain and pan ramp over exactly the samples given and do not depend on how the
+  block is split. Stages belong to one audio thread.
+- `reset` restarts only the random streams. The salt must identify the strip,
+  stage or send, never the order workers run in, or renders stop being
+  repeatable.
 
-`setLinear(true)` selects the level-matched Console 9 off mode (amended
-ADR-0019 §6); default is curves on. It keeps the native fader, pan law and
-ramps. Channel skips both the ×0.618 pre-scale and encoder curve, retaining
-`x * pan * (gain * 0.763932022500211)`. Buss substitutes its small-signal slope
-for the decoder: `x * 0.6180339887498949 * pan * (gain * 2.0)`. Mono uses the
-same formulas without pan. There is no clipping, denormal replacement,
-dither or RNG progress in linear mode; actual tiny inputs are preserved
-through ordinary arithmetic and silence stays silent. The nonfinite-input
-policy still applies. Gain terms retain the reference's multiplication
-order, including float rounding between stages. Mode selection dispatches
-once per block to a separate sample loop. It preserves settings and RNG
-state; switching/crossfading is a plan-level responsibility, with no internal
-mode ramp. There is no separate unity-gain mixer mode.
+## Differences from Airwindows
 
-`setStaging(Staging::Unity)` selects the host's staging (ADR-0066); the
-default `Staging::Native` is Airwindows' own and is what the null tests
-compare. Unity has no pan stage (the pan argument is ignored: the host pans
-before the encode), no ×0.7639 encode trim and ×φ instead of ×2 after the
-decode, so a Channel → Buss pair is unity for small signals and the encode
-is driven by `x · gain · 0.618`. Linear Unity stages are `x · gain` for the
-Channel and `x · gain` for the Buss (its slope and ×φ cancel), so a linear
-pair at unity is bit-transparent. Staging keeps settings, ramps and seeds.
+Arithmetic order and decimal constants follow the original. On purpose:
 
-With curves enabled, all four Unity float stages use a polynomial at
-pre-curve magnitudes up to 0.25. The encoder tests the signal after gain and
-the 0.618 scale. The decoder tests the raw input. Louder samples use the
-reference transfer function. Each lane chooses independently so the result
-does not depend on block size. Float rounding can differ from earlier
-renders. See [the accuracy checks](VERIFICATION.md#unity-float-fast-path-adr-0115)
-and [ADR-0115](../../docs/decisions/0115-console9-unity-float-path.md).
+- Ramps are ours and per sample; Airwindows interpolates across the host's
+  block, which makes the result depend on the block size.
+- Non-finite input counts as silence instead of spreading.
+- Unity float stages compute the curve with a polynomial below 0.25 of full
+  scale and the dither in double precision. Louder samples use the exact curve.
+  Each lane decides for itself, so block size still does not matter.
 
-`set(g,A,n)` takes linear gain g=f(2B), clamped to 0…4, and native pan A,
-clamped to 0…1; n=0 is immediate. `setNative(float B,float A,n)` computes the
-native fader using the original promotion/order and constants. Gain and pan
-angle ramp linearly for exactly n samples, advancing before each sample;
-retargeting starts at the current position, and the final sample snaps to the
-requested target. Partitions do not affect ramps or dither. Zero-frame calls
-with valid pointers do not advance anything. Calls and parameter edits belong
-to the owning audio thread; these objects are not concurrent parameter stores.
+Kept on purpose, and surprising: with curves on, silence is not bit-zero. The
+original replaces denormals with noise near −150 dBFS and dithers every float
+sample, so silence detection needs a threshold.
 
-`reset(Seeds)` restarts only the random streams, leaving settings and ramps
-unchanged. For a deterministic locate, first restore the settings immediately,
-then reset from the stage's stored seeds. `seedsFor(projectSeed,salt)` mixes
-salt once with SplitMix64, XORs it with the project seed, then takes the low
-32 bits of two successive SplitMix64 outputs, clamped to 16386. The caller
-chooses a stable salt for strip/stage/send identity; it must not depend on
-worker order. Explicit reset seeds below 16386 are also clamped.
+## Tests
 
-`faderGain(db)` maps −infinity to zero, 0 dB to one, and saturates at four
-(12.0411998266 dB). `nativeFader(db)` and `faderDb(B)` implement the native
-curve and inverse; pan percent maps linearly to A. NaN gain/fader values map
-to zero, NaN pan to hard left; infinities clamp to the appropriate endpoint.
-Nonfinite audio samples are treated as zero before the denormal guard (an
-intentional deviation from upstream NaN propagation).
+`console9.tests` nulls the port against the reference at every fader and pan
+step, in float and double. At a block size of one the output is bit-identical.
+At larger blocks the only differences come from the reference's block
+interpolation: feeding its coefficients to the port reproduces every sample. The
+largest, 5.5e-8, is at hard right, where rounding leaves the reference a tiny
+left gain. The suite also covers ramps split at any point, five-channel sums, the
+polynomial's accuracy and symmetry, seeds, mono and linear mode.
 
-## Fidelity and intentional differences
+On Windows both sides are compiled with `/clang:-fno-builtin-pow`: clang-cl
+otherwise folds `pow` differently at different call sites.
 
-Native arithmetic order and decimal constants follow the original. Pan/fader terms
-are cached when stationary. `Staging::Native` float dither computes the
-reference expression in `long double`, adds it to the promoted sample, and
-rounds back to `double` before float output. `Staging::Unity` float dither
-evaluates the same expression in `double` (ADR-0115). `ditherScale` derives
-`2^(e+62)` from the float-cast sample's binary32 exponent bits for normal
-values and falls back to `frexp` and `ldexp(1.0, e+62)` for zero, subnormals
-and nonfinite values. An exhaustive float-exponent test verifies equality with
-`pow(2, e+62)` and the reference null test checks the full Native expression.
-The denormal guard uses the RNG state before that sample's xorshift. Double
-I/O advances the RNG and skips adding dither, matching upstream.
-
-The port uses caller-sized per-sample ramps rather than upstream's block-sized
-native-parameter ramps. Even static upstream endpoints evaluate
-`a*t+a*(1-t)`, which can round differently from a. The production port caches
-a; its block-size-1 null test is entirely bit-identical. At larger blocks,
-the null test reports every difference and requires exact identity when a
-test-only accessor injects those original interpolated coefficients. It
-injects only coefficients; all sample arithmetic still uses the shipped
-library and is compared with the unmodified reference processor. The same
-check covers each encoder and the decoder in the five-channel sum test.
-
-Hard-right A=1 is a special upstream rounding case: nominally zero left pan
-can become ±one double ulp. For float I/O, exact zero has `frexpf` exponent
-zero, while a tiny nonzero sample has a very negative exponent. Its dither
-therefore changes by up to approximately 5.45e−8 (−145.3 dBFS), despite the
-coefficient error being tiny. Relative float-ulp counts near this almost-zero
-reference output can be enormous; both absolute error and the ordinary
-(non-hard-right-left) ulps are reported. All such differences must be
-explained exactly by the coefficient-injection check. Digital silence and a
-zero fader do not guarantee bit-zero output; preserve upstream's noise and
-use thresholds for silence detection.
-
-`console9.tests` is labelled `rt`. Its Native reference checks sweep
-B=0,.05,…,1 and A=0,.25,…,1 across float and double with swept sine and noise
-from −60 to +12 dBFS, silence, signed zeros and values on both sides of the
-double and float denormal thresholds. Other tests cover five-channel sums,
-bit-exact ramp splits and retargets in all four stages, mappings and seeds,
-neutral 0.4721 staging, Unity staging, Unity float curve accuracy, odd
-symmetry, monotonicity, mixed-lane and full-loud FP exception cleanliness,
-Unity double-precision float dither and split-block invariance, clipping,
-reset, nonfinite input, mono and in-place behaviour, linear ramp length and
-power-of-two equivalence. AU files are uncompiled reference text, and mono
-kernels match the stereo hard-left path.
-
-Release benchmark (not a test):
-
-```sh
-cmake --preset release
-cmake --build --preset release -j6 --target console9-bench
-build/release/libs/console9/console9-bench
-```
-
-Reports ns per stereo frame and `% of one core = ns * 48000 / 1e7`, for Native
-Channel/Buss, float/double, curves/linear, stationary and changing gain/pan. Timing is an
-observation, never a test pass/fail criterion. See `VERIFICATION.md` for the
-measured null table, benchmark numbers and commands.
+`console9-bench` (release preset) prints nanoseconds per stereo frame. One
+float stage costs about 0.15 % of a core at 48 kHz.

@@ -5469,7 +5469,7 @@ exposes the selection to agents.
   interactive frame. macOS reads the kernel process start timestamp through
   `proc_pidinfo`; unavailable timing still reports `-1`. Frame, CPU and idle
   measurements remain supported. Results in
-  `docs/benchmarks/gui.md`; the gates of
+  `docs/benchmarks.md`; the gates of
   ADR-0005 §5 are acceptance criteria.
 - Telemetry for long main-thread tasks in debug builds (a watchdog that
   logs any task over 2 ms with its command name).

@@ -1,7 +1,6 @@
 # ADR-0066: Pan modes, selectable pan laws and unity Console 9 staging
 
-**Status:** Accepted, 2026-11-10. Amends ADR-0019 §5, §6 and §9 and
-`docs/research/console9.md`'s gain staging. Contracts:
+**Status:** Accepted, 2026-11-10. Amends ADR-0019 §5, §6 and §9. Contracts:
 `docs/specs/session-model.md`, `docs/specs/engine.md`, `docs/specs/gui.md`
 and `libs/console9/README.md`.
 

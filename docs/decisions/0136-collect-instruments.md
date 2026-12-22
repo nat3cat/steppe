@@ -11,7 +11,7 @@ the song.
 
 ## The musical problem
 
-In the [Carriage trial](../benchmarks/carriage.md) a second musician
+In a trial a second musician
 changed the end of a song without touching the sound of the first
 twelve bars. In one version the player needed a voice invented for
 that song. The notes, the wheel and the changes of vowel were in

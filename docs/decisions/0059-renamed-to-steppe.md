@@ -23,7 +23,7 @@ the new name follows them.
   directories, socket paths, the MCP server name, the skill name and UI
   strings follow from the slug and name, as ADR-0001 set up.
 - Current documents (README, guides, specs, skill, comments) say Steppe.
-  Records stay as written: ADR bodies, `docs/research/` and the vendored
+  Records stay as written: ADR bodies and the vendored
   plugin template (`plugins/template/`, a byte-identical copy of its own
   repository) keep the old name.
 - Releases up to and including 0.5.0 shipped as Quire; their assets keep

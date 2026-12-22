@@ -2,7 +2,7 @@
 
 **Accepted 2026-12-14.** Amends [ADR-0019](0019-console9-strips.md) §9. See
 [Console 9 README](../../libs/console9/README.md) and
-[Console 9 verification](../../libs/console9/VERIFICATION.md).
+[Console 9](../../libs/console9/README.md).
 
 ## Context
 

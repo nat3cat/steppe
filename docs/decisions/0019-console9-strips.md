@@ -3,8 +3,7 @@
 **Status:** Accepted, 2026-09-30. Build prompt §3 "Built-in summing: Console 9
 mixer strips" (added 2026-09-30) and Phase 4 "Typed strips with Console 9
 built in". Supersedes the universal-track parts of `session-model.md` §1.4
-and §1.8 and the TrackNode stage order of `engine.md` §1.1. Research:
-`docs/research/console9.md`. Builds on ADR-0018 (the engine is stereo end to
+and §1.8 and the TrackNode stage order of `engine.md` §1.1. Builds on ADR-0018 (the engine is stereo end to
 end; routes may end at a plug-in key).
 
 **Amendment, 2026-11-03:** [ADR-0057](0057-master-recording.md) lets masters

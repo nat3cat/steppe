@@ -4194,7 +4194,7 @@ parameter edited last from the window or a plug-in's editor (not by agents or
 controls); `moveParam` moves any parameter the way a binding does, for the
 "last touched parameter" action.
 
-## 7. Benchmarks (acceptance, `docs/benchmarks/`)
+## 7. Benchmarks (acceptance, `docs/benchmarks.md`)
 
 - **B1 capacity:** generated session: N tracks, each a stock synth
   (Marram's pad in `host/engine/bench/session.json`; Orrery's reference
@@ -4219,8 +4219,8 @@ controls); `moveParam` moves any parameter the way a binding does, for the
 - **B6 isolation:** crash test (§5) + CPU overhead of synchronous background bridge vs
   in-process for 16 instances. `bridge-bench` (host/clap-host/tools) times
   bridged against in-process calls on the gain fixture per block size,
-  stage count and isolation, paced like a callback; results are in
-  `docs/benchmarks/b6.md`.
+  stage count and isolation, paced like a callback; it prints its
+  results.
 
 Results are recorded with kernel, PipeWire version, quantum actually
 granted, and CPU governor (read-only facts).
@@ -4228,9 +4228,7 @@ granted, and CPU governor (read-only facts).
 B1/B2 tooling: [tools/bench/README.md](../../tools/bench/README.md).
 The command-built shared session, paced search and REAPER offline generator
 are dry-verifiable. Real measurements require `SUPPLE_AUDIO_DEVICE_TEST=1`
-exactly. Historical device results are in `docs/benchmarks/b1.md` and
-`b2.md`; their recorded revision, settings and duration bound the claims. The
-search retains every trial, independently confirms its candidate, and labels
+exactly. The search retains every trial, independently confirms its candidate, and labels
 a passing search cap as a lower bound. REAPER counts observed audio/media
 underrun timestamp changes (multiple events between polls can be undercounted).
 
@@ -4589,8 +4587,7 @@ harness. See the tooling README for schemas, limits and invocation details.
   `stretch_markers` use prepared item-local warped audio (ADR-0053; see below).
 - **Live pool** (`live_workers.{h,cpp}`): callback fork-join as specified in §2.2.
 - **Not yet:** crossfades for
-  structural changes (inserting or removing plugins). B1/B2 measurements:
-  `docs/benchmarks/b1.md`, `b2.md` (tooling: `tools/bench/README.md`).
+  structural changes (inserting or removing plugins).
 
 ### Recording diagnostics (2026-10-04)
 

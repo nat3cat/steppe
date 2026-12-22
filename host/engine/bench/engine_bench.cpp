@@ -398,7 +398,7 @@ int main(int argc, char** argv) {
                     "[--background-priority 0] [--callback-priority 0] "
                     "[--isolation in_process|shared_bridge|dedicated] "
                     "[--export-session JSON] [--search --max-tracks 256 --report "
-                    "docs/benchmarks/b1.md]");
+                    "build/bench/b1.md]");
                 return 0;
             }
             if (++i == argc) throw std::invalid_argument("missing option value");

@@ -175,7 +175,7 @@ their own flags untouched.
 The `engine-plan-soak.tests` target provides a short seeded playback plan-swap
 test in every preset, labelled `rt`. `SUPPLE_SOAK_SECONDS` extends it for stress
 runs; `SUPPLE_SOAK_SEED` and a flushed JSONL journal reproduce its edits.
-[The fuzzing guide](../../tests/fuzz/README.md#playback-plan-swap-soak) describes
+[The fuzzing guide](../../tests/fuzz/README.md#plan-swap-soak) describes
 the invariants, long sanitizer runs and replay controls.
 
 `cmake --build --preset dev -j3 --target gui-app.tests` also stages the

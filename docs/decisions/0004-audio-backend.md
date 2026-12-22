@@ -1,6 +1,6 @@
 # ADR-0004: Audio backend strategy
 
-**Status:** Accepted, 2026-09-26. Evidence: `docs/research/linux-audio.md`.
+**Status:** Accepted, 2026-09-26.
 
 **Native device amendment, 2026-10-14:** [ADR-0038](0038-native-device-audio.md)
 adds PortAudio on macOS/Windows and device-derived, self-applied helper policies;

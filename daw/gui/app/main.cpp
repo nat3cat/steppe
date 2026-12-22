@@ -1485,7 +1485,7 @@ int frontendMain(int argc, char** argv) {
     };
     const double warmUntil = gui::wallMs() + 60000;
     int step = 0;
-    // The main-thread budget (docs/benchmarks/gui.md): each synchronous task
+    // The main-thread budget (docs/benchmarks.md#gui): each synchronous task
     // (the bus pump, the panels' sync pass, one input event) should finish in
     // 2 ms; frames are measured on their own.
     auto timed = [&](auto&& work) {

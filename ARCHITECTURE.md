@@ -238,7 +238,7 @@ completion back. Plan compilation and its media decoding/resampling, Lua
 execution, and some project/file operations still run synchronously on the
 model thread. Lua has an instruction budget; time inside commands is excluded.
 The target of no synchronous UI-thread task over 2 ms is a responsiveness
-goal, not a bound on every operation (`docs/benchmarks/gui.md`, `STATUS.md`).
+goal, not a bound on every operation (`docs/benchmarks.md`).
 
 **Event delivery to clients.** Every event carries a per-topic sequence
 number. A subscriber whose queue overflows receives one `event.dropped`
@@ -421,7 +421,7 @@ RealtimeSanitizer on audio-path tests (a self-check proves the gate fires);
 ASan with UBSan, and TSan presets; golden renders with tolerance-aware null tests;
 opt-in fuzz targets for JSON, notation, command-bus inputs, projects and history;
 plugin validators;
-benchmarks tracked in `docs/benchmarks/`; the license gate on every build.
+benchmarks tracked in `docs/benchmarks.md`; the license gate on every build.
 Definition of done: code, tests, docs, `STATUS.md`, no license issues, and
 review by someone other than the author. Nothing is "done" that was not run.
 

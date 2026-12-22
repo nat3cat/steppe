@@ -850,5 +850,5 @@ plugin with no predecessor. Notes for maintainers:
 Once built, the plugins are in the build's `plugins/clap/`; the engine
 finds them when its CLAP search path includes that directory. B1 proper
 uses the EQ and the compressor on every track and the compressor as a peak
-catcher on the master (docs/benchmarks/); the MCP arrangement acceptance test gains a mixing pass
+catcher on the master; the MCP arrangement acceptance test gains a mixing pass
 with them in a later round.
