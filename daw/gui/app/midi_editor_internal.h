@@ -24,6 +24,11 @@ namespace supple::gui::midi_editor_detail {
 
 constexpr float kKeysWidth = 64;
 constexpr float kCommandHeight = 46;
+inline const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "gui", {}};
+// The controllers the Lanes menu offers: mod wheel, volume, pan, expression,
+// sustain.
+inline constexpr std::pair<int, const char*> kCcs[] = {
+    {1, "mod"}, {7, "volume"}, {10, "pan"}, {11, "expression"}, {64, "sustain"}};
 
 // Room for the full title on wide docks; extra rows at smaller widths.
 // Both measurement and placement use the same visible command sequence.
@@ -64,12 +69,6 @@ class EditorBody : public ui::Node {
 };
 
 void paintLane(ui::Canvas& c, const ui::Rect& area, const RollState& s, std::string_view name);
-
-// An audio clip's time ruler (gui.md §4.7): the seconds between labels at
-// `pixelsPerSecond`, the first step at least `room` pixels wide, and a
-// label as m:ss.d (two decimals for steps under a tenth).
-double timeStep(double pixelsPerSecond, double room);
-std::string timeLabel(double seconds, double step);
 
 // ----------------------------------------------------------------- geometry
 

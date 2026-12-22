@@ -171,9 +171,14 @@ add_library(gui-app STATIC
   app/midi_editor.cpp
   app/midi_editor_bar_strip.cpp
   app/midi_editor_cc_lane.cpp
+  app/midi_editor_context.cpp
+  app/midi_editor_env_edit.cpp
   app/midi_editor_env_lane.cpp
   app/midi_editor_hear.cpp
   app/midi_editor_keys.cpp
+  app/midi_editor_menus.cpp
+  app/midi_editor_notation.cpp
+  app/midi_editor_notes.cpp
   app/midi_editor_panel.cpp
   app/midi_editor_playhead.cpp
   app/midi_editor_pressure.cpp
@@ -182,6 +187,7 @@ add_library(gui-app STATIC
   app/midi_editor_velocity_lane.cpp
   app/midi_editor_words.cpp
   app/midi_event_list.cpp
+  app/midi_roll.cpp
   app/mixer.cpp
   app/mod_source.cpp
   app/modulation_status.cpp
