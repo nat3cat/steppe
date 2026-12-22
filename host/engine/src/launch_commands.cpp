@@ -76,10 +76,6 @@ struct CommitArgs {
 using Action = LaunchLogEntry::Action;
 using TL = TrackLaunch;
 
-std::string actionName(Action a) {
-    return a == Action::Clip ? "clip" : a == Action::Stop ? "stop" : "arrangement";
-}
-
 Result<Engine*> runningEngine(EngineApp& app) {
     if (!app.engine())
         return Error("engine.stopped", "the real-time engine is not running", {},
@@ -155,13 +151,13 @@ Result<LaunchDone> toAll(EngineApp& app, Context&, Action action, const TrackArg
         if (!id) return std::move(id).error();
         const model::Track& tr = *s.tracks.find(*id);
         // A frozen track already follows the arrangement (ADR-0097).
-        if (tr.freeze) return LaunchDone{actionName(action), {}, {}, {}, false};
+        if (tr.freeze) return LaunchDone{std::string(actionName(action)), {}, {}, {}, false};
         const auto state = (*engine)->launchState();
         const bool hasClips =
             std::any_of(state.begin(), state.end(), [&](const auto& t) { return t.track == *id; });
         if (!hasClips) {
             if (action == Action::Arrangement)  // it follows it already
-                return LaunchDone{actionName(action), {}, {}, {}, false};
+                return LaunchDone{std::string(actionName(action)), {}, {}, {}, false};
             return Error("launch.track", id->str() + " has no clips in the running plan", "/track",
                          "a track without clips follows the arrangement; mute it to silence it");
         }

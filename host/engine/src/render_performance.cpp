@@ -237,9 +237,7 @@ void applyPerformance(const RenderPerformance& p, OfflineSettings& settings) {
         LaunchLogEntry e;
         e.runningFrame = l.frame;
         e.track = *model::Id::parse(l.track);
-        e.action = l.action == "clip"   ? LaunchLogEntry::Action::Clip
-                   : l.action == "stop" ? LaunchLogEntry::Action::Stop
-                                        : LaunchLogEntry::Action::Arrangement;
+        e.action = actionNamed(l.action);
         if (l.clip) e.clip = *model::Id::parse(*l.clip);
         if (l.scene) e.scene = model::Id::parse(*l.scene);
         e.anchorSample = l.anchor;

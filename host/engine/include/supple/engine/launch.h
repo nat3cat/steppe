@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 #include "supple/engine/transport.h"
@@ -35,6 +36,16 @@ struct LaunchLogEntry {
     std::int64_t songFrame = 0;
     bool operator==(const LaunchLogEntry&) const = default;
 };
+
+// An action's name in commands and recorded performances.
+constexpr std::string_view actionName(LaunchLogEntry::Action action) {
+    using Action = LaunchLogEntry::Action;
+    return action == Action::Clip ? "clip" : action == Action::Stop ? "stop" : "arrangement";
+}
+constexpr LaunchLogEntry::Action actionNamed(std::string_view name) {
+    using Action = LaunchLogEntry::Action;
+    return name == "clip" ? Action::Clip : name == "stop" ? Action::Stop : Action::Arrangement;
+}
 
 // What one track is to do: start a clip, return to the arrangement, stop.
 struct LaunchRequest {

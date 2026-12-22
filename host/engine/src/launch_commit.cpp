@@ -21,9 +21,7 @@ CapturedPerformance performanceOf(const LaunchCapture& c, double rate) {
         CapturedLaunch l;
         l.frame = e.runningFrame;
         l.track = e.track.str();
-        l.action = e.action == LaunchLogEntry::Action::Clip   ? "clip"
-                   : e.action == LaunchLogEntry::Action::Stop ? "stop"
-                                                              : "arrangement";
+        l.action = actionName(e.action);
         if (e.action == LaunchLogEntry::Action::Clip) l.clip = e.clip.str();
         if (e.scene) l.scene = e.scene->str();
         l.anchor = e.anchorSample;
