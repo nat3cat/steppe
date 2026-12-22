@@ -176,567 +176,632 @@ void appendSongClock(std::vector<std::pair<std::int64_t, double>>& rows, const d
         rows.emplace_back(pos + n - 1, at(pos + n - 1));
 }
 
-}  // namespace
+// One render: the session as the settings ask for it, compiled and prepared on
+// this thread, rendered on an audio thread of its own.
+class OfflineRender {
+  public:
+    OfflineRender(const Session& session, InstancePool& pool, const OfflineSettings& settings)
+        : session_(session), pool_(pool), opt_(settings) {}
+    Result<OfflineResult> run();
 
-Result<OfflineResult> renderOffline(const Session& s, InstancePool& pool,
-                                    const OfflineSettings& opt) {
-    static_assert(std::atomic<double>::is_always_lock_free);
-    if (!(opt.endSeconds > opt.startSeconds))
+  private:
+    // --- What to render ---
+    Status checkRange() const;
+    Result<Session> view() const;  // the tracks and items heard
+    // `view` with every selected take's warp peers, whose items it may leave out.
+    Session sources(const Session& view) const;
+    Status prepare(const Session& view);
+    Status selectOutput();
+    Status launchesPlayable() const;
+    // The render's length in stream frames, and where in it the launches and the
+    // cue fall.
+    Status placeInTime();
+    Status placeOnRate(std::int64_t timelineLength);
+    Status allocate();
+
+    // --- The audio thread ---
+    void render(detail::Workers& workers);
+    // A launch of the log at a node (NodeLaunch): with its early halves, or a
+    // rack Notes feed's.
+    struct Switch {
+        enum class What : std::uint8_t { Enter, Input, Warm, Launch };
+        std::int64_t at = 0;
+        std::size_t node = 0;
+        LaunchAction action;
+        What what = What::Launch;
+        int feed = -1;
+        Id clip;
+        bool carried = false;           // what its track begins in
+        std::int64_t switchStream = 0;  // Warm: the stream frame of its switch
+    };
+    std::vector<Switch> switches() const;
+    void apply(const Switch& s);
+    void capture(std::int64_t pos, std::uint32_t n);
+    // A freeze's tail after the block at `pos`: false when the render is to end,
+    // settled or with an infinite tail.
+    bool tailGoesOn(std::int64_t pos, std::uint32_t n);
+    void reportProgress(std::int64_t done);
+    // The tail the output's plug-ins report, in frames; -1: infinite.
+    std::int64_t reportedTail() const;
+
+    // --- What came of it ---
+    // The instances the render lost while it ran; one that had failed before
+    // keeps its behaviour.
+    struct Watched {
+        host::Instance* instance = nullptr;
+        Id fx;
+        bool failedBefore = false;
+        bool lost() const { return !failedBefore && instance->failed(); }
+    };
+    // `log`: what the plug-ins said, for a failure of theirs.
+    Status outcome(const std::vector<std::string>& log);
+    Status tailOutcome() const;
+    std::vector<std::string> takeWarnings();
+    OfflineResult result();
+
+    const Session& session_;
+    InstancePool& pool_;
+    const OfflineSettings& opt_;
+    MediaCache localMedia_;
+    Plan plan_;
+    // From the compile on every bridged call of the render has its deadline and
+    // its stop (ADR-0090), activation while preparing included.
+    std::optional<RenderDeadlines> deadlines_;
+    std::optional<RenderWatch> watch_;
+    std::vector<Watched> watched_;
+
+    Node* output_ = nullptr;  // whose signal is captured
+    std::int64_t outputLatency_ = 0;
+    LoopRange loop_;
+    std::vector<LaunchLogEntry> launches_;  // at stream frames
+    std::int64_t contentFrames_ = 0, tailFrames_ = 0, total_ = 0, cueFrame_ = 0;
+    std::vector<std::vector<float>> out_;
+    std::optional<ConsoleDecode> stemDecoder_;
+
+    std::chrono::steady_clock::time_point progressAt_ =
+        std::chrono::steady_clock::time_point::min();
+    std::int64_t minimumTail_ = 0, quietFrames_ = 0;
+    std::int64_t renderedFrames_ = 0;
+    bool settled_ = false, invalidTail_ = false;
+    std::optional<Error> preparationError_;
+    bool startFailed_ = false, failed_ = false, cancelled_ = false;
+};
+
+constexpr std::int64_t kMaxRenderFrames = std::int64_t{1} << 28;
+constexpr double kMaxTailSeconds = 600;
+
+Status OfflineRender::checkRange() const {
+    if (!(opt_.endSeconds > opt_.startSeconds))
         return Error("engine.range", "the render range is empty", {}, "end must be after start");
-    if (opt.blockSize < 1 || opt.blockSize > 8192)
+    if (opt_.blockSize < 1 || opt_.blockSize > 8192)
         return Error("engine.block_size", "block size out of range", {}, "1 .. 8192");
-    if (!(opt.tailSeconds >= 0 && opt.tailSeconds <= 600))
+    if (!(opt_.tailSeconds >= 0 && opt_.tailSeconds <= kMaxTailSeconds))
         return Error("engine.tail", "tail out of range", {}, "0 .. 600 s");
-    SUPPLE_TRY(model::checkedSeconds(s, opt.startSeconds, "/start_seconds"));
-    SUPPLE_TRY(model::checkedSeconds(s, opt.endSeconds, "/end_seconds"));
-    if (opt.modules) pool.racks().setCatalog(opt.modules);
+    SUPPLE_TRY(model::checkedSeconds(session_, opt_.startSeconds, "/start_seconds"));
+    SUPPLE_TRY(model::checkedSeconds(session_, opt_.endSeconds, "/end_seconds"));
     // Reject obvious expanded-output excess before constructing media/DSP state
     // or iterating the inverse clock. Envelopes get an optimistic 4x bound;
     // their exact duration is checked by the bounded inverse-clock prepass.
-    const double fastest =
-        opt.applyMasterPlayrate
-            ? (model::activePlayrateEnvelope(s) ? model::kMaxPlayrate : s.project->playrate.rate)
-            : 1.;
+    const auto& project = *session_.project;
+    const double fastest = !opt_.applyMasterPlayrate                 ? 1.
+                           : model::activePlayrateEnvelope(session_) ? model::kMaxPlayrate
+                                                                     : project.playrate.rate;
     const long double minimumFrames =
-        ((static_cast<long double>(opt.endSeconds) - static_cast<long double>(opt.startSeconds)) /
+        ((static_cast<long double>(opt_.endSeconds) - static_cast<long double>(opt_.startSeconds)) /
              static_cast<long double>(fastest) +
-         static_cast<long double>(opt.tailSeconds)) *
-        static_cast<long double>(s.project->sampleRate);
-    if (minimumFrames > (std::int64_t(1) << 28))
+         static_cast<long double>(opt_.tailSeconds)) *
+        static_cast<long double>(project.sampleRate);
+    if (minimumFrames > kMaxRenderFrames)
         return Error("engine.too_long", "playrate-expanded render exceeds the frame budget",
                      "/end_seconds", "shorten the timeline range or increase the master playrate");
-    Session selectedSession = opt.track ? upstreamSession(s, *opt.track, opt.auditionNotes) : s;
-    if (opt.throughMaster) {
-        if (!s.tracks.contains(*opt.throughMaster) || *opt.throughMaster == model::kMaster)
+    return okStatus();
+}
+
+Result<Session> OfflineRender::view() const {
+    Session view =
+        opt_.track ? upstreamSession(session_, *opt_.track, opt_.auditionNotes) : session_;
+    if (opt_.throughMaster) {
+        if (!session_.tracks.contains(*opt_.throughMaster) || *opt_.throughMaster == model::kMaster)
             return Error("track.unknown", "through-master stem track does not exist", "/track",
                          "use an existing track id from track.list");
         // One exclusive solo uses precisely the playback compiler's signal-path
         // semantics, including nested parents and ordinary sends. Existing
         // solos/solo-defeat must not add other contributors to this stem.
-        model::IdMap<model::Track>::Builder tracks(s.tracks);
-        for (const auto& entry : s.tracks) {
+        model::IdMap<model::Track>::Builder tracks(session_.tracks);
+        for (const auto& entry : session_.tracks) {
             auto soloed = std::make_shared<model::Track>(*entry.value);
-            soloed->solo = entry.id == *opt.throughMaster ? model::Solo::On : model::Solo::Off;
+            soloed->solo = entry.id == *opt_.throughMaster ? model::Solo::On : model::Solo::Off;
             tracks.put(entry.id, entry.rev, std::move(soloed));
         }
-        selectedSession.tracks = tracks.build();
-        model::IdMap<model::TrackGroup>::Builder groups(s.groups);
-        for (const auto& entry : s.groups) {
+        view.tracks = tracks.build();
+        model::IdMap<model::TrackGroup>::Builder groups(session_.groups);
+        for (const auto& entry : session_.groups) {
             if (!entry.value->vca || !entry.value->vca->solo) continue;
             auto control = std::make_shared<model::TrackGroup>(*entry.value);
             control->vca->solo = false;
             groups.put(entry.id, entry.rev, std::move(control));
         }
-        selectedSession.groups = groups.build();
+        view.groups = groups.build();
     }
     // A stem of a channel or buss (isolated or through the master) and a
     // freeze capture leave the masters' own items out: they belong to no
     // channel (ADR-0057). A master's mix keeps them.
-    if (opt.track || opt.throughMaster || opt.freezeTrack) {
-        model::IdMap<model::Item>::Builder items(selectedSession.items);
-        for (const auto& entry : selectedSession.items)
-            if (const model::Track* owner = selectedSession.tracks.find(entry.value->track);
+    if (opt_.track || opt_.throughMaster || opt_.freezeTrack) {
+        model::IdMap<model::Item>::Builder items(view.items);
+        for (const auto& entry : view.items)
+            if (const model::Track* owner = view.tracks.find(entry.value->track);
                 owner && owner->type == model::StripType::Master)
                 items.erase(entry.id);
-        selectedSession.items = items.build();
+        view.items = items.build();
     }
-    auto compiled = detail::compile(selectedSession, pool, opt.startSeconds, opt.blockSize);
-    if (!compiled) return std::move(compiled).error();
-    Plan& p = *compiled;
-    // From here every bridged call of the render has its deadline and its
-    // stop (ADR-0090): activation in prepare() included.
-    const RenderDeadlines deadlines(p.instances, opt.bridgeDeadlineMs);
-    RenderWatch watch(p.instances, opt);
-    if (RenderWatch::requested(opt)) return renderCancelled();
-    if (!opt.applyMasterPlayrate) p.rateEnabled = p.rateStretch = false;
-    MediaCache localMedia;
-    p.projectDir = opt.projectDir;
-    p.media = opt.media ? opt.media : &localMedia;
-    // Retain the full ownership context for every selected take's phase peers,
-    // without decoding unrelated tracks (which may legitimately have missing media).
-    Session sourceSession = s;
-    std::set<Id> sourceTakes;
-    for (const auto& entry : selectedSession.items)
+    return view;
+}
+
+Session OfflineRender::sources(const Session& view) const {
+    // The whole session but for the items: so no unrelated track, which may
+    // legitimately have missing media, is decoded.
+    Session out = session_;
+    std::set<Id> takes;
+    for (const auto& entry : view.items)
         if (entry.value->activeTake) {
-            sourceTakes.insert(*entry.value->activeTake);
-            if (const auto* take = s.takes.find(*entry.value->activeTake))
-                sourceTakes.insert(take->warpPeers.begin(), take->warpPeers.end());
+            takes.insert(*entry.value->activeTake);
+            if (const auto* take = session_.takes.find(*entry.value->activeTake))
+                takes.insert(take->warpPeers.begin(), take->warpPeers.end());
         }
-    model::IdMap<model::Item>::Builder sourceItems(s.items);
-    for (const auto& entry : s.items) {
-        if (selectedSession.items.contains(entry.id)) continue;
+    model::IdMap<model::Item>::Builder items(session_.items);
+    for (const auto& entry : session_.items) {
+        if (view.items.contains(entry.id)) continue;
         const auto peer = std::find_if(entry.value->takes.begin(), entry.value->takes.end(),
-                                       [&](Id take) { return sourceTakes.contains(take); });
-        if (peer == entry.value->takes.end())
-            sourceItems.erase(entry.id);
-        else {
+                                       [&](Id take) { return takes.contains(take); });
+        if (peer == entry.value->takes.end()) {
+            items.erase(entry.id);
+        } else {
             auto item = std::make_shared<model::Item>(*entry.value);
             item->activeTake = *peer;
-            sourceItems.put(entry.id, entry.rev, std::move(item));
+            items.put(entry.id, entry.rev, std::move(item));
         }
     }
-    sourceSession.items = sourceItems.build();
-    // Renders play the arrangement only (ADR-0097): without a launch log,
-    // no clip audio is prepared and no clip player compiled, so a clip's
-    // warnings never reach a render.
-    p.clipPlayers = !opt.launches.empty();
-    if (!p.clipPlayers) {
-        sourceSession.clips = {};
-        detail::dropClipChains(p);  // nor their take chains (ADR-0097, amended 2026-11-20)
-    }
-    auto sources = p.media->prepareSources(sourceSession, p.projectDir, p.rate,
-                                           [&] { return RenderWatch::requested(opt); });
-    if (!sources) {
-        if (RenderWatch::requested(opt)) return renderCancelled();
-        return sources.error();
-    }
-    p.preparedSources = *sources;
-    if (auto prepared = prepare(p, selectedSession); !prepared) {
-        watch.finish();
-        // A stop while it activated: the watch killed what it waited for.
-        if (watch.abandoned()) return renderCancelled();
+    out.items = items.build();
+    if (!plan_.clipPlayers) out.clips = {};
+    return out;
+}
+
+Status OfflineRender::prepare(const Session& view) {
+    if (opt_.modules) pool_.racks().setCatalog(opt_.modules);
+    auto compiled = detail::compile(view, pool_, opt_.startSeconds, opt_.blockSize);
+    if (!compiled) return std::move(compiled).error();
+    plan_ = std::move(*compiled);
+    deadlines_.emplace(plan_.instances, opt_.bridgeDeadlineMs);
+    watch_.emplace(plan_.instances, opt_);
+    if (RenderWatch::requested(opt_)) return renderCancelled();
+    if (!opt_.applyMasterPlayrate) plan_.rateEnabled = plan_.rateStretch = false;
+    plan_.projectDir = opt_.projectDir;
+    plan_.media = opt_.media ? opt_.media : &localMedia_;
+    // Without a launch log a render plays the arrangement only (ADR-0097): no
+    // clip audio is prepared and no clip player or chain compiled, so a clip's
+    // warnings never reach it.
+    plan_.clipPlayers = !opt_.launches.empty();
+    if (!plan_.clipPlayers) detail::dropClipChains(plan_);
+    auto prepared = plan_.media->prepareSources(sources(view), plan_.projectDir, plan_.rate,
+                                                [&] { return RenderWatch::requested(opt_); });
+    if (!prepared) {
+        if (RenderWatch::requested(opt_)) return renderCancelled();
         return std::move(prepared).error();
+    }
+    plan_.preparedSources = *prepared;
+    if (auto ready = detail::prepare(plan_, view); !ready) {
+        watch_->finish();
+        // A stop while it activated: the watch killed what it waited for.
+        if (watch_->abandoned()) return renderCancelled();
+        return ready;
     }
     // A pool's rack modules outlive a render, and a caller may render from
     // one pool more than once: the render restarts the modules it took, and
     // ends their notes, as a locate does, so it plays as from a fresh pool
     // (its first block runs the restart, on the render's audio thread).
-    for (Node& node : p.nodes)
+    for (Node& node : plan_.nodes)
         if (node.rack) node.rack->resetModules = node.rack->resetNotes = true;
     // Its first block starts a run: every modulated parameter is sent there
     // (an instance from a pool may hold what an earlier render sent it).
-    detail::startModulationRun(p);
-    // ADR-0090: a plug-in that fails while the render runs fails the
-    // render; one that had failed before keeps its behaviour.
-    struct Watched {
-        host::Instance* instance;
-        Id fx;
-        bool failedBefore;
-    };
-    std::vector<Watched> watched;
-    for (const Node& node : p.nodes)
+    detail::startModulationRun(plan_);
+    for (const Node& node : plan_.nodes)
         forEachStage(node, [&](const Stage& st) {
-            if (st.instance) watched.push_back({st.instance, st.fx, st.instance->failed()});
+            if (st.instance) watched_.push_back({st.instance, st.fx, st.instance->failed()});
         });
-    const auto failing = [&] {
-        return std::any_of(watched.begin(), watched.end(), [](const Watched& w) {
-            return !w.failedBefore && w.instance->failed();
-        });
-    };
-    const auto failedNow = [&] {
-        std::vector<const Watched*> out;
-        for (const Watched& w : watched)
-            if (!w.failedBefore && w.instance->failed() &&
-                std::none_of(out.begin(), out.end(),
-                             [&](const Watched* seen) { return seen->instance == w.instance; }))
-                out.push_back(&w);
-        return out;
-    };
-    auto master = std::find_if(p.nodes.begin(), p.nodes.end(),
-                               [&](const Node& node) { return node.id == opt.master; });
-    if (master == p.nodes.end() || !master->master)
-        return Error("track.strip_type", "mix output must be a master", "/master",
-                     "choose a master id from track.list");
-    const Node* selected = &*master;
+    return okStatus();
+}
+
+Status OfflineRender::launchesPlayable() const {
     // A performance's clip whose audio the plan could not prepare (engine.md
     // §3.1): the one refusal a dry run cannot see, by the launch's index.
-    if (opt.launchesInSong && p.preparedSources)
-        for (std::size_t i = 0; i < opt.launches.size(); ++i) {
-            const LaunchLogEntry& e = opt.launches[i];
-            const auto& skipped = p.preparedSources->clipsSkipped;
-            if (e.action == LaunchLogEntry::Action::Clip &&
-                std::find(skipped.begin(), skipped.end(), e.clip) != skipped.end())
-                return Error("launch.memory",
-                             e.clip.str() + "'s audio did not fit the prepared-audio budget",
-                             "/performance/launches/" + std::to_string(i) + "/clip",
-                             "launch.commit the performance and render the timeline, or use "
-                             "shorter audio or fewer distinct files in clips");
-        }
-    const auto selectedTrack = opt.freezeTrack ? opt.freezeTrack : opt.track;
-    if (selectedTrack) {
-        auto it = std::find_if(p.nodes.begin(), p.nodes.end(),
-                               [&](const Node& node) { return node.id == *selectedTrack; });
-        if (it == p.nodes.end())
+    if (!opt_.launchesInSong || !plan_.preparedSources) return okStatus();
+    const auto& skipped = plan_.preparedSources->clipsSkipped;
+    for (std::size_t i = 0; i < opt_.launches.size(); ++i) {
+        const LaunchLogEntry& e = opt_.launches[i];
+        if (e.action == LaunchLogEntry::Action::Clip &&
+            std::find(skipped.begin(), skipped.end(), e.clip) != skipped.end())
+            return Error("launch.memory",
+                         e.clip.str() + "'s audio did not fit the prepared-audio budget",
+                         "/performance/launches/" + std::to_string(i) + "/clip",
+                         "launch.commit the performance and render the timeline, or use "
+                         "shorter audio or fewer distinct files in clips");
+    }
+    return okStatus();
+}
+
+Status OfflineRender::selectOutput() {
+    output_ = findNode(plan_, opt_.master);
+    if (!output_ || !output_->master)
+        return Error("track.strip_type", "mix output must be a master", "/master",
+                     "choose a master id from track.list");
+    SUPPLE_TRY(launchesPlayable());
+    const auto track = opt_.freezeTrack ? opt_.freezeTrack : opt_.track;
+    bool chain = true;  // its own latency counts: the tap follows its chain
+    if (track) {
+        output_ = findNode(plan_, *track);
+        if (!output_)
             return Error("track.unknown", "track is absent from the render plan", "/track",
                          "use an existing track id from track.list");
-        if (opt.auditionNotes && !opt.freezeTrack) {
+        if (opt_.auditionNotes && !opt_.freezeTrack) {
             // Keep faders, including VCA gain and automation. Other members
             // of the same group (e.g. an upstream sidechain) keep their own
             // mute gates. Only the auditioned strip needs to be audible.
-            it->mute = false;
-            it->autoMute = {};
-            for (auto& chain : it->takeChains) chain.mute = {};
-            for (auto& vca : it->vcas.values) {
+            output_->mute = false;
+            output_->autoMute = {};
+            for (auto& take : output_->takeChains) take.mute = {};
+            for (auto& vca : output_->vcas.values) {
                 vca.mute = false;
                 vca.gate = {};
             }
         }
-        selected = &*it;
         // An analysis tap is isolated from the session's current solo state.
-        for (Node& node : p.nodes) node.soloSilenced = false;
-        for (Edge& edge : p.edges) edge.homeSilenced = false;  // rack sends (ADR-0075)
+        for (Node& node : plan_.nodes) node.soloSilenced = false;
+        for (Edge& edge : plan_.edges) edge.homeSilenced = false;  // rack sends (ADR-0075)
+        chain = opt_.tap != model::Tap::PreFx;
     }
-    const auto outputLatency =
-        selectedTrack
-            ? selected->timelineShift + (opt.tap == model::Tap::PreFx ? 0 : selected->latChain)
-            : selected->timelineShift + selected->latChain;
-    const std::int64_t timelineLength =
-        time::samplesAt(opt.endSeconds, p.rate) - time::samplesAt(opt.startSeconds, p.rate);
-    // A looped render (internal; the launch log's replay): the loop in plan
-    // samples, converted as the live transport converts it (Engine::setLoop).
-    LoopRange loop;
-    if (opt.loop) {
-        if (p.rateEnabled)
+    outputLatency_ = output_->timelineShift + (chain ? output_->latChain : 0);
+    if (opt_.track && opt_.tap == model::Tap::PostFader && !output_->master) {
+        stemDecoder_.emplace();
+        stemDecoder_->init(console9::seedsFor(session_.project->seed, (output_->id.n << 3) | 4),
+                           plan_.consoleDecode);
+    }
+    return okStatus();
+}
+
+std::int64_t OfflineRender::reportedTail() const {
+    const auto chainTail = [](const std::vector<Stage>& chain) {
+        std::int64_t sum = 0;
+        for (const auto& stage : chain) {
+            if (!stage.instance || stage.bypass) continue;
+            const auto tail = stage.instance->tail();
+            if (tail == UINT32_MAX) return std::int64_t(-1);
+            sum += (std::int64_t(tail) + stage.os - 1) / stage.os;
+        }
+        return sum;
+    };
+    const auto trackTail = chainTail(output_->chain);
+    if (trackTail < 0) return -1;
+    std::int64_t takeTail = 0;
+    for (const auto& take : output_->takeChains) {
+        const auto tail = chainTail(take.chain);
+        if (tail < 0) return -1;
+        takeTail = std::max(takeTail, tail);
+    }
+    return trackTail + takeTail;
+}
+
+Status OfflineRender::placeInTime() {
+    const std::int64_t origin = time::samplesAt(opt_.startSeconds, plan_.rate);
+    const auto songFrame = [&](double seconds) {
+        return time::samplesAt(seconds, plan_.rate) - origin;
+    };
+    // The launch log's replay wraps in plan samples, converted as the live
+    // transport converts its loop (Engine::setLoop).
+    if (opt_.loop) {
+        if (plan_.rateEnabled)
             return Error("render.loop", "a looped render cannot follow a master playrate", "",
                          "render without the loop, or without the master playrate");
-        const std::int64_t origin = time::samplesAt(opt.startSeconds, p.rate);
-        loop = {time::samplesAt(std::max(0.0, opt.loop->first), p.rate) - origin,
-                time::samplesAt(std::max(0.0, opt.loop->second), p.rate) - origin, true};
+        loop_ = {songFrame(std::max(0.0, opt_.loop->first)),
+                 songFrame(std::max(0.0, opt_.loop->second)), true};
     }
-    if (opt.freezeProbe) {
-        OfflineResult result;
-        result.warnings = p.warnings;
-        result.freezeLatency = selected->latChain;
-        result.freezeShift = selected->timelineShift;
-        result.outputLatency = static_cast<std::uint32_t>(outputLatency);
-        return result;
+    if (opt_.freezeProbe) return okStatus();
+    double tail = opt_.tailSeconds;
+    if (opt_.freezeTail) {
+        minimumTail_ = reportedTail();
+        if (minimumTail_ < 0 || minimumTail_ > time::samplesAt(kMaxTailSeconds, plan_.rate))
+            return Error("freeze.tail_limit", "the track reports an infinite or excessive tail",
+                         "/track", "disable infinite hold/feedback before freezing");
+        tail = std::min(kMaxTailSeconds, std::max(opt_.freezeTailLimitSeconds,
+                                                  double(minimumTail_) / plan_.rate + 1.));
     }
-    auto reportedTail = [&] {
-        auto chainTail = [](const std::vector<Stage>& chain) {
-            std::int64_t sum = 0;
-            for (const auto& stage : chain) {
-                if (!stage.instance || stage.bypass) continue;
-                const auto tail = stage.instance->tail();
-                if (tail == UINT32_MAX) return std::int64_t(-1);
-                sum += (std::int64_t(tail) + stage.os - 1) / stage.os;
-            }
-            return sum;
-        };
-        const auto trackTail = chainTail(selected->chain);
-        if (trackTail < 0) return std::int64_t(-1);
-        std::int64_t takeTail = 0;
-        for (const auto& take : selected->takeChains) {
-            const auto tail = chainTail(take.chain);
-            if (tail < 0) return std::int64_t(-1);
-            takeTail = std::max(takeTail, tail);
-        }
-        return trackTail + takeTail;
-    };
-    std::int64_t minimumTail = opt.freezeTail ? reportedTail() : 0;
-    if (minimumTail < 0 || minimumTail > time::samplesAt(600., p.rate))
-        return Error("freeze.tail_limit", "the track reports an infinite or excessive tail",
-                     "/track", "disable infinite hold/feedback before freezing");
-    const auto tailFrames =
-        time::samplesAt(opt.freezeTail ? std::min(600., std::max(opt.freezeTailLimitSeconds,
-                                                                 double(minimumTail) / p.rate + 1.))
-                                       : opt.tailSeconds,
-                        p.rate);
-    std::int64_t contentFrames = timelineLength;
-    std::int64_t cueFrame = 0;
-    if (opt.cueSeconds && *opt.cueSeconds > opt.startSeconds)
-        cueFrame = time::samplesAt(std::min(*opt.cueSeconds, opt.endSeconds), p.rate) -
-                   time::samplesAt(opt.startSeconds, p.rate);
-    // The launches in stream frames: song frames converted on the way below.
-    std::vector<LaunchLogEntry> launches = opt.launches;
-    if (p.rateEnabled) {
-        // Count inverse-clock boundaries using bounded scratch/history. This
-        // prepass never renders audio and never allocates an expanded timeline.
-        auto& timeline = *p.timelines[0];
-        std::int64_t device = 0;
-        // A cut, launch and render end at the same song position must
-        // all land on the very same output frame, even inside a rate ramp.
-        const auto firstAt = [&](std::int64_t lo, std::int64_t hi, std::int64_t reach) {
-            while (lo < hi) {
-                const auto mid = lo + (hi - lo) / 2;
-                if (timeline.phase(mid) < double(reach))
-                    lo = mid + 1;
-                else
-                    hi = mid;
-            }
-            return lo;
-        };
-        std::size_t unplaced = opt.launchesInSong ? 0 : launches.size();
-        bool needCue = cueFrame > 0;
-        const auto place = [&](std::int64_t from, std::int64_t to) {
-            const double reached = timeline.phase(to);
-            while (unplaced < launches.size() &&
-                   reached >= double(launches[unplaced].runningFrame)) {
-                auto& launch = launches[unplaced++];
-                launch.runningFrame = firstAt(from, to, launch.runningFrame);
-            }
-            if (needCue && reached >= double(cueFrame)) {
-                cueFrame = firstAt(from, to, cueFrame);
-                needCue = false;
-            }
-        };
-        place(0, 0);
-        while (timeline.phase(device) < double(timelineLength)) {
-            if (device + tailFrames + outputLatency > (std::int64_t(1) << 28))
-                return Error("engine.too_long", "playrate-expanded render exceeds the frame budget",
-                             {}, "shorten the timeline range or increase the master playrate");
-            const auto end = device + 4096;
-            timeline.ensure(end);
-            place(device, end);
-            if (timeline.phase(end) >= double(timelineLength)) {
-                device = firstAt(device, end, timelineLength);
-                break;
-            }
-            device = end;
-        }
-        contentFrames = device;
-    }
-    const std::int64_t length = contentFrames + tailFrames;
-    const std::int64_t total = length + outputLatency;
-    if (total > (std::int64_t(1) << 28))
+    tailFrames_ = time::samplesAt(tail, plan_.rate);
+    if (opt_.cueSeconds && *opt_.cueSeconds > opt_.startSeconds)
+        cueFrame_ = songFrame(std::min(*opt_.cueSeconds, opt_.endSeconds));
+    launches_ = opt_.launches;
+    contentFrames_ = songFrame(opt_.endSeconds);
+    if (plan_.rateEnabled) SUPPLE_TRY(placeOnRate(contentFrames_));
+    total_ = contentFrames_ + tailFrames_ + outputLatency_;
+    if (total_ > kMaxRenderFrames)
         return Error("engine.too_long", "render too long", {},
                      "shorten the render range or use a lower sample rate");
-    const auto channels = opt.freezeTrack ? std::size_t(2 + selected->auxCount) : 2u;
-    if (opt.freezeTrack && std::uint64_t(total) * channels > (std::uint64_t(1) << 28))
+    return okStatus();
+}
+
+Status OfflineRender::placeOnRate(std::int64_t timelineLength) {
+    // Count inverse-clock boundaries using bounded scratch/history. This
+    // prepass never renders audio and never allocates an expanded timeline.
+    auto& timeline = *plan_.timelines[0];
+    // A cut, launch and render end at the same song position must
+    // all land on the very same output frame, even inside a rate ramp.
+    const auto firstAt = [&](std::int64_t lo, std::int64_t hi, std::int64_t reach) {
+        while (lo < hi) {
+            const auto mid = lo + (hi - lo) / 2;
+            if (timeline.phase(mid) < double(reach))
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        return lo;
+    };
+    std::size_t unplaced = opt_.launchesInSong ? 0 : launches_.size();
+    bool needCue = cueFrame_ > 0;
+    const auto place = [&](std::int64_t from, std::int64_t to) {
+        const double reached = timeline.phase(to);
+        while (unplaced < launches_.size() && reached >= double(launches_[unplaced].runningFrame)) {
+            auto& launch = launches_[unplaced++];
+            launch.runningFrame = firstAt(from, to, launch.runningFrame);
+        }
+        if (needCue && reached >= double(cueFrame_)) {
+            cueFrame_ = firstAt(from, to, cueFrame_);
+            needCue = false;
+        }
+    };
+    std::int64_t device = 0;
+    place(0, 0);
+    while (timeline.phase(device) < double(timelineLength)) {
+        if (device + tailFrames_ + outputLatency_ > kMaxRenderFrames)
+            return Error("engine.too_long", "playrate-expanded render exceeds the frame budget", {},
+                         "shorten the timeline range or increase the master playrate");
+        const auto end = device + 4096;
+        timeline.ensure(end);
+        place(device, end);
+        if (timeline.phase(end) >= double(timelineLength)) {
+            device = firstAt(device, end, timelineLength);
+            break;
+        }
+        device = end;
+    }
+    contentFrames_ = device;
+    return okStatus();
+}
+
+Status OfflineRender::allocate() {
+    const auto channels = opt_.freezeTrack ? std::size_t(2 + output_->auxCount) : 2u;
+    if (opt_.freezeTrack &&
+        std::uint64_t(total_) * channels > static_cast<std::uint64_t>(kMaxRenderFrames))
         return Error("render.budget", "multichannel capture exceeds the memory budget", "/track",
                      "reduce track channels or shorten the arrangement before freezing");
-    std::vector<std::vector<float>> output(channels,
-                                           std::vector<float>(static_cast<std::size_t>(total)));
-    auto& outL = output[0];
-    auto& outR = output[1];
-    std::int64_t renderedFrames = total, quietFrames = 0;
-    bool settled = !opt.freezeTail, invalidTail = false;
-    const bool decodeStem = opt.track && opt.tap == model::Tap::PostFader && !selected->master;
-    ConsoleDecode stemDecoder;
-    stemDecoder.init(console9::seedsFor(s.project->seed, (selected->id.n << 3) | 4),
-                     p.consoleDecode);
-    bool failed = false, startFailed = false, cancelled = false;
-    std::optional<Error> preparationError;
+    out_.assign(channels, std::vector<float>(static_cast<std::size_t>(total_)));
+    renderedFrames_ = total_;
+    settled_ = !opt_.freezeTail;
+    if (opt_.songClock) {
+        // Room for a first and a last row per block up front; a bend inside a
+        // block adds rows, which is a reallocation on the render's thread,
+        // harmless. (They are appended by its block loop, never by
+        // processBlock, which the live executors share.)
+        opt_.songClock->clear();
+        opt_.songClock->reserve(
+            2 * static_cast<std::size_t>(total_ / std::min<std::int64_t>(plan_.block, 64)) + 16);
+    }
+    return okStatus();
+}
 
+std::vector<OfflineRender::Switch> OfflineRender::switches() const {
+    // The launch log's replay (engine.md §1.4.2): each channel switches at the
+    // block boundary where its running frame reaches the anchor's, its log frame
+    // plus its timeline shift. Without a loop the running frame is the song
+    // position; with one the song wraps at the loop end as the live executors'
+    // does, and the running frames go on. A rack Notes feed that follows the
+    // track switches with it, at its rack's own position.
+    std::vector<Switch> out;
+    // The log's anchors are timeline samples (the live plan counts from 0); this
+    // plan counts from the render's start. Beats are absolute in both.
+    const std::int64_t origin = time::samplesAt(opt_.startSeconds, plan_.rate);
+    // Its start is a relocation (engine.md §1.4.2, "Phase"): each track's first
+    // entry, at its running frame 0 and anchored off the start, is what was
+    // carried there and plays as live relocated it: by its phase (a loop clip a
+    // seek back carried before its anchor too), no crossfade. An entry anchored
+    // at the start is a launch there, and a later entry at frame 0 a switch: each
+    // crossfades from what came before. (By track, not node: a modulated clip
+    // chain's node holds only its own clip's entries.)
+    std::set<Id> begun;
+    for (const LaunchLogEntry& e : launches_) {
+        const bool carried =
+            begun.insert(e.track).second && e.runningFrame <= 0 && e.anchorSample != origin;
+        const auto kind = launchKind(e.action);
+        for (std::size_t k = 0; k < plan_.nodes.size(); ++k) {
+            const Node& node = plan_.nodes[k];
+            const std::int64_t at = e.runningFrame + node.timelineShift;
+            LaunchAction action{kind, -1, e.anchorSample - origin, e.anchorBeat};
+            if (node.rack)
+                for (std::size_t f = 0; f < node.rack->notes.size(); ++f) {
+                    const NotesFeed& feed = node.rack->notes[f];
+                    if (feed.follows && feed.source == e.track)
+                        out.push_back({.at = at,
+                                       .node = k,
+                                       .action = action,
+                                       .feed = static_cast<int>(f),
+                                       .clip = e.clip,
+                                       .carried = carried});
+                }
+            if (node.id != e.track || node.players.empty()) continue;
+            if (kind == LaunchState::Kind::Clip) {
+                action.player = playerOf(node, e.clip);
+                if (action.player < 0) continue;
+            }
+            const SwitchFrames frames = switchFrames(node, kind, action.player, at);
+            for (const auto [frame, what] : {std::pair{frames.entry, Switch::What::Enter},
+                                             std::pair{frames.chain, Switch::What::Input},
+                                             std::pair{frames.warm, Switch::What::Warm},
+                                             std::pair{frames.at, Switch::What::Launch}})
+                if (frame != SwitchFrames::kNone)
+                    out.push_back({.at = frame,
+                                   .node = k,
+                                   .action = action,
+                                   .what = what,
+                                   .carried = what == Switch::What::Launch && carried,
+                                   .switchStream = e.runningFrame});
+        }
+    }
+    std::stable_sort(out.begin(), out.end(),
+                     [](const Switch& a, const Switch& b) { return a.at < b.at; });
+    return out;
+}
+
+void OfflineRender::apply(const Switch& s) {
+    Node& node = plan_.nodes[s.node];
+    const bool beforeAnchor = s.carried && s.action.anchorSample > 0;
+    if (s.feed >= 0) {
+        auto& feed = node.rack->notes[static_cast<std::size_t>(s.feed)];
+        detail::applyFeedLaunch(feed, s.action.kind, s.clip, s.action.anchorSample,
+                                s.action.anchorBeat);
+        if (!beforeAnchor) return;
+        feed.launch.unanchored = true;
+        feed.launchFresh = false;
+        return;
+    }
+    switch (s.what) {
+        case Switch::What::Enter:
+            return detail::preenter(node, s.action);
+        case Switch::What::Input:
+            return detail::prelaunch(node, s.action);
+        case Switch::What::Warm:
+            return detail::prewarm(node, s.action, s.switchStream);
+        case Switch::What::Launch:
+            break;
+    }
+    detail::applyLaunch(node, s.action);
+    if (!s.carried) return;
+    if (beforeAnchor) node.launch.now.unanchored = true;
+    node.launch.now.fade = LaunchState::Fade::None;
+    node.launch.fresh = false;
+}
+
+void OfflineRender::capture(std::int64_t pos, std::uint32_t n) {
+    const Stereo& tap = opt_.tap == model::Tap::PreFx      ? output_->preFx
+                        : opt_.tap == model::Tap::PreFader ? output_->preFader
+                                                           : output_->post;
+    float* const l = out_[0].data() + pos;
+    float* const r = out_[1].data() + pos;
+    if (stemDecoder_) {
+        dsp::DenormalGuard denormals;  // as the graph's own decode (ADR-0025)
+        for (std::uint32_t i = 0; i < n; ++i) stemDecoder_->sample(tap.l[i], tap.r[i], l[i], r[i]);
+    } else {
+        std::copy_n(tap.l.begin(), n, l);
+        std::copy_n(tap.r.begin(), n, r);
+    }
+    for (std::size_t c = 2; c < out_.size(); ++c)  // a freeze's auxiliaries
+        std::copy_n(output_->aux[c - 2].begin(), n, out_[c].begin() + pos);
+}
+
+bool OfflineRender::tailGoesOn(std::int64_t pos, std::uint32_t n) {
+    const auto tail = reportedTail();
+    if (tail < 0 || tail > time::samplesAt(kMaxTailSeconds, plan_.rate)) {
+        invalidTail_ = true;
+        return false;
+    }
+    minimumTail_ = std::max(minimumTail_, tail);
+    const std::int64_t end = contentFrames_ + outputLatency_;
+    for (std::int64_t at = std::max(pos, end); at < pos + n; ++at) {
+        const bool quiet = std::all_of(out_.begin(), out_.end(), [&](const auto& channel) {
+            const float sample = channel[static_cast<std::size_t>(at)];
+            return std::isfinite(sample) && std::abs(sample) < 1.e-6f;
+        });
+        quietFrames_ = quiet ? quietFrames_ + 1 : 0;
+        if (quietFrames_ >= time::samplesAt(1., plan_.rate) && at + 1 >= end + minimumTail_) {
+            settled_ = true;
+            renderedFrames_ = at + 1;
+            return false;
+        }
+    }
+    return true;
+}
+
+void OfflineRender::reportProgress(std::int64_t done) {
+    const double fraction = opt_.progressBase + opt_.progressScale * static_cast<double>(done) /
+                                                    static_cast<double>(total_);
+    static_assert(std::atomic<double>::is_always_lock_free);
+    if (opt_.progressFlag) opt_.progressFlag->store(fraction, std::memory_order_relaxed);
+    if (!opt_.progress) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (done != total_ && now < progressAt_) return;
+    opt_.progress(fraction);
+    progressAt_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+}
+
+void OfflineRender::render(detail::Workers& workers) {
+    if (const auto primed = detail::prepareRateSources(plan_, 0, 0); !primed) {
+        preparationError_ = primed.error();
+        return;
+    }
     // Every instance the plan processes (track and take chains), once each.
-    const std::vector<host::Instance*> instances = p.instances;
-    detail::Workers workers(opt.threads == 0 ? detail::Workers::defaultHelpers()
-                                             : std::min(opt.threads, 64u) - 1);
-    if (opt.songClock) {
-        // Offline only: the rows are appended by this render's own block loop below (never by
-        // processBlock, which the live executors share). Room for a first and a last row per
-        // block up front; a bend inside a block adds rows, which is a reallocation on this
-        // thread, harmless.
-        opt.songClock->clear();
-        opt.songClock->reserve(
-            2 * static_cast<std::size_t>(total / std::min<std::int64_t>(p.block, 64)) + 16);
+    for (host::Instance* in : plan_.instances) {
+        in->reset();
+        in->flushParams();
+        if (!in->startProcessing()) startFailed_ = true;
     }
-    std::thread audio([&] {
-        auto progressAt = std::chrono::steady_clock::time_point::min();
-        nameThread("audio-offline");
-        (void)diagctx::registerThread(diagctx::ThreadRole::AudioOffline);
-        const auto primed = detail::prepareRateSources(p, 0, 0);
-        if (!primed) {
-            preparationError = primed.error();
-            return;
-        }
-        for (host::Instance* in : instances) {
-            in->reset();
-            in->flushParams();
-            if (!in->startProcessing()) startFailed = true;
-        }
-        // The launch log's replay (internal; engine.md §1.4.2): each channel
-        // switches at the block boundary where its running frame reaches the
-        // anchor's, its log frame plus its timeline shift. Without a loop the
-        // running frame is the song position; with one the song wraps at the
-        // loop end as the live executors' does, and the running frames go on.
-        // A rack Notes feed that follows the track switches with it, at its
-        // rack's own position (ADR-0097, dated revision 2026-11-20).
-        struct Switch {
-            enum class What : std::uint8_t { Enter, Input, Warm, Launch };  // NodeLaunch
-            std::int64_t at;
-            std::size_t node;
-            detail::LaunchAction action;
-            What what = What::Launch;
-            int feed = -1;
-            Id clip;
-            bool state = false;             // what its track begins in (below)
-            std::int64_t switchStream = 0;  // Warm: the stream frame of its switch
-        };
-        std::vector<Switch> switches;
-        // The log's anchors are timeline samples (the live plan counts from
-        // 0); this plan counts from the render's start (round 74 F1). Beats
-        // are absolute in both.
-        const std::int64_t launchOrigin = time::samplesAt(opt.startSeconds, p.rate);
-        // Its start is a relocation (engine.md §1.4.2, "Phase"): each track's
-        // first entry, at its running frame 0 and anchored off the start, is
-        // what was carried there and plays as live relocated it: by its phase
-        // (a loop clip a seek back carried before its anchor too), no
-        // crossfade (fault A; fault B: one carried inside a crossfade once
-        // faded in from silence, where live had ended it). An entry anchored
-        // at the start is a launch there, and a later entry at frame 0 a
-        // switch: each crossfades from what came before. (By track, not node:
-        // a modulated clip chain's node holds only its own clip's entries.)
-        std::set<Id> begun;
-        for (const LaunchLogEntry& e : launches) {
-            const bool state = begun.insert(e.track).second && e.runningFrame <= 0 &&
-                               e.anchorSample != launchOrigin;
-            const auto kind = detail::launchKind(e.action);
-            const auto launchOn = [&](int player) {
-                return detail::LaunchAction{kind, player, e.anchorSample - launchOrigin,
-                                            e.anchorBeat};
-            };
-            for (std::size_t k = 0; k < p.nodes.size(); ++k) {
-                detail::Node& node = p.nodes[k];
-                if (node.rack)
-                    for (std::size_t f = 0; f < node.rack->notes.size(); ++f) {
-                        const detail::NotesFeed& feed = node.rack->notes[f];
-                        if (!feed.follows || feed.source != e.track) continue;
-                        switches.push_back({e.runningFrame + node.timelineShift, k, launchOn(-1),
-                                            Switch::What::Launch, static_cast<int>(f), e.clip,
-                                            state});
-                    }
-                if (node.id != e.track || node.players.empty()) continue;
-                const int player =
-                    kind == detail::LaunchState::Kind::Clip ? detail::playerOf(node, e.clip) : -1;
-                if (kind == detail::LaunchState::Kind::Clip && player < 0) continue;
-                const detail::LaunchAction a = launchOn(player);
-                const detail::SwitchFrames frames =
-                    detail::switchFrames(node, kind, player, e.runningFrame + node.timelineShift);
-                for (const auto [at, what] : {std::pair{frames.entry, Switch::What::Enter},
-                                              std::pair{frames.chain, Switch::What::Input},
-                                              std::pair{frames.warm, Switch::What::Warm},
-                                              std::pair{frames.at, Switch::What::Launch}})
-                    if (at != detail::SwitchFrames::kNone)
-                        switches.push_back({at,
-                                            k,
-                                            a,
-                                            what,
-                                            -1,
-                                            {},
-                                            what == Switch::What::Launch && state,
-                                            e.runningFrame});
-            }
-        }
-        std::stable_sort(switches.begin(), switches.end(),
-                         [](const Switch& a, const Switch& b) { return a.at < b.at; });
-        std::size_t nextSwitch = 0;
-        std::int64_t song = 0;  // the plan sample `pos` (the running frame) plays
-        if (!startFailed) {
-            for (std::int64_t pos = 0; pos < total;) {
-                if (RenderWatch::requested(opt)) {
-                    cancelled = true;
-                    break;
-                }
-                for (; nextSwitch < switches.size() && switches[nextSwitch].at <= pos;
-                     ++nextSwitch) {
-                    const Switch& sw = switches[nextSwitch];
-                    detail::Node& node = p.nodes[sw.node];
-                    const bool state = sw.state;  // what its track began in (above)
-                    if (sw.feed >= 0) {
-                        auto& feed = node.rack->notes[static_cast<std::size_t>(sw.feed)];
-                        detail::applyFeedLaunch(feed, sw.action.kind, sw.clip,
-                                                sw.action.anchorSample, sw.action.anchorBeat);
-                        if (state && sw.action.anchorSample > 0) {  // carried before its anchor
-                            feed.launch.unanchored = true;
-                            feed.launchFresh = false;
-                        }
-                    } else if (sw.what == Switch::What::Enter)
-                        detail::preenter(node, sw.action);
-                    else if (sw.what == Switch::What::Input)
-                        detail::prelaunch(node, sw.action);
-                    else if (sw.what == Switch::What::Warm)
-                        detail::prewarm(node, sw.action, sw.switchStream);
-                    else {
-                        detail::applyLaunch(node, sw.action);
-                        if (state) {
-                            if (sw.action.anchorSample > 0) node.launch.now.unanchored = true;
-                            node.launch.now.fade = detail::LaunchState::Fade::None;
-                            node.launch.fresh = false;
-                        }
-                    }
-                }
-                auto n = static_cast<std::uint32_t>(std::min<std::int64_t>(p.block, total - pos));
-                if (p.rateEnabled) n = std::min(n, static_cast<std::uint32_t>(64 - (pos & 63)));
-                n = loop.until(song, n);  // no block crosses a loop wrap
-                if (nextSwitch < switches.size())
-                    n = static_cast<std::uint32_t>(
-                        std::min<std::int64_t>(n, switches[nextSwitch].at - pos));
-                const LoopRange* looped = loop.active() ? &loop : nullptr;
-                if (!(workers.helpers() ? processBlockOn(workers, p, song, n, looped)
-                                        : processBlock(p, song, n, true, looped))) {
-                    failed = true;
-                    break;
-                }
-                // A failed plug-in's output went silent (ADR-0013 §6): the
-                // render fails below.
-                if (failing()) break;
-                if (opt.songClock)
-                    appendSongClock(*opt.songClock, p, pos, song, opt.blockClockOnly ? 1 : n);
-                const Stereo& tap = opt.tap == model::Tap::PreFx      ? selected->preFx
-                                    : opt.tap == model::Tap::PreFader ? selected->preFader
-                                                                      : selected->post;
-                std::copy_n(tap.l.begin(), n, outL.begin() + pos);
-                std::copy_n(tap.r.begin(), n, outR.begin() + pos);
-                if (decodeStem) {
-                    dsp::DenormalGuard denormals;  // as the graph's own decode (ADR-0025)
-                    for (std::uint32_t i = 0; i < n; ++i)
-                        stemDecoder.sample(tap.l[i], tap.r[i],
-                                           outL[static_cast<std::size_t>(pos) + i],
-                                           outR[static_cast<std::size_t>(pos) + i]);
-                }
-                if (opt.freezeTrack)
-                    for (std::size_t c = 2; c < channels; ++c)
-                        std::copy_n(selected->aux[c - 2].begin(), n, output[c].begin() + pos);
-                if (opt.freezeTail) {
-                    const auto currentTail = reportedTail();
-                    if (currentTail < 0 || currentTail > time::samplesAt(600., p.rate)) {
-                        invalidTail = true;
-                        break;
-                    }
-                    minimumTail = std::max(minimumTail, currentTail);
-                    for (std::uint32_t i = 0; i < n; ++i) {
-                        const auto at = pos + i;
-                        if (at < contentFrames + outputLatency) continue;
-                        bool quiet = true;
-                        for (const auto& channel : output) {
-                            const float sample = channel[static_cast<std::size_t>(at)];
-                            quiet &= std::isfinite(sample) && std::abs(sample) < 1.e-6f;
-                        }
-                        quietFrames = quiet ? quietFrames + 1 : 0;
-                        if (quietFrames >= time::samplesAt(1., p.rate) &&
-                            at + 1 >= contentFrames + outputLatency + minimumTail) {
-                            settled = true;
-                            renderedFrames = at + 1;
-                            break;
-                        }
-                    }
-                }
-                const double fraction = opt.progressBase + opt.progressScale *
-                                                               static_cast<double>(pos + n) /
-                                                               static_cast<double>(total);
-                if (opt.progressFlag) opt.progressFlag->store(fraction, std::memory_order_relaxed);
-                if (opt.progress &&
-                    (pos + n == total || std::chrono::steady_clock::now() >= progressAt)) {
-                    opt.progress(fraction);
-                    progressAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
-                }
-                pos += n;
-                const std::int64_t next = loop.next(song, song + n);
-                if (next != song + n) detail::wrapTo(p, next, NodeClass::All);
-                song = next;
-                if (opt.freezeTail && settled) break;
-            }
-        }
-        for (host::Instance* in : instances) in->stopProcessing();
-    });
-    audio.join();
+    const std::vector<Switch> switches = this->switches();
+    auto next = switches.begin();
+    const LoopRange* looped = loop_.active() ? &loop_ : nullptr;
+    std::int64_t song = 0;  // the plan sample `pos` (the running frame) plays
+    for (std::int64_t pos = 0; !startFailed_ && pos < total_;) {
+        cancelled_ = RenderWatch::requested(opt_);
+        if (cancelled_) break;
+        for (; next != switches.end() && next->at <= pos; ++next) apply(*next);
+        // No block crosses a step of the rate clock's grid, a loop wrap or a
+        // switch.
+        auto n = static_cast<std::uint32_t>(std::min<std::int64_t>(plan_.block, total_ - pos));
+        if (plan_.rateEnabled) n = std::min(n, static_cast<std::uint32_t>(64 - (pos & 63)));
+        n = loop_.until(song, n);
+        if (next != switches.end())
+            n = static_cast<std::uint32_t>(std::min<std::int64_t>(n, next->at - pos));
+        failed_ = !(workers.helpers() ? processBlockOn(workers, plan_, song, n, looped)
+                                      : processBlock(plan_, song, n, true, looped));
+        // A failed plug-in's output went silent (ADR-0013 §6).
+        if (failed_ || std::any_of(watched_.begin(), watched_.end(),
+                                   [](const Watched& w) { return w.lost(); }))
+            break;
+        if (opt_.songClock)
+            appendSongClock(*opt_.songClock, plan_, pos, song, opt_.blockClockOnly ? 1 : n);
+        capture(pos, n);
+        const bool goesOn = !opt_.freezeTail || tailGoesOn(pos, n);
+        if (invalidTail_) break;
+        pos += n;
+        reportProgress(pos);
+        if (!goesOn) break;
+        const std::int64_t after = loop_.next(song, song + n);
+        if (after != song + n) detail::wrapTo(plan_, after, NodeClass::All);
+        song = after;
+    }
+    for (host::Instance* in : plan_.instances) in->stopProcessing();
+}
 
-    OfflineResult r;
-    r.cueFrame = cueFrame;
-    for (const auto& fx : s.fx) pool.service(fx.id);
-    for (host::Instance* in : instances) {
-        for (auto& line : in->takeLog()) r.log.push_back(in->info().name + ": " + line);
-    }
-    if (preparationError) return *preparationError;
+Status OfflineRender::outcome(const std::vector<std::string>& log) {
+    if (preparationError_) return *preparationError_;
+    std::vector<const Watched*> lost;
+    for (const Watched& w : watched_)
+        if (w.lost() && std::none_of(lost.begin(), lost.end(), [&](const Watched* seen) {
+                return seen->instance == w.instance;
+            }))
+            lost.push_back(&w);
     // A call the watch's kill ended can return before the watch has said it
     // killed: a failed render waits for the watch to end first (the join
     // orders its kills before abandoned()), and a stop or cancel asked for
     // by then is the outcome too.
-    const auto lost = failedNow();
-    if (startFailed || failed || !lost.empty()) watch.finish();
+    if (startFailed_ || failed_ || !lost.empty()) watch_->finish();
     // Cancelled between blocks, or stopped while a bridged call waited: the
     // job's outcome, whatever the abandoned bridges' instances say.
-    if (cancelled || watch.abandoned() || RenderWatch::requested(opt)) return renderCancelled();
+    if (cancelled_ || watch_->abandoned() || RenderWatch::requested(opt_)) return renderCancelled();
     // Failed starting, processing or stopping: the render's audio is not
     // what the session plays (ADR-0090).
     if (!lost.empty()) {
@@ -750,71 +815,126 @@ Result<OfflineResult> renderOffline(const Session& s, InstancePool& pool,
             Error("engine.fx_failed", message, "/fx/" + first.fx.str(),
                   "render again: an offline render starts its own plug-in instances; if the "
                   "FX fails again, bypass or replace it"),
-            r.log);
+            log);
     }
-    if (startFailed)
+    if (startFailed_)
         return host::withPluginLog(
             Error("engine.start_failed", "a plugin refused to start processing", {},
                   "restart or replace the FX that refused processing with a plugin supporting "
                   "the render sample rate and block size"),
-            r.log);
-    if (failed)
+            log);
+    if (failed_)
         return host::withPluginLog(
             Error("engine.process_error", "a plugin reported a processing error", {},
                   "bypass or replace the failing FX and render the range again"),
-            r.log);
-    // Read once the render is known good: a readout is a bridged request too,
-    // and a failed instance has none (ADR-0090).
-    for (const auto& fx : s.fx)
-        if (host::Instance* in = pool.find(fx.id); in && !in->failed())
-            if (auto readouts = instanceReadouts(*in); readouts && readouts->size() > 0)
-                r.meters[fx.id.str()] = std::move(*readouts);
-    // The watch covered the requests above too; a stop during them still
-    // cancels the render.
-    watch.finish();
-    if (watch.abandoned()) return renderCancelled();
-    if (opt.freezeTail && (invalidTail || reportedTail() < 0))
+            log);
+    return okStatus();
+}
+
+Status OfflineRender::tailOutcome() const {
+    if (!opt_.freezeTail) return okStatus();
+    const auto tail = reportedTail();
+    if (invalidTail_ || tail < 0)
         return Error("freeze.tail_limit", "the tail became infinite while rendering", "/track",
                      "disable infinite hold/feedback before freezing");
-    if (opt.freezeTail && settled &&
-        reportedTail() > renderedFrames - outputLatency - contentFrames)
-        return Error("freeze.tail_changed", "a bridge reported a longer tail after rendering",
-                     "/track", "use in-process isolation to capture a dynamically changing tail");
-    if (!settled)
-        return Error(tailFrames < time::samplesAt(600., p.rate) ? "freeze.tail_pending"
-                                                                : "freeze.tail_limit",
+    if (!settled_)
+        return Error(tailFrames_ < time::samplesAt(kMaxTailSeconds, plan_.rate)
+                         ? "freeze.tail_pending"
+                         : "freeze.tail_limit",
                      "the tail did not settle within the render budget", "/track",
                      "reduce feedback or disable continuous sound before freezing");
-    r.freezeLatency = selected->latChain;
-    r.freezeShift = selected->timelineShift;
-    r.freezeTailFrames = renderedFrames - outputLatency - contentFrames;
-    r.outputLatency = static_cast<std::uint32_t>(outputLatency);
-    r.warnings = std::move(p.warnings);
-    for (const auto& node : p.nodes) {
+    if (tail > renderedFrames_ - outputLatency_ - contentFrames_)
+        return Error("freeze.tail_changed", "a bridge reported a longer tail after rendering",
+                     "/track", "use in-process isolation to capture a dynamically changing tail");
+    return okStatus();
+}
+
+std::vector<std::string> OfflineRender::takeWarnings() {
+    std::vector<std::string> out = std::move(plan_.warnings);
+    for (const auto& node : plan_.nodes) {
         if (node.midiDropped)
-            r.warnings.push_back(node.id.str() + ": MIDI send capacity exceeded: " +
-                                 std::to_string(node.midiDropped));
+            out.push_back(node.id.str() +
+                          ": MIDI send capacity exceeded: " + std::to_string(node.midiDropped));
         forEachStage(node, [&](const Stage& st) {
             if (st.turns.dropped)
-                r.warnings.push_back(st.fx.str() + ": dropped " + std::to_string(st.turns.dropped) +
-                                     " strikes with note turns to fit 2048 events per block");
+                out.push_back(st.fx.str() + ": dropped " + std::to_string(st.turns.dropped) +
+                              " strikes with note turns to fit 2048 events per block");
             if (st.voiceDropped > st.turns.dropped)
-                r.warnings.push_back(st.fx.str() + ": voice tracking capacity exceeded: " +
-                                     std::to_string(st.voiceDropped - st.turns.dropped));
+                out.push_back(st.fx.str() + ": voice tracking capacity exceeded: " +
+                              std::to_string(st.voiceDropped - st.turns.dropped));
             if (st.modDeferred)
-                r.warnings.push_back(st.fx.str() + ": " + std::to_string(st.modDeferred) +
-                                     " modulation events waited past their grid point for room "
-                                     "in a block (modulation.events)");
+                out.push_back(st.fx.str() + ": " + std::to_string(st.modDeferred) +
+                              " modulation events waited past their grid point for room "
+                              "in a block (modulation.events)");
         });
     }
-    r.audio.sampleRate = p.rate;
-    const auto skip = static_cast<std::ptrdiff_t>(outputLatency);
-    for (auto& channel : output) {
-        channel.resize(static_cast<std::size_t>(renderedFrames));
-        channel.erase(channel.begin(), channel.begin() + skip);
+    return out;
+}
+
+OfflineResult OfflineRender::result() {
+    OfflineResult r;
+    r.cueFrame = cueFrame_;
+    r.freezeLatency = output_->latChain;
+    r.freezeShift = output_->timelineShift;
+    r.outputLatency = static_cast<std::uint32_t>(outputLatency_);
+    r.warnings = takeWarnings();
+    if (opt_.freezeProbe) return r;
+    r.freezeTailFrames = renderedFrames_ - outputLatency_ - contentFrames_;
+    r.audio.sampleRate = plan_.rate;
+    for (auto& channel : out_) {
+        channel.resize(static_cast<std::size_t>(renderedFrames_));
+        channel.erase(channel.begin(),
+                      channel.begin() + static_cast<std::ptrdiff_t>(outputLatency_));
     }
-    r.audio.channels = std::move(output);
+    r.audio.channels = std::move(out_);
     return r;
+}
+
+Result<OfflineResult> OfflineRender::run() {
+    SUPPLE_TRY(checkRange());
+    auto view = this->view();
+    if (!view) return std::move(view).error();
+    SUPPLE_TRY(prepare(*view));
+    SUPPLE_TRY(selectOutput());
+    SUPPLE_TRY(placeInTime());
+    if (opt_.freezeProbe) return result();
+    SUPPLE_TRY(allocate());
+    detail::Workers workers(opt_.threads == 0 ? detail::Workers::defaultHelpers()
+                                              : std::min(opt_.threads, 64u) - 1);
+    std::thread audio([&] {
+        nameThread("audio-offline");
+        (void)diagctx::registerThread(diagctx::ThreadRole::AudioOffline);
+        render(workers);
+    });
+    audio.join();
+    for (const auto& fx : session_.fx) pool_.service(fx.id);
+    std::vector<std::string> log;
+    for (host::Instance* in : plan_.instances)
+        for (auto& line : in->takeLog()) log.push_back(in->info().name + ": " + line);
+    SUPPLE_TRY(outcome(log));
+    // Read once the render is known good: a readout is a bridged request too,
+    // and a failed instance has none (ADR-0090).
+    std::map<std::string, json::Value> meters;
+    for (const auto& fx : session_.fx)
+        if (host::Instance* in = pool_.find(fx.id); in && !in->failed())
+            if (auto readouts = instanceReadouts(*in); readouts && readouts->size() > 0)
+                meters[fx.id.str()] = std::move(*readouts);
+    // The watch covered the requests above too; a stop during them still
+    // cancels the render.
+    watch_->finish();
+    if (watch_->abandoned()) return renderCancelled();
+    SUPPLE_TRY(tailOutcome());
+    OfflineResult r = result();
+    r.log = std::move(log);
+    r.meters = std::move(meters);
+    return r;
+}
+
+}  // namespace
+
+Result<OfflineResult> renderOffline(const Session& session, InstancePool& pool,
+                                    const OfflineSettings& settings) {
+    return OfflineRender(session, pool, settings).run();
 }
 
 Result<json::Value> instanceReadouts(host::Instance& in) {
