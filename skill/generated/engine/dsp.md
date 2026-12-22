@@ -217,7 +217,7 @@ Result:
 
 Replace text in a library script and compile it, as dsp.write.
 
-For a change to part of a script, instead of sending all of it to dsp.write. Each edit replaces old, which must be in the script exactly once, with new (empty deletes it). The edits apply in order, each to the script as the ones before left it, and all or none: when one fails, nothing is saved and the error says where old and the script part. Then as dsp.write: it saves the script, compiles it and returns the diagnostics; instances playing it follow within half a second.
+For a change to part of a script, instead of sending all of it to dsp.write. Each edit replaces old, which must be in the script exactly once, with new (empty deletes it). The edits apply in order, each to the script as the ones before left it, and all or none: when one fails, nothing is saved and the error says where old and the script part. Then as dsp.write: it saves the script, compiles it and returns the diagnostics; instances playing it follow within half a second. A script only the open project has is saved to the library, whose version plays from then on.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -620,7 +620,7 @@ Result:
 
 List the DSP scripts in the library, compiled, with their plugin ids.
 
-
+Scripts only the open project has, in a scripts folder beside it or in its media folder, follow the library's; path tells them apart.
 
 Kind: `query`. Exposure: `mcp-exec`.
 

@@ -153,7 +153,8 @@ Kind: `query`. Exposure: `mcp-exec`.
               },
               "required": ["code", "message", "path", "hint", "track", "file"],
               "additionalProperties": false
-            }
+            },
+            "default": []
           }
         },
         "required": ["track", "item", "take", "file", "seconds", "lost_frames", "takes", "stacked"],
@@ -545,7 +546,8 @@ Kind: `action`. Exposure: `mcp-exec`.
               },
               "required": ["code", "message", "path", "hint", "track", "file"],
               "additionalProperties": false
-            }
+            },
+            "default": []
           }
         },
         "required": ["track", "item", "take", "file", "seconds", "lost_frames", "takes", "stacked"],
@@ -741,7 +743,8 @@ Kind: `action`. Exposure: `mcp-tool`.
               },
               "required": ["code", "message", "path", "hint", "track", "file"],
               "additionalProperties": false
-            }
+            },
+            "default": []
           }
         },
         "required": ["track", "item", "take", "file", "seconds", "lost_frames", "takes", "stacked"],
@@ -1229,7 +1232,8 @@ Kind: `action`. Exposure: `mcp-exec`.
               },
               "required": ["code", "message", "path", "hint", "track", "file"],
               "additionalProperties": false
-            }
+            },
+            "default": []
           }
         },
         "required": ["track", "item", "take", "file", "seconds", "lost_frames", "takes", "stacked"],
@@ -1431,7 +1435,8 @@ Kind: `action`. Exposure: `mcp-tool`.
               },
               "required": ["code", "message", "path", "hint", "track", "file"],
               "additionalProperties": false
-            }
+            },
+            "default": []
           }
         },
         "required": ["track", "item", "take", "file", "seconds", "lost_frames", "takes", "stacked"],
@@ -1628,7 +1633,8 @@ Kind: `action`. Exposure: `mcp-tool`.
               },
               "required": ["code", "message", "path", "hint", "track", "file"],
               "additionalProperties": false
-            }
+            },
+            "default": []
           }
         },
         "required": ["track", "item", "take", "file", "seconds", "lost_frames", "takes", "stacked"],

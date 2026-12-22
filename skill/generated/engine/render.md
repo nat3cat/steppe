@@ -108,7 +108,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 | `start_beat` | number |  | 0.0..1e+09 |  |  |
 | `end_beat` | number |  | ..1e+09 |  |  |
 | `tail_s` | number |  | 0.0..600.0 |  | Seconds rendered past the end |
-| `pattern` | string or object |  |  |  | File name pattern (session-model §7.3; may contain / for subfolders), for every source or as {mix, stems, regions} |
+| `pattern` | string or object |  |  |  | File name pattern, as {project}/{track|lower}-{region_number:02}; one for every source, or {mix, stems, regions} |
 | `pattern.mix` | string |  |  |  |  |
 | `pattern.stems` | string |  |  |  |  |
 | `pattern.regions` | string |  |  |  |  |
@@ -283,7 +283,7 @@ Kind: `action`. Exposure: `mcp-tool`.
 | `start_beat` | number |  | 0.0..1e+09 |  |  |
 | `end_beat` | number |  | ..1e+09 |  |  |
 | `tail_s` | number |  | 0.0..600.0 |  | Seconds rendered past the end |
-| `pattern` | string or object |  |  |  | File name pattern (session-model §7.3; may contain / for subfolders), for every source or as {mix, stems, regions} |
+| `pattern` | string or object |  |  |  | File name pattern, as {project}/{track|lower}-{region_number:02}; one for every source, or {mix, stems, regions} |
 | `pattern.mix` | string |  |  |  |  |
 | `pattern.stems` | string |  |  |  |  |
 | `pattern.regions` | string |  |  |  |  |
@@ -612,14 +612,14 @@ Kind: `action`. Exposure: `mcp-exec`.
 | --- | --- | --- | --- | --- | --- |
 | `name` | string |  |  |  | A preset name (render.preset.list) |
 | `default` | boolean |  |  | false |  |
-| `settings` | object |  |  |  | Render settings (session-model §1.10); every member optional |
+| `settings` | object |  |  |  | Render settings; every member optional |
 | `settings.source` | string |  |  |  | The dialog's source; render.mix always renders the mix One of: mix, stems, regions. |
 | `settings.masters` | array |  |  |  | The mix: the masters to render, a file each (default: tr_0) |
 | `settings.bounds` | string |  |  |  | project (default), loop or custom (start_beat, end_beat) One of: project, loop, custom. |
 | `settings.start_beat` | number |  | 0.0..1e+09 |  |  |
 | `settings.end_beat` | number |  | ..1e+09 |  |  |
 | `settings.tail_s` | number |  | 0.0..600.0 |  | Seconds rendered past the end |
-| `settings.pattern` | string or object |  |  |  | File name pattern (session-model §7.3; may contain / for subfolders), for every source or as {mix, stems, regions} |
+| `settings.pattern` | string or object |  |  |  | File name pattern, as {project}/{track|lower}-{region_number:02}; one for every source, or {mix, stems, regions} |
 | `settings.sample_rate` | integer |  | 8000.0..384000.0 |  | Default: the project rate |
 | `settings.channels` | integer or string |  |  |  | 1 (mono, (L+R)/2), 2 (stereo) or "track" (stems: mono files for 1-channel tracks) |
 | `settings.outputs` | array |  |  |  | 1-4 encodings of the same audio [[{format: wav, bit_depth: 32}]] |
@@ -1004,7 +1004,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `start_beat` | number |  | 0.0..1e+09 |  |  |
 | `end_beat` | number |  | ..1e+09 |  |  |
 | `tail_s` | number |  | 0.0..600.0 |  | Seconds rendered past the end |
-| `pattern` | string or object |  |  |  | File name pattern (session-model §7.3; may contain / for subfolders), for every source or as {mix, stems, regions} |
+| `pattern` | string or object |  |  |  | File name pattern, as {project}/{track|lower}-{region_number:02}; one for every source, or {mix, stems, regions} |
 | `pattern.mix` | string |  |  |  |  |
 | `pattern.stems` | string |  |  |  |  |
 | `pattern.regions` | string |  |  |  |  |
@@ -1173,7 +1173,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 | `start_beat` | number |  | 0.0..1e+09 |  |  |
 | `end_beat` | number |  | ..1e+09 |  |  |
 | `tail_s` | number |  | 0.0..600.0 |  | Seconds rendered past the end |
-| `pattern` | string or object |  |  |  | File name pattern (session-model §7.3; may contain / for subfolders), for every source or as {mix, stems, regions} |
+| `pattern` | string or object |  |  |  | File name pattern, as {project}/{track|lower}-{region_number:02}; one for every source, or {mix, stems, regions} |
 | `pattern.mix` | string |  |  |  |  |
 | `pattern.stems` | string |  |  |  |  |
 | `pattern.regions` | string |  |  |  |  |
@@ -1299,7 +1299,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `start_beat` | number |  | 0.0..1e+09 |  |  |
 | `end_beat` | number |  | ..1e+09 |  |  |
 | `tail_s` | number |  | 0.0..600.0 |  | Seconds rendered past the end |
-| `pattern` | string or object |  |  |  | File name pattern (session-model §7.3; may contain / for subfolders), for every source or as {mix, stems, regions} |
+| `pattern` | string or object |  |  |  | File name pattern, as {project}/{track|lower}-{region_number:02}; one for every source, or {mix, stems, regions} |
 | `pattern.mix` | string |  |  |  |  |
 | `pattern.stems` | string |  |  |  |  |
 | `pattern.regions` | string |  |  |  |  |

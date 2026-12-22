@@ -198,6 +198,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | --- | --- | --- | --- | --- | --- |
 | `dry_run` | boolean |  |  | true | Check without writing. Set false with expect_hash to copy and relink exactly the approved plan. |
 | `expect_hash` | string |  |  |  | The plan_hash from a successful check of this project. |
+| `job` | boolean |  |  | false | Answer {job} at once and work in the background: job.status has the reply, job.cancel stops it. |
 
 ### Result
 
@@ -661,7 +662,8 @@ Kind: `action`. Exposure: `mcp-exec`.
               },
               "required": ["code", "message", "path", "hint", "track", "file"],
               "additionalProperties": false
-            }
+            },
+            "default": []
           }
         },
         "required": ["track", "item", "take", "file", "seconds", "lost_frames", "takes", "stacked"],
@@ -1080,14 +1082,14 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `pan_law.db` | number or string | dB |  | 0.0 | Quantity strings are range-checked by the server. One of: 0.0, -2.5, -3.0, -4.5, -6.0. |
 | `pan_law.boost` | boolean |  |  | false |  |
 | `history_budget_bytes` | integer |  | 1.0.. |  | Estimated retained history byte budget; default 1 GiB. Leases and branch boundaries may exceed it. |
-| `render` | object |  |  |  | Render settings (session-model §1.10); every member optional |
+| `render` | object |  |  |  | Render settings; every member optional |
 | `render.source` | string |  |  |  | The dialog's source; render.mix always renders the mix One of: mix, stems, regions. |
 | `render.masters` | array |  |  |  | The mix: the masters to render, a file each (default: tr_0) |
 | `render.bounds` | string |  |  |  | project (default), loop or custom (start_beat, end_beat) One of: project, loop, custom. |
 | `render.start_beat` | number |  | 0.0..1e+09 |  |  |
 | `render.end_beat` | number |  | ..1e+09 |  |  |
 | `render.tail_s` | number |  | 0.0..600.0 |  | Seconds rendered past the end |
-| `render.pattern` | string or object |  |  |  | File name pattern (session-model §7.3; may contain / for subfolders), for every source or as {mix, stems, regions} |
+| `render.pattern` | string or object |  |  |  | File name pattern, as {project}/{track|lower}-{region_number:02}; one for every source, or {mix, stems, regions} |
 | `render.sample_rate` | integer |  | 8000.0..384000.0 |  | Default: the project rate |
 | `render.channels` | integer or string |  |  |  | 1 (mono, (L+R)/2), 2 (stereo) or "track" (stems: mono files for 1-channel tracks) |
 | `render.outputs` | array |  |  |  | 1-4 encodings of the same audio [[{format: wav, bit_depth: 32}]] |
