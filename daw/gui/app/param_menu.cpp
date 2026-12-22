@@ -227,6 +227,18 @@ bool laneShown(const model::Session& s, const model::EnvTarget& target) {
     return views::modulationLane(s, target);
 }
 
+Status addEnvelope(UiCommands& commands, const model::EnvTarget& target, json::Value envArgs,
+                   double startValue) {
+    json::Value points = json::Value::array();
+    points.push_back(json::Value::object({{"beat", 0.0}, {"value", startValue}}));
+    envArgs["param"] = target.param;
+    envArgs["points"] = std::move(points);
+    return commands.tryTransact("Show lane", [&]() -> Status {
+        SUPPLE_TRY(commands.tryRun("env.add", std::move(envArgs)));
+        return {};
+    });
+}
+
 Status setLaneShown(UiCommands& commands, const model::EnvTarget& target, bool shown,
                     json::Value envArgs, double startValue) {
     const model::Session& s = commands.app().head();
@@ -245,16 +257,7 @@ Status setLaneShown(UiCommands& commands, const model::EnvTarget& target, bool s
         auto args = json::Value::object({{"modulation", m.id.str()}, {"lane", shown}});
         edits.emplace_back("modulation.set", std::move(args));
     }
-    if (shown && !held) {
-        json::Value args = std::move(envArgs), points = json::Value::array(),
-                    first = json::Value::object();
-        args["param"] = target.param;
-        first["beat"] = 0.0;
-        first["value"] = startValue;
-        points.push_back(std::move(first));
-        args["points"] = std::move(points);
-        edits.emplace_back("env.add", std::move(args));
-    }
+    if (shown && !held) return addEnvelope(commands, target, std::move(envArgs), startValue);
     if (edits.empty()) return {};
     return commands.tryTransact(shown ? "Show lane" : "Hide lane", [&]() -> Status {
         for (auto& [command, args] : edits) SUPPLE_TRY(commands.tryRun(command, std::move(args)));

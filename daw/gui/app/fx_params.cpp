@@ -260,9 +260,9 @@ void ParamPanel::semanticRow(ui::Node& parent, const Param& param) {
     if (!param.writable) return;
     learnButton(row, "fx.param.learn." + key, param);
     if (spec.type != params::Type::Enum) {
-        auto& lane = row.emplace<ui::Button>(
-            "fx.param.automate." + key, "env",
-            [this, key, value = param.value] { showLane(key, true, value); });
+        auto& lane =
+            row.emplace<ui::Button>("fx.param.automate." + key, "env",
+                                    [this, key, value = param.value] { automate(key, value); });
         lane.layout.width = ui::SizeRule::fixed(34);
         lane.symbol(ui::Icon::Automation);
         lane.hint.name = "Show automation lane";
@@ -345,6 +345,16 @@ void ParamPanel::showLane(const std::string& key, bool shown, double value) {
     const auto set =
         setLaneShown(commands_, {fx_, key}, shown, json::Value::object({{"fx", fx_.str()}}), value);
     if (!set) commands_.notices().error(set.error());
+}
+
+void ParamPanel::automate(const std::string& key, double value) {
+    const model::EnvTarget target{fx_, key};
+    if (std::ranges::any_of(app_.head().envelopes,
+                            [&](const auto& e) { return e.value->target == target; }))
+        return showLane(key, true, value);
+    const auto added =
+        addEnvelope(commands_, target, json::Value::object({{"fx", fx_.str()}}), value);
+    if (!added) commands_.notices().error(added.error());
 }
 
 void ParamPanel::openMenu(const Param& param, ui::Point at) {

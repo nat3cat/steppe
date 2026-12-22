@@ -64,6 +64,9 @@ class ParamPanel {
     void setValue(const std::string& key, json::Value value);
     // Shows or hides the parameter's automation lane; a new one is flat at `value`.
     void showLane(const std::string& key, bool shown, double value);
+    // Shows its envelope, adding one flat at `value` when there is none, also
+    // where a modulation route has the lane already.
+    void automate(const std::string& key, double value);
     // A row's right-click menu at `at` (window coordinates).
     void openMenu(const Param& param, ui::Point at);
     // A row's MIDI learn button: the bound control, or "MIDI".

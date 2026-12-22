@@ -922,6 +922,48 @@ TEST_CASE("a plain CLAP plug-in's modulatable parameter is editable in the FX wi
     CHECK(slider->modulation()->high == doctest::Approx(0.25));
 }
 
+TEST_CASE("a parameter's env button adds its envelope, also where a route has the lane") {
+    Fixture f;
+    if (!f.ok) return;
+    const model::Id track = f.addTrack("Bass");
+    if (!f.stockPlugins()) return;
+    const model::Id fx = f.addFx(track, "Hickory");
+    const std::string key = f.modulatableParam(fx);
+    REQUIRE_FALSE(key.empty());
+    REQUIRE(f.run("modulate", f.args({{"target", f.args({{"fx", fx.str()}, {"param", key}})},
+                                      {"source", "lfo"}})));
+    REQUIRE(f.app->head().modulations.size() == 1);
+    REQUIRE(f.app->head().modulations.begin()->value->lane);
+    REQUIRE(f.app->head().envelopes.empty());
+    REQUIRE(f.fx->open(track));
+    f.fx->select(fx);
+    f.fx->showParamsTab();
+    f.frame();
+    const json::Value now =
+        f.call("fx.param.get", f.args({{"fx", fx.str()}, {"param", key}}))["value"];
+    REQUIRE(now.isNumber());
+    auto* env = dynamic_cast<ui::Button*>(f.uiRoot().find("fx.param.automate." + key));
+    REQUIRE(env);
+    env->onClick();
+    f.frame();
+    REQUIRE(f.app->head().envelopes.size() == 1);
+    const model::Id made = f.app->head().envelopes.begin()->id;
+    const model::Envelope& envelope = *f.app->head().envelopes.begin()->value;
+    CHECK(envelope.target == model::EnvTarget{fx, key});
+    CHECK(envelope.visible);
+    REQUIRE(envelope.points.size() == 1);
+    CHECK(envelope.points[0].value == doctest::Approx(now.asDouble()));
+    // Hidden, the button shows the same one again.
+    f.call("env.set", f.args({{"env", made.str()}, {"visible", false}}));
+    f.fx->tick();
+    f.frame();
+    env = dynamic_cast<ui::Button*>(f.uiRoot().find("fx.param.automate." + key));
+    REQUIRE(env);
+    env->onClick();
+    REQUIRE(f.app->head().envelopes.size() == 1);
+    CHECK(f.app->head().envelopes.begin()->value->visible);
+}
+
 TEST_CASE("a parameter reached through its envelope takes Modulate; an idle route says why") {
     // ADR-0096 M4: a plug-in parameter that is automatable but not
     // modulatable (the fixed gain's, as any VST3 one) is marked

@@ -53,6 +53,9 @@ bool laneShown(const model::Session& s, const model::EnvTarget& target);
 // as {"track": "tr_1"} or {"fx": "fx_1"}).
 Status setLaneShown(UiCommands& commands, const model::EnvTarget& target, bool shown,
                     json::Value envArgs, double startValue);
+// Adds that envelope, flat at `startValue`.
+Status addEnvelope(UiCommands& commands, const model::EnvTarget& target, json::Value envArgs,
+                   double startValue);
 
 // "Modulate: <name>…", greyed when not `modulatable`. It opens a menu at
 // `anchor` of the sources `modulate` makes for `target` (its {"track" | "fx" |
