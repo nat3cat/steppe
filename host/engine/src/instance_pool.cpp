@@ -146,10 +146,9 @@ Status applyStoredPatch(InstancePool& pool, Id id, host::Instance& in, const mod
 Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
                                           const Session& session) {
     auto& e = instances_[id];
-    // Route E stage 2: the session's object for this FX, if `fx` is it. One
-    // the instance was last configured from (the pool keeps it, so its
-    // address is not reused) carries the same patch and state: nothing to
-    // serialize. Any other, or a copy, is compared by its text.
+    // The session's object for this FX, if `fx` is it. One the instance was last configured from
+    // (the pool keeps it, so its address is not reused) carries the same patch and state: nothing
+    // to serialize. Any other, or a copy, is compared by its text.
     const auto* stored = session.fx.entry(id);
     const std::shared_ptr<const model::FxInstance> own =
         stored && stored->value.get() == &fx ? stored->value : nullptr;
@@ -213,19 +212,17 @@ Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
             instances_.erase(id);
             return std::move(made).error();
         }
-        e.instance = std::move(*made);
-        if (mainWake_) e.instance->setMainThreadWake(*mainWake_);
-        e.pluginId = fx.plugin.id;
-        e.isolation = fx.isolation;
-        e.effective = effective;
-        e.fallback = fallback;
-        e.appliedState.clear();
-        e.appliedFx.reset();
-        e.failure.reset();
-        e.clearedAutomation.clear();
-        e.automated.clear();
-        e.latencyHit = false;
-        e.modulationOff.reset();
+        // What the pool knew was the old instance's, except the parameter slots
+        // that plans keep (modulatedParams).
+        Entry fresh;
+        fresh.instance = std::move(*made);
+        if (mainWake_) fresh.instance->setMainThreadWake(*mainWake_);
+        fresh.pluginId = fx.plugin.id;
+        fresh.isolation = fx.isolation;
+        fresh.effective = effective;
+        fresh.fallback = fallback;
+        fresh.modulated = std::move(e.modulated);
+        e = std::move(fresh);
         if (auto state = inactiveState(id, fx)) {
             auto restored = e.instance->loadState(state->data);
             if (!restored) {
@@ -439,7 +436,7 @@ host::Instance::Notifications InstancePool::service(Id id) {
         entry.activated = true;
         const std::uint32_t latency = entry.instance->latency();
         notes.latencyChanged |= latency != entry.rawLatency;
-        // A modulated parameter may be what moved it (ADR-0096, M-d).
+        // A modulated parameter may be what moved it (ADR-0096).
         if (latency != entry.rawLatency && entry.modulatedNow) entry.latencyHit = true;
         entry.rawLatency = latency;
     }

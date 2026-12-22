@@ -60,9 +60,32 @@ TEST_CASE("undo to an FX without saved settings restores its factory state") {
     }
 }
 
+TEST_CASE("a plug-in that takes another's place has a record of its own") {
+    const std::filesystem::path fixture = FIXTURE_CLAP_PATH;
+    const auto plugins = requireValue(host::scan(std::span(&fixture, 1)));
+    InstancePool pool([&](const model::PluginRef& ref) -> Result<host::PluginInfo> {
+        for (const auto& plugin : plugins)
+            if (plugin.id == ref.id) return plugin;
+        return Error("engine.plugin_missing", ref.id);
+    });
+    const auto session = model::Session::create();
+    const model::Id id{model::Kind::Fx, 1};
+    model::FxInstance fx;
+    fx.plugin.id = "com.suppleaudio.test.edge";
+    REQUIRE(requireValue(pool.get(id, fx, session))->activate(48000, 1, 256));
+    pool.service(id);
+    pool.rememberLatency(id, 64);
+    REQUIRE(pool.ranInProcess().size() == 1);
+    // The new one has not run: it settles no crash report and compensates nothing yet.
+    fx.plugin.id = "com.suppleaudio.test.gain";
+    REQUIRE(pool.get(id, fx, session));
+    CHECK(pool.ranInProcess().empty());
+    CHECK(pool.rememberedLatency(id) == 0);
+}
+
 TEST_CASE("an unchanged FX costs the pool no patch serialization") {
-    // Route E stage 2: get() serialized every FX's patch on every compile,
-    // to find out whether it had changed. The model's storage says so.
+    // Whether an FX changed since the last compile is read off the model's
+    // storage, not by serializing its patch.
     const std::filesystem::path fixture = FIXTURE_CLAP_PATH;
     const auto plugins = requireValue(host::scan(std::span(&fixture, 1)));
     InstancePool pool([&](const model::PluginRef& ref) -> Result<host::PluginInfo> {
@@ -107,10 +130,7 @@ TEST_CASE("an unchanged FX costs the pool no patch serialization") {
 }
 
 TEST_CASE("a compile finds the restarting instances in one pass over the pool") {
-    // Route E's compile profile: prepare() asked the pool, for every plan
-    // instance and again for every stage, whether it was restarting, and
-    // each answer scanned every entry: quadratic in the plug-in count (1.5
-    // ms of a 10 ms compile at 192 tracks). One pass per compile now.
+    // Asked once per stage instead, a compile is quadratic in the plug-in count.
     const std::filesystem::path fixture = FIXTURE_CLAP_PATH;
     const auto plugins = requireValue(host::scan(std::span(&fixture, 1)));
     InstancePool pool([&](const model::PluginRef& ref) -> Result<host::PluginInfo> {
@@ -135,7 +155,7 @@ TEST_CASE("a compile finds the restarting instances in one pass over the pool") 
 }
 
 TEST_CASE("an FX the pool remembers is compared by text once it may not describe the instance") {
-    // Route E stage 2 skips the comparison only when the instance was last
+    // The comparison is skipped only when the instance was last
     // configured from this very session object, and nothing changed it since.
     const std::filesystem::path fixture = FIXTURE_CLAP_PATH;
     const auto plugins = requireValue(host::scan(std::span(&fixture, 1)));

@@ -44,7 +44,7 @@ class InstancePool {
     // turn into a pass-through placeholder.
     Result<host::Instance*> get(model::Id id, const model::FxInstance& fx,
                                 const model::Session& session);
-    // Route E stage 3 (ADR-0092): whether a changed patch of `fx` can reach
+    // Whether a changed patch of `fx` can reach
     // its instance without a compile. The instance exists, has not failed
     // and waits on no restart, was made for the same plug-in and isolation,
     // and was configured from a patch, as `fx` is.
@@ -88,7 +88,7 @@ class InstancePool {
     void setStockDir(std::filesystem::path dir);
     // Whether `info` is one of the stock plug-ins (in the stock directory).
     bool isStock(const host::PluginInfo& info) const;
-    // How this run loads named plug-ins (topic 7d). A pool takes its own copy
+    // How this run loads named plug-ins (plugin.override). A pool takes its own copy
     // on the main thread, when it is made; a disabled plug-in is refused by
     // get() with plugin.disabled, a bridged one is made on a dedicated bridge
     // whatever its fx asked, and neither the pool's default nor a stock
@@ -101,7 +101,7 @@ class InstancePool {
     void restartPlugin(std::string_view format, std::string_view id);
     // The plug-ins, one entry each, with an instance in this process that was
     // active at some point and has not failed: a run that ended cleanly with
-    // them loaded normally (topic 7d, E12). `since` is when the first of their
+    // them loaded normally (ADR-0083). `since` is when the first of their
     // instances was seen active (the file system's clock, so that it compares
     // with a crash report's file time): the run says nothing about a report
     // written after it.
@@ -138,7 +138,7 @@ class InstancePool {
     std::uint64_t restartLookups() const { return restartLookups_; }
     std::vector<std::pair<model::Id, Error>> failedErrors() const;
     // The id of the local crash report the death of this instance's bridge may have caused
-    // (ADR-0083, topic 6a), or empty: not isolated, not failed, the bridge did not die of a signal
+    // (ADR-0083), or empty: not isolated, not failed, the bridge did not die of a signal
     // or an exception, or its end has not been observed yet (the next service of the failed
     // instance does). The report may not exist.
     std::string failureIncident(model::Id id) const;
@@ -162,7 +162,7 @@ class InstancePool {
     // for each, so one carried from an earlier plan always fits, and a
     // parameter no longer modulated can still be sent its 0.
     std::vector<std::uint32_t> modulatedParams(model::Id id, std::span<const std::uint32_t> now);
-    // A modulated FX whose latency moved (ADR-0096, amendment M-d): service()
+    // A modulated FX whose latency moved (ADR-0096): service()
     // marks an FX that the last prepared plan modulated (`now` not empty)
     // when its latency changes. A prepare then asks with `routes`, the text
     // of the routes into it: the first ask after the mark keeps that text and
@@ -178,8 +178,8 @@ class InstancePool {
     void acknowledgeOutputState(model::Id id, const std::string& hash);
 
     std::size_t retired() const { return retired_.size(); }
-    // FX patches get() has serialized to compare or apply them (route E
-    // stage 2 counts them).
+    // FX patches get() has serialized to compare or apply them (tests
+    // count them).
     std::size_t patchSerializations() const { return patchSerializations_; }
     std::size_t size() const { return instances_.size(); }
 
