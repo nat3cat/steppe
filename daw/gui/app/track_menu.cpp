@@ -114,7 +114,7 @@ bool TrackMenu::moveTracks(std::vector<model::Id> tracks, model::Id target,
         for (auto id : tracks) {
             const auto* track = s.tracks.find(id);
             if (!track)
-                return Error("gui.track.missing", "The selected track no longer exists.", "/track",
+                return Error("track.unknown", "The selected track no longer exists.", "/track",
                              "Select the tracks again");
             if (track->parent == target) continue;
             if (!newName && track->parentSend.enabled) {

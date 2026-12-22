@@ -61,7 +61,7 @@ void Application::addTrackActions() {
     };
     actions.addUi("ui.track.channels", "Track: channels…", [this, trackFrom]() -> Status {
         const auto id = trackFrom({});
-        if (!id) return Error("gui.track", "select a track first", "/track");
+        if (!id) return Error("action.selection", "select a track first", "/track");
         return shell.openChannelsMenu(*id, {});
     });
     // It colours every selected track.
@@ -69,8 +69,9 @@ void Application::addTrackActions() {
                      [this, trackFrom](const json::Value& v) -> Status {
                          const auto id = trackFrom(v);
                          if (!id)
-                             return Error("gui.track", "no track given and nothing is selected",
-                                          "/track", "select a track first");
+                             return Error("action.selection",
+                                          "no track given and nothing is selected", "/track",
+                                          "select a track first");
                          return shell.openColorMenu(*id, {});
                      });
     actions.addUiFor("ui.fx.add", "FX: add plugin…", "track",
@@ -120,7 +121,7 @@ Status Application::newMidiItem() {
             track = id;
     for (const views::TrackRow& row : arrange().trackLayout().rows())
         if (!track && !row.lane() && row.type == model::StripType::Channel) track = row.track;
-    if (!track) return Error("gui.track", "add a channel first", "/track");
+    if (!track) return Error("action.selection", "add a channel first", "/track");
     double from = playheadBeat();
     std::optional<double> to;
     if (const auto& over = app->loop(); over.enabled && over.end > over.start) {
