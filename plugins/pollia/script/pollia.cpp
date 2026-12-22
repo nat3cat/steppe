@@ -222,10 +222,11 @@ constexpr int kBerryLight = 0x46557A;
 constexpr int kSheenBlue = 0x8FB0C8;  // its structural colour, shifting
 constexpr int kSheenHeather = 0xB59BCB;
 constexpr int kSheenSage = 0x9CC2A8;
-constexpr int kLeft = 0xA3B27C;   // sage: the left side's notches
-constexpr int kRight = 0xB59BCB;  // heather: the right's
-constexpr int kPeak = 0xD97757;   // clay: the peaks feedback raises
-constexpr int kLamp = 0xE8B85C;   // the photocell's lamp
+constexpr int kLeft = 0xA3B27C;     // sage: the left side's notches
+constexpr int kRight = 0xB59BCB;    // heather: the right's
+constexpr int kPeak = 0xD97757;     // clay: the peaks feedback raises
+constexpr int kLamp = 0xE8B85C;     // the photocell's lamp
+constexpr int kLampOff = 0x3E3229;  // ... and unlit, as Theme::raised
 constexpr int kEnvelope = 0xD8B46A;
 
 // A colour between two, t of the way from a to b.
@@ -1505,8 +1506,8 @@ struct Pollia : Effect {
         pill(g, mx + 156, 388, 140, 22, "PHOTOCELL", cell, kLamp, hovered(mx + 156, 388, 140, 22));
         // The lamp, glowing with the cell's light.
         const double glow = cell ? cellShown.get() : 0.0;
-        g.radialGradient(mx + 172, 399, 1, 9, blend(Theme::raised, 0xFFE7B0, glow),
-                         blend(Theme::raised, kLamp, glow * 0.7));
+        g.radialGradient(mx + 172, 399, 1, 9, blend(kLampOff, 0xFFE7B0, glow),
+                         blend(kLampOff, kLamp, glow * 0.7));
         g.fillCircle(mx + 172, 399, 6);
     }
 
