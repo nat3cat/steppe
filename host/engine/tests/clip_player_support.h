@@ -30,7 +30,7 @@ namespace supple::engine {
 // test_launch_access.cpp (EngineTestAccess): runs `hook` in launch() between
 // publishing a launch and deciding it.
 void launchCommitHookForTests(Engine& e, void (*hook)(void*), void* context);
-// The slots the executors still act on (Engine::launchesQueued_).
+// The slots the executors still act on (LaunchQueue::queued).
 std::uint32_t launchesQueuedForTests(const Engine& e);
 // The next `attempts` prepareRatePlan attempts count as late; see
 // EngineTestAccess::lateAttempts.

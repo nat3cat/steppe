@@ -1552,7 +1552,7 @@ TEST_CASE("master playrate scalar control: a knob glides through and away from 1
 TEST_CASE("master playrate scalar control: a plan compiled while a knob glides to 1.0") {
     // Keeping the pitch at 0.94, a knob back to 1.0 glides on the stretch
     // converters, and an edit compiled meanwhile at 1.0, which at rest reads
-    // tape, keeps them (Engine::loadNow): it is published at once, not
+    // tape, keeps them (Engine::Impl::loadNow): it is published at once, not
     // deferred until the glide rests, and the glide plays on them, once. The
     // knob moved on at once, past 1.0, is a live edit on the same converters:
     // no second compile, no recovery seek. (Tape once took over only at rest,
@@ -1637,7 +1637,7 @@ TEST_CASE("master playrate scalar control: a plan compiled while a knob glides t
                 const auto toTape = preparedSwitchForTests(engine);
                 CHECK(toTape != INT64_MIN);  // a switch of converters prepared
                 // Before that switch plays, the knob moves on: the pending tape
-                // plan refuses the live edit (Engine::applyScalarRate), and the
+                // plan refuses the live edit (Engine::Impl::applyScalarRate), and the
                 // move compiles stretch at once or once the switch is safe.
                 knob(1.04);
                 for (int i = 0; i < 64 && engine.planGeneration() == tape; ++i) run(1);

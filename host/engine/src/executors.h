@@ -27,7 +27,7 @@ constexpr NodeClass nodeClass(Executor e) noexcept {
 constexpr bool inClass(NodeClass c, bool live) noexcept {
     return c == NodeClass::All || live == (c == NodeClass::Live);
 }
-// Executors as bits of a launch slot (Engine::LaunchSlot::done, required,
+// Executors as bits of a launch slot (LaunchSlot::done, required,
 // left): bit 0 the renderer, bit 1 the device callback's live side; the
 // in-callback executor is both.
 struct ExecutorMask {

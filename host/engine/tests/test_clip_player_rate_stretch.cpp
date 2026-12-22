@@ -20,7 +20,7 @@ using namespace clip_player_test;
 
 TEST_CASE("launched audio under a pitch-keeping playrate plays as the offline replay" *
           doctest::description("rt")) {
-    // TwoTracks' scene on bar 2 (tr_2's audio clip cl_2), then tr_1 back to
+    // twoTracks' scene on bar 2 (tr_2's audio clip cl_2), then tr_1 back to
     // the arrangement and tr_2 switched to another audio clip (cl_3) on bar
     // 3, and tr_2 stopped on bar 4, under a pitch-keeping 0.75 and envelope.
     // Each launched clip's stretch converter warms up from the quantum its

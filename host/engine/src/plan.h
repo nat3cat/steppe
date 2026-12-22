@@ -327,7 +327,7 @@ struct Node {
     // Callback-only, written when the callback skips this plan (an old-epoch
     // rate handoff): the node is live here or in a handoff skipped before
     // it since the callback's last adoption, so its class move was acked at
-    // that skip (Engine::ackSkipped).
+    // that skip (LaunchQueue::ackSkipped).
     bool skipLive = false;
     std::int64_t launchFadeFrames = 0;
     const float* arrangementGain = nullptr;
@@ -622,7 +622,7 @@ struct Plan {
     // Armed channels with input FX: what the recorder takes instead of the
     // raw device input (filled by prepare(), pointing into the nodes).
     std::vector<ProcessedInput> processedInputs;
-    // Realtime error counter (Engine::shared_.counters.processErrors_; null
+    // Realtime error counter (processErrors_; null
     // offline): one per quarantine or continuous run of invalid input to a stage.
     std::atomic<std::uint64_t>* processErrors = nullptr;
 };

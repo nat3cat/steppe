@@ -296,9 +296,9 @@ Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
     p.rateControlsChanged = changed;
     const auto ahead = std::max(p.rateSourceAhead, previous ? previous->rateSourceAhead : 0);
     // Keeping the pitch, a plan compiled at 1.0 reads tape only where the
-    // rate rests there (leaving 1.0 prepares stretch: Engine::applyScalarRate);
+    // rate rests there (leaving 1.0 prepares stretch: Engine::Impl::applyScalarRate);
     // a knob's glide to 1.0 still under way keeps the stretch converters
-    // (Engine::loadNow), so tape takes over at once, as any switch does.
+    // (Engine::Impl::loadNow), so tape takes over at once, as any switch does.
     p.rateSwitchDevice = changed ? quantumAt(p, device + ahead + 63) : previous->rateSwitchDevice;
     // An unchanged trajectory keeps its switch (none after a seek). The
     // previous trajectory is read until this plan's latest source has played
@@ -342,7 +342,7 @@ Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
         for (const auto& edit : previous->scalarHistory)
             if (edit.device > device) p.scalarHistory.push_back(edit);
     // Leaving 1.0 for a scalar rate in the same mode, from the unity bypass or a
-    // preserve-pitch plan compiled at 1.0 (Engine::loadScalarRate), is a knob
+    // preserve-pitch plan compiled at 1.0 (Engine::Impl::applyScalarRate), is a knob
     // move: glide as live knob moves do, not in 10 ms. The rate holds 1.0
     // through the converter crossfade, so both sources agree while both play.
     const bool knob = previous && p.timelines[0]->points().empty() && old.points().empty() &&

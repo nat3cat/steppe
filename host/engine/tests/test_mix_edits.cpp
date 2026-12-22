@@ -1933,7 +1933,7 @@ TEST_CASE("mix banks: lane hold and latch carry across same-plan and recompiled 
     d::syncMix(liveHeld, NodeClass::Live);
     checkLane(laneOf(liveHeld), true, true, 0u);
 
-    // Release -> hold coalesced before any publication (Engine::releasedHolds):
+    // Release -> hold coalesced before any publication:
     // the next publication counts one release, the one after none.
     d::Plan u = buildPlan(s);
     d::seedMix(u, nullptr, s, holds);

@@ -355,7 +355,7 @@ EngineApp::LaunchRefusals EngineApp::launchRefusals() const {
         if (!engine()) return;  // launch.scene: engine.stopped
         // launch.scene's selection for every scene at once, the one the
         // per-scene answer and the press take; each request's refusal is the
-        // clip's above (Engine::launchRefused does not read the scene).
+        // clip's above (Engine::launchRefusal does not read the scene).
         const auto selections = sceneLaunches(s, engine()->clipsSkipped());
         for (const auto& e : s.scenes) {
             const auto selection = selections.find(e.id);

@@ -142,7 +142,7 @@ TEST_CASE("a launch switching just before a change of preserve pitch" *
 TEST_CASE("turning preserve pitch on just after a launch in a later loop cycle" *
           doctest::description("rt")) {
     // The new stretched reading of a clip a tape reader played takes the loop
-    // cycle of its switch, recorded at the switch (launchSwitchCycle), not
+    // cycle of its switch, recorded at the switch, not
     // the tape reader's (which keeps none). With a transport loop over song
     // 0-4 s (256000 frames at 0.75), cl_2 launched for bar 2 of the first or
     // the second cycle, and preserve pitch turned on so that S lands one

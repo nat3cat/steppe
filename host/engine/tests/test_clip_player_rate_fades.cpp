@@ -12,7 +12,7 @@ using namespace clip_player_test;
 
 TEST_CASE("a capture of clips with fades under a playrate commits as heard" *
           doctest::description("rt")) {
-    // FadingPerformance under a constant 0.75 and under the envelope (tape),
+    // fadingPerformance under a constant 0.75 and under the envelope (tape),
     // which is constant (0.6) from song 192000: cl_1's fades apply on the
     // converter's output at each frame's song position, as an item's do, so
     // the commit is exact away from the crossfades, its stand-in included,

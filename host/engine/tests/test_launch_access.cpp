@@ -15,7 +15,7 @@ namespace supple::engine {
 void launchCommitHookForTests(Engine& e, void (*hook)(void*), void* context) {
     EngineTestAccess::beforeLaunchCommit(e, hook, context);
 }
-// The slots the executors still act on (Engine::launchesQueued_).
+// The slots the executors still act on (LaunchQueue::queued).
 std::uint32_t launchesQueuedForTests(const Engine& e) {
     return EngineTestAccess::launchesQueued(e);
 }

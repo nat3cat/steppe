@@ -962,7 +962,7 @@ ExecutorChanges changedExecutors(const Plan& p, const model::Session& s) {
     }
     // An edge's owner is its source, or a key route's destination as in
     // syncMix. No value edit reaches a key route today: its mute compiles
-    // (mixOnly) and it carries no VCAs, since it takes its source's output
+    // (classify) and it carries no VCAs, since it takes its source's output
     // (a test pins both). A rack send's VCAs are its home's, read by the rack.
     for (std::size_t i = 0; i < p.edges.size(); ++i) {
         const Edge& e = p.edges[i];

@@ -452,7 +452,7 @@ TEST_CASE("threaded device: a renderer that really falls behind plays silence, n
 // Play start (ADR-0107 §Findings): both executors start every node outside
 // the live region afresh, as an offline render from the play position does,
 // and let the live region (monitored strips) play on. Both run one start
-// (Engine::transition): the non-live nodes re-located (locateClass), which
+// (Engine::Impl::transition): the non-live nodes re-located (locateClass), which
 // clears their voices and held notes, and what the executor owns on them
 // reset (resetOwned): every running plug-in on a non-live node for the
 // in-callback executor, every plug-in it owns for the renderer, which owns
@@ -461,8 +461,8 @@ TEST_CASE("threaded device: a renderer that really falls behind plays silence, n
 //
 // A pause is a new epoch, and the transport stops: every executor resets
 // every plug-in it owns, live ones included, once: the epoch leave
-// (Engine::leaveEpoch, or the live region's relocation in liveRender) resets
-// it, and the stop (Engine::transition) skips its own reset when the same
+// (Engine::Impl::leaveEpoch, or the live region's relocation in liveRender) resets
+// it, and the stop (Engine::Impl::transition) skips its own reset when the same
 // pass relocated.
 TEST_CASE("threaded device: a play start resets each non-live plug-in once, a live one not at all" *
           doctest::description("rt")) {

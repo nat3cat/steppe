@@ -149,7 +149,7 @@ TEST_CASE("in-callback, a pause resets each plug-in once" * doctest::description
     }
 }
 
-// Engine::resetOwned on the device callback: past a few instances the
+// Engine::Impl::resetOwned on the device callback: past a few instances the
 // in-process resets are a job on the live pool, over the graph the
 // executor's blocks run on (the in-callback executor's whole plan, the live
 // region's), and bridged ones follow on the callback. With helpers or

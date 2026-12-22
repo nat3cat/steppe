@@ -501,7 +501,7 @@ void solveLatencies(Plan& p) {
     for (std::size_t a : anchors)
         p.outputLatency = std::max(p.outputLatency, p.nodes[a].latIn + p.nodes[a].latChain);
     for (std::size_t a : anchors) p.nodes[a].timelineShift = p.outputLatency - p.nodes[a].latChain;
-    // ADR-0051: S = outputLatency - downstreamLatency. Schedule every source
+    // ADR-0051: S = outputLatency - the latency downstream. Schedule every source
     // as late as its downstream paths permit, leaving padding only at splits.
     // Classification/monitoring never enters this solve. The main master is
     // the same anchor in offline and realtime plans (also for selected taps).
@@ -1114,7 +1114,7 @@ Status prepareRate(Plan& p) {
         points.push_back({double(pt.sample), pt.value, pt.shape, pt.tension});
     // Timeline items read through stretch converters (the pitch preserved),
     // as launched audio does: Plan::rateStretch, which a plan compiled at 1.0
-    // keeps from a glide still under way (Engine::loadNow).
+    // keeps from a glide still under way (Engine::Impl::loadNow).
     const bool preserve = p.rateStretch;
     p.rateDeviceMargin = p.outputLatency + p.rateBackendLatency;
     for (const auto& node : p.nodes) {

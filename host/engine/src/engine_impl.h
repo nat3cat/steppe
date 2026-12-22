@@ -67,7 +67,7 @@ class DeviceSmoother;
 
 // ADR-0107: Engine checks, in Debug builds without RealtimeSanitizer, that
 // each group of its state is touched only by the thread that owns it
-// (Engine::checkOwner). Release and rtsan builds compile the checks out.
+// (checkOwner). Release and rtsan builds compile the checks out.
 #if !defined(NDEBUG) && !defined(SUPPLE_RTSAN_ENABLED)
 #define SUPPLE_ENGINE_OWNER_CHECKS 1
 #else
@@ -664,10 +664,10 @@ struct Engine::Impl {
         // callback and the main thread read them and wake it (rendererEvent_,
         // rendererWakeAt_). The main thread sets the horizon (primeAhead_) and
         // the test holds.
-        // holding so (awaitRendered: as full)
         struct Rendered {
+            // The renderer holds for a launch (awaitRendered: as full).
             std::atomic<bool> rendererLaunchHeld_{false};
-            // The callback's newest epoch entry (heardEndsEntered_) as the
+            // The callback's newest epoch entry (LaunchQueue::entered) as the
             // renderer decided that hold: an entry since records the end the
             // hold waits for, so the hold is no longer known until the
             // renderer looks again.

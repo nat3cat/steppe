@@ -288,7 +288,7 @@ Result<LaunchPlaced> LaunchPlacer::placeOnRate(const Plan& plan, std::uint64_t e
     Boundary next;
     if (quantize == model::LaunchQuantize::None) {
         // The next whole song sample, at or after the floor, so that the
-        // render's first-frame rule (offline.cpp placeLaunches) switches on the
+        // render's first-frame rule (OfflineRender::switches) switches on the
         // same stream frame; at most 1/rate device frames after the floor.
         next.sample = static_cast<std::int64_t>(std::ceil(songFloor));
         next.distance = double(next.sample) - songFloor;

@@ -69,7 +69,7 @@ int differing(const PlayrateTimeline& timeline, const PlayrateTimeline& referenc
     return count;
 }
 
-// Engine::applyScalarRate's queueing, which a test can stall after.
+// Engine::Impl::applyScalarRate's queueing, which a test can stall after.
 void queueScalar(ScalarPublication& publication, const ScalarRateEdit& edit,
                  PlayrateTimeline& renderer, PlayrateTimeline& live) {
     REQUIRE(renderer.scalarEdits.free() > 0);

@@ -16,7 +16,7 @@
 
 namespace supple::engine::detail {
 
-// Live knob moves (Engine::loadScalarRate): the longest linear ramp, and the
+// Live knob moves (Engine::Impl::applyScalarRate): the longest linear ramp, and the
 // low-pass that joins ramps into one smooth glide, in frames at `sampleRate`.
 inline std::uint32_t scalarRampFrames(double sampleRate) {
     return static_cast<std::uint32_t>(std::lround(0.3 * sampleRate));
@@ -231,8 +231,8 @@ class PlayrateTimeline {
     std::atomic<std::int64_t> frontier_{0};
 };
 
-// The rate clock the executors last published (Engine::publishRateClock),
-// read by the control thread (Engine::readRateClock). It crosses threads as
+// The rate clock the executors last published (Engine::Impl::publishRateClock),
+// read by the control thread (Engine::Impl::readRateClock). It crosses threads as
 // 13 64-bit words behind a sequence lock; bit-cast only at those two ends.
 // Generation 0: nothing published yet (all words zero).
 struct PlayedRateClock {

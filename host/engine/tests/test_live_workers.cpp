@@ -938,7 +938,7 @@ TEST_CASE("live pool: a wake left from a wider job does not widen the next") {
 }
 
 namespace {
-// A list that a job's tasks share (drainShared, as Engine::resetOwned's
+// A list that a job's tasks share (drainShared, as Engine::Impl::resetOwned's
 // resets): each item records how often and by which thread it was taken.
 // With `split`, an item waits until the caller and a helper have each taken
 // one, so both take part however the threads are scheduled.

@@ -27,7 +27,7 @@ void publishMix(Plan& p, const model::Session& s, std::span<const model::EnvTarg
 // change a mute, solo, route mute, wet or bypass that the callback reads, and
 // one that the renderer reads. The callback takes values at its next block
 // and the renderer at its own position, up to the render-ahead later in the
-// stream, so an edit that changes both compiles (Engine::loadMixValues): in
+// stream, so an edit that changes both compiles (Engine::Impl::tryLiveEdit): in
 // between the output would be neither session's. Compared with the values
 // the slots hold, which only the main thread writes. Both false outside a
 // split plan.

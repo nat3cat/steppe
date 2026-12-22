@@ -56,7 +56,7 @@ class LiveDemand {
     void clearWindow() SUPPLE_RT { seen_ = high_ = busy_ = late_ = 0; }
 };
 
-// A job whose tasks share one list (Engine::resetOwned): each task a thread
+// A job whose tasks share one list (Engine::Impl::resetOwned): each task a thread
 // runs takes the indices of [0, n) left at `next` in turn, so each goes to
 // one thread, and the first task run takes all that are left. Once none is
 // left, a task only reads `next`. Relaxed: run() orders the job's work.

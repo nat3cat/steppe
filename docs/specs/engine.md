@@ -49,7 +49,7 @@ The model thread (or a worker it delegates to) compiles a version into a
 a complete new plan from the session while carrying instances, recycled rings,
 recycled buffers and runtime state across the swap (§1.6). Metadata-only edits,
 mix-value edits, patch-only FX edits and scalar playrate edits flow through one
-conservative live-edit classifier (`Engine::tryLiveEdit` in `mix_runtime.cpp`,
+conservative live-edit classifier (`Engine::Impl::tryLiveEdit` in `mix_runtime.cpp`,
 ADR-0046, ADR-0060, ADR-0092, ADR-0093, ADR-0110) that keeps the running plan
 whenever no graph or timing rebuild is needed.
 
@@ -904,13 +904,13 @@ the same.*
   (`Node::launchReturned`); the executor that adopts the plan (the
   in-callback cycle after its `carryMix`, the renderer before the
   callback can see the plan, the callback in its live region's
-  adoption, each in `Engine::adopt`'s acknowledgements) pushes one
+  adoption, each in `Engine::Impl::adopt`'s acknowledgements) pushes one
   `LaunchAck` per marked node to its own ack ring, with `returned`, the plan's
   generation and its adoption stream frame on the node's timeline (the
   stream less the node's `timelineShift`, where a launch's target is
   placed: a latency-delayed node switches its input that much behind
   the stream; round 176 F2), and clears the mark. The main thread logs
-  it as an arrangement launch (`Engine::logReturn`) at that frame, the
+  it as an arrangement launch (`LaunchControl::logReturn`) at that frame, the
   frame it was heard from, so a replay of the whole log equals live bit
   for bit. Its song frame at unity is the epoch's start plus that frame;
   under a master playrate the executor adopts at the plan's `handAt`,
@@ -940,7 +940,7 @@ the same.*
   arrangement and its launched clip stops. The callback acks that as a
   return, once, for a node whose state before was not the arrangement,
   keyed on the node's class in the callback's own previous plan A
-  (`Engine::ackClassMoves` in the live region's adoption, `Engine::adopt`,
+  (`LaunchQueue::ackClassMoves` in the live region's adoption, `Engine::Impl::adopt`,
   before its returns; round 176 F1, round 178 F1 and F2, round 180 F1). A
   node live in A is the callback's own, which the adoption carries on: it
   is a return only when the adopted plan renders it (A's state). A node
@@ -949,7 +949,7 @@ the same.*
   adopted), and a node it
   runs live for the first time since A is a return there, at the skipped
   plan's epoch and hand, whatever the renderer carried, since nobody
-  plays a skipped plan's live region (`Engine::ackSkipped`, which marks
+  plays a skipped plan's live region (`LaunchQueue::ackSkipped`, which marks
   it in `Node::skipLive`, callback-only); else it is a return when the
   adopted plan runs it live without the renderer's carry (the state in
   the last skipped plan, or A's). The last skipped plan (`classBase_`)
@@ -1293,7 +1293,7 @@ the same.*
   goes even before the executor's next cycle has taken the relocation,
   and a launch placed meanwhile (stopped, or at a play start before the
   first cycle) is anchored from there too (the in-callback executor once
-  used where it last was, fault E: `Engine::callbackPosition`; its
+  used where it last was, fault E: `Engine::Impl::callbackPosition`; its
   launch clock's position and its reported position are stored with the
   epoch it takes, so one made during the cycle that takes it begins there
   too, round 216 F-C1). A capture armed while a launched clip's
@@ -1998,8 +1998,8 @@ earlier collection does not imply that collection already freed its old plan.
 
 **Live edits without recompiling (`tryLiveEdit`, `mix_runtime.cpp`, ADR-0046,
 ADR-0060, ADR-0092, ADR-0093, ADR-0095, ADR-0110).** All non-recompiling live
-edit paths share one entry point (`Engine::tryLiveEdit`) and one conservative
-classifier (`classify`). `Engine::loadNow` calls `tryLiveEdit` only when MIDI
+edit paths share one entry point (`Engine::Impl::tryLiveEdit`) and one conservative
+classifier (`classify`). `Engine::Impl::loadNow` calls `tryLiveEdit` only when MIDI
 settings are clean, no released write hold exposes a stale compiled curve, a
 backend, `latest_` session and `latestPlan_` exist, `projectDir` matches the
 running plan, and no rate seek, rate loop change, notification reload or
@@ -2423,7 +2423,7 @@ reported). Automatic enables adaptive live processing, and Limit 1 disables
 helpers on next start.
 
 **Hybrid CPU scheduling (ADR-0120).** After setting live helper priorities and
-before publishing `LiveWorkers` to callbacks, `Engine::publishLiveWorkers`
+before publishing `LiveWorkers` to callbacks, `Engine::Impl::publishLiveWorkers`
 calls `Backend::placeLiveThreads(const LiveThreads&)` on the control thread
 when `hybridScheduling` is enabled and `backend.ownsThread()` is true. GUI
 threads, the anticipative renderer and background pool, offline renders,
@@ -4032,7 +4032,7 @@ instance).
     = 0`) without writing aux outputs.
   - **Immediate executor-owned teardown without plan reload.** At the end of
     each executor pass (after worker tasks return; inside the callback's bridge
-    deadline), `Engine::releaseQuarantined(x)` checks if `processErrors_` moved
+    deadline), `Engine::Impl::releaseQuarantined(x)` checks if `processErrors_` moved
     since `x.errorsSeen_`, calls `stopProcessing()` and `setOwner(nullptr)` on
     each quarantined owned instance, shrinks `x.processing_` in place and wakes
     the main thread; `startFree` never claims a quarantined instance again. On
@@ -5874,7 +5874,7 @@ Two cases prepare a plan instead: leaving the unity bypass (no rate plan yet),
 and leaving 1.0 on a preserve-pitch plan whose sources read as tape
 (`!Plan::rateStretch`). A preserve-pitch plan compiled at exactly 1.0 without
 an active rate envelope or sync sets `rateStretch = false` (exact-unity tape)
-unless `Engine::loadNow` compiles while playing on from a stretched plan at
+unless `Engine::Impl::loadNow` compiles while playing on from a stretched plan at
 `requestedScalar == 1` whose consumed rate clock has not yet proved rest at 1.0
 (matching generation and epoch, `consumed >= rateHandDevice`, `scalar == 1`,
 `target == 1`, `rampAt >= rampFrames`, `waitFrames == 0`, no pending
@@ -5897,7 +5897,7 @@ per-timeline `reserved_[2]` and a 1024-slot `frames_` table). Before advancing
 `[next_, last]`, `PlayrateTimeline::ensure(last)` reserves `last + 1` and then
 snapshots `committed()`, applying only edits covered by that snapshot;
 `reset()`, `seed()`, `adopt()` and `bindScalarPublication()` rebase the
-reservation to `next_`. `Engine::applyScalarRate` checks both queues and
+reservation to `next_`. `Engine::Impl::applyScalarRate` checks both queues and
 `scalarHistory` for room, proposes `max(device, publication.latest)`, opens the
 slot (`kUnresolved`), pushes to both queues, commits, and resolves the
 placement; the first resolver (control or either timeline) settles the slot

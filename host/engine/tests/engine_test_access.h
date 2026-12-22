@@ -413,7 +413,7 @@ struct EngineTestAccess {
     static std::uint64_t launchAgainOutlasted(const Engine& e) {
         return e.impl_->shared_.launch.faults.againOutlasted.load();
     }
-    // By cause: given up, passed, no frame (Engine::Impl::kLater*).
+    // By cause: given up, passed, no frame (LaunchControl::Later).
     static std::array<std::uint64_t, 3> launchPlacedLater(const Engine& e) {
         return e.impl_->launcher_.placedLater();
     }
