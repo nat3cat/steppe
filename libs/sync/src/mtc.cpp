@@ -124,14 +124,6 @@ void MtcGenerator::run(double from, double to, const PositionMap& seconds,
     }
 }
 
-std::size_t MtcGenerator::maxEventsPerBlock(double frames, double sampleRate, FrameRate rate,
-                                            double maxSpeed) SUPPLE_RT {
-    if (!(sampleRate > 0.0)) return 2;
-    const double quarters =
-        std::max(frames, 0.0) / sampleRate * std::max(maxSpeed, 0.0) * rateInfo(rate).fps() * 4.0;
-    return static_cast<std::size_t>(std::ceil(quarters)) + 2;
-}
-
 // --- Receiver ---------------------------------------------------------------
 
 void MtcReceiver::reset() SUPPLE_RT { *this = MtcReceiver(config_); }

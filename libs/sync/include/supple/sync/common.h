@@ -30,8 +30,7 @@ struct MidiEvent {
 };
 
 // A bounded event list over storage the caller owns (no allocation). When
-// full, further pushes fail and overflowed() turns true; size the storage for
-// the worst block (see the generators' maxEventsPerBlock()).
+// full, further pushes fail and overflowed() turns true.
 class EventBuffer {
   public:
     explicit EventBuffer(std::span<MidiEvent> storage) : storage_(storage) {}

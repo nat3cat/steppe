@@ -43,7 +43,4 @@ Result<std::vector<std::uint8_t>> encodeVorbis(const audio::AudioData& data,
                                                const VorbisOptions& options = {});
 Result<audio::AudioData> decodeVorbis(std::span<const std::uint8_t> bytes);
 
-// The LAME version string ("3.100"), for reports.
-std::string lameVersion();
-
 }  // namespace supple::codecs

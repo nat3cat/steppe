@@ -73,8 +73,6 @@ void setText(lame_global_flags* gf, const char* id, const std::string& value) {
 }
 }  // namespace
 
-std::string lameVersion() { return get_lame_version(); }
-
 Result<std::vector<std::uint8_t>> encodeMp3(const audio::AudioData& data,
                                             const Mp3Options& options) {
     const std::size_t channels = data.channelCount();

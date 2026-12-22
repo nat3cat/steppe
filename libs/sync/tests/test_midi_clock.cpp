@@ -218,7 +218,6 @@ TEST_CASE("midi clock: a full buffer defers the rest") {
     // The deferred clocks come first, at the block start.
     CHECK(b.size() == 10);
     CHECK(b.events()[0].frame == 48000.0);
-    CHECK(ClockGenerator::maxEventsPerBlock(48000.0, beatsPerFrame(120.0)) >= 49 + 3);
 }
 
 TEST_CASE("midi clock: the receiver follows the generator through jitter") {

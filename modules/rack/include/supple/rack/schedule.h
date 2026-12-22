@@ -130,7 +130,6 @@ class Schedule {
         std::vector<int> lastChannels;             // zeroed last block
         std::vector<std::pair<int, ParamCurve*>> automation;
         std::vector<char> passed;  // bypass: inputs already passed through
-        int width = 1;
     };
     void beginBlock(ModulePlan& m, std::int64_t grid, int frames, bool sampleAutomation) SUPPLE_RT;
     void run(ModulePlan& m, int f0, int n, const HostContext& ctx) SUPPLE_RT;

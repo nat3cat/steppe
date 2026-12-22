@@ -39,7 +39,6 @@ struct HostContext {
     std::int64_t position = 0;    // its first frame's timeline position
     script::Transport transport;  // at its start
     script::Transport grid;       // at its grid interval's start, with offset into it
-    int channels = 1;             // the module's (its widest input or cable)
 };
 
 // A module the host implements in C++ (Out, In, Notes, Transport, Plugin):
@@ -85,7 +84,6 @@ class Instance {
     Instance& operator=(const Instance&) = delete;
 
     const ModuleType& type() const { return *type_; }
-    const std::shared_ptr<const ModuleType>& typePtr() const { return type_; }
     HostModule* host() const { return host_.get(); }
     const Setup& setup() const { return setup_; }
 

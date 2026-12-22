@@ -84,12 +84,6 @@ void ClockGenerator::run(double from, double to, const PositionMap& beats,
     }
 }
 
-std::size_t ClockGenerator::maxEventsPerBlock(double frames, double maxBeatsPerFrame) SUPPLE_RT {
-    const double clocks =
-        std::ceil(std::max(frames, 0.0) * std::max(maxBeatsPerFrame, 0.0) * kClocksPerBeat);
-    return static_cast<std::size_t>(clocks) + 1 + 4;
-}
-
 // --- Receiver ---------------------------------------------------------------
 
 void ClockReceiver::reset() SUPPLE_RT { *this = ClockReceiver(config_); }

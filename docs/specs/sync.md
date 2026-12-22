@@ -6,8 +6,7 @@ headers under `supple/sync/`. GPL-3.0-or-later and DAW-only: it links
 libltc (LGPL-3.0-or-later), so plug-ins, modules and the MIT libraries never
 link it.
 
-Status: the library is complete and tested; nothing in the engine calls it
-yet.
+The engine drives it from `SyncRuntime` (engine.md, External sync).
 
 ## 1. Shared pieces (`common.h`, `dll.h`)
 
@@ -22,8 +21,8 @@ non-decreasing frame order; at one frame they keep their order (Stop, SPP,
 Continue, Clock).
 
 **`EventBuffer`** wraps caller-owned `std::span<MidiEvent>` storage; `push`
-fails and sets `overflowed()` when full. No allocation. Size it with the
-generators' `maxEventsPerBlock()`.
+fails and sets `overflowed()` when full. No allocation. The engine gives it
+2048 events a cycle.
 
 **`PositionMap`**: the engine's map from device frames to transport
 position over one segment of continuous motion: beats for MIDI clock,
@@ -74,10 +73,8 @@ run of events.
   1e-6-frame tolerance keeps exact frame starts on their frame).
 - Text: `format()` writes `HH:MM:SS:FF`, `;` before the frames for
   drop-frame. `parse()` accepts `:`, `;`, `.` or `,`, two-digit fields,
-  and `MM:SS:FF` or `SS:FF`; it validates for the rate. Errors
-  `sync.timecode` and `sync.rate` carry a hint (the frame range, the drop
-  rule, the rate names). `parseRate()` also accepts `29.97 DF`, `30df`,
-  `29.97ndf`, `25fps` and the like.
+  and `MM:SS:FF` or `SS:FF`; it validates for the rate. Its error,
+  `sync.timecode`, carries a hint (the frame range, the drop rule).
 
 ## 3. MIDI clock (`midi_clock.h`)
 
@@ -99,8 +96,6 @@ position (F2 lsb msb, in 16ths); each further clock adds 1/24 beat.
   the block size does not change the frames beyond the inverse's
   precision. A full buffer defers the rest to the next call's `from`.
 - SPP past 16383 sixteenths clamps; clocks still count from the true 16th.
-- `maxEventsPerBlock(frames, maxBeatsPerFrame)`: the clocks at the highest
-  speed plus Stop, SPP and Continue.
 - The engine splits a block at a loop wrap: `run(from, wrap, mapA)`,
   `locate(wrap, mapB)`, `run(wrap, to, mapB)`.
 
@@ -149,7 +144,6 @@ code << 5 | hours.
   nothing.
 - `run(from, to, seconds, out)`: piece p of the sequence naming even frame
   F at timeline position F + p/4 frames, at its exact device frame.
-- `maxEventsPerBlock(frames, sampleRate, rate, maxSpeed)`.
 
 ### 4.2 `MtcReceiver`
 

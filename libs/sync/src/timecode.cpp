@@ -19,29 +19,6 @@ std::int64_t wrap(std::int64_t frames, std::int64_t day) SUPPLE_RT {
     return r < 0 ? r + day : r;
 }
 
-struct NamedRate {
-    std::string_view name;
-    FrameRate rate;
-};
-
-// The first spelling of each rate is its rateName().
-constexpr std::array<NamedRate, 14> kRateNames{{
-    {"23.976", FrameRate::Fps23976},
-    {"24", FrameRate::Fps24},
-    {"25", FrameRate::Fps25},
-    {"29.97df", FrameRate::Fps2997Drop},
-    {"29.97", FrameRate::Fps2997},
-    {"30", FrameRate::Fps30},
-    {"23.98", FrameRate::Fps23976},
-    {"29.97drop", FrameRate::Fps2997Drop},
-    {"2997df", FrameRate::Fps2997Drop},
-    {"30df", FrameRate::Fps2997Drop},
-    {"29.97ndf", FrameRate::Fps2997},
-    {"2997", FrameRate::Fps2997},
-    {"29.97nd", FrameRate::Fps2997},
-    {"2997ndf", FrameRate::Fps2997},
-}};
-
 void appendTwo(std::string& out, int value) {
     value = std::clamp(value, 0, 99);
     out.push_back(static_cast<char>('0' + value / 10));
@@ -69,22 +46,21 @@ RateInfo rateInfo(FrameRate rate) SUPPLE_RT {
 }
 
 std::string_view rateName(FrameRate rate) SUPPLE_RT {
-    for (const NamedRate& n : kRateNames)
-        if (n.rate == rate) return n.name;
-    return "25";
-}
-
-Result<FrameRate> parseRate(std::string_view text) {
-    std::string lower;
-    for (char c : text) {
-        if (c == ' ' || c == '_' || c == '-') continue;
-        lower.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c);
+    switch (rate) {
+        case FrameRate::Fps23976:
+            return "23.976";
+        case FrameRate::Fps24:
+            return "24";
+        case FrameRate::Fps25:
+            return "25";
+        case FrameRate::Fps2997Drop:
+            return "29.97df";
+        case FrameRate::Fps2997:
+            return "29.97";
+        case FrameRate::Fps30:
+            return "30";
     }
-    if (lower.size() > 3 && lower.substr(lower.size() - 3) == "fps") lower.resize(lower.size() - 3);
-    for (const NamedRate& n : kRateNames)
-        if (lower == n.name) return n.rate;
-    return Error("sync.rate", "Unknown timecode frame rate \"" + std::string(text) + "\".", {},
-                 "Use one of 23.976, 24, 25, 29.97df, 29.97 or 30.");
+    return "25";
 }
 
 std::int64_t framesPerDay(FrameRate rate) SUPPLE_RT {

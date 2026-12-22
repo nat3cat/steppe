@@ -26,7 +26,6 @@ inline constexpr std::string_view kIn = "com.suppleaudio.rack.in";
 inline constexpr std::string_view kNotes = "com.suppleaudio.rack.notes";
 inline constexpr std::string_view kNotesOut = "com.suppleaudio.rack.notes-out";
 inline constexpr std::string_view kTransport = "com.suppleaudio.rack.transport";
-inline constexpr std::string_view kPlugin = "com.suppleaudio.rack.plugin";
 inline constexpr std::string_view kModOut = "com.suppleaudio.rack.mod-out";
 inline constexpr int kModOutInputs = 16;
 

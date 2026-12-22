@@ -42,9 +42,6 @@ RateInfo rateInfo(FrameRate rate) SUPPLE_RT;
 // "23.976", "24", "25", "29.97df", "29.97", "30": the GUI's and the
 // commands' names.
 std::string_view rateName(FrameRate rate) SUPPLE_RT;
-// Accepts rateName() spellings plus "29.97ndf", "2997df", "30df" (as
-// 29.97df) and similar. Error code "sync.rate".
-Result<FrameRate> parseRate(std::string_view text);
 // Frames in 24 hours: 2073600 at 24 and 23.976, 2160000 at 25, 2589408 at
 // 29.97df, 2592000 at 29.97 and 30.
 std::int64_t framesPerDay(FrameRate rate) SUPPLE_RT;

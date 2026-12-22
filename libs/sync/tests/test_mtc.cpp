@@ -123,7 +123,6 @@ TEST_CASE("mtc: locate sends a full frame and restarts the sequence") {
     const std::size_t stopped = c.buffer.size();
     g.run(20000.0, 30000.0, b, c.buffer);
     CHECK(c.buffer.size() == stopped);
-    CHECK(MtcGenerator::maxEventsPerBlock(48000.0, kRate, FrameRate::Fps30, 1.0) >= 121);
 }
 
 namespace {

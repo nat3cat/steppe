@@ -343,7 +343,6 @@ void Schedule::run(ModulePlan& m, int f0, int n, const HostContext& ctx) SUPPLE_
         c.offset = ctx.offset + f0;
         c.position = ctx.position + f0;
         c.grid.offset = ctx.grid.offset + f0;
-        c.channels = width;
         host->process(c);
     } else if (!in.status().silent.load(std::memory_order_relaxed)) {
         if (auto process = in.type().code()->process()) {

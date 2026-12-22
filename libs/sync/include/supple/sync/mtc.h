@@ -51,11 +51,6 @@ class MtcGenerator {
     // Quarter frames since 00:00:00:00 of the next message (frames * 4 + piece).
     std::int64_t nextQuarter() const SUPPLE_RT { return nextQuarter_; }
 
-    // Events a block can produce at `maxSpeed` (timeline seconds per second,
-    // the highest playrate), plus a full frame.
-    static std::size_t maxEventsPerBlock(double frames, double sampleRate, FrameRate rate,
-                                         double maxSpeed) SUPPLE_RT;
-
   private:
     void fullFrame(double frame, const PositionMap& seconds, EventBuffer& out) SUPPLE_RT;
     TimecodeMapping mapping_;

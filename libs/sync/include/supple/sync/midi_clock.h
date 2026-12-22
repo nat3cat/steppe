@@ -50,10 +50,6 @@ class ClockGenerator {
     // The index (24 per beat) of the next clock to send.
     std::int64_t nextClock() const SUPPLE_RT { return nextClock_; }
 
-    // Events a block can produce: its clocks at the highest speed (beats per
-    // frame: bpm * playrate / 60 / sample rate) plus Stop, SPP, Continue.
-    static std::size_t maxEventsPerBlock(double frames, double maxBeatsPerFrame) SUPPLE_RT;
-
   private:
     void begin(double frame, const PositionMap& beats, EventBuffer& out) SUPPLE_RT;
     bool running_ = false;
