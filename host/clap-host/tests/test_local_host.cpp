@@ -13,6 +13,7 @@
 #include <thread>
 #include <vector>
 #include "../src/platform.h"
+#include "../src/plugin_log.h"
 #include "../src/unicode.h"
 #include "lifecycle_gate.h"
 #include "scope_probe.h"
@@ -966,6 +967,19 @@ TEST_CASE("a CLAP library is not opened again while its last instance unloads it
     reopening.join();
     CHECK(opened);
     CHECK_FALSE(gate.initializedMeanwhile());
+}
+
+TEST_CASE("a plug-in that logs without end keeps only its newest lines") {
+    PluginLog log;
+    for (int i = 0; i < 1000; ++i) log.add("line " + std::to_string(i));
+    log.add(std::string(100'000, 'x'));
+    auto lines = log.lines();
+    REQUIRE(lines.size() == PluginLog::kMaxLines + 1);
+    CHECK(lines.front() == "(745 earlier lines were dropped)");
+    CHECK(lines[1] == "line 745");
+    CHECK(lines.back().size() == PluginLog::kMaxLineBytes);
+    CHECK(log.take() == lines);
+    CHECK(log.lines().empty());
 }
 
 TEST_CASE("CLAP parameter strings stay within their fixed buffers") {

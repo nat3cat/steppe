@@ -1001,7 +1001,6 @@ Instance::EditorRequests RemoteInstance::pullEditorRequests() {
 
 bool RemoteInstance::pullService() {
     auto& notes = pendingNotes_;
-    auto& log = pendingLog_;
     if (failed()) {
         process_->reap();
         return false;
@@ -1026,7 +1025,7 @@ bool RemoteInstance::pullService() {
     n.droppedEvents = r.u32();
     needsAudioFlush_.store(r.u8() != 0, std::memory_order_release);
     const std::uint32_t lines = r.u32();
-    for (std::uint32_t i = 0; i < lines && r.ok(); ++i) log.push_back(r.str());
+    for (std::uint32_t i = 0; i < lines && r.ok(); ++i) log_.add(r.str());
     latency_ = r.u32();
     tail_ = r.u32();
     reportsTail_ = r.u8() != 0;
@@ -1070,7 +1069,7 @@ void RemoteInstance::pullSnapshot() {
     if (editorOpen_) mergeEditorRequests(pendingEditor_, pullEditorRequests());
 }
 
-bool RemoteInstance::service(Instance::Notifications& notes, std::vector<std::string>& log) {
+bool RemoteInstance::service(Instance::Notifications& notes) {
     if (!process_->refresh(this) && !wake_) pendingWork_ |= pullService();
     auto pending = std::exchange(pendingNotes_, {});
     if (!mergeNotifications(notes, pending)) {
@@ -1079,8 +1078,6 @@ bool RemoteInstance::service(Instance::Notifications& notes, std::vector<std::st
                   "drain notifications before accumulating further parameter clears");
         pendingWork_ = false;
     }
-    log.insert(log.end(), pendingLog_.begin(), pendingLog_.end());
-    pendingLog_.clear();
     return std::exchange(pendingWork_, false);
 }
 

@@ -390,12 +390,16 @@ Result<RenderResult> render(std::span<host::Instance* const> chain, const Render
         for (auto& line : in->takeLog()) r.log.push_back(in->info().name + ": " + line);
     }
     if (j.startFailed)
-        return Error("render.start_failed", "a plugin refused to start processing", {},
-                     "check the plugin log (render result log)");
+        return host::withPluginLog(
+            Error("render.start_failed", "a plugin refused to start processing", {},
+                  "check the plugins' settings and what they logged, if anything (details)"),
+            r.log);
     if (j.error)
-        return Error("render.process_error",
-                     "a plugin reported a processing error at sample " + std::to_string(j.rendered),
-                     {}, "check the plugin log (render result log) and its settings");
+        return host::withPluginLog(
+            Error("render.process_error",
+                  "a plugin reported a processing error at sample " + std::to_string(j.rendered),
+                  {}, "check the plugins' settings and what they logged, if anything (details)"),
+            r.log);
     r.meters = std::move(j.meters);
     r.latency = static_cast<std::uint32_t>(j.latency);
     r.tailCapped = j.capped;

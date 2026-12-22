@@ -1297,6 +1297,10 @@ bool CLAP_ABI edgeActivate(const clap_plugin_t* pl, double, uint32_t, uint32_t) 
 }
 bool CLAP_ABI edgeStart(const clap_plugin_t* pl) {
     E(pl)->processing = E(pl)->config[0] == 0 || E(pl)->config[0] >= 11;
+    if (!E(pl)->processing)
+        if (const auto* log = static_cast<const clap_host_log_t*>(
+                E(pl)->host->get_extension(E(pl)->host, CLAP_EXT_LOG)))
+            log->log(E(pl)->host, CLAP_LOG_ERROR, "the edge fixture refuses to start");
     return E(pl)->processing;
 }
 void CLAP_ABI edgeStop(const clap_plugin_t* pl) { E(pl)->processing = false; }

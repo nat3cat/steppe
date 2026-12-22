@@ -196,7 +196,7 @@ class Fixture final : public SingleComponentEffect {
     // Presets: a gain whose hidden "Action" (id 2) stands for its editor. 0.25
     // loads a preset (gain 0.9, announced as kParamValuesChanged alone), 0.5
     // renames the gain "Drive" and adds "Tone" (id 3, kParamTitlesChanged), 0.75
-    // marks its project changed through IComponentHandler2.
+    // marks its project changed through IComponentHandler2, 1 asks to be reloaded.
     enum Kind {
         Gain,
         Sine,
@@ -496,6 +496,8 @@ class Fixture final : public SingleComponentEffect {
         } else if (value == 0.75) {
             FUnknownPtr<IComponentHandler2> handler(componentHandler);
             if (handler) handler->setDirty(true);
+        } else if (value == 1) {
+            componentHandler->restartComponent(kReloadComponent);
         }
     }
     void echoNotes(ProcessData& data) {

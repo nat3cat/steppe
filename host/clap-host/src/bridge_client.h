@@ -19,6 +19,7 @@
 #include "supple/base/main_thread_wake.h"
 
 #include "bridge_protocol.h"
+#include "plugin_log.h"
 #include "supple/host/clap_host.h"
 
 namespace supple::host {
@@ -197,7 +198,8 @@ class RemoteInstance {
     Result<std::vector<std::uint8_t>> saveState();
     Status loadState(std::span<const std::uint8_t> bytes);
     // Drain retained snapshots; pull on demand only without a wake subscription.
-    bool service(Instance::Notifications& notes, std::vector<std::string>& log);
+    bool service(Instance::Notifications& notes);
+    PluginLog& log() { return log_; }
     bool needsAudioFlush() const SUPPLE_RT {
         return needsAudioFlush_.load(std::memory_order_acquire);
     }
@@ -266,7 +268,7 @@ class RemoteInstance {
     Instance::Notifications pendingNotes_;
     Instance::IdleOutputs pendingIdle_;
     Instance::EditorRequests pendingEditor_;
-    std::vector<std::string> pendingLog_;
+    PluginLog log_;
     bool pendingWork_ = false, editorOpen_ = false;
     Result<std::vector<std::uint8_t>> call(bridge::Op op, const bridge::Writer& w,
                                            bridge::Resource fd = bridge::noResource,

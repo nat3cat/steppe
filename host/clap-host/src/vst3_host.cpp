@@ -453,6 +453,7 @@ class OutputEventList final : public vst::EventList {
 };
 
 struct Vst3Instance::State {
+    PluginLog* log = nullptr;  // the Instance's, which outlives this
     std::shared_ptr<VST3::Hosting::Module> module;
     // Not reference counted (the SDK's HostApplication ignores addRef/release):
     // owned here and declared before the plug-in objects, so it outlives them.
@@ -584,7 +585,8 @@ Vst3Instance::~Vst3Instance() {
 }
 
 Result<std::unique_ptr<Vst3Instance>> Vst3Instance::create(const PluginInfo& info,
-                                                           const HostIdentity& host) {
+                                                           const HostIdentity& host,
+                                                           PluginLog& log) {
     auto module = moduleFor(info.path);
     if (!module) return Error("host.load", "cannot load VST3 module " + info.path.string());
     if (info.id.rfind("vst3:", 0) != 0 || info.id.size() != 37)
@@ -593,6 +595,7 @@ Result<std::unique_ptr<Vst3Instance>> Vst3Instance::create(const PluginInfo& inf
     if (!id) return Error("host.create", "invalid VST3 class id " + info.id);
     std::unique_ptr<Vst3Instance> self(new Vst3Instance);
     auto& s = *self->state_;
+    s.log = &log;
     s.module = std::move(module);
     s.context = std::make_unique<HostContext>(host.name);
     s.component = s.module->getFactory().createInstance<vst::IComponent>(*id);
@@ -1433,6 +1436,10 @@ bool Vst3Instance::serviceMainThread() {
         state_->readParameters();
         state_->rescanFlags |= CLAP_PARAM_RESCAN_INFO | CLAP_PARAM_RESCAN_TEXT;
     }
+    if (flags & (vst::kReloadComponent | vst::kIoChanged))
+        state_->log->add(
+            "warning: the plug-in changed its buses or asked to be reloaded; it keeps the layout "
+            "it had until it is made again");
     bool did = flags != 0;
     const auto now = std::chrono::steady_clock::now();
     // Copy first: a timer callback may (un)register timers.

@@ -768,3 +768,30 @@ TEST_CASE("a preset picked in a VST3's own editor is one undoable step with its 
         app.stopEngine();
     }
 }
+
+TEST_CASE("fx.describe shows what the live plug-in logged") {
+    for (const char* isolation : {"in_process", "shared_bridge"}) {
+        CAPTURE(isolation);
+        Vst3App rig(true);
+        EngineApp& app = rig.app();
+        rig.run("track.add");
+        rig.run("fx.add", R"({"track":"tr_1","plugin":"Test VST3 Presets"})");
+        rig.run("fx.set", json::Value::object({{"fx", "fx_1"}, {"isolation", isolation}}));
+        Stepped blocks(app, 512, engine::test::patient({}));
+        blocks.cycles(20);
+        const auto described = [&] { return rig.run("fx.describe", R"({"fx":"fx_1"})"); };
+        CHECK_FALSE(described().find("log"));
+        auto* instance = app.instanceOf(*model::Id::parse("fx_1"));
+        REQUIRE(instance);
+        REQUIRE(instance->setParam(2, 1.0));  // it asks to be reloaded
+        const auto deadline = std::chrono::steady_clock::now() +
+                              std::chrono::milliseconds(engine::test::kPatientBridgeMs);
+        while (!described().find("log") && std::chrono::steady_clock::now() < deadline)
+            blocks.cycles(1);
+        const auto result = described();
+        REQUIRE(result.find("log"));
+        REQUIRE(result.find("log")->size() == 1);
+        CHECK(result.find("log")->at(0).asString().starts_with("warning: the plug-in changed"));
+        app.stopEngine();
+    }
+}

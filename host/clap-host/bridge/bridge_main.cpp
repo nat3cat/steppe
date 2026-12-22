@@ -49,6 +49,7 @@
 #include "../src/editor_platform.h"
 #include "../src/main_thread_wake.h"
 #include "../src/platform.h"
+#include "../src/plugin_log.h"
 #include "../src/scan.h"
 #include "supple/base/rt.h"
 #include "supple/base/thread.h"
@@ -193,7 +194,7 @@ struct BridgeInstance {
     Instance::Notifications notes;
     Instance::IdleOutputs idle;
     Instance::EditorRequests editor;
-    std::vector<std::string> log;
+    PluginLog log;
     bool processRequested = false, clearOverflow = false;
     std::uint32_t latency = 0, tail = 0;
     bool reportsTail = false, restartPending = false, needsFlush = false;
@@ -252,7 +253,7 @@ struct BridgeInstance {
         if (!mergeNotifications(notes, n)) clearOverflow = true;
         mergeIdleOutputs(idle, outputs);
         mergeEditorRequests(editor, gui);
-        log.insert(log.end(), lines.begin(), lines.end());
+        for (auto& line : lines) log.add(std::move(line));
         processRequested |= process;
         latency = newLatency;
         tail = newTail;
@@ -869,7 +870,7 @@ struct Bridge {
                     collect(slot);
                 }
                 const auto n = std::exchange(slot.notes, {});
-                const auto log = std::exchange(slot.log, {});
+                const auto log = slot.log.take();
                 Writer w;
                 w.u8(did ? 1 : 0);
                 w.u8(n.stateDirty ? 1 : 0);

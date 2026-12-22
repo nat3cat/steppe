@@ -1149,17 +1149,23 @@ Result<OfflineResult> renderOffline(const Session& s, InstancePool& pool,
         for (std::size_t i = 1; i < lost.size(); ++i)
             message += (i == 1 ? "; so did " : ", ") + lost[i]->instance->info().name + " (" +
                        lost[i]->fx.str() + ")";
-        return Error("engine.fx_failed", message, "/fx/" + first.fx.str(),
-                     "render again: an offline render starts its own plug-in instances; if the "
-                     "FX fails again, bypass or replace it");
+        return host::withPluginLog(
+            Error("engine.fx_failed", message, "/fx/" + first.fx.str(),
+                  "render again: an offline render starts its own plug-in instances; if the "
+                  "FX fails again, bypass or replace it"),
+            r.log);
     }
     if (startFailed)
-        return Error("engine.start_failed", "a plugin refused to start processing", {},
-                     "restart or replace the FX that refused processing with a plugin supporting "
-                     "the render sample rate and block size");
+        return host::withPluginLog(
+            Error("engine.start_failed", "a plugin refused to start processing", {},
+                  "restart or replace the FX that refused processing with a plugin supporting "
+                  "the render sample rate and block size"),
+            r.log);
     if (failed)
-        return Error("engine.process_error", "a plugin reported a processing error", {},
-                     "bypass or replace the failing FX and render the range again");
+        return host::withPluginLog(
+            Error("engine.process_error", "a plugin reported a processing error", {},
+                  "bypass or replace the failing FX and render the range again"),
+            r.log);
     // Read once the render is known good: a readout is a bridged request too,
     // and a failed instance has none (ADR-0090).
     for (const auto& fx : s.fx)

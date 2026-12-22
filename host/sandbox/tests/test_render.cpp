@@ -315,6 +315,8 @@ TEST_CASE("render reports a refused start_processing") {
     auto r = render(chain, RenderSettings{}, req);
     REQUIRE(!r);
     CHECK(r.error().code == "render.start_failed");
+    REQUIRE(r.error().details.size() == 1);  // what the plug-in said about it
+    CHECK(r.error().details[0].message == "Test Edge: [error] the edge fixture refuses to start");
 }
 
 TEST_CASE("render validates sizes before allocating") {

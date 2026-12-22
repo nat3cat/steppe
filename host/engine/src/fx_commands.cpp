@@ -59,6 +59,8 @@ struct MergeResult {
     std::optional<std::vector<std::string>> inactive;
 };
 
+constexpr std::ptrdiff_t kDescribedLogLines = 20;
+
 struct FxDescribeArgs {
     std::string fx;
     bool full = false;
@@ -77,6 +79,7 @@ struct FxDescription {
     std::optional<json::Value> noteNames;           // CLAP_EXT_NOTE_NAME (live MIDI note map)
     std::optional<std::string> isolationEffective;  // where it runs (ADR-0081)
     std::optional<std::string> loadOverride;        // this run's override: bridge or disable
+    std::optional<std::vector<std::string>> log;    // the live instance's newest messages
 };
 
 struct FxMoveArgs {
@@ -659,6 +662,10 @@ void registerFxCommands(cmd::Registry& registry) {
                 .field("problems", &FxDescription::problems,
                        schema::any().doc("Current plugin problems: code, message, scope, line when "
                                          "known, hint, silent; scope host when unreadable"))
+                .field("log", &FxDescription::log,
+                       schema::arrayOf(schema::string())
+                           .doc("The newest " + std::to_string(kDescribedLogLines) +
+                                " messages the live instance logged, oldest first"))
                 .field("sidechain_channels", &FxDescription::sidechainChannels,
                        schema::integer().doc("The plug-in's key input: route.add {fx} feeds it"))
                 .field("latency_samples", &FxDescription::latencySamples,
@@ -729,6 +736,11 @@ void registerFxCommands(cmd::Registry& registry) {
                 else if (!status->isNull()) {
                     r.statusAvailable = true;
                     r.problems = *status->find("problems");
+                }
+                if (auto lines = live->log(); !lines.empty()) {
+                    if (std::ssize(lines) > kDescribedLogLines)
+                        lines.erase(lines.begin(), lines.end() - kDescribedLogLines);
+                    r.log = std::move(lines);
                 }
             }
             auto d = app.describeFx(fx, !a.full);

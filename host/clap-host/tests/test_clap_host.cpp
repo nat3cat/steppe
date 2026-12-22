@@ -2077,20 +2077,19 @@ TEST_CASE("remote subscribed snapshot consumers skip IPC on unrelated app wakes"
             drainWake(wake);
         }
         Instance::Notifications notes;
-        std::vector<std::string> log;
-        instance->service(notes, log);  // initial snapshot of every registered member
+        instance->service(notes);  // initial snapshot of every registered member
         CHECK(calls.load() == 3);
         const auto initial = calls.load();
         for (int pass = 0; pass < 20; ++pass) {
             // Model a main pass caused by MIDI, a job, or another instance.
-            instance->service(notes, log);
+            instance->service(notes);
             (void)instance->takeIdleOutputs();
             (void)instance->editorRequests();
         }
         CHECK(calls.load() - initial == (subscribed ? 0u : 60u));
         if (subscribed) {
             BridgeTestAccess::deliver(*process);
-            instance->service(notes, log);
+            instance->service(notes);
             CHECK(calls.load() - initial == 4);  // ACK and the three snapshot pulls
             (void)instance->takeIdleOutputs();
             (void)instance->editorRequests();
@@ -2098,7 +2097,7 @@ TEST_CASE("remote subscribed snapshot consumers skip IPC on unrelated app wakes"
             REQUIRE(instance->setParam(0, 0.5));  // control change requests a refresh
             (void)instance->takeIdleOutputs();
             CHECK(calls.load() - initial == 8);  // SetParam and three pulls
-            instance->service(notes, log);
+            instance->service(notes);
             (void)instance->editorRequests();
             CHECK(calls.load() - initial == 8);
         }
@@ -2159,14 +2158,13 @@ std::vector<std::uint32_t> servicedAfterAck(const std::vector<std::uint32_t>& ac
     BridgeTestAccess::setId(*c, 3);
     for (auto* member : {a.get(), b.get(), c.get()}) member->setMainThreadWake(wake);
     Instance::Notifications notes;
-    std::vector<std::string> log;
-    a->service(notes, log);  // the first pass: every member
+    a->service(notes);  // the first pass: every member
     {
         std::lock_guard lock(m);
         serviced.clear();
     }
     BridgeTestAccess::deliver(*process);
-    a->service(notes, log);
+    a->service(notes);
     failed = process->failed();
     std::lock_guard lock(m);
     return serviced;
@@ -3387,13 +3385,12 @@ TEST_CASE("an unsubscribed bridged instance still pulls itself after another mem
     auto b = BridgeTestAccess::controlPlane(process);
     BridgeTestAccess::setId(*b, 2);
     Instance::Notifications notes;
-    std::vector<std::string> log;
-    a->service(notes, log);  // initial snapshot of both members
+    a->service(notes);  // initial snapshot of both members
     REQUIRE(serviceOfB.load() == 1);
     notes = {};
     REQUIRE(a->setParam(0, 0.5));  // A's own state-changing request
     const auto before = calls.load();
-    b->service(notes, log);  // B, unsubscribed, polls on demand
+    b->service(notes);  // B, unsubscribed, polls on demand
     CAPTURE(calls.load() - before);
     CHECK(serviceOfB.load() == 2);  // B was asked for its state
     CHECK(notes.latencyChanged);    // and B's change reached its caller

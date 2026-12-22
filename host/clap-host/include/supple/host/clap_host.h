@@ -122,6 +122,10 @@ std::optional<std::filesystem::path> fontsDir();
 void orderCatalogue(std::vector<PluginInfo>& list);
 bool shadowed(std::span<const PluginInfo> catalogue, std::size_t index);
 
+// A failure plug-ins caused, with the newest of their log lines as its details
+// ("plugin.log"): why one refused is often only said there.
+Error withPluginLog(Error error, std::span<const std::string> log);
+
 struct HostIdentity {
     std::string name = "supple-host";  // callers pass the product name
     std::string vendor = "Supple Audio";
@@ -278,6 +282,7 @@ class Library;         // a loaded .clap binary (shared by its instances)
 class RemoteInstance;  // an instance in a bridge process
 class BridgeProcess;   // owns a bridge process and its control socket
 class Vst3Instance;    // local VST3 backing
+class PluginLog;       // the plug-in's messages, bounded
 
 // The bridge executable for isolated instances (process-wide, set at startup).
 void setBridgeExecutable(std::filesystem::path path);
@@ -747,7 +752,9 @@ class Instance {
     // loop's deadline, including timers registered without an open editor.
     int nextTimerMs() const;
 
-    // Log lines the plugin wrote (from any thread), drained on the main thread.
+    // What the plug-in logged, oldest first; only the newest lines are kept.
+    // takeLog() also forgets them. Main thread.
+    std::vector<std::string> log();
     std::vector<std::string> takeLog();
 
     const clap_plugin_t* raw() const { return plugin_; }
@@ -776,7 +783,10 @@ class Instance {
     friend struct HostCallbacks;
     ProcessResult processBackend(const ProcessBlock& block, OutputEvents* out) SUPPLE_RT;
 
+    PluginLog& collectedLog();
+
     PluginInfo info_;
+    std::unique_ptr<PluginLog> log_;  // in-process plug-ins; a bridged one's is its proxy's
     std::shared_ptr<Library> library_;
     std::unique_ptr<HostState> hostState_;
     const clap_plugin_t* plugin_ = nullptr;
@@ -818,8 +828,7 @@ class Instance {
     std::atomic<std::uint32_t> audioWakeReaders_{0};
     Notifications remoteNotes_;
     std::optional<Error> vst3RestartError_;  // a failed VST3 reactivation, until read
-    std::vector<std::string> remoteLog_;
-    bool remoteEditor_ = false;  // the bridged plugin has an embeddable editor
+    bool remoteEditor_ = false;              // the bridged plugin has an embeddable editor
 };
 
 // A failed pluginStatus() as a problems array of one host-scoped entry, for

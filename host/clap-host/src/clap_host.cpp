@@ -7,6 +7,7 @@
 #include "main_thread_wake.h"
 #include "midi_output.h"
 #include "pending_edits.h"
+#include "plugin_log.h"
 #include "scan.h"
 #include "vst3_host.h"
 
@@ -260,9 +261,7 @@ struct Instance::HostState {
     // clap.posix-fd-support (main thread).
     std::vector<std::pair<int, std::uint32_t>> fds;
 
-    SpscRing<LogLine, 256> audioLog;  // plugin audio thread -> main
-    std::mutex logMutex;              // any other thread
-    std::vector<std::string> log;
+    SpscRing<LogLine, 256> audioLog;  // plug-in audio thread -> main
 
     PendingEdits paramQueue;  // main -> audio
 
@@ -337,8 +336,7 @@ struct HostCallbacks {
             S(h)->notifyMain();
             return;
         }
-        std::lock_guard lock(S(h)->logMutex);
-        S(h)->log.push_back(std::string("[") + sev + "] " + (msg ? msg : ""));
+        S(h)->owner->log_->add(std::string("[") + sev + "] " + (msg ? msg : ""));
         S(h)->notifyMain();
     }
 
@@ -814,6 +812,13 @@ std::vector<fs::path> defaultSearchPath() {
     return out;
 }
 
+Error withPluginLog(Error error, std::span<const std::string> log) {
+    constexpr std::size_t kLines = 20;
+    for (const auto& line : log.last(std::min(log.size(), kLines)))
+        error.details.emplace_back("plugin.log", line);
+    return error;
+}
+
 void orderCatalogue(std::vector<PluginInfo>& list) {
     // Stable: scan() returns plugins in search-path order, which is the priority.
     std::stable_sort(list.begin(), list.end(),
@@ -879,6 +884,7 @@ Result<std::unique_ptr<Instance>> Instance::create(const PluginInfo& info,
     // The instance exists first so that everything create() does, the plug-in's init
     // included, happens inside its Create entry. A failure destroys it, and its cell with it.
     std::unique_ptr<Instance> self(new Instance());
+    self->log_ = std::make_unique<PluginLog>();
     self->cell_.acquire();
     // The bridge process the instance will run in exists before its Create goes there, so the
     // announcement below can say which it is (ADR-0083, topic 6a).
@@ -905,7 +911,6 @@ Result<std::unique_ptr<Instance>> Instance::create(const PluginInfo& info,
         self->acceptsNotes_ = ports.acceptsNotes;
         self->outputsNotes_ = ports.outputsNotes;
         self->remoteEditor_ = ports.editor;
-        self->hostState_ = std::make_unique<HostState>();
         self->remote_ = std::move(*remote);
         // Where it is in the bridge's own table (topic 6b). A table with no room says so with its
         // no-cell value, and nothing is announced.
@@ -915,7 +920,7 @@ Result<std::unique_ptr<Instance>> Instance::create(const PluginInfo& info,
         return self;
     }
     if (info.format == "vst3" || info.id.rfind("vst3:", 0) == 0) {
-        auto backing = Vst3Instance::create(info, identity);
+        auto backing = Vst3Instance::create(info, identity, *self->log_);
         if (!backing) return std::move(backing).error();
         self->info_ = info;
         self->info_.format = "vst3";
@@ -1281,8 +1286,7 @@ void Instance::deactivate() {
     if (processing_) {
         // CLAP forbids deactivating while processing: the audio thread must
         // call stopProcessing() (and be joined) first.
-        std::lock_guard lock(hostState_->logMutex);
-        hostState_->log.emplace_back("host: deactivate() ignored while processing");
+        collectedLog().add("host: deactivate() ignored while processing");
         return;
     }
     plugin_->deactivate(plugin_);
@@ -1909,9 +1913,8 @@ Result<json::Value> Instance::semanticSchema() {
     if (schema && valid(*schema)) return schema;
     info_.semantic = false;
     extSemantic_ = nullptr;
-    std::lock_guard logLock(hostState_->logMutex);
-    hostState_->log.push_back("warning: invalid semantic schema for " + info_.id +
-                              "; using plain CLAP parameters");
+    collectedLog().add("warning: invalid semantic schema for " + info_.id +
+                       "; using plain CLAP parameters");
     return Error("host.semantic.unsupported", "invalid semantic schema for " + info_.id, {},
                  "use plain CLAP parameters");
 }
@@ -1938,8 +1941,7 @@ Status Instance::setPatch(std::string_view text, std::uint32_t mode) {
     StringSink errors;
     if (!extSemantic_->set_patch(plugin_, mode, text.data(), static_cast<uint32_t>(text.size()),
                                  &errors.stream))
-        return semanticErrors(errors.text,
-                              mode == CLAP_SUPPLE_SET_VALIDATE_ONLY ? "the patch" : "the patch");
+        return semanticErrors(errors.text, "the patch");
     return okStatus();
 }
 
@@ -2262,7 +2264,7 @@ bool Instance::serviceMainThread() {
         return did;
     }
     if (remote_) {
-        const bool did = remote_->service(remoteNotes_, remoteLog_);
+        const bool did = remote_->service(remoteNotes_);
         if (remote_->processRequested() || remote_->needsAudioFlush()) notifyAudio();
         return did;
     }
@@ -2592,17 +2594,13 @@ Instance::IdleOutputs Instance::takeIdleOutputs() {
     return out;
 }
 
-std::vector<std::string> Instance::takeLog() {
-    if (vst3_) return {};
-    if (remote_) return std::exchange(remoteLog_, {});
-    HostState& h = *hostState_;
-    std::vector<std::string> out;
-    LogLine line{};
-    while (h.audioLog.pop(line)) out.emplace_back(line.text);
-    std::lock_guard lock(h.logMutex);
-    out.insert(out.end(), h.log.begin(), h.log.end());
-    h.log.clear();
-    return out;
+PluginLog& Instance::collectedLog() {
+    if (remote_) return remote_->log();
+    if (hostState_)
+        for (LogLine line{}; hostState_->audioLog.pop(line);) log_->add(line.text);
+    return *log_;
 }
+std::vector<std::string> Instance::log() { return collectedLog().lines(); }
+std::vector<std::string> Instance::takeLog() { return collectedLog().take(); }
 
 }  // namespace supple::host

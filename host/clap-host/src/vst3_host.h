@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 
+#include "plugin_log.h"
 #include "supple/host/clap_host.h"
 
 namespace supple::host {
@@ -10,7 +11,7 @@ namespace supple::host {
 class Vst3Instance {
   public:
     static Result<std::unique_ptr<Vst3Instance>> create(const PluginInfo& info,
-                                                        const HostIdentity& host);
+                                                        const HostIdentity& host, PluginLog& log);
     ~Vst3Instance();
     std::uint32_t inputChannels() const;
     std::uint32_t outputChannels() const;
