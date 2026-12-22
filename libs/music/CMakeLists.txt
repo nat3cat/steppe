@@ -1,7 +1,36 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (c) 2026 Supple Audio
 supple_add_library(music-code
-  SOURCES src/compile.cpp src/budget.cpp src/table_slots.cpp src/score.cpp src/words.cpp src/word_edit.cpp src/stage_edit.cpp src/harmonic_edit.cpp src/edits.cpp src/controllers.cpp src/midi_lanes.cpp src/phrase.cpp src/part.cpp src/input.cpp src/harmonics.cpp src/curve.cpp src/report.cpp src/render.cpp src/trace.cpp src/instrument.cpp src/delay_pool_source.cpp src/voice_source.cpp src/buffer.cpp src/component.cpp src/component_lua.cpp src/module_lua.cpp src/rack_module.cpp src/lua_string.cpp src/standard.cpp
+  SOURCES
+    src/budget.cpp
+    src/buffer.cpp
+    src/compile.cpp
+    src/component.cpp
+    src/component_lua.cpp
+    src/controllers.cpp
+    src/curve.cpp
+    src/delay_pool_source.cpp
+    src/edits.cpp
+    src/harmonic_edit.cpp
+    src/harmonics.cpp
+    src/input.cpp
+    src/instrument.cpp
+    src/lua_string.cpp
+    src/midi_lanes.cpp
+    src/module_lua.cpp
+    src/part.cpp
+    src/phrase.cpp
+    src/rack_module.cpp
+    src/render.cpp
+    src/report.cpp
+    src/score.cpp
+    src/stage_edit.cpp
+    src/standard.cpp
+    src/table_slots.cpp
+    src/trace.cpp
+    src/voice_source.cpp
+    src/word_edit.cpp
+    src/words.cpp
   DEPS supple::notation supple::timeline supple::audio-file supple::core-json
   PRIVATE_DEPS supple::lua supple::lua-source supple::core-analysis supple::product-info)
 # Use the same restricted C++ functions offline and inside live scripts.
@@ -52,7 +81,29 @@ music_kernel_source(one_pole OnePole STATEMENTS)
 music_kernel_source(drift Drift STATEMENTS)
 target_include_directories(music-code PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 supple_hot_sources(src/render.cpp src/trace.cpp)
-supple_add_tests(music-code SOURCES tests/test_music.cpp tests/test_phrase.cpp tests/test_part.cpp tests/test_edits.cpp tests/test_controllers.cpp tests/test_trace.cpp tests/test_stage_edit.cpp tests/test_harmonic_edit.cpp tests/test_voice_source.cpp tests/test_resonate.cpp tests/test_formant.cpp tests/test_harmonics.cpp tests/test_kernels.cpp tests/test_turns.cpp tests/test_words.cpp tests/test_buffer.cpp tests/test_delay_pool.cpp tests/test_signal_delay.cpp tests/test_component.cpp tests/test_component_voice.cpp tests/test_module_export.cpp tests/test_lua_standard.cpp)
+supple_add_tests(music-code SOURCES
+  tests/test_buffer.cpp
+  tests/test_component.cpp
+  tests/test_component_voice.cpp
+  tests/test_controllers.cpp
+  tests/test_delay_pool.cpp
+  tests/test_edits.cpp
+  tests/test_formant.cpp
+  tests/test_harmonic_edit.cpp
+  tests/test_harmonics.cpp
+  tests/test_kernels.cpp
+  tests/test_lua_standard.cpp
+  tests/test_module_export.cpp
+  tests/test_music.cpp
+  tests/test_part.cpp
+  tests/test_phrase.cpp
+  tests/test_resonate.cpp
+  tests/test_signal_delay.cpp
+  tests/test_stage_edit.cpp
+  tests/test_trace.cpp
+  tests/test_turns.cpp
+  tests/test_voice_source.cpp
+  tests/test_words.cpp)
 # The component interpreter shares Script Player's scalar formulas through one
 # self-contained MIT header (<supple/script_scalar.h>); an include path only,
 # so the music library does not link any plugin target.

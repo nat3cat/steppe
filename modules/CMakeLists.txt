@@ -5,8 +5,11 @@
 # plugins/.
 
 # --- the rack runtime ---------------------------------------------------------------------
-add_library(rack STATIC rack/src/module_type.cpp rack/src/instance.cpp rack/src/schedule.cpp
-                        rack/src/host_modules.cpp)
+add_library(rack STATIC
+  rack/src/host_modules.cpp
+  rack/src/instance.cpp
+  rack/src/module_type.cpp
+  rack/src/schedule.cpp)
 target_include_directories(rack PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/rack/include)
 target_link_libraries(rack PUBLIC supple::script-runtime supple::core-base)
 supple_target_defaults(rack)

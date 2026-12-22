@@ -1,7 +1,20 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Supple Audio
 supple_add_library(core-base
-  SOURCES src/paths.cpp src/waitable.cpp src/rt.cpp src/main_thread_wake.cpp src/thread.cpp src/result.cpp src/chars.cpp src/units.cpp src/closest.cpp src/files.cpp src/sha256.cpp src/md5.cpp src/sleep.cpp
+  SOURCES
+    src/chars.cpp
+    src/closest.cpp
+    src/files.cpp
+    src/main_thread_wake.cpp
+    src/md5.cpp
+    src/paths.cpp
+    src/result.cpp
+    src/rt.cpp
+    src/sha256.cpp
+    src/sleep.cpp
+    src/thread.cpp
+    src/units.cpp
+    src/waitable.cpp
   DEPS supple::product-info PRIVATE_DEPS supple::fast-float)
 supple_hot_sources(src/sha256.cpp)
 

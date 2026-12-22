@@ -18,10 +18,13 @@ if(SUPPLE_BUILD_TESTS)
   # M_PI_2 (EveryConsole) needs _USE_MATH_DEFINES under the Windows CRT.
   target_compile_definitions(everyconsole-reference PRIVATE _USE_MATH_DEFINES)
   supple_compile_options(everyconsole-reference PRIVATE -w -ffp-contract=off ${_supple_sanitize_flags})
-  supple_add_tests(everyconsole SOURCES tests/test_everyconsole.cpp
-    tests/reference/every_console.cpp tests/reference/console6_channel.cpp
-    tests/reference/console6_buss.cpp tests/reference/purest3_channel.cpp
+  supple_add_tests(everyconsole SOURCES
+    tests/reference/console6_buss.cpp
+    tests/reference/console6_channel.cpp
+    tests/reference/every_console.cpp
     tests/reference/purest3_buss.cpp
+    tests/reference/purest3_channel.cpp
+    tests/test_everyconsole.cpp
     DEPS everyconsole-reference supple::console9 LABELS rt)
   target_include_directories(everyconsole.tests PRIVATE tests/reference)
   target_include_directories(everyconsole.tests SYSTEM PRIVATE "${reference}")

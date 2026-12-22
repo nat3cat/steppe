@@ -1,10 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (c) 2026 Supple Audio
 supple_add_library(clap-host
-  SOURCES src/clap_host.cpp src/vst3_host.cpp src/platform.cpp src/scan.cpp
+  SOURCES
+    src/clap_host.cpp
+    src/platform.cpp
+    src/scan.cpp
+    src/vst3_host.cpp
   DEPS supple::core-base supple::core-json supple::clap supple::semantic-params-abi supple::vst3-host
   PRIVATE_DEPS ${CMAKE_DL_LIBS} supple::product-info supple::diagnostics-context supple::diagnostics-capture)
-target_sources(clap-host PRIVATE src/bridge_client.cpp src/bridge_protocol.cpp src/bridge_platform.cpp src/bridge_child.cpp src/bridge_diagnostics.cpp)
+target_sources(clap-host PRIVATE
+  src/bridge_child.cpp
+  src/bridge_client.cpp
+  src/bridge_diagnostics.cpp
+  src/bridge_platform.cpp
+  src/bridge_protocol.cpp)
 if(WIN32)
   target_sources(clap-host PRIVATE src/child_process_windows.cpp src/editor_platform_windows.cpp)
   target_link_libraries(clap-host PRIVATE User32)
@@ -60,7 +69,11 @@ if(SUPPLE_BUILD_TESTS)
   target_compile_options(clap-host-fixtures PRIVATE -Wno-old-style-cast)
 
   if(SUPPLE_PLATFORM_LINUX)
-    set(_host_tests tests/test_clap_host.cpp tests/test_scan.cpp tests/test_main_thread_wake.cpp tests/test_native_host.cpp)
+    set(_host_tests
+      tests/test_clap_host.cpp
+      tests/test_main_thread_wake.cpp
+      tests/test_native_host.cpp
+      tests/test_scan.cpp)
   else()
     set(_host_tests tests/test_native_host.cpp tests/test_main_thread_wake.cpp)
   endif()
@@ -164,10 +177,10 @@ if(SUPPLE_BUILD_TESTS)
     ${_vst3_fixture_threads}
     ${CMAKE_SOURCE_DIR}/third_party/vst3sdk-v3.8.0_build_66/public.sdk/source/common/commoniids.cpp
     ${CMAKE_SOURCE_DIR}/third_party/vst3sdk-v3.8.0_build_66/public.sdk/source/common/pluginview.cpp
-    ${_vst3_fixture_sdk}/vstsinglecomponenteffect.cpp
     ${_vst3_fixture_sdk}/vstbus.cpp
     ${_vst3_fixture_sdk}/vstcomponentbase.cpp
-    ${_vst3_fixture_sdk}/vstparameters.cpp)
+    ${_vst3_fixture_sdk}/vstparameters.cpp
+    ${_vst3_fixture_sdk}/vstsinglecomponenteffect.cpp)
   target_link_libraries(clap-host-vst3-fixtures PRIVATE supple::vst3-host)
   if(APPLE)
     set(_vst3_arch MacOS)

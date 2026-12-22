@@ -71,7 +71,11 @@ include("${SUPPLE_FRAMEWORK}/cmake/Dependencies.cmake")
 find_package(Threads REQUIRED)
 
 set(fw "${SUPPLE_FRAMEWORK}")
-add_library(product-core STATIC ${fw}/core/Catalog.cpp ${fw}/core/PresetLibrary.cpp ${fw}/core/Files.cpp ${fw}/dsp/AudioFile.cpp)
+add_library(product-core STATIC
+  ${fw}/core/Catalog.cpp
+  ${fw}/core/Files.cpp
+  ${fw}/core/PresetLibrary.cpp
+  ${fw}/dsp/AudioFile.cpp)
 target_include_directories(product-core PUBLIC ${fw} ${CMAKE_CURRENT_SOURCE_DIR} ${product_files})
 target_compile_definitions(product-core PUBLIC SUPPLE_PRODUCT_RUNTIME=1)
 target_link_libraries(product-core PUBLIC supple-drlibs Threads::Threads)
@@ -86,9 +90,17 @@ supple_defaults(product-impl)
 
 if(SUPPLE_BUILD_GUI)
   set(gui "${fw}/gui")
-  add_library(product-gui STATIC ${gui}/EditorBase.cpp ${gui}/Fonts.cpp ${gui}/Gui.cpp
-    ${gui}/Images.cpp ${gui}/NativeFiles.cpp ${gui}/Offscreen.cpp ${gui}/Ui.cpp
-    ${gui}/Widgets.cpp ${gui}/Window.cpp ${gui}/AutoEditor.cpp)
+  add_library(product-gui STATIC
+    ${gui}/AutoEditor.cpp
+    ${gui}/EditorBase.cpp
+    ${gui}/Fonts.cpp
+    ${gui}/Gui.cpp
+    ${gui}/Images.cpp
+    ${gui}/NativeFiles.cpp
+    ${gui}/Offscreen.cpp
+    ${gui}/Ui.cpp
+    ${gui}/Widgets.cpp
+    ${gui}/Window.cpp)
   target_link_libraries(product-gui PUBLIC product-core supple-fonts supple-nanosvg supple-nanovg ${CMAKE_DL_LIBS})
   target_compile_definitions(product-gui PUBLIC SUPPLE_METAL=$<BOOL:${SUPPLE_METAL}>)
   if(APPLE)

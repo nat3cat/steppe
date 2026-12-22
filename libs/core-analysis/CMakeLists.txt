@@ -1,7 +1,11 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Supple Audio
 supple_add_library(core-analysis
-  SOURCES src/loudness.cpp src/analysis.cpp src/compare.cpp src/spectrum.cpp
+  SOURCES
+    src/analysis.cpp
+    src/compare.cpp
+    src/loudness.cpp
+    src/spectrum.cpp
   DEPS supple::core-base supple::core-dsp supple::core-json)
 supple_compile_options(core-analysis PRIVATE ${_supple_kernel_flags})
 # Single-threaded signal suites: ThreadSanitizer adds nothing but minutes.
