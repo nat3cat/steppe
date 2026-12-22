@@ -4896,7 +4896,7 @@ path, hint, details?}, cached}`, `warnings` contains structured reasons, and
 with its catalogue so unrelated scans cannot overwrite it. Filtering affects
 only available plug-ins; explicit scanning replaces the catalogue/report pair.
 `plugin.scan {wait: false}` returns at once with the current catalogue and a
-`job`: a worker scans every module through the supervised scanner (stock ones
+`job`: a worker scans every module in its own process (stock ones
 too, since nothing may load in that thread; without the bridge the job fails
 with `host.scan.unsupervised`), and the model thread installs the new pair
 when the job is done. A background scan still running is returned instead of
@@ -4937,7 +4937,7 @@ sample libraries and heap/stack mappings. ONFAULT locks resident pages and
 marks untouched pages for locking when populated instead of committing
 untouched stacks/arenas. It does not prefault memory or eliminate cold-page
 faults. The request covers the entire host process, including GUI/media and
-in-process plug-ins; shared/dedicated bridges and scanner processes are
+in-process plug-ins; shared/dedicated bridges and scan processes are
 excluded. Host-side shared mappings do not protect bridge heaps/stacks.
 
 Read `RLIMIT_MEMLOCK` for failure diagnostics without changing it. ENOMEM and
@@ -4991,7 +4991,7 @@ Disable, stop, project/device restart and destruction close the acquired
 fd exactly once. Closing removes only this request, without reading or
 restoring a remembered global QoS value. On Linux close is not retried even
 on EINTR: the descriptor is already released and may have been reused.
-CLOEXEC excludes child bridge/scanner processes from retaining the fd.
+CLOEXEC excludes child bridge processes from retaining the fd.
 
 `engine.start`/`engine.status` add `cpu_idle_latency` with the same typed
 `{requested, active, error?}` structure as memory_lock, plus `automatic`

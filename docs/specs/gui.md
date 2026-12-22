@@ -42,7 +42,7 @@ CLAP main-thread callbacks and hosts plugin GUIs. Consequences:
   workers and commit results as commands or post completion events. Budget:
   no synchronous task on the UI thread over 2 ms (`ARCHITECTURE.md` §3),
   measured (§9). As built: the browser's Rescan runs `plugin.scan
-  {wait: false}` (every module in the supervised scanner, the catalogue
+  {wait: false}` (every module in its own process, the catalogue
   installed when its job is done); the UI sidecar's coalesced writes go to a
   writer thread (exit and project switches write synchronously, after it);
   waveform lookups of media without a content hash read the file's size and

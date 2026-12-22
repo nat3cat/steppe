@@ -253,12 +253,10 @@ TEST_CASE("Linux bridge memory cannot shrink or grow but remains writable") {
 }
 #endif
 TEST_CASE("bridge lookup resolves the platform executable suffix") {
-    for (const std::filesystem::path& executable :
-         {std::filesystem::path(BRIDGE_PATH), std::filesystem::path(SCANNER_PATH)}) {
-        setBridgeExecutable({});
-        REQUIRE(locateBridgeExecutable(executable.stem().string()));
-        CHECK(std::filesystem::equivalent(bridgeExecutable(), executable));
-    }
+    const std::filesystem::path executable(BRIDGE_PATH);
+    setBridgeExecutable({});
+    REQUIRE(locateBridgeExecutable(executable.stem().string()));
+    CHECK(std::filesystem::equivalent(bridgeExecutable(), executable));
     setBridgeExecutable(BRIDGE_PATH);
 }
 #if defined(_WIN32)

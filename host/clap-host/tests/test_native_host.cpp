@@ -30,29 +30,23 @@ struct WorkDir {
     }
 };
 }  // namespace
-TEST_CASE("missing scan helper names the executable to install") {
+TEST_CASE("a missing bridge is named when a background scan needs it") {
     ScanOptions options;
-    options.bridgeExecutable = fs::path(SCANNER_PATH) / "missing";
+    options.bridgeExecutable = fs::path(BRIDGE_PATH) / "missing";
     options.superviseAll = true;
     auto result = scan({}, options);
     REQUIRE_FALSE(result);
     CHECK(result.error().code == "host.scan.unsupervised");
     CHECK(result.error().path == "/bridge");
-#if defined(__linux__)
     CHECK(result.error().message == "a background scan needs the plugin bridge");
     CHECK(result.error().hint ==
           "install the bridge beside the application, or scan in the foreground");
-#else
-    CHECK(result.error().message == "a background scan needs the plugin scanner");
-    CHECK(result.error().hint ==
-          "install the scanner beside the application, or scan in the foreground");
-#endif
 }
-TEST_CASE("native supervised scanner isolates crashes and hangs and caches results") {
+TEST_CASE("a plug-in that crashes or hangs its scan is a failure, remembered until it changes") {
     WorkDir work("supple-native-scan");
     const std::vector<fs::path> modules{SCAN_GOOD_PATH, SCAN_CRASH_PATH, SCAN_HANG_PATH};
     ScanOptions options;
-    options.bridgeExecutable = SCANNER_PATH;
+    options.bridgeExecutable = BRIDGE_PATH;
     options.cacheDirectory = work.path / "cache";
     options.superviseAll = true;
     ScanReport report;
@@ -78,7 +72,7 @@ TEST_CASE("native supervised scanner isolates crashes and hangs and caches resul
 TEST_CASE("native VST3 bundle scanning is supervised and cached") {
     const fs::path module = FIXTURE_VST3_PATH;
     ScanOptions options;
-    options.bridgeExecutable = SCANNER_PATH;
+    options.bridgeExecutable = BRIDGE_PATH;
     options.superviseAll = true;
     WorkDir work("supple-native-vst3-scan");
     options.cacheDirectory = work.path;

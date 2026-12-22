@@ -5,6 +5,7 @@
 // --control-fd N). Main-thread requests arrive on the socket; audio-thread
 // commands arrive in per-instance shared memory sent with Activate and run on
 // that instance's audio thread. Exits when the host closes the control socket.
+// `--scan MODULE` instead reads one plug-in file for the scan (scan_mode.h).
 #if defined(_WIN32)
 #include <crtdbg.h>
 #include <fcntl.h>
@@ -50,7 +51,7 @@
 #include "../src/main_thread_wake.h"
 #include "../src/platform.h"
 #include "../src/plugin_log.h"
-#include "../src/scan.h"
+#include "scan_mode.h"
 #include "supple/base/rt.h"
 #include "supple/base/thread.h"
 #include "supple/diagcap/selfcapture.h"
@@ -1014,51 +1015,13 @@ struct Bridge {
 
 #if defined(_WIN32)
 int bridgeMain(int argc, char** argv) {
-    if (auto initialized = initializeEditorPlatform(); !initialized) {
-        std::fprintf(stderr, "%s\n", initialized.error().message.c_str());
-        return 1;
-    }
-    if (argc == 3 && std::string_view(argv[1]) == "--scan") {
-        // Preserve binary protocol bytes while plugin printf/cout goes to NUL.
-        const int saved = _dup(_fileno(stdout));
-        if (saved < 0) return 1;
-        if (!SetHandleInformation(reinterpret_cast<HANDLE>(_get_osfhandle(saved)),
-                                  HANDLE_FLAG_INHERIT, 0) ||
-            _setmode(saved, _O_BINARY) < 0) {
-            _close(saved);
-            return 1;
-        }
-        FILE* output = _fdopen(saved, "wb");
-        if (!output) {
-            _close(saved);
-            return 1;
-        }
-        FILE* ignored = nullptr;
-        if (freopen_s(&ignored, "NUL", "w", stdout) != 0) {
-            std::fclose(output);
-            return 1;
-        }
-        SetStdHandle(STD_OUTPUT_HANDLE, reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(stdout))));
-        std::error_code ec;
-        const auto path =
-            std::filesystem::absolute(platform::pathFromText(argv[2]), ec).lexically_normal();
-        const Result<std::vector<PluginInfo>> result =
-            ec ? Result<std::vector<PluginInfo>>(Error("host.scan.load",
-                                                       "cannot resolve plugin path", "/path",
-                                                       "check the module path"))
-               : scanModuleInProcess(path);
-        const auto text = json::writeCanonical(scanReply(result));
-        const bool written = std::fwrite(text.data(), 1, text.size(), output) == text.size();
-        const bool closed = std::fclose(output) == 0;
-        return written && closed && result ? 0 : 1;
-    }
 #else
 int main(int argc, char** argv) {
+#endif
     if (auto initialized = initializeEditorPlatform(); !initialized) {
         std::fprintf(stderr, "%s\n", initialized.error().message.c_str());
         return 1;
     }
-#endif
 #if !defined(_WIN32)
     ::signal(SIGPIPE, SIG_IGN);
 #if defined(__linux__)
@@ -1071,38 +1034,9 @@ int main(int argc, char** argv) {
         ::prctl(PR_SET_THP_DISABLE, 1UL, 1UL << 1, 0UL, 0UL) != 0)
         (void)::prctl(PR_SET_THP_DISABLE, 1UL, 0UL, 0UL, 0UL);
 #endif
-    if (argc == 3 && std::string_view(argv[1]) == "--scan") {
-        // Keep plugin printf/cout (including background threads and unload
-        // destructors) away from the protocol stream. Only our saved fd writes it.
-        const int output = ::fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 3);
-        const int null = ::open("/dev/null", O_WRONLY | O_CLOEXEC);
-        if (output < 0 || null < 0 || ::dup2(null, STDOUT_FILENO) < 0) {
-            if (output >= 0) ::close(output);
-            if (null >= 0) ::close(null);
-            return 1;
-        }
-        ::close(null);
-        std::error_code ec;
-        const auto path = std::filesystem::absolute(argv[2], ec).lexically_normal();
-        const Result<std::vector<PluginInfo>> result =
-            ec ? Result<std::vector<PluginInfo>>(
-                     Error("host.scan.load", "cannot resolve plugin path"))
-               : scanModuleInProcess(path);
-        const auto text = json::writeCanonical(scanReply(result));
-        std::size_t offset = 0;
-        while (offset < text.size()) {
-            const auto n = ::write(output, text.data() + offset, text.size() - offset);
-            if (n < 0 && errno == EINTR) continue;
-            if (n <= 0) {
-                ::close(output);
-                return 1;
-            }
-            offset += static_cast<std::size_t>(n);
-        }
-        ::close(output);
-        return result ? 0 : 1;
-    }
 #endif
+    if (argc == 3 && std::string_view(argv[1]) == "--scan")
+        return runScan(platform::pathFromText(argv[2]));
     // The bridge describes its own death (ADR-0083, topic 6c): fault handlers that write a capsule
     // into the capture slot and let the process end as it would have. Before any plug-in is loaded
     // and before the first command is read; nothing is installed where a sanitizer owns the

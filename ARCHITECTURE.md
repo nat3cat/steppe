@@ -154,9 +154,10 @@ it applies advisory ideal-processor hints for live helpers on unrestricted
 single-group hybrids, leaving one fast core unhinted (ADR-0120). Native GUI embedding is implemented
 (ADR-0040); real-device validation remains opt-in.
 Native in-process hosting and supervised scanning are separate from that bridge
-(ADR-0036). clap-host owns a reusable ChildProcess tree/capture helper and
-a standalone scanner. The bridge uses that helper on every platform for
-explicit control-resource inheritance and process-group/Job cleanup (ADR-0037).
+(ADR-0036). clap-host owns a reusable ChildProcess tree/capture helper. A scan
+reads each module in its own bridge process (`<slug>-bridge --scan`); a bridge
+that hosts plug-ins uses the helper too, for explicit control-resource
+inheritance and process-group/Job cleanup (ADR-0037).
 The native headless engine/dummy backend and sandbox build independently of
 Linux JACK and its hardware benchmark. Audio files use POSIX streams or wide-path
 Windows handles with delete sharing, exclusive recording creation and atomic
@@ -321,7 +322,7 @@ unlinked shm_open descriptor, uses shared address waits and pipe notifications,
 and observes child exit with kqueue. Windows duplicates unnamed mappings,
 auto-reset request/done events and a manual-reset notification into an owned
 Job child; overlapped pipe control preserves absolute deadlines. The native
-launch adapter reuses the scanner's ChildProcess inheritance/lifetime helper.
+launch adapter reuses the scan's ChildProcess inheritance/lifetime helper.
 All platforms publish through the shared atomic words before signalling and
 recheck before parking; Windows process-local address waits are not used for
 bridge audio. These mechanisms follow the bounded bridge wait exceptions above.

@@ -29,7 +29,7 @@ hosts never include it. The skill is self-contained: `cmake/StageSkill.cmake`
 copies the example scores its guides link to.
 
 The Windows app opens no console; redirected output still works, and the engine,
-MCP, bridge and scanner are console programs. The macOS bundle declares
+MCP and bridge are console programs. The macOS bundle declares
 microphone access and high DPI, and keeps notices inside each CLAP because its
 `PlugIns` folder may hold only code.
 

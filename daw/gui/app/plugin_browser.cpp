@@ -397,7 +397,7 @@ void PluginBrowser::setStatus(std::string message) {
     if (status_) status_->setText(std::move(message));
 }
 
-// The scan runs in the background (every module in the supervised scanner);
+// The scan runs in the background (every module in its own process);
 // tick() follows its job and shows the new catalogue when it is done.
 void PluginBrowser::tick() {
     if (scanJob_.empty() || !page_) return;

@@ -101,8 +101,7 @@ def main():
         # A unique absent socket/instance must produce an actionable failure.
         result = execute("-mcp", "--instance", "package-smoke-absent", expected=1)
         assert "running" in result.stderr
-        for suffix in ("-bridge", "-scanner"):
-            assert (binary_dir / f"{slug}{suffix}{ext}").is_file()
+        assert (binary_dir / f"{slug}-bridge{ext}").is_file()
         skill = data / "skill"
         assert (skill / "SKILL.md").is_file()
         example = "../examples/house-on-the-water/water-piano.instrument"

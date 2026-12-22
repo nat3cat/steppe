@@ -117,7 +117,7 @@ TEST_CASE("supervised scan isolates entry crashes/hangs and caches results until
     REQUIRE(report.failures.size() == 1);
     CHECK(report.failures[0].reason.code == "host.scan.timeout");
     CHECK(report.failures[0].reason.hint == "rescan to try it again, or repair or reinstall it");
-    CHECK(report.failures[0].reason.message == "plugin scanner timed out after 2000 ms");
+    CHECK(report.failures[0].reason.message == "the plugin's scan timed out after 2000 ms");
     CHECK_FALSE(report.failures[0].cached);
     CHECK(report.cachedModules == 0);
     // The hang's short deadline starts at its spawn, so its scanner may not

@@ -952,7 +952,7 @@ macOS uses Library/Caches and Library/Application Support; Windows LOCALAPPDATA
 and APPDATA. Socket and MCP service use the portable control layer; plugin hosting,
 scanning, editor embedding and the bridge remain separate port steps.
 
-## Native hosting and scanner (2026-10-14, ADR-0036)
+## Native hosting and scanning (2026-10-14, ADR-0036)
 
 CLAP loads native Windows DLLs and macOS bundles (Contents/Info.plist names
 Contents/MacOS's executable). Entry init receives the canonical bundle path,
@@ -970,17 +970,14 @@ and /Library/Audio/Plug-Ins/{CLAP,VST3} on macOS; %COMMONPROGRAMFILES%/{CLAP,VST
 and %LOCALAPPDATA%/Programs/Common/{CLAP,VST3} on Windows. Empty environment
 entries are ignored. Scan cache roots use paths::cache() plus the product slug.
 
-The standalone `<slug>-scanner --scan <module>` speaks the existing canonical
-scan JSON schema and keeps plugin stdout off the reply stream. `scan()`
-selects its helper in order: an explicit `ScanOptions::bridgeExecutable` if
-given, else the process's `bridgeExecutable()` when already set, else the
-platform helper (`<slug>-bridge` on Linux, `<slug>-scanner` on macOS and
-Windows) found in the sibling/build-tree locations, without mutating
-`bridgeExecutable()`. Windows executable discovery appends `.exe` to the
-bridge/scanner name. Missing-helper messages and hints name
-the bridge on Linux and the standalone scanner on other platforms; the
-compatibility error path remains `/bridge`. Missing scanner behavior and supervised
-background requirements are unchanged. ChildProcess::spawn(executable, args)
+`<slug>-bridge --scan <module>` reads one module, answers in the canonical
+scan JSON schema and keeps plugin stdout off the reply stream. `scan()` uses an
+explicit `ScanOptions::bridgeExecutable` if given, else the process's
+`bridgeExecutable()` when already set, else `<slug>-bridge` found in the
+sibling/build-tree locations, without mutating `bridgeExecutable()`. Windows
+executable discovery appends `.exe`. A missing bridge is named at the error path
+`/bridge`; a foreground scan then reads the modules in process with a warning,
+a background one is refused. ChildProcess::spawn(executable, args)
 uses native process creation with redirected stdout and null stdin/stderr.
 Windows `cmd.exe` switches stay bare because cmd parses its own switches.
 Its single batch-file path after `/c` or `/k` gets inner path quotes and an

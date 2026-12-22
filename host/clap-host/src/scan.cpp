@@ -56,7 +56,7 @@ bool scriptPlayer(const fs::path& module) {
 thread_local ScanReport gReport;
 
 Error invalidOutput() {
-    return Error("host.scan.invalid_output", "plugin scanner returned invalid output", "/path",
+    return Error("host.scan.invalid_output", "the plugin's scan returned invalid output", "/path",
                  "update the bridge and plugin, then change/reinstall the module to retry");
 }
 
@@ -243,16 +243,16 @@ Result<std::vector<PluginInfo>> supervise(const fs::path& executable, const fs::
         if (error.code == "child.timeout")
             return Error(
                 "host.scan.timeout",
-                "plugin scanner timed out after " + std::to_string(options.timeoutMs) + " ms",
+                "the plugin's scan timed out after " + std::to_string(options.timeoutMs) + " ms",
                 "/path", "rescan to try it again, or repair or reinstall it");
         if (error.code == "child.output_limit")
             return Error("host.scan.output_limit",
-                         "plugin scanner output exceeds " + std::to_string(options.maxOutputBytes) +
-                             " bytes",
+                         "the plugin's scan output exceeds " +
+                             std::to_string(options.maxOutputBytes) + " bytes",
                          "/path", "update the plugin/bridge");
         if (error.code == "child.wait")
-            return Error("host.scan.wait", "cannot observe scanner exit", "/path", error.hint);
-        return Error("host.scan.io", "cannot read scanner output", "/path", error.hint);
+            return Error("host.scan.wait", "cannot observe the scan's exit", "/path", error.hint);
+        return Error("host.scan.io", "cannot read the scan's output", "/path", error.hint);
     }
     if (output->crashed) {
 #if defined(_WIN32)
@@ -260,10 +260,10 @@ Result<std::vector<PluginInfo>> supervise(const fs::path& executable, const fs::
 #else
         constexpr const char* cause = "signal ";
 #endif
-        return Error(
-            "host.scan.crashed",
-            "plugin scanner crashed with " + std::string(cause) + std::to_string(output->exitCode),
-            "/path", "rescan to try it again, or repair or reinstall it");
+        return Error("host.scan.crashed",
+                     "the plugin crashed its scan with " + std::string(cause) +
+                         std::to_string(output->exitCode),
+                     "/path", "rescan to try it again, or repair or reinstall it");
     }
     auto parsed = json::parse(output->text, {.maxDepth = 32, .maxBytes = options.maxOutputBytes});
     if (!parsed) return invalidOutput();
@@ -360,25 +360,24 @@ Result<std::vector<PluginInfo>> scan(std::span<const fs::path> paths, const Scan
     if (options.timeoutMs <= 0 || options.maxOutputBytes == 0 ||
         options.maxOutputBytes > (64u << 20))
         return Error("host.scan.options",
-                     "scanner needs a positive timeout and output limit <= 64 MiB");
-    const std::string helper(platform::scanHelperName());
+                     "a scan needs a positive timeout and output limit <= 64 MiB");
     auto executable =
         options.bridgeExecutable.empty() ? bridgeExecutable() : options.bridgeExecutable;
     if (!options.forceInProcess && executable.empty())
-        executable = findBridgeExecutable(std::string(product::kSlug) + "-" + helper);
+        executable = findBridgeExecutable(std::string(product::kSlug) + "-bridge");
     std::error_code executableError;
     const bool bridgeMissing =
         !options.forceInProcess &&
         (executable.empty() || !fs::is_regular_file(executable, executableError) ||
          !platform::executable(executable));
     if (bridgeMissing && options.superviseAll)
-        return Error(
-            "host.scan.unsupervised", "a background scan needs the plugin " + helper, "/bridge",
-            "install the " + helper + " beside the application, or scan in the foreground");
+        return Error("host.scan.unsupervised", "a background scan needs the plugin bridge",
+                     "/bridge",
+                     "install the bridge beside the application, or scan in the foreground");
     if (bridgeMissing) {
-        gReport.warnings.emplace_back(
-            "host.scan.unsupervised", "plugin " + helper + " unavailable; scanning in process",
-            "/bridge", "install the " + helper + " beside the application");
+        gReport.warnings.emplace_back("host.scan.unsupervised",
+                                      "plugin bridge unavailable; scanning in process", "/bridge",
+                                      "install the bridge beside the application");
         std::fprintf(stderr, "%s\n", gReport.warnings.back().toString().c_str());
     }
     const auto directory =

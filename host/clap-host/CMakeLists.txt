@@ -28,16 +28,12 @@ if(APPLE)
   set_source_files_properties(src/editor_platform_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc;-std=c++20")
   target_link_libraries(clap-host PRIVATE "-framework CoreFoundation" "-framework AppKit")
 endif()
-add_executable(${PRODUCT_SLUG}-scanner tools/scanner_main.cpp)
-target_include_directories(${PRODUCT_SLUG}-scanner PRIVATE src)
-target_link_libraries(${PRODUCT_SLUG}-scanner PRIVATE supple::clap-host)
-supple_target_defaults(${PRODUCT_SLUG}-scanner)
-
 # The script player's mark, which the scan cache leaves out (header only).
 target_include_directories(clap-host PRIVATE ${PROJECT_SOURCE_DIR}/plugins/suite/compiler/include)
 
-# The plugin bridge: hosts dedicated or shared isolated plugin instances (ADR-0013).
-add_executable(${PRODUCT_SLUG}-bridge bridge/bridge_main.cpp)
+# The plugin bridge: hosts dedicated or shared isolated plugin instances (ADR-0013), and reads
+# plug-in files for the scan (--scan).
+add_executable(${PRODUCT_SLUG}-bridge bridge/bridge_main.cpp bridge/scan_mode.cpp)
 if(APPLE)
   set(_bridge_objcxx_options -std=c++20)
   if(SUPPLE_APPLE_RT_NOEXCEPT_WARNING)
@@ -85,7 +81,7 @@ if(SUPPLE_BUILD_TESTS)
   endif()
   # The tests read the execution table from inside the fixture plug-in (tests/scope_probe.h).
   target_link_libraries(clap-host.tests PRIVATE supple::diagnostics-context supple::diagnostics-capture)
-  add_dependencies(clap-host.tests ${PRODUCT_SLUG}-scanner host-child-fixture)
+  add_dependencies(clap-host.tests host-child-fixture)
   # The agent skill and the fonts beside the binary (test_scan.cpp) and, with
   # the stock plugins, the script player in their folder.
   add_dependencies(clap-host.tests skill-tree font-tree)
@@ -93,7 +89,6 @@ if(SUPPLE_BUILD_TESTS)
     add_dependencies(clap-host.tests plugin-player)
   endif()
   target_compile_definitions(clap-host.tests PRIVATE CHILD_FIXTURE_PATH="$<TARGET_FILE:host-child-fixture>")
-  target_compile_definitions(clap-host.tests PRIVATE SCANNER_PATH="$<TARGET_FILE:${PRODUCT_SLUG}-scanner>")
   target_compile_definitions(clap-host.tests PRIVATE SUPPLE_TEST_STOCK_EDITORS=$<BOOL:${SUPPLE_BUILD_GUI}>)
   # The real host under the diagnostics frontend: the report must list what it announced.
   add_executable(clap-host-diagnostics-fixture tests/diagnostics_host_fixture.cpp)

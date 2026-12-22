@@ -295,9 +295,8 @@ int frontendMain(int argc, char** argv) {
     if (o.workdir.empty()) engine::useUserLibrary(options);
     // Earlier runs' crash reports, where the diagnostics frontend wrote them.
     if (o.workdir.empty()) options.diagnosticsDir = supple::diagnostics::defaultDirectory();
-    // Locate the plugin bridge before EngineApp::create() or opening a CLI
-    // project can trigger a plugin scan (on macOS/Windows the scan helper is
-    // <slug>-scanner, not <slug>-bridge).
+    // Before EngineApp::create() or opening a CLI project can start a plug-in
+    // scan, which the bridge runs too.
     if (!host::locateBridgeExecutable(std::string(product::kSlug) + "-bridge"))
         std::fprintf(stderr, "no plugin bridge found: isolated fx will not start\n");
     auto app = engine::EngineApp::create(options);

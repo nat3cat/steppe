@@ -77,7 +77,7 @@ struct ScanOptions {
     bool retryFailed = false;  // scan again what the cache says failed
     // Test-only: bypass supervision and the cache, like trusted stock modules.
     bool forceInProcess = false;
-    // Supervise every module, stock ones too, and refuse when the scanner is
+    // Supervise every module, stock ones too, and refuse when the bridge is
     // missing: a scan off the main thread must not load a plug-in in process.
     bool superviseAll = false;
 };

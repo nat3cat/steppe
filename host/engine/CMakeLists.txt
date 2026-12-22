@@ -395,7 +395,7 @@ target_include_directories(engine.tests PRIVATE src ${PROJECT_SOURCE_DIR}/tests/
 # The crash.* commands' tests write sample reports with the diagnostics library.
 target_link_libraries(engine.tests PRIVATE supple::diagnostics supple::image-identity)
 supple_precompile(engine.tests doctest/doctest.h supple/engine/app.h)
-add_dependencies(engine.tests clap-host-fixtures clap-host-vst3-fixtures ${PRODUCT_SLUG}-scanner ${PRODUCT_SLUG}-bridge)
+add_dependencies(engine.tests clap-host-fixtures clap-host-vst3-fixtures ${PRODUCT_SLUG}-bridge)
 if(SUPPLE_BUILD_PLUGINS)
   add_dependencies(engine.tests plugin-player plugin-marram plugin-drumlin script-export-kit)
 endif()

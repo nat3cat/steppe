@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Executed at install time after the five programs have been built.
+# Executed at install time after the programs have been built.
 if(NOT CMAKE_GET_RUNTIME_DEPENDENCIES_PLATFORM)
   set(CMAKE_GET_RUNTIME_DEPENDENCIES_PLATFORM windows+pe)
 endif()

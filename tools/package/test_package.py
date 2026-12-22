@@ -39,7 +39,7 @@ class Installer(unittest.TestCase):
                         PACKAGE_TEST_INTENT_CACHE="0")
         for rel in ("bin", "lib/example/plugins", "share/applications", "share/icons/hicolor/16x16/apps"):
             (self.source / rel).mkdir(parents=True)
-        for name in ("example", "example-engine", "example-mcp", "example-bridge", "example-scanner"):
+        for name in ("example", "example-engine", "example-mcp", "example-bridge"):
             (self.source / "bin" / name).write_text("program")
         (self.source / "lib/example/plugins/Stock.clap").write_text("plugin")
         (self.source / "lib/example/plugins/Stock-LICENSE.txt").write_text("notice")
