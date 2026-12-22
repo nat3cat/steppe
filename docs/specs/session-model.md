@@ -883,7 +883,8 @@ missing member comes from the user's default, then the built-in default
   - `markers: true` writes the markers and regions inside the file's range
     as WAV cue points or AIFF markers.
 - `report` [false]: writes a plain-text loudness report beside each file.
-- `add_to_project` [false].
+- `add_to_project` [false]: puts each file on a new track. The file is rendered
+  without the master playrate, which plays it from there on.
 
 Files before schema 2.3 used `format` (a string or `{container, bit_depth,
 dither}`), `bit_depth`, `secondary`, `tail_ms` and
@@ -1970,7 +1971,10 @@ REAPER's `$`-mini-language: `{project}`, `{track}`, `{track_number:02}`,
 `{sample_rate}`, `{bit_depth}`, `{date:YYYY-MM-DD}`, `{time:HH-mm-ss}`,
 `{counter:03}`, `{version}` (the rendered session's version number) and
 `{branch}` (its branch name). A pattern may contain `/` to make subfolders
-inside the render folder; they are created as needed. With several outputs,
+inside the render folder; they are created as needed. A `/` in a track's or
+another object's name does not: it becomes `-`, as every character does that a
+file name cannot hold on some platform (`paths::portableName`), so a name gives
+the same file everywhere. Dates and times are local. With several outputs,
 `{format}`, `{sample_rate}` and `{bit_depth}` take the first output's values. Filters: `|lower`, `|upper`, `|replace(" ","_")`,
 `|max(8)`. `render.dry-run` returns the resolved list. Empty tokens drop an
 adjacent separator (`-`, `_`, `.`, space), as REAPER does. Replacement arguments

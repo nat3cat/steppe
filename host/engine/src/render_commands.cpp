@@ -25,6 +25,7 @@
 #include "render_performance.h"
 #include "render_settings.h"
 #include "supple/base/files.h"
+#include "supple/base/paths.h"
 #include "supple/cmd/inline_audio.h"
 #include "supple/commands/analysis.h"
 #include "supple/engine/app.h"
@@ -56,6 +57,18 @@ std::string compact(double v) {
     while (s.ends_with('0')) s.pop_back();
     if (s.ends_with('.')) s.pop_back();
     return s;
+}
+std::string localTime(const char* format) {
+    const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+    std::tm t{};
+#if defined(_WIN32)
+    localtime_s(&t, &now);
+#else
+    localtime_r(&now, &t);
+#endif
+    char text[16];
+    std::strftime(text, sizeof text, format, &t);
+    return text;
 }
 Result<std::string> token(std::string_view name, const PatternData& d) {
     auto colon = name.find(':');
@@ -105,32 +118,14 @@ Result<std::string> token(std::string_view name, const PatternData& d) {
             return pad(sec / 3600, 2) + "-" + pad((sec / 60) % 60, 2) + "-" + pad(sec % 60, 2);
         }
     }
-    if (key == "date" && arg == "YYYY-MM-DD") {
-        const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-        std::tm t{};
-#if defined(_WIN32)
-        gmtime_s(&t, &now);
-#else
-        gmtime_r(&now, &t);
-#endif
-        char buf[16];
-        std::strftime(buf, sizeof buf, "%Y-%m-%d", &t);
-        return std::string(buf);
-    }
-    if (key == "time" && arg == "HH-mm-ss") {
-        const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-        std::tm t{};
-#if defined(_WIN32)
-        gmtime_s(&t, &now);
-#else
-        gmtime_r(&now, &t);
-#endif
-        char buf[16];
-        std::strftime(buf, sizeof buf, "%H-%M-%S", &t);
-        return std::string(buf);
-    }
+    if (key == "date" && arg == "YYYY-MM-DD") return localTime("%Y-%m-%d");
+    if (key == "time" && arg == "HH-mm-ss") return localTime("%H-%M-%S");
     return Error("render.pattern", "unknown or invalid token {" + std::string(name) + "}",
-                 "/pattern", "use the closed token set in session-model §7.3");
+                 "/pattern",
+                 "the tokens are project, track, track_number, folder_path, region, "
+                 "region_number, marker, item, take, branch, version, counter, format, "
+                 "sample_rate, bit_depth, start:beats, start:seconds, start:timecode, "
+                 "date:YYYY-MM-DD and time:HH-mm-ss; numbers take a width (:02)");
 }
 // Pattern arguments are literal quoted strings. Delimiters inside them do
 // not end a token or start another filter; the language has no quote escapes.
@@ -182,7 +177,12 @@ Result<std::string> expandText(std::string_view pattern, const PatternData& d) {
                 if (n.empty() || parsed.ec != std::errc{} || parsed.ptr != n.data() + n.size())
                     return Error("render.pattern", "invalid max filter", "/pattern",
                                  "use max with a nonnegative integer, for example {track|max(8)}");
-                value->resize(std::min(value->size(), maximum));
+                std::size_t bytes = 0;
+                for (std::size_t kept = 0; bytes < value->size() && kept < maximum; ++kept) do
+                        ++bytes;
+                    while (bytes < value->size() &&
+                           (static_cast<unsigned char>((*value)[bytes]) & 0xC0) == 0x80);
+                value->resize(bytes);
             } else if (filter.starts_with("replace(\"") && filter.ends_with("\")")) {
                 const auto mid = filter.find('"', 9);
                 if (mid == std::string::npos || filter.substr(mid, 3) != "\",\"" ||
@@ -220,15 +220,31 @@ Result<std::string> expandText(std::string_view pattern, const PatternData& d) {
     return out;
 }
 
-Result<std::string> expand(std::string_view pattern, const PatternData& d) {
+// A file name under the renders folder. Only the pattern and {folder_path} make
+// folders: a name with a slash in it ("AC/DC") does not.
+Result<std::string> expand(std::string_view pattern, PatternData d) {
+    for (std::string* name : {&d.project, &d.track, &d.region, &d.marker, &d.item, &d.take})
+        std::replace_if(
+            name->begin(), name->end(), [](char c) { return c == '/' || c == '\\'; }, '-');
     auto expanded = expandText(pattern, d);
     if (!expanded) return std::move(expanded).error();
-    const std::string& out = *expanded;
-    if (out.find('\0') != std::string::npos)
+    const std::string& text = *expanded;
+    if (text.find('\0') != std::string::npos)
         return Error("render.path", "render name contains a NUL byte", "/pattern",
                      "remove NUL bytes from the pattern and its token values");
-    if (out.empty() || out == "." || out == ".." || fs::path(out).is_absolute() ||
-        out.find("..") != std::string::npos || out.find('\\') != std::string::npos)
+    std::string out;
+    bool inside = !fs::path(text).has_root_path();
+    for (std::size_t from = 0; inside && from <= text.size();) {
+        const auto end = std::min(text.find('/', from), text.size());
+        const auto part = std::string_view(text).substr(from, end - from);
+        inside = part != "..";
+        if (!part.empty() && part != ".") {
+            if (!out.empty()) out += '/';
+            out += paths::portableName(part);
+        }
+        from = end + 1;
+    }
+    if (!inside || out.empty())
         return Error("render.path", "render name escapes the renders directory", "/pattern",
                      "use a relative name without ..");
     return out;
@@ -805,6 +821,7 @@ Result<std::optional<PerformanceRequest>> performanceRequest(EngineApp& app, con
 // settings before a plan is made from them (render.audition: a temporary
 // solo, its own chain). Neither reaches the project.
 struct PlanHooks {
+    std::string branch;  // named in the result when the version alone was given
     std::function<Status(model::Session&)> session;
     std::function<Status(const model::Session&, rs::Settings&)> settings;
 };
@@ -865,7 +882,8 @@ Result<RenderPlan> plan(EngineApp& app, std::string_view command, const Args& a,
     }
     out.operation = operation;
     out.settings = resolved->effective;
-    out.branch = a.sel.branch.value_or(app.versions().branch());
+    out.branch =
+        !hooks.branch.empty() ? hooks.branch : a.sel.branch.value_or(app.versions().branch());
     out.version = s.version;
     out.analyze = a.sel.analyze;
     const rs::Settings& e = out.settings;
@@ -968,6 +986,8 @@ Result<RenderPlan> plan(EngineApp& app, std::string_view command, const Args& a,
         task.settings.projectDir = app.projectDir();
         task.settings.modules = app.modules();
         task.settings.tailSeconds = *e.tailS;
+        // A file that joins the project plays under the master playrate there.
+        task.settings.applyMasterPlayrate = !*e.addToProject;
         if (out.performance) applyPerformance(*out.performance, task.settings);
         SUPPLE_TRY(checkRenderRange(s, task.settings, *e.sampleRate));
         if (!track && a.sel.master) {
@@ -1022,7 +1042,7 @@ Result<RenderPlan> plan(EngineApp& app, std::string_view command, const Args& a,
             }
             for (auto it = folders.rbegin(); it != folders.rend(); ++it) {
                 if (!data.folderPath.empty()) data.folderPath += '/';
-                data.folderPath += *it;
+                data.folderPath += paths::portableName(*it);
             }
         }
         double nearestMarker = -1;
@@ -1260,15 +1280,34 @@ Result<RenderPlan> plan(EngineApp& app, std::string_view command, const Args& a,
     return out;
 }
 
+// How long the task's range lasts in its file, without the tail. A playrate
+// envelope is summed over 5 ms steps: near enough for a list.
+double fileSeconds(const RenderTask& task) {
+    const model::Session& s = task.session;
+    const double start = task.settings.startSeconds, end = task.settings.endSeconds;
+    if (!task.settings.applyMasterPlayrate) return end - start;
+    const double rate = s.project->playrate.rate;
+    const auto envelope = model::activePlayrateEnvelope(s);
+    if (!envelope) return (end - start) / rate;
+    const auto points = model::effectivePoints(s, *envelope);
+    const bool timed = s.envelopes.find(*envelope)->timebase == model::Timebase::Time;
+    const auto steps = static_cast<std::int64_t>(std::ceil((end - start) / 0.005));
+    const double step = (end - start) / static_cast<double>(steps);
+    double seconds = 0;
+    for (std::int64_t i = 0; i < steps; ++i) {
+        const double at = start + (static_cast<double>(i) + 0.5) * step;
+        seconds += step / model::pointsValueAt(points, timed ? at : s.timeMap->beatAt(at), rate);
+    }
+    return seconds;
+}
+
 json::Value dryRunList(const RenderPlan& p) {
     json::Value list = json::Value::array();
     for (const auto& task : p.tasks) {
         json::Value entry = json::Value::object();
         entry["path"] = task.outputs.front().path.string();
         entry["seconds"] =
-            *p.settings.seamlessLoop
-                ? task.settings.endSeconds - task.settings.startSeconds
-                : task.settings.endSeconds - task.settings.startSeconds + task.settings.tailSeconds;
+            fileSeconds(task) + (*p.settings.seamlessLoop ? 0.0 : task.settings.tailSeconds);
         entry["exists"] = task.exists;
         json::Value outputs = json::Value::array();
         for (const auto& o : task.outputs) {
@@ -1484,14 +1523,14 @@ Result<audio::FileMetadata> fileMetadata(const RenderPlan& p, const RenderTask& 
 // changes) and `markers: [{id, name, bar, beat, time_s}]`, in seconds from
 // the file's first sample plus `offset` (a segment of a stitched file).
 // `startSeconds` is that sample on the timeline; the file plays the timeline
-// at the master playrate. A playrate envelope bends that line: the times then
-// assume its scalar rate and `bars_approximate` says so.
+// at the master playrate, unless not `rated`. A playrate envelope bends that
+// line: the times then assume its scalar rate and `bars_approximate` says so.
 constexpr int kMaxBarEntries = 1000;
 double round4(double v) { return std::round(v * 1e4) / 1e4; }
 void addTimeMap(json::Value& entry, const model::Session& s, double startSeconds,
-                double fileSeconds, double offset = 0) {
+                double fileSeconds, double offset = 0, bool rated = true) {
     const auto& map = *s.timeMap;
-    const double playrate = s.project->playrate.rate > 0 ? s.project->playrate.rate : 1.0;
+    const double playrate = rated ? s.project->playrate.rate : 1.0;
     const double endSeconds = startSeconds + fileSeconds * playrate;
     auto fileTime = [&](double seconds) {
         return round4(offset + (seconds - startSeconds) / playrate);
@@ -1541,7 +1580,7 @@ void addTimeMap(json::Value& entry, const model::Session& s, double startSeconds
     entry["bars"] = std::move(bars);
     if (truncated) entry["bars_truncated"] = true;
     entry["markers"] = std::move(markers);
-    if (model::activePlayrateEnvelope(s)) entry["bars_approximate"] = true;
+    if (rated && model::activePlayrateEnvelope(s)) entry["bars_approximate"] = true;
 }
 
 // The whole chain for every task (engine.md §3). The result: {files, skipped}.
@@ -1663,7 +1702,8 @@ Result<json::Value> runTasks(RunContext& run, const RenderPlan& p,
         entry["render"] = run.app.rememberRender(task.outputs.front().path);
         entry["start_beat"] = task.session.timeMap->beatAt(startSeconds);
         entry["seconds"] = data.seconds();
-        addTimeMap(entry, task.session, startSeconds, data.seconds());
+        addTimeMap(entry, task.session, startSeconds, data.seconds(), 0,
+                   task.settings.applyMasterPlayrate);
         entry["output_latency"] = static_cast<std::int64_t>(rendered->outputLatency);
         if (p.operation == rs::Source::Mix) entry["peak_dbfs"] = samplePeakDb(data);
         if (!rendered->warnings.empty()) {
@@ -1888,7 +1928,8 @@ Result<QueuedWork> planQueued(EngineApp& app, const EngineApp::QueuedRender& q) 
     auto decoded = argsSchema().decode(q.args);
     if (!decoded) return std::move(decoded).error();
     decoded->sel.job = false;
-    auto planned = plan(app, q.command, *decoded);
+    auto planned =
+        plan(app, q.command, *decoded, false, {.branch = q.branch, .session = {}, .settings = {}});
     if (!planned) return std::move(planned).error();
     return QueuedWork{q.id, q.label, std::move(*planned)};
 }
@@ -2000,6 +2041,7 @@ void registerQueueCommands(cmd::Registry& registry) {
             q.id = app.nextQueueId();
             q.command = a.command;
             q.version = planned->version;
+            q.branch = planned->branch;
             q.pin = app.versions().pin(q.version);
             q.args = argsSchema().encode(pinned);
             q.files = json::Value::array();
@@ -2913,33 +2955,35 @@ void registerRenderCommands(cmd::Registry& registry) {
                 "Use bounds custom with start_beat and end_beat for a range. See render.stems for "
                 "individual tracks.";
         c.description =
-            "Arguments override project.render (then the user's default, then built-ins) for "
-            "this call only; render.settings shows what applies. Files go to the renders folder, "
-            "named by pattern. job: true runs the render as a job (job.get "
-            "for progress, job.cancel to stop). Each file lists its outputs (with delivery "
+            "Arguments override project.render (then your default, then built-ins) for this call; "
+            "render.settings shows what applies. Files go to the renders folder, "
+            "named by pattern. job: true runs it as a job (job.get, job.cancel). Each file lists "
+            "its outputs (with delivery "
             "checks when a loudness target or a ceiling is set), branch, version, start_beat, "
             "seconds, a render id (analyze.render, analyze.compare), an analysis summary, and "
             "bars and markers in file seconds; preview: MP3; include_audio: MCP audio. "
-            "skipped lists files left out (skip_silent, if_exists skip).";
+            "skipped lists files left out (skip_silent, if_exists skip). add_to_project puts "
+            "each file on a new track, rendered without the master playrate, which plays it "
+            "there.";
         if (which == "render.stems")
             c.description +=
                 " Without tracks, skipped also omits a channel with no audio source "
                 "(reason no_audio: e.g. modulate's Modulators); name it in tracks to render it.";
         if (which != "render.regions")
             c.description +=
-                " performance plays a launcher performance instead of the arrangement alone: "
+                " performance plays a launcher performance instead of the arrangement: "
                 "\"captured\" (the capture, on the version it began on unless version is "
                 "given), a captured_performance (launch.commit's), or {from: \"launcher\", "
                 "start_beat, end_beat}. Its range replaces bounds (bounds in the call is "
                 "refused). The result adds performance (the object played), range, as_heard and "
-                "not_heard_because; as_heard: true refuses one that is not as heard "
+                "not_heard_because; as_heard: true refuses any other "
                 "(render.not_as_heard). Refusals name the launch: /performance/launches/N.";
         if (which == "render.mix")
             c.description +=
                 " The mix answers with its file's entry at the top level (path, secondary_path, "
                 "outputs, peak_dbfs, …); analyze: summary or full adds the report inline. "
-                "masters renders several masters, a file each (the first on top, all in files); "
-                "a pattern without {track} then gets -{track}, the master's name.";
+                "masters renders several, a file each (the first on top, all in files); "
+                "a pattern without {track} then gets -{track}.";
         if (which == "render.dry-run")
             c.description =
                 "Each file: path (where if_exists sends it), exists (its destination is already "
@@ -3076,6 +3120,9 @@ void registerRenderCommands(cmd::Registry& registry) {
             RunContext run{app};
             auto result = runTasks(run, *planned);
             if (!result) return std::move(result).error();
+            if (const auto* warnings = result->find("files")->at(0).find("warnings"))
+                for (const auto& warning : warnings->asArray())
+                    ctx.warn("render.warning", branch + ": " + warning.asString());
             paths.push_back(planned->tasks.at(0).outputs.front().path);
             results.push_back(std::move(*result));
         }

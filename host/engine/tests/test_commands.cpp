@@ -90,6 +90,21 @@ double peak(const fs::path& path) {
 }
 }  // namespace
 
+TEST_CASE_FIXTURE(Commands, "an analysis passes on the warnings of the render it measured") {
+    run(bus, "track.add", R"({"channels":4})");
+    run(bus, "fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
+    run(bus, "fx.set", R"({"fx":"fx_1","pins":{"in":[3,4]}})");
+    run(bus, "track.set", R"({"track":"tr_1","channels":2})");
+    const auto warned = [&](const char* command, const char* args) {
+        const auto result = run(bus, command, args);
+        const auto* warnings = result.find("warnings");
+        return warnings && warnings->size() > 0 &&
+               warnings->at(0).find("message")->asString().find("pin 3") != std::string::npos;
+    };
+    CHECK(warned("analyze.track", R"({"track":"tr_1","end_beat":1})"));
+    CHECK(warned("branch.render-ab", R"({"a":"main","b":"main","end_beat":1})"));
+}
+
 TEST_CASE("project.set schema remaps render matrix references") {
     EngineRegistry registry;
     const auto* command = registry.find("project.set");
@@ -1837,6 +1852,15 @@ TEST_CASE_FIXTURE(Commands,
     CHECK(run(bus, "render.queue.list", "{}").find("queue")->size() == 1);
     CHECK(run(bus, "render.queue.remove", R"({"all":true})").find("removed")->asInt() == 1);
     CHECK(bus.execute({"render.queue.run", j("{}"), kOrigin}).error().code == "render.queue_empty");
+    // A queued branch keeps its name, whichever branch is current when it runs.
+    run(bus, "branch.create", R"({"name":"alt","switch":false})");
+    const auto alt = run(bus, "render.queue.add",
+                         R"({"command":"render.mix","args":{"branch":"alt","end_beat":1,
+                             "pattern":"on-{branch}"}})");
+    const auto onAlt =
+        run(bus, "render.queue.run", "{}").find("renders")->at(0).find("files")->at(0);
+    CHECK(onAlt.find("path")->asString() == alt.find("files")->at(0).asString());
+    CHECK(fs::path(onAlt.find("path")->asString()).filename() == "on-alt.wav");
     // A branch's head is read once and pinned as the queued version.
     const auto otherVersion = static_cast<std::int64_t>(app->head().version);
     run(bus, "branch.create", R"({"name":"other","switch":false})");
@@ -2387,12 +2411,18 @@ TEST_CASE_FIXTURE(Commands,
 TEST_CASE_FIXTURE(Commands, "render aliases collide by parent identity and filename") {
     fs::create_directories(app->rendersDir() / "real");
     fs::create_directory_symlink("real", app->rendersDir() / "alias");
-    run(bus, "track.add", R"({"name":"real/same"})");
-    run(bus, "track.add", R"({"name":"alias/same"})");
-    auto result = bus.execute(
-        {"render.dry-run",
-         j(R"({"operation":"stems","end_beat":1,"pattern":"{track}","secondary":{"format":"flac","bit_depth":16}})"),
-         kOrigin});
+    // Only {folder_path} makes folders: a slash in a track's name does not.
+    run(bus, "track.add", R"({"name":"real","type":"buss"})");
+    run(bus, "track.add", R"({"name":"same","parent":"tr_1"})");
+    run(bus, "track.add", R"({"name":"alias","type":"buss"})");
+    run(bus, "track.add", R"({"name":"same","parent":"tr_3"})");
+    const auto stems = [&](const char* extra) {
+        return bus.execute({"render.dry-run",
+                            j(std::string(R"({"operation":"stems","tracks":["tr_2","tr_4"],)") +
+                              R"("end_beat":1,"pattern":"{folder_path}/{track}")" + extra + "}"),
+                            kOrigin});
+    };
+    auto result = stems(R"(,"secondary":{"format":"flac","bit_depth":16})");
     CHECK_FALSE(result);
     if (!result) {
         CHECK(result.error().code == "render.path");
@@ -2403,11 +2433,8 @@ TEST_CASE_FIXTURE(Commands, "render aliases collide by parent identity and filen
     // the write destination of an atomic rename.
     fs::create_symlink("shared.wav", app->rendersDir() / "real/same.wav");
     fs::create_symlink("shared.wav", app->rendersDir() / "real/other.wav");
-    run(bus, "track.set", R"({"track":"tr_2","name":"real/other"})");
-    auto distinct =
-        bus.execute({"render.dry-run",
-                     j(R"({"operation":"stems","end_beat":1,"pattern":"{track}"})"), kOrigin});
-    CHECK(distinct);
+    run(bus, "track.set", R"({"track":"tr_4","name":"other"})");
+    CHECK(stems(""));
 }
 
 TEST_CASE_FIXTURE(Commands, "routes map channel 128 and survive saving and reopening") {
@@ -2522,7 +2549,8 @@ TEST_CASE("render filters respect pipes and braces inside quoted replacements") 
         R"({track|replace("|","-")|replace("{","[")|replace("}","]")|lower})", context));
     CHECK(result == "a-[b],c");
     context.track = "a,b";
-    CHECK(expandRenderPattern(R"({track|replace(",","|")})", context).value() == "a|b");
+    CHECK(expandRenderPattern(R"({track|replace(",","|")|replace("|","+")})", context).value() ==
+          "a+b");
     auto malformed = expandRenderPattern(R"({track|replace("|,"-")})", context);
     CHECK_FALSE(malformed);
     if (!malformed) CHECK_FALSE(malformed.error().hint.empty());

@@ -2115,6 +2115,30 @@ TEST_CASE_FIXTURE(AppRig,
     CHECK(app->head().tracks.size() == before + 1);  // the batch's own track stays
 }
 
+TEST_CASE_FIXTURE(AppRig, "under a master playrate a render's length is its file's") {
+    app->setupFixture(d, "song_with_item");
+    const auto seconds = [&](const char* command, const char* args) {
+        const auto result = requireValue(d.execute({command, j(args), kTest}));
+        const auto* files = result.find("files");
+        return (files ? files->at(0) : result).find("seconds")->asDouble();
+    };
+    run("transport.playrate.set", R"({"rate":2})");
+    const char* plain = R"({"end_beat":4,"tail_s":1,"name":"plain"})";
+    CHECK(seconds("render.dry-run", plain) == doctest::Approx(2.0));  // 2 s at double speed, a tail
+    CHECK(seconds("render.mix", plain) == doctest::Approx(2.0));
+    // A file added to the project is at the song's own speed: it plays under the rate there.
+    const char* added = R"({"end_beat":4,"tail_s":0,"name":"added","add_to_project":true})";
+    CHECK(seconds("render.dry-run", added) == doctest::Approx(2.0));
+    CHECK(seconds("render.mix", added) == doctest::Approx(2.0));
+    CHECK(model::lastItemBeat(app->head()) == doctest::Approx(4.0));
+    // An envelope from 1x to 2x: 4 beats at 120 bpm take the integral of 1/rate.
+    run("env.add", R"({"track":"tr_0","param":"playrate",
+        "points":[{"beat":0,"value":1},{"beat":4,"value":2}]})");
+    const char* ramp = R"({"end_beat":4,"tail_s":0,"name":"ramp"})";
+    CHECK(seconds("render.dry-run", ramp) == doctest::Approx(2 * std::log(2.0)).epsilon(1e-3));
+    CHECK(seconds("render.mix", ramp) == doctest::Approx(2 * std::log(2.0)).epsilon(1e-3));
+}
+
 TEST_CASE_FIXTURE(AppRig, "stem render job publishes files and analysis summaries") {
     app->setupFixture(d, "song_with_item");
     auto started = requireValue(d.execute(
@@ -2237,8 +2261,20 @@ TEST_CASE("render patterns cover the closed tokens, filters, empty separators an
         REQUIRE(out);
         CHECK(*out == expected);
     }
+    // Any name makes one file, and the same one on every platform.
+    c.track = "AC/DC: take?";
+    c.region = "Wait...";
+    CHECK(expandRenderPattern("{track}", c).value() == "AC-DC- take-");
+    CHECK(expandRenderPattern("{region}-{track_number}", c).value() == "Wait...-4");
+    CHECK(expandRenderPattern("{region}/{region}", c).value() == "Wait/Wait");
+    c.track = "Aux";
+    CHECK(expandRenderPattern("{track}", c).value() == "Aux_");
+    c.track = "\xc3\xa9\xc3\xa9\xc3\xa9";  // three é
+    CHECK(expandRenderPattern("{track|max(2)}", c).value() == "\xc3\xa9\xc3\xa9");
     CHECK(expandRenderPattern("x-{marker}-y", RenderPatternContext{}).value() == "x-y");
     CHECK_FALSE(expandRenderPattern("../escape", c));
+    CHECK_FALSE(expandRenderPattern("a/../../escape", c));
+    CHECK_FALSE(expandRenderPattern("/escape", c));
     CHECK_FALSE(expandRenderPattern("{unknown}", c));
     CHECK_FALSE(expandRenderPattern("{track|bogus}", c));
     CHECK(expandRenderPattern("{date:YYYY-MM-DD}", c)->size() == 10);
