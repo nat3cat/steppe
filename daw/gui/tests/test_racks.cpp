@@ -185,7 +185,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui::test::U
         panel = std::make_unique<gui::FloatingPanel>(
             *platform, *window, *root, SUPPLE_GUI_FONTS_DIR, "Racks", std::max(1180, width),
             std::max(720, height), 640, 400);
-        racks = std::make_unique<gui::RackWindow>(*panel, *actions, *dispatcher, *app, selection);
+        racks = std::make_unique<gui::RackWindow>(*panel, *actions);
         ok = true;
     }
     ~Fixture() {

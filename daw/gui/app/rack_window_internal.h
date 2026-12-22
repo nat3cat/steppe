@@ -17,8 +17,6 @@
 
 namespace supple::gui::rack_detail {
 
-inline const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "gui", {}};
-
 // The window's text prompt, over `where` and at least as wide as it.
 inline void openPrompt(ui::Root& root, std::string id, std::string text, const ui::Rect& where,
                        std::function<bool(const std::string&)> submit) {

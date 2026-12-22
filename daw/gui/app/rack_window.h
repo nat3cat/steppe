@@ -25,6 +25,7 @@
 #include "rack_space.h"
 #include "supple/ui/root.h"
 #include "supple/views/selection.h"
+#include "ui_commands.h"
 
 namespace supple::ui {
 class Label;
@@ -40,8 +41,7 @@ class PluginBrowser;
 
 class RackWindow final : private RackSpace::Host {
   public:
-    RackWindow(FloatingPanel& panel, AppActions& actions, cmd::Dispatcher& dispatcher,
-               engine::EngineApp& app, const views::Selection& selection);
+    RackWindow(FloatingPanel& panel, AppActions& actions);
     ~RackWindow();
     // Opens on `rack` (else the last one shown, else the first).
     void open(std::optional<model::Id> rack = std::nullopt);
@@ -132,8 +132,6 @@ class RackWindow final : private RackSpace::Host {
                              const std::string& step = {});
     void report(const Error& e);
     void say(std::string text);  // shown until the project changes
-    void noteRemoved(const model::Session& before, std::string_view command,
-                     const json::Value& result);
 
     // --- the space's gestures (RackSpace::Host)
     void moveModules(const std::vector<RackSpace::Move>& moves) override;
@@ -235,8 +233,9 @@ class RackWindow final : private RackSpace::Host {
 
     FloatingPanel& panel_;
     AppActions& actions_;
-    cmd::Dispatcher& dispatcher_;
     engine::EngineApp& app_;
+    Notices notices_;  // what this window's edits say
+    UiCommands commands_;
     const views::Selection& selection_;
     std::shared_ptr<const rack::Catalog> catalog_;
     std::uint64_t version_ = ~std::uint64_t{0};

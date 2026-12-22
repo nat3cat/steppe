@@ -140,7 +140,7 @@ class Application {
         return {&fxPanel, &routingPanel, &rackPanel, &musicPanel};
     }
     AppActions actions;
-    RackWindow racks{rackPanel, actions, dispatcher, *app, selection};
+    RackWindow racks{rackPanel, actions};
     MusicEditor music{musicPanel, actions, dispatcher, *app, selection};
     Chrome chrome;
     PluginWindows editors;

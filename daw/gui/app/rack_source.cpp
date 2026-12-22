@@ -128,8 +128,8 @@ void RackWindow::fork(const std::string& type, const std::string& title) {
 }
 
 void RackWindow::compile(const std::string& name, ui::TextArea& code, ui::Label& note) {
-    auto r = dispatcher_.execute(
-        {"module.write", json::Value::object({{"name", name}, {"source", code.text()}}), kOrigin});
+    auto r = commands_.tryRun("module.write",
+                              json::Value::object({{"name", name}, {"source", code.text()}}));
     if (!r) return note.setText(views::objectNames(app_.head(), r.error().message));
     std::vector<ui::TextArea::Mark> marks = marksOf(*r);
     if (json::flag(*r, "ok"))

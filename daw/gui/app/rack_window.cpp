@@ -19,7 +19,6 @@
 #include "supple/ui/popup.h"
 #include "supple/ui/text_field.h"
 #include "supple/ui/widgets.h"
-#include "supple/views/modulation_words.h"
 #include "supple/views/object_name.h"
 
 namespace supple::gui {
@@ -85,15 +84,20 @@ class StatusBar : public ui::Node {
 
 // --- the window ----------------------------------------------------------------------
 
-RackWindow::RackWindow(FloatingPanel& panel, AppActions& actions, cmd::Dispatcher& dispatcher,
-                       engine::EngineApp& app, const views::Selection& selection)
+RackWindow::RackWindow(FloatingPanel& panel, AppActions& actions)
     : panel_(panel),
       actions_(actions),
-      dispatcher_(dispatcher),
-      app_(app),
-      selection_(selection),
-      watchers_(app),
-      pluginParams_(app) {
+      app_(actions.app()),
+      commands_(app_, actions.dispatcher(), notices_),
+      selection_(actions.selection()),
+      watchers_(app_),
+      pluginParams_(app_) {
+    // What an edit did besides, such as a modulation route it removed: here
+    // and in the main window.
+    notices_.onSay = [this](const std::string& text) {
+        say(text);
+        actions_.commands().notices().say(text);
+    };
     actions_.addUi("ui.rack", "View: racks", [this] {
         if (isOpen())
             close();
@@ -131,13 +135,8 @@ RackWindow::~RackWindow() { close(); }
 
 Result<json::Value> RackWindow::exec(const std::string& command, json::Value args,
                                      const std::string& gesture) {
-    cmd::Origin origin = kOrigin;
-    origin.gesture = gesture;
-    auto r = dispatcher_.execute({command, std::move(args), origin});
-    // A Notes source, Hear MIDI sends, a Notes module added, a patch loaded
-    // or a rack's home that would loop a modulation, in the GUI's words
-    // (gui.md §2).
-    if (!r) report(views::modulationRefusal(app_.head(), command, r.error()));
+    auto r = commands_.tryRun(command, std::move(args), cmd::Origin::gui("gui", gesture));
+    if (!r) report(r.error());
     return r;
 }
 
@@ -145,7 +144,11 @@ void RackWindow::report(const Error& e) {
     const Error named = views::objectNames(app_.head(), e);
     error_ = named.message + (named.hint.empty() ? "" : " (" + named.hint + ")");
     if (status_) status_->setText(status());
-    if (!isOpen() && actions_.onError) actions_.onError("rack: " + error_);
+    const Notices& main = actions_.commands().notices();
+    if (!isOpen())
+        main.error("rack: " + error_);
+    else if (main.onLog)
+        main.onLog(e.toString());
 }
 
 void RackWindow::showBrowser(bool on) {
@@ -213,7 +216,7 @@ void RackWindow::open(std::optional<model::Id> rack) {
         return;
     }
     if (auto ready = panel_.ensure(); !ready) {
-        if (actions_.onError) actions_.onError(ready.error().message);
+        actions_.commands().notices().error(ready.error());
         return;
     }
     panel_.setTitle("Racks");
@@ -362,8 +365,7 @@ RackScene RackWindow::makeScene() {
     RackScene scene = RackScene::build(app_.head(), *rack_, *catalog_, attention_, instrument);
     // Cables that close a loop carry the previous frame; they are drawn so.
     if (!scene.cables.empty())
-        if (auto got = dispatcher_.execute(
-                {"rack.get", json::Value::object({{"rack", rack_->str()}}), kOrigin}))
+        if (auto got = commands_.tryRun("rack.get", json::Value::object({{"rack", rack_->str()}})))
             for (const auto& c : json::items(*got, "cables"))
                 if (const auto id = model::Id::parse(json::text(c, "cable")))
                     if (auto* k = scene.cable(*id)) k->feedback = json::flag(c, "feedback");
@@ -572,7 +574,8 @@ Status RackWindow::addModule(const std::string& type, std::optional<ui::Point> a
         return addTo(json::Value::object({{"type", type}}), at, 50);
     // Which plug-in: the plug-in browser says.
     if (!plugins_)
-        plugins_ = std::make_unique<PluginBrowser>(app_, dispatcher_, root(), favouritesFile);
+        plugins_ =
+            std::make_unique<PluginBrowser>(app_, commands_.dispatcher(), root(), favouritesFile);
     plugins_->open(
         [this, at](const std::string& id) {
             if (plugins_) plugins_->close();
@@ -583,18 +586,17 @@ Status RackWindow::addModule(const std::string& type, std::optional<ui::Point> a
 }
 
 void RackWindow::moveModules(const std::vector<RackSpace::Move>& moves) {
-    auto r = dispatcher_.transact(
-        moves.size() == 1 ? "Move module" : "Move modules", kOrigin, [&]() -> Result<json::Value> {
+    const Status moved =
+        commands_.tryTransact(moves.size() == 1 ? "Move module" : "Move modules", [&]() -> Status {
             for (const auto& m : moves)
-                SUPPLE_TRY(dispatcher_.execute(
-                    {"module.set",
-                     json::Value::object({{"module", m.module.str()}, {"x", m.x}, {"y", m.y}}),
-                     kOrigin}));
-            return json::Value::object();
+                SUPPLE_TRY(commands_.tryRun(
+                    "module.set",
+                    json::Value::object({{"module", m.module.str()}, {"x", m.x}, {"y", m.y}})));
+            return {};
         });
-    if (r) return;
+    if (moved) return;
     refresh();  // back to where the session has them
-    report(r.error());
+    report(moved.error());
 }
 
 void RackWindow::setParams(model::Id module, const std::vector<ModuleFace::Edit>& edits,
@@ -636,12 +638,13 @@ void RackWindow::addCable(const model::CableEnd& from, const model::CableEnd& to
         (void)exec("cable.add", std::move(args));
         return;
     }
-    auto r = dispatcher_.transact("Move cable", kOrigin, [&]() -> Result<json::Value> {
-        SUPPLE_TRY(dispatcher_.execute(
-            {"cable.remove", json::Value::object({{"cable", replace->str()}}), kOrigin}));
-        return dispatcher_.execute({"cable.add", args, kOrigin});
+    const Status moved = commands_.tryTransact("Move cable", [&]() -> Status {
+        SUPPLE_TRY(
+            commands_.tryRun("cable.remove", json::Value::object({{"cable", replace->str()}})));
+        SUPPLE_TRY(commands_.tryRun("cable.add", args));
+        return {};
     });
-    if (!r) report(r.error());
+    if (!moved) report(moved.error());
 }
 
 void RackWindow::openModule(model::Id module) {
@@ -755,18 +758,18 @@ Status RackWindow::addWired(const std::string& type, ui::Point sp,
     auto args = json::Value::object({{"rack", rack_->str()}, {"type", type}});
     place(args, {cable->output ? sp.x - 12 : sp.x - w + 12, sp.y - 20});
     std::optional<model::Id> made;
-    auto r = dispatcher_.transact("Add module", kOrigin, [&]() -> Result<json::Value> {
-        auto added = dispatcher_.execute({"module.add", args, kOrigin});
-        if (!added) return views::modulationRefusal(app_.head(), "module.add", added.error());
+    SUPPLE_TRY(commands_.tryTransact("Add module", [&]() -> Status {
+        auto added = commands_.tryRun("module.add", args);
+        if (!added) return added.error();
         made = model::Id::parse(json::text(*added, "module"));
-        if (key.empty() || !made) return added;
+        if (key.empty() || !made) return {};
         const model::CableEnd port{*made, key};
         const auto& from = cable->output ? cable->from : port;
         const auto& to = cable->output ? port : cable->from;
-        return dispatcher_.execute(
-            {"cable.add", json::Value::object({{"from", from.str()}, {"to", to.str()}}), kOrigin});
-    });
-    if (!r) return std::move(r).error();
+        SUPPLE_TRY(commands_.tryRun("cable.add",
+                                    json::Value::object({{"from", from.str()}, {"to", to.str()}})));
+        return {};
+    }));
     sync();
     if (made && space_) space_->select({*made});
     return {};
@@ -812,10 +815,8 @@ Status RackWindow::paste(ui::Point sp) {
     if (!rack_) SUPPLE_TRY(addRack());
     auto args = json::Value::object({{"rack", rack_->str()}});
     place(args, sp);
-    auto r = dispatcher_.execute({"rack.paste", std::move(args), kOrigin});
-    // A pasted Notes module that would loop a modulation, in the GUI's
-    // words (gui.md §2); the callers report it.
-    if (!r) return views::modulationRefusal(app_.head(), "rack.paste", std::move(r).error());
+    auto r = commands_.tryRun("rack.paste", std::move(args));
+    if (!r) return std::move(r).error();
     showMade(*r);
     return {};
 }
@@ -823,37 +824,20 @@ Status RackWindow::paste(ui::Point sp) {
 void RackWindow::deleteSelected() {
     if (!space_ || space_->selection().empty()) return;
     const auto ids = space_->selection();
-    const model::Session before = app_.head();  // names a route that goes with them
-    json::Value warnings = json::Value::object();
-    auto r = dispatcher_.transact(
-        ids.size() == 1 ? "Remove module" : "Remove modules", kOrigin,
-        [&]() -> Result<json::Value> {
-            for (model::Id id : ids) {
-                auto args = json::Value::object({{"module", id.str()}});
-                auto one = dispatcher_.execute({"module.remove", std::move(args), kOrigin});
-                if (!one) return one;
-                views::collectWarnings(warnings, *one);
-            }
-            return json::Value::object();
+    const Status removed = commands_.tryTransact(
+        ids.size() == 1 ? "Remove module" : "Remove modules", [&]() -> Status {
+            for (model::Id id : ids)
+                SUPPLE_TRY(
+                    commands_.tryRun("module.remove", json::Value::object({{"module", id.str()}})));
+            return {};
         });
-    if (!r) return report(r.error());
-    noteRemoved(before, "module.remove", warnings);
+    if (!removed) report(removed.error());
 }
 
 void RackWindow::say(std::string text) {
     notice_ = std::move(text);
     noticeVersion_ = app_.head().version;
     if (status_) status_->setText(status());
-}
-
-// The routes a removal took with it (ADR-0096), in the window's status and
-// the app's.
-void RackWindow::noteRemoved(const model::Session& before, std::string_view command,
-                             const json::Value& result) {
-    const std::string note = views::modulationNote(before, command, result);
-    if (note.empty()) return;
-    say(note);
-    if (actions_.onNotice) actions_.onNotice(note);
 }
 
 void RackWindow::tidyUp() {
@@ -885,7 +869,7 @@ bool RackWindow::waitsForPlay() const {
 
 void RackWindow::readPresets() {
     presetsRead_ = browserStale_ = true;
-    auto r = dispatcher_.execute({"rack.preset.list", json::Value::object(), kOrigin});
+    auto r = commands_.tryRun("rack.preset.list");
     presets_ = r ? std::move(*r) : json::Value::object();
 }
 
@@ -932,7 +916,7 @@ void RackWindow::savePreset(std::optional<std::vector<model::Id>> modules) {
         auto args = json::Value::object({{"rack", rack_->str()}, {"name", name}});
         if (modules) args["modules"] = listOf(*modules);
         if (replace) args["replace"] = true;
-        return dispatcher_.execute({"rack.preset.save", std::move(args), kOrigin});
+        return commands_.tryRun("rack.preset.save", std::move(args));
     };
     openPrompt(root(), "rack.preset.name", suggestion, where,
                [this, save, where](const std::string& name) {

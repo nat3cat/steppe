@@ -7,7 +7,6 @@
 
 #include "rack_window_internal.h"
 #include "supple/ui/widgets.h"
-#include "supple/views/modulation_words.h"
 
 namespace supple::gui {
 
@@ -76,8 +75,7 @@ void RackWindow::followJob(const json::Value& started, std::optional<model::Id> 
 
 bool RackWindow::pollCapture() {
     if (!capture_) return false;
-    auto got =
-        dispatcher_.execute({"job.get", json::Value::object({{"job", capture_->job}}), kOrigin});
+    auto got = commands_.tryRun("job.get", json::Value::object({{"job", capture_->job}}));
     if (got && json::text(*got, "status") == "running") {
         const json::Value* progress = got->find("progress");
         std::string text =
@@ -257,7 +255,7 @@ void RackWindow::refreshLink(const std::string& take, const std::string& stateHa
     // Never discard_edits: an edited take is not offered, and one edited
     // since the listing changes its state hash, so the refresh is refused.
     auto args = json::Value::object({{"take", take}, {"expect_hash", stateHash}, {"async", true}});
-    auto r = dispatcher_.execute({"rack.capture.refresh", std::move(args), kOrigin});
+    auto r = commands_.tryRun("rack.capture.refresh", std::move(args));
     if (!r) {
         const std::string& code = r.error().code;
         if (code == "rack.capture_stale")
@@ -267,7 +265,7 @@ void RackWindow::refreshLink(const std::string& take, const std::string& stateHa
         else if (code == "rack.capture_edited")
             report(Error(code, "The take was edited. Your edits were kept."));
         else
-            report(views::modulationRefusal(app_.head(), "rack.capture.refresh", r.error()));
+            report(r.error());
         return;
     }
     followJob(*r, track, true);

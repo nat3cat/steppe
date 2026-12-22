@@ -94,7 +94,7 @@ void RackWindow::notesInputMenu(model::Id module, ui::Point at) {
     add("Any MIDI input", "", "", current == "");
     // The devices the engine holds open (engine.inputs), as the channel
     // input menu lists them; a saved one it does not list stays shown.
-    auto r = dispatcher_.execute({"engine.inputs", json::Value::object(), kOrigin});
+    auto r = commands_.tryRun("engine.inputs");
     bool listed = !current || current->empty();
     if (r && json::flag(*r, "running")) {
         const auto& midi = json::items(*r, "midi");
@@ -267,14 +267,13 @@ void RackWindow::addPluginItems(std::vector<ui::MenuItem>& items, model::Id modu
 }
 
 void RackWindow::bypass(const std::set<model::Id>& modules, bool on) {
-    auto r = dispatcher_.transact("Bypass", kOrigin, [&]() -> Result<json::Value> {
+    const Status done = commands_.tryTransact("Bypass", [&]() -> Status {
         for (model::Id id : modules)
-            SUPPLE_TRY(dispatcher_.execute(
-                {"module.set", json::Value::object({{"module", id.str()}, {"bypass", on}}),
-                 kOrigin}));
-        return json::Value::object();
+            SUPPLE_TRY(commands_.tryRun(
+                "module.set", json::Value::object({{"module", id.str()}, {"bypass", on}})));
+        return {};
     });
-    if (!r) report(r.error());
+    if (!done) report(done.error());
 }
 
 void RackWindow::presetsMenu(model::Id module, ui::Point at) {
@@ -396,10 +395,7 @@ void RackWindow::tabMenu(model::Id rack, ui::Point at) {
     }
     items.push_back(ui::MenuItem::divider());
     items.push_back({.label = "Remove rack", .run = [this, rack] {
-                         const model::Session before = app_.head();
-                         if (auto removed =
-                                 exec("rack.remove", json::Value::object({{"rack", rack.str()}})))
-                             noteRemoved(before, "rack.remove", *removed);
+                         (void)exec("rack.remove", json::Value::object({{"rack", rack.str()}}));
                      }});
     root().openMenu("rack.tab.menu", std::move(items), {at.x, at.y, 1, 1});
 }
