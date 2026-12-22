@@ -63,14 +63,19 @@ TEST_CASE("selection: the focus is on what was selected last") {
     CHECK(s.focusOn(Focus::Envelope));
     s.focusEnvelope(false);
     CHECK(s.focusOn(Focus::Items));
-    s.selectClips({}, true);  // an empty launcher cell
+    s.selectClips({});  // an empty launcher cell
     CHECK(s.focusOn(Focus::Clips));
     s.selectClips({cl(1)});
     CHECK(s.focusOn(Focus::Clips));
     s.focusEnvelope(false);  // it was not there
     CHECK(s.focusOn(Focus::Clips));
-    s.selectClips({});  // the launcher let go of it
+    s.selectClips({});  // the last clip taken back or deleted
+    CHECK(s.focusOn(Focus::Clips));
+    s.leaveClips();  // a press elsewhere
     CHECK(s.focusOn(Focus::Items));
+    s.selectTracks({tr(1)});
+    s.leaveClips();  // it was not there
+    CHECK(s.focusOn(Focus::Tracks));
 }
 
 TEST_CASE("selection: another project starts with nothing selected; a restored one keeps its own") {

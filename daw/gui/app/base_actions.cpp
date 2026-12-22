@@ -212,7 +212,7 @@ Result<Value> deleteSelection(AppActions& a) {
             return a.tryRun("ui.env.points.delete");
         case Focus::Clips:  // clips or nothing
             SUPPLE_TRY(removeClips(a.commands(), a.selection().clips()));
-            a.selection().selectClips({}, true);
+            a.selection().selectClips({});
             return Value::object();
         case Focus::Tracks:
             if (!a.selection().tracks().empty()) return a.tryRun("track.remove:selected");

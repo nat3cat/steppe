@@ -847,7 +847,7 @@ TEST_CASE("edit.delete removes the launcher's selected clips in one undo step") 
     a.exec("item.add", R"({"track":"tr_1","position":0,"notation":"voice v; 1: c4:q r:*"})",
            origin);
     a.selection.selectItems(ids({"it_1"}));
-    a.selection.selectClips({}, true);
+    a.selection.selectClips({});
     (void)a.actions->run("edit.delete");
     CHECK(a.app->head().items.size() == 1);
     CHECK(a.app->head().clips.size() == 2);

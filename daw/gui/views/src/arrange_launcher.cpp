@@ -86,15 +86,17 @@ void ArrangeView::selectClips(std::vector<model::Id> clips) {
     launcherPane_->invalidate();
     showSelection();
 }
-void ArrangeView::selectCell(std::optional<Cell> cell) {
+void ArrangeView::selectCell(Cell cell) {
     selectedCell_ = cell;
-    selection_.selectClips({}, cell.has_value());
+    selection_.selectClips({});
     launcherPane_->invalidate();
     showSelection();
 }
-void ArrangeView::clearLauncherSelection() {
-    if (selection_.clips().empty() && !selectedCell_) return;
-    selectCell(std::nullopt);
+void ArrangeView::leaveLauncher() {
+    if (selectedCell_) launcherPane_->invalidate();
+    selectedCell_.reset();
+    selection_.leaveClips();
+    showSelection();
 }
 Result<json::Value> ArrangeView::runLauncher(const std::string& command, json::Value args) {
     if (!launcherCallbacks_.run)

@@ -6,6 +6,7 @@
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -18,8 +19,10 @@
 #include "supple/base/files.h"
 #include "supple/json/parse.h"
 #include "supple/json/write.h"
+#include "supple/ui/popup.h"
 #include "supple/ui/scroll_view.h"
 #include "supple/ui/shortcut.h"
+#include "supple/views/launcher.h"
 #include "transport_bar.h"
 #include "ui_persistence.h"
 
@@ -208,6 +211,65 @@ TEST_CASE("the clipboard keys take what was pressed last: clips, automation poin
     CHECK(a.note().find("Cut 1 clip") != std::string::npos);
     CHECK(a->app->head().clips.size() == 1);
     CHECK(itemIds(a).size() == 2);
+}
+
+TEST_CASE("the launcher keeps the keys once its last clip is gone, until a press on the lanes") {
+    WholeApp a;
+    if (!a) return;
+    addItem(a);
+    const model::Id item = a->app->head().items.begin()->id;
+    a.exec("scene.add", R"({"name":"A"})");
+    a.exec("clip.add", R"({"track":"tr_1","scene":"sc_1","notation":"1: C4:w"})");
+    const model::Id clip = a->app->head().clips.begin()->id;
+    auto press = [&](ui::Point p, int button = 1, unsigned mods = 0) {
+        for (const auto type : {ui::PointerEvent::Type::Down, ui::PointerEvent::Type::Up}) {
+            ui::PointerEvent e;
+            e.type = type;
+            e.pos = p;
+            e.button = button;
+            e.mods = mods;
+            a->root.pointer(e);
+        }
+        a.frame();
+    };
+    views::LauncherPane& pane = a->arrange().launcherPane();
+    REQUIRE(pane.visible);
+    const ui::Rect body = views::LauncherPane::bodyRect(pane.cellRect(0, 0));
+    const ui::Point onClip{body.x + body.w / 2, body.y + body.h / 2};
+    // Deleted from its menu. Delete then finds no clip, and spares the item
+    // that was selected before.
+    a->gestures().select({item});
+    press(onClip, 3);
+    const auto rows = ui::menuItems(a.node("launcher.clip.menu"));
+    const auto row = std::ranges::find(rows, "Delete", &ui::MenuItem::label);
+    REQUIRE(row != rows.end());
+    a->root.closePopups();
+    row->run();
+    a.frame();
+    CHECK(a->app->head().clips.empty());
+    a.key("Delete");
+    CHECK(a->app->head().items.size() == 1);
+    // Taken back with Ctrl: the same.
+    a.exec("history.undo");
+    REQUIRE(a->app->head().clips.find(clip));
+    a->gestures().select({item});
+    press(onClip, 1, ui::kCtrl);
+    CHECK(a->selection.hasClip(clip));
+    press(onClip, 1, ui::kCtrl);
+    CHECK(a->selection.clips().empty());
+    a.key("Delete");
+    CHECK(a->app->head().items.size() == 1);
+    CHECK(a->app->head().clips.size() == 1);
+    // Deleted with the key, then a press on empty lanes: a paste goes there.
+    a->gestures().select({item});
+    REQUIRE(a->actions.tryRun("ui.item.copy"));
+    press(onClip);
+    a.key("Delete");
+    CHECK(a->app->head().clips.empty());
+    const ui::Rect lanes = a->arrange().lanes().bounds();
+    press({lanes.right() - 20, lanes.bottom() - 20});
+    a.key("Ctrl+V");
+    CHECK(a->app->head().items.size() == 2);
 }
 
 TEST_CASE("markers and regions: the actions step to the previous and next start") {

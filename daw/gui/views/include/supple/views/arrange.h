@@ -246,7 +246,7 @@ class ArrangeView : public ui::Node {
     void showSelection();
     // The launcher selects clips (a click on a body; Ctrl adds), or one empty
     // cell (a click beside its square) where a clip can be made or pasted. A
-    // click on the lanes clears both.
+    // click on the lanes clears both and gives the keys to the timeline.
     void selectClips(std::vector<model::Id> clips);
     struct Cell {
         model::Id track, scene;
@@ -257,8 +257,8 @@ class ArrangeView : public ui::Node {
     // which answers only the last one's id.
     void selectClipsIn(std::vector<Cell> cells) { landing_ = std::move(cells); }
     const std::optional<Cell>& selectedCell() const { return selectedCell_; }
-    void selectCell(std::optional<Cell> cell);
-    void clearLauncherSelection();
+    void selectCell(Cell cell);
+    void leaveLauncher();
     // Runs a launcher command through its callbacks; a failure goes to onError.
     Result<json::Value> runLauncher(const std::string& command, json::Value args);
     LauncherPane& launcherPane() { return *launcherPane_; }

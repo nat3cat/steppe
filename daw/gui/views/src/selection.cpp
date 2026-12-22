@@ -61,12 +61,14 @@ void Selection::selectItems(Ids items) {
     set(items_, std::move(items));
 }
 
-void Selection::selectClips(Ids clips, bool cell) {
-    if (cell || !clips.empty())
-        set(focus_, Focus::Clips);
-    else if (focus_ == Focus::Clips)
-        set(focus_, Focus::Items);
+void Selection::selectClips(Ids clips) {
+    set(focus_, Focus::Clips);
     set(clips_, std::move(clips));
+}
+
+void Selection::leaveClips() {
+    if (focus_ == Focus::Clips) set(focus_, Focus::Items);
+    set(clips_, Ids{});
 }
 
 void Selection::focusEnvelope(bool on) {

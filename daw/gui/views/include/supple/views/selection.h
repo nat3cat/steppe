@@ -50,9 +50,11 @@ class Selection {
                     const Ids& order);
     // Selecting nothing here leaves the focus where it was, unless it was here.
     void selectItems(Ids items);
-    // `cell`: a launcher cell was pressed, so the launcher has the keys even
-    // when the cell is empty.
-    void selectClips(Ids clips, bool cell = false);
+    // What was pressed in the launcher, so it has the keys now, also when that
+    // leaves no clip: an empty cell, the last clip taken back, clips deleted.
+    void selectClips(Ids clips);
+    // A press elsewhere: no clip is selected and the launcher gives the keys up.
+    void leaveClips();
     void focusEnvelope(bool on);
     // An item was pressed that may be selected already.
     void focusItems() { set(focus_, Focus::Items); }

@@ -220,7 +220,7 @@ void ArrangeView::show(const model::Session& session, const std::vector<model::C
         if (root()) root()->releaseWithin(this);
         // Ids start again in each project: a selection would name other objects.
         gestures_->clearPoints();
-        clearLauncherSelection();
+        leaveLauncher();
         landing_.clear();
     }
     generation_ = generation;
@@ -729,7 +729,7 @@ bool ArrangeView::autoScroll(double seconds) {
 bool ArrangeView::onPointer(const ui::PointerEvent& e) {
     // A press on the lanes clears the launcher's selection.
     if (e.type == ui::PointerEvent::Type::Down && lanes_ && lanes_->bounds().contains(e.pos))
-        clearLauncherSelection();
+        leaveLauncher();
     if (e.type != ui::PointerEvent::Type::Wheel) {
         const bool handled = gestures_->pointer(e);
         noteDrag(e, false);
