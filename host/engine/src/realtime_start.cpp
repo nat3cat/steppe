@@ -352,7 +352,7 @@ void Engine::Impl::stop() {
 #endif
     start_.liveWorkers_.reset();
     if (control().recorderOwned_) {  // retains MIDI as well as the closed audio files
-        auto takes = control().recorderOwned_->finish(readLoop());
+        auto takes = control().recorderOwned_->finish();
         for (auto& take : takes) control().stoppedTakes_.push_back(std::move(take));
         control().recorderOwned_.reset();
     }

@@ -156,7 +156,7 @@ Result<RecordingInfo> readSidecar(const std::filesystem::path& wav,
     return info;
 }
 
-std::int64_t midiClock(const RecordTarget::Midi& midi, std::int64_t latency) {
+std::int64_t midiClock(const RecordTarget::Midi& midi, std::int64_t latency) SUPPLE_RT {
     if (!midi.routed) return latency;
     return midi.ports ? std::max(latency, midi.shift) : midi.shift;
 }
@@ -181,8 +181,7 @@ RecordedTake placeMidi(const MidiCapture& c) {
         const auto boundary = run.fileFrame + clock;
         if (boundary < r.frames) r.segments.push_back({boundary, run.timeline});
     }
-    const LoopRange loop = c.loop.active() ? c.loop : LoopRange{};
-    r.loop = {loop.start, loop.end};
+    if (c.loop.active()) r.loop = {c.loop.start, c.loop.end};
     r.overflowFrames = c.overflow;
     auto append = [&](const CapturedMidiEvent& ev) {
         // ev.at counts captured frames like an audio file's frames; the
@@ -490,8 +489,12 @@ std::size_t FrameRing::read(float* out, std::size_t maxFrames, std::int64_t* fir
 }
 
 Recorder::Recorder(std::vector<RecordTarget> targets, double rate, std::int64_t latency,
-                   RecordedPunch punch)
-    : rate_(rate), latency_(latency), startPunch_(punch), punch_(punch) {
+                   LoopRange loop, RecordedPunch punch)
+    : rate_(rate),
+      latency_(latency),
+      startPunch_(punch),
+      punch_(punch),
+      loop_(loop.active() ? loop : LoopRange{}) {
     for (RecordTarget& t : targets) {
         if (t.midi) {
             auto track = std::make_unique<MidiTrack>();
@@ -604,11 +607,7 @@ void Recorder::capture(const float* const* in, std::uint32_t inChannels, std::ui
         started_.store(true, std::memory_order_release);
     } else if (pos != expected_ &&  // a loop wrap: a new run on the timeline
                !(driftTolerant_ && std::abs(pos - expected_) < static_cast<std::int64_t>(frames))) {
-        const std::size_t w = segmentWrite_.load(std::memory_order_relaxed);
-        if (w - segmentRead_.load(std::memory_order_acquire) < kSegmentRing) {
-            segmentRing_[w % kSegmentRing] = {captured_, pos};
-            segmentWrite_.store(w + 1, std::memory_order_release);
-        } else {
+        if (!segmentRing_.push({captured_, pos})) {
             runsFull_.store(true, std::memory_order_release);
             segmentOverflowPending_.store(true, std::memory_order_release);
             if (mainWake_) mainWake_->notify();
@@ -666,8 +665,7 @@ void Recorder::capture(const float* const* in, std::uint32_t inChannels, std::ui
 }
 
 void Recorder::captureMidi(std::span<const MidiInputEvent> events, std::uint32_t offset,
-                           std::uint32_t frames, std::int64_t pos) SUPPLE_RT {
-    (void)pos;  // placed by finish() from the captured position and the runs
+                           std::uint32_t frames) SUPPLE_RT {
     if (runsFull_.load(std::memory_order_relaxed) || midiTracks_.empty() || events.empty() ||
         !started_.load(std::memory_order_relaxed))
         return;
@@ -682,18 +680,11 @@ void Recorder::captureMidi(std::span<const MidiInputEvent> events, std::uint32_t
                            t->target.midi->toChannel, m))
                 continue;
             MidiEvent slot;
-            slot.at = base + (ev.frame - offset);
-            slot.at += midiClock(*t) - latency_;
+            slot.at = base + (ev.frame - offset) + midiClock(*t->target.midi, latency_) - latency_;
             std::copy_n(m, 3, slot.bytes);
             pushMidi(*t, slot);
         }
     }
-}
-
-std::int64_t Recorder::midiClock(const MidiTrack& track) const SUPPLE_RT {
-    const auto& midi = *track.target.midi;
-    if (!midi.routed) return latency_;
-    return midi.ports ? std::max(latency_, midi.shift) : midi.shift;
 }
 
 void Recorder::openJournal(Journal& t, const std::filesystem::path& path) {
@@ -731,9 +722,8 @@ void Recorder::appendJournal(Journal& t, const RecordTarget& target,
             h["shift"] = static_cast<long long>(target.midi->shift);
         }
         json::Value loop = json::Value::array();
-        const LoopRange l = startLoop_.active() ? startLoop_ : LoopRange{};
-        loop.push_back(static_cast<long long>(l.start));
-        loop.push_back(static_cast<long long>(l.end));
+        loop.push_back(static_cast<long long>(loop_.start));
+        loop.push_back(static_cast<long long>(loop_.end));
         h["loop"] = std::move(loop);
         out += journalLine(h);
         t.header = true;
@@ -824,13 +814,7 @@ void Recorder::closeJournals() {
 }
 
 void Recorder::pushMidi(MidiTrack& track, const MidiEvent& event) SUPPLE_RT {
-    const auto w = track.write.load(std::memory_order_relaxed);
-    if (w - track.read.load(std::memory_order_acquire) >= MidiTrack::kRing) {
-        track.overflow.fetch_add(1, std::memory_order_relaxed);
-        return;
-    }
-    track.ring[w % MidiTrack::kRing] = event;
-    track.write.store(w + 1, std::memory_order_release);
+    if (!track.ring.push(event)) track.overflow.fetch_add(1, std::memory_order_relaxed);
 }
 
 void Recorder::captureRoutedMidi(model::Id track, std::span<const RoutedMidiEvent> events,
@@ -841,7 +825,8 @@ void Recorder::captureRoutedMidi(model::Id track, std::span<const RoutedMidiEven
         if (t->target.track != track || !t->target.midi->routed) continue;
         for (const auto& event : events) {
             MidiEvent slot;
-            slot.at = captured_ - frames + event.frame + midiClock(*t) - t->target.midi->shift;
+            slot.at = captured_ - frames + event.frame + midiClock(*t->target.midi, latency_) -
+                      t->target.midi->shift;
             slot.route = event.route;
             slot.voice = event.voice;
             std::copy_n(event.bytes, 3, slot.bytes);
@@ -850,22 +835,20 @@ void Recorder::captureRoutedMidi(model::Id track, std::span<const RoutedMidiEven
     }
 }
 
+namespace {
+// What the ring holds now: what arrives meanwhile waits for the next pass.
+template <class T, std::size_t N>
+void drainInto(std::vector<T>& out, SpscRing<T, N>& ring) {
+    T item;
+    for (std::size_t left = ring.size(); left && ring.pop(item); --left) out.push_back(item);
+}
+}  // namespace
+
 void Recorder::drainMidi() {
-    for (auto& t : midiTracks_) {
-        const std::size_t end = t->write.load(std::memory_order_acquire);
-        for (std::size_t r = t->read.load(std::memory_order_relaxed); r != end; ++r)
-            t->drained.push_back(t->ring[r % MidiTrack::kRing]);
-        t->read.store(end, std::memory_order_release);
-    }
+    for (auto& t : midiTracks_) drainInto(t->drained, t->ring);
 }
 
-void Recorder::drainSegments() {
-    const std::size_t end = segmentWrite_.load(std::memory_order_acquire);
-    const std::size_t start = segmentRead_.load(std::memory_order_relaxed);
-    if (start == end) return;
-    for (std::size_t r = start; r != end; ++r) segments_.push_back(segmentRing_[r % kSegmentRing]);
-    segmentRead_.store(end, std::memory_order_release);
-}
+void Recorder::drainSegments() { drainInto(segments_, segmentRing_); }
 
 void Recorder::lose(std::uint32_t frames) SUPPLE_RT {
     if (runsFull_.load(std::memory_order_relaxed)) return;
@@ -991,8 +974,7 @@ void Recorder::writerLoop() {
     if (started_.load(std::memory_order_acquire)) {
         const auto start = start_.load(std::memory_order_relaxed);
         for (auto& t : tracks_) {
-            RecordingInfo info{t->target.track,   start, rate_, {{0, start}}, finishingLoop_.start,
-                               finishingLoop_.end};
+            RecordingInfo info{t->target.track, start, rate_, {{0, start}}, loop_.start, loop_.end};
             info.segments.reserve(segments_.size() + 1);
             for (const RecordedSegment& sg : segments_) {
                 const auto frame = sg.fileFrame + latency_;
@@ -1006,12 +988,7 @@ void Recorder::writerLoop() {
     }
 }
 
-std::vector<RecordedTake> Recorder::finish(LoopRange loop) {
-    // Once configured, the initial loop is authoritative (ADR-0080/0082).
-    if (loopConfigured_) loop = startLoop_;
-    // Runs split by a seek, not a loop, carry no loop range ([0, 0]).
-    if (!loop.active()) loop = {};
-    finishingLoop_ = loop;
+std::vector<RecordedTake> Recorder::finish() {
     stop_.store(true, std::memory_order_release);
     if (writer_.joinable()) writer_.join();
     drainMidi();
@@ -1037,7 +1014,7 @@ std::vector<RecordedTake> Recorder::finish(LoopRange loop) {
         c.midi = *t->target.midi;
         c.runs = segments_;
         c.captured = captured_;
-        c.loop = loop;
+        c.loop = loop_;
         c.events = t->drained;
         c.overflow = t->overflow.load();
         c.runsFull = runsFull;
@@ -1061,7 +1038,7 @@ std::vector<RecordedTake> Recorder::finish(LoopRange loop) {
         r.frames = static_cast<std::int64_t>(t->writer.frames());
         for (const RecordedSegment& sg : segments)
             if (sg.fileFrame < r.frames) r.segments.push_back(sg);
-        r.loop = {loop.start, loop.end};
+        r.loop = {loop_.start, loop_.end};
         r.overflowFrames = t->overflow.load();
         if (!t->firstError) {
             r.failure = t->firstError.error();

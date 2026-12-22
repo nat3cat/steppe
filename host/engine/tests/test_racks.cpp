@@ -1235,13 +1235,13 @@ TEST_CASE("racks: recording mixes routed and device MIDI on their own clocks acr
         routed.route = route;
         routed.voice = 4;
         recorder.capture(nullptr, 0, 50, 0);
-        recorder.captureMidi({&device, 1}, 0, 50, 0);
+        recorder.captureMidi({&device, 1}, 0, 50);
         recorder.captureRoutedMidi(track, {&routed, 1}, 50);
         device.bytes[0] = routed.bytes[0] = 0x80;
         recorder.capture(nullptr, 0, 50, 0);  // the next loop pass
-        recorder.captureMidi({&device, 1}, 0, 50, 0);
+        recorder.captureMidi({&device, 1}, 0, 50);
         recorder.captureRoutedMidi(track, {&routed, 1}, 50);
-        const auto takes = recorder.finish({0, 50});
+        const auto takes = recorder.finish();
         REQUIRE(takes.size() == 1);
         const auto& take = takes.front();
         const auto clock = std::max<std::int64_t>(5, shift);

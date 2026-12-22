@@ -117,10 +117,9 @@ Status Engine::Impl::startRecording(std::vector<RecordTarget> targets, RecordedP
     const std::int64_t latency = static_cast<std::int64_t>(outputLatency()) +
                                  control().device_.outputLatency + control().device_.inputLatency;
     auto rec = std::make_unique<detail::Recorder>(std::move(targets), start_.config_.sampleRate,
-                                                  latency, punch);
+                                                  latency, readLoop(), punch);
     rec->setMainThreadWake(start_.mainWake_);
     rec->setDriftTolerant(slaved && slaved->syncRate);
-    rec->setLoop(readLoop());  // for the MIDI journals (ADR-0080)
     SUPPLE_TRY(rec->open());
     control().recorderOwned_ = std::move(rec);
     shared_.recording.recorder_.store(control().recorderOwned_.get(), std::memory_order_release);
@@ -148,7 +147,7 @@ Result<std::vector<RecordedTake>> Engine::Impl::stopRecording() {
                          "the audio callback has not returned for 2 s; the recording is kept", {},
                          "stop again, or stop the engine (the files stay recoverable)");
     }
-    auto takes = control().recorderOwned_->finish(readLoop());
+    auto takes = control().recorderOwned_->finish();
     control().recorderOwned_.reset();
     for (auto& take : takes) control().stoppedTakes_.push_back(std::move(take));
     return std::exchange(control().stoppedTakes_, {});

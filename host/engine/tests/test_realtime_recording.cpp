@@ -139,7 +139,8 @@ TEST_CASE("a stalled recording writer preserves overflow gaps and loop file posi
     const auto dir = std::filesystem::temp_directory_path() /
                      ("supple-rec-stall-" + std::to_string(supple::test::processId()));
     std::filesystem::remove_all(dir);
-    detail::Recorder recorder({{Id{model::Kind::Track, 1}, {0}, dir / "take.wav", {}}}, 16, 0);
+    detail::Recorder recorder({{Id{model::Kind::Track, 1}, {0}, dir / "take.wav", {}}}, 16, 0,
+                              {0, 200, true});
     Access::stall(recorder);
     REQUIRE(recorder.open());
     REQUIRE(waitForRecorder([&] { return Access::stalled(recorder); }));
@@ -154,7 +155,7 @@ TEST_CASE("a stalled recording writer preserves overflow gaps and loop file posi
     data.fill(.5f);
     recorder.capture(input, 1, 24, 0);    // loop wraps at file frame 200
     recorder.capture(input, 1, 200, 24);  // a dropped tail, no following timestamp
-    const auto takes = recorder.finish({0, 200, true});
+    const auto takes = recorder.finish();
     REQUIRE(takes.size() == 1);
     CHECK(takes[0].error.empty());
     CHECK(takes[0].overflowFrames == 104);
@@ -676,9 +677,8 @@ TEST_CASE("a stalled segment ring overflow wakes immediately, reports once and r
     RecordTarget midiTarget{
         Id{model::Kind::Track, 2}, {}, dir / "take.midi.jsonl", RecordTarget::Midi{.ports = 1}};
     MainThreadWake wake;
-    detail::Recorder recorder({audioTarget, midiTarget}, 500, 0);
+    detail::Recorder recorder({audioTarget, midiTarget}, 500, 0, {0, 1, true});
     recorder.setMainThreadWake(&wake);
-    recorder.setLoop({0, 1, true});
     Access::stall(recorder);
     REQUIRE(recorder.open());
     Access::waitStalled(recorder);
@@ -690,7 +690,7 @@ TEST_CASE("a stalled segment ring overflow wakes immediately, reports once and r
         if (pass == 0 || pass == 4096) {
             const MidiInputEvent ev{
                 0, 0, 3, {0x90, static_cast<std::uint8_t>(pass == 0 ? 60 : 64), 100}};
-            recorder.captureMidi(std::span(&ev, 1), 0, 1, 0);
+            recorder.captureMidi(std::span(&ev, 1), 0, 1);
         }
     }
     CHECK(recorder.takeErrors().empty());
@@ -701,7 +701,7 @@ TEST_CASE("a stalled segment ring overflow wakes immediately, reports once and r
         const float* input[] = {&dropped};
         recorder.capture(input, 1, 1, 0);
         const MidiInputEvent ev{0, 0, 3, {0x90, 72, 100}};
-        recorder.captureMidi(std::span(&ev, 1), 0, 1, 0);
+        recorder.captureMidi(std::span(&ev, 1), 0, 1);
     }
     WaitItem ready{wake.waitable(), kWaitRead};
     REQUIRE(waitFor(std::span(&ready, 1), -1) == 1);
@@ -717,7 +717,7 @@ TEST_CASE("a stalled segment ring overflow wakes immediately, reports once and r
     CHECK(errors[1].file == midiTarget.file);
     CHECK(errors[1].error.code == "recording.loop_runs_full");
     CHECK(recorder.takeErrors().empty());  // strictly one-shot
-    const auto takes = recorder.finish({0, 1, true});
+    const auto takes = recorder.finish();
     REQUIRE(takes.size() == 2);
     const auto& midi = takes[0].isMidi ? takes[0] : takes[1];
     const auto& audio = takes[0].isMidi ? takes[1] : takes[0];
@@ -776,9 +776,8 @@ TEST_CASE("recording drains past 4096 segments and preserves beyond-4096 placeme
     MainThreadWake wake;
     // Latency = 3 frames; loop = [100, 104). Rate 1000 gives a 10000-frame ring so
     // chunks of 1000 passes * 4 frames = 4000 frames drain without audio overflow.
-    detail::Recorder recorder({audioTarget, midiTarget}, 1000, 3);
+    detail::Recorder recorder({audioTarget, midiTarget}, 1000, 3, {100, 104, true});
     recorder.setMainThreadWake(&wake);
-    recorder.setLoop({100, 104, true});
     REQUIRE(recorder.open());
     constexpr int kPasses = 5000;
     constexpr int kChunk = 1000;
@@ -796,13 +795,13 @@ TEST_CASE("recording drains past 4096 segments and preserves beyond-4096 placeme
                 {1, 0, 3, {0x90, 60, 100}},
                 {3, 0, 3, {0x90, 67, 110}},
             }};
-            recorder.captureMidi(evs, 0, kFrames, 100);
+            recorder.captureMidi(evs, 0, kFrames);
         }
         if ((pass + 1) % kChunk == 0) Access::passes(recorder);
     }
     CHECK(recorder.takeErrors().empty());
     CHECK_FALSE(wake.drain());
-    const auto takes = recorder.finish({100, 104, true});
+    const auto takes = recorder.finish();
     REQUIRE(takes.size() == 2);
     const auto& midi = takes[0].isMidi ? takes[0] : takes[1];
     const auto& audio = takes[0].isMidi ? takes[1] : takes[0];
@@ -971,14 +970,15 @@ TEST_CASE("a recording split by a seek, not a loop, has a sidecar its reader acc
     const auto dir = std::filesystem::temp_directory_path() /
                      ("supple-rec-seek-" + std::to_string(supple::test::processId()));
     std::filesystem::remove_all(dir);
-    detail::Recorder recorder({{Id{model::Kind::Track, 1}, {0}, dir / "take.wav", {}}}, 48000, 0);
+    detail::Recorder recorder({{Id{model::Kind::Track, 1}, {0}, dir / "take.wav", {}}}, 48000, 0,
+                              {.start = 24000, .end = 96000, .on = false});
     REQUIRE(recorder.open());
     const std::array<float, 64> data{};
     const float* in[] = {data.data()};
     recorder.capture(in, 1, 64, 0);
     recorder.capture(in, 1, 64, 48000);  // a seek during capture: a second run
     // A loop range that is set but switched off does not make the runs passes.
-    const auto takes = recorder.finish({.start = 24000, .end = 96000, .on = false});
+    const auto takes = recorder.finish();
     REQUIRE(takes.size() == 1);
     REQUIRE(takes[0].segments.size() == 2);
     CHECK(takes[0].loop.start == 0);

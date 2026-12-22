@@ -21,6 +21,7 @@
 #include "supple/audio/wav_stream.h"
 #include "supple/base/main_thread_wake.h"
 #include "supple/base/rt.h"
+#include "supple/base/spsc.h"
 #include "supple/engine/device_midi.h"
 #include "supple/engine/recording_types.h"
 #include "supple/engine/transport.h"
@@ -115,7 +116,7 @@ struct MidiCapture {
 };
 // The clock a MIDI target's events are captured on: the device round trip,
 // or a Note Out destination's input shift (ADR-0016).
-std::int64_t midiClock(const RecordTarget::Midi& midi, std::int64_t latency);
+std::int64_t midiClock(const RecordTarget::Midi& midi, std::int64_t latency) SUPPLE_RT;
 // The take stop commits, from what was captured (events in time order).
 RecordedTake placeMidi(const MidiCapture& capture);
 
@@ -158,8 +159,10 @@ Result<RecordingInfo> readSidecar(const std::filesystem::path& wav,
 
 class Recorder {
   public:
+    // `loop`: the one in effect as recording starts. Takes are cut into its
+    // passes, and the journals' headers name it (ADR-0080).
     Recorder(std::vector<RecordTarget> targets, double rate, std::int64_t latency,
-             RecordedPunch punch = {});
+             LoopRange loop = {}, RecordedPunch punch = {});
     Status setPunch(RecordedPunch punch);  // model thread; writer snapshots off RT
     ~Recorder();
     // While slaved (ADR-0071) the timeline moves at the chase rate, not one
@@ -167,12 +170,6 @@ class Recorder {
     // same run (the take drifts by the chase rate's distance from 1); only a
     // larger jump (a locate, a loop wrap) starts a new one. Before capture.
     void setDriftTolerant(bool on) { driftTolerant_ = on; }
-    // The loop in effect when recording starts, for the MIDI journals'
-    // headers (ADR-0080). Before open().
-    void setLoop(LoopRange loop) {
-        startLoop_ = loop;
-        loopConfigured_ = true;
-    }
     // Creates the files (WAVs, and the MIDI targets' journals at their
     // `file`) and starts the writer thread.
     Status open();
@@ -186,7 +183,7 @@ class Recorder {
     // Audio thread, after capture() for the same part of the cycle: the
     // device MIDI in frames [offset, offset + frames) of `events` (ADR-0016).
     void captureMidi(std::span<const MidiInputEvent> events, std::uint32_t offset,
-                     std::uint32_t frames, std::int64_t pos) SUPPLE_RT;
+                     std::uint32_t frames) SUPPLE_RT;
     void captureRoutedMidi(model::Id track, std::span<const RoutedMidiEvent> events,
                            std::uint32_t frames) SUPPLE_RT;
     // The consumer of the MIDI rings: the writer thread while recording, then
@@ -194,9 +191,8 @@ class Recorder {
     void drainMidi();
     // Audio thread: input that could not be placed (a playback dropout).
     void lose(std::uint32_t frames) SUPPLE_RT;
-    // Main thread, once capture() can no longer run: drains, closes, reports
-    // (`loop`: the loop in effect, for takes per pass).
-    std::vector<RecordedTake> finish(LoopRange loop = {});
+    // Main thread, once capture() can no longer run: drains, closes, reports.
+    std::vector<RecordedTake> finish();
 
   private:
     friend struct RecorderTestAccess;
@@ -232,17 +228,13 @@ class Recorder {
     using MidiEvent = CapturedMidiEvent;
     struct MidiTrack : Journal {
         RecordTarget target;
-        static constexpr std::size_t kRing = 4096;
-        std::array<MidiEvent, kRing> ring{};
-        alignas(64) std::atomic<std::size_t> write{0};
-        alignas(64) std::atomic<std::size_t> read{0};
+        SpscRing<MidiEvent, 4096> ring;
         std::vector<MidiEvent> drained;  // the writer thread, then finish()
         std::atomic<std::uint64_t> overflow{0};
     };
     void writerLoop();
     Status openFiles();
     void closeFiles();
-    std::int64_t midiClock(const MidiTrack& track) const SUPPLE_RT;
     void pushMidi(MidiTrack& track, const MidiEvent& event) SUPPLE_RT;
     // Appends what the MIDI tracks drained since the last call to their
     // journals and flushes them to the OS; `sync`: to the disk too.
@@ -275,21 +267,14 @@ class Recorder {
     const RecordedPunch startPunch_;
     std::mutex punchMutex_;
     RecordedPunch punch_;
-    LoopRange startLoop_;
-    bool loopConfigured_ = false;
+    const LoopRange loop_;  // [0, 0) when inactive: runs split by a seek carry no loop
     bool driftTolerant_ = false;
-    // Preallocated SPSC of timeline segment transitions (audio -> writer),
-    // drained into `segments_` on the writer thread (then read by finish()
-    // after joining it).
-    static constexpr std::size_t kSegmentRing = 4096;
-    static_assert((kSegmentRing & (kSegmentRing - 1)) == 0);
-    std::array<RecordedSegment, kSegmentRing> segmentRing_{};
-    alignas(64) std::atomic<std::size_t> segmentWrite_{0};
-    alignas(64) std::atomic<std::size_t> segmentRead_{0};
-    std::vector<RecordedSegment> segments_;  // writer thread, then finish() after join
+    // Timeline segment transitions, drained into `segments_` on the writer
+    // thread (then read by finish() after joining it).
+    SpscRing<RecordedSegment, 4096> segmentRing_;
+    std::vector<RecordedSegment> segments_;
     std::atomic<bool> runsFull_{false};
     std::atomic<bool> segmentOverflowPending_{false};
-    LoopRange finishingLoop_;  // published to the writer by stop_ (capture already stopped)
     std::atomic<bool> stop_{false};
     std::atomic<bool> writerStalled_{false}, writerStallAck_{false};  // test access
     std::thread writer_;

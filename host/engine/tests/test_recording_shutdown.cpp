@@ -544,8 +544,7 @@ TEST_CASE("a MIDI take's journal places what stopping would commit, written off 
     const bool routed = GENERATE(false, true);
     target.midi = RecordTarget::Midi{1, 0, 0, routed, routed ? 40 : 0};
     target.file = dir / "Keys-1.midi.jsonl";
-    detail::Recorder recorder({target}, 48000, 100);
-    recorder.setLoop({1000, 1256, true});
+    detail::Recorder recorder({target}, 48000, 100, {1000, 1256, true});
     REQUIRE(recorder.open());
     auto note = [](std::uint32_t frame, std::uint8_t status, std::uint8_t pitch) {
         MidiInputEvent e;
@@ -568,15 +567,15 @@ TEST_CASE("a MIDI take's journal places what stopping would commit, written off 
     voice.route = route;
     voice.voice = 3;
     recorder.capture(nullptr, 0, 256, 1000);
-    recorder.captureMidi(first, 0, 256, 1000);
+    recorder.captureMidi(first, 0, 256);
     if (routed) recorder.captureRoutedMidi(track, {&voice, 1}, 256);
     recorder.capture(nullptr, 0, 256, 1000);  // the loop wrapped
-    recorder.captureMidi(second, 0, 256, 1000);
+    recorder.captureMidi(second, 0, 256);
     const std::size_t events = 5 + (routed ? 1 : 0);
     const auto crashed = journalWith(target.file, events);
     REQUIRE(crashed);
     const RecordedTake recovered = detail::placeMidi(*crashed);
-    const auto takes = recorder.finish({1000, 1256, true});
+    const auto takes = recorder.finish();
     REQUIRE(takes.size() == 1);
     const RecordedTake& stopped = takes.front();
     CHECK(stopped.file == target.file);
@@ -879,7 +878,7 @@ TEST_CASE("a journal this recording did not create is never the take's, nor dele
         on.bytes[1] = 60;
         on.bytes[2] = 100;
         recorder.capture(nullptr, 0, 256, 0);
-        recorder.captureMidi({&on, 1}, 0, 256, 0);
+        recorder.captureMidi({&on, 1}, 0, 256);
         const auto takes = recorder.finish();
         REQUIRE(takes.size() == 1);
         CHECK(takes.front().file.empty());
@@ -1004,8 +1003,7 @@ TEST_CASE("audio recording publishes an append-only placement journal on its wri
         ~Cleanup() { fs::remove_all(path); }
     } cleanup{root};
     RecordTarget target{model::Id{model::Kind::Track, 1}, {0}, root / "take.wav", {}};
-    detail::Recorder recorder({target}, 48000, 8);
-    recorder.setLoop({1000, 1064, true});
+    detail::Recorder recorder({target}, 48000, 8, {1000, 1064, true});
     REQUIRE(recorder.open());
     std::array<float, 64> samples{};
     const float* in[]{samples.data()};
@@ -1013,7 +1011,7 @@ TEST_CASE("audio recording publishes an append-only placement journal on its wri
         recorder.capture(in, 1, 64, 1000);
         RecordingErrorTestAccess::passes(recorder);
     }
-    const auto takes = recorder.finish({1000, 1064, true});
+    const auto takes = recorder.finish();
     REQUIRE(takes.size() == 1);
     const auto journal = root / "take.audio.jsonl";
     auto text = requireValue(readTextFile(journal));
@@ -1036,8 +1034,8 @@ TEST_CASE("audio journal placement matches stop for loops seeks and rendered clo
     target.output = mode == 2;
     target.rackInput = mode == 3;
     target.outputShift = mode == 2 ? -8 : 24;
-    detail::Recorder recorder({target}, 48000, 8);
-    recorder.setLoop(looping ? LoopRange{1000, 1064, true} : LoopRange{});
+    detail::Recorder recorder({target}, 48000, 8,
+                              looping ? LoopRange{1000, 1064, true} : LoopRange{});
     REQUIRE(recorder.open());
     std::array<float, 64> samples{};
     const float* input[]{samples.data()};
@@ -1052,7 +1050,7 @@ TEST_CASE("audio journal placement matches stop for loops seeks and rendered clo
     const auto prefix = requireValue(detail::readAudioJournal(target.file, root));
     REQUIRE(prefix.frames);
     CHECK(*prefix.frames > 0);
-    const auto takes = recorder.finish(looping ? LoopRange{1000, 1064, true} : LoopRange{});
+    const auto takes = recorder.finish();
     REQUIRE(takes.size() == 1);
     auto after = requireValue(detail::readAudioJournal(target.file, root));
     CHECK(*after.frames == takes[0].frames);
@@ -1493,7 +1491,7 @@ TEST_CASE("MIDI writer checkpoints punch-only changes without another captured f
     target.track = {model::Kind::Track, 1};
     target.midi = RecordTarget::Midi{1};
     target.file = root / "Keys.midi.jsonl";
-    detail::Recorder recorder({target}, 48000, 0, {true, 64, 192});
+    detail::Recorder recorder({target}, 48000, 0, {}, {true, 64, 192});
     REQUIRE(recorder.open());
     recorder.capture(nullptr, 0, 128, 0);
     MidiInputEvent event;
@@ -1502,7 +1500,7 @@ TEST_CASE("MIDI writer checkpoints punch-only changes without another captured f
     event.bytes[0] = 0x90;
     event.bytes[1] = 60;
     event.bytes[2] = 100;
-    recorder.captureMidi(std::span(&event, 1), 0, 128, 0);
+    recorder.captureMidi(std::span(&event, 1), 0, 128);
     RecordingErrorTestAccess::passes(recorder);
     const auto before = requireValue(detail::readMidiJournal(target.file, root));
     CHECK(before.punch == RecordedPunch{true, 64, 192});
@@ -1530,7 +1528,7 @@ TEST_CASE("invalid recording punch is refused before creating take files") {
         ~Cleanup() { fs::remove_all(path); }
     } cleanup{root};
     const auto wave = root / "take.wav";
-    detail::Recorder recorder({{model::Id{model::Kind::Track, 1}, {0}, wave, {}}}, 48000, 0,
+    detail::Recorder recorder({{model::Id{model::Kind::Track, 1}, {0}, wave, {}}}, 48000, 0, {},
                               {true, 0, detail::kRecordingClockLimit + 1});
     const auto opened = recorder.open();
     CHECK_FALSE(opened);
