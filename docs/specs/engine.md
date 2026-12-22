@@ -2538,7 +2538,7 @@ raw program output across seeks/cuts disable fades (`smoothTransport = false`,
 **File audition** (ADR-0094). `Engine::audition(voice)` (main thread) plays
 an `AuditionVoice` (decoded audio at the device's rate; `right` empty: mono)
 from its first sample at the next cycle: the callback adds it to outputs 1/2
-in the engine's cycle (`AuditionPlayer`), after `cycleTransport` and before LTC (`runSync`) and the
+in the engine's cycle (`AuditionOutput`), after `cycleTransport` and before LTC (`runSync`) and the
 hardware MIDI lead's delay, in both executors, stopped, playing or counting
 in. It is outside the plan: no track, master, plug-in, Console 9 stage or
 meter sees it, renders never run the callback and recordings never contain
@@ -2749,7 +2749,7 @@ threads do:
   period), `played` (callback progress and the reported position), `launch`
   (`LaunchQueue`), `outputs`, `counters`, `sync`, `count`, `rate`,
   `recording`, `shutdown`, and the test hooks an executor reads.
-- `AuditionPlayer`, `Metronome` and `PluginOutputQueue` each hold both sides
+- `AuditionOutput`, `Metronome` and `PluginOutputQueue` each hold both sides
   of their own exchange between the main thread and the callback.
 
 **The launcher's classes.** `LaunchControl` (`launch_control.h`) is the main

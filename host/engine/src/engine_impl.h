@@ -22,7 +22,7 @@
 #include <thread>
 #include <vector>
 
-#include "audition_player.h"
+#include "audition_output.h"
 #include "executors.h"
 #include "launch_control.h"
 #include "launch_queue.h"
@@ -107,7 +107,7 @@ struct Engine::Impl {
     void setLoop(double startSeconds, double endSeconds, bool on);
     LoopRange loop() const { return readLoop(); }
     void playCountIn(std::int64_t frames, std::int64_t beatFrames, int beatsPerBar);
-    detail::AuditionPlayer& audition() { return audition_; }
+    detail::AuditionOutput& audition() { return audition_; }
     detail::Metronome& metronome() { return metronome_; }
     detail::PluginOutputQueue& pluginOutputs() { return pluginOutputs_; }
     void takeControlMidi(std::vector<ControlMidiEvent>& out);
@@ -834,7 +834,7 @@ struct Engine::Impl {
     };
     Shared shared_;
 
-    detail::AuditionPlayer audition_;
+    detail::AuditionOutput audition_;
     detail::Metronome metronome_;
     detail::PluginOutputQueue pluginOutputs_;
     detail::PlayedAlarm outputAlarm_;  // Engine::armOutputWake

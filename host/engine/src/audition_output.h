@@ -17,7 +17,7 @@
 
 namespace supple::engine::detail {
 
-class AuditionPlayer {
+class AuditionOutput {
   public:
     // --- Main thread ---
     // Plays `voice` from its start in place of what plays; null or empty stops

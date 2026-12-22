@@ -6,7 +6,7 @@ supple_add_library(engine
   SOURCES
     src/analysis_commands.cpp
     src/app.cpp
-    src/audition_player.cpp
+    src/audition_output.cpp
     src/metronome.cpp
     src/plugin_output_queue.cpp
     src/realtime_adoption.cpp

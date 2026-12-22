@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-#include "audition_player.h"
+#include "audition_output.h"
 
 #include <algorithm>
 #include <cmath>
@@ -13,7 +13,7 @@ namespace {
 constexpr double kFadeSeconds = 0.005;
 }
 
-std::uint64_t AuditionPlayer::play(std::shared_ptr<const AuditionVoice> voice) {
+std::uint64_t AuditionOutput::play(std::shared_ptr<const AuditionVoice> voice) {
     auto request = std::make_unique<Request>();
     if (voice && voice->frames() > 0) request->voice = std::move(voice);
     request->serial = ++serial_;
@@ -24,13 +24,13 @@ std::uint64_t AuditionPlayer::play(std::shared_ptr<const AuditionVoice> voice) {
     return published->voice ? published->serial : 0;
 }
 
-void AuditionPlayer::reclaim() {
+void AuditionOutput::reclaim() {
     // The newest stays: published, perhaps not yet seen.
     const std::uint64_t keep = keep_.load(std::memory_order_acquire);
     while (owned_.size() > 1 && owned_.front()->serial < keep) owned_.pop_front();
 }
 
-AuditionState AuditionPlayer::state() const {
+AuditionState AuditionOutput::state() const {
     AuditionState s;
     s.serial = playing_.load(std::memory_order_acquire);
     s.position = position_.load(std::memory_order_relaxed);
@@ -39,7 +39,7 @@ AuditionState AuditionPlayer::state() const {
     return s;
 }
 
-void AuditionPlayer::clear() {
+void AuditionOutput::clear() {
     next_.store(nullptr);
     seen_ = nullptr;
     voice_ = fading_ = {};
@@ -50,12 +50,12 @@ void AuditionPlayer::clear() {
     owned_.clear();
 }
 
-std::size_t AuditionPlayer::Voice::remaining() const SUPPLE_RT {
+std::size_t AuditionOutput::Voice::remaining() const SUPPLE_RT {
     return audio->loop ? std::numeric_limits<std::size_t>::max() : audio->frames() - position;
 }
 
 template <class Gain>
-void AuditionPlayer::Voice::add(float* const* out, std::uint32_t n, Gain gain) SUPPLE_RT {
+void AuditionOutput::Voice::add(float* const* out, std::uint32_t n, Gain gain) SUPPLE_RT {
     const std::vector<float>& left = audio->left;
     const std::vector<float>& right = audio->right.empty() ? left : audio->right;
     for (std::uint32_t at = 0; at < n;) {
@@ -71,12 +71,12 @@ void AuditionPlayer::Voice::add(float* const* out, std::uint32_t n, Gain gain) S
     }
 }
 
-void AuditionPlayer::Voice::skip(std::uint32_t n) SUPPLE_RT {
+void AuditionOutput::Voice::skip(std::uint32_t n) SUPPLE_RT {
     position += n;
     if (audio->loop) position %= audio->frames();
 }
 
-bool AuditionPlayer::mix(float* const* out, std::uint32_t frames, double rate,
+bool AuditionOutput::mix(float* const* out, std::uint32_t frames, double rate,
                          bool audible) SUPPLE_RT {
     if (const Request* next = next_.load(std::memory_order_acquire); next != seen_) {
         seen_ = next;
