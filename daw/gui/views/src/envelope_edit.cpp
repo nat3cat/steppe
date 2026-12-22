@@ -59,7 +59,9 @@ void togglePoint(std::vector<model::EnvPoint>& selected, const model::EnvPoint& 
 
 std::size_t insertPoint(std::vector<model::EnvPoint>& points, const model::EnvPoint& point) {
     const auto at = std::ranges::upper_bound(points, point.pos, {}, &model::EnvPoint::pos);
-    return static_cast<std::size_t>(points.insert(at, point) - points.begin());
+    const auto index = at - points.begin();  // before the insertion, which may move them all
+    points.insert(at, point);
+    return static_cast<std::size_t>(index);
 }
 
 json::Value pointsJson(Points points, const char* unit) {
