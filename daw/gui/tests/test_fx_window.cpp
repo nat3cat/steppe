@@ -1361,20 +1361,27 @@ TEST_CASE(
     REQUIRE(f.uiRoot().find("fx.pins." + fx.str()));
     CHECK(f.uiRoot().find("fx.pins." + fx.str())->valueText() == "pins 1/2");
     // Rows: In 1/2, In 3/4, rule, Out 1/2, Out 3/4, rule, Key (routes), Key 1/2, Key 3/4.
+    std::vector<std::string> ticked;  // the rows the menu ticks, as it opens
     auto pick = [&](int row) {
         REQUIRE(f.click("fx.pins." + fx.str()));
         ui::Node* menu = f.uiRoot().find("fx.pins.menu");
         REQUIRE(menu);
+        ticked.clear();
+        for (const auto& item : ui::menuItems(*menu))
+            if (item.checked) ticked.push_back(item.label);
         const ui::Point p = ui::menuRowCentre(*menu, static_cast<std::size_t>(row));
         f.uiRoot().pointer({ui::PointerEvent::Type::Move, p});
         f.uiRoot().pointer({ui::PointerEvent::Type::Down, p, 1});
         f.uiRoot().pointer({ui::PointerEvent::Type::Up, p, 1});
         f.frame();
     };
+    using Rows = std::vector<std::string>;
     pick(1);
+    CHECK(ticked == Rows{"In 1/2", "Out 1/2", "Key: from key routes only"});
     CHECK(f.app->head().fx.find(fx)->pins.in == std::vector<int>{3, 4});
     CHECK(f.uiRoot().find("fx.pins." + fx.str())->valueText() == "3/4 → 1/2");
     pick(0);  // back to 1/2: stored as the default
+    CHECK(ticked == Rows{"In 3/4", "Out 1/2", "Key: from key routes only"});
     CHECK(f.app->head().fx.find(fx)->pins.empty());
     CHECK(gui::FxWindow::pinsText({{3, 4}, {1, 2}, {3, 4}}) == "3/4 → 1/2 · key 3/4");
 }
@@ -1818,6 +1825,15 @@ TEST_CASE("FX header arrows and menu switch among the strips in mixer order") {
     pick();
     CHECK(f.fx->track() == second);
     CHECK_FALSE(f.panel->root().popupOpen());
+    // One divider for all the masters.
+    f.call("track.add", f.args({{"type", "master"}, {"name", "Cue"}}));
+    f.fx->tick();
+    REQUIRE(f.click("fx.title"));
+    menu = f.panel->root().find("fx.track.menu");
+    REQUIRE(menu);
+    const auto two = ui::menuItems(*menu);
+    CHECK(two.size() == 6);
+    CHECK(std::ranges::count(two, true, &ui::MenuItem::separator) == 1);
 }
 
 TEST_CASE("FX native title follows track switches, renames and take headers") {

@@ -120,7 +120,8 @@ void FxWindow::openPinsMenu(model::Id fx, const ui::Rect& anchor) {
         const Pair pair{first, first + 1};
         model::PinMap pins = now;
         pins.in = stored(pair);
-        add("In " + pairText(pair), stored(now.in) == pins.in, std::move(pins));
+        const bool checked = stored(now.in) == pins.in;  // before `pins` is moved
+        add("In " + pairText(pair), checked, std::move(pins));
     }
     items.push_back(ui::MenuItem::divider());
     // Out sets the main pair; the auxiliary outputs' channels after it stay.
@@ -159,8 +160,10 @@ void FxWindow::trackMenu() {
     if (closed(trackMenuOpen_)) return;
     const model::Session& s = app_.head();
     std::vector<ui::MenuItem> items;
+    bool masters = false;  // they come last, under one divider
     for (model::Id id : views::stripOrder(s)) {
-        if (!items.empty() && s.tracks.find(id)->type == model::StripType::Master)
+        if (s.tracks.find(id)->type == model::StripType::Master && !std::exchange(masters, true) &&
+            !items.empty())
             items.push_back(ui::MenuItem::divider());
         items.push_back(choice(model::trackLabel(s, id), id == track_ && !take_,
                                [this, id] { showTrack(id); }));
