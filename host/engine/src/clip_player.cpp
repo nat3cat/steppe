@@ -1,23 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The clip launcher's players (ADR-0097, engine.md §1.4.2): a channel's
-// clips compiled into its node, what it plays as transport state, and the
+// clips compiled into its node, and what it plays as transport state, the
 // switch between them. A clip's phase is a pure function of the song
 // position and its anchor, so both executors and the offline replay play
-// the same samples.
+// the same samples. The players' audio, notes and carried readings are in
+// clip_player_*.cpp.
 #include <algorithm>
-#include <array>
-#include <atomic>
-#include <cassert>
 #include <cmath>
 
 #include "clip_conversion.h"
 #include "clip_launch.h"
+#include "clip_player.h"
 #include "pan.h"
 #include "plan.h"
 #include "rack_runtime.h"
-#include "rate_sources.h"
-#include "supple/dsp/dsp.h"
 #include "supple/model/source_mapping.h"
 
 namespace supple::engine::detail {
@@ -155,6 +152,8 @@ std::pair<std::size_t, std::size_t> midiSizing(const ClipPlayer& pl, double beat
     return {most, window + 1};
 }
 
+}  // namespace
+
 // A reader on the playrate path (PlayerReader): its sources are read as
 // stereo (playerFrame's channels), by the tape converter, or with the pitch
 // preserved by a stretch converter (S3 step D).
@@ -164,6 +163,8 @@ void makeReader(PlayerReader& r, const Plan& p) {
     // step D4); its state comes from that plan at adoption.
     if (!r.previous) r.previous = std::make_unique<PlayerReader>();
 }
+
+namespace {
 
 // A following clip's tables (ADR-0098 X4): what placement would follow, by
 // tables within the budget, else by its key, else as written. Its player and a
@@ -176,11 +177,13 @@ ClipFollowBuild followPlayer(Plan& p, const ClipPlayer& pl, const model::Clip& c
     if (!p.follow) p.follow = projectFollow(s);
     return buildClipFollow(clip, pitched, *p.follow);
 }
+
 void givePlayer(ClipPlayer& pl, ClipFollowBuild built) {
     pl.follow = std::move(built.tables);
     pl.followed = built.outcome;
     pl.followBudget = built.overBudget;
 }
+
 }  // namespace
 
 bool clipPlaysPitched(const Session& s, Id clipId) {
@@ -353,10 +356,110 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s) {
         }
 }
 
+// --- A rack's Notes feed (rack_runtime.h): its source track's launches ----------
+
+void compileFeedClips(Plan& p, NotesFeed& feed, const Session& s) {
+    feed.players.clear();
+    feed.launch = {};
+    feed.follows = false;
+    if (!p.clipPlayers || !feed.source) return;
+    const model::Track* track = s.tracks.find(*feed.source);
+    if (!track || track->type != model::StripType::Channel || track->freeze) return;
+    // The same tracks as compileClipPlayers: a channel with clips, not frozen.
+    feed.follows = std::any_of(s.clips.begin(), s.clips.end(),
+                               [&](const auto& e) { return e.value->track == *feed.source; });
+    if (!feed.follows) return;
+    std::int32_t nextId = 0;
+    for (const TimedEvent& e : feed.events) nextId = std::max(nextId, e.event.noteId + 1);
+    std::size_t voices = 0, window = 0;
+    const time::TimeMap& tm = *s.timeMap;
+    double fastest = 0;
+    for (const auto& t : tm.tempo()) fastest = std::max(fastest, t.bpm);
+    const double blockBeats =
+        double(p.block) / p.rate * fastest / 60.0 * (p.rateEnabled ? model::kMaxPlayrate : 1.0);
+    for (const auto& e : s.clips) {
+        const model::Clip& clip = *e.value;
+        if (clip.track != *feed.source || clip.kind != model::ClipKind::Midi) continue;
+        ClipPlayer pl;
+        pl.clip = e.id;
+        pl.once = clip.mode == model::ClipMode::Once;
+        pl.muted = clip.mute;
+        pl.periodBeats = clip.length;
+        const model::Take* take = clip.activeTake ? s.takes.find(*clip.activeTake) : nullptr;
+        const model::MidiSource* src =
+            take && take->source && take->source->kind == model::Kind::Midi
+                ? s.midi.find(*take->source)
+                : nullptr;
+        if (src) midiEvents(pl, clip, e.id, *take, *src, nextId);
+        // The feed takes the notes as the track sounds them (review round 86
+        // H2): the same tables as its player (compileClipPlayers, which warns
+        // of the budget).
+        if (clip.follow != model::ClipFollow::None) givePlayer(pl, followPlayer(p, pl, clip, s));
+        const auto [v, w] = midiSizing(pl, blockBeats);
+        voices = std::max(voices, v);
+        window = std::max(window, w);
+        feed.players.push_back(std::move(pl));
+    }
+    feed.clipEvents.reserve(window + 1);
+    feed.block.reserve(feed.block.capacity() + window + 1);
+    if (p.rateEnabled) {  // the playrate path plays them through its stage (feedRateMidi)
+        Stage& st = feed.midiStage;
+        st.blockEvents.reserve(st.blockEvents.capacity() + window + voices + 1);
+        st.voices.reserve(st.voices.capacity() + voices);
+        st.pendingVoices.reserve(st.pendingVoices.capacity() + voices);
+    }
+}
+
 int playerOf(const Node& n, Id clip) SUPPLE_RT {
     for (std::size_t i = 0; i < n.players.size(); ++i)
         if (n.players[i].clip == clip) return static_cast<int>(i);
     return -1;
+}
+
+int playerOf(const NotesFeed& feed, Id clip) SUPPLE_RT {
+    for (std::size_t i = 0; i < feed.players.size(); ++i)
+        if (feed.players[i].clip == clip) return static_cast<int>(i);
+    return -1;
+}
+
+void addRetiring(Plan& to, const Plan& from) {
+    for (Node& n : to.nodes) {
+        const Node* old = findNode(from, n.id);
+        if (!old) continue;
+        for (const ClipPlayer& pl : old->players) {
+            if (pl.midi || pl.chain >= 0 || !pl.audio.data || playerOf(n, pl.clip) >= 0) continue;
+            ClipPlayer r;
+            r.clip = pl.clip;
+            r.midi = false;
+            r.once = pl.once;
+            r.muted = pl.muted;
+            r.audio.data = pl.audio.data;
+            r.audio.offset = pl.audio.offset;
+            r.audio.mode = pl.audio.mode;
+            r.audio.gainL = pl.audio.gainL;
+            r.audio.gainR = pl.audio.gainR;
+            r.audio.fadeIn = pl.audio.fadeIn;  // its own fades (S3 step C)
+            r.audio.fadeOut = pl.audio.fadeOut;
+            r.audio.fadeInShape = pl.audio.fadeInShape;
+            r.audio.fadeOutShape = pl.audio.fadeOutShape;
+            r.audio.fadeInCurve = pl.audio.fadeInCurve;
+            r.audio.fadeOutCurve = pl.audio.fadeOutCurve;
+            r.periodFrames = pl.periodFrames;
+            r.loopStartFrames = pl.loopStartFrames;
+            r.loopFrames = pl.loopFrames;
+            r.loopOn = pl.loopOn;
+            n.retiring.push_back(std::move(r));
+        }
+        // A node left without players has no launch buffers of its own.
+        if (!n.retiring.empty() && n.players.empty()) {
+            n.launchFadeFrames =
+                std::max<std::int64_t>(1, time::samplesAt(kLaunchFadeSeconds, to.rate));
+            n.arrangementGains.assign(to.block, 1.0f);
+            n.launchBuf.init(to.block);
+        }
+        if (!n.retiring.empty() && to.rateEnabled)
+            for (PlayerReader& r : n.launchReaders) makeReader(r, to);
+    }
 }
 
 void applyLaunch(Node& n, const LaunchAction& a, bool* warmSwapped) SUPPLE_RT {
@@ -402,13 +505,27 @@ void applyLaunch(Node& n, const LaunchAction& a, bool* warmSwapped) SUPPLE_RT {
     n.launch.switchPending = true;
 }
 
+void applyFeedLaunch(NotesFeed& feed, LaunchState::Kind kind, Id clip, std::int64_t anchorSample,
+                     double anchorBeat) SUPPLE_RT {
+    LaunchState& L = feed.launch;
+    L.kind = kind;
+    L.player = kind == LaunchState::Kind::Clip ? playerOf(feed, clip) : -1;  // -1: audio
+    L.anchorSample = anchorSample;
+    L.anchorBeat = anchorBeat;
+    L.unanchored = false;
+    feed.releaseHeld = true;  // what the track source holds ends at the switch
+    feed.launchFresh = true;
+}
+
 namespace {
+
 // `player` of `from`'s players (or of a feed's), as `to`'s index by clip.
 template <class From, class To>
 int remapPlayer(const From& from, const To& to, int player) SUPPLE_RT {
     if (player < 0 || static_cast<std::size_t>(player) >= from.players.size()) return player;
     return playerOf(to, from.players[static_cast<std::size_t>(player)].clip);
 }
+
 // What a node or a feed plays, as the new plan has it, by clip. Whether the
 // plan lacks the clip it plays: then it is the arrangement. A retiring player
 // belongs to the plan that kept it.
@@ -429,18 +546,21 @@ bool remapState(const From& from, const To& to, LaunchState& L) SUPPLE_RT {
     }
     return false;
 }
+
 template <class From, class To>
 void remapPending(const From& from, const To& to, PendingSwitch& s) SUPPLE_RT {
     if (!s.on || s.action.kind != LaunchState::Kind::Clip) return;
     s.action.player = remapPlayer(from, to, s.action.player);
     s.on = s.action.player >= 0;
 }
+
 template <class From, class To>
 void remapPending(const From& from, const To& to, NodeLaunch& launch) SUPPLE_RT {
     remapPending(from, to, launch.next);
     remapPending(from, to, launch.entry);
     remapPending(from, to, launch.warm);
 }
+
 // The records of `old` carried to `n` (carryLaunch): a feed's by its module.
 void carryLaunchUndos(const Node& old, Node& n) SUPPLE_RT {
     if (!n.launchUndos) return;
@@ -475,6 +595,7 @@ void carryLaunchUndos(const Node& old, Node& n) SUPPLE_RT {
         to.records[to.count++] = u;
     }
 }
+
 }  // namespace
 
 void carryLaunch(const Node& old, Node& n) SUPPLE_RT {
@@ -549,861 +670,6 @@ void launchRelocated(Node& n) SUPPLE_RT {
             feed.launch.unanchored = true;
             feed.launchFresh = false;
         }
-}
-
-namespace {
-
-// Which pass of `pl`'s period song frame `q` from the anchor falls in.
-std::int64_t passOf(const ClipPlayer& pl, std::int64_t q) SUPPLE_RT {
-    return q >= 0 ? q / pl.periodFrames : -((-q - 1) / pl.periodFrames) - 1;
-}
-// The pass a periodItems clip going out reads on in from `hold`, the
-// switch's song sample: the one it was in there, so a wrap inside the
-// fade-out does not jump to the period's start, as its committed piece
-// reads on past the period's end (review round 113).
-std::int64_t heldPass(const ClipPlayer& pl, std::int64_t anchor, std::int64_t hold) SUPPLE_RT {
-    if (!pl.periodItems || hold == INT64_MAX) return INT64_MIN;
-    // A clip with fades switched exactly on a pass's end has begun its next
-    // pass: its committed piece is that pass's, the crossfade long, with its
-    // own fade-in and the switch's fade-out (S3 step C, Q4, accepted test).
-    const std::int64_t q = hold - anchor;
-    if (clipFades(pl) && q > 0 && q % pl.periodFrames == 0) return passOf(pl, q);
-    return passOf(pl, q - 1);
-}
-
-// Q4 rule 3 (S3 step C): an audio clip with a fade-in coming in takes no
-// switch fade-in. Every launch starts it at its pass's start, so its own
-// fade-in shapes it from the switch.
-bool incomingStandsIn(const Node& n) SUPPLE_RT {
-    const LaunchState& L = n.launch.now;
-    if (L.kind != LaunchState::Kind::Clip || L.player < 0) return false;
-    const ClipPlayer& pl = n.players[static_cast<std::size_t>(L.player)];
-    return !pl.midi && pl.audio.fadeIn > 0;
-}
-
-// Q4 rule 4: the song sample where `player`, anchored at `anchor`, going out
-// at a switch on song sample `start`, ends. Where the switch's crossfade
-// would reach that pass's fade-out (P - Lout - F < phase < P, phase not 0:
-// on a pass's end it has begun the next pass) it plays on at weight 1, under
-// its own fade-out, to the pass's end and reads nothing after it; else the
-// switch's crossfade ends it. The region reaches F before the fade-out
-// (review round 135, H1): a switch quantized to the fade-out's start lands a
-// sample either side of it as the tempo rounds, and it must play its fade
-// out either way, which no 5 ms fade on top of it could be committed as.
-std::int64_t outgoingEnd(const Node& n, int player, std::int64_t anchor,
-                         std::int64_t start) SUPPLE_RT {
-    const std::int64_t crossfade = start + n.launchFadeFrames;
-    if (player < 0 || start == kFadeAtNext) return crossfade;
-    const ClipPlayer& pl = n.players[static_cast<std::size_t>(player)];
-    if (pl.midi || pl.audio.fadeOut <= 0 || pl.periodFrames <= 0) return crossfade;
-    const std::int64_t q = start - anchor;
-    if (q <= 0) return crossfade;
-    const std::int64_t phase = q - passOf(pl, q) * pl.periodFrames;
-    if (phase == 0 || phase + n.launchFadeFrames <= pl.periodFrames - pl.audio.fadeOut)
-        return crossfade;
-    return start + (pl.periodFrames - phase);
-}
-
-// An audio player's sample at song sample `t`, anchored at `anchor`, scaled
-// by `weight`, added into `into` at frame i. Before the anchor it is silent
-// unless `unanchored` (a wrap or relocation since its launch) lets a loop
-// clip play there by its phase. `raw`: without the clip's gain and pan (a
-// clip chain's input; they apply after the chain).
-void playerFrame(const ClipPlayer& pl, std::int64_t anchor, bool unanchored, std::int64_t t,
-                 double weight, Stereo& into, std::uint32_t i, bool raw = false,
-                 std::int64_t hold = INT64_MAX) SUPPLE_RT {
-    const Clip& c = pl.audio;
-    if (!c.data || pl.muted || pl.periodFrames <= 0 || weight == 0.0) return;
-    const std::int64_t q = t - anchor;
-    if ((q < 0 && (pl.once || !unanchored)) || (pl.once && q >= pl.periodFrames)) return;
-    const std::int64_t held = t >= hold ? heldPass(pl, anchor, hold) : INT64_MIN;
-    const std::int64_t phase = held != INT64_MIN
-                                   ? q - held * pl.periodFrames
-                                   : (q % pl.periodFrames + pl.periodFrames) % pl.periodFrames;
-    const std::int64_t content = pl.loopOn ? pl.loopStartFrames + phase % pl.loopFrames : phase;
-    const auto& ch = c.data->channels;
-    const auto frames = static_cast<std::int64_t>(c.data->frames());
-    const std::int64_t f = c.offset + content;
-    if (ch.empty() || f < 0 || f >= frames) return;
-    const auto fi = static_cast<std::size_t>(f);
-    const std::size_t right = ch.size() > 1 ? 1 : 0;
-    float l = ch[0][fi], r = ch[right][fi];
-    // Its own fades by the phase (S3 step C); a clip chain's apply after it.
-    if (!raw && clipFades(pl)) weight *= clipFade(pl, double(phase));
-    switch (c.mode) {
-        case model::ChannelMode::Normal:
-            break;
-        case model::ChannelMode::ReverseStereo:
-            std::swap(l, r);
-            break;
-        case model::ChannelMode::MonoMix:
-            l = r = 0.5f * (l + r);
-            break;
-        case model::ChannelMode::Left:
-            r = l;
-            break;
-        case model::ChannelMode::Right:
-            l = r;
-            break;
-    }
-    into.l[i] += static_cast<float>(static_cast<double>(l) * (raw ? 1.0 : c.gainL) * weight);
-    into.r[i] += static_cast<float>(static_cast<double>(r) * (raw ? 1.0 : c.gainR) * weight);
-}
-
-// --- The playrate path (S3) ---
-
-// What a launched audio clip's tape converter reads. Its frames are
-// unwrapped song samples (the rate timeline's phase): each folds over the
-// transport loop as the song does, then maps to the clip by playerFrame's
-// rule from `anchor`. Before the anchor it is silent unless `unanchored`,
-// or folded into a later loop pass than the output's (`pass`), as a clip
-// chain's input reading ahead of a wrap is (foldInput).
-struct PlayerSource {
-    const ClipPlayer& pl;
-    const PlayrateTimeline& timeline;
-    std::int64_t anchor, pass;
-    bool unanchored;
-    // A periodItems clip's period read alone (others outside it are silent,
-    // as outside its committed item); INT64_MIN: every period.
-    std::int64_t period = INT64_MIN;
-    // Going out: silent from this song sample, the switch's crossfade end,
-    // where the committed piece ends (S3 B).
-    std::int64_t until = INT64_MAX;
-    // Going out: from this song sample (the switch's) a periodItems clip
-    // reads on in the pass it was in (`held`, heldPass).
-    std::int64_t hold = INT64_MAX, held = INT64_MIN;
-    float sample(std::size_t channel, std::int64_t f) const SUPPLE_RT {
-        const double song = double(f);
-        const std::int64_t s =
-            f + static_cast<std::int64_t>(std::llround(timeline.wrapped(song) - song));
-        const bool anywhere = unanchored || timeline.cycle(song) > pass;
-        const std::int64_t q = s - anchor;
-        if ((q < 0 && (pl.once || !anywhere)) || (pl.once && q >= pl.periodFrames)) return 0;
-        const std::int64_t k = held != INT64_MIN && s >= hold ? held : periodOf(q);
-        if (period != INT64_MIN && k != period) return 0;
-        if (s >= until) return 0;
-        const std::int64_t phase = q - k * pl.periodFrames;
-        const std::int64_t content = pl.loopOn ? pl.loopStartFrames + phase % pl.loopFrames : phase;
-        const auto& ch = pl.audio.data->channels;
-        const auto& data = ch[channel > 0 && ch.size() > 1 ? 1 : 0];
-        const std::int64_t frame = pl.audio.offset + content;
-        if (frame < 0 || frame >= static_cast<std::int64_t>(data.size())) return 0;
-        return data[static_cast<std::size_t>(frame)];
-    }
-    // Which period song frame `q` from the anchor falls in.
-    std::int64_t periodOf(std::int64_t q) const SUPPLE_RT { return passOf(pl, q); }
-    static const float* read(const void* context, std::size_t channel, std::int64_t first,
-                             std::span<float> scratch) noexcept {
-        const auto& self = *static_cast<const PlayerSource*>(context);
-        for (std::size_t i = 0; i < scratch.size(); ++i)
-            scratch[i] = self.sample(channel, first + static_cast<std::int64_t>(i));
-        return scratch.data();
-    }
-};
-
-// The player's output in rate quantum `q` (device frames of `timeline`),
-// converted once per quantum and reading.
-const RateClipState& playerQuantum(PlayerReader& r, const ClipPlayer& pl, std::int64_t anchor,
-                                   bool unanchored, std::int64_t pass,
-                                   const PlayrateTimeline& timeline, std::int64_t q,
-                                   std::int64_t until, std::int64_t hold) SUPPLE_RT {
-    RateClipState& st = *r.state;
-    if (st.quantum == q && r.player == &pl && r.anchor == anchor && r.unanchored == unanchored &&
-        r.pass == pass && r.until == until && r.hold == hold)
-        return st;
-    r.player = &pl;
-    r.anchor = anchor;
-    r.unanchored = unanchored;
-    r.pass = pass;
-    r.until = until;
-    r.hold = hold;
-    PlayerSource source{pl, timeline, anchor, pass, unanchored};
-    source.until = until;
-    source.hold = hold;
-    source.held = heldPass(pl, anchor, hold);
-    std::array<double, kRateQuantum + 1> positions;
-    for (std::size_t j = 0; j < positions.size(); ++j)
-        positions[j] = timeline.phase(q + static_cast<std::int64_t>(j));
-    // A periodItems clip: each output frame reads its own period alone, as
-    // the committed item there would (S3 B). The tape reader keeps no state
-    // between calls, so a quantum crossing a period reads it again for the
-    // later frames.
-    const auto periodAt = [&](std::size_t j) SUPPLE_RT {
-        const auto song = static_cast<std::int64_t>(std::floor(timeline.wrapped(positions[j])));
-        return source.held != INT64_MIN && song >= hold ? source.held
-                                                        : source.periodOf(song - anchor);
-    };
-    if (pl.periodItems) source.period = periodAt(0);
-    bool ok = st.tape.process({&source, PlayerSource::read, 2}, positions, st.pointers);
-    if (ok && pl.periodItems) {
-        const std::int64_t first = source.period;
-        std::array<float*, 2> later{r.later[0].data(), r.later[1].data()};
-        for (std::size_t j = 1; j < kRateQuantum; ++j) {
-            const std::int64_t here = periodAt(j);
-            if (here == first) continue;
-            if (here != source.period) {
-                source.period = here;
-                ok = ok && st.tape.process({&source, PlayerSource::read, 2}, positions, later);
-            }
-            for (std::size_t c = 0; c < 2; ++c) st.output[c][j] = r.later[c][j];
-        }
-    }
-    if (!ok) {
-        st.failed = true;
-        for (auto& channel : st.output) channel.fill(0);
-    }
-    st.quantum = q;
-    return st;
-}
-
-// --- Stretched readings (a pitch-keeping plan, S3 step D) ---
-
-// What a stretched reading's converter reads: the player's song frames,
-// folded as the song is; before the anchor only in a later loop cycle than
-// the switch's (`launchCycle`), or anywhere when it began unanchored. A pure
-// function of the frame, so its reads do not depend on when they happen.
-PlayerSource stretchSource(const PlayerReader& r, const ClipPlayer& pl,
-                           const PlayrateTimeline& timeline) SUPPLE_RT {
-    return PlayerSource{pl, timeline, r.anchor, r.launchCycle, r.unanchored};
-}
-
-// Positions a reading's converter for output from quantum `q`, as primeClip
-// does a timeline item's: seeked so its primes cover the output lookahead
-// before q. Every position is a function of q and the trajectory, so a
-// warm-up spread over the quanta before q gives what one at q would.
-// `switchAt`: the device frame of the switch, whose loop cycle it keeps.
-// `launchCycle`: the loop cycle it keeps (the switch frame's).
-void stretchSeekCycle(PlayerReader& r, const ClipPlayer& pl, std::int64_t anchor, bool unanchored,
-                      std::int64_t launchCycle, const PlayrateTimeline& timeline,
-                      std::int64_t q) SUPPLE_RT {
-    RateClipState& st = *r.state;
-    r.player = &pl;
-    r.anchor = anchor;
-    r.unanchored = unanchored;
-    r.startQuantum = q;
-    r.launchCycle = launchCycle;
-    r.primes = 0;
-    r.credit = 0;
-    st.primed = false;
-    st.quantum = INT64_MIN;
-    const PlayerSource source = stretchSource(r, pl, timeline);
-    const int latency = st.stretch->lookahead();
-    const int quanta = (latency + kRateQuantum - 1) / kRateQuantum;
-    const int extra = quanta * kRateQuantum - latency;
-    st.stretch->seek({&source, PlayerSource::read, 2}, timeline.phase(q - extra) + extra, 1.);
-}
-
-// A fresh reading: it no longer plays the previous plan's (S3 step D4).
-void stretchSeek(PlayerReader& r, const ClipPlayer& pl, std::int64_t anchor, bool unanchored,
-                 const PlayrateTimeline& timeline, std::int64_t q,
-                 std::int64_t switchAt) SUPPLE_RT {
-    r.previousLive = false;
-    stretchSeekCycle(r, pl, anchor, unanchored, timeline.cycle(timeline.phase(switchAt)), timeline,
-                     q);
-}
-
-// Tests take a baseline before measuring a block. Keep shared counter
-// increments off the production path, especially with parallel clips.
-std::atomic<bool> gMeasureLaunch{false};
-std::atomic<std::uint64_t> gStretchPrimes{0};
-std::array<std::atomic<std::int64_t>, 256> gStretchPrimeFrames{};
-std::atomic<std::uint64_t> gStretchQuanta{0};
-std::atomic<std::uint64_t> gLaunchSparesTaken{0};
-
-// Up to `budget` more of its primes; true once it is ready, its output
-// running from its start quantum.
-bool stretchPrime(PlayerReader& r, const PlayrateTimeline& timeline,
-                  std::uint32_t budget) SUPPLE_RT {
-    RateClipState& st = *r.state;
-    const int latency = st.stretch->lookahead();
-    const auto quanta = static_cast<std::uint32_t>((latency + kRateQuantum - 1) / kRateQuantum);
-    const PlayerSource source = stretchSource(r, *r.player, timeline);
-    while (r.primes < quanta && budget-- > 0) {
-        ++r.primes;
-        if (gMeasureLaunch.load(std::memory_order_relaxed)) {
-            const auto counted = gStretchPrimes.fetch_add(1, std::memory_order_relaxed) + 1;
-            gStretchPrimeFrames[counted % gStretchPrimeFrames.size()].store(
-                r.startQuantum, std::memory_order_relaxed);
-        }
-        const std::int64_t at = r.startQuantum - std::int64_t(quanta) * kRateQuantum +
-                                std::int64_t(r.primes) * kRateQuantum + latency;
-        assert(at < timeline.frontier());
-        if (!st.stretch->primeTo({&source, PlayerSource::read, 2},
-                                 timeline.phase(at) + st.stretch->analysisLookahead()))
-            st.failed = true;
-    }
-    if (r.primes == quanta && !st.primed) {
-        st.primed = true;
-        st.quantum = r.startQuantum - kRateQuantum;
-    }
-    return st.primed;
-}
-
-// The reading's output in quantum `q`. Its converter runs every quantum in
-// order from its start: a quantum a block skipped (no weight there) is run
-// before the next, so its history is the same however blocks fall. A
-// reading it was not warmed for (a launch from stop, a relocation, a plan
-// that lost its converter) starts all at once: from its switch's quantum
-// (`switchQ`, the frame `switchAt`) when that is near, so it gives what a
-// warm-up gives, else at q; its loop cycle is the switch's either way
-// (round 139 R4), `switchCycle` as recorded at the switch: the timeline's
-// ring holds seconds, so a frame long past reads a later one's phase there.
-const RateClipState& stretchQuantum(PlayerReader& r, const ClipPlayer& pl, std::int64_t anchor,
-                                    bool unanchored, const PlayrateTimeline& timeline,
-                                    std::int64_t q, std::int64_t switchAt, std::int64_t switchQ,
-                                    std::int64_t switchCycle) SUPPLE_RT {
-    RateClipState& st = *r.state;
-    constexpr std::int64_t kCatchUp = 32 * kRateQuantum;
-    const bool keyed =
-        r.player == &pl && r.anchor == anchor && r.startQuantum != INT64_MIN && q >= r.startQuantum;
-    // The last quantum it has run; an unprimed reading (one carried across a
-    // trajectory change, seeked for S and primed at its first use: S3 step
-    // D4) counts from its start, so a first use long after it starts again
-    // there too instead of running every quantum since in one block. Only a
-    // keyed reading has a start (an unkeyed one seeks whatever it ran):
-    // `startQuantum` may be the INT64_MIN of none.
-    const std::int64_t ran = !keyed ? 0 : st.primed ? st.quantum : r.startQuantum - kRateQuantum;
-    if (!keyed || q < ran || q - ran > kCatchUp) {
-        const bool fromSwitch = switchQ != INT64_MIN && q >= switchQ && q - switchQ <= kCatchUp;
-        r.previousLive = false;  // a fresh reading (S3 step D4)
-        stretchSeekCycle(r, pl, anchor, unanchored,
-                         switchAt != INT64_MIN ? switchCycle : timeline.cycle(timeline.phase(q)),
-                         timeline, fromSwitch ? switchQ : q);
-    }
-    if (!st.primed) stretchPrime(r, timeline, UINT32_MAX);
-    const PlayerSource source = stretchSource(r, pl, timeline);
-    while (st.quantum < q) {
-        const std::int64_t next = st.quantum + kRateQuantum;
-        assert(next + kRateQuantum + st.stretch->lookahead() < timeline.frontier());
-        const double end = timeline.phase(next + kRateQuantum + st.stretch->lookahead()) +
-                           st.stretch->analysisLookahead();
-        if (gMeasureLaunch.load(std::memory_order_relaxed))
-            gStretchQuanta.fetch_add(1, std::memory_order_relaxed);
-        if (!st.stretch->process({&source, PlayerSource::read, 2}, end, st.pointers)) {
-            st.failed = true;
-            for (auto& channel : st.output) channel.fill(0);
-        }
-        st.quantum = next;
-    }
-    return st;
-}
-
-// The device frame of the switch `n` warms up for: NodeLaunch::warmAt is a
-// stream frame, and a seek moves the device away from the stream by the
-// plan's rateOrigin. (The node's shift does not enter: its
-// switch lands at the target plus the shift in node frames, the device frame
-// being the node frame less the shift.)
-std::int64_t warmSwitchDevice(const Plan& p, const Node& n) SUPPLE_RT {
-    return n.launch.warmAt + p.rateOrigin;
-}
-
-// A launch warming up on reader 2 (prewarm): its converter seeks at the
-// first block that has it and primes once per 64 frames played (a frame
-// credit, whatever the block size: round 139 R1), its launchWarm frames
-// giving one prime to spare, ready by its switch without a burst (Q5).
-// A clip played through its take chain warms up on the chain's clipWarm
-// instead, from its lead before that (launchWarmLead): its input reads the
-// lead ahead, so at its switch it reads the switch's device frame, the
-// frame the warm-up is keyed to, and takes the warmed reading there
-// (clipChainAudio); once it has, nothing is left to warm.
-void warmLaunch(const Plan& p, Node& n, std::uint32_t frames) SUPPLE_RT {
-    if (!n.launch.warm.on) return;
-    const LaunchAction& a = n.launch.warm.action;
-    if (a.kind != LaunchState::Kind::Clip || a.player < 0) return;
-    const ClipPlayer& pl = n.players[static_cast<std::size_t>(a.player)];
-    if (pl.midi || !pl.audio.data) return;
-    PlayerReader* warming = &n.launchReaders[2];
-    if (pl.chain >= 0) {
-        TakeChain& tc = n.takeChains[static_cast<std::size_t>(pl.chain)];
-        const PlayerReader& input = tc.clipReader;
-        if (input.player == &pl && input.anchor == a.anchorSample &&
-            input.startQuantum == quantumAt(p, warmSwitchDevice(p, n)))
-            return;
-        warming = &tc.clipWarm;
-    }
-    PlayerReader& reader = *warming;
-    if (!reader.state || !reader.state->preserve) return;
-    // A warm-up switching at or before a trajectory change's switch goes on
-    // as the previous plan's reading, on the old trajectory (S3 step D4);
-    // one switching later warms on the plan's own (round 152 F1).
-    const bool before = reader.previousLive && reader.previous && reader.previous->state &&
-                        reader.previous->state->preserve && p.previousTimelines[n.live ? 1 : 0] &&
-                        warmSwitchDevice(p, n) <= p.rateSwitchDevice;
-    PlayerReader& r = before ? *reader.previous : reader;
-    const PlayrateTimeline& timeline =
-        before ? *p.previousTimelines[n.live ? 1 : 0] : *p.timelines[n.live ? 1 : 0];
-    const std::int64_t device = warmSwitchDevice(p, n);
-    const std::int64_t q = quantumAt(p, device);
-    if (r.player != &pl || r.anchor != a.anchorSample || r.startQuantum != q)
-        stretchSeek(r, pl, a.anchorSample, false, timeline, q, device);
-    r.credit += frames;
-    const std::uint32_t budget = r.credit / kRateQuantum;
-    r.credit %= kRateQuantum;
-    stretchPrime(r, timeline, budget);
-}
-
-// playerFrame for a block on a playrate plan: frame i reads the song
-// position at the node's device frame `pos + i + ahead` (a clip chain's
-// input reads its lead ahead), through `reader`, weighted by `weight(i)`.
-template <class Weight>
-void playerRate(const Plan& p, const Node& n, PlayerReader& reader, const ClipPlayer& pl,
-                std::int64_t anchor, bool unanchored, std::int64_t pos, std::int64_t ahead,
-                std::uint32_t frames, Weight&& weight, Stereo& into, bool raw,
-                std::int64_t until = INT64_MAX, std::int64_t hold = INT64_MAX,
-                std::int64_t switchAt = INT64_MIN, std::int64_t switchCycle = 0) SUPPLE_RT {
-    const Clip& c = pl.audio;
-    if (!c.data || c.data->channels.empty() || pl.muted || pl.periodFrames <= 0 || !reader.state)
-        return;
-    const PlayrateTimeline& timeline = *p.timelines[n.live ? 1 : 0];
-    // The output's loop pass: a later one read ahead plays before the anchor.
-    const std::int64_t pass = timeline.cycle(timeline.phase(pos - n.timelineShift));
-    const bool fades = !raw && clipFades(pl);
-    const std::int64_t held = heldPass(pl, anchor, hold);
-    const std::int64_t switchQ = switchAt == INT64_MIN ? INT64_MIN : quantumAt(p, switchAt);
-    // Across a trajectory change (S3 step D4): the previous plan's reading,
-    // on the old trajectory, until the switch, then crossfaded into this
-    // one over smoothFrames; it alone for a reader with no reading for the
-    // switch (one going out), until the old trajectory is let go.
-    PlayerReader* const prev = reader.previousLive && reader.previous && reader.previous->state &&
-                                       p.previousTimelines[n.live ? 1 : 0] &&
-                                       p.rateSwitchDevice != INT64_MIN
-                                   ? reader.previous.get()
-                                   : nullptr;
-    const PlayrateTimeline* const oldTimeline =
-        prev ? p.previousTimelines[n.live ? 1 : 0].get() : nullptr;
-    const std::int64_t oldPass =
-        prev ? oldTimeline->cycle(oldTimeline->phase(pos - n.timelineShift)) : 0;
-    const auto reading = [&](PlayerReader& r, const PlayrateTimeline& tl, std::int64_t inPass,
-                             std::int64_t q) SUPPLE_RT -> const RateClipState& {
-        return r.state->preserve
-                   ? stretchQuantum(r, pl, anchor, unanchored, tl, q, switchAt, switchQ,
-                                    switchCycle)
-                   : playerQuantum(r, pl, anchor, unanchored, inPass, tl, q, until, hold);
-    };
-    for (std::uint32_t i = 0; i < frames; ++i) {
-        double w = weight(i);
-        if (w == 0.0) continue;
-        const std::int64_t device = pos + i + ahead - n.timelineShift;
-        if (fades) {
-            // Its own fades at the frame's song position in its pass, as a
-            // committed item's (rate_sources.cpp, playRateClip) from the
-            // pass's start (S3 step C).
-            const double absolute = timeline.absolutePosition(device);
-            const auto s = static_cast<std::int64_t>(std::floor(absolute - timeline.origin()));
-            const std::int64_t k = held != INT64_MIN && s >= hold ? held : passOf(pl, s - anchor);
-            w *=
-                clipFade(pl, absolute - (double(anchor + k * pl.periodFrames) + timeline.origin()));
-        }
-        const std::int64_t q = quantumAt(p, device);
-        const auto k = static_cast<std::size_t>(device - q);
-        float l = 0, r = 0;
-        const bool old = prev && device < p.rateSafeDevice &&
-                         (reader.previousOnly || device < p.rateSwitchDevice + p.smoothFrames);
-        const bool now = !old || (!reader.previousOnly && device >= p.rateSwitchDevice);
-        if (now) {
-            const RateClipState& st = reading(reader, timeline, pass, q);
-            l = st.output[0][k];
-            r = st.output[1][k];
-        }
-        if (old) {
-            const RateClipState& st = reading(*prev, *oldTimeline, oldPass, q);
-            const float mix =
-                now ? static_cast<float>(double(device - p.rateSwitchDevice) / p.smoothFrames)
-                    : 0.0f;
-            l = st.output[0][k] + mix * (l - st.output[0][k]);
-            r = st.output[1][k] + mix * (r - st.output[1][k]);
-        }
-        switch (c.mode) {
-            case model::ChannelMode::Normal:
-                break;
-            case model::ChannelMode::ReverseStereo:
-                std::swap(l, r);
-                break;
-            case model::ChannelMode::MonoMix:
-                l = r = 0.5f * (l + r);
-                break;
-            case model::ChannelMode::Left:
-                r = l;
-                break;
-            case model::ChannelMode::Right:
-                l = r;
-                break;
-        }
-        into.l[i] += static_cast<float>(static_cast<double>(l) * (raw ? 1.0 : c.gainL) * w);
-        into.r[i] += static_cast<float>(static_cast<double>(r) * (raw ? 1.0 : c.gainR) * w);
-    }
-}
-
-}  // namespace
-
-void launchAudio(Plan& p, Node& n, Stereo& into, std::int64_t pos, std::uint32_t frames) SUPPLE_RT {
-    n.arrangementGain = nullptr;
-    if (n.launch.switchPending) {  // this block starts at the switch
-        n.launch.switchAt = pos - n.timelineShift;
-        n.launch.switchPhase = p.rateEnabled
-                                   ? p.timelines[n.live ? 1 : 0]->absolutePhase(n.launch.switchAt)
-                                   : std::numeric_limits<double>::quiet_NaN();
-        n.launch.switchPending = false;
-    }
-    if (p.rateStretch) warmLaunch(p, n, frames);  // the next launch's converter (S3 step D)
-    const std::int64_t song0 = pos - n.timelineShift;
-    const double clock0 = launchClock(p, n, pos);
-    using Fade = LaunchState::Fade;
-    LaunchState& L = n.launch.now;
-    if (L.fade == Fade::Retiring && L.fadeStart == kFadeAtNext)
-        L.fadeStart = static_cast<std::int64_t>(std::floor(clock0));
-    // A frozen node fades its print in after writing it (retiringIntoPrint).
-    if (n.players.empty() && (L.fade != Fade::Retiring || n.frozenAudio)) return;
-    const std::int64_t F = n.launchFadeFrames;
-    const bool fading = L.fade != Fade::None && clock0 < double(L.fadeStart + F);
-    const bool arrangement = L.kind == LaunchState::Kind::Arrangement;
-    // What goes out ends at the crossfade's end, or at its pass's end where
-    // its own fade-out stands in for the switch's (Q4 rule 4).
-    const bool leaving = L.fade == Fade::Player;
-    const std::int64_t outEnd =
-        leaving ? outgoingEnd(n, L.fadePlayer, L.fadeAnchorSample, L.fadeStart) : L.fadeStart + F;
-    const bool standsOut = leaving && outEnd != L.fadeStart + F;
-    const bool goingOut = leaving && clock0 < double(outEnd);
-    // The arrangement as the commit cuts it, on the playrate path (S3 B):
-    // after a switch away its items read nothing past the crossfade's end,
-    // and while a switch back from a clip fades them in, nothing before it.
-    std::int64_t gateFrom = INT64_MIN, gateUntil = INT64_MAX;
-    if (p.rateEnabled && !arrangement && L.fade == Fade::Arrangement) gateUntil = L.fadeStart + F;
-    if (p.rateEnabled && arrangement && fading && leaving) gateFrom = L.fadeStart;
-    for (Clip& c : n.clips) {
-        c.gateFrom = gateFrom;
-        c.gateUntil = gateUntil;
-    }
-    if (arrangement && !fading && !goingOut) return;  // the arrangement alone: nothing changes
-    // x: how far into the crossfade frame i is, 0 to 1 (1 past it), by its
-    // song position (launchClock).
-    const auto x = [&](std::uint32_t i) {
-        if (!fading) return 1.0;
-        const double clock = i == 0 ? clock0 : launchClock(p, n, pos + i);
-        return std::clamp((clock - double(L.fadeStart)) / double(F), 0.0, 1.0);
-    };
-    for (std::uint32_t i = 0; i < frames; ++i) {
-        const double in = x(i);
-        n.arrangementGains[i] = static_cast<float>(
-            (arrangement ? in : 0.0) + (fading && L.fade == Fade::Arrangement ? 1.0 - in : 0.0));
-    }
-    n.arrangementGain = n.arrangementGains.data();
-    // A player's block: by song sample, or on a playrate plan through one
-    // of the node's readers (0 what plays, 1 what fades out).
-    // What fades out reads nothing past the crossfade's end on that path, as
-    // its committed piece (S3 B).
-    // A clip read by period that fades out at a launch reads on in the pass
-    // it was in at the switch (`hold`), as its committed piece does.
-    const auto play = [&](const ClipPlayer& pl, std::size_t reader, std::int64_t anchor,
-                          bool unanchored, auto&& weight, std::int64_t hold) SUPPLE_RT {
-        if (p.rateEnabled)
-            playerRate(p, n, n.launchReaders[reader], pl, anchor, unanchored, pos, 0, frames,
-                       weight, into, false, reader == 1 ? outEnd : INT64_MAX, hold,
-                       reader == 0 ? n.launch.switchAt : INT64_MIN,
-                       switchCycle(n, *p.timelines[n.live ? 1 : 0]));
-        else
-            for (std::uint32_t i = 0; i < frames; ++i)
-                playerFrame(pl, anchor, unanchored, song0 + i, weight(i), into, i, false, hold);
-    };
-    // (A player with a take chain plays through it: processTake.)
-    if (L.kind == LaunchState::Kind::Clip && L.player >= 0) {
-        const ClipPlayer& pl = n.players[static_cast<std::size_t>(L.player)];
-        // Its own fade-in stands in for the switch's (Q4 rule 3).
-        const auto whole = [](std::uint32_t) { return 1.0; };
-        if (!pl.midi && pl.chain < 0) {
-            if (incomingStandsIn(n))
-                play(pl, 0, L.anchorSample, L.unanchored, whole, INT64_MAX);
-            else
-                play(pl, 0, L.anchorSample, L.unanchored, x, INT64_MAX);
-        }
-    }
-    const auto out = [&](std::uint32_t i) { return 1.0 - x(i); };
-    if (goingOut) {
-        const ClipPlayer& pl = n.players[static_cast<std::size_t>(L.fadePlayer)];
-        // Standing in: whole until its pass's end, nothing after (Q4 rule 4).
-        const auto stand = [&](std::uint32_t i) {
-            const double clock = i == 0 ? clock0 : launchClock(p, n, pos + i);
-            return clock < double(outEnd) ? 1.0 : 0.0;
-        };
-        if (!pl.midi && pl.chain < 0) {
-            if (standsOut)
-                play(pl, 1, L.fadeAnchorSample, false, stand, L.fadeStart);
-            else
-                play(pl, 1, L.fadeAnchorSample, false, out, L.fadeStart);
-        }
-    }
-    if (fading && L.fade == Fade::Retiring) {
-        const ClipPlayer& pl = n.retiring[static_cast<std::size_t>(L.fadePlayer)];
-        play(pl, 1, L.fadeAnchorSample, L.fadeUnanchored, out, INT64_MAX);
-    }
-}
-
-void retiringIntoPrint(const Plan& p, Node& n, std::int64_t pos, std::uint32_t frames) SUPPLE_RT {
-    const LaunchState& L = n.launch.now;
-    // A playrate plan cuts to the print (S3 step 1).
-    if (p.rateEnabled || L.fade != LaunchState::Fade::Retiring || L.fadeStart == kFadeAtNext)
-        return;
-    const std::int64_t song0 = pos - n.timelineShift;
-    const std::int64_t F = n.launchFadeFrames;
-    if (F <= 0 || song0 >= L.fadeStart + F) return;
-    const ClipPlayer& pl = n.retiring[static_cast<std::size_t>(L.fadePlayer)];
-    for (std::uint32_t i = 0; i < frames; ++i) {
-        const double x = std::clamp(double(song0 + i - L.fadeStart) / double(F), 0.0, 1.0);
-        n.sum.l[i] = static_cast<float>(double(n.sum.l[i]) * x);
-        n.sum.r[i] = static_cast<float>(double(n.sum.r[i]) * x);
-        // Where the clip was heard: through the chain the print replaces.
-        playerFrame(pl, L.fadeAnchorSample, L.fadeUnanchored, song0 + i - n.latChain, 1.0 - x,
-                    n.sum, i);
-    }
-}
-
-void addRetiring(Plan& to, const Plan& from) {
-    for (Node& n : to.nodes) {
-        const Node* old = findNode(from, n.id);
-        if (!old) continue;
-        for (const ClipPlayer& pl : old->players) {
-            if (pl.midi || pl.chain >= 0 || !pl.audio.data || playerOf(n, pl.clip) >= 0) continue;
-            ClipPlayer r;
-            r.clip = pl.clip;
-            r.midi = false;
-            r.once = pl.once;
-            r.muted = pl.muted;
-            r.audio.data = pl.audio.data;
-            r.audio.offset = pl.audio.offset;
-            r.audio.mode = pl.audio.mode;
-            r.audio.gainL = pl.audio.gainL;
-            r.audio.gainR = pl.audio.gainR;
-            r.audio.fadeIn = pl.audio.fadeIn;  // its own fades (S3 step C)
-            r.audio.fadeOut = pl.audio.fadeOut;
-            r.audio.fadeInShape = pl.audio.fadeInShape;
-            r.audio.fadeOutShape = pl.audio.fadeOutShape;
-            r.audio.fadeInCurve = pl.audio.fadeInCurve;
-            r.audio.fadeOutCurve = pl.audio.fadeOutCurve;
-            r.periodFrames = pl.periodFrames;
-            r.loopStartFrames = pl.loopStartFrames;
-            r.loopFrames = pl.loopFrames;
-            r.loopOn = pl.loopOn;
-            n.retiring.push_back(std::move(r));
-        }
-        // A node left without players has no launch buffers of its own.
-        if (!n.retiring.empty() && n.players.empty()) {
-            n.launchFadeFrames =
-                std::max<std::int64_t>(1, time::samplesAt(kLaunchFadeSeconds, to.rate));
-            n.arrangementGains.assign(to.block, 1.0f);
-            n.launchBuf.init(to.block);
-        }
-        if (!n.retiring.empty() && to.rateEnabled)
-            for (PlayerReader& r : n.launchReaders) makeReader(r, to);
-    }
-}
-
-namespace {
-
-// A following clip's note (ADR-0098 X4): its key as the tables map it, by
-// the clip beat where it began and the song beat where that start sounds
-// (`base` the pass's song beat), a note-off as its note-on.
-void followEvent(const Plan& p, const ClipPlayer& pl, const ClipEvent& ce, double base,
-                 host::Event& e) SUPPLE_RT {
-    if (!pl.follow || !p.follow) return;
-    if (e.kind != host::Event::Kind::NoteOn && e.kind != host::Event::Kind::NoteOff) return;
-    e.key = static_cast<std::int16_t>(
-        followedKey(*pl.follow, *p.follow, ce.start, base + ce.start, e.channel, e.key));
-}
-
-// A MIDI player's events in the song frames [song0, song0 + frames) under
-// launch state L, each with its frame in `time`, into `target` (within its
-// capacity: never allocates).
-void clipMidi(const Plan& p, const ClipPlayer& pl, const LaunchState& L, std::int64_t song0,
-              std::uint32_t frames, std::vector<host::Event>& target) SUPPLE_RT {
-    if (!pl.midi || pl.muted || pl.events.empty() || !(pl.periodBeats > 0)) return;
-    const time::TimeMap& tm = *p.timeMap;
-    const std::int64_t origin = time::samplesAt(p.startSeconds, p.rate);
-    const std::int64_t song1 = song0 + frames;
-    // The sample decides: an event plays in the block holding its rounded
-    // sample, so the beat search starts a whole sample before song0 (an
-    // event up to half a sample earlier rounds into it: a quantized
-    // launch's anchor, rounded up past its boundary, has its first note
-    // there) and ends at song1 (one rounding to song1 is the next block's).
-    // The margin also covers the beats' floating-point error at the edges.
-    const double b0 = tm.beatAt(double(song0 - 1 + origin) / p.rate);
-    const double b1 = tm.beatAt(double(song1 + origin) / p.rate);
-    const double period = pl.periodBeats;
-    auto kLo = static_cast<std::int64_t>(std::floor((b0 - L.anchorBeat) / period)) - 1;
-    auto kHi = static_cast<std::int64_t>(std::floor((b1 - L.anchorBeat) / period)) + 1;
-    // Nothing before the anchor, unless a wrap or relocation since the launch
-    // took the song there: a loop clip then plays by its phase (L-c).
-    const bool before = L.unanchored && !pl.once;
-    if (!before) kLo = std::max<std::int64_t>(kLo, 0);
-    if (pl.once) kHi = std::min<std::int64_t>(kHi, 0);
-    for (std::int64_t k = kLo; k <= kHi; ++k) {
-        const double base = L.anchorBeat + double(k) * period;
-        auto it = std::lower_bound(pl.events.begin(), pl.events.end(), b0 - base,
-                                   [](const ClipEvent& e, double b) { return e.beat < b; });
-        for (; it != pl.events.end() && it->beat <= b1 - base; ++it) {
-            const std::int64_t at = time::samplesAt(tm.secondsAt(base + it->beat), p.rate) - origin;
-            if (at < song0 || at >= song1 || (!before && at < L.anchorSample)) continue;
-            host::Event e = it->event;
-            followEvent(p, pl, *it, base, e);
-            e.time = static_cast<std::uint32_t>(at - song0);
-            if (target.size() < target.capacity()) target.push_back(e);  // never allocate here
-        }
-    }
-}
-
-// clipMidi on a playrate plan (S3): the events for frames [0, frames)
-// whose song positions are the rate timeline's at devices `dev0 + i` (the
-// input side). As rateEvents plays the timeline's: an event plays at the
-// first frame whose song position reaches it, and what `stage` holds ends
-// where the song enters a new loop pass. `pass`: the output's loop pass (a
-// later one, read ahead, plays before the anchor, as foldInput's fold
-// does). `pl` null: no notes, only those ends. Within capacity: never
-// allocates.
-void rateClipMidi(const Plan& p, const PlayrateTimeline& tl, const ClipPlayer* pl,
-                  const LaunchState& L, std::int64_t dev0, std::uint32_t frames, std::int64_t pass,
-                  ClipWindow from, Stage& stage) SUPPLE_RT {
-    if (frames == 0) return;
-    auto& out = stage.blockEvents;
-    auto& held = stage.pendingVoices;  // scratch (prepareNoteIds refills it)
-    held.clear();
-    for (const HeldVoice& v : stage.voices)
-        if (!v.live && v.sourceId >= 0 && held.size() < held.capacity()) held.push_back(v);
-    const auto emit = [&](const host::Event& e) SUPPLE_RT {
-        if (out.size() == out.capacity()) {
-            ++stage.voiceDropped;
-            return;
-        }
-        out.push_back(e);
-        if (e.kind == host::Event::Kind::NoteOn) {
-            if (held.size() < held.capacity()) {
-                HeldVoice v;
-                v.sourceId = e.noteId;
-                v.port = e.port;
-                v.channel = e.channel;
-                v.key = e.key;
-                held.push_back(v);
-            }
-        } else if (e.kind == host::Event::Kind::NoteOff || e.kind == host::Event::Kind::NoteChoke) {
-            std::erase_if(held, [&](const HeldVoice& v) { return v.sourceId == e.noteId; });
-        }
-    };
-    const double here = tl.phase(dev0);
-    double before = tl.phase(dev0 - 1);
-    if (from == ClipWindow::Here) {
-        before = here;
-    } else if (from == ClipWindow::Anchor) {
-        // The anchor in this pass, at most a frame's step behind (the
-        // switch is the first frame whose song position reaches it).
-        const double anchor = here - (tl.position(dev0) - double(L.anchorSample));
-        if (anchor < before && anchor >= here - model::kMaxPlayrate) before = anchor;
-    }
-    const double last = tl.phase(dev0 + frames - 1);
-    const std::int64_t c0 = tl.cycle(before), c1 = tl.cycle(last);
-    const double length = tl.looping() ? tl.cycleLength() : 0.0;
-    const bool notes = pl && pl->midi && !pl->muted && !pl->events.empty() && pl->periodBeats > 0;
-    const time::TimeMap& tm = *p.timeMap;
-    const std::int64_t origin = time::samplesAt(p.startSeconds, p.rate);
-    for (std::int64_t c = c0; c <= c1; ++c) {
-        std::uint32_t start = 0;
-        if (c != c0) {
-            // The frame where the song enters pass c: what is held ends there.
-            std::uint32_t lo = 0, hi = frames - 1;
-            while (lo < hi) {
-                const auto mid = lo + (hi - lo) / 2;
-                if (tl.cycle(tl.phase(dev0 + mid)) < c)
-                    lo = mid + 1;
-                else
-                    hi = mid;
-            }
-            start = lo;
-            while (!held.empty()) {
-                const HeldVoice v = held.back();
-                held.pop_back();
-                host::Event off;
-                off.kind = host::Event::Kind::NoteOff;
-                off.time = start;
-                off.noteId = v.sourceId;
-                off.port = v.port;
-                off.channel = v.channel;
-                off.key = v.key;
-                if (out.size() < out.capacity())
-                    out.push_back(off);
-                else
-                    ++stage.voiceDropped;
-            }
-        }
-        if (!notes) continue;
-        const double offset = double(c) * length;
-        const double a = before - offset, b = last - offset;
-        const bool inclusive = from != ClipWindow::After && c == c0;
-        // Before the anchor: unanchored, or a later pass than the output's.
-        const bool anywhere = (L.unanchored || c > pass) && !pl->once;
-        // The sample decides, (a, b] on the rounded sample: the beat search
-        // reaches a whole sample past both ends (an event up to half a
-        // sample outside rounds in), as clipMidi's.
-        const double b0 = tm.beatAt((a - 1 + double(origin)) / p.rate);
-        const double b1 = tm.beatAt((b + 1 + double(origin)) / p.rate);
-        const double period = pl->periodBeats;
-        auto kLo = static_cast<std::int64_t>(std::floor((b0 - L.anchorBeat) / period)) - 1;
-        auto kHi = static_cast<std::int64_t>(std::floor((b1 - L.anchorBeat) / period)) + 1;
-        if (!anywhere) kLo = std::max<std::int64_t>(kLo, 0);
-        if (pl->once) kHi = std::min<std::int64_t>(kHi, 0);
-        for (std::int64_t k = kLo; k <= kHi; ++k) {
-            const double base = L.anchorBeat + double(k) * period;
-            auto it = std::lower_bound(pl->events.begin(), pl->events.end(), b0 - base,
-                                       [](const ClipEvent& e, double x) { return e.beat < x; });
-            for (; it != pl->events.end() && it->beat <= b1 - base; ++it) {
-                const std::int64_t at =
-                    time::samplesAt(tm.secondsAt(base + it->beat), p.rate) - origin;
-                const double x = double(at);
-                if ((inclusive ? x < a : x <= a) || x > b) continue;
-                if (!anywhere && at < L.anchorSample) continue;
-                if (tl.looping() && (x >= tl.loopEnd() || (c > 0 && x < tl.loopStart()))) continue;
-                // Its frame: the first whose song position (in pass c) reaches it.
-                std::uint32_t lo = start, hi = frames - 1;
-                while (lo < hi) {
-                    const auto mid = lo + (hi - lo) / 2;
-                    if (tl.phase(dev0 + mid) - offset < x)
-                        lo = mid + 1;
-                    else
-                        hi = mid;
-                }
-                host::Event e = it->event;
-                followEvent(p, *pl, *it, base, e);
-                e.time = lo;
-                emit(e);
-            }
-        }
-    }
-}
-
-}  // namespace
-
-void rateLaunchMidi(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames) SUPPLE_RT {
-    const LaunchState& L = n.launch.now;
-    const ClipPlayer* pl = nullptr;
-    if (L.kind == LaunchState::Kind::Clip && L.player >= 0) {
-        pl = &n.players[static_cast<std::size_t>(L.player)];
-        // An instrument in its take chain plays its notes there.
-        if (pl->chain >= 0 && n.takeChains[static_cast<std::size_t>(pl->chain)].noteTarget >= 0)
-            pl = nullptr;
-    }
-    const PlayrateTimeline& tl = *p.timelines[n.live ? 1 : 0];
-    const std::int64_t dev0 = pos - n.timelineShift;
-    const ClipWindow from = n.launch.fresh     ? ClipWindow::Anchor
-                            : n.rateEventFresh ? ClipWindow::Here
-                                               : ClipWindow::After;
-    n.launch.fresh = false;
-    n.rateEventFresh = false;
-    rateClipMidi(p, tl, pl, L, dev0, frames, tl.cycle(tl.phase(dev0)), from, n.midiStage);
-}
-
-void launchMidi(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames) SUPPLE_RT {
-    const LaunchState& L = n.launch.now;
-    if (L.kind != LaunchState::Kind::Clip || L.player < 0) return;
-    const ClipPlayer& pl = n.players[static_cast<std::size_t>(L.player)];
-    // An instrument in its take chain plays its notes there (clipChainMidi).
-    if (pl.chain >= 0 && n.takeChains[static_cast<std::size_t>(pl.chain)].noteTarget >= 0) return;
-    clipMidi(p, pl, L, pos - n.timelineShift, frames, n.midiStage.blockEvents);
 }
 
 // --- Clip chains (ADR-0097, amended 2026-11-20) ---------------------------------
@@ -1492,770 +758,6 @@ bool takeBackLaunches(Node& n, std::uint64_t epoch, std::int64_t heardEnd,
     }
     undos.clear();
     return any;
-}
-
-namespace {
-// `clip`'s player in `n`, a retiring one too; null when it has none.
-const ClipPlayer* playerIn(const Node& n, Id clip) SUPPLE_RT {
-    if (const int i = playerOf(n, clip); i >= 0) return &n.players[static_cast<std::size_t>(i)];
-    for (const ClipPlayer& r : n.retiring)
-        if (r.clip == clip) return &r;
-    return nullptr;
-}
-
-// `from`'s reading handed to `to`, its state swapped (never freed here).
-void handReading(PlayerReader& to, PlayerReader& from, const ClipPlayer* pl) SUPPLE_RT {
-    to.state.swap(from.state);
-    static_cast<PlayerReading&>(to) = from;
-    to.player = pl;
-}
-}  // namespace
-
-std::int64_t switchCycle(const Node& n, const PlayrateTimeline& timeline) SUPPLE_RT {
-    // A switch on a plan without a playrate: its frame while the ring still
-    // holds it, else 0 (too low a cycle only matters before the anchor in
-    // the switch's own cycle, long past by then; too high silences later
-    // cycles before the anchor).
-    const NodeLaunch& L = n.launch;
-    if (std::isnan(L.switchPhase))
-        return L.switchAt != INT64_MIN && timeline.hasHistory(L.switchAt, L.switchAt)
-                   ? timeline.cycle(timeline.phase(L.switchAt))
-                   : 0;
-    return timeline.cycle(L.switchPhase - timeline.origin());
-}
-
-std::uint64_t stretchPrimes() noexcept {
-    gMeasureLaunch.store(true, std::memory_order_relaxed);
-    return gStretchPrimes.load(std::memory_order_relaxed);
-}
-std::uint64_t stretchQuanta() noexcept {
-    gMeasureLaunch.store(true, std::memory_order_relaxed);
-    return gStretchQuanta.load(std::memory_order_relaxed);
-}
-std::uint64_t launchSparesTaken() noexcept {
-    gMeasureLaunch.store(true, std::memory_order_relaxed);
-    return gLaunchSparesTaken.load(std::memory_order_relaxed);
-}
-std::int64_t stretchPrimeFrame(std::uint64_t n) noexcept {
-    return gStretchPrimeFrames[n % gStretchPrimeFrames.size()].load(std::memory_order_relaxed);
-}
-
-namespace {
-// The take chain of `n` for the same clip and take as `tc` in another plan's
-// node, a clip launcher clip's with a player; null when it has none.
-TakeChain* chainLike(Node& n, const TakeChain& tc) SUPPLE_RT {
-    if (!tc.clipChain || tc.player < 0) return nullptr;
-    for (TakeChain& c : n.takeChains)
-        if (c.clipChain && c.player >= 0 && c.item == tc.item && c.take == tc.take) return &c;
-    return nullptr;
-}
-
-// What a reader's reading does across a trajectory change at S
-// (carryLaunchAcross): reads on past S, on the new trajectory from there;
-// reads only the old trajectory (what goes out, or what a warm-up
-// switching first replaces); or warms up for a switch after S.
-enum class Across { On, Ends, Warms };
-
-// The executor applies its own loop after adoption. If the playhead is
-// past an active loop or either bound changed, fall back to a cold seek.
-bool keepsFold(const LaunchSpare& s, const LoopRange& loop) SUPPLE_RT {
-    if (!loop.active()) return !s.looping;
-    return s.looping && double(loop.start) == s.loopStart && double(loop.end) == s.loopEnd;
-}
-
-// Only a logged launch with a known anchor is predicted. A miss leaves
-// the cold reader intact, including its converter history. `loop`: the
-// executor's (carryRateSources); without one nothing is taken.
-bool takeSpare(Node& n, PlayerReader& r, const ClipPlayer& pl, std::int64_t anchor, bool unanchored,
-               std::int64_t launchCycle, const PlayrateTimeline& timeline, std::int64_t q,
-               const LoopRange* loop) SUPPLE_RT {
-    if (!n.launchSpare || unanchored || !loop) return false;
-    LaunchSpare& s = *n.launchSpare;
-    if (s.player != &pl || s.timeline != &timeline || s.anchor != anchor ||
-        s.launchCycle != launchCycle || s.startQuantum != q || s.looping != timeline.looping() ||
-        (s.looping && (s.loopStart != timeline.loopStart() || s.loopEnd != timeline.loopEnd())) ||
-        !keepsFold(s, *loop) || !r.state || !r.state->preserve)
-        return false;
-    const int latency = r.state->stretch->lookahead();
-    if (s.state->stretch->lookahead() != latency ||
-        s.primes != static_cast<std::uint32_t>((latency + kRateQuantum - 1) / kRateQuantum))
-        return false;
-    // As stretchSeekCycle leaves it, then stretchPrime.
-    r.state.swap(s.state);
-    r.player = &pl;
-    r.anchor = anchor;
-    r.unanchored = unanchored;
-    r.startQuantum = q;
-    r.launchCycle = launchCycle;
-    r.primes = s.primes;
-    r.credit = 0;
-    s.player = nullptr;  // taken
-    if (gMeasureLaunch.load(std::memory_order_relaxed))
-        gLaunchSparesTaken.fetch_add(1, std::memory_order_relaxed);
-    return true;
-}
-
-// `spare`: the executor's loop where the reading for the switch may be the
-// node's spare (takeSpare), else null.
-void carryAcross(const Plan& p, const Node& old, Node& n, PlayerReader& from, PlayerReader& to,
-                 const ClipPlayer* read, Across role, std::int64_t warmSwitch,
-                 const LoopRange* spare) SUPPLE_RT {
-    const PlayrateTimeline& timeline = *p.timelines[n.live ? 1 : 0];
-    const std::int64_t S = p.rateSwitchDevice;
-    // A reader that plays only an earlier plan's reading holds none of
-    // its own to hand on: rateSafeDevice keeps the next change from
-    // being adopted until that reading is over (round 145 A1).
-    if (!read || read->midi || from.player != read || !from.state ||
-        (from.previousLive && from.previousOnly) || !to.state || !to.previous)
-        return;
-    const ClipPlayer* pl = playerIn(n, read->clip);
-    if (!pl) return;
-    const bool stretched = to.state->preserve;
-    if (role == Across::Warms) {
-        // It switches after the change: its warm-up starts again on the
-        // new trajectory, primed as far as it had come.
-        if (stretched && from.state->preserve && from.startQuantum != INT64_MIN) {
-            stretchSeek(to, *pl, from.anchor, false, timeline, quantumAt(p, warmSwitch),
-                        warmSwitch);
-            stretchPrime(to, timeline, from.primes);
-            to.credit = from.credit;
-        }
-        return;
-    }
-    const bool reading = from.state->preserve ? from.startQuantum != INT64_MIN : true;
-    if (!reading) return;
-    handReading(*to.previous, from, pl);
-    to.previousLive = true;
-    to.previousOnly = role == Across::Ends;
-    if (to.previousOnly) return;
-    if (stretched) {
-        // Seeked here for output from the switch; primed at its first
-        // use, a warm-up's primes at most (stretchQuantum).
-        // Its loop cycle: the reading's own, or a tape reader's switch's
-        // (a tape reader keeps none: round 152 F2). A switch whose block
-        // has not run yet starts cold there instead (stretchQuantum).
-        // (Unreached as far as known: executors adopt at the top of a
-        // slice and apply its launches after. Were it reached, a plain
-        // cold start there, as stretchSeek gives a block later.)
-        const bool tape = !to.previous->state->preserve;
-        if (tape && old.launch.switchPending) {
-            to.previousLive = false;
-            return;
-        }
-        // Primed already where the control thread predicted this reading
-        // exactly (primeLaunchSpare), so the switch's callback need not.
-        const std::int64_t cycle = tape ? switchCycle(old, timeline) : to.previous->launchCycle;
-        if (!takeSpare(n, to, *pl, to.previous->anchor, to.previous->unanchored, cycle, timeline,
-                       quantumAt(p, S), spare))
-            stretchSeekCycle(to, *pl, to.previous->anchor, to.previous->unanchored, cycle, timeline,
-                             quantumAt(p, S));
-        to.previousLive = true;
-    } else {
-        to.player = pl;
-        to.anchor = to.previous->anchor;
-        to.unanchored = to.previous->unanchored;
-        to.until = to.previous->until;
-        to.hold = to.previous->hold;
-    }
-}
-}  // namespace
-
-void carryLaunchAcross(const Plan& p, Node& old, Node& n, const LoopRange* loop) SUPPLE_RT {
-    const std::int64_t S = p.rateSwitchDevice;
-    if (S == INT64_MIN || !p.previousTimelines[n.live ? 1 : 0]) return;
-    const LaunchState& L = old.launch.now;
-    // The warm-up under way in the previous plan, and its switch's frame.
-    const LaunchAction& w = old.launch.warm.action;
-    const bool warming = old.launch.warm.on && w.kind == LaunchState::Kind::Clip && w.player >= 0;
-    const std::int64_t warmSwitch =
-        warming ? warmSwitchDevice(p, old) : std::numeric_limits<std::int64_t>::max();
-    const bool warmFirst = warming && warmSwitch <= S;  // what reads at S is that launch
-    // The reading each reader holds in the previous plan: 0 what plays, 1
-    // what goes out, 2 the warm-up.
-    const ClipPlayer* reads[3] = {nullptr, nullptr, nullptr};
-    if (L.kind == LaunchState::Kind::Clip && L.player >= 0)
-        reads[0] = &old.players[static_cast<std::size_t>(L.player)];
-    if (L.fade == LaunchState::Fade::Player)
-        reads[1] = &old.players[static_cast<std::size_t>(L.fadePlayer)];
-    else if (L.fade == LaunchState::Fade::Retiring &&
-             static_cast<std::size_t>(L.fadePlayer) < old.retiring.size())
-        reads[1] = &old.retiring[static_cast<std::size_t>(L.fadePlayer)];
-    if (warming) reads[2] = &old.players[static_cast<std::size_t>(w.player)];
-    const Across roles[3] = {warmFirst ? Across::Ends : Across::On, Across::Ends,
-                             warmFirst ? Across::On : Across::Warms};
-    // The spare was predicted for the clip playing on (primeLaunchSpare): not
-    // for a switch applied and not yet played, nor a warm-up reading at S.
-    const LoopRange* const spare = !old.launch.switchPending && !warmFirst ? loop : nullptr;
-    for (std::size_t k = 0; k < 3; ++k)
-        carryAcross(p, old, n, old.launchReaders[k], n.launchReaders[k], reads[k], roles[k],
-                    warmSwitch, spare);
-    // A take chain's two readers (ADR-0097, revised 2026-11-29), each by
-    // the reading it holds: the input swaps them where it takes a warmed
-    // launch (clipChainAudio), so either may hold the warm-up.
-    for (TakeChain& from : old.takeChains) {
-        TakeChain* to = chainLike(n, from);
-        if (!to) continue;
-        const ClipPlayer* pl = &old.players[static_cast<std::size_t>(from.player)];
-        for (PlayerReader* r : {&from.clipReader, &from.clipWarm}) {
-            PlayerReader& into = r == &from.clipReader ? to->clipReader : to->clipWarm;
-            if (r->player != pl) continue;
-            if (warming && w.player == from.player && r->anchor == w.anchorSample &&
-                r->startQuantum == quantumAt(p, warmSwitch))
-                carryAcross(p, old, n, *r, into, pl, warmFirst ? Across::On : Across::Warms,
-                            warmSwitch, spare);
-            else if (L.plays(from.player) && r->anchor == L.anchorSample)
-                carryAcross(p, old, n, *r, into, pl, warmFirst ? Across::Ends : Across::On,
-                            warmSwitch, spare);
-            else if (L.fadesOut(from.player) && r->anchor == L.fadeAnchorSample)
-                carryAcross(p, old, n, *r, into, pl, Across::Ends, warmSwitch, spare);
-        }
-    }
-}
-
-void primeLaunchSpare(const Plan& p, Node& n, const LaunchLogEntry& playing) {
-    if (p.rateSwitchDevice == INT64_MIN) return;
-    const int index = playerOf(n, playing.clip);
-    if (index < 0) return;
-    const ClipPlayer& pl = n.players[static_cast<std::size_t>(index)];
-    // Only what playerRate reads at all.
-    if (pl.midi || pl.muted || !pl.audio.data || pl.audio.data->channels.empty() ||
-        pl.periodFrames <= 0)
-        return;
-    const PlayrateTimeline& timeline = *p.timelines[n.live ? 1 : 0];
-    const std::int64_t q = quantumAt(p, p.rateSwitchDevice);
-    // A converter as the plan's readers have (makeReader), unused.
-    PlayerReader r;
-    r.state = std::make_unique<RateClipState>(2, p.rate, true);
-    const int latency = r.state->stretch->lookahead();
-    const int quanta = (latency + kRateQuantum - 1) / kRateQuantum;
-    // Its seek's frame and its last prime's: prepared by configureRateTransition
-    // (rateReserve), so fixed. Executors only append past the frontier, and a
-    // scalar edit lands past every frame advanced without it
-    // (ScalarPublication); only another preparation of the plan rewrites them.
-    if (!timeline.holds(q - (quanta * kRateQuantum - latency)) || !timeline.holds(q + latency) ||
-        q + latency >= timeline.frontier())
-        return;
-    // FTZ/DAZ, as processNode primes it at its first use (ADR-0025).
-    dsp::DenormalGuard denormals;
-    // Unanchored only after a relocation (a new epoch) or a cold start; its
-    // loop cycle the switch's, on the unwrapped count (LaunchLogEntry::songFrame).
-    stretchSeekCycle(r, pl, playing.anchorSample, false, timeline.cycle(double(playing.songFrame)),
-                     timeline, q);
-    if (!stretchPrime(r, timeline, UINT32_MAX) || r.state->failed) return;
-    n.launchSpare = std::make_unique<LaunchSpare>();
-    LaunchSpare& s = *n.launchSpare;
-    s.state = std::move(r.state);
-    s.timeline = &timeline;
-    s.anchor = r.anchor;
-    s.startQuantum = r.startQuantum;
-    s.launchCycle = r.launchCycle;
-    s.primes = r.primes;
-    s.looping = timeline.looping();
-    s.loopStart = timeline.loopStart();
-    s.loopEnd = timeline.loopEnd();
-    s.player = &pl;
-}
-
-namespace {
-// One reader's stretch converter carried to the new plan's node with its
-// reading (carryLaunchReaders), its players found there by clip.
-void carryReader(Node& n, PlayerReader& to, PlayerReader& from) SUPPLE_RT {
-    // Only a stretch converter has history to carry.
-    if (!to.state || !from.state || !to.state->preserve || !from.state->preserve) return;
-    to.state.swap(from.state);
-    // A previous plan's reading still heard (S3 step D4) goes along.
-    to.previous.swap(from.previous);
-    to.previousLive = from.previousLive;
-    to.previousOnly = from.previousOnly;
-    if (to.previous && to.previous->player)
-        to.previous->player = playerIn(n, to.previous->player->clip);
-    static_cast<PlayerReading&>(to) = from;
-    // Its player in the new plan, by clip (a retiring one too).
-    to.player = from.player ? playerIn(n, from.player->clip) : nullptr;
-}
-}  // namespace
-
-void carryLaunchReaders(Node& old, Node& n) SUPPLE_RT {
-    for (std::size_t k = 0; k < n.launchReaders.size(); ++k)
-        carryReader(n, n.launchReaders[k], old.launchReaders[k]);
-    // A take chain's input and warm-up (ADR-0097, revised 2026-11-29), by
-    // its clip and take.
-    for (TakeChain& from : old.takeChains)
-        if (TakeChain* to = chainLike(n, from)) {
-            carryReader(n, to->clipReader, from.clipReader);
-            carryReader(n, to->clipWarm, from.clipWarm);
-        }
-}
-
-ClipChainInput clipChainInput(const Node& n, int player) SUPPLE_RT {
-    ClipChainInput in;
-    if (player < 0) return in;
-    const ClipPlayer& pl = n.players[static_cast<std::size_t>(player)];
-    const LaunchState& L = n.launch.now;
-    const bool current = L.plays(player);
-    std::int64_t until = INT64_MAX, hold = INT64_MAX;
-    if (n.launch.next.on) {
-        const LaunchAction& a = n.launch.next.action;
-        // Coming in (or relaunched): from its new anchor.
-        if (a.kind == LaunchState::Kind::Clip && a.player == player)
-            return {true, a.anchorSample, a.anchorBeat, false};
-        // Going out: its notes end where the switch is heard; its audio reads
-        // on through the switch's crossfade, as launchAudio's does, and on the
-        // playrate path nothing past its end (S3 B).
-        if (pl.midi) return in;
-        until = current ? outgoingEnd(n, player, L.anchorSample, a.anchorSample)
-                        : a.anchorSample + n.launchFadeFrames;
-        hold = a.anchorSample;
-    }
-    if (current) return {true, L.anchorSample, L.anchorBeat, L.unanchored, until, hold};
-    if (!pl.midi && L.fadesOut(player))
-        return {true,
-                L.fadeAnchorSample,
-                L.fadeAnchorBeat,
-                false,
-                outgoingEnd(n, player, L.fadeAnchorSample, L.fadeStart),
-                L.fadeStart};
-    return in;
-}
-
-bool clipChainHeard(const Node& n, int player, double clock) SUPPLE_RT {
-    const LaunchState& L = n.launch.now;
-    if (player < 0) return false;
-    if (L.plays(player)) return true;
-    return L.fadesOut(player) &&
-           clock < double(outgoingEnd(n, player, L.fadeAnchorSample, L.fadeStart));
-}
-
-double launchWeight(const Node& n, int player, double clock) SUPPLE_RT {
-    const LaunchState& L = n.launch.now;
-    const std::int64_t F = n.launchFadeFrames;
-    const bool fading = L.fade != LaunchState::Fade::None && clock < double(L.fadeStart + F);
-    const double x = fading ? std::clamp((clock - double(L.fadeStart)) / double(F), 0.0, 1.0) : 1.0;
-    double w = 0;
-    // Coming in with a fade-in, or going out inside its fade-out, the clip's
-    // own fade stands in for the switch's (Q4 rules 3 and 4).
-    if (L.plays(player)) w += incomingStandsIn(n) ? 1.0 : x;
-    if (L.fadesOut(player)) {
-        const std::int64_t end = outgoingEnd(n, player, L.fadeAnchorSample, L.fadeStart);
-        if (end != L.fadeStart + F)
-            w += clock < double(end) ? 1.0 : 0.0;
-        else if (fading)
-            w += 1.0 - x;
-    }
-    return w;
-}
-
-namespace {
-
-// The input side of output frame `i`: `lead` ahead in the timeline, folded
-// over the transport loop the output has yet to wrap (true when it did).
-bool foldInput(const LoopRange* loop, std::int64_t pos, std::int64_t lead, std::uint32_t i,
-               std::int64_t& t) SUPPLE_RT {
-    t = pos + i + lead;
-    if (!loop || !loop->active() || pos + i >= loop->end || t < loop->end) return false;
-    t = loop->start + (t - loop->start) % (loop->end - loop->start);
-    return true;
-}
-
-}  // namespace
-
-void clipChainAudio(const Plan& p, const Node& n, TakeChain& tc, const ClipChainInput& in,
-                    std::int64_t pos, std::int64_t lead, const LoopRange* loop,
-                    std::uint32_t frames, Stereo& into) SUPPLE_RT {
-    if (!in.on || tc.player < 0) return;
-    const ClipPlayer& pl = n.players[static_cast<std::size_t>(tc.player)];
-    // A launch warmed up on clipWarm (warmLaunch) comes in with its history
-    // where the input first reads it; what it read before goes out there
-    // (the input has no crossfade of its own: the output's weighs it), and
-    // a launch taken back swaps it back the same way.
-    const auto holds = [&](const PlayerReader& r) {
-        return r.state && r.player == &pl && r.anchor == in.anchorSample &&
-               r.startQuantum != INT64_MIN;
-    };
-    if (holds(tc.clipWarm) && !holds(tc.clipReader)) {
-        std::swap(tc.clipReader, tc.clipWarm);
-        tc.clipWarm.previousLive = false;
-    }
-    if (p.rateEnabled) {  // `lead` device frames ahead, through its reader (S3)
-        playerRate(
-            p, n, tc.clipReader, pl, in.anchorSample, in.unanchored, pos, lead, frames,
-            [](std::uint32_t) { return 1.0; }, into, true, in.until, in.hold);
-        return;
-    }
-    for (std::uint32_t i = 0; i < frames; ++i) {
-        std::int64_t t = 0;
-        const bool folded = foldInput(loop, pos, lead, i, t);
-        playerFrame(pl, in.anchorSample, in.unanchored || folded, t - n.timelineShift, 1.0, into, i,
-                    true, in.hold);
-    }
-}
-
-void clipChainMidi(const Plan& p, const Node& n, int player, const ClipChainInput& in,
-                   std::int64_t pos, std::int64_t lead, const LoopRange* loop, std::uint32_t frames,
-                   Stage& target, ClipWindow from) SUPPLE_RT {
-    if (!in.on || player < 0) return;
-    const ClipPlayer& pl = n.players[static_cast<std::size_t>(player)];
-    auto& events = target.blockEvents;
-    LaunchState L;
-    L.kind = LaunchState::Kind::Clip;
-    L.player = player;
-    L.anchorSample = in.anchorSample;
-    L.anchorBeat = in.anchorBeat;
-    L.unanchored = in.unanchored;
-    if (p.rateEnabled) {  // the input side, `lead` device frames ahead (S3)
-        const PlayrateTimeline& tl = *p.timelines[n.live ? 1 : 0];
-        rateClipMidi(p, tl, &pl, L, pos + lead - n.timelineShift, frames,
-                     tl.cycle(tl.phase(pos - n.timelineShift)), from, target);
-        return;
-    }
-    // Where the input folds over the loop within this block (frames: none).
-    std::uint32_t fold = frames;
-    if (loop && loop->active() && pos < loop->end && pos + frames + lead > loop->end)
-        fold = static_cast<std::uint32_t>(std::max<std::int64_t>(0, loop->end - lead - pos));
-    const auto window = [&](std::uint32_t first, std::uint32_t to, bool folded) SUPPLE_RT {
-        if (to <= first) return;
-        std::int64_t t = 0;
-        foldInput(loop, pos, lead, first, t);
-        L.unanchored = in.unanchored || folded;
-        const std::size_t before = events.size();
-        clipMidi(p, pl, L, t - n.timelineShift, to - first, events);
-        for (std::size_t k = before; k < events.size(); ++k) events[k].time += first;
-    };
-    window(0, fold, false);
-    if (fold >= frames) return;
-    // The fold: what the input holds ends there (its compiled ids, resolved
-    // by prepareNoteIds against what this block started), as a chain running
-    // ahead ends it at its early wrap (unityTakeEvents).
-    auto& held = target.pendingVoices;  // scratch (prepareNoteIds refills it)
-    held.clear();
-    for (const HeldVoice& v : target.voices)
-        if (!v.live && v.sourceId >= 0 && held.size() < held.capacity()) held.push_back(v);
-    for (const host::Event& e : events) {
-        if (e.kind == host::Event::Kind::NoteOn && held.size() < held.capacity()) {
-            HeldVoice v;
-            v.sourceId = e.noteId;
-            v.port = e.port;
-            v.channel = e.channel;
-            v.key = e.key;
-            held.push_back(v);
-        } else if (e.kind == host::Event::Kind::NoteOff || e.kind == host::Event::Kind::NoteChoke) {
-            std::erase_if(held, [&](const HeldVoice& v) { return v.sourceId == e.noteId; });
-        }
-    }
-    for (const HeldVoice& v : held) {
-        if (events.size() == events.capacity()) {
-            ++target.voiceDropped;
-            continue;
-        }
-        host::Event off;
-        off.kind = host::Event::Kind::NoteOff;
-        off.time = fold;
-        off.noteId = v.sourceId;
-        off.port = v.port;
-        off.channel = v.channel;
-        off.key = v.key;
-        events.push_back(off);
-    }
-    window(fold, frames, true);
-}
-
-namespace {
-
-// A sustain pedal (CC 64) event: its channel, and down (64 or more).
-bool sustainEvent(const host::Event& e, int& channel, bool& down) {
-    if (e.kind != host::Event::Kind::Midi || (e.midi[0] & 0xf0) != 0xb0 || e.midi[1] != 64)
-        return false;
-    channel = e.midi[0] & 0x0f;
-    down = e.midi[2] >= 64;
-    return true;
-}
-
-}  // namespace
-
-bool clipNoteSounding(const Plan& p, const ClipPlayer& pl, std::int64_t anchorSample,
-                      double anchorBeat, bool unanchored, std::int64_t song) {
-    if (!pl.midi || pl.muted || pl.events.empty() || !(pl.periodBeats > 0)) return false;
-    const time::TimeMap& tm = *p.timeMap;
-    const std::int64_t origin = time::samplesAt(p.startSeconds, p.rate);
-    const auto sampleOf = [&](double beat) {
-        return time::samplesAt(tm.secondsAt(beat), p.rate) - origin;
-    };
-    const double beat = tm.beatAt(double(song + origin) / p.rate);
-    const auto k = static_cast<std::int64_t>(std::floor((beat - anchorBeat) / pl.periodBeats));
-    const bool before = unanchored && !pl.once;  // as clipMidi
-    const auto played = [&](std::int64_t pass) {
-        return (pass >= 0 || before) && !(pl.once && pass > 0);
-    };
-    // The pedal over its pass and the one before, from where the pass before
-    // them left it (a period's end: the clip's last CC 64 on each channel).
-    struct Pedal {
-        std::int64_t at;
-        int channel;
-        bool down;
-    };
-    std::vector<Pedal> pedals;
-    std::array<bool, 16> from{};
-    if (played(k - 2))
-        for (const ClipEvent& e : pl.events) {
-            int channel = 0;
-            bool down = false;
-            if (sustainEvent(e.event, channel, down)) from[std::size_t(channel)] = down;
-        }
-    for (std::int64_t pass = k - 1; pass <= k; ++pass) {
-        if (!played(pass)) continue;
-        const double base = anchorBeat + double(pass) * pl.periodBeats;
-        for (const ClipEvent& e : pl.events) {
-            int channel = 0;
-            bool down = false;
-            if (!sustainEvent(e.event, channel, down)) continue;
-            const std::int64_t at = sampleOf(base + e.beat);
-            if (before || at >= anchorSample) pedals.push_back({at, channel, down});
-        }
-    }
-    // Held by the pedal from its note-off to `song`: down before the off
-    // (a pedal event at the off's frame comes after it), and not let up
-    // from the off to `song`.
-    const auto heldThrough = [&](int channel, std::int64_t off) {
-        bool down = from[std::size_t(channel & 15)];
-        for (const Pedal& x : pedals) {
-            if (x.channel != (channel & 15)) continue;
-            if (x.at < off)
-                down = x.down;
-            else if (x.at <= song && !x.down)
-                return false;
-        }
-        return down;
-    };
-    // Its pass and the one before (a note-off may sit at the period's end).
-    for (std::int64_t pass = k - 1; pass <= k; ++pass) {
-        if (!played(pass)) continue;
-        const double base = anchorBeat + double(pass) * pl.periodBeats;
-        for (const ClipEvent& e : pl.events) {
-            if (e.event.kind != host::Event::Kind::NoteOff) continue;
-            const std::int64_t on = sampleOf(base + e.start), off = sampleOf(base + e.beat);
-            if (!before && on < anchorSample) continue;  // never played (clipMidi)
-            if (on < song && (off > song || heldThrough(e.event.channel, off))) return true;
-        }
-    }
-    return false;
-}
-
-bool arrangementNoteSounding(const Node& n, std::int64_t song) {
-    // Its events are on the node's timeline (timelineShift later), sorted
-    // (at one frame: note-offs, then controls, then note-ons).
-    const std::int64_t at = song + n.timelineShift;
-    std::vector<std::pair<std::int32_t, std::int32_t>> open;  // (noteId, channel·128 + key)
-    std::vector<int> held;  // the channels of notes ended under the sustain pedal
-    std::array<bool, 16> pedal{};
-    for (const TimedEvent& t : n.events) {
-        const host::Event& e = t.event;
-        if (t.sample > at) break;
-        int channel = 0;
-        bool down = false;
-        if (e.kind == host::Event::Kind::NoteOn) {
-            if (t.sample >= at) break;  // one starting there is started there
-            open.emplace_back(e.noteId, e.channel * 128 + e.key);
-        } else if (e.kind == host::Event::Kind::NoteOff || e.kind == host::Event::Kind::NoteChoke) {
-            const std::pair<std::int32_t, std::int32_t> key{e.noteId, e.channel * 128 + e.key};
-            if (const auto it = std::find(open.begin(), open.end(), key); it != open.end()) {
-                open.erase(it);
-                // Ended while the pedal is down: it sounds on until the pedal
-                // is let up (a choke ends it all the same).
-                if (e.kind == host::Event::Kind::NoteOff && pedal[std::size_t(e.channel & 15)])
-                    held.push_back(e.channel & 15);
-            }
-        } else if (sustainEvent(e, channel, down)) {
-            if (down && t.sample < at) {
-                pedal[std::size_t(channel)] = true;
-            } else if (!down) {
-                pedal[std::size_t(channel)] = false;
-                std::erase(held, channel);
-            }
-        }
-    }
-    return !open.empty() || !held.empty();
-}
-
-bool clipChainTicks(const Plan& p, const Node& n, int player, double song,
-                    std::int64_t& ticks) SUPPLE_RT {
-    if (player < 0) return false;
-    const LaunchState& L = n.launch.now;
-    std::int64_t anchorSample = 0;
-    double anchorBeat = 0;
-    if (L.plays(player)) {
-        anchorSample = L.anchorSample;
-        anchorBeat = L.anchorBeat;
-    } else if (L.fadesOut(player)) {
-        anchorSample = L.fadeAnchorSample;
-        anchorBeat = L.fadeAnchorBeat;
-    } else {
-        return false;
-    }
-    const ClipPlayer& pl = n.players[static_cast<std::size_t>(player)];
-    if (!pl.midi) {  // the phase in its period, as playerFrame reads it
-        if (pl.periodFrames <= 0) return false;
-        const auto q = static_cast<std::int64_t>(std::floor(song - double(anchorSample)));
-        ticks = (q % pl.periodFrames + pl.periodFrames) % pl.periodFrames;
-        return true;
-    }
-    if (!(pl.periodBeats > 0)) return false;
-    const time::TimeMap& tm = *p.timeMap;
-    const std::int64_t origin = time::samplesAt(p.startSeconds, p.rate);
-    const double beat = tm.beatAt((song + double(origin)) / p.rate);
-    const double base =
-        anchorBeat + std::floor((beat - anchorBeat) / pl.periodBeats) * pl.periodBeats;
-    ticks = std::llround((beat - base) * kClipBeatTicks);
-    return true;
-}
-
-double clipChainFade(const Node& n, int player, double song) SUPPLE_RT {
-    if (player < 0) return 1.0;
-    const ClipPlayer& pl = n.players[static_cast<std::size_t>(player)];
-    if (!clipFades(pl) || pl.periodFrames <= 0) return 1.0;
-    const LaunchState& L = n.launch.now;
-    std::int64_t anchor = 0;
-    if (L.plays(player))
-        anchor = L.anchorSample;
-    else if (L.fadesOut(player))
-        anchor = L.fadeAnchorSample;
-    else
-        return 1.0;
-    const auto q = static_cast<std::int64_t>(std::floor(song - double(anchor)));
-    return clipFade(pl, song - double(anchor + passOf(pl, q) * pl.periodFrames));
-}
-
-bool clipLanePosition(const ClipLaneSource& c, std::uint32_t frame, std::int64_t& at) SUPPLE_RT {
-    if (!c.in.on || c.player < 0) return false;
-    const Node& n = *c.node;
-    const ClipPlayer& pl = n.players[static_cast<std::size_t>(c.player)];
-    const Plan& p = *c.plan;
-    double song = 0;
-    bool folded = false;
-    if (p.rateEnabled) {
-        // The song position its input reads (S3), folded when that is a
-        // later loop pass than the output's.
-        const PlayrateTimeline& tl = *p.timelines[n.live ? 1 : 0];
-        const std::int64_t device = c.pos + frame + c.ahead - n.timelineShift;
-        song = tl.position(device);
-        folded = tl.cycle(tl.phase(device)) > tl.cycle(tl.phase(c.pos + frame - n.timelineShift));
-    } else {
-        std::int64_t t = 0;
-        folded = foldInput(c.loop, c.pos, c.ahead, frame, t);
-        song = double(t - n.timelineShift);
-    }
-    const bool before = (c.in.unanchored || folded) && !pl.once;
-    if (!pl.midi) {
-        if (pl.periodFrames <= 0) return false;
-        const auto q = static_cast<std::int64_t>(std::floor(song - double(c.in.anchorSample)));
-        if (q < 0 && !before) return false;
-        at = (q % pl.periodFrames + pl.periodFrames) % pl.periodFrames;
-        return true;
-    }
-    if (!(pl.periodBeats > 0)) return false;
-    const std::int64_t origin = time::samplesAt(p.startSeconds, p.rate);
-    const double beat = p.timeMap->beatAt((song + double(origin)) / p.rate);
-    if (beat < c.in.anchorBeat && !before) return false;
-    const double base =
-        c.in.anchorBeat + std::floor((beat - c.in.anchorBeat) / pl.periodBeats) * pl.periodBeats;
-    at = std::llround((beat - base) * kClipBeatTicks);
-    return true;
-}
-
-// --- A rack's Notes feed (rack_runtime.h): its source track's launches ----------
-
-void compileFeedClips(Plan& p, NotesFeed& feed, const Session& s) {
-    feed.players.clear();
-    feed.launch = {};
-    feed.follows = false;
-    if (!p.clipPlayers || !feed.source) return;
-    const model::Track* track = s.tracks.find(*feed.source);
-    if (!track || track->type != model::StripType::Channel || track->freeze) return;
-    // The same tracks as compileClipPlayers: a channel with clips, not frozen.
-    feed.follows = std::any_of(s.clips.begin(), s.clips.end(),
-                               [&](const auto& e) { return e.value->track == *feed.source; });
-    if (!feed.follows) return;
-    std::int32_t nextId = 0;
-    for (const TimedEvent& e : feed.events) nextId = std::max(nextId, e.event.noteId + 1);
-    std::size_t voices = 0, window = 0;
-    const time::TimeMap& tm = *s.timeMap;
-    double fastest = 0;
-    for (const auto& t : tm.tempo()) fastest = std::max(fastest, t.bpm);
-    const double blockBeats =
-        double(p.block) / p.rate * fastest / 60.0 * (p.rateEnabled ? model::kMaxPlayrate : 1.0);
-    for (const auto& e : s.clips) {
-        const model::Clip& clip = *e.value;
-        if (clip.track != *feed.source || clip.kind != model::ClipKind::Midi) continue;
-        ClipPlayer pl;
-        pl.clip = e.id;
-        pl.once = clip.mode == model::ClipMode::Once;
-        pl.muted = clip.mute;
-        pl.periodBeats = clip.length;
-        const model::Take* take = clip.activeTake ? s.takes.find(*clip.activeTake) : nullptr;
-        const model::MidiSource* src =
-            take && take->source && take->source->kind == model::Kind::Midi
-                ? s.midi.find(*take->source)
-                : nullptr;
-        if (src) midiEvents(pl, clip, e.id, *take, *src, nextId);
-        // The feed takes the notes as the track sounds them (review round 86
-        // H2): the same tables as its player (compileClipPlayers, which warns
-        // of the budget).
-        if (clip.follow != model::ClipFollow::None) givePlayer(pl, followPlayer(p, pl, clip, s));
-        const auto [v, w] = midiSizing(pl, blockBeats);
-        voices = std::max(voices, v);
-        window = std::max(window, w);
-        feed.players.push_back(std::move(pl));
-    }
-    feed.clipEvents.reserve(window + 1);
-    feed.block.reserve(feed.block.capacity() + window + 1);
-    if (p.rateEnabled) {  // the playrate path plays them through its stage (feedRateMidi)
-        Stage& st = feed.midiStage;
-        st.blockEvents.reserve(st.blockEvents.capacity() + window + voices + 1);
-        st.voices.reserve(st.voices.capacity() + voices);
-        st.pendingVoices.reserve(st.pendingVoices.capacity() + voices);
-    }
-}
-
-int playerOf(const NotesFeed& feed, Id clip) SUPPLE_RT {
-    for (std::size_t i = 0; i < feed.players.size(); ++i)
-        if (feed.players[i].clip == clip) return static_cast<int>(i);
-    return -1;
-}
-
-void applyFeedLaunch(NotesFeed& feed, LaunchState::Kind kind, Id clip, std::int64_t anchorSample,
-                     double anchorBeat) SUPPLE_RT {
-    LaunchState& L = feed.launch;
-    L.kind = kind;
-    L.player = kind == LaunchState::Kind::Clip ? playerOf(feed, clip) : -1;  // -1: audio
-    L.anchorSample = anchorSample;
-    L.anchorBeat = anchorBeat;
-    L.unanchored = false;
-    feed.releaseHeld = true;  // what the track source holds ends at the switch
-    feed.launchFresh = true;
-}
-
-void feedRateMidi(Plan& p, const Node& rack, NotesFeed& feed, std::int64_t pos,
-                  std::uint32_t frames) SUPPLE_RT {
-    const LaunchState& L = feed.launch;
-    const ClipPlayer* pl = L.kind == LaunchState::Kind::Clip && L.player >= 0
-                               ? &feed.players[static_cast<std::size_t>(L.player)]
-                               : nullptr;
-    const PlayrateTimeline& tl = *p.timelines[rack.live ? 1 : 0];
-    const std::int64_t dev0 = pos - rack.timelineShift;
-    const ClipWindow from = feed.launchFresh ? ClipWindow::Anchor
-                            : feed.rateFresh ? ClipWindow::Here
-                                             : ClipWindow::After;
-    feed.launchFresh = false;
-    feed.rateFresh = false;
-    rateClipMidi(p, tl, pl, L, dev0, frames, tl.cycle(tl.phase(dev0)), from, feed.midiStage);
-}
-
-void feedClipMidi(Plan& p, const Node& rack, NotesFeed& feed, std::int64_t pos,
-                  std::uint32_t frames) SUPPLE_RT {
-    feed.clipEvents.clear();
-    const LaunchState& L = feed.launch;
-    if (L.kind != LaunchState::Kind::Clip || L.player < 0) return;
-    clipMidi(p, feed.players[static_cast<std::size_t>(L.player)], L, pos - rack.timelineShift,
-             frames, feed.clipEvents);
 }
 
 }  // namespace supple::engine::detail

@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// What the clip player's files share (clip_player*.cpp).
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+
+#include "plan_clips.h"
+
+namespace supple::engine::detail {
+
+struct Node;
+struct Plan;
+
+// Which pass of `pl`'s period song frame `q` from the anchor falls in.
+inline std::int64_t passOf(const ClipPlayer& pl, std::int64_t q) SUPPLE_RT {
+    return q >= 0 ? q / pl.periodFrames : -((-q - 1) / pl.periodFrames) - 1;
+}
+
+// The input side of output frame `i`: `lead` ahead in the timeline, folded
+// over the transport loop the output has yet to wrap (true when it did).
+inline bool foldInput(const LoopRange* loop, std::int64_t pos, std::int64_t lead, std::uint32_t i,
+                      std::int64_t& t) SUPPLE_RT {
+    t = pos + i + lead;
+    if (!loop || !loop->active() || pos + i >= loop->end || t < loop->end) return false;
+    t = loop->start + (t - loop->start) % (loop->end - loop->start);
+    return true;
+}
+
+// Whether the clip coming in starts on its own fade-in, which stands in for
+// the switch's.
+bool incomingStandsIn(const Node& n) SUPPLE_RT;
+// The song sample where `player`, anchored at `anchor`, going out at a
+// switch on song sample `start`, ends.
+std::int64_t outgoingEnd(const Node& n, int player, std::int64_t anchor,
+                         std::int64_t start) SUPPLE_RT;
+
+void stretchSeekCycle(PlayerReader& r, const ClipPlayer& pl, std::int64_t anchor, bool unanchored,
+                      std::int64_t launchCycle, const PlayrateTimeline& timeline,
+                      std::int64_t q) SUPPLE_RT;
+void stretchSeek(PlayerReader& r, const ClipPlayer& pl, std::int64_t anchor, bool unanchored,
+                 const PlayrateTimeline& timeline, std::int64_t q, std::int64_t switchAt) SUPPLE_RT;
+bool stretchPrime(PlayerReader& r, const PlayrateTimeline& timeline,
+                  std::uint32_t budget) SUPPLE_RT;
+std::int64_t warmSwitchDevice(const Plan& p, const Node& n) SUPPLE_RT;
+
+// Counted for tests once they ask (stretchPrimes and its like).
+extern std::atomic<bool> gMeasureLaunch;
+extern std::atomic<std::uint64_t> gLaunchSparesTaken;
+
+}  // namespace supple::engine::detail

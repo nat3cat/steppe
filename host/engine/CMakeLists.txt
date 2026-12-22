@@ -46,6 +46,9 @@ supple_add_library(engine
     src/clip_conversion.cpp
     src/clip_follow.cpp
     src/clip_player.cpp
+    src/clip_player_audio.cpp
+    src/clip_player_carry.cpp
+    src/clip_player_midi.cpp
     src/command_helpers.cpp
     src/command_validation.cpp
     src/commands.cpp
