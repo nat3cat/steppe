@@ -503,7 +503,7 @@ void TransportBar::sync(bool event, std::chrono::steady_clock::time_point now) {
     if (!lastStatus_ || moving != moving_ || (!moving && event) ||
         ((moving || syncOn_) && now - *lastStatus_ >= std::chrono::milliseconds(250))) {
         lastStatus_ = now;
-        if (onEngineReadout) onEngineReadout(engineReadout(app_.deviceReadout()));
+        if (onEngineReadout) onEngineReadout(engineReadout(app_.engineHost().device()));
     }
     moving_ = moving;
 }

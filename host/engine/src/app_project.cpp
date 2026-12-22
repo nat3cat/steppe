@@ -15,7 +15,6 @@
 #include "midi_turns.h"
 #include "module_library.h"
 #include "rack_runtime.h"
-#include "runtime_protection.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
 #include "supple/diagnostics/reports.h"
@@ -41,20 +40,11 @@ Status EngineApp::replaceProject(model::Session session, fs::path path,
 Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
                                  const std::function<Status()>& prepare,
                                  std::vector<schema::Warning>* warnings) {
-    Backend* running = engine_ ? backend_ : nullptr;
-    const auto config = engine_ ? engine_->config() : BackendConfig{};
-    // Preserve the caller's Automatic/explicit choice, not the resolved count:
-    // a project replacement also starts a new engine with the current preference.
-    const auto settings = engine_ ? restartOptions_ : EngineOptions{};
-    if (engine_) {
-        auto stopped = transport("stop");
-        if (!stopped) return stopped.error();
-    }
+    // A recording that cannot be saved keeps the project open. From there on the old project goes
+    // and nothing stops it.
+    if (engine())
+        if (auto stopped = transport("stop"); !stopped) return std::move(stopped).error();
     projectGeneration_.fetch_add(1, std::memory_order_acq_rel);
-    captures_.engineStopping(CaptureEnd::None);
-    captures_.clear();  // the GUI asked first about an uncommitted one
-    automation_.engineStopping();
-    audition_.engineStopping();
     // A control still moving belongs to the old project's effects.
     learnCommits_.clear();
     learnState_.clear();
@@ -63,30 +53,24 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
         const auto jobs = commands_->jobs().list();
         for (const auto& job : jobs.find("jobs")->asArray())
             if (*job.find("status") == "running")
-                SUPPLE_TRY(commands_->jobs().cancel(job.find("job")->asString()));
+                (void)commands_->jobs().cancel(job.find("job")->asString());
     }
     stopJobs();
-    if (engine_) {
-        engine_->stop();
-        dropEngine();
-        protections_->stop();
-        processFaultBase_.reset();
-        faultWatch_.clear();
-        backend_ = nullptr;
-    }
+    host_.suspend();
+    host_.forgetPosition();
+    captures_.clear();  // the GUI asked first about an uncommitted one
+    loop_ = punch_ = {};
     const bool first = history_.empty();
     if (!first && projectPath_.empty()) clearScratch();
     loadedHead_.reset();
     media_ = MediaCache{};
     scratch_.clear();
     reportedFailures_.clear();
-    recordingFiles_.clear();
     recordingErrorsReported_.clear();
     // Not saved: a saved project's journals stay, offered on its next open;
     // an unsaved one's went with its folder above (ADR-0078, ADR-0080).
     recordingJournalsPending_.clear();
     unpublishedCopies_.clear();
-    endMasterRecording();
     renders_.clear();
     // The project's copies of the user's modules (ADR-0062), or none.
     const fs::path moduleFolder = projectModuleDir(path);
@@ -140,11 +124,17 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
     fileHeads_ = autosaveHeads_;
     const Status prepared = prepare ? prepare() : Status{};
     if (projectPath_.empty()) holdScratch();  // an unsaved project's folder is this run's
-    if (running) SUPPLE_TRY(startEngine(*running, config, settings));
+    const Status playing = host_.resume();
     if (first)
         headChanged();  // no one follows the events yet
     else
         headMoved(HeadMove::Project);
+    if (!playing) {
+        const std::string message =
+            "the project is open, but audio could not start: " + playing.error().toString();
+        emit("engine.error", json::Value(message));
+        if (warnings) warnings->push_back({playing.error().code, message, playing.error().path});
+    }
     return prepared;
 }
 
@@ -194,7 +184,7 @@ Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warn
     SUPPLE_TRY(checkpointRecordingJournals());
     const bool relocated = !projectPath_.empty() || !options_.scratchDir.empty();
     const bool fromScratch = projectPath_.empty() && !options_.scratchDir.empty();
-    if (fromScratch && engine_ && engine_->recording())
+    if (fromScratch && engine() && engine()->recording())
         return Error("project.recording", "a recording is running", {},
                      "stop it before the project's first save (its files move then)");
     // The file holds the work of every autosave already beside it (and of
@@ -282,7 +272,7 @@ Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warn
     // A recording writes into the project's media folder until it stops: a
     // save as into another folder would copy its first part while the rest
     // goes on into the old one. As a first save, it waits for the stop.
-    if (!fromScratch && !projectPath_.empty() && !sameMedia && engine_ && engine_->recording())
+    if (!fromScratch && !projectPath_.empty() && !sameMedia && engine() && engine()->recording())
         return Error("project.recording", "a recording is running", {},
                      "stop it before saving as into another folder (its files are copied then), "
                      "or save in place");
@@ -346,8 +336,8 @@ Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warn
     recordingJournalsPending_ = std::move(retire);
     dropSavedRecordingJournals();
     if (fromScratch) releaseScratch();  // its media moved; its autosaves are older than the file
-    if (fromScratch && engine_) headChanged();  // plays the media from where they are now
-    autosaveMarked_ = true;                     // the file itself is the newest copy
+    if (fromScratch && engine()) headChanged();  // plays the media from where they are now
+    autosaveMarked_ = true;                      // the file itself is the newest copy
     autosaveMs_ = serviceClockMs();
     autosaveHeads_ = versions().heads();
     fileHeads_ = autosaveHeads_;

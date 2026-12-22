@@ -659,7 +659,7 @@ TEST_CASE(
         CHECK(app.reportedFailures().at(crashFx) ==
               engine::FxFailure{error->find("message")->asString(), ""});
         CHECK(failed[0].find("reason")->asString() == error->find("message")->asString());
-        const engine::DeviceReadout device = app.deviceReadout();
+        const engine::DeviceReadout device = app.engineHost().device();
         const json::Value status = rig.run("engine.status");
         CHECK(device.running);
         CHECK(device.processErrors == 1);
@@ -712,8 +712,8 @@ TEST_CASE(
         CHECK(app.engine()->bridgeLateCycles() == 0);
         REQUIRE(app.transport("stop"));
         app.stopEngine();
-        CHECK(app.deviceReadout().running == false);
-        CHECK(app.deviceReadout().xruns == 0);
+        CHECK(app.engineHost().device().running == false);
+        CHECK(app.engineHost().device().xruns == 0);
 
         // Heard after the fault (the dry left, the sibling right) and after
         // the restart, never non-finite.

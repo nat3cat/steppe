@@ -3956,23 +3956,23 @@ TEST_CASE("audio thread preference applies at next start and explicit options wi
     Root root;
     auto app = makeApp(root.path);
     DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    REQUIRE(app->setAudioThreadLimit(2));
+    REQUIRE(app->engineHost().setAudioThreadLimit(2));
     REQUIRE(app->startEngine(backend, {}));
     CHECK(app->engine()->options().workers == 1);
     CHECK(app->engine()->options().hybridScheduling);
-    app->setHybridScheduling(false);
+    app->engineHost().setHybridScheduling(false);
     CHECK(app->engine()->options().hybridScheduling);
-    REQUIRE(app->setAudioThreadLimit(8));
+    REQUIRE(app->engineHost().setAudioThreadLimit(8));
     CHECK(app->engine()->options().workers == 1);  // no mid-job resize
-    auto invalid = app->setAudioThreadLimit(65);
+    auto invalid = app->engineHost().setAudioThreadLimit(65);
     REQUIRE_FALSE(invalid);
     CHECK(invalid.error().path == "/audio_threads");
     CHECK_FALSE(invalid.error().hint.empty());
-    CHECK(app->audioThreadLimit() == 8);
+    CHECK(app->engineHost().audioThreadLimit() == 8);
     REQUIRE(app->newProject(model::Project::linear()));  // this restarts the engine too
     CHECK(app->engine()->options().workers == 7);
     CHECK_FALSE(app->engine()->options().hybridScheduling);
-    app->setHybridScheduling(true);
+    app->engineHost().setHybridScheduling(true);
     app->stopEngine();
     REQUIRE(app->startEngine(backend, {}));
     CHECK(app->engine()->options().workers == 7);
@@ -3987,12 +3987,12 @@ TEST_CASE("audio thread preference applies at next start and explicit options wi
     CHECK(app->engineStatus().liveHelpers == 0);  // explicit stays explicit
     CHECK_FALSE(app->engine()->options().hybridScheduling);
     app->stopEngine();
-    REQUIRE(app->setAudioThreadLimit(0));
+    REQUIRE(app->engineHost().setAudioThreadLimit(0));
     REQUIRE(app->startEngine(backend, {}));
     CHECK(app->engine()->options().workers == -1);
     app->stopEngine();
     // engine.start (including the GUI's startup) uses the same app default.
-    REQUIRE(app->setAudioThreadLimit(1));
+    REQUIRE(app->engineHost().setAudioThreadLimit(1));
     EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);
     REQUIRE(bus.execute({"engine.start", j(R"({"backend":"dummy"})"), kTest}));
@@ -4010,7 +4010,7 @@ TEST_CASE("audio thread preference applies at next start and explicit options wi
     REQUIRE(bus.execute({"engine.start", j(R"({"backend":"dummy"})"), kTest}));
     CHECK(app->engine()->options().hybridScheduling);
     REQUIRE(bus.execute({"engine.stop", j("{}"), kTest}));
-    app->setHybridScheduling(false);
+    app->engineHost().setHybridScheduling(false);
     REQUIRE(
         bus.execute({"engine.start", j(R"({"backend":"dummy","hybrid_scheduling":true})"), kTest}));
     CHECK_FALSE(app->engine()->options().hybridScheduling);
@@ -4026,10 +4026,10 @@ TEST_CASE("device recovery preserves an Automatic thread preference on a supplie
     auto app = makeApp(root.path);
     JackBackend backend({.library = FakeJack::kPath});
     app->setFixedClock(1'000'000);
-    REQUIRE(app->setAudioThreadLimit(2));
+    REQUIRE(app->engineHost().setAudioThreadLimit(2));
     REQUIRE(app->startEngine(backend, {}));
     CHECK(app->engine()->options().workers == 1);
-    REQUIRE(app->setAudioThreadLimit(4));
+    REQUIRE(app->engineHost().setAudioThreadLimit(4));
     fake.setRate(44100);
     app->tick();
     CHECK_FALSE(app->engine());
@@ -4322,22 +4322,22 @@ TEST_CASE("off Linux, memory locking and the CPU idle request refuse with a Linu
     auto app = makeApp(root.path / "work");
     REQUIRE(app);
     REQUIRE(app->startEngine("dummy", 256));
-    const auto locked = app->setMemoryLock(true);
+    const auto locked = app->engineHost().setMemoryLock(true);
     REQUIRE_FALSE(locked);
     CHECK(locked.error().code == "engine.memory_lock");
     CHECK(locked.error().path == "/lock_memory");
     CHECK(locked.error().hint.find("Linux-only") != std::string::npos);
-    CHECK(app->memoryLockStatus().requested);  // the intent is kept, as on Linux
-    CHECK_FALSE(app->memoryLockStatus().active);
-    const auto idle = app->setPreventDeepIdle(true);
+    CHECK(app->engineHost().memoryLock().requested);  // the intent is kept, as on Linux
+    CHECK_FALSE(app->engineHost().memoryLock().active);
+    const auto idle = app->engineHost().setPreventDeepIdle(true);
     REQUIRE_FALSE(idle);
     CHECK(idle.error().code == "engine.cpu_idle_latency");
     CHECK(idle.error().path == "/prevent_deep_idle");
     CHECK(idle.error().hint.find("Linux-only") != std::string::npos);
-    CHECK_FALSE(app->cpuIdleLatencyStatus().active);
+    CHECK_FALSE(app->engineHost().cpuIdleLatency().active);
     // Turning them off again is no error.
-    CHECK(app->setMemoryLock(false));
-    CHECK(app->setPreventDeepIdle(false));
+    CHECK(app->engineHost().setMemoryLock(false));
+    CHECK(app->engineHost().setPreventDeepIdle(false));
     app->stopEngine();
 }
 #endif

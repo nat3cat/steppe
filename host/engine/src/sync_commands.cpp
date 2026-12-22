@@ -163,8 +163,8 @@ Status EngineApp::setSyncSettings(const SyncSettings& settings) {
 }
 
 int EngineApp::resolvedLtcOutputChannel() const {
-    if (!engine_ || !syncSettings_.ltcOutput) return 0;
-    return std::min(syncSettings_.ltcOutputChannel, static_cast<int>(engine_->config().outputs));
+    if (!engine() || !syncSettings_.ltcOutput) return 0;
+    return std::min(syncSettings_.ltcOutputChannel, static_cast<int>(engine()->config().outputs));
 }
 
 SyncConfig EngineApp::syncConfigFor(std::vector<std::string>* warnings) const {
@@ -177,11 +177,11 @@ SyncConfig EngineApp::syncConfigFor(std::vector<std::string>* warnings) const {
     c.freewheelSeconds =
         s.onLoss == "freewheel" ? sync::toSeconds(s.freewheelFrames, c.timecode.rate) : 0.0;
     c.ltcLevelDb = s.ltcLevelDb;
-    if (!engine_) return c;
-    const BackendConfig device = engine_->config();
+    if (!engine()) return c;
+    const BackendConfig device = engine()->config();
     if (c.source == SyncSource::MidiClock || c.source == SyncSource::Mtc) {
         // The port named exactly, else the first whose name contains it.
-        const std::vector<std::string> ports = engine_->midiPorts();
+        const std::vector<std::string> ports = engine()->midiPorts();
         for (std::size_t i = 0; i < ports.size() && c.midiPort < 0; ++i)
             if (ports[i] == s.midiInput) c.midiPort = static_cast<int>(i);
         for (std::size_t i = 0; i < ports.size() && c.midiPort < 0; ++i)
@@ -247,19 +247,19 @@ SyncConfig EngineApp::syncConfigFor(std::vector<std::string>* warnings) const {
 void EngineApp::applySync() {
     syncWarnings_.clear();
     const SyncConfig c = syncConfigFor(&syncWarnings_);
-    if (!engine_) return;
-    if (auto set = engine_->setSync(c); !set) syncWarnings_.push_back(set.error().toString());
+    if (!engine()) return;
+    if (auto set = engine()->setSync(c); !set) syncWarnings_.push_back(set.error().toString());
 }
 
 SyncReport EngineApp::syncReport() {
     SyncReport r;
     r.source = syncSettings_.source;
     r.warnings = syncWarnings_;
-    if (!engine_) return r;
-    const SyncConfig& c = engine_->syncConfig();
-    const SyncStatus s = engine_->syncStatus();
+    if (!engine()) return r;
+    const SyncConfig& c = engine()->syncConfig();
+    const SyncStatus s = engine()->syncStatus();
     if (c.midiPort >= 0) {
-        const auto ports = engine_->midiPorts();
+        const auto ports = engine()->midiPorts();
         if (static_cast<std::size_t>(c.midiPort) < ports.size())
             r.input = ports[static_cast<std::size_t>(c.midiPort)];
     } else if (c.ltcInput >= 0) {
@@ -274,7 +274,7 @@ SyncReport EngineApp::syncReport() {
         if (s.present) r.timecode = sync::format(s.timecode, s.rate);
         if (s.present) r.rate = std::string(sync::rateName(s.rate));
     }
-    r.chaseRate = engine_->syncRate();
+    r.chaseRate = engine()->syncRate();
     r.errorMs = s.errorSeconds * 1000.0;
     r.locateMs = syncSeekSeconds_ * 1000.0;
     r.ltcOutput = s.ltcOutput;
@@ -282,20 +282,20 @@ SyncReport EngineApp::syncReport() {
 }
 
 void EngineApp::serviceSync() {
-    if (!engine_) return;
+    if (!engine()) return;
     // The project's timecode or the MIDI ports may have changed: setSync does
     // nothing when the configuration is the same.
     applySync();
-    const SyncStatus s = engine_->syncStatus();
+    const SyncStatus s = engine()->syncStatus();
     const SyncStatus was = std::exchange(syncSeen_, s);
-    const SyncConfig& c = engine_->syncConfig();
+    const SyncConfig& c = engine()->syncConfig();
     if (c.source == SyncSource::Off || s.source != c.source) {
-        engine_->setSyncRate(1.0);
+        engine()->setSyncRate(1.0);
         return;
     }
     // A new runtime starts its counts afresh: nothing changed for the master.
     if (s.runtime != was.runtime) return;
-    const TransportState t = engine_->transport();
+    const TransportState t = engine()->transport();
     const auto timing = [&](auto&& action) {
         if (options_.syncLocateSeconds) {  // fixed (AppOptions): nothing to measure
             syncSeekSeconds_ = std::clamp(*options_.syncLocateSeconds, 0.0, 0.5);
@@ -312,7 +312,7 @@ void EngineApp::serviceSync() {
     auto locateAndPlay = [&](double seconds) {
         timing([&] {
             (void)transport("seek", std::max(0.0, seconds + ahead));
-            if (!engine_->transport().playing) (void)transport("play");
+            if (!engine()->transport().playing) (void)transport("play");
         });
     };
     const model::Session session = view();
@@ -355,9 +355,9 @@ void EngineApp::serviceSync() {
                 "seek", std::max(0.0, s.position - c.timecode.startSeconds() - c.offsetSeconds));
         }
     }
-    if (s.losses != was.losses && engine_->transport().playing) (void)transport("pause");
+    if (s.losses != was.losses && engine()->transport().playing) (void)transport("pause");
     // The chase rate, while the transport plays with the master.
-    engine_->setSyncRate(engine_->transport().playing ? s.chaseRate : 1.0);
+    engine()->setSyncRate(engine()->transport().playing ? s.chaseRate : 1.0);
 }
 
 // --- commands ----------------------------------------------------------------

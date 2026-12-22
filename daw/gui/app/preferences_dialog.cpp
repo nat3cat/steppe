@@ -440,12 +440,12 @@ void PreferencesDialog::refresh() {
     if (shown_.stack) shown_.stack->setText(stackLabel(app.stackRecordedTakes()));
     if (shown_.isolation) shown_.isolation->setText(isolationLabel(now.pluginIsolation));
     // Held without the option while a bridged plug-in plays live (ADR-0086).
-    const auto& latency = app.cpuIdleLatencyStatus();
+    const auto& latency = app.engineHost().cpuIdleLatency();
     protectionNote(
         shown_.latencyNote, latency,
         latency.requested ? "Requested: 20 µs" : "Held while a bridged plug-in plays live: 20 µs");
     if (shown_.memory) shown_.memory->setState(now.lockMemory);
-    protectionNote(shown_.memoryNote, app.memoryLockStatus(), "Locked");
+    protectionNote(shown_.memoryNote, app.engineHost().memoryLock(), "Locked");
     if (shown_.threads) shown_.threads->setText(threadLabel(now.audioThreads));
     if (shown_.hybrid) shown_.hybrid->setText(hybridLabel(now.hybridScheduling));
     if (shown_.threadsNote) shown_.threadsNote->setText(threadNote(app.engine()));

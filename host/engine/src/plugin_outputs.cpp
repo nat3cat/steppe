@@ -92,9 +92,9 @@ Status EngineApp::commitOutputGesture(const OutputKey& key, const OutputGesture&
                    model::writes(e.mode);
         });
     const bool heldPass = [&] {
-        if (!records || !engine_ || !engine_->transport().playing) return false;
+        if (!records || !engine() || !engine()->transport().playing) return false;
         if (gesture.begun) return true;  // the engine held the lane from its begin
-        const auto& holds = engine_->writeHolds();
+        const auto& holds = engine()->writeHolds();
         return std::any_of(holds.begin(), holds.end(), [&](const model::EnvTarget& t) {
             return t.object == key.first &&
                    (t.param == paramKey || (!semantic && t.param == param->name));
@@ -159,12 +159,12 @@ Status EngineApp::commitOutputGesture(const OutputKey& key, const OutputGesture&
         txn().putBlob(*next.state,
                       std::make_shared<const model::Blob>(model::Blob{std::move(*state)}));
     for (const auto& output : gesture.recording) {
-        if (!records || !engine_) break;
+        if (!records || !engine()) break;
         auto recorded = unmodulated(output.event.value);
         if (!recorded) continue;
         const double physical = semantic ? params::fromClap(semantic->spec, *recorded) : *recorded;
         const double seconds =
-            static_cast<double>(output.timelineSample) / engine_->config().sampleRate;
+            static_cast<double>(output.timelineSample) / engine()->config().sampleRate;
         if (!std::isfinite(seconds) || seconds < 0) continue;
         // Plain envelopes may have been addressed by the plug-in's display name.
         for (const auto& env : before.envelopes)
@@ -198,8 +198,8 @@ Status EngineApp::commitOutputGesture(const OutputKey& key, const OutputGesture&
 
 void EngineApp::consumePluginOutputs() {
     PluginOutputs taken;
-    if (engine_)
-        taken = engine_->takePluginOutputs();
+    if (engine())
+        taken = engine()->takePluginOutputs();
     else
         for (const auto& fx : head().fx)
             if (auto* instance = pool_->find(fx.id)) {
@@ -214,22 +214,22 @@ void EngineApp::consumePluginOutputs() {
                     taken.events.push_back(output);
                 }
             }
-    const auto generation = engine_ ? engine_->planGeneration() : 0;
-    const auto patches = engine_ ? engine_->patchSequence() : 0;  // ADR-0092
-    const auto epoch = engine_ ? engine_->meterClock().epoch : 0;
+    const auto generation = engine() ? engine()->planGeneration() : 0;
+    const auto patches = engine() ? engine()->patchSequence() : 0;  // ADR-0092
+    const auto epoch = engine() ? engine()->meterClock().epoch : 0;
     // Re-arm after all exits, including a transaction deferral. No time poll is
     // used for rendered outputs; callback consumption makes them eligible.
     struct Arm {
         EngineApp& app;
         ~Arm() {
-            if (!app.engine_) return;
+            if (!app.engine()) return;
             std::int64_t target = INT64_MAX;
-            const auto epoch = app.engine_->meterClock().epoch;
+            const auto epoch = app.engine()->meterClock().epoch;
             if (!app.history_.open())
                 for (const auto& output : app.pendingOutputs_)
                     if (output.anticipative && !output.idle && output.epoch == epoch)
                         target = std::min(target, output.streamSample);
-            app.engine_->armOutputWake(epoch, target);
+            app.engine()->armOutputWake(epoch, target);
         }
     } arm{*this};
     // Outputs a plan swap makes stale are dropped, and with them any edit they
@@ -286,7 +286,7 @@ void EngineApp::consumePluginOutputs() {
             overflowFx_.push_back(fx);
     outputDrops_ = taken.dropped;
     voiceDrops_ = taken.voiceDropped;
-    if (engine_ && loadedHead_ && loadedHead_->version != head().version) {
+    if (engine() && loadedHead_ && loadedHead_->version != head().version) {
         // A failed head rebuild leaves an older plan playing. Its outputs must
         // not edit the newer model merely because the published generation stayed.
         dropStale();
@@ -316,8 +316,8 @@ void EngineApp::consumePluginOutputs() {
         if (!result) emit("engine.error", cmd::encodeError(result.error()));
         // Our own rebuild does not make the rest of this drain stale. External
         // changes are detected at the next entry, before another drain is used.
-        outputGeneration_ = engine_ ? engine_->planGeneration() : 0;
-        outputPatches_ = engine_ ? engine_->patchSequence() : 0;
+        outputGeneration_ = engine() ? engine()->planGeneration() : 0;
+        outputPatches_ = engine() ? engine()->patchSequence() : 0;
     };
     if (overflow) {
         outputOverflow_ = false;
@@ -362,8 +362,8 @@ void EngineApp::consumePluginOutputs() {
         // The other FX's outputs kept above are consumed in this drain.
     }
     for (auto it = pendingOutputs_.begin(); it != pendingOutputs_.end();) {
-        if (engine_ && it->anticipative && !it->idle &&
-            it->streamSample > engine_->playedStream(epoch)) {
+        if (engine() && it->anticipative && !it->idle &&
+            it->streamSample > engine()->playedStream(epoch)) {
             ++it;
             continue;
         }
@@ -425,7 +425,7 @@ void EngineApp::consumePluginOutputs() {
                     pool_->noteManualValue(output.fx, event.paramId);
             }
             gesture.latest = output;
-            if (engine_ && !output.idle && engine_->transport().playing &&
+            if (engine() && !output.idle && engine()->transport().playing &&
                 !(event.flags & host::OutputEvent::DontRecord)) {
                 if (gesture.recording.size() < kGesturePoints)
                     gesture.recording.push_back(output);

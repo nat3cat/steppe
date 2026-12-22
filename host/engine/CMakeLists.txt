@@ -9,6 +9,7 @@ supple_add_library(engine
     src/app/audition_player.cpp
     src/app/automation_writer.cpp
     src/app/edit_history.cpp
+    src/app/engine_host.cpp
     src/app/launch_captures.cpp
     src/app/plan_media.cpp
     src/app/render_registry.cpp
@@ -121,6 +122,7 @@ supple_add_library(engine
     src/new_media.cpp
     src/offline.cpp
     src/owner_args.cpp
+    src/page_fault_watch.cpp
     src/param_ref.cpp
     src/plan.cpp
     src/plan_compile.cpp
@@ -275,6 +277,7 @@ set(_engine_test_sources
   tests/test_device_transitions.cpp
   tests/test_dsp.cpp
   tests/test_edit_history.cpp
+  tests/test_engine_host.cpp
   tests/test_freeze.cpp
   tests/test_groups.cpp
   tests/test_idle_hold.cpp

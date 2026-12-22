@@ -134,11 +134,11 @@ bool EngineApp::hasLearn() const {
 
 void EngineApp::pollControl() {
     if (!history_.open()) commitLearned(false);
-    if (!engine_) return;
+    if (!engine()) return;
     controlTaken_.clear();
-    engine_->takeControlMidi(controlTaken_);
+    engine()->takeControlMidi(controlTaken_);
     if (controlTaken_.empty()) return;
-    const std::vector<std::string> ports = engine_->midiPorts();
+    const std::vector<std::string> ports = engine()->midiPorts();
     std::vector<ControlEvent> events;
     events.reserve(controlTaken_.size());
     for (const ControlMidiEvent& e : controlTaken_)
@@ -346,7 +346,7 @@ void EngineApp::commitLearned(bool all) {
         it = learnCommits_.erase(it);
         if (!head().fx.contains(key.first) || model::frozenOwner(head(), key.first)) continue;
         host::Instance* live = pool_ ? pool_->find(key.first) : nullptr;
-        if (commit.live && live && !live->failed() && engine_) {
+        if (commit.live && live && !live->failed() && engine()) {
             // As an edit in the plug-in's own editor: its state into the
             // project, the running instance left as it is.
             PluginOutput output;

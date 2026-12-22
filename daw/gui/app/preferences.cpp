@@ -233,11 +233,13 @@ Status PreferencesStore::apply(const Preferences* before) {
     };
     if (changed(&Preferences::defaultMonitor)) app_.setDefaultMonitor(values_.defaultMonitor);
     if (changed(&Preferences::audioThreads))
-        attempt(app_.setAudioThreadLimit(values_.audioThreads));
-    if (changed(&Preferences::hybridScheduling)) app_.setHybridScheduling(values_.hybridScheduling);
-    if (changed(&Preferences::lockMemory)) attempt(app_.setMemoryLock(values_.lockMemory));
+        attempt(app_.engineHost().setAudioThreadLimit(values_.audioThreads));
+    if (changed(&Preferences::hybridScheduling))
+        app_.engineHost().setHybridScheduling(values_.hybridScheduling);
+    if (changed(&Preferences::lockMemory))
+        attempt(app_.engineHost().setMemoryLock(values_.lockMemory));
     if (changed(&Preferences::preventDeepIdle))
-        attempt(app_.setPreventDeepIdle(values_.preventDeepIdle));
+        attempt(app_.engineHost().setPreventDeepIdle(values_.preventDeepIdle));
     if (changed(&Preferences::renderDirectory) && !values_.renderDirectory.empty())
         app_.setRendersDir(values_.renderDirectory);
     if (changed(&Preferences::copyImports)) app_.setCopyImportedMedia(values_.copyImports);

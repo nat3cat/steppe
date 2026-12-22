@@ -246,7 +246,7 @@ TEST_CASE("preferences: the dialog applies each setting at once and saves it") {
     REQUIRE(menu);
     auto activate = menu->onActivate;  // activation closes/destroys the menu
     activate(3);                       // Limit: 4
-    CHECK(f.app->audioThreadLimit() == 4);
+    CHECK(f.app->engineHost().audioThreadLimit() == 4);
     CHECK_FALSE(store.change([&](gui::Preferences& p) { p.audioThreads = 65; }));
     // Copying imports, toggled.
     REQUIRE(f.root->click("prefs.imports.set"));
@@ -296,7 +296,7 @@ TEST_CASE("preferences: the dialog applies each setting at once and saves it") {
     std::filesystem::remove(file);
     std::filesystem::create_directory(file);
     CHECK_FALSE(store.change([&](gui::Preferences& p) { p.audioThreads = 8; }));
-    CHECK(f.app->audioThreadLimit() == 4);
+    CHECK(f.app->engineHost().audioThreadLimit() == 4);
     CHECK(f.node("prefs.threads.set")->valueText() == "Limit: 4");
     REQUIRE(f.root->click("prefs.close"));
     // A loaded file applies to the app when the dialog is made.
@@ -323,7 +323,7 @@ TEST_CASE("preferences: hybrid CPU scheduling is saved for the next engine start
     CHECK_FALSE(stored.copyImports);
     gui::PreferencesStore store(*f.app, stored, file);
     gui::PreferencesDialog prefs(*f.root, store, mouse, f.notices);
-    CHECK(f.app->hybridScheduling());
+    CHECK(f.app->engineHost().hybridScheduling());
     prefs.open();
     f.root->frame(false);
     CHECK_FALSE(f.node("prefs.advanced")->visible);  // the default opens nothing
@@ -351,7 +351,7 @@ TEST_CASE("preferences: hybrid CPU scheduling is saved for the next engine start
     REQUIRE(menu->count() == 2);
     auto choose = menu->onActivate;  // activation closes/destroys the menu
     choose(1);                       // Leave to the operating system
-    CHECK_FALSE(f.app->hybridScheduling());
+    CHECK_FALSE(f.app->engineHost().hybridScheduling());
     CHECK(f.app->engine() == running);
     CHECK(f.node("prefs.hybrid.set")->valueText() == "Leave to the operating system");
     const auto saved = loadedPreferences(file);
@@ -362,14 +362,14 @@ TEST_CASE("preferences: hybrid CPU scheduling is saved for the next engine start
     std::filesystem::create_directory(file);
     CHECK_FALSE(store.change([&](gui::Preferences& p) { p.hybridScheduling = true; }));
     CHECK_FALSE(store.values().hybridScheduling);
-    CHECK_FALSE(f.app->hybridScheduling());
+    CHECK_FALSE(f.app->engineHost().hybridScheduling());
     CHECK(f.node("prefs.hybrid.set")->valueText() == "Leave to the operating system");
     REQUIRE(f.root->click("prefs.close"));
     // A saved choice reaches the app as the dialog is made, and shows at once.
-    f.app->setHybridScheduling(true);
+    f.app->engineHost().setHybridScheduling(true);
     gui::PreferencesStore againStore(*f.app, saved, {});
     gui::PreferencesDialog again(*f.root, againStore, mouse, f.notices);
-    CHECK_FALSE(f.app->hybridScheduling());
+    CHECK_FALSE(f.app->engineHost().hybridScheduling());
     again.open();
     f.root->frame(false);
     CHECK(f.node("prefs.advanced")->visible);
@@ -640,7 +640,7 @@ TEST_CASE(
     std::filesystem::create_directory(file);
     CHECK_FALSE(store.change([&](gui::Preferences& p) { p.lockMemory = false; }));
     CHECK(store.values().lockMemory);
-    CHECK(f.app->memoryLockStatus().requested);
+    CHECK(f.app->engineHost().memoryLock().requested);
 }
 
 TEST_CASE(
@@ -702,5 +702,5 @@ TEST_CASE(
     std::filesystem::create_directory(file);
     CHECK_FALSE(store.change([&](gui::Preferences& p) { p.preventDeepIdle = false; }));
     CHECK(store.values().preventDeepIdle);
-    CHECK(f.app->cpuIdleLatencyStatus().requested);
+    CHECK(f.app->engineHost().cpuIdleLatency().requested);
 }

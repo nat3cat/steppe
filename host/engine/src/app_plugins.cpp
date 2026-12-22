@@ -514,7 +514,7 @@ Result<std::uint32_t> EngineApp::fxLatencySamples(model::Id id, const model::FxI
     SUPPLE_TRY(restoreFx(probe, fx, view()));
     constexpr std::uint32_t kProbeBlock = 512;  // OfflineSettings' default block
     const auto rate =
-        compensated && engine_ ? engine_->config().sampleRate : head().project->sampleRate;
+        compensated && engine() ? engine()->config().sampleRate : head().project->sampleRate;
     SUPPLE_TRY(probe.activate(rate * os, 1, kProbeBlock * os));
     if (probe.paramsNormalized() && !fx.params.empty()) {
         if (!probe.startProcessing())

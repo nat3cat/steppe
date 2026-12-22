@@ -120,7 +120,7 @@ Status AudioDeviceDialog::start(bool fallback) {
             std::string said =
                 (why.known ? why.cause : "The saved choice was refused: " + error.message + ".") +
                 " Audio is running on the default device";
-            const double rate = app_.deviceReadout().sampleRate;
+            const double rate = app_.engineHost().device().sampleRate;
             if (settings_.rate > 0 && rate > 0 && rate != settings_.rate)
                 said += " at " + rateKept(rate);
             (void)refused(error, said + ". The choice is kept for when it returns.");
@@ -433,7 +433,7 @@ void AudioDeviceDialog::tick() {
 std::string AudioDeviceDialog::statusText() const {
     std::string text;
     if (app_.backend()) {
-        const engine::DeviceReadout status = app_.deviceReadout();
+        const engine::DeviceReadout status = app_.engineHost().device();
         const std::string name = status.backend == "jack"        ? "JACK"
                                  : status.backend == "portaudio" ? audioHost(running_, devices_)
                                                                  : status.backend;

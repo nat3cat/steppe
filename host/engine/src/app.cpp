@@ -11,7 +11,6 @@
 #include "app_library.h"
 #include "module_library.h"
 #include "rack_runtime.h"
-#include "runtime_protection.h"
 #include "scene_launch.h"
 #include "session_lock.h"
 #include "supple/base/files.h"
@@ -34,7 +33,6 @@ EngineApp::EngineApp(AppOptions options) : options_(std::move(options)) {
     // later, when the dispatcher does); a script that only computes runs either
     // way, and the registry's examples exercise exactly that.
     scripts_ = std::make_unique<lua::Runtime>();
-    protections_ = std::make_unique<detail::RuntimeProtection>(options_.runtimeProtectionOps);
     planMedia_ = std::make_unique<PlanMedia>(env_, media_);
 }
 
@@ -136,10 +134,10 @@ PlayrateState EngineApp::playrateState() const {
     PlayrateState state;
     state.requestedRate = head().project->playrate.rate;
     state.preservePitch = head().project->playrate.preservePitch;
-    state.effectiveRate = engine_ ? engine_->effectivePlayrate() : 1.;
+    state.effectiveRate = engine() ? engine()->effectivePlayrate() : 1.;
     state.envelope = playrateEnvelope_;
     if (state.envelope) {
-        const double seconds = engine_ ? engine_->transport().seconds : playStart_;
+        const double seconds = engine() ? engine()->transport().seconds : playStart_;
         const double pos =
             playrateTimebase_ == model::Timebase::Time ? seconds : head().timeMap->beatAt(seconds);
         state.envelopeValue = model::pointsValueAt(playratePoints_, pos, state.requestedRate);
@@ -150,8 +148,8 @@ PlayrateState EngineApp::playrateState() const {
 void EngineApp::endMasterRecording() {
     if (!recordingMasters_) return;
     recordingMasters_ = false;
-    if (!engine_) return;
-    engine_->setRecordingMasters({});
+    if (!engine()) return;
+    engine()->setRecordingMasters({});
     headChanged();
 }
 
@@ -160,7 +158,7 @@ rack::Instance* EngineApp::moduleInstance(model::Id module) const {
 }
 
 float EngineApp::moduleOutputLevel(model::Id module, std::string_view port) const {
-    if (!engine_ || !engine_->running() || !engine_->transport().playing ||
+    if (!engine() || !engine()->running() || !engine()->transport().playing ||
         !head().modules.contains(module))
         return 0.0f;
     const auto* instance = moduleInstance(module);
@@ -187,7 +185,7 @@ void EngineApp::headChanged() {
                 continue;
             // A stopped pool never collects old plans. Also retire removals
             // there, before a branch can introduce another plug-in at this ID.
-            if (!next && engine_) continue;
+            if (!next && engine()) continue;
             pool_->restart(e.id);
             const auto belongs = [&](const auto& entry) { return entry.first.first == e.id; };
             std::erase_if(outputGestures_, belongs);
@@ -200,7 +198,7 @@ void EngineApp::headChanged() {
             replaced = true;
         }
         observedFx_ = head().fx;
-        if (replaced && !engine_) pool_->prune(head());
+        if (replaced && !engine()) pool_->prune(head());
     }
     if (const model::FrozenObjects frozen(head()); !frozen.empty())
         for (const auto& e : head().fx)
@@ -212,11 +210,11 @@ void EngineApp::headChanged() {
         playratePoints_ = model::effectivePoints(head(), *playrateEnvelope_);
     }
     mainWake_.notify();
-    if (!engine_) {
+    if (!engine()) {
         pool_->pruneInactiveTakes(head());
         return;
     }
-    if (!planMedia_->ready(head(), projectDir(), engine_->config().sampleRate)) return;
+    if (!planMedia_->ready(head(), projectDir(), engine()->config().sampleRate)) return;
     // Returning to a version before the first patch/state edit means defaults,
     // rather than retaining the previous version's live plugin state.
     if (loadedHead_)
@@ -231,14 +229,14 @@ void EngineApp::headChanged() {
     // An edit that a reload since the last tick found would never play (a
     // seek's, say) is reported first: a failure of this load would take it.
     noteUnplayedEdit();
-    auto st = engine_->load(head(), projectDir());
+    auto st = engine()->load(head(), projectDir());
     if (st) loadedHead_ = history_.versions().head();
     if (!st) {
         // This failure also ends an edit deferred before it: neither played.
-        if (engine_->takeUnplayedEdit()) loadedHead_ = engine_->latestSession();
+        if (engine()->takeUnplayedEdit()) loadedHead_ = engine()->latestSession();
         emit("engine.error", json::Value(st.error().toString()));
     }
-    engine_->service();
+    engine()->service();
     noteUnplayedEdit();
 }
 
@@ -249,9 +247,9 @@ void EngineApp::noteUnplayedEdit() {
     // An edit that playrate scheduling deferred (load() returned success, so
     // loadedHead_ took it) and that then failed to compile never played: say
     // so as a failed load does, and report the version that plays.
-    auto unplayed = engine_ ? engine_->takeUnplayedEdit() : std::nullopt;
+    auto unplayed = engine() ? engine()->takeUnplayedEdit() : std::nullopt;
     if (!unplayed) return;
-    loadedHead_ = engine_->latestSession();
+    loadedHead_ = engine()->latestSession();
     emit("engine.error", json::Value("an edit deferred by playrate scheduling never played: " +
                                      unplayed->toString() + "; the engine plays version " +
                                      std::to_string(loadedHead_ ? loadedHead_->version : 0) +
@@ -300,7 +298,7 @@ Result<std::function<Status()>> EngineApp::invocationSavepoint() {
 // --- EditHistory::Client ----------------------------------------------------------------------
 
 Status EngineApp::headAllowed(const model::Session& next) const {
-    if (engine_ && engine_->recording()) return model::validateRecordingPlayrate(next);
+    if (engine() && engine()->recording()) return model::validateRecordingPlayrate(next);
     return okStatus();
 }
 
@@ -369,8 +367,8 @@ std::optional<Error> EngineApp::clipRefusal(const model::Session& s, model::Id c
     if (!c) return std::nullopt;  // the press: not a clip (an argument error)
     if (const auto* track = s.tracks.find(c->track); track && track->freeze)
         return trackFrozen(c->track, "/args/clip");
-    if (!engine_) return std::nullopt;  // launch.clip: engine.stopped
-    auto refused = engine_->launchRefusal({c->track, LaunchLogEntry::Action::Clip, clip, {}});
+    if (!engine()) return std::nullopt;  // launch.clip: engine.stopped
+    auto refused = engine()->launchRefusal({c->track, LaunchLogEntry::Action::Clip, clip, {}});
     if (refused) refused->path = "/args/clip";
     return refused;
 }
@@ -384,11 +382,11 @@ EngineApp::LaunchRefusals EngineApp::launchRefusals() const {
     const auto all = [&](const model::Session& s) {
         for (const auto& e : s.clips)
             if (auto refused = clipRefusal(s, e.id)) out.clips.emplace(e.id, std::move(*refused));
-        if (!engine_) return;  // launch.scene: engine.stopped
+        if (!engine()) return;  // launch.scene: engine.stopped
         // launch.scene's selection for every scene at once, the one the
         // per-scene answer and the press take; each request's refusal is the
         // clip's above (Engine::launchRefused does not read the scene).
-        const auto selections = sceneLaunches(s, engine_->clipsSkipped());
+        const auto selections = sceneLaunches(s, engine()->clipsSkipped());
         for (const auto& e : s.scenes) {
             const auto selection = selections.find(e.id);
             if (selection == selections.end() || selection->second.requests.empty()) {
@@ -414,8 +412,8 @@ EngineApp::LaunchRefusals EngineApp::launchRefusals() const {
 }
 
 std::uint64_t EngineApp::launchRefusalGeneration() const {
-    const RefusalInputs now{planBase_ + (engine_ ? engine_->planGeneration() : 0), head().version,
-                            projectGeneration(), engine_ != nullptr};
+    const RefusalInputs now{host_.plansPublished(), head().version, projectGeneration(),
+                            engine() != nullptr};
     if (!(now == refusalInputs_)) {
         refusalInputs_ = now;
         ++refusalGeneration_;
@@ -424,16 +422,16 @@ std::uint64_t EngineApp::launchRefusalGeneration() const {
 }
 
 std::optional<Error> EngineApp::sceneLaunchRefusal(model::Id scene) const {
-    if (!engine_) return std::nullopt;
+    if (!engine()) return std::nullopt;
     const auto refusal = [&](const model::Session& s) -> std::optional<Error> {
-        const SceneLaunch selection = sceneLaunchRequests(s, scene, engine_->clipsSkipped());
+        const SceneLaunch selection = sceneLaunchRequests(s, scene, engine()->clipsSkipped());
         if (selection.requests.empty()) {
             Error none = sceneHasNoClip(scene);
             none.path = "/args/scene";
             return none;
         }
         for (const LaunchRequest& r : selection.requests)
-            if (auto refused = engine_->launchRefusal(r)) {
+            if (auto refused = engine()->launchRefusal(r)) {
                 refused->path = "/args/scene";
                 return refused;
             }

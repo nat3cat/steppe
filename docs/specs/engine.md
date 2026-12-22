@@ -4154,6 +4154,12 @@ error}`: the engine runs, and the position stays queued.
 The backend kind, block/options, transport position and loop are restored;
 playback stays stopped. There is no global main-thread safety poll.
 
+Replacing the project (`project.new`, `project.open`, recovery) keeps the
+device and its options and starts another engine on them, stopped at 0, with
+no loop or punch range. A restart under way then comes back at 0 too. When
+that engine cannot start, the project is open and the engine stopped:
+`engine.error` and a warning of the command say why.
+
 The GUI shares one FD watcher for the app relay, local plug-in descriptors
 and ModelLoop's wake pipe. Its nearest panel/service deadline bounds SDL's
 wait; there is no service/control poll. Editor service does not duplicate

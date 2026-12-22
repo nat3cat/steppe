@@ -39,15 +39,14 @@
 #include "supple/engine/audition_player.h"
 #include "supple/engine/automation_writer.h"
 #include "supple/engine/edit_history.h"
+#include "supple/engine/engine_host.h"
 #include "supple/engine/known_hashes.h"
 #include "supple/engine/launch_captures.h"
 #include "supple/engine/midi_control.h"
 #include "supple/engine/midi_ports.h"
 #include "supple/engine/offline.h"
-#include "supple/engine/portaudio.h"
 #include "supple/engine/realtime.h"
 #include "supple/engine/render_registry.h"
-#include "supple/engine/runtime_protection.h"
 #include "supple/lua/runtime.h"
 #include "supple/model/versions.h"
 
@@ -56,150 +55,9 @@ struct RackClip;
 class PlanMedia;
 
 namespace detail {
-class RuntimeProtection;
 class SessionLock;
 struct HashRead;
 }  // namespace detail
-
-// Meter entries a full ring dropped (P5.3c): the renderer's ring and the audio
-// callback's. A drop means a strip's peak/RMS missed a block, not that audio
-// was lost.
-struct MeterDrops {
-    std::int64_t renderer = 0, callback = 0;
-};
-
-// One thread class's scheduling as engine.status reports it (ADR-0026).
-struct ThreadClass {
-    ThreadPolicy::Kind policy = ThreadPolicy::Kind::None;
-    std::int64_t priority = 0;
-};
-struct EngineScheduling {
-    ThreadClass callback, live, renderer, background;
-};
-
-// Where live bridged calls spent their time, and why cycles with them ran
-// late (ADR-0081 diagnostics): host::BridgeTiming's live calls, process-wide,
-// and the engine's overrun causes. Times in microseconds.
-struct EngineBridgeTiming {
-    // late: posted calls and waits on an earlier late block that missed.
-    std::int64_t calls = 0, late = 0, settles = 0, pastDeadline = 0, spun = 0;
-    double waitMaxUs = 0, waitMeanUs = 0, wakeMaxUs = 0, wakeMeanUs = 0;
-    double workMaxUs = 0, returnMaxUs = 0, longestCycleUs = 0;
-    std::int64_t wakesOver200us = 0, wakesOver1ms = 0;
-    std::vector<std::int64_t> bridgeCpus;
-    std::int64_t migrations = 0, classMismatches = 0;
-    std::int64_t overrunsLateWait = 0, overrunsSlowBridge = 0, overrunsNotWaiting = 0;
-};
-EngineBridgeTiming bridgeTimingStatus(const host::BridgeTiming::Calls& live,
-                                      const Engine::BridgeOverruns& overruns);
-
-// The live helpers' audio workgroup membership (ADR-0038); see WorkgroupStatus.
-struct EngineWorkgroup {
-    std::string state = "none";
-    std::int64_t joined = 0, failed = 0, osError = 0;
-    std::string message, hint;
-};
-
-// External sync (ADR-0071): how this machine is wired, not project state.
-// The GUI saves it with its preferences; sync.set changes it.
-struct SyncSettings {
-    std::string source = "off";   // off | midi_clock | mtc | ltc
-    std::string midiInput;        // midi_clock, mtc: a MIDI input port's name
-    int ltcInput = 1;             // ltc: the device input channel (1-based)
-    bool followTempo = true;      // midi_clock: chase its tempo; off: Start/Stop/Song Position only
-    double offsetMs = 0.0;        // positive: Steppe plays that much behind the master
-    std::string onLoss = "stop";  // stop | freewheel
-    int freewheelFrames = 25;     // freewheel: timecode frames before stopping (1..300)
-    bool ltcOutput = false;       // write LTC of the transport to a device output
-    int ltcOutputChannel = 3;     // its device output channel (1-based)
-    double ltcLevelDb = -18.0;    // peak level of the LTC, dBFS (-60..0)
-    bool operator==(const SyncSettings&) const = default;
-};
-// Validates every member (code sync.settings, path /<field>, with a hint).
-Status validateSyncSettings(const SyncSettings& settings);
-// JSON as sync.get returns it and preferences.json saves it. Absent members
-// keep `base`'s values.
-Result<SyncSettings> parseSyncSettings(const json::Value& value, SyncSettings base = {});
-json::Value syncSettingsJson(const SyncSettings& settings);
-
-// What sync is doing (engine.status, sync.get).
-struct SyncReport {
-    std::string source = "off";
-    std::string input;  // the MIDI port or input channel it listens to ("" when none)
-    bool present = false, running = false, locked = false;
-    std::string state = "idle";  // the chase: idle | acquiring | relocating | chasing | locked
-    double bpm = 0.0;            // midi_clock: the master's tempo
-    std::string timecode;        // mtc, ltc: the latest timecode ("" before one)
-    std::string rate;            // mtc, ltc: the frame rate heard
-    double chaseRate = 1.0;      // the live playrate the chase applies (times the saved rate)
-    double errorMs = 0.0;        // master minus heard position
-    double locateMs = 50.0;      // a locate's measured time, which starts and relocates lead by
-    bool ltcOutput = false;      // LTC is being written to its output
-    std::vector<std::string> warnings;
-};
-
-// Live counters for frequent GUI updates. Defaults while stopped.
-struct DeviceReadout {
-    bool running = false;
-    std::string backend;
-    double sampleRate = 0;
-    std::int64_t block = 0, period = 0;
-    std::int64_t deviceLatency = 0;  // frames
-    std::int64_t xruns = 0;          // the device's, plus bridgeLate
-    std::int64_t processErrors = 0;
-    std::int64_t bridgeLate = 0;  // callback cycles a bridged plug-in made late (ADR-0081)
-    std::int64_t anticipationMisses = 0;
-    bool restartNeeded = false;
-    DeadlineReport deadline;  // the callback against its deadline; zero while stopped
-};
-
-// The real-time engine as engine.status reports it.
-struct EngineStatus : DeviceReadout {
-    bool preparingAudio = false;
-    std::uint64_t preparedVersion = 0, preparationVersion = 0;
-    std::string preparationError;
-    std::int64_t planLatency = 0;  // frames
-    std::int64_t cycles = 0;
-    EngineBridgeTiming bridgeTiming;
-    std::int64_t midiDropped = 0, midiOutDropped = 0, midiLeadFrames = 0;
-    json::Value midiInputs = json::Value::array(), midiOutputs = json::Value::array();
-    std::vector<MidiInputWarning> midiOutputWarnings;
-    std::vector<std::int64_t> midiOutputLatency;
-    std::vector<MidiInputWarning> midiWarnings;
-    bool midiDevicesChanged = false;
-    std::string midiDevicesMessage;
-    bool anticipative = false;  // rendering ahead on the worker pool (ADR-0012)
-    std::int64_t liveHelpers = 0;
-    EngineScheduling scheduling;  // recorded at start; "none" while stopped
-    CpuPlacement cpuPlacement;
-    EngineWorkgroup workgroup;
-    std::vector<std::string> warnings;
-    RuntimeProtectionStatus memoryLock;
-    RuntimeProtectionStatus cpuIdleLatency;
-    ThpOptOutStatus thpOptOut;
-    // Page faults since the engine started (engine.md §2.2): on Linux the
-    // callback's and the live helpers' ("audio_threads"), elsewhere the whole
-    // process's ("process"); "none" while stopped. `major` is unset where the
-    // platform does not tell minor and major apart (Windows).
-    struct AudioPageFaults {
-        std::string scope = "none";
-        std::int64_t minor = 0;
-        std::optional<std::int64_t> major = 0;
-        std::int64_t threads = 0;  // the threads counted, for audio_threads
-        bool saturated = false;    // the platform's counter stopped at its limit
-    } audioPageFaults;
-    MeterDrops meterDrops;              // meter entries dropped by a full ring
-    std::vector<std::string> failedFx;  // bridge, reactivation or processing failures
-    // fx of a plug-in this run has disabled (plugin.override): placeholders now.
-    std::vector<std::string> disabledFx;
-    // Isolated instances whose bridge audio thread was refused its scheduling
-    // class (ADR-0026, ADR-0081).
-    std::vector<std::string> bridgeThreadsRefused;
-    std::int64_t dropped = 0, voiceDropped = 0;  // plug-in output/voice transport
-    std::int64_t modulationDeferred = 0;         // ADR-0096: events that waited for room
-    json::Value failedErrors = json::Value::array();
-    SyncReport sync;  // external sync (ADR-0071)
-};
 
 // A failed FX as fx.failed reported it, kept current while it stays failed.
 struct FxFailure {
@@ -299,16 +157,7 @@ struct MeterReading {
     float rms[2] = {0.0f, 0.0f};
 };
 
-struct EngineDeviceOptions {
-    PortAudioOptions native;
-    double rate = 0;  // zero: project rate; otherwise asked of the device or graph
-    // outputs 0: JACK opens one per physical playback port (2-64), others 2.
-    std::uint32_t inputs = 0, outputs = 0;
-    bool forceGraph = false;       // JACK on PipeWire: force the block and rate while running
-    bool hybridScheduling = true;  // allow the app preference for this device start
-};
-
-class EngineApp : public cmd::Host, private EditHistory::Client {
+class EngineApp : public cmd::Host, private EditHistory::Client, private EngineHost::Client {
   public:
     static Result<std::unique_ptr<EngineApp>> create(AppOptions options,
                                                      model::Project project = {});
@@ -472,13 +321,13 @@ class EngineApp : public cmd::Host, private EditHistory::Client {
     // Each bound modulation route's target's live offset (ADR-0096, M2;
     // Engine::modulationOffsets): empty without a running engine.
     std::map<model::Id, double> modulationOffsets() const {
-        return engine_ ? engine_->modulationOffsets() : std::map<model::Id, double>{};
+        return engine() ? engine()->modulationOffsets() : std::map<model::Id, double>{};
     }
     // What each track with clips plays as heard and what it has queued
     // (ADR-0097; Engine::launchState), for the launcher pane and the render
     // dialog: empty without a running engine. Model thread.
     std::vector<TrackLaunch> launchState() const {
-        return engine_ ? engine_->launchState() : std::vector<TrackLaunch>{};
+        return engine() ? engine()->launchState() : std::vector<TrackLaunch>{};
     }
     // What launch.clip on `clip` would refuse it for now, for the clip itself
     // (step E): track.frozen (the command's own check, engine or not), else
@@ -509,8 +358,8 @@ class EngineApp : public cmd::Host, private EditHistory::Client {
     // compares it each frame and asks again when it moves. Model thread.
     std::uint64_t launchRefusalGeneration() const;
     // Whether launch.capture is on (L4).
-    bool launchCapturing() const { return engine_ && engine_->launchCapturing(); }
-    bool launchCaptureEnding() const { return engine_ && engine_->launchCaptureEnding(); }
+    bool launchCapturing() const { return engine() && engine()->launchCapturing(); }
+    bool launchCaptureEnding() const { return engine() && engine()->launchCaptureEnding(); }
     MediaCache& media() { return media_; }
     // The plugin's semantic schema (null for plugins without the extension).
     Result<json::Value> fxSchema(const model::FxInstance& fx);
@@ -665,26 +514,20 @@ class EngineApp : public cmd::Host, private EditHistory::Client {
     void dispatcherAttached(cmd::Dispatcher* dispatcher) override { commands_ = dispatcher; }
 
     // --- real-time engine (optional) ------------------------------------------------
-    Status startEngine(Backend& backend, const BackendConfig& config);
-    Status startEngine(Backend& backend, const BackendConfig& config, const EngineOptions& options);
-    // On a backend the app owns: "jack" (the audio device, at the graph's
-    // rate) or "dummy" (no device, paced like one, at the project's rate).
+    // The engine and its device: what runs, how it starts, its settings.
+    EngineHost& engineHost() { return host_; }
+    const EngineHost& engineHost() const { return host_; }
+    Status startEngine(Backend& backend, const BackendConfig& config,
+                       const EngineOptions& options = {}) {
+        return host_.start(backend, config, options);
+    }
     Status startEngine(std::string_view backend, std::uint32_t block, bool anticipative = true,
-                       const EngineDeviceOptions& device = {});
-    // App-wide execution limit per background/live pool, including its caller.
-    // 0: Automatic; 1..64: maximum threads. Applies on the next engine start
-    // when EngineOptions::workers is -1; explicit helper counts take precedence.
-    unsigned audioThreadLimit() const { return audioThreadLimit_; }
-    Status setAudioThreadLimit(unsigned limit);
-    // Like the thread limit, this applies on the next start. Either the app
-    // preference or the per-start EngineOptions can opt out.
-    bool hybridScheduling() const { return hybridScheduling_; }
-    void setHybridScheduling(bool enabled) { hybridScheduling_ = enabled; }
-    // Saved intent; applies now if running, otherwise on successful start.
-    Status setMemoryLock(bool requested);
-    const RuntimeProtectionStatus& memoryLockStatus() const;
-    Status setPreventDeepIdle(bool requested);
-    const RuntimeProtectionStatus& cpuIdleLatencyStatus() const;
+                       const EngineDeviceOptions& device = {}) {
+        return host_.start(backend, block, anticipative, device);
+    }
+    void stopEngine() { host_.stop(); }
+    Engine* engine() const { return host_.engine(); }
+    const Backend* backend() const { return host_.backend(); }  // null while stopped
     const MidiPortPreferences& midiInputsPreferences() const { return midiInputsPreferences_; }
     const MidiPortPreferences& midiOutputsPreferences() const { return midiOutputsPreferences_; }
     Status setMidiPreferences(MidiPortPreferences inputs, MidiPortPreferences outputs,
@@ -692,14 +535,9 @@ class EngineApp : public cmd::Host, private EditHistory::Client {
     Status setMidiPort(bool output, const std::string& name, const json::Value& edits);
     json::Value midiPortsState(bool output) const;
     std::uint64_t midiPreferencesRevision() const { return midiPreferencesRevision_; }
-    void stopEngine();
-    Engine* engine() { return engine_.get(); }
     // The clip launcher's capture that launch.commit writes.
     LaunchCaptures& captures() { return captures_; }
-    const Backend* backend() const { return backend_; }  // null while stopped
     EngineStatus engineStatus();
-    // Main thread. Reads the device fields in one Backend::status() call.
-    DeviceReadout deviceReadout() const;
     bool preparingAudio() const;  // an edit waits for its media before it plays
     const std::string& preparationError() const;
     // The meters (P5.3c): one reading per strip of the newest plan, covering
@@ -927,19 +765,6 @@ class EngineApp : public cmd::Host, private EditHistory::Client {
   private:
     std::shared_ptr<const RackClip> rackClipboard_;
     model::Monitor defaultMonitor_ = model::Monitor::On;
-    unsigned audioThreadLimit_ = 0;
-    bool hybridScheduling_ = true;
-    std::unique_ptr<detail::RuntimeProtection> protections_;
-    // Page faults of the engine's deadline threads, from when each was first
-    // seen (Linux), or of the process from the engine's start.
-    struct FaultWatch {
-        std::int64_t id = 0;
-        PageFaults base, last;
-    };
-    std::vector<FaultWatch> faultWatch_;
-    std::optional<PageFaults> processFaultBase_;
-    void startFaultWatch();
-    void watchFaults();  // main thread: notes threads not yet seen
     void finalizeRecordingHash(model::Id source, model::MediaSource expected, RecordedTake take,
                                std::string hash, std::string branch, std::uint64_t generation);
     void startPlaying(int countInBars);  // engine play(), after a count-in when > 0
@@ -959,14 +784,13 @@ class EngineApp : public cmd::Host, private EditHistory::Client {
     void headChanged();         // reload the real-time engine
     void noteUnplayedEdit();    // a deferred edit failed to compile: engine.error
     void endMasterRecording();  // masters' items play everywhere again (ADR-0057)
-    // Tears the engine down (stopEngine also cancels a restart), keeping its
-    // capture: one running is ended at the heard position, `why` its cause.
-    void haltEngine(CaptureEnd why = CaptureEnd::EngineStop);
-    // The device changed under the running engine: stop it and remember to
-    // start it again (same backend kind, block and options).
-    void beginRestart(std::string reason, double seconds);
-    // Tries a pending restart now (with backoff until 30 s have passed).
-    void retryRestart();
+    // EngineHost::Client
+    std::unique_ptr<Engine> makeEngine(const EngineOptions& options) override;
+    Status engineStarted(Engine& engine) override;
+    void engineStopping(CaptureEnd why) override;
+    void engineStopped(Result<std::vector<RecordedTake>> takes) override;
+    double projectRate() const override { return view().project->sampleRate; }
+    std::optional<std::string> keptCaptureWarning() override { return captures_.keptWarning(); }
     // Writes one autosave (rotating: the newest 5 stay) and marks the head
     // saved. Errors are emitted as engine.error.
     void autosave();
@@ -1063,10 +887,7 @@ class EngineApp : public cmd::Host, private EditHistory::Client {
     std::unique_ptr<PlanMedia> planMedia_;
     AuditionPlayer audition_{env_};
     std::shared_ptr<const model::Session> loadedHead_;
-    std::unique_ptr<Engine> engine_;
-    // Plans published by every engine so far (each Engine counts from 0):
-    // raised past the engine's count when it goes.
-    std::uint64_t planBase_ = 0;
+    EngineHost host_{env_, mainWake_, *this};
     // launchRefusalGeneration(): what the refusals read when it last looked.
     struct RefusalInputs {
         std::uint64_t plans = 0, version = 0, project = 0;
@@ -1077,12 +898,6 @@ class EngineApp : public cmd::Host, private EditHistory::Client {
     // launchRefusal(clip)'s answer from `s` (the batch shares it).
     std::optional<Error> clipRefusal(const model::Session& s, model::Id clip) const;
     mutable std::uint64_t refusalGeneration_ = 0;
-    void dropEngine() {
-        planBase_ += engine_->planGeneration() + 1;
-        engine_.reset();
-    }
-    Backend* backend_ = nullptr;
-    std::unique_ptr<Backend> ownedBackend_;
     double playStart_ = 0.0;  // transport.stop returns here
     std::optional<model::Id> playrateEnvelope_;
     model::Timebase playrateTimebase_ = model::Timebase::Beats;
@@ -1173,21 +988,6 @@ class EngineApp : public cmd::Host, private EditHistory::Client {
     std::deque<cmd::LogRecord> records_;
     std::vector<std::pair<std::string, json::Value>> events_;
     std::uint64_t fixedClock_ = 0;
-
-    // The engine's start recipe, kept to restart it after a device change.
-    EngineDeviceOptions engineDevice_;
-    std::string engineKind_;  // "jack"/"dummy" when the app owns the backend
-    std::uint32_t engineBlock_ = 0;
-    bool engineAnticipative_ = true;
-    Backend* restartBackend_ = nullptr;  // a caller-supplied backend (not owned)
-    BackendConfig restartConfig_{};
-    EngineOptions restartOptions_{};
-    bool restarting_ = false;
-    std::string restartReason_, restartError_;
-    double restartSeconds_ = 0.0;       // the transport position to restore
-    std::uint64_t restartUntil_ = 0;    // give up (engine.error) at this clock
-    std::uint64_t restartRetryAt_ = 0;  // the next attempt
-    std::uint64_t restartBackoff_ = 0;  // ms, doubling to 4 s
 
     // Autosave: the branch heads last written and when.
     bool autosaveMarked_ = false;

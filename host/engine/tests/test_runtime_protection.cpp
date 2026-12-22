@@ -283,7 +283,7 @@ TEST_CASE(
         options.pluginPath = {FIXTURE_CLAP_PATH};
         options.runtimeProtectionOps = fake.ops;
         auto app = createApp(options, model::Project::linear());
-        REQUIRE(app->setMemoryLock(true));
+        REQUIRE(app->engineHost().setMemoryLock(true));
         CHECK(app->engineStatus().memoryLock.requested);
         CHECK_FALSE(app->engineStatus().memoryLock.active);
         CHECK(fake.locks == 0);
@@ -482,7 +482,7 @@ TEST_CASE("CPU latency follows EngineApp startup, project replacement, stop and 
     DummyBackend backend({.mode = DummyBackend::Mode::Manual});
     {
         auto app = latencyApp(root, fake);
-        REQUIRE(app->setPreventDeepIdle(true));
+        REQUIRE(app->engineHost().setPreventDeepIdle(true));
         CHECK(app->engineStatus().cpuIdleLatency.requested);
         CHECK_FALSE(app->startEngine(backend, {.blockSize = 0}));
         CHECK(fake.opens == 0);
@@ -520,7 +520,7 @@ TEST_CASE("CPU latency releases on device recovery and failed initial load") {
     JackBackend backend({.library = FakeJack::kPath});
     auto app = latencyApp(root, fake);
     app->setFixedClock(1'000'000);
-    REQUIRE(app->setPreventDeepIdle(true));
+    REQUIRE(app->engineHost().setPreventDeepIdle(true));
     REQUIRE(app->startEngine(backend, {}, {.anticipative = false, .workers = 0}));
     jack.setRate(44100);
     app->tick();
@@ -564,8 +564,8 @@ TEST_CASE("engine status serializes both optional protection failures without lo
     };
     DummyBackend backend({.mode = DummyBackend::Mode::Manual});
     auto app = latencyApp(root, fake);
-    REQUIRE(app->setMemoryLock(true));
-    REQUIRE(app->setPreventDeepIdle(true));
+    REQUIRE(app->engineHost().setMemoryLock(true));
+    REQUIRE(app->engineHost().setPreventDeepIdle(true));
     REQUIRE(app->startEngine(backend, {}, {.anticipative = false, .workers = 0}));
     EngineRegistry registry;
     cmd::Dispatcher bus(registry, *app);

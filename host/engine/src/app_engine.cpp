@@ -5,7 +5,6 @@
 #include "app_internal.h"
 #include "launch_commit.h"
 #include "rack_runtime.h"
-#include "runtime_protection.h"
 #include "supple/engine/app.h"
 #include "supple/engine/dummy_backend.h"
 #include "supple/model/numeric.h"
@@ -26,8 +25,6 @@
 #include "meters.h"
 #include "recording.h"
 #include "supple/audio/audio_file.h"
-#include "supple/engine/jack.h"
-#include "supple/product.h"
 
 namespace supple::engine {
 
@@ -53,230 +50,72 @@ Result<RecordedPunch> punchFrames(const TransportRange& punch, double rate) {
 }
 }  // namespace
 Status EngineApp::setPunch(const TransportRange& punch) {
-    if (engine_ && engine_->recording()) {
-        auto frames = punchFrames(punch, engine_->config().sampleRate);
+    if (engine() && engine()->recording()) {
+        auto frames = punchFrames(punch, engine()->config().sampleRate);
         if (!frames) return std::move(frames).error();
-        SUPPLE_TRY(engine_->setRecordingPunch(*frames));
+        SUPPLE_TRY(engine()->setRecordingPunch(*frames));
     }
     punch_ = punch;
     return okStatus();
 }
 
-Status EngineApp::setAudioThreadLimit(unsigned limit) {
-    if (limit > 64)
-        return Error("engine.audio_threads", "audio processing thread limit is out of range",
-                     "/audio_threads", "use 0 for Automatic or an integer from 1 to 64");
-    audioThreadLimit_ = limit;
-    return {};
+// --- EngineHost::Client -----------------------------------------------------------------------
+
+std::unique_ptr<Engine> EngineApp::makeEngine(const EngineOptions& options) {
+    auto engine = std::make_unique<Engine>(*pool_, media_, options);
+    engine->setMidiPreferences(midiInputsPreferences_, midiOutputsPreferences_);
+    return engine;
 }
 
-Status EngineApp::setMemoryLock(bool requested) {
-    return protections_->setMemoryLock(requested, engine_ && backend_);
-}
-
-const RuntimeProtectionStatus& EngineApp::memoryLockStatus() const {
-    return protections_->memoryLock();
-}
-
-Status EngineApp::setPreventDeepIdle(bool requested) {
-    return protections_->setPreventDeepIdle(requested, engine_ && backend_);
-}
-
-const RuntimeProtectionStatus& EngineApp::cpuIdleLatencyStatus() const {
-    return protections_->cpuIdleLatency();
-}
-
-Status EngineApp::startEngine(Backend& backend, const BackendConfig& config) {
-    return startEngine(backend, config, EngineOptions{});
-}
-
-Status EngineApp::startEngine(Backend& backend, const BackendConfig& config,
-                              const EngineOptions& options) {
-    if (engine_)
-        return Error("engine.running", "the engine is already running", {},
-                     "use engine.stop before changing the backend or starting another engine");
-    auto effective = options;
-    if (effective.workers < 0 && audioThreadLimit_ > 0)
-        effective.workers = static_cast<int>(audioThreadLimit_ - 1);
-    effective.hybridScheduling = effective.hybridScheduling && hybridScheduling_;
-    engine_ = std::make_unique<Engine>(*pool_, media_, effective);
-    engine_->setMainThreadWake(mainWake_);
-    backend.setMainThreadWake(&mainWake_);
-    engine_->setMidiPreferences(midiInputsPreferences_, midiOutputsPreferences_);
-    auto st = engine_->start(backend, config);
-    if (!st) {
-        dropEngine();
-        backend.setMainThreadWake(nullptr);
-        return st;
-    }
+Status EngineApp::engineStarted(Engine& engine) {
+    // The project's times in the device's frames.
     model::Session atRate = head();
     auto project = *atRate.project;
-    project.sampleRate = engine_->config().sampleRate;
+    project.sampleRate = engine.config().sampleRate;
     atRate.project = std::make_shared<const model::Project>(std::move(project));
-    auto numeric = model::validateNumeric(atRate);
-    if (numeric)
-        for (const auto& range : {loop_, punch_})
-            if (range.end > range.start) {
-                numeric = model::checkedSeconds(atRate, range.end, "/end_seconds");
-                if (!numeric) break;
-            }
-    if (!numeric) {
-        engine_->stop();
-        dropEngine();
-        backend.setMainThreadWake(nullptr);
-        return numeric.error();
-    }
-    automation_.engineStarted(*engine_);
-    captures_.engineStarted(*engine_);
-    audition_.engineStarted(*engine_);
-    backend_ = &backend;
-    restartBackend_ = &backend;  // a caller-supplied backend: reuse it
-    restartConfig_ = engine_->config();
-    restartOptions_ = options;  // preserve Automatic for a later device/project restart
-    restarting_ = false;
+    SUPPLE_TRY(model::validateNumeric(atRate));
+    for (const auto& range : {loop_, punch_})
+        if (range.end > range.start)
+            SUPPLE_TRY(model::checkedSeconds(atRate, range.end, "/end_seconds"));
+    automation_.engineStarted(engine);
+    captures_.engineStarted(engine);
+    audition_.engineStarted(engine);
     playStart_ = 0.0;
     if (loop_.enabled || loop_.end > loop_.start)
-        engine_->setLoop(loop_.start, loop_.end, loop_.enabled);
-    engine_->setMetronome(metronome_.enabled, metronome_.volumeDb);
+        engine.setLoop(loop_.start, loop_.end, loop_.enabled);
+    engine.setMetronome(metronome_.enabled, metronome_.volumeDb);
     applySync();  // before the first plan: a sync plan from the start (ADR-0071)
-    auto loaded = engine_->load(head(), projectDir());
-    if (!loaded) {
-        haltEngine();
-        return loaded;
-    }
+    SUPPLE_TRY(engine.load(head(), projectDir()));
     loadedHead_ = versions().head();
-    protections_->start();
-    startFaultWatch();
-    return {};
+    return okStatus();
 }
 
-void EngineApp::startFaultWatch() {
-    faultWatch_.clear();
-    processFaultBase_ = processPageFaults();
-    watchFaults();
-}
-
-void EngineApp::watchFaults() {
-    if (!engine_ || !processFaultBase_) return;
-    for (const auto thread : engine_->deadlineThreads()) {
-        const std::int64_t id = kernelThreadId(thread);
-        if (id == 0 || std::any_of(faultWatch_.begin(), faultWatch_.end(),
-                                   [&](const FaultWatch& w) { return w.id == id; }))
-            continue;
-        if (const auto now = threadPageFaults(id)) faultWatch_.push_back({id, *now, *now});
-    }
-}
-
-Status EngineApp::startEngine(std::string_view backend, std::uint32_t block, bool anticipative,
-                              const EngineDeviceOptions& device) {
-    if (engine_)
-        return Error("engine.running", "the engine is already running", {},
-                     "engine.stop first to change the backend or block size");
-    BackendConfig config;
-    config.sampleRate = device.rate > 0 ? device.rate : view().project->sampleRate;
-    config.blockSize = block;
-    config.inputs = 2;          // at least the device's first stereo pair, for recording
-    config.midiOutputs = true;  // device output API (ADR-0069); routing is separate
-    config.midiInputs = true;   // its MIDI inputs, for MIDI tracks (ADR-0016)
-    if (backend == "jack") {
-#if defined(__linux__)
-        JackOptions o;
-        o.clientName = std::string(product::kSlug);
-        o.library = options_.jackLibrary;
-        o.requestRate = device.rate;  // an explicit rate is asked of the graph
-        o.forceGraph = device.forceGraph;
-        // One input per physical capture port (at least the first pair, at
-        // most 32), so any device input can feed a track.
-        if (auto names = JackBackend::captureNames(o); names && !names->empty())
-            config.inputs =
-                static_cast<std::uint32_t>(std::clamp<std::size_t>(names->size(), 2, 32));
-        // One output per physical playback port (2 to 64): any master can
-        // play to any of them (ADR-0056).
-        if (device.outputs > 0)
-            config.outputs = device.outputs;
-        else if (auto names = JackBackend::playbackNames(o); names && !names->empty())
-            config.outputs =
-                static_cast<std::uint32_t>(std::clamp<std::size_t>(names->size(), 2, 64));
-        ownedBackend_ = std::make_unique<JackBackend>(o);
-#else
-        return Error("backend.unsupported", "the JACK backend is unavailable on this platform",
-                     "/backend", "select portaudio for a native device, or dummy without a device");
-#endif
-    } else if (backend == "portaudio") {
-        config.inputs = device.inputs;
-        config.outputs = device.outputs > 0 ? device.outputs : 2;
-        PortAudioOptions native = device.native;
-        native.changeDeviceRate = device.rate > 0;  // an explicit rate is asked of the device
-        ownedBackend_ = std::make_unique<PortAudioBackend>(native);
-    } else if (backend == "dummy") {
-        config.outputs = device.outputs > 0 ? device.outputs : 2;
-        ownedBackend_ = std::make_unique<DummyBackend>(
-            DummyBackend::Options{.mode = DummyBackend::Mode::Thread,
-                                  .paced = true,
-                                  .midiOutputPorts = options_.dummyMidiOutputs,
-                                  .midiPorts = options_.dummyMidiInputs});
-    } else {
-        return Error("engine.backend", "unknown backend " + std::string(backend), {},
-                     "select jack, portaudio or dummy");
-    }
-    auto st = startEngine(
-        *ownedBackend_, config,
-        EngineOptions{.anticipative = anticipative, .hybridScheduling = device.hybridScheduling});
-    if (!st) {
-        haltEngine();  // e.g. the project's rate is not the device's
-        return st;
-    }
-    // The app owns this backend: a restart recreates it (the instance may be
-    // dead with the device).
-    engineDevice_ = device;
-    engineKind_ = std::string(backend);
-    engineBlock_ = block;
-    engineAnticipative_ = anticipative;
-    restartBackend_ = nullptr;
-    return st;
-}
-
-void EngineApp::haltEngine(CaptureEnd why) {
-    // While the engine's clock still reads.
+void EngineApp::engineStopping(CaptureEnd why) {
     captures_.engineStopping(why);
     automation_.engineStopping();
     audition_.engineStopping();
     planMedia_->reset();
-    if (engine_) {
-        engine_->stop();
-        auto takes = engine_->stopRecording();
-        engine_->service();
-        dropEngine();
-        recordingFiles_.clear();
-        recordingMasters_ = false;  // the engine that held them is gone
-        if (takes) {
-            if (auto committed = commitTakes(*takes); !committed) {
-                const auto& error = committed.error();
-                auto event = json::Value::object({{"code", error.code},
-                                                  {"message", error.message},
-                                                  {"path", error.path},
-                                                  {"hint", error.hint}});
-                emit("record.error", std::move(event));
-            }
+}
+
+void EngineApp::engineStopped(Result<std::vector<RecordedTake>> takes) {
+    recordingFiles_.clear();
+    recordingMasters_ = false;  // the engine that held them is gone
+    if (takes) {
+        if (auto committed = commitTakes(*takes); !committed) {
+            const auto& error = committed.error();
+            emit("record.error", json::Value::object({{"code", error.code},
+                                                      {"message", error.message},
+                                                      {"path", error.path},
+                                                      {"hint", error.hint}}));
         }
-        pool_->prune(head());  // nothing processes now: replaced instances can go
     }
-    protections_->stop();
-    processFaultBase_.reset();
-    faultWatch_.clear();
-    if (backend_) backend_->setMainThreadWake(nullptr);
-    backend_ = nullptr;
-    ownedBackend_.reset();
+    pool_->prune(head());  // nothing processes now: replaced instances can go
     outputGestures_.clear();
     pendingOutputs_.clear();
     outputGeneration_ = outputPatches_ = outputEpoch_ = 0;
     outputDrops_ = voiceDrops_ = consumerDrops_ = 0;
-    outputOverflow_ = false;
-}
-
-void EngineApp::stopEngine() {
-    restarting_ = false;  // an explicit stop cancels a pending restart
-    haltEngine();
+    outputOverflow_ = overflowAll_ = false;
+    overflowFx_.clear();
 }
 
 // --- main-thread service ------------------------------------------------------------
@@ -308,68 +147,35 @@ void EngineApp::tick() {
         scripts_->clear();
         clearScripts_ = false;
     }
-    if (engine_) {
-        // One device status a tick: the engine's period and latencies, then
-        // the restart check below (unless a controller replaced the engine).
-        const Engine* const serviced = engine_.get();
-        const Backend* const polled = backend_;
-        const std::optional<BackendStatus> device =
-            backend_ ? std::optional<BackendStatus>(backend_->status()) : std::nullopt;
-        engine_->service(device ? &*device : nullptr);
+    host_.service();
+    const auto stateDirty = [this](Id fx) {
+        if (std::find(pendingDirtyStates_.begin(), pendingDirtyStates_.end(), fx) ==
+            pendingDirtyStates_.end())
+            pendingDirtyStates_.push_back(fx);
+    };
+    if (engine()) {
         noteUnplayedEdit();
-        watchFaults();  // a callback thread seen for the first time
-        // ADR-0086: the idle-latency request is held while a bridged plug-in
-        // plays live (acts on a change only).
-        (void)protections_->setBridgedLive(backend_ && engine_->bridgedLive(), backend_ != nullptr);
-        for (const auto& error : engine_->takeRecordingErrors()) emitRecordingError(error);
+        for (const auto& error : engine()->takeRecordingErrors()) emitRecordingError(error);
         serviceSync();  // what the sync master did, to the transport (ADR-0071)
         if (!history_.open() && automation_.updateHolds()) headChanged();  // a touch hold ended
-        consumePluginOutputs();
-        pollControl();
-        // Controller actions may stop or replace the engine on this thread.
-        auto dirty = engine_ ? engine_->takeDirtyStates() : std::vector<model::Id>{};
-        for (const auto id : dirty)
-            if (std::find(pendingDirtyStates_.begin(), pendingDirtyStates_.end(), id) ==
-                pendingDirtyStates_.end())
-                pendingDirtyStates_.push_back(id);
-        if (!history_.open()) captureFxStates(std::exchange(pendingDirtyStates_, {}));
-        // Failures reach subscribers without a client asking.
-        checkFailures();
-        if (backend_ && engine_) {
-            const BackendStatus b = device && engine_.get() == serviced && backend_ == polled
-                                        ? *device
-                                        : backend_->status();
-            if (b.restartNeeded)
-                beginRestart(b.restartReason.empty() ? std::string("the device changed")
-                                                     : std::string(b.restartReason),
-                             engine_->transport().seconds);
-        }
-    } else if (restarting_) {
-        retryRestart();
+    } else {
+        for (const auto& fx : head().fx)
+            if (pool_->service(fx.id).stateDirty) stateDirty(fx.id);
     }
-    // Probe instances also own callback, FD and timer subscriptions. Their
-    // idle outputs describe the probe only and never edit an arbitrary FX.
+    consumePluginOutputs();
+    pollControl();  // a control's action may stop or replace the engine
+    if (engine())
+        for (const Id fx : engine()->takeDirtyStates()) stateDirty(fx);
+    // Probes too own callback, FD and timer subscriptions. Their idle outputs describe the probe
+    // only and never edit an FX.
     for (const auto& [id, instance] : scratch_) {
         instance->serviceMainThread();
         instance->takeNotifications();
         instance->takeIdleOutputs();
     }
-    if (!engine_) {
-        for (const auto& fx : head().fx) {
-            auto notes = pool_->service(fx.id);
-            if (notes.stateDirty &&
-                std::find(pendingDirtyStates_.begin(), pendingDirtyStates_.end(), fx.id) ==
-                    pendingDirtyStates_.end())
-                pendingDirtyStates_.push_back(fx.id);
-        }
-        consumePluginOutputs();
-        pollControl();
-        checkFailures();
-    }
-    if (!history_.open()) {
-        auto dirty = std::exchange(pendingDirtyStates_, {});
-        captureFxStates(dirty);
-    }
+    checkFailures();  // reaches subscribers without a client asking
+    host_.followDevice();
+    if (!history_.open()) captureFxStates(std::exchange(pendingDirtyStates_, {}));
     maybeAutosave();
     if (commands_) commands_->flushJobEvents();
     // What the tick emitted (fx.failed, engine.restarting, …) reaches scripts
@@ -432,7 +238,7 @@ std::optional<std::uint64_t> EngineApp::nextServiceDelayMs() const {
     };
     if (!autosaveDir().empty() && versions().heads() != autosaveHeads_)
         at(autosaveMs_ + kAutosaveIntervalMs);
-    if (restarting_) at(std::min(restartRetryAt_, restartUntil_));
+    if (const auto retry = host_.nextRetry()) at(*retry);
     if (!history_.open())
         for (const auto& [key, commit] : learnCommits_) at(commit.lastMs + 300);
     if (!history_.open())
@@ -465,82 +271,6 @@ void EngineApp::maybeAutosave() {
     autosave();
 }
 
-void EngineApp::beginRestart(std::string reason, double seconds) {
-    restartReason_ = std::move(reason);
-    restartError_.clear();
-    restartSeconds_ = seconds;
-    restartBackoff_ = 0;
-    restartUntil_ = serviceClockMs() + kRestartGiveUpMs;
-    restartRetryAt_ = serviceClockMs();
-    // Playback stays stopped; the position and the loop are restored. The
-    // capture is kept; the event names it when it is uncommitted.
-    haltEngine(CaptureEnd::Device);
-    restarting_ = true;
-    auto ev = json::Value::object({{"reason", restartReason_}});
-    if (const auto warning = captures_.keptWarning()) {
-        ev["warnings"] = json::Value::array();
-        ev["warnings"].push_back(*warning);
-    }
-    emit("engine.restarting", std::move(ev));
-}
-
-void EngineApp::retryRestart() {
-    const std::uint64_t now = serviceClockMs();
-    if (now >= restartUntil_) {
-        restarting_ = false;
-        auto ev = json::Value::object(
-            {{"reason", restartReason_},
-             {"error", restartError_.empty() ? "device restart deadline expired" : restartError_}});
-        if (const auto warning = captures_.keptWarning()) {
-            ev["warnings"] = json::Value::array();
-            ev["warnings"].push_back(*warning);
-        }
-        emit("engine.error", std::move(ev));
-        return;
-    }
-    if (now < restartRetryAt_) return;
-    Status st = okStatus();
-    if (!engineKind_.empty())
-        st = startEngine(engineKind_, engineBlock_, engineAnticipative_, engineDevice_);
-    else if (restartBackend_)
-        st = startEngine(*restartBackend_, restartConfig_, restartOptions_);
-    else
-        st = Error("engine.restart", "there is no backend to restart", {},
-                   "start a backend with engine.start before requesting a restart");
-    if (st) {
-        restarting_ = false;
-        if (engine_) {
-            engine_->seek(restartSeconds_);  // the transport position is restored
-            // ... before the tick returns, or the restart says it was not
-            // yet: the engine runs, and the position is still queued.
-            if (auto placed = engine_->awaitTransport(); !placed) {
-                auto ev = json::Value::object({{"reason", restartReason_}, {"restarted", true}});
-                ev["error"] =
-                    "the engine restarted, but the device has not yet taken the "
-                    "restored position; it stays queued";
-                emit("engine.error", std::move(ev));
-            }
-        }
-        return;
-    }
-    restartError_ = st.error().toString();
-    const auto finishedAt = serviceClockMs();
-    if (finishedAt >= restartUntil_) {
-        restarting_ = false;
-        auto ev = json::Value::object({{"reason", restartReason_}, {"error", restartError_}});
-        // The same warning as the give-up above (review round 168 F3).
-        if (const auto warning = captures_.keptWarning()) {
-            ev["warnings"] = json::Value::array();
-            ev["warnings"].push_back(*warning);
-        }
-        emit("engine.error", std::move(ev));
-        return;
-    }
-    restartBackoff_ =
-        restartBackoff_ == 0 ? 250 : std::min<std::uint64_t>(restartBackoff_ * 2, 4000);
-    restartRetryAt_ = finishedAt + restartBackoff_;
-}
-
 Status EngineApp::setPluginIsolation(model::Isolation isolation) {
     if (isolation == model::Isolation::Inherit)
         return Error("preferences.plugin_isolation", "inherit is not a default isolation",
@@ -567,114 +297,16 @@ void EngineApp::restartPlayers(std::span<const model::Id> effects) {
     headChanged();  // a running engine gets all the new instances in one plan
 }
 
-EngineBridgeTiming bridgeTimingStatus(const host::BridgeTiming::Calls& live,
-                                      const Engine::BridgeOverruns& overruns) {
-    EngineBridgeTiming t;
-    const double calls =
-        live.calls + live.settles ? static_cast<double>(live.calls + live.settles) : 1.0;
-    const double answered =
-        live.calls > live.late ? static_cast<double>(live.calls - live.late) : 1.0;
-    t.calls = static_cast<std::int64_t>(live.calls);
-    t.late = static_cast<std::int64_t>(live.late + live.lateSettles);
-    t.settles = static_cast<std::int64_t>(live.settles);
-    t.pastDeadline = static_cast<std::int64_t>(live.pastDeadline);
-    t.spun = static_cast<std::int64_t>(live.spun);
-    t.waitMaxUs = static_cast<double>(live.waitMaxNs) / 1000.0;
-    t.waitMeanUs = static_cast<double>(live.waitSumNs) / calls / 1000.0;
-    t.wakeMaxUs = static_cast<double>(live.wakeMaxNs) / 1000.0;
-    t.wakeMeanUs = static_cast<double>(live.wakeSumNs) / answered / 1000.0;
-    t.workMaxUs = static_cast<double>(live.workMaxNs) / 1000.0;
-    t.returnMaxUs = static_cast<double>(live.returnMaxNs) / 1000.0;
-    t.longestCycleUs = static_cast<double>(overruns.longestCycleNs) / 1000.0;
-    t.wakesOver200us = static_cast<std::int64_t>(live.wakesOver200us);
-    t.wakesOver1ms = static_cast<std::int64_t>(live.wakesOver1ms);
-    for (int c = 0; c < 64; ++c)
-        if (live.bridgeCpus >> c & 1) t.bridgeCpus.push_back(c);
-    t.migrations = live.migrations;
-    t.classMismatches = static_cast<std::int64_t>(live.classMismatches);
-    t.overrunsLateWait = static_cast<std::int64_t>(overruns.lateWait);
-    t.overrunsSlowBridge = static_cast<std::int64_t>(overruns.slowBridge);
-    t.overrunsNotWaiting = static_cast<std::int64_t>(overruns.notWaiting);
-    return t;
-}
-
-namespace {
-// The device's fields, from one status read (engineStatus, deviceReadout).
-DeviceReadout readDevice(const Engine& engine, const Backend& backend, const BackendStatus& b) {
-    DeviceReadout r;
-    r.running = true;
-    r.backend = backend.name();
-    r.sampleRate = engine.config().sampleRate;
-    r.block = engine.config().blockSize;
-    r.period = b.period;
-    r.deviceLatency = b.outputLatency;
-    // A cycle a bridged plug-in made late is an xrun too (ADR-0081).
-    r.bridgeLate = static_cast<std::int64_t>(engine.bridgeLateCycles());
-    r.xruns = static_cast<std::int64_t>(b.xruns) + r.bridgeLate;
-    r.processErrors = static_cast<std::int64_t>(engine.processErrors());
-    r.anticipationMisses = static_cast<std::int64_t>(engine.anticipationMisses());
-    r.restartNeeded = b.restartNeeded;
-    r.deadline = engine.deadlines();
-    return r;
-}
-}  // namespace
-
-DeviceReadout EngineApp::deviceReadout() const {
-    if (!engine_ || !backend_) return {};
-    return readDevice(*engine_, *backend_, backend_->status());
-}
-
 EngineStatus EngineApp::engineStatus() {
     EngineStatus st;
     checkFailures(&st);
+    host_.report(st);
     st.midiInputs = midiPortsState(false);
     st.midiOutputs = midiPortsState(true);
-    st.midiLeadFrames = engine_ ? engine_->midiLeadFrames() : 0;
     st.preparingAudio = planMedia_->preparing();
     st.preparationVersion = st.preparingAudio ? head().version : 0;
     st.preparedVersion = loadedHead_ ? loadedHead_->version : 0;
     st.preparationError = planMedia_->error();
-    st.memoryLock = protections_->memoryLock();
-    st.cpuIdleLatency = protections_->cpuIdleLatency();
-    st.thpOptOut = protections_->thpOptOut();
-    if (processFaultBase_) {
-        watchFaults();
-        auto& faults = st.audioPageFaults;
-#if defined(__linux__)
-        faults.scope = "audio_threads";
-        for (FaultWatch& w : faultWatch_) {
-            // Gone keeps its last count; an id reused by a later thread, whose
-            // count starts again, is not taken for it.
-            if (const auto now = threadPageFaults(w.id); now && now->minor >= w.last.minor)
-                w.last = *now;
-            faults.minor += w.last.minor - w.base.minor;
-            *faults.major += w.last.major - w.base.major;
-        }
-        faults.threads = static_cast<std::int64_t>(faultWatch_.size());
-#else
-        faults.scope = "process";
-        const PageFaults now = processPageFaults();
-        faults.minor = now.minor - processFaultBase_->minor;
-        if (now.saturated || processFaultBase_->saturated) {
-            // A counter stopped at its limit: no delta is a count (round 23).
-            faults.saturated = true;
-            faults.minor = 0;
-            faults.major.reset();
-        } else if (now.major < 0)
-            faults.major.reset();
-        else
-            faults.major = now.major - processFaultBase_->major;
-#endif
-    }
-    if (st.thpOptOut.error)
-        st.warnings.push_back(st.thpOptOut.error->message + "; " + st.thpOptOut.error->hint);
-    // An automatic hold that failed is no warning: audio plays without it, and
-    // on many systems only root may make the request (ADR-0086).
-    if (st.cpuIdleLatency.error && st.cpuIdleLatency.requested)
-        st.warnings.push_back(st.cpuIdleLatency.error->message + "; " +
-                              st.cpuIdleLatency.error->hint);
-    if (st.memoryLock.error)
-        st.warnings.push_back(st.memoryLock.error->message + "; " + st.memoryLock.error->hint);
     for (const auto& entry : head().fx)
         if (loadModeOf(entry.value->plugin) == LoadMode::Disable)
             st.disabledFx.push_back(entry.id.str());
@@ -684,71 +316,34 @@ EngineStatus EngineApp::engineStatus() {
                               ") runs in process: no plug-in bridge was found for the plug-in "
                               "isolation preference; reinstall, or choose In the app");
     }
-    st.dropped = static_cast<std::int64_t>(outputDrops_ + consumerDrops_);
-    st.voiceDropped = static_cast<std::int64_t>(voiceDrops_);
-    if (engine_) st.modulationDeferred = static_cast<std::int64_t>(engine_->modulationDeferred());
     for (const model::Id& id : pool_->bridgeThreadsRefused())
         st.bridgeThreadsRefused.push_back(id.str());
+    st.dropped = static_cast<std::int64_t>(outputDrops_ + consumerDrops_);
+    st.voiceDropped = static_cast<std::int64_t>(voiceDrops_);
     st.sync = syncReport();
-    if (!engine_ || !backend_) return st;
-    const BackendStatus b = backend_->status();
-    static_cast<DeviceReadout&>(st) = readDevice(*engine_, *backend_, b);
-    st.planLatency = engine_->outputLatency();
-    st.bridgeTiming = bridgeTimingStatus(host::bridgeTiming().live, engine_->bridgeOverruns());
-    st.midiDropped = static_cast<std::int64_t>(backend_->midiDropped());
-    st.midiWarnings = backend_->midiWarnings();
-    st.midiOutDropped = static_cast<std::int64_t>(backend_->midiOutDropped());
-    st.midiOutputWarnings = backend_->midiOutputWarnings();
-    st.midiOutputLatency = backend_->midiOutputLatency();
-    for (const auto& warning : st.midiOutputWarnings)
-        st.warnings.push_back(warning.device + ": " + warning.message + " (" +
-                              std::to_string(warning.osError) + "); " + warning.hint);
-    for (const auto& warning : st.midiWarnings)
-        st.warnings.push_back(warning.device + ": " + warning.message + " (" +
-                              std::to_string(warning.osError) + "); " + warning.hint);
-    st.cycles = static_cast<std::int64_t>(engine_->cycles());
-    st.midiDevicesChanged = b.midiDevicesChanged;
-    if (st.midiDevicesChanged)
-        st.midiDevicesMessage = "MIDI devices changed; restart the engine to pick up the new set";
-    st.anticipative = engine_->options().anticipative;
-    st.liveHelpers = engine_->liveHelpers();
-    const auto threadClass = [](ThreadPolicy p) { return ThreadClass{p.kind, p.priority}; };
-    const Engine::Scheduling& sched = engine_->scheduling();
-    st.scheduling = {threadClass(sched.callback), threadClass(sched.live),
-                     threadClass(sched.renderer), threadClass(sched.background)};
-    st.cpuPlacement = sched.placement;
-    const WorkgroupStatus group = backend_->workgroup();
-    st.workgroup = {group.state,   group.joined,  group.failed,
-                    group.osError, group.message, group.hint};
-    const auto warnings = engine_->warnings();
-    st.warnings.insert(st.warnings.end(), warnings.begin(), warnings.end());
-    if (const std::shared_ptr<MeterBank> bank = engine_->meterBank()) {
-        st.meterDrops.renderer = static_cast<std::int64_t>(bank->droppedRenderer());
-        st.meterDrops.callback = static_cast<std::int64_t>(bank->droppedCallback());
-    }
     return st;
 }
 
 std::vector<MeterReading> EngineApp::meters() {
-    if (!engine_) return {};
-    const std::shared_ptr<MeterBank> bank = engine_->meterBank();
+    if (!engine()) return {};
+    const std::shared_ptr<MeterBank> bank = engine()->meterBank();
     if (!bank) return {};
-    const Engine::MeterClock clock = engine_->meterClock();
+    const Engine::MeterClock clock = engine()->meterClock();
     return bank->read(clock.epoch, clock.heardStream);
 }
 
 std::uint64_t EngineApp::meterActivitySequence() const {
-    const auto bank = engine_ ? engine_->meterBank() : nullptr;
+    const auto bank = engine() ? engine()->meterBank() : nullptr;
     return bank ? bank->activitySequence() : 0;
 }
 
 void EngineApp::armMeterActivity(std::uint64_t observed, float minimumPeak) {
-    if (engine_)
-        if (const auto bank = engine_->meterBank()) bank->armActivity(observed, minimumPeak);
+    if (engine())
+        if (const auto bank = engine()->meterBank()) bank->armActivity(observed, minimumPeak);
 }
 
 Result<TransportInfo> EngineApp::transport(std::string_view action, std::optional<double> seconds) {
-    if (!engine_)
+    if (!engine())
         return Error("engine.stopped", "the real-time engine is not running", {},
                      "engine.start first");
     std::optional<std::vector<RecordedInfo>> recorded;
@@ -812,7 +407,7 @@ Result<TransportInfo> EngineApp::transport(std::string_view action, std::optiona
                 RecordTarget t;
                 t.track = e.id;
                 t.midi = RecordTarget::Midi{
-                    midi ? midiPortMask(engine_->midiPorts(), *midi->from.midiDevice) : 0,
+                    midi ? midiPortMask(engine()->midiPorts(), *midi->from.midiDevice) : 0,
                     midi && midi->midi ? midi->midi->fromChannel : 0,
                     midi && midi->midi ? midi->midi->toChannel : 0, routed};
                 t.file = freeName(".midi.jsonl");
@@ -829,7 +424,7 @@ Result<TransportInfo> EngineApp::transport(std::string_view action, std::optiona
             t.file = freeName(".wav");
             targets.push_back(std::move(t));
         }
-        auto recordPunch = punchFrames(punch_, engine_->config().sampleRate);
+        auto recordPunch = punchFrames(punch_, engine()->config().sampleRate);
         if (!recordPunch) return std::move(recordPunch).error();
         std::vector<fs::path> files;  // WAVs and MIDI journals: not leftovers while recording
         for (const RecordTarget& t : targets)
@@ -840,41 +435,41 @@ Result<TransportInfo> EngineApp::transport(std::string_view action, std::optiona
         for (const RecordTarget& t : targets)
             if (t.output) masters.push_back({t.track, !punch_.enabled, punch_.start, punch_.end});
         if (!masters.empty()) {
-            engine_->setRecordingMasters(std::move(masters));
+            engine()->setRecordingMasters(std::move(masters));
             recordingMasters_ = true;
             headChanged();
         }
-        if (auto started = engine_->startRecording(std::move(targets), *recordPunch); !started) {
+        if (auto started = engine()->startRecording(std::move(targets), *recordPunch); !started) {
             endMasterRecording();
             return std::move(started).error();
         }
         recordingFiles_ = std::move(files);
         recordingErrorsReported_.clear();
-        playStart_ = engine_->transport().seconds;
+        playStart_ = engine()->transport().seconds;
         startPlaying(metronome_.countInBars);
     } else if (action == "play") {
         // Already playing: the write pass and the point stop returns to stay.
-        if (!engine_->playRequested()) {
-            SUPPLE_TRY(engine_->preparePlay());
-            playStart_ = engine_->transport().seconds;
+        if (!engine()->playRequested()) {
+            SUPPLE_TRY(engine()->preparePlay());
+            playStart_ = engine()->transport().seconds;
             automation_.beginPass(playStart_);
             startPlaying(metronome_.countInPlayback ? metronome_.countInBars : 0);
         }
     } else if (action == "pause" || action == "stop") {
-        const double stopSeconds = engine_->transport().seconds;
-        const bool wasPlaying = engine_->transport().playing;
-        engine_->pause();
+        const double stopSeconds = engine()->transport().seconds;
+        const bool wasPlaying = engine()->transport().playing;
+        engine()->pause();
         // A position that cannot be restored is reported once the take and the
         // automation pass are safe.
-        const Status moved = action == "stop" ? engine_->prepareSeek(playStart_) : okStatus();
-        if (engine_->recording()) {
-            auto takes = engine_->stopRecording();
+        const Status moved = action == "stop" ? engine()->prepareSeek(playStart_) : okStatus();
+        if (engine()->recording()) {
+            auto takes = engine()->stopRecording();
             if (!takes) return std::move(takes).error();  // record.busy: still recording
             recordingFiles_.clear();
             const auto before = head().version;
             const bool masters = recordingMasters_;
             if (masters) {
-                engine_->setRecordingMasters({});
+                engine()->setRecordingMasters({});
                 recordingMasters_ = false;
             }
             auto committed = commitTakes(*takes);
@@ -887,16 +482,16 @@ Result<TransportInfo> EngineApp::transport(std::string_view action, std::optiona
         if (automation_.updateHolds()) headChanged();  // the pass is over: its curves play again
         if (!moved) return moved.error();
     } else if (action == "seek") {
-        SUPPLE_TRY(engine_->prepareSeek(seconds.value_or(0.0)));
-        if (!engine_->transport().playing) playStart_ = seconds.value_or(0.0);
+        SUPPLE_TRY(engine()->prepareSeek(seconds.value_or(0.0)));
+        if (!engine()->transport().playing) playStart_ = seconds.value_or(0.0);
     }
-    if (action != "get") SUPPLE_TRY(engine_->awaitTransport());
-    engine_->service();
+    if (action != "get") SUPPLE_TRY(engine()->awaitTransport());
+    engine()->service();
     checkFailures();
-    const TransportState t = engine_->transport();
+    const TransportState t = engine()->transport();
     TransportInfo info;
     info.playing = t.playing;
-    info.recording = engine_->recording();
+    info.recording = engine()->recording();
     info.countingIn = t.countingIn;
     info.seconds = t.seconds;
     info.beat = view().timeMap->beatAt(t.seconds);
@@ -909,30 +504,30 @@ Result<TransportInfo> EngineApp::transport(std::string_view action, std::optiona
 
 void EngineApp::startPlaying(int countInBars) {
     if (countInBars <= 0) {
-        engine_->play();
+        engine()->play();
         return;
     }
     // Whole bars of the meter at the start position, at its tempo.
     const time::TimeMap& tm = *view().timeMap;
-    const double beat = tm.beatAt(engine_->transport().seconds);
+    const double beat = tm.beatAt(engine()->transport().seconds);
     const time::MeterChange m = tm.meterAt(tm.barBeat(beat).bar);
     const auto state = playrateState();
     const double rate = state.envelopeValue.value_or(state.requestedRate);
     const double beatSeconds =
         4.0 / static_cast<double>(m.denominator) * 60.0 / (tm.bpmAt(beat) * rate);
     const auto beatFrames =
-        static_cast<std::int64_t>(std::llround(beatSeconds * engine_->config().sampleRate));
-    engine_->playCountIn(beatFrames * m.numerator * countInBars, beatFrames, m.numerator);
+        static_cast<std::int64_t>(std::llround(beatSeconds * engine()->config().sampleRate));
+    engine()->playCountIn(beatFrames * m.numerator * countInBars, beatFrames, m.numerator);
 }
 
 void EngineApp::setMetronome(const MetronomeSettings& m) {
     metronome_ = m;
-    if (engine_) engine_->setMetronome(m.enabled, m.volumeDb);
+    if (engine()) engine()->setMetronome(m.enabled, m.volumeDb);
 }
 
 void EngineApp::setLoop(const TransportRange& loop) {
     loop_ = loop;
-    if (engine_) engine_->setLoop(loop.start, loop.end, loop.enabled);
+    if (engine()) engine()->setLoop(loop.start, loop.end, loop.enabled);
 }
 
 }  // namespace supple::engine
