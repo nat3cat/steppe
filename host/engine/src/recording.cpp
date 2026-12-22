@@ -11,7 +11,6 @@
 #include <map>
 #include <tuple>
 
-#include "file_platform.h"
 #include "media_files.h"
 #include "supple/base/files.h"
 #include "supple/base/main_thread_wake.h"
@@ -700,7 +699,7 @@ std::int64_t Recorder::midiClock(const MidiTrack& track) const SUPPLE_RT {
 void Recorder::openJournal(Journal& t, const std::filesystem::path& path) {
     t.journalFile = path;
     std::error_code why;
-    t.journal = files::createAppend(path, why);
+    t.journal = openRegular(path, FileOpen::Append, why);
     t.journalCreated = t.journal != nullptr;
     if (!t.journal)
         t.journalError =
@@ -782,7 +781,7 @@ void Recorder::writeJournals(bool sync) {
                      std::int64_t frames) {
         if (!t.journal || !t.journalError) return;
         appendJournal(t, target, events, captured, frames, punch);
-        if (t.journalError && (sync ? !files::syncFile(t.journal) : std::fflush(t.journal) != 0))
+        if (t.journalError && (sync ? !syncFileStream(t.journal) : std::fflush(t.journal) != 0))
             t.journalError =
                 Error("record.journal", "cannot flush " + t.journalFile.string(), "/recording",
                       "check storage; this take has no new crash checkpoint");

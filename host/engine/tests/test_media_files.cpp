@@ -99,8 +99,7 @@ TEST_CASE("media copies checkpoint payload and publication and propagate sync fa
 }
 
 namespace {
-// These cases run in separate CTest processes: the first staging serial is
-// deterministically zero, regardless of earlier imports in the ordinary suite.
+// The source has the very name the copy would stage it under.
 void stagingCollision(bool folder, bool upper) {
     const auto root = fs::temp_directory_path() /
                       ("supple-copy-name-" + std::to_string(supple::test::processId()));
@@ -110,13 +109,17 @@ void stagingCollision(bool folder, bool upper) {
         ~Cleanup() { fs::remove_all(path); }
     } cleanup{root};
     fs::create_directory(root / "source");
-    const auto name = std::string(upper ? ".COPY-" : ".copy-") +
-                      std::to_string(supple::test::processId()) + "-0.copy-tmp";
-    const auto source = root / "source" / name;
     supple::audio::AudioData audio;
     audio.sampleRate = 48000;
     audio.channels = {{.25f, -.25f, .5f, -.5f}};
-    REQUIRE(supple::audio::writeWav(source, audio));
+    const auto written = root / "source" / "take.wav";
+    REQUIRE(supple::audio::writeWav(written, audio));
+    const auto tag = supple::uniqueFileTag();
+    const auto dash = tag.rfind('-') + 1;
+    const auto name = std::string(upper ? ".COPY-" : ".copy-") + tag.substr(0, dash) +
+                      std::to_string(std::stoull(tag.substr(dash)) + 1) + ".copy-tmp";
+    const auto source = root / "source" / name;
+    fs::rename(written, source);
     const auto before = requireValue(supple::sha256File(source));
     const auto target = root / "dest";
     if (folder) {
@@ -133,13 +136,11 @@ void stagingCollision(bool folder, bool upper) {
 }
 }  // namespace
 
-TEST_CASE("media staging collision: import" * doctest::skip()) { stagingCollision(false, false); }
-TEST_CASE("media staging collision: folder" * doctest::skip()) { stagingCollision(true, false); }
-TEST_CASE("media staging collision: import-case" * doctest::skip()) {
-    stagingCollision(false, true);
-}
-TEST_CASE("media staging collision: folder-case" * doctest::skip()) {
-    stagingCollision(true, true);
+TEST_CASE("a source named like the copy's staging file is copied whole") {
+    SUBCASE("import") { stagingCollision(false, false); }
+    SUBCASE("folder") { stagingCollision(true, false); }
+    SUBCASE("import, other case") { stagingCollision(false, true); }
+    SUBCASE("folder, other case") { stagingCollision(true, true); }
 }
 
 TEST_CASE("media copy accepts a valid filename without room for a staging suffix") {

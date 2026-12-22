@@ -18,7 +18,6 @@
 #include <tuple>
 #include "app/plan_media.h"
 #include "app_internal.h"
-#include "file_platform.h"
 #include "media_files.h"
 #include "rack_runtime.h"
 #include "recording.h"

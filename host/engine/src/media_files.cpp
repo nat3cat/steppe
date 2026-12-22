@@ -2,7 +2,6 @@
 // Copyright (c) 2026 Supple Audio
 #include "media_files.h"
 
-#include "file_platform.h"
 #if defined(__linux__)
 #include <fcntl.h>
 #include <linux/fs.h>
@@ -10,9 +9,9 @@
 #include <unistd.h>
 #endif
 
-#include <atomic>
 #include <cerrno>
 #include <cstring>
+#include <utility>
 
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
@@ -35,97 +34,63 @@ bool sameBytes(const fs::path& a, const fs::path& b) {
     return ha && hb && *ha == *hb;
 }
 
-// A whole copy at `to`, which must not exist: a clone (FICLONE) or a byte
-// copy into a temporary name, published with link() so nothing is replaced.
+// Whether the empty file `out` now shares the bytes of `from` (reflink).
+bool cloneInto([[maybe_unused]] const fs::path& from, [[maybe_unused]] std::FILE* out) {
+#if defined(__linux__)
+    const int in = ::open(from.c_str(), O_RDONLY | O_CLOEXEC);
+    if (in < 0) return false;
+    const bool cloned = ::ioctl(::fileno(out), FICLONE, in) == 0;
+    ::close(in);
+    return cloned;
+#else
+    return false;
+#endif
+}
+
+// A whole copy at `to`, which must not exist: a clone or a byte copy into a
+// temporary name, published without replacing anything.
 Status copyNew(const fs::path& from, const fs::path& to, bool* raced = nullptr,
                bool* created = nullptr) {
     if (raced) *raced = false;
     if (created) *created = false;
-    static std::atomic<unsigned> serial{0};
-    const auto nextTemp = [&] {
-        return to.parent_path() / (".copy-" + std::to_string(files::processId()) + "-" +
-                                   std::to_string(serial.fetch_add(1)) + ".copy-tmp");
-    };
+    std::error_code ec;
     fs::path temp;
-    // Check after reservation: native identity catches case folding and other
-    // filesystem aliases too, including a final name equal to this candidate.
-    const auto isPayload = [&] {
+    const auto fail = [&](const std::string& why) {
         std::error_code ignored;
-        return fs::equivalent(temp, to, ignored);
+        fs::remove(temp, ignored);
+        return copyError(from, to, why);
     };
-#if defined(__linux__)
-    const int in = ::open(from.c_str(), O_RDONLY | O_CLOEXEC);
-    if (in < 0) return copyError(from, to, std::strerror(errno));
-    int out = -1;
-    for (;;) {
-        temp = nextTemp();
-        out = ::open(temp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
-        if (out >= 0) {
-            if (!isPayload()) break;
-            ::close(out);
-            std::error_code cleanup;
-            fs::remove(temp, cleanup);
-            if (!cleanup) continue;
-            ::close(in);
-            return copyError(from, to, cleanup.message());
+    // Reserved, so cleanup can never remove an entry that was already there.
+    // The check that it is not `to` itself comes after that: native identity
+    // also catches case folding and other aliases of the file system.
+    std::FILE* reserved = nullptr;
+    while (!reserved) {
+        temp = to.parent_path() / (".copy-" + uniqueFileTag() + ".copy-tmp");
+        reserved = openRegular(temp, FileOpen::Create, ec);
+        if (!reserved) {
+            if (ec == std::errc::file_exists) continue;
+            return copyError(from, to, ec.message());
         }
-        const auto error = errno;
-        if (error != EEXIST) {
-            ::close(in);
-            return copyError(from, to, std::strerror(error));
-        }
-    }
-    const bool cloned = ::ioctl(out, FICLONE, in) == 0;
-    ::close(in);
-    ::close(out);
-    std::error_code ec;
-    if (!cloned) fs::copy_file(from, temp, fs::copy_options::overwrite_existing, ec);
-#else
-    // Reserve the staging file ourselves, so cleanup can never remove an
-    // entry copy_file found already there (including after a PID is reused).
-    std::error_code ec;
-    for (;;) {
-        temp = nextTemp();
-        auto* reserved = files::createAppend(temp, ec);
-        if (reserved) {
-            if (std::fclose(reserved) == 0) {
-                if (!isPayload()) break;
-                fs::remove(temp, ec);
-                if (!ec) continue;
-                return copyError(from, to, ec.message());
-            }
-            const std::string reason = std::strerror(errno);
+        if (fs::equivalent(temp, to, ec)) {
+            std::fclose(std::exchange(reserved, nullptr));
             fs::remove(temp, ec);
-            return copyError(from, to, reason);
+            if (ec) return copyError(from, to, ec.message());
         }
-        if (ec != std::errc::file_exists) return copyError(from, to, ec.message());
     }
-    fs::copy_file(from, temp, fs::copy_options::overwrite_existing, ec);
-#endif
-    if (ec) {
-        const auto reason = ec.message();
-        fs::remove(temp, ec);
-        return copyError(from, to, reason);
-    }
+    const bool cloned = cloneInto(from, reserved);
+    if (std::fclose(reserved) != 0) return fail(std::strerror(errno));
+    ec.clear();
+    if (!cloned) fs::copy_file(from, temp, fs::copy_options::overwrite_existing, ec);
 #if defined(_WIN32)
     // CopyFile may copy the source's read-only attribute. This staging file
     // is ours; FlushFileBuffers needs a writable handle. The source stays as is.
-    fs::permissions(temp, fs::perms::owner_write, fs::perm_options::add, ec);
-    if (ec) {
-        const auto reason = ec.message();
-        fs::remove(temp, ec);
-        return copyError(from, to, reason);
-    }
+    if (!ec) fs::permissions(temp, fs::perms::owner_write, fs::perm_options::add, ec);
 #endif
-    if (auto synced = syncFile(temp); !synced) {
-        const auto reason = synced.error().message;
-        fs::remove(temp, ec);
-        return copyError(from, to, reason);
-    }
+    if (ec) return fail(ec.message());
+    if (auto synced = syncFile(temp); !synced) return fail(synced.error().message);
     if (auto moved = moveFileNew(temp, to); !moved) {
-        fs::remove(temp, ec);
-        if (raced && moved.error().code == "file.exists") *raced = true;
-        return copyError(from, to, moved.error().message);
+        if (raced) *raced = moved.error().code == "file.exists";
+        return fail(moved.error().message);
     }
     if (created) *created = true;
     if (auto synced = syncParentDirectories(to); !synced)
@@ -305,27 +270,18 @@ Status recoveryFileInside(const fs::path& root, const fs::path& file) {
 Result<std::vector<std::uint8_t>> readRecoveryFile(const fs::path& root, const fs::path& file,
                                                    std::size_t limit) {
     SUPPLE_TRY(recoveryFileInside(root, file));
-    std::vector<std::uint8_t> bytes;
-    switch (files::readRegular(file, limit, bytes)) {
-        case files::ReadRegular::Read:
-            return bytes;
-        case files::ReadRegular::Missing:
-            return Error("file.open", "cannot open " + file.string() + ": it does not exist", {},
-                         "check the path");
-        case files::ReadRegular::NotRegular:
-            return Error("recover.not_file",
-                         file.string() + " is not a regular file; recovery does not open it", {},
-                         "move it out of the folder: recovery reads only the regular files a "
-                         "recording or an autosave leaves");
-        case files::ReadRegular::TooLarge:
-            return Error("file.too_large",
-                         file.string() + " is larger than " + std::to_string(limit) + " bytes", {},
-                         "this is not a file recovery wrote; move it out of the folder");
-        case files::ReadRegular::Failed:
-            break;
-    }
-    return Error("file.read", "cannot read " + file.string(), {},
-                 "check that the file is readable");
+    auto bytes = readRegularFile(file, limit);
+    if (bytes) return bytes;
+    const auto& code = bytes.error().code;
+    if (code == "file.not_regular")
+        return Error("recover.not_file",
+                     file.string() + " is not a regular file; recovery does not open it", {},
+                     "move it out of the folder: recovery reads only the regular files a "
+                     "recording or an autosave leaves");
+    if (code == "file.too_large")
+        return Error(code, bytes.error().message, {},
+                     "this is not a file recovery wrote; move it out of the folder");
+    return bytes;
 }
 
 Result<std::string> readRecoveryText(const fs::path& root, const fs::path& file,

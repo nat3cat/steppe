@@ -6,9 +6,10 @@
 #include <cmath>
 #include <map>
 #include <set>
-#include "file_platform.h"
+
 #include "media_files.h"
 #include "stretch.h"
+#include "supple/base/files.h"
 #include "supple/dsp/dsp.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/schemas.h"
@@ -23,7 +24,7 @@ constexpr std::size_t kMaxVariantFrames = std::size_t{1} << 28;
 
 Result<std::string> mediaIdentity(const std::filesystem::path& path, std::string_view hash) {
     if (!hash.empty()) return "hash:" + std::string(hash);
-    const auto identity = detail::files::identity(path);
+    const auto identity = fileIdentity(path);
     if (!identity)
         return Error("engine.media_missing", "cannot inspect media " + path.string(), {},
                      "restore the source file or import an existing audio_file");

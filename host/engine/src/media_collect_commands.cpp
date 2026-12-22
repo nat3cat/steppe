@@ -16,9 +16,9 @@
 #include <set>
 
 #include "command_helpers.h"
-#include "file_platform.h"
 #include "media_files.h"
 #include "music_hash.h"
+#include "supple/base/files.h"
 #include "supple/base/sha256.h"
 #include "supple/model/schemas.h"
 
@@ -90,7 +90,7 @@ std::optional<std::string> entryIdentity(const fs::path& file) {
     const auto status = fs::symlink_status(file, ec);
     if (status.type() == fs::file_type::not_found) return std::string{};
     if (ec || status.type() != fs::file_type::regular) return std::nullopt;
-    return detail::files::identity(file, true);
+    return fileIdentity(file, true);
 }
 
 // Why the media folder may not receive copies, "" when it may: as for a

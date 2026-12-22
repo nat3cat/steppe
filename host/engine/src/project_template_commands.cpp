@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Project templates: whole projects with their media, to start new ones from.
-#include <atomic>
 #include <set>
 
 #include "command_helpers.h"
-#include "file_platform.h"
 #include "preset_store.h"
+#include "supple/base/files.h"
 
 namespace supple::engine {
 namespace {
@@ -49,9 +48,7 @@ Status publishProjectTemplate(EngineApp& app, const TemplateLocation& at, bool r
         return Error("template.exists",
                      "a project template named " + at.folder.filename().string() + " exists",
                      "/name", "choose another name or set replace: true");
-    static std::atomic<unsigned> serial{0};
-    const std::string tag =
-        std::to_string(detail::files::processId()) + "-" + std::to_string(serial.fetch_add(1));
+    const std::string tag = uniqueFileTag();
     const fs::path staging = at.folder.parent_path() / ".staging";
     const fs::path fresh = staging / ("new-" + tag), old = staging / ("old-" + tag);
     std::error_code ec;

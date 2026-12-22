@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "music_material.h"
 
+#include <supple/base/files.h>
 #include <supple/base/sha256.h>
 #include <supple/commands/script_library.h>
 #include <supple/engine/music.h>
@@ -9,7 +10,6 @@
 #include <supple/music/music.h>
 #include <map>
 #include <mutex>
-#include "file_platform.h"
 
 namespace supple::engine::music_code {
 namespace {
@@ -45,7 +45,7 @@ Status verify(const fs::path& file, const std::string& digest) {
     // let a slow disk read hold up checks for other instruments.
     static std::map<fs::path, std::string> checked;
     static std::mutex guard;
-    auto stamp = detail::files::identity(file, true);
+    auto stamp = fileIdentity(file, true);
     if (stamp) {
         std::lock_guard lock(guard);
         const auto prior = checked.find(file);
@@ -54,7 +54,7 @@ Status verify(const fs::path& file, const std::string& digest) {
     const auto hash = sha256File(file);
     if (!hash || *hash != "sha256:" + digest) return missing();
     if (stamp) {
-        if (detail::files::identity(file, true) != stamp) return missing();
+        if (fileIdentity(file, true) != stamp) return missing();
         std::lock_guard lock(guard);
         if (checked.size() >= 256) checked.clear();
         checked[file] = std::move(*stamp);

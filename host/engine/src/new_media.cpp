@@ -2,10 +2,9 @@
 // Copyright (c) 2026 Supple Audio
 #include "new_media.h"
 
-#include <atomic>
+#include <algorithm>
 #include <cmath>
 
-#include "file_platform.h"
 #include "media_files.h"
 #include "supple/base/files.h"
 #include "supple/base/paths.h"
@@ -67,12 +66,9 @@ struct NewMedia::Files {
 };
 
 NewMedia::NewMedia(const EngineApp& app) : files_(std::make_shared<Files>()) {
-    static std::atomic<unsigned> serial{0};
     files_->mediaDir = app.mediaDir();
     files_->relative = !app.projectDir().empty();
-    files_->folder =
-        files_->mediaDir / detail::kPendingFolder /
-        (std::to_string(detail::files::processId()) + "-" + std::to_string(serial.fetch_add(1)));
+    files_->folder = files_->mediaDir / detail::kPendingFolder / uniqueFileTag();
 }
 
 Status NewMedia::add(const audio::AudioData& audio, const std::string& name) {

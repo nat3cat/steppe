@@ -486,12 +486,6 @@ foreach(_long clip_player_rate clip_player_rate_chain clip_player_rate_fades cli
         module_library realtime_playrate)
   set_tests_properties(engine.tests.test_${_long} PROPERTIES TIMEOUT 1200 LABELS "engine;rt;gcc-skip")
 endforeach()
-# A fresh process fixes the media staging serial at zero for each collision.
-foreach(mode import folder import-case folder-case)
-  add_test(NAME engine.media-staging.${mode}
-    COMMAND engine.tests --no-skip "--test-case=media staging collision: ${mode}")
-  set_tests_properties(engine.media-staging.${mode} PROPERTIES LABELS "engine;rt" TIMEOUT 60)
-endforeach()
 # Only Linux builds locally: this catches a POSIX-only header or call, or the
 # JACK fixtures, outside a conditional in the portable list before native CI.
 add_test(NAME engine.portable-sources

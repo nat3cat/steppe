@@ -14,8 +14,6 @@
 #include "stretch.h"
 #include "supple/model/freeze.h"
 
-#include "file_platform.h"
-
 #include <algorithm>
 #include <cmath>
 #include <condition_variable>

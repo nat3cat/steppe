@@ -5,7 +5,6 @@
 // music.collect), the user's rack module sources (as project.save copies
 // them), DSP script sources, media and other plug-ins. Anything that cannot
 // travel in the folder is listed, never left out.
-#include "file_platform.h"
 #include "media_files.h"
 #include "module_library.h"
 #include "music_hash.h"
@@ -59,7 +58,7 @@ Result<std::string> stamp(const fs::path& file) {
     auto exists = present(file);
     if (!exists) return exists.error();
     if (!*exists) return std::string{};
-    auto id = detail::files::identity(file, true);
+    auto id = fileIdentity(file, true);
     if (!id) return conflict(file);
     return std::move(*id);
 }
@@ -293,7 +292,7 @@ Status inspectProject(Transfer& work, ProjectPart& part, const Cancel& cancel) {
             state = "not_file";
         else if (fs::path(use.path).is_absolute() || !detail::resolvedInside(part.root, file))
             state = "external";
-        else if (auto identity = detail::files::identity(file, true); !identity)
+        else if (auto identity = fileIdentity(file, true); !identity)
             state = "unreadable";
         else {
             part.files[file] = *identity;

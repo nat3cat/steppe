@@ -5,7 +5,6 @@
 // baked into new defaults. Only an explicit request reads the documents.
 // Project open, history and branch replay know nothing about installation.
 #include "music_transfer.h"
-#include "file_platform.h"
 #include "media_files.h"
 #include "module_library.h"
 #include "music_hash.h"
@@ -233,7 +232,7 @@ Result<Files> watched(const Snapshot& song, const Group& group, const fs::path& 
         auto exists = present(path);
         if (!exists) return exists.error();
         if (!*exists) return {};
-        auto stamp = detail::files::identity(path, true);
+        auto stamp = fileIdentity(path, true);
         if (!stamp) return conflict(path);
         files.emplace(path, std::move(*stamp));
         return {};
