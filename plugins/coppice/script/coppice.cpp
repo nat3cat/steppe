@@ -471,7 +471,7 @@ struct Coppice : Instrument {
     int newest = -1;     // the voice of the latest note
     double peakL = 0.0;  // the output's peaks, falling back
     double peakR = 0.0;
-    double restL = 0.0;  // what stolen voices were playing, fading out
+    double restL = 0.0;     // what stolen voices were playing, fading out
     double restR = 0.0;
     double restFade = 0.99;
     int notes = 0;
@@ -576,6 +576,10 @@ struct Coppice : Instrument {
         return m;
     }
 
+    // The overview's column k starts at this frame. (An int product would
+    // overflow in a file of a minute.)
+    int columnStart(int k) const { return toInt(static_cast<double>(frames) * k / kColumns); }
+
     // At a block's start: a new file is measured and drawn, and the places
     // (the region, the loop, the slices) worked out again when they move.
     void places() {
@@ -589,8 +593,7 @@ struct Coppice : Instrument {
             normal = loudest > 1e-6 ? 1.0 / loudest : 1.0;
             for (int c = 0; c < 2; ++c)
                 for (int k = 0; k < kColumns; ++k) {
-                    const int a = frames * k / kColumns,
-                              b = max(a + 1, frames * (k + 1) / kColumns);
+                    const int a = columnStart(k), b = max(a + 1, columnStart(k + 1));
                     overview[c * kColumns + k] =
                         frames > 0 ? sample.peak(min(c, channels - 1), a, b) : 0.0;
                 }

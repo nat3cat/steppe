@@ -764,6 +764,12 @@ struct Pollard : Instrument {
         return m;
     }
 
+    // Pad p's overview column k starts at this frame. (An int product would
+    // overflow in a file of a minute and a half.)
+    int columnStart(int p, int k) const {
+        return toInt(static_cast<double>(frames[p]) * k / kColumns);
+    }
+
     // Pad p's file, measured and drawn when it is new; its close-up when its
     // start moves.
     void measure(int p, const AudioFile& f) {
@@ -773,8 +779,8 @@ struct Pollard : Instrument {
             frames[p] = f.loaded() ? f.frames() : 0;
             channels[p] = f.loaded() ? min(f.channels(), 2) : 0;
             for (int k = 0; k < kColumns; ++k) {
-                const int a = frames[p] * k / kColumns;
-                const int b = max(a + 1, frames[p] * (k + 1) / kColumns);
+                const int a = columnStart(p, k);
+                const int b = max(a + 1, columnStart(p, k + 1));
                 overview[p * kColumns + k] = frames[p] > 0 ? peakOf(f, a, b) : 0.0;
             }
             framesShown[p] = frames[p];
