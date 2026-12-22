@@ -9,6 +9,7 @@
 
 #include "chrome.h"
 #include "learn_dialog.h"
+#include "question.h"
 #include "supple/engine/midi_control.h"
 #include "supple/json/parse.h"
 #include "supple/ui/dialog.h"
@@ -407,25 +408,22 @@ void openActionPrompt(ui::Root& root, AppActions& actions, const actions::Action
 }
 
 void openKeymapReset(ui::Root& root, AppActions& actions, std::function<void()> done) {
-    auto form = std::make_unique<ui::Dialog>("keys.reset", ui::Icon::Warning,
-                                             "Reset all key bindings?", 436);
-    form->body().emplace<ui::TextBlock>(
-        "keys.reset.text", "This restores the defaults and removes your key assignments.",
-        ui::Font::Ui, "small", "ink");
-    auto& row = form->actions();
-    row.emplace<ui::Node>("keys.reset.space");
-    row.emplace<ui::Button>("keys.reset.cancel", "Cancel", [&root] { root.closePopup(); });
-    row.emplace<ui::Button>("keys.reset.confirm", "Reset",
-                            [&root, &actions, done] {
-                                auto after =
-                                    done;  // closePopup destroys this button and its closure
-                                root.closePopup();
-                                if (auto reset = actions.resetKeymap(); !reset && actions.onError)
-                                    actions.onError("keys: " + reset.error().message);
-                                if (after) after();
-                            })
-        .setTextColor("armed");
-    root.openPopup(std::move(form), {}, ui::Placement::Center);
+    openQuestion(root, {.id = "keys.reset",
+                        .icon = ui::Icon::Warning,
+                        .title = "Reset all key bindings?",
+                        .text = "This restores the defaults and removes your key assignments.",
+                        .width = 436,
+                        .answers = {{.id = "keys.reset.cancel", .label = "Cancel"},
+                                    {.id = "keys.reset.confirm",
+                                     .label = "Reset",
+                                     .run =
+                                         [&actions, done = std::move(done)] {
+                                             if (auto reset = actions.resetKeymap(); !reset)
+                                                 actions.commands().notices().error(reset.error(),
+                                                                                    "Keys");
+                                             if (done) done();
+                                         },
+                                     .kind = Question::Answer::Kind::Destructive}}});
 }
 
 void openActionsList(ui::Root& root, AppActions& actions, Chrome* chrome) {

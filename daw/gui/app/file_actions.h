@@ -1,25 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The File actions (new, open, save, save as, project templates, import
-// audio) with the system's file dialogs and a confirmation before unsaved
-// changes are discarded.
+// The File actions (new, open, save, save as, import audio) with the system's
+// file dialogs, and the questions before a project is replaced: what would be
+// lost, and the plug-ins a crash report points at. Recovery and templates load
+// a project the same way.
 #pragma once
 
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "app_actions.h"
 #include "native_dialogs.h"
-#include "supple/model/versions.h"
-#include "supple/ui/design.h"
+#include "recovery.h"
 #include "supple/ui/root.h"
 #include "supple/views/selection.h"
+#include "templates.h"
+#include "unsaved_work.h"
 
 namespace supple::gui {
 
-class CaptureControl;
 class SafeLoad;
 
 // Where Save as puts a project: a folder of its own named after it, with its
@@ -28,41 +30,21 @@ class SafeLoad;
 std::filesystem::path projectFolderPath(std::filesystem::path chosen,
                                         const std::filesystem::path& current);
 
+// The warnings of a command's result, each on a line of its own after a text.
+std::string warningLines(const json::Value& result);
+
 class FileActions {
   public:
     // `post` runs work on a later pass of the UI thread.
     FileActions(ui::Root& root, AppActions& actions, NativeDialogs& dialogs,
                 NativeDialogs::Post post);
 
+    UnsavedWork unsaved;
+    Recovery recovery;
+    Templates templates;
+
     // Menu/shortcut and native window-close requests share the registered action.
     void registerQuit(std::function<void()> quit, bool prompt = true);
-    // Changes to the project since the last save/open/new; an unwritten music
-    // draft (setMusicDraft) is not one.
-    bool dirty() const;
-    // Finalizes recording through Stop and the launcher's capture through its
-    // commit (CaptureControl::finalize), then runs `then` if nothing would be
-    // lost; otherwise asks Save / Don't save / Cancel, naming a take whose
-    // commit was refused and music code not written as a take. A Stop error
-    // aborts. Hidden/finite test runs suppress the prompt, but still finalize
-    // recording and the capture.
-    void confirmDiscard(const std::string& what, std::function<void()> then, bool prompt = true);
-    // Shows a dialog whose answer belongs to the project open now: when another
-    // has replaced it meanwhile, the answer is dropped and that is said. For
-    // Open, an answer to a project edited since asks about its changes again.
-    void ask(NativeDialogs::Request request, std::function<void(NativeDialogs::Paths)> done,
-             bool opening = false);
-    // Before a project, a recovery or a template loads, ask about the plug-ins a crash report
-    // points at (safe-load). Without one nothing is asked.
-    void setSafeLoad(SafeLoad* safeLoad) { safeLoad_ = safeLoad; }
-    // The launcher's Capture (the shell's, which outlives this), whose take
-    // the unsaved-work question finalizes and counts. Without one, none is.
-    void setCapture(CaptureControl* capture) { capture_ = capture; }
-    // Music code not written as a take yet: `token` returns a key unique to
-    // the draft's current revision, empty when there is none. A draft is asked
-    // about even in a clean project, and a revision made while a question or a
-    // dialog is open is asked about again. UI thread only; what `token` reads
-    // must outlive this.
-    void setMusicDraft(std::function<std::string()> token) { musicDraft_ = std::move(token); }
     void openPath(const std::filesystem::path& path);
     // The project named at start could not be opened, and why.
     void showOpenFailed(const std::filesystem::path& path, const Error& error);
@@ -71,79 +53,65 @@ class FileActions {
     // One file: onto the selected track (or a new one) at the playhead.
     // Several: a new track each. One undo step; an error is shown and returned.
     Status import(const std::vector<std::filesystem::path>& files);
-    // Templates — of the project (File > Save template… / Load template…) or
-    // of one strip (Track > …, the first selected track): a name prompt, and a
-    // list where a click starts a new project from a template, or adds a
-    // track template's strip and selects it, and a right click offers to
-    // delete it.
-    enum class Template { Project, Track };
-    void openSaveTemplate(Template kind = Template::Project);
-    void openTemplateList(Template kind = Template::Project);
-    void saveTemplate(const std::string& name,
-                      Template kind = Template::Project);  // the prompt's Save
-    void loadTemplate(const std::string& name);            // after confirmDiscard
-    void loadTrackTemplate(const std::string& name);
-    // The system's folder dialog, starting at `start`; `done` runs on the UI
-    // thread with the chosen folder.
-    void chooseFolder(const std::filesystem::path& start,
-                      std::function<void(std::filesystem::path)> done);
-    // The system's open dialog for a PNG or JPEG (a render cover).
-    void chooseImage(const std::filesystem::path& start,
-                     std::function<void(std::filesystem::path)> done);
-    // One portable voice. An empty suggested name opens a file.
-    void chooseInstrument(std::string suggested, std::function<void(std::string)> done);
     // The item menu's Export…: the system's save dialog (WAV or MIDI), named
     // after the heard take, in the project's folder (else mediaHome()), then
     // item.export.
     void exportItem(model::Id item);
+
+    // --- the system's dialogs, which answer on the UI thread ---
+    // An answer belongs to the project open when it was asked: when another
+    // has replaced it meanwhile, the answer is dropped and that is said.
+    void ask(NativeDialogs::Request request, std::function<void(NativeDialogs::Paths)> done);
+    // A project to open once the discard question is answered. What the open
+    // project has to lose since (an edit, a capture begun, a take refused while
+    // the dialog was open) is asked about before `done`.
+    void chooseProject(std::function<void(const std::filesystem::path&)> done);
+    void chooseFolder(const std::filesystem::path& start,
+                      std::function<void(std::filesystem::path)> done);
+    void chooseImage(const std::filesystem::path& start,  // a PNG or JPEG (a render cover)
+                     std::function<void(std::filesystem::path)> done);
+    // One portable voice. An empty suggested name opens a file.
+    void chooseInstrument(std::string suggested, std::function<void(std::string)> done);
+
+    // --- a project that takes the open one's place ---
+    // Ends a recording and a launcher capture (UnsavedWork::finish), then runs
+    // `then` if nothing would be lost; otherwise asks Save / Don't save /
+    // Cancel, naming a take whose commit was refused and music code not
+    // written as a take. A Stop error aborts. Hidden and finite test runs do
+    // not `prompt`, but end the recording and the capture as well.
+    void confirmDiscard(const std::string& what, std::function<void()> then, bool prompt = true);
+    // Before a project loads, asks about the plug-ins a crash report points
+    // at (safe-load): the result of `project.plugins {args}` goes to `then`,
+    // which returns whether it loaded; nothing runs when the question is
+    // cancelled. Without safe-load, or without args, `then` runs at once with
+    // an empty object. `what` titles the discard question, asked again when
+    // the project has more to lose than when the check began.
+    void checkPlugins(const std::string& what, json::Value args,
+                      std::function<bool(const json::Value&)> then);
+    void setSafeLoad(SafeLoad* safeLoad) { safeLoad_ = safeLoad; }
+    // Another project is open now; `saved`: as it is on disk.
+    void replaced(bool saved);
     // A save's (or template's) warnings, if it has any, in a popup: a plug-in
     // whose state could not be read keeps its earlier state.
-    void showSaveWarnings(const std::string& command, const json::Value& result);
-    // File > Recover unsaved work… (also offered at start and after opening
-    // a project when there is some): the open project's newer autosave and
-    // leftover recordings, then unsaved projects earlier runs left behind
-    // (project.recoverable), newest first, each with Recover and Delete.
-    // Nothing loads until the user chooses (ADR-0078).
-    void openRecovery();
+    void showSaveWarnings(const std::string& what, const json::Value& result);
 
   private:
-    struct DiscardRequest;
-    bool currentProject(std::uint64_t generation);
+    struct DiscardRequest {
+        std::string what;
+        std::function<void()> then;
+        UnsavedWork::State state;  // asked about
+    };
     void showDiscard(const std::string& what, std::function<void()> then);
-    bool revalidateDiscard(const std::shared_ptr<DiscardRequest>& request);
-    // Stop's recording and the capture's commit; false when Stop failed.
-    bool finalize();
-    std::string keptTake();  // CaptureControl::takeKey, empty without one
-    std::string musicDraft() const { return musicDraft_ ? musicDraft_() : std::string(); }
-    // A draft the decision made about `decided` does not cover. One that is
-    // gone (written or cleared) leaves nothing more to lose.
-    bool newMusicDraft(const std::string& decided) const;
+    // Whether the decision still covers what would be lost; asks again if not.
+    bool confirmed(const DiscardRequest& request);
+    void saveThen(const std::shared_ptr<DiscardRequest>& request);
     void chooseProjectFile(std::function<void(const std::filesystem::path&)> save);
     std::filesystem::path dialogStart() const;  // the project's file, else mediaHome()
+    // In place, or where the user chooses for a project without a file.
+    void saveProject(bool history);
     // project.save, whose warnings are shown; false when refused.
     bool save(json::Value args = json::Value::object());
-    void markSaved();
-    void recoverSession(const std::string& session, const std::string& title);
-    // `autosave`: the one the popup offered for the project at `path` in
-    // `generation`, opened even if the question before it saves the file
-    // over it; nothing, if another project has replaced that one since.
-    void recoverProjectAutosave(const std::string& autosave, std::uint64_t generation,
-                                const std::filesystem::path& path);
-    void recoverProjectRecordings();
-    void confirmDeleteSession(const std::string& session, const std::string& title,
-                              const std::string& size);
-    void showNotice(const std::string& id, ui::Icon icon, const std::string& title,
-                    const std::string& text);
-    // Runs `project.plugins {args}` through safe-load, then `then` with its result; nothing when
-    // the question is cancelled. Without safe-load, `then` at once with an empty object.
-    // `what` titles the discard question asked again when the decision's
-    // revision, a recording, the launcher's take or the music draft changed
-    // while the safe-load question was open.
-    void checked(const std::string& what, json::Value args,
-                 std::function<bool(const json::Value&)> then);
-    SafeLoad* safeLoad_ = nullptr;
-    CaptureControl* capture_ = nullptr;
-    std::function<std::string()> musicDraft_;
+
     ui::Root& root_;
     AppActions& actions_;
     UiCommands& commands_;
@@ -151,9 +119,7 @@ class FileActions {
     views::Selection& selection_;
     NativeDialogs& dialogs_;
     NativeDialogs::Post post_;
-    model::VersionStore::Heads savedHeads_;  // the branch heads when last saved
-    std::uint64_t projectGeneration_ = ~std::uint64_t{0};
-    std::string replaceTemplate_;  // a name that exists: Save again replaces it
+    SafeLoad* safeLoad_ = nullptr;
 };
 
 }  // namespace supple::gui

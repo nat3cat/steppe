@@ -681,7 +681,7 @@ TEST_CASE(
         {"project.template.save", json::parse(R"({"name":"Band"})").value(), {}}));
     REQUIRE(
         r.a.dispatcher->execute({"project.set", json::parse(R"({"name":"Later"})").value(), {}}));
-    r.files->loadTemplate("Band");
+    r.files->templates.loadProject("Band");
     r.a.root->frame(false);
     REQUIRE(r.a.root->find("safeload"));
     REQUIRE(r.checks == 1);
@@ -819,10 +819,10 @@ TEST_CASE(
     // first answer's override and then have it set back under the project.
     SafeLoadRig r;
     gui::CaptureControl capture(*r.a.app, *r.a.dispatcher);
-    r.files->setCapture(&capture);
+    r.files->unsaved.setCapture(&capture);
     REQUIRE(r.a.dispatcher->execute(
         {"engine.start", json::parse(R"({"backend":"dummy"})").value(), {}}));
-    REQUIRE_FALSE(r.files->dirty());
+    REQUIRE_FALSE(r.files->unsaved.dirty());
     r.ask();
     REQUIRE(r.a.root->find("safeload"));
     REQUIRE(r.a.dispatcher->execute({"launch.capture", json::parse(R"({"on":true})").value(), {}}));
@@ -847,7 +847,7 @@ TEST_CASE(
 TEST_CASE("safe-load: a capture an agent starts while the question is open is finalized first") {
     SafeLoadRig r;
     gui::CaptureControl capture(*r.a.app, *r.a.dispatcher);
-    r.files->setCapture(&capture);
+    r.files->unsaved.setCapture(&capture);
     r.a.exec("track.add", R"({"type":"channel","name":"Drums"})");
     r.a.exec("scene.add", R"({"name":"Intro"})");
     r.a.exec("clip.add",
@@ -888,7 +888,7 @@ TEST_CASE("safe-load: a capture an agent starts while the question is open is fi
 TEST_CASE("safe-load: a music draft revised while the question is open is asked about first") {
     SafeLoadRig r;
     std::string draft = "draft:1";
-    r.files->setMusicDraft([&] { return draft; });
+    r.files->unsaved.setMusicDraft([&] { return draft; });
     r.ask();
     REQUIRE(r.a.root->find("safeload"));
     draft = "draft:2";

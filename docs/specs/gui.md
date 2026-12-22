@@ -3556,7 +3556,7 @@ leave the head version unchanged.
 
 ### 4.11 Project files, folders and templates
 
-`FileActions::setMusicDraft` supplies a revision token independent of project
+`UnsavedWork::setMusicDraft` supplies a revision token independent of project
 dirtiness. A nonempty token adds an unwritten-code warning to actions that
 would leave the project, including Quit, Open, New, template load and
 recovery. Identify unwritten automation separately. While a take, drawing
@@ -3640,7 +3640,7 @@ newer autosave ask at the click. The safe-load question for a crash-suspect
 plug-in (Open, recovery, the newer autosave, a template) is a later window
 of the same kind: when it is answered, a changed version or branch, a
 recording, a lit capture or another kept take asks the discard decision
-again (which finalizes) instead of loading (`FileActions::checked`). The
+again (which finalizes) instead of loading (`FileActions::checkPlugins`). The
 load that did not happen sets back the overrides its answers made
 ("separate process", "not loaded"), and the new decision is asked on the
 next pass, never from inside the answer, so a load after it always starts

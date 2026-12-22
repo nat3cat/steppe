@@ -380,8 +380,8 @@ void Application::joinWindows() {
     };
 
     // The unsaved-work question finalizes and counts the launcher's take.
-    files.setCapture(&shell.capture());
-    files.setMusicDraft([this] { return music.draftKey(); });
+    files.unsaved.setCapture(&shell.capture());
+    files.unsaved.setMusicDraft([this] { return music.draftKey(); });
     files.setSafeLoad(&safeLoad);
     files.registerQuit(
         [this] {

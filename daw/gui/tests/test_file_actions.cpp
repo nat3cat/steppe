@@ -46,7 +46,7 @@ TEST_CASE("file dialogs: completions belong to their project and discard revisio
     int delivered = 0;
     gui::NativeDialogs::Answer result;
     a.dialogs.onShow = [&](const auto&, auto answer) { result = std::move(answer); };
-    files.ask({}, [&](auto) { ++delivered; }, true);
+    files.chooseProject([&](const auto&) { ++delivered; });
     auto deliver = [&] {
         result(Paths{a.dir / "chosen.json"});
         REQUIRE(posted.size() == 1);
@@ -285,7 +285,7 @@ TEST_CASE("file actions: changed versions and branches renew the discard decisio
         REQUIRE(a.dispatcher->execute(
             {"track.add", json::parse(R"({"name":"Late edit"})").value(), {}}));
         files.saveAs(a.dir / "saved");
-        REQUIRE_FALSE(files.dirty());
+        REQUIRE_FALSE(files.unsaved.dirty());
     }
     SUBCASE("a branch switch can leave the head version unchanged") {
         const auto version = a.app->head().version;
@@ -332,7 +332,7 @@ TEST_CASE(
     REQUIRE(a.ok);
     gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     gui::CaptureControl capture(*a.app, *a.dispatcher);
-    files.setCapture(&capture);
+    files.unsaved.setCapture(&capture);
     bool quit = false;
     files.registerQuit([&] { quit = true; });
     addCaptureClip(a);
@@ -347,7 +347,7 @@ TEST_CASE(
     }();
     if (locked) a.exec("item.set", R"({"item":")" + item + R"(","locked":true})");
     files.saveAs(a.dir / "capture");
-    REQUIRE_FALSE(files.dirty());
+    REQUIRE_FALSE(files.unsaved.dirty());
     a.startManualPlayback();
     REQUIRE(capture.set(true));
     hearCapture(a, capture);
@@ -371,7 +371,7 @@ TEST_CASE(
         // in the dialog's words (the code and the model, not the message).
         // Nothing to save: Quit or Cancel, Cancel focused.
         CHECK(a.app->head().version == before);
-        CHECK_FALSE(files.dirty());
+        CHECK_FALSE(files.unsaved.dirty());
         CHECK(text.rfind("The launcher take (bar", 0) == 0);
         CHECK(text.find("could not be committed: the item at bar 1 on Drums is locked. It will "
                         "be lost.") != std::string::npos);
@@ -418,7 +418,7 @@ TEST_CASE("file actions: a take whose commit was undone is not counted by Quit")
     REQUIRE(a.ok);
     gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     gui::CaptureControl capture(*a.app, *a.dispatcher);
-    files.setCapture(&capture);
+    files.unsaved.setCapture(&capture);
     bool quit = false;
     files.registerQuit([&] { quit = true; });
     addCaptureClip(a);
@@ -440,7 +440,7 @@ TEST_CASE("file actions: a take whose commit was undone is not counted by Quit")
     // Saved as undone: only the declined take could make Quit ask.
     files.saveAs(a.dir / "declined");
     REQUIRE(a.app->launchCapture()->commit == engine::EngineApp::CaptureCommit::Undone);
-    REQUIRE_FALSE(files.dirty());
+    REQUIRE_FALSE(files.unsaved.dirty());
     const std::uint64_t undone = a.app->head().version;
     REQUIRE(a.actions->run("ui.quit"));
     CHECK(quit);  // no question: the project is clean and the take declined
@@ -460,7 +460,7 @@ TEST_CASE("file dialogs: Open asks again for a capture begun or refused while th
     a.post = [&](auto work) { posted.push_back(std::move(work)); };
     gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     gui::CaptureControl capture(*a.app, *a.dispatcher);
-    files.setCapture(&capture);
+    files.unsaved.setCapture(&capture);
     addCaptureClip(a);
     a.exec("item.add",
            R"({"track":"tr_1","bar":1,"notation":"voice d; 1: C2:w | C2:w | C2:w | C2:w"})");
@@ -473,13 +473,13 @@ TEST_CASE("file dialogs: Open asks again for a capture begun or refused while th
     }();
     if (refusedMeanwhile) a.exec("item.set", R"({"item":")" + item + R"(","locked":true})");
     files.saveAs(a.dir / "open-capture");
-    REQUIRE_FALSE(files.dirty());
+    REQUIRE_FALSE(files.unsaved.dirty());
     a.startManualPlayback();
     // Open's question found nothing to ask: the native dialog opens.
     int delivered = 0;
     gui::NativeDialogs::Answer result;
     a.dialogs.onShow = [&](const auto&, auto answer) { result = std::move(answer); };
-    files.ask({}, [&](auto) { ++delivered; }, true);
+    files.chooseProject([&](const auto&) { ++delivered; });
     // Meanwhile a capture runs: an agent's, or the pane's own, which a stop
     // ends and whose commit the lock refuses.
     if (refusedMeanwhile)
@@ -526,7 +526,7 @@ TEST_CASE("file actions: an unwritten music draft is asked about, also in a clea
     REQUIRE(a.ok);
     gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     std::string draft = "draft:1";
-    files.setMusicDraft([&] { return draft; });
+    files.unsaved.setMusicDraft([&] { return draft; });
     bool quit = false;
     files.registerQuit([&] { quit = true; });
     const auto text = [&] {
@@ -534,7 +534,7 @@ TEST_CASE("file actions: an unwritten music draft is asked about, also in a clea
         REQUIRE(a.root->find("file.confirm"));
         return a.root->find("file.confirm.text")->valueText();
     };
-    REQUIRE_FALSE(files.dirty());
+    REQUIRE_FALSE(files.unsaved.dirty());
     SUBCASE("without a draft a clean project quits unasked") {
         draft.clear();
         REQUIRE(a.actions->run("ui.quit"));
@@ -565,7 +565,7 @@ TEST_CASE("file actions: an unwritten music draft is asked about, also in a clea
         CHECK(a.root->find("file.confirm.save") == nullptr);
         CHECK(a.root->find("file.confirm.discard")->valueText() == "Quit");
         CHECK(a.root->focused() == a.root->find("file.confirm.cancel"));
-        CHECK_FALSE(files.dirty());  // the draft is no project change
+        CHECK_FALSE(files.unsaved.dirty());  // the draft is no project change
         REQUIRE(a.root->click("file.confirm.cancel"));
         CHECK_FALSE(quit);
         REQUIRE(a.actions->run("ui.quit"));
@@ -584,7 +584,7 @@ TEST_CASE("file actions: an unwritten music draft is asked about, also in a clea
     SUBCASE("with project changes, Save says it saves only those") {
         files.saveAs(a.dir / "drafted");
         a.key("Ctrl+T");
-        REQUIRE(files.dirty());
+        REQUIRE(files.unsaved.dirty());
         REQUIRE(a.actions->run("ui.quit"));
         const std::string asked = text();
         CHECK(asked.rfind("The project has unsaved changes. Your music code", 0) == 0);
@@ -593,7 +593,7 @@ TEST_CASE("file actions: an unwritten music draft is asked about, also in a clea
         CHECK(a.root->find("file.confirm.discard")->valueText() == "Don't save");
         REQUIRE(a.root->click("file.confirm.save"));
         CHECK(quit);
-        CHECK_FALSE(files.dirty());
+        CHECK_FALSE(files.unsaved.dirty());
         CHECK(draft == "draft:1");
     }
     SUBCASE("an open popup holds Quit") {
@@ -615,7 +615,7 @@ TEST_CASE("file actions: a music draft revised while a question is open is asked
     a.dialogs.onShow = [&](const auto&, auto done) { dialogAnswer = std::move(done); };
     gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     std::string draft = "draft:1";
-    files.setMusicDraft([&] { return draft; });
+    files.unsaved.setMusicDraft([&] { return draft; });
     int continued = 0;
     const auto ask = [&] { files.confirmDiscard("Quit?", [&] { ++continued; }); };
     const auto click = [&](const char* button) {
@@ -664,7 +664,7 @@ TEST_CASE("file actions: a music draft revised while a question is open is asked
         CHECK_FALSE(a.app->projectPath().empty());
     }
     SUBCASE("Open's native dialog") {
-        files.ask({}, [&](auto) { ++continued; }, true);
+        files.chooseProject([&](const auto&) { ++continued; });
         SUBCASE("an unchanged draft was already decided") {
             dialogAnswer(Paths{a.dir / "other.json"});
             CHECK(continued == 1);
@@ -722,11 +722,11 @@ TEST_CASE("file actions: recording is finalized before discard decisions") {
     a.exec("track.set", R"({"track":"tr_1","armed":true,"record_input":[1,2]})", origin);
     gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     files.saveAs(a.dir / "recorded");
-    REQUIRE_FALSE(files.dirty());
+    REQUIRE_FALSE(files.unsaved.dirty());
     a.exec("transport.record", "{}", origin);
     backend.run(2);  // deterministic input, no device or wall-clock deadline
     REQUIRE(a.app->engine()->recording());
-    REQUIRE_FALSE(files.dirty());
+    REQUIRE_FALSE(files.unsaved.dirty());
     bool continued = false;
     SUBCASE("Stop errors prevent the continuation and are shown") {
         std::string error;
@@ -752,14 +752,14 @@ TEST_CASE("file actions: recording is finalized before discard decisions") {
         REQUIRE(a.actions->run("ui.quit"));
         CHECK_FALSE(continued);
         CHECK_FALSE(a.app->engine()->recording());
-        CHECK(files.dirty());
+        CHECK(files.unsaved.dirty());
         CHECK(a.app->head().items.size() == 1);
         a.root->frame(false);
         REQUIRE(a.root->click("file.confirm.cancel"));
         CHECK_FALSE(continued);
         a.exec("history.undo", "{}", origin);
         CHECK(a.app->head().items.empty());
-        CHECK_FALSE(files.dirty());
+        CHECK_FALSE(files.unsaved.dirty());
     }
     SUBCASE("hidden Quit still finalizes recording with an open popup") {
         files.registerQuit([&] { continued = true; }, false);
@@ -792,20 +792,20 @@ TEST_CASE(
     std::vector<std::function<void()>> posted;
     a.post = [&](auto work) { posted.push_back(std::move(work)); };
     gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
-    CHECK_FALSE(files.dirty());
+    CHECK_FALSE(files.unsaved.dirty());
     a.key("Ctrl+T");
-    CHECK(files.dirty());
+    CHECK(files.unsaved.dirty());
     files.saveAs(a.dir / "song");  // the extension is added, in a folder of its own
     CHECK(std::filesystem::exists(a.dir / "song" / "song.json"));
-    CHECK_FALSE(files.dirty());
+    CHECK_FALSE(files.unsaved.dirty());
     // An edit on another branch is unsaved too, though main is as saved: the
     // file keeps every branch (ADR-0076).
     a.exec("branch.create", R"({"name": "agent/claude/idea"})");
     a.exec("track.add", R"({"name": "Idea"})");
     a.exec("branch.switch", R"({"name": "main"})");
-    CHECK(files.dirty());
+    CHECK(files.unsaved.dirty());
     files.saveAs(a.dir / "song");
-    CHECK_FALSE(files.dirty());
+    CHECK_FALSE(files.unsaved.dirty());
 
     // Import: one file onto the selected track; several onto new tracks, one undo step.
     audio::AudioData tone;
@@ -826,7 +826,7 @@ TEST_CASE(
     CHECK(a.tracks() == tracks);  // both imports undone together
 
     // Unsaved changes ask first; Cancel keeps them, Don't save goes ahead.
-    CHECK(files.dirty());
+    CHECK(files.unsaved.dirty());
     bool went = false;
     files.confirmDiscard("Open another project?", [&] { went = true; });
     a.root->frame(false);
@@ -855,7 +855,7 @@ TEST_CASE(
     CHECK_FALSE(a.root->popupOpen());  // none: nothing to say
 
     files.openPath(a.dir / "song" / "song.json");
-    CHECK_FALSE(files.dirty());
+    CHECK_FALSE(files.unsaved.dirty());
     CHECK(a.app->projectPath() == a.dir / "song" / "song.json");
     CHECK(a.app->head().items.size() == 0);  // saved before the imports
 }
@@ -976,7 +976,7 @@ TEST_CASE("file actions: project templates save, start a new project and delete"
     REQUIRE(a.root->click("file.confirm.discard"));  // the unsaved Ctrl+T
     CHECK(a.tracks() == tracks);
     CHECK(a.app->projectPath().empty());
-    CHECK_FALSE(files.dirty());
+    CHECK_FALSE(files.unsaved.dirty());
 
     // A right click deletes one (here "Band", the first).
     REQUIRE(a.actions->run("ui.file.template.load"));
@@ -1201,7 +1201,7 @@ TEST_CASE("file actions: opening a saved project offers its newer autosave, neve
         REQUIRE(a.root->find("file.recovered"));
         CHECK(a.app->head().project->name == "After the save");
         CHECK(a.app->projectPath() == file);
-        CHECK(files.dirty());
+        CHECK(files.unsaved.dirty());
         CHECK(*readTextFile(file) == onDisk);
     }
 }
@@ -1234,7 +1234,7 @@ TEST_CASE("file actions: saving first still opens the autosave that was offered"
     a.root->frame(false);
     REQUIRE(a.root->find("file.recover.autosave"));
     a.exec("project.set", R"({"name":"Current work to keep"})");
-    REQUIRE(files.dirty());
+    REQUIRE(files.unsaved.dirty());
     REQUIRE(a.root->click("file.recover.autosave.open"));
     a.root->frame(false);
     REQUIRE(a.root->find("file.confirm"));
@@ -1326,7 +1326,7 @@ TEST_CASE("file actions: Save before Open autosave works after a first save") {
     const auto offered = a.app->newerAutosave(file);
     REQUIRE_FALSE(offered.empty());
     std::filesystem::last_write_time(offered, old + std::chrono::hours(1));
-    files.openRecovery();
+    files.recovery.open();
     a.root->frame(false);
     a.exec("project.set", R"({"name":"Current"})");
     REQUIRE(a.root->click("file.recover.autosave.open"));

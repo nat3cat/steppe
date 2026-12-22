@@ -199,6 +199,7 @@ add_library(gui-app STATIC
   app/plugin_windows.cpp
   app/preferences.cpp
   app/preferences_dialog.cpp
+  app/question.cpp
   app/rack_controls.cpp
   app/rack_device.cpp
   app/rack_engine.cpp
@@ -208,6 +209,7 @@ add_library(gui-app STATIC
   app/rack_scene.cpp
   app/rack_space.cpp
   app/rack_window.cpp
+  app/recovery.cpp
   app/render_dialog.cpp
   app/render_job.cpp
   app/render_matrix.cpp
@@ -227,11 +229,13 @@ add_library(gui-app STATIC
   app/strip_learn.cpp
   app/sync_dialog.cpp
   app/take_follow.cpp
+  app/templates.cpp
   app/timecode_dialog.cpp
   app/track_menu.cpp
   app/transport_bar.cpp
   app/transport_deck.cpp
   app/ui_commands.cpp
+  app/unsaved_work.cpp
   app/workspace.cpp)
 target_include_directories(gui-app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
 target_link_libraries(gui-app PUBLIC supple::gui-music-draft supple::gui-persistence supple::gui-service-watcher supple::gui-actions supple::gui-views supple::gui-ui supple::gui-platform
