@@ -126,8 +126,7 @@ plugins and `Script Player` (`plugin.player.*`). `plugins/CMakeLists.txt` and
 `stock-nonfinite.tests`, `plugin.player.examples.reset`,
 `plugin.export.source`, `suite-semantic.tests`, `script-compiler.tests`,
 `script-examples.tests` and `script-examples.guide-drift`. See
-`plugins/README.md` for the full per-target summary and platform editor probe
-rules.
+`plugins/README.md#editor-probes` for the editor checks.
 
 ## 2. EQ — Yarrow [`yarrow`] (`stock-effects.md` §1)
 
