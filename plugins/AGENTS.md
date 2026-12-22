@@ -32,7 +32,7 @@ stock plugins, DSP scripting suite and plug-in framework).
   audio are permanent too: ship changed sounds under a new filename and keep
   the old file.
 - **Single parameter source.** Names, ranges, defaults, physical units
-  (ADR-0010), value text, `.help()` and `.activeWhen` come only from the
+  ([ADR-0010](../docs/decisions/0010-semantic-parameters.md)), value text, `.help()` and `.activeWhen` come only from the
   script's parameters—agents inspect them live via `fx.describe` /
   `plugin.describe`.
 - **Determinism and reset.** Use seeded randomness only, keep output identical

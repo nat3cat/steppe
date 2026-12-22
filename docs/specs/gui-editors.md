@@ -54,7 +54,7 @@ launcher clip and on the timeline in an item.
   a report, Show report. A disabled one is marked and has Enable. The mixer and the
   rack window mark both the same way (`gui::FxAttention`). One that is both counts as
   disabled, since its old failure is still reported.
-- A row says where its plug-in runs, also when the preference decided it (ADR-0081).
+- A row says where its plug-in runs, also when the preference decided it ([ADR-0081](../decisions/0081-waiting-for-bridged-plugins.md)).
 - **Racks that feed a channel** come first in its chain as devices, with the Macro
   knobs that are cabled, named after what they drive. A Macro without a cable is left
   out; the window does not guess at other controls. The knobs follow the module's
@@ -62,7 +62,7 @@ launcher clip and on the timeline in an item.
 
 ### Plug-in editors
 
-`gui::PluginWindows` owns the windows of plug-ins' own editors (ADR-0040). A local
+`gui::PluginWindows` owns the windows of plug-ins' own editors ([ADR-0005](../decisions/0005-gui-and-windowing.md)). A local
 editor is a child of our window. A bridged one is too, except on macOS, where the
 bridge owns the window and reports what happens to it.
 
@@ -108,7 +108,7 @@ were, also one made elsewhere, and is cleared by any other.
 
 ### Following takes
 
-A take that follows the song sounds elsewhere than it is written (ADR-0098). The
+A take that follows the song sounds elsewhere than it is written ([ADR-0098](../decisions/0098-clip-context.md)). The
 roll draws both: by default where the notes sound, with the written pitch in outline,
 or the other way round with **Written**.
 
@@ -148,11 +148,11 @@ turns, and a clip's envelopes.
 - **An audio clip** opens in the same panel with its waveform in place of the roll and
   the same lanes in seconds. Nothing there edits the audio. An audio item does not
   open: its lanes are on the timeline.
-- **Finger pressure** (ADR-0133) is addressed by the key in the sequence, so two
+- **Finger pressure** ([ADR-0133](../decisions/0133-playing-a-turn.md)) is addressed by the key in the sequence, so two
   unisons on one channel share it and the lane says so. A stroke stays strictly inside
   its note, since a message on the attack belongs to earlier notes. It is one exact
   curve and one edit.
-- **Knob turns** (ADR-0133) belong to the note. A gesture owns the selection it
+- **Knob turns** ([ADR-0133](../decisions/0133-playing-a-turn.md)) belong to the note. A gesture owns the selection it
   started with and is cancelled by a change of project, version or selection. One that
   would make two strikes the same warns first. A stored turn whose knob now has
   another name or range is shown inactive, kept and not edited.
@@ -170,7 +170,7 @@ the default spelling, so a new chord does not hold a draft.
 
 ### Hearing
 
-Hear selection and the word popup (ADR-0133) play through `midi.preview`, on the
+Hear selection and the word popup ([ADR-0133](../decisions/0133-playing-a-turn.md)) play through `midi.preview`, on the
 note's own track, and change nothing in the project.
 
 - A sound belongs to who started it. A new choice, a changed selection or closing
@@ -317,7 +317,7 @@ comes from the module types; a sequencer clocked by a free-running module plays 
 ### Captures
 
 Capturing a module's notes to a track is a job and one undo step, and keeps a link
-(ADR-0156). Linked captures lists the links of a rack and compares their stored
+([ADR-0156](../decisions/0156-linked-rack-captures.md)). Linked captures lists the links of a rack and compares their stored
 fingerprints. It never renders to find out, and nothing refreshes by itself.
 
 - Notes edited by hand are never replaced here. Those links are listed and cannot be

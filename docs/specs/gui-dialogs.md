@@ -62,7 +62,7 @@ the rest.
 - **Templates** of projects and tracks are kept by name. A name in use is asked about
   once more. A project from a template is new and unsaved, with its own copy of the audio.
 
-**Recovery** (ADR-0078).
+**Recovery** ([ADR-0078](../decisions/0078-unsaved-recovery.md)).
 
 - Unsaved work of earlier runs is offered at the start, and a newer autosave or left-out
   recordings also after opening their project. Nothing is ever opened unasked, and Later
@@ -149,7 +149,7 @@ It is a form over `render.settings` and `render.dry-run`; what a render does is 
 - **One render runs at a time**, as a [job](command-bus.md#jobs) that goes on when the
   dialog is closed. **File > Mix** is `render.mix` without arguments: what the project says.
 - With several masters each gives a file.
-- The folder is one for all projects (ADR-0055).
+- The folder is one for all projects ([ADR-0055](../decisions/0055-render-settings.md)).
 
 ## Preferences
 
@@ -215,7 +215,7 @@ What following and leading do is in [sync](sync.md) and the
 ## Help: the skill and agents
 
 The app has no agent of its own. One connects through [MCP](command-bus.md#mcp) and uses
-the same commands, history and branches as the person at the window (ADR-0005).
+the same commands, history and branches as the person at the window ([ADR-0005](../decisions/0005-gui-and-windowing.md)).
 
 **Download skill** copies the skill to a folder, **Download skill link** links it so that
 it follows updates (`daw/gui/app/help/help_support.h`).

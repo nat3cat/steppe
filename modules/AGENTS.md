@@ -1,7 +1,7 @@
 # Working on modules
 
 Root `AGENTS.md` rules apply here too. This file covers `modules/`: the
-MIT-licensed modular rack runtime and stock modules (ADR-0062,
+MIT-licensed modular rack runtime and stock modules ([ADR-0062](../docs/decisions/0062-modular-racks.md),
 `docs/specs/rack.md`).
 
 ## Layout

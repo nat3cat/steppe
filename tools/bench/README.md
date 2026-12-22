@@ -48,8 +48,8 @@ the tools work; they are not capacity figures.
 |---|---|
 | `--plugin-file F --plugin-id ID` | tracks play a noise and tone burst through one effect; `--fx-per-track`, `--live on` |
 | `--workers N` | helpers per pool; -1 decides, 0 uses only the calling thread |
-| `--hybrid-scheduling off` | leave CPU placement to the system (ADR-0024) |
-| `--background auto\|normal\|fifo`, `--background-priority P` | scheduling of the renderer and its pool (ADR-0012) |
+| `--hybrid-scheduling off` | leave CPU placement to the system ([ADR-0024](../../docs/decisions/0024-live-multiprocessing.md)) |
+| `--background auto\|normal\|fifo`, `--background-priority P` | scheduling of the renderer and its pool ([ADR-0012](../../docs/decisions/0012-anticipative-processing.md)) |
 | `--callback-priority P` | give the paced callback a real-time priority, as JACK's has |
 | `--isolation in_process\|shared_bridge\|dedicated` | where the plug-ins run |
 | `--metrics off`, `--sample-capacity N` | drop the timing probes, or give them more room |

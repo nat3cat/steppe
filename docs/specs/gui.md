@@ -130,7 +130,7 @@ menu file says which defaults it has seen, so new defaults reach everybody.
 
 ## Toolkit
 
-`daw/gui/ui` is a small retained-mode toolkit of our own (ADR-0005): a tree of nodes with an id, a
+`daw/gui/ui` is a small retained-mode toolkit of our own ([ADR-0005](../decisions/0005-gui-and-windowing.md)): a tree of nodes with an id, a
 role, bounds and children. It has what the DAW needs and nothing more. Views with
 much data (the lanes, the piano roll, a rack) are one node each, with their own hit
 test and only the visible part drawn.
@@ -168,7 +168,7 @@ test and only the visible part drawn.
 - **A press outside the popups** closes those above the one it lands in and reaches
   nothing else. A closed popup gives focus back only to a node that is still in the
   tree, visible and enabled. Tab stays inside the topmost one.
-- **Continuous controls are coalesced** (ADR-0060). While a fader, pan, slider or knob
+- **Continuous controls are coalesced** ([ADR-0060](../decisions/0060-live-edits.md)). While a fader, pan, slider or knob
   holds the pointer, only the latest motion is kept and delivered once a frame, just
   before it is drawn. Any other input delivers it first. Item and envelope drags take
   every motion. A control in hand ignores what the model reads back.
@@ -307,7 +307,7 @@ run from.
   copied.
 
 **MIDI controls** bind an action to a note, controller, program change or encoder
-(ADR-0027).
+([ADR-0027](../decisions/0027-midi-learn.md)).
 
 - A press runs the action once. Only the actions named "(MIDI CC)" follow a value, one
   undo step per movement. Learning a knob for any other says that its position is not

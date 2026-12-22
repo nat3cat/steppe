@@ -1,7 +1,7 @@
 # Packages
 
 What the installed app looks like, and what installing and removing it promises.
-Why it is built this way: ADR-0048. How to build a package:
+Why it is built this way: [ADR-0048](../decisions/0048-packaging-and-distribution.md). How to build a package:
 [building](../guides/building.md#packages).
 
 `cmake --install` has two components. **Runtime** is the app, its helper

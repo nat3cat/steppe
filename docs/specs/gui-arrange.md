@@ -9,7 +9,7 @@ The toolkit, threads, keys and saved interface state are in [gui](gui.md), the
 other editors in [gui-editors](gui-editors.md).
 
 "Clip launcher" is said in full in documents and interface text. "The launcher"
-alone is the process that starts the app (ADR-0091).
+alone is the process that starts the app ([ADR-0083](../decisions/0083-crash-reports.md)).
 
 ## The views know the model, not the engine
 
@@ -45,7 +45,7 @@ works out a row's place itself.
   and perhaps an envelope: a modulated parameter has a lane without one. A lane
   never takes an item, and anything that maps rows to tracks skips it.
 - **A master has a row only when it is armed or holds items**
-  (ADR-0057). It takes audio items only. Its header has the lane mute, which
+  ([ADR-0056](../decisions/0056-master-hardware-outputs.md)). It takes audio items only. Its header has the lane mute, which
   silences its items and not the master.
 - **Heights** are interface state: no command, no undo step. They stay between 24
   units, which still shows a whole name line, and 400, whatever the saved file
@@ -258,7 +258,7 @@ same pieces ([session-model](session-model.md)).
 ### Stretch markers
 
 An audio item draws detected hits as faint ticks and its stretch markers as
-handles (ADR-0053). Dragging a hit makes a marker, dragging a marker moves it in
+handles ([playrate](playrate.md)). Dragging a hit makes a marker, dragging a marker moves it in
 the item, and the place in the source stays. Markers of a take's bundle move
 together. Quantize and Slice detect hits first when there are none; that is a second
 undo step, and a change of the items meanwhile cancels the edit.
@@ -273,7 +273,7 @@ rack, the strip a send leaves. The lane follows when that owner moves.
 
 - **The curve is what plays.** Mixer lanes are drawn in elapsed project time
   between anchors, and plug-in lanes interpolate in the plug-in's own domain
-  (ADR-0010), from the engine's evaluator. Only visible time is sampled; loops are
+  ([ADR-0010](../decisions/0010-semantic-parameters.md)), from the engine's evaluator. Only visible time is sampled; loops are
   not expanded.
 - **A lane's scale** comes from the parameter's description
   (`gui::PluginScales`), also for a plug-in that lists its parameters by number. A
@@ -292,12 +292,12 @@ rack, the strip a send leaves. The lane follows when that owner moves.
 - An automation item's points cannot be edited while its amplitude is zero: they
   could not be mapped back. The message says to restore the amplitude.
 
-Playrate has a lane on the main master only (ADR-0045), on a logarithmic scale.
+Playrate has a lane on the main master only ([ADR-0045](../decisions/0045-master-playrate.md)), on a logarithmic scale.
 
 ## Modulation in the views
 
 A control or lane whose target is modulated shows it the same way everywhere
-(ADR-0096, `ui::ModulationView`): what the enabled routes can reach, faint, and what
+([ADR-0096](../decisions/0096-modulation.md), `ui::ModulationView`): what the enabled routes can reach, faint, and what
 they add now, bright.
 
 - Dragging the bar or ring changes the first enabled route's depth and never the
@@ -318,7 +318,7 @@ they add now, bright.
 ## Clip launcher
 
 The launcher is a pane between the track panel and the lanes, on the same rows. The
-engine's side, what a launch does and when, is ADR-0097. It is shown while the project has scenes, until someone
+engine's side, what a launch does and when, is [ADR-0097](../decisions/0097-clip-launcher.md). It is shown while the project has scenes, until someone
 chooses; the choice is saved with the project's interface state.
 
 - **No click does two things.** ▶ launches and does not select. The body selects
@@ -398,12 +398,12 @@ their controls have the panel's names and rules.
   colour belongs to the level, so a loud bar shows them all. The highest peak stays
   until a click clears it. Hidden meters are not updated, and showing them again
   starts afresh.
-- Console summing is the project's choice (ADR-0106), set by the two menus in the
+- Console summing is the project's choice ([ADR-0019](../decisions/0019-console9-strips.md)), set by the two menus in the
   header.
 
 ### Groups and VCAs
 
-A group links attributes of its tracks and may have a VCA strip (ADR-0052).
+A group links attributes of its tracks and may have a VCA strip ([session-model](session-model.md)).
 
 - Linked faders and pans keep their offsets, also of tracks that are not selected.
   A track in several groups moves once for each gesture. Alt at the press moves one
@@ -417,7 +417,7 @@ A group links attributes of its tracks and may have a VCA strip (ADR-0052).
 
 ### Frozen channels
 
-Freeze is a background job (ADR-0054). A frozen channel keeps its fader, pan, mute,
+Freeze is a background job ([ADR-0054](../decisions/0054-freeze.md)). A frozen channel keeps its fader, pan, mute,
 solo and sends; its plug-ins, polarity, mono, arm and monitor are off, and its
 items cannot be edited. The engine enforces this, so an agent meets the same
 refusals. The interface shows a refusal to start, no progress and no later

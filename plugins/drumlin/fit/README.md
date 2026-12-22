@@ -65,7 +65,7 @@ at its recordings' own level.
 
 - **`fit-cymbals`**: fits all ten cymbals (40 layers) directly from
   `<oh_dir>`, writes the kit's code to stdout and the per-layer
-  report to stderr (§"Cymbal fitting").
+  report to stderr ([Cymbal fitting](#cymbal-fitting-fit-cymbals)).
 - **`sheet-check`**: verifies single-partial overlap-add IFFT accuracy
   against an analytic sine (at 44.1, 48 and 96 kHz) and checks passive
   decay to rest across all ten cymbals from 44.1 to 192 kHz. Runs on the

@@ -1,6 +1,6 @@
 # Modules
 
-The modules of Steppe's modular racks (ADR-0062, `docs/specs/rack.md`). A
+The modules of Steppe's modular racks ([ADR-0062](../docs/decisions/0062-modular-racks.md), `docs/specs/rack.md`). A
 module is one C++ file in the DSP script language, a struct deriving from
 `Module`: its ports, its knobs and its `process()`. Steppe compiles a module
 the moment it is saved; stock modules are also compiled into the app.

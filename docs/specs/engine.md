@@ -283,7 +283,7 @@ harness. See the tooling README for schemas, limits and invocation details.
 `EngineApp::serviceWaitable()` borrows its relay's typed source; `serviceFd()`
 remains POSIX compatibility (-1 on Windows). Headless loops/MCP wait on the typed
 source. Dummy/offline scheduling stays normal. Linux live affinity follows
-[realtime](realtime.md) (ADR-0120). Windows High is a verified thread priority, macOS High a self-applied
+[realtime](realtime.md) ([ADR-0024](../decisions/0024-live-multiprocessing.md)). Windows High is a verified thread priority, macOS High a self-applied
 QoS class; neither promises real-time callback scheduling. Backend helper setup
 remains mandatory for real-time live multiprocessing. Process memory locking with
 future/on-fault semantics and the CPU latency-device preference report unsupported
