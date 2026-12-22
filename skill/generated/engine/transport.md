@@ -854,7 +854,7 @@ Result:
 
 Get requested/effective master playrate, pitch mode and active envelope.
 
-requested_rate is the saved project ratio; envelope names the active nonempty tr_0/playrate envelope, including automation items. No engine is required. effective_rate follows consumed output, including compensated source transitions and graph/backend output latency; it is 1.0 without a running engine. While the transport is stopped, a steady rate reads as the rate playing starts at (an envelope or a sync chase reads as last heard). GUI clients can use EngineApp::transport().playrate() without executing/logging a query each sync.
+requested_rate is the saved project ratio; envelope names the active nonempty tr_0/playrate envelope, including automation items. No engine is required. effective_rate follows consumed output, including compensated source transitions and graph/backend output latency; it is 1.0 without a running engine. While the transport is stopped, a steady rate reads as the rate playing starts at (an envelope or a sync chase reads as last heard).
 
 Kind: `query`. Exposure: `mcp-exec`.
 

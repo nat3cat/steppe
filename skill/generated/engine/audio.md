@@ -10,7 +10,7 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 ## `audio.quantize@1`
 
-QuantizeArgs detected audio hits together using stretch markers or slices.
+Quantize detected audio hits together using stretch markers or slices.
 
 Consumes stored source hits. Detect absent/stale hits with take.hits.detect. Aligned items share one timing map; warp mode jointly processes their channels. Slice mode requires unwarped input; strength 0 splits without moving hits.
 

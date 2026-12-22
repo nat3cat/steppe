@@ -76,7 +76,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `engine.stopped`: the engine is not running Hint: engine.start first
 - `launch.clip`: the running plan has no player for the clip Hint: wait for the edit to reach the engine, then launch again
 - `launch.queue`: too many launches are waiting Hint: wait for them to play
-- `launch.later`: the transport is relocating, or the master playrate is changing Hint: launch again in a moment
+- `launch.later`: the master playrate is changing, or the device does not run Hint: launch again in a moment
 
 ### Examples
 
@@ -159,7 +159,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 ### Errors
 
 - `engine.stopped`: the engine is not running Hint: engine.start first
-- `launch.later`: the transport is relocating, or the playrate is changing Hint: end the capture again in a moment
+- `launch.later`: the master playrate is changing, or the device does not run Hint: end the capture again in a moment
 
 ### Examples
 
@@ -252,7 +252,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `engine.stopped`: the engine is not running Hint: engine.start first
 - `launch.clip`: the running plan has no player for the clip Hint: wait for the edit to reach the engine, then launch again
 - `launch.queue`: too many launches are waiting Hint: wait for them to play
-- `launch.later`: the transport is relocating, or the master playrate is changing Hint: launch again in a moment
+- `launch.later`: the master playrate is changing, or the device does not run Hint: launch again in a moment
 - `track.frozen`: the clip's track is frozen Hint: track.unfreeze first
 - `launch.memory`: the clip's audio did not fit the budget Hint: use shorter audio or fewer files in clips
 
@@ -538,7 +538,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `engine.stopped`: the engine is not running Hint: engine.start first
 - `launch.clip`: the running plan has no player for the clip Hint: wait for the edit to reach the engine, then launch again
 - `launch.queue`: too many launches are waiting Hint: wait for them to play
-- `launch.later`: the transport is relocating, or the master playrate is changing Hint: launch again in a moment
+- `launch.later`: the master playrate is changing, or the device does not run Hint: launch again in a moment
 - `launch.scene`: the scene has no clip that can play Hint: add clips to the scene, or unfreeze their tracks
 
 ### Examples
@@ -770,7 +770,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `engine.stopped`: the engine is not running Hint: engine.start first
 - `launch.clip`: the running plan has no player for the clip Hint: wait for the edit to reach the engine, then launch again
 - `launch.queue`: too many launches are waiting Hint: wait for them to play
-- `launch.later`: the transport is relocating, or the master playrate is changing Hint: launch again in a moment
+- `launch.later`: the master playrate is changing, or the device does not run Hint: launch again in a moment
 - `launch.track`: the track has no clips in the running plan Hint: mute the track to silence it
 
 ### Examples
