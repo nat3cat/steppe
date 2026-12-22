@@ -896,6 +896,31 @@ TEST_CASE("a journal this recording did not create is never the take's, nor dele
     fs::remove_all(dir);
 }
 
+TEST_CASE("a MIDI take whose journal could not be created is written when it ends") {
+    ProcessTempDir dir{"supple-midi-journal-late-", true};
+    RecordTarget target;
+    target.track = {model::Kind::Track, 1};
+    target.midi = RecordTarget::Midi{1, 0, 0, false, 0};
+    target.file = dir.path / "Keys-1.midi.jsonl";
+    REQUIRE(writeFileAtomic(target.file, "in the way"));
+    detail::Recorder recorder({target}, 48000, 32);
+    REQUIRE(recorder.open());
+    for (int block = 0; block < 2; ++block) {
+        MidiInputEvent e{.size = 3, .bytes = {std::uint8_t(block ? 0x80 : 0x90), 60, 100}};
+        recorder.capture(nullptr, 0, 256, 1000 + 256 * block);
+        recorder.captureMidi({&e, 1}, 0, 256);
+        RecordingErrorTestAccess::passes(recorder);
+    }
+    REQUIRE(fs::remove(target.file));
+    const auto takes = recorder.finish();
+    REQUIRE(takes.size() == 1);
+    CHECK(takes[0].file == target.file);
+    CHECK(takes[0].warnings.empty());
+    REQUIRE(takes[0].midi.size() == 2);
+    sameTake(detail::placeMidi(requireValue(detail::readMidiJournal(target.file, dir.path))),
+             takes[0]);
+}
+
 TEST_CASE("audio crash recovery trusts journal runs and progress instead of flattening the WAV") {
     const fs::path root =
         fs::temp_directory_path() / ("supple-audio-placement-" + std::to_string(test::processId()));

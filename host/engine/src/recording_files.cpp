@@ -477,6 +477,7 @@ void RecordingJournal::fail(std::string message, std::string hint) {
 
 void RecordingJournal::open(const std::filesystem::path& file) {
     file_ = file;
+    status_ = okStatus();
     std::error_code why;
     stream_ = openRegular(file, FileOpen::Append, why);
     created_ = stream_ != nullptr;

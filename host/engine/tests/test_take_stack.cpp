@@ -620,6 +620,31 @@ TEST_CASE("a recording on a frozen track is kept out, and every other track's is
     CHECK_FALSE(StackFixture::warned(infos[2], "record.frozen_skipped"));
 }
 
+TEST_CASE("a MIDI recording that is not placed says so when no file holds it") {
+    StackFixture f;
+    threeTracksMiddleFrozen(f);
+    RecordedTake notes;
+    notes.isMidi = true;
+    notes.sampleRate = 48000;
+    notes.frames = 48000;
+    const char* code = "record.frozen_skipped";
+    notes.track = {model::Kind::Track, 2};
+    SUBCASE("on a frozen track") {}
+    SUBCASE("on a track removed since") {
+        notes.track = {model::Kind::Track, 99};
+        code = "record.track_removed";
+    }
+    const auto done = requireValue(f.app->commitTakes({notes}));
+    REQUIRE(done.size() == 1);
+    REQUIRE(StackFixture::warned(done[0], code));
+    const RecordingWarning& w = done[0].warnings.back();
+    CHECK(w.file.empty());
+    CHECK(w.message.find("no file holds it") != std::string::npos);
+    CHECK(w.message.find("kept") == std::string::npos);
+    CHECK(w.hint.find("project.recover") == std::string::npos);
+    CHECK(w.hint.find("record again") != std::string::npos);
+}
+
 TEST_CASE("a refusal's note about the recording is true of the refusal") {
     SUBCASE("a pass whose placement is out of bounds: kept, nothing more promised") {
         StackFixture f;

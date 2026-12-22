@@ -139,15 +139,19 @@ Status Recorder::openFiles() {
         t->journal.open(audioJournalPath(t->target.file));
         rememberError(*t, t->journal.status());
     }
-    // MIDI keeps its warning/in-memory fallback if the journal cannot open.
+    openMidiJournals();
+    updateHeaders();  // establish the initial audio file and namespace checkpoint
+    return okStatus();
+}
+
+// A take whose journal cannot be created goes on in memory, with a warning.
+void Recorder::openMidiJournals() {
     for (auto& t : midiTracks_) {
-        if (t->target.file.empty()) continue;
+        if (t->target.file.empty() || t->journal.created()) continue;
         std::error_code ec;
         std::filesystem::create_directories(t->target.file.parent_path(), ec);
         t->journal.open(t->target.file);
     }
-    updateHeaders();  // establish the initial audio file and namespace checkpoint
-    return okStatus();
 }
 
 // After a failed start, whose files hold nothing: their names stay free.
@@ -455,6 +459,9 @@ void Recorder::writerLoop() {
     drainSegments();
     for (auto& t : tracks_) padTo(*t, captured_);  // a final dropped tail has no next timestamp
     updateHeaders();
+    // Whatever kept a MIDI journal from being created may be gone. It would hold the whole take,
+    // which has no other file if its track can no longer hold it.
+    if (started_.load(std::memory_order_acquire)) openMidiJournals();
     writeJournals(true);
     // Persist complete placement before finish returns, so recovery of a
     // stopped-but-unhashed loop take still has every pass. No main-thread I/O.

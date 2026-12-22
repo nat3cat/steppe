@@ -351,26 +351,30 @@ void warnGroup(const model::Session& s, const RecordedTake& r, const ItemPlan& i
 // A recording whose track is frozen (it takes no new items) or was removed is not placed. The
 // warning names the file, which stays where it was recorded with its journal (neither is released),
 // so that project.recover can place it with its timeline position and loop passes; the other tracks
-// of the commit are placed as usual.
+// of the commit are placed as usual. A MIDI take has no file when its journal could not be created.
 RecordedInfo notPlaced(const model::Session& s, const RecordedTake& r) {
     RecordedInfo info;
     info.warnings = recordingWarnings(r);
     const std::string id = r.track.str(), file = r.file.string();
-    const std::string kept = ", so its recording was not placed; it is kept: " + file;
-    if (s.tracks.contains(r.track))
-        info.warnings.push_back({"record.frozen_skipped",
-                                 id + " (" + model::trackLabel(s, r.track) + ") is frozen" + kept,
-                                 "/track",
-                                 "track.unfreeze " + id +
-                                     ", then project.recover places it where it was played "
-                                     "(project.recoverable lists it)",
-                                 id, file});
-    else
-        info.warnings.push_back({"record.track_removed",
-                                 id + " was removed while it recorded" + kept, "/track",
-                                 "project.recover {files, track} places it on another track "
-                                 "(project.recoverable lists it)",
-                                 id, file});
+    const bool frozen = s.tracks.contains(r.track);
+    const std::string why = frozen ? id + " (" + model::trackLabel(s, r.track) + ") is frozen"
+                                   : id + " was removed while it recorded";
+    std::string kept, hint;
+    if (!file.empty()) {
+        kept = "; it is kept: " + file;
+        hint = frozen ? "track.unfreeze " + id +
+                            ", then project.recover places it where it was played "
+                            "(project.recoverable lists it)"
+                      : "project.recover {files, track} places it on another track "
+                        "(project.recoverable lists it)";
+    } else {
+        kept = ", and no file holds it";
+        hint = frozen ? "track.unfreeze " + id + ", then record again"
+                      : "record again on another track";
+    }
+    info.warnings.push_back({frozen ? "record.frozen_skipped" : "record.track_removed",
+                             why + ", so its recording was not placed" + kept, "/track", hint, id,
+                             file});
     info.track = r.track.str();
     info.file = r.file.string();
     const double rate = r.sampleRate > 0 ? r.sampleRate : s.project->sampleRate;

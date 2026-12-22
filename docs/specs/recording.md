@@ -133,6 +133,9 @@ armed track too. If it happens anyway, or if the track is gone, that take is lef
 (`record.frozen_skipped`, `record.track_removed`) and stays on the disk for `project.recover`. The other tracks'
 takes are placed.
 
+A MIDI take is only in memory if its journal couldn't be created (`record.journal`). The writer tries again at the end.
+If that fails too and the track can't take the notes, they are lost, and the warning says that no file holds them.
+
 `host/engine/tests/test_take_stack.cpp` holds these cases.
 
 ## Committing

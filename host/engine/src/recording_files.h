@@ -117,7 +117,8 @@ class RecordingJournal {
     RecordingJournal(const RecordingJournal&) = delete;
     RecordingJournal& operator=(const RecordingJournal&) = delete;
     ~RecordingJournal() { close(); }
-    void open(const std::filesystem::path& file);  // never over an existing one
+    // Never over an existing file. May be tried again until it is created.
+    void open(const std::filesystem::path& file);
     // Hands the lines to the OS; `sync`: to the disk too.
     void append(const Take& take, const Progress& progress, bool sync);
     void close();

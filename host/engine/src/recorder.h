@@ -139,6 +139,7 @@ class Recorder {
     };
     void writerLoop();
     Status openFiles();
+    void openMidiJournals();
     void discardFiles();
     void closeFiles();
     void pushMidi(MidiTrack& track, const MidiEvent& event) SUPPLE_RT;
