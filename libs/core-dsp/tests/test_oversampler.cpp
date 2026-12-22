@@ -12,7 +12,7 @@ using namespace supple::dsp;
 namespace {
 std::vector<double> impulse(int factor) {
     HalfbandOversampler os;
-    os.prepare(factor, 4096);
+    os.prepare(factor);
     std::vector<double> out(512);
     std::array<double, 8> hi{};
     for (size_t n = 0; n < out.size(); ++n) {
@@ -80,7 +80,7 @@ TEST_CASE("oversampler state is independent of block boundaries and reset") {
         const auto reference = impulse(f);
         for (int block : {1, 7, 64, 4096}) {
             HalfbandOversampler os;
-            os.prepare(f, 4096);
+            os.prepare(f);
             std::array<double, 8> hi{};
             bool same = true;
             for (int start = 0; start < 512; start += block)

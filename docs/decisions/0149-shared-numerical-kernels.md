@@ -27,9 +27,7 @@ interpolators. An inventory (spec section 2) found three kinds of repetition:
 - `libs/core-dsp` (MIT) is the single home of DAW-side numerical kernels.
   Scalar kernels are header-only in `supple/dsp/kernels.h`, namespace
   `supple::dsp::kernel`: `sinc`, `besselI0`, `hann`, `blackman`,
-  `blackmanHarris`, `kaiser`, `blackmanCentred`, `windowedSinc`,
-  `catmullRom` and `linear`. The existing `supple::dsp::hann`,
-  `blackmanHarris` and `kaiser` remain and forward to them.
+  `kaiser`, `blackmanCentred`, `windowedSinc` and `catmullRom`.
 - Kernels move only when bit-identical. Each kernel keeps the exact
   expression order of the code it replaces, and `test_kernels.cpp` holds a
   verbatim copy of each former formula and requires `==`. The tree builds
@@ -49,16 +47,15 @@ interpolators. An inventory (spec section 2) found three kinds of repetition:
   The engine links both (`test_dsp_link.cpp`), and a same-signature inline
   function in one namespace would silently pick one body for both.
 - Real-time status is part of each kernel's contract: scalar kernels and
-  `windowedSinc` are `SUPPLE_RT` and allocation-free; `RealFft::forward`,
-  `inverse` and `resample` allocate and stay offline; `forwardRt` is the
-  power-of-two audio-thread path.
+  `windowedSinc` are `SUPPLE_RT` and allocation-free; `RealFft` and
+  `resample` allocate and stay offline.
 
 ## Consequences
 
 - One reviewed copy of each DAW formula, with parity and property tests
   (window symmetry and end values, Bessel accuracy, unity DC gain and
-  stopband of `windowedSinc`, Catmull-Rom exactness, FFT RT/offline
-  agreement and round trip).
+  stopband of `windowedSinc`, Catmull-Rom exactness, FFT
+  round trip).
 - Call sites whose expression differs in rounding order keep their own code
   until an owner accepts a measured output change: the tape reader's sinc,
   `host/commands/src/measure.cpp`'s Hann, and the framework's formulas.

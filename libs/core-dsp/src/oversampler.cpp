@@ -4,9 +4,9 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
-#include "supple/dsp/dsp.h"
+#include "supple/dsp/kernels.h"
 namespace supple::dsp {
-void HalfbandOversampler::prepare(int factor, uint32_t) {
+void HalfbandOversampler::prepare(int factor) {
     factor_ = factor == 2 || factor == 4 || factor == 8 ? factor : 1;
     count_ = factor_ == 8 ? 3 : factor_ == 4 ? 2 : factor_ == 2 ? 1 : 0;
     latency_ = 0;
@@ -21,7 +21,7 @@ void HalfbandOversampler::prepare(int factor, uint32_t) {
         for (int i = 1; i < 2 * center + 1; i += 2) {
             const double x = i - center;
             h[i] = std::sin(std::numbers::pi * x * .5) / (std::numbers::pi * x) *
-                   kaiser(i, 2 * center + 1, 11);
+                   kernel::kaiser(i, 2 * center + 1, 11);
             sum += h[i];
         }
         for (int i = 1; i < 2 * center + 1; i += 2) h[i] *= .5 / sum;

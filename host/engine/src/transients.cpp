@@ -5,6 +5,7 @@
 #include <cmath>
 #include <complex>
 #include "supple/dsp/dsp.h"
+#include "supple/dsp/kernels.h"
 #include "supple/model/objects.h"
 
 namespace supple::engine {
@@ -25,7 +26,7 @@ Result<std::vector<double>> detectTransients(const audio::AudioData& audio, doub
     fft.prepare(n);
     std::vector<double> frame(n), window(n), previous(n / 2 + 1), power(n / 2 + 1);
     std::vector<std::complex<double>> spectrum(n / 2 + 1);
-    for (std::size_t i = 0; i < n; ++i) window[i] = dsp::hann(i, n);
+    for (std::size_t i = 0; i < n; ++i) window[i] = dsp::kernel::hann(i, n);
     for (std::size_t f = 0; f < count; ++f) {
         if (cancelled && cancelled())
             return Error("job.cancelled", "hit detection cancelled", {}, "start detection again");

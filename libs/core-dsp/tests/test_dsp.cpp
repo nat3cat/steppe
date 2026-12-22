@@ -31,14 +31,12 @@ TEST_CASE("BS.1770 coefficients at 48 kHz") {
 TEST_CASE("DSP processing can run on RT thread") {
     DenormalGuard denormals;
     BiquadFilter f;
-    f.set(lowpass(48000, 1000, 0.707));
-    OnePoleSmoother smoother;
-    smoother.prepare(48000, 0.01);
+    f.set(kShelf(48000));
     PolyphaseUpsampler up;
     up.prepare(4);
     double output[4];
     for (int i = 0; i < 1000; ++i) {
-        const double v = f.process(smoother.process(i == 0 ? 1 : 0));
+        const double v = f.process(i == 0 ? 1 : 0);
         up.process(static_cast<float>(v), output);
     }
     CHECK(std::isfinite(output[0]));
@@ -50,9 +48,6 @@ TEST_CASE("FFT bin and resampler sine") {
     for (int i = 0; i < 1024; ++i) input[i] = std::sin(2 * std::numbers::pi * 32 * i / 1024);
     std::vector<std::complex<double>> output(513);
     CHECK(fft.forward(input, output));
-    std::vector<std::complex<double>> rtOutput(513);
-    CHECK(fft.forwardRt(input, rtOutput));
-    for (std::size_t k = 0; k < output.size(); ++k) CHECK(std::abs(output[k] - rtOutput[k]) < 1e-8);
     CHECK(std::abs(output[32]) == doctest::Approx(512).epsilon(1e-10));
     std::vector<float> src(48000);
     for (int i = 0; i < 48000; ++i)
@@ -101,14 +96,6 @@ TEST_CASE("resampler passband and stopband quality") {
     CHECK(std::abs(highPass) < 0.02);
     CHECK(highStop < -70);
 }
-TEST_CASE("bilinear prewarp preserves analog cutoff") {
-    const double w = 2 * std::numbers::pi * 1000;
-    const auto c = bilinear({0, 0, w * w}, {1, w * std::sqrt(2.0), w * w}, 48000, 1000);
-    const auto z = std::polar(1.0, -2 * std::numbers::pi * 1000 / 48000);
-    const auto h = (c.b0 + c.b1 * z + c.b2 * z * z) / (1.0 + c.a1 * z + c.a2 * z * z);
-    CHECK(20 * std::log10(std::abs(h)) == doctest::Approx(-3.01029995664).epsilon(1e-9));
-}
-
 TEST_CASE("resampler rejects nonfinite and unrepresentable rate ratios") {
     const std::array<float, 4> input{1, 0, 0, 0};
     for (double invalid : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN(),

@@ -16,14 +16,7 @@ namespace supple::dsp {
 struct Coefficients {
     double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
 };
-// Analog numerator/denominator coefficients, descending powers of s. Bilinear
-// transform with frequency prewarping (Hz), normalized to a0=1.
-Coefficients bilinear(std::array<double, 3> numerator, std::array<double, 3> denominator,
-                      double sampleRate, double prewarpHz);
-Coefficients lowpass(double sampleRate, double hz, double q);
-Coefficients highpass(double sampleRate, double hz, double q);
-Coefficients highShelf(double sampleRate, double hz, double gainDb, double q);
-// BS.1770 analog prototype. At 48 kHz agrees with the published coefficients.
+// The two filters of BS.1770's K-weighting. At 48 kHz they are the published ones.
 Coefficients kShelf(double sampleRate);
 Coefficients kHighpass(double sampleRate);
 
@@ -46,10 +39,6 @@ class BiquadFilter {
     Coefficients c_;
     double s1_ = 0, s2_ = 0;
 };
-
-double hann(std::size_t i, std::size_t n);
-double blackmanHarris(std::size_t i, std::size_t n);
-double kaiser(std::size_t i, std::size_t n, double beta);
 
 // Streaming linear-phase interpolator: 32 input taps per phase, Kaiser beta 8.6,
 // sinc cutoff 0.94 of input Nyquist. Group delay is 15.5 input samples. Zero padded at start.
@@ -74,31 +63,16 @@ std::vector<float> resample(std::span<const float> input, double sourceRate, dou
 
 class RealFft {
   public:
-    void prepare(std::size_t size);
+    void prepare(std::size_t size) { size_ = size; }
     std::size_t size() const { return size_; }
-    // PocketFFT path for arbitrary sizes (offline; pocketfft allocates scratch).
+    // Any size. Both directions allocate, so not on the audio thread.
     bool forward(std::span<const double> input, std::span<std::complex<double>> output);
-    // Inverse of forward (offline, pocketfft): size/2 + 1 bins → size real
-    // samples, scaled by 1/size so inverse(forward(x)) == x.
+    // size/2 + 1 bins to size real samples, scaled by 1/size, so that
+    // inverse(forward(x)) == x.
     bool inverse(std::span<const std::complex<double>> input, std::span<double> output);
-    // Allocation-free radix-2 path for audio-thread use after prepare.
-    bool forwardRt(std::span<const double> input, std::span<std::complex<double>> output) SUPPLE_RT;
 
   private:
     std::size_t size_ = 0;
-    std::vector<std::complex<double>> scratch_, twiddles_;
-    std::vector<std::size_t> bitReverse_;
-};
-
-class OnePoleSmoother {
-  public:
-    void prepare(double sampleRate, double timeSeconds);
-    void reset(double value = 0) SUPPLE_RT { value_ = value; }
-    double process(double target) SUPPLE_RT { return value_ += coefficient_ * (target - value_); }
-    double value() const { return value_; }
-
-  private:
-    double coefficient_ = 1, value_ = 0;
 };
 
 class DenormalGuard {

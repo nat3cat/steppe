@@ -81,8 +81,7 @@ the sound becomes in mono.
 
 ## core-dsp
 
-Filters, oversamplers, windows, FFT and resampling. `RealFft::forwardRt` is for the audio thread, at powers of two and after
-`prepare`; `forward`, `inverse` and `resample` allocate.
+Filters, oversamplers, windows, FFT and resampling. `RealFft` and `resample` allocate.
 
 **No class here may have the name of one in the plug-in framework**, which also uses `supple::dsp`. Programs link both, the
 linker keeps one of each, and objects of one would run the code of the other. `engine-dsp-link.tests` builds them side by

@@ -3,15 +3,11 @@
 #include "supple/params/params.h"
 #include "supple/base/chars.h"
 
-#include <clap/ext/params.h>
-
 #include <algorithm>
-#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <limits>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -24,40 +20,10 @@ namespace supple::params {
 
 namespace {
 
-constexpr std::string_view kRoles[] = {
-    "level",  "gain",    "mix",       "brightness", "resonance", "time",      "rate",
-    "depth",  "pitch",   "width",     "pan",        "drive",     "threshold", "ratio",
-    "attack", "release", "frequency", "q",          "mode",      "enable",    "seed"};
 constexpr double kExactIntegerLimit = 9007199254740991.0;
 
 bool inIntegerDomain(double v) { return std::isfinite(v) && std::fabs(v) <= kExactIntegerLimit; }
 
-bool validKey(std::string_view key) {
-    // [a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*
-    bool segmentStart = true;
-    if (key.empty()) return false;
-    for (char c : key) {
-        if (segmentStart) {
-            if (c < 'a' || c > 'z') return false;
-            segmentStart = false;
-        } else if (c == '.') {
-            segmentStart = true;
-        } else if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) {
-            return false;
-        }
-    }
-    return !segmentStart;
-}
-
-bool validChoiceKey(std::string_view key) {
-    if (key.empty() || key[0] < 'a' || key[0] > 'z') return false;
-    return std::all_of(key.begin(), key.end(), [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
-    });
-}
-
-// The canonical unit of each dimension (core-base rule): every Unit value is
-// canonical except none, which is only valid for Bool/Enum/dimensionless.
 bool isInteger(double v) { return std::isfinite(v) && std::floor(v) == v; }
 
 std::string fixed(double v, int decimals) {
@@ -101,38 +67,28 @@ Display scaleForDisplay(const ParamSpec& p, double v) {
     }
 }
 
-std::string formatNumber(const ParamSpec& p, double v, bool withUnit) {
+std::string formatNumber(const ParamSpec& p, double v) {
     const Display d = scaleForDisplay(p, v);
     const int decimals = p.type == Type::Int ? 0 : decimalsFor(d.value, p.digits);
     std::string s = fixed(d.value, decimals);
     if (p.min < 0.0 && s[0] != '-' && d.value != 0.0 &&
         s.find_first_not_of("0.") != std::string::npos)
         s.insert(0, "+");
-    if (!withUnit) return s;
     if (p.unit == Unit::ratio) return s + ":1";
     if (p.unit == Unit::percent) return s + " %";
     if (!d.unit.empty()) return s + " " + std::string(d.unit);
     return s;
 }
 
-std::size_t choiceCount(const ParamSpec& p) { return p.choices.size(); }
-
 Error rangeError(const ParamSpec& p, double v, std::string_view path) {
     Error e("params.out_of_range",
-            std::string(p.key) + ": " + formatNumber(p, v, true) + " is out of range",
-            std::string(path), "valid range: " + format(p, p.min) + " .. " + format(p, p.max));
+            std::string(p.key) + ": " + formatNumber(p, v) + " is out of range", std::string(path),
+            "valid range: " + format(p, p.min) + " .. " + format(p, p.max));
     return e;
 }
 
 std::string exampleText(const ParamSpec& p) { return format(p, p.def); }
 
-}  // namespace
-
-std::span<const std::string_view> roleVocabulary() { return kRoles; }
-
-// --- validation ------------------------------------------------------------------
-
-namespace {
 // In range, allowing a relative 1e-9 slack local to each boundary (so a
 // boundary value that went through text or JSON still counts), never a slack
 // scaled by the other, possibly much larger, endpoint.
@@ -148,104 +104,6 @@ double midpoint(const ParamSpec& p) {
     return std::isfinite(sum) ? 0.5 * sum : 0.5 * p.min + 0.5 * p.max;
 }
 }  // namespace
-
-Status validateTable(Table table) {
-    std::vector<Error> errors;
-    std::set<std::uint32_t> ids;
-    std::set<std::string_view> keys;
-    int bypassCount = 0;
-    for (std::size_t i = 0; i < table.size(); ++i) {
-        const ParamSpec& p = table[i];
-        const std::string where = "/params/" + std::to_string(i);
-        auto fail = [&](std::string code, std::string message, std::string hint = {}) {
-            errors.emplace_back("params.table." + code, std::string(p.key) + ": " + message, where,
-                                std::move(hint));
-        };
-        if (!ids.insert(p.id).second)
-            fail("duplicate_id", "id " + std::to_string(p.id) + " is used twice");
-        if (!validKey(p.key))
-            fail("bad_key", "key must be dotted lowercase segments", "e.g. \"filter.cutoff\"");
-        else if (!keys.insert(p.key).second)
-            fail("duplicate_key", "key is used twice");
-        if (p.name.empty()) fail("no_name", "name is empty");
-        if (!std::isfinite(p.min) || !std::isfinite(p.max) || !std::isfinite(p.def))
-            fail("not_finite", "min, max and default must be finite");
-        switch (p.type) {
-            case Type::Float:
-                if (!(p.min < p.max)) fail("range", "min must be below max");
-                if (!std::isfinite(p.max - p.min))
-                    fail("range_span", "max - min must be finite", "use a smaller range");
-                if (p.curve.kind == CurveKind::Log && !(p.min > 0.0))
-                    fail("log_min", "a log curve needs min > 0");
-                else if (p.curve.kind == CurveKind::Log && !(p.max / p.min <= 1e15))
-                    fail("log_range", "a log curve spans at most 15 decades (max/min <= 1e15)");
-                if ((p.curve.kind == CurveKind::Pow || p.curve.kind == CurveKind::Bipolar) &&
-                    !(std::isfinite(p.curve.k) && p.curve.k > 0.0))
-                    fail("curve_k", "pow/bipolar curves need finite k > 0");
-                break;
-            case Type::Int:
-                if (!(p.min < p.max)) fail("range", "min must be below max");
-                if (!isInteger(p.min) || !isInteger(p.max) || !isInteger(p.def))
-                    fail("int_range", "int parameters need integral min, max and default");
-                if (!inIntegerDomain(p.min) || !inIntegerDomain(p.max) || !inIntegerDomain(p.def))
-                    fail("int_precision", "int range and default exceed the exact integer domain",
-                         "use min, max and default within -9007199254740991..9007199254740991");
-                if (p.curve.kind != CurveKind::Linear)
-                    fail("int_curve", "int parameters are linear");
-                break;
-            case Type::Bool:
-                if (p.min != 0.0 || p.max != 1.0 || (p.def != 0.0 && p.def != 1.0))
-                    fail("bool_range", "bool parameters use min 0, max 1, default 0 or 1");
-                if (p.unit != Unit::none) fail("unit", "bool parameters have no unit");
-                break;
-            case Type::Enum: {
-                if (choiceCount(p) < 2) fail("choices", "enum parameters need at least 2 choices");
-                std::set<std::string_view> choiceKeys;
-                for (const Choice& c : p.choices) {
-                    if (!validChoiceKey(c.key))
-                        fail("choice_key", "choice key \"" + std::string(c.key) +
-                                               "\" is not lowercase snake case");
-                    else if (!choiceKeys.insert(c.key).second)
-                        fail("choice_dup",
-                             "choice key \"" + std::string(c.key) + "\" is used twice");
-                }
-                if (p.min != 0.0 || p.max != static_cast<double>(choiceCount(p)) - 1.0)
-                    fail("enum_range", "enum range must be 0 .. choices - 1",
-                         "set .max = " +
-                             std::to_string(choiceCount(p) > 0 ? choiceCount(p) - 1 : 0));
-                if (!isInteger(p.def)) fail("enum_default", "enum default must be a choice index");
-                if (p.unit != Unit::none) fail("unit", "enum parameters have no unit");
-                break;
-            }
-        }
-        if (p.def < p.min || p.def > p.max) fail("default", "default is outside [min, max]");
-        for (std::string_view tag : p.tags) {
-            const bool role =
-                tag.rfind("role:", 0) == 0 &&
-                std::find(std::begin(kRoles), std::end(kRoles), tag.substr(5)) != std::end(kRoles);
-            const bool stage = tag.rfind("stage:", 0) == 0 && tag.size() > 6;
-            if (!role && !stage && tag != "macro")
-                fail("tag", "tag \"" + std::string(tag) + "\" is not in the vocabulary",
-                     "use role:<name>, stage:<name> or macro");
-        }
-        if ((p.flags & kReadonly) && (p.flags & kModulatable))
-            fail("readonly_mod", "readonly params cannot be modulatable");
-        if (p.flags & kBypass) {
-            ++bypassCount;
-            if (p.type != Type::Bool) fail("bypass_type", "the bypass param must be a bool");
-        }
-        if (p.digits <= 0 || p.digits > 9) fail("digits", "digits must be 1..9");
-    }
-    if (bypassCount > 1)
-        errors.emplace_back("params.table.bypass_count", "more than one bypass parameter",
-                            "/params");
-    if (errors.empty()) return okStatus();
-    if (errors.size() == 1) return std::move(errors.front());
-    Error e("params.table.invalid",
-            std::to_string(errors.size()) + " problems in the parameter table", "/params");
-    e.details = std::move(errors);
-    return e;
-}
 
 // --- conversions -----------------------------------------------------------------
 
@@ -330,22 +188,6 @@ ClapRange clapRange(const ParamSpec& p) {
     return {p.min, p.max, clampPhysical(p, p.def), true, p.type == Type::Enum};
 }
 
-std::uint32_t clapFlags(const ParamSpec& p) {
-    std::uint32_t f = 0;
-    if (p.type != Type::Float) f |= CLAP_PARAM_IS_STEPPED;
-    if (p.type == Type::Enum) f |= CLAP_PARAM_IS_ENUM;
-    if (p.flags & kReadonly) {
-        f |= CLAP_PARAM_IS_READONLY;
-    } else {
-        if (p.flags & kAutomatable) f |= CLAP_PARAM_IS_AUTOMATABLE;
-        if (p.flags & kModulatable) f |= CLAP_PARAM_IS_MODULATABLE;
-    }
-    if (p.flags & kHidden) f |= CLAP_PARAM_IS_HIDDEN;
-    if (p.flags & kBypass) f |= CLAP_PARAM_IS_BYPASS;
-    if (p.flags & kPeriodic) f |= CLAP_PARAM_IS_PERIODIC;
-    return f;
-}
-
 // --- text ------------------------------------------------------------------------
 
 std::string format(const ParamSpec& p, double physical) {
@@ -361,30 +203,7 @@ std::string format(const ParamSpec& p, double physical) {
             break;
     }
     if ((p.flags & kOffAtMin) && v <= p.min) return p.unit == Unit::dB ? "-inf dB" : "off";
-    return formatNumber(p, v, true);
-}
-
-std::string formatCompact(const ParamSpec& p, double physical) {
-    const double v = clampPhysical(p, physical);
-    switch (p.type) {
-        case Type::Enum: {
-            const auto i = static_cast<std::size_t>(v);
-            std::string label =
-                i < p.choices.size() ? std::string(p.choices[i].label) : std::to_string(i);
-            return label.substr(0, 6);
-        }
-        case Type::Bool:
-            return v >= 0.5 ? "on" : "off";
-        default:
-            break;
-    }
-    if ((p.flags & kOffAtMin) && v <= p.min) return p.unit == Unit::dB ? "-inf" : "off";
-    const Display d = scaleForDisplay(p, v);
-    std::string s = formatNumber(p, v, false);
-    if (d.unit == "kHz") s += "k";
-    if (d.unit == "s") s += "s";
-    if (s.size() > 6) s = fixed(d.value, 0) + (d.unit == "kHz" ? "k" : d.unit == "s" ? "s" : "");
-    return s.substr(0, 6);
+    return formatNumber(p, v);
 }
 
 Result<double> parse(const ParamSpec& p, std::string_view text) {
@@ -488,139 +307,7 @@ Result<double> fromJson(const ParamSpec& p, const json::Value& v, bool acceptUni
     return typeError();
 }
 
-// --- lookup and description ------------------------------------------------------
-
-const ParamSpec* findById(Table table, std::uint32_t id) {
-    for (const ParamSpec& p : table)
-        if (p.id == id) return &p;
-    return nullptr;
-}
-
-const ParamSpec* findByKey(Table table, std::string_view key) {
-    for (const ParamSpec& p : table)
-        if (p.key == key) return &p;
-    return nullptr;
-}
-
-std::size_t indexOf(Table table, const ParamSpec& p) {
-    return static_cast<std::size_t>(&p - table.data());
-}
-
-Error unknownKey(Table table, std::string_view key, std::string_view jsonPath) {
-    std::vector<std::string_view> keys;
-    for (const ParamSpec& p : table) keys.push_back(p.key);
-    const std::string closest = closestMatch(key, keys);
-    std::string hint;
-    if (!closest.empty()) {
-        hint = "did you mean \"" + closest + "\"?";
-        const ParamSpec* match = findByKey(table, closest);
-        if (match && !match->group.empty()) {
-            hint += " Parameters in " + std::string(match->group) + ":";
-            for (const ParamSpec& p : table)
-                if (p.group == match->group && !(p.flags & kReadonly))
-                    hint += " " + std::string(p.key);
-        }
-    } else {
-        hint = "valid keys:";
-        std::size_t shown = 0;
-        for (std::string_view k : keys) {
-            if (shown++ == 12) {
-                hint += " …";
-                break;
-            }
-            hint += " " + std::string(k);
-        }
-    }
-    return Error("params.unknown_key", "unknown parameter \"" + std::string(key) + "\"",
-                 std::string(jsonPath), std::move(hint));
-}
-
-std::string curveName(const Curve& c, Type type) {
-    if (type != Type::Float) return "linear";
-    auto k = [&] {
-        std::string s = fixed(c.k, 3);
-        while (s.size() > 1 && s.back() == '0') s.pop_back();
-        if (!s.empty() && s.back() == '.') s.pop_back();
-        double parsed = 0;
-        const auto old = ::supple::fromChars(s.data(), s.data() + s.size(), parsed);
-        if (old.ec == std::errc{} && old.ptr == s.data() + s.size() && parsed == c.k) return s;
-        // General format without a precision emits the shortest round-trip text.
-        std::array<char, 64> text{};
-        const auto result = std::to_chars(text.data(), text.data() + text.size(), c.k);
-        return std::string(text.data(), result.ptr);
-    };
-    switch (c.kind) {
-        case CurveKind::Linear:
-            return "linear";
-        case CurveKind::Log:
-            return "log";
-        case CurveKind::Pow:
-            return "pow:" + k();
-        case CurveKind::Bipolar:
-            return "bipolar:" + k();
-    }
-    return "linear";
-}
-
-json::Value describeParamJson(const ParamSpec& p) {
-    auto e =
-        json::Value::object({{"id", static_cast<long long>(p.id)}, {"name", std::string(p.name)}});
-    if (!p.group.empty()) e["group"] = std::string(p.group);
-    static constexpr std::string_view kTypes[] = {"float", "int", "bool", "enum"};
-    e["type"] = std::string(kTypes[static_cast<int>(p.type)]);
-    if (p.type == Type::Float || p.type == Type::Int) {
-        if (p.unit != Unit::none) e["unit"] = std::string(units::unitName(p.unit));
-        e["min"] =
-            p.type == Type::Int ? json::Value(static_cast<long long>(p.min)) : json::Value(p.min);
-        e["max"] =
-            p.type == Type::Int ? json::Value(static_cast<long long>(p.max)) : json::Value(p.max);
-    }
-    if (p.type == Type::Enum) {
-        json::Value choices = json::Value::array();
-        for (const Choice& c : p.choices) choices.push_back(std::string(c.key));
-        e["choices"] = std::move(choices);
-    }
-    if (!(p.flags & kReadonly)) e["default"] = toJson(p, p.def);
-    if (p.type == Type::Float) e["curve"] = curveName(p.curve, p.type);
-    if (!p.tags.empty()) {
-        json::Value tags = json::Value::array();
-        for (std::string_view t : p.tags) tags.push_back(std::string(t));
-        e["tags"] = std::move(tags);
-    }
-    if (!p.description.empty()) e["description"] = std::string(p.description);
-    json::Value flags = json::Value::array();
-    if (p.flags & kReadonly) flags.push_back("readonly");
-    if (!(p.flags & kReadonly) && (p.flags & kAutomatable)) flags.push_back("automatable");
-    if (!(p.flags & kReadonly) && (p.flags & kModulatable)) flags.push_back("modulatable");
-    if (p.flags & kHidden) flags.push_back("hidden");
-    if (p.flags & kOffAtMin) flags.push_back("off_at_min");
-    if (p.flags & kBypass) flags.push_back("bypass");
-    if (p.flags & kPeriodic) flags.push_back("periodic");
-    e["flags"] = std::move(flags);
-    return e;
-}
-
-json::Value describeTable(Table table) {
-    auto doc = json::Value::object({{"schema", "supple.param-table/1.0"}});
-    json::Value params = json::Value::object();
-    for (const ParamSpec& p : table) params[p.key] = describeParamJson(p);
-    doc["params"] = std::move(params);
-    return doc;
-}
-
-std::string describeParam(const ParamSpec& p, double physical) {
-    std::string s = std::string(p.name) + " " + format(p, physical) + " (" + std::string(p.key);
-    if (p.type == Type::Float || p.type == Type::Int)
-        s += ", " + format(p, p.min) + ".." + format(p, p.max);
-    if (p.type == Type::Float) s += ", " + curveName(p.curve, p.type);
-    if (p.type == Type::Enum) {
-        s += ", one of";
-        for (const Choice& c : p.choices) s += " " + std::string(c.key);
-    }
-    return s + ")";
-}
-
-// --- read back a description (hosts) ----------------------------------------------
+// --- a plug-in's description -----------------------------------------------------
 
 Result<std::unique_ptr<DescribedParam>> fromDescription(std::string_view key,
                                                         const json::Value& e) {
@@ -724,7 +411,7 @@ Result<std::unique_ptr<DescribedParam>> fromDescription(std::string_view key,
             {"default", fallback && fallback->isNumber() ? fallback->asDouble() : p.min}};
         for (const auto& [field, value] : values)
             if (!inIntegerDomain(value))
-                return Error("params.table.int_precision",
+                return Error("params.description",
                              "int range and default exceed the exact integer domain",
                              json::pointerJoin(json::pointerJoin("", out->key), field),
                              "use min, max and default within -9007199254740991..9007199254740991");

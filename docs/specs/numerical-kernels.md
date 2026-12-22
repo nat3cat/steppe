@@ -42,18 +42,16 @@ has inline `supple::dsp::sinc`, `besselI0`, `kaiser(double, double)`,
 
 | Capability | Kernel | RT? | Callers |
 |---|---|---|---|
-| Windows: Hann, Blackman, Blackman-Harris, Kaiser (sampled, symmetric) | `kernel::hann/blackman/blackmanHarris/kaiser`; `dsp::hann/blackmanHarris/kaiser` forward to them | yes (pure) | `core-analysis` STFT, pitch and spectrum windows, `engine` transients |
+| Windows: Hann, Blackman, Kaiser (sampled, symmetric) | `kernel::hann/blackman/kaiser` | yes (pure) | `core-analysis` STFT, pitch and spectrum windows, `engine` transients |
 | Blackman at a continuous offset | `kernel::blackmanCentred` | yes | `engine` tape-speed table (`playrate_dsp.cpp`) |
 | sinc, Bessel I0 | `kernel::sinc`, `kernel::besselI0` | yes | all Kaiser and windowed-sinc designs in `core-dsp` |
 | Windowed-sinc phase design | `kernel::windowedSinc` | yes (no allocation; caller owns storage) | `PolyphaseUpsampler`, `resample` |
-| Four-point interpolation | `kernel::catmullRom`, `kernel::linear` | yes | available; see 5 for adoption |
+| Four-point interpolation | `kernel::catmullRom` | yes | available; see 5 for adoption |
 | Real FFT, any size, offline | `RealFft::forward/inverse` (PocketFFT; allocates scratch) | **no** | `core-analysis` spectra and pitch autocorrelation, `engine` transients, `commands` DSP tests |
-| Real FFT, power of two | `RealFft::forwardRt` (radix 2, tables from `prepare`) | yes after `prepare` | available for analysers on the audio thread |
-| Biquad design and filter | `bilinear`, `lowpass`, `highpass`, `highShelf`, `kShelf`, `kHighpass`, `BiquadFilter` | filter yes, design no | `core-analysis` loudness K-weighting |
+| K-weighting filters | `kShelf`, `kHighpass`, `BiquadFilter` | filter yes, design no | `core-analysis` loudness K-weighting |
 | True-peak / 2-8x interpolation | `PolyphaseUpsampler` (32 taps, Kaiser 8.6) | yes after `prepare` | `core-analysis` true peak, `engine` render chain |
 | Half-band oversampling 2/4/8x | `HalfbandOversampler` | yes after `prepare` | `engine` plug-in oversampling (`plan_process.cpp`, `app_plugins.cpp`) |
 | Arbitrary-ratio resampling | `dsp::resample` (offline, 2048-phase Kaiser 10.5); `audio::resample` wraps it per channel with structured errors | **no** | every file import, render, audition and preview path |
-| Parameter smoothing | `OnePoleSmoother` | yes | no current caller |
 | Denormals | `DenormalGuard` | yes | engine, sandbox and bridge audio threads, loudness |
 | Variable-rate tape reader | `engine::detail::TapeReader` (256 taps x 1024 phases x 13 banks, float) | yes | clip playback; private to the engine |
 | Time stretch | vendored `signalsmith-stretch` | yes | `engine` `StretchReader` |
@@ -115,7 +113,7 @@ Each contract has a test in `libs/core-dsp/tests/` (`test_kernels.cpp`,
   libm's `sin`, `cos` and `sqrt` differ.
 - **Windows.** Symmetric (`w[i] == w[n-1-i]` to rounding), 1 at the centre
   of an odd length, 1 for `n <= 1`. Hann and Blackman are 0 at the ends
-  (|w| < 1e-15); Blackman-Harris is 6.0e-5 there; Kaiser is `1 / I0(beta)`.
+  (|w| < 1e-15); Kaiser is `1 / I0(beta)`.
   `blackmanCentred(0, N) == 1` and `blackmanCentred(N/2, N) == 0`.
 - **Bessel I0.** At most 29 series terms: converged to double precision for
   x <= 15, within 1e-12 relative at x = 20, but truncated beyond (2e-9 at 25,
@@ -127,9 +125,7 @@ Each contract has a test in `libs/core-dsp/tests/` (`test_kernels.cpp`,
 - **Catmull-Rom.** Passes through `b` at t = 0 and `c` at t = 1, reproduces
   lines and quadratics, and agrees with the framework's `hermite` within
   1e-14 for unit-scale inputs.
-- **FFT.** `forwardRt` agrees with `forward` within 1e-9 N on power-of-two
-  sizes and returns false on other sizes; `inverse(forward(x)) == x` within
-  1e-12 relative. `forward` accepts any size.
+- **FFT.** `inverse(forward(x)) == x` within 1e-12 relative, at any size.
 - **Resampling.** Passband and stopband limits in `test_dsp.cpp` ("resampler
   passband and stopband quality"): 48 to 24 kHz is flat within 0.02 dB from
   100 Hz to 8 kHz and below -60 dB at 18 kHz; 192 to 24 kHz is within 0.02 dB

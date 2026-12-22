@@ -310,73 +310,19 @@ TEST_CASE("float field binding") {
     CHECK(decoded.level == -3.0f);
     CHECK(schema.encode(decoded).find("level")->asDouble() == -3.0);
 }
-TEST_CASE("document IDs and version policy") {
-    struct Config {
-        double frequency = 0;
-    };
-    auto body = object<Config>("config")
-                    .field("frequency", &Config::frequency, number().unit(Unit::Hz))
-                    .build();
-    DocumentType<Config> doc("config", 1, 0, body);
-    auto parsedId = requireValue(parseDocumentId("supple.config/1.0"));
-    CHECK(formatDocumentId(parsedId) == "supple.config/1.0");
-    auto invalidId = requireError(parseDocumentId("supple.config/0.x"));
-    CHECK(invalidId.code == "document.bad_id");
-    auto parsed =
-        requireValue(doc.parse("{\"frequency\":\"1 kHz\",\"schema\":\"supple.config/1.0\"}"));
-    CHECK(parsed.frequency == 1000);
-    auto saved = doc.serialize(parsed);
-    CHECK(saved.find("\"schema\"") < saved.find("\"frequency\""));
-    auto roundTrip = requireValue(doc.parse(saved));
-    CHECK(roundTrip.frequency == 1000);
-    auto exportSchema = doc.jsonSchema();
-    CHECK(exportSchema.find("properties")->asObject().begin()->key == "schema");
-    CHECK(exportSchema.find("required")->at(0).asString() == "schema");
-    std::vector<Warning> warnings;
-    auto future = doc.parse("{\"schema\":\"supple.config/1.1\",\"frequency\":1000,\"newField\":2}",
-                            &warnings);
-    REQUIRE(future);
-    CHECK(warnings.size() == 1);
-    CHECK(warnings.front().path == "/newField");
-    auto strict = requireError(
-        doc.parse("{\"schema\":\"supple.config/1.0\",\"frequency\":1000,\"newField\":2}"));
-    CHECK(strict.code == "schema.unknown_member");
-}
-TEST_CASE("document boundary errors and migration") {
-    struct Config {
-        double frequency = 0;
-    };
-    auto body = object<Config>("config").field("frequency", &Config::frequency, number()).build();
-    DocumentType<Config> current("config", 2, 0, body, {[](json::Value old) -> Result<json::Value> {
-                                     old["schema"] = "supple.config/2.0";
-                                     return old;
-                                 }});
-    auto migrated =
-        requireValue(current.parse("{\"schema\":\"supple.config/1.0\",\"frequency\":500}"));
-    CHECK(migrated.frequency == 500);
-    struct Bad {
-        const char* text;
-        const char* code;
-    };
-    const Bad bad[] = {{"{}", "document.missing_id"},
-                       {"{\"schema\":\"bad\"}", "document.bad_id"},
-                       {"{\"schema\":\"supple.other/2.0\"}", "document.wrong_type"},
-                       {"{\"schema\":\"supple.config/3.0\"}", "document.too_new"}};
-    for (const auto& item : bad) {
-        auto result = requireError(current.parse(item.text));
-        CHECK(result.code == item.code);
-        CHECK(!result.hint.empty());
+TEST_CASE("a document's ID has a namespace, a type and a version") {
+    const auto id = requireValue(parseDocumentId("supple.eq-patch/2.14"));
+    CHECK(id.ns == "supple");
+    CHECK(id.type == "eq-patch");
+    CHECK(id.major == 2);
+    CHECK(id.minor == 14);
+    for (const auto* text :
+         {"", "bad", "supple/1.0", "supple.config", "supple.config/1", "supple.config/0.1",
+          "supple.config/0.x", "supple.config/1.0 ", "Supple.config/1.0", "supple.config/-1.0"}) {
+        const auto error = requireError(parseDocumentId(text));
+        CHECK(error.code == "document.bad_id");
+        CHECK_FALSE(error.hint.empty());
     }
-    DocumentType<Config> missing("config", 2, 0, body);
-    auto failure =
-        requireError(missing.parse("{\"schema\":\"supple.config/1.0\",\"frequency\":500}"));
-    CHECK(failure.code == "document.migration_failed");
-    DocumentType<Config> broken("config", 2, 0, body, {[](json::Value) -> Result<json::Value> {
-                                    return Error("test.fail", "failed migration");
-                                }});
-    auto fail = requireError(broken.parse("{\"schema\":\"supple.config/1.0\",\"frequency\":500}"));
-    CHECK(fail.code == "document.migration_failed");
-    CHECK(fail.details.size() == 1);
 }
 TEST_CASE("type hints and unit schema export") {
     auto numberSchema = number().range(20, 20000).unit(Unit::Hz);

@@ -1,19 +1,27 @@
 # core-params
 
-`libs/core-params` (`supple::params`), MIT. One table describes a plug-in's parameters; the host's view, texts, patches and
-documentation come from it. Conversions are safe on the audio thread, texts and JSON are not. Why values are physical:
-[ADR-0010](../decisions/0010-semantic-parameters.md).
+`libs/core-params` (`supple::params`), MIT. How the host understands a plug-in's parameter: it reads the description from
+the plug-in's [semantic schema](semantic-params-extension.md#the-schema-document), and from then on converts, shows and
+reads values exactly as the plug-in does. Conversions are safe on the audio thread, texts and JSON are not. Why values are
+physical: [ADR-0010](../decisions/0010-semantic-parameters.md).
 
-## The table
+## A description
 
-A `ParamSpec` has an id, a key (`filter.cutoff`), a name, a group, a type (float, int, bool or enum), unit, range, default,
-curve, tags, a one-sentence description and flags.
+`fromDescription` reads one entry of the schema's `params`:
 
-- **Ids and keys are permanent.** Saved projects contain them. New ones go at the end; old ones are never used again.
-- **Tags** let an agent find "the brightness" of any plug-in: `role:brightness`, `role:level`, `role:attack` and so on, from
-  a fixed list in `params.cpp`. `stage:<name>` and `macro` are free.
-- `validateTable` checks a table, and every plug-in's tests call it. Integers stay within ±(2⁵³−1), so that they are exact as
-  doubles. A logarithmic range starts above zero and covers at most 15 decades.
+| member | |
+|---|---|
+| `id` | the CLAP id |
+| `name`, `group`, `description` | for people |
+| `type` | `float`, `int`, `bool` or `enum` |
+| `unit`, `min`, `max`, `default` | [physical](core-json.md#units); a default is written as its value is in a patch |
+| `curve` | `linear`, `log`, `pow:<k>` or `bipolar:<k>` |
+| `choices` | an enum's keys |
+| `tags` | `role:brightness`, `role:level`, `role:attack` and so on, so that an agent finds "the brightness" of any plug-in; `stage:<name>` and `macro` |
+| `flags` | `automatable`, `modulatable`, `readonly`, `hidden`, `off_at_min`, `bypass`, `periodic` |
+
+- **Ids and keys are permanent**, because saved projects contain them.
+- Integers stay within ±(2⁵³−1), so that they are exact as doubles.
 
 ## Curves
 
@@ -38,4 +46,3 @@ A generic host sees the position for floats, and the value for integers, enums (
   text: `5 dBx` is an error.
 - **Text and JSON are never clamped.** A value out of range is `params.out_of_range`, with the range in the hint. A
   tolerance of 10⁻⁹ at each end allows for rounding on the way.
-- `describeTable` publishes the table as `supple.param-table/1.0`, and `fromDescription` reads another plug-in's.

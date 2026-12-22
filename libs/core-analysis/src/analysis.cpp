@@ -12,6 +12,7 @@
 #include <sstream>
 
 #include "supple/dsp/dsp.h"
+#include "supple/dsp/kernels.h"
 
 namespace supple::analysis {
 
@@ -122,7 +123,7 @@ struct Stft {
         fft.prepare(n);
         double w2 = 0.0;
         for (std::size_t i = 0; i < n; ++i) {
-            window[i] = dsp::hann(i, n);
+            window[i] = dsp::kernel::hann(i, n);
             w2 += window[i] * window[i];
         }
         norm = 2.0 / (static_cast<double>(n) * w2);
@@ -453,7 +454,7 @@ HarmonicReport harmonicOf(const std::vector<double>& x, double fs, std::pair<dou
         }
         if (window.size() != len) {
             window.resize(len);
-            for (std::size_t i = 0; i < len; ++i) window[i] = dsp::hann(i, len);
+            for (std::size_t i = 0; i < len; ++i) window[i] = dsp::kernel::hann(i, len);
         }
         for (std::size_t i = 0; i < len; ++i) frame[i] = x[start + i] * window[i];
         std::fill_n(frame.data() + len, n - len, 0.0);

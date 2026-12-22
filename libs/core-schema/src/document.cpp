@@ -38,7 +38,4 @@ Result<DocumentId> parseDocumentId(std::string_view text) {
                      "use positive major and nonnegative minor numbers, e.g. /1.0");
     return id;
 }
-std::string formatDocumentId(const DocumentId& id) {
-    return id.ns + "." + id.type + "/" + std::to_string(id.major) + "." + std::to_string(id.minor);
-}
 }  // namespace supple::schema

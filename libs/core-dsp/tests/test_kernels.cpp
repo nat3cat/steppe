@@ -70,10 +70,8 @@ TEST_CASE("kernel windows and Bessel match their former private copies bit for b
     for (std::size_t n : {1u, 2u, 32u, 33u, 145u, 4096u})
         for (std::size_t i = 0; i < n; i += 1 + n / 17) {
             CHECK(kernel::kaiser(i, n, 8.6) == oldKaiser(i, n, 8.6));
-            CHECK(supple::dsp::kaiser(i, n, 10.5) == oldKaiser(i, n, 10.5));
+            CHECK(kernel::kaiser(i, n, 10.5) == oldKaiser(i, n, 10.5));
             if (n > 1) CHECK(kernel::blackman(i, n) == oldSpectrumBlackman(i, n));
-            CHECK(supple::dsp::hann(i, n) == kernel::hann(i, n));
-            CHECK(supple::dsp::blackmanHarris(i, n) == kernel::blackmanHarris(i, n));
         }
     for (int tap = 0; tap < 256; tap += 7)
         for (double frac : {0.0, 0.125, 1023.0 / 1024}) {
@@ -134,7 +132,6 @@ TEST_CASE("Catmull-Rom matches music's cubic exactly and the framework's to roun
     for (double t : {0.1, 0.5, 0.9}) {
         CHECK(kernel::catmullRom(-1, 0, 1, 2, t) == doctest::Approx(t).epsilon(1e-15));
         CHECK(kernel::catmullRom(1, 0, 1, 4, t) == doctest::Approx(t * t).epsilon(1e-14));
-        CHECK(kernel::linear(2, 4, t) == doctest::Approx(2 + 2 * t));
     }
 }
 
@@ -143,11 +140,9 @@ TEST_CASE("window contracts: symmetric, unit peak, documented end values") {
         const auto mid = n / 2;
         CHECK(kernel::hann(mid, n) == doctest::Approx(1));
         CHECK(kernel::blackman(mid, n) == doctest::Approx(1));
-        CHECK(kernel::blackmanHarris(mid, n) == doctest::Approx(1));
         CHECK(kernel::kaiser(mid, n, 8.6) == doctest::Approx(1));
         CHECK(std::abs(kernel::hann(0, n)) < 1e-15);
         CHECK(std::abs(kernel::blackman(0, n)) < 1e-15);
-        CHECK(kernel::blackmanHarris(0, n) == doctest::Approx(6e-5).epsilon(1e-2));
         CHECK(kernel::kaiser(0, n, 8.6) == doctest::Approx(1 / kernel::besselI0(8.6)));
         for (std::size_t i = 0; i < n; ++i) {
             CHECK(kernel::hann(i, n) == doctest::Approx(kernel::hann(n - 1 - i, n)));
@@ -179,27 +174,23 @@ TEST_CASE("windowed-sinc design has unity DC gain and rejects its stopband") {
     CHECK(gainDb(0.35) < -90);             // stopband past the transition
 }
 
-TEST_CASE("RT radix-2 and offline FFT agree; offline inverse round-trips") {
-    for (std::size_t n : {8u, 256u, 4096u}) {
+TEST_CASE("the FFT's inverse gives the signal back, at any size") {
+    for (std::size_t n : {8u, 256u, 1000u, 4096u}) {
         supple::dsp::RealFft fft;
         fft.prepare(n);
         std::vector<double> x(n), back(n);
         for (std::size_t i = 0; i < n; ++i)
             x[i] =
                 std::sin(0.37 * double(i)) + 0.25 * std::cos(2.1 * double(i)) * kernel::hann(i, n);
-        std::vector<std::complex<double>> offline(n / 2 + 1), rt(n / 2 + 1);
-        REQUIRE(fft.forward(x, offline));
-        REQUIRE(fft.forwardRt(x, rt));
-        for (std::size_t k = 0; k <= n / 2; ++k)
-            CHECK(std::abs(offline[k] - rt[k]) < 1e-9 * double(n));
-        REQUIRE(fft.inverse(offline, back));
+        std::vector<std::complex<double>> bins(n / 2 + 1);
+        REQUIRE(fft.forward(x, bins));
+        REQUIRE(fft.inverse(bins, back));
         for (std::size_t i = 0; i < n; ++i) CHECK(back[i] == doctest::Approx(x[i]).epsilon(1e-12));
     }
-    supple::dsp::RealFft odd;
-    odd.prepare(1000);
+    supple::dsp::RealFft level;
+    level.prepare(1000);
     std::vector<double> x(1000, 1.0);
     std::vector<std::complex<double>> out(501);
-    CHECK(odd.forward(x, out));          // PocketFFT handles any size offline
-    CHECK_FALSE(odd.forwardRt(x, out));  // the RT path is power-of-two only
+    CHECK(level.forward(x, out));
     CHECK(out[0].real() == doctest::Approx(1000));
 }

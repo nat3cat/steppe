@@ -57,12 +57,6 @@ inline double blackman(std::size_t i, std::size_t n) SUPPLE_RT {
     const double c = std::cos(2 * std::numbers::pi * i / (n - 1));
     return .34 - .5 * c + .16 * c * c;
 }
-// Four-term Blackman-Harris (92 dB side lobes).
-inline double blackmanHarris(std::size_t i, std::size_t n) SUPPLE_RT {
-    if (n <= 1) return 1;
-    const double p = 2 * std::numbers::pi * i / (n - 1);
-    return 0.35875 - 0.48829 * std::cos(p) + 0.14128 * std::cos(2 * p) - 0.01168 * std::cos(3 * p);
-}
 inline double kaiser(std::size_t i, std::size_t n, double beta) SUPPLE_RT {
     if (n <= 1) return 1;
     const double t = 2.0 * i / (n - 1) - 1;
@@ -103,6 +97,5 @@ inline double catmullRom(double a, double b, double c, double d, double t) SUPPL
     const double start = .5 * (c - a), end = .5 * (d - b);
     return b + t * (start + t * (3 * (c - b) - 2 * start - end + t * (start + end - 2 * (c - b))));
 }
-inline double linear(double a, double b, double t) SUPPLE_RT { return a + (b - a) * t; }
 
 }  // namespace supple::dsp::kernel

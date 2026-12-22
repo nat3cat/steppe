@@ -52,7 +52,7 @@ TEST_CASE("engine FFT and script STFT coexist, each built, copied and destroyed 
         std::vector<double> x(256);
         for (std::size_t n = 0; n < x.size(); ++n) x[n] = std::sin(2 * kPi * 8.0 * n / 256.0);
         std::vector<std::complex<double>> bins(129);
-        REQUIRE(fft.forwardRt(x, bins));
+        REQUIRE(fft.forward(x, bins));
         CHECK(std::abs(bins[8]) == doctest::Approx(128.0));
         CHECK(std::abs(bins[9]) < 1e-9);
     }
@@ -78,15 +78,11 @@ TEST_CASE("engine FFT and script STFT coexist, each built, copied and destroyed 
 }
 
 TEST_CASE("engine and script filters coexist and filter by their own state") {
-    // core-dsp's smoother and biquad.
-    supple::dsp::OnePoleSmoother smoother;
-    smoother.prepare(48000.0, 0.01);
-    for (int n = 0; n < 480; ++n) (void)smoother.process(1.0);
-    CHECK(smoother.value() == doctest::Approx(1.0 - std::exp(-1.0)).epsilon(0.01));
-    supple::dsp::BiquadFilter low;
-    low.set(supple::dsp::lowpass(48000.0, 1000.0, 0.7071));
+    // core-dsp's biquad: a shelf leaves DC alone.
+    supple::dsp::BiquadFilter shelf;
+    shelf.set(supple::dsp::kShelf(48000.0));
     double y = 0.0;
-    for (int n = 0; n < 4800; ++n) y = low.process(1.0);
+    for (int n = 0; n < 4800; ++n) y = shelf.process(1.0);
     CHECK(y == doctest::Approx(1.0).epsilon(1e-6));
 
     // The script runtime's, over the framework's: a one-pole and a biquad

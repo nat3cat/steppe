@@ -30,35 +30,6 @@ namespace {
 constexpr double pi = std::numbers::pi;
 }  // namespace
 
-Coefficients bilinear(std::array<double, 3> n, std::array<double, 3> d, double fs,
-                      double prewarpHz) {
-    const double k =
-        prewarpHz > 0 ? 2.0 * pi * prewarpHz / std::tan(pi * prewarpHz / fs) : 2.0 * fs;
-    const double a0 = d[0] * k * k + d[1] * k + d[2];
-    return {(n[0] * k * k + n[1] * k + n[2]) / a0, (2.0 * (n[2] - n[0] * k * k)) / a0,
-            (n[0] * k * k - n[1] * k + n[2]) / a0, (2.0 * (d[2] - d[0] * k * k)) / a0,
-            (d[0] * k * k - d[1] * k + d[2]) / a0};
-}
-Coefficients lowpass(double fs, double hz, double q) {
-    const double w = 2 * pi * hz / fs, a = std::sin(w) / (2 * q), c = std::cos(w);
-    const double d = 1 + a;
-    return {(1 - c) / (2 * d), (1 - c) / d, (1 - c) / (2 * d), -2 * c / d, (1 - a) / d};
-}
-Coefficients highpass(double fs, double hz, double q) {
-    const double w = 2 * pi * hz / fs, a = std::sin(w) / (2 * q), c = std::cos(w);
-    const double d = 1 + a;
-    return {(1 + c) / (2 * d), -(1 + c) / d, (1 + c) / (2 * d), -2 * c / d, (1 - a) / d};
-}
-Coefficients highShelf(double fs, double hz, double gainDb, double q) {
-    const double a = std::pow(10.0, gainDb / 40.0), w = 2 * pi * hz / fs;
-    const double c = std::cos(w);
-    const double alpha = std::sin(w) * 0.5 * std::sqrt((a + 1 / a) * (1 / q - 1) + 2);
-    const double root = 2 * std::sqrt(a) * alpha;
-    const double d = (a + 1) - (a - 1) * c + root;
-    return {a * ((a + 1) + (a - 1) * c + root) / d, -2 * a * ((a - 1) + (a + 1) * c) / d,
-            a * ((a + 1) + (a - 1) * c - root) / d, 2 * ((a - 1) - (a + 1) * c) / d,
-            ((a + 1) - (a - 1) * c - root) / d};
-}
 Coefficients kShelf(double fs) {
     constexpr double f = 1681.974450955533, q = 0.7071752369554196;
     constexpr double gain = 3.999843853973347;
@@ -75,9 +46,6 @@ Coefficients kHighpass(double fs) {
     return {1, -2, 1, 2 * (k * k - 1) / d, (1 - k / q + k * k) / d};
 }
 
-double hann(std::size_t i, std::size_t n) { return kernel::hann(i, n); }
-double blackmanHarris(std::size_t i, std::size_t n) { return kernel::blackmanHarris(i, n); }
-double kaiser(std::size_t i, std::size_t n, double beta) { return kernel::kaiser(i, n, beta); }
 void PolyphaseUpsampler::prepare(int factor) {
     factor_ = std::max(1, factor);
     const auto phases = static_cast<std::size_t>(factor_);
@@ -159,19 +127,6 @@ std::vector<float> resample(std::span<const float> input, double sourceRate, dou
     }
     return output;
 }
-void RealFft::prepare(std::size_t size) {
-    size_ = size;
-    scratch_.resize(size);
-    bitReverse_.clear();
-    twiddles_.clear();
-    if (!size || (size & (size - 1)) != 0) return;
-    bitReverse_.resize(size);
-    twiddles_.resize(size / 2);
-    // Reuse the reversed prefix. Each new low bit becomes the high bit.
-    for (std::size_t i = 1; i < size; ++i)
-        bitReverse_[i] = (bitReverse_[i >> 1] >> 1) | ((i & 1) * (size >> 1));
-    for (std::size_t k = 0; k < size / 2; ++k) twiddles_[k] = std::polar(1.0, -2 * pi * k / size);
-}
 bool RealFft::forward(std::span<const double> input, std::span<std::complex<double>> output) {
     if (input.size() != size_ || output.size() < size_ / 2 + 1 || !size_) return false;
     try {
@@ -191,29 +146,6 @@ bool RealFft::inverse(std::span<const std::complex<double>> input, std::span<dou
     } catch (...) {
         return false;
     }
-}
-
-bool RealFft::forwardRt(std::span<const double> input,
-                        std::span<std::complex<double>> output) SUPPLE_RT {
-    if (bitReverse_.size() != size_ || input.size() != size_ || output.size() < size_ / 2 + 1 ||
-        !size_)
-        return false;
-    for (std::size_t i = 0; i < size_; ++i) scratch_[bitReverse_[i]] = {input[i], 0};
-    for (std::size_t width = 2; width <= size_; width *= 2) {
-        const std::size_t half = width / 2;
-        for (std::size_t base = 0; base < size_; base += width)
-            for (std::size_t j = 0; j < half; ++j) {
-                const auto t = scratch_[base + j + half] * twiddles_[j * size_ / width];
-                const auto u = scratch_[base + j];
-                scratch_[base + j] = u + t;
-                scratch_[base + j + half] = u - t;
-            }
-    }
-    for (std::size_t k = 0; k <= size_ / 2; ++k) output[k] = scratch_[k];
-    return true;
-}
-void OnePoleSmoother::prepare(double sampleRate, double timeSeconds) {
-    coefficient_ = timeSeconds <= 0 ? 1 : -std::expm1(-1.0 / (sampleRate * timeSeconds));
 }
 DenormalGuard::DenormalGuard() SUPPLE_RT {
 #if defined(__SSE2__) || defined(_M_X64)

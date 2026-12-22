@@ -17,7 +17,7 @@ namespace supple::dsp {
 // Fixed-capacity storage; no fractional phase or host-block-dependent state.
 class HalfbandOversampler {
   public:
-    void prepare(int factor, uint32_t maxFrames = 0);
+    void prepare(int factor);
     void reset() SUPPLE_RT;
     int factor() const { return factor_; }
     uint32_t latency() const { return latency_; }
