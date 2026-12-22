@@ -18,7 +18,6 @@
 #include "module_library.h"
 #include "rack_modules.h"
 #include "rack_pool.h"
-#include "scene_launch.h"
 #include "supple/base/files.h"
 #include "supple/commands/script_library.h"
 #include "supple/model/freeze.h"
@@ -336,54 +335,10 @@ void EngineApp::invoked(std::string_view command, int, const json::Value& args, 
     if (kind == cmd::Kind::Edit) history_.record(std::string(command), args);
 }
 
-// The commands read view(); outside a transaction (the GUI's frames) that is
-// the head, read here without a copy. Each request is built from that
-// session, as the press builds it, and every refusal carries the path a
-// caller of the press receives (the bus puts /args before a command
-// error's path), so the answer is the press's error field for field.
-std::optional<Error> EngineApp::clipRefusal(const model::Session& s, model::Id clip) const {
-    const model::Clip* c = s.clips.find(clip);
-    if (!c) return std::nullopt;  // the press: not a clip (an argument error)
-    if (const auto* track = s.tracks.find(c->track); track && track->freeze)
-        return trackFrozen(c->track, "/args/clip");
-    if (!engine()) return std::nullopt;  // launch.clip: engine.stopped
-    auto refused = engine()->launchRefusal({c->track, LaunchLogEntry::Action::Clip, clip, {}});
-    if (refused) refused->path = "/args/clip";
-    return refused;
-}
-
-EngineApp::LaunchRefusals EngineApp::launchRefusals() const {
-    LaunchRefusals out;
-    const auto all = [&](const model::Session& s) {
-        for (const auto& e : s.clips)
-            if (auto refused = clipRefusal(s, e.id)) out.clips.emplace(e.id, std::move(*refused));
-        if (!engine()) return;  // launch.scene: engine.stopped
-        // launch.scene's selection for every scene at once, the one the
-        // per-scene answer and the press take; each request's refusal is the
-        // clip's above (Engine::launchRefusal does not read the scene).
-        const auto selections = sceneLaunches(s, engine()->clipsSkipped());
-        for (const auto& e : s.scenes) {
-            const auto selection = selections.find(e.id);
-            if (selection == selections.end() || selection->second.requests.empty()) {
-                Error none = sceneHasNoClip(e.id);
-                none.path = "/args/scene";
-                out.scenes.emplace(e.id, std::move(none));
-                continue;
-            }
-            for (const LaunchRequest& r : selection->second.requests)
-                if (const auto refused = out.clips.find(r.clip); refused != out.clips.end()) {
-                    Error first = refused->second;
-                    first.path = "/args/scene";
-                    out.scenes.emplace(e.id, std::move(first));
-                    break;
-                }
-        }
-    };
-    if (history_.open())
-        all(view());
-    else
-        all(head());
-    return out;
+// Without the copy view() makes, while no transaction is open: a window asks often.
+LaunchRefusals EngineApp::launchRefusals() const {
+    return history_.open() ? engine::launchRefusals(view(), engine())
+                           : engine::launchRefusals(head(), engine());
 }
 
 std::uint64_t EngineApp::launchRefusalGeneration() const {

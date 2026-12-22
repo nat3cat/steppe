@@ -41,6 +41,7 @@
 #include "supple/engine/fx_queries.h"
 #include "supple/engine/known_hashes.h"
 #include "supple/engine/launch_captures.h"
+#include "supple/engine/launch_refusals.h"
 #include "supple/engine/media_cache.h"
 #include "supple/engine/midi_control.h"
 #include "supple/engine/midi_ports.h"
@@ -217,15 +218,7 @@ class EngineApp : public cmd::Host,
     std::vector<TrackLaunch> launchState() const {
         return engine() ? engine()->launchState() : std::vector<TrackLaunch>{};
     }
-    // Why launch.clip and launch.scene would be refused now, for every clip and scene that would
-    // be: with the error the command gives. A clip: track.frozen (engine or not), launch.memory or
-    // launch.clip. A scene: it holds no clip to launch (those of frozen tracks and without memory
-    // left out), or the first clip of it the engine refuses. What depends on the transport
-    // (engine.stopped, launch.later, launch.queue) is not reported. Linear in the session, plus a
-    // plan check for each clip.
-    struct LaunchRefusals {
-        std::map<model::Id, Error> clips, scenes;
-    };
+    // Why launching a clip or a scene would be refused now, in the open transaction.
     LaunchRefusals launchRefusals() const;
     // Moves whenever launchRefusals() can change: with a plan the engine publishes, an engine that
     // starts or stops, a version of the session and a project opened. Never repeats a value. The
@@ -641,7 +634,6 @@ class EngineApp : public cmd::Host,
         bool operator==(const RefusalInputs&) const = default;
     };
     mutable RefusalInputs refusalInputs_;
-    std::optional<Error> clipRefusal(const model::Session& s, model::Id clip) const;
     mutable std::uint64_t refusalGeneration_ = 0;
     struct OutputGesture {
         std::optional<PluginOutput> latest;

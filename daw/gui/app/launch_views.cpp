@@ -31,7 +31,7 @@ views::LaunchViews launchViews(const std::vector<engine::TrackLaunch>& state) {
     return out;
 }
 
-views::LaunchRefusals launchRefusalViews(const engine::EngineApp::LaunchRefusals& refusals) {
+views::LaunchRefusals launchRefusalViews(const engine::LaunchRefusals& refusals) {
     views::LaunchRefusals out;
     for (const auto& [clip, error] : refusals.clips) out.clips.emplace(clip, error.code);
     for (const auto& [scene, error] : refusals.scenes) out.scenes.emplace(scene, error.code);

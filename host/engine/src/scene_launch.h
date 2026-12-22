@@ -30,8 +30,8 @@ struct SceneLaunch {
     std::vector<Left> left;
 };
 // Every scene's selection at once, by scene (a scene with no clip has no
-// entry): the one place the choice is made, for launch.scene,
-// EngineApp::sceneLaunchRefusal and EngineApp::launchRefusals.
+// entry): the one place the choice is made, for launch.scene
+// and for launchRefusals().
 std::map<model::Id, SceneLaunch> sceneLaunches(const model::Session& s,
                                                const std::vector<model::Id>& skipped);
 // One scene's selection, from sceneLaunches.
@@ -39,7 +39,7 @@ SceneLaunch sceneLaunchRequests(const model::Session& s, model::Id scene,
                                 const std::vector<model::Id>& skipped);
 // launch.scene's error when its selection is empty.
 Error sceneHasNoClip(model::Id scene);
-// launch.clip's refusal of a frozen track's clip (and EngineApp::launchRefusal's).
+// launch.clip's refusal of a frozen track's clip (and launchRefusals').
 Error trackFrozen(model::Id track, const std::string& path);
 
 }  // namespace supple::engine

@@ -48,7 +48,7 @@ TrackLaunch::Followed followedBy(const ClipPlayer& player) {
 // --- Launching ---
 
 std::optional<Error> LaunchControl::refused(const Plan& plan, const LaunchRequest& r) const {
-    // The scene (r.scene) is not read: EngineApp::launchRefusals answers a
+    // The scene (r.scene) is not read: launchRefusals() answers a
     // scene from its clips' refusals, asked without it.
     const bool clip = r.action == LaunchLogEntry::Action::Clip;
     const auto& prepared = plan.preparedSources;

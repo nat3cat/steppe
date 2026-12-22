@@ -19,7 +19,7 @@ namespace supple::gui {
 views::LaunchViews launchViews(const std::vector<engine::TrackLaunch>& state);
 // The engine app's answers (EngineApp::launchRefusals: what a press on each
 // clip and scene would be refused for now) as the views draw them, by code.
-views::LaunchRefusals launchRefusalViews(const engine::EngineApp::LaunchRefusals& refusals);
+views::LaunchRefusals launchRefusalViews(const engine::LaunchRefusals& refusals);
 // Keeps the arrange view's refusals current while its launcher pane is
 // shown: asks them again whenever EngineApp::launchRefusalGeneration moves
 // (a plan published, an edit, an engine started or stopped, a project
@@ -30,7 +30,7 @@ class RefusalWatch {
   public:
     // Where an ask goes: one EngineApp::launchRefusals call, every clip and
     // scene in one pass (the default; a test wraps it to count the calls).
-    using Source = std::function<engine::EngineApp::LaunchRefusals(const engine::EngineApp& app)>;
+    using Source = std::function<engine::LaunchRefusals(const engine::EngineApp& app)>;
     explicit RefusalWatch(Source source = {}) : source_(std::move(source)) {}
     void update(const engine::EngineApp& app, views::ArrangeView& view);
     // How many times the refusals were asked for (tests pin the bound).

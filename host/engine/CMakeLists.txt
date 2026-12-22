@@ -97,6 +97,7 @@ supple_add_library(engine
     src/launch_log.cpp
     src/launch_place.cpp
     src/launch_queue.cpp
+    src/launch_refusals.cpp
     src/launcher_args.cpp
     src/lead_sheet.cpp
     src/learn_commands.cpp
