@@ -110,6 +110,7 @@ class SideBrowser {
     ui::Node& shownPage();
     void reload();  // the kind in view
     void addPlugin(const std::string& plugin, const model::Id& track);
+    std::string refusal(const Error& error) const;
     void loadChains();
     void loadChain(const BrowserItem& chain, const std::vector<model::Id>& tracks);
     // From the session. `whenChanged`: only when its sources or its media

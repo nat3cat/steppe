@@ -23,6 +23,7 @@
 #include "supple/ui/text_field.h"
 #include "supple/ui/theme.h"
 #include "supple/ui/widgets.h"
+#include "supple/views/object_name.h"
 
 namespace supple::gui {
 
@@ -229,11 +230,16 @@ std::unique_ptr<ui::Node> SideBrowser::build() {
     return pane;
 }
 
+// What a page's own line says of a refusal: names, no ids.
+std::string SideBrowser::refusal(const Error& error) const {
+    return views::objectNames(app_.head(), error.message);
+}
+
 void SideBrowser::addPlugin(const std::string& plugin, const model::Id& track) {
     auto args = json::Value::object({{"track", track.str()}, {"plugin", plugin}});
     const auto added = commands_.tryRun("fx.add", std::move(args));
     fx_.sideBrowser().setStatus(added ? "Added to " + model::trackLabel(app_.head(), track)
-                                      : added.error().message);
+                                      : refusal(added.error()));
 }
 
 void SideBrowser::buildChains(ui::Node& pane) {
@@ -291,7 +297,7 @@ void SideBrowser::addAudioFiles(BrowserPage& page, BrowserPage::Texts texts) {
     auto place = [this, &page](const BrowserItem& file, const std::function<Status()>& add) {
         stopPlay();  // it is added: no longer only heard
         const Status added = add();
-        page.setStatus(added ? "Added " + file.name : added.error().message);
+        page.setStatus(added ? "Added " + file.name : refusal(added.error()));
     };
     page.onAdd = [this, place](const BrowserItem& file) {
         if (file.folder)
@@ -400,7 +406,7 @@ void SideBrowser::loadChain(const BrowserItem& chain, const std::vector<model::I
                 json::Value::object({{"track", track.str()}, {"path", chain.path.string()}})));
         return {};
     });
-    chains_->setStatus(!loaded ? loaded.error().message
+    chains_->setStatus(!loaded ? refusal(loaded.error())
                        : tracks.size() == 1
                            ? "Loaded onto " + model::trackLabel(app_.head(), tracks.front())
                            : "Loaded onto " + std::to_string(tracks.size()) + " tracks");

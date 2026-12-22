@@ -540,7 +540,41 @@ TEST_CASE("the side panel's browser has kinds: saved FX chains go on tracks by A
     f.root->pointer({ui::PointerEvent::Type::Up, {50, 50}, 1});
     f.root->frame(false);
     CHECK(f.historyCount() == before + 1);
-    CHECK(text("side.browser.plugins.status").find("tr_999") != std::string::npos);
+    const std::string said = text("side.browser.plugins.status");
+    CHECK(said.find("a removed track") != std::string::npos);
+    CHECK(said.find("tr_999") == std::string::npos);
+}
+
+TEST_CASE("the side panel's browser calls a track that refuses by its name, never its id") {
+    Fixture f;
+    if (!f.ok || !f.stockPlugins()) return;
+    const model::Id keys = f.addTrack("Keys");
+    f.addFx(keys, "Hickory");
+    f.call(
+        "item.add",
+        f.args({{"track", keys.str()}, {"position", 0.0}, {"notation", "voice v; 1: c4:q r:*"}}));
+    f.call("fx.chain.save", f.args({{"track", keys.str()}, {"name", "Clean"}}));
+    f.call("track.freeze", f.args({{"track", keys.str()}}));
+    gui::BrowserDrag drag(*f.root);
+    gui::SideBrowser browser(*f.root, *f.commands, f.selection, *f.fx, drag);
+    f.root->find("window")->add(browser.build());
+    browser.setVisible(true);
+    f.selection.selectTracks({keys});
+    const auto steps = f.historyCount();
+    for (const auto& [kind, search] : {std::pair{"chains", "clean"}, {"plugins", "hickory"}}) {
+        browser.show(kind);
+        f.root->frame(false);
+        browser.focusSearch();
+        f.root->text(search);
+        f.root->frame(false);
+        f.root->key(SDLK_RETURN, 0);
+        f.root->frame(false);
+        const auto* said = f.root->find("side.browser." + std::string(kind) + ".status");
+        REQUIRE(said);
+        CHECK(said->valueText().starts_with("Keys is frozen"));
+        CHECK(said->valueText().find(keys.str()) == std::string::npos);
+    }
+    CHECK(f.historyCount() == steps);
 }
 
 TEST_CASE("the side panel's browser lists a folder's files; a file is added or dragged") {

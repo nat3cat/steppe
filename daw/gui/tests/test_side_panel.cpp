@@ -1617,6 +1617,12 @@ TEST_CASE("inspector: a grouped comp piece that differs from its group names the
     f.pass();
     REQUIRE(f.inView("inspector.group"));
     CHECK(f.text("inspector.group") == "Differs from Close");
+    // A track without a name is called by its label, as on its row, not its id.
+    f.exec("track.set", R"({"track":")" + tracks[0] + R"(","name":""})");
+    f.pass();
+    CHECK(f.text("inspector.group") == "Differs from ch_1");
+    f.exec("history.undo", "{}");
+    f.pass();
     // Close's own pieces are the reference: no row there.
     f.selection.selectItems(ids({comp["pieces"].asArray()[1].find("item")->asString()}));
     f.pass();

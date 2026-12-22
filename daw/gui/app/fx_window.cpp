@@ -256,8 +256,9 @@ std::unique_ptr<ui::Node> FxWindow::buildSideBrowser(
             const auto added = addToSelection(selection, plugin);
             std::string status;
             if (!added)
-                status = added.error().code == "gui.track" ? std::string("Select a track first")
-                                                           : added.error().message;
+                status = added.error().code == "gui.track"
+                             ? std::string("Select a track first")
+                             : views::objectNames(app_.head(), added.error().message);
             else if (added->size() == 1)
                 status = "Added to " + model::trackLabel(app_.head(), added->front());
             else

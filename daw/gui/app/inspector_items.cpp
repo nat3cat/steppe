@@ -299,9 +299,8 @@ void ItemPage::readFades(const model::Session& s, bool force) {
                                      return std::move(*r);
                                  })
                            : std::nullopt;
-    const model::Track* track = from ? s.tracks.find(*from) : nullptr;
-    showRow("group", track != nullptr);
-    if (track) group_->setText("Differs from " + (track->name.empty() ? from->str() : track->name));
+    showRow("group", from.has_value());
+    if (from) group_->setText("Differs from " + model::trackLabel(s, *from));
 }
 
 // A cell is lit when every item has the state on.
