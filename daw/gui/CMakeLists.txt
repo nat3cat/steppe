@@ -105,9 +105,6 @@ target_include_directories(gui-views PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/views/in
 supple_add_library(gui-service-watcher SOURCES app/service_watcher.cpp
   DEPS supple::core-base supple::clap)
 target_include_directories(gui-service-watcher PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
-if(SUPPLE_PLATFORM_LINUX)
-  target_sources(gui-service-watcher PRIVATE app/service_watcher_linux.cpp)
-endif()
 
 supple_add_library(gui-persistence SOURCES app/ui_persistence.cpp
   DEPS supple::core-base supple::core-json)

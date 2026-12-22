@@ -46,7 +46,13 @@ TEST_CASE("GUI watches native events once until readiness is consumed and rearme
     CHECK(source.drain());  // watcher only borrows the native source
 }
 
-TEST_CASE("GUI discards stale readiness after a registration changes during the wait") {
+// The wait that holds the first registration pauses until a second one has the
+// same descriptor, then reports it ready: with the first registration replaced,
+// or closed before the second one came.
+TEST_CASE("readiness never reaches a later registration of the same descriptor") {
+    bool closedFirst = false;
+    SUBCASE("replaced") {}
+    SUBCASE("closed, then opened again") { closedFirst = true; }
     WakeEvent source;
     std::mutex mutex;
     std::condition_variable changed;
@@ -78,6 +84,7 @@ TEST_CASE("GUI discards stale readiness after a registration changes during the 
         std::unique_lock lock(mutex);
         changed.wait(lock, [&] { return entered; });
     }
+    if (closedFirst) (*watcher)->watch({});
     (*watcher)->watch({{source.waitable(), CLAP_POSIX_FD_READ, 2}});
     {
         std::unique_lock lock(mutex);

@@ -366,12 +366,6 @@ NativeWindow Window::nativeParent() const {
 #endif
 }
 
-unsigned long Window::x11Window() const {
-    const SDL_PropertiesID props = SDL_GetWindowProperties(window_);
-    return static_cast<unsigned long>(
-        SDL_GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0));
-}
-
 std::string Window::renderer() const {
     makeCurrent();
     const auto* r = reinterpret_cast<const char*>(glGetString(GL_RENDERER));

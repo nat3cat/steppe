@@ -8,10 +8,6 @@
 #include "product_fixture.h"
 
 #include <clap/clap.h>
-#if defined(__linux__)
-#include <unistd.h>
-#endif
-#include <cerrno>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -39,65 +35,6 @@ bool displayTestsEnabled() {
 #endif
 }
 }  // namespace
-
-#if defined(__linux__)
-TEST_CASE("editor FD watching reports startup failure and stops without a display") {
-    auto failed = requireError(gui::FdWatcher::create([] {},
-                                                      [](int*) {
-                                                          errno = EMFILE;
-                                                          return -1;
-                                                      }));
-    CHECK(failed.code == "gui.editor.fds");
-    int descriptors[2];
-    REQUIRE(::pipe(descriptors) == 0);
-    std::mutex mutex;
-    std::condition_variable ready;
-    bool notified = false;
-    auto watcher = requireValue(gui::FdWatcher::create([&] {
-        std::lock_guard lock(mutex);
-        notified = true;
-        ready.notify_one();
-    }));
-    watcher->watch({{descriptors[0], CLAP_POSIX_FD_READ, 1}});
-    REQUIRE(::write(descriptors[1], "x", 1) == 1);
-    {
-        std::unique_lock lock(mutex);
-        ready.wait(lock, [&] { return notified; });
-    }
-    const auto events = watcher->takeReady();
-    REQUIRE(events.size() == 1);
-    CHECK(events.front().fd == descriptors[0]);
-    CHECK(events.front().owner == 1);
-    CHECK((events.front().flags & CLAP_POSIX_FD_READ) != 0);
-    CHECK_FALSE(watcher->error());
-    watcher.reset();  // must wake an otherwise idle poll before joining
-    ::close(descriptors[0]);
-    ::close(descriptors[1]);
-    notified = false;
-    int polls = 0;
-    auto broken = requireValue(gui::FdWatcher::create(
-        [&] {
-            std::lock_guard lock(mutex);
-            notified = true;
-            ready.notify_one();
-        },
-        {},
-        [&](std::span<pollfd>) {
-            ++polls;
-            errno = EBADF;
-            return -1;
-        }));
-    {
-        std::unique_lock lock(mutex);
-        ready.wait(lock, [&] { return notified; });
-    }
-    REQUIRE(broken->error());
-    CHECK(broken->error()->code == "gui.editor.fds");
-    broken.reset();
-    CHECK(polls == 1);  // a permanent failure terminates instead of spinning
-}
-
-#endif
 
 TEST_CASE("the stock plugins offer embeddable native editors (no display needed)") {
     const std::filesystem::path dir = SUPPLE_CLAP_DIR;
@@ -617,58 +554,6 @@ TEST_CASE("an effect's editor reopens where it was moved and at its size (needs 
     run("engine.stop", json::Value::object());
     std::filesystem::remove_all(options.workdir);
 }
-
-#if defined(__linux__)
-TEST_CASE("editor FD readiness never reaches a later registration of the same descriptor") {
-    int descriptors[2];
-    REQUIRE(::pipe(descriptors) == 0);
-    std::mutex mutex;
-    std::condition_variable changed;
-    bool entered = false, release = false, polledAgain = false;
-    // The poll that holds the first registration pauses until the editor has
-    // closed and a new one has registered the same descriptor number; then
-    // it reports the descriptor readable.
-    auto watcher = requireValue(gui::FdWatcher::create(
-        [] {}, {},
-        [&](std::span<pollfd> fds) {
-            const bool watching = std::any_of(
-                fds.begin(), fds.end(), [&](const pollfd& p) { return p.fd == descriptors[0]; });
-            std::unique_lock lock(mutex);
-            if (watching && !entered) {
-                entered = true;
-                changed.notify_all();
-                changed.wait(lock, [&] { return release; });
-                for (pollfd& p : fds)
-                    if (p.fd == descriptors[0]) p.revents = POLLIN;
-                return 1;
-            }
-            if (entered && release) {
-                polledAgain = true;
-                changed.notify_all();
-            }
-            lock.unlock();
-            return ::poll(fds.data(), fds.size(), -1);
-        }));
-    watcher->watch({{descriptors[0], CLAP_POSIX_FD_READ, 1}});
-    {
-        std::unique_lock lock(mutex);
-        changed.wait(lock, [&] { return entered; });
-    }
-    watcher->watch({});                                         // the editor closes
-    watcher->watch({{descriptors[0], CLAP_POSIX_FD_READ, 2}});  // another reuses the fd
-    {
-        std::unique_lock lock(mutex);
-        release = true;
-        changed.notify_all();
-        changed.wait(lock, [&] { return polledAgain; });
-    }
-    CHECK(watcher->takeReady().empty());  // the old poll's result was not delivered
-    watcher.reset();
-    ::close(descriptors[0]);
-    ::close(descriptors[1]);
-}
-
-#endif
 
 TEST_CASE("the shared GUI watcher wakes for app and model work without an editor") {
     auto platform = requireValue(gui::Platform::start(gui::Platform::Driver::Offscreen));

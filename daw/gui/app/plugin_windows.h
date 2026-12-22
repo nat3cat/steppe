@@ -91,7 +91,6 @@ class PluginWindows {
     bool dispatchFds();
     void suspendFdWatches();
     void setModelWake(Waitable source) { modelWake_ = source; }
-    void setModelWakeFd(int fd) { setModelWake(Waitable(fd)); }
     std::optional<Error> fdError() { return watcher_ ? watcher_->error() : watcherError_; }
 
   private:

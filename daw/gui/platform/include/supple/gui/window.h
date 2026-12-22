@@ -109,8 +109,6 @@ class Window {
     float refreshRate() const;  // of the window's display in Hz; 0 when unknown
     // Borrowed native editor parent; unavailable for Linux offscreen windows.
     NativeWindow nativeParent() const;
-    // Compatibility accessor for existing X11 callers.
-    unsigned long x11Window() const;
 
     void makeCurrent() const;
     // makeCurrent that always reaches GL: plugin editors (Pugl, …) make their

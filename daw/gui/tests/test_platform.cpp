@@ -53,7 +53,7 @@ TEST_CASE("an offscreen window draws with GL and NanoVG and reads back its pixel
     CHECK((SDL_GetWindowFlags(w.sdl()) & SDL_WINDOW_RESIZABLE) == 0);
     CHECK((SDL_GetWindowFlags(w.sdl()) & SDL_WINDOW_UTILITY) != 0);
 #if defined(__linux__)
-    CHECK(w.x11Window() == 0);  // offscreen: nothing to parent plugin editors to
+    CHECK_FALSE(w.nativeParent().valid());  // offscreen: nothing to parent plug-in editors to
 #endif
     auto fonts = gui::loadFonts(w.vg(), SUPPLE_GUI_FONTS_DIR);
     REQUIRE_MESSAGE(fonts, (fonts ? "" : fonts.error().message));

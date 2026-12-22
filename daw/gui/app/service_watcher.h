@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #pragma once
-#if defined(__linux__)
-#include <poll.h>  // compatibility injection used by existing Linux editor tests
-#endif
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -31,13 +28,6 @@ class FdWatcher {
   public:
     using Wait = std::function<int(std::span<WaitItem>)>;
     static Result<std::unique_ptr<FdWatcher>> create(std::function<void()> wake, Wait wait = {});
-#if defined(__linux__)
-    // Compatibility for existing editor tests; production uses typed waits.
-    using Pipe = std::function<int(int*)>;
-    using Poll = std::function<int(std::span<pollfd>)>;
-    static Result<std::unique_ptr<FdWatcher>> create(std::function<void()> wake, Pipe pipe,
-                                                     Poll poll = {});
-#endif
     ~FdWatcher();
     std::optional<Error> error();
     void watch(std::vector<FdWatch> fds);  // UI thread: the set to poll
