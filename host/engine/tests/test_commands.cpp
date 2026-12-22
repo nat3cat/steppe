@@ -20,7 +20,6 @@
 #include <supple/model/schemas.h>
 
 #include "engine_fixture.h"
-#include "midi_ticks.h"
 #include "param_ref.h"
 #include "render_chain.h"
 #include "render_names.h"
@@ -2616,30 +2615,29 @@ TEST_CASE_FIXTURE(Commands, "command repairs name the invalid fields and valid a
     }
 }
 
-TEST_CASE_FIXTURE(Commands, "MIDI tick arithmetic reports overflow at the operation field") {
-    constexpr auto max = std::numeric_limits<std::int64_t>::max();
-    constexpr auto min = std::numeric_limits<std::int64_t>::min();
-    for (auto [a, b] : {std::pair{max, std::int64_t{1}},
-                        {min, std::int64_t{-1}},
-                        {std::int64_t{1}, max},
-                        {std::int64_t{-1}, min}}) {
-        auto result = requireError(detail::addMidiTicks(a, b, "/ops/0/length_delta"));
-        CHECK(result.code == "midi.range");
-        CHECK(result.path == "/ops/0/length_delta");
-        CHECK_FALSE(result.hint.empty());
-    }
-    CHECK(detail::addMidiTicks(max - 1, 1, "/ops").value() == max);
-    CHECK(detail::addMidiTicks(min + 1, -1, "/ops").value() == min);
+TEST_CASE_FIXTURE(Commands, "midi.edit refuses what leaves the MIDI tick range, at its field") {
     run(bus, "track.add", "{}");
     run(bus, "item.add", R"({"track":"tr_1","notation":"1: C4:w"})");
     const auto before = model::serializeProject(app->head());
-    const auto bad = failure(
-        bus, "midi.edit",
-        R"({"item":"it_1","ops":[{"op":"move","notes":[0],"beats":1},{"op":"resize","notes":[0],"length_delta":1e308}]})");
-    CHECK(bad.code == "midi.range");
-    CHECK(bad.path == "/args/ops/1/length_delta");
-    CHECK_FALSE(bad.hint.empty());
-    CHECK(model::serializeProject(app->head()) == before);
+    for (const auto& [op, field] :
+         {std::pair{R"({"op":"move","notes":[0],"beats":1e308})", "beats"},
+          {R"({"op":"move","notes":[0],"beats":1e14})", "beats"},
+          {R"({"op":"resize","notes":[0],"start_delta":-1e308})", "start_delta"},
+          {R"({"op":"resize","notes":[0],"length_delta":1e308})", "length_delta"},
+          {R"({"op":"quantize","notes":[0],"grid":1e308})", "grid"},
+          {R"({"op":"add","pitch":60,"start":1e308,"length":1})", "start"},
+          {R"({"op":"add","pitch":60,"start":0,"length":1e308})", "length"}}) {
+        CAPTURE(op);
+        // The first operation is undone with the one that is refused.
+        const auto refused =
+            failure(bus, "midi.edit",
+                    std::string(R"({"item":"it_1","ops":[{"op":"move","notes":[0],"beats":1},)") +
+                        op + "]}");
+        CHECK(refused.code == "midi.range");
+        CHECK(refused.path == std::string("/args/ops/1/") + field);
+        CHECK_FALSE(refused.hint.empty());
+        CHECK(model::serializeProject(app->head()) == before);
+    }
 }
 
 TEST_CASE("chain repairs name missing patch state and valid oversampling") {

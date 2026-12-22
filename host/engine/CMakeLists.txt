@@ -82,11 +82,14 @@ supple_add_library(engine
     src/midi_commands.cpp
     src/midi_context.cpp
     src/midi_control.cpp
+    src/midi_edit.cpp
     src/midi_input.cpp
+    src/midi_merge.cpp
     src/midi_output.cpp
     src/midi_port_commands.cpp
     src/midi_ports.cpp
     src/midi_preview.cpp
+    src/midi_target.cpp
     src/midi_text_commands.cpp
     src/midi_turns.cpp
     src/midi_words.cpp
