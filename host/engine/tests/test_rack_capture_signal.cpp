@@ -93,7 +93,7 @@ struct Fixture {
 // No pending capture file is left in the media folder.
 bool noPending(EngineApp& app) {
     std::error_code ec;
-    const auto pending = app.mediaDir() / ".rack-capture-pending";
+    const auto pending = app.mediaDir() / ".pending";
     return !std::filesystem::exists(pending, ec) || std::filesystem::is_empty(pending, ec);
 }
 
@@ -364,7 +364,7 @@ TEST_CASE(
             cv.wait(lock, [&] { return entered; });
         }
         if (change == 1) REQUIRE(f.bus->jobs().cancel(job["job"].asString()));
-        if (change == 3) f.run("module.set", R"({"module":"mo_2","label":"Edited"})");
+        if (change == 3) f.run("module.set", R"({"module":"mo_2","params":{"voices":4}})");
         if (change == 4) f.run("track.remove", R"({"track":"tr_2"})");
         const auto versionBefore = f.app->head().version;
         {

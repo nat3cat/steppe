@@ -5,13 +5,12 @@
 // refresh, and the fingerprints that say whether a link still describes its rack.
 #pragma once
 
-#include <filesystem>
 #include <functional>
-#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "new_media.h"
 #include "supple/engine/app.h"
 #include "supple/engine/offline.h"
 #include "supple/rack/module_type.h"
@@ -31,103 +30,35 @@ Result<std::pair<model::CableEnd, const script::detail::PortModel*>> outputEnd(
 Status addNotes(model::EditTxn& t, const model::Session& s, model::Id rack,
                 const std::string& notes, double fromBeat);
 
-// The arguments of a MIDI capture: what rack.capture takes and a link keeps.
-struct Spec {
-    model::Id rack{model::Kind::Rack, 0};
-    std::string pitch, gate;
-    std::optional<std::string> velocity, notes;
-    double fromBeat = 0, beats = 16;
-    std::optional<double> quantize;
-    // An item the render leaves silent: a refresh's own item, so the notes it holds now never
-    // play into the rack that writes them (the capture that made them did not hear them).
-    std::optional<model::Id> silence;
-};
-
-// The notes a render wrote, in beats from `fromBeat`, and what it warned about.
-struct Notes {
+// What a render wrote: notes in beats from the capture's start (kind midi), or a port's samples
+// as a file (kind audio).
+struct Rendered {
     midi::Sequence sequence;
     std::int64_t voices = 0;
-    std::vector<std::string> warnings;
-};
 
-using Render = std::function<Result<Notes>(const OfflineSettings&)>;
-
-// Checks `spec` against `s` (the rack, its ports, the 600 second limit) and returns the
-// render of a copy of `s` with the listener cabled in; `settings` gets its window. With
-// `snapshot`, plug-ins resolve from a catalogue read now, so the render may run on a job
-// worker. Errors carry rack.capture's argument paths (/pitch, /gate, /velocity, /beats).
-Result<Render> prepare(EngineApp& e, const model::Session& s, const Spec& spec, bool snapshot,
-                       OfflineSettings& settings);
-
-// The link a capture of `spec` that wrote `sequence` keeps, fingerprinted against `s`, the
-// state it rendered. `except`: the item whose notes these are, never one of its own inputs.
-model::RackCapture link(const rack::Catalog& catalog, const model::Session& s, const Spec& spec,
-                        const midi::Sequence& sequence, std::optional<model::Id> except);
-
-// The Spec a midi link renders.
-Spec specOf(const model::RackCapture& link);
-
-// --- audio and CV (rack-capture.md; kind "audio", ports {audio}) ---------------------------
-
-// The arguments of a port capture: what rack.capture {port} takes and an audio link keeps.
-struct SignalSpec {
-    model::Id rack{model::Kind::Rack, 0};
-    std::string port;
-    std::optional<std::string> notes;
-    double fromBeat = 0, beats = 16;
-    std::optional<model::Id> silence;  // as Spec::silence
-};
-
-// A capture's file until it is attached: a dropped capture (cancelled, stale, failed, or
-// rolled back with the batch or script it joined) removes what it wrote, a committed one keeps
-// it for undo and redo.
-struct SignalFile {
-    std::filesystem::path pending, published;
-    bool kept = false;
-    SignalFile() = default;
-    SignalFile(const SignalFile&) = delete;
-    SignalFile& operator=(const SignalFile&) = delete;
-    ~SignalFile() {
-        if (!kept) drop();
-    }
-    void drop();
-};
-
-// The samples a port render wrote: the file (pending until published) and its media source.
-struct Signal {
-    model::MediaSource media;
-    std::string signal;  // the port's kind: audio, pitch, gate, cv, unipolar or phase
+    std::optional<NewMedia> samples;  // set for audio only
+    std::string signal;               // the port's kind, as signalName
     double peak = 0;
+
     std::vector<std::string> warnings;
-    std::shared_ptr<SignalFile> file;
 };
 
-using SignalRender = std::function<Result<Signal>(const OfflineSettings&)>;
+using Render = std::function<Result<Rendered>(const OfflineSettings&)>;
 
-// Checks `spec` against `s` (the rack, the port, the frame limit) and returns the render of a
-// copy of `s` that writes the port's samples to a pending WAV in the media folder; `settings`
-// gets its window. `snapshot` as for prepare(). Errors carry rack.capture's paths (/port, /beats).
-Result<SignalRender> prepareSignal(EngineApp& e, const model::Session& s, const SignalSpec& spec,
-                                   bool snapshot, OfflineSettings& settings);
+// Checks `what` (its kind, rack, ports, window, grid and notes; the hash and fingerprints are
+// not read) against `s` and returns the render of a copy of `s` with a listener cabled in;
+// `settings` gets its window. `silence`: an item the render leaves silent, a refresh's own, so
+// the notes it holds now never play into the rack that writes them. With `snapshot`, plug-ins
+// resolve from a catalogue read now, so the render may run on a job worker. Errors carry
+// rack.capture's argument paths (/pitch, /gate, /velocity, /port, /beats).
+Result<Render> prepare(EngineApp& e, const model::Session& s, const model::RackCapture& what,
+                       std::optional<model::Id> silence, bool snapshot, OfflineSettings& settings);
 
-// On the main thread: moves a rendered file from pending into `mediaDir`.
-Status publishSignal(Signal& signal, const std::filesystem::path& mediaDir);
-
-// After the commit that attached `file`: keep it for undo and redo, unless the batch or
-// script the commit joined rolls back.
-void keepSignal(EngineApp& e, const std::shared_ptr<SignalFile>& file);
-
-// rack.capture.signal.commit's and refresh's check that `media` is the file a capture wrote, at
-// the project's rate: rack.capture_media or rack.capture_stale at `path`.
-Status checkSignalMedia(EngineApp& e, const model::Session& s, const model::MediaSource& media,
-                        const std::string& path);
-
-// The audio link a capture of `spec` that wrote `mediaHash` keeps, as link() does.
-model::RackCapture signalLink(const rack::Catalog& catalog, const model::Session& s,
-                              const SignalSpec& spec, const std::string& mediaHash,
-                              std::optional<model::Id> except);
-
-// The SignalSpec an audio link renders.
-SignalSpec signalSpecOf(const model::RackCapture& link);
+// `what` as the link a take keeps: with the hash of what was written and the fingerprints of
+// `s`, the state it was rendered from. `except`: the item the take is in, never one of its own
+// inputs.
+model::RackCapture linked(const rack::Catalog& catalog, const model::Session& s,
+                          model::RackCapture what, std::string outputHash,
+                          std::optional<model::Id> except);
 
 }  // namespace supple::engine::rack_capture

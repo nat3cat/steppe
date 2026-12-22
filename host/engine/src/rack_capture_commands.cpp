@@ -3,12 +3,13 @@
 // rack.capture, which prints what a rack plays, and the commands of the takes it links (rack.md
 // §7.3 and §7.4, rack-capture.md, ADR-0156).
 #include <algorithm>
-#include <filesystem>
-#include <set>
+#include <functional>
 #include <tuple>
 
-#include "command_validation.h"
+#include "background_job.h"
+#include "command_helpers.h"
 #include "music_hash.h"
+#include "music_midi.h"
 #include "rack_capture.h"
 #include "rack_links.h"
 #include "supple/engine/app.h"
@@ -20,11 +21,7 @@ namespace supple::engine {
 
 namespace {
 
-using cmd::Command;
-using cmd::Context;
-using cmd::Kind;
 using json::Value;
-using model::Id;
 using rack_capture::kSiblingWarning;
 using rack_capture::Reading;
 
@@ -89,79 +86,63 @@ auto signalCommitSchema() {
         .build();
 }
 
-// Whether an async capture's target changed between its snapshot `s` and now (rack.md §7.3):
-// the project or branch, the rack's modules, FX, cables and their automation, the timing map,
-// the destination's existence, type and frozen state, and items (with their takes and
-// sources) on the destination overlapping [first, last) seconds.
-bool captureTargetChanged(EngineApp& e, const model::Session& s, std::uint64_t generation,
-                          const std::string& branch, Id rack, Id track, double first, double last) {
-    const auto now = e.view();
-    bool stale = e.projectGeneration() != generation || e.versions().branch() != branch ||
-                 now.racks.find(rack) != s.racks.find(rack) || !now.tracks.find(track) ||
-                 now.tracks.find(track)->type != s.tracks.find(track)->type ||
-                 now.tracks.find(track)->freeze != s.tracks.find(track)->freeze ||
-                 now.project->sampleRate != s.project->sampleRate;
-    if (stale) return true;
-    // Immutable object identities catch removals, replacements and additions.
-    auto same = [](const auto& before, const auto& after, auto selected) {
-        for (const auto& entry : before)
-            if (selected(entry) && after.find(entry.id) != entry.value.get()) return false;
-        for (const auto& entry : after)
-            if (selected(entry) && before.find(entry.id) != entry.value.get()) return false;
+// What both commits add: a take of `source` in `item`, linked when asked. The ids and the
+// position open the commit's result.
+template <class Args>
+Value attach(model::EditTxn& t, const Args& a, Id source, model::Item item) {
+    model::Take take;
+    take.name = a.name;
+    take.source = source;
+    take.rackCapture = a.link;
+    const Id tk = t.create(std::move(take));
+    item.takes = {tk};
+    item.activeTake = tk;
+    const Id it = t.create(std::move(item));
+    return Value::object(
+        {{"item", it.str()}, {"take", tk.str()}, {"source", source.str()}, {"position", a.at}});
+}
+
+void addWarnings(Value& out, const std::vector<std::string>& warnings) {
+    if (warnings.empty()) return;
+    auto& rows = out["warnings"];
+    if (!rows.isArray()) rows = Value::array();
+    for (const auto& warning : warnings) rows.push_back(warning);
+}
+
+// Whether what an async capture heard, or where it writes, changed between its snapshot `s` and
+// `now` (rack.md §7.3): the rack, its automation or the timing map as a link's fingerprints
+// compare them; the destination's existence, type and frozen state; and the items there, with
+// their takes and sources, that overlap [first, last) seconds.
+bool captureTargetChanged(const rack::Catalog& modules, const model::Session& s,
+                          const model::Session& now, const model::RackCapture& what, Id track,
+                          double first, double last) {
+    const auto* was = s.tracks.find(track);
+    const auto* is = now.tracks.find(track);
+    if (!is || is->type != was->type || is->freeze != was->freeze) return true;
+    const auto before = rack_capture::fingerprint(modules, s, what, {});
+    const auto after = rack_capture::fingerprint(modules, now, what, {});
+    if (before.rack != after.rack || before.automation != after.automation ||
+        before.timing != after.timing)
         return true;
-    };
-    stale |= !same(s.tempo, now.tempo, [](const auto&) { return true; }) ||
-             !same(s.meters, now.meters, [](const auto&) { return true; });
-    auto module = [&](Id moduleId) {
-        const auto* m = s.modules.find(moduleId);
-        if (!m) m = now.modules.find(moduleId);
-        return m && m->rack == rack;
-    };
-    stale |=
-        !same(s.modules, now.modules, [&](const auto& entry) { return entry.value->rack == rack; });
-    stale |= !same(s.fx, now.fx, [&](const auto& entry) {
-        const auto owner = model::moduleOfFx(s, entry.id);
-        const auto next = model::moduleOfFx(now, entry.id);
-        return (owner && module(*owner)) || (next && module(*next));
-    });
-    stale |= !same(s.cables, now.cables,
-                   [&](const auto& entry) { return module(entry.value->from.object); });
-    auto automated = [&](Id envelopeId) {
-        for (const auto* state : {&s, &now}) {
-            const auto* env = state->envelopes.find(envelopeId);
-            if (!env) continue;
-            if (module(env->target.object)) return true;
-            const auto owner = model::moduleOfFx(*state, env->target.object);
-            if (owner && module(*owner)) return true;
-        }
-        return false;
-    };
-    stale |=
-        !same(s.envelopes, now.envelopes, [&](const auto& entry) { return automated(entry.id); });
-    stale |= !same(s.autoItems, now.autoItems,
-                   [&](const auto& entry) { return automated(entry.value->envelope); });
-    std::set<Id> items, takes, sources;
-    auto collect = [&](const model::Session& state) {
+    // An edit replaces the immutable object, so equal addresses are equal contents.
+    auto there = [&](const model::Session& state) {
+        std::vector<const void*> objects;
         for (const auto& entry : state.items) {
             if (entry.value->track != track) continue;
             const auto span = model::itemSpan(state, *entry.value);
             if (span.startSec >= last || span.endSec <= first) continue;
-            items.insert(entry.id);
+            objects.push_back(entry.value.get());
             for (Id take : entry.value->takes) {
-                takes.insert(take);
-                if (const auto* value = state.takes.find(take); value && value->source)
-                    sources.insert(*value->source);
+                const auto* value = state.takes.find(take);
+                objects.push_back(value);
+                if (!value || !value->source) continue;
+                objects.push_back(state.midi.find(*value->source));
+                objects.push_back(state.media.find(*value->source));
             }
         }
+        return objects;
     };
-    collect(s);
-    collect(now);
-    stale |= !same(s.items, now.items, [&](const auto& entry) { return items.contains(entry.id); });
-    stale |= !same(s.takes, now.takes, [&](const auto& entry) { return takes.contains(entry.id); });
-    stale |= !same(s.midi, now.midi, [&](const auto& entry) { return sources.contains(entry.id); });
-    stale |=
-        !same(s.media, now.media, [&](const auto& entry) { return sources.contains(entry.id); });
-    return stale;
+    return there(s) != there(now);
 }
 
 Error captureStale() {
@@ -169,101 +150,68 @@ Error captureStale() {
                  "submit rack.capture again for the current rack, track and position");
 }
 
-// rack.capture with `port` (rack-capture.md): rack_capture::prepareSignal renders the port
-// into a pending WAV; the commit attaches it as an item at `at`, linked when asked.
-Result<json::Value> captureSignal(const CaptureArgs& a, Context& ctx, const model::Session& s,
-                                  Id rack, Id track, double fromBeat, double at, double beats) {
-    EngineApp& e = ctx.service<EngineApp>();
-    if (a.pitch || a.gate || a.velocity || a.quantize)
-        return Error("rack.capture_ports", "port records samples, not notes",
-                     a.pitch      ? "/pitch"
-                     : a.gate     ? "/gate"
-                     : a.velocity ? "/velocity"
-                                  : "/quantize",
-                     "give port alone for audio or CV, or pitch and gate (no port) for notes");
-    rack_capture::SignalSpec spec;
-    spec.rack = rack;
-    spec.port = *a.port;
-    spec.notes = a.notes;
-    spec.fromBeat = fromBeat;
-    spec.beats = beats;
-    OfflineSettings settings;
-    auto prepared = rack_capture::prepareSignal(e, s, spec, a.async, settings);
-    if (!prepared) return prepared.error();
-    auto render = std::move(*prepared);
-    // The item's span on the destination, in seconds on the project's sample grid.
-    const double rate = s.project->sampleRate;
-    const std::int64_t frames =
-        time::samplesAt(settings.endSeconds, rate) - time::samplesAt(settings.startSeconds, rate);
-    const double placed = static_cast<double>(time::samplesAt(s.timeMap->secondsAt(at), rate));
-    const double itemFirst = placed / rate,
-                 itemLast = (placed + static_cast<double>(frames)) / rate;
-    SUPPLE_TRY(model::checkedBeat(s, s.timeMap->beatAt(itemLast), "/beats"));
-    const std::filesystem::path mediaDir = e.mediaDir();
-    // On the main thread: the file into the media folder, then one undoable edit.
-    auto publish = [&e, modules = settings.modules, s, spec, track, at, link = a.link,
-                    name = a.name.value_or(model::rackLabel(s, rack)), mediaDir,
-                    &dispatcher = ctx.service<cmd::Dispatcher>(),
-                    origin = ctx.origin()](rack_capture::Signal result) -> Result<json::Value> {
-        SUPPLE_TRY(rack_capture::publishSignal(result, mediaDir));
-        SignalCommitArgs args;
-        args.track = track;
-        args.media = result.media;
-        args.name = name;
-        args.signal = result.signal;
-        args.at = at;
-        args.peak = result.peak;
-        args.warnings = result.warnings;
-        // A link is fingerprinted against the snapshot the samples were rendered from.
-        if (link)
-            args.link =
-                rack_capture::signalLink(*modules, s, spec, result.media.hash, std::nullopt);
-        auto done = dispatcher.transact("rack.capture", origin, [&]() {
-            return dispatcher.execute(
-                {"rack.capture.signal.commit", signalCommitSchema().encode(args), origin});
-        });
-        if (done) rack_capture::keepSignal(e, result.file);
-        return done;
-    };
-    if (!a.async) {
-        auto rendered = render(settings);
-        if (!rendered) return rendered.error();
-        return publish(std::move(*rendered));
-    }
-    auto& jobs = ctx.service<cmd::JobManager>();
-    auto& dispatcher = ctx.service<cmd::Dispatcher>();
-    const auto job = jobs.create();
-    const auto generation = e.projectGeneration();
-    const auto branch = e.versions().branch();
-    settings.cancelFlag = jobs.cancellationFlag(job);
-    settings.progressFlag = jobs.progressFlag(job);
-    e.startJob([&e, &jobs, &dispatcher, job, generation, branch, s, rack, track, itemFirst,
-                itemLast, mediaDir, settings, render = std::move(render),
-                publish = std::move(publish)](StopToken stop) mutable {
-        settings.stopToken = stop;
-        auto rendered = render(settings);
-        if (!rendered) {
-            if (!jobs.cancelled(job)) (void)jobs.fail(job, rendered.error());
-            return;
-        }
-        dispatcher.post(
-            "rack.capture.complete",
-            [&e, &jobs, job, generation, branch, s, rack, track, itemFirst, itemLast, mediaDir,
-             rendered = std::move(*rendered), publish = std::move(publish)]() mutable -> Status {
-                if (jobs.cancelled(job)) return {};
-                if (e.mediaDir() != mediaDir || captureTargetChanged(e, s, generation, branch, rack,
-                                                                     track, itemFirst, itemLast))
-                    return jobs.fail(job, captureStale());
-                auto done = publish(std::move(rendered));
-                if (!done) return jobs.fail(job, done.error());
-                return jobs.complete(job, std::move(*done));
-            },
-            cmd::Dispatcher::PostKind::Edit);
-    });
-    return json::Value::object({{"job", job}});
+Status checkAsync(EngineApp& e, bool async, const std::string& command) {
+    if (!async || !e.history().open()) return {};
+    return Error("batch.not_transactional", "async " + command + " cannot start in a transaction",
+                 "/async", "run it with async:true outside the batch or script transaction");
 }
 
-// --- rack.capture.links ---------------------------------------------------------------------
+// The audio a commit attaches: the file the capture wrote (undo, redo and branch replay read
+// it), at the project's rate.
+Status checkSamples(EngineApp& e, const model::Session& s, const model::MediaSource& media) {
+    if (media.sampleRate != s.project->sampleRate || media.channels != 1 || media.frames < 1)
+        return Error("rack.capture_stale", "the capture's rate no longer matches", "/media",
+                     "submit rack.capture again at the project's rate");
+    if (auto file = checkedMedia(e, media); !file) return std::move(file).error();
+    return {};
+}
+
+// How a finished render joins the project, on the model thread.
+struct Adoption {
+    std::string label;  // the undo step's
+    Error stale;        // a job's, when the project, the branch or what `changed` says is another
+    std::function<bool()> changed;
+    // The internal edit that attaches what was written; `media` for samples only.
+    std::function<cmd::Invocation(rack_capture::Rendered&, const model::MediaSource* media)> commit;
+};
+
+// Runs a render now, or as a job, and adopts what it wrote in one undo step.
+Result<Value> finish(Context& ctx, bool async, OfflineSettings settings,
+                     rack_capture::Render render, Adoption adoption) {
+    using rack_capture::Rendered;
+    auto adopt = [&e = app(ctx), &dispatcher = ctx.service<cmd::Dispatcher>(), adoption,
+                  origin = ctx.origin()](Rendered written) -> Result<Value> {
+        const auto attach = [&](const model::MediaSource* media) {
+            auto commit = adoption.commit(written, media);
+            commit.origin = origin;
+            return dispatcher.transact(adoption.label, origin,
+                                       [&]() { return dispatcher.execute(commit); });
+        };
+        if (!written.samples) return attach(nullptr);
+        auto done = written.samples->attach(e, [&](const std::vector<model::MediaSource>& files) {
+            return attach(&files.front());
+        });
+        if (!done && done.error().code == "media.moved") return adoption.stale;
+        return done;
+    };
+    if (!async) {
+        auto written = render(settings);
+        if (!written) return written.error();
+        return adopt(std::move(*written));
+    }
+    auto work = [settings = std::move(settings), render = std::move(render)](const JobRun& run) {
+        auto followed = settings;
+        run.follow(followed, "Capturing the rack");
+        return render(followed);
+    };
+    auto publish = [adopt = std::move(adopt), changed = adoption.changed,
+                    stale = adoption.stale](Rendered written) -> Result<Value> {
+        if (changed()) return stale;
+        return adopt(std::move(written));
+    };
+    return Value::object(
+        {{"job", startJob(ctx, std::move(work), std::move(publish), adoption.stale)}});
+}
 
 struct LinksArgs {
     std::optional<std::string> rack, track;
@@ -338,7 +286,7 @@ const auto& refreshCommitSchema() {
     return schema;
 }
 
-Error stale() {
+Error linkStale() {
     return Error("rack.capture_stale", "the linked take, its rack or what it hears changed",
                  "/take", "read rack.capture.links again and refresh with its state_hash");
 }
@@ -373,98 +321,16 @@ Error broken(Error err) {
     return err;
 }
 
-// Runs a refresh's render now, or as a job whose result is published on the main thread.
-// `mediaDir`: an audio refresh's media folder, which a save-as meanwhile makes stale.
-template <class Render, class Publish>
-Result<Value> finish(const RefreshArgs& a, Context& ctx, OfflineSettings settings, Render render,
-                     Publish publish, std::optional<std::filesystem::path> mediaDir) {
-    EngineApp& e = ctx.service<EngineApp>();
-    if (!a.async) {
-        auto rendered = render(settings);
-        if (!rendered) return rendered.error();
-        return publish(std::move(*rendered));
-    }
-    auto& jobs = ctx.service<cmd::JobManager>();
-    auto& dispatcher = ctx.service<cmd::Dispatcher>();
-    const auto job = jobs.create();
-    const auto generation = e.projectGeneration();
-    const auto branch = e.versions().branch();
-    settings.cancelFlag = jobs.cancellationFlag(job);
-    settings.progressFlag = jobs.progressFlag(job);
-    e.startJob([&e, &jobs, &dispatcher, job, generation, branch, settings, mediaDir,
-                render = std::move(render), publish = std::move(publish)](StopToken stop) mutable {
-        settings.stopToken = stop;
-        auto rendered = render(settings);
-        if (!rendered) {
-            if (!jobs.cancelled(job)) (void)jobs.fail(job, rendered.error());
-            return;
-        }
-        dispatcher.post(
-            "rack.capture.refresh.complete",
-            [&e, &jobs, job, generation, branch, mediaDir, rendered = std::move(*rendered),
-             publish = std::move(publish)]() mutable -> Status {
-                if (jobs.cancelled(job)) return {};
-                // The commit compares the state hash; a project, branch or media folder change
-                // is stale whatever it holds. A dropped audio render removes its file.
-                if (e.projectGeneration() != generation || e.versions().branch() != branch ||
-                    (mediaDir && e.mediaDir() != *mediaDir))
-                    return jobs.fail(job, stale());
-                auto done = publish(std::move(rendered));
-                if (!done) return jobs.fail(job, done.error());
-                return jobs.complete(job, std::move(*done));
-            },
-            cmd::Dispatcher::PostKind::Edit);
-    });
-    return Value::object({{"job", job}});
-}
-
-// An audio link's refresh (rack-capture.md "Linked captures"): the port's samples rendered
-// again into a new file, which the commit gives the same take in place of its media source.
-Result<Value> refreshSignal(const RefreshArgs& a, Context& ctx, const model::Session& s, Id take,
-                            const Reading& reading) {
-    EngineApp& e = ctx.service<EngineApp>();
-    auto spec = rack_capture::signalSpecOf(*reading.link);
-    spec.silence = reading.item;
-    OfflineSettings settings;
-    auto prepared = rack_capture::prepareSignal(e, s, spec, a.async, settings);
-    if (!prepared) return broken(std::move(prepared).error());
-    const std::filesystem::path mediaDir = e.mediaDir();
-    auto publish = [&e, modules = settings.modules, s, spec, take, item = reading.item,
-                    expect = reading.stateHash, edited = reading.edited, mediaDir,
-                    &dispatcher = ctx.service<cmd::Dispatcher>(),
-                    origin = ctx.origin()](rack_capture::Signal result) -> Result<Value> {
-        SUPPLE_TRY(rack_capture::publishSignal(result, mediaDir));
-        RefreshCommit args;
-        args.take = take;
-        args.link = rack_capture::signalLink(*modules, s, spec, result.media.hash, item);
-        args.media = result.media;
-        args.signal = result.signal;
-        args.peak = result.peak;
-        args.expect = expect;
-        args.discarded = edited;
-        args.warnings = result.warnings;
-        auto done = dispatcher.transact("rack.capture.refresh", origin, [&]() {
-            return dispatcher.execute(
-                {"rack.capture.refresh.commit", refreshCommitSchema().encode(args), origin});
-        });
-        // Kept for undo and redo; removed if a batch or script it joined rolls back. A refused
-        // commit drops the file with `result`.
-        if (done) rack_capture::keepSignal(e, result.file);
-        return done;
-    };
-    return finish(a, ctx, std::move(settings), std::move(*prepared), std::move(publish), mediaDir);
-}
-
 }  // namespace
 
 // rack.capture (rack.md §7.3): a rack's notes, printed as a MIDI item.
 void registerRackCapture(cmd::Registry& registry) {
     {
-        Command<CaptureCommitArgs, json::Value> commit("rack.capture.commit", Kind::Edit,
-                                                       cmd::Exposure::Internal);
+        Command<CaptureCommitArgs, Value> commit("rack.capture.commit", Kind::Edit,
+                                                 cmd::Exposure::Internal);
         commit.summary = "Attach a rack capture's rendered MIDI notes.";
         commit.args = captureCommitSchema();
-        commit.run = [](const CaptureCommitArgs& a, Context& ctx) -> Result<json::Value> {
+        commit.run = [](const CaptureCommitArgs& a, Context& ctx) -> Result<Value> {
             auto& e = ctx.service<EngineApp>();
             const auto s = e.view();
             const auto* track = s.tracks.find(a.track);
@@ -473,44 +339,28 @@ void registerRackCapture(cmd::Registry& registry) {
                              "submit rack.capture again onto an existing channel");
             SUPPLE_TRY(model::checkedBeat(s, a.at + a.beats, "/at"));
             model::EditTxn& t = e.txn();
-            model::MidiSource src;
-            src = a.source;
+            model::MidiSource src = a.source;
             src.musicBase.reset();  // a rack capture has no music recipe
             const Id mi = t.create(std::move(src));
-            model::Take take;
-            take.name = a.name;
-            take.source = mi;
-            take.rackCapture = a.link;
-            const Id tk = t.create(std::move(take));
             model::Item item;
             item.track = a.track;
             model::placeItem(s, item, a.at, a.beats);
-            item.takes = {tk};
-            item.activeTake = tk;
-            const Id it = t.create(std::move(item));
-            auto out = json::Value::object(
-                {{"item", it.str()},
-                 {"take", tk.str()},
-                 {"source", mi.str()},
-                 {"position", a.at},
-                 {"length", a.beats},
-                 {"notes", static_cast<std::int64_t>(a.source.sequence.notes.size())},
-                 {"voices", a.voices}});
+            auto out = attach(t, a, mi, std::move(item));
+            out["length"] = a.beats;
+            out["notes"] = static_cast<std::int64_t>(a.source.sequence.notes.size());
+            out["voices"] = a.voices;
             if (a.link) out["linked"] = true;
-            if (!a.warnings.empty()) {
-                out["warnings"] = json::Value::array();
-                for (const auto& warning : a.warnings) out["warnings"].push_back(warning);
-            }
+            addWarnings(out, a.warnings);
             return out;
         };
         addChecked(registry, std::move(commit));
     }
     {
-        Command<SignalCommitArgs, json::Value> commit("rack.capture.signal.commit", Kind::Edit,
-                                                      cmd::Exposure::Internal);
+        Command<SignalCommitArgs, Value> commit("rack.capture.signal.commit", Kind::Edit,
+                                                cmd::Exposure::Internal);
         commit.summary = "Attach a rack capture's rendered port samples as an audio item.";
         commit.args = signalCommitSchema();
-        commit.run = [](const SignalCommitArgs& a, Context& ctx) -> Result<json::Value> {
+        commit.run = [](const SignalCommitArgs& a, Context& ctx) -> Result<Value> {
             auto& e = ctx.service<EngineApp>();
             const auto s = e.view();
             const auto* track = s.tracks.find(a.track);
@@ -518,7 +368,7 @@ void registerRackCapture(cmd::Registry& registry) {
                 return Error("rack.capture_stale", "capture destination is unavailable", "/track",
                              "submit rack.capture again onto an existing track");
             SUPPLE_TRY(checkItemTrack(s, a.track, {}, "/track"));
-            SUPPLE_TRY(rack_capture::checkSignalMedia(e, s, a.media, "/media"));
+            SUPPLE_TRY(checkSamples(e, s, a.media));
             const double rate = s.project->sampleRate;
             const double placed =
                 static_cast<double>(time::samplesAt(s.timeMap->secondsAt(a.at), rate));
@@ -527,38 +377,24 @@ void registerRackCapture(cmd::Registry& registry) {
             SUPPLE_TRY(model::checkedBeat(s, s.timeMap->beatAt(last), "/at"));
             model::EditTxn& t = e.txn();
             const Id src = t.create(a.media);
-            model::Take take;
-            take.name = a.name;
-            take.source = src;
-            take.rackCapture = a.link;
-            const Id tk = t.create(std::move(take));
             model::Item item;
             item.track = a.track;
             model::placeItemSeconds(s, item, first, last);
-            item.takes = {tk};
-            item.activeTake = tk;
-            const Id it = t.create(std::move(item));
-            auto out = json::Value::object({{"item", it.str()},
-                                            {"take", tk.str()},
-                                            {"source", src.str()},
-                                            {"position", a.at},
-                                            {"length", s.timeMap->beatAt(last) - a.at},
-                                            {"signal", a.signal},
-                                            {"frames", a.media.frames},
-                                            {"sample_rate", rate},
-                                            {"channels", static_cast<std::int64_t>(1)},
-                                            {"peak", a.peak}});
+            auto out = attach(t, a, src, std::move(item));
+            out["length"] = s.timeMap->beatAt(last) - a.at;
+            out["signal"] = a.signal;
+            out["frames"] = a.media.frames;
+            out["sample_rate"] = rate;
+            out["channels"] = static_cast<std::int64_t>(1);
+            out["peak"] = a.peak;
             if (a.link) out["linked"] = true;
-            if (!a.warnings.empty()) {
-                out["warnings"] = json::Value::array();
-                for (const auto& warning : a.warnings) out["warnings"].push_back(warning);
-            }
+            addWarnings(out, a.warnings);
             return out;
         };
         addChecked(registry, std::move(commit));
     }
 
-    Command<CaptureArgs, json::Value> c("rack.capture", Kind::Action);
+    Command<CaptureArgs, Value> c("rack.capture", Kind::Action);
     c.summary = "Record a rack's notes as a MIDI item, or a port's samples as an audio item.";
     c.description =
         "Renders the project offline from from_beat (default 0) for beats (default 16, at most "
@@ -615,8 +451,8 @@ void registerRackCapture(cmd::Registry& registry) {
                  "give port alone, or pitch and gate"},
                 {"rack.capture_size", "a port capture over 12000000 frames",
                  "capture fewer beats, in several parts"},
-                {"rack.capture_media", "the capture's file could not be written or has changed",
-                 "check the media folder, or capture again"},
+                {"media.write", "the capture's file could not be written",
+                 "make the project's media folder writable"},
                 {"rack.capture_stale", "capture target changed during rendering",
                  "submit rack.capture again for the current rack, track and position"}};
     c.examples = {{"Print a chord the rack plays to a MIDI item on the second track",
@@ -632,113 +468,96 @@ void registerRackCapture(cmd::Registry& registry) {
                "length": "<any>", "signal": "gate", "frames": "<any>", "sample_rate": "<any>",
                "channels": 1, "peak": 1.0})"),
                    "song_with_rack_preset"}};
-    c.run = [](const CaptureArgs& a, Context& ctx) -> Result<json::Value> {
+    c.run = [](const CaptureArgs& a, Context& ctx) -> Result<Value> {
         EngineApp& e = ctx.service<EngineApp>();
-        if (a.async && e.history().open())
-            return Error(
-                "batch.not_transactional", "async capture cannot start inside a transaction",
-                "/async",
-                "run rack.capture with async:true outside the batch or script transaction");
+        SUPPLE_TRY(checkAsync(e, a.async, "rack.capture"));
         const model::Session s = e.view();
         const auto rack = Id::parse(a.rack);
         if (!rack || !s.racks.contains(*rack))
             return Error("rack.unknown", "no rack " + a.rack, "/rack", "rack.list");
         const auto track = Id::parse(a.track);
         const model::Track* to = track ? s.tracks.find(*track) : nullptr;
-        if (!to) return Error("tr.unknown", "no track " + a.track, "/track", "see track.list");
+        if (!to) return Error("track.unknown", "no track " + a.track, "/track", "see track.list");
         SUPPLE_TRY(checkItemTrack(s, *track, {}, "/track"));
-        if (!a.port && (!a.pitch || !a.gate))
+        const bool audio = a.port.has_value();
+        if (!audio && (!a.pitch || !a.gate))
             return Error("rack.capture_ports", "give port, or pitch and gate",
                          a.pitch ? "/gate" : "/pitch",
                          "pitch and gate write notes; port alone writes an output's samples");
-        if (!a.port && to->type == model::StripType::Master)
+        if (!audio && to->type == model::StripType::Master)
             return Error("track.strip_type", "a master holds audio items only", "/track",
                          "capture onto a channel");
-        const double fromBeat = a.fromBeat.value_or(0.0), at = a.at.value_or(fromBeat);
-        const double beats = a.beats.value_or(16.0);
-        SUPPLE_TRY(model::checkedBeat(s, at + beats, "/beats"));
-        if (a.port) {
-            const double start = s.timeMap->secondsAt(fromBeat);
-            const double seconds = s.timeMap->secondsAt(fromBeat + beats) - start;
-            if (seconds > 600)
-                return Error(
-                    "rack.capture",
-                    "the capture lasts " + std::to_string(static_cast<int>(seconds)) + " seconds",
-                    "/beats", "capture at most 600 seconds at a time");
-            return captureSignal(a, ctx, s, *rack, *track, fromBeat, at, beats);
-        }
-        rack_capture::Spec spec;
-        spec.rack = *rack;
-        spec.pitch = *a.pitch;
-        spec.gate = *a.gate;
-        spec.velocity = a.velocity;
-        spec.notes = a.notes;
-        spec.fromBeat = fromBeat;
-        spec.beats = beats;
-        spec.quantize = a.quantize;
+        if (audio && (a.pitch || a.gate || a.velocity || a.quantize))
+            return Error("rack.capture_ports", "port records samples, not notes",
+                         a.pitch      ? "/pitch"
+                         : a.gate     ? "/gate"
+                         : a.velocity ? "/velocity"
+                                      : "/quantize",
+                         "give port alone for audio or CV, or pitch and gate (no port) for notes");
+        model::RackCapture what;
+        what.kind = audio ? "audio" : "midi";
+        what.rack = *rack;
+        if (a.port) what.ports["audio"] = *a.port;
+        if (a.pitch) what.ports["pitch"] = *a.pitch;
+        if (a.gate) what.ports["gate"] = *a.gate;
+        if (a.velocity) what.ports["velocity"] = *a.velocity;
+        what.fromBeat = a.fromBeat.value_or(0.0);
+        what.beats = a.beats.value_or(16.0);
+        what.quantize = a.quantize;
+        what.notes = a.notes;
+        const double at = a.at.value_or(what.fromBeat);
+        SUPPLE_TRY(model::checkedBeat(s, at + what.beats, "/beats"));
         OfflineSettings settings;
-        auto prepared = rack_capture::prepare(e, s, spec, a.async, settings);
-        if (!prepared) return prepared.error();
-        auto render = std::move(*prepared);
-        auto publish = [modules = settings.modules, s, a, spec, rack = *rack, track = *track, at,
-                        beats, &dispatcher = ctx.service<cmd::Dispatcher>(),
-                        origin = ctx.origin()](rack_capture::Notes result) -> Result<json::Value> {
-            CaptureCommitArgs args;
-            args.track = track;
-            // A link is fingerprinted against the snapshot the notes were rendered from.
-            if (a.link)
-                args.link = rack_capture::link(*modules, s, spec, result.sequence, std::nullopt);
-            args.source.sequence = std::move(result.sequence);
-            args.name = a.name.value_or(model::rackLabel(s, rack));
-            args.at = at;
-            args.beats = beats;
-            args.voices = result.voices;
-            args.warnings = std::move(result.warnings);
-            return dispatcher.transact("rack.capture", origin, [&]() {
-                return dispatcher.execute(
-                    {"rack.capture.commit", captureCommitSchema().encode(args), origin});
-            });
-        };
-        if (!a.async) {
-            auto rendered = render(settings);
-            if (!rendered) return rendered.error();
-            return publish(std::move(*rendered));
+        auto render = rack_capture::prepare(e, s, what, std::nullopt, a.async, settings);
+        if (!render) return render.error();
+        // The item's span on the destination, in seconds: an audio item starts on the project's
+        // sample grid and lasts what the render writes.
+        double first = s.timeMap->secondsAt(at), last = s.timeMap->secondsAt(at + what.beats);
+        if (audio) {
+            const double rate = s.project->sampleRate;
+            const std::int64_t placed = time::samplesAt(first, rate);
+            const std::int64_t frames = time::samplesAt(settings.endSeconds, rate) -
+                                        time::samplesAt(settings.startSeconds, rate);
+            first = static_cast<double>(placed) / rate;
+            last = static_cast<double>(placed + frames) / rate;
+            SUPPLE_TRY(model::checkedBeat(s, s.timeMap->beatAt(last), "/beats"));
         }
-        auto& jobs = ctx.service<cmd::JobManager>();
-        auto& dispatcher = ctx.service<cmd::Dispatcher>();
-        const auto job = jobs.create();
-        const auto generation = e.projectGeneration();
-        const auto branch = e.versions().branch();
-        settings.cancelFlag = jobs.cancellationFlag(job);
-        settings.progressFlag = jobs.progressFlag(job);
-        e.startJob([&e, &jobs, &dispatcher, job, generation, branch, s, rack = *rack,
-                    track = *track, at, beats, origin = ctx.origin(), settings,
-                    render = std::move(render),
-                    publish = std::move(publish)](StopToken stop) mutable {
-            settings.stopToken = stop;
-            auto rendered = render(settings);
-            if (!rendered) {
-                if (!jobs.cancelled(job)) (void)jobs.fail(job, rendered.error());
-                return;
+        const std::string name = a.name.value_or(model::rackLabel(s, *rack));
+        Adoption adoption;
+        adoption.label = "rack.capture";
+        adoption.stale = captureStale();
+        adoption.changed = [&e, modules = settings.modules, s, what, track = *track, first, last] {
+            return captureTargetChanged(*modules, s, e.view(), what, track, first, last);
+        };
+        adoption.commit = [modules = settings.modules, s, what, name, at, track = *track,
+                           link = a.link](rack_capture::Rendered& written,
+                                          const model::MediaSource* media) -> cmd::Invocation {
+            const auto fill = [&](auto& args) {
+                args.track = track;
+                args.name = name;
+                args.at = at;
+                if (link)
+                    args.link = rack_capture::linked(
+                        *modules, s, what,
+                        media ? media->hash : music_code::midiHash(written.sequence), {});
+                args.warnings = std::move(written.warnings);
+            };
+            if (media) {
+                SignalCommitArgs args;
+                fill(args);
+                args.media = *media;
+                args.signal = written.signal;
+                args.peak = written.peak;
+                return {"rack.capture.signal.commit", signalCommitSchema().encode(args), {}};
             }
-            dispatcher.post(
-                "rack.capture.complete",
-                [&e, &jobs, job, generation, branch, s, rack, track, at, beats, origin,
-                 rendered = std::move(*rendered),
-                 publish = std::move(publish)]() mutable -> Status {
-                    if (jobs.cancelled(job)) return {};
-                    if (captureTargetChanged(e, s, generation, branch, rack, track,
-                                             s.timeMap->secondsAt(at),
-                                             s.timeMap->secondsAt(at + beats)) ||
-                        !model::checkedBeat(e.view(), at + beats, "/at"))
-                        return jobs.fail(job, captureStale());
-                    auto done = publish(std::move(rendered));
-                    if (!done) return jobs.fail(job, done.error());
-                    return jobs.complete(job, std::move(*done));
-                },
-                cmd::Dispatcher::PostKind::Edit);
-        });
-        return json::Value::object({{"job", job}});
+            CaptureCommitArgs args;
+            fill(args);
+            args.source.sequence = std::move(written.sequence);
+            args.beats = what.beats;
+            args.voices = written.voices;
+            return {"rack.capture.commit", captureCommitSchema().encode(args), {}};
+        };
+        return finish(ctx, a.async, std::move(settings), std::move(*render), std::move(adoption));
     };
     addChecked(registry, std::move(c));
 }
@@ -812,18 +631,18 @@ void registerRackLinks(cmd::Registry& registry) {
             auto& e = ctx.service<EngineApp>();
             const auto s = e.view();
             const model::Take* take = s.takes.find(a.take);
-            if (!take || !take->rackCapture) return stale();
+            if (!take || !take->rackCapture) return linkStale();
             auto r = refreshable(e, s, a.take, a.discarded);
             if (!r) return r.error();
             // A branch replay restores the recorded output. Its ids may have been
             // remapped, so the original render-time state hash cannot match.
-            if (!e.history().replaying() && r->stateHash != a.expect) return stale();
+            if (!e.history().replaying() && r->stateHash != a.expect) return linkStale();
             const bool audio = a.link.kind == "audio";
             if (audio != (r->link->kind == "audio") || audio != a.media.has_value() ||
                 audio == a.source.has_value() || a.link.kind != r->link->kind)
-                return stale();
+                return linkStale();
             // The file must be the one the refresh wrote (redo and branch replay read it).
-            if (audio) SUPPLE_TRY(rack_capture::checkSignalMedia(e, s, *a.media, "/media"));
+            if (audio) SUPPLE_TRY(checkSamples(e, s, *a.media));
             model::EditTxn& t = e.txn();
             const std::optional<Id> old = take->source;
             Id fresh;
@@ -858,11 +677,8 @@ void registerRackLinks(cmd::Registry& registry) {
             }
             if (r->item) out["item"] = r->item->str();
             if (a.discarded) out["discarded_edits"] = true;
-            if (r->sibling || !a.warnings.empty()) {
-                out["warnings"] = Value::array();
-                if (r->sibling) out["warnings"].push_back(kSiblingWarning);
-                for (const auto& w : a.warnings) out["warnings"].push_back(w);
-            }
+            if (r->sibling) addWarnings(out, {kSiblingWarning});
+            addWarnings(out, a.warnings);
             return out;
         };
         addChecked(registry, std::move(commit));
@@ -908,49 +724,54 @@ void registerRackLinks(cmd::Registry& registry) {
                      "rack.capture.detach keeps the notes"},
                     {"rack.capture_unsupported", "a capture kind this build cannot render",
                      "rack.capture.detach"},
-                    {"rack.capture_media", "an audio refresh's file could not be written",
-                     "check the media folder, or refresh again"},
+                    {"media.write", "an audio refresh's file could not be written",
+                     "make the project's media folder writable"},
                     {"rack.capture_stale", "the link's state changed", "read the links again"}};
         c.examples = {{"Render a linked capture again",
                        j(R"({"item": "it_1", "discard_edits": false})"), Value("<any>"),
                        "song_with_rack_link"}};
         c.run = [](const RefreshArgs& a, Context& ctx) -> Result<Value> {
             EngineApp& e = ctx.service<EngineApp>();
-            if (a.async && e.history().open())
-                return Error("batch.not_transactional",
-                             "async refresh cannot start inside a transaction", "/async",
-                             "run rack.capture.refresh with async:true outside the batch");
+            SUPPLE_TRY(checkAsync(e, a.async, "rack.capture.refresh"));
             const model::Session s = e.view();
             auto take = linkedTake(s, a);
             if (!take) return take.error();
             auto reading = refreshable(e, s, *take, a.discardEdits);
             if (!reading) return reading.error();
-            if (a.expectHash && *a.expectHash != reading->stateHash) return stale();
-            if (reading->link->kind == "audio") return refreshSignal(a, ctx, s, *take, *reading);
-            auto spec = rack_capture::specOf(*reading->link);
-            spec.silence = reading->item;
+            if (a.expectHash && *a.expectHash != reading->stateHash) return linkStale();
+            const model::RackCapture& what = *reading->link;
             OfflineSettings settings;
-            auto prepared = rack_capture::prepare(e, s, spec, a.async, settings);
-            if (!prepared) return broken(std::move(prepared).error());
-            auto render = std::move(*prepared);
-            auto publish = [modules = settings.modules, s, spec, take = *take, item = reading->item,
-                            expect = reading->stateHash, edited = reading->edited,
-                            &dispatcher = ctx.service<cmd::Dispatcher>(),
-                            origin = ctx.origin()](rack_capture::Notes result) -> Result<Value> {
+            auto render = rack_capture::prepare(e, s, what, reading->item, a.async, settings);
+            if (!render) return broken(std::move(render).error());
+            Adoption adoption;
+            adoption.label = "rack.capture.refresh";
+            adoption.stale = linkStale();
+            adoption.changed = [] { return false; };  // the commit compares the state hash
+            adoption.commit = [modules = settings.modules, s, what, take = *take,
+                               item = reading->item, expect = reading->stateHash,
+                               edited = reading->edited](
+                                  rack_capture::Rendered& written,
+                                  const model::MediaSource* media) -> cmd::Invocation {
                 RefreshCommit args;
                 args.take = take;
-                args.link = rack_capture::link(*modules, s, spec, result.sequence, item);
-                args.source.emplace().sequence = std::move(result.sequence);
+                args.link = rack_capture::linked(
+                    *modules, s, what, media ? media->hash : music_code::midiHash(written.sequence),
+                    item);
+                if (media) {
+                    args.media = *media;
+                    args.signal = written.signal;
+                    args.peak = written.peak;
+                } else {
+                    args.source.emplace().sequence = std::move(written.sequence);
+                    args.voices = written.voices;
+                }
                 args.expect = expect;
-                args.voices = result.voices;
                 args.discarded = edited;
-                args.warnings = std::move(result.warnings);
-                return dispatcher.transact("rack.capture.refresh", origin, [&]() {
-                    return dispatcher.execute({"rack.capture.refresh.commit",
-                                               refreshCommitSchema().encode(args), origin});
-                });
+                args.warnings = std::move(written.warnings);
+                return {"rack.capture.refresh.commit", refreshCommitSchema().encode(args), {}};
             };
-            return finish(a, ctx, settings, std::move(render), std::move(publish), {});
+            return finish(ctx, a.async, std::move(settings), std::move(*render),
+                          std::move(adoption));
         };
         addChecked(registry, std::move(c));
     }

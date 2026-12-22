@@ -50,9 +50,11 @@ render; only the commit below changes the project.
 
 ## The file and the item
 
-The samples are written as a mono, 32-bit float WAV named
-`rack-capture-<serial>.wav`, first under `<media>/.rack-capture-pending/`
-and moved into the media folder when the capture is attached. A saved
+The samples are written as a mono, 32-bit float WAV named after the rack
+(`Bass capture.wav`, with a number where that is taken), first under
+`<media>/.pending/` and moved into the media folder when the capture is
+attached. A sample that is not a number fails the capture
+(`render.nonfinite`). A saved
 project stores the name relative to its media folder; an unsaved one, the
 absolute scratch path (the first save moves it, as for recordings).
 The internal edit `rack.capture.signal.commit` attaches it:
@@ -64,8 +66,8 @@ The internal edit `rack.capture.signal.commit` attaches it:
   `samplesAt(secondsAt(at)) / rate` for exactly `frames / rate` seconds, so
   both ends lie on the project's sample grid.
 
-The commit refuses a file that is missing or no longer matches its hash,
-frame count, rate or channel count (`rack.capture_media`), and a project
+The commit refuses a file that is missing (`media.missing`) or no longer
+matches its hash, frame count, rate or channel count (`media.changed`), and a project
 whose rate has changed (`rack.capture_stale`). Because it stores the file
 reference, undo, redo and branch replay re-attach the same file and never
 render again. Undo keeps the file. A synchronous capture inside a batch or
@@ -122,16 +124,16 @@ guards and `rack.capture.detach` are rack.md §7.4's; for this kind:
 
 `rack.capture.refresh` on an audio link renders as this command does from
 the link's arguments, with the link's own item muted in the copy, into a
-new `rack-capture-<serial>.wav`. On the main thread the file moves from
-`.rack-capture-pending/` into the media folder and the internal
+new file. On the main thread it moves from `.pending/` into the media
+folder and the internal
 `rack.capture.refresh.commit` gives **the same take** a new media source
 for it, with the link refingerprinted against the rendered state (it reads
 `current`). The item keeps its place, length and take settings; when the
 window's frame count changed with the timing, the item is not resized.
 The replaced media source stays in the pool and its file on disk, so undo
 restores it. The commit stores the file's reference, as
-`rack.capture.signal.commit` does, and verifies it (`rack.capture_media`
-when the file is missing or changed, `rack.capture_stale` when the
+`rack.capture.signal.commit` does, and verifies it (`media.missing`,
+`media.changed`, or `rack.capture_stale` when the
 project's rate changed), so redo and branch replay attach the same file and
 never render. Result: `{take, item?, source, frames, sample_rate, signal,
 peak, discarded_edits?, warnings?}`.

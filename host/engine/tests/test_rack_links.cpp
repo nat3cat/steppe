@@ -93,7 +93,7 @@ struct Fixture {
     }
     bool noPending() {
         std::error_code ec;
-        const auto pending = app->mediaDir() / ".rack-capture-pending";
+        const auto pending = app->mediaDir() / ".pending";
         return !std::filesystem::exists(pending, ec) || std::filesystem::is_empty(pending, ec);
     }
     std::vector<json::Value> links(std::string_view args = "{}") {
@@ -656,7 +656,7 @@ TEST_CASE("rack capture link: an audio refresh's redo reads its file and never r
                                        {"warnings", json::Value::array()}});
     std::filesystem::remove(f.file(refreshed));
     auto gone = requireError(f.call("rack.capture.refresh.commit", commit));
-    CHECK(gone.code == "rack.capture_media");
+    CHECK(gone.code == "media.missing");
     CHECK(f.wavs() == files - 1);
 }
 

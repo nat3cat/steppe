@@ -1040,9 +1040,9 @@ Cancellation, including after rendering but before adoption, adds nothing.
 Completion posts one undoable edit to the main thread. The internal
 `rack.capture.commit` edit stores the rendered notes so branch replay
 copies the snapshot result rather than rendering again. A changed project
-or branch, rack modules/FX/cables or their knob/parameter automation
-(including automation items), or timing map fails with `rack.capture_stale`
-and a hint to submit the current target again. Destination checks cover
+or branch, or a rack, automation or timing fingerprint (§7.4) that differs
+from the snapshot's, fails with `rack.capture_stale` and a hint to submit
+the current target again; a module's label and place do not count. Destination checks cover
 existence, type and frozen state, and items (including takes/sources)
 overlapping `[at, at+beats]`. Destination fader moves, renames and
 unrelated item edits do not invalidate the capture. Inputs (Notes source

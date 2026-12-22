@@ -1808,7 +1808,7 @@ TEST_CASE("rack.capture: an async snapshot completes once, matches sync bytes an
 }
 
 TEST_CASE("rack.capture: cancelling or changing the target before completion publishes no notes") {
-    for (int change = 0; change <= 16; ++change) {
+    for (int change = 0; change <= 17; ++change) {
         CAPTURE(change);
         std::mutex mutex;
         std::condition_variable cv;
@@ -1890,7 +1890,9 @@ TEST_CASE("rack.capture: cancelling or changing the target before completion pub
         if (change == 0) REQUIRE(f.bus->jobs().cancel(job["job"].asString()));
         if (change == 1) f.run("rack.remove", R"({"rack":"rk_1"})");
         if (change == 2) f.run("track.remove", R"({"track":"tr_2"})");
-        if (change == 3) f.run("module.set", R"({"module":"mo_2","label":"Edited"})");
+        if (change == 3) f.run("module.set", R"({"module":"mo_2","params":{"voices":4}})");
+        // A module's label and place are not heard.
+        if (change == 17) f.run("module.set", R"({"module":"mo_2","label":"Edited","x":40})");
         if (change == 4) f.run("tempo.set", R"({"points":[{"beat":0,"bpm":90}]})");
 
         if (change == 7) f.run("track.set", R"({"track":"tr_2","volume_db":-6})");
@@ -1942,7 +1944,7 @@ TEST_CASE("rack.capture: cancelling or changing the target before completion pub
         f.bus->flushJobEvents();
         auto state = requireValue(f.bus->jobs().status(job["job"].asString()));
         if (change == 6 || change == 7 || change == 8 || change == 13 || change == 14 ||
-            change == 15) {
+            change == 15 || change == 17) {
             CHECK(state["status"].asString() == "done");
             CHECK(f.app->head().items.size() == itemsBefore + 1);
         } else {
