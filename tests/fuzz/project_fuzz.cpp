@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <supple/engine/app.h>
+#include <supple/engine/edit_history.h>
 #include <supple/model/project_file.h>
 #include <supple/model/schemas.h>
 
@@ -14,7 +15,7 @@ namespace model = supple::model;
 
 // The rule project.open applies to every saved step (ADR-0076).
 supple::Status replayable(const model::Invocation& step) {
-    return supple::engine::EngineApp::replayableFromFile(supple::engine::engineCommands(), step);
+    return supple::engine::EditHistory::replayable(supple::engine::engineCommands(), step);
 }
 
 void checkHead(const model::VersionStore& store) {

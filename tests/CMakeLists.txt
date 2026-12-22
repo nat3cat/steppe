@@ -33,3 +33,14 @@ if(SUPPLE_BUILD_TESTS)
   add_test(NAME music-delay-reset.tests COMMAND music-delay-reset.tests)
   set_tests_properties(music-delay-reset.tests PROPERTIES LABELS "music-code;script-compiler")
 endif()
+
+# The fuzz targets run in the fuzz preset alone. Compiled here too (not on Windows, whose
+# history target loads its fixture with dlopen), so that a change to what they call shows.
+if(SUPPLE_BUILD_TESTS AND NOT WIN32 AND NOT SUPPLE_BUILD_FUZZERS)
+  add_library(fuzz-sources OBJECT fuzz/core_json_fuzz.cpp fuzz/command_bus_fuzz.cpp
+    fuzz/notation_fuzz.cpp fuzz/project_fuzz.cpp fuzz/history_fuzz.cpp)
+  target_link_libraries(fuzz-sources PRIVATE supple::core-json supple::command-bus
+    supple::notation supple::engine)
+  target_compile_definitions(fuzz-sources PRIVATE FIXTURE_CLAP_PATH="")
+  supple_target_defaults(fuzz-sources)
+endif()

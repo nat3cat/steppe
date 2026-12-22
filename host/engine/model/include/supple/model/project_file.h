@@ -55,7 +55,7 @@ struct OpenedProject {
 // Which logged steps a saved branch may hold: a merge replays them, so a
 // file from someone else must not be able to name a step that does more than
 // edit the session (ADR-0076, "Replayable steps"). The engine passes its rule
-// (EngineApp::replayableFromFile); without one only the structure is checked.
+// (EditHistory::replayable); without one only the structure is checked.
 using InvocationCheck = std::function<Status(const Invocation&)>;
 // Main's document must load (its errors are the project's); a damaged or
 // stale branches section, or one with a step `check` refuses, only sets
