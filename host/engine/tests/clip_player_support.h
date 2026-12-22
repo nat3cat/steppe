@@ -20,6 +20,7 @@
 
 #include "../../../tests/file_platform.h"
 #include "bridge_patience.h"
+#include "clip_launch.h"
 #include "engine_fixture.h"
 #include "plan.h"
 #include "realtime_common.h"

@@ -2,7 +2,9 @@
 // Copyright (c) 2026 Supple Audio
 #include <cassert>
 
+#include "clip_launch.h"
 #include "plan.h"
+#include "rate_sources.h"
 #include "supple/dsp/dsp.h"
 #include "supple/model/fade_shape.h"
 

@@ -10,6 +10,7 @@
 
 #include "deadline_stats.h"
 #include "engine_test_access.h"
+#include "rate_sources.h"
 #include "realtime_support.h"
 
 // A take chain compensated for the 64-frame latency after its instrument

@@ -11,10 +11,12 @@
 #include <cassert>
 #include <cmath>
 
+#include "clip_launch.h"
 #include "clip_launcher.h"
 #include "pan.h"
 #include "plan.h"
 #include "rack_runtime.h"
+#include "rate_sources.h"
 #include "supple/dsp/dsp.h"
 #include "supple/model/source_mapping.h"
 

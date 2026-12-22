@@ -2,7 +2,10 @@
 // Copyright (c) 2026 Supple Audio
 // Plan compilation (plan.h): the session model turned into nodes, edges,
 // stages, envelopes and the live region, before any plug-in is touched.
+#include "plan_compile.h"
+#include "plan_carry.h"
 #include "plan_internal.h"
+#include "plan_mix.h"
 
 #include <algorithm>
 #include <atomic>

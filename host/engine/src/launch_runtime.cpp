@@ -11,7 +11,9 @@
 #include <utility>
 #include <vector>
 
+#include "clip_launch.h"
 #include "plan.h"
+#include "plan_mix.h"
 #include "rack_runtime.h"
 #include "supple/engine/realtime.h"
 

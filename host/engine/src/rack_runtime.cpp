@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "rack_runtime.h"
+#include "plan_compile.h"
+#include "plan_process.h"
 
 #include <algorithm>
 #include <cassert>

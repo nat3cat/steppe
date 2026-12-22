@@ -2,7 +2,11 @@
 // Copyright (c) 2026 Supple Audio
 // Plan processing (plan.h): the audio path, per block, from transport and
 // edges through stages, take chains and nodes to the executors' blocks.
+#include "plan_process.h"
+#include "clip_launch.h"
 #include "plan_internal.h"
+#include "plan_mix.h"
+#include "rate_sources.h"
 
 #include <algorithm>
 #include <atomic>

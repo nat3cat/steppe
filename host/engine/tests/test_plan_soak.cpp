@@ -14,6 +14,7 @@
 #include "../../../tests/file_platform.h"
 #include "../../../tests/precise_sleep.h"
 #include "carry_matches.h"
+#include "plan_compile.h"
 #include "plan_verifier.h"
 #include "rack_runtime.h"
 #include "realtime_common.h"

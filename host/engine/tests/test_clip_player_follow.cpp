@@ -11,6 +11,9 @@
 #include <map>
 
 #include "clip_player_support.h"
+#include "plan_carry.h"
+#include "plan_compile.h"
+#include "plan_process.h"
 
 using namespace supple;
 using namespace supple::engine;

@@ -8,6 +8,9 @@
 #include <iostream>
 
 #include "plan.h"
+#include "plan_compile.h"
+#include "plan_process.h"
+#include "rate_sources.h"
 #include "supple/audio/audio_file.h"
 
 using namespace supple;

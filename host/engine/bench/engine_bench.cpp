@@ -3,6 +3,8 @@
 // B1 capacity: command-built stock chains, a monitored input and master limiter.
 #include <sys/resource.h>
 #include "measurements.h"
+#include "plan_compile.h"
+#include "plan_process.h"
 #include "session.h"
 #include "supple/product.h"
 

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "supple/engine/realtime.h"
+#include "clip_launch.h"
+#include "plan_carry.h"
+#include "plan_compile.h"
+#include "plan_process.h"
+#include "rate_sources.h"
 #include "realtime_internal.h"
 #include "supple/engine/bench_probe.h"
 

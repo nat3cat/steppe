@@ -7,6 +7,8 @@
 #include <supple/test/result.h>
 #include <set>
 #include "engine_fixture.h"
+#include "plan_compile.h"
+#include "plan_process.h"
 #include "playback_fixture.h"
 
 #include <supple/audio/audio_file.h>

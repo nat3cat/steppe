@@ -17,6 +17,9 @@
 #include <vector>
 
 #include "plan.h"
+#include "plan_carry.h"
+#include "plan_compile.h"
+#include "plan_mix.h"
 #include "supple/audio/audio_file.h"
 #include "supple/engine/app.h"
 #include "supple/engine/offline.h"

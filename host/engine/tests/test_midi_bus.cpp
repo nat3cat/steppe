@@ -9,6 +9,8 @@
 #include <tuple>
 #include <vector>
 #include "plan.h"
+#include "plan_compile.h"
+#include "plan_process.h"
 #include "rack_runtime.h"
 
 namespace {

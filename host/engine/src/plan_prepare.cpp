@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // Plan preparation (plan.h): instances activated, parameters and modulation
 // bound, latencies solved and compensated, buffers, events and clips sized.
+#include "clip_launch.h"
 #include "plan_internal.h"
 
 #include <algorithm>

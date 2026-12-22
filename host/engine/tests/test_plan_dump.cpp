@@ -5,6 +5,7 @@
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 #include "engine_fixture.h"
+#include "plan_compile.h"
 #include "playback_fixture.h"
 #include "realtime_common.h"
 

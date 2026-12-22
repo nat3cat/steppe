@@ -7,6 +7,8 @@
 #include <cmath>
 #include "../../../tests/file_platform.h"
 #include "plan.h"
+#include "plan_compile.h"
+#include "plan_process.h"
 #include "playback_fixture.h"
 #include "supple/audio/audio_file.h"
 #include "supple/engine/realtime.h"

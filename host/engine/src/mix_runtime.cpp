@@ -7,6 +7,8 @@
 #include <tuple>
 
 #include "plan.h"
+#include "plan_compile.h"
+#include "plan_mix.h"
 #include "rack_runtime.h"
 #include "supple/engine/realtime.h"
 #include "supple/model/freeze.h"

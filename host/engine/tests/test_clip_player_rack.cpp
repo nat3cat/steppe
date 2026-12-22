@@ -5,6 +5,7 @@
 // test_clip_player.cpp so each runs as its own ctest entry.
 #include <supple/test/result.h>
 #include "clip_player_support.h"
+#include "plan_compile.h"
 
 using namespace supple;
 using namespace supple::engine;

@@ -10,6 +10,10 @@
 #include <optional>
 #include <random>
 #include "plan.h"
+#include "plan_carry.h"
+#include "plan_compile.h"
+#include "plan_mix.h"
+#include "plan_process.h"
 #include "playback_fixture.h"
 
 using namespace supple;

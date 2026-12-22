@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Audio items, launcher clips and take chains as a plan plays them, and what
+// a track's launcher is doing (ADR-0097).
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <utility>
+#include <vector>
+
+#include "follow_tables.h"
+#include "plan_automation.h"
+#include "plan_notes.h"
+#include "plan_signal.h"
+#include "plan_stage.h"
+#include "playrate_timeline.h"
+#include "supple/audio/audio_file.h"
+#include "supple/base/rt.h"
+#include "supple/model/fade_shape.h"
+#include "supple/model/session.h"
+
+namespace supple::engine::detail {
+
+struct RateClipState {
+    TapeReader tape;
+    std::unique_ptr<StretchReader> stretch;
+    std::unique_ptr<RateClipState> previous;
+    std::vector<std::array<float, kRateQuantum>> output;
+    std::vector<float*> pointers;
+    std::int64_t quantum = std::numeric_limits<std::int64_t>::min();
+    std::int64_t gateFrom = INT64_MIN, gateUntil = INT64_MAX;  // the quantum's (Clip::gateFrom)
+    bool primed = false, failed = false;
+    bool preserve = false;
+    RateClipState(std::size_t channels, double rate, bool mode)
+        : tape(channels),
+          stretch(mode ? std::make_unique<StretchReader>(rate, channels) : nullptr),
+          output(channels),
+          pointers(channels),
+          preserve(mode) {
+        for (std::size_t c = 0; c < channels; ++c) pointers[c] = output[c].data();
+    }
+};
+
+struct ClipPlayer;
+// A launched audio clip read on the playrate path (ADR-0097, S3): a tape
+// converter fed the player's source positions, one per frame from the song
+// position the rate timeline gives. Its 64-frame output holds for one
+// quantum and one reading (player, anchor, unanchored, the output's loop
+// pass); another reading of the same quantum computes it again (the tape
+// reader keeps no state between quanta).
+struct PlayerReader {
+    std::unique_ptr<RateClipState> state;
+    std::int64_t until = INT64_MAX;  // the reading's (PlayerSource::until)
+    std::int64_t hold = INT64_MAX;   // and its PlayerSource::hold
+    // A quantum crossing a period of a ClipPlayer::periodItems clip: the
+    // later period's reading, for its frames (playerQuantum).
+    std::array<std::array<float, kRateQuantum>, 2> later{};
+    const ClipPlayer* player = nullptr;
+    std::int64_t anchor = 0, pass = 0;
+    bool unanchored = false;
+    // A stretched reading (a pitch-keeping plan, S3 step D): a converter
+    // with history, read every quantum in order from `startQuantum`. Its
+    // source plays before the anchor only in a later loop cycle than the
+    // switch's (`launchCycle`); `primes` of the converter's warm-up are done.
+    std::int64_t startQuantum = INT64_MIN, launchCycle = 0;
+    std::uint32_t primes = 0;
+    std::uint32_t credit = 0;  // frames played since its warm-up's last prime (R1)
+    // Across a trajectory change (S3 step D4): the reading as the previous
+    // plan read it, on the old trajectory (Plan::previousTimelines), heard
+    // until rateSwitchDevice and crossfaded into this one over smoothFrames;
+    // only it when this reader holds no reading for the switch (one going
+    // out). Allocated with the reader at compile, its state handed over at
+    // adoption, released with the plan on the main thread. It rotates with
+    // its reader (applyLaunch).
+    std::unique_ptr<PlayerReader> previous;
+    bool previousLive = false;
+    bool previousOnly = false;  // no reading of its own for the switch
+};
+// One prediction for a playing clip across a trajectory change. Adoption
+// may take the prepared converter only on an exact match. The old converter
+// then stays here for reclamation with the plan on the control thread.
+struct LaunchSpare {
+    std::unique_ptr<RateClipState> state;
+    const ClipPlayer* player = nullptr;
+    const PlayrateTimeline* timeline = nullptr;
+    std::int64_t anchor = 0, startQuantum = INT64_MIN, launchCycle = 0;
+    std::uint32_t primes = 0;
+    // The loop its source folded by while it primed (PlayerSource).
+    double loopStart = 0, loopEnd = 0;
+    bool looping = false;
+};
+
+// An audio item ready to play: which source frames land on which samples.
+struct Clip {
+    Id item, take;
+    std::unique_ptr<RateClipState> rateState;
+    std::shared_ptr<const audio::AudioData> data;
+    std::int64_t start = 0, length = 0;  // samples on the track's timeline (PDC-shifted)
+    std::int64_t deviceShift = 0;
+    std::int64_t offset = 0;  // source frame at the item start
+    bool loop = false;
+    // The clip launcher's cut of the arrangement on the playrate path, song
+    // samples, set by launchAudio each block: a switch away's crossfade end,
+    // from which its tape source reads nothing, and a switch back's anchor,
+    // before which it reads nothing, as the commit's split items (S3 B).
+    std::int64_t gateFrom = INT64_MIN, gateUntil = INT64_MAX;
+    model::ChannelMode mode = model::ChannelMode::Normal;
+    double gainL = 1.0, gainR = 1.0;
+    std::int64_t fadeIn = 0, fadeOut = 0;
+    model::FadeShape fadeInShape = model::FadeShape::Linear,
+                     fadeOutShape = model::FadeShape::Linear;
+    double fadeInCurve = 0, fadeOutCurve = 0;
+    int takeChain = -1;  // >= 0: it plays into that take chain, not the track's sum
+};
+
+// A clip of the clip launcher (ADR-0097, engine.md §1.4.2), compiled into
+// its channel's node. Its phase is a pure function of the song position
+// and the anchor its launch set: `(song − anchor) mod period`, in beats for
+// a MIDI clip and timeline samples for an audio clip.
+struct ClipEvent {
+    double beat = 0;  // within the period, [0, period]; note-offs may sit at the period
+    // Where its note began (a note-on's own beat, a note-off's note-on's): a
+    // following clip maps both by that start (ADR-0098 X4).
+    double start = 0;
+    host::Event event;
+    NoteOrigin origin{};
+    std::uint32_t sourceRow = 0;  // one-based original note, or zero for a non-strike
+    bool turned = false;
+};
+struct ClipPlayer {
+    Id clip;
+    bool midi = true, once = false, muted = false;
+    // Audio: its prepared take (`audio.start`/`length` unused), the period
+    // and the loop window, in timeline samples.
+    Clip audio;
+    std::int64_t periodFrames = 0, loopStartFrames = 0, loopFrames = 0;
+    bool loopOn = false;
+    // launch.commit lays it one item per period (clipLaysAsOneItem false):
+    // on a playrate plan each period is read alone, as its item is (S3 B).
+    bool periodItems = false;
+    // MIDI: the period in beats and its events, sorted by beat (offs first at
+    // a beat), every pass of the loop window already laid out.
+    double periodBeats = 0;
+    std::vector<ClipEvent> events;
+    // A following clip's pitch tables (ADR-0098 X4); none: it plays as written.
+    std::optional<ClipFollowTables> follow;
+    // What it follows by (launch.state's `followed`), and whether the budget
+    // forced that (`follow_budget`).
+    FollowOutcome followed = FollowOutcome::None;
+    bool followBudget = false;
+    // Its take's chain (Node::takeChains), or -1: it plays straight into the
+    // track (ADR-0097, amended 2026-11-20).
+    int chain = -1;
+};
+// An audio clip's own fades (`audio.fadeIn`/`fadeOut`, S3 step C, Q4 rule
+// 1) at `phase` song samples into a pass of its period: an item's fades at
+// k = phase on an item one period long, so a pass's committed item fades
+// alike. 0 past the period's end where it has a fade-out (a pass held on
+// past it reads nothing heard).
+inline double clipFade(const ClipPlayer& pl, double phase) SUPPLE_RT {
+    const Clip& c = pl.audio;
+    double fade = 1.0;
+    if (c.fadeIn > 0 && phase < double(c.fadeIn))
+        fade *= model::fadeGain(c.fadeInShape, c.fadeInCurve, phase / double(c.fadeIn));
+    if (c.fadeOut > 0 && phase >= double(pl.periodFrames - c.fadeOut))
+        fade *= model::fadeGain(c.fadeOutShape, c.fadeOutCurve,
+                                (double(pl.periodFrames) - phase) / double(c.fadeOut));
+    return fade;
+}
+inline bool clipFades(const ClipPlayer& pl) SUPPLE_RT {
+    return !pl.midi && (pl.audio.fadeIn > 0 || pl.audio.fadeOut > 0);
+}
+// What a channel plays (engine.md §1.4.2): transport state, carried across
+// plan swaps by node and clip id, never in the model.
+struct LaunchState {
+    enum class Kind : std::uint8_t { Arrangement, Clip, Held, Stopped };
+    Kind kind = Kind::Arrangement;
+    int player = -1;                // Kind::Clip: its Node::players entry
+    std::int64_t anchorSample = 0;  // song samples (plan origin 0)
+    double anchorBeat = 0;          // the same position in beats
+    // A wrap or a relocation since the launch: the song may now be before
+    // the anchor, and a loop clip plays there by its phase (L-c).
+    bool unanchored = false;
+    // The switch's crossfade: what was left (-1 the arrangement, a player,
+    // -2 nothing, -3 the retiring player `fadeRetiring`) and the song sample
+    // where the switch began (kFadeAtNext: the next block the node plays),
+    // on launchClock.
+    int fadeFrom = -2;
+    std::int64_t fadeStart = 0, fadeAnchorSample = 0;  // the left player's anchor
+    double fadeAnchorBeat = 0;
+    int fadeRetiring = -1;        // fadeFrom -3: its Node::retiring entry
+    bool fadeUnanchored = false;  // and whether it played unanchored
+};
+// LaunchState::fadeStart: the crossfade begins at the next block played.
+inline constexpr std::int64_t kFadeAtNext = INT64_MIN;
+// What a launch does to one channel, at the block boundary where the
+// channel's song position reaches `anchorSample` (engine.md §1.4.2).
+struct LaunchAction {
+    LaunchState::Kind kind = LaunchState::Kind::Arrangement;
+    int player = -1;
+    std::int64_t anchorSample = 0;
+    double anchorBeat = 0;
+};
+// A crossfade's length at a switch: 5 ms of timeline samples.
+inline constexpr double kLaunchFadeSeconds = 0.005;
+// What one launch did to a node, or to one of its rack's Notes feeds, kept
+// until the listener has heard its switch (ADR-0097, dated 2026-11-26): the
+// state before, so that a stop or locate before the switch is heard takes
+// it back (takeBackLaunches). `key`: the launch's switch frame (its slot's
+// target plus its channel's shift), `epoch` the epoch it was applied in.
+struct LaunchUndo {
+    std::uint64_t epoch = 0;
+    std::int64_t key = 0;
+    int feed = -1;  // a Notes feed of the node's rack (by index; `feedId`), else the node
+    Id feedId;
+    LaunchState launch;  // the node's, or the feed's
+    LaunchAction next, warmNext;
+    bool nextValid = false, warmValid = false;
+    std::int64_t warmAt = 0;
+    std::int64_t nextKey = INT64_MIN, warmKey = INT64_MIN;  // their switch frames
+    // A modulated clip chain's entry (preenter, M5 G1), and its switch frame.
+    LaunchAction entry;
+    bool entryValid = false;
+    std::int64_t entryKey = INT64_MIN;
+    bool releaseHeld = false, launchFresh = false, switchPending = false;
+    std::int64_t switchAt = INT64_MIN;
+    double switchPhase = std::numeric_limits<double>::quiet_NaN();
+    // applyLaunch rotated the node's readers (and swapped in reader 2's
+    // warm-up), to be rotated back.
+    bool rotated = false, warmSwapped = false;
+    // An early half's (prelaunch, prewarm): undone, it restores only what
+    // that half set (next, warm), not what a switch made after it set
+    // (review round 201 F1).
+    bool early = false;
+    // The launch slot it applies (an index into the engine's slots), and
+    // whether it applied there as a relocation in a later epoch than the
+    // slot's own. An executor judges each record once, at its leave of the
+    // epoch (the slot's verdict, or a relocation's frame against the end),
+    // and marks those to undo (round 203 F1).
+    int slot = -1;
+    std::uint64_t generation = 0;
+    bool relocated = false;
+    bool undo = false;
+};
+inline constexpr std::size_t kLaunchUndos = 16;
+
+// A take with its own FX chain or envelopes (gap log #22): the item plays
+// through it before it reaches the track's input. Its input runs `latency`
+// samples ahead (the chain's PDC), its output is cut to the item's span and
+// gets the item and take gain, pan, fades and the take's envelopes there.
+struct TakeChain {
+    Id item, take;
+    std::int64_t start = 0, end = 0;  // the item's span, track timeline (PDC-shifted)
+    std::int64_t latency = 0;         // the chain's
+    int clip = -1;                    // its audio (an index into Node::clips), or -1
+    std::vector<TimedEvent> events;   // a MIDI take's, for its instrument, input side
+    std::size_t nextEvent = 0;
+    // Unity, looping, a chain running ahead: past its look-ahead wrap (the
+    // loop end, `latency` early), the input-side sample from which it takes
+    // the loop start's notes; INT64_MIN before it. `aheadLoop` is the loop
+    // (start, end) it wrapped for: any other is a locate (processTake).
+    std::int64_t aheadFrom = INT64_MIN;
+    std::pair<std::int64_t, std::int64_t> aheadLoop{0, 0};
+    bool rateEventFresh = true;
+    int noteTarget = -1;
+    std::array<std::uint8_t, 16 * 128> held{};
+    bool releaseHeld = false;
+    std::vector<Stage> chain;
+    double gainL = 1.0, gainR = 1.0;  // item gain x take gain, take pan
+    std::int64_t fadeIn = 0, fadeOut = 0;
+    model::FadeShape fadeInShape = model::FadeShape::Linear,
+                     fadeOutShape = model::FadeShape::Linear;
+    double fadeInCurve = 0, fadeOutCurve = 0;
+    Automation volume, pan, mute;  // the take's envelopes (dB, %, 0/1), output side
+    Stereo buf;
+    bool active = false;  // processed in the last block: the chain is fresh at each entry
+    // A clip launcher clip's chain (ADR-0097, amended 2026-11-20): `item` is
+    // the clip, `player` its Node::players entry (-1: none, it never plays).
+    // Its input runs the node's launch lead ahead (Node::launchLead), its
+    // output is delayed by the lead less its own latency, so every clip chain
+    // on a node switches at the same frame. The take's envelopes are from the
+    // clip's start as heard: beats on a MIDI clip (kClipBeatTicks per beat),
+    // samples on an audio clip (its points are seconds).
+    bool clipChain = false;
+    int player = -1;
+    Stereo delay;             // lead - latency frames, a ring
+    std::size_t delayAt = 0;  // its next write
+    int inputPlayer = -1;     // the player and anchor its input last read
+    std::int64_t inputAnchor = INT64_MIN;
+    PlayerReader clipReader;  // its audio input on the playrate path (S3)
+    // On a pitch-keeping plan, the reading a launch of its clip warms up
+    // while clipReader may still play the current one (prewarm, S3 step D;
+    // ADR-0097, revised 2026-11-29): its input takes whichever of the two
+    // holds the reading it reads (clipChainAudio).
+    PlayerReader clipWarm;
+};
+// Positions of a MIDI clip chain's take envelopes: clip-relative beats, scaled.
+inline constexpr double kClipBeatTicks = 1 << 20;
+
+}  // namespace supple::engine::detail

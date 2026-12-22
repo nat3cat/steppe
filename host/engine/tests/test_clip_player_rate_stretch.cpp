@@ -9,6 +9,9 @@
 #include <supple/test/result.h>
 #include "clip_player_support.h"
 #include "engine_test_access.h"
+#include "plan_compile.h"
+#include "plan_process.h"
+#include "rate_sources.h"
 
 using namespace supple;
 using namespace supple::engine;

@@ -2,7 +2,10 @@
 // Copyright (c) 2026 Supple Audio
 // A plan across transport moves and plan swaps (plan.h): locating, carrying
 // state into a new plan, and publishing and syncing mix values.
+#include "clip_launch.h"
+#include "plan_carry.h"
 #include "plan_internal.h"
+#include "plan_mix.h"
 
 #include <algorithm>
 #include <atomic>

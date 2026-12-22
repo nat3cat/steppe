@@ -5,6 +5,8 @@
 #include <supple/test/result.h>
 #include "../../../tests/file_platform.h"
 #include "engine_fixture.h"
+#include "plan_compile.h"
+#include "plan_process.h"
 #include "supple/engine/bench_probe.h"
 
 #include <algorithm>

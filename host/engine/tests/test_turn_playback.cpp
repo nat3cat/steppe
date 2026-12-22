@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
 #include <cstdint>
+#include "plan_carry.h"
 #include "plan_internal.h"
 
 namespace {

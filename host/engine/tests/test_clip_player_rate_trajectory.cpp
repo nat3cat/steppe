@@ -11,6 +11,8 @@
 #include <utility>
 
 #include "clip_player_support.h"
+#include "plan_compile.h"
+#include "rate_sources.h"
 
 using namespace supple;
 using namespace supple::engine;

@@ -2,7 +2,11 @@
 // Copyright (c) 2026 Supple Audio
 #include "supple/engine/offline.h"
 
+#include "clip_launch.h"
+#include "plan_compile.h"
+#include "plan_process.h"
 #include "rack_runtime.h"
+#include "rate_sources.h"
 
 #include "plan.h"
 #include "render_watch.h"

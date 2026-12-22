@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "plan.h"
+#include "plan_carry.h"
 #include "rack_runtime.h"
 
 namespace supple::engine::carry_test {

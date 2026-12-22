@@ -8,7 +8,9 @@
 #include <exception>
 #include <map>
 
+#include "clip_launch.h"
 #include "plan.h"
+#include "rate_sources.h"
 
 namespace supple::engine {
 namespace {

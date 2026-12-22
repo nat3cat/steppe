@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Supple Audio
 // The engine's renderer thread (ADR-0012, supple/engine/realtime.h): epoch
 // relocation, its wakes and deadlines, plan adoption and its loop.
+#include "plan_process.h"
+#include "rate_sources.h"
 #include "realtime_internal.h"
 #include "supple/engine/bench_probe.h"
 #include "supple/engine/realtime.h"
