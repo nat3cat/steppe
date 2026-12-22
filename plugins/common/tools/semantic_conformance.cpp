@@ -3,7 +3,7 @@
 // semantic-conformance <plugin.clap> <plugin-id>
 //
 // Checks a plugin's com.suppleaudio.semantic-params/1 implementation against
-// docs/specs/semantic-params-extension.md §7 through the real CLAP host.
+// docs/specs/semantic-params-extension.md through the real CLAP host.
 // Every stock plugin registers it as a CTest test. Exit 0 = conforming.
 #include <atomic>
 #include <cstdio>

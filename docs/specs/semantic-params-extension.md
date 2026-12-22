@@ -1,370 +1,98 @@
-# Spec: CLAP extension `com.suppleaudio.semantic-params/1`
+# CLAP extension: semantic parameters
 
-**Status:** Implemented. The extension ID
-carries the major version; incompatible changes get `/2`. Additions within
-`/1` only append members after a version check (see §4).
-The C ABI header `plugins/suite/semantic/include/supple/clap/semantic_params.h`
-depends only on CLAP headers. Both source exports and hosts include it as
-`<supple/clap/semantic_params.h>`. Hosts link `supple::semantic-params-abi`.
-**Implementations:** plugin side in `plugins/suite/semantic` (`SemanticLayer`
-and `PatchCodec`, sharing MIT `libs/core-json` and `libs/core-base`); host side
-in `host/clap-host`.
+`com.suppleaudio.semantic-params/1`. For hosts and plug-ins of others as well as ours. The C interface is in
+`plugins/suite/semantic/include/supple/clap/semantic_params.h`, which needs only CLAP's headers. This page
+defines the documents and the rules.
 
-## 1. Purpose
+CLAP gives a host a number between 0 and 1 and a name. This extension gives it what the designer knows: keys that never
+change, physical units, roles, and the whole sound as a readable patch that can be merged and checked. A host that
+doesn't know it loses nothing else. Our implementations: `plugins/suite/semantic` for plug-ins, `host/clap-host` for the
+host.
 
-Standard CLAP gives hosts anonymous parameters (a name, a range, value
-text). This extension lets a host that understands it — the Steppe sandbox
-and engine — see a stock plugin the way its designers do: parameters with
-keys, physical units, curves and roles; a structured, versioned JSON patch
-that can be read, replaced, merged and validated with actionable errors; and
-a prose description of the current sound. Hosts that do not know the
-extension use standard `clap.params` and `clap.state`, and lose nothing but
-the semantics.
+## Rules
 
-## 2. Plugin interface
+- Everything is called on the main thread, also while the plug-in processes audio.
+- **`set_patch` is all or nothing.** It checks the whole document, builds the new state and hands it to the audio thread
+  without locking or allocating there. The next block plays it, smoothed like automation; if nothing is being processed,
+  values jump.
+- It then calls the host's `rescan(VALUES)` and `changed(PATCH)`. It sends no parameter events: this is a new state, not a
+  gesture.
+- `get_patch` contains every change that has reached the main thread, automation included.
+- A plug-in calls `changed` when its own editor loads a preset or changes the structure, so that the host can make an
+  undo step.
+- **Compatibility.** `struct_size` is the size the plug-in was built with. Don't call past it. Members are only added at
+  the end; anything else gets `/2`. `get_factory_patches` was added last: a shorter struct or a null pointer means that
+  there are none, and everything before it still works.
+- A host reads the patch through these calls and never from the state's bytes.
 
-```c
-#include <clap/clap.h>
-
-static const char CLAP_EXT_SUPPLE_SEMANTIC_PARAMS[] = "com.suppleaudio.semantic-params/1";
-
-enum {
-    CLAP_SUPPLE_PATCH_DETAIL_FULL = 0,      /* every non-readonly value */
-    CLAP_SUPPLE_PATCH_DETAIL_CHANGED = 1,   /* only values differing from defaults */
-};
-enum {
-    CLAP_SUPPLE_SET_REPLACE = 0,            /* the document is a complete patch */
-    CLAP_SUPPLE_SET_MERGE = 1,              /* RFC 7396 merge patch into the current patch */
-    CLAP_SUPPLE_SET_VALIDATE_ONLY = 2,      /* validate as MERGE would, change nothing */
-};
-
-typedef struct clap_plugin_supple_semantic_params {
-    /* Size of this struct, for forward compatibility (see §4). */
-    uint32_t struct_size;
-
-    /* [main-thread] Writes the semantic schema document (JSON, §3.1) to `out`.
-     * Returns false on stream failure. The schema may change only after the
-     * plugin calls host->changed(CLAP_SUPPLE_CHANGED_SCHEMA). */
-    bool(CLAP_ABI *get_schema)(const clap_plugin_t *plugin, const clap_ostream_t *out);
-
-    /* [main-thread] Writes the current patch as canonical JSON (core-patch). */
-    bool(CLAP_ABI *get_patch)(const clap_plugin_t *plugin, uint32_t detail, const clap_ostream_t *out);
-
-    /* [main-thread] Applies `json` (UTF-8, `size` bytes, not NUL-terminated)
-     * with the given mode. Transactional: either the whole document applies or
-     * nothing changes. Returns true on success. On failure returns false and,
-     * if `errors` is non-NULL, writes a JSON array of error objects (§3.3).
-     * May be called while the plugin is active and processing (§5). */
-    bool(CLAP_ABI *set_patch)(const clap_plugin_t *plugin, uint32_t mode,
-                              const char *json, uint32_t size, const clap_ostream_t *errors);
-
-    /* [main-thread] Writes a compact prose description of the current patch
-     * (UTF-8 plain text, ≤ 600 characters for DETAIL_CHANGED). */
-    bool(CLAP_ABI *describe)(const clap_plugin_t *plugin, uint32_t detail, const clap_ostream_t *out);
-    /* [main-thread] Optional read-only supple.factory-patches/1.0 document.
-     * Check struct_size through this member and a non-null pointer first. */
-    bool(CLAP_ABI *get_factory_patches)(const clap_plugin_t *plugin, const clap_ostream_t *out);
-} clap_plugin_supple_semantic_params_t;
-```
-
-## 3. Documents
-
-### 3.1 Schema document
+## The schema document
 
 ```json
 {
   "schema": "supple.semantic-schema/1.0",
-  "plugin": { "id": "com.suppleaudio.yarrow", "name": "…", "version": "1.0.0" },
+  "plugin": { "id": "com.suppleaudio.yarrow", "name": "Yarrow", "version": "1.0.0" },
   "patch_type": "supple.yarrow-patch/1.0",
-  "params": { …core-params describeTable() "params" member… },
-  "patch": { …JSON Schema (2020-12) of the patch document… },
-  "docs": "One paragraph: what the plugin is and how its patch is organised."
+  "params": { "band1.freq": { "id": 12, "name": "Frequency", "type": "float", "unit": "Hz", "…": "…" } },
+  "patch": { "…": "JSON Schema of the patch" },
+  "docs": "What the plug-in is and how its patch is organised."
 }
 ```
 
-`params` is exactly the `params` member of `core-params::describeTable`;
-`patch` is `PatchType::jsonSchema()`. Keys, ids and units are the same ones
-the plugin exposes through `clap.params` (the CLAP values follow ADR-0010).
-Curve exponents must be finite and positive and round-trip exactly: use
-shortest round-trip text, retaining the trimmed fixed-three-decimal spelling
-when it already round-trips. Invalid exponent text is rejected by
-`core-params::fromDescription` with `params.description` and a corrective hint.
+`params` has the ids, names and ranges of `clap.params`, as [core-params](core-params.md) describes a table. If the ids
+don't match, our host ignores the extension for that plug-in and says so in the log.
 
-### 3.2 Patch documents
+**A parameter that applies only sometimes** has `active_when`: conditions that must all hold. Each names an earlier
+parameter and its values (`in`), or limits it must lie strictly between (`above`, `below`). It can also be `"active": false`
+right now. An inactive parameter keeps its value and accepts writes; it just does nothing.
 
-As specified in `docs/specs/core-patch.md`. `get_patch` output is canonical.
-For flat plugins, the patch's `params` object uses the same keys as the
-schema's `params`.
-
-`plugins/suite/semantic` (`supple/suite/semantics.h`) shares MIT
-`libs/core-json` and `supple::Error` (`libs/core-base/include/supple/base/result.h`)
-rather than maintaining a separate JSON codec. `patchText()` calls
-`json::writeCanonical(value, 99)` so lines including their trailing `\n` match
-the original 100-byte line limit in saved project state; `parsePatch()` calls
-`json::parse(text, {.maxBytes = UINT32_MAX, .patchDiagnostics = true})` to
-preserve the established CLAP `set_patch` parse error codes and locations on
-ambiguous syntax ([parsing](core-json.md#parsing)); and `patchErrors()` emits
-`std::vector<supple::Error>` as the compact error array (§3.3).
-`script-export-kit` (`plugins/suite/CMakeLists.txt`) and `plugins/suite/suite.cmake`
-bundle `libs/core-json` and `libs/core-base` (`ascii.h`, `chars.h`, `chars.cpp`, `result.h`
-and MIT `LICENSE` files) with `fast_float` so standalone exports build offline
-with the same codec.
-
-### 3.3 Errors
-
-A JSON array of `supple::Error` objects:
-`[{"code": "...", "message": "...", "path": "/params/band2.gain", "hint": "...", "details": [...]}]`
-(`loc` is omitted; `path` is a JSON Pointer into the submitted document).
-A `set_patch` failure caused by a stream write error returns false with an
-empty array.
-
-### 3.4 Factory patches
-
-`get_factory_patches` writes canonical JSON:
-`{"schema":"supple.factory-patches/1.0","patches":[<patch document>, ...]}`.
-Every entry is a complete patch in the plugin's own schema, including a
-unique `name` of 1..64 UTF-8 bytes. Values use the ordinary patch domains
-(physical units, enum keys and booleans); omitted parameters take defaults.
-Declaration order is preserved. The call is non-destructive, changes no
-state and returns false on stream/report failure. An empty array means no
-factory patches. The documents are read-only: applying one does not edit
-the factory table; saving a user copy remains a separate operation.
-
-The suite derives this view and the framework's `FactoryPreset` table
-from one script declaration. The framework table uses its own plain
-parameter domain (percent as a fraction); the extension converts back
-through the same patch codec as `get_patch`.
-
-## 4. Versioning within `/1`
-
-Hosts read `struct_size` and must not call members beyond it. Plugins set it
-to `sizeof(clap_plugin_supple_semantic_params_t)` of the header they were
-built with. New members are only ever appended.
-
-The original members (through `describe`) are usable when `struct_size >=
-offsetof(type, get_factory_patches)`; a shorter struct is not used.
-
-`get_factory_patches` was appended on 2026-10-13. Calling it requires
-`struct_size >= offsetof(type, get_factory_patches) + sizeof(extension->get_factory_patches)`
-and a non-null pointer. A shorter struct or null callback offers no factory
-patches; its earlier methods remain usable: hosts must not require the full
-struct size just to call them.
-
-(2026-10-20) A `get_telemetry` member, appended for the analyzer Gauge on
-2026-09-29 between `describe` and `get_factory_patches`, was removed before
-any release, once Lichen replaced Gauge: nothing called it and no other
-plugin set it. Its removal is the one exception to append-only; a plugin
-built with it reads to a host as offering no factory patches until rebuilt.
-Measurements reach hosts and agents as read-only parameters (`fx.meters`).
-
-## 5. Threading, real-time safety, parameter sync
-
-- Every function is main-thread only.
-- `set_patch` on an active plugin must not block or allocate on the audio
-  thread. The plugin validates and builds the new state on the main thread,
-  then hands it to the audio thread with a wait-free mechanism (atomic
-  values plus a generation counter, or an atomic pointer swap with deferred
-  reclamation on the main thread). The change takes effect at the start of a
-  process block; the parameter smoothers treat it like host automation
-  (smoothed), except that a `set_patch` issued while the plugin is not
-  processing snaps values (like state load).
-- After a successful `set_patch` that changes parameter values, the plugin
-  calls `clap_host_params.rescan(host, CLAP_PARAM_RESCAN_VALUES)` so generic
-  views update, and calls the host extension's `changed(PATCH)` (§6). It does
-  not emit param-value output events for these changes (they are state
-  changes, not gestures).
-- `get_patch` reflects every change applied so far, including host
-  automation and GUI edits that have reached the main thread.
-- The CLAP state (`clap.state`) is either the canonical patch JSON framed as in
-  core-patch §4, or a plugin framework's own state followed by that framed patch
-  in a `PTCH` chunk (ADR-0032 §7; used by stock plugins, `Script Player`, and
-  exports via `SemanticLayer`). `state.load` applies it with REPLACE semantics.
-
-## 6. Host interface (optional for plugins to use)
-
-```c
-enum {
-    CLAP_SUPPLE_CHANGED_PATCH = 1u << 0,   /* patch values changed (GUI edit, preset load in plugin UI) */
-    CLAP_SUPPLE_CHANGED_SCHEMA = 1u << 1,  /* schema changed (rare: e.g. module slot types changed availability) */
-};
-typedef struct clap_host_supple_semantic_params {
-    uint32_t struct_size;
-    /* [main-thread] Notifies the host that it should re-read patch and/or schema. */
-    void(CLAP_ABI *changed)(const clap_host_t *host, uint32_t flags);
-} clap_host_supple_semantic_params_t;
+```json
+"active_when": [{"param": "band1.enabled", "in": [true]}, {"param": "voices", "above": 1}]
 ```
 
-Plugins call `changed(PATCH)` when their own GUI changes structure or loads
-a preset (in addition to the standard `clap_host_state.mark_dirty`), so the
-host can capture an undo step (ADR-0008).
+**Modulation** adds `sources` (`name`, `per_voice`, `range`, `description`), and `route` on each parameter they can move, with
+the unit of the amount and, if wider than the parameter's own, the range.
 
-Steppe validates semantic schemas on the main thread before accepting them.
-Invalid required entry fields or an ID set that differs from `clap.params`
-disable the semantic view for that instance, log a warning, and fall back to
-plain CLAP parameters. The sandbox returns `sandbox.plugin_contract` with a value path
-and a restart/replace hint when a parameter query has no current value in
-either the patch or CLAP, rather than returning an incomplete entry.
+## The patch
 
-## 7. Conformance tests (both sides)
+As in [core-patch](core-patch.md), with these members of the plug-in:
 
-`semantic-conformance` (`plugins/common/tools/semantic_conformance.cpp`) loads
-each stock plugin and export (with `host/clap-host/tests` covering the host side
-against fixture plugins) and checks:
-schema parses and its `params` match `clap.params` (ids, names, CLAP ranges
-derived per ADR-0010); `get_patch` → `set_patch(REPLACE)` round trip is
-identity; `CHANGED` detail re-applies to the same state; merge of a single
-value changes only that value (compared through `get_patch`); invalid
-documents fail with errors whose paths point at the problem and leave
-`get_patch` unchanged; `VALIDATE_ONLY` never changes state; `set_patch`
-during processing (step 7: 200 merges against continuous block processing,
-RT-clean under `rtsan`) takes effect within one block; state save/load equals
-patch round trip; `describe` is non-empty and ≤ 600 chars.
+- **`params`**: values by key. A plug-in with a deeper structure also accepts this flat form in a merge, so a host can set any
+  parameter by key.
+- **`routes`**: `"lfo1>filter1.cutoff": {"amount": 1.5, "via": "modwheel"}`. Amounts are in the parameter's unit at the source's
+  full value; for frequencies in octaves. Text such as `"12 st"` is accepted. `via` scales the amount by a second source.
+  Routes to one parameter add up. At most 64. `null` removes one.
+- **`properties`**: text that is not a parameter, such as a file.
 
-## Amendments (2026-09-26, structured patches)
+**Files.** A path that a patch changes must be absolute and name a file the plug-in can read, also when only validating.
+Otherwise the call fails with `properties.file`. A path that is already there passes even if the file is gone, so a patch
+can be read and set again. Loading a project never fails for a missing file. `factory:<name>` is a file inside the plug-in;
+these names are permanent. `set_patch` returns when the file is loaded.
 
-- **Flat `params` in merge patches.** A plugin whose patch is structured
-  (slots, routes) also accepts a top-level `"params"` member in
-  `CLAP_SUPPLE_SET_MERGE` / `VALIDATE_ONLY` documents: `{"params": {"<key>":
-  value}}` with keys as in the schema's `params`. The plugin translates each
-  key to its place in the nested document. Keys of slots the patch does not
-  have are errors (`/params/<key>`). Hosts can therefore set values by key on
-  any semantic plugin (the sandbox's `param.set`, the optimizer).
-- **`"active": false`** on a schema `params` entry marks a parameter the
-  current structure does not use (its slot is absent, or its slot's type has
-  no such field). Plugins whose schema changes this way call
-  `changed(PATCH | SCHEMA)` after a structural `set_patch`.
-- Every stock plugin implements the extension as a DSP script through the
-  suite's `SemanticLayer` (`plugins/suite/semantic`), whose patches are flat
-  `params` plus `routes` (and optional `properties`).
+**Factory patches** are `{"schema": "supple.factory-patches/1.0", "patches": […]}`: whole patches with unique names, in the
+author's order.
 
-## Amendments (2026-10-13, the patch as a state chunk)
+## Errors
 
-- **The chunk.** Plugins of the template with the suite's layer (stock plugins,
-  the script player, its plugin-file exports and source exports;
-  `plugins/suite/semantic/include/supple/suite/semantic_layer.h`) write the
-  framework's state, then a chunk tagged `PTCH` holding the canonical patch
-  framed as in core-patch §4.
-- **Loading** reads the framework's values, then applies the chunk's
-  values by key with REPLACE semantics, so a session survives a parameter's
-  CLAP id changing and keeps the patch's name, author, tags and notes. A key
-  the plugin no longer has is skipped there, not refused: a session must
-  load. A state without the chunk loads by id alone.
-- **Hosts** read and set a plugin's patch with `get_patch` and `set_patch`,
-  never by parsing state bytes, so they need not know which layout a plugin
-  uses. §7's check that a state save and load equals the patch round trip
-  applies to both layouts.
+A list of `{"code", "message", "path", "hint", "details"}`, with a JSON Pointer into the document that was sent. An empty list
+with a false result means that writing failed.
 
-## Amendments (2026-10-13, properties and files)
+| Code | |
+|---|---|
+| `params.*`, `patch.*`, `json.parse.*` | as in the core libraries |
+| `properties.file` | the file is missing, unreadable or of another kind |
+| `routes.key`, `routes.type`, `routes.unknown_member` | not `source>parameter`, or not a route |
+| `routes.source`, `routes.via`, `routes.destination` | no such source or parameter, with the ones there are |
+| `routes.unit`, `routes.amount`, `routes.count` | the wrong unit, too much, too many |
+| `routes.voice` | a source for each voice can't move what all voices share |
 
-- **Properties.** A plugin of the template with the suite's layer may have
-  properties (the framework's `core/Property.h`): state that is not a
-  parameter, such as a file's path. Its patch has a top-level
-  `"properties"` object of text by key beside `"params"`, and the schema's
-  `patch` lists each as a string with its `maxLength` and, when it has
-  one, a `description`. A DSP script's file member (`AudioFile`,
-  `Convolver`) is a file property keyed by the member's name in
-  snake_case, or by its `withKey()`.
-- **Files.** A file property holds a path, and its description says so
-  (with the file types it takes). A path a `set_patch` document changes,
-  `VALIDATE_ONLY` included, must be absolute and name an existing file of
-  one of those types that the plugin can read (the script player opens it
-  with its decoder); otherwise the call fails with `properties.file` at
-  `/properties/<key>`, saying why, and nothing changes. `""` means none.
-  A file path containing NUL is invalid, including a path already held.
-  Any other path the plugin already holds passes as it is, found or not, so a patch
-  read and set again still applies; loading state never refuses a missing
-  file (the framework relocates a moved one, or reports it missing).
-  `set_patch` returns once the file is loaded, so the next block, offline
-  renders included, plays it.
+## State
 
-- **Factory files** (2026-10-29). A file property may also hold
-  `"factory:<name>"`, one of the plugin's own audio files inside its binary
-  (embedded automatically from `plugins/<name>/samples/*.flac` via
-  `stock_assets` and `Bin2c.cmake` for stock plugins in
-  `plugins/stock/CMakeLists.txt`, or listed in `PRODUCT_ASSETS` for standalone
-  template/source-export builds, framework 1.32.0). The schema's
-  description of the property lists those the plugin has; a `set_patch`
-  path of that form must be one of them, read by the plugin's decoder, and
-  fails with `properties.file` otherwise. It needs no file system and is
-  saved as it is, so a session refers to it the same way on every machine.
-  A script declares a default (`.withDefault()`) or a factory patch's file
-  (`Patches::file()`) as one. The script player has no factory files: there
-  a factory default is reported missing and loads nothing, and a
-  `factory:` path is refused. A factory
-  file's name is a permanent identifier once shipped.
+The plug-in's `clap.state` holds the canonical patch, alone or in a `PTCH` chunk behind the framework's own values. Loading
+applies it by key, so a session survives a changed parameter id. A key that no longer exists is skipped, because a
+session has to open.
 
-## Amendments (2026-10-21, parameters that apply only sometimes)
+## Checking a plug-in
 
-- **`active_when`** on a schema `params` entry says when the parameter
-  applies: an array of conditions that must all hold,
-  `[{"param": "band1.enabled", "in": [true]}, {"param": "band1.type", "in":
-  ["bell", "low_shelf"]}]`. Each names a parameter that comes before the
-  entry in `params`: a toggle or a choice with the values (patch values:
-  booleans, choice keys) that satisfy it, or a number (`float` or `int`)
-  with `above` and/or `below`, in its unit, that its value lies strictly
-  between (`{"param": "voices", "above": 1}`). The parameter it names must
-  apply too. An entry without `active_when` applies whenever its module is
-  present.
-- **`"active": false`** now also marks a flat plugin's parameter whose
-  conditions do not hold with the current values, so `get_schema` follows
-  the values. Hosts read the schema when they need activity; a plugin calls
-  `changed(PATCH | SCHEMA)` after a `set_patch` that changes it, and does
-  not report changes that arrive through `clap.params` (automation, the
-  editor).
-- An inactive parameter keeps its value, saves it in the patch and state,
-  and accepts writes; it only does nothing until its conditions hold.
-  `describe` leaves it out. The DSP scripts' `.activeWhen()` and
-  `.activeUnless()`, `.activeAbove()` and `.activeBelow()` declare these
-  conditions (`skill/guides/dsp-language.md`); the suite's
-  `SemanticDefinition` carries them as `ParamMeaning::activeWhen` and answers
-  the framework's `Definition::applies()` (1.28.0) from them, so the
-  automatic editor dims what does not apply, as a script's own editor does.
-- Hosts report them back: the sandbox's `plugin.describe` lists the keys
-  under `inactive` and leaves them out of its summary, its `param.set`
-  marks such a value `"active": false`, and `patch.merge`, the engine's
-  `fx.patch.merge` and `fx.param.set` name the `params` they set that do not
-  apply under `inactive`.
-
-## Amendments (2026-10-21, modulation routes)
-
-- **`routes`**, a patch member beside `params`, for a plugin whose meaning
-  has sources: an object keyed `"<source>><parameter>"`, each value
-  `{"amount": ..., "via": "<source>"}` (`via` optional; a bare number or
-  string stands for `{"amount": ...}` on input). The amount is in the
-  parameter's physical unit at the source's full value, except a
-  frequency's, in octaves; text may carry a unit that converts (`"12 st"`,
-  `"+1.5 oct"`, `"-6 dB"`). `via` scales the amount by a second source. A
-  parameter's routes sum, and the result is kept to its route range (its
-  own range unless the plugin gives a wider one). At most 64 routes; a
-  route's amount at most the width of its parameter's route range.
-  Canonical form: sorted by source, then parameter, amounts as numbers.
-  Merge patches add, change (field by field) and remove (`null`) routes one
-  by one.
-- **Errors**: `routes.key` (not `source>parameter`), `routes.source` and
-  `routes.via` (no such source, with the closest and the list),
-  `routes.destination` (no such parameter, or one routes do not move, with
-  the list of those they do), `routes.unit` (the hint names the amount's
-  unit), `routes.amount` (missing, or more than the parameter can move),
-  `routes.voice` (a source with a value per voice, directly or through
-  `via`, routed to a parameter all voices share), `routes.count`,
-  `routes.type`, `routes.unknown_member`.
-- **The schema** gains `"sources"`: by key, `name`, `per_voice`, `range`
-  (`[-1, 1]` or `[0, 1]`) and `description`. A parameter routes move has
-  `"route": {"unit": "oct", "per_voice": true}` (and `min`/`max` when its
-  route range is wider than its own). The patch's JSON Schema has `routes`.
-- `describe` ends with `Routes: lfo1>filter1.cutoff +1.5 oct via modwheel,
-  ...`.
-- The routes live in a text property of the plugin's (a DSP script's:
-  `routes`, one route a line), so state and presets carry them; a patch
-  never shows that property among its `properties`, nor the automatic
-  editor as a text field (framework 1.29.0's `.hidden()`). Restoring a saved patch
-  keeps the routes whose source and parameter still exist.
-- The editor shows them as a list, `RouteList` (`supple/suite/route_list.h`):
-  a panel of the automatic editor (framework 1.30.0's `AutoPanel`) for a
-  script with routes and no editor of its own, and `e.routes(x, y, w, h)` in
-  a script's own. A row a route, with menus for its source, parameter and
-  via source (what a patch would refuse is shown but cannot be chosen) and
-  its amount as a bar, in the parameter's unit. Every change is written
-  through `PatchCodec::routeText`, the patch member's own checks and
-  canonical text, so the list makes only what a patch can and the host
-  records it as one property edit.
+`semantic-conformance <plugin>` (in `plugins/common/tools`) checks a plug-in against this page: the schema against
+`clap.params`, reading and setting, merging one value, errors that change nothing, 200 merges while playing, and state. It
+runs for every stock plug-in.

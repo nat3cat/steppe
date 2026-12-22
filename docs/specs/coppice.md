@@ -155,8 +155,7 @@ decay and release of the amp and Env 2, and each LFO's `rate`.
 ## 4. The sample and the factory samples
 
 The property `sample` is a file reference: a path, or `factory:<name>`
-for one of the files inside the plugin (`semantic-params-extension.md`,
-"Factory files", 2026-10-29). A new
+for one of the [files inside the plugin](semantic-params-extension.md#the-patch). A new
 instance plays `factory:keys.flac`. Seven factory samples, 48 kHz 16-bit
 FLAC, 918,861 bytes in all, are rendered from Marram by
 `tools/factory-samples/render.py` from `plugins/coppice/samples/recipes.json`

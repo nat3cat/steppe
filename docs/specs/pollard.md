@@ -123,8 +123,8 @@ moved stays where it is.
 ## 3. The kits and the factory hits
 
 A pad's file is the property `padN`, a file reference: a path, or
-`factory:<name>` for one of the hits inside the plugin
-(`semantic-params-extension.md`, "Factory files"). Twenty-four hits, 48 kHz
+`factory:<name>` for one of the hits [inside the
+plugin](semantic-params-extension.md#the-patch). Twenty-four hits, 48 kHz
 16-bit mono FLAC, 633,818 bytes in all, are rendered from Marram by
 `tools/factory-samples/render.py` from `plugins/pollard/samples/recipes.json`
 (reproducibly: `--check` renders them again and compares the bytes);

@@ -10,8 +10,8 @@ instrument. A DSP script compiled natively (ADR-0047),
 Marram rebuilds Orrery as a script. Orrery's patch is a structure (slots
 that exist or not, a route table); a script has a fixed list of
 parameters, so Marram gives every slot a type with an `off` and says which
-parameters apply with the script's activity conditions (amendment of
-2026-10-21 to `semantic-params-extension.md`): an agent's description and
+parameters apply with the script's [activity
+conditions](semantic-params-extension.md#the-schema-document): an agent's description and
 the editor show only what the patch uses. Effects are not part of it:
 saturation, delay, reverb, EQ and chorus are stock effects after it in a
 chain. Its only saturation is the ladder filter's (§2.3); the drive
@@ -215,8 +215,7 @@ the cycle's number, so they are the same in every render.
 
 ## 3. Modulation
 
-The patch's `routes` member (`semantic-params-extension.md`, amendment of
-2026-10-21) connects sources to parameters, each with an amount in the
+The patch's [`routes`](semantic-params-extension.md#the-patch) member connects sources to parameters, each with an amount in the
 parameter's unit at the source's full value (a frequency's in octaves),
 optionally through a second source:
 
