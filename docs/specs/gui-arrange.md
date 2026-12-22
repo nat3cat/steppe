@@ -72,7 +72,11 @@ pass.
 - Selecting an item takes along the items grouped with it; selecting a track
   takes along the tracks whose group links selection.
 - A press on one of several selected things keeps them all, since it may drag
-  them. A release without a drag then selects that one alone.
+  them. A release without a drag then selects that track or item alone; clips stay
+  selected.
+- The launcher keeps the keys when its last selected clip is deleted or taken back,
+  until something else is pressed. Empty lanes count: a paste after a press there
+  goes to the timeline.
 - What is gone or hidden leaves the selection. Undo brings objects back, not
   their selection. Another project starts with nothing selected.
 - **Automation points** are selected by position and value, not by index. Points

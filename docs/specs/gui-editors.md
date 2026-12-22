@@ -185,9 +185,9 @@ note's own track, and change nothing in the project.
 track, a rack or a file. What a musician can do in it is in the
 [manual](../guides/manual.md#music-code).
 
-**One draft, outside the widgets.** `MusicDraft` (`daw/gui/app/music_draft.h`) holds
-the text, its material and destination, its undo history and what counts as unsaved. It
-knows neither widgets nor the engine, and outlives the window.
+**One draft, outside the widgets.** `music_draft::Draft` (`daw/gui/app/music_draft.h`)
+holds the text, its material and destination, its undo history and what counts as
+unsaved. It knows neither widgets nor the engine, and outlives the window.
 
 - It is pinned to a project, a branch, a destination and a take. Changing the
   selection never moves it. Opening something else offers to keep, move or replace
