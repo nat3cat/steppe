@@ -57,8 +57,10 @@ supple_add_library(engine
     src/freeze_commands.cpp
     src/fx_chain_commands.cpp
     src/fx_commands.cpp
+    src/fx_describe_command.cpp
     src/fx_preset_commands.cpp
     src/fx_presets.cpp
+    src/fx_value_commands.cpp
     src/group_commands.cpp
     src/hardware_midi.cpp
     src/heal_commands.cpp

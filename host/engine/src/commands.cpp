@@ -59,6 +59,8 @@ void registerItemCommands(cmd::Registry& registry);
 void registerItemPaste(cmd::Registry& registry);
 void registerMidiTextCommands(cmd::Registry& registry);
 void registerFxCommands(cmd::Registry& registry);
+void registerFxValueCommands(cmd::Registry& registry);
+void registerFxDescribeCommand(cmd::Registry& registry);
 void registerHistoryCommands(cmd::Registry& registry);
 void registerEnvelopeCommands(cmd::Registry& registry);
 void registerAutomationItemCommands(cmd::Registry& registry);
@@ -203,6 +205,8 @@ void registerEngineCommands(cmd::Registry& registry) {
     registerItemPaste(registry);
     registerMidiTextCommands(registry);
     registerFxCommands(registry);
+    registerFxValueCommands(registry);
+    registerFxDescribeCommand(registry);
     registerRenderCommands(registry);
     registerEngineAnalysisCommands(registry);
     registerHistoryCommands(registry);
