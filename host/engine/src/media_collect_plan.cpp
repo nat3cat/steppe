@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "media_collect_plan.h"
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <set>
 
@@ -93,7 +94,8 @@ using Guard = std::map<fs::path, std::string>;
 // same everywhere, and the names planned copies have taken.
 class Names {
   public:
-    explicit Names(fs::path folder) : folder_(std::move(folder)) {}
+    Names(fs::path folder, std::function<bool()> stop)
+        : folder_(std::move(folder)), stop_(std::move(stop)) {}
 
     Status list() {
         std::error_code ec;
@@ -158,7 +160,7 @@ class Names {
         if (!entry.identity) {
             entry.identity = entryIdentity(file).value_or("");
             if (!entry.identity->empty())
-                if (auto bytes = sha256File(file)) entry.hash = std::move(*bytes);
+                if (auto bytes = sha256File(file, stop_)) entry.hash = std::move(*bytes);
         }
         if (entry.identity->empty())
             return mediaError(
@@ -173,6 +175,7 @@ class Names {
     }
 
     fs::path folder_;
+    std::function<bool()> stop_;
     std::map<std::string, std::vector<Entry>> entries_;  // by lower-case name
     std::map<std::string, Claim> claimed_;               // by lower-case name
 };
@@ -185,24 +188,25 @@ Value stringsJson(const std::set<std::string>& values) {
 
 class Check {
   public:
-    explicit Check(EngineApp& app)
-        : app_(app),
-          root_(app.projectDir()),
-          branch_(app.versions().branch()),
-          names_(app.mediaDir()) {
-        plan_.media = app.mediaDir();
+    Check(const Song& song, const JobRun& job)
+        : song_(song),
+          job_(job),
+          stop_([this] { return job_.cancelled(); }),
+          names_(song.media, stop_) {
+        plan_.media = song.media;
     }
 
     Result<Plan> run() {
-        const std::string& setting = app_.head().project->mediaDir;
-        if (const auto why = folderUnsafe(root_, setting); !why.empty())
-            return mediaError("the media folder " + plan_.media.string() + " " + why,
-                              "/project/media_dir",
-                              "set media_dir to a folder inside the project without '..'");
         SUPPLE_TRY(names_.list());
-        for (const auto& [key, use] : usesOf(app_.head(), plan_.media, branch_)) addRow(key, use);
+        const auto files = usesOf(song_.head, song_.media, song_.heads.current);
+        for (const auto& [key, use] : files) {
+            job_.progress(static_cast<double>(rows_.size()) / static_cast<double>(files.size()),
+                          "Checking media files");
+            addRow(key, use);
+            if (stop_()) return cancelledError();
+        }
         addOtherBranches();
-        report(setting);
+        report();
         return std::move(plan_);
     }
 
@@ -215,7 +219,7 @@ class Check {
             {{"path", path}, {"file", key.first.string()}, {"sources", std::move(sources)}});
         if (use.hashes.size() == 1) row["hash"] = *use.hashes.begin();
         if (key.second) row["rooted"] = true;
-        std::string status = whereIs(root_, key);
+        std::string status = whereIs(song_.root, key);
         if (status == "external") {
             auto collected = collect(key.first, use, row);
             if (collected)
@@ -241,7 +245,7 @@ class Check {
         const auto identity = entryIdentity(file);
         if (!identity || identity->empty()) return std::string("unreadable");
         guard_[file] = *identity;
-        const auto bytes = sha256File(file);
+        const auto bytes = sha256File(file, stop_);
         if (!bytes) return std::string("unreadable");
         // Two sources that name one file with different digests cannot both be right.
         for (const auto& recorded : use.hashes)
@@ -253,7 +257,7 @@ class Check {
         row["reuse"] = place->reused;
         if (use.hashes.empty()) row["fills_hash"] = true;
         if (!place->reused) ++created_;
-        plan_.copies.emplace_back(file, place->name);
+        plan_.copies.push_back({file, place->name, *bytes});
         for (const auto& [id, spelled] : use.sources)
             plan_.links.push_back({id, spelled, place->name, *bytes});
         return std::string("collect");
@@ -263,18 +267,14 @@ class Check {
     // dependency until it is collected on that branch.
     void addOtherBranches() {
         Uses elsewhere;
-        for (const auto& name : app_.versions().branches()) {
-            if (name == branch_) continue;
-            const auto head = app_.versions().head(name);
-            if (!head) continue;
-            for (auto& [key, use] : usesOf(*head, plan_.media, name)) {
+        for (const auto& [name, head] : song_.otherHeads)
+            for (auto& [key, use] : usesOf(*head, song_.media, name)) {
                 auto& into = elsewhere[key];
                 into.spellings.insert(use.spellings.begin(), use.spellings.end());
                 into.branches.insert(use.branches.begin(), use.branches.end());
             }
-        }
         for (const auto& [key, use] : elsewhere)
-            if (const auto status = whereIs(root_, key); status != "present")
+            if (const auto status = whereIs(song_.root, key); status != "present")
                 remains(*use.spellings.begin(), use.branches, status);
     }
 
@@ -287,32 +287,31 @@ class Check {
                                             {"hint", hintFor(status)}}));
     }
 
-    void report(const std::string& setting) {
+    void report() {
         const bool portable = !plan_.blocked && !remaining_.size();
         auto create = Value::object(
             {{"copies", created_}, {"relinks", static_cast<std::int64_t>(plan_.links.size())}});
         plan_.report = Value::object({{"operation", "project.media.collect"},
                                       {"scope", "active_branch"},
-                                      {"branch", branch_},
-                                      {"project", app_.projectPath().string()},
-                                      {"folder", plan_.media.string()},
+                                      {"branch", song_.heads.current},
+                                      {"project", song_.file.string()},
+                                      {"folder", song_.media.string()},
                                       {"rows", std::move(rows_)},
                                       {"create", std::move(create)},
                                       {"ready", !plan_.blocked.has_value()},
                                       {"remaining", std::move(remaining_)}});
-        plan_.report["plan_hash"] = hash(setting);
+        plan_.report["plan_hash"] = hash();
         plan_.report["portable_media"] = portable;
-        plan_.report["unsaved"] = app_.projectUnsaved();
+        plan_.report["unsaved"] = song_.unsaved;
     }
 
     // Over what the report says and everything it was read from.
-    std::string hash(const std::string& setting) const {
-        const auto heads = app_.versions().heads();
+    std::string hash() const {
         Value guard = Value::array();
-        guard.push_back(heads.current);
-        for (const auto& [name, version] : heads.heads)
+        guard.push_back(song_.heads.current);
+        for (const auto& [name, version] : song_.heads.heads)
             guard.push_back(name + "@" + std::to_string(version));
-        guard.push_back(setting);
+        guard.push_back(song_.head.project->mediaDir);
         for (const auto& [file, identity] : guard_) {
             guard.push_back(file.string());
             guard.push_back(identity);
@@ -321,9 +320,9 @@ class Check {
                                       json::writeCanonical(plan_.report));
     }
 
-    EngineApp& app_;
-    const fs::path root_;
-    const std::string branch_;
+    const Song& song_;
+    const JobRun& job_;
+    const std::function<bool()> stop_;
     Names names_;
     Guard guard_;
     Plan plan_;
@@ -332,14 +331,31 @@ class Check {
 };
 }  // namespace
 
-Result<Plan> check(EngineApp& app) {
+Error cancelledError() {
+    return Error("job.cancelled", "media collection cancelled", {}, "check again");
+}
+
+Result<Song> songOf(const EngineApp& app) {
     if (app.history().replaying())
         return mediaError("cannot collect media during replay", {},
                           "finish the merge, then check again");
     if (app.projectPath().empty())
         return mediaError("the song has no project file yet", "/project",
                           "save the project in a folder of its own first");
-    return Check(app).run();
+    Song song{app.projectPath(),      app.projectDir(), app.mediaDir(),
+              app.versions().heads(), app.head(),       {},
+              app.projectUnsaved()};
+    if (const auto why = folderUnsafe(song.root, song.head.project->mediaDir); !why.empty())
+        return mediaError("the media folder " + song.media.string() + " " + why,
+                          "/project/media_dir",
+                          "set media_dir to a folder inside the project without '..'");
+    for (const auto& name : app.versions().branches())
+        if (name != song.heads.current)
+            if (auto head = app.versions().head(name))
+                song.otherHeads.emplace_back(name, std::move(head));
+    return song;
 }
+
+Result<Plan> check(const Song& song, const JobRun& job) { return Check(song, job).run(); }
 
 }  // namespace supple::engine::media_collect

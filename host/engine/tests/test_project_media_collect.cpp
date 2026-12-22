@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <semaphore>
 #include <source_location>
 #include <string>
 #include <utility>
@@ -54,6 +55,7 @@ struct Studio {
     EngineRegistry registry;
     std::unique_ptr<EngineApp> app;
     std::unique_ptr<cmd::Dispatcher> bus;
+    std::counting_semaphore<> jobsDone{0};
     Studio() {
         AppOptions options;
         options.workdir = root.path / "work";
@@ -62,6 +64,7 @@ struct Studio {
         options.presetDir = root.path / "presets";
         options.templateDir = root.path / "track-templates";
         options.projectTemplateDir = root.path / "templates";
+        options.jobFinishedHook = [this] { jobsDone.release(); };
         app = createApp(std::move(options), model::Project::linear());
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);
     }
@@ -74,6 +77,17 @@ struct Studio {
         return requireValue(call(name, std::move(args)), at);
     }
     std::uint64_t version() const { return app->head().version; }
+    // Collects in a job, up to where the worker is done and the project does not have it yet.
+    std::string startJob(Value args = Value::object()) {
+        args["job"] = true;
+        const auto id = run("project.media.collect", std::move(args)).find("job")->asString();
+        jobsDone.acquire();
+        return id;
+    }
+    Value endJob(const std::string& id) {
+        bus->flushJobEvents();
+        return requireValue(bus->jobs().status(id));
+    }
 };
 
 model::Id addMedia(Studio& s, std::string path, std::string hash) {
@@ -253,6 +267,55 @@ TEST_CASE("project media collect: an approved plan copies and relinks the active
     CHECK(relinked["written"]["copies"] == 0);
     CHECK(relinked["written"]["reused"] == 2);
     CHECK(pathOf(s.app->head(), vocalId) == "vocal-2.wav");
+}
+
+TEST_CASE("project media collect: a job reads and copies away from the project") {
+    Studio s;
+    Folder outside;
+    const auto folder = s.root.path / "project";
+    s.run("project.save", Value::object({{"path", (folder / "song.json").string()}}));
+    REQUIRE(writeFileAtomic(outside.path / "vocal.wav", "vocal take"));
+    const auto vocal = (outside.path / "vocal.wav").string();
+    const auto id = addMedia(s, vocal, {});
+    const auto plan = check(s, folder, outside.path);
+
+    auto checked = s.endJob(s.startJob());
+    REQUIRE(checked["status"] == "done");
+    CHECK(checked["result"] == plan);
+
+    const auto approved = s.startJob(approve(plan));
+    const fs::path copy = s.app->mediaDir() / "vocal.wav";
+    CHECK(fs::exists(copy));
+    CHECK(pathOf(s.app->head(), id) == vocal);
+    SUBCASE("the model thread relinks what the worker copied") {
+        auto done = s.endJob(approved);
+        INFO(json::writeCompact(done));
+        REQUIRE(done["status"] == "done");
+        CHECK(done["result"]["written"] ==
+              Value::object({{"copies", 1}, {"reused", 0}, {"relinked", 1}}));
+        CHECK(pathOf(s.app->head(), id) == "vocal.wav");
+        REQUIRE(s.app->history().undo());
+        CHECK(pathOf(s.app->head(), id) == vocal);
+        CHECK(fs::exists(copy));
+    }
+    SUBCASE("a source that changed meanwhile leaves the project and its folder alone") {
+        auto tx = requireValue(s.app->beginTransaction(kOrigin, "Another file"));
+        s.app->txn().modify<model::MediaSource>(id,
+                                                [](auto& source) { source.path = "other.wav"; });
+        REQUIRE(s.app->commitTransaction(tx));
+        auto failed = s.endJob(approved);
+        CHECK(failed["status"] == "failed");
+        CHECK(failed["error"]["code"] == "project.stale");
+        CHECK(pathOf(s.app->head(), id) == "other.wav");
+        CHECK_FALSE(fs::exists(copy));
+    }
+    SUBCASE("a cancelled job takes its copies away") {
+        REQUIRE(s.bus->jobs().cancel(approved));
+        CHECK(s.endJob(approved)["status"] == "cancelled");
+        CHECK(pathOf(s.app->head(), id) == vocal);
+        s.app->tick();
+        CHECK_FALSE(fs::exists(copy));
+    }
 }
 
 TEST_CASE("project media collect: unsafe destinations and stale relinks are refused") {

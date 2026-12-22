@@ -25,7 +25,7 @@ constexpr const char* kCommand = "project.media.collect";
 constexpr const char* kCommit = "project.media.collect.commit";
 
 struct Options {
-    bool dry = true;
+    bool dry = true, job = false;
     std::optional<std::string> expected;
 };
 struct Commit {
@@ -41,6 +41,10 @@ schema::Schema<Options> optionsSchema() {
         .defaultValue(true)
         .field("expect_hash", &Options::expected,
                hashArg("The plan_hash from a successful check of this project."))
+        .field("job", &Options::job,
+               schema::boolean().doc("Answer {job} at once and work in the background: job.status "
+                                     "has the reply, job.cancel stops it."))
+        .defaultValue(false)
         .build();
 }
 const schema::Schema<Commit>& commitSchema() {
@@ -73,76 +77,120 @@ Error commitStale() {
 // The copies of one plan. Those it made go again unless the relink that needs them succeeds.
 class Copies {
   public:
-    explicit Copies(fs::path folder) : folder_(std::move(folder)) {}
+    Copies() = default;
     ~Copies() {
         std::error_code ec;
         for (const auto& file : created_) fs::remove(file, ec);
     }
-    Copies(const Copies&) = delete;
-    Copies& operator=(const Copies&) = delete;
+    Copies(Copies&& other) noexcept = default;
+    Copies& operator=(Copies&&) = delete;
 
     // Each at exactly the approved name. A name another entry has taken since (other bytes,
-    // another case) means the folder changed under the plan.
-    Status make(const plan::Plan& approved, const fs::path& root) {
-        for (const auto& [file, name] : approved.copies) {
+    // another case), or an original that changed, means the plan is no longer the approved one.
+    Status make(const plan::Plan& approved, const fs::path& root, const JobRun& job) {
+        const auto stop = [&] { return job.cancelled(); };
+        for (const auto& [from, name, hash] : approved.copies) {
+            if (stop()) return plan::cancelledError();
+            job.progress(
+                static_cast<double>(read_.size()) / static_cast<double>(approved.copies.size()),
+                "Copying " + from.filename().string());
+            const fs::path to = approved.media / name;
             bool fresh = false;
-            const auto copied = detail::copyIntoFolderAs(file, folder_, name, &fresh);
-            if (fresh) created_.push_back(folder_ / name);
+            const auto copied = detail::copyIntoFolderAs(from, approved.media, name, &fresh);
+            if (fresh) created_.push_back(to);
             if (!copied)
                 return copied.error().code == "media.conflict" ? staleError() : copied.error();
-            if (!detail::resolvedInside(root, folder_ / name)) return staleError();
-            if (!fresh) ++reused_;
+            const auto stamp = FileStamp::of(to);
+            const auto bytes = sha256File(to, stop);
+            if (stop()) return plan::cancelledError();
+            if (!stamp || !bytes || *bytes != hash || !detail::resolvedInside(root, to))
+                return staleError();
+            read_.push_back({to, *stamp, hash});
         }
         return {};
+    }
+    // The model thread need not read them again.
+    void remember(KnownHashes& known) const {
+        for (const auto& [file, stamp, hash] : read_) known.remember(file, stamp, hash);
     }
     // Keeps them; how many were made and how many were there.
     std::pair<std::int64_t, std::int64_t> keep() {
         const auto made = static_cast<std::int64_t>(created_.size());
         created_.clear();
-        return {made, reused_};
+        return {made, static_cast<std::int64_t>(read_.size()) - made};
     }
 
   private:
-    fs::path folder_;
+    struct Read {
+        fs::path file;
+        FileStamp stamp;
+        std::string hash;
+    };
     std::vector<fs::path> created_;
-    std::int64_t reused_ = 0;
+    std::vector<Read> read_;
 };
+
+struct Collected {
+    plan::Plan plan;
+    Copies copies;
+};
+// The check, and with `expected` the copies it approved: an approved plan is worked out again,
+// whole, and must come out the same. Away from the model thread in a job.
+Result<Collected> prepare(const plan::Song& song, const std::optional<std::string>& expected,
+                          const JobRun& job) {
+    auto checked = plan::check(song, job);
+    if (!checked) return std::move(checked).error();
+    Collected out{std::move(*checked), {}};
+    if (!expected) return out;
+    if (out.plan.report["plan_hash"] != *expected) return staleError();
+    if (out.plan.blocked) return *out.plan.blocked;
+    SUPPLE_TRY(out.copies.make(out.plan, song.root, job));
+    return out;
+}
+
+Result<Value> publish(EngineApp& host, cmd::Dispatcher& bus, const cmd::Origin& origin,
+                      Collected made) {
+    Value report = std::move(made.plan.report);
+    std::pair<std::int64_t, std::int64_t> written{0, 0};
+    const auto links = static_cast<std::int64_t>(made.plan.links.size());
+    if (links) {
+        made.copies.remember(host.knownHashes());
+        // A command of its own: replaying it needs only the project's own files.
+        const auto relinked = bus.execute(
+            {kCommit, commitSchema().encode(Commit{std::move(made.plan.links)}), origin});
+        if (!relinked)
+            return relinked.error().code == "project.media_stale" ? staleError() : relinked.error();
+        written = made.copies.keep();
+    }
+    report["written"] =
+        Value::object({{"copies", written.first}, {"reused", written.second}, {"relinked", links}});
+    report["version"] = host.head().version;
+    report["unsaved"] = host.projectUnsaved();
+    return report;
+}
 
 Result<Value> collect(const Options& options, Context& ctx) {
     EngineApp& host = app(ctx);
     if (!options.dry && !options.expected)
         return plan::mediaError("check the project's media before collecting", "/expect_hash",
                                 "pass plan_hash as expect_hash");
-    // An approved plan is worked out again, whole, and must come out the same.
-    auto approved = plan::check(host);
-    if (!approved) return approved.error();
-    auto report = std::move(approved->report);
-    if (options.dry) return report;
-    if (report["plan_hash"] != *options.expected) return staleError();
-    if (approved->blocked) return *approved->blocked;
-    if (approved->links.empty()) {
-        report["written"] = Value::object({{"copies", 0}, {"reused", 0}, {"relinked", 0}});
-        report["version"] = host.head().version;
-        return report;
-    }
-    if (!plan::folderUnsafe(host.projectDir(), host.head().project->mediaDir).empty())
-        return staleError();
-    Copies copies(approved->media);
-    SUPPLE_TRY(copies.make(*approved, host.projectDir()));
-    // A command of its own: replaying it needs only the project's own files.
-    const Commit commit{std::move(approved->links)};
-    const auto relinked = ctx.service<cmd::Dispatcher>().execute(
-        {kCommit, commitSchema().encode(commit), ctx.origin()});
-    if (!relinked)
-        return relinked.error().code == "project.media_stale" ? staleError() : relinked.error();
-    const auto [made, reused] = copies.keep();
-    report["written"] =
-        Value::object({{"copies", made},
-                       {"reused", reused},
-                       {"relinked", static_cast<std::int64_t>(commit.links.size())}});
-    report["version"] = host.head().version;
-    report["unsaved"] = host.projectUnsaved();
-    return report;
+    auto song = plan::songOf(host);
+    if (!song) return std::move(song).error();
+    const auto approved = options.dry ? std::nullopt : options.expected;
+    auto work = [song = std::move(*song), approved](const JobRun& job) {
+        return prepare(song, approved, job);
+    };
+    auto finish = [&host, &bus = ctx.service<cmd::Dispatcher>(), origin = ctx.origin(),
+                   dry = options.dry](Collected made) -> Result<Value> {
+        if (dry) return std::move(made.plan.report);
+        return publish(host, bus, origin, std::move(made));
+    };
+    if (options.job)
+        return Value::object(
+            {{"job", startJob(ctx, std::move(work), std::move(finish), staleError())}});
+    auto made = work({});
+    if (!made) return std::move(made).error();
+    return finish(std::move(*made));
 }
 
 // The edit: every link names a source that still has `from` (and either no
@@ -178,7 +226,7 @@ Result<Value> relink(const Commit& c, Context& ctx) {
         if (!verified.contains(file)) {
             auto id = plan::entryIdentity(file);
             if (!id || id->empty() || !detail::resolvedInside(root, file)) return commitStale();
-            auto bytes = sha256File(file);
+            auto bytes = host.knownHashes().of(file);
             if (!bytes) return bytes.error();
             verified[file] = *bytes;
         }

@@ -81,6 +81,7 @@ as `present`, and `project.save` into another folder carries them.
 | --- | --- | --- |
 | `dry_run` | `true` | Check only. `false` copies and relinks the approved plan. |
 | `expect_hash` | | `plan_hash` from the check being approved. |
+| `job` | `false` | Answer `{job}` at once: a worker reads, hashes and copies the files, and `job.status` has the reply below. A cancelled or failed job removes the copies it made. |
 
 ## Reply
 
@@ -150,12 +151,14 @@ each name it found free.
 Touching an original after the check, even with the same bytes, makes the
 plan stale.
 
-A write then does the following, in order:
+A write then does the following, in order. With `job`, a worker does the
+first two on the song as it was, and the edit follows on the model thread.
 
 1. It runs the check again and compares hashes.
-2. It copies each file with `copyIntoFolderAs` to its approved name. If the
-   name is taken by anything else since (other bytes, a link, another case
-   on a case-insensitive volume), the write is stale. The copies made so far
+2. It copies each file with `copyIntoFolderAs` to its approved name and reads
+   the copy back. If the name is taken by anything else since (other bytes, a
+   link, another case on a case-insensitive volume), or the original changed,
+   the write is stale. The copies made so far
    are removed, and nothing is relinked.
 3. It runs the internal edit `project.media.collect.commit`
    `{links: [{source, from, to, hash}]}`. For each link, the edit checks
@@ -182,11 +185,7 @@ keeps the earlier versions as before.
   recordings (see `project.collect` and `music.collect`).
 - Other branches: run the command on each branch that `remaining` names.
 - An unsaved project: save it first, as for `project.collect`.
-- A cancellable job: the check hashes each external file, and each file
-  already in the media folder under a name a copy could take (once), on the
-  main thread.
 - Unicode case folding and normalization (for example, macOS's decomposed
   names): names are compared ignoring ASCII case only. A clash the check
   cannot foresee is still caught by the write, which reports `project.stale`
-  and writes nothing that stays. On a write the check runs again, and the commit hashes each copy
-  once more.
+  and writes nothing that stays.
