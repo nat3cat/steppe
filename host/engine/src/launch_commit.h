@@ -71,15 +71,14 @@ struct CommitDone {
     std::optional<std::vector<std::string>> stretched;         // with launch.commit.stretched
     double from = 0, to = 0;                                   // beats
 };
-// Lays `perf` out linearly from where it began, by running time (L-f): on
-// each track that left the arrangement, its clip, stopped and held
-// stretches replace the arrangement there, each clip as copies of its
-// takes (MIDI copied unless `pooled`) at the phase it was heard, and a
-// section (region) for each scene launched whole. Runs in the caller's
-// transaction; errors point under /performance. `stretched`: it played
-// under a plan that keeps the pitch, so where it lays launched audio or
-// cuts arrangement audio it warns launch.commit.stretched (ADR-0097,
-// revision 2026-11-29).
+// Lays `perf` out linearly from where it began, by running time: on each
+// track that left the arrangement, its clip, stopped and held stretches
+// replace the arrangement there, each clip as copies of its takes (MIDI
+// copied unless `pooled`) at the phase it was heard, and a section (region)
+// for each scene launched whole. Runs in the caller's transaction; errors
+// point under /performance. `stretched`: it played under a plan that keeps
+// the pitch, so where it lays launched audio or cuts arrangement audio it
+// warns launch.commit.stretched (ADR-0097).
 Result<CommitDone> commitPerformance(cmd::Context& ctx, const CapturedPerformance& perf,
                                      bool pooled, bool stretched = false);
 
