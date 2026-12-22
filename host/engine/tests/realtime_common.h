@@ -111,13 +111,12 @@ inline EngineOptions withoutDeviceFades(EngineOptions options) {
 
 const EngineOptions kInCallback{.anticipative = false, .workers = 0};
 
-// Runs a manual backend for what is rendered ahead of `cycles` (at most
-// 4096 frames) and returns how many cycles it ran: called once awaitRendered
-// has returned, so that no cycle's audio depends on when the renderer's
-// thread runs (round 219: a seed's repeat differed by a cycle at play
-// starts under load).
-// - It plays only frames already rendered: past them the renderer races it.
-// - With nothing of the epoch rendered while playing (awaitRendered also
+// Runs a manual backend for what is rendered ahead of `cycles` (at most 4096
+// frames) and returns how many cycles it ran: called once awaitRendered has
+// returned, so that no cycle's audio depends on when the renderer's thread
+// runs (a seed's repeat differed by a cycle at play starts under load). - It
+// plays only frames already rendered: past them the renderer races it. - With
+// nothing of the epoch rendered while playing (awaitRendered also
 //   returns for a renderer that can do nothing until the callback runs:
 //   its rings full of an older epoch's chunks, which the callback drops, or
 //   holding for the end the callback's next cycle records), one cycle,

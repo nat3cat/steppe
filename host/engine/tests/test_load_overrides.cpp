@@ -144,7 +144,7 @@ TEST_CASE(
     CHECK_FALSE(again->isolated());
 }
 
-TEST_CASE("an instance in the pool that was never activated is not a plug-in that ran (Q8)") {
+TEST_CASE("an instance in the pool that was never activated is not a plug-in that ran") {
     const model::Id id{model::Kind::Fx, 1};
     model::FxInstance fx;
     fx.plugin.id = kGain;

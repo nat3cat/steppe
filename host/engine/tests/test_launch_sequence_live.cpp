@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The seeded launch sequences (test_launch_sequence.cpp describes them) on the
-// project whose Notes feed is live (monitored: the callback's executor plays
-// it). Seed 12 found the late-leave fault (round 209 F2) and is the only seed
-// that catches its part M5d (a block rendered with a leave pending does not
-// count as run): it runs its 400 steps in every set. Its own entry so it fits
-// a native CI runner (round 227); sizes in launch_sequence_support.h's sets().
+// The seeded launch sequences (test_launch_sequence.cpp describes them) on
+// the project whose Notes feed is live (monitored: the callback's executor
+// plays it). Seed 12 found the late-leave fault and is the only seed that
+// catches its part M5d (a block rendered with a leave pending does not count
+// as run): it runs its 400 steps in every set. Its own entry so it fits a
+// native CI runner; sizes in launch_sequence_support.h's sets().
 #include "launch_sequence_support.h"
 
 using namespace supple;

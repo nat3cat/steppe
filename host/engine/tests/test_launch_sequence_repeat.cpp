@@ -4,8 +4,8 @@
 // both executors (test_launch_sequence.cpp describes the harness). Round 222:
 // seed 10's anticipative log once differed by run (a launch placed again by a
 // service that did not wait for the renderer to settle), red at 200 steps, so
-// the default runs it at 200. Its own entry so it fits a native CI runner
-// (round 227); sizes in launch_sequence_support.h's sets().
+// the default runs it at 200. Its own entry so it fits a native CI runner;
+// sizes in launch_sequence_support.h's sets().
 #include "launch_sequence_support.h"
 
 using namespace supple;

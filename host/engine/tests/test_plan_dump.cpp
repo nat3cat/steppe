@@ -380,8 +380,8 @@ TEST_CASE("plan verifier: a restart asked for between its compiles is compiled a
 }
 
 namespace {
-// prepare()'s note-source build as it was before the compile profile's step
-// 2 (a std::map of per-address counts per stage), kept as the reference.
+// The reference for prepare()'s note-source build: a std::map of per-address
+// counts per stage.
 void referenceSources(d::Stage& st, const std::vector<d::TimedEvent>& events) {
     std::map<decltype(d::NoteSource{}.addressWithoutOrdinal()), std::uint32_t> counts;
     for (const auto& timed : events)
@@ -421,10 +421,9 @@ bool sameSources(const std::vector<d::NoteSource>& a, const std::vector<d::NoteS
 }  // namespace
 
 TEST_CASE("plan: each stage's note sources are those of the reference build") {
-    // The compile profile's step 2 replaced the per-stage std::map of note
-    // counts (2.2 ms of a 10 ms compile at 192 tracks, with rack MIDI). The
-    // ordinals (repeats of one origin, port, channel and key) and the index
-    // must stay what the old build made: adoption rebinds voices by them.
+    // The ordinals (repeats of one origin, port, channel and key) and the
+    // index are what the reference build makes: adoption rebinds voices by
+    // them.
     model::EditTxn t(richSession(), 2);
     const Id doubled = addChannel(t);
     addFx(t, doubled, fxOf(kSine));
@@ -470,8 +469,7 @@ TEST_CASE("plan: each stage's note sources are those of the reference build") {
     CHECK(repeats > 0);
 }
 
-TEST_CASE(
-    "plan: every restarting instance stays off the executors, whatever its address (step 1)") {
+TEST_CASE("plan: every restarting instance stays off the executors, whatever its address") {
     // prepare() binary-searches the pool's restarting instances, so the pool
     // must hand them over sorted by address. It walks its entries in id
     // order: two restarting instances whose addresses run the other way make
@@ -537,7 +535,7 @@ TEST_CASE(
     for (const std::size_t k : {first, second}) instances[k]->stopProcessing();
 }
 
-TEST_CASE("plan: a compile hands out retired plans' buffers cleared, the plan unchanged (step 3)") {
+TEST_CASE("plan: a compile hands out retired plans' buffers cleared, the plan unchanged") {
     // A retired plan's buffers, filled with garbage as they enter the pool,
     // serve the next compile of the same session: each it hands out holds
     // what a new one would (zeros, no voices, default events), every one
@@ -598,7 +596,7 @@ TEST_CASE("plan: a compile hands out retired plans' buffers cleared, the plan un
     CHECK(d::firstDifference(fresh, d::dumpPlan(second)).empty());
 }
 
-TEST_CASE("plan: the buffer pool keeps no more than the last compile took (step 3)") {
+TEST_CASE("plan: the buffer pool keeps no more than the last compile took") {
     // trim() keeps of each size as many buffers as the last prepare() took
     // and frees the rest, so the pool holds at most one plan's worth however
     // the plans change. Each round compiles a new plan while the previous

@@ -783,7 +783,7 @@ TEST_CASE("offline renders are bit-identical for any thread count (B4)") {
     }
 }
 
-TEST_CASE("the pool retires replaced instances until no plan can use them (review round 6)") {
+TEST_CASE("the pool retires replaced instances until no plan can use them") {
     auto pool = makePool();
     model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id tr = addTrack(t, "T");
@@ -821,7 +821,7 @@ TEST_CASE("the pool retires replaced instances until no plan can use them (revie
     CHECK(pool.retired() == 0);
 }
 
-TEST_CASE("a new state blob for a processing instance goes to a fresh instance (review round 6)") {
+TEST_CASE("a new state blob for a processing instance goes to a fresh instance") {
     auto pool = makePool();
     model::EditTxn t(model::Session::create(model::Project::linear()), 1);
     const Id tr = addTrack(t, "T");

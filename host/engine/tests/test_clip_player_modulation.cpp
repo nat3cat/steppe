@@ -1,10 +1,9 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (c) 2026 Supple Audio
-// Modulation routes into a clip's take chain (ADR-0096 step M5; engine.md
-// §1.4.1, "Clip chains: two switches"): the incoming clip's chain is entered
-// one grid interval before its input reaches the anchor, so a route moves it
-// from its first frame at any block size, and that early entry changes
-// nothing else: the input switch stays where it was (review round 188 G1).
+// SPDX-License-Identifier: GPL-3.0-or-later Copyright (c) 2026 Supple Audio
+// Modulation routes into a clip's take chain (ADR-0096; engine.md §1.4.1,
+// "Clip chains: two switches"): the incoming clip's chain is entered one grid
+// interval before its input reaches the anchor, so a route moves it from its
+// first frame at any block size, and that early entry changes nothing else:
+// the input switch stays where it was.
 #include <supple/test/result.h>
 #include <cmath>
 
@@ -68,7 +67,7 @@ double gainAt(double clapOffset) {
 
 }  // namespace
 
-TEST_CASE("a modulated clip chain: a MIDI clip's switch ends its notes where it did (M5, G1)") {
+TEST_CASE("a modulated clip chain: a MIDI clip's switch ends its notes where it did") {
     // Two MIDI clips, each playing through a sine and a gain in its take
     // chain; a route (disabled: it moves nothing) into the second's gain
     // makes tr_1 a node with a modulated clip chain. The switch from the
@@ -101,7 +100,7 @@ TEST_CASE("a modulated clip chain: a MIDI clip's switch ends its notes where it 
     }
 }
 
-TEST_CASE("a modulated clip chain: relaunching the playing audio clip leaves no gap (M5, G1)") {
+TEST_CASE("a modulated clip chain: relaunching the playing audio clip leaves no gap") {
     // The playing clip relaunched: its chain is already active and is not
     // entered again, and its input runs to the switch, so the pass before
     // it is heard to its last frame, as with no route.
@@ -129,7 +128,7 @@ TEST_CASE("a modulated clip chain: relaunching the playing audio clip leaves no 
     }
 }
 
-TEST_CASE("a route into a clip's take FX moves it from the launch's first frame (M5, F1)") {
+TEST_CASE("a route into a clip's take FX moves it from the launch's first frame") {
     // A clip of constant 0.5 through the gain at -6 dB, launched off the
     // 32-frame grid: the route's offset (Transport playing x -0.25) is on
     // the plug-in from the anchor itself, at every block size, because the
@@ -170,7 +169,7 @@ TEST_CASE("a route into a clip's take FX moves it from the launch's first frame 
     }
 }
 
-// --- The live launch path (review round 192 F1 a) -------------------------------------
+// --- The live launch path ---
 
 namespace {
 
@@ -212,7 +211,7 @@ std::string halfClip(Project& p, const char* scene, double depth) {
 
 }  // namespace
 
-TEST_CASE("a modulated clip chain launched live plays as the replay of its log (M5, F1 a)" *
+TEST_CASE("a modulated clip chain launched live plays as the replay of its log" *
           doctest::description("rt")) {
     // An audio clip launched live on an off-grid bar and relaunched a bar
     // later: the executors deliver the chain's entry a grid interval before
@@ -245,15 +244,13 @@ TEST_CASE("a modulated clip chain launched live plays as the replay of its log (
         }
 }
 
-TEST_CASE("a modulated MIDI clip switch plays live as the replay of its log (M5, F1 a, G1)" *
+TEST_CASE("a modulated MIDI clip switch plays live as the replay of its log" *
           doctest::description("rt")) {
     // cl_1 to cl_2, each through a sine and a gain, a route on cl_2's gain:
     // the switch keeps its two moments live (the entry, then the input) as
     // the replay does. At 112 BPM bars 2 and 3 (102857, 205714) are off the
-    // block grid, and each clip's first note sounds (at 113 BPM their
-    // anchors round up, and until round 195's first-note fix on main the
-    // notes were dropped: the replay compared silence with silence). Red
-    // without the live preenter (review round 195, probe G).
+    // block grid, and each clip's first note sounds (their anchors round
+    // down).
     Project p;
     modulators(p);
     p.run("tempo.set", R"({"points": [{"beat": 0, "bpm": 112}]})");
@@ -286,7 +283,7 @@ TEST_CASE("a modulated MIDI clip switch plays live as the replay of its log (M5,
         }
 }
 
-TEST_CASE("a render without launches keeps a node's item-chain route live (M5, F5)") {
+TEST_CASE("a render without launches keeps a node's item-chain route live") {
     // tr_1 holds an item and a clip, each through a modulated gain. A render
     // without launches drops the clip chains (dropClipChains) and leaves the
     // clip's route unplayed; the item's route still moves the item, with no
@@ -320,11 +317,11 @@ TEST_CASE("a render without launches keeps a node's item-chain route live (M5, F
 
 namespace {
 
-// A live run at block 32 that launches cl_1 on the next bar and pauses in
-// the block after its clip chain's entry (one grid interval before the
-// switch), before the switch's block; it plays again 300 cycles later and
-// the launch, not heard, is placed again (ADR-0097, revision 2026-11-26).
-// With `seekTo` (song samples) it seeks there instead, playing on.
+// A live run at block 32 that launches cl_1 on the next bar and pauses in the
+// block after its clip chain's entry (one grid interval before the switch),
+// before the switch's block; it plays again 300 cycles later and the launch,
+// not heard, is placed again (ADR-0097). With `seekTo` (song samples) it
+// seeks there instead, playing on.
 struct StoppedEntry {
     std::vector<float> out;
     std::uint32_t latency = 0;
@@ -415,10 +412,8 @@ std::vector<float> mixFrom(Project& p, const model::Session& s, double start, st
 
 }  // namespace
 
-TEST_CASE(
-    "a stop between a modulated clip chain's entry and its switch takes the entry back "
-    "(M5 G1, F6)" *
-    doctest::description("rt")) {
+TEST_CASE("a stop between a modulated clip chain's entry and its switch takes the entry back" *
+          doctest::description("rt")) {
     // cl_1 (constant 0.5 through a gain, routed) launched on an off-grid
     // bar; the transport paused after the chain's entry, before its switch.
     // The switch was not heard, so the launch is taken back with its entry
@@ -493,16 +488,16 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "a seek between a modulated clip chain's entry and its switch takes the entry back, heard "
-    "through a chain counted from reset (round 208)" *
+    "a seek between a modulated clip chain's entry and its switch takes the entry back, "
+    "heard through a chain counted from reset" *
     doctest::description("rt")) {
     // As the stop test, but a seek while playing (to song sample 24000, on
-    // the grid): playing goes on, so an entry left on the node would keep
-    // the chain entered, not reset, until the launch placed again enters
-    // it; a memoryless gain cannot show that, so cl_1's chain also holds a
-    // tremolo counted from reset. The epoch after the seek plays as its log
-    // replays, on both executors (round 208: without the record's entry the
-    // in-callback epoch differed in 95883 of 96000 frames).
+    // the grid): playing goes on, so an entry left on the node would keep the
+    // chain entered, not reset, until the launch placed again enters it; a
+    // memoryless gain cannot show that, so cl_1's chain also holds a tremolo
+    // counted from reset. The epoch after the seek plays as its log replays,
+    // on both executors (without the record's entry the in-callback epoch
+    // differed in 95883 of 96000 frames).
     Project p;
     modulators(p);
     offGrid(p);
@@ -560,10 +555,10 @@ TEST_CASE(
     "an item's modulated take chain from a locate off the grid plays as offline, after a seek "
     "while playing or a pause, seek and play, in both executors (take-fx merge)" *
     doctest::description("rt")) {
-    // A locate starts a run for the take chains too (restartModulation):
-    // the take FX is sent its routes' sums at the run's first frame, as an
-    // offline render from there does (review round 213: without, PROBE208 C
-    // differed in 24 of 66 cases, up to 31 frames).
+    // A locate starts a run for the take chains too (restartModulation): the
+    // take FX is sent its routes' sums at the run's first frame, as an
+    // offline render from there does (without, PROBE208 C differed in 24 of
+    // 66 cases, up to 31 frames).
     Project p;
     (void)itemChain(p, 1);
     const model::Session s = p.app->head();
@@ -647,14 +642,14 @@ TEST_CASE(
     "(take-fx merge)" *
     doctest::description("rt")) {
     // At 113 BPM the item on bar 3 starts off the grid (song sample 203894).
-    // Its chain is entered one grid interval before its onset (ADR-0096 M5,
-    // F1), so the grid point before the onset is in a block it runs and the
-    // onset is routed, live and offline alike, in both executors. Before
-    // the onset, the item's chain and the idle clip cl_1's chain do not run:
-    // each consumes the run's start a play start or a seek gives it
+    // Its chain is entered one grid interval before its onset (ADR-0096), so
+    // the grid point before the onset is in a block it runs and the onset is
+    // routed, live and offline alike, in both executors. Before the onset,
+    // the item's chain and the idle clip cl_1's chain do not run: each
+    // consumes the run's start a play start or a seek gives it
     // (skipModulation), so a chain that first runs in a plan an adoption
-    // brings keeps to the grid (review round 213: no test reached the take
-    // chains' skips). The flags are read in-callback, on this thread.
+    // brings keeps to the grid (no test reached the take chains' skips). The
+    // flags are read in-callback, on this thread.
     Project p;
     offGrid(p);
     (void)itemChain(p, 3);
@@ -714,11 +709,10 @@ TEST_CASE(
     doctest::description("rt")) {
     // cl_1 playing through its routed gain from off the grid; a pause there;
     // then a play, with or without tr_1 returned to the arrangement while
-    // stopped (its chain then fades out from the play start). A play start
-    // is a run's start for the clip chains too (restartModulation, review
-    // round 213): the epoch from it plays as its log replays from that
-    // song sample. Without, the chain keeps what it was sent before the
-    // pause (red in all four cases).
+    // stopped (its chain then fades out from the play start). A play start is
+    // a run's start for the clip chains too (restartModulation): the epoch
+    // from it plays as its log replays from that song sample. Without, the
+    // chain keeps what it was sent before the pause (red in all four cases).
     Project p;
     modulators(p);
     halfClip(p, "sc_1", -0.25);  // cl_1

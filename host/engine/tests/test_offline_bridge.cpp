@@ -83,7 +83,7 @@ struct Stopper {
 // a failed FX); here it is the order every time.
 // `holds` counts the times the watch was held: if the render's thread saw
 // the request before the watch killed anything, nothing was ordered, and the
-// test says so rather than passing (review round 39c).
+// test says so rather than passing.
 struct WatchHeldAfterKills {
     std::atomic<bool> finishing{false};
     std::atomic<int> holds{0};
@@ -190,7 +190,7 @@ TEST_CASE("a bridged plug-in that fails during an offline render fails the rende
 }
 
 TEST_CASE("an offline render keeps its deadline while it runs and gives it back after") {
-    // Review round 34 (F3): a pool used again after a render must not keep
+    // A pool used again after a render must not keep
     // the render's patience, or its live use would wait a minute.
     host::setBridgeExecutable(BRIDGE_PATH);
     const auto session = isolated(model::Isolation::Dedicated);
@@ -223,7 +223,7 @@ TEST_CASE("an offline render keeps its deadline while it runs and gives it back 
 }
 
 TEST_CASE("a stopped or cancelled offline render does not wait for a bridged call") {
-    // Review round 34 (F1): the render's own bridges are killed, wherever its
+    // The render's own bridges are killed, wherever its
     // thread waits for one, and the outcome is the cancellation. The gain
     // holds the named call at a gate until the test has stopped the render;
     // the render's deadline is the product's (60 s, lifecycle 152 s), so
@@ -273,7 +273,7 @@ TEST_CASE("a stopped or cancelled offline render does not wait for a bridged cal
 }
 
 TEST_CASE("a render cancelled while its bridge is stopped does not wait out the deadline") {
-    // The reviewer's probe (round 34): the bridge is stopped and the job
+    // The bridge is stopped and the job
     // cancelled in the first block's progress. The loop sees the cancel and
     // stops processing, which waits on the stopped bridge until the watch
     // kills it. With the product's deadline (152 s for that call) the

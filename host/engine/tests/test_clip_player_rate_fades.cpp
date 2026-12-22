@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Clips with their own fades captured under a master playrate (S3 step C):
-// the commit and the replay against what played. Split from
-// test_clip_player_rate_commit.cpp so no ctest entry runs much past a minute
-// in dev (the two cases together ran past 600 s under ThreadSanitizer).
+// Clips with their own fades captured under a master playrate: the commit and
+// the replay against what played. Split from test_clip_player_rate_commit.cpp
+// so no ctest entry runs much past a minute in dev (the two cases together
+// ran past 600 s under ThreadSanitizer).
 #include "clip_player_support.h"
 
 using namespace supple;
@@ -12,13 +12,13 @@ using namespace clip_player_test;
 
 TEST_CASE("a capture of clips with fades under a playrate commits as heard" *
           doctest::description("rt")) {
-    // S3 step C: fadingPerformance under a constant 0.75 and under the
-    // envelope (tape), which is constant (0.6) from song 192000: cl_1's fades
-    // apply on the converter's output at each frame's song position, as an
-    // item's do, so the commit is exact away from the crossfades, its
-    // stand-in included, and within 1e-6 through them. Variant 1: the
-    // envelope. Blocks 128 and 512, both executors, pairwise (each
-    // combination with SUPPLE_TESTS_FULL=1).
+    // FadingPerformance under a constant 0.75 and under the envelope (tape),
+    // which is constant (0.6) from song 192000: cl_1's fades apply on the
+    // converter's output at each frame's song position, as an item's do, so
+    // the commit is exact away from the crossfades, its stand-in included,
+    // and within 1e-6 through them. Variant 1: the envelope. Blocks 128 and
+    // 512, both executors, pairwise (each combination with
+    // SUPPLE_TESTS_FULL=1).
     for (const auto& [envelope, block, options] :
          pairwise({false, true}, {128u, 512u}, kInCallback, kAnticipative)) {
         INFO("envelope " << envelope << ", block " << block << ", anticipative "

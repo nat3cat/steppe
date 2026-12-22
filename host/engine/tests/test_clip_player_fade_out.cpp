@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // A clip's fade-out at a switch and at a capture's end (ADR-0097 L4): played
 // out, committed as a stand-in, as heard, at every tempo. Its own entry so
-// test_clip_player fits a native CI runner (round 227).
+// test_clip_player fits a native CI runner.
 #include <doctest/doctest.h>
 #include <supple/audio/audio_file.h>
 #include <supple/engine/app.h>
@@ -70,12 +70,12 @@ FadesCommitted fadesCommitted(Project& p, const EngineOptions& options, std::uin
 
 TEST_CASE("a switch quantized to a clip's fade-out plays it out at any tempo; live is the commit" *
           doctest::description("rt")) {
-    // Review round 135, H1: at 130 bpm a 4-bar clip with a 1-bar fade-out,
-    // launched on bar 3 (song 177231) and switched away on bar 6 (443077),
-    // is 265846 into its pass, one sample before P - Lout (354462 - 88615):
-    // the tempo rounds the two apart. Rule 4 now reaches F before the
-    // fade-out, so it plays its fade-out to the pass's end (531693), and the
-    // commit lays that exactly.
+    // At 130 bpm a 4-bar clip with a 1-bar fade-out, launched on bar 3 (song
+    // 177231) and switched away on bar 6 (443077), is 265846 into its pass,
+    // one sample before P - Lout (354462 - 88615): the tempo rounds the two
+    // apart. A stand-in reaches the crossfade before the fade-out, so it
+    // plays its fade-out to the pass's end (531693), and the commit lays that
+    // exactly.
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
         Project p;
@@ -109,10 +109,10 @@ TEST_CASE("a switch quantized to a clip's fade-out plays it out at any tempo; li
 }
 
 TEST_CASE("a clip switched near its fade-out commits as a stand-in at every tempo") {
-    // H1's sweep, on performances given outright: a 4-bar clip with a 1-bar
-    // fade-out launched on a bar and switched away 3 bars later commits at
-    // each tempo, its piece ending on its pass's end under its fade-out,
-    // however the tempo rounds the switch against P - Lout.
+    // On performances given outright: a 4-bar clip with a 1-bar fade-out
+    // launched on a bar and switched away 3 bars later commits at each tempo,
+    // its piece ending on its pass's end under its fade-out, however the
+    // tempo rounds the switch against P - Lout.
     for (int bpm = 60; bpm <= 200; bpm += 7)
         for (const int bar : {1, 2, 3}) {
             CAPTURE(bpm);
@@ -160,10 +160,10 @@ TEST_CASE("a clip switched near its fade-out commits as a stand-in at every temp
 
 TEST_CASE("a capture ending inside a clip's fade-out commits its pass played out, as heard" *
           doctest::description("rt")) {
-    // Review round 135, H2: cl_1 (fadingClips) launched on bar 2, the
-    // capture ended at once about 11000 into its sixth pass, inside its
-    // fade-out: live it played on, and the commit runs that piece to the
-    // pass's end (182400) under its fade-out, exact against what was heard.
+    // cl_1 (fadingClips) launched on bar 2, the capture ended at once about
+    // 11000 into its sixth pass, inside its fade-out: live it played on, and
+    // the commit runs that piece to the pass's end (182400) under its
+    // fade-out, exact against what was heard.
     for (const std::uint32_t block : {128u, 512u})
         for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
             INFO("block " << block << ", anticipative " << options.anticipative);
@@ -192,9 +192,9 @@ TEST_CASE("a capture ending inside a clip's fade-out commits its pass played out
 
 TEST_CASE("clips with fades longer than their period commit as heard" *
           doctest::description("rt")) {
-    // Review round 135, N3: cl_1's fade-in 0.4 s and fade-out 0.5 s over its
-    // 0.3 s period overlap everywhere, the product of the two on both sides;
-    // every switch away from it but one on a pass's end stands in.
+    // cl_1's fade-in 0.4 s and fade-out 0.5 s over its 0.3 s period overlap
+    // everywhere, the product of the two on both sides; every switch away
+    // from it but one on a pass's end stands in.
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
         Project p;

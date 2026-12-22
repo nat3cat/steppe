@@ -1104,7 +1104,7 @@ TEST_CASE("playrate timeline: a smoothed scalar glide resumes exactly from a sna
 }
 
 TEST_CASE("streaming stretch: its lead is 60 ms of analysis, and 60 ms plus the spread of output") {
-    // S3 step D's measure: a launched clip's converter warms up cooperatively
+    // A launched clip's converter warms up cooperatively
     // over ceil(lookahead / 64) quanta before its switch (one prime per
     // quantum played); the analysis lookahead is read ahead in the source,
     // which placement already knows, so it costs no device time. The spread

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Launched audio under a pitch-keeping master playrate (S3 step D): the
-// stretch converter's warm-up before a switch, cold starts, the readers'
-// carry and placement around a warm-up (a capture over them:
-// test_launch_capture_stretch.cpp). Its own ctest entry, split from test_clip_player_rate.cpp,
-// which ran past 600 s under ThreadSanitizer with them; the presses during a warm-up are in
+// Launched audio under a pitch-keeping master playrate: the stretch
+// converter's warm-up before a switch, cold starts, the readers' carry and
+// placement around a warm-up (a capture over them:
+// test_launch_capture_stretch.cpp). Its own ctest entry, split from
+// test_clip_player_rate.cpp, which ran past 600 s under ThreadSanitizer with
+// them; the presses during a warm-up are in
 // test_clip_player_rate_presses.cpp.
 #include <supple/test/result.h>
 #include "clip_player_support.h"
@@ -19,14 +20,14 @@ using namespace clip_player_test;
 
 TEST_CASE("launched audio under a pitch-keeping playrate plays as the offline replay" *
           doctest::description("rt")) {
-    // S3 step D: twoTracks' scene on bar 2 (tr_2's audio clip cl_2), then
-    // tr_1 back to the arrangement and tr_2 switched to another audio clip
-    // (cl_3) on bar 3, and tr_2 stopped on bar 4, under a pitch-keeping 0.75
-    // and envelope. Each launched clip's stretch converter warms up from the
-    // quantum its switch falls in, the same live and offline, so live is the
-    // replay bit for bit; and it is not the tape reading. Under 0.75 block 128
-    // in the callback and 512 anticipative, the envelope at 128 anticipative
-    // (each executor at each with SUPPLE_TESTS_FULL=1).
+    // TwoTracks' scene on bar 2 (tr_2's audio clip cl_2), then tr_1 back to
+    // the arrangement and tr_2 switched to another audio clip (cl_3) on bar
+    // 3, and tr_2 stopped on bar 4, under a pitch-keeping 0.75 and envelope.
+    // Each launched clip's stretch converter warms up from the quantum its
+    // switch falls in, the same live and offline, so live is the replay bit
+    // for bit; and it is not the tape reading. Under 0.75 block 128 in the
+    // callback and 512 anticipative, the envelope at 128 anticipative (each
+    // executor at each with SUPPLE_TESTS_FULL=1).
     for (const bool envelope : {false, true}) {
         Project p;
         twoTracks(p);
@@ -81,17 +82,16 @@ TEST_CASE("launched audio under a pitch-keeping playrate plays as the offline re
 TEST_CASE(
     "a launched audio clip's converter warms up a prime per 64 frames, and cold gives the same" *
     doctest::description("rt")) {
-    // S3 step D, Q5 and round 139 R1/R4: from launchWarm before the switch
-    // the next launch's stretch converter (reader 2) seeks and primes no
-    // more than once per 64 frames played, at any block size (32 here),
-    // is ready by the switch, and comes in on reader 0 with its history. A
-    // launch it was not warmed for starts cold from the switch's quantum,
-    // all at once, and plays the same bit for bit; also where a loop wrap
-    // falls between that quantum's start and the switch, each taking the
-    // switch frame's loop cycle: the song loops 96000..120010, at 0.75
-    // wrapping at device frame 160014, and reaches an anchor at 96005 at
-    // 160020, both in the quantum from 160000; read in the cycle before,
-    // the five frames before the anchor would sound (round 139 R4). Unlooped
+    // From launchWarm before the switch the next launch's stretch converter
+    // (reader 2) seeks and primes no more than once per 64 frames played, at
+    // any block size (32 here), is ready by the switch, and comes in on
+    // reader 0 with its history. A launch it was not warmed for starts cold
+    // from the switch's quantum, all at once, and plays the same bit for bit;
+    // also where a loop wrap falls between that quantum's start and the
+    // switch, each taking the switch frame's loop cycle: the song loops
+    // 96000..120010, at 0.75 wrapping at device frame 160014, and reaches an
+    // anchor at 96005 at 160020, both in the quantum from 160000; read in the
+    // cycle before, the five frames before the anchor would sound. Unlooped
     // at block 128 and looped at 32 (both blocks each way with
     // SUPPLE_TESTS_FULL=1).
     Project p;
@@ -162,7 +162,7 @@ TEST_CASE(
             pos += n;
             if (warm && pos > warmAt && pos <= at) {
                 const detail::PlayerReader& r = node.launchReaders[2];
-                CHECK(r.primes <= std::uint32_t(pos - warmAt) / 64);  // R1: a prime per 64 frames
+                CHECK(r.primes <= std::uint32_t(pos - warmAt) / 64);  // a prime per 64 frames
                 primes = r.primes;
             }
         }
@@ -205,14 +205,14 @@ TEST_CASE(
 }
 
 TEST_CASE("a rate change during a launch's warm-up" * doctest::description("rt")) {
-    // Round 139: a rate change made inside cl_2's warm-up (0.75 to 0.8, the
-    // pitch kept) reaches the executors only after the switch (the edit
-    // applies about 200 ms ahead, review round 161 F1): the launch switches
-    // at its acknowledged frame and plays cl_2, not tr_2's items (tr_1
-    // muted: the clip's ramp stays under 0.05 there, the items' is about
-    // 0.09). A rate change that does arrive before a launch's switch, with
-    // and without a seek, is the case "a launch not yet begun when the rate
-    // changes"; a plan swap there, the carry-over case below.
+    // A rate change made inside cl_2's warm-up (0.75 to 0.8, the pitch kept)
+    // reaches the executors only after the switch (the edit applies about 200
+    // ms ahead): the launch switches at its acknowledged frame and plays
+    // cl_2, not tr_2's items (tr_1 muted: the clip's ramp stays under 0.05
+    // there, the items' is about 0.09). A rate change that does arrive before
+    // a launch's switch, with and without a seek, is the case "a launch not
+    // yet begun when the rate changes"; a plan swap there, the carry-over
+    // case below.
     for (const EngineOptions& options : {kInCallback, kAnticipative}) {
         INFO("anticipative " << options.anticipative);
         Project p;
@@ -241,9 +241,9 @@ TEST_CASE("a rate change during a launch's warm-up" * doctest::description("rt")
 
 TEST_CASE("under a pitch-keeping rate only an audio clip's launch waits for a warm-up" *
           doctest::description("rt")) {
-    // Round 139 R3: on tr_2, which holds an audio clip, a MIDI clip and a
-    // stop launched unquantized land where they would on the tape path; an
-    // audio clip lands launchWarm (3456 frames at 48 kHz) later.
+    // On tr_2, which holds an audio clip, a MIDI clip and a stop launched
+    // unquantized land where they would on the tape path; an audio clip lands
+    // launchWarm (3456 frames at 48 kHz) later.
     Project p;
     twoTracks(p);
     p.run("scene.add", "{}");  // sc_2
@@ -281,12 +281,11 @@ TEST_CASE("under a pitch-keeping rate only an audio clip's launch waits for a wa
 
 TEST_CASE("a launched audio clip's converter carries over plan swaps under a pitch-keeping rate" *
           doctest::description("rt")) {
-    // S3 step D and round 139: plan swaps that leave the rate alone (a track
-    // added), one made inside cl_2's warm-up (from 124544), which hands
-    // reader 2 over mid-warm-up, and one while it plays, which hands the
-    // launched clip's stretch converter to the new plan with its history:
-    // what plays is still the replay bit for bit; restarted cold it would
-    // differ from the swap on.
+    // Plan swaps that leave the rate alone (a track added), one made inside
+    // cl_2's warm-up (from 124544), which hands reader 2 over mid-warm-up,
+    // and one while it plays, which hands the launched clip's stretch
+    // converter to the new plan with its history: what plays is still the
+    // replay bit for bit; restarted cold it would differ from the swap on.
     for (const EngineOptions& options : {kInCallback, kAnticipative}) {
         INFO("anticipative " << options.anticipative);
         Project p;
@@ -314,10 +313,10 @@ TEST_CASE("a launched audio clip's converter carries over plan swaps under a pit
 }
 
 namespace {
-// Review round 157: what played from a seek to `seek` seconds (cl_2
-// launched on the next bar, 200000 frames run) against the offline replay
-// of `log` from the seek's position, bit for bit; without the launch it is
-// not the same, from the switch on.
+// What played from a seek to `seek` seconds (cl_2 launched on the next bar,
+// 200000 frames run) against the offline replay of `log` from the seek's
+// position, bit for bit; without the launch it is not the same, from the
+// switch on.
 void playsAsReplayFrom(Project& p, double seek, const ChangeRun& run,
                        const std::vector<LaunchLogEntry>& log) {
     InstancePool pool = makePool();
@@ -344,15 +343,14 @@ void playsAsReplayFrom(Project& p, double seek, const ChangeRun& run,
 
 TEST_CASE("after a seek a launched clip's converter still warms up ahead of its switch" *
           doctest::description("rt")) {
-    // S3 step D: a launch's warm-up runs at its switch's frame on the
-    // trajectory, a device frame; the slot's target is a stream frame, which
-    // a seek moves away from the device's by the seek's target (the plan's
-    // rateOrigin). Taken as a device frame, the warm-up primed for frames
-    // 144000 early here and went to waste, and the switch started cold, its
-    // 45 primes in the callback holding it (90 in all). After the seek, also
-    // review round 157: live is the offline replay of the log from the
-    // seek's position (the capture holds the eight cycles run stopped before
-    // play).
+    // A launch's warm-up runs at its switch's frame on the trajectory, a
+    // device frame; the slot's target is a stream frame, which a seek moves
+    // away from the device's by the seek's target (the plan's rateOrigin).
+    // Taken as a device frame, the warm-up would prime for frames 144000
+    // early here, and the switch start cold, its 45 primes in the callback
+    // holding it (90 in all). After the seek, live is the offline replay of
+    // the log from the seek's position (the capture holds the eight cycles
+    // run stopped before play).
     for (const double seek : {0.0, 3.0})
         for (const EngineOptions& options : {kInCallback, kAnticipative}) {
             INFO("sought to " << seek << " s, anticipative " << options.anticipative);
@@ -369,9 +367,9 @@ TEST_CASE("after a seek a launched clip's converter still warms up ahead of its 
             REQUIRE(p.app->transport().play());
             live.until(40 * 128);
             p.run("launch.clip", R"({"clip": "cl_2"})");  // the next bar
-            // Each window begins where the last ended: the renderer primes
-            // on its own thread, and a prime between one window's end and a
-            // fresh start went uncounted (44 under load, round 229).
+            // Each window begins where the last ended: the renderer primes on
+            // its own thread, and a prime between one window's end and a
+            // fresh start went uncounted (44 under load).
             std::uint64_t most = 0, total = 0;
             std::uint64_t counted = detail::stretchPrimes();
             for (std::int64_t c = 41; c <= 200000 / 128; ++c) {
@@ -401,14 +399,12 @@ TEST_CASE("after a seek a launched clip's converter still warms up ahead of its 
 
 TEST_CASE("a plan that moves a track's shift during its launch's warm-up keeps the warm-up" *
           doctest::description("rt")) {
-    // Review round 157 F1: tr_3 holds only an audio clip (no items, so a
-    // change of its shift needs no fresh converter history), shifted by
-    // tr_2's latent gain; a gain of the same latency added to tr_3 inside
-    // cl_3's warm-up takes its shift to 0. The warm-up's switch was kept as
-    // a node frame (the stream target plus the shift at the warm-up's
-    // start), so the new plan read it that shift early, its converter
-    // started again and the switch primed all at once. It is now the bare
-    // stream target.
+    // tr_3 holds only an audio clip (no items, so a change of its shift needs
+    // no fresh converter history), shifted by tr_2's latent gain; a gain of
+    // the same latency added to tr_3 inside cl_3's warm-up takes its shift to
+    // 0. The warm-up's switch is the bare stream target: kept with the shift
+    // at the warm-up's start, the new plan would read it that shift early and
+    // prime all at once.
     for (const EngineOptions& options : {kInCallback, kAnticipative}) {
         INFO("anticipative " << options.anticipative);
         Project p;
@@ -438,8 +434,8 @@ TEST_CASE("a plan that moves a track's shift during its launch's warm-up keeps t
         const std::int64_t before = shiftOf();
         p.run("fx.add", R"({"track": "tr_3", "plugin": "com.suppleaudio.test.gain"})");
         p.run("fx.patch.merge", R"({"fx": "fx_3", "patch": {"params": {"latency": "short"}}})");
-        // The swap moves the shift and is handed over inside the warm-up
-        // (review round 160 S1), else the case says nothing.
+        // The swap moves the shift and is handed over inside the warm-up,
+        // else the case says nothing.
         const std::int64_t handAt = EngineTestAccess::latestPlan(*p.app->engine()).handAt;
         INFO("tr_3's shift " << before << " then " << shiftOf() << ", handed over at " << handAt);
         CHECK(before > 0);
@@ -462,10 +458,8 @@ TEST_CASE("a plan that moves a track's shift during its launch's warm-up keeps t
     }
 }
 
-TEST_CASE(
-    "a shift that moves between a launch's warm-up and its switch marks the capture "
-    "(round 203 F3, round 205)" *
-    doctest::description("rt")) {
+TEST_CASE("a shift that moves between a launch's warm-up and its switch marks the capture" *
+          doctest::description("rt")) {
     // As the warm-up test above: tr_3's cl_3 launched on bar 2 under a
     // pitch-keeping playrate, its warm-up (the early half) from 124544, and
     // a latent gain added to tr_3 inside it takes tr_3's shift to 0, so the

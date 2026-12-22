@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A rack's Notes module following its source track's launches (ADR-0097,
-// 2026-11-20), offline and live in both executors. Split from
-// test_clip_player.cpp so each runs as its own ctest entry.
+// A rack's Notes module following its source track's launches (ADR-0097),
+// offline and live in both executors. Split from test_clip_player.cpp so each
+// runs as its own ctest entry.
 #include <supple/test/result.h>
 #include "clip_launch.h"
 #include "clip_player_support.h"
@@ -107,8 +107,8 @@ TEST_CASE("a launch missed before it is decided lands on neither the track nor i
     // The main thread stalls between publishing a launch and deciding it,
     // while the executors play past its bar. The executor that reaches a
     // frame of it undecided marks it missed: nothing switches there. Placed
-    // again at once by launch() (ADR-0097, revision 2026-11-21), it
-    // switches the track and the rack together on the next bar.
+    // again at once by launch() (ADR-0097), it switches the track and the
+    // rack together on the next bar.
     for (const bool device : {false, true}) {
         Project p;
         rackFollows(p, device);
@@ -199,8 +199,8 @@ void feedsPitch(Project& p, const char* notation, const char* follow) {
 
 TEST_CASE(
     "a rack's Notes feed takes a following clip's sounding pitches, launched and under a rate") {
-    // Round 86 H2: the feed's players follow as the track's own do. cl_1 in D
-    // minor follows the key into C minor: D3 F3 A3 C4 sound C3 Eb3 G3 Bb3. The
+    // The feed's players follow as the track's own do. cl_1 in D minor
+    // follows the key into C minor: D3 F3 A3 C4 sound C3 Eb3 G3 Bb3. The
     // feed's pitch and the track's sound equal those of the clip written in C
     // minor that follows nothing, at rate 1 and under a master playrate.
     for (const bool rated : {false, true}) {

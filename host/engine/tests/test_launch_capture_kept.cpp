@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // A clip launcher capture is kept across an engine stop, a device restart and
-// a device failure, running or ended (ADR-0097, revision 2026-11-24): it
-// stays committable, committing it writes what committing it before would
-// have, and the stop's answer (or the device event) names it while it is
-// uncommitted; a recovery seek's end keeps it as well. Its own ctest entry.
+// a device failure, running or ended (ADR-0097): it stays committable,
+// committing it writes what committing it before would have, and the stop's
+// answer (or the device event) names it while it is uncommitted; a recovery
+// seek's end keeps it as well. Its own ctest entry.
 #include <optional>
 #include "clip_player_support.h"
 #include "engine_test_access.h"
@@ -214,10 +214,10 @@ TEST_CASE("a recovery seek ends a running capture, which stays committable") {
 }
 
 TEST_CASE("launch.state says both a capture armed and a kept one") {
-    // Review round 168 F2: after a stop with one uncommitted, a new capture
-    // armed while stopped has not begun, so the kept one is still the one
-    // launch.commit takes; launch.state says capturing (the new one, armed)
-    // and capture_kept (the old) at once.
+    // After a stop with one uncommitted, a new capture armed while stopped
+    // has not begun, so the kept one is still the one launch.commit takes;
+    // launch.state says capturing (the new one, armed) and capture_kept (the
+    // old) at once.
     Project p;
     twoTracks(p);
     std::optional<AppLive> live;
@@ -244,7 +244,7 @@ TEST_CASE("launch.state says both a capture armed and a kept one") {
         CHECK(warningsOf(armed).find("2 launches") != std::string::npos);
         CHECK_FALSE(p.app->captures().replaceWarning());  // armed: nothing more to replace
     }
-    // A halt now keeps the old one, not the empty new one (round 168 S2).
+    // A halt now keeps the old one, not the empty new one.
     (void)p.run("engine.stop", "{}");
     const auto kept = p.app->captures().current();
     REQUIRE(kept);
@@ -254,8 +254,8 @@ TEST_CASE("launch.state says both a capture armed and a kept one") {
 }
 
 TEST_CASE("an undo of the commit makes a kept capture uncommitted again; a redo commits it") {
-    // Review round 168 F4: the commit counts while the head descends from
-    // the version it was written in.
+    // The commit counts while the head descends from the version it was
+    // written in.
     Project p;
     twoTracks(p);
     std::optional<AppLive> live;
@@ -299,9 +299,9 @@ TEST_CASE("an undo of the commit makes a kept capture uncommitted again; a redo 
 }
 
 TEST_CASE("a halt with a quantized end pending ends the capture where it was heard") {
-    // Review round 168 S1: launch.capture {on: false, quantize: "bar"} waits
-    // for bar 3's boundary (running frame 192000); a stop before it ends the
-    // capture at the heard frame, short of the boundary, and keeps it.
+    // launch.capture {on: false, quantize: "bar"} waits for bar 3's boundary
+    // (running frame 192000); a stop before it ends the capture at the heard
+    // frame, short of the boundary, and keeps it.
     Project p;
     twoTracks(p);
     AppLive live(p, kInCallback, kBlock, 48000 * 4);
@@ -319,8 +319,8 @@ TEST_CASE("a halt with a quantized end pending ends the capture where it was hea
 }
 
 TEST_CASE("a restart that gives up after a slow last attempt names the kept capture") {
-    // Review round 168 F3: the device's open fails after the deadline
-    // although it began before it (the test moves the clock there).
+    // The device's open fails after the deadline although it began before it
+    // (the test moves the clock there).
     Project p;
     twoTracks(p);
     p.app->setFixedClock(1'000'000);
@@ -358,10 +358,10 @@ CaptureCommit commitOf(Project& p) {
 }  // namespace
 
 TEST_CASE("a history squash after an undone commit leaves it undone") {
-    // Review round 168 re-check R1: commit, undo, then edits under a budget
-    // that squashes all it can. The step before the commit is squashed into
-    // the first edit after the undo; the commit's version is pinned, so the
-    // check still sees the commit off the head's line.
+    // Commit, undo, then edits under a budget that squashes all it can. The
+    // step before the commit is squashed into the first edit after the undo;
+    // the commit's version is pinned, so the check still sees the commit off
+    // the head's line.
     Project p;
     p.run("project.set", R"({"history_budget_bytes": 1})");
     keptTake(p);
@@ -378,16 +378,15 @@ TEST_CASE("a history squash after an undone commit leaves it undone") {
 }
 
 TEST_CASE("a commit merged into main from a branch counts as committed") {
-    // Review round 168 re-check R2: committed on a branch, then merged into a
-    // main that moved meanwhile (a replay, not a fast-forward).
+    // Committed on a branch, then merged into a main that moved meanwhile (a
+    // replay, not a fast-forward).
     Project p;
     keptTake(p);
     p.run("branch.create", R"({"name": "idea"})");
     (void)p.run("launch.commit", "{}");
     CHECK(commitOf(p) == CaptureCommit::Committed);
-    // An edit after it on the branch: the merge's last step replays that,
-    // so the merge finds the commit through its replays or second parent
-    // (review round 168 recheck 2 S2).
+    // An edit after it on the branch: the merge's last step replays that, so
+    // the merge finds the commit through its replays or second parent.
     p.run("track.add", R"({"name": "On idea"})");
     p.run("branch.switch", R"({"name": "main"})");
     CHECK(commitOf(p) == CaptureCommit::Undone);  // main has not got it
@@ -400,9 +399,9 @@ TEST_CASE("a commit merged into main from a branch counts as committed") {
 }
 
 TEST_CASE("a rolled-back launch.commit leaves the capture unmarked") {
-    // Review round 168 re-check R3: a batch commits the capture, then fails
-    // and rolls back; a launch.commit of an explicit performance then takes
-    // the same version number. The capture was never written.
+    // A batch commits the capture, then fails and rolls back; a launch.commit
+    // of an explicit performance then takes the same version number. The
+    // capture was never written.
     json::Value performance;
     {
         Project twin;
@@ -432,8 +431,8 @@ TEST_CASE("a rolled-back launch.commit leaves the capture unmarked") {
 }
 
 TEST_CASE("a commit stays committed while edits after it squash history") {
-    // Review round 168 recheck 2 F2: without the pin, a budget squash folds
-    // the commit's version into the next one, and the walk passes below it.
+    // Without the pin, a budget squash folds the commit's version into the
+    // next one, and the walk passes below it.
     Project p;
     p.run("project.set", R"({"history_budget_bytes": 1})");
     keptTake(p);
@@ -447,10 +446,10 @@ TEST_CASE("a commit stays committed while edits after it squash history") {
 }
 
 TEST_CASE("a commit merged twice stays committed when only the last merged step is undone") {
-    // Review round 168 recheck 2 F1: committed on a, merged into c, then c
-    // merged into main (two replayed steps, neither a fast-forward). Undoing
-    // only main's last merged step leaves the head on a replay of c's
-    // replay of the commit: a replayed step stands for its source.
+    // Committed on a, merged into c, then c merged into main (two replayed
+    // steps, neither a fast-forward). Undoing only main's last merged step
+    // leaves the head on a replay of c's replay of the commit: a replayed
+    // step stands for its source.
     Project p;
     keptTake(p);
     p.run("branch.create", R"({"name": "a"})");
@@ -527,10 +526,10 @@ void refusedForRemovedClip(Project& p) {
 }  // namespace
 
 TEST_CASE("a clip removed after its capture keeps what it played, and commits once restored") {
-    // Q3 (round 168): the clip playing as the capture began stays in it
-    // when a plan returns its track to the arrangement later; the commit
-    // refuses the removed clip, and after the removal is undone writes what
-    // a commit before the removal writes.
+    // The clip playing as the capture began stays in it when a plan returns
+    // its track to the arrangement later; the commit refuses the removed
+    // clip, and after the removal is undone writes what a commit before the
+    // removal writes.
     json::Value twin;
     {
         Project q;
@@ -556,11 +555,11 @@ TEST_CASE("a clip removed after its capture keeps what it played, and commits on
 }
 
 TEST_CASE("a clip removed mid-capture is kept up to its return to the arrangement") {
-    // Q3 (round 168): the plan's return is an arrangement launch where the
-    // executor adopted the plan (its ack): the next cycle's start, 120064,
-    // which is 120000 on tr_1's timeline (64 frames behind the stream, tr_2's
-    // latent gain), where its launches are placed too (round 176 F2). Once
-    // the removal is undone, the commit cuts cl_1 there: beat 5.
+    // The plan's return is an arrangement launch where the executor adopted
+    // the plan (its ack): the next cycle's start, 120064, which is 120000 on
+    // tr_1's timeline (64 frames behind the stream, tr_2's latent gain),
+    // where its launches are placed too. Once the removal is undone, the
+    // commit cuts cl_1 there: beat 5.
     const model::Id tr1{model::Kind::Track, 1};
     Project p;
     twoTracks(p);
@@ -633,7 +632,7 @@ std::string launchesOf(Project& p) {
 }
 }  // namespace
 
-TEST_CASE("a launch on the track after its clip is removed holds over the return (round 172 F1)") {
+TEST_CASE("a launch on the track after its clip is removed holds over the return") {
     for (const bool queued : {false, true}) {
         INFO((queued ? "a quantized launch due before the return's frame"
                      : "an immediate launch at the return's frame"));
@@ -697,8 +696,7 @@ TEST_CASE("a launch on the track after its clip is removed holds over the return
 TEST_CASE("a clip removed as its capture began returns where the executor took the plan") {
     // Removed in the pass that places the capture: the executor adopts the
     // plan at the next cycle's start, which is where the capture begins, so
-    // tr_1 is on the arrangement throughout, as heard (round 172 F3 asked
-    // for cl_1 until the return; the return is now at the start).
+    // tr_1 is on the arrangement throughout, as heard.
     Project p;
     twoTracks(p);
     AppLive live(p, kInCallback, kBlock, 48000 * 4);
@@ -719,7 +717,7 @@ TEST_CASE("a clip removed as its capture began returns where the executor took t
     CHECK(returns[0].runningFrame == 782 * std::int64_t(kBlock) - 64);  // tr_1's timeline
 }
 
-TEST_CASE("under a master playrate a removed clip's return is where its plan hands over (F2)") {
+TEST_CASE("under a master playrate a removed clip's return is where its plan hands over") {
     // A MIDI clip, so the capture runs under the playrate: the executor
     // returns the track at the plan's handAt, which it waits for, not at an
     // immediate launch's earlier floor; its song frame was placed when the
@@ -750,7 +748,7 @@ TEST_CASE("under a master playrate a removed clip's return is where its plan han
     CHECK(view->capture.launches[1].songFrame == returns[0].songFrame);
 }
 
-TEST_CASE("an ack drained late does not move a removed clip's return (round 172 re-check G1)") {
+TEST_CASE("an ack drained late does not move a removed clip's return") {
     // The anticipative renderer's acks can be drained before the callback's
     // for an earlier frame, and the log is re-sorted: a late tr_2 entry
     // before cl_1's must not make cl_1's own launch count as after the
@@ -896,10 +894,8 @@ TEST_CASE("a lost return ack leaves the track on the arrangement and the capture
     CHECK(why.find("\"edited_during\"") != std::string::npos);
 }
 
-TEST_CASE(
-    "a capture begun inside a scene launch's crossfade commits the scene's section (round "
-    "219 F1)" *
-    doctest::description("rt")) {
+TEST_CASE("a capture begun inside a scene launch's crossfade commits the scene's section" *
+          doctest::description("rt")) {
     // Switched on 128 frames after sc_1's switch (bar 2), the capture lists
     // each track's arrangement, what the crossfade fades from, then its clip
     // at frame 0 (fault B). That first entry is no launch of the scene: the
@@ -945,7 +941,7 @@ TEST_CASE(
     }
 }
 
-TEST_CASE("a capture holding only a return's crossfade holds no performance (round 219 F2)" *
+TEST_CASE("a capture holding only a return's crossfade holds no performance" *
           doctest::description("rt")) {
     // Both tracks back to the arrangement at bar 3, the capture switched on
     // 128 frames after: it lists each track's clip, then its return, at

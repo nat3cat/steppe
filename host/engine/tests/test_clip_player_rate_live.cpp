@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Launches of clips with take chains, and a rack's Notes module, under a
-// master playrate (ADR-0097, dated revision 2026-11-21; S3), live as the
-// offline replay. Split from test_clip_player_rate.cpp so each runs as its
-// own ctest entry, in time under ThreadSanitizer.
+// master playrate (ADR-0097), live as the offline replay. Split from
+// test_clip_player_rate.cpp so each runs as its own ctest entry, in time
+// under ThreadSanitizer.
 #include "clip_player_support.h"
 
 using namespace supple;

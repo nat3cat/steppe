@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The clip launcher's players under a master playrate (ADR-0097, dated
-// revision 2026-11-21; S3): split from test_clip_player.cpp so each runs as
-// its own ctest entry (batch 3's Windows run timed the two together out).
-// The capture-commit cases that run long live are in
-// test_clip_player_rate_commit.cpp, _armed.cpp, _chain.cpp and _wrap.cpp
-// (CI 45118821222).
+// The clip launcher's players under a master playrate (ADR-0097): split from
+// test_clip_player.cpp so each runs as its own ctest entry (batch 3's Windows
+// run timed the two together out). The capture-commit cases that run long
+// live are in test_clip_player_rate_commit.cpp, _armed.cpp, _chain.cpp and
+// _wrap.cpp (CI 45118821222).
 #include <supple/test/result.h>
 #include <thread>
 
@@ -18,9 +17,9 @@ using namespace clip_player_test;
 
 TEST_CASE(
     "an audio clip launches while the master playrate keeps the pitch, one with take FX too") {
-    // S3 step D: launched audio reads through a stretch converter warmed up
-    // before its switch; a clip read through its take chain too, the
-    // converter before the chain (ADR-0097, revised 2026-11-29).
+    // Launched audio reads through a stretch converter warmed up before its
+    // switch; a clip read through its take chain too, the converter before
+    // the chain (ADR-0097).
     Project p;
     twoTracks(p);
     p.run("scene.add", "{}");  // sc_3
@@ -59,7 +58,7 @@ TEST_CASE("a looped replay is refused under a master playrate") {
     CHECK(renderOffline(p.app->head(), pool, settings));
 }
 
-// --- Launches under a master playrate (ADR-0097, dated revision 2026-11-21) ---
+// --- Launches under a master playrate (ADR-0097) ---
 
 TEST_CASE("launches under a master playrate play as the offline replay, in both executors" *
           doctest::description("rt")) {
@@ -124,7 +123,7 @@ TEST_CASE("the launcher's refusals answer as launch.clip and launch.scene do, an
         auto r = p.bus->execute({command, std::move(a), kOrigin});
         return r ? Error("", "", "", "") : r.error();
     };
-    // The batch (round 147 F1) equals the per-id calls, entry for entry.
+    // The batch equals the per-id calls, entry for entry.
     const auto batchAgrees = [&] {
         const auto batch = p.app->launchRefusals();
         const auto same = [](const std::optional<Error>& one, const auto& map, model::Id id) {
@@ -157,7 +156,7 @@ TEST_CASE("the launcher's refusals answer as launch.clip and launch.scene do, an
     CHECK(moved());
     for (const model::Id clip : {midi, audio, take}) CHECK_FALSE(p.app->launchRefusal(clip));
     // Keeping the pitch: nothing is refused, the take-FX clip either
-    // (ADR-0097, revised 2026-11-29), nor the scene holding it.
+    // (ADR-0097), nor the scene holding it.
     p.run("transport.playrate.set", R"({"rate": 0.5, "preserve_pitch": true})");
     REQUIRE(p.app->engine()->awaitPlan());
     CHECK(moved());
@@ -172,9 +171,9 @@ TEST_CASE("the launcher's refusals answer as launch.clip and launch.scene do, an
     CHECK(moved());
     CHECK_FALSE(p.app->launchRefusal(take));
     CHECK_FALSE(p.app->sceneLaunchRefusal(id("sc_2")));
-    // An edit on its way (round 145 B1): a clip with new audio waits for its
-    // preparation before the engine loads it. The pane answers from the
-    // commands' session, as the press does: the running plan lacks the clip.
+    // An edit on its way: a clip with new audio waits for its preparation
+    // before the engine loads it. The pane answers from the commands'
+    // session, as the press does: the running plan lacks the clip.
     p.run("scene.add", "{}");  // sc_3, away from the scenes checked below
     auto added = j(R"({"track": "tr_1", "scene": "sc_3"})");
     added["audio_file"] = p.ramp("pending.wav", 24000).string();
@@ -236,7 +235,7 @@ TEST_CASE("the launcher's refusals answer as launch.clip and launch.scene do, an
     std::uint64_t before = p.app->launchRefusalGeneration();
     REQUIRE(p.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128}, kInCallback));
     CHECK(p.app->launchRefusalGeneration() > before);
-    // A project opened moves it too (round 145).
+    // A project opened moves it too.
     auto save = json::Value::object(
         {{"path", (p.root / ("refusals." + std::string(product::kSlug))).string()}});
     p.runArgs("project.save", save);
@@ -279,10 +278,10 @@ TEST_CASE("a launch made while stopped under a new playrate starts at the play s
     // The builder's second song journey, D1: with the engine running and the
     // transport stopped, a playrate set and then a scene launched answered
     // beat 0 but played from bar 2. Stopped, a launch targets the play start
-    // whatever the rate (as at 1.0), and after a count-in too (review round
-    // 81 E3: its seek skipped the re-place). With the pitch kept, tr_2's
-    // audio clip has no frames before the play start to warm its converter
-    // in: it starts there cold, on time (S3 step D).
+    // whatever the rate (as at 1.0), and after a count-in too (its seek
+    // skipped the re-place). With the pitch kept, tr_2's audio clip has no
+    // frames before the play start to warm its converter in: it starts there
+    // cold, on time.
     struct Run {
         double rate;
         bool countIn, preserve;
@@ -342,16 +341,12 @@ TEST_CASE(
     "a playrate set while stopped is the rate the play starts at, and a capture may start while "
     "the rate glides" *
     doctest::description("rt")) {
-    // The builder's second song journey, D2 (and F8): played at 1.25,
-    // stopped, set to 1.0 and played again, the effective rate stayed 1.25
-    // while stopped and glided for about 1.5 s after play, and a capture
-    // armed at once was accepted and laid its sections off the bar lines.
-    // Stopped, nothing is heard: the set rate is the one the play starts
-    // at, and the effective rate says so; the edit keeps the plan, as any
-    // scalar edit. Stopped means the transport was asked to stop, also
-    // before a callback has heard it (review round 81 E4). Playing, a
-    // capture was refused while the audible rate was not 1; it runs in song
-    // time now, so arming while the rate glides is allowed (S3 B).
+    // Played at 1.25, stopped, set to 1.0 and played again. Stopped, nothing
+    // is heard: the set rate is the one the play starts at, and the effective
+    // rate says so; the edit keeps the plan, as any scalar edit. Stopped
+    // means the transport was asked to stop, also before a callback has heard
+    // it. A capture runs in song time, so arming while the rate glides is
+    // allowed.
     for (const bool atOnce : {false, true})
         for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
             INFO("edit at once " << atOnce << ", anticipative " << options.anticipative);
@@ -413,9 +408,9 @@ TEST_CASE(
 }
 
 TEST_CASE("a launch while a playrate change is in flight says so, and lands once it is not") {
-    // Review round 78 K1: right after a rate edit reaches the engine, and
-    // before the executors take it, placement answers launch.later with the
-    // rate's own message, not the relocation one.
+    // Right after a rate edit reaches the engine, and before the executors
+    // take it, placement answers launch.later with the rate's own message,
+    // not the relocation one.
     Project p;
     twoTracks(p);
     p.run("transport.playrate.set", R"({"rate": 0.6, "preserve_pitch": false})");
@@ -453,11 +448,11 @@ TEST_CASE("a launch while a playrate change is in flight says so, and lands once
 }
 
 TEST_CASE("under a master playrate a switch crossfades over 240 song samples, by song position") {
-    // S3 B (ADR-0097, note 2026-11-22): at 0.75 bar 2 (song 96000) is device
-    // frame 128000. The crossfade runs over the next 240 song samples (320
-    // device frames, 5 ms over the rate as heard), each frame's share by its
-    // song position as a committed item's fade, the arrangement's ramp out
-    // and the clip's in, each read through the tape converter.
+    // At 0.75 bar 2 (song 96000) is device frame 128000. The crossfade runs
+    // over the next 240 song samples (320 device frames, 5 ms over the rate
+    // as heard), each frame's share by its song position as a committed
+    // item's fade, the arrangement's ramp out and the clip's in, each read
+    // through the tape converter.
     Project p;
     auto args = j(R"({"track": "tr_1", "bar": 1})");
     args["audio_file"] = p.ramp("item.wav", 240000).string();
@@ -512,7 +507,7 @@ TEST_CASE("under a slow master playrate a launch's first frame plays the note on
     CHECK(crossings < 150);
 }
 
-TEST_CASE("under a master playrate a clip take's FX envelope plays in clip time (C2)") {
+TEST_CASE("under a master playrate a clip take's FX envelope plays in clip time") {
     // At 0.75 each 12000-sample pass takes 16000 device frames. The gain
     // envelope runs 0 to -24 dB over the pass, by the clip position heard,
     // never by the rate timeline.
@@ -537,11 +532,11 @@ TEST_CASE("under a master playrate a clip take's FX envelope plays in clip time 
 
 TEST_CASE("a capture under a master playrate runs through a rate edit and over a loop wrap" *
           doctest::description("rt")) {
-    // S3 B, Q1: a scalar edit mid-capture keeps it running; the performance
-    // holds each launch at its song position (song samples from the start),
-    // laid out past the wrap by running song time. Under a loop over bars
-    // 1-2 at 0.75: the scene on bar 2 (song 96000), then after the wrap and
-    // a change to 1.2, tr_1 back to the arrangement on the loop's next bar.
+    // A scalar edit mid-capture keeps it running; the performance holds each
+    // launch at its song position (song samples from the start), laid out
+    // past the wrap by running song time. Under a loop over bars 1-2 at 0.75:
+    // the scene on bar 2 (song 96000), then after the wrap and a change to
+    // 1.2, tr_1 back to the arrangement on the loop's next bar.
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
         Project p;
@@ -580,11 +575,10 @@ TEST_CASE("a capture under a master playrate runs through a rate edit and over a
 
 TEST_CASE("a capture armed while the rate glides to 1 commits each launch on its song position" *
           doctest::description("rt")) {
-    // S3 B, the builder's song journey 2 (D2): set back to 1 from 0.75, the
-    // rate heard glides there. Arming during the glide is allowed now, and
-    // the launches land on their bars: each one's frame is its anchor's
-    // distance from the start, so the commit lays them on the bar lines (at
-    // the device frames the journey found, 7.669 and 15.669 beats, before).
+    // Set back to 1 from 0.75, the rate heard glides there. Arming during the
+    // glide is allowed, and the launches land on their bars: each one's frame
+    // is its anchor's distance from the start, so the commit lays them on the
+    // bar lines.
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
         Project p;
@@ -621,9 +615,9 @@ TEST_CASE("a capture armed while the rate glides to 1 commits each launch on its
 
 TEST_CASE("under a pitch-keeping master playrate a MIDI capture commits as heard" *
           doctest::description("rt")) {
-    // S3 B, Q2 (b): with the pitch kept, launched MIDI is captured as at
-    // any rate; the audio arrangement item, which no launch touches, is read
-    // by the same stretch converter live and in the commit's render.
+    // With the pitch kept, launched MIDI is captured as at any rate; the
+    // audio arrangement item, which no launch touches, is read by the same
+    // stretch converter live and in the commit's render.
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
         Project p;
@@ -658,13 +652,12 @@ TEST_CASE(
     "under a pitch-keeping rate a capture runs over a switch near the track's audio, and the "
     "commit warns there" *
     doctest::description("rt")) {
-    // Review round 117 W1's reach, now the commit's (ADR-0097, revision
-    // 2026-11-29): tr_2's item (5 s of a ramp) ends 0.1 s or 1 s before
-    // tr_2's switch to a MIDI clip on bar 4 (song 288000). The capture runs
-    // on either way. Within the converter's reach the commit warns
-    // launch.commit.stretched for tr_2; clear of it it does not, and is
-    // exact to its last sample: the converter reads nothing of the item
-    // there.
+    // How far a stretch converter reaches, at the commit (ADR-0097): tr_2's
+    // item (5 s of a ramp) ends 0.1 s or 1 s before tr_2's switch to a MIDI
+    // clip on bar 4 (song 288000). The capture runs on either way. Within the
+    // converter's reach the commit warns launch.commit.stretched for tr_2;
+    // clear of it it does not, and is exact to its last sample: the converter
+    // reads nothing of the item there.
     for (const double gap : {0.1, 1.0})
         for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
             INFO("gap " << gap << " s, anticipative " << options.anticipative);
@@ -717,10 +710,10 @@ TEST_CASE(
 
 TEST_CASE("a launched audio clip under a pitch-keeping rate: a capture runs on, arming is allowed" *
           doctest::description("rt")) {
-    // ADR-0097, revision 2026-11-29 (Gap 3b; it was S3 B, Q2 b's refusal): a
-    // plan that keeps the pitch arriving while cl_2 plays leaves a running
-    // capture on, without a warning, and arming while it plays is allowed.
-    // The capture records that the pitch was kept (launch.commit warns).
+    // ADR-0097: a plan that keeps the pitch arriving while cl_2 plays leaves
+    // a running capture on, without a warning, and arming while it plays is
+    // allowed. The capture records that the pitch was kept (launch.commit
+    // warns).
     Project p;
     twoTracks(p);
     const model::Session unity = p.app->head();

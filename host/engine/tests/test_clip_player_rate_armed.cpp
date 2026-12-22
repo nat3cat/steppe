@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // A capture armed while launched clips play, under a master playrate and at
-// rate 1 (ADR-0097, review round 113): from its first sample, and with a
-// held note struck again at its start. Split from test_clip_player_rate.cpp so no ctest
-// entry runs much past a minute (CI 45118821222 timed the file out at 600 s
-// on Linux).
+// rate 1 (ADR-0097): from its first sample, and with a held note struck again
+// at its start. Split from test_clip_player_rate.cpp so no ctest entry runs
+// much past a minute (CI 45118821222 timed the file out at 600 s on Linux).
 #include "clip_player_support.h"
 
 using namespace supple;
@@ -13,14 +12,14 @@ using namespace clip_player_test;
 
 TEST_CASE("a capture armed while clips play under a master playrate commits from its first sample" *
           doctest::description("rt")) {
-    // Round 113 T1: armed at once while twoTracks' scene plays (launched on
-    // bar 2, song 96000), under a constant 0.75, the capture starts in the
-    // middle of cl_2's second pass (song 132000 to 168000) and in tr_1's
-    // clip's rest (beats 2 to 4 of its bar); tr_1 returns to the arrangement
-    // on bar 3 (song 192000). From the capture's first device frame to its
-    // last, the commit meets the standard, except within the kernel's reach
-    // of each edge, where the committed items begin or end while the
-    // performance went on (a stated limit, bounded at its measure).
+    // Armed at once while twoTracks' scene plays (launched on bar 2, song
+    // 96000), under a constant 0.75, the capture starts in the middle of
+    // cl_2's second pass (song 132000 to 168000) and in tr_1's clip's rest
+    // (beats 2 to 4 of its bar); tr_1 returns to the arrangement on bar 3
+    // (song 192000). From the capture's first device frame to its last, the
+    // commit meets the standard, except within the kernel's reach of each
+    // edge, where the committed items begin or end while the performance went
+    // on (a stated limit, bounded at its measure).
     for (const std::uint32_t block : {128u, 512u})
         for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
             INFO("block " << block << ", anticipative " << options.anticipative);
@@ -151,8 +150,8 @@ TEST_CASE("a capture armed while a launched clip's note sounds commits it struck
             MESSAGE("the held note's rest: rms heard " << heardRest << ", committed "
                                                        << committedRest);
             CHECK(committedRest == doctest::Approx(heardRest).epsilon(0.02));
-            // The same pitch, which a level alone does not show (round 128):
-            // as many zero crossings after the new attack's first 2000 frames.
+            // The same pitch, which a level alone does not show: as many zero
+            // crossings after the new attack's first 2000 frames.
             const auto crossings = [](const std::vector<float>& v, std::int64_t off, std::int64_t a,
                                       std::int64_t b) {
                 int n = 0;

@@ -143,12 +143,12 @@ struct EngineTestAccess {
     }
     static std::uint64_t epoch(const Engine& e) { return e.impl_->shared_.xport.epoch_.load(); }
     // Whether the renderer's leave of an epoch still waits for the callback's
-    // end (settleLeave; round 201 F2).
+    // end (settleLeave).
     static bool leavePending(const Engine& e) {
         return e.impl_->shared_.launch.testHooks.leavePending.load(std::memory_order_acquire);
     }
-    // The launch slots a new launch could not take (round 205): waiting, or
-    // applied and not yet known heard.
+    // The launch slots a new launch could not take: waiting, or applied and
+    // not yet known heard.
     static std::size_t slotsHeld(const Engine& e) {
         const detail::Plan* plan = e.impl_->shared_.handoff.latestPlan_.load();
         std::size_t n = 0;
@@ -382,13 +382,12 @@ struct EngineTestAccess {
     static std::uint64_t launchAcksDropped(const Engine& e) {
         return e.impl_->shared_.launch.faults.acksDropped.load();
     }
-    // The renderer's launch acks dropped as by a full ring (ADR-0097, dated
-    // 2026-11-26: judged once their switch is known to be heard).
+    // The renderer's launch acks dropped as by a full ring (ADR-0097).
     static void dropRendererAcks(Engine& e, bool on) {
         e.impl_->shared_.launch.testHooks.dropRendererAcks.store(on);
     }
-    // Released, the renderer is woken: a hold on the leave (round 209) is
-    // looked at again at once, not at its safety timeout.
+    // Released, the renderer is woken: a hold on the leave is looked at again
+    // at once, not at its safety timeout.
     static void rendererLeaveLate(Engine& e, bool on) {
         e.impl_->shared_.launch.testHooks.rendererLeavesLate.store(on);
         if (!on) {
@@ -396,8 +395,8 @@ struct EngineTestAccess {
             e.impl_->wakeRenderer();
         }
     }
-    // ADR-0107 F3: the renderer's relocate() waits for the callback to enter
-    // an epoch without their timeout, and awaitRendered() stops polling a
+    // ADR-0107: the renderer's relocate() waits for the callback to enter an
+    // epoch without their timeout, and awaitRendered() stops polling a
     // relocating renderer awake, so a missed wake hangs a threaded test (and
     // its ctest timeout reports it) instead of costing a timeout. The
     // renderer's quit still ends the waits: stop() never hangs on this.
@@ -407,7 +406,7 @@ struct EngineTestAccess {
     static bool rendererLaunchHeld(const Engine& e) {
         return e.impl_->shared_.rendered.rendererLaunchHeld_.load();
     }
-    // Round 227: holding for a launch placed again, and such holds given up.
+    // Holding for a launch placed again, and such holds given up.
     static bool rendererAgainHeld(const Engine& e) {
         return e.impl_->shared_.rendered.rendererAgainHeld_.load();
     }
@@ -422,10 +421,9 @@ struct EngineTestAccess {
     static std::int64_t playedStream(const Engine& e) {
         return e.playedStream(e.impl_->shared_.xport.epoch_.load());
     }
-    // Launches placed at a play start that were missed all the same, on
-    // every path (round 209, round 211 F1).
-    // Launches of the renderer's epoch passed while its leave was pending,
-    // on every path (round 214).
+    // Launches placed at a play start that were missed all the same, on every
+    // path. Launches of the renderer's epoch passed while its leave was
+    // pending, on every path.
     static std::uint64_t passedPending(const Engine& e) {
         std::uint64_t n = 0;
         for (const auto& c : e.impl_->shared_.launch.faults.passedPending) n += c.load();

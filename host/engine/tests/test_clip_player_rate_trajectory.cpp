@@ -55,15 +55,13 @@ ChangeRun changeRun(const EngineOptions& options, std::uint32_t block, Change ki
 
 TEST_CASE("launched audio stays continuous across a change of the trajectory" *
           doctest::description("rt")) {
-    // cl_2 plays from bar 2; at running frame 200000 a compiled change
-    // (a rate envelope; preserve pitch off; preserve pitch on) reaches it.
-    // Before step D4 the readers restarted cold where they played: a click
-    // of about ten times the material's own step, stretch to stretch and
-    // stretch to tape. Now the old reading plays to the switch and
-    // crossfades into the new one. Each change at block 128, the envelope
-    // also at 32 (under a quantum) and 512; by default in the executors
-    // `executors` names (1: in the callback, 2: anticipative, 3: both), in
-    // both with SUPPLE_TESTS_FULL=1.
+    // cl_2 plays from bar 2; at running frame 200000 a compiled change (a
+    // rate envelope; preserve pitch off; preserve pitch on) reaches it. The
+    // old reading plays to the switch and crossfades into the new one: a cold
+    // restart would click at about ten times the material's own step. Each
+    // change at block 128, the envelope also at 32 (under a quantum) and 512;
+    // by default in the executors `executors` names (1: in the callback, 2:
+    // anticipative, 3: both), in both with SUPPLE_TESTS_FULL=1.
     struct Case {
         Change kind;
         std::uint32_t block;
@@ -206,11 +204,9 @@ TEST_CASE("a trajectory change primes launched audio ahead, none inside the call
 }
 
 TEST_CASE("launches after a trajectory change still warm up" * doctest::description("rt")) {
-    // Round 152 F1: the reader that held the clip playing at the change kept
-    // its previous reading's flag, and two launches later, back on reader 2,
-    // it warmed each later launch into that previous reading on the old
-    // trajectory: those launches started cold, 45 primes in their switch's
-    // callback. Three launches after an envelope edit now warm up, two primes
+    // The reader that held the clip playing at the change comes back as
+    // reader 2 two launches later, and must not warm into its previous
+    // reading then. Three launches after an envelope edit warm up, two primes
     // a callback at most, the change's own at S (209600) included: primed
     // ahead on the main thread, none in its callback.
     Project p;
@@ -479,10 +475,10 @@ TEST_CASE("a loop set while a trajectory change waits for adoption takes no spar
 
 TEST_CASE("a warming launch placed while a trajectory change is pending waits for its crossfade" *
           doctest::description("rt")) {
-    // S3 step D4: from the change's adoption until the callback has played
-    // its switch S and the crossfade, an audio launch placed then switches
-    // at least the crossfade plus its warm-up after S, so it warms on the new
-    // trajectory alone. cl_3 (unquantized) is pressed just before S.
+    // From the change's adoption until the callback has played its switch S
+    // and the crossfade, an audio launch placed then switches at least the
+    // crossfade plus its warm-up after S, so it warms on the new trajectory
+    // alone. cl_3 (unquantized) is pressed just before S.
     Project p;
     twoTracks(p);
     auto args = j(R"({"track": "tr_2", "scene": "sc_2"})");
@@ -523,11 +519,11 @@ TEST_CASE("a warming launch placed while a trajectory change is pending waits fo
 }
 
 TEST_CASE("the old trajectory is kept through an outgoing launch's crossfade at the slowest rate") {
-    // Round 145 A1: an outgoing reading may read the old trajectory through
-    // its switch crossfade, 240 song samples, 960 frames at 0.25, past S;
-    // rateSafeDevice keeps the next change from being adopted until then,
-    // when either plan has launched audio under stretch (a switch to tape
-    // included), and stays at the items' crossfade otherwise.
+    // An outgoing reading may read the old trajectory through its switch
+    // crossfade, 240 song samples, 960 frames at 0.25, past S; rateSafeDevice
+    // keeps the next change from being adopted until then, when either plan
+    // has launched audio under stretch (a switch to tape included), and stays
+    // at the items' crossfade otherwise.
     Project p;
     twoTracks(p);
     const auto session = [&](const char* rate) {
@@ -572,13 +568,12 @@ TEST_CASE("the old trajectory is kept through an outgoing launch's crossfade at 
 }
 
 TEST_CASE("a reading handed on from a tape reader takes its switch's loop cycle") {
-    // Round 152 F2 and its re-check S1: a looped tape plan (song 0-20000,
-    // 26667 frames a cycle at 0.75) whose tr_2 plays cl_2 from a switch at
-    // frame 30000, in loop cycle 1, is carried to a stretched plan. The new
-    // reading on reader 0 keeps cycle 1, from the switch's phase recorded in
-    // its block (a tape reader keeps no cycle: 0 before). Also a switch made
-    // on a plan without a playrate (N3: no phase recorded), the frame read
-    // back while the timeline holds it.
+    // A looped tape plan (song 0-20000, 26667 frames a cycle at 0.75) whose
+    // tr_2 plays cl_2 from a switch at frame 30000, in loop cycle 1, is
+    // carried to a stretched plan. The new reading on reader 0 keeps cycle 1,
+    // from the switch's phase recorded in its block (a tape reader keeps no
+    // cycle). Also a switch made on a plan without a playrate (no phase
+    // recorded), the frame read back while the timeline holds it.
     Project p;
     twoTracks(p);
     p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": false})");
@@ -635,27 +630,23 @@ TEST_CASE("a reading handed on from a tape reader takes its switch's loop cycle"
 
 TEST_CASE("a launched clip restarting cold just before its first wrap keeps the switch's cycle" *
           doctest::description("rt")) {
-    // S3 step D's cold start takes the loop cycle of the launch's switch,
-    // which matters while the launch is still anchored: before its first
-    // transport wrap (each wrap unanchors it), where the converter reads
-    // ahead into the next cycle, before the anchor, and plays that only in
-    // a later cycle than the switch's. The cycle was read back from the
-    // timeline at the switch frame, a ring of about 11 s at 48 kHz: a cold
-    // restart about one ring after the switch, with the frame that overwrote
-    // the switch's slot already past the wrap, took cycle 1 for the switch,
-    // and the reader (keyed, not reseeked when the launch unanchors) read
-    // silence for the whole of cycle 1 before the anchor. The phase is now
-    // recorded at the switch (NodeLaunch::switchPhase).
-    // cl_2 switches at running frame 128000 (bar 2 at 0.75); the loop is
-    // chosen from the ring so that the first wrap lands 500 frames before
-    // the switch plus one ring; cl_2 is muted (unread, so its converter falls
-    // behind its catch-up) and unmuted so that it restarts cold about 1500
-    // frames before the wrap (the unmute reaches the reader 9632 frames
-    // later in the callback, 9824 in the anticipative executor). A guard
-    // checks the restart came before the wrap, by the frame its burst of
-    // primes (53) was for, recorded with each prime (stretchPrimeFrame), so
-    // it does not depend on how far ahead the anticipative renderer runs
-    // (review round 156 F1).
+    // A cold start takes the loop cycle of the launch's switch, which matters
+    // while the launch is still anchored: before its first transport wrap
+    // (each wrap unanchors it), where the converter reads ahead into the next
+    // cycle, before the anchor, and plays that only in a later cycle than the
+    // switch's. The phase is recorded at the switch
+    // (NodeLaunch::switchPhase): the timeline is a ring of about 11 s at 48
+    // kHz, so about one ring later the frame there is already past the wrap,
+    // and its cycle would be 1. cl_2 switches at running frame 128000 (bar 2
+    // at 0.75); the loop is chosen from the ring so that the first wrap lands
+    // 500 frames before the switch plus one ring; cl_2 is muted (unread, so
+    // its converter falls behind its catch-up) and unmuted so that it
+    // restarts cold about 1500 frames before the wrap (the unmute reaches the
+    // reader 9632 frames later in the callback, 9824 in the anticipative
+    // executor). A guard checks the restart came before the wrap, by the
+    // frame its burst of primes (53) was for, recorded with each prime
+    // (stretchPrimeFrame), so it does not depend on how far ahead the
+    // anticipative renderer runs.
     std::size_t ring = 0;
     {
         Project p;
@@ -720,12 +711,10 @@ TEST_CASE("a launched clip restarting cold just before its first wrap keeps the 
 }
 
 TEST_CASE("after a seek a warm-up switching after a trajectory change warms on the new one") {
-    // S3 step D4 and the warm-up's frame: a warm-up's switch (NodeLaunch::warmAt)
-    // is a stream frame, S a device frame, apart by rateOrigin after a seek
-    // (72000 here). Compared unconverted, a warm-up switching 2000 frames
-    // after S read as switching first: handed on as the previous plan's
-    // reading and seeked for S (and warmLaunch, by the same comparison,
-    // went on warming it on the old trajectory).
+    // A warm-up's switch (NodeLaunch::warmAt) is a stream frame, S a device
+    // frame, apart by rateOrigin after a seek (72000 here). Compared
+    // unconverted, a warm-up switching 2000 frames after S would read as
+    // switching first.
     Project p;
     twoTracks(p);
     p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": true})");
@@ -787,12 +776,12 @@ TEST_CASE("after a seek a warm-up switching after a trajectory change warms on t
 
 TEST_CASE("a launched clip unread across a trajectory change catches up within its bound" *
           doctest::description("rt")) {
-    // S3 step D4: the reading carried across a change is seeked for S and
-    // primed at its first use. cl_2 is muted (unread) before the change and
-    // unmuted about 30000 frames after S: its first use is far past S, and
-    // a reading that is behind by more than the catch-up (32 quanta) starts
-    // again where it is read, as a primed one does, instead of running every
-    // quantum from S in one block.
+    // The reading carried across a change is seeked for S and primed at its
+    // first use. cl_2 is muted (unread) before the change and unmuted about
+    // 30000 frames after S: its first use is far past S, and a reading that
+    // is behind by more than the catch-up (32 quanta) starts again where it
+    // is read, as a primed one does, instead of running every quantum from S
+    // in one block.
     for (const EngineOptions& options : {kInCallback, kAnticipative}) {
         INFO("anticipative " << options.anticipative);
         Project p;

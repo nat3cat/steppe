@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // A capture's commit under a master playrate for a clip played through its
-// take's FX chain (ADR-0097, review round 113 T3). Split from
-// test_clip_player_rate.cpp so no ctest entry runs much past a minute (CI
-// 45118821222 timed the file out at 600 s on Linux).
+// take's FX chain (ADR-0097). Split from test_clip_player_rate.cpp so no
+// ctest entry runs much past a minute (CI 45118821222 timed the file out at
+// 600 s on Linux).
 #include "clip_player_support.h"
 
 using namespace supple;
@@ -12,9 +12,9 @@ using namespace clip_player_test;
 
 TEST_CASE("a capture of a clip with a take chain under a master playrate commits as heard" *
           doctest::description("rt")) {
-    // Round 113 T3: tr_1's clip cl_1 (the ramp, 0.25 s) plays through its
-    // take's chain (the gain fixture, -6 dB, 64 samples of latency) over an
-    // arrangement of audio, its period 0.3 s. Launched on bar 2, back to the arrangement on
+    // tr_1's clip cl_1 (the ramp, 0.25 s) plays through its take's chain (the
+    // gain fixture, -6 dB, 64 samples of latency) over an arrangement of
+    // audio, its period 0.3 s. Launched on bar 2, back to the arrangement on
     // bar 3, launched again on bar 4, under a constant 0.75 and under the
     // envelope: the commit meets the standard to the capture's last sample,
     // except within the kernel's reach of it (bounded at its measure).

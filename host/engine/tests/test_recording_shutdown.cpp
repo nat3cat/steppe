@@ -623,9 +623,9 @@ TEST_CASE("a MIDI journal's torn or damaged tail is left out") {
 }
 
 TEST_CASE("a MIDI journal holds only what its writer writes: channel messages and bounded clocks") {
-    // Round-10 review, findings 1 and 2: a data byte over 127 reached the
-    // project (it saved, then would not reopen), and header clocks reached
-    // placement's arithmetic unbounded (signed overflow).
+    // A data byte over 127 must not reach the project (it would save, then
+    // not reopen), nor header clocks reach placement's arithmetic unbounded
+    // (signed overflow).
     const fs::path dir = fs::temp_directory_path() /
                          ("supple-midi-journal-bounds-" + std::to_string(test::processId()));
     fs::remove_all(dir);
@@ -790,11 +790,10 @@ TEST_CASE("a MIDI take a crash interrupted comes back from its journal, and goes
 }
 
 TEST_CASE("a recording keeps its project's folder: no save as into another while it runs") {
-    // Round-11 review, finding 2: a save as during a recording copied the
-    // journal's (and a WAV's) first part to the new folder while the
-    // recorder went on writing the old one; the new file then offered a
-    // stale partial take and the old folder lost its journal. As an
-    // untitled project's first save, it waits until the recording stops.
+    // A save as during a recording would copy the journal's (and a WAV's)
+    // first part to the new folder while the recorder goes on writing the old
+    // one. As an untitled project's first save, it waits until the recording
+    // stops.
     const fs::path dir =
         fs::temp_directory_path() / ("supple-midi-save-as-" + std::to_string(test::processId()));
     fs::remove_all(dir);
@@ -859,9 +858,9 @@ TEST_CASE("a recording keeps its project's folder: no save as into another while
 }
 
 TEST_CASE("a journal this recording did not create is never the take's, nor deleted at save") {
-    // Round-10 review, finding 5: a dangling link at the journal's name was
-    // refused by the exclusive creation, yet the take still named it as its
-    // journal, and the next save deleted the link.
+    // A dangling link at the journal's name is refused by the exclusive
+    // creation; the take must not name it as its journal, or the next save
+    // would delete the link.
     const fs::path dir = fs::temp_directory_path() /
                          ("supple-midi-journal-owner-" + std::to_string(test::processId()));
     fs::remove_all(dir);

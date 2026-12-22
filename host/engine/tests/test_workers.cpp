@@ -298,7 +298,7 @@ TEST_CASE(
 // ADR-0026 rule 3 on macOS's self-applied path: the renderer joins the pool's
 // startup barrier as an extra thread, so a refusal by any one of them, the
 // renderer after every helper took the policy included, leaves all of them
-// normal (review round 111, E1). The OS call is replaced by a recorder.
+// normal. The OS call is replaced by a recorder.
 TEST_CASE("a self-applied startup with the renderer is all or none") {
     using supple::ThreadPolicy;
     struct Record {

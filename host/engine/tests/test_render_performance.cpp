@@ -276,8 +276,8 @@ TEST_CASE("under a master playrate a performance's song frames play where live p
 }
 
 TEST_CASE(
-    "under a master playrate a seek to a fractional sample plays as its render from there, and a "
-    "capture there renders as heard (round 229)" *
+    "under a master playrate a seek to a fractional sample plays as its render from "
+    "there, and a capture there renders as heard" *
     doctest::description("rt")) {
     // 1.2345678 s is song sample 59259.2544: the transport lands on 59259,
     // as an offline render from there starts. The rate timeline was seeded
@@ -342,8 +342,7 @@ TEST_CASE(
         }
 }
 
-TEST_CASE(
-    "under a slow master playrate an immediate launch renders where it played (round 174 F1)") {
+TEST_CASE("under a slow master playrate an immediate launch renders where it played") {
     // Quantize none: live places it on the next whole song sample, at or
     // after the floor, so the render's first frame reaching that sample is
     // the stream frame live switched on. At 0.25 with 126-frame blocks the
@@ -545,9 +544,7 @@ TEST_CASE("a launch ack lost to a full ring leaves every later capture not as he
     CHECK(why.find("\"launch_unlogged\"") != std::string::npos);
 }
 
-TEST_CASE(
-    "a launched track that leaves or joins the live region while stopped is a return (round 176 "
-    "F1)") {
+TEST_CASE("a launched track that leaves or joins the live region while stopped is a return") {
     // The anticipative executor carries a node across the live region only
     // at a continuous handoff, so a monitor change while stopped restarts
     // tr_1 on the arrangement: the callback acks it, and launch.state and
@@ -625,9 +622,7 @@ TEST_CASE("a return on a latency-delayed track is logged on its timeline") {
     }
 }
 
-TEST_CASE(
-    "a join the renderer carried keeps its clip when the callback takes it out of step (round 178 "
-    "F1)") {
+TEST_CASE("a join the renderer carried keeps its clip when the callback takes it out of step") {
     // The renderer adopts the monitor-on plan while playing and carries cl_1
     // into tr_1's live node; the callback takes it after a stop, or a seek,
     // not continuously. tr_1 plays cl_1 on, and no return is logged.
@@ -1002,8 +997,8 @@ std::int64_t firstWrong(const std::vector<float>& out, std::int64_t from, std::i
 }  // namespace
 
 TEST_CASE(
-    "a render begins as a relocation: a track's first entry anchored off its start plays by its "
-    "phase with no crossfade; one anchored at it crossfades (faults A and B; round 218)" *
+    "a render begins as a relocation: a track's first entry anchored off its start plays "
+    "by its phase with no crossfade; one anchored at it crossfades" *
     doctest::description("rt")) {
     // fadingClips: tr_1's ramps, each frame its source position; cl_2 a
     // 48000-frame loop, cl_3 a one-shot here. A render from 100000.
@@ -1048,7 +1043,7 @@ TEST_CASE(
     }
 }
 
-TEST_CASE("a capture begun while playing inside a sounding note says began_in_note (fault D)") {
+TEST_CASE("a capture begun while playing inside a sounding note says began_in_note") {
     // twoTracks: tr_1's sine plays the arrangement's whole notes over bars
     // 1-3 (to 288000) and cl_1 (C3:e E3:e G3:q r:h, a bar). Live holds a
     // note sounding where a capture switched on while playing begins; its

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Launches around a trajectory change (S3 step D4, phase 1): one queued
-// across an envelope edit, one switching just before a change of preserve
-// pitch, and one in a later loop cycle when preserve pitch is turned on.
-// Split from test_clip_player_rate_trajectory.cpp to keep each entry well
-// inside its limit under ThreadSanitizer.
+// Launches around a trajectory change (phase 1): one queued across an
+// envelope edit, one switching just before a change of preserve pitch, and
+// one in a later loop cycle when preserve pitch is turned on. Split from
+// test_clip_player_rate_trajectory.cpp to keep each entry well inside its
+// limit under ThreadSanitizer.
 #include "clip_player_support.h"
 
 using namespace supple;
@@ -80,15 +80,15 @@ TEST_CASE("a launch queued across a trajectory change" * doctest::description("r
 
 TEST_CASE("a launch switching just before a change of preserve pitch" *
           doctest::description("rt")) {
-    // Round 152 N2: cl_3 is queued for bar 3 (running frame 256000) and
-    // preserve pitch is toggled so that the change's switch S lands about 300
-    // frames later. Stretch to tape: cl_3 plays on tape from its own switch
-    // (a tape reader on reader 2 holds no warm-up to rotate in), not on its
-    // stretched warm-up until S. Tape to stretch: it plays on the new
-    // trajectory from its switch (a tape plan warms nothing). Neither adds a
-    // click to the switch's own (cl_3 starts with a step of its own): its
-    // launch crossfade covers its start, and nothing is crossfaded at S.
-    // To tape in the callback, from tape anticipative (each in both with
+    // cl_3 is queued for bar 3 (running frame 256000) and preserve pitch is
+    // toggled so that the change's switch S lands about 300 frames later.
+    // Stretch to tape: cl_3 plays on tape from its own switch (a tape reader
+    // on reader 2 holds no warm-up to rotate in), not on its stretched
+    // warm-up until S. Tape to stretch: it plays on the new trajectory from
+    // its switch (a tape plan warms nothing). Neither adds a click to the
+    // switch's own (cl_3 starts with a step of its own): its launch crossfade
+    // covers its start, and nothing is crossfaded at S. To tape in the
+    // callback, from tape anticipative (each in both with
     // SUPPLE_TESTS_FULL=1).
     for (const bool toTape : {true, false})
         for (const EngineOptions& options : {kInCallback, kAnticipative}) {
@@ -141,22 +141,21 @@ TEST_CASE("a launch switching just before a change of preserve pitch" *
 
 TEST_CASE("turning preserve pitch on just after a launch in a later loop cycle" *
           doctest::description("rt")) {
-    // Round 152 F2: the new stretched reading of a clip a tape reader played
-    // takes the loop cycle of its switch, recorded at the switch
-    // (launchSwitchCycle), not the tape reader's (which keeps none). With a
-    // transport loop over song 0-4 s (256000 frames at 0.75), cl_2 launched
-    // for bar 2 of the first or the second cycle, and preserve pitch turned on
-    // so that S lands one quantum or 448 frames after its switch, the two
-    // play the same, a loop apart. A pin of that result only: the converter
-    // reads from S, after the anchor, so the cycle is not heard here, and
-    // at one quantum the switch may land in the adoption's own slice and
-    // not reach the carry's tape branch at all. The carried cycle itself is
-    // checked at plan level (test_clip_player_rate_trajectory.cpp).
-    // The renderer settles before each edit: S follows the frontier the
-    // edit finds, and one still catching up (the machine loaded) moved S of
-    // one cycle by a rate quantum and failed the comparison (Linux CI).
-    // One quantum after anticipative, 448 frames in the callback (each in
-    // both with SUPPLE_TESTS_FULL=1).
+    // The new stretched reading of a clip a tape reader played takes the loop
+    // cycle of its switch, recorded at the switch (launchSwitchCycle), not
+    // the tape reader's (which keeps none). With a transport loop over song
+    // 0-4 s (256000 frames at 0.75), cl_2 launched for bar 2 of the first or
+    // the second cycle, and preserve pitch turned on so that S lands one
+    // quantum or 448 frames after its switch, the two play the same, a loop
+    // apart. A pin of that result only: the converter reads from S, after the
+    // anchor, so the cycle is not heard here, and at one quantum the switch
+    // may land in the adoption's own slice and not reach the carry's tape
+    // branch at all. The carried cycle itself is checked at plan level
+    // (test_clip_player_rate_trajectory.cpp). The renderer settles before
+    // each edit: S follows the frontier the edit finds, and one still
+    // catching up (the machine loaded) moved S of one cycle by a rate quantum
+    // and failed the comparison (Linux CI). One quantum after anticipative,
+    // 448 frames in the callback (each in both with SUPPLE_TESTS_FULL=1).
     for (const std::int64_t after : {115, 500})
         for (const EngineOptions& options : {kInCallback, kAnticipative}) {
             if (!fullSet() && options.anticipative != (after == 115)) continue;
@@ -206,13 +205,13 @@ TEST_CASE("turning preserve pitch on just after a launch in a later loop cycle" 
 
 TEST_CASE("a launch not yet begun when the rate changes, after a seek and without" *
           doctest::description("rt")) {
-    // Review round 160: a seek (to 3 s: the device 144000 frames ahead of
-    // the stream, the capture holding the eight cycles run stopped before
-    // play) does not change where a queued launch lands across a rate
-    // change. cl_2 is queued for the next bar (running frame 128000 without
-    // the seek, 64000 with it); each change reaches the executors about
-    // `lag` frames after the edit, here 2500 frames before the bar.
-    // - In the anticipative executor the launch's warm-up is under way
+    // A seek (to 3 s: the device 144000 frames ahead of the stream, the
+    // capture holding the eight cycles run stopped before play) does not
+    // change where a queued launch lands across a rate change. cl_2 is queued
+    // for the next bar (running frame 128000 without the seek, 64000 with
+    // it); each change reaches the executors about `lag` frames after the
+    // edit, here 2500 frames before the bar. - In the anticipative executor
+    // the launch's warm-up is under way
     //   then (applied): it keeps its bar and frame, either change.
     // - In the callback it is not yet applied. A scalar edit (0.75 to 0.8)
     //   voids it and service places it again on the new trajectory: the
@@ -266,8 +265,7 @@ TEST_CASE("a launch not yet begun when the rate changes, after a seek and withou
                 const std::int64_t lands = log[0].runningFrame;
                 INFO("lands at " << lands << ", beat " << log[0].anchorBeat);
                 // cl_2 plays, not tr_2's items: its ramp stays under 0.05
-                // there (tr_1 muted), the items' is past 0.09 (review round
-                // 161 S1).
+                // there (tr_1 muted), the items' is past 0.09.
                 CHECK(loudest(run, lands + 3000, lands + 30000) > 0.01);
                 CHECK(loudest(run, lands + 3000, lands + 30000) < 0.05);
                 if (options.anticipative) {
@@ -283,8 +281,7 @@ TEST_CASE("a launch not yet begun when the rate changes, after a seek and withou
                 } else {
                     CHECK(log[0].anchorBeat == beat + 4);  // voided: a bar later
                     // The first frame the envelope's trajectory reaches that
-                    // bar from (review round 161 S2): bar 3 from 0, bar 4
-                    // from the seek.
+                    // bar from: bar 3 from 0, bar 4 from the seek.
                     CHECK(lands == (seek > 0 ? 183881 : 251020));
                 }
             }

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // A launch applied ahead of the listener and not heard before a stop or a
-// locate is taken back and placed again (ADR-0097, dated 2026-11-26): the
-// anticipative executor, which applies launches in the frames it renders
-// ahead, and the in-callback one, which applies a launch's early half
-// (prelaunch, prewarm) before its switch, then sound as the in-callback
-// executor does when nothing was applied, and the log lists only what was
-// heard (the frames handed to the device callback).
+// locate is taken back and placed again (ADR-0097): the anticipative
+// executor, which applies launches in the frames it renders ahead, and the
+// in-callback one, which applies a launch's early half (prelaunch, prewarm)
+// before its switch, then sound as the in-callback executor does when nothing
+// was applied, and the log lists only what was heard (the frames handed to
+// the device callback).
 #include <supple/test/result.h>
 #include "launch_unheard_support.h"
 
@@ -15,7 +15,7 @@ using namespace supple::engine;
 using namespace clip_player_test;
 using namespace launch_unheard_test;
 
-TEST_CASE("the frame where hearing ended is not heard; the one before it is (F6 boundary)" *
+TEST_CASE("the frame where hearing ended is not heard; the one before it is" *
           doctest::description("rt")) {
     // Hearing ends at stream 96000 (block 32, stopped after 3000 cycles).
     // At 120 BPM cl_1's bar-2 switch is at 96000, the frame where hearing
@@ -50,7 +50,7 @@ TEST_CASE("the frame where hearing ended is not heard; the one before it is (F6 
     }
 }
 
-TEST_CASE("two unheard switches on one channel go back to its state before both (F6)" *
+TEST_CASE("two unheard switches on one channel go back to its state before both" *
           doctest::description("rt")) {
     // cl_1 on the next 32nd note (3000 frames at 120 BPM), and once the
     // renderer has applied it, cl_2 on the next one after its horizon: both
@@ -75,7 +75,7 @@ TEST_CASE("two unheard switches on one channel go back to its state before both 
     CHECK(second >= 1);  // cl_2 placed again
 }
 
-TEST_CASE("a stop, a return and a scene launched unheard are taken back too (F6)" *
+TEST_CASE("a stop, a return and a scene launched unheard are taken back too" *
           doctest::description("rt")) {
     // cl_1 plays from bar 2 (heard). Then on bar 3 (192000): a stop of the
     // track, a return to the arrangement, or scene sc_2 (cl_2 on tr_1), the
@@ -102,7 +102,7 @@ TEST_CASE("a stop, a return and a scene launched unheard are taken back too (F6)
     }
 }
 
-TEST_CASE("a capture across a stop holds no unheard launch; it is logged once later (F6)" *
+TEST_CASE("a capture across a stop holds no unheard launch; it is logged once later" *
           doctest::description("rt")) {
     // A capture runs when the transport stops 160 frames before cl_1's
     // switch on bar 2, which the renderer had applied: the capture (ended by
@@ -167,7 +167,7 @@ TEST_CASE("a capture across a stop holds no unheard launch; it is logged once la
     }
 }
 
-TEST_CASE("a dropped ack for an unheard launch is not a launch unlogged (F6)" *
+TEST_CASE("a dropped ack for an unheard launch is not a launch unlogged" *
           doctest::description("rt")) {
     // The renderer's acks dropped (a full ring): stopped before the switch,
     // the dropped ack was for a launch never heard, which is taken back and
@@ -189,8 +189,8 @@ TEST_CASE("a dropped ack for an unheard launch is not a launch unlogged (F6)" *
 }
 
 TEST_CASE(
-    "two launches closer than the channel's lead, stopped between their switches: the heard "
-    "one plays on (round 201 F1)" *
+    "two launches closer than the channel's lead, stopped between their switches: the "
+    "heard one plays on" *
     doctest::description("rt")) {
     // cl_2's take has 40 latent gains: tr_1's lead is 2560 frames, at 300
     // BPM more than a 1/16. A (cl_1 on a 1/32) has its early half applied,
@@ -282,10 +282,8 @@ TEST_CASE(
     }
 }
 
-TEST_CASE(
-    "an unheard launch is placed again after more than eight epochs between services (round "
-    "201 F2)" *
-    doctest::description("rt")) {
+TEST_CASE("an unheard launch is placed again after more than eight epochs between services" *
+          doctest::description("rt")) {
     // The renderer applies cl_1 (bar 2) ahead; the stop after 2990 cycles
     // leaves it unheard. Then 9 seeks, 2 cycles, 8 seeks and 2 cycles
     // before any service: the stopped epoch's end must still be known. Both
@@ -348,8 +346,8 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "a capture read before the stopped epoch is judged, on a shifted channel, is not as heard "
-    "(round 201, launch_unsettled)" *
+    "a capture read before the stopped epoch is judged, on a shifted channel, is not as "
+    "heard (launch_unsettled)" *
     doctest::description("rt")) {
     // tr_2's latent FX shifts tr_1 by 64 frames. cl_1 on bar 2 (key 96064);
     // paused after 3001 cycles (heard to 96032): unheard. Read at once, before
@@ -388,8 +386,8 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "a renderer that leaves an epoch before the callback waits for its verdict: logged once, "
-    "the capture not as heard (round 201 F2)" *
+    "a renderer that leaves an epoch before the callback waits for its verdict: logged "
+    "once, the capture not as heard" *
     doctest::description("rt")) {
     // The renderer applies cl_1 (bar 2) ahead; the transport is located
     // after 2990 cycles (unheard) or 3010 (heard). With the test hook the
@@ -449,15 +447,15 @@ TEST_CASE(
     }
 }
 
-TEST_CASE("a heard launch stays heard however many epochs pass, playing or stopped (round 203 F1)" *
+TEST_CASE("a heard launch stays heard however many epochs pass, playing or stopped" *
           doctest::description("rt")) {
     // cl_1 heard on bar 2 (played past it), then:
-    //  - 70 seeks, each with 2 cycles and a service (H2): the log keeps cl_1,
+    //  - 70 seeks, each with 2 cycles and a service: the log keeps cl_1,
     //    launch.state and the node agree after every seek, and a capture
     //    started after them lists cl_1 and is as heard;
     //  - 65 seeks of one cycle each before a service (H; epoch 0's ring
     //    entry reused before any service read it): as 62;
-    //  - paused, 70 seeks while stopped with a service each, then play (H3):
+    //  - paused, 70 seeks while stopped with a service each, then play:
     //    as 10.
     // Both executors.
     Project p;
@@ -478,7 +476,7 @@ TEST_CASE("a heard launch stays heard however many epochs pass, playing or stopp
     for (const bool ahead : {false, true}) {
         INFO(std::string(ahead ? "anticipative" : "in-callback"));
         const EngineOptions o = ahead ? EngineOptions{.workers = 0} : kInCallback;
-        {  // H2
+        {
             Manual e(s, p.app->projectDir(), o, 32, 48000 * 6);
             heardThen(e);
             for (int i = 1; i <= 70; ++i) {
@@ -499,7 +497,8 @@ TEST_CASE("a heard launch stays heard however many epochs pass, playing or stopp
             CHECK(capture->facts == CaptureFacts{});
             e.engine.stop();
         }
-        // H, H3: the many runs against their controls, from the last seek or play.
+        // H: the many runs against their controls, from the last seek or
+        // play.
         const auto seeksThen = [&](int seeks, bool stopped) {
             Manual e(s, p.app->projectDir(), withoutDeviceFades(o), 32, 48000 * 8);
             heardThen(e);
@@ -540,9 +539,8 @@ TEST_CASE("a heard launch stays heard however many epochs pass, playing or stopp
     }
 }
 
-TEST_CASE(
-    "a capture over the frames a late renderer leave rendered is not as heard (round 203 F2)" *
-    doctest::description("rt")) {
+TEST_CASE("a capture over the frames a late renderer leave rendered is not as heard" *
+          doctest::description("rt")) {
     // As the late-leave test: cl_1 applied ahead and unheard (2990 cycles),
     // the renderer's leave late at a seek to 2.5 s. A capture armed just
     // before the seek (pending across it) or turned on just after starts in
@@ -580,7 +578,7 @@ TEST_CASE(
     }
 }
 
-TEST_CASE("a long play without a stop never runs out of launch slots (round 205 F1)" *
+TEST_CASE("a long play without a stop never runs out of launch slots" *
           doctest::description("rt")) {
     // cl_1 and cl_2 launched on tr_1 in turn on sixteenths, played past each
     // placed switch and serviced after each, 300 times in one play: a heard
@@ -623,7 +621,7 @@ TEST_CASE("a long play without a stop never runs out of launch slots (round 205 
     }
 }
 
-TEST_CASE("a launch made after many unserviced seeks keeps a heard launch (round 205 F2)" *
+TEST_CASE("a launch made after many unserviced seeks keeps a heard launch" *
           doctest::description("rt")) {
     // cl_1 heard on bar 2, no service from there (its ack unread), then 70
     // seeks of one cycle each (epoch 0's ring entry reused), then cl_2
@@ -672,7 +670,7 @@ TEST_CASE("a launch made after many unserviced seeks keeps a heard launch (round
         }
 }
 
-TEST_CASE("a seek while a late renderer leave is pending moves the late span on (round 205 F3)" *
+TEST_CASE("a seek while a late renderer leave is pending moves the late span on" *
           doctest::description("rt")) {
     // cl_1 applied ahead and unheard (2990 cycles); the renderer's leave
     // late at a seek to 2.5 s, then a second seek to 3 s while it is still
@@ -717,18 +715,16 @@ TEST_CASE("a seek while a late renderer leave is pending moves the late span on 
     }
 }
 
-TEST_CASE(
-    "a launch taken back that a newer launch on its track replaced is not placed again "
-    "(round 207 F1)" *
-    doctest::description("rt")) {
+TEST_CASE("a launch taken back that a newer launch on its track replaced is not placed again" *
+          doctest::description("rt")) {
     // Launches on tr_1, each run one cycle (applied ahead by the renderer,
-    // not heard) and followed by a seek, with no service between; then a
-    // last launch and services. As the in-callback executor, which never ran
+    // not heard) and followed by a seek, with no service between; then a last
+    // launch and services. As the in-callback executor, which never ran
     // ahead, would hold it: the newest launch plays, alone, logged once in
     // the epochs after the first seek; nothing replaced plays first or
     // restarts, every taken-back launch settles in one service, and no slot
-    // stays held. Sequences: cl_1 then cl_2 on Bar (review PROBE207 O); cl_1,
-    // cl_2, cl_1 (R2); both executors.
+    // stays held. Sequences: cl_1 then cl_2 on Bar; cl_1, cl_2, cl_1; both
+    // executors.
     Project p;
     twoAudioClips(p);
     const model::Session s = p.app->head();
@@ -765,8 +761,8 @@ TEST_CASE(
                 const LaunchRequest r = request("tr_1", c.last);
                 REQUIRE(e.engine.launch(std::span(&r, 1), c.quantize));
             }
-            // Before any service, launch.state lists the newest launch on tr_1
-            // only: one it replaced is not (round 209 F2).
+            // Before any service, launch.state lists the newest launch on
+            // tr_1 only: one it replaced is not.
             for (const auto& waiting : e.engine.launchesPending())
                 if (waiting.request.track == id("tr_1"))
                     CHECK(waiting.request.clip.str() == newest);
@@ -783,14 +779,12 @@ TEST_CASE(
         }
 }
 
-TEST_CASE(
-    "launches each followed by a seek, with or without a service, hold few slots "
-    "(round 207 F1)" *
-    doctest::description("rt")) {
-    // A launch, one or three cycles, a seek (or a pause and play), 300 times
-    // (review PROBE207 R): with a service after each, after every tenth, or
-    // never, no launch is refused, the slots held stay few, and once serviced
-    // the newest launch plays with no slot held. Both executors.
+TEST_CASE("launches each followed by a seek, with or without a service, hold few slots" *
+          doctest::description("rt")) {
+    // A launch, one or three cycles, a seek (or a pause and play), 300 times:
+    // with a service after each, after every tenth, or never, no launch is
+    // refused, the slots held stay few, and once serviced the newest launch
+    // plays with no slot held. Both executors.
     Project p;
     twoAudioClips(p);
     const model::Session s = p.app->head();
@@ -844,20 +838,18 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "a launch while stopped that starts the transport sounds from the play start in every order "
-    "of a late renderer leave and the service (round 209)" *
+    "a launch while stopped that starts the transport sounds from the play start in every"
+    " order of a late renderer leave and the service" *
     doctest::description("rt")) {
-    // The journey's shape (launch.scene while stopped answers started at
-    // beat 0): playing, a launch heard, stop, seek to 0, capture on, cl_1
-    // launched while stopped, play. The renderer's leave of the epoch it
-    // played is held late (the callback's end unknown: a relocation before
-    // the callback's next cycle) or not; the main thread's service runs
-    // before the launch, between it and play, after play, or not at all.
-    // Every order: cl_1 is logged once, at the play start (its running frame
-    // where it was placed, anchor beat 0), the capture is as heard, nothing
-    // was missed. (Before round 209 the renderer rendered the play start
-    // with its leave pending, passed the launch undecided, missed it, and
-    // service placed it a bar later.)
+    // The journey's shape (launch.scene while stopped answers started at beat
+    // 0): playing, a launch heard, stop, seek to 0, capture on, cl_1 launched
+    // while stopped, play. The renderer's leave of the epoch it played is
+    // held late (the callback's end unknown: a relocation before the
+    // callback's next cycle) or not; the main thread's service runs before
+    // the launch, between it and play, after play, or not at all. Every
+    // order: cl_1 is logged once, at the play start (its running frame where
+    // it was placed, anchor beat 0), the capture is as heard, nothing was
+    // missed.
     Project p;
     twoAudioClips(p);
     const model::Session s = p.app->head();
@@ -926,15 +918,14 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "in-callback, a launch and a capture made inside the cycle that takes a stopped seek begin "
-    "where the seek goes (round 216 F-C1)" *
+    "in-callback, a launch and a capture made inside the cycle that takes a stopped seek "
+    "begin where the seek goes" *
     doctest::description("rt")) {
     // Played to 2 s, paused, a seek to 5 s; the callback's next cycle takes
     // the seek, and inside it (the hook, after the take) a capture is
     // switched on and cl_1 launched while stopped. Both begin at 5 s, and
-    // cl_1 plays from the play start. (The callback published the epoch at
-    // the cycle's start but its position only at the end, so they took
-    // 2 s: the reviewer's journey variant J, 7 of 240 in-callback.)
+    // cl_1 plays from the play start: the callback publishes its position
+    // with the epoch, not at the end of the cycle.
     Project p;
     twoAudioClips(p);
     const model::Session s = p.app->head();
@@ -995,8 +986,8 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "a capture begun while playing inside a switch's crossfade replays the crossfade from what "
-    "was going out (fault B)" *
+    "a capture begun while playing inside a switch's crossfade replays the crossfade from"
+    " what was going out" *
     doctest::description("rt")) {
     // In-callback (the anticipative executor places a capture at a later
     // service, past a 5 ms crossfade): cl_1 on bar 2, cl_2 on bar 3
@@ -1047,8 +1038,8 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "under the loop, a capture lists what a switch fades from only inside that switch's own "
-    "crossfade, not at its song position a pass later (round 220 F1)" *
+    "under the loop, a capture lists what a switch fades from only inside that switch's "
+    "own crossfade, not at its song position a pass later" *
     doctest::description("rt")) {
     // In-callback (as above), the loop over bars 2-3 (96000-288000): cl_1
     // on bar 2, cl_2 on song 192000, the capture switched on 96 frames past
@@ -1110,14 +1101,11 @@ TEST_CASE(
     }
 }
 
-TEST_CASE(
-    "a launch on a live track is not listed queued once it plays, anticipative (round 215 F-A1)" *
-    doctest::description("rt")) {
+TEST_CASE("a launch on a live track is not listed queued once it plays, anticipative" *
+          doctest::description("rt")) {
     // The callback switches a launch on a live track alone; the renderer,
-    // with no target of it, marks it done at its next pass. launch.state
-    // read after every cycle never says tr_1 plays a clip and has it
-    // queued (the rule round 214 removed listed such a launch queued until
-    // the renderer's pass: PROBE215 Q, 600 of 2400 polls).
+    // with no target of it, marks it done at its next pass. launch.state read
+    // after every cycle never says tr_1 plays a clip and has it queued.
     Project p;
     const model::Session s = liveTrack(p);
     Manual e(s, p.app->projectDir(), EngineOptions{.workers = 0}, 32, 48000 * 12);
@@ -1148,15 +1136,14 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "a launch on a live track made while the renderer's leave is pending is not counted as passed, "
-    "and the capture stays as heard (round 215 F-A2)" *
+    "a launch on a live track made while the renderer's leave is pending is not counted "
+    "as passed, and the capture stays as heard" *
     doctest::description("rt")) {
-    // PROBE215 Z's shape: tr_1 live; a seek while playing with the
-    // renderer's leave held late (the hook), a capture on and cl_1 launched
-    // meanwhile. The renderer, with no target of the launch, passes it in
-    // its pending branch; that lacks nothing (the callback switches it), so
-    // it is not counted (round 214 scan: the renderer's own targets only)
-    // and the capture is not marked.
+    // tr_1 live; a seek while playing with the renderer's leave held late
+    // (the hook), a capture on and cl_1 launched meanwhile. The renderer,
+    // with no target of the launch, passes it in its pending branch; that
+    // lacks nothing (the callback switches it), so it is not counted and the
+    // capture is not marked.
     Project p;
     const model::Session s = liveTrack(p);
     for (const bool unquantized : {true, false}) {
@@ -1195,8 +1182,8 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "a launch or capture made at a play start before the first cycle begins where the transport "
-    "is, after a seek while stopped, in both executors (fault E)" *
+    "a launch or capture made at a play start before the first cycle begins where the "
+    "transport is, after a seek while stopped, in both executors" *
     doctest::description("rt")) {
     // Played to 2 s, paused, a seek to 5 s that each executor has taken
     // while stopped (the callback's cycles ran), then play and, before the
@@ -1262,8 +1249,8 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "a newest launch an edit makes unplayable cancels only itself: a replaced launch that was "
-    "heard plays on, an unheard one stays dropped (round 209 F1)" *
+    "a newest launch an edit makes unplayable cancels only itself: a replaced launch that"
+    " was heard plays on, an unheard one stays dropped" *
     doctest::description("rt")) {
     // tr_1 cl_1 launched with the renderer settled, run 1 or 6 cycles (heard
     // or not, by executor: the renderer applies it ahead) or past its switch
@@ -1347,8 +1334,8 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "a launch frees the launches still waiting on its track, and launch.state lists only it, "
-    "with the renderer's leave held late too (round 209 F2)" *
+    "a launch frees the launches still waiting on its track, and launch.state lists only "
+    "it, with the renderer's leave held late too" *
     doctest::description("rt")) {
     // cl_1 then cl_2 on Bar on tr_1 with no cycle between: one slot held
     // (cl_2 takes cl_1's waiting slot), only cl_2 listed and played. Then,
@@ -1428,8 +1415,8 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "anticipative, with a live track, a capture switched on just after a seek while playing "
-    "begins at its song position (F5)" *
+    "anticipative, with a live track, a capture switched on just after a seek while "
+    "playing begins at its song position" *
     doctest::description("rt")) {
     // tr_1 live (liveTrack): the callback renders it and publishes the heard
     // clock, whose count is the epoch's start plus its stream frame. The
@@ -1465,8 +1452,8 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "anticipative, a renderer holding for its leave counts as rendered only until the callback "
-    "enters an epoch after it held (round 219 F3)" *
+    "anticipative, a renderer holding for its leave counts as rendered only until the "
+    "callback enters an epoch after it held" *
     doctest::description("rt")) {
     // Playing with a launch heard, the renderer's leave held late (the test
     // hook: as a timed-out wait leaves it), pause, a seek off the bar, an
@@ -1532,8 +1519,8 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "a launch waiting at a seek inside the lookahead before its boundary lands on that boundary, "
-    "on both executors, with the renderer refilled before any service (round 227)" *
+    "a launch waiting at a seek inside the lookahead before its boundary lands on that "
+    "boundary, on both executors, with the renderer refilled before any service" *
     doctest::description("rt")) {
     // cl_2 on Bar, its boundary B ahead; played to within the render-ahead
     // span before B (applied ahead by the renderer) or to just outside it
@@ -1624,7 +1611,7 @@ TEST_CASE(
     }
 }
 
-TEST_CASE("a renderer holding for a launch placed again lets go when its reason goes (round 227)" *
+TEST_CASE("a renderer holding for a launch placed again lets go when its reason goes" *
           doctest::description("rt")) {
     // Held before B (applied ahead, a seek inside the span, no service):
     // a newer launch on the track (the slot replaced), an edit removing its

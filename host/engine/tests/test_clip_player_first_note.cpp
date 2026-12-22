@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A launched MIDI clip's notes in time (ADR-0097, engine.md §1.4.2): its first
-// note at its anchor and every event once at its rounded sample, at any tempo,
-// playrate and block size, live and in the replay. Its own entry so
-// test_clip_player fits a native CI runner (round 227).
+// A launched MIDI clip's notes in time (ADR-0097, engine.md §1.4.2): its
+// first note at its anchor and every event once at its rounded sample, at any
+// tempo, playrate and block size, live and in the replay. Its own entry so
+// test_clip_player fits a native CI runner.
 #include <doctest/doctest.h>
 #include <supple/audio/audio_file.h>
 #include <supple/engine/app.h>
@@ -27,14 +27,14 @@ using namespace supple::engine;
 namespace fs = std::filesystem;
 using namespace clip_player_test;
 
-// Review round 195 F1: a quantized launch's anchor is its boundary rounded
-// to the nearest sample. Where that rounds up (113 BPM: bar 2 at 101946.9,
-// anchor 101947) the clip's note at tick 0 lies just before the block's
-// first frame in beats, and the event search once started there (with a
-// 1e-6 beat slack, far under half a sample): the note was dropped and the
-// clip came in a bar late. Each note sounds once, at its rounded sample,
-// on the track and in a take chain, at any tempo and playrate, in both
-// executors and in the replay of their log at any block size.
+// A quantized launch's anchor is its boundary rounded to the nearest sample.
+// Where that rounds up (113 BPM: bar 2 at 101946.9, anchor 101947) the clip's
+// note at tick 0 lies just before the block's first frame in beats, and the
+// event search once started there (with a 1e-6 beat slack, far under half a
+// sample): the note was dropped and the clip came in a bar late. Each note
+// sounds once, at its rounded sample, on the track and in a take chain, at
+// any tempo and playrate, in both executors and in the replay of their log at
+// any block size.
 TEST_CASE("a launched MIDI clip's first note sounds at its anchor at any tempo and playrate" *
           doctest::description("rt")) {
     // The sine starts each note at phase 0 (a zero frame, then sound): an
@@ -146,13 +146,13 @@ TEST_CASE("a launched MIDI clip's first note sounds at its anchor at any tempo a
     }
 }
 
-// Review round 197: the fault was wider than the first note. Any event in
-// the half sample before a block edge was dropped (about half of all events
-// at block 1, where every sample is an edge; a few in each pass at 512).
-// A dense line, a note on every half beat with a rest after it, replayed
-// at blocks 1, 37 and 512: every note sounds once at its rounded sample
-// (a dropped note-on loses its onset, a dropped note-off fills the rest so
-// the next onset is lost too), and the three renders are identical.
+// The fault was wider than the first note. Any event in the half sample
+// before a block edge was dropped (about half of all events at block 1, where
+// every sample is an edge; a few in each pass at 512). A dense line, a note
+// on every half beat with a rest after it, replayed at blocks 1, 37 and 512:
+// every note sounds once at its rounded sample (a dropped note-on loses its
+// onset, a dropped note-off fills the rest so the next onset is lost too),
+// and the three renders are identical.
 TEST_CASE("every event of a launched MIDI clip plays once at its rounded sample at any block size" *
           doctest::description("rt")) {
     const auto onsets = [](const std::vector<float>& out) {

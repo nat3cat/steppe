@@ -56,9 +56,9 @@ TEST_CASE("live launches play as the offline replay of their log, in both execut
 
 TEST_CASE("a replay from a play start past 0 places the launches as live, looped or not" *
           doctest::description("rt")) {
-    // Round 74 F1: the log's anchors are timeline samples, and the replay's
-    // plan counts from its start. Played from 2 s, with the loop at 1-3 s
-    // (the start after the loop's start) and without it.
+    // The log's anchors are timeline samples, and the replay's plan counts
+    // from its start. Played from 2 s, with the loop at 1-3 s (the start
+    // after the loop's start) and without it.
     Project p;
     twoTracks(p);
     const model::Session s = p.app->head();
@@ -214,7 +214,7 @@ TEST_CASE("live launches of clips with take chains play as the offline replay" *
             }
 }
 
-TEST_CASE("a seek before a heard loop clip's anchor plays it by its phase, in both executors (F6)" *
+TEST_CASE("a seek before a heard loop clip's anchor plays it by its phase, in both executors" *
           doctest::description("rt")) {
     // cl_1, a 36000-frame ramp looping, launched on bar 2 (96000) and heard;
     // then a seek to 0.5 s (song 24000), before its anchor. A loop clip

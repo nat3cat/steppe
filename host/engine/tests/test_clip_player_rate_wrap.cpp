@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // A switch on a clip's period wrap: the clip going out reads on in its pass,
-// live and committed, at rate 1 and under a master playrate (ADR-0097, note
-// 2026-11-22, review round 113). Split from test_clip_player_rate.cpp so no
-// ctest entry runs much past a minute (CI 45118821222 timed the file out at
-// 600 s on Linux).
+// live and committed, at rate 1 and under a master playrate (ADR-0097). Split
+// from test_clip_player_rate.cpp so no ctest entry runs much past a minute
+// (CI 45118821222 timed the file out at 600 s on Linux).
 #include "clip_player_support.h"
 
 using namespace supple;
@@ -13,18 +12,17 @@ using namespace clip_player_test;
 
 TEST_CASE("a switch on a period wrap: the clip going out reads on in its pass, live and committed" *
           doctest::description("rt")) {
-    // Review round 113: tr_1's cl_1 (0.25 s of the ramp, laid one item per
-    // period) launched on bar 2 wraps every 12000 song samples, so tr_1's
-    // return to its audio arrangement on bar 3 (song 192000) lands on a
-    // wrap. Going out, the clip reads on in the pass it was in through the
-    // fade-out (240 song samples), as its committed piece does, rather than
-    // jumping to the period's start mid-fade (which differed by 0.011). At
-    // rate 1, under 0.75 and under the envelope, blocks 128 and 512, both
-    // executors (pairwise; each combination with SUPPLE_TESTS_FULL=1): live
-    // equals the replay of its log, and the commit meets the standard to the
-    // capture's last sample (at rate 1 exactly at the edge; under a rate
-    // within the kernel's reach of it, bounded), except under a rate just
-    // before the return (below).
+    // tr_1's cl_1 (0.25 s of the ramp, laid one item per period) launched on
+    // bar 2 wraps every 12000 song samples, so tr_1's return to its audio
+    // arrangement on bar 3 (song 192000) lands on a wrap. Going out, the clip
+    // reads on in the pass it was in through the fade-out (240 song samples),
+    // as its committed piece does, rather than jumping to the period's start
+    // mid-fade (which differed by 0.011). At rate 1, under 0.75 and under the
+    // envelope, blocks 128 and 512, both executors (pairwise; each
+    // combination with SUPPLE_TESTS_FULL=1): live equals the replay of its
+    // log, and the commit meets the standard to the capture's last sample (at
+    // rate 1 exactly at the edge; under a rate within the kernel's reach of
+    // it, bounded), except under a rate just before the return (below).
     for (const auto& [rated, block, options] :
          pairwise({0, 1, 2}, {128u, 512u}, kInCallback, kAnticipative)) {
         INFO("rate " << (rated == 0   ? "1"

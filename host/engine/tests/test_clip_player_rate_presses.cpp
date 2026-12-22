@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Presses during an audio launch's warm-up under a pitch-keeping master
-// playrate (S3 step D): each lands after the warm-up's switch and plays as
-// the offline replay. Split from test_clip_player_rate_stretch.cpp, which
-// ran 573 s under ThreadSanitizer at -j 2 with them.
+// playrate: each lands after the warm-up's switch and plays as the offline
+// replay. Split from test_clip_player_rate_stretch.cpp, which ran 573 s under
+// ThreadSanitizer at -j 2 with them.
 #include "clip_player_support.h"
 
 using namespace supple;
@@ -12,14 +12,14 @@ using namespace clip_player_test;
 
 TEST_CASE("a press during an audio launch's warm-up lands after its switch, and wins" *
           doctest::description("rt")) {
-    // Round 139 S1: cl_2 (audio) is applied from 3456 frames before bar 2.
-    // A stop, a return or a MIDI clip pressed inside that warm-up would land
-    // before its switch (unquantized) or on the same frame (on Bar), and the
-    // earlier audio launch would then play over the later press. Each lands
-    // after the switch instead (unquantized a frame after at least, on Bar
-    // on bar 3), and the track ends on it; live is the replay. Each press
-    // both ways, the executor alternating so each press and each way meets
-    // both (every combination with SUPPLE_TESTS_FULL=1).
+    // cl_2 (audio) is applied from 3456 frames before bar 2. A stop, a return
+    // or a MIDI clip pressed inside that warm-up would land before its switch
+    // (unquantized) or on the same frame (on Bar), and the earlier audio
+    // launch would then play over the later press. Each lands after the
+    // switch instead (unquantized a frame after at least, on Bar on bar 3),
+    // and the track ends on it; live is the replay. Each press both ways, the
+    // executor alternating so each press and each way meets both (every
+    // combination with SUPPLE_TESTS_FULL=1).
     Project p;
     twoTracks(p);
     p.run("scene.add", "{}");  // sc_2
@@ -72,14 +72,14 @@ TEST_CASE("a press during an audio launch's warm-up lands after its switch, and 
 
 TEST_CASE("a launch made during another's warm-up lands after it, and plays as the replay" *
           doctest::description("rt")) {
-    // S3 step D: from launchWarm before its switch a launch is applied (its
-    // converter warming on reader 2), so a later launch on the track does
-    // not replace it. Reader 2 warms one launch at a time: a launch made
-    // inside that warm-up is placed no earlier than launchWarm after the
-    // first's switch, so the first still comes in warm. Unquantized it would
-    // otherwise land within it (about 127000 + 128 + 3456). Then cl_2 again
-    // on bar 4. Live is the replay throughout. Each block once, the
-    // executors alternating (each pair with SUPPLE_TESTS_FULL=1).
+    // From launchWarm before its switch a launch is applied (its converter
+    // warming on reader 2), so a later launch on the track does not replace
+    // it. Reader 2 warms one launch at a time: a launch made inside that
+    // warm-up is placed no earlier than launchWarm after the first's switch,
+    // so the first still comes in warm. Unquantized it would otherwise land
+    // within it (about 127000 + 128 + 3456). Then cl_2 again on bar 4. Live
+    // is the replay throughout. Each block once, the executors alternating
+    // (each pair with SUPPLE_TESTS_FULL=1).
     Project p;
     twoTracks(p);
     auto args = j(R"({"track": "tr_2", "scene": "sc_2"})");
@@ -91,7 +91,7 @@ TEST_CASE("a launch made during another's warm-up lands after it, and plays as t
     Replays replays;
     for (const std::uint32_t block : {32u, 128u, 512u})
         for (const EngineOptions& options : {kInCallback, kAnticipative}) {
-            // Blocks under a quantum (round 139) in the callback executor.
+            // Blocks under a quantum in the callback executor.
             if (block == 32 && options.anticipative) continue;
             if (!fullSet() && options.anticipative != (block == 128)) continue;
             INFO("block " << block << ", anticipative " << options.anticipative);

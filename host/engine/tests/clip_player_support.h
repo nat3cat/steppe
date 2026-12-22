@@ -298,10 +298,9 @@ inline void twoTracks(Project& p) {
     p.run("fx.patch.merge", R"({"fx": "fx_2", "patch": {"params": {"latency": "short"}}})");
 }
 
-// S3 step C: tr_1 holds three audio clips of ramps, no arrangement. cl_1
-// has fades: a 0.3 s period (14400 frames), a 0.1 s fade-in (4800) and a
-// 0.12 s fade-out (5760, from phase 8640); cl_2 and cl_3 none, cl_3 on the
-// beat.
+// tr_1 holds three audio clips of ramps, no arrangement. cl_1 has fades: a
+// 0.3 s period (14400 frames), a 0.1 s fade-in (4800) and a 0.12 s fade-out
+// (5760, from phase 8640); cl_2 and cl_3 none, cl_3 on the beat.
 inline void fadingClips(Project& p) {
     p.run("scene.add", R"({"name": "C"})");  // sc_3
     for (const char* scene : {"sc_1", "sc_2", "sc_3"}) {
@@ -388,8 +387,8 @@ inline void latentClip(Project& p) {
 inline double chained(std::int64_t k) { return double(rampAt(k)) * std::pow(10.0, -6.0 / 20.0); }
 // --- Under a master playrate (test_clip_player_rate*.cpp) ---
 
-// The master playrate the S3 tests play under, the pitch not kept: a
-// constant 0.75, or an envelope from 1 down to 0.6 over two bars.
+// The master playrate these tests play under, the pitch not kept: a constant
+// 0.75, or an envelope from 1 down to 0.6 over two bars.
 inline void underRate(Project& p, bool envelope) {
     p.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": false})");
     if (envelope)
@@ -448,9 +447,9 @@ struct AppLive {
           backend({.mode = DummyBackend::Mode::Manual, .captureFrames = frames}) {
         REQUIRE(p.app->startEngine(backend, {.sampleRate = 48000, .blockSize = block}, options));
     }
-    // An engine still running stops before its backend goes with this
-    // object, so a test cannot leave the app stopping it through a freed
-    // backend later (round 168 recheck 3).
+    // An engine still running stops before its backend goes with this object,
+    // so a test cannot leave the app stopping it through a freed backend
+    // later.
     ~AppLive() {
         if (p.app->engine()) p.app->stopEngine();
     }
@@ -586,7 +585,7 @@ inline CommitResidual commitResidual(const std::vector<float>& heard, std::uint3
     return r;
 }
 
-// A run's output across a playrate change (S3 step D4).
+// A run's output across a playrate change.
 struct ChangeRun {
     std::vector<float> heard;
     std::uint32_t latency = 0;

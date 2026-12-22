@@ -105,8 +105,8 @@ class GatedDevice {
 
     GatedDevice(std::size_t capacity, EngineOptions opts)
         : log_(capacity), engine(pool, media_, opts) {
-        // Every relocation has a cycle to wake it. A missed wake must not
-        // be rescued by the renderer's usual timeout (ADR-0107 F3).
+        // Every relocation has a cycle to wake it. A missed wake must not be
+        // rescued by the renderer's usual timeout (ADR-0107).
         EngineTestAccess::patientRelocate(engine, true);
     }
     // An early REQUIRE failure must also let the audio thread out of gate()
@@ -456,15 +456,14 @@ TEST_CASE("threaded device: a renderer that really falls behind plays silence, n
 // clears their voices and held notes, and what the executor owns on them
 // reset (resetOwned): every running plug-in on a non-live node for the
 // in-callback executor, every plug-in it owns for the renderer, which owns
-// exactly those (ADR-0107 F1). The live region has no start of its own and
+// exactly those (ADR-0107). The live region has no start of its own and
 // resets nothing at a play start.
 //
 // A pause is a new epoch, and the transport stops: every executor resets
-// every plug-in it owns, live ones included, once (round 217): the epoch
-// leave (Engine::leaveEpoch, or the live region's relocation in liveRender)
-// resets it, and the stop (Engine::transition) skips its own reset when
-// the same pass relocated. The renderer once reset twice, in relocate()
-// and again in its stop transition (ADR-0107 F2).
+// every plug-in it owns, live ones included, once: the epoch leave
+// (Engine::leaveEpoch, or the live region's relocation in liveRender) resets
+// it, and the stop (Engine::transition) skips its own reset when the same
+// pass relocated.
 TEST_CASE("threaded device: a play start resets each non-live plug-in once, a live one not at all" *
           doctest::description("rt")) {
     for (const EngineOptions& options : kBothExecutors) {

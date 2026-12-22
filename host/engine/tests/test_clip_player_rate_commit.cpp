@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A capture's commit under a master playrate (ADR-0097, S3 B and review
-// round 113): the positions and the equality to what played. Split from
-// test_clip_player_rate.cpp so no ctest entry runs much past a minute (CI
-// 45118821222 timed the file out at 600 s on Linux).
+// A capture's commit under a master playrate (ADR-0097): the positions and
+// the equality to what played. Split from test_clip_player_rate.cpp so no
+// ctest entry runs much past a minute (CI 45118821222 timed the file out at
+// 600 s on Linux).
 #include "clip_player_support.h"
 
 using namespace supple;
@@ -12,21 +12,21 @@ using namespace clip_player_test;
 
 TEST_CASE("a capture under a master playrate commits by the song positions heard" *
           doctest::description("rt")) {
-    // S3 B: the capture's running time is the song's, in samples. twoTracks'
-    // scene on bar 2, tr_1 back to the arrangement and tr_2 stopped on bar 3,
-    // cl_2 again on bar 4, under a constant 0.75 and under the envelope
-    // (tape): the performance holds the launches at song samples 96000,
-    // 192000 and 288000, and the committed arrangement, rendered offline at
-    // the same rate, is what played live to the rate-1 commit's standard:
-    // exact away from the switches' crossfades, through cl_2's period wraps
-    // (0.75 s of a 1 s ramp, one item per period, at song 132000 and
-    // 168000), and within 1e-6 through them, the float32 rounding of the
-    // switch gain (the live gain is a float, an item's fade a double). To
-    // the capture's last sample: within the kernel's reach of it, where the
-    // committed items end while the performance went on, the commit differs
-    // by up to the level cut there (a stated limit, bounded at its measure).
-    // Variant 1: the envelope. Blocks 128 and 512, both executors, pairwise
-    // (each combination with SUPPLE_TESTS_FULL=1).
+    // The capture's running time is the song's, in samples. twoTracks' scene
+    // on bar 2, tr_1 back to the arrangement and tr_2 stopped on bar 3, cl_2
+    // again on bar 4, under a constant 0.75 and under the envelope (tape):
+    // the performance holds the launches at song samples 96000, 192000 and
+    // 288000, and the committed arrangement, rendered offline at the same
+    // rate, is what played live to the rate-1 commit's standard: exact away
+    // from the switches' crossfades, through cl_2's period wraps (0.75 s of a
+    // 1 s ramp, one item per period, at song 132000 and 168000), and within
+    // 1e-6 through them, the float32 rounding of the switch gain (the live
+    // gain is a float, an item's fade a double). To the capture's last
+    // sample: within the kernel's reach of it, where the committed items end
+    // while the performance went on, the commit differs by up to the level
+    // cut there (a stated limit, bounded at its measure). Variant 1: the
+    // envelope. Blocks 128 and 512, both executors, pairwise (each
+    // combination with SUPPLE_TESTS_FULL=1).
     for (const auto& [envelope, block, options] :
          pairwise({false, true}, {128u, 512u}, kInCallback, kAnticipative)) {
         INFO("envelope " << envelope << ", block " << block << ", anticipative "

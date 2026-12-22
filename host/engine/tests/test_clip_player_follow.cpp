@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A launched clip following the project's key and chords live (ADR-0098
-// X4): as placement lays it, a note's pitch from its start, channel 10 as
-// written, live as the replay, and plan swaps mid-note. Its own ctest entry,
-// as the other test_clip_player files.
+// A launched clip following the project's key and chords live (ADR-0098): as
+// placement lays it, a note's pitch from its start, channel 10 as written,
+// live as the replay, and plan swaps mid-note. Its own ctest entry, as the
+// other test_clip_player files.
 #include <supple/model/follow.h>
 #include <supple/test/result.h>
 #include <algorithm>
@@ -19,7 +19,7 @@ using namespace supple;
 using namespace supple::engine;
 using namespace clip_player_test;
 
-// --- A launched clip follows live (ADR-0098 X4) -----------------------------
+// --- A launched clip follows live (ADR-0098) -----------------------------
 
 namespace {
 // Project context: C minor for bars 1-2, E minor from bar 3, with a chord a bar.
@@ -97,9 +97,9 @@ TEST_CASE("a launched clip follows the project's key and chords as placement lay
 }
 
 TEST_CASE("a following clip's note keeps the pitch of its start across a key change") {
-    // A whole note from bar 2 crosses nothing in the clip but plays into
-    // bar 3's E minor: it keeps C minor's pitch (C3) to its note-off, and
-    // nothing sounds after the stop.
+    // A whole note from bar 2 crosses nothing in the clip but plays into bar
+    // 3's E minor: it keeps C minor's pitch to its note-off, and nothing
+    // sounds after the stop.
     Project p;
     followingClip(p, "key", "voice bass; 1: D3:w", "1: key D minor ~:w");
     p.runArgs("context.write", contextText("1: key C minor ~:w\n2: ~:h key E minor ~:h\n3: ~:w"));
@@ -291,9 +291,9 @@ TEST_CASE(
 }
 
 TEST_CASE("launch.state says what a launched clip follows by, and nothing warns it unfollowed") {
-    // ADR-0098 X4a: launch.unfollowed went with live following; launch.state
-    // names the outcome the running plan uses for the clip a track plays, else
-    // the one it has queued, and leaves it out when there is neither.
+    // ADR-0098: launch.unfollowed went with live following; launch.state
+    // names the outcome the running plan uses for the clip a track plays,
+    // else the one it has queued, and leaves it out when there is neither.
     Project p;
     followingClip(p, "chords", "voice bass; 1: D3:q F3:q A3:q Bb3:q");
     DummyBackend backend({.mode = DummyBackend::Mode::Manual});
@@ -325,7 +325,7 @@ TEST_CASE("launch.state says what a launched clip follows by, and nothing warns 
     p.app->stopEngine();
 }
 
-// --- Timeline items follow at playback (ADR-0098 amended, X4c) -----------------
+// --- Timeline items follow at playback (ADR-0098) -----------------
 
 TEST_CASE("timeline equals launcher for the same clip, its context read pass for pass") {
     // cl_1 is a bar of content looped over its two-bar length, written in D
@@ -376,7 +376,7 @@ TEST_CASE("timeline equals launcher for the same clip, its context read pass for
 }
 
 TEST_CASE("a following item renders as take.bake writes it, then as written") {
-    // X4c: the compile maps a following take as model::soundingNotes does, and
+    // The compile maps a following take as model::soundingNotes does, and
     // take.bake writes those pitches. cl_1 (D minor, {Dm} then {Gm}) laid
     // looped over bars 2 to 4 follows C minor, then E minor: its passes sound
     // differently, so the bake unrolls it. The render before the bake and the
@@ -571,7 +571,7 @@ TEST_CASE("launching a clip the follow budget holds back warns launch.follow_bud
     p.app->stopEngine();
 }
 
-// --- Chords across a plan swap (review round 86 H1) --------------------------
+// --- Chords across a plan swap --------------------------
 
 namespace {
 // The project's context before a swap: C minor, a chord a bar.
@@ -664,8 +664,8 @@ TEST_CASE("a launched clip's chord ends at its note-offs across any plan swap" *
 
 TEST_CASE("a following item's chord ends at its note-offs across any plan swap" *
           doctest::description("rt")) {
-    // The same for a laid take that follows (X4c): its chord, mapped at
-    // compile, is carried by written pitch.
+    // The same for a laid take that follows: its chord, mapped at compile, is
+    // carried by written pitch.
     for (const model::ClipFollow follow : {model::ClipFollow::Key, model::ClipFollow::Chords})
         for (const SwapBy by : {SwapBy::ContextEdit, SwapBy::TrackSet, SwapBy::TableChange})
             for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
@@ -696,8 +696,7 @@ TEST_CASE("one written pitch on two channels, or overlapping, is carried note by
     // channel (beats 4-6 and 5-7, origins apart by their start) both play on
     // past the swap; the sine ends every voice of a key at a note-off (the
     // carry of each to its own source is checked on the plan, above). The
-    // two-channel case passes without H1 too, the channel parting the notes;
-    // it guards the address's written key.
+    // channel alone parts the notes of the two-channel case.
     for (const char* follow : {"none", "chords"})
         for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
             CAPTURE(follow);
@@ -720,11 +719,11 @@ TEST_CASE("one written pitch on two channels, or overlapping, is carried note by
 }
 
 TEST_CASE("overlapping notes of one written pitch are each carried to their own source") {
-    // Round 87's note on H1's overlapping subcase: the sine ends every voice
-    // of a key at a note-off, so its sound cannot tell a carry that crossed two
-    // D3s from one that did not. The plan can: after a context edit at beat
-    // 5.5, while both are held (beats 4-6 and 5-7), each carried voice names
-    // the new source of its own note (its start tick), following or not.
+    // The sine ends every voice of a key at a note-off, so its sound cannot
+    // tell a carry that crossed two D3s from one that did not. The plan can:
+    // after a context edit at beat 5.5, while both are held (beats 4-6 and
+    // 5-7), each carried voice names the new source of its own note (its
+    // start tick), following or not.
     for (const model::ClipFollow follow : {model::ClipFollow::None, model::ClipFollow::Key}) {
         CAPTURE(follow == model::ClipFollow::Key);
         Project p;
@@ -774,11 +773,11 @@ TEST_CASE("overlapping notes of one written pitch are each carried to their own 
 
 TEST_CASE("a held chord ends at its note-offs whichever way its take's following changes" *
           doctest::description("rt")) {
-    // Review round 87 J1: a held voice survives a plan swap at the pitch it
-    // sounds and ends at its written end, whether the swap turns its take's
-    // following off (take.set, or the undo of a follow), on, or from key to
-    // chords. The project's {Fm} makes chords map D minor otherwise than key
-    // does, so every swap here changes what the chord's notes sound.
+    // A held voice survives a plan swap at the pitch it sounds and ends at
+    // its written end, whether the swap turns its take's following off
+    // (take.set, or the undo of a follow), on, or from key to chords. The
+    // project's {Fm} makes chords map D minor otherwise than key does, so
+    // every swap here changes what the chord's notes sound.
     using F = model::ClipFollow;
     const auto nameOfFollow = [](F f) -> std::string {
         return f == F::None ? "none" : f == F::Key ? "key" : "chords";
@@ -895,9 +894,9 @@ TEST_CASE("a routed held chord ends at its note-offs across a swap that moves it
 
 TEST_CASE("a clip played by its take's own instrument holds its chord across a plan swap" *
           doctest::description("rt")) {
-    // Round 86 H4: cl_1's instrument is in its take's chain (ADR-0097's clip
-    // chain), not on the track. Its chord, carried by its notes' sources,
-    // plays on past a context edit to its note-offs (beat 6), then is silent.
+    // cl_1's instrument is in its take's chain (ADR-0097's clip chain), not
+    // on the track. Its chord, carried by its notes' sources, plays on past a
+    // context edit to its note-offs (beat 6), then is silent.
     for (const char* follow : {"none", "key"})
         for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
             CAPTURE(follow);
@@ -927,10 +926,10 @@ TEST_CASE("a clip played by its take's own instrument holds its chord across a p
 
 TEST_CASE("a following figure moves as a block in chords mode, whatever the song's key" *
           doctest::description("rt")) {
-    // E1 through the engine: cl_1's Bm figure B4 A4 F#4 D4, written in D
-    // major, follows the song's B7. In A minor it split across octaves (B3 A4
-    // F#3 D#3); now it sounds B4 A4 F#4 D#4 there as in E minor: the same
-    // samples, in both executors, as that figure written out and not followed.
+    // cl_1's Bm figure B4 A4 F#4 D4, written in D major, follows the song's
+    // B7. In A minor it does not split across octaves (B3 A4 F#3 D#3) but
+    // sounds B4 A4 F#4 D#4 there as in E minor: the same samples, in both
+    // executors, as that figure written out and not followed.
     const auto play = [](const char* follow, const char* notation, const char* song,
                          const EngineOptions& options) {
         Project p;
@@ -955,10 +954,10 @@ TEST_CASE("a following figure moves as a block in chords mode, whatever the song
 }
 
 TEST_CASE("following at compile, measured (prints; decides nothing)" * doctest::skip()) {
-    // Round 86 H9: a context edit compiles while anything follows. Its cost:
-    // compile and prepare of sessions with `items` laid one-bar items of 16
-    // notes, following nothing, the key or the chords; the extra per
-    // following note-on. Run with -tc="following at compile*" --no-skip.
+    // A context edit compiles while anything follows. Its cost: compile and
+    // prepare of sessions with `items` laid one-bar items of 16 notes,
+    // following nothing, the key or the chords; the extra per following
+    // note-on. Run with -tc="following at compile*" --no-skip.
     const char* bar16 =
         "voice keys; 1: D3:s F3:s A3:s D4:s D3:s F3:s A3:s D4:s "
         "D3:s F3:s A3:s D4:s D3:s F3:s A3:s D4:s";

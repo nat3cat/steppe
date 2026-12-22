@@ -206,7 +206,7 @@ void dumpOrigin(Dump& d, std::string_view a, const NoteOrigin& o) {
           std::array<std::int64_t, 5>{static_cast<std::int64_t>(o.item),
                                       static_cast<std::int64_t>(o.take),
                                       static_cast<std::int64_t>(o.source), o.tick, o.pass});
-    if (o.followed) d.put(a, "followed", true);  // a following take's (ADR-0098 X4c)
+    if (o.followed) d.put(a, "followed", true);  // a following take's (ADR-0098)
     if (o.keyless()) d.put(a, "written", static_cast<std::int64_t>(o.written));  // its address
 }
 
@@ -251,14 +251,14 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
         d.put(la, "clap", lane.clapId);
         d.put(la, "described", lane.spec != nullptr);
         dumpAutomation(d, at(la, "curve"), lane.curve);
-        // Routes it carries (M4); the held sum is runtime state.
+        // Routes it carries; the held sum is runtime state.
         if (lane.modCount) {
             d.put(la, "modRoutes", std::array{lane.modFirst, lane.modCount});
             d.put(la, "modRange", lane.modRange);
             d.put(la, "range", std::array{lane.lo, lane.hi});
             d.put(la, "telemetry", lane.telemetry);
         }
-        // Its write hold's inputs (ADR-0061, amended); the hold is runtime state.
+        // Its write hold's inputs (ADR-0061); the hold is runtime state.
         d.put(la, "envelope", lane.envelope);
         d.put(la, "writes", std::array{lane.writes, lane.latches});
     }
@@ -538,19 +538,19 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
         d.put(pa, "events", static_cast<std::uint64_t>(pl.events.size()));
         d.put(pa, "audio", pl.audio.data != nullptr);
         d.put(pa, "chain", pl.chain);
-        // A following clip's tables (ADR-0098 X4): key only, regions, pairs.
+        // A following clip's tables (ADR-0098): key only, regions, pairs.
         if (pl.follow)
             d.put(pa, "follow",
                   std::array<std::uint64_t, 3>{pl.follow->keyOnly, pl.follow->clip.place.size(),
                                                pl.follow->rows.size()});
     }
-    // Its clip chains' lead (ADR-0097, amended 2026-11-20); what is on its way is state.
+    // Its clip chains' lead (ADR-0097); what is on its way is state.
     d.put(a, "launchLead", n.launchLead);
     // Whether its launches enter a modulated clip chain early (ADR-0096).
     d.put(a, "modClipChain", n.modClipChain);
-    // Its readers on the playrate path (S3): whether the plan made them.
+    // Its readers on the playrate path: whether the plan made them.
     d.put(a, "launchReaders", n.launchReaders[0].state != nullptr);
-    // A pitch-keeping plan's warm-up lead (S3 step D); the warm-up is state.
+    // A pitch-keeping plan's warm-up lead; the warm-up is state.
     d.put(a, "launchWarm", n.launchWarm);
     d.put(a, "clipSizing",
           std::array<std::uint64_t, 3>{static_cast<std::uint64_t>(n.launchFadeFrames), n.clipVoices,
@@ -576,7 +576,7 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
     d.put(a, "in", n.in);
     d.put(a, "out", n.out);
     d.put(a, "modIn", n.modIn);
-    // Mixer targets (ADR-0096, M-i): what each sums; its state is the block's.
+    // Mixer targets (ADR-0096): what each sums; its state is the block's.
     d.put(a, "modTargets", std::array{n.modVolume, n.modPan, n.modWidth});
     for (std::size_t i = 0; i < n.mixMods.size(); ++i) {
         const auto& mm = n.mixMods[i];
@@ -829,7 +829,7 @@ std::string dumpPlan(const Plan& p) {
     d.put(a, "timeMap", p.timeMap != nullptr);
     d.put(a, "warnings", p.warnings);
     d.put(a, "clipPlayers", p.clipPlayers);
-    // The project's side of following (ADR-0098 X4): its regions' sizes.
+    // The project's side of following (ADR-0098): its regions' sizes.
     d.put(a, "follow",
           p.follow ? std::array<std::uint64_t, 2>{p.follow->full.place.size(),
                                                   p.follow->keys.place.size()}

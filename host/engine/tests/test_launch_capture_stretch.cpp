@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A capture under a pitch-keeping master playrate (ADR-0097, revision
-// 2026-11-29, Gap 3b): it runs over launched audio, take FX clips and
-// switches that cut arrangement audio, and its render (performance:
-// "captured", as_heard) is what played, bit for bit, on both executors.
-// launch.commit lays it with launch.commit.stretched naming the tracks
-// whose audio its items cannot play back exactly, and without it where
-// none was stretched. Its own ctest entry.
+// A capture under a pitch-keeping master playrate (ADR-0097): it runs over
+// launched audio, take FX clips and switches that cut arrangement audio, and
+// its render (performance: "captured", as_heard) is what played, bit for bit,
+// on both executors. launch.commit lays it with launch.commit.stretched
+// naming the tracks whose audio its items cannot play back exactly, and
+// without it where none was stretched. Its own ctest entry.
 #include <supple/audio/audio_file.h>
 
 #include "clip_player_support.h"
@@ -143,7 +142,7 @@ TEST_CASE("under a pitch-keeping rate a switch that cuts arrangement audio warns
           doctest::description("rt")) {
     // A MIDI clip launched on tr_2 over its audio item (from beat 4) and a
     // return to it: nothing launched is audio, but the commit cuts the item
-    // where the converter read on live (round 113 T2).
+    // where the converter read on live.
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO((options.anticipative ? "anticipative" : "in-callback"));
         Project p;

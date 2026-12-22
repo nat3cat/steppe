@@ -186,10 +186,10 @@ inline std::vector<float> replay(const model::Session& s, const fs::path& dir,
     return r->audio.channels[0];
 }
 
-// The run sounds as its log replays (review round 201 F3): up to 2048
-// frames before the stop, as the stopped epoch's log; and, when the launch
-// was not heard, the resumed epoch for a second as its own log (from where
-// it began: the resume, or the locate's frame two cycles before `resumed`).
+// The run sounds as its log replays: up to 2048 frames before the stop, as
+// the stopped epoch's log; and, when the launch was not heard, the resumed
+// epoch for a second as its own log (from where it began: the resume, or the
+// locate's frame two cycles before `resumed`).
 inline void asReplayed(const model::Session& s, const fs::path& dir, const Interrupted& run,
                        std::int64_t stopCycle, Interrupt how, bool heard) {
     std::vector<LaunchLogEntry> stopped, resumed;
@@ -210,8 +210,7 @@ inline void asReplayed(const model::Session& s, const fs::path& dir, const Inter
     CHECK(maxDiff(run.out, at, after, n) == 0.0);
 }
 
-// An engine on a manual backend, driven cycle by cycle (review round 201's
-// probes).
+// An engine on a manual backend, driven cycle by cycle.
 struct Manual {
     InstancePool pool = makePool();
     MediaCache media;
@@ -239,10 +238,9 @@ struct Manual {
     }
     // Anticipative: the renderer as far ahead as it goes (by condition), so
     // an unquantized launch made now switches at a frontier fixed by what was
-    // played, not by when the renderer's thread last ran (round 227: on a
-    // loaded runner it had filled the render-ahead span, a launch switched
-    // past the cycles a test ran, and a bounded loop of cycles never saw it
-    // applied).
+    // played, not by when the renderer's thread last ran (on a loaded runner
+    // it had filled the render-ahead span, a launch switched past the cycles
+    // a test ran, and a bounded loop of cycles never saw it applied).
     void settle() {
         if (!anticipative) return;
         while (!engine.awaitRendered(std::numeric_limits<std::int64_t>::max())) {

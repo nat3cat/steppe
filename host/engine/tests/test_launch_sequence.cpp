@@ -3,44 +3,42 @@
 // Launches (clips, returns, stops, scenes; audio and MIDI, a Notes feed
 // following the MIDI track), stops, seeks, the transport loop, plan swaps,
 // plays, services or none, late renderer leaves and captures (ended by
-// turning them off, a seek, a stop or a loop change) in seeded sequences,
-// run on both executors in lockstep, with the launch invariants checked
-// after every step (ADR-0097, revision 2026-11-26; review rounds 205 and
-// 207): launch.state agrees with what the node plays, and on both
-// executors; what a track plays, settled, is the newest launch made on it;
-// no launch is refused while few are pending; a slot is held only while
+// turning them off, a seek, a stop or a loop change) in seeded sequences, run
+// on both executors in lockstep, with the launch invariants checked after
+// every step (ADR-0097): launch.state agrees with what the node plays, and on
+// both executors; what a track plays, settled, is the newest launch made on
+// it; no launch is refused while few are pending; a slot is held only while
 // its launch waits or its switch is ahead; each epoch sounds as its log
-// replays, and as the other executor's where their logs agree; a capture
-// that is as heard sounds as its own replay. The steps come from a fixed
-// seed (no clock decides them), and the anticipative renderer is let run
-// until it can hold no more before every step's actions and every service,
-// so a run repeats from its seed on both executors (checked, a live seed
-// too); a failure prints the seed and the step. No check here may decide by
-// thread timing: the anticipative engine's cycles play only what the
-// renderer has rendered, a cycle with nothing rendered while playing runs
-// with the renderer held (one pre-roll cycle on every run), and the
-// late-leave hook, released, is waited on before the next cycle
-// (runRendered; round 219: under load a seed's repeat once differed by a
-// cycle at play starts, the logs equal). A service places a launch taken
-// back unheard again at the renderer's horizon, so it too waits for the
-// renderer to settle (round 222: one run straight after a step's cycles
-// placed it a render block early or late, as the renderer's thread had
+// replays, and as the other executor's where their logs agree; a capture that
+// is as heard sounds as its own replay. The steps come from a fixed seed (no
+// clock decides them), and the anticipative renderer is let run until it can
+// hold no more before every step's actions and every service, so a run
+// repeats from its seed on both executors (checked, a live seed too); a
+// failure prints the seed and the step. No check here may decide by thread
+// timing: the anticipative engine's cycles play only what the renderer has
+// rendered, a cycle with nothing rendered while playing runs with the
+// renderer held (one pre-roll cycle on every run), and the late-leave hook,
+// released, is waited on before the next cycle (runRendered: under load a
+// seed's repeat once differed by a cycle at play starts, the logs equal). A
+// service places a launch taken back unheard again at the renderer's horizon,
+// so it too waits for the renderer to settle (one run straight after a step's
+// cycles placed it a render block early or late, as the renderer's thread had
 // got). The timings a device gives that this rules out are driven by hook
 // instead, from a second generator of the seed (so the steps stay those of
 // the seed): a late leave released with the renderer held part of the way
-// ahead, and cycles run after a release before the renderer settles
-// (round 222); a relocation's renderer kept short until the next cycles, so
-// the service, launch or capture after it finds it part of the way ahead,
-// and a capture switched on in a late leave's hold, before it settles
-// (round 225). By default a short set runs, sized for a native CI runner,
-// and tools/ci/clean-clone.sh runs it too; SUPPLE_TESTS_FULL=1 runs the full
-// set (tools/ci/run-all.sh sets it for release), and under a sanitizer a
-// reduced set runs unless SUPPLE_TESTS_FULL=sanitizer. The short set gives up, against the
-// full: Notes seeds 2-8 (seed 1 runs 100 steps, not 400; seed 8 caught a
-// launch that did not free its track's waiting launches), the long play's
-// 1200 steps (100), seed 3's repeat at 200 (50), and live seeds 9-11 (seed 12
-// runs its 400 and seed 10 its repeat at 200, the two that caught faults).
-// The harness is launch_sequence_support.h; the live seeds are
+// ahead, and cycles run after a release before the renderer settles; a
+// relocation's renderer kept short until the next cycles, so the service,
+// launch or capture after it finds it part of the way ahead, and a capture
+// switched on in a late leave's hold, before it settles. By default a short
+// set runs, sized for a native CI runner, and tools/ci/clean-clone.sh runs it
+// too; SUPPLE_TESTS_FULL=1 runs the full set (tools/ci/run-all.sh sets it for
+// release), and under a sanitizer a reduced set runs unless
+// SUPPLE_TESTS_FULL=sanitizer. The short set gives up, against the full:
+// Notes seeds 2-8 (seed 1 runs 100 steps, not 400; seed 8 caught a launch
+// that did not free its track's waiting launches), the long play's 1200 steps
+// (100), seed 3's repeat at 200 (50), and live seeds 9-11 (seed 12 runs its
+// 400 and seed 10 its repeat at 200, the two that caught faults). The harness
+// is launch_sequence_support.h; the live seeds are
 // test_launch_sequence_live.cpp and test_launch_sequence_repeat.cpp.
 
 #include <cmath>
@@ -63,8 +61,8 @@ TEST_CASE("seeded sequences of launches, stops, seeks and captures keep the laun
     // not free its track's waiting launches), a long play (more launches
     // heard in one epoch than there are slots) and seed 3 run twice, each on
     // both executors in lockstep. The live-feed seeds are
-    // test_launch_sequence_live and _repeat (round 227: one entry each, so
-    // each fits a native CI runner). Sizes: launch_sequence_support.h's sets().
+    // test_launch_sequence_live and _repeat (one entry each, so each fits a
+    // native CI runner). Sizes: launch_sequence_support.h's sets().
     const Sets n = sets();
     // SUPPLE_SEQUENCE_SEED=n runs that seed alone (to reproduce a failure).
     if (const char* only = std::getenv("SUPPLE_SEQUENCE_SEED")) {
@@ -95,8 +93,8 @@ TEST_CASE("seeded sequences of launches, stops, seeks and captures keep the laun
 }
 
 TEST_CASE(
-    "a loop clip a seek back carries before its anchor plays by its phase, live and in the "
-    "replay (fault A)" *
+    "a loop clip a seek back carries before its anchor plays by its phase, live and in "
+    "the replay" *
     doctest::description("rt")) {
     // tr_1's cl_1, tr_2's modulated cl_3 and tr_3's cl_6 launched on the bar
     // (96000), then a seek back to before it (0.6 s, off the grid), while
@@ -168,8 +166,8 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "a play start inside a crossfade, carried from before the stop or a switch there from a clip "
-    "the stop kept, sounds as its replay and its capture's (fault B)" *
+    "a play start inside a crossfade, carried from before the stop or a switch there from"
+    " a clip the stop kept, sounds as its replay and its capture's" *
     doctest::description("rt")) {
     // cl_1, the modulated cl_3 and cl_6 launched on the bar (96000). Either
     // (`switchAt`) paused 96 frames into their crossfade and played again
@@ -242,8 +240,8 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "the in-callback executor starts an epoch as the renderer and the replay do: at a loop change "
-    "while playing and a pause and play with no block between (round 215 F-B1)" *
+    "the in-callback executor starts an epoch as the renderer and the replay do: at a "
+    "loop change while playing and a pause and play with no block between" *
     doctest::description("rt")) {
     // From off the 32-frame grid, tr_2's modulated cl_3 and tr_3's cl_6
     // launched on the bar
@@ -320,15 +318,14 @@ TEST_CASE(
 
 TEST_CASE(
     "a launch for the play start while the renderer's leave is held late reaches both "
-    "executors' targets there (rounds 207, 209)" *
+    "executors' targets there" *
     doctest::description("rt")) {
     // Anticipative, tr_3's launches switching both tr_3 (the renderer) and
     // tr_4's live Notes feed (the callback). The renderer's leave held late
     // across a pause; cl_5 launched while stopped, for the play start; play:
     // the renderer, its leave pending, holds before the launch instead of
-    // rendering past it (round 209; round 207 switched it late, the capture
-    // marked), and the callback waits for its pre-roll. Released at once
-    // (`midEpoch`) or only after a later pause and play, the renderer
+    // rendering past it, and the callback waits for its pre-roll. Released at
+    // once (`midEpoch`) or only after a later pause and play, the renderer
     // settles and switches tr_3 at the play start. Meanwhile launch.state
     // says cl_5 is queued; after, tr_3 plays cl_5 from the play start, holds
     // no slot, no anticipation was missed, and a capture from the play start
@@ -400,8 +397,8 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "a renderer that holds for a launch longer than its lead while playing: the callback plays "
-    "silence, counted and marked, and the launch still switches at its frame (round 209)" *
+    "a renderer that holds for a launch longer than its lead while playing: the callback "
+    "plays silence, counted and marked, and the launch still switches at its frame" *
     doctest::description("rt")) {
     // The defined fallback when the hold outlasts what the renderer has
     // rendered ahead (the test hook keeps its leave unsettled for as long as
@@ -465,19 +462,19 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "a capture begun before a late leave settled keeps launch_unsettled once a later epoch's "
-    "leave has settled (round 225)" *
+    "a capture begun before a late leave settled keeps launch_unsettled once a later "
+    "epoch's leave has settled" *
     doctest::description("rt")) {
     // Anticipative: a launch the renderer applies ahead, unheard when a seek
-    // comes with the leave held late (the test hook), so the renderer
-    // renders the new epoch still holding a switch the listener may not
-    // have heard; a capture switched on there, before the leave settles;
-    // then the leave settles, a second seek ends the capture, and the next
-    // epoch's leave settles in its turn at that epoch's first frame (as on
-    // a device) before the capture is read. The capture began over frames rendered before the
-    // late leave settled: not as heard, whenever it is read (round 203 F2;
-    // the late span's end was once kept apart from its epoch and taken over
-    // by the next settle).
+    // comes with the leave held late (the test hook), so the renderer renders
+    // the new epoch still holding a switch the listener may not have heard; a
+    // capture switched on there, before the leave settles; then the leave
+    // settles, a second seek ends the capture, and the next epoch's leave
+    // settles in its turn at that epoch's first frame (as on a device) before
+    // the capture is read. The capture began over frames rendered before the
+    // late leave settled: not as heard, whenever it is read (the late span's
+    // end was once kept apart from its epoch and taken over by the next
+    // settle).
     Project p;
     project(p, false);
     const model::Session s = p.app->head();

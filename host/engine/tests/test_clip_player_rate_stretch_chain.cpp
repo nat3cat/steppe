@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Launched audio clips with take FX under a pitch-keeping master playrate
-// (ADR-0097, revised 2026-11-29): the clip's source reads through a stretch
-// converter into its take chain, the chain's input the launch lead ahead;
-// a launch warms a second converter up (TakeChain::clipWarm) from the lead
-// plus the warm-up before its switch, and the input takes it with its
-// history. Live is the offline replay bit for bit, the warm-up primes once
-// per 64 frames, and the converters carry over plan swaps and trajectory
-// changes as a plain clip's do. Its own ctest entry.
+// (ADR-0097): the clip's source reads through a stretch converter into its
+// take chain, the chain's input the launch lead ahead; a launch warms a
+// second converter up (TakeChain::clipWarm) from the lead plus the warm-up
+// before its switch, and the input takes it with its history. Live is the
+// offline replay bit for bit, the warm-up primes once per 64 frames, and the
+// converters carry over plan swaps and trajectory changes as a plain clip's
+// do. Its own ctest entry.
 #include <array>
 #include <cmath>
 
@@ -61,7 +61,7 @@ std::string chainedTracks(Project& p, int latent = 2) {
 
 // A route moving `fx`'s gain from a rack on a track of its own (tr_3):
 // Transport's `playing` into a Mod Out, so tr_2's clip chain is modulated
-// (ADR-0096 M5) and its launches enter the chain early (G1).
+// (ADR-0096) and its launches enter the chain early.
 void modulate(Project& p, const std::string& fx) {
     p.run("track.add", R"({"name": "Mods"})");                        // tr_3
     p.run("rack.add", R"({"track": "tr_3"})");                        // rk_1, mo_1 its Out
@@ -248,10 +248,10 @@ TEST_CASE("a take-FX clip's converters carry over a plan swap during its warm-up
 
 TEST_CASE("a plan that moves a track's shift during a take-FX clip's warm-up keeps the warm-up" *
           doctest::description("rt")) {
-    // As review round 157 F1's case for a plain clip: tr_3 holds only cl_4,
-    // chained, and a latent gain added to tr_3 inside its warm-up moves its
-    // shift. The warm-up's switch is the bare stream target, so the new plan
-    // reads it at the same frame: 53 primes in all, two a callback at most.
+    // As for a plain clip: tr_3 holds only cl_4, chained, and a latent gain
+    // added to tr_3 inside its warm-up moves its shift. The warm-up's switch
+    // is the bare stream target, so the new plan reads it at the same frame:
+    // 53 primes in all, two a callback at most.
     for (const EngineOptions& options : {kInCallback, kAnticipative}) {
         INFO("anticipative " << options.anticipative);
         Project p;

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A trajectory change prepared again (S3 step D4, review round 166): an
-// attempt the renderer overtakes prepares again with its hand, so its
-// switch S, later; three fail, and the plan is prepared once more as a seek
-// at the consumed position. The late attempts are forced (a test hook: no
-// clock, no load). Launched audio crosses the change by the miss path, so
-// what plays depends on S alone: two runs with the same attempts late play
-// the same, and each late attempt moves S. Its own ctest entry.
+// A trajectory change prepared again: an attempt the renderer overtakes
+// prepares again with its hand, so its switch S, later; three fail, and the
+// plan is prepared once more as a seek at the consumed position. The late
+// attempts are forced (a test hook: no clock, no load). Launched audio
+// crosses the change by the miss path, so what plays depends on S alone: two
+// runs with the same attempts late play the same, and each late attempt moves
+// S. Its own ctest entry.
 #include "clip_player_support.h"
 
 using namespace supple;
@@ -18,7 +18,7 @@ struct RetryRun {
     std::vector<float> heard;
     std::uint32_t latency = 0;
     std::int64_t S = INT64_MIN;  // the change's switch as prepared (none: a seek)
-    std::uint64_t seeks = 0;     // epochs begun from the edit on (review round 167 S2)
+    std::uint64_t seeks = 0;     // epochs begun from the edit on
 };
 
 // The first frame where two runs differ, or -1; first that their change

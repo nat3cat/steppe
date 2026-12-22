@@ -865,8 +865,7 @@ TEST_CASE("threaded backend: plan swaps from the main thread race-free" *
     CHECK(backend.cycles() >= 400);
 }
 
-TEST_CASE(
-    "in the callback: transport requests between callbacks are never dropped (review round 3)") {
+TEST_CASE("in the callback: transport requests between callbacks are never dropped") {
     auto [pool, media, backend, engine] =
         ManualRig(kInCallback, {.sampleRate = 48000, .blockSize = 256}, {.captureFrames = 4800});
     REQUIRE(engine.load(synthSession(0.0)));
@@ -912,13 +911,12 @@ TEST_CASE("a seek off the block grid never grows event storage on the audio thre
     }
 }
 
-TEST_CASE("in-callback, a pause resets each plug-in once (round 217)" *
-          doctest::description("rt")) {
-    // A pause is a new epoch, which starts the plug-ins afresh (round 215
-    // F-B1); the stop it also is reset them again in the same cycle, a
-    // second round trip to a bridged plug-in. Also a seek and a pause in
-    // one cycle. (Every pause is a new epoch now: only a count-in started
-    // while playing stops without one, and that stop resets on its own.)
+TEST_CASE("in-callback, a pause resets each plug-in once" * doctest::description("rt")) {
+    // A pause is a new epoch, which starts the plug-ins afresh; the stop it
+    // also is reset them again in the same cycle, a second round trip to a
+    // bridged plug-in. Also a seek and a pause in one cycle. (Every pause is
+    // a new epoch now: only a count-in started while playing stops without
+    // one, and that stop resets on its own.)
     for (const bool seekToo : {false, true}) {
         INFO("a seek in the same cycle " << seekToo);
         auto [pool, media, backend, engine] = ManualRig(
@@ -1309,12 +1307,12 @@ TEST_CASE("anticipative: a start plays its first cycle whole or not at all" *
 
 TEST_CASE("anticipative: a start's first cycle plays on past a loop wrap" *
           doctest::description("rt")) {
-    // Review round 96, S1: a 200-frame loop makes 200-frame chunks. With
-    // 1200 frames rendered the pre-roll passes, the cycle plays 200 frames to
-    // the wrap, and the rest of it is played by a second pull. That pull
-    // asked the pre-roll again (1000 frames ahead now, under the block) and
-    // left 56 frames silent, time held and no miss counted. The held run must
-    // play as one whose renderer is well ahead.
+    // A 200-frame loop makes 200-frame chunks. With 1200 frames rendered the
+    // pre-roll passes, the cycle plays 200 frames to the wrap, and the rest
+    // of it is played by a second pull. That pull asked the pre-roll again
+    // (1000 frames ahead now, under the block) and left 56 frames silent,
+    // time held and no miss counted. The held run must play as one whose
+    // renderer is well ahead.
     const model::Session s = synthSession(0.0);
     const auto play = [&](bool hold, DummyBackend& backend) {
         auto pool = makePool();
@@ -3969,8 +3967,8 @@ TEST_CASE("live bridged effects play in the callback as in-process ones do") {
 }
 
 TEST_CASE("a bridged start answered after its live deadline is not taken for a refusal") {
-    // Round 16: a healthy bridge whose start missed the first cycle's deadline
-    // was marked refused, so its stage passed audio through, unprocessed and
+    // A healthy bridge whose start missed the first cycle's deadline was
+    // marked refused, so its stage passed audio through, unprocessed and
     // unreported, until another plan came. The gain's start waits on a gate
     // in shared memory that the test opens once that cycle is over.
     host::setBridgeExecutable(BRIDGE_PATH);
@@ -4951,11 +4949,11 @@ TEST_CASE("a frontier ring is reused only once both executors have left its plan
 
 TEST_CASE("plans retired while newer ones are in flight leave the pool what those hold" *
           doctest::description("rt")) {
-    // The pool keeps as many rings as the plans still in use hold (round 36
-    // R5), not only the newest plan's count. Those differ only when several
-    // plans retire in one collection while more than the newest are still
-    // in flight: here the callback plays the first of three, and the renderer
-    // has handed the last two over farther on.
+    // The pool keeps as many rings as the plans still in use hold, not only
+    // the newest plan's count. Those differ only when several plans retire in
+    // one collection while more than the newest are still in flight: here the
+    // callback plays the first of three, and the renderer has handed the last
+    // two over farther on.
     auto [pool, media, backend, engine] =
         ManualRig({.workers = 1}, {.sampleRate = 48000, .blockSize = 256, .inputs = 2});
     const auto session = frontierSession();
@@ -5004,8 +5002,8 @@ TEST_CASE("a loop shorter than a render block still lets the renderer get its le
           doctest::description("rt")) {
     // No chunk crosses a loop wrap, so with a 300-frame loop every chunk
     // holds at most 300 frames: rings counted in whole render blocks fill
-    // before the renderer is its render-ahead time ahead (round 36 F1).
-    // The renderer stops by itself either way; the check is why it stopped.
+    // before the renderer is its render-ahead time ahead. The renderer stops
+    // by itself either way; the check is why it stopped.
     auto [pool, media, backend, engine] =
         ManualRig({.workers = 1}, {.sampleRate = 48000, .blockSize = 256, .inputs = 2});
     std::vector<const detail::ChunkRing*> rings;
@@ -7162,8 +7160,8 @@ TEST_CASE("a transport request a stalled device never acts on is reported, not t
     REQUIRE_FALSE(waited);
     CHECK(waited.error().code == "engine.transport");
     CHECK(waited.error().hint.find("engine.status") != std::string::npos);
-    // The request is still queued (review round 126 B2): the error says so,
-    // and the hint says not to repeat it.
+    // The request is still queued: the error says so, and the hint says not
+    // to repeat it.
     CHECK(waited.error().message.find("stays queued") != std::string::npos);
     CHECK(waited.error().hint.find("still queued") != std::string::npos);
     engine.stop();

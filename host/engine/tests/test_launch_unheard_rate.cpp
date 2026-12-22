@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Launches taken back under a master playrate (ADR-0097, dated 2026-11-26):
-// an audio launch's warm-up under a pitch-keeping playrate (F6), and one
-// waiting at a seek inside the lookahead, placed again from the plan the
-// seek prepared (round 227). Its own entry so test_launch_unheard fits a
-// native CI runner (round 227); the helpers are launch_unheard_support.h.
+// Launches taken back under a master playrate (ADR-0097): an audio launch's
+// warm-up under a pitch-keeping playrate, and one waiting at a seek inside
+// the lookahead, placed again from the plan the seek prepared. Its own entry
+// so test_launch_unheard fits a native CI runner; the helpers are
+// launch_unheard_support.h.
 #include "launch_unheard_support.h"
 
 using namespace supple;
@@ -12,7 +12,7 @@ using namespace supple::engine;
 using namespace clip_player_test;
 using namespace launch_unheard_test;
 
-TEST_CASE("an audio launch's warm-up taken back under a pitch-keeping playrate (F6)" *
+TEST_CASE("an audio launch's warm-up taken back under a pitch-keeping playrate" *
           doctest::description("rt")) {
     // Rate 0.75, pitch kept: cl_2 on tr_2 switches at stream 128000 (bar 2)
     // and is applied from its warm-up, 2944 frames before (prewarm, in both
@@ -39,8 +39,8 @@ TEST_CASE("an audio launch's warm-up taken back under a pitch-keeping playrate (
 }
 
 TEST_CASE(
-    "under a master playrate, a launch waiting at a seek inside the lookahead lands on its "
-    "boundary on both executors, as its log replays (round 227, rate)" *
+    "under a master playrate, a launch waiting at a seek inside the lookahead lands on "
+    "its boundary on both executors, as its log replays" *
     doctest::description("rt")) {
     // As the plain case above, on a playrate plan: the seek prepares the new
     // epoch's plan, whose own timeline at stream 0 places the launch taken
@@ -91,10 +91,7 @@ TEST_CASE(
             e.settle();
             // Anticipative: the main thread preempted as it places the launch
             // again, its slot written and not yet pending; the renderer,
-            // woken there, looks again and still holds before the frame. (It
-            // once took the slot's new epoch for placed and rendered past the
-            // frame: the launch went to the next bar, and nothing was logged
-            // here; a rare dev failure under load, 2026-12-05.)
+            // woken there, looks again and still holds before the frame.
             struct Preempted {
                 Manual* m;
                 int calls = 0;
@@ -149,7 +146,7 @@ TEST_CASE(
             REQUIRE(out.size() >= from + frames);
             // Under the envelope too, past the switch: the seek's timeline
             // once began at its seconds' unrounded frame, and the launched
-            // clip read about 1e-7 off its replay from there (round 229).
+            // clip read about 1e-7 off its replay from there.
             INFO("from " << where << " s; " << differences(out, from, offline, frames));
             CHECK(maxDiff(out, from, offline, frames) == 0.0);
             e.engine.stop();

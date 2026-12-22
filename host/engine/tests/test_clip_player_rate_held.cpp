@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A held track's audio items under a master playrate (ADR-0097, S3): while
-// a launched clip holds a track, its items' stretch converters keep
-// converting, on a pitch-keeping plan and through a switch to tape's
-// crossfade. Split from test_clip_player_rate.cpp so each entry stays well
-// under its limit under ThreadSanitizer (candidate batch-c's run-all).
+// A held track's audio items under a master playrate (ADR-0097): while a
+// launched clip holds a track, its items' stretch converters keep converting,
+// on a pitch-keeping plan and through a switch to tape's crossfade. Split
+// from test_clip_player_rate.cpp so each entry stays well under its limit
+// under ThreadSanitizer (candidate batch-c's run-all).
 #include "clip_player_support.h"
 
 using namespace supple;

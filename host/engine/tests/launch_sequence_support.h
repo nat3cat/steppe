@@ -69,8 +69,8 @@ inline void project(Project& p, bool liveFeed) {
               : R"({"rack": "rk_1", "type": "notes", "source": "tr_3"})");  // mo_2
     p.run("cable.add", R"({"from": "mo_2.gate", "to": "mo_1.l"})");
     // cl_3 through a gain in its take chain, which a route from Transport's
-    // `playing` (in a rack on tr_2) moves (ADR-0096 M5): tr_2's launches
-    // enter its clip chain early (preenter), under the same invariants.
+    // `playing` (in a rack on tr_2) moves (ADR-0096): tr_2's launches enter
+    // its clip chain early (preenter), under the same invariants.
     const std::string rack = p.run("rack.add", R"({"track": "tr_2"})")["rack"].asString();
     const std::string out =
         p.run("module.add", R"({"rack": ")" + rack + R"(", "type": "mod_out"})")["module"]
@@ -102,8 +102,7 @@ struct Segment {
     LoopRange loop;
     bool edited = false;  // a plan swap during it
     // Begun by a loop change while playing, or by a play with no block since
-    // the pause (every executor starts it afresh, as the replay does: round
-    // 215 F-B1).
+    // the pause (every executor starts it afresh, as the replay does).
     bool continuous = false;
     bool playStart = false;  // begun by a play
     std::string steps;       // the steps that led to it (a failure's message)
@@ -192,21 +191,21 @@ struct Sequence {
     std::string trail;  // the steps so far, for a failure's message
     // The renderer's leave held late (the test hook) until it holds for it:
     // then the callback's next cycle, which records the end, settles it, as
-    // without the hook (round 209: never longer).
+    // without the hook (never longer).
     bool lateLeave = false;
-    // The hook-driven timings (round 222), from their own generator, and
-    // how often each was reached: releases with the renderer held part of
-    // the way ahead, and cycles run after a release before it settled.
+    // The hook-driven timings, from their own generator, and how often each
+    // was reached: releases with the renderer held part of the way ahead, and
+    // cycles run after a release before it settled.
     std::mt19937_64 timing;
     int partialReleases = 0, heldCycles = 0, partialServices = 0, holdCaptures = 0;
-    // A relocation's renderer kept short (round 225): until the next cycles.
+    // A relocation's renderer kept short: until the next cycles.
     bool partialPin = false;
-    // The miss counters at the previous law point (round 225).
+    // The miss counters at the previous law point.
     std::int64_t lawPlayStartMissed = 0, lawPassedPending = 0, lawMisses = 0;
-    // Round 227: launches taken back and placed again later than queued
-    // with no frame worked out (a loop change on a plain plan, the gap), as
-    // last seen, and the epochs that had them: the named class "loop-change
-    // gap", counted and left out of nothing else.
+    // Launches taken back and placed again later than queued with no frame
+    // worked out (a loop change on a plain plan, the gap), as last seen, and
+    // the epochs that had them: the named class "loop-change gap", counted
+    // and left out of nothing else.
     std::uint64_t lawNoFrame = 0;
     std::set<std::uint64_t> gapEpochs;
     int seeksInSpan = 0;
@@ -242,8 +241,8 @@ struct Sequence {
     // condition, no clock): the first render block's end at or past the
     // render-ahead span from what was played, a fixed horizon for a given
     // play position, so what a main-thread action finds is the same on every
-    // run, under load too (round 222: where it differed, a service had run
-    // before it settled).
+    // run, under load too (where it differed, a service had run before it
+    // settled).
     void settle() {
         if (!anticipative) return;
         while (!engine.awaitRendered(std::numeric_limits<std::int64_t>::max()))
@@ -265,11 +264,10 @@ struct Sequence {
                 if (lateLeave && EngineTestAccess::rendererLaunchHeld(engine)) {
                     // Released, it settles and renders, or holds again until
                     // the callback's next cycle: waited for before that cycle
-                    // runs, never raced (round 219). Or (round 222) the
-                    // callback runs first, as a device's would: up to three
-                    // cycles with the renderer kept from settling, each over
-                    // frames already rendered or a pre-roll cycle before the
-                    // epoch is heard.
+                    // runs, never raced. Or the callback runs first, as a
+                    // device's would: up to three cycles with the renderer
+                    // kept from settling, each over frames already rendered
+                    // or a pre-roll cycle before the epoch is heard.
                     if (const auto k = pickTiming(6); k < 3) {
                         i += releaseHeld(std::min<std::int64_t>(int(k) + 1, cycles - i), i);
                         if (i >= cycles) break;
@@ -332,14 +330,13 @@ struct Sequence {
         lawDue = true;  // once run() has counted these cycles
         return ran;
     }
-    // After a hook-driven timing (round 222), the renderer settled and the
-    // acks read (a service): the no-audio invariants (launch.state agrees
-    // with the nodes and the newest launches, no slot kept by what was
-    // heard: checkSettled, where the state has settled) and no new miss
-    // since the previous such point (round 225: the counters are
-    // cumulative, and the end of the run checks them at 0): a play-start
-    // launch missed, a launch the renderer passed while its leave was
-    // pending, an anticipation miss.
+    // After a hook-driven timing, the renderer settled and the acks read (a
+    // service): the no-audio invariants (launch.state agrees with the nodes
+    // and the newest launches, no slot kept by what was heard: checkSettled,
+    // where the state has settled) and no new miss since the previous such
+    // point (the counters are cumulative, and the end of the run checks them
+    // at 0): a play-start launch missed, a launch the renderer passed while
+    // its leave was pending, an anticipation miss.
     bool lawDue = false;
     void checkLaw() {
         lawDue = false;
@@ -357,9 +354,9 @@ struct Sequence {
         lawMisses = misses;
         checkPlacedAgain();
     }
-    // A launch taken back is placed again where it was queued (round 227):
-    // no hold given up, none placed later than the frame worked out for it;
-    // later with no frame only in an epoch a loop change began (the gap).
+    // A launch taken back is placed again where it was queued: no hold given
+    // up, none placed later than the frame worked out for it; later with no
+    // frame only in an epoch a loop change began (the gap).
     void checkPlacedAgain() {
         const auto later = EngineTestAccess::launchPlacedLater(engine);
         const auto outlasted = EngineTestAccess::launchAgainOutlasted(engine);
@@ -384,12 +381,12 @@ struct Sequence {
         loopChangedSinceLaw = false;
     }
     // A relocation while playing (a play, a seek, a loop change), on the
-    // anticipative executor: sometimes (round 225) its renderer is kept to
-    // a seeded stream of the new epoch until the next cycles run, so the
-    // service, launch or capture that follows finds it only part of the way
-    // ahead, as an app's tick right after a play start or a locate does
-    // (where launches taken back unheard are placed again). Set before the
-    // relocation: the renderer cannot take back what it has rendered.
+    // anticipative executor: sometimes its renderer is kept to a seeded
+    // stream of the new epoch until the next cycles run, so the service,
+    // launch or capture that follows finds it only part of the way ahead, as
+    // an app's tick right after a play start or a locate does (where launches
+    // taken back unheard are placed again). Set before the relocation: the
+    // renderer cannot take back what it has rendered.
     void pinForRelocation() {
         unpin();
         if (!anticipative || pickTiming(4) != 0) return;
@@ -405,14 +402,14 @@ struct Sequence {
         engine.holdRendererFrom(std::numeric_limits<std::int64_t>::max());
     }
     // The step that releases a late leave, `cycles` long: released as far
-    // ahead as the renderer goes after them, or (round 222) part of the way,
-    // the renderer kept at the end it had reached and released once the
-    // callback has played to a seeded distance from it (a device's
-    // callback comes whenever it comes, however far the renderer has got,
-    // as just after a play start). Where it settles, and what it rendered
-    // before still holding the unheard switch, is that distance. Inside the
-    // window, sometimes (round 225) `inWindow` switches a capture on, which
-    // begins where the callback is, before the settle point: never as heard.
+    // ahead as the renderer goes after them, or part of the way, the renderer
+    // kept at the end it had reached and released once the callback has
+    // played to a seeded distance from it (a device's callback comes whenever
+    // it comes, however far the renderer has got, as just after a play
+    // start). Where it settles, and what it rendered before still holding the
+    // unheard switch, is that distance. Inside the window, sometimes
+    // `inWindow` switches a capture on, which begins where the callback is,
+    // before the settle point: never as heard.
     void releaseStep(std::int64_t cycles, const std::function<void()>& inWindow = {}) {
         unpin();
         settle();
@@ -683,25 +680,15 @@ inline std::vector<float> replay(const model::Session& s, const fs::path& dir,
     return r->audio.channels[0];
 }
 
-// The known fault the sequences found (round 207, by the MIDI track): (D)
-// a capture begun while playing inside a sounding note, which live holds
-// and the replay, starting inside the note, never starts. One inside a held
-// note is marked began_in_note (judge checks it, tr3Held); what is left
-// here is a note's release tail just after its note-off, which only
-// pre-roll would replay. Gone with capture-start-state: what each track played where a
-// replay starts was listed as a launch at frame 0, so the replay could not
-// hold (A) a loop clip a seek back carried before its anchor, which live
-// plays by its phase, or (B) a crossfade running where playing begins
-// (carried from an earlier epoch, a switch at a play start from a clip the
-// stop kept, a capture at a switch's own frame: seed 9); a render now
-// begins as a relocation (engine.md §1.4.2, "Phase"). (G, an epoch a loop
-// change began while playing inside a note, where the in-callback executor
-// held the note on, is gone with round 215 F-B1: every executor starts an
-// epoch afresh.) `offset`: the start's frame from the epoch's first,
-// `start` its song sample. Returns "D" or nothing.
-// The frames left of a note of tr_3's clip `clip` (anchored at `anchor`)
-// sounding just before song sample `at`, its fade included; 0 if none (120
-// BPM, 24000 samples a beat; four-beat clips).
+// A known limit, "D": a capture begun while playing inside a sounding note,
+// which live holds and the replay, starting inside the note, never starts.
+// One inside a held note is marked began_in_note (judge checks it, tr3Held);
+// what is left here is a note's release tail just after its note-off, which
+// only pre-roll would replay. `offset`: the start's frame from the
+// epoch's first, `start` its song sample. Returns "D" or nothing. The frames
+// left of a note of tr_3's clip `clip` (anchored at `anchor`) sounding just
+// before song sample `at`, its fade included; 0 if none (120 BPM, 24000
+// samples a beat; four-beat clips).
 inline std::int64_t noteLeft(model::Id clip, std::int64_t anchor, std::int64_t at) {
     const std::int64_t beat = 24000, phase = ((at - anchor) % (4 * beat) + 4 * beat) % (4 * beat);
     const std::vector<std::pair<double, double>> notes =
@@ -734,15 +721,12 @@ inline bool tr3Held(const std::vector<LaunchLogEntry>& log, std::uint64_t epoch,
     return offset > 0 && tr3 && tr3->action == LaunchLogEntry::Action::Clip &&
            noteHeld(tr3->clip, tr3->anchorSample, start);
 }
-// C (found at the take-fx merge): the replay of a capture switched on
-// while playing restarts the rack's Mod Outs at 0 and holds that to the
-// first grid point, as an offline render from there does, where live keeps
-// their history (the capture says began_mid_run); with cl_3's modulated
-// take chain sounding, or fading out under a switch at or before the start
-// (seed 6), the frames up to the next grid point differ. The frames it
-// covers. (An epoch begun by a loop change or a pause and play with no
-// block between is no longer C: every executor restarts the modulation
-// there, as the replay does; round 215 F-B1.)
+// A known limit, "C": the replay of a capture switched on while playing
+// restarts the rack's Mod Outs at 0 and holds that to the first grid point,
+// as an offline render from there does, where live keeps their history (the
+// capture says began_mid_run); with cl_3's modulated take chain sounding, or
+// fading out under a switch at or before the start, the frames up to the next
+// grid point differ. The frames it covers.
 inline std::int64_t cFrames(const std::vector<LaunchLogEntry>& log, std::uint64_t epoch,
                             std::int64_t offset, std::int64_t start) {
     const LaunchLogEntry *tr2 = nullptr, *before = nullptr;
@@ -765,7 +749,7 @@ inline const char* faultAt(const std::vector<LaunchLogEntry>& log, std::uint64_t
     for (const LaunchLogEntry& e : log)
         if (e.epoch < epoch || (e.epoch == epoch && e.runningFrame <= offset)) newest[e.track] = &e;
     // The first class found, and the most frames from the start any of them
-    // covers (round 209 F3: compared after those).
+    // covers (compared after those).
     const char* f = nullptr;
     std::int64_t covered = 0;
     const auto hit = [&](const char* c, std::int64_t k) {
@@ -842,7 +826,7 @@ inline Counts judge(Sequence& q, const model::Session& s, const fs::path& dir) {
                  << "; log:" << describe(log));
     // Each epoch as its log replays, short ones too (but its last frames
     // before a stop or seek, a crossfade and the shift, and an epoch a late
-    // leave went on in, which a capture marks; round 209 F4).
+    // leave went on in, which a capture marks).
     for (const Segment& g : q.segments) {
         ++n.epochs;
         const std::int64_t length = g.end - g.out - kFade;
@@ -865,9 +849,9 @@ inline Counts judge(Sequence& q, const model::Session& s, const fs::path& dir) {
     for (const Read& c : q.captures) {
         ++n.captures;
         const Segment& g = q.segments[std::size_t(c.segment)];
-        // (On the live seeds the live Notes feed plays what the launches
-        // give it, which the replay renders too: a capture there is compared
-        // like any other, its liveInput fact apart; round 209 F2.)
+        // (On the live seeds the live Notes feed plays what the launches give
+        // it, which the replay renders too: a capture there is compared like
+        // any other, its liveInput fact apart.)
         CaptureFacts facts = c.capture.facts;
         if (q.liveFeed) facts.liveInput = false;
         const bool asHeard = facts == CaptureFacts{.fromPlayStart = facts.fromPlayStart};
@@ -877,13 +861,12 @@ inline Counts judge(Sequence& q, const model::Session& s, const fs::path& dir) {
                                   << " frames, in epoch " << g.epoch << " (from song " << g.song
                                   << ", its frame " << c.offset
                                   << "); its launches:" << describe(c.capture.launches));
-        // In an epoch a late leave went on in (round 222: the law there, no
-        // replay of the epoch itself): begun over frames its renderer
-        // rendered before it settled, never as heard, launch_unsettled or
-        // another reason true (round 203 F2, round 205 F3); begun after it
-        // settled, compared with its replay below when as heard. (A capture
-        // ends at a relocation, so its span touches those frames exactly
-        // when it begins before the settle point.)
+        // In an epoch a late leave went on in (the law there, no replay of
+        // the epoch itself): begun over frames its renderer rendered before
+        // it settled, never as heard, launch_unsettled or another reason
+        // true; begun after it settled, compared with its replay below when
+        // as heard. (A capture ends at a relocation, so its span touches
+        // those frames exactly when it begins before the settle point.)
         if (const auto it = q.lateEnds.find(g.epoch); it != q.lateEnds.end()) {
             if (c.offset < it->second) {
                 CHECK_FALSE(asHeard);
@@ -911,10 +894,10 @@ inline Counts judge(Sequence& q, const model::Session& s, const fs::path& dir) {
         // cycle began where the play before the stop ended: fault E, found
         // in rounds 207 and 209, seeds 3 and 4.)
         const auto located = locate(g, c.capture.startSample, c.offset);
-        // (F5, round 209: anticipative, with a live input, one switched on
-        // while playing after a relocation began at the previous epoch's
-        // count: the live render published the heard clock before the
-        // epoch's first chunk set its start.)
+        // (anticipative, with a live input, one switched on while playing
+        // after a relocation began at the previous epoch's count: the live
+        // render published the heard clock before the epoch's first chunk set
+        // its start.)
         CHECK(located.has_value());
         if (!located) continue;
         const std::int64_t offset = *located;
@@ -959,8 +942,8 @@ inline int compareExecutors(Sequence& a, Sequence& b) {
         const Segment& g = a.segments[i];
         const Segment& gb = b.segments[i];
         REQUIRE(g.epoch == gb.epoch);
-        // (The anticipative run is heard a cycle later after a play start
-        // its renderer held for: round 209.)
+        // (The anticipative run is heard a cycle later after a play start its
+        // renderer held for.)
         REQUIRE(gb.out >= g.out);
         if (b.lateEnds.count(g.epoch)) continue;
         // (After such a play start the anticipative run has played a cycle
@@ -1109,13 +1092,13 @@ inline std::pair<std::string, std::vector<float>> runSequence(const model::Sessi
             each([](Sequence& q) { q.playing ? q.pause() : q.play(); });
         } else if (r < 68) {
             const std::int64_t sample = std::int64_t(pick(12 * 128)) * 375;  // k/128 s
-            // Sometimes (round 227, from the timing generator) a seek where
-            // the transport is, inside the render-ahead span before a queued
+            // Sometimes (from the timing generator) a seek where the
+            // transport is, inside the render-ahead span before a queued
             // launch's boundary: the launch applied ahead by the renderer,
             // the renderer refilled past the boundary before any service,
-            // then the service, which places it again there (a renderer
-            // that did not hold placed it a bar later than the callback's
-            // executor did).
+            // then the service, which places it again there (a renderer that
+            // did not hold placed it a bar later than the callback's executor
+            // did).
             const auto t = b.pickTiming(3);
             if (a.playing && b.pickTiming(3) == 0) {
                 const std::vector<LaunchRequest> queued{
@@ -1183,9 +1166,9 @@ inline std::pair<std::string, std::vector<float>> runSequence(const model::Sessi
             const auto seeks = 64 + std::int64_t(pick(12));
             const std::int64_t sample = std::int64_t(pick(12 * 128)) * 375;
             if (a.playing) {
-                // First a launch heard with no service after it, so its ack is
-                // unread through the storm: the next launch reads the acks
-                // before it reuses a slot (round 205 F2; round 209 F2).
+                // First a launch heard with no service after it, so its ack
+                // is unread through the storm: the next launch reads the acks
+                // before it reuses a slot.
                 const auto t = pick(3);
                 const std::vector<LaunchRequest> heard{request(kTracks[t], kClips[t][pick(2)])};
                 note("launch," + heard[0].track.str() + "=" + heard[0].clip.str() + "q0, run100");
@@ -1205,10 +1188,10 @@ inline std::pair<std::string, std::vector<float>> runSequence(const model::Sessi
             note("run" + std::to_string(n));
             run(n);
         } else if (r < 95) {
-            // A launch while stopped that starts the transport, as launch.scene
-            // and launch.clip do (round 209): stopped, sought, with or without
-            // a late renderer leave and a service, launched for the play
-            // start, then played. It sounds from the play start on both
+            // A launch while stopped that starts the transport, as
+            // launch.scene and launch.clip do: stopped, sought, with or
+            // without a late renderer leave and a service, launched for the
+            // play start, then played. It sounds from the play start on both
             // executors, logged there: never missed and placed a bar later.
             // (The late leave first, so that the relocations below are late
             // whatever the renderer thread's timing.)
@@ -1230,16 +1213,13 @@ inline std::pair<std::string, std::vector<float>> runSequence(const model::Sessi
                 });
             }
             const std::int64_t sample = std::int64_t(pick(12 * 128)) * 375;
-            // The launch after a cycle, before any (fault E), or inside the
-            // cycle that takes the seek (the in-callback executor's hook;
-            // round 216 F-C1: the anticipative one launches before it), a
-            // late leave held or not. (Before any cycle with one held, the
-            // renderer holds before the launch, released holds again, and
-            // the callback's first cycle records the end it waits for:
-            // awaitRendered took the hold decided before that for full, so
-            // the play ran its pre-roll through, the launch not yet logged
-            // and the audio a cycle or more late, as the machine's load
-            // decided; round 219 F3.)
+            // The launch after a cycle, before any, or inside the cycle that
+            // takes the seek (the in-callback executor's hook; the
+            // anticipative one launches before it), a late leave held or not.
+            // (Before any cycle with one held, the renderer holds before the
+            // launch, released holds again, and the callback's first cycle
+            // records the end it waits for: awaitRendered must not take the
+            // hold decided before that for full.)
             const auto timing = pick(3);
             each([&](Sequence& q) { q.seek(sample); });
             std::vector<LaunchRequest> requests;
@@ -1363,7 +1343,7 @@ inline std::pair<std::string, std::vector<float>> runSequence(const model::Sessi
         INFO(q.where());
         CHECK(q.engine.processErrors() == 0);
         if (q.anticipative) CHECK(q.engine.anticipationMisses() == 0);
-        // A launch placed at a play start is never missed there (round 209).
+        // A launch placed at a play start is never missed there.
         CHECK(EngineTestAccess::playStartMissed(q.engine) == 0);
         CHECK(EngineTestAccess::passedPending(q.engine) == 0);
         q.checkPlacedAgain();
@@ -1393,10 +1373,10 @@ inline std::pair<std::string, std::vector<float>> runSequence(const model::Sessi
     return {describe(b.engine.launchLog()), b.backend.capture().channels[0]};
 }
 
-// The seeded sets (round 227), by test_sets.h's choice: Short by default,
-// sized for a native CI runner (ctest runs 6 entries on 4 cores there, and
-// each of the harness's hand-offs to the renderer waits for the scheduler);
-// Full with SUPPLE_TESTS_FULL=1 (tools/ci/run-all.sh, release); Reduced under
+// The seeded sets, by test_sets.h's choice: Short by default, sized for a
+// native CI runner (ctest runs 6 entries on 4 cores there, and each of the
+// harness's hand-offs to the renderer waits for the scheduler); Full with
+// SUPPLE_TESTS_FULL=1 (tools/ci/run-all.sh, release); Reduced under
 // ThreadSanitizer and AddressSanitizer unless SUPPLE_TESTS_FULL=sanitizer.
 // SUPPLE_SEQUENCE_SEED is read only in test_launch_sequence.cpp (_live and
 // _repeat ignore it).
@@ -1425,13 +1405,12 @@ inline Sets sets() {
     const t::TestSet set = t::testSet();
     if (set == t::TestSet::Full) return {8, 400, 1200, 200, {9, 10, 11, 12}, 400, 200};
     if (set == t::TestSet::Reduced) {
-        // (The full set took 24 minutes under AddressSanitizer: round 225.)
+        // (The full set took 24 minutes under AddressSanitizer.)
         if (kTsan) return {2, 400, 300, 100, {9, 12}, 400, 100};
         return {2, 200, 150, 100, {9, 12}, 200, 100};
     }
     // Short: the seeds that caught faults, as long as they ran when they did
-    // (seed 12 at 400 steps, the only one that catches M5d, round 209; seed
-    // 10's repeat at 200, red at 200 in round 222), and one Notes seed, a
+    // (seed 12 at 400 steps, seed 10's repeat at 200), and one Notes seed, a
     // short long play and a short Notes repeat.
     return {1, 100, 100, 50, {12}, 400, 200};
 }

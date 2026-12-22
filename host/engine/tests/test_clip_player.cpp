@@ -73,10 +73,10 @@ TEST_CASE("a once clip plays its period and falls silent; a loop window repeats 
 }
 
 TEST_CASE("an audio clip's fades shape every pass of its period, as an item's fades its item") {
-    // S3 step C, Q4 rule 1: the gain at each frame is an item's fade at
-    // k = the phase, on an item one period long (0.25 s, 12000 frames): a
-    // 0.05 s cos fade-in from each pass's start and a 0.1 s fade-out to its
-    // end. From the second pass, past the launch's own crossfade.
+    // The gain at each frame is an item's fade at k = the phase, on an item
+    // one period long (0.25 s, 12000 frames): a 0.05 s cos fade-in from each
+    // pass's start and a 0.1 s fade-out to its end. From the second pass,
+    // past the launch's own crossfade.
     Project p;
     auto args = j(R"({"track": "tr_1", "scene": "sc_1"})");
     args["audio_file"] = p.ramp("ramp.wav", 48000).string();
@@ -104,8 +104,8 @@ TEST_CASE("an audio clip's fades shape every pass of its period, as an item's fa
 }
 
 TEST_CASE("a clip's own fades stand in for a switch's: in at its launch, out inside its fade-out") {
-    // S3 step C, Q4 rules 3 and 4, on 0.25 s periods (12000 frames) of a
-    // ramp: cl_1 with a 0.05 s fade-in and a 0.1 s fade-out, cl_2 with none.
+    // On 0.25 s periods (12000 frames) of a ramp: cl_1 with a 0.05 s fade-in
+    // and a 0.1 s fade-out, cl_2 with none.
     Project p;
     auto args = j(R"({"track": "tr_1", "scene": "sc_1"})");
     args["audio_file"] = p.ramp("ramp.wav", 48000).string();
@@ -168,7 +168,7 @@ TEST_CASE("a loop clip keeps its phase when the song wraps back before its ancho
           doctest::description("rt")) {
     // A transport loop over bars 1-2 (0 to 4 s) and an audio clip of 0.75 s
     // launched on bar 2: at the wrap the song returns to 0, before the
-    // anchor, and the clip plays on at (song - anchor) mod period (L-c).
+    // anchor, and the clip plays on at (song - anchor) mod period.
     Project p;
     auto args = j(R"({"track": "tr_1", "scene": "sc_1"})");
     args["audio_file"] = p.ramp("clip.wav", 48000).string();
@@ -476,10 +476,10 @@ TEST_CASE(
     "right after a pause, the position, a stopped launch's anchor and a capture's start "
     "are where it paused" *
     doctest::description("rt")) {
-    // Review round 70 P3: in the anticipative executor, until the renderer
-    // relocated for the pause's epoch, transport() gave that epoch's
-    // predecessor's start (0 here), so a launch or a capture armed in the
-    // same main-thread turn as the pause was anchored there.
+    // In the anticipative executor, until the renderer relocated for the
+    // pause's epoch, transport() gave that epoch's predecessor's start (0
+    // here), so a launch or a capture armed in the same main-thread turn as
+    // the pause was anchored there.
     Project p;
     auto args = j(R"({"track": "tr_1", "scene": "sc_1"})");
     args["audio_file"] = p.ramp("ramp.wav", 48000).string();
@@ -862,7 +862,7 @@ TEST_CASE("a MIDI clip plays through the track's MIDI send") {
     }
 }
 
-// --- A rack's Notes module follows its source track (ADR-0097, 2026-11-20) -----
+// --- A rack's Notes module follows its source track (ADR-0097) -----
 
 TEST_CASE("an applied launch frees its slot once every executor is done with it" *
           doctest::description("rt")) {
@@ -901,9 +901,8 @@ TEST_CASE("an applied launch frees its slot once every executor is done with it"
 
 TEST_CASE("a clip with a fade-in launched while stopped starts with its fade-in alone" *
           doctest::description("rt")) {
-    // S3 step C, the accepted test: launched from stop it applies at the play
-    // start as before, and from there its fade-in shapes it with no switch
-    // ramp on top (rule 3); live equals the replay.
+    // Launched from stop it applies at the play start, and from there its
+    // fade-in shapes it with no switch ramp on top; live equals the replay.
     Project p;
     fadingClips(p);
     const model::Session s = p.app->head();
@@ -1020,15 +1019,14 @@ TEST_CASE(
     }
 }
 
-// --- A clip's take chain (ADR-0097, amended 2026-11-20) -----------------------
+// --- A clip's take chain (ADR-0097) -----------------------
 
 TEST_CASE("a clip with a take chain launched while stopped plays from the play start" *
           doctest::description("rt")) {
-    // Review round 69: placed while stopped, the target is the play start
-    // and the chain's early half falls before the epoch's first frame. It
-    // applies at that first frame, as the replay applies it, the chain
-    // warming up through its first frames; it used to count as passed, and
-    // the launch was placed again a bar later.
+    // Placed while stopped, the target is the play start and the chain's
+    // early half falls before the epoch's first frame. It applies at that
+    // first frame, as the replay applies it, the chain warming up through its
+    // first frames.
     Project p;
     latentClip(p);
     const model::Session s = p.app->head();
@@ -1151,7 +1149,7 @@ TEST_CASE("a MIDI clip plays through an instrument in its take's chain, ending a
         REQUIRE_MESSAGE(out[std::size_t(t)] == 0.0f, "frame " << t);
 }
 
-TEST_CASE("an envelope on a clip take's FX plays in clip time, pass after pass (C2)") {
+TEST_CASE("an envelope on a clip take's FX plays in clip time, pass after pass") {
     Project p;
     latentClip(p);
     p.run("env.add", R"({"fx": "fx_1", "param": "gain", "points": [{"seconds": 0, "value": 0},
@@ -1200,11 +1198,11 @@ TEST_CASE("a MIDI clip's take envelope is in beats from the clip's start, wherev
 
 TEST_CASE("a clip through its take's chain keeps its phase when the song wraps before its anchor" *
           doctest::description("rt")) {
-    // Review round 66's suggestion: a transport loop over bars 1-2 and the
-    // latent chain clip, with a clip-time envelope on its FX, launched on
-    // bar 2. After the wrap the song is before the anchor; the chain's
-    // input folds there and its envelope reads the clip position, so each
-    // frame sounds as the same phase did on the first pass.
+    // A transport loop over bars 1-2 and the latent chain clip, with a
+    // clip-time envelope on its FX, launched on bar 2. After the wrap the
+    // song is before the anchor; the chain's input folds there and its
+    // envelope reads the clip position, so each frame sounds as the same
+    // phase did on the first pass.
     Project p;
     latentClip(p);
     p.run("env.add", R"({"fx": "fx_1", "param": "gain", "points": [{"seconds": 0, "value": 0},
@@ -1252,8 +1250,8 @@ TEST_CASE("a clip through its take's chain keeps its phase when the song wraps b
 }
 
 TEST_CASE("a launch onto a track with a clip chain waits the chain's latency longer") {
-    // ADR-0097, amended 2026-11-20: the input side takes the launch the
-    // lead early, so the floor is that much later.
+    // ADR-0097: the input side takes the launch the lead early, so the floor
+    // is that much later.
     for (const bool latent : {false, true}) {
         CAPTURE(latent);
         Project p;
@@ -1572,12 +1570,11 @@ TEST_CASE("a capture ended on a quantize boundary ends exactly there, without it
 
 TEST_CASE("a quantized capture end's ends_at is the commit's to; past a loop wrap the song's beat" *
           doctest::description("rt")) {
-    // Review round 104 Y2. At 117 BPM bar 3 (beat 8) falls between samples
-    // (196923.08): the capture ends on the sample a launch there switches on
-    // (196923), and ends_at is that sample's beat, the same number as the
-    // commit's to. Under a loop over bars 1-2 an end in its second pass is
-    // on bar 2 of the song (ends_at about 4), while to runs on by running
-    // time (about 12).
+    // At 117 BPM bar 3 (beat 8) falls between samples (196923.08): the
+    // capture ends on the sample a launch there switches on (196923), and
+    // ends_at is that sample's beat, the same number as the commit's to.
+    // Under a loop over bars 1-2 an end in its second pass is on bar 2 of the
+    // song (ends_at about 4), while to runs on by running time (about 12).
     const double bar = 4 * 60.0 / 117;             // seconds
     const double sample = 1.0 / 48000 * 117 / 60;  // a sample, in beats
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
@@ -1620,10 +1617,10 @@ TEST_CASE("a quantized capture end's ends_at is the commit's to; past a loop wra
 TEST_CASE(
     "a quantized capture end heard before a service ends on its boundary whatever comes next" *
     doctest::description("rt")) {
-    // Review round 104 Y1: the boundary is heard, and before the next
-    // service a seek, an end now or another quantized end arrives. Each
-    // finds the capture over, on the boundary: a launch landing there is not
-    // in it, and no second boundary is waited for.
+    // The boundary is heard, and before the next service a seek, an end now
+    // or another quantized end arrives. Each finds the capture over, on the
+    // boundary: a launch landing there is not in it, and no second boundary
+    // is waited for.
     Project p;
     twoTracks(p);
     const model::Session s = p.app->head();
@@ -1743,13 +1740,11 @@ TEST_CASE("a quantized capture end: on again cancels it, another replaces it, a 
 
 TEST_CASE("a capture of clips with fades commits as heard: their fades stand in at switches" *
           doctest::description("rt")) {
-    // S3 step C, Q4 rules 3 and 4 and the switch on a pass's end
-    // (fadingPerformance): the committed pieces carry cl_1's own fades on
-    // their pass edges, the stand-in's piece ends at its pass's end, and the
-    // switch on a pass's end lays the next pass's first 240 samples with
-    // cl_1's fade-in and the switch's fade-out. Exact away from the
-    // switches' crossfades, within 1e-6 through them (the float32 switch
-    // gain), clip fades included.
+    // The committed pieces carry cl_1's own fades on their pass edges, the
+    // stand-in's piece ends at its pass's end, and the switch on a pass's end
+    // lays the next pass's first 240 samples with cl_1's fade-in and the
+    // switch's fade-out. Exact away from the switches' crossfades, within
+    // 1e-6 through them (the float32 switch gain), clip fades included.
     for (const std::uint32_t block : {128u, 512u})
         for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
             INFO("block " << block << ", anticipative " << options.anticipative);
@@ -1809,12 +1804,12 @@ TEST_CASE("a capture of clips with fades commits as heard: their fades stand in 
 }
 
 TEST_CASE("a played-out tail clears the arrangement under it, undone byte for byte") {
-    // Review round 135, L1 and L3: cl_1 still fading out at the capture's end
-    // (12000 into its fourth pass) is laid to its pass's end (153600). The
-    // arrangement item under it is cut at the switch, removed under the
-    // tail and split there with a 5 ms fade-in; the reply's `to` ends there.
-    // Undo restores the project but for its id counters; a locked item in
-    // the tail refuses with the project unchanged.
+    // cl_1 still fading out at the capture's end (12000 into its fourth pass)
+    // is laid to its pass's end (153600). The arrangement item under it is
+    // cut at the switch, removed under the tail and split there with a 5 ms
+    // fade-in; the reply's `to` ends there. Undo restores the project but for
+    // its id counters; a locked item in the tail refuses with the project
+    // unchanged.
     Project p;
     fadingClips(p);
     auto add = j(R"({"track": "tr_1", "bar": 1, "name": "arrangement"})");
@@ -1865,10 +1860,9 @@ TEST_CASE("a played-out tail clears the arrangement under it, undone byte for by
 }
 
 TEST_CASE("launch.commit refuses what an item's fades cannot write of a clip's fades") {
-    // S3 step C, Q4 rule 7 (with review round 135's H1 and H2), on
-    // performances given outright: cl_1 (fades, 14400-frame passes from bar
-    // 2, its fade-out from phase 8640) and cl_2. Each refusal names the clip,
-    // the track and the beat, and leaves the project as it was.
+    // On performances given outright: cl_1 (fades, 14400-frame passes from
+    // bar 2, its fade-out from phase 8640) and cl_2. Each refusal names the
+    // clip, the track and the beat, and leaves the project as it was.
     Project p;
     fadingClips(p);
     const auto commit = [&](const char* launches, std::int64_t frames, std::int64_t start = 0,
@@ -1913,7 +1907,7 @@ TEST_CASE("launch.commit refuses what an item's fades cannot write of a clip's f
     constexpr const char* kCl1 = R"([{"frame": 96000, "track": "tr_1", "action": "clip",
         "clip": "cl_1", "anchor": 96000, "anchor_beat": 4}])";
     // Ended inside a fade-out: live it played on, so its piece runs to the
-    // pass's end under its fade-out (H2).
+    // pass's end under its fade-out.
     REQUIRE(commit(kCl1, 96000 + 3 * 14400 + 12000));
     CHECK(lastPiece() == std::pair<std::int64_t, double>{96000 + 4 * 14400, 0.12});
     p.run("history.undo", "{}");
@@ -1925,7 +1919,7 @@ TEST_CASE("launch.commit refuses what an item's fades cannot write of a clip's f
     CHECK(lastPiece() == std::pair<std::int64_t, double>{96000 + 3 * 14400 + 6000, 0.0});
     p.run("history.undo", "{}");
     // A switch whose crossfade would reach the fade-out, up to one sample
-    // before it: the clip plays its fade-out to the pass's end (H1).
+    // before it: the clip plays its fade-out to the pass's end.
     for (const std::int64_t phase : {std::int64_t(8500), std::int64_t(8639), std::int64_t(8640)}) {
         CAPTURE(phase);
         json::Value launches = j(kCl1);
@@ -1983,7 +1977,7 @@ TEST_CASE("launch.commit refuses what an item's fades cannot write of a clip's f
     REQUIRE(commit(kCl1, 192000, 0, 96000 + 3 * 14400 + 10000));
 }
 
-TEST_CASE("a clip take's FX envelope commits as it was heard, pass after pass (C2)" *
+TEST_CASE("a clip take's FX envelope commits as it was heard, pass after pass" *
           doctest::description("rt")) {
     // A period that is its content's pass commits as one looped item, its
     // envelope repeated pass after pass; a shorter one as an item per
@@ -2063,7 +2057,7 @@ TEST_CASE("launch.commit: history, undo, pooling and refusals") {
         return requireError(p.bus->execute({name, args, kOrigin}));
     };
     // Stopped with nothing kept: nothing to commit (a kept capture commits
-    // with the engine stopped, ADR-0097 revision 2026-11-24).
+    // with the engine stopped, ADR-0097).
     CHECK(fails("launch.commit", j("{}")).code == "launch.capture");
     CHECK(fails("launch.capture", j(R"({"on": true})")).code == "engine.stopped");
     // tr_1 plays cl_1 from bar 2 for a bar: a performance given outright,
@@ -2375,10 +2369,10 @@ TEST_CASE("launch.commit copies a launched clip and warns when its key is not th
 }
 
 TEST_CASE("a followed performance commits as it was heard" * doctest::description("rt")) {
-    // Round 86 H3, a contract row (ADR-0098 X4d): launch.commit lays notes as
-    // written with each clip's context and the follow the plan used, so the
-    // committed arrangement sounds as the performance did. Three cases:
-    // - a looped clip over two keys: launched on bar 2 (C minor, {Cm} then
+    // launch.commit lays notes as written with each clip's context and the
+    // follow the plan used, so the committed arrangement sounds as the
+    // performance did. Three cases: - a looped clip over two keys: launched
+    // on bar 2 (C minor, {Cm} then
     //   {Fm}), its second pass in bar 3 is in E minor;
     // - the same with a capture begun mid-period (beat 5.5): its first
     //   fragment chases the note under way, which retriggers there, so the
@@ -2463,10 +2457,10 @@ TEST_CASE("a followed performance commits as it was heard" * doctest::descriptio
 
 TEST_CASE("a clip take's own envelope commits as heard over a short span across the period" *
           doctest::description("rt")) {
-    // Round 86 H5: a capture begun at 0.75 of a pass for half a period lays
-    // one looped item from that phase that crosses the period's end in less
-    // than a period. The take's volume, a ramp over the 1 s pass, restarts
-    // at the pass boundary as heard; laid once it would hold its end.
+    // A capture begun at 0.75 of a pass for half a period lays one looped
+    // item from that phase that crosses the period's end in less than a
+    // period. The take's volume, a ramp over the 1 s pass, restarts at the
+    // pass boundary as heard; laid once it would hold its end.
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
         Project p;
@@ -2505,11 +2499,10 @@ TEST_CASE("a clip take's own envelope commits as heard over a short span across 
 
 TEST_CASE("a clip take's own envelope commits as heard from within a pass" *
           doctest::description("rt")) {
-    // Found with round 87's H5 MIDI test: a capture from 0.25 to 0.625 of a
-    // pass lays one item from that phase that never reaches the period's end.
-    // Its take's volume ramp is laid from the value heard at 0.25; shifted
-    // alone, its first point fell before the item and the commit was refused
-    // (time.range).
+    // A capture from 0.25 to 0.625 of a pass lays one item from that phase
+    // that never reaches the period's end. Its take's volume ramp is laid
+    // from the value heard at 0.25; shifted alone, its first point would fall
+    // before the item (time.range).
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
         Project p;
@@ -2544,11 +2537,11 @@ TEST_CASE("a clip take's own envelope commits as heard from within a pass" *
 
 TEST_CASE("a MIDI clip take's envelope commits as heard over a short span across the period" *
           doctest::description("rt")) {
-    // H5's MIDI branch (review round 87): the same capture of a MIDI clip,
-    // C3s on its take's sine through its 2-beat (1 s) pass, under the same
-    // volume ramp. The clip is shorter than its source, so the commit lays
-    // an item per period, the first from 1.5 beats in.
-    // The committed envelope restarts at the pass boundary as heard.
+    // The same capture of a MIDI clip, C3s on its take's sine through its
+    // 2-beat (1 s) pass, under the same volume ramp. The clip is shorter than
+    // its source, so the commit lays an item per period, the first from 1.5
+    // beats in. The committed envelope restarts at the pass boundary as
+    // heard.
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
         Project p;
@@ -2600,12 +2593,11 @@ TEST_CASE("a MIDI clip take's envelope commits as heard over a short span across
 }
 
 TEST_CASE("launch.commit lays a clip whose loop plays only drums as following nothing") {
-    // Round 86 H8: cl_1 (D minor, follow key) is two beats long; they hold
-    // only channel-10 notes, and its source's pitched D3 lies past the clip's
-    // end. (A looped clip cannot show this: a commit needs its loop over the
-    // whole source.) Live it follows
-    // nothing (no pitched note plays), so the commit lays its takes with
-    // follow none, as heard, not follow key.
+    // cl_1 (D minor, follow key) is two beats long; they hold only channel-10
+    // notes, and its source's pitched D3 lies past the clip's end. (A looped
+    // clip cannot show this: a commit needs its loop over the whole source.)
+    // Live it follows nothing (no pitched note plays), so the commit lays its
+    // takes with follow none, as heard, not follow key.
     Project p;
     p.run("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.sine"})");
     p.run("context.write", R"({"text": "1: key C minor ~:w\n2: ~:w\n3: ~:w"})");
