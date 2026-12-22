@@ -437,6 +437,88 @@ void clearStageDelays(Stage& st) SUPPLE_RT {
     for (MonoDelay& d : st.chanDelay) d.clear();
 }
 
+namespace {
+
+// Whether a stage that sleeps in silence (autoBypassOnSilence) hears any: its
+// input or its key.
+bool silentInput(const Stage& st, const Stereo& sum, std::uint32_t n) SUPPLE_RT {
+    for (std::uint32_t i = 0; i < n; ++i)
+        if (sum.l[i] != 0 || sum.r[i] != 0 || (st.keyed && (st.key.l[i] != 0 || st.key.r[i] != 0)))
+            return false;
+    return true;
+}
+
+// The input and key at the oversampled rate; false when a resampler made
+// samples invalid (zeroed).
+bool upsampleInputs(Stage& st, const float* const* in, const float* const* key,
+                    std::uint32_t n) SUPPLE_RT {
+    const auto os = static_cast<std::uint32_t>(st.os);
+    bool valid = true;
+    if (!st.instrument)
+        for (int c = 0; c < 2; ++c)
+            if (upsample(st.osFilters[static_cast<std::size_t>(c)], in[c], st.osIn[c].data(), n,
+                         os))
+                valid = false;
+    if (st.keyed)
+        for (int c = 0; c < 2; ++c)
+            if (upsample(st.osFilters[static_cast<std::size_t>(2 + c)], key[c], st.osKey[c].data(),
+                         n, os))
+                valid = false;
+    return valid;
+}
+
+// The transport at the stage's input.
+host::Transport stageTransport(const Plan& p, const Stage& st, const host::Transport& transport,
+                               std::int64_t pos) SUPPLE_RT {
+    host::Transport mappedTransport = transportAt(p, pos - st.inputLatency, nullptr, st.rateLive);
+    mappedTransport.playing = transport.playing;
+    mappedTransport.loopActive = transport.loopActive;
+    mappedTransport.loopStartSeconds = transport.loopStartSeconds;
+    mappedTransport.loopEndSeconds = transport.loopEndSeconds;
+    mappedTransport.loopStartBeat = transport.loopStartBeat;
+    mappedTransport.loopEndBeat = transport.loopEndBeat;
+    if (p.rateEnabled) {
+        const auto control =
+            pos - static_cast<std::int64_t>(static_cast<std::uint64_t>(pos - p.rateOrigin) & 63) -
+            st.inputLatency;
+        const auto beat = p.timeMap->beatAt(p.rateSeconds(control, st.rateLive));
+        mappedTransport.tempo =
+            p.timeMap->bpmAt(beat) * p.timelines[st.rateLive ? 1 : 0]->rate(control);
+    }
+    return mappedTransport;
+}
+
+// The plug-in's output over the stage's dry signal, crossfading to the wet
+// level `target` while it changes (an instrument's "dry" is what came in: it
+// stays).
+void mixWetDry(const Plan& p, Stage& st, Stereo& sum, std::uint32_t n, float target) SUPPLE_RT {
+    if (st.wetRampLeft == 0) {
+        const float wet = target, dryGain = st.instrument ? 1.0f : 1.0f - wet;
+        for (std::uint32_t i = 0; i < n; ++i) {
+            sum.l[i] = st.out.l[i] * wet + sum.l[i] * dryGain;
+            sum.r[i] = st.out.r[i] * wet + sum.r[i] * dryGain;
+        }
+        st.appliedWet = target;
+    } else {
+        const float span = static_cast<float>(p.smoothFrames);
+        for (std::uint32_t i = 0; i < n; ++i) {
+            float wet = target;
+            if (st.wetRampLeft > 0) {
+                const float t = 1.0f - static_cast<float>(st.wetRampLeft) / span;
+                wet = st.rampFromWet + (st.rampToWet - st.rampFromWet) * t;
+                --st.wetRampLeft;
+                if (st.wetRampLeft == 0) wet = st.rampToWet;
+            }
+            const float dryGain = st.instrument ? 1.0f : 1.0f - wet;
+            sum.l[i] = st.out.l[i] * wet + sum.l[i] * dryGain;
+            sum.r[i] = st.out.r[i] * wet + sum.r[i] * dryGain;
+            st.appliedWet = wet;
+        }
+    }
+}
+
+}  // namespace
+
 StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
                   const host::Transport& transport, std::int64_t pos, const void* self,
                   bool badInput) SUPPLE_RT {
@@ -481,16 +563,10 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
         st.appliedWet = 0.0f;
         return StageRun::Ran;
     }
-    bool silent = true;
-    if (st.autoBypassOnSilence) {
-        for (std::uint32_t i = 0; i < n && silent; ++i)
-            silent = sum.l[i] == 0 && sum.r[i] == 0 &&
-                     (!st.keyed || (st.key.l[i] == 0 && st.key.r[i] == 0));
-        if (st.sleeping && silent && st.blockEvents.empty() && !requested &&
-            !st.instance->needsAudioFlush()) {
-            st.dry.process(sum.l.data(), sum.r.data(), n);
-            return StageRun::Ran;
-        }
+    if (st.autoBypassOnSilence && st.sleeping && st.blockEvents.empty() && !requested &&
+        !st.instance->needsAudioFlush() && silentInput(st, sum, n)) {
+        st.dry.process(sum.l.data(), sum.r.data(), n);
+        return StageRun::Ran;
     }
     const auto os = static_cast<std::uint32_t>(st.os);
     const float* in[2] = {sum.l.data(), sum.r.data()};
@@ -498,16 +574,7 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     const float* key[2] = {st.key.l.data(), st.key.r.data()};
     prepareNoteIds(st);
     if (os > 1) {
-        if (!st.instrument)
-            for (int c = 0; c < 2; ++c)
-                if (upsample(st.osFilters[static_cast<std::size_t>(c)], in[c], st.osIn[c].data(), n,
-                             os))
-                    incident.bad = true;
-        if (st.keyed)
-            for (int c = 0; c < 2; ++c)
-                if (upsample(st.osFilters[static_cast<std::size_t>(2 + c)], key[c],
-                             st.osKey[c].data(), n, os))
-                    incident.bad = true;
+        if (!upsampleInputs(st, in, key, n)) incident.bad = true;
         for (int c = 0; c < 2; ++c) {
             in[c] = st.osIn[c].data();
             out[c] = st.osOut[c].data();
@@ -530,21 +597,7 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     }
     b.frames = n * os;
     b.events = st.blockEvents;
-    host::Transport mappedTransport = transportAt(p, pos - st.inputLatency, nullptr, st.rateLive);
-    mappedTransport.playing = transport.playing;
-    mappedTransport.loopActive = transport.loopActive;
-    mappedTransport.loopStartSeconds = transport.loopStartSeconds;
-    mappedTransport.loopEndSeconds = transport.loopEndSeconds;
-    mappedTransport.loopStartBeat = transport.loopStartBeat;
-    mappedTransport.loopEndBeat = transport.loopEndBeat;
-    if (p.rateEnabled) {
-        const auto control =
-            pos - static_cast<std::int64_t>(static_cast<std::uint64_t>(pos - p.rateOrigin) & 63) -
-            st.inputLatency;
-        const auto beat = p.timeMap->beatAt(p.rateSeconds(control, st.rateLive));
-        mappedTransport.tempo =
-            p.timeMap->bpmAt(beat) * p.timelines[st.rateLive ? 1 : 0]->rate(control);
-    }
+    const host::Transport mappedTransport = stageTransport(p, st, transport, pos);
     b.transport = &mappedTransport;
     b.steadyTime = pos * os;
     noteSentValues(st);
@@ -613,30 +666,7 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
         st.appliedWet = target;
         return StageRun::Ran;
     }
-    if (st.wetRampLeft == 0) {
-        const float wet = target, dryGain = st.instrument ? 1.0f : 1.0f - wet;
-        for (std::uint32_t i = 0; i < n; ++i) {
-            sum.l[i] = st.out.l[i] * wet + sum.l[i] * dryGain;
-            sum.r[i] = st.out.r[i] * wet + sum.r[i] * dryGain;
-        }
-        st.appliedWet = target;
-    } else {
-        // Crossfading (an instrument's "dry" is what came in: it stays).
-        const float span = static_cast<float>(p.smoothFrames);
-        for (std::uint32_t i = 0; i < n; ++i) {
-            float wet = target;
-            if (st.wetRampLeft > 0) {
-                const float t = 1.0f - static_cast<float>(st.wetRampLeft) / span;
-                wet = st.rampFromWet + (st.rampToWet - st.rampFromWet) * t;
-                --st.wetRampLeft;
-                if (st.wetRampLeft == 0) wet = st.rampToWet;
-            }
-            const float dryGain = st.instrument ? 1.0f : 1.0f - wet;
-            sum.l[i] = st.out.l[i] * wet + sum.l[i] * dryGain;
-            sum.r[i] = st.out.r[i] * wet + sum.r[i] * dryGain;
-            st.appliedWet = wet;
-        }
-    }
+    mixWetDry(p, st, sum, n, target);
     if (scrubbed(sum, n)) incident.bad = true;
     return StageRun::Ran;
 }
