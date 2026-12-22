@@ -103,7 +103,7 @@ rather than maintaining a separate JSON codec. `patchText()` calls
 the original 100-byte line limit in saved project state; `parsePatch()` calls
 `json::parse(text, {.maxBytes = UINT32_MAX, .patchDiagnostics = true})` to
 preserve the established CLAP `set_patch` parse error codes and locations on
-ambiguous syntax (`docs/specs/core-json.md` §A.2); and `patchErrors()` emits
+ambiguous syntax ([parsing](core-json.md#parsing)); and `patchErrors()` emits
 `std::vector<supple::Error>` as the compact error array (§3.3).
 `script-export-kit` (`plugins/suite/CMakeLists.txt`) and `plugins/suite/suite.cmake`
 bundle `libs/core-json` and `libs/core-base` (`ascii.h`, `chars.h`, `chars.cpp`, `result.h`

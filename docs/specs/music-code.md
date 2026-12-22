@@ -1694,7 +1694,7 @@ another item.
   score beat (default zero). Accept 0 to 86,400 elapsed seconds and a
   start within 0 to 4096 beats.
 - `partials(start, duration, count)` and `pitches(start, duration, count)`
-  expose [short-window spectra](core-analysis.md#31-short-windows-for-sound-design-and-accompaniment).
+  expose [short-window spectra](core-analysis.md#short-windows).
   Start and duration are seconds. Round both separately to source frames,
   then clip to the available recording. Duration defaults to 250 ms and
   must be positive and at most a second. The frame limit per window is

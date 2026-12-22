@@ -839,7 +839,7 @@ including parameter modulation. The other focus arguments require `module`.
 `module.add`, `module.set` and `rack.patch` take physical knob values in
 `params`. On a percent knob, `80` means 80 % and `0.8` means 0.8 %. A number
 knob with a declared unit also accepts quantity text such as `"80 %"`,
-`"0.05 kHz"` or `"0.3 sec"` through [the shared parser](core-json.md#b3-units).
+`"0.05 kHz"` or `"0.3 sec"` through [the shared parser](core-json.md#units).
 Choices accept a patch key, display label or numeric index and save the
 canonical key. Switches take a boolean or a number.
 
