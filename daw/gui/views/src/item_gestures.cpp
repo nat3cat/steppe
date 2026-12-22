@@ -1010,7 +1010,8 @@ bool ItemGestures::pointer(const ui::PointerEvent& e) {
         const auto h = hit(e.pos);
         if (h && e.button == 1)
             if (const auto owner = model::frozenOwner(s, h->item)) {
-                setSelection({h->item});
+                selection_ = {h->item};
+                changed();
                 if (e.clicks >= 2 && onError) onError(model::frozenError(s, *owner, "/item"));
                 return true;
             }

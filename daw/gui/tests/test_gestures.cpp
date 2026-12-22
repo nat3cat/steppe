@@ -3344,6 +3344,27 @@ TEST_CASE("the view may scroll, zoom or play on under a drag: what is in hand st
     CHECK(f.item(a).position == doctest::Approx(position + delta));
 }
 
+TEST_CASE("a press on a frozen track's item selects it, and tells the app so") {
+    Fixture f;
+    if (!f.ok) return;
+    auto& g = f.view->gestures();
+    const model::Id a = f.itemOnRow(0), b = f.itemOnRow(1);
+    std::vector<model::Id> told;
+    g.onSelection = [&](const std::vector<model::Id>& items) { told = items; };
+    const auto press = [&](model::Id item) {
+        const ui::Rect r = f.rectOf(item);
+        f.click({r.x + r.w / 2, r.y + r.h / 2});
+    };
+    press(a);
+    REQUIRE(told == std::vector<model::Id>{a});
+    REQUIRE(f.dispatcher->execute(
+        {"track.freeze", json::Value::object({{"track", f.item(b).track.str()}}), kUi}));
+    f.sync();
+    press(b);
+    CHECK(g.selection() == std::vector<model::Id>{b});
+    CHECK(told == std::vector<model::Id>{b});
+}
+
 TEST_CASE("a click on empty lane space seeks to the time that was pressed") {
     Fixture f;
     if (!f.ok) return;

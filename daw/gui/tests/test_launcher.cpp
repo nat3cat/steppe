@@ -487,6 +487,18 @@ TEST_CASE("launcher: a clip drags to an empty cell (Ctrl copies); an occupied on
     CHECK(f.errors.empty());
 }
 
+TEST_CASE("launcher: another project starts with no clip selected") {
+    LauncherFixture f;
+    f.song();
+    const model::Id clip = *model::Id::parse("cl_1");
+    f.view->selectClips({clip});
+    REQUIRE(f.selected == std::vector<model::Id>{clip});
+    // The next project has a cl_1 of its own.
+    f.view->show(f.app->head(), nullptr, 1);
+    CHECK(f.view->selectedClips().empty());
+    CHECK(f.selected.empty());
+}
+
 TEST_CASE("launcher: a cancelled drag lets go of what it held") {
     LauncherFixture f;
     f.song();

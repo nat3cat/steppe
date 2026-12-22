@@ -1667,6 +1667,10 @@ void ArrangeView::show(const model::Session& session, const std::vector<model::C
         changes = nullptr;
         gestures_->clearClipboard();
         if (root()) root()->releaseWithin(this);
+        // Ids start again in each project: a selection would name other objects.
+        gestures_->clearPoints();
+        clearLauncherSelection();
+        landing_.clear();
     }
     generation_ = generation;
     const bool rebuilt = layout_.show(session, changes, generation);
