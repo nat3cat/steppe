@@ -186,7 +186,7 @@ class EditorChecks(unittest.TestCase):
 
 
 class ProcessIsolation(unittest.TestCase):
-    def fixture(self, root, body):
+    def fixture(self, root, body, timeout=60):  # far above what a program that ends needs
         user, cfg, logs = root / "user", root / "cfg", root / "logs"
         for directory in (user, cfg, logs):
             directory.mkdir()
@@ -195,7 +195,7 @@ class ProcessIsolation(unittest.TestCase):
         executable = root / "fake-reaper"
         executable.write_text("#!" + sys.executable + "\n" + body)
         executable.chmod(0o700)
-        return check.Runner(str(executable), ini, user, logs, .3), user, logs
+        return check.Runner(str(executable), ini, user, logs, timeout), user, logs
 
     def test_script_player_uses_the_smoke_fixture_instead_of_the_user_library(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -236,7 +236,7 @@ class ProcessIsolation(unittest.TestCase):
                     "child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(30)'])\n"
                     f"open({str(marker)!r},'w').write(str(child.pid))\n"
                     "time.sleep(30)\n")
-            runner, _, logs = self.fixture(root, body)
+            runner, _, logs = self.fixture(root, body, timeout=3)  # time to start its child
             with self.assertRaisesRegex(check.CheckError, "timed out"):
                 runner.run([], "timeout")
             pid = int(marker.read_text())
