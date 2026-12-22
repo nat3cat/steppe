@@ -78,7 +78,6 @@ struct Seedbed : Module {
 
     struct Voice {
         Trigger edge;
-        StepClock steps;
         Trigger rewind;
         Trigger lock;
         Pulse main;
@@ -97,6 +96,7 @@ struct Seedbed : Module {
         double position = 0.0;
     };
     Array<Voice, 16> voices;
+    StepClock songSteps;
     SharedArray<double, 64> terrain;
     Shared<int> shown;
     Shared<int> current;
@@ -167,6 +167,13 @@ struct Seedbed : Module {
     void process(int frames) {
         const Transport t = gridTransport();
         const bool song = t.playing && !clock.connected();
+        // The song's steps in this block, found once for every voice. A gate
+        // lasts 65 % of its step, to the frame.
+        Array<bool, 32> starts, open;
+        for (int i = 0; song && i < frames; ++i) {
+            starts[i] = songSteps.starts(t, i, 0.5);
+            open[i] = songSteps.phase() + 1.0e-10 < 0.65;
+        }
         for (int c = 0; c < channels(); ++c) {
             auto& v = voices[c];
             for (int i = 0; i < frames; ++i) {
@@ -179,12 +186,7 @@ struct Seedbed : Module {
                 }
                 v.lock.rose(freeze[c][i]);
                 double clockLevel = clock[c][i];
-                if (song) {
-                    // The gate lasts 65 % of the step, to the frame.
-                    const bool starts = v.steps.starts(t, i, 0.5);
-                    const bool open = v.edge.high() && v.steps.phase() + 1.0e-10 < 0.65;
-                    clockLevel = starts || open ? 1.0 : 0.0;
-                }
+                if (song) clockLevel = starts[i] || (v.edge.high() && open[i]) ? 1.0 : 0.0;
                 if (v.edge.rose(clockLevel)) {
                     if (v.step < 0 || v.step + 1 >= v.size)
                         grow(v, i, c);

@@ -48,7 +48,6 @@ struct Loom : Module {
 
     struct Voice {
         Trigger across;
-        StepClock steps;
         Trigger down;
         Trigger rewind;
         Pulse wrapped;
@@ -56,6 +55,7 @@ struct Loom : Module {
         int row = -1;
     };
     Array<Voice, 16> voices;
+    StepClock songSteps;
     Shared<int> lit;
     Shared<double> horizontal;
     Shared<double> vertical;
@@ -76,6 +76,9 @@ struct Loom : Module {
     void process(int frames) {
         const Transport t = gridTransport();
         const bool song = t.playing && !clock.connected();
+        // The song's steps in this block, found once for every voice.
+        Array<bool, 32> starts;
+        for (int i = 0; song && i < frames; ++i) starts[i] = songSteps.starts(t, i, 0.25);
         for (int c = 0; c < channels(); ++c) {
             auto& v = voices[c];
             for (int i = 0; i < frames; ++i) {
@@ -87,7 +90,7 @@ struct Loom : Module {
                     v.wrapped.clear();
                 }
                 double clockLevel = clock[c][i];
-                if (song) clockLevel = v.steps.starts(t, i, 0.25) ? 1.0 : 0.0;
+                if (song) clockLevel = starts[i] ? 1.0 : 0.0;
                 bool advance = v.across.rose(clockLevel);
                 bool verticalStep = v.down.rose(weft[c][i]);
                 if (advance) {

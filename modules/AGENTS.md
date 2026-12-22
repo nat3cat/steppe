@@ -28,8 +28,8 @@ MIT-licensed modular rack runtime and stock modules (ADR-0062,
   default to `snake_case` member names (`_1`..`_N` for arrays) unless
   overridden with `.withKey()`.
 - **DSP, polyphony and UI.** Follow the [signal ranges](../docs/specs/rack.md#signals) (use `Trigger`
-  for gate hysteresis, `Pulse` for 1 ms triggers and `StepClock` for the song's
-  steps), physical units, musical
+  for gate hysteresis, `Pulse` for 1 ms triggers and one `StepClock` for the song's
+  steps, asked before the voices' loop), physical units, musical
   defaults, `.help()` on every param/port, `.smoothed()` on audio gains, and
   `.in()` groups for larger panels. Loop `channels()` with `Array<State, 16>`,
   read modulatable knobs via `p.at(i, c)`, do not check inputs for NaN (the

@@ -55,7 +55,6 @@ struct Tapehead : Module {
     struct Voice {
         Array<double, 32> tape;
         Trigger edge;
-        StepClock steps;
         Trigger enable;
         Trigger rewind;
         Trigger clear;
@@ -64,6 +63,7 @@ struct Tapehead : Module {
         double reader = 0.0;
     };
     Array<Voice, 16> voices;
+    StepClock songSteps;
     SharedArray<double, 32> samples;
     Shared<int> writeCell;
     Shared<double> origin;
@@ -77,6 +77,9 @@ struct Tapehead : Module {
     void process(int frames) {
         const Transport t = gridTransport();
         const bool song = t.playing && !clock.connected();
+        // The song's steps in this block, found once for every voice.
+        Array<bool, 32> starts;
+        for (int i = 0; song && i < frames; ++i) starts[i] = songSteps.starts(t, i, 0.25);
         for (int c = 0; c < channels(); ++c) {
             auto& v = voices[c];
             for (int i = 0; i < frames; ++i) {
@@ -95,7 +98,7 @@ struct Tapehead : Module {
                 }
                 v.enable.rose(punch[c][i]);
                 double clockLevel = clock[c][i];
-                if (song) clockLevel = v.steps.starts(t, i, 0.25) ? 1.0 : 0.0;
+                if (song) clockLevel = starts[i] ? 1.0 : 0.0;
                 if (v.edge.rose(clockLevel)) {
                     if (v.writer >= 0) v.reader = circle(v.reader + speed.at(i, c), n);
                     v.writer = wrap(v.writer + 1, n);

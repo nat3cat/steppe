@@ -40,7 +40,6 @@ struct Dice : Module {
     struct Voice {
         Random random;
         Trigger edge;
-        StepClock steps;
         Trigger rewind;
         Trigger reload;
         Pulse first;
@@ -52,6 +51,7 @@ struct Dice : Module {
         double chance = 0.0;
     };
     Array<Voice, 16> voices;
+    StepClock songSteps;
     SharedArray<int, 6> remaining;
     Shared<int> last;
     void prepare() {
@@ -96,6 +96,9 @@ struct Dice : Module {
     void process(int frames) {
         const Transport t = gridTransport();
         const bool song = t.playing && !clock.connected();
+        // The song's steps in this block, found once for every voice.
+        Array<bool, 32> starts;
+        for (int i = 0; song && i < frames; ++i) starts[i] = songSteps.starts(t, i, 1.0);
         for (int c = 0; c < channels(); ++c) {
             auto& v = voices[c];
             for (int i = 0; i < frames; ++i) {
@@ -112,7 +115,7 @@ struct Dice : Module {
                     if (c == 0) last.set(0);
                 }
                 double clockLevel = clock[c][i];
-                if (song) clockLevel = v.steps.starts(t, i, 1.0) ? 1.0 : 0.0;
+                if (song) clockLevel = starts[i] ? 1.0 : 0.0;
                 if (v.edge.rose(clockLevel)) drawOne(v, i, c);
                 value[c][i] = v.amount;
                 odds[c][i] = v.chance;

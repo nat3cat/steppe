@@ -184,12 +184,15 @@ Each `p.next()` returns 1 while consuming a frame, then 0; `p.clear()`
 clears it.
 
 `StepClock s` finds where the steps of the song start, for a module that
-follows the song while its clock is unpatched:
+follows the song while its clock is unpatched. The song is the same for every
+voice, so keep one clock in the module and ask it before the voices' loop:
 
 ```cpp
 const Transport song = gridTransport();
-const bool step = clock.connected() ? v.edge.rose(clock[c][i])
-                                    : v.steps.starts(song, i, 0.25);  // sixteenths
+Array<bool, 32> starts;  // a call has at most 32 frames
+for (int i = 0; i < frames; ++i) starts[i] = steps.starts(song, i, 0.25);  // sixteenths
+// then, for each voice c and frame i:
+const bool step = clock.connected() ? v.edge.rose(clock[c][i]) : starts[i];
 ```
 
 `starts(song, i, beats)` is asked for every frame, in order. It is true on the
