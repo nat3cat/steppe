@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Project commands: project.get, save, open and new, and session.describe (session-model §7).
+// Project commands: project.get, save, open and new, and session.describe.
 #include "command_helpers.h"
 
 namespace supple::engine {

@@ -819,7 +819,7 @@ TEST_CASE("inspector: one item's fields each run item.set, one undo step each") 
     CHECK_FALSE(f.inView("inspector.item"));
 }
 
-// session-model §1.5.1: a comp piece shows the comp's crossfade, one length
+// A comp piece shows the comp's crossfade, one length
 // and shape for every seam, and a change is one take.comp.
 TEST_CASE("inspector: a comp piece's crossfade, length and shape, for every seam") {
     Fixture f;

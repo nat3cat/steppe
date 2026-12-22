@@ -393,7 +393,7 @@ TEST_CASE("a touch over a moving plug-in lane records the hand's values, modulat
 }
 
 // An envelope named by id on a semantic plug-in is stored by its key, so every lookup by
-// parameter finds it (session-model "Plug-in parameter references"): a write pass from
+// parameter finds it: a write pass from
 // fx.param.set, the plug-in window's gestures and the lane they hold.
 TEST_CASE("an envelope added by id on a semantic plug-in is stored by its key and recorded into") {
     for (const bool byGesture : {false, true}) {

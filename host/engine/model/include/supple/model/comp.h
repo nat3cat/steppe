@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // A comp is adjacent pieces of one track that hold the same takes, each playing one of them
-// (session-model §1.5.1). Nothing in the model marks one: the run is found from the items.
+// (docs/specs/session-model.md#comps). Nothing in the model marks one: the run is found from the
+// items.
 #pragma once
 #include <optional>
 #include <span>

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A take's context and follow (schema 2.21, ADR-0098 "Amendment: following is
-// playback", session-model "Take context and follow"): the fields, the file, the
-// invariants, a note's place, and what a note sounds as.
+// A take's context and follow (docs/specs/launcher.md#following-the-harmony): the fields, the file,
+// the invariants, a note's place, and what a note sounds as.
 #include <doctest/doctest.h>
 #include <supple/harmony/harmony.h>
 #include <supple/json/parse.h>

@@ -7,7 +7,7 @@
 //
 // Every change is a command through the injected `commit` callback (gui.md
 // §1); a drag passes one gesture string for the whole drag so the bus
-// coalesces it into one undo step (session-model §6.2).
+// coalesces it into one undo step.
 #pragma once
 
 #include <functional>

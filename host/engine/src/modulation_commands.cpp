@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // modulation.*: routes from a rack's Mod Out to parameters outside the rack
-// (ADR-0096, session-model "Modulation"). modulate_command.cpp makes a whole one.
+// (docs/specs/automation.md#modulation). modulate_command.cpp makes a whole one.
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -36,8 +36,7 @@ struct ModRef {
 
 struct ModAdded {
     std::string modulation;
-    // A plug-in target's canonical reference and display name
-    // (session-model "Plug-in parameter references").
+    // A plug-in target's canonical reference and display name.
     std::optional<std::string> param, param_name;
 };
 

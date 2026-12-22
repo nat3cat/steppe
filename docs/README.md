@@ -31,8 +31,8 @@ One file per part. The last column is the length to aim for, in lines.
 | [midi](specs/midi.md) | a track's notes, sends, the effects' MIDI bus, MIDI to devices | `host/engine` | 120 |
 | [sync](specs/sync.md) | following and sending MIDI clock, MTC and LTC | `libs/sync`, `host/engine` | 150 |
 | [rack](specs/rack.md) | module graph, cables, joining a channel, the stock library | `modules`, `host/engine` | 250 |
-| [session-model](specs/session-model.md) | objects, ids, invariants, versions and branches, the project file | `host/engine/model` | 800 |
-| `project-transfer` | [collecting](specs/project-collect.md) a project and its [media](specs/project-media-collect.md) | `host/engine` | 200 |
+| [session-model](specs/session-model.md) | objects, ids, invariants, versions and branches, the project file | `host/engine/model` | 420 |
+| [project-transfer](specs/project-transfer.md) | collecting what a project needs in another studio | `host/engine` | 200 |
 | [plugin-hosting](specs/plugin-hosting.md) | CLAP and VST3, scanning, editors, the bridge process | `host/clap-host` | 300 |
 | [session-plugins](specs/session-plugins.md) | where a project's plug-ins run, safe loading, failures, edits in their own editors, presets | `host/engine` | 150 |
 | [diagnostics](specs/diagnostics.md) | crash reports, suspects, safe loading | `host/diagnostics`, `libs/diagnostics-context` | 180 |

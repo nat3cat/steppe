@@ -3,18 +3,64 @@
 How clips and scenes play beside the arrangement, how a clip follows the harmony of the song, and how a
 performance becomes part of the arrangement. Why it works this way is in
 [ADR-0097](../decisions/0097-clip-launcher.md) (the launcher) and
-[ADR-0098](../decisions/0098-clip-context.md) (following). Clips and scenes as objects are in
-[the session model](session-model.md); rendering a performance is in
+[ADR-0098](../decisions/0098-clip-context.md) (following). Rendering a performance is in
 [the render spec](render.md#a-performance).
 
 | Part | Where |
 | --- | --- |
+| scenes and clips as objects, what must hold | `host/engine/model/src/launcher.cpp` |
+| clips to items and back, sections | `host/engine/src/clip_conversion.cpp`, `scene_section_commands.cpp`, `scene_capture_command.cpp` |
+| contexts, and what a note sounds as | `host/engine/model/src/follow.cpp`, `host/engine/src/clip_context.cpp` |
 | clips compiled into a channel, their phase, switching in a block | `host/engine/src/clip_player*.cpp`, `clip_launch.h`, `plan_clips.h` |
 | where a launch switches | `host/engine/src/launch_place.cpp` |
 | the slots both threads share, verdicts, taking back | `host/engine/src/launch_queue.cpp` |
 | the main thread's side: queueing, placing again, the log | `host/engine/src/launch_control.cpp`, `launch_log.cpp` |
 | capturing a performance, keeping it, laying it out | `host/engine/src/launch_capture.cpp`, `app/launch_captures.cpp`, `launch_commit.cpp` |
-| following | `host/engine/src/clip_follow.cpp`, `follow_tables.cpp` |
+| following in a plan | `host/engine/src/clip_follow.cpp`, `follow_tables.cpp` |
+
+## Scenes and clips
+
+A scene is a column of the launcher and a clip is what one channel plays in it. A clip holds ordinary takes and is not
+an item, so code for the timeline never sees one: clips don't count for the project's length, a render's bounds or a
+freeze.
+
+- **A clip is MIDI or audio for good.** Its kind gives the unit of its length, loop and envelopes: beats for MIDI,
+  seconds of played time for audio. A take of the other kind is refused (`clip.mixed`), so no edit of a take changes
+  what a number means. An audio clip does not follow the tempo.
+- **`length` is the period.** `loop` is a window of the content that repeats inside it. With `mode: once` the clip plays
+  one period.
+- A track has at most one clip in a scene. Scenes are numbered from 0 without gaps. A project holds 1,024 scenes and
+  16,384 clips.
+- An audio clip can have the fades of an item. They shape every pass.
+- A clip of a frozen track can be edited but not launched. Removing a track or a scene removes its clips, with
+  `clip.removed`.
+- **Clips never cost the arrangement its memory.** Clips that don't fit behind it are left out, named in a warning, and
+  an edit that would push one out is refused (`clip.memory`).
+
+Commands that edit content (`midi.*`, `take.*`, `item.export`) take a clip in place of an item. Those that edit the
+timeline refuse one with `item.kind` and name the clip's command. Clips do not warp.
+
+### Between clips and items
+
+Material that moves between the launcher and the timeline is copied, with its FX, envelopes and routes. The tempo map at
+the item's place converts the units, point by point, and there and back at one place changes nothing.
+
+- **Only what both can say converts.** An item's loop repeats the whole content, so a clip whose window is a part of
+  it is refused (`clip.unsupported`), as are a warped take and an FX envelope with automation items.
+- An audio clip with fades becomes one item for each pass. A pass that is cut inside its fade-out plays on to its end.
+- A clip's name goes to the item's take, since an item has no name of its own.
+
+### Sections
+
+`scene.insert` lays a scene into the timeline over whole bars, as one item for each clip and a region with the scene's
+name. `arrangement.build` does that for a list of scenes. `scene.capture` makes a scene from the items of a region.
+
+- **Nothing is guessed.** A track that already has an item in the span, a repeating clip whose period no looped item can
+  reproduce, or a region in which a track has two items or one that crosses an edge is refused.
+- Each is one undo step. Everything is checked before anything changes, and an error points at the entry of the list.
+- `write_context` also writes the keys and chords that the scene's clips were written in, so that a song built from
+  scenes has a lead sheet. It leaves out a section where the song already has points, or where two clips disagree, and
+  says which.
 
 ## What a track plays
 
@@ -192,8 +238,39 @@ song starts a new pass of the loop.
 
 ## Following the harmony
 
-A clip or take can follow the song's key or its chords. What a note then sounds as is decided by
-`model::soundingKey` ([the session model](session-model.md)); the engine only places the result.
+A clip or take can follow the song's key or its chords. It keeps its notes as they were written, and its **context**: the
+keys and chords they were written in. What a note sounds as is computed from both when it is played, so turning
+`follow` off gives the written notes back. The mapping itself is in [harmony](harmony.md).
+
+**A note's place is where it starts, twice**: a beat in its own context and a beat in the song. From the one it takes the
+key it was written in, from the other the key it should sound in, and it keeps that pitch until its note-off. That holds
+also for a note that began before the item's edge.
+
+- `key` maps from key to key, and `chords` from chord to chord, by key where a chord is missing. Without a key on both
+  sides the note sounds as written.
+- Channel 10, controllers, bend and pressure are never mapped.
+- **The context belongs to the source, not to the place.** Moving, trimming, splitting, looping, slipping, copying or
+  changing the playrate of an item leaves every note's context beat as it was (`context_phase` makes that so). A moved
+  item therefore follows its new place, and a split one sounds as before.
+- **A clip's context counts from its start, a take's in beats of its source.** `takeContextFromClip` and `contextOver`
+  convert. A clip laid into the timeline therefore reads the same keys as when it is launched, at any playrate.
+- `follow` needs a key that can be read: one at beat 0 in a clip, the first one in a take. An edit or a file that takes
+  it away sets `follow` to `none` and says so.
+- `model::soundingNotes` is the only place that walks an item's heard notes. The plan, `take.bake`, `midi.get`, exports
+  and the ghosts in the piano roll use it, and so agree.
+
+**Edits act on written notes.** `midi.get` answers them too, unless asked for `sounding`. Where a command cannot keep
+what is heard, it refuses: merging MIDI items that follow differently is `item.follow_merge`. Recording over an item that
+follows leaves it as it was ([recording](recording.md)).
+
+`take.bake` writes what is heard into the notes and gives the take the song's context under the item. Turning `follow` on
+again right after changes nothing. A loop whose passes sound different is written out. History keeps the written
+pitches, so that a merge brings back what was heard and not what the other branch's keys would give; if the notes there
+are others, it is a conflict.
+
+A clip laid without following warns when its key or chords differ from the song's under it (`context.mismatch`).
+
+### In the engine
 
 - **An item is resolved when the plan is compiled.** Its notes simply have other keys in the plan, and nothing
   is added to the audio path.

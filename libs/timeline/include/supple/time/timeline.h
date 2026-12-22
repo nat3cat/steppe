@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Tempo and meter maps and time conversion (spec: docs/specs/session-model.md
-// §1.3). Pure and immutable; safe to share across threads once built.
+// Tempo and meter maps and time conversion (docs/specs/session-model.md#time). Pure and immutable;
+// safe to share across threads once built.
 //
 // Positions live in two domains: seconds, and beats (quarter notes from the
 // project start, beat 0 = the downbeat of bar 1). Samples appear only when a

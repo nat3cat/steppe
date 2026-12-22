@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Comping (docs/specs/session-model.md §1.5.1): a swipe over a take's lane, a
+// Comping (docs/specs/session-model.md#comps): a swipe over a take's lane, a
 // comp's seam, and the crossfade at its seams. Each builds take.comp's
 // arguments, as an agent would.
 #include <algorithm>

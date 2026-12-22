@@ -23,7 +23,7 @@
 
 namespace supple::engine {
 
-// How a take's audio is played back (session-model §1.5). `rate` is the rate
+// How a take's audio is played back. `rate` is the rate
 // the clip reads the variant at, one frame per timeline sample:
 //  * varispeed — `pitch_mode: "resample"` or `preserve_pitch: false` — the
 //    source is resampled to `rate / speed()`, so reading it at `rate` plays

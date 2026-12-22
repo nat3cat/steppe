@@ -17,8 +17,8 @@ namespace supple::engine {
 
 struct RecordingWarning {
     std::string code, message, path, hint, track, file;
-    // The cause, where the code names its causes (modulation.not_copied:
-    // session-model.md), written as its word.
+    // The cause, where the code names its causes (modulation.not_copied),
+    // written as its word.
     std::optional<model::RouteWarningReason> reason = std::nullopt;
 };
 

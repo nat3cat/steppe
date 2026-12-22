@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A comp as the arrange view sees it (session-model §1.5.1, gui.md "Takes"):
+// A comp as the arrange view sees it (gui.md "Takes"):
 // the run of pieces model::compRun finds, the take each plays and the seams
 // between pieces that play different takes. The swipe, a lane click and a
 // seam drag build their take.comp calls from it; the lanes draw its seams.

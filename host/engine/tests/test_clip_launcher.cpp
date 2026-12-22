@@ -2298,7 +2298,7 @@ TEST_CASE("a held-in fragment keeps the pitch of the place where it started") {
 }
 
 TEST_CASE("followed.regions run across a bar where no note starts") {
-    // session-model: a region is a maximal run of project bars over which the keys and the
+    // A region is a maximal run of project bars over which the keys and the
     // way notes were mapped stay the same. A rest bar between two notes does not split it.
     Launcher l;
     l.run("key.set", R"({"at": 0, "tonic": "E", "scale": "minor"})");

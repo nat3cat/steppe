@@ -314,7 +314,7 @@ TEST_CASE("routing matrix: a rack's Out rows send to busses and masters only (AD
 TEST_CASE("routing matrix: a channel's hardware or MIDI input is not a send") {
     Fixture f;
     if (!f.ok) return;
-    // Both inputs are routes (session-model.md §2) with no source strip.
+    // Both inputs are routes with no source strip.
     const std::string mic = f.exec("track.add", R"({"name":"Mic"})")["track"].asString();
     const std::string keys = f.exec("track.add", R"({"name":"Keyboard"})")["track"].asString();
     f.exec("track.set", R"({"track":")" + mic + R"(","record_input":[1, 2]})");

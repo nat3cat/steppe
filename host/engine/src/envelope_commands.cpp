@@ -23,8 +23,7 @@ struct EnvAddArgs {
 struct EnvAddResult {
     std::string env;
     std::int64_t points = 0;
-    // A plug-in parameter's canonical reference and display name
-    // (session-model "Plug-in parameter references").
+    // A plug-in parameter's canonical reference and display name.
     std::optional<std::string> param, param_name;
     // The points were given in the plain values of an id or name and stored
     // in the semantic key's physical units.
@@ -178,7 +177,7 @@ Result<EnvAddResult> envAdd(const EnvAddArgs& a, Context& ctx) {
         env.points = std::move(*points);
     }
     // Named by id or name, stored by its key: the plain values become the key's
-    // physical ones (session-model "Plug-in parameter references").
+    // physical ones.
     if (domain->storedAs)
         for (model::EnvPoint& point : env.points)
             point.value = params::fromClap(domain->storedAs->spec, point.value);

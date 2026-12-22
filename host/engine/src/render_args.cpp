@@ -111,7 +111,7 @@ schema::Schema<RenderArgs> renderArgsSchema() {
                 else {
                     c.error("schema.unknown_member", "unknown member \"" + m.key + "\"",
                             json::pointerJoin(p, m.key),
-                            "use the render settings (session-model §1.10) or the selectors "
+                            "use the render settings or the selectors "
                             "branch, version, master, name, operation, regions, tracks, "
                             "performance, as_heard, job, include_audio, preview");
                     ok = false;

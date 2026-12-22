@@ -131,7 +131,7 @@ Result<EnvDomain> envDomain(EngineApp& app, const model::Session& s, const model
     if (!list) return std::move(list).error();
     auto info = app.plugins().find(fx.plugin.id);
     const std::string plugin = info && !info->name.empty() ? info->name : fx.plugin.id;
-    // The one resolver (session-model "Plug-in parameter references").
+    // The one resolver.
     auto ref = detail::resolveParam(*list, schema->isObject() ? &*schema : nullptr, t.param, plugin,
                                     ambiguity);
     if (!ref) {

@@ -127,8 +127,7 @@ Result<PluginModTarget> resolvePluginMod(std::span<const host::ParamInfo> list,
     if (vst3 && !allowEnvelope)
         return Error("rack.modulation", "VST3 plug-ins take no modulation", "",
                      "use a CLAP plug-in, or automate the parameter (env.add {fx})");
-    // One resolver for every reference (session-model "Plug-in parameter
-    // references"): a semantic key, a canonical decimal id, or a name.
+    // One resolver for every reference: a semantic key, a canonical decimal id, or a name.
     auto ref = resolveParam(list, schema, key, plugin, ambiguity);
     if (!ref && ref.error().code != "param.unknown")
         return recodeParamError(std::move(ref).error(), "rack.port");

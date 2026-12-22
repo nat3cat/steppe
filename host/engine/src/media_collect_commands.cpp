@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// project.media.collect (docs/specs/project-media-collect.md): copies the recordings that lie
+// project.media.collect (docs/specs/project-transfer.md): copies the recordings that lie
 // outside the project folder into it. A check writes nothing; an approved write puts each copy at
 // exactly the name the check gave, then relinks the sources in one edit that can be replayed and
 // undone. The original files, other branches and earlier versions stay as they are.

@@ -9,8 +9,8 @@ namespace supple::engine {
 
 double round4(double value);
 
-// The tags, cover, cues and broadcast header one output carries (session-model
-// §1.10 metadata). `startSeconds` is the file's first sample on the timeline.
+// The tags, cover, cues and broadcast header one output carries. `startSeconds` is the file's first
+// sample on the timeline.
 Result<audio::FileMetadata> renderFileMetadata(const RenderPlan& plan, const RenderTask& task,
                                                const RenderEncoding& encoding,
                                                const audio::AudioData& data, double startSeconds);

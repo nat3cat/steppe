@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// key.*, chord.* and context.*: the song's keys and chords (ADR-0095, session-model
-// "Context track"). In beats, rounded to 1/960.
+// key.*, chord.* and context.*: the song's keys and chords (ADR-0095). In beats, rounded to 1/960.
 #include <algorithm>
 #include <cmath>
 #include <map>

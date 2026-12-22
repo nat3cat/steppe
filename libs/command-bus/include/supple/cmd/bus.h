@@ -51,7 +51,7 @@ struct Origin {
     std::string client, agent;
     // A continuous UI gesture (a fader drag): consecutive committed edits from
     // the same origin with the same non-empty gesture replace the head instead
-    // of stacking — one undo step per gesture (session-model §6.2).
+    // of stacking — one undo step per gesture.
     std::string gesture = {};
 
     // The app's own window, or the part of it `client` names ("midi", "music").

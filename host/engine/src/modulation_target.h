@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// What a modulation route joins (ADR-0096, session-model "Modulation"): an input of a
+// What a modulation route joins: an input of a
 // rack's Mod Out module, and a parameter outside the rack.
 #pragma once
 

@@ -73,7 +73,7 @@ class FxQueries {
         std::map<const model::FxInstance*, Error> failures = {};
     };
     // Whether a cable can drive the parameter `key` of the FX. `canonical`, when given, receives
-    // the reference a new cable stores (session-model "Plug-in parameter references"). With
+    // the reference a new cable stores. With
     // `validation` the FX comes from a session being opened, and an ambiguous name binds as the
     // plan binds it.
     Status validateMod(model::Id id, const model::FxInstance& fx, const std::string& key,

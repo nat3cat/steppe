@@ -19,7 +19,7 @@ std::string hex2(unsigned v) {
 }
 }  // namespace
 
-// MIDI sequences in the compact row form (session-model §5.1): notes
+// MIDI sequences as rows: notes
 // [start, length, channel (1-based), pitch, velocity, off_velocity, turns?],
 // turns [[index into knobs, signed amount], …], controls
 // [tick, kind, channel, number, value], sysex [tick, "F0 .. F7"].

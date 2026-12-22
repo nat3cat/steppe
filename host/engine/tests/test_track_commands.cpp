@@ -6,10 +6,7 @@
 #include <supple/test/result.h>
 
 #include <filesystem>
-#include <fstream>
-#include <regex>
 #include <set>
-#include <tuple>
 
 #include "app_rig.h"
 #include "cycle_refusals.h"
@@ -457,18 +454,13 @@ TEST_CASE_FIXTURE(
     CHECK_FALSE(d.execute({"track.template.load", j(R"({"name": "Nope"})"), kTest}));
 }
 
-TEST_CASE(
-    "the cycle rows cover every edge the model's cycle check walks, as the spec's table "
-    "lists them (rounds 199, 200)") {
+TEST_CASE("the cycle rows cover every edge the model's cycle check walks") {
     // The check adds every edge with its kind (model::CycleEdgeKind, so the
     // compiler holds the sites); a kind without a row fails here, so a new
     // kind cannot reach the walker unrefused and undeclared. What this
     // cannot see: a new edge of an existing kind reaching the check through
     // what feeds it (midiFollowers, a modulation target's node, a new kind
-    // of route end). The table in session-model.md
-    // ("Edits that can close a modulation cycle") lists exactly the rows:
-    // edge, command, argument and where it points.
-    const fs::path engine = fs::path(__FILE__).parent_path().parent_path();
+    // of route end).
     std::set<std::string> walked;
     for (const model::CycleEdgeKind kind : model::kCycleEdgeKinds) {
         CHECK_FALSE(model::cycleEdgeWord(kind).empty());
@@ -476,43 +468,12 @@ TEST_CASE(
     }
     CHECK(walked.size() == model::kCycleEdgeKinds.size());
     std::set<std::string> rowKinds;
-    std::set<std::tuple<std::string, std::string, std::string, std::string>> rows;
     for (const detail::CycleRow& r : detail::kCycleRows) {
         const std::string edge(model::cycleEdgeWord(r.edge));
         CHECK_MESSAGE((r.by == detail::CycleBy::Own || !r.hint.empty()), r.command);
         rowKinds.insert(edge);
-        rows.insert({edge, std::string(r.command),
-                     r.field.empty() ? std::string("(any)") : std::string(r.field),
-                     std::string(r.path)});
     }
     CHECK(walked == rowKinds);
-    // The spec's table: | `edge` | `command` | `field` or (any) | `/path` | hint |
-    std::ifstream spec(engine.parent_path().parent_path() / "docs" / "specs" / "session-model.md");
-    REQUIRE(spec);
-    std::set<std::tuple<std::string, std::string, std::string, std::string>> documented;
-    std::string line;
-    bool inTable = false;
-    static const std::regex row(
-        R"re(^\| `([a-z_]+)` \| `([a-z.\-]+)` \| (`[a-z_]+`|\(any\)) \| `(/[a-z_]+)` \|)re");
-    while (std::getline(spec, line)) {
-        if (line.find("| Edge | Command | Argument | Refused at | Hint |") != std::string::npos) {
-            inTable = true;
-            continue;
-        }
-        if (!inTable) continue;
-        if (line.rfind("|", 0) != 0) break;
-        std::smatch m;
-        if (!std::regex_search(line, m, row)) continue;  // the separator
-        std::string field = m[3];
-        if (field != "(any)") field = field.substr(1, field.size() - 2);
-        documented.insert({m[1], m[2], field, m[4]});
-    }
-    for (const auto& r : rows)
-        CHECK_MESSAGE(documented.count(r),
-                      "not in the spec: " << std::get<1>(r) << " " << std::get<2>(r));
-    for (const auto& r : documented)
-        CHECK_MESSAGE(rows.count(r),
-                      "not in the code: " << std::get<1>(r) << " " << std::get<2>(r));
 }
 
 TEST_CASE(

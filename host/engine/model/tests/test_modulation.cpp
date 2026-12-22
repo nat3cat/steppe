@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Modulation routes in the session (ADR-0096, session-model "Modulation").
+// Modulation routes in the session (docs/specs/automation.md#modulation).
 #include <doctest/doctest.h>
 #include <supple/base/sha256.h>
 #include <supple/json/write.h>

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The context track's index and queries (ADR-0095, session-model "Context track"):
+// The context track's index and queries (docs/specs/session-model.md#the-songs-context):
 // what key, chord and section hold at a beat. The points are objects in
 // Session::context; the view below is derived from them and rebuilt only when
 // that collection's storage changes.

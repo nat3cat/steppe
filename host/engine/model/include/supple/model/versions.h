@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Versions, undo/redo, branches and merge by replay (ADR-0008,
-// session-model §6). Every committed transaction is a Version holding the
-// resulting immutable Session plus what produced it (the resolved command
-// invocations, for replay) and what it changed.
+// Versions, undo/redo, branches and merge by replay
+// (docs/specs/session-model.md#versions-and-undo). Every committed transaction is a Version holding
+// the resulting immutable Session plus what produced it (the resolved command invocations, for
+// replay) and what it changed.
 //
 // Branches (`main`, `agent/<agent>/<topic>`, user branches) each have a head,
 // the version they started from (undo stops there) and a redo stack.

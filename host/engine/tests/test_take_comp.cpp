@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// take.comp and take.comp.get (session-model §1.5.1): a take stack comped into pieces with
+// take.comp and take.comp.get: a take stack comped into pieces with
 // seam crossfades, from a loop-recorded item.
 #include <doctest/doctest.h>
 #include <supple/test/result.h>

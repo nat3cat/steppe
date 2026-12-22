@@ -10,7 +10,7 @@
 
 namespace supple::engine {
 
-// What a render's name pattern can say about one file (session-model §7.3).
+// What a render's name pattern can say about one file (docs/specs/render.md#file-names).
 struct RenderNames {
     std::string project, track, folderPath, region, marker, item, take, format = "wav", branch;
     int trackNumber = 0, regionNumber = 0, sampleRate = 48000, bitDepth = 32, counter = 1;

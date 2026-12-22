@@ -96,7 +96,7 @@ std::string trackJson(Fixture& f, model::Id track) {
 
 }  // namespace
 
-// session-model §1.5.1: the GUI comps with take.comp, the call an agent makes.
+// The GUI comps with take.comp, the call an agent makes.
 TEST_CASE("take comping: a click hears a take, a swipe comps with take.comp as an agent does") {
     Fixture f;
     if (!f.ok) return;
@@ -617,9 +617,9 @@ model::Id idOf(Fixture& f, const model::Item* item) {
 
 }  // namespace
 
-// take.comp on an edit group comps every member (session-model §1.5.1, Edit
-// groups): the grouped swipe, click and badge send it as for a lone track,
-// and a member whose comp no longer reads like the group's breaks its seams.
+// take.comp on an edit group comps every member (docs/specs/session-model.md#comps): the grouped
+// swipe, click and badge send it as for a lone track, and a member whose comp no longer reads like
+// the group's breaks its seams.
 TEST_CASE("an edit-grouped track comps every member with take.comp; a member that differs shows") {
     Fixture f;
     if (!f.ok) return;

@@ -330,7 +330,7 @@ TEST_CASE("golden: items with fades, muted items and multi-take items") {
     golden(root, "arrange-items.png");
 }
 
-// A comp (session-model §1.5.1): the middle third of a two-take item plays
+// A comp: the middle third of a two-take item plays
 // its other take; each seam is a line across the pieces with a notch at its
 // foot, over the two crossfade curves. Undone after, for the other goldens.
 TEST_CASE("golden: a comp's seams") {

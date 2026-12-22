@@ -448,7 +448,7 @@ Result<Empty> fxStateCapture(const StateArgs& a, Context& ctx) {
 }
 
 // What PluginEdits logs when a plug-in's own state changed (its editor, a preset
-// loaded inside it): merges replay it on another branch (session-model §6.4).
+// loaded inside it): merges replay it on another branch.
 void addFxStateCapture(cmd::Registry& registry) {
     Command<StateArgs, Empty> c("fx.state.capture", Kind::Edit, cmd::Exposure::Internal);
     c.summary = "Record a plug-in's own state change as a replayable edit.";

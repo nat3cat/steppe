@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The project file with its branches (ADR-0076, session-model §5.4). The
+// The project file with its branches (docs/specs/session-model.md#the-project-file). The
 // document is main's head, as projectToJson writes it; a `branches` section
 // beside it keeps the other branches, the versions merges and undo need, and
 // which branch is current. Each version's state is stored as the objects in

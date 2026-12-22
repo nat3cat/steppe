@@ -5,7 +5,7 @@
 // refusals modulation.limit, modulation.cycle and item.heal_fx, and the warnings
 // modulation.not_copied and modulation.removed. Each is keyed on the
 // command and the code; a cycle refusal also on the argument it is refused
-// at (session-model.md's table of the edits that can close one: track.set's
+// at (automation.md#loops: track.set's
 // parent send is not its rack's Out); a warning also on its reason, the
 // cause the bus names (command-bus.md), its path naming only its route.
 // None carries the engine's message, its hint, a command's name or a raw

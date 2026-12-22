@@ -101,8 +101,8 @@ Schema<Pattern> patternSchema() {
     auto text = json::Value::object({{"type", "string"}});
     spec["anyOf"] = json::Array{std::move(text), perSource.jsonSchema()};
     spec["description"] =
-        "File name pattern (session-model §7.3; may contain / for subfolders), for every "
-        "source or as {mix, stems, regions}";
+        "File name pattern, as {project}/{track|lower}-{region_number:02}; one for every source, "
+        "or {mix, stems, regions}";
     return {
         "pattern",
         [perSource](const json::Value& v, Pattern& out, schema::DecodeCtx& ctx,
@@ -152,7 +152,7 @@ Schema<Metadata> metadataSchema() {
 
 Status typeError(const std::string& path, std::string expected) {
     return Error("schema.type", "expected " + expected, path,
-                 "use the render settings of session-model §1.10");
+                 "see the settings of render.settings.set");
 }
 }  // namespace
 
@@ -262,7 +262,7 @@ Schema<Stems> stemsSchema() {
 Schema<Settings> settingsSchema() {
     static const Schema<Settings> s = [] {
         return schema::object<Settings>("render settings")
-            .doc("Render settings (session-model §1.10); every member optional")
+            .doc("Render settings; every member optional")
             .field(
                 "source", &Settings::source,
                 schema::enumeration<Source>(

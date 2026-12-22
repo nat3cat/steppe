@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Scenes and clips in the model (ADR-0097, session-model "Scenes and clips").
+// Scenes and clips in the model (docs/specs/launcher.md#scenes-and-clips).
 #include <doctest/doctest.h>
 #include <supple/base/sha256.h>
 #include <supple/json/parse.h>

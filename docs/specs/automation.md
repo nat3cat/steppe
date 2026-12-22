@@ -2,12 +2,13 @@
 
 What moves a parameter while the song plays: an envelope, a hand that writes one, a rack's signal, a VCA
 group. Why it works this way is in [ADR-0061](../decisions/0061-automation-write-holds.md) (writing) and
-[ADR-0096](../decisions/0096-modulation.md) (modulation). The objects are in
-[the session model](session-model.md); how edits reach a running plan is in
+[ADR-0096](../decisions/0096-modulation.md) (modulation). How edits reach a running plan is in
 [the engine spec](engine.md#editing-a-running-plan).
 
 | Part | Where |
 | --- | --- |
+| automation items laid into their envelope, the budget | `host/engine/model/src/automation.cpp` |
+| what copies, joins and removals do to routes | `host/engine/model/src/take_copy.cpp`, `host/engine/src/command_validation.cpp` |
 | envelopes in a plan: curves, lanes, their evaluation | `host/engine/src/plan_automation.h`, `plan_stage.cpp` |
 | a pass that writes: which mode records what | `host/engine/src/app/automation_writer.cpp` |
 | values and holds published to a running plan | `host/engine/src/mix_runtime.cpp`, `plan_mix.h` |
@@ -23,6 +24,42 @@ Offline renders and both real-time executors give the same samples at every bloc
 everything here depends on the position in the song and never on where a block begins.
 
 ## Envelopes
+
+An envelope belongs to the one parameter it moves. Commands keep at most one for each.
+
+| On | Parameters | Positions |
+| --- | --- | --- |
+| a strip | level, pan, width, the dual pan's two sides, compensation, mute | song |
+| a send | level, pan, mute | song |
+| a VCA | level | song |
+| a rack's knob | that knob | song |
+| the main master | the master playrate, 0.25 to 4 ([playrate](playrate.md)) | song |
+| an FX of a strip or of an item's take | any [parameter](session-model.md#plug-in-parameter-references) | song |
+| an item's take | level, pan, mute | beats from the item's start; they move with it |
+| a clip's take, and its FX | the same | from the clip's start: beats in a MIDI clip, seconds in an audio clip |
+
+Song positions are in the envelope's own timebase. Values are in the unit people read: dB, percent, a ratio, or the
+parameter's own. Between two points the value moves in the parameter's normalized range
+([ADR-0010](../decisions/0010-semantic-parameters.md)), so a filter sweep is even to the ear. Where an edit cuts a curve, the
+value there becomes a point and the shapes on both sides stay.
+
+`read` plays; `touch`, `latch` and `write` also [write](#writing-with-a-hand). A take, a rack's knob and the FX of a
+clip cannot be written.
+
+### Automation items
+
+An automation item is a piece of curve that can be moved, repeated and shared. It lies in the song, so the envelopes of
+takes and of clips' FX have none.
+
+- **It replaces the envelope over its span.** Its points repeat every `source_length` while it loops. A later item
+  cuts an earlier one, and the value steps at both edges.
+- Each value becomes `baseline + amplitude × (value − baseline)`.
+- Items of one `pool` share their points and source length: an edit of one changes them all.
+- **Its positions are beats**, also on an envelope in seconds. The points are placed through the tempo map, and the
+  curve between them then runs in the envelope's own domain.
+- One envelope may expand to 100,000 points. More is refused with `automation.budget`.
+
+### In a plan
 
 Points are converted to samples when the plan is compiled: beats go through the tempo map. Each reader keeps
 its own cursor, because a strip, its sends and a rack may run in different executors and at different
@@ -86,7 +123,17 @@ Proven by "write holds: …" in `host/engine/tests/test_modulation_engine.cpp` a
 ## Modulation
 
 A route takes a rack's Mod Out to a parameter, times a depth. It adds to the base and never writes the base,
-the model or an envelope.
+the model or an envelope. Routes into one parameter add up.
+
+| Into | Depth is | Range |
+| --- | --- | --- |
+| a parameter of an FX in a strip's or a take's chain | a fraction of the parameter's range | ±1 |
+| the level of a strip, an audio send or a rack send | dB | ±48 |
+| the pan of a strip, the width of a channel or a buss | percent | ±200 |
+
+An FX inside a rack is not a target: a cable does that. There can be one route from an input to a parameter, and 4096
+in a project. The commands also ask the plug-in: a parameter that is stepped, read-only or a bypass is refused, and one
+that can only be reached [through its envelope](#what-the-target-gets) needs that envelope to be on.
 
 ### A route is an edge
 
@@ -96,7 +143,7 @@ level. From that follow:
 
 - **Order and executor.** The rack runs first, and both ends always run in the same executor. A route can
   therefore pull a track into the live region, which the plan says (`modulation.live`).
-- **Loops are refused** when they are made (`modulation.cycle`).
+- **Loops are refused** when they are made ([below](#loops)).
 - **It arrives on time.** The signal is delayed so that the value computed for a sample of the song meets that
   sample at the target, in the same solve as a sidechain. Mixer targets read one grid step (32 samples) ahead,
   because they interpolate towards it. So a route into the fader of a track without latency adds up to 32
@@ -158,6 +205,50 @@ While the other executor still owns a rack's modules, its Mod Outs hold their la
 
 `host/engine/tests/test_modulation_engine.cpp` compares real time with offline renders for all of this: both
 executors, several block sizes, through the bridge, from a seek and across loops.
+
+### When an edit takes or copies a route
+
+A route lives as long as its two ends. When an edit removes one, or makes it unfit (a modulated send becomes a MIDI
+send), the route goes too, and `modulation.removed` says which and why.
+
+**A copy keeps its routes**: the same sources, parameters and depths, on the copy's own FX. It hears them at its new
+place in the song. That is so for every command that copies a take or a track. The exceptions:
+
+- A route that cannot be copied is left out with `modulation.not_copied`; the rest of the copy goes ahead.
+- A copy that would pass the limit is refused whole (`modulation.limit`). A recording is not: it leaves the routes out,
+  because a take must never be lost.
+- `fx.copy` copies no routes.
+
+| `reason` of a warning | what happened |
+| --- | --- |
+| `source_removed`, `target_removed` | the edit removed that end |
+| `source_unfit`, `target_unfit` | the end is still there but no longer fits |
+| `source` | the Mod Out does not exist where the copy went, as after a paste from an older version |
+| `cycle` | the copy would feed the rack it listens to |
+| `limit` | a recording passed the limit |
+
+**A move keeps every route** or is refused. **A join needs equal routes**: `item.heal` refuses pieces whose routes
+differ, and `take.comp` leaves them apart.
+
+A route into a frozen track belongs to the print and cannot be edited. Its source lies outside, and can be removed.
+
+**A bake prints the modulation it replaces.** `item.consolidate` and `item.mix-to-track` render first and commit later.
+They remember a fingerprint of all that the render read, also on other tracks, and refuse to commit when any of it has
+changed (`item.consolidate_stale`, `item.mix_stale`). A source that runs free starts its phase at the bake's start.
+
+### Loops
+
+A rack must not hear what it modulates. The check walks four kinds of edges: a parent send, a route, a Notes module that
+hears the sends into its track, and a modulation route.
+
+**An edit that would close a loop is refused at the argument that does it**, with a hint for that argument, and never
+mended by dropping a route, since that would change the sound. `kCycleRows` in `host/engine/src/cycle_refusals.cpp`
+has a row for every such argument.
+
+- When several arguments are at fault, the first one whose change would break the loop is named.
+- A loop that would exist without the modulation is answered as `route.cycle`.
+- **A new kind of edge needs its rows**, and a test fails until it has them. It cannot notice an edge of an old kind made
+  in a new way: those rows must be added by hand.
 
 ## VCA groups
 

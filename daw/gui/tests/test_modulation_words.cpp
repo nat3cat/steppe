@@ -8,6 +8,8 @@
 #include <map>
 #include <set>
 
+// The engine's own list of edits that close a cycle.
+#include "../../../host/engine/src/cycle_refusals.h"
 #include "fx_fixture.h"
 #include "rack_controls.h"
 #include "supple/views/modulation_words.h"
@@ -123,11 +125,10 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
     // keyed on the command and the code, with no engine message, hint, code,
     // command name, path or id. A command that declares one and is in neither
     // list fails here until it is placed in one. The cycle's words are walked
-    // by session-model's table of the edits that can close one, row by row.
+    // by the engine's rows of the edits that can close one.
     Words f;
     // The commands the GUI runs that copy, move or join takes, each with the
-    // argument a copy's limit refusal is at (session-model, "the argument
-    // that names what a command copies").
+    // argument that names what it copies, which a limit refusal is at.
     const std::map<std::string, std::string> runs{{"item.paste", "/items"},
                                                   {"item.duplicate", "/item"},
                                                   {"item.split", "/item"},
@@ -217,20 +218,11 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
           "launch.commit"})
         CHECK_MESSAGE(worded.contains(std::string(copy) + " modulation.limit"), copy);
     CHECK(worded.contains("item.heal item.heal_fx"));
-    // The edits that can close a modulation cycle: session-model's table,
-    // which the engine's test holds to its rows in code (detail::kCycleRows)
-    // and the registry. Each row's refusal, at its argument, has words, or
-    // the row is listed here as one the GUI does not dispatch; so a new row
-    // fails until it is one or the other. The route commands' rows keep
-    // their own words.
-    const std::filesystem::path specs = std::filesystem::path(SUPPLE_GUI_GOLDEN_DIR)
-                                            .parent_path()
-                                            .parent_path()
-                                            .parent_path()
-                                            .parent_path() /
-                                        "docs" / "specs";
-    std::ifstream table(specs / "session-model.md");
-    REQUIRE(table);
+    // The edits that can close a modulation cycle, by the engine's rows
+    // (detail::kCycleRows, which its own test holds to the registry). Each
+    // row's refusal, at its argument, has words, or the row is listed here as
+    // one the GUI does not dispatch; so a new row fails until it is one or the
+    // other. The route commands' rows keep their own words.
     const std::map<std::pair<std::string, std::string>, std::string> notDispatched{
         {{"route.set", "/to"},
          "the routing matrix sets a send's tap, polarity, mute, pan and "
@@ -242,28 +234,8 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
     const std::set<std::string> takeMoves{"item.move", "clip.move", "take.extract",
                                           "item.explode-takes"};
     std::map<std::string, std::set<std::string>> argumentsOf, wordsOf;
-    std::size_t rows = 0;
-    bool inTable = false;
-    for (std::string line; std::getline(table, line);) {
-        if (line.starts_with("| Edge | Command | Argument | Refused at | Hint |")) {
-            inTable = true;
-            continue;
-        }
-        if (!inTable || line.starts_with("|---")) continue;
-        if (!line.starts_with("| ")) break;  // the table's end
-        std::vector<std::string> cells;
-        for (std::size_t at = 1, bar; (bar = line.find('|', at)) != std::string::npos;
-             at = bar + 1) {
-            std::string cell = line.substr(at, bar - at);
-            std::erase(cell, '`');
-            while (!cell.empty() && cell.front() == ' ') cell.erase(cell.begin());
-            while (!cell.empty() && cell.back() == ' ') cell.pop_back();
-            cells.push_back(cell);
-        }
-        REQUIRE(cells.size() >= 5);
-        const std::string& command = cells[1];
-        const std::string& at = cells[3];
-        ++rows;
+    for (const engine::detail::CycleRow& row : engine::detail::kCycleRows) {
+        const std::string command(row.command), at(row.path);
         INFO("cycle row " << command << " at " << at);
         if (command == "modulate" || command.starts_with("modulation.")) continue;
         const auto words = views::modulationRefusalWords(
@@ -282,7 +254,6 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
         argumentsOf[command].insert(at);
         wordsOf[command].insert(*words);
     }
-    CHECK(rows >= 29);
     // Each argument of a command reads apart (track.set's parent send is not
     // its rack's Out; route.add's send is not its key route).
     for (const auto& [command, arguments] : argumentsOf) {
@@ -367,11 +338,8 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
 }
 
 TEST_CASE("modulation words: the warnings say which route and why, from the model") {
-    // Warnings have no registry; session-model
-    // lists modulation.not_copied, modulation.stacked and
-    // modulation.removed. The first and the last have words at their path
-    // (stacked is a route command's, which keep their own words), and the note says the first in
-    // full and counts the rest.
+    // modulation.not_copied and modulation.removed have words at their path; modulation.stacked is
+    // a route command's and keeps its own. The note says the first in full and counts the rest.
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;
     const model::Id keys = f.addTrack("Keys");

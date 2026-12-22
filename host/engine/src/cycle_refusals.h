@@ -12,8 +12,8 @@
 #include "supple/model/session.h"
 
 // Edits that can close a modulation cycle: a rack that would hear what it
-// modulates. Such an edit is refused at the argument that closes the cycle,
-// never mended by dropping a route, which would change what sounds.
+// modulates (docs/specs/automation.md#loops). Such an edit is refused at the argument that closes
+// the cycle, never mended by dropping a route, which would change what sounds.
 namespace supple::engine::detail {
 enum class CycleBy {
     Wrapper,  // addChecked refuses and declares it
@@ -32,11 +32,9 @@ struct CycleRow {
     std::string_view hint;
     CycleBy by = CycleBy::Wrapper;
 };
-// Every edit that can close one; a test holds each kind of edge to its rows
-// and these rows to the table in session-model.md. Not here: a new track has
-// no edge into it, project.template.load replaces the project, a copy mirrors
-// its source's edges and drops the routes that would close a cycle, and undo
-// restores a state that held.
+// Every edit that can close one; a test holds each kind of edge to its rows. Not here: a new track
+// has no edge into it, project.template.load replaces the project, a copy mirrors its source's
+// edges and drops the routes that would close a cycle, and undo restores a state that held.
 extern const std::array<CycleRow, 29> kCycleRows;
 
 struct CycleRefusal {

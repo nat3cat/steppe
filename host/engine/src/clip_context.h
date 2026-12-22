@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #pragma once
-// What a clip knows of the harmony it was written against (ADR-0098, session-model
-// "Clip context"): its lead sheet text in clip bars, the project's context taken under
-// a span, the chord points a notation's symbols make, and the precedence between them.
+// What a clip knows of the harmony it was written against
+// (docs/specs/launcher.md#following-the-harmony): its lead sheet text in clip bars, the project's
+// context taken under a span, the chord points a notation's symbols make, and the precedence
+// between them.
 #include <cstdint>
 #include <optional>
 #include <string>

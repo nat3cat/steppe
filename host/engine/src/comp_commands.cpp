@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// take.comp and take.comp.get (session-model §1.5.1): a take stack comped into pieces, each
-// playing one take, with a crossfade at every seam between takes. A comp is ordinary items: the
-// seam is two items that overlap with a fade each, which both executors already sum.
+// take.comp and take.comp.get (docs/specs/session-model.md#comps): a take stack comped into pieces,
+// each playing one take, with a crossfade at every seam between takes. A comp is ordinary items:
+// the seam is two items that overlap with a fade each, which both executors already sum.
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>

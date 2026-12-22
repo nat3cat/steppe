@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The settings the render dialog edits (session-model §1.10): a copy of
+// The settings the render dialog edits: a copy of
 // render.settings' answer, what of it the project owns, and the text fields as
 // they are typed, with what is wrong in them. No widgets.
 #pragma once

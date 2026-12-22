@@ -78,7 +78,7 @@ struct Edge {
         return {model::PanMode::Pan, position, 100, -100, 100, law};
     }
     bool mono = false, invert = false;
-    // The route's channel map (session-model §1.8) as a matrix: destination
+    // The route's channel map as a matrix: destination
     // channel × source channel. Off: identity.
     bool mapped = false;
     float map[2][2] = {{1.0f, 0.0f}, {0.0f, 1.0f}};

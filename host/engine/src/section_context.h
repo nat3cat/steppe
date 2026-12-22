@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The key and chords of a scene's clips on the context track under a section
-// (session-model "Writing the context from scenes").
+// (docs/specs/launcher.md#sections).
 #pragma once
 
 #include <cstdint>

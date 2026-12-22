@@ -673,7 +673,7 @@ TEST_CASE("automation lanes: an item's take FX parameter gets a lane on the item
     f.view->trackLayout().pluginScales = [scales](const model::Envelope& e) {
         return (*scales)(e);
     };
-    // An item's take FX envelope is in timeline position (session-model).
+    // An item's take FX envelope is in timeline position.
     const double high = params::fromNormalized(spec->spec, 0.9);
     auto added = requireValue(f.dispatcher->execute(
         {"env.add",

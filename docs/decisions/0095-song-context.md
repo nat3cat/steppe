@@ -1,6 +1,6 @@
 # ADR-0095: The song knows its sections, key and chords
 
-The contracts are [harmony](../specs/harmony.md) and [session model](../specs/session-model.md).
+The contracts are [harmony](../specs/harmony.md) and [session model](../specs/session-model.md#the-songs-context).
 
 ## Decision
 

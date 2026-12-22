@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// project.collect (docs/specs/project-collect.md): one guarded check of everything a
+// project.collect (docs/specs/project-transfer.md): one guarded check of everything a
 // song needs elsewhere, across every branch head, and an explicit write of only the
 // copies it listed. A check changes nothing; a changed file refuses the write; nothing
 // the folder cannot carry is left out of the reply.

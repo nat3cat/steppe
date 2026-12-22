@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The inspector's page for one item, or for what several items share: each
-// field one item.set, and for one the heard take's own (session-model.md).
+// field one item.set, and for one the heard take's own.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -156,7 +156,7 @@ void ItemPage::addFields(ui::Node& box) {
     number(box, "gain_db", "Gain", "dB", setter("gain_db", "gain"));
     number(box, "fade_in", "Fade in", "s", setter("fade_in", "fade in"));
     number(box, "fade_out", "Fade out", "s", setter("fade_out", "fade out"));
-    // One piece of a comp (session-model §1.5.1): the comp's crossfade, one
+    // One piece of a comp: the comp's crossfade, one
     // length and shape for every seam, in place of the fades at its seams.
     ui::Node& crossfade = *number(box, "crossfade", "Crossfade", "s", [this](double seconds) {
                                setCrossfade(seconds, std::nullopt);

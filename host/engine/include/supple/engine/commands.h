@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The engine's commands (session-model §7): project.*, track.*, item.*, midi.*, fx.*, render.mix,
+// The engine's commands: project.*, track.*, item.*, midi.*, fx.*, render.mix,
 // history.*, session.describe and the rest.
 #pragma once
 

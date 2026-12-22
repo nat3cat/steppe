@@ -250,6 +250,31 @@ Tests drive a dummy device by hand. `Engine::awaitPlan` waits until a published 
 limits are raised in tests (`setAwaitSeconds`, `setTransportWaitSeconds`), so a busy machine doesn't decide a
 verdict.
 
+## What the main thread does
+
+`EngineApp::tick()` does what the audio threads and the plug-ins leave to the main thread. **Nothing polls.** The loop
+of the window, the socket server or the MCP server waits for three things: one signal that every producer shares
+(`serviceWaitable()`), the plug-ins' own descriptors (`serviceFds()`), and the nearest deadline
+(`nextServiceDeadline()`).
+
+- **A producer publishes first and signals then. A tick clears the signal first and looks then.** So nothing published
+  is missed. A block in which nothing changed signals nothing.
+- A tick serves the device and the plug-ins, takes what they and the controllers sent, reports failures, captures
+  changed plug-in states, saves automatically, and last delivers what jobs, commands and scripts wait for.
+- Work that edits the project waits while a transaction is open.
+- A client drops its wait on a descriptor before the plug-in that owns it can go. `serviceFdReady()` checks that it
+  is still there.
+- Deadlines run on a steady clock, times in the history on the wall clock. `setFixedClock()` sets both for a test.
+- Meters at rest signal nothing. A view that draws them asks for one signal when they pass −60 dB again
+  (`armMeterActivity`).
+
+**A device that goes away, or changes its rate, is started again**: at once, then after 250 ms and in steps that double
+up to 4 s, for 30 s. The position and the loop come back, and playback stays stopped. The events are `engine.restarting`
+and, if it fails, `engine.error`.
+
+**Another project keeps the device.** Its engine starts on the same device with the same options, at the beginning and
+without a loop. If it cannot, the project is open, the engine is stopped, and the command says why.
+
 ## What the process asks of the system
 
 All of this belongs to the process, ends with the engine and needs no rights. A refusal is a warning; the

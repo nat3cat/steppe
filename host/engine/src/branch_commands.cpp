@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Branch commands: branch.create, switch, list, diff, merge and delete (session-model §5).
+// branch.create, switch, list, diff, merge and delete (docs/specs/session-model.md#branches).
 #include "command_helpers.h"
 
 namespace supple::engine {

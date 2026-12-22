@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The DSP scripts kept beside a project play when it is opened (docs/specs/project-collect.md):
+// The DSP scripts kept beside a project play when it is opened (docs/specs/project-transfer.md):
 // in <folder>/scripts and in <media>/scripts, after the user's library, and only while it is open.
 #include <doctest/doctest.h>
 #include <supple/audio/audio_file.h>

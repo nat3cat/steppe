@@ -41,7 +41,7 @@ void completeRenderSettings(rs::Settings& settings);
 // The default bit depth for a format (0: none, for MP3 and Vorbis).
 int defaultBitDepth(rs::Format format);
 // An output's effective rate: its own, else the chain's, adjusted to what
-// the format accepts (session-model §1.10).
+// the format accepts.
 int outputSampleRate(const rs::Output& output, int chainRate);
 
 // The user's default (default.json), if there is one. An error reading it

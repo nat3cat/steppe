@@ -427,7 +427,7 @@ moves the rate ten cents a step. Like the on-screen knob it runs
 ### 4.8 Render dialog
 
 A front end to `render.*` (`render.md`, ADR-0055). Every control maps to a
-render-settings field (session-model §1.10). Nothing is GUI-only except the
+render-settings field ([render](render.md)). Nothing is GUI-only except the
 "ask" choice for existing files (below) and "Open folder when done" (a
 preference). On open, the dialog reads `render.settings` and shows the
 effective values. A value that comes from the user default rather than the
@@ -828,7 +828,7 @@ the chosen folder already is `<name>`; a new name chosen from inside the
 current project's folder goes beside that folder, not inside it. Saving as
 onto another existing project is refused with a message. With **Copy
 imported audio into project** on (Preferences, the default), imports keep
-their own copy in the project's media folder (session-model.md §5.3).
+their own copy in the project's media folder ([media](session-model.md#media)).
 
 **Project templates** are whole projects kept by name in
 `<config>/<slug>/templates/<name>/` with a copy of their audio
@@ -1038,7 +1038,7 @@ folder does not drag.
 
 *Media* lists the audio the project holds (node ids under
 `side.browser.media`): one row for each of the session's media sources
-(session-model §1.6), by its file's name without regard to case, with the
+, by its file's name without regard to case, with the
 format and the length at the right ("WAV · 0:12"; "1:02:03" from an hour),
 or "missing" when the file is not where the source says (looked for when
 the list is read). MIDI sources are not files and are not listed. The page
@@ -1137,7 +1137,7 @@ inspector adds no command:
 | Timebase (`inspector.timebase`) | Its track's setting, Beats, Time, or Beats, start only | A choice | `timebase` |
 | Gain (`inspector.gain_db`) | "-3.0 dB" | A number, with or without "dB" | `gain_db` |
 | Fade in, Fade out (`inspector.fade_in`, `inspector.fade_out`) | "0.400 s"; for a comp piece only at the comp's outer ends (its first piece's fade in, its last's fade out) | A number, with or without "s" | `fade_in`, `fade_out` |
-| Crossfade (`inspector.crossfade`, `inspector.crossfade_shape`) | One selected piece of a comp with a seam between takes (session-model §1.5.1): the comp's crossfade, "0.010 s" (`views::compCrossfade`), and its shape, Equal power or Linear | A number, with or without "s" (0: a hard cut), or a choice | `take.comp` with the comp's spans (`views::compSpans`) and the new length or shape, for every seam; one undo step |
+| Crossfade (`inspector.crossfade`, `inspector.crossfade_shape`) | One selected piece of a comp with a seam between takes ([comps](session-model.md#comps)): the comp's crossfade, "0.010 s" (`views::compCrossfade`), and its shape, Equal power or Linear | A number, with or without "s" (0: a hard cut), or a choice | `take.comp` with the comp's spans (`views::compSpans`) and the new length or shape, for every seam; one undo step |
 | Group (`inspector.group`) | One selected comp piece on a track grouped for edits whose comp the engine reads as differing from the group's (`views::compDiffersFrom`): "Differs from Close", the group's first track; no row when it is in step | read only | (the crossfade handle or the Crossfade field on the group brings it back in step; other comp gestures leave a differing seam as it is) |
 | Mute, Loop, Lock (`inspector.mute`, `.loop`, `.locked`) | Cells, lit when on | A click | `mute`, `loop`, `locked` |
 | File (`inspector.file`) | An audio item's file path, then its rate, channels and length | Read only | |

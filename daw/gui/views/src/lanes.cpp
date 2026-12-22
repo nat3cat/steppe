@@ -646,7 +646,7 @@ void Lanes::EnvelopePainter::paintPoints() {
 }
 
 // An item's take effect plays only over the item, while its take is the active
-// one (session-model): elsewhere the lane is washed with ground as a held
+// one: elsewhere the lane is washed with ground as a held
 // track's items are (0.45 of the ink shows); edits there work as anywhere. The
 // title, drawn after, stays clear.
 void Lanes::EnvelopePainter::dimSilent() {

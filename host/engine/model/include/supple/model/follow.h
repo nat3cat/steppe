@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A take's context and follow (ADR-0098 "Amendment: following is playback",
-// session-model "Take context and follow"): what a note's place is, and what a note
-// sounds as. The engine's compile, `take.bake`, `midi.get {sounding}`, `item.export`,
-// placement's answer and the GUI's ghosts all take both from here, so they agree by
+// A take's context and follow (docs/specs/launcher.md#following-the-harmony): what a note's place
+// is, and what a note sounds as. The engine's compile, `take.bake`, `midi.get {sounding}`,
+// `item.export`, placement's answer and the GUI's ghosts all take both from here, so they agree by
 // construction. This is the model's view of `harmony::follow`, which stays free of the
 // model.
 #pragma once
@@ -69,7 +68,7 @@ std::vector<ClipContextNote> fitTakeContext(Take& take, TakeHome home);
 void checkTakeContext(const Session& s, std::vector<Error>& errors);
 
 // A take laid from a clip (placement, `launch.commit`, `take.extract` from a clip) gets the
-// clip's context in the take's own beats (session-model "Converting between a clip and a take"):
+// clip's context in the take's own beats:
 // each point's beat times the take's playrate `r`, `context_period` the clip's length times
 // `r`, `context_phase` = `c0 * r - start_offset` where `c0` is the clip beat at the item's start
 // (0 for placement; for `launch.commit`, where the laid stretch begins in the clip's period),

@@ -2427,7 +2427,7 @@ TEST_CASE_FIXTURE(Commands,
         {"render.mix",
          j(R"({"name":"overflow","end_beat":1,"normalize":{"mode":"peak","target":1e308}})"),
          kOrigin});
-    // Targets above 0 are outside the settings' range (session-model §1.10).
+    // Targets above 0 are outside the settings' range.
     CHECK_FALSE(result);
     if (!result) {
         const auto& error =
@@ -3251,7 +3251,7 @@ TEST_CASE_FIXTURE(Commands,
 }
 
 // ---------------------------------------------------------------------------------------
-// Plug-in parameter references (session-model)
+// Plug-in parameter references
 
 namespace {
 bool hasWarning(const std::vector<schema::Warning>& warnings, std::string_view code) {

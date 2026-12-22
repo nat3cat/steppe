@@ -58,7 +58,7 @@ Result<ResolvedLane> paramLane(host::Instance& in, const std::string& param,
                                std::map<host::Instance*, json::Value>& schemas) {
     ResolvedLane r;
     const auto list = in.params();
-    // The one resolver (session-model "Plug-in parameter references"); a
+    // The one resolver; a
     // stored ambiguous name binds its first match, as it always did.
     json::Value* described = nullptr;
     if (in.info().semantic) {
@@ -636,7 +636,7 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
             if (!take || !take->source || take->source->kind != Kind::Media) continue;
             const model::MediaSource* src = s.media.find(*take->source);
             if (!src) continue;
-            // The take's playback variant (session-model §1.5): resample
+            // The take's playback variant: resample
             // (varispeed, the pitch follows the rate) or a pitch-preserving
             // stretch. Built and kept once per combination (playrate.md).
             const MediaVariant variant = variantOf(*take);

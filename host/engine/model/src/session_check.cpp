@@ -532,7 +532,7 @@ struct Checker {
         }
     }
 
-    // Modulation routes (ADR-0096, session-model "Modulation"). Cycles are
+    // Modulation routes. Cycles are
     // found with the routes.
     void modulations() {
         if (s.modulations.size() > kMaxModulations)

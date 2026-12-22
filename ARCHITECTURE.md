@@ -395,7 +395,7 @@ Strict JSON with a `"schema": "supple.<type>/<major>.<minor>"` first member,
 canonical serialization (byte-identical for identical content), ID-keyed
 collections, RFC 7396 merge patches, strict validation with "did you mean"
 hints. The MIDI notation is its own line-oriented format with a canonical
-form. Project files follow the same rules (`docs/specs/session-model.md` §5).
+form. Project files follow the same rules ([`docs/specs/session-model.md`](docs/specs/session-model.md#the-project-file)).
 
 ## 10. GUI (ADR-0005)
 

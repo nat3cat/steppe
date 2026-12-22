@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // IdMap<T>: an immutable, ID-ordered collection of shared immutable objects
-// (session-model §2). A transaction or loader edits a private vector until
-// a snapshot shares it. The next write detaches the vector, leaving all
-// published entries and every untouched object shared. Revisions record the
-// last edit to each object for merge conflict detection.
+// (docs/specs/session-model.md#changing-a-session). A transaction or loader edits a private vector
+// until a snapshot shares it. The next write detaches the vector, leaving all published entries and
+// every untouched object shared. Revisions record the last edit to each object for merge conflict
+// detection.
 #pragma once
 
 #include <algorithm>

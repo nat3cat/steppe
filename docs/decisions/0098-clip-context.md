@@ -1,6 +1,6 @@
 # ADR-0098: Clips follow the song's harmony
 
-The contracts are [harmony](../specs/harmony.md) and [session model](../specs/session-model.md).
+The contracts are [harmony](../specs/harmony.md) and [the launcher](../specs/launcher.md#following-the-harmony).
 
 ## Decision
 

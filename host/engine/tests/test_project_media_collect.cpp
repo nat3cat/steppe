@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// project.media.collect (docs/specs/project-media-collect.md): recordings outside the
+// project.media.collect (docs/specs/project-transfer.md): recordings outside the
 // project folder are copied into its media folder and relinked on the active branch, in
 // one undoable edit, only from an approved check. Originals, other branches and earlier
 // versions keep naming what they named; whatever is still outside is listed.

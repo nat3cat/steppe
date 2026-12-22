@@ -97,9 +97,8 @@ Result<AudioData> readAudioHead(const std::filesystem::path& path, const HeadOpt
 std::uint64_t decodeCountForTests();
 void resetDecodeCountForTests();
 
-// What a written file says about itself besides audio (render metadata,
-// session-model §1.10). Empty members are not written. WAV: a LIST INFO
-// chunk (title, artist, album, date, genre, comment, track, software), an
+// What a written file says about itself besides audio (render metadata). Empty members are not
+// written. WAV: a LIST INFO chunk (title, artist, album, date, genre, comment, track, software), an
 // optional BWF bext chunk (version 2) and cue points with labels (regions
 // as labelled text with a length); AIFF: NAME, AUTH, ANNO and MARK chunks;
 // FLAC: a Vorbis comment block and a PICTURE block. Nothing reads the clock.

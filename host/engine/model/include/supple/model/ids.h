@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Object IDs (ADR-0008, session-model §1.1): `<kind>_<n>`, n from a per-kind
+// Object IDs (docs/specs/session-model.md#objects): `<kind>_<n>`, n from a per-kind
 // counter that never goes backwards within a lineage. `tr_0` is the master.
 #pragma once
 
@@ -63,7 +63,7 @@ struct Id {
 inline constexpr Id kMaster{Kind::Track, 0};
 inline constexpr Id kProject{Kind::Project, 0};
 
-// Per-kind next-ID counters (session-model: project.next_ids).
+// Per-kind next-ID counters (the file's project.next_ids).
 struct Counters {
     std::array<std::uint32_t, kKindCount> next{};
     std::uint32_t& operator[](Kind k) { return next[static_cast<std::size_t>(k)]; }

@@ -165,7 +165,7 @@ failure in that order is the one reported.
 
 A generated take is an ordinary audio or MIDI take with a recipe: source, language, controls, seed, length, the
 recording and part it read, and a hash of what the program wrote
-([session model](session-model.md#take-music-recipes-schema-225)). `music.detach` removes the recipe and nothing
+([session model](session-model.md#where-generated-material-came-from)). `music.detach` removes the recipe and nothing
 else.
 
 ### Writing

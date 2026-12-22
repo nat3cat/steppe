@@ -53,9 +53,8 @@ std::string_view argumentOf(std::string_view path) {
 }
 
 // The words for each edit that can close a modulation cycle, by command and
-// the argument it is refused at (session-model.md, "Edits that can close a
-// modulation cycle"). A command with one row here takes it whatever the
-// path; one with several takes its argument's, or none.
+// the argument it is refused at (automation.md#loops). A command with one row here takes it
+// whatever the path; one with several takes its argument's, or none.
 struct CycleWords {
     std::string_view command, argument, cause, remedy;
 };

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// project.collect (docs/specs/project-collect.md): one guarded plan for
+// project.collect (docs/specs/project-transfer.md): one guarded plan for
 // everything a song needs elsewhere: the generated instruments (exactly
 // music.collect), the user's rack module sources (as project.save copies
 // them), DSP script sources, media and other plug-ins. Anything that cannot

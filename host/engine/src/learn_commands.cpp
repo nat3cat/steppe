@@ -250,7 +250,7 @@ Family pluginFamily() {
     f.object = [](const model::Session& s, const std::string& text) -> Result<Id> {
         return existing<model::FxInstance>(s, text, "/fx");
     };
-    // One spelling per parameter (session-model "Plug-in parameter references").
+    // One spelling per parameter.
     f.param = [](EngineApp& a, const model::Session& s, Id id,
                  const std::string& param) -> Result<std::string> {
         const model::FxInstance& fx = *s.fx.find(id);

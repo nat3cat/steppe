@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Internal: one resolver for a reference to a plug-in parameter
-// (session-model "Plug-in parameter references"), shared by envelopes,
+// (docs/specs/session-model.md#plug-in-parameter-references), shared by envelopes,
 // modulation routes, fx.param.set, cables into plugin modules and the plan.
 #pragma once
 
@@ -30,7 +30,7 @@ struct ParamRef {
     std::optional<std::uint32_t> id;
     // The schema entry when the caller spelled the semantic key: the values
     // given with this reference are physical. Null for an id or a name,
-    // whose values are plain (session-model "Plug-in parameter references").
+    // whose values are plain.
     const json::Value* semantic = nullptr;
     // The schema entry of the key `canonical` names, however it was spelled
     // (null: no key describes the parameter).

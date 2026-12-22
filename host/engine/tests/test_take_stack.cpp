@@ -764,7 +764,7 @@ TEST_CASE("an audio pass over a MIDI item is not stacked into, and says why") {
 
 TEST_CASE("an item on another lane is not the target of a pass over it") {
     StackFixture f;
-    // Fixed lanes are stored and not played (session-model §1.5): put the item on one by editing
+    // Fixed lanes are stored and not played: put the item on one by editing
     // the saved file, as a project made elsewhere would have it, and open that.
     auto doc = *json::parse(model::serializeProject(f.app->head()));
     doc["items"]["it_1"]["lane"] = "ln_1";
@@ -995,8 +995,8 @@ TEST_CASE(
     "the route warnings' reason words are one list: the code's, the schema's and the spec's") {
     // Every emitter writes a model::RouteWarningReason, as its word
     // (reasonWord); the recording warning's schema exports the same words;
-    // and session-model.md lists exactly these under the warnings that
-    // carry a reason, each word once.
+    // and docs/specs/automation.md lists exactly these in its table of reasons,
+    // each word once.
     std::vector<std::string> code;
     for (const auto& [reason, word] : model::kRouteWarningReasons) {
         CHECK(model::reasonWord(reason) == word);
@@ -1008,27 +1008,27 @@ TEST_CASE(
     REQUIRE(schema.find("enum"));
     for (const json::Value& w : schema.find("enum")->asArray()) exported.push_back(w.asString());
     CHECK(exported == code);
-    // The spec: from "carries `reason`" to the warning that carries none.
+    // The spec's table: | `word`, `word` | what happened |
     const fs::path spec =
         fs::path(__FILE__).parent_path().parent_path().parent_path().parent_path() / "docs" /
-        "specs" / "session-model.md";
+        "specs" / "automation.md";
     std::ifstream in(spec);
     REQUIRE(in);
     std::string line, text;
-    bool inList = false;
+    bool inTable = false;
     while (std::getline(in, line)) {
-        if (line.find("carries `reason`") != std::string::npos) inList = true;
-        if (inList && line.find("- `modulation.stacked`") != std::string::npos) break;
-        if (inList) text += line + "\n";
+        if (line.starts_with("| `reason` of a warning |")) {
+            inTable = true;
+            continue;
+        }
+        if (inTable && !line.starts_with("|")) break;
+        if (inTable) text += line.substr(0, line.find('|', 1)) + "\n";
     }
     REQUIRE_FALSE(text.empty());
     std::vector<std::string> documented;
     static const std::regex word("`([a-z_]+)`");
-    for (std::sregex_iterator i(text.begin(), text.end(), word), e; i != e; ++i) {
-        const std::string w = (*i)[1];
-        if (w == "reason" || w == "recording_warning") continue;  // the field, the schema
-        documented.push_back(w);
-    }
+    for (std::sregex_iterator i(text.begin(), text.end(), word), e; i != e; ++i)
+        documented.push_back((*i)[1]);
     const std::set<std::string> inCode(code.begin(), code.end()),
         inSpec(documented.begin(), documented.end());
     CHECK(inSpec.size() == documented.size());  // each once

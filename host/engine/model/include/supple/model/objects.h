@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Session object types (session-model §1). Plain value structs: immutable once
+// Session object types (docs/specs/session-model.md). Plain value structs: immutable once
 // shared through an IdMap; edited only by copying in an EditTxn. Their JSON
 // form (schemas.h) is the project file's and the command bus's.
 //
@@ -694,7 +694,7 @@ struct Cable {
     bool operator==(const Cable&) const = default;
 };
 
-// A modulation route (ADR-0096, session-model "Modulation"): a Mod Out
+// A modulation route (docs/specs/automation.md#modulation): a Mod Out
 // input moves a parameter by signal x depth, on top of its base. `target`
 // uses the envelope addressing; `depth` is in the target's unit (a
 // fraction of a plug-in parameter's range, dB, or percent).
@@ -713,7 +713,7 @@ struct Modulation {
 };
 inline constexpr std::size_t kMaxModulations = 4096;
 
-// The clip launcher (ADR-0097, session-model "Scenes and clips"). A scene is
+// The clip launcher (docs/specs/launcher.md#scenes-and-clips). A scene is
 // a column; a clip is a channel's material for one scene, holding ordinary
 // takes. A clip is not an Item: timeline code never sees one.
 struct Scene {

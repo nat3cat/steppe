@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The immutable session (session-model §1–4): every object in ID-keyed maps,
-// edited only through EditTxn, validated by invariants, diffable.
+// The immutable session (docs/specs/session-model.md#changing-a-session): every object in ID-keyed
+// maps, edited only through EditTxn, validated by invariants, diffable.
 #pragma once
 
 #include <array>
@@ -313,7 +313,7 @@ class EditTxn {
 
 // --- invariants and diffs --------------------------------------------------------
 
-// Checks every structural invariant (session-model §3): the track tree is
+// Checks every structural invariant (docs/specs/session-model.md#what-must-hold): the track tree is
 // rooted at project.masters, every reference resolves, active takes belong to their
 // items, no route/parent-send cycles, each fx in exactly one chain, envelope
 // points sorted, counters past every used ID, tempo point at beat 0 and meter
@@ -358,8 +358,7 @@ std::vector<std::pair<Id, std::string>> dropUnplayableModulations(Session& s);
 // unfit (a removed module, FX, track or route; a send turned MIDI), with the
 // reason and which end it is, in id order. Commands remove them and warn
 // modulation.removed (source_unfit or target_unfit).
-// Why a route warning's route went: its `reason`, one fixed word each
-// (session-model.md lists them by warning).
+// Why a route warning's route went: its `reason`, one fixed word each.
 // modulation.not_copied: Source, Cycle, Limit; modulation.removed: the rest.
 enum class RouteWarningReason : std::uint8_t {
     Source,
@@ -398,9 +397,8 @@ std::vector<StrandedModulation> strandedModulations(const Session& s);
 // did not, so the same ones are found every time (ADR-0096: the routes a
 // copy made, once the copies are placed).
 std::vector<Id> modulationsClosingCycles(const Session& s, const std::vector<Id>& ordered);
-// The kinds of edge the cycle check walks (session-model.md, "Edits that
-// can close a modulation cycle"): a child feeds its parent; a route's source
-// feeds its destination; a MIDI send's source feeds the rack of each Notes
+// The kinds of edge the cycle check walks (docs/specs/automation.md#loops): a child feeds its
+// parent; a route's source feeds its destination; a MIDI send's source feeds the rack of each Notes
 // module that follows its destination; a modulation route's rack feeds the
 // node that applies its target. The check adds every edge with its kind.
 // `Count` ends the list (no edge has it), so the list below cannot miss a

@@ -271,7 +271,7 @@ Result<FxQueries::PlainEdit> FxQueries::withPlainParams(Id id, const json::Value
     json::Value changed = json::Value::object();
     for (const auto& entry : values.asObject()) {
         const auto path = "/values/" + entry.key;
-        // The one resolver (session-model "Plug-in parameter references");
+        // The one resolver;
         // a plain plug-in has no semantic schema.
         auto ref = detail::resolveParam(params, nullptr, entry.key, info->name);
         if (!ref) {

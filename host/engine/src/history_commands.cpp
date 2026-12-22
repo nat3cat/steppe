@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// History commands: undo, redo and history.list (session-model §5).
+// History commands: undo, redo and history.list.
 #include "command_helpers.h"
 
 namespace supple::engine {

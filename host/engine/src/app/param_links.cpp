@@ -17,8 +17,7 @@ namespace supple::engine {
 using model::Id;
 
 namespace {
-// Envelopes and routes store a plug-in parameter by its canonical reference
-// (session-model "Plug-in parameter references"); older files may hold
+// Envelopes and routes store a plug-in parameter by its canonical reference; older files may hold
 // another spelling (an id or a name on a semantic plug-in, a name on
 // another). They still bind, but a reference that resolves to nothing, one
 // that is ambiguous, one in another spelling than the canonical (no lookup

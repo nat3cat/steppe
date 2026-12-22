@@ -4,8 +4,7 @@ How audio is made faster than, or without, a device: mixes, stems, regions, list
 the launcher, and freezing a track. Why it works this way is in
 [ADR-0055](../decisions/0055-render-settings.md) (settings) and [ADR-0054](../decisions/0054-freeze.md)
 (freeze). The commands with their arguments and results are in
-[render.md](../../skill/generated/engine/render.md); the saved settings are in
-[the session model](session-model.md).
+[render.md](../../skill/generated/engine/render.md). The saved settings are a part of the project, with its history.
 
 | Part | Where |
 | --- | --- |
@@ -63,6 +62,19 @@ Each file goes through these steps, in this order:
   will.
 - Files that can't contain audio, such as the stem of a rack's empty channel, are left out and listed, unless
   they were asked for by name.
+
+### File names
+
+A pattern names the files, for example `{project}-{track|lower}-{region_number:02}`. The tokens are `project`,
+`version`, `branch`, `track`, `track_number`, `folder_path`, `region`, `region_number`, `marker`, `item`, `take`,
+`start:beats`, `start:seconds`, `start:timecode`, `date:YYYY-MM-DD`, `time:HH-mm-ss`, `counter`, `format`,
+`sample_rate` and `bit_depth`; numbers take a width (`:02`). Filters are `lower`, `upper`, `max(n)` and `replace("a","b")`.
+
+- **Only the pattern and `folder_path` make folders.** A `/` in the name of a track becomes `-`, as does every character that some system
+  refuses, so the same project gives the same names everywhere.
+- A token without a value takes the separator beside it along.
+- With several outputs, tokens about the format speak of the first. A later output with the same extension gets a suffix.
+- Two files that would have one name, also through a linked folder, are refused before anything is rendered.
 
 ## Stems
 

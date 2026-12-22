@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The clip launcher's model rules (ADR-0097, session-model "Scenes and
-// clips"): the invariants scenes and clips keep beyond their schemas, and
-// the load rule for files that went through an older build (amendment G-c).
+// The clip launcher's model rules (docs/specs/launcher.md#scenes-and-clips): the invariants scenes
+// and clips keep beyond their schemas, and the load rule for files that went through an older
+// build.
 #pragma once
 
 #include <array>
@@ -38,7 +38,7 @@ std::string_view launchQuantizeName(LaunchQuantize q);
 // (via TakeOwners).
 void checkLauncher(const Session& s, std::vector<Error>& errors);
 
-// A file that went through an older build (G-c): drops each clip that
+// A file that went through an older build: drops each clip that
 // refers to something gone (its track, its scene, a take, its active take),
 // with its takes that nothing else holds (their take FX, the envelopes on
 // them and those envelopes' automation items). Any other fault is left for
@@ -46,7 +46,7 @@ void checkLauncher(const Session& s, std::vector<Error>& errors);
 // (A clip's context is made fit by fitClipContext, which the loader calls.)
 std::vector<std::pair<Id, std::string>> dropStrayClips(Session& s);
 
-// A clip's context made fit to keep (ADR-0098, session-model "Clip context"):
+// A clip's context made fit to keep:
 // each point's beat rounded to the 1/960 grid, the points sorted by beat then
 // type (key first), and what breaks a rule dropped: a MIDI clip's points lie in
 // [0, length), one of a type per beat, at most kMaxContextPoints of a type; an

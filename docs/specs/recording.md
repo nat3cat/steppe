@@ -102,7 +102,7 @@ starts). A take starts that much before the position its first frame came in at,
 - **MIDI** notes are paired from their ons and offs. A note held at the end of a run ends there. Notes sent from other
   tracks keep their route and voice, so equal pitches from two sources stay two notes.
 - **`midi_overdub`** merges into the MIDI item under the pass, as a new take. If that item's take
-  [follows the harmony](session-model.md), the notes become items of their own (`record.follow_kept`).
+  [follows the harmony](launcher.md#following-the-harmony), the notes become items of their own (`record.follow_kept`).
 
 ## Recording over an item
 
@@ -116,7 +116,7 @@ over an item that is locked, looped, or holds the other kind of material.
 
 **The item stays as long as it was.** The take reads the file at the offset that puts each frame where it was played, so
 it is silent before the pass begins. What runs past the item's end stays in the file, hidden (`record.take_beyond_item`).
-If the item is a piece of a [comp](session-model.md#151-comping), every piece gets the take, so the pieces keep the
+If the item is a piece of a [comp](session-model.md#comps), every piece gets the take, so the pieces keep the
 same takes.
 
 **The take is heard where it was recorded and nowhere else.** A pass over a whole item becomes its active take.
@@ -158,7 +158,7 @@ since a device can stop a recording that no command waits for.
 
 `project.recoverable` lists what no take of the project names: WAV files with a sidecar or journal, and MIDI
 journals with at least one event. `project.recover` puts them back as one undo step, never as takes of an existing
-item. Autosaves and the folders of unsaved projects are the [session model's](session-model.md#53-files-on-disk).
+item. Autosaves and the folders of unsaved projects are the [session model's](session-model.md#autosaves-and-unsaved-projects).
 
 - Placement uses the last complete line of progress, not the length of the file. Frames past it stay in the file.
 - A take whose sidecar or journal doesn't read is skipped with a warning; the others come back.

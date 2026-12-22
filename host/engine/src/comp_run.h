@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Comping one run of pieces (session-model §1.5.1): cut where the take changes,
+// Comping one run of pieces: cut where the take changes,
 // with a crossfade centred on every seam between takes.
 #pragma once
 
