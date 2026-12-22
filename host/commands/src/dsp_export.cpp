@@ -12,8 +12,8 @@
 #include "script_store.h"
 #include "source_export.h"
 #include "supple/base/files.h"
-#include "supple/script_compiler.hpp"
-#include "supple/script_program.hpp"
+#include "supple/script_compiler.h"
+#include "supple/script_program.h"
 
 namespace supple::dsp_commands {
 namespace {

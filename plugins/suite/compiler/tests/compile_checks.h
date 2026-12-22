@@ -9,7 +9,7 @@
 
 #include <string>
 
-#include "supple/script_compiler.hpp"
+#include "supple/script_compiler.h"
 
 namespace supple::scripttest {
 

@@ -15,7 +15,7 @@
 
 #include "supple/base/files.h"
 #include "supple/host/app_paths.h"
-#include "supple/script_catalog.hpp"
+#include "supple/script_catalog.h"
 
 namespace supple::dsp_commands::exporting {
 namespace fs = std::filesystem;

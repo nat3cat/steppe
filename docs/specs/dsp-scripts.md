@@ -221,7 +221,7 @@ not come along; exporting an export replaces its script.
 
 - On Linux and Windows the script is appended to the module: its JSON
   (`supple.script-export/1.0`), the length and the magic `SPLSCRPT`
-  (`script_export.hpp`). Windows signatures are not kept.
+  (`script_export.h`). Windows signatures are not kept.
 - On macOS the whole bundle is copied, the same JSON goes to
   `Contents/Resources/supple-script.json`, and the bundle is signed ad hoc with
   `codesign`. Nothing is appended to the executable.

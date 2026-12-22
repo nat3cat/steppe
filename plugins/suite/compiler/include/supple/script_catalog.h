@@ -4,7 +4,7 @@
 
 #include <map>
 #include <string>
-#include "supple/script_program.hpp"
+#include "supple/script_program.h"
 
 namespace supple::scriptc {
 

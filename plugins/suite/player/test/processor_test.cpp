@@ -32,10 +32,10 @@
 #include "core/Engine.h"
 #include "dsp/AudioFile.h"
 #include "runner.h"
-#include "supple/script_catalog.hpp"
-#include "supple/script_export.hpp"
+#include "supple/script_catalog.h"
+#include "supple/script_export.h"
 #include "supple/script_native.h"
-#include "supple/script_program.hpp"
+#include "supple/script_program.h"
 
 // Example scripts compiled as C++, as a source export builds them.
 namespace supple::script::native_synth {

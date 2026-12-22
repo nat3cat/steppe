@@ -8,8 +8,8 @@
 #include "module_catalog.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"
-#include "supple/script_compiler.hpp"
-#include "supple/script_program.hpp"
+#include "supple/script_compiler.h"
+#include "supple/script_program.h"
 
 namespace supple::engine::detail {
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // A script as a CLAP plug-in of its own: a copy of the script player with the script in it
-// (supple/script_export.hpp). The copy offers that one plug-in, under the script's id, and reads no
+// (supple/script_export.h). The copy offers that one plug-in, under the script's id, and reads no
 // library.
 #pragma once
 

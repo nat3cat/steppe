@@ -11,7 +11,7 @@
 
 #include "supple/base/files.h"
 #include "supple/json/json.h"
-#include "supple/script_export.hpp"
+#include "supple/script_export.h"
 #if defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
 #include "supple/host/child_process.h"

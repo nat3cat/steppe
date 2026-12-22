@@ -6,7 +6,7 @@
 
 #include "program.h"
 #include "sema.h"
-#include "supple/script_compiler.hpp"
+#include "supple/script_compiler.h"
 
 namespace supple::scriptc {
 

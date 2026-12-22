@@ -9,7 +9,7 @@
 #include "supple/base/stop.h"
 #include "supple/json/json.h"
 #include "supple/product.h"
-#include "supple/script_export.hpp"
+#include "supple/script_export.h"
 #include "vst3_module.h"
 
 #include "platform.h"

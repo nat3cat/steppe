@@ -14,7 +14,7 @@
 #include <string_view>
 #include <vector>
 
-#include "supple/script_program.hpp"
+#include "supple/script_program.h"
 
 namespace supple::scriptc {
 

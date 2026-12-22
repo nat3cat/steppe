@@ -17,9 +17,9 @@
 #include "panel_check.h"
 #include "restart_check.h"
 #include "supple/rack/stock.h"
-#include "supple/script_compiler.hpp"
+#include "supple/script_compiler.h"
 #include "supple/script_native.h"
-#include "supple/script_program.hpp"
+#include "supple/script_program.h"
 
 namespace supple::script::array_test {
 #include "../../plugins/suite/compiler/tests/module_arrays.h"

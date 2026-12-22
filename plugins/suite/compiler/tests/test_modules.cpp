@@ -17,7 +17,7 @@
 
 #include "compile_checks.h"
 #include "supple/script_native.h"
-#include "supple/script_program.hpp"
+#include "supple/script_program.h"
 
 namespace supple::script::module_test {
 #include "module_array_bounds.h"

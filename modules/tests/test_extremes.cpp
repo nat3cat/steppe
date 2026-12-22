@@ -14,8 +14,8 @@
 
 #include "module_harness.h"
 #include "supple/rack/stock.h"
-#include "supple/script_compiler.hpp"
-#include "supple/script_program.hpp"
+#include "supple/script_compiler.h"
+#include "supple/script_program.h"
 
 namespace {
 namespace sd = supple::script::detail;

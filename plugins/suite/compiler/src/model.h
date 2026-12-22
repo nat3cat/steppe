@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "ast.h"
-#include "supple/script_program.hpp"
+#include "supple/script_program.h"
 
 namespace supple::scriptc {
 

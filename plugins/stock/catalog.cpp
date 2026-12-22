@@ -19,8 +19,8 @@
 #include <string>
 #include <vector>
 
-#include "supple/script_catalog.hpp"
-#include "supple/script_compiler.hpp"
+#include "supple/script_catalog.h"
+#include "supple/script_compiler.h"
 
 namespace fs = std::filesystem;
 

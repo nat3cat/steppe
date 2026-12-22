@@ -3,8 +3,8 @@
 #include <supple/commands/script_library.h>
 
 #include <supple/base/files.h>
-#include <supple/script_compiler.hpp>
-#include <supple/script_program.hpp>
+#include <supple/script_compiler.h>
+#include <supple/script_program.h>
 
 #include <algorithm>
 #include <cstdlib>

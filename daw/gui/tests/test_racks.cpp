@@ -29,7 +29,7 @@
 #include "racks_fixture.h"
 #include "supple/gui/window.h"
 #include "supple/script_code.h"
-#include "supple/script_compiler.hpp"
+#include "supple/script_compiler.h"
 #include "supple/ui/canvas.h"
 #include "supple/ui/forms.h"
 #include "supple/ui/popup.h"

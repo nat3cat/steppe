@@ -13,8 +13,8 @@
 #include <vector>
 
 #include "supple/script.h"
-#include "supple/script_compiler.hpp"
-#include "supple/script_program.hpp"
+#include "supple/script_compiler.h"
+#include "supple/script_program.h"
 #include "supple/script_runtime.h"
 
 namespace supple::scripttest {

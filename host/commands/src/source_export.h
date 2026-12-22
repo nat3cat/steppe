@@ -9,7 +9,7 @@
 #include <string>
 
 #include "supple/base/result.h"
-#include "supple/script_program.hpp"
+#include "supple/script_program.h"
 
 namespace supple::dsp_commands::exporting {
 

@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#include "supple/script_compiler.hpp"
+#include "supple/script_compiler.h"
 #include "supple/suite/script_definition.h"
 
 namespace supple::player {
@@ -43,7 +43,7 @@ std::shared_ptr<const ScriptDefinition> compileScript(const std::filesystem::pat
 // The binary this code is in (inside Contents/MacOS on macOS), or empty.
 std::filesystem::path ownModule();
 // The script an export carries in its module trailer or macOS bundle resource
-// (supple/script_export.hpp), or nothing: a player, not an export.
+// (supple/script_export.h), or nothing: a player, not an export.
 struct EmbeddedScript {
     std::string name, source;
 };

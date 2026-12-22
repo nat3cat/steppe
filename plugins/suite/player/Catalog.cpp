@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 //
 // The player's catalog (core/Catalog.h). An export (a player with an embedded
-// script, supple/script_export.hpp) offers that script's plugin and nothing
+// script, supple/script_export.h) offers that script's plugin and nothing
 // else. Otherwise the player offers a plugin for each script in the library
 // -- the folders SUPPLE_SCRIPT_LIBRARY names -- at <folder>/<name>/<name>.cpp,
 // each with the ID, name and kind its script declares. A script that does
@@ -27,9 +27,9 @@
 #include "Catalog.h"
 #include "core/Catalog.h"
 #include "core/Files.h"
-#include "supple/script_compiler.hpp"
-#include "supple/script_export.hpp"
-#include "supple/script_program.hpp"
+#include "supple/script_compiler.h"
+#include "supple/script_export.h"
+#include "supple/script_program.h"
 
 namespace supple::player {
 
@@ -126,7 +126,7 @@ std::shared_ptr<const ScriptDefinition> compileScript(const std::filesystem::pat
 namespace {
 // Its address names the module this code is in.
 const char kAnchor = 0;
-// What dsp.export looks for in a module's file (script_export.hpp).
+// What dsp.export looks for in a module's file (script_export.h).
 #if defined(__GNUC__) || defined(__clang__)
 [[gnu::used]]
 #endif

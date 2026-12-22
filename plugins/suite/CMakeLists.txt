@@ -18,7 +18,7 @@ supple_target_defaults(script-runtime)
 supple_hot_sources(${SUPPLE_SUITE_RUNTIME_SOURCES})
 add_library(supple::script-runtime ALIAS script-runtime)
 
-# The compiler: front end and MIR code generation (supple/script_compiler.hpp).
+# The compiler: front end and MIR code generation (supple/script_compiler.h).
 include(${CMAKE_CURRENT_SOURCE_DIR}/compiler/Compiler.cmake)
 supple_script_compiler(script-compiler "${SUPPLE_TEMPLATE_FRAMEWORK}")
 target_link_libraries(script-compiler PUBLIC supple::script-runtime PRIVATE supple::mir supple::fast-float)
