@@ -6,7 +6,9 @@ which knobs matter, a phrase that exercises the sound); the optimizer finds the
 numbers. Arguments, results and errors are in the generated command reference.
 
 - `libs/optimize`: CMA-ES. It knows nothing about audio.
-- `host/sandbox/src/optimize.cpp`: parameter selection, the loss, the job.
+- `host/sandbox/src/optimize_commands.cpp`: the command; `tuned_params.cpp`,
+  `optimize_loss.cpp` and `optimize_job.cpp` beside it: which parameters it
+  tunes, the loss, the run.
 
 ## Search
 

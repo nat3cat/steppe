@@ -10,7 +10,9 @@ supple_add_library(sandbox
   SOURCES
     src/analysis_commands.cpp
     src/commands.cpp
-    src/optimize.cpp
+    src/optimize_commands.cpp
+    src/optimize_job.cpp
+    src/optimize_loss.cpp
     src/param_commands.cpp
     src/plugin_commands.cpp
     src/preset_commands.cpp
@@ -22,6 +24,7 @@ supple_add_library(sandbox
     src/session_presets.cpp
     src/session_render.cpp
     src/session_transactions.cpp
+    src/tuned_params.cpp
     src/workdir.cpp
   DEPS supple::sandbox-render supple::clap-host supple::audio-file supple::core-json supple::midi
        supple::notation supple::command-bus supple::lua-bus supple::semantic-params-abi

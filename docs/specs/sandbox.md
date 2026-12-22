@@ -10,7 +10,7 @@ plug-ins and DSP scripts are tested.
 | the session: instances, chain, renders, presets, transactions | `host/sandbox/src/session.cpp` |
 | the offline renderer, which the engine's `dsp.test` uses too | `host/sandbox/src/render.cpp` |
 | commands and the host behind them | `host/sandbox/src/commands.cpp`, `host/sandbox/src/analysis_commands.cpp` |
-| tuning parameters towards a sound | `host/sandbox/src/optimize.cpp`, see [optimizer](optimizer.md) |
+| tuning parameters towards a sound | `host/sandbox/src/optimize_commands.cpp`, see [optimizer](optimizer.md) |
 | `dsp.*` and the plug-in lists, shared with the engine | `host/commands` |
 
 The arguments, results and errors of its commands are in
