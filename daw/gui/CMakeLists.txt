@@ -406,13 +406,17 @@ if(SUPPLE_BUILD_TESTS)
     get_filename_component(stem ${src} NAME_WE)
     set_tests_properties(gui-app.tests.${stem} PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
   endforeach()
-  # Run the long offscreen cases early, while other CTest workers have work.
-  set_tests_properties(gui-app.tests.test_gestures gui-app.tests.test_file_actions
+  # Run the long offscreen files early, while other CTest workers have work.
+  # The macOS runners take three times as long for them as a desktop.
+  set_tests_properties(gui-app.tests.test_app gui-app.tests.test_browser
+                       gui-app.tests.test_file_actions gui-app.tests.test_fx_window
+                       gui-app.tests.test_gestures gui-app.tests.test_launcher
+                       gui-app.tests.test_midi_editor gui-app.tests.test_music_editor
+                       gui-app.tests.test_racks gui-app.tests.test_render_dialog
                        gui-app.tests.test_safe_load gui-app.tests.test_shell
-                       gui-app.tests.test_fx_window gui-app.tests.test_render_dialog
-                       gui-app.tests.test_browser gui-app.tests.test_midi_editor
-                       gui-app.tests.test_launcher PROPERTIES TIMEOUT 1200 COST 55)
-  set_tests_properties(gui-app.tests.test_gestures PROPERTIES COST 80)
+                       PROPERTIES TIMEOUT 1200 COST 55)
+  set_tests_properties(gui-app.tests.test_gestures gui-app.tests.test_music_editor
+                       PROPERTIES COST 80)
   supple_add_tests(gui-ui SOURCES tests/test_ui.cpp DEPS SDL3::SDL3 LABELS gui)
   target_compile_definitions(gui-ui.tests PRIVATE
     SUPPLE_GUI_FONTS_DIR="${PROJECT_SOURCE_DIR}/assets/fonts"
