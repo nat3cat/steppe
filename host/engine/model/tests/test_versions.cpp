@@ -6,7 +6,6 @@
 #include <supple/model/versions.h>
 #include <supple/test/result.h>
 #include <algorithm>
-#include <ostream>
 
 #if defined(__linux__) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
 #if defined(__has_feature)

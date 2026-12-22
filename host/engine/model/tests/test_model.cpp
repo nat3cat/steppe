@@ -12,7 +12,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
-#include <ostream>
 #include <set>
 
 using namespace supple;

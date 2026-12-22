@@ -10,7 +10,6 @@ static_assert(static_cast<std::uint8_t>(supple::NativeWindow::Kind::Unavailable)
 #include <doctest/doctest.h>
 #include <supple/base/closest.h>
 #include <supple/base/units.h>
-#include <ostream>
 
 #include <supple/base/result.h>
 #include <supple/product.h>

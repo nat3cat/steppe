@@ -4,7 +4,6 @@
 #include <supple/lua/decimal.h>
 #include <supple/lua/source.h>
 
-#include <ostream>
 #include <string>
 
 using namespace supple::lua::source;

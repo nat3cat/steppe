@@ -8,6 +8,8 @@ add_library(supple::clap ALIAS tp-clap)
 
 add_library(tp-doctest INTERFACE)
 target_include_directories(tp-doctest SYSTEM INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/doctest/include)
+# doctest prints through std::ostream, which MSVC's <string_view> only declares.
+target_compile_definitions(tp-doctest INTERFACE DOCTEST_CONFIG_USE_STD_HEADERS)
 add_library(supple::doctest ALIAS tp-doctest)
 
 add_library(tp-fast-float INTERFACE)

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
-#include <ostream>  // doctest prints string_view through it (MSVC STL)
 #include <string_view>
 
 #include "stock_test.h"
