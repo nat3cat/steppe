@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Supple Audio
+#include "measure.h"
+
+#include <limits>
+#include <numeric>
+
+namespace supple::analysis {
+
+double percentile(std::vector<double> v, double p) {
+    if (v.empty()) return std::numeric_limits<double>::quiet_NaN();
+    std::sort(v.begin(), v.end());
+    const double pos = p * static_cast<double>(v.size() - 1);
+    const auto i = static_cast<std::size_t>(pos);
+    const double frac = pos - static_cast<double>(i);
+    return i + 1 < v.size() ? v[i] + (v[i + 1] - v[i]) * frac : v[i];
+}
+
+Stats stats(const std::vector<double>& v) {
+    constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+    if (v.empty()) return {kNaN, kNaN, kNaN, kNaN};
+    Stats s;
+    s.mean = std::accumulate(v.begin(), v.end(), 0.0) / static_cast<double>(v.size());
+    s.median = percentile(v, 0.5);
+    s.p10 = percentile(v, 0.1);
+    s.p90 = percentile(v, 0.9);
+    return s;
+}
+
+Status validate(const Signal& s) {
+    if (s.channels.empty() || s.frames <= 0)
+        return Error("analysis.empty", "the signal has no audio", {},
+                     "render at least a few milliseconds");
+    if (!(s.sampleRate >= 22050.0 && s.sampleRate <= 192000.0))
+        return Error("analysis.sample_rate", "sample rate must be 22.05..192 kHz", {},
+                     "resample first (audio::resample)");
+    const std::size_t expected = s.layout == Layout::Mono         ? 1
+                                 : s.layout == Layout::Stereo     ? 2
+                                 : s.layout == Layout::Surround50 ? 5
+                                                                  : 6;
+    if (s.channels.size() != expected)
+        return Error("analysis.layout", "channel count does not match layout", "/channels",
+                     "supply channels in the declared layout order");
+    for (const float* channel : s.channels) {
+        if (!channel) return Error("analysis.samples", "channel data is null", "/channels");
+        for (std::int64_t i = 0; i < s.frames; ++i)
+            if (!std::isfinite(channel[i]))
+                return Error("analysis.samples", "audio contains nonfinite samples", "/channels",
+                             "supply finite audio samples");
+    }
+    return {};
+}
+
+std::vector<double> downmix(const Signal& s) {
+    const auto n = static_cast<std::size_t>(s.frames);
+    if (s.layout == Layout::Mono) return {s.channels[0], s.channels[0] + n};
+    std::vector<double> m(n);
+    if (s.layout == Layout::Stereo) {
+        for (std::size_t i = 0; i < n; ++i)
+            m[i] = 0.5 *
+                   (static_cast<double>(s.channels[0][i]) + static_cast<double>(s.channels[1][i]));
+        return m;
+    }
+    // BS.1770 weights in layout order. Omit LFE in 5.1.
+    constexpr double w50[5] = {1, 1, 1, 1.41, 1.41};
+    constexpr double w51[6] = {1, 1, 1, 0, 1.41, 1.41};
+    const double* weights = s.layout == Layout::Surround50 ? w50 : w51;
+    double sum = 0.0;
+    for (std::size_t c = 0; c < s.channels.size(); ++c) {
+        for (std::size_t i = 0; i < n; ++i)
+            m[i] += weights[c] * static_cast<double>(s.channels[c][i]);
+        sum += weights[c];
+    }
+    for (double& v : m) v /= sum;
+    return m;
+}
+
+double rms(const double* x, std::size_t n) {
+    double e = 0.0;
+    for (std::size_t i = 0; i < n; ++i) e += x[i] * x[i];
+    return n ? std::sqrt(e / static_cast<double>(n)) : 0.0;
+}
+
+std::vector<double> decimate(const std::vector<double>& v, std::size_t maxPoints) {
+    if (v.size() <= maxPoints) return v;
+    std::vector<double> out;
+    for (std::size_t i = 0; i < maxPoints; ++i) out.push_back(v[i * v.size() / maxPoints]);
+    return out;
+}
+
+Line fit(const std::vector<double>& xs, const std::vector<double>& ys) {
+    if (xs.empty()) return {};
+    const auto n = static_cast<double>(xs.size());
+    Line line;
+    line.meanX = std::accumulate(xs.begin(), xs.end(), 0.0) / n;
+    line.meanY = std::accumulate(ys.begin(), ys.end(), 0.0) / n;
+    double sxy = 0.0, sxx = 0.0;
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+        sxy += (xs[i] - line.meanX) * (ys[i] - line.meanY);
+        sxx += (xs[i] - line.meanX) * (xs[i] - line.meanX);
+    }
+    line.slope = sxx > 0.0 ? sxy / sxx : 0.0;
+    return line;
+}
+
+}  // namespace supple::analysis

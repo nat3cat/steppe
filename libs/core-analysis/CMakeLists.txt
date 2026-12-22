@@ -4,8 +4,17 @@ supple_add_library(core-analysis
   SOURCES
     src/analysis.cpp
     src/compare.cpp
+    src/descriptors.cpp
+    src/envelope.cpp
+    src/harmonic.cpp
     src/loudness.cpp
+    src/masking.cpp
+    src/measure.cpp
+    src/profile.cpp
+    src/report.cpp
+    src/spectral.cpp
     src/spectrum.cpp
+    src/stereo.cpp
   DEPS supple::core-base supple::core-dsp supple::core-json)
 supple_compile_options(core-analysis PRIVATE ${_supple_kernel_flags})
 # Single-threaded signal suites: ThreadSanitizer adds nothing but minutes.

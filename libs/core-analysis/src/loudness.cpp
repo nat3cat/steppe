@@ -3,8 +3,11 @@
 #include "supple/analysis/loudness.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
+
+#include "measure.h"
 
 namespace supple::analysis {
 namespace {
@@ -209,4 +212,34 @@ double LoudnessMeter::truePeak() const { return peak_ > 0 ? 20 * std::log10(peak
 double LoudnessMeter::samplePeak() const {
     return samplePeak_ > 0 ? 20 * std::log10(samplePeak_) : negInf;
 }
+LoudnessReport loudnessOf(const Signal& s) {
+    LoudnessMeter meter;
+    meter.prepare(s.sampleRate, s.layout, LoudnessMeter::Mode::Exact,
+                  static_cast<double>(s.frames) / s.sampleRate + 1.0);
+    const int hop = static_cast<int>(std::llround(s.sampleRate * 0.1));
+    std::vector<const float*> ptr(s.channels.begin(), s.channels.end());
+    LoudnessReport r;
+    for (std::int64_t pos = 0; pos < s.frames; pos += hop) {
+        const int n = static_cast<int>(std::min<std::int64_t>(hop, s.frames - pos));
+        std::vector<const float*> at(ptr.size());
+        for (std::size_t c = 0; c < ptr.size(); ++c) at[c] = ptr[c] + pos;
+        meter.process(at, n);
+        r.momentary.push_back(meter.momentary());
+        r.shortTerm.push_back(meter.shortTerm());
+    }
+    r.integrated = meter.integrated();
+    r.lra = meter.loudnessRange();
+    r.maxMomentary = meter.maxMomentary();
+    r.maxShortTerm = meter.maxShortTerm();
+    // Drain the 32-tap true-peak interpolator after capturing loudness, so
+    // the final samples' peaks are included without extending the program.
+    const std::array<float, 32> silence{};
+    std::fill(ptr.begin(), ptr.end(), silence.data());
+    meter.process(ptr, static_cast<int>(silence.size()));
+    r.truePeak = meter.truePeak();
+    r.samplePeak = meter.samplePeak();
+    r.plr = r.truePeak - r.integrated;
+    return r;
+}
+
 }  // namespace supple::analysis

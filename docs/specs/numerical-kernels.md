@@ -57,7 +57,7 @@ has inline `supple::dsp::sinc`, `besselI0`, `kaiser(double, double)`,
 | Time stretch | vendored `signalsmith-stretch` | yes | `engine` `StretchReader` |
 
 There is no general DAW-side STFT object: the three offline frame loops in
-`core-analysis` (`analysis.cpp` spectral frames, pitch, per-window spectrum)
+`core-analysis` (`measure.cpp` spectral frames, `harmonic.cpp` pitch, `spectrum.cpp`)
 and the one in `engine` `transients.cpp` share `RealFft` and the windows but
 differ in hop, padding and normalisation, which are part of their measured
 output. Likewise there is no DAW-side partitioned convolution; the engine's
