@@ -431,7 +431,7 @@ Result<bool> overdubMidi(model::EditTxn& t, const model::Session& s, const Recor
             x.takes.push_back(tk);
             x.activeTake = tk;
         });
-        // Its routes, settled here and never refused (ADR-0096 M5): a
+        // Its routes, settled here and never refused (ADR-0096): a
         // recording always commits, and the routes past the limit are named.
         const auto notCopied = settleCopiedRoutes(t, true);
         RecordedInfo info;

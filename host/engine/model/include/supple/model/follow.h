@@ -25,8 +25,8 @@ namespace supple::model {
 // at a point's beat computed through a sum), a millionth of a beat, as the engine's tables.
 inline constexpr double kPlaceSlack = 1e-6;
 
-// The bounds a take's context keeps to, so no reader can be sent round a loop that does not end
-// (round 85): a context_period is on the 1/960 grid and at least one grid step, a context_phase
+// The bounds a take's context keeps to, so no reader can be sent round a loop that does not end:
+// a context_period is on the 1/960 grid and at least one grid step, a context_phase
 // within a billion beats, and contextOver walks at most kMaxContextRepeats repeats.
 inline constexpr double kMinContextPeriod = 1.0 / 960.0;
 inline constexpr double kMaxContextPhase = 1e9;

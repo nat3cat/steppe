@@ -215,9 +215,8 @@ TEST_CASE("a region without a section member is a section") {
     CHECK(s.regions.find({Kind::Region, 1})->section);
 }
 
-// A file that went through an older build comes back with the points and without the
-// counter; one from a later build may hold things this build does not read. None of
-// it fails the open (amendment G-c; round 53 F1).
+// A file that went through an older build comes back with the points and without the counter; one
+// from a later build may hold things this build does not read. None of it fails the open.
 TEST_CASE("a hand-edited context section opens: derived counter, repaired duplicates, data kept") {
     auto base = [] {
         const Session s = withPoints({key(0, "C", "major"), chord(0, "C"), chord(4, "G")});
@@ -326,7 +325,7 @@ std::uint64_t addPoint(VersionStore& vs, ContextPoint p) {
 // Saved branches carry the high-water mark of the ids their lineage allocated, so a
 // merge never meets two different objects under one id. A file an older build
 // rewrote has no cx counter anywhere; the mark is then rebuilt from the versions the
-// branch can still reach, including an undone one waiting in redo (round 53).
+// branch can still reach, including an undone one waiting in redo.
 TEST_CASE("a saved branch without the cx counter is not handed an id its lineage holds") {
     VersionStore vs(Session::create());
     addPoint(vs, chord(0, "C"));

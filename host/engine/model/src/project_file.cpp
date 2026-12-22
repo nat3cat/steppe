@@ -491,7 +491,7 @@ Result<VersionStore> restoreBranches(const json::Value& mainDoc, const json::Val
     // Every version's record first, then the states oldest first: each is
     // decoded and at once shares what equals its first parent's (already
     // shared), so memory grows with what the versions change, not with
-    // their number times the document (review of item A, finding 5).
+    // their number times the document.
     std::map<std::uint64_t, const json::Value*> states;
     for (const auto& m : versions->asObject()) {
         const Reader at{json::pointerJoin("/branches/versions", m.key)};

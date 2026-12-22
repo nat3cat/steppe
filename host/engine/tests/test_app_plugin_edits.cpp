@@ -3,7 +3,7 @@
 // A plug-in's own edits against what the host sends it: echoes of moving lanes,
 // stepped and VST3 parameters, editor edits while bypassed, during modulation
 // or dropped by a plan swap, each recorded once. Its own entry so test_app
-// fits a native CI runner (round 227); the shared helpers are app_test_support.h.
+// fits a native CI runner; the shared helpers are app_test_support.h.
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 #include "../../../tests/file_platform.h"
@@ -119,7 +119,7 @@ model::Id levelLane(Vst3App& rig, const char* mode) {
 }
 
 // An app with a track, a plug-in modulated through its envelope by a fast LFO
-// (ADR-0096 M4), the plug-in echoing each value it is sent (the gui-lead's
+// (ADR-0096), the plug-in echoing each value it is sent (the gui-lead's
 // second walk, defect 1). `clap`: the edge fixture in its echo mode (36), its
 // parameter 7 (automatable, not modulatable); else Test VST3 Gain's Gain.
 struct EchoRig {
@@ -210,7 +210,7 @@ struct EchoRig {
 
 TEST_CASE("the values the host sends a plug-in are not its edits, though it echoes them") {
     // The gui-lead's second walk, defect 1: a VST3 parameter modulated through
-    // its envelope (ADR-0096 M4) flooded the history with "Plug-in parameter
+    // its envelope (ADR-0096) flooded the history with "Plug-in parameter
     // edit" entries, playing or stopped, and a writing mode wrote points. Both
     // fixtures echo each value they are sent; over seconds of modulated
     // running, stopped and playing: no version, no point, the history as it
@@ -276,12 +276,10 @@ TEST_CASE("a plug-in's own edit during modulation is still recorded, once") {
 }
 
 TEST_CASE("echoes of several moving lanes, at once or a block late, are not edits") {
-    // Review round 81, E1: three LFO-modulated parameters send about 96
-    // values in an anticipative block of 1024 (and two in-callback at 2048
-    // send 128); an echo filter that kept the values it sent lost the first
-    // of them before process, and their echoes were edits again. The filter
-    // goes by the parameter its lane sent this block or the one before, so
-    // neither the count nor an echo one block late (mode 37) makes one.
+    // Three LFO-modulated parameters send about 96 values in an anticipative block of 1024 (and
+    // two in-callback at 2048 send 128), more than an echo filter could keep. The filter goes by
+    // the parameter its lane sent this block or the one before, so neither the count nor an echo
+    // one block late (mode 37) makes an edit.
     struct Run {
         std::uint8_t echoMode;
         bool anticipative;
@@ -310,10 +308,8 @@ TEST_CASE("echoes of several moving lanes, at once or a block late, are not edit
 }
 
 TEST_CASE("a stepped VST3 parameter on a ramp reports its steps, and they are not edits") {
-    // Review round 81, E2: a stepped plug-in reports the step it plays, not
-    // the value the host sent; matched by value, every such echo was an
-    // edit. Its lane sent the parameter, so the echo is the host's. In both
-    // executors.
+    // A stepped plug-in reports the step it plays, not the value the host sent. Its lane sent the
+    // parameter, so the echo is the host's, whatever its value. In both executors.
     for (const bool anticipative : {false, true}) {
         CAPTURE(anticipative);
         Vst3App rig;
@@ -335,15 +331,12 @@ TEST_CASE("a stepped VST3 parameter on a ramp reports its steps, and they are no
 }
 
 TEST_CASE("a VST3 editor's edit of a parameter no lane is sending is one step, its points once") {
-    // Review round 81b, E5: with no lane sending the parameter, the
-    // processor's report of the editor's edit was kept as a second,
-    // gestureless edit: playing in touch or latch, one edit made two steps
-    // and two points, and a drag wrote each point twice. A one-shot edit
-    // (performEdit alone) and a drag of two moves (beginEdit, performEdit
-    // twice, endEdit) and one whose editor closes mid-drag (no endEdit:
-    // review round 81c E6), in both executors and bridged. The plug-in's
-    // state is never captured as a step of its own while it processes (its
-    // plan swap dropped the drag's gesture).
+    // With no lane sending the parameter, the processor's report of the editor's edit is not a
+    // second, gestureless edit: playing in touch or latch, one edit makes one step and one point.
+    // A one-shot edit (performEdit alone), a drag of two moves (beginEdit, performEdit twice,
+    // endEdit) and one whose editor closes mid-drag (no endEdit), in both executors and bridged.
+    // The plug-in's state is never captured as a step of its own while it processes (its plan
+    // swap would drop the drag's gesture).
     enum class Hand { OneShot, Drag, Closed };
     struct Run {
         bool anticipative;
@@ -410,12 +403,11 @@ TEST_CASE("a VST3 editor's edit of a parameter no lane is sending is one step, i
 }
 
 TEST_CASE("a VST3 editor closed right after a move ends its drag after that move") {
-    // Round 92b: closing the editor mid-drag ended its grab with a flag the
-    // next block handles before the editor's queue, so a move still queued
-    // then was reported after the end: a second step and a doubled point.
-    // The anticipative executor met it when its renderer had not yet run the
-    // block after the move (release timing); the renderer's hold forces that
-    // here, and the in-callback executor meets it with no cycle between.
+    // Closing the editor mid-drag ends its grab with a flag the next block handles before the
+    // editor's queue, so a move still queued then must be reported before the end: one step, one
+    // point. The anticipative executor meets it when its renderer has not yet run the block after
+    // the move; the renderer's hold forces that here, and the in-callback executor meets it with
+    // no cycle between.
     for (const char* mode : {"touch", "latch"})
         for (const bool anticipative : {false, true}) {
             CAPTURE(std::string(mode));
@@ -533,13 +525,11 @@ TEST_CASE("an editor edit a plan swap drops before it is heard is kept as the pl
 }
 
 TEST_CASE("a VST3 editor's edit during modulation is the plug-in's, recorded once") {
-    // Review round 81, E2: the editor's beginEdit, performEdit and endEdit
-    // reach the engine as the plug-in's gesture (as a CLAP plug-in's), so its
-    // edit of a parameter whose lane is sending is recorded, once, while the
-    // processor's echoes of the lane are not. The fixture's editor moves
-    // Level when the host sets Edit. In every executor (the anticipative one
-    // too, where a state capture on the "edited" flag raced the rendered
-    // gesture until the flag was left to instances that do not process).
+    // The editor's beginEdit, performEdit and endEdit reach the engine as the plug-in's gesture
+    // (as a CLAP plug-in's), so its edit of a parameter whose lane is sending is recorded, once,
+    // while the processor's echoes of the lane are not. The fixture's editor moves Level when the
+    // host sets Edit. In every executor: the "edited" flag is left to instances that do not
+    // process, so no state capture races the rendered gesture.
     struct Run {
         bool anticipative;
         const char* isolation;

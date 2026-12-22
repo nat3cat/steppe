@@ -239,9 +239,8 @@ TEST_CASE_FIXTURE(AppRig, "stem render job publishes files and analysis summarie
 }
 
 TEST_CASE_FIXTURE(AppRig, "a render job that fails at a later task lists the files it wrote") {
-    // Review round 34: a multi-task job keeps the files of the tasks it
-    // finished; its result must say which they are. The second stem's
-    // track holds a plug-in that refuses to start (the edge fixture,
+    // A multi-task job keeps the files of the tasks it finished; its result says which they are.
+    // The second stem's track holds a plug-in that refuses to start (the edge fixture,
     // configuration byte 1), so its render fails after the first file.
     setupFixture(*app, d, "song_with_item");
     auto added = requireValue(d.execute({"track.add", j(R"({"name":"Refuses"})"), kTest}));

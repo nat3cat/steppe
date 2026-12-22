@@ -65,8 +65,6 @@ struct ProjectFile;
 class RecordingHashes;
 class ScratchSession;
 
-namespace detail {}  // namespace detail
-
 // A failed FX as fx.failed reported it, kept current while it stays failed.
 struct FxFailure {
     std::string reason, incident;  // incident: empty, or a crash report id (ADR-0083)
@@ -189,7 +187,7 @@ class EngineApp : public cmd::Host,
     // instances: the next plan plays fresh ones (a disabled one a pass-through placeholder, in a
     // rack silence). Returns whether anything changed.
     Result<bool> setLoadOverride(const host::PluginInfo& info, LoadMode mode);
-    // --- crash safe-load (topic 7d) -----------------------------------------------------
+    // --- crash safe-load -----------------------------------------------------
     // The same catalogue check for the open song, including unsaved edits.
     ProjectPlugins currentPlugins() const;
     // The plug-ins a project file names, without loading any: every branch's head, not the
@@ -206,11 +204,11 @@ class EngineApp : public cmd::Host,
                                           std::vector<schema::Warning>* warnings = nullptr);
     // At a clean end of the run: the plug-ins that ran in this process, activated, loaded
     // normally (this project's and earlier ones'), settle the reports that suspected exactly
-    // that build (E12). Bridged and disabled ones never do. Writes only `.settled` markers.
+    // that build. Bridged and disabled ones never do. Writes only `.settled` markers.
     void settleCleanSuspects();
 
     InstancePool& instances() override { return *pool_; }
-    // Each bound modulation route's target's live offset (ADR-0096, M2;
+    // Each bound modulation route's target's live offset (ADR-0096;
     // Engine::modulationOffsets): empty without a running engine.
     std::map<model::Id, double> modulationOffsets() const {
         return engine() ? engine()->modulationOffsets() : std::map<model::Id, double>{};
@@ -235,7 +233,7 @@ class EngineApp : public cmd::Host,
     // starts or stops, a version of the session and a project opened. Never repeats a value. The
     // launcher pane compares it each frame.
     std::uint64_t launchRefusalGeneration() const;
-    // Whether launch.capture is on (L4).
+    // Whether launch.capture is on.
     bool launchCapturing() const { return engine() && engine()->launchCapturing(); }
     bool launchCaptureEnding() const { return engine() && engine()->launchCaptureEnding(); }
     MediaCache& media() { return media_; }

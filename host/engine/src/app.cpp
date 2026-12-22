@@ -354,8 +354,7 @@ void EngineApp::invoked(std::string_view command, int, const json::Value& args, 
 // the head, read here without a copy. Each request is built from that
 // session, as the press builds it, and every refusal carries the path a
 // caller of the press receives (the bus puts /args before a command
-// error's path), so the answer is the press's error field for field
-// (round 145 B1, B2).
+// error's path), so the answer is the press's error field for field.
 std::optional<Error> EngineApp::clipRefusal(const model::Session& s, model::Id clip) const {
     const model::Clip* c = s.clips.find(clip);
     if (!c) return std::nullopt;  // the press: not a clip (an argument error)

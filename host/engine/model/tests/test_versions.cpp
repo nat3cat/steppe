@@ -479,7 +479,7 @@ TEST_CASE("remapIds rewrites exact IDs in ID-typed fields") {
           R"({"track":"tr_7","list":["tr_7","tr_10","x tr_1"],"n":1})");
 }
 
-TEST_CASE("coalescing never erases a version another branch references (review round 3)") {
+TEST_CASE("coalescing never erases a version another branch references") {
     VersionStore vs(Session::create());
     run(vs, {inv("track.add", R"({"name": "A"})")});
     const auto v1 =
@@ -501,7 +501,7 @@ TEST_CASE("coalescing never erases a version another branch references (review r
     (void)v3;
 }
 
-TEST_CASE("merge remaps only schema-declared IDs (review round 3)") {
+TEST_CASE("merge remaps only schema-declared IDs") {
     VersionStore vs(Session::create());
     REQUIRE(vs.createBranch("topic", "main"));
     run(vs, {inv("track.add", R"({"name": "Main track"})")});  // tr_1 on main
@@ -1133,10 +1133,9 @@ TEST_CASE("a damaged or stale branches section opens main alone") {
 
 #if SUPPLE_MEMORY_LIMIT_TEST
 TEST_CASE("many saved versions of a large document open in bounded memory") {
-    // Review of item A, finding 5: 2,005 versions of a project with 128 KiB of
-    // notes were each decoded in full before any sharing, which needs well
-    // over 256 MiB and died with std::bad_alloc. Rebuilt oldest first, each
-    // shares its parent's objects as it is decoded.
+    // 2,005 versions of a project with 128 KiB of notes, each decoded in full before any sharing,
+    // need well over 256 MiB. Rebuilt oldest first, each shares its parent's objects as it is
+    // decoded.
     Project project;
     project.notes = std::string(128 * 1024, 'n');
     VersionStore vs(Session::create(std::move(project)));
@@ -1204,9 +1203,8 @@ TEST_CASE("a project saved before branches were kept opens as main") {
 }
 
 TEST_CASE("a project file carries the autosave number it holds, beside its branches") {
-    // Round-12 review: autosaves are compared by number, not file time
-    // (ADR-0078). The count reads back, with or without a branches section,
-    // and leaves main's document and its hash alone.
+    // Autosaves are compared by number, not file time (ADR-0078). The count reads back, with or
+    // without a branches section, and leaves main's document and its hash alone.
     for (bool branches : {false, true}) {
         CAPTURE(branches);
         VersionStore vs = branches ? diverged() : VersionStore(Session::create());

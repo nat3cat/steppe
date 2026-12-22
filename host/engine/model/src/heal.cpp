@@ -142,7 +142,7 @@ Status sameTake(const Session& s, const Take& first, const Take& previous, const
         if (toJson(*s.fx.find(first.chain[i])) != toJson(*s.fx.find(current.chain[i])))
             return incompatible("stored take FX states or settings differ", "item.heal_fx");
     // Their modulation routes must match too, or the join would drop the
-    // right-hand ones (ADR-0096 M5); consolidating would not help here.
+    // right-hand ones (ADR-0096); consolidating would not help here.
     for (std::size_t i = 0; i < first.chain.size(); ++i)
         if (!sameModulations(s, first.chain[i], current.chain[i]))
             return Error("item.heal_fx",

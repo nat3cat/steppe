@@ -555,8 +555,8 @@ TEST_CASE("launcher: a clip's missing take is dangling; a clip fault is not") {
         REQUIRE(warnings.size() == 1);
         CHECK(warnings[0].message == "dropped clip cl_1: take " + extra.str() + " does not exist");
     }
-    // Two clips in one cell, or a take an item also holds, is no older
-    // build's doing: the open fails with the invariant (F5's ruling).
+    // Two clips in one cell, or a take an item also holds, is no older build's doing: the open
+    // fails with the invariant.
     auto doc = json::parse(serializeProject(f.s)).value();
     doc["clips"]["cl_5"] = json::parse(R"({"track": ")" + f.a.str() +
                                        R"(", "scene": "sc_1", "kind": "midi", "length": 2})")

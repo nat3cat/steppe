@@ -313,7 +313,7 @@ TEST_CASE("saving over a file whose branches did not load keeps a copy of it onc
     const auto backup = p.root / "song.json.pre-branches.bak";
     REQUIRE(fs::exists(backup));
     CHECK(*readTextFile(backup) == stale);
-    // Written as saves are (review of item A, finding 6): nothing half-done
+    // Written as saves are: nothing half-done
     // is left beside it.
     for (const auto& e : fs::directory_iterator(p.root))
         CHECK_MESSAGE(e.path().filename().string().find(".tmp") == std::string::npos,
@@ -325,9 +325,8 @@ TEST_CASE("saving over a file whose branches did not load keeps a copy of it onc
 }
 
 TEST_CASE("the pre-branches backup is synced and never replaces another backup") {
-    // Re-review of item A fixes, finding 1: two apps that opened the same file
-    // can choose the same free name; the second must not replace the first's
-    // backup. And the backup must be synced before the file is replaced.
+    // Two apps that open the same file can choose the same free name: the second does not replace
+    // the first's backup, and the backup is synced before the file is replaced.
     Project p;
     p.diverge();
     REQUIRE(p.app->save("song.json"));
@@ -373,7 +372,7 @@ TEST_CASE("the pre-branches backup is synced and never replaces another backup")
     }
 }
 
-// --- saved logs replay only edits (review of item A, finding 1) -----------------------------
+// --- saved logs replay only edits -----------------------------
 
 namespace {
 std::vector<fs::path> filesUnder(const fs::path& dir) {
@@ -388,9 +387,8 @@ std::vector<fs::path> filesUnder(const fs::path& dir) {
 }  // namespace
 
 TEST_CASE("a replayed merge writes files only inside the project's own folder") {
-    // Re-review of the item A fixes, finding 2: item.apply-fx is an edit, and
-    // replayed it rendered into whatever media_dir named, even outside the
-    // project; a merge that failed afterwards left the file there.
+    // item.apply-fx is an edit that renders: replayed, it writes only inside the project whatever
+    // media_dir names, and a merge that fails afterwards leaves no file.
     Project p;
     EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
@@ -438,14 +436,12 @@ TEST_CASE("a replayed merge writes files only inside the project's own folder") 
         CHECK(filesUnder(outside).empty());
         CHECK_FALSE(fs::exists(outside));
         fs::remove_all(outside);
-        // Round-3 review, finding 2: the refusal left the replay's
-        // transaction installed, so the next edit failed (history.nested).
+        // A refusal takes the replay's transaction away, so the next edit works.
         run("track.add", R"({"name": "After"})");
     }
     SUBCASE("nothing is made outside the project, not even for a moment") {
-        // Co-director, after round 3: the folder was made before it was
-        // checked (and removed after). A read-only outside parent shows it:
-        // making a folder there would fail first, with another error.
+        // The folder is checked before it is made. A read-only outside parent shows it: making a
+        // folder there would fail first, with another error.
         const fs::path outside =
             p.root.parent_path() / ("supple-outside-" + std::to_string(test::processId()));
         fs::remove_all(outside);
@@ -492,8 +488,7 @@ TEST_CASE("a replayed merge writes files only inside the project's own folder") 
         fs::remove_all(outside);
     }
     SUBCASE("a missing folder and .. cannot hide a link out of the project") {
-        // Round-3 review, finding 1: weakly_canonical stops at the missing
-        // component and normalizes the rest lexically.
+        // weakly_canonical stops at the missing component and normalizes the rest lexically.
         const fs::path outside =
             p.root.parent_path() / ("supple-outside-" + std::to_string(test::processId()));
         fs::remove_all(outside);
@@ -923,9 +918,8 @@ TEST_CASE("a recovered autosave's saved steps are checked like an opened file's"
     CHECK(app->versions().branches() == std::vector<std::string>{"main"});
     CHECK(*readTextFile(victim) == "precious");
 
-    // Round-4 review, finding 2: the first save released the folder and
-    // deleted the only raw copy of those branches. It is kept beside the
-    // saved file, as project.open's first save keeps one.
+    // The first save releases the folder, and with it the only raw copy of those branches: it is
+    // kept beside the saved file, as project.open's first save keeps one.
     const std::string raw = json::writeCanonical(doc);
     std::vector<schema::Warning> saveWarnings;
     REQUIRE(app->save(u.root / "song" / "song.json", &saveWarnings));
@@ -937,9 +931,8 @@ TEST_CASE("a recovered autosave's saved steps are checked like an opened file's"
 }
 
 TEST_CASE("a session with no readable autosave recovers only recordings it can place") {
-    // Round-4 review, finding 1: an empty rec/ folder made a session whose
-    // autosaves were all damaged recover as a blank project, and the first
-    // save then deleted the unreadable autosave.
+    // An empty rec/ folder is nothing to recover: a session whose autosaves are all damaged is
+    // refused, not opened as a blank project whose first save would delete them.
     Unsaved u;
     auto app = u.run("20261114-100000-1");
     rename(*app, "Current work");
@@ -1036,8 +1029,8 @@ TEST_CASE("a saved project's newer autosave is opened only when asked, keeping t
 }
 
 TEST_CASE("a saved project's recovered autosave keeps what it could not restore through the save") {
-    // The round-4 rules for sessions, for a saved project's newer autosave:
-    // rejected branches and unreadable autosaves are kept beside the file.
+    // As for sessions, for a saved project's newer autosave: rejected branches and unreadable
+    // autosaves are kept beside the file.
     Project p;
     EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
@@ -1112,8 +1105,8 @@ std::string leaveRejectedBranches(const Unsaved& u, const std::string& left) {
 }  // namespace
 
 TEST_CASE("a recovered unsaved session keeps what it writes inside its own folder") {
-    // Round-5 review, finding 1: replays skipped the media check for every
-    // unsaved project, but a recovered session's state came from a file.
+    // A recovered session's state comes from a file, so replays check its media folder although
+    // the project is unsaved.
     Unsaved u;
     EngineRegistry registry;
     const std::string left = "20261114-090000-31";
@@ -1174,8 +1167,8 @@ TEST_CASE("a recovered unsaved session keeps what it writes inside its own folde
 }
 
 TEST_CASE("a recovery whose preservation copy fails changes nothing") {
-    // Round-5 review, finding 2: a failed .keep copy was only a warning, and
-    // the next save deleted the only source of the rejected branches.
+    // A .keep copy that cannot be written stops the recovery: the next save would delete the only
+    // source of the rejected branches.
     Unsaved u;
     const std::string left = "20261114-090000-32";
     const std::string raw = leaveRejectedBranches(u, left);
@@ -1222,8 +1215,8 @@ TEST_CASE("an autosave written after a save is newer than the file whatever the 
 }
 
 TEST_CASE("the newest autosave is the highest numbered, whatever the file clock") {
-    // Round-12 review, finding 1: dated after a future-dated file, two
-    // autosaves had one time, and the offer named the older one.
+    // Two autosaves dated after a future-dated file can have one time: the offer names the newer
+    // one, by number.
     Project p;
     EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
@@ -1261,9 +1254,8 @@ TEST_CASE("the newest autosave is the highest numbered, whatever the file clock"
 }
 
 TEST_CASE("a save holds what the autosaves before it hold: none of them is offered after it") {
-    // Round-12 review, finding 2: an autosave dated after a future-dated
-    // file stayed newer than a later save of newer edits, and recovering it
-    // replaced them.
+    // An autosave dated after a future-dated file is older than a later save of newer edits, and
+    // is not offered over them.
     Project p;
     EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
@@ -1326,7 +1318,7 @@ TEST_CASE("a file saved before autosave numbers were kept in it still goes by fi
 }
 
 TEST_CASE("a saved project's autosave recovery whose preservation copy fails changes nothing") {
-    // Round-5 review, finding 2, for project.recover {autosave: true}.
+    // The same for project.recover {autosave: true}.
     Project p;
     EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
@@ -1350,9 +1342,8 @@ TEST_CASE("a saved project's autosave recovery whose preservation copy fails cha
 }
 
 TEST_CASE("a recording placement would refuse cannot justify replacing current work") {
-    // Round-5 review, finding 3: the preflight counted a recording whose
-    // placement is outside the timeline, so recovery replaced current work
-    // with an empty "Recovered" channel.
+    // A recording whose placement is outside the timeline is not usable: with nothing else to put
+    // back, the current work stays.
     Unsaved u;
     EngineRegistry registry;
     const std::string left = "20261114-090000-33";
@@ -1401,9 +1392,8 @@ void leaveRecording(const fs::path& wav) {
 }  // namespace
 
 TEST_CASE("recovery never reads or repairs recordings through a link out of the session") {
-    // Round-6 review, finding 1: <session>/media was itself a link out of
-    // the session; resetting media_dir to "media" did not help, and the
-    // recordings there were recovered and their headers rewritten.
+    // <session>/media can itself be a link out of the session, which resetting media_dir to
+    // "media" does not help: nothing there is recovered or rewritten.
     Unsaved u;
     const std::string left = "20261114-090000-41";
     const fs::path outside = u.root / "outside-session";
@@ -1445,8 +1435,8 @@ TEST_CASE("recovery never reads or repairs recordings through a link out of the 
 }
 
 TEST_CASE("recovery keeps a media folder that resolves inside the session, whatever its spelling") {
-    // Round-6 review, finding 3: any ".." in media_dir reset it, though the
-    // folder it names is in the session, and its recordings went missing.
+    // A media_dir with ".." that names a folder in the session is kept, and its recordings are
+    // found.
     Unsaved u;
     const std::string left = "20261114-090000-42";
     const std::string setting = "intermediate/../audio";
@@ -1475,8 +1465,8 @@ TEST_CASE("recovery keeps a media folder that resolves inside the session, whate
 }
 
 TEST_CASE("a named autosave must be newer than the file as the project was opened") {
-    // Round-6 review, finding 2: a name offered for one project opened
-    // another project's older autosave of the same name.
+    // A name offered for one project does not open another project's older autosave of the same
+    // name.
     Project p;
     EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
@@ -1508,8 +1498,8 @@ TEST_CASE("a named autosave must be newer than the file as the project was opene
 }
 
 TEST_CASE("recovery opens no file through a link out of the session") {
-    // Round-8 review, finding 2: the WAV was confined but its sidecar was
-    // read through a link to placement metadata outside the session.
+    // The WAV is confined to the session, and so is its sidecar: placement data outside it is not
+    // read through a link.
     Unsaved u;
     const std::string left = "20261114-090000-43";
     const fs::path folder = u.folder(left);
@@ -1547,7 +1537,7 @@ TEST_CASE("recovery opens no file through a link out of the session") {
 }
 
 TEST_CASE("recovery reads no autosave and opens no lock through a link out of the session") {
-    // Round-8 review, finding 2, for the other files recovery opens.
+    // The same for the other files recovery opens.
     Unsaved u;
     const std::string left = "20261114-090000-44";
     const fs::path folder = u.folder(left);
@@ -1578,7 +1568,7 @@ TEST_CASE("recovery reads no autosave and opens no lock through a link out of th
     }
 #if !defined(_WIN32)
     SUBCASE("a session.lock named pipe") {
-        // Round-10 native CI (Windows took the link): the lock is a plain file.
+        // The lock is a plain file: a link at its name is not taken (Windows would).
         fs::remove(folder / "session.lock");
         REQUIRE(::mkfifo((folder / "session.lock").c_str(), 0600) == 0);
         CHECK(app->recoverableSessions().empty());
@@ -1588,9 +1578,8 @@ TEST_CASE("recovery reads no autosave and opens no lock through a link out of th
 }
 
 TEST_CASE("an autosave offered after a first save or a save as survives saving first") {
-    // Round-8 review, finding 1: only opening a project recorded the file the
-    // offer is made against; after a first save or a save as, Save in the
-    // question made the offered autosave look older than the file.
+    // A first save and a save as record the file the offer is made against, as opening does: Save
+    // in the question does not make the offered autosave look older than the file.
     bool saveAs = false;
     SUBCASE("first saved this run") {}
     SUBCASE("saved as another file this run") { saveAs = true; }
@@ -1693,9 +1682,8 @@ TEST_CASE(
 
 #if !defined(_WIN32)
 TEST_CASE("recovery waits on no named pipe in a session a crash left behind") {
-    // Round-9 review: a WAV's sidecar that was a named pipe resolved inside
-    // the session, and recovery waited in open() for a writer. A pipe in
-    // the place of any file recovery reads is passed over; it stays.
+    // Opening a named pipe waits for a writer. One in the place of any file recovery reads (here
+    // a WAV's sidecar) is passed over, and stays.
     Unsaved u;
     const std::string left = "20261114-090000-61";
     const fs::path folder = u.folder(left);
@@ -1755,8 +1743,8 @@ std::string journalHeader() {
 }  // namespace
 
 TEST_CASE("a MIDI journal's 8-bit data puts nothing back, replaces nothing, saves nothing") {
-    // Round-10 review, finding 1: pitch 255 was recovered, saved (the journal
-    // then deleted) and refused by the schema on reopen.
+    // The schema refuses pitch 255, so a take that holds one is not recovered: once saved, it
+    // could not be opened again.
     EngineRegistry registry;
     SUBCASE("an unsaved session with no readable autosave: current work stays") {
         Unsaved u;
@@ -1802,8 +1790,8 @@ TEST_CASE("a MIDI journal's 8-bit data puts nothing back, replaces nothing, save
 }
 
 TEST_CASE("record.commit refuses MIDI that is not a channel message of 7-bit data") {
-    // A replayed record.commit is read from a project's history: the same
-    // file boundary as the journal (round-10 review, finding 1).
+    // A replayed record.commit is read from a project's history: the same file boundary as the
+    // journal.
     Project p;
     EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
@@ -1832,7 +1820,7 @@ TEST_CASE("record.commit refuses MIDI that is not a channel message of 7-bit dat
 }
 
 TEST_CASE("record.commit refuses clocks and runs no recording can have") {
-    // As the journal reader (round 10, finding 2): every clock within 2^48
+    // As the journal reader: every clock within 2^48
     // frames, so placement's sums stay inside int64, and a run that fits the
     // 32 bits a recorded event keeps it in, never truncated into another.
     Project p;
@@ -1894,8 +1882,7 @@ TEST_CASE("record.commit refuses clocks and runs no recording can have") {
 }
 
 TEST_CASE("record.commit refuses a punch or a loop no recording can have") {
-    // Round-12 review, finding 3: a finite punch end too large for a frame
-    // count made the clip empty, and the call succeeded without the take. A
+    // A finite punch end too large for a frame count is refused, not taken as an empty clip. A
     // loop that ends before it starts is refused as in a journal's header.
     Project p;
     EngineRegistry registry;
@@ -1949,9 +1936,8 @@ TEST_CASE("record.commit refuses a punch or a loop no recording can have") {
 }
 
 TEST_CASE("a recovered take whose Note Out route is gone keeps its voices apart") {
-    // Round-10 review, finding 3: dropping the missing route also dropped
-    // each voice's identity, so two overlapping notes of one pitch paired as
-    // one (both 480 ticks instead of 960).
+    // Each voice keeps its identity when the missing route is dropped, so two overlapping notes
+    // of one pitch do not pair as one.
     Project p;
     EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
@@ -2022,8 +2008,8 @@ TEST_CASE("a recovered take whose Note Out route is gone keeps its voices apart"
 }
 
 TEST_CASE("a save that moves or copies the media retires the journal where the take now is") {
-    // Round-10 review, finding 4: cleanup deleted the journal's old path,
-    // so the copy in the new media folder was offered again after saving.
+    // The journal's copy in the new media folder goes with the old one: it is not offered again
+    // after saving.
     const std::string body = "[0,144,60,100]\n[24000,128,60,0]\n{\"captured\":48000}\n";
     EngineRegistry registry;
     SUBCASE("a first save moves an unsaved session's media") {
@@ -2069,9 +2055,8 @@ TEST_CASE("a save that moves or copies the media retires the journal where the t
         CHECK(p.app->recoverable().size() == 1);
     }
     SUBCASE("a save as into a folder that already holds the same journal leaves that one") {
-        // Round-11 review, finding 1: the copy reused the identical file
-        // already there, and the save retired it although another project's
-        // file there does not hold its take.
+        // An identical file already in the folder is not this save's: another project's file
+        // there may be missing its take, so it stays.
         Project p;
         cmd::Dispatcher d(registry, *p.app);
         REQUIRE(d.execute({"track.add", json::Value::object(), kUnit}));
@@ -2094,9 +2079,8 @@ TEST_CASE("a save that moves or copies the media retires the journal where the t
 }
 
 TEST_CASE("replacing an unsaved project without saving discards its journals with its folder") {
-    // Round-10 review, finding 6, decided for ADR-0078: an unsaved project's
-    // folder goes when it is replaced without saving (after the app asks),
-    // MIDI journals included; ADR-0080 names this as its one exception.
+    // An unsaved project's folder goes when it is replaced without saving (after the app asks),
+    // MIDI journals included: ADR-0080 names this as its one exception.
     Unsaved u;
     EngineRegistry registry;
     {
@@ -2133,9 +2117,8 @@ TEST_CASE("replacing an unsaved project without saving discards its journals wit
 }
 
 TEST_CASE("a save that cannot read the autosave folder publishes nothing") {
-    // Round-13 review, finding 1: the scan stopped at the error, so the file
-    // was published with a count short of the autosave beside it, and that
-    // older autosave was later offered (and recovered) over the newer file.
+    // A file is not published while the autosave count beside it cannot be read: with a count
+    // short of an autosave there, that older autosave would be offered over the newer file.
     Project p;
     p.rename("Saved");
     const auto file = p.root / "song.json";
@@ -2178,9 +2161,8 @@ TEST_CASE("a save that cannot read the autosave folder publishes nothing") {
 }
 
 TEST_CASE("autosave numbers stay within what a project file can hold") {
-    // Round-13 review, finding 2: autosave-9223372036854775808.json was read
-    // as a number and written through int64 as a negative count, which the
-    // reopened file then ignored (file times decided again).
+    // autosave-9223372036854775808.json is no autosave's name: its number does not fit the count
+    // the file keeps.
     Project p;
     const auto file = p.root / "song.json";
     REQUIRE(p.app->save(file));
@@ -2230,9 +2212,8 @@ TEST_CASE("autosave numbers stay within what a project file can hold") {
 }
 
 TEST_CASE("retrying a failed save as retires the journal copy the first attempt made") {
-    // Round-13 review, finding 4: the copy a failed save as made was found
-    // already there by the retry, so it was not this save's to retire and
-    // stayed offered for recovery after the file saved.
+    // The copy a failed save as made is this project's, so the retry that finds it there retires
+    // it: it is not offered for recovery after the file saves.
     Project p;
     EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);
@@ -2260,10 +2241,9 @@ TEST_CASE("retrying a failed save as retires the journal copy the first attempt 
 }
 
 TEST_CASE("a save as retried through another spelling of the path retires its own copy") {
-    // Round-14 review: the copies a failed save as made were kept by their
-    // literal paths, so a retry as second/./song.json (or through a link)
-    // did not know its own journal copy, left it offered, and accepting
-    // the recovery duplicated the take.
+    // The copies a failed save as made are known by the file, not by their spelling: a retry as
+    // second/./song.json (or through a link) retires its own journal copy, and the take is not
+    // offered twice.
     for (const bool link : {false, true}) {
         INFO("through " << std::string(link ? "a directory link" : "a dot segment"));
         Project p;
@@ -2303,12 +2283,11 @@ TEST_CASE("a save as retried through another spelling of the path retires its ow
 }
 
 TEST_CASE("a save as through a link and .. does not take another folder's journal for its copy") {
-    // Round-17 review: base/link/../dest and base/dest are one path once
-    // `..` is removed by spelling, but with link pointing into another
-    // folder they are two folders. A save as that failed under the first
-    // made its journal copy there; the retry under the second found an
-    // identical journal already in base/dest, which it did not make, and
-    // deleted it. Only the file system says whether two paths are one file.
+    // base/link/../dest and base/dest are one path once `..` is removed by spelling, but with
+    // link pointing into another folder they are two folders: only the file system says whether
+    // two paths are one file. A save as that fails under the first makes its journal copy there;
+    // the retry under the second finds an identical journal already in base/dest, which it did
+    // not make and does not delete.
     Project p;
     EngineRegistry registry;
     cmd::Dispatcher d(registry, *p.app);

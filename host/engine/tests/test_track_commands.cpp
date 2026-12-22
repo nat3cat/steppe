@@ -465,7 +465,7 @@ TEST_CASE(
     // kind cannot reach the walker unrefused and undeclared. What this
     // cannot see: a new edge of an existing kind reaching the check through
     // what feeds it (midiFollowers, a modulation target's node, a new kind
-    // of route end), as round 198 F1's did. The table in session-model.md
+    // of route end). The table in session-model.md
     // ("Edits that can close a modulation cycle") lists exactly the rows:
     // edge, command, argument and where it points.
     const fs::path engine = fs::path(__FILE__).parent_path().parent_path();

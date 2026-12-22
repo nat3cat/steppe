@@ -1584,10 +1584,9 @@ TEST_CASE("midi clock output: engine stop sends Stop from a running cycle") {
 }
 
 TEST_CASE("sync: a clock chase leaves MIDI capture possible, on the song positions heard") {
-    // S3 B (the co-director's Q2): a chasing source plays through the rate
-    // path with the pitch kept (ADR-0071), here at 1 with no master yet. A
-    // capture of launched MIDI clips is allowed there and commits each
-    // launch at the song position it was heard at.
+    // A chasing source plays through the rate path with the pitch kept (ADR-0071), here at 1 with
+    // no master yet. A capture of launched MIDI clips is allowed there and commits each launch at
+    // the song position it was heard at.
     for (bool ahead : {false, true}) {
         CAPTURE(ahead);
         Rig rig(ahead);

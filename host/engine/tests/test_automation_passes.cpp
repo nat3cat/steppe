@@ -280,13 +280,10 @@ TEST_CASE_FIXTURE(AppRig,
 
 TEST_CASE_FIXTURE(
     AppRig, "a touch over a parameter modulated through its envelope records the hand's values") {
-    // ADR-0096 step M4 sends base + offset down the lane; a write pass holds
-    // the lane from the plug-in's gesture (ADR-0061, amended 2026-11-20), so
-    // the plug-in plays the hand's values and they are recorded as they
-    // are, with no offset taken off (review 63's open question: one offset,
-    // read at the end, came off every point). The edge fixture's parameter 7
-    // (mode 35) is automatable, not modulatable, 0..1e9; its editor emits 5,
-    // then 10.
+    // ADR-0096 sends base + offset down the lane; a write pass holds the lane from the plug-in's
+    // gesture (ADR-0061), so the plug-in plays the hand's values and they are recorded as they
+    // are, with no offset taken off. The edge fixture's parameter 7 (mode 35) is automatable, not
+    // modulatable, 0..1e9; its editor emits 5, then 10.
     run("track.add", "{}");
     run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.edge"})");
     const model::Id fx{model::Kind::Fx, 1}, env{model::Kind::Envelope, 1};
@@ -395,10 +392,9 @@ TEST_CASE("a touch over a moving plug-in lane records the hand's values, modulat
         }
 }
 
-// Review round 75: an envelope named by id on a semantic plug-in is stored by
-// its key, so every lookup by parameter finds it (session-model "Plug-in
-// parameter references"): a write pass from fx.param.set, the plug-in
-// window's gestures and the lane they hold.
+// An envelope named by id on a semantic plug-in is stored by its key, so every lookup by
+// parameter finds it (session-model "Plug-in parameter references"): a write pass from
+// fx.param.set, the plug-in window's gestures and the lane they hold.
 TEST_CASE("an envelope added by id on a semantic plug-in is stored by its key and recorded into") {
     for (const bool byGesture : {false, true}) {
         CAPTURE(byGesture);

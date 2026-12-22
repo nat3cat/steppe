@@ -76,7 +76,7 @@ struct Checker {
     std::vector<Error> errors;
     // Each FX a route may target, to its track: those in a track's chain or
     // input chain, and those in a take's chain, to the track of the take's
-    // item or clip (ADR-0096 M5). Built once per check, on the first
+    // item or clip (ADR-0096). Built once per check, on the first
     // modulation route that asks (it scans every chain).
     std::optional<std::map<Id, Id>> chainFx;
     // Routes the cycle check leaves out (modulationsClosingCycles).

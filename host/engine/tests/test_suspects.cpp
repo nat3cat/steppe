@@ -446,7 +446,7 @@ TEST_CASE("project.plugins names a project's plug-ins and the suspect among them
         CHECK_FALSE(
             f.gainEntry(f.call("project.plugins", R"({"path": )" + f.quoted(song) + "}"))["suspect"]
                 .isNull());
-        // E7: settled clears it, and the report stays.
+        // Settled clears it, and the report stays.
         f.call("crash.settle", R"({"incident": ")" + incident + "\"}");
         CHECK(
             f.gainEntry(f.call("project.plugins", R"({"path": )" + f.quoted(song) + "}"))["suspect"]
@@ -543,7 +543,7 @@ TEST_CASE("project.open warns of a suspect and loads it normally, unless the run
     CHECK(text.find("plugin.override") != std::string::npos);
     CHECK(text.find("crash.settle") != std::string::npos);
 
-    // E8/E9: a bridge or a disable keeps the evidence, and the warning stops (it is protected).
+    // A bridge or a disable keeps the evidence, and the warning stops (it is protected).
     for (const char* mode : {"bridge", "disable"}) {
         f.call("plugin.override",
                std::string(R"({"plugin": ")") + kGain + R"(", "mode": ")" + mode + R"("})");

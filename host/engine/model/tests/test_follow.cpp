@@ -1260,7 +1260,7 @@ TEST_CASE(
     }
 }
 
-TEST_CASE("take context: a period under 1/960 or a huge phase cannot hang a reader (round 85)") {
+TEST_CASE("take context: a period under 1/960 or a huge phase cannot hang a reader") {
     const Rig r = rig(varied());
     const auto set = [&](std::optional<double> period, double phase) {
         return edit<Take>(r.s, r.take, [&](Take& t) {

@@ -502,8 +502,7 @@ TEST_CASE("modulation: a rack modulating its own rack send's level is told why")
 }
 
 TEST_CASE("modulation: a frozen target keeps its routes locked, but their source can go") {
-    // Review round 52, F4: the source lies outside the print, as a
-    // sidechain's does (ADR-0096 "Freeze").
+    // The source lies outside the print, as a sidechain's does (ADR-0096 "Freeze").
     Fixture f = fixture();
     Id id;
     auto modulated = requireValue(with(f.s, route(f.modOut, f.fx, "cutoff", 0.5), &id));
@@ -553,9 +552,9 @@ TEST_CASE("modulation: a frozen target keeps its routes locked, but their source
 }
 
 TEST_CASE("modulation: a branch whose saved counters lost mr still allocates fresh ids") {
-    // Review round 53, Q1: a file that went through an older build keeps the
-    // routes but its branches' next_ids lose the mr counter. A branch head's
-    // counters come from those (VersionStore::head), not from the document.
+    // A file that went through an older build keeps the routes but its branches' next_ids lose
+    // the mr counter. A branch head's counters come from those (VersionStore::head), not from the
+    // document.
     Fixture f = fixture();
     VersionStore vs(f.s);
     const auto add = [&](Id target, const char* param) {
@@ -632,7 +631,7 @@ TEST_CASE("modulation: a lost mr counter never reuses an id another branch holds
     CHECK(opened.store.head("main")->next[Kind::Modulation] > second.n);
 }
 
-// --- Take FX targets (ADR-0096 step M5) ------------------------------------
+// --- Take FX targets (ADR-0096) ------------------------------------
 
 namespace {
 // An item on `track` whose one (empty) take holds a plug-in in its chain.
@@ -656,7 +655,7 @@ TakeFx addTakeFx(EditTxn& t, Id track, double position = 0) {
 }
 }  // namespace
 
-TEST_CASE("modulation: a take FX is a target; its node is the track that holds the item (M5)") {
+TEST_CASE("modulation: a take FX is a target; its node is the track that holds the item") {
     Fixture f = fixture();
     EditTxn t(f.s, f.s.version + 1);
     const TakeFx on = addTakeFx(t, f.b);
@@ -691,7 +690,7 @@ TEST_CASE("modulation: a take FX is a target; its node is the track that holds t
     CHECK(removed.modulations.empty());
 }
 
-TEST_CASE("modulation: a route into a take FX on a track the rack hears closes a cycle (M5)") {
+TEST_CASE("modulation: a route into a take FX on a track the rack hears closes a cycle") {
     Fixture f = fixture();
     EditTxn t(f.s, f.s.version + 1);
     RackModule in;
@@ -712,7 +711,7 @@ TEST_CASE("modulation: a route into a take FX on a track the rack hears closes a
     CHECK(with(fed, route(f.modOut, onA.fx, "cutoff", 0.5)));
 }
 
-TEST_CASE("modulation: routes into a frozen track's take FX are in its freeze hash (M5)") {
+TEST_CASE("modulation: routes into a frozen track's take FX are in its freeze hash") {
     Fixture f = fixture();
     EditTxn t(f.s, f.s.version + 1);
     const TakeFx on = addTakeFx(t, f.b);
@@ -724,7 +723,7 @@ TEST_CASE("modulation: routes into a frozen track's take FX are in its freeze ha
     CHECK(freezeDependencyHash(routed, f.a) == freezeDependencyHash(s, f.a));
 }
 
-TEST_CASE("modulation: the routes that close cycles are found in the order given (M5)") {
+TEST_CASE("modulation: the routes that close cycles are found in the order given") {
     // B sends into the rack's In, so every route from the rack into B's
     // take FX closes a cycle; each is found, in the order given.
     Fixture f = fixture();
@@ -746,7 +745,7 @@ TEST_CASE("modulation: the routes that close cycles are found in the order given
     CHECK(modulationsClosingCycles(preview, {first, second}) == std::vector<Id>{first, second});
 }
 
-TEST_CASE("modulation: sameModulations compares routes one for one (M5)") {
+TEST_CASE("modulation: sameModulations compares routes one for one") {
     Fixture f = fixture();
     EditTxn t(f.s, f.s.version + 1);
     const TakeFx left = addTakeFx(t, f.b);
@@ -762,7 +761,7 @@ TEST_CASE("modulation: sameModulations compares routes one for one (M5)") {
     CHECK(modulationsInto(both, right.fx).size() == 1);
 }
 
-TEST_CASE("modulation: a bake's stale check covers the routes into the baked take FX (M5, G6)") {
+TEST_CASE("modulation: a bake's stale check covers the routes into the baked take FX") {
     Fixture f = fixture();
     EditTxn t(f.s, f.s.version + 1);
     const TakeFx on = addTakeFx(t, f.b);

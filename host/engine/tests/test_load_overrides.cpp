@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// How a run loads a named plug-in whatever the project says (topic 7d): the
+// How a run loads a named plug-in whatever the project says: the
 // override map every pool takes, the commands that set it, and what a
 // disabled or bridged plug-in does to renders, playback and saves.
 #include <doctest/doctest.h>

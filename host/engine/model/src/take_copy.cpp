@@ -80,7 +80,7 @@ Result<Id> copyTake(const Session& source, EditTxn& txn, Id original, Take copy,
                 txn.create(std::move(item));
             }
     }
-    // A copy keeps its routes (ADR-0096 M5). Whether the destination can
+    // A copy keeps its routes (ADR-0096). Whether the destination can
     // keep them is known only once the command has placed the copy
     // (settleCopiedRoutes).
     copyRoutesInto(source, txn, ids);

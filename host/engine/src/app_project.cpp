@@ -230,7 +230,7 @@ void EngineApp::saveUsedModules(const fs::path& project, std::vector<schema::War
              dir.string()});
 }
 
-// --- crash safe-load (topic 7d) ---------------------------------------------------------
+// --- crash safe-load ---------------------------------------------------------
 
 ProjectPlugins EngineApp::currentPlugins() const {
     ProjectPlugins report;

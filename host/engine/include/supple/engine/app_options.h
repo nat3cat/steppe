@@ -41,7 +41,7 @@ struct AppOptions {
     // diagnostics frontend writes them (diagnostics::defaultDirectory()).
     std::filesystem::path diagnosticsDir;
     // A service (--mcp, --rpc) says once per plug-in, on standard error, when a project it opens
-    // holds a plug-in an earlier crash report points at (topic 7d); never a prompt, and one-shot
+    // holds a plug-in an earlier crash report points at; never a prompt, and one-shot
     // exec and the tests say nothing. The warning project.suspect_plugin is given either way.
     bool warnSuspectsOnStderr = false;
     // An unsaved project's own folder (the GUI's, one per run): its media (the

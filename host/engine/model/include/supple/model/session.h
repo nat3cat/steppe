@@ -265,13 +265,13 @@ class EditTxn {
     // inside a batch read their earlier steps' effects through this).
     Session preview() const;
 
-    // A modulation route made by copying `original` (ADR-0096 M5): checked
+    // A modulation route made by copying `original` (ADR-0096): checked
     // once the command has placed its copies (its source, cycles, the
     // limit), which only the whole edit can tell. In creation order.
     void copiedRoute(Id made, Id original) { copiedRoutes_.emplace_back(made, original); }
     std::vector<std::pair<Id, Id>> takeCopiedRoutes() { return std::exchange(copiedRoutes_, {}); }
     // A route an edit removes while a twin lives on (a join's right-hand
-    // routes): no modulation.removed warning names it (ADR-0096 M5).
+    // routes): no modulation.removed warning names it (ADR-0096).
     void routeLivesOn(Id route) { routesLivingOn_.push_back(route); }
     const std::vector<Id>& routesLivingOn() const { return routesLivingOn_; }
 
@@ -319,13 +319,13 @@ Status validateStripRules(const Session& s);
 std::optional<Id> trackOfFx(const Session& s, Id fx);
 // The track whose FX chain or input chain holds `fx`, if any.
 std::optional<Id> trackOfChainFx(const Session& s, Id fx);
-// Where a take FX is (ADR-0096 M5): its take, the item or clip that holds the
+// Where a take FX is (ADR-0096): its take, the item or clip that holds the
 // take, and that item's or clip's track.
 struct TakeFxOwner {
     Id take, owner, track;  // owner: an it_* or a cl_*
 };
 std::optional<TakeFxOwner> takeFxOwner(const Session& s, Id fx);
-// Whether the engine plays that take (ADR-0096 M5): it is its item's active
+// Whether the engine plays that take (ADR-0096): it is its item's active
 // take and the item is not muted, or its clip's active take. The plan
 // compiles take chains by it (plan.cpp, the take chains), and a route into
 // the FX of a take it does not play is inert, reported by modulation.list
@@ -336,7 +336,7 @@ bool takeFxPlays(const Session& s, const TakeFxOwner& owner);
 std::optional<Id> trackOfTakeFx(const Session& s, Id fx);
 // The plan node that applies a modulation route's target (ADR-0096): the
 // track of an FX in a chain or input chain, or in a take's chain (the track
-// of the take's item or clip, M5), the track of a mixer target, or for a
+// of the take's item or clip), the track of a mixer target, or for a
 // send's level the node that applies it (its source strip, or the rack of a
 // rack send). nullopt for a target no route may have.
 std::optional<Id> modulationTargetNode(const Session& s, const EnvTarget& target);
@@ -350,7 +350,7 @@ std::vector<std::pair<Id, std::string>> dropUnplayableModulations(Session& s);
 // reason and which end it is, in id order. Commands remove them and warn
 // modulation.removed (source_unfit or target_unfit).
 // Why a route warning's route went: its `reason`, one fixed word each
-// (session-model.md lists them by warning; review round 195 F4).
+// (session-model.md lists them by warning).
 // modulation.not_copied: Source, Cycle, Limit; modulation.removed: the rest.
 enum class RouteWarningReason : std::uint8_t {
     Source,
@@ -386,7 +386,7 @@ struct StrandedModulation {
 std::vector<StrandedModulation> strandedModulations(const Session& s);
 // Of the routes in `ordered`, those that close a cycle, taken in that order:
 // each is checked with the routes outside `ordered` and the earlier ones that
-// did not, so the same ones are found every time (ADR-0096 M5: the routes a
+// did not, so the same ones are found every time (ADR-0096: the routes a
 // copy made, once the copies are placed).
 std::vector<Id> modulationsClosingCycles(const Session& s, const std::vector<Id>& ordered);
 // The kinds of edge the cycle check walks (session-model.md, "Edits that
@@ -395,7 +395,7 @@ std::vector<Id> modulationsClosingCycles(const Session& s, const std::vector<Id>
 // module that follows its destination; a modulation route's rack feeds the
 // node that applies its target. The check adds every edge with its kind.
 // `Count` ends the list (no edge has it), so the list below cannot miss a
-// kind (round 202 F2).
+// kind.
 enum class CycleEdgeKind { ParentSend, Route, NotesFollow, Modulation, Count };
 inline constexpr std::array kCycleEdgeKinds{CycleEdgeKind::ParentSend, CycleEdgeKind::Route,
                                             CycleEdgeKind::NotesFollow, CycleEdgeKind::Modulation};
@@ -422,7 +422,7 @@ std::vector<CycleEdge> cycleEdges(const Session& s);
 bool hasCycleWithout(const Session& s, const std::vector<CycleEdge>& removed);
 // Whether the modulation routes into FX `a` and into FX `b` match one for
 // one: the same source module and input, parameter, depth, enabled and lane
-// (ADR-0096 M5: what item.heal and take.comp require of the pieces they join).
+// (ADR-0096: what item.heal and take.comp require of the pieces they join).
 bool sameModulations(const Session& s, Id a, Id b);
 // The modulation routes into FX `fx`, in id order.
 std::vector<Id> modulationsInto(const Session& s, Id fx);

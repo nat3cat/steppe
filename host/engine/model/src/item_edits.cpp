@@ -109,7 +109,7 @@ std::string itemEditFingerprint(const Session& s, std::span<const Id> selected) 
             ids.insert(entry.id);
     for (const auto& entry : s.autoItems)
         if (ids.contains(entry.value->envelope)) ids.insert(entry.id);
-    // The modulation routes into its take FX (ADR-0096 M5): an exact bake is
+    // The modulation routes into its take FX (ADR-0096): an exact bake is
     // stale once one is added, removed or changed, its source included, as
     // freezeDependencyHash has it for a freeze.
     for (const auto& entry : s.modulations)
