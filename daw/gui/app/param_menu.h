@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The parameter menu (gui.md §4.5; ADR-0058 and ADR-0066 notes): a
+// The parameter menu (docs/specs/gui-arrange.md#track-panel; ADR-0058 and ADR-0066 notes): a
 // right-click on a strip's fader, pan or button, in the track panel or the
 // mixer, or on a VCA's fader, mute or solo opens one menu, the same in both
 // places:
 // - MIDI learn… for the control, naming what is bound now (a pan has one
 //   entry per bar of its mode, and one for its gain compensation);
 // - Show or Hide lane where the parameter can be automated, as the lanes
-//   decide it (gui.md §4.3): through the envelope's `visible` and the
+//   decide it: through the envelope's `visible` and the
 //   modulation routes' `lane` (a new lane starts flat at the control's value);
 // - Reset where the control has a default: a fader's 0 dB, a pan's centre
 //   (and full width, or full left and right in dual pan).
-// - Modulate: Volume… beside each lane (ADR-0096, M-k), opening the sources
+// - Modulate: Volume… beside each lane (ADR-0096), opening the sources
 //   `modulate` makes; greyed where the parameter takes no modulation (a
 //   switch, a dual pan's bars, a VCA, a frozen track);
 // - Show modulation source when a route reaches the control (one row per
@@ -43,7 +43,7 @@ void openParamMenu(ui::Root& root, AppActions& actions, const model::Id& object,
 // the control's value now.
 double envelopeStartValue(const model::Session& s, const model::Id& object, std::string_view param);
 
-// Whether a target's lane is on screen (gui.md §4.3): its envelope is
+// Whether a target's lane is on screen: its envelope is
 // visible, or one of its modulation routes has `lane`.
 bool laneShown(const model::Session& s, const model::EnvTarget& target);
 // Shows or hides a target's lane in one undo step through whatever holds it.

@@ -171,7 +171,7 @@ class RackSpace : public ui::Node {
     bool onPointer(const ui::PointerEvent& e) override;
     // The move cursor while modules are in hand or the space is being panned.
     ui::Cursor cursorAt(ui::Point p) const override;
-    // Edge scroll (gui.md §4.12): modules in hand, a cable in hand or a
+    // Edge scroll: modules in hand, a cable in hand or a
     // marquee held within the zone at an edge of the space, or past it, pan
     // the view that way at the arrange view's speeds, and what is in hand
     // stays under the pointer. True while such a drag is held at an edge;

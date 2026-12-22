@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// What the music editor's page says about each kind of draft (gui.md §4.7a),
-// without a window.
+// What the music editor's page says about each kind of draft
+// (docs/specs/gui-editors.md#music-code), without a window.
 #include <doctest/doctest.h>
 #include <string>
 

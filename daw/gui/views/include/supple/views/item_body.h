@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // An item's body: its take's waveform or notes drawn into a rect. The
 // drawing knows the take and where its content lands, not the item, so the
-// arrangement's items and the launcher's clip cells share it (gui.md §4.3).
+// arrangement's items and the launcher's clip cells share it (docs/specs/gui-arrange.md#items).
 #pragma once
 
 #include <cstddef>
@@ -50,7 +50,7 @@ std::size_t drawMidiBody(ui::RectRenderer& notes, const ui::Rect& r, const model
                          const model::MidiSource& source, const MidiWindow& window,
                          std::uint32_t rgba, std::uint32_t border);
 
-// A following take's notes where they sound (ADR-0098 amended, gui.md §4.3):
+// A following take's notes where they sound (ADR-0098):
 // each heard occurrence (model::soundingNotes) at its song beat less
 // `itemBeat`, at the pitch it sounds, the range fitted as drawMidiBody fits
 // it; at most 8192 glyphs. Returns the notes drawn.
@@ -59,7 +59,7 @@ std::size_t drawSoundingBody(ui::RectRenderer& notes, const ui::Rect& r,
                              const model::MidiSource& source, const MidiWindow& window,
                              double itemBeat, std::uint32_t rgba, std::uint32_t border);
 
-// A fade drawn over a body (gui.md §4.3): its gain curve from x0 to x1 over
+// A fade drawn over a body: its gain curve from x0 to x1 over
 // r's height, the gain at each point model::fadeGain(shape, bend) of the share
 // running t0 -> t1 (0 -> 1 fades in, 1 -> 0 out), and a shade over the part of
 // r above the curve, in `steps` segments. Only the part between `left` and

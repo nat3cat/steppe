@@ -37,8 +37,8 @@ One file per part. The last column is the length to aim for, in lines.
 | [optimizer](specs/optimizer.md) | tuning parameters towards a sound | `libs/optimize`, `host/sandbox` | 100 |
 | [command-bus](specs/command-bus.md) | commands, transactions, jobs, control socket, MCP, Lua scripts | `libs/command-bus`, `libs/control-protocol`, `libs/lua-bus`, `mcp` | 350 |
 | [gui](specs/gui.md) | toolkit, app, threads, saved interface state | `daw/gui` | 500 |
-| `gui-arrange` | arrange view, launcher, mixer | `daw/gui` | 550 |
-| `gui-editors` | MIDI, music code, racks, FX windows | `daw/gui` | 550 |
+| [gui-arrange](specs/gui-arrange.md) | arrange view, launcher, mixer, routing | `daw/gui` | 550 |
+| [gui-editors](specs/gui-editors.md) | MIDI, music code, racks, FX windows | `daw/gui` | 550 |
 | [music-code](specs/music-code.md) | scores, voices, budgets, parallel rendering | `libs/music`, `host/engine` | 700 |
 | [music-buffers](specs/music-buffers.md) | arrays, recordings, grains | `libs/music` | 350 |
 | [music-components](specs/music-components.md) | components, delays, export to modules, shared numerics | `libs/music`, `modules` | 450 |
@@ -54,7 +54,7 @@ One file per part. The last column is the length to aim for, in lines.
 | [distribution](specs/distribution.md) | what the packages contain and promise | `tools/package`, `cmake` | 80 |
 
 A name without a link is a file still to be split out of
-[engine](specs/engine.md), [gui](specs/gui.md), the `music-*` files or
+[engine](specs/engine.md), the `music-*` files or
 [effects](specs/effects.md); until then the old file holds it.
 
 ## How we write docs

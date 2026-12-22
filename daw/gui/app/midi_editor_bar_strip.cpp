@@ -103,7 +103,7 @@ bool BarStrip::onPointer(const ui::PointerEvent& e) {
         at = std::max(0.0, at);
         return s_.snap && s_.grid > 0 ? std::round(at / s_.grid) * s_.grid : at;
     };
-    // A clip's chord or key in hand (ADR-0098 X3, as the ruler's): it
+    // A clip's chord or key in hand (ADR-0098, as the ruler's): it
     // lands on the grid beat it is dragged to, Alt copies a chord.
     if (held_ != Held::None) {
         if (e.type == T::Cancel) {
@@ -155,7 +155,7 @@ bool BarStrip::onPointer(const ui::PointerEvent& e) {
         const double at = std::max(0.0, s_.itemPosition + g.beatOf(e.pos.x));
         return s_.grid > 0 ? std::round(at / s_.grid) * s_.grid : at;
     };
-    // A timeline item's take (gui.md §4.7): its own row's chords are
+    // A timeline item's take: its own row's chords are
     // dragged, double-clicked and right-clicked as a clip's, each edit
     // one take.set {context}.
     if (!s_.clip) {
@@ -198,7 +198,7 @@ bool BarStrip::onPointer(const ui::PointerEvent& e) {
         if (ui::Root* r = root()) r->capture(this);
         return true;
     }
-    // A clip's own context (ADR-0098 X3): its menu on a right-click.
+    // A clip's own context (ADR-0098): its menu on a right-click.
     if (s_.clip && e.button == 3) {
         editor_.openContextMenu(gridBeat(), hit, e.pos);
         return true;

@@ -38,7 +38,7 @@ int nearestDegrees(int pitch, const harmony::Key& key, int semitones) {
     return best;
 }
 
-// The same for a following take's sounding view (gui.md §4.7): the written
+// The same for a following take's sounding view: the written
 // pitch steps by degrees of the take's own key (what midi.edit does), and
 // the step chosen is the one whose result sounds nearest `target`, the
 // row under the pointer. `sounds` is what a written pitch sounds as there.
@@ -559,7 +559,7 @@ void Roll::release(const ui::PointerEvent& e) {
 }
 
 // In the sounding view, where the note in hand lands on a pitch that a
-// neighbouring written pitch also sounds as: words that say so (gui.md §4.7).
+// neighbouring written pitch also sounds as: words that say so.
 // A degree step lands in the scale, where a merge is with an alteration only.
 std::string Roll::mergedWith(const RollNote& landed) const {
     const auto heard = s_.soundingPitch(anchor_, landed);

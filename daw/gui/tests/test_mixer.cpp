@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The mixer's own gestures (gui.md §4.4): the fx button, a resizable chain
+// The mixer's own gestures (docs/specs/gui-arrange.md#mixer): the fx button, a resizable chain
 // section, plug-in reorder and copy by drag, strip reorder by drag; the
 // reorder-index helper the TCP shares.
 #include <SDL3/SDL_keycode.h>
@@ -332,7 +332,7 @@ TEST_CASE("mixer: a strip is one grid: routing, stereo, pan, the state row, then
     CHECK(box("mixer.color." + a).w >= f.strip(a).node->bounds().w - 1.5f);
 }
 
-// gui.md §2, Names: a strip's controls are called what the track's row calls them.
+// A strip's controls are called what the track's row calls them.
 TEST_CASE("mixer: a strip's controls have the names the track panel gives its row's") {
     Fixture f;
     if (!f.ok) return;
@@ -2345,7 +2345,7 @@ TEST_CASE("mixer: a pan's parameter menu sets its mode and law; its bars follow 
 }
 
 TEST_CASE("mixer: Show and Hide lane follow whatever holds the lane, a route or the envelope") {
-    // A route with lane true keeps the target's lane (gui.md §4.3), so the
+    // A route with lane true keeps the target's lane, so the
     // menu reads and writes the routes' lane too.
     Fixture f;
     if (!f.ok) return;
@@ -2472,7 +2472,7 @@ TEST_CASE("mixer: Modulate… on a fader opens the sources, and one makes the ro
 }
 
 TEST_CASE("mixer: a modulated fader's menu shows its source; a plain click on its bar opens none") {
-    // gui.md §2: "Show modulation source" in the control's right-click menu,
+    // "Show modulation source" in the control's right-click menu,
     // the routes listed when there are several; the bar itself stays a depth
     // drag.
     Fixture f;
@@ -2506,7 +2506,7 @@ TEST_CASE("mixer: a modulated fader's menu shows its source; a plain click on it
         }
     CHECK(sources == std::vector<std::string>{"Show modulation source"});
     REQUIRE(run);
-    // Then one Remove row, by source (gui.md §2).
+    // Then one Remove row, by source.
     std::vector<std::string> removes;
     for (const auto& item : ui::menuItems(*menu))
         if (item.label.starts_with("Remove modulation")) removes.push_back(item.label);
@@ -2864,7 +2864,7 @@ static std::string modulatableParam(Fixture& f, const std::string& fx) {
 }
 
 TEST_CASE("mixer: a modulated plug-in's slot and its strip's fx carry the modulation mark") {
-    // gui.md §4.4: views::kModMark in signal-cv; the same "fx" as the TCP's.
+    // views::kModMark in signal-cv; the same "fx" as the TCP's.
     Fixture f;
     if (!f.ok) return;
     const auto keys = f.addTrack("channel", "Keys");
@@ -3005,7 +3005,7 @@ TEST_CASE("pan controls: a mixer's second bar records a writing envelope") {
 }
 
 TEST_CASE("mixer: route rows from two racks that read the same still differ") {
-    // gui.md §2: no two rows of a menu of routes are alike. Two racks may
+    // No two rows of a menu of routes are alike. Two racks may
     // carry one name (rack.set takes any), and their first routes both use
     // their Mod Out's in_1: each rack's place among racks of that name.
     Fixture f;
@@ -3048,7 +3048,7 @@ TEST_CASE("mixer: route rows from two racks that read the same still differ") {
 }
 
 TEST_CASE("mixer: a frozen print's route cannot be removed; refusals read in the GUI's words") {
-    // gui.md §2: the Remove row of a route in a frozen track's print is
+    // The Remove row of a route in a frozen track's print is
     // greyed (the engine refuses it, track.frozen); a fader's route acts
     // after the print and stays removable. A refusal names no id.
     Fixture f;

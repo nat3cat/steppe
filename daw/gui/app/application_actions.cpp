@@ -96,7 +96,7 @@ void Application::addTrackActions() {
                       if (!effect) return Error("gui.fx_enable", "an effect id like fx_3", "/fx");
                       return safeLoad.enable(effect->plugin.id);
                   });
-    // A modulation route's source in the rack window (gui.md §2): a lane's
+    // A modulation route's source in the rack window: a lane's
     // "mod", the inspector's lines and the parameter menus run it.
     actions.addUiFor("ui.modulation.source", "Modulation: show source", "modulation",
                      [this](const json::Value& v) -> Status {

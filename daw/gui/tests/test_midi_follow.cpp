@@ -42,7 +42,6 @@ std::string labelText(Fixture& f, const char* id) {
 
 }  // namespace
 
-// gui.md §4.7 "A following take" (ADR-0098 amended, X4e).
 TEST_CASE(
     "a following take's roll: where its notes sound, the written outlined, Written, two rows") {
     Fixture f;
@@ -114,7 +113,7 @@ TEST_CASE(
 }
 
 TEST_CASE("a following take's roll: a note outside the item is dim, where it would sound") {
-    // gui.md §4.7: past the item's edges the same place rule gives the pitch,
+    // Past the item's edges the same place rule gives the pitch,
     // so trimming the edge out over a note shows it heard where it was drawn.
     Fixture f;
     if (!f.ok) return;
@@ -172,7 +171,7 @@ TEST_CASE("a following take's roll: a note outside the item is dim, where it wou
 }
 
 TEST_CASE("a following take's strip: its take row names each change of the take's key") {
-    // gui.md §4.7: a bake across the song's key changes leaves them in the
+    // A bake across the song's key changes leaves them in the
     // take's context; the row names each where it starts.
     Fixture f;
     if (!f.ok) return;
@@ -204,7 +203,7 @@ TEST_CASE("a following take's strip: its take row names each change of the take'
 }
 
 TEST_CASE("a following take's roll: a looped pass's unheard notes read its place") {
-    // gui.md §4.7: a note not heard in the pass shown is drawn where it would
+    // A note not heard in the pass shown is drawn where it would
     // sound in that pass, at its unwrapped source beat at the take's playrate,
     // so lengthening the item over it sounds it as drawn. The source is one
     // bar (C4 E4 G4 C5 on its beats), slipped 2 beats and played at twice the
@@ -647,7 +646,7 @@ TEST_CASE("a following take's strip: its own row takes edits, each one take.set 
 }
 
 TEST_CASE("a context edit says which following items it moved; a bake says what it wrote") {
-    // gui.md §4.15 (ADR-0098 amended): the status line after a key or chord
+    // The status line after a key or chord
     // edit made in the GUI, and after a bake.
     Fixture f;
     if (!f.ok) return;

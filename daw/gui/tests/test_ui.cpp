@@ -1974,7 +1974,7 @@ TEST_CASE("the pointer's shape is the cursor of the node under it, its parents o
     move({mid(field).x + 1, mid(field).y});
     CHECK(root.cursor() == Cursor::Arrow);
 }
-// gui.md §2, Names: what the pointer rests on is called by its own name, or
+// What the pointer rests on is called by its own name, or
 // by the first of its parents that has one.
 TEST_CASE("the root names the node under the pointer, or the first parent with a name") {
     if (!fixture().ok) return;

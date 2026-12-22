@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The ruler over the lanes (docs/specs/gui.md §4.3): the loop range in the bars
+// The ruler over the lanes (docs/specs/gui-arrange.md#ruler): the loop range in the bars
 // row, the punch range in the time row, then the tempo and meter flags with
 // the keys, the regions, the chord row and the markers.
 #pragma once
@@ -164,7 +164,7 @@ class Ruler : public ui::Node {
     // what is under the pointer (a tempo point, meter or key change, chord,
     // region or marker: Edit or Rename, Delete), then, under a rule, what can
     // start there: a chord, a key, tempo or meter change, a region, a marker
-    // (gui.md §4.3). The first tempo point and bar 1's meter stay.
+    //. The first tempo point and bar 1's meter stay.
     bool contextMenu(ui::Point at);
     // The name field for a new region or marker, prefilled with the next
     // free "Region n" / "Marker n" and selected, so Return alone adds it.

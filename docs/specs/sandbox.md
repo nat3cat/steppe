@@ -213,7 +213,7 @@ v18 / Windows v19; the audio ABI is unchanged.
 **Window frames (macOS, POSIX v19 / Windows v20).** A bridge-owned Cocoa editor
 window has a content *frame* `{x, y, width, height}` in points, origin at the top
 left of the primary display: the space SDL uses for window positions, so the DAW
-stores it like any other editor placement (gui.md §4.5). On the wire an optional
+stores it like any other editor placement ([plug-in editors](gui-editors.md#plug-in-editors)). On the wire an optional
 frame is `u8 present, i32 x, i32 y, u32 width, u32 height` (17 bytes, fields zero
 when absent; `present` above 1, nonzero fields without `present`, or a size above
 2^20 is malformed). `EditorOpen` ends with the frame to restore (a size only when

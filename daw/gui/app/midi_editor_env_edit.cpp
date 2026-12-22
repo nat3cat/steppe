@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The clip-time envelope lanes' edits: points, copies, shapes and the lane's menu (gui.md §4.7).
+// The clip-time envelope lanes' edits: points, copies, shapes and the lane's menu
+// (docs/specs/gui-editors.md#midi-editor).
 #include "midi_editor.h"
 #include "midi_editor_internal.h"
 #include "param_menu.h"

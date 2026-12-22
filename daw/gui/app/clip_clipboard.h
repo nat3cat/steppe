@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The clip launcher's clipboard (docs/specs/gui.md §4.15): copy, cut, paste
+// The clip launcher's clipboard (docs/specs/gui-arrange.md#clip-launcher): copy, cut, paste
 // and delete of whole clips.
 #pragma once
 

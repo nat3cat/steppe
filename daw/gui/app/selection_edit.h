@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // A strip control used on a selected track acts on the whole track selection
-// (gui.md §4.2), in the TCP and the mixer alike: the same mute, solo, arm,
-// monitoring or input on each (arm, monitoring and input on channels only), and
-// a fader or pan drag that moves each one by the same amount. One click or one
-// drag is one undo step.
+// (docs/specs/gui-arrange.md#track-panel), in the TCP and the mixer alike: the same mute, solo,
+// arm, monitoring or input on each (arm, monitoring and input on channels only), and a fader or pan
+// drag that moves each one by the same amount. One click or one drag is one undo step.
 #pragma once
 
 #include <map>

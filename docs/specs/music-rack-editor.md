@@ -1,6 +1,6 @@
 # Music code voices in racks
 
-The music editor (gui.md §4.7a) can install the current Music Code
+The [music editor](gui-editors.md#music-code) can install the current Music Code
 instrument in an existing rack, a rack's Plugin module that holds a
 generated voice opens back in the editor with its inspection and words,
 and a new score's notes can be written for a rack's Notes module. This

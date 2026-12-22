@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The FX chain window (docs/specs/gui.md §4.5): a floating panel for one track's
+// The FX chain window (docs/specs/gui-editors.md#fx-window): a floating panel for one track's
 // chain — per-effect name, bypass and offline (distinct, fx.set), wet/dry,
 // latency, editor, reorder and remove — plus the input chain, the plugin
 // browser and a semantic parameter tab. Every change is a command on the bus.

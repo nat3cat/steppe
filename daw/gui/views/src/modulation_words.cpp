@@ -32,7 +32,7 @@ std::optional<std::string> copying(std::string_view command) {
 }
 
 // The commands that make, change or remove a route keep their own words
-// (gui.md §2): only what modulation adds to copies, moves and joins is said here.
+//: only what modulation adds to copies, moves and joins is said here.
 bool routeCommand(std::string_view command) {
     return command == "modulate" || command.starts_with("modulation.");
 }

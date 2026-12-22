@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The mixer's drags: a strip among its siblings, a plug-in in its chain or onto
-// another strip, a send from an output (gui.md §4.4).
+// another strip, a send from an output (docs/specs/gui-arrange.md#mixer).
 #include <algorithm>
 #include <memory>
 #include <string>
@@ -242,7 +242,7 @@ void Mixer::showDragCursor() {
     root_.setDragCursor(refused ? ui::Cursor::NotAllowed : ui::Cursor::Move);
 }
 
-// Edge scroll (gui.md §4.4): a strip, a plug-in or an output held within
+// Edge scroll: a strip, a plug-in or an output held within
 // the zone at the left or right edge of the strips that scroll, or past it,
 // scrolls them that way at the arrange view's speeds, so a drop can reach a
 // strip that is out of view. The masters, pinned at the right, do not scroll:

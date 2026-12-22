@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // A strip's menus, the same from the track panel and the mixer: its record
-// input, a master's hardware outputs and its automation lanes (gui.md §4.2,
-// §4.5), and what its input and output buttons say.
+// input, a master's hardware outputs and its automation lanes
+// (docs/specs/gui-arrange.md#track-panel), and what its input and output buttons say.
 #pragma once
 
 #include <chrono>

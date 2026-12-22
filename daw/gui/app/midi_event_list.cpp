@@ -119,7 +119,7 @@ class Columns : public ui::Node {
   public:
     Columns() : Node("midi.list.columns") { layout.height = ui::SizeRule::fixed(24); }
     // True while the take follows: the rows are its written notes, and the
-    // header says so at its right (gui.md §4.7).
+    // header says so at its right.
     std::function<bool()> written;
     void paint(ui::Canvas& c) override {
         ui::drawPanelBar(c, bounds());

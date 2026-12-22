@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The scene menu's Lay out scenes… dialog (gui.md §4.15).
+// The scene menu's Lay out scenes… dialog (docs/specs/gui-arrange.md#clip-launcher).
 #include <algorithm>
 #include <functional>
 #include <memory>

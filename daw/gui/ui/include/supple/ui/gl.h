@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Bulk GL layers (docs/specs/gui.md §3, ADR-0005 §3): data-dense content
+// Bulk GL layers (docs/specs/gui.md §2, ADR-0005 §3): data-dense content
 // (waveforms, notes, clip bodies) bypasses NanoVG. A node that sets
 // `drawsGl` gets paintGl() after its NanoVG paint, with NanoVG flushed and
 // the GL scissor set to the region being painted. Renderers here batch a

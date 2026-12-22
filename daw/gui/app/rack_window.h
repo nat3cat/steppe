@@ -45,7 +45,7 @@ class RackWindow final : private RackSpace::Host {
     ~RackWindow();
     // Opens on `rack` (else the last one shown, else the first).
     void open(std::optional<model::Id> rack = std::nullopt);
-    // A modulation route's source (gui.md §2): opens on the rack of its Mod
+    // A modulation route's source: opens on the rack of its Mod
     // Out with the Mod Out and the modules cabled into the route's input
     // selected and in view. An error when the route is gone.
     Status showModulationSource(model::Id route);
@@ -207,7 +207,7 @@ class RackWindow final : private RackSpace::Host {
     // Its menus: a channel, then a length; and Linked captures…
     void captureMenu(model::Id module, ui::Point at);
     // The takes captures of `rack` keep linked (rack.capture.links, read
-    // when the menu opens; docs/specs/rack-link-editor.md): each says
+    // when the menu opens; docs/specs/gui-editors.md#captures): each says
     // whether it is current, what changed, that its notes were edited by
     // hand or what is missing. A current or changed one refreshes
     // (refreshLink); edited, missing and unsupported ones are shown, not

@@ -197,7 +197,7 @@ json::Loaded<MouseMap> MouseMap::load(const std::filesystem::path& file) {
             }
             for (const auto& [id, entry] : contexts->asObject()) {
                 // Earlier versions set the wheel zoom's anchor here; it goes with the
-                // follow mode (gui.md §4.3).
+                // follow mode.
                 if (id == "wheel.zoom") continue;
                 const std::string at = "/contexts/" + id;
                 if (!entry.isObject()) {

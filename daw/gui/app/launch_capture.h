@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The launcher header's Capture toggle (gui.md §4.15; ADR-0097, step L4). It
+// The launcher header's Capture toggle (docs/specs/gui-arrange.md#capture; ADR-0097). It
 // behaves as recording does: armed while lit, the engine keeps the launches
 // while the transport runs (launch.capture), and when the transport stops or
 // relocates, or the toggle goes off, the performance is written onto the

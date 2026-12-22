@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The labels under a module face's knobs and jacks (gui.md §4.12): each in a
+// The labels under a module face's knobs and jacks (docs/specs/gui-editors.md#racks): each in a
 // cell that stops short of its neighbours' controls and labels, at its size
 // when it fits, else a little smaller, else on two lines when the space
 // under it is free, else cut with an ellipsis. Whatever a module's layout,

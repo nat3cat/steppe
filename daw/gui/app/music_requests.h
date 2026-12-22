@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The engine command behind each of the music editor's actions (gui.md
-// §4.7a), worked out from the draft, its last check and the choices on the
-// page. Nothing here touches a widget or starts a job.
+// The engine command behind each of the music editor's actions
+// (docs/specs/gui-editors.md#music-code), worked out from the draft, its last check and the choices
+// on the page. Nothing here touches a widget or starts a job.
 #pragma once
 
 #include <supple/engine/music_results.h>

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The FX window's lists of saved chains and presets, and the header's buttons
-// that open one (gui.md §4.5).
+// that open one (docs/specs/gui-editors.md#fx-window).
 #pragma once
 
 #include <cstddef>

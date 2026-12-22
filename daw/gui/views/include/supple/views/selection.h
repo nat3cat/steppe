@@ -45,7 +45,7 @@ class Selection {
     void selectTracks(Ids tracks);
     // A click on a track in a view that lists `order` (its rows or strips):
     // plain selects it alone, Ctrl toggles it, Shift extends from the last one
-    // clicked (gui.md §4.2). Tracks whose groups link their selection follow.
+    // clicked. Tracks whose groups link their selection follow.
     void clickTrack(const model::Session& session, model::Id track, unsigned mods,
                     const Ids& order);
     // Selecting nothing here leaves the focus where it was, unless it was here.
@@ -67,7 +67,9 @@ class Selection {
     void restore(std::uint64_t project, Ids tracks, Ids items);
 
   private:
-    static bool has(const Ids& ids, model::Id id) { return std::ranges::find(ids, id) != ids.end(); }
+    static bool has(const Ids& ids, model::Id id) {
+        return std::ranges::find(ids, id) != ids.end();
+    }
     template <class T>
     void set(T& member, T value) {
         if (member == value) return;

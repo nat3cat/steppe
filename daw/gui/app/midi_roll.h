@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// What the piano roll shows (docs/specs/gui.md §4.7): the open take's notes,
+// What the piano roll shows (docs/specs/gui-editors.md#midi-editor): the open take's notes,
 // controls, lanes and context on the roll's axis, and the view and the drag
 // its widgets share.
 #pragma once
@@ -41,7 +41,7 @@ struct MidiOwner {
     const model::Clip* clip = nullptr;  // set for a clip
     model::Id track;
     // An audio clip's media (its take's source), when `source` is null: the
-    // pane shows its waveform and its clip-time lanes (gui.md §4.7).
+    // pane shows its waveform and its clip-time lanes.
     const model::MediaSource* audio = nullptr;
 };
 std::optional<MidiOwner> midiOwner(const model::Session& session, const std::string& id);
@@ -72,7 +72,7 @@ struct RollKnob {
     std::optional<double> base;  // unbound when its instrument is absent
 };
 
-// A clip-time lane (gui.md §4.7): one of a MIDI clip take's envelopes
+// A clip-time lane: one of a MIDI clip take's envelopes
 // (volume, pan, mute) or one on its take FX, in clip beats from the clip's
 // start, shown while the envelope is visible.
 struct RollEnvLane {
@@ -370,7 +370,7 @@ struct RollState : RollModel {
     bool wavePending = false;  // the waveform's peaks were not ready
 };
 
-// An audio clip's time ruler (gui.md §4.7): the seconds between labels at
+// An audio clip's time ruler: the seconds between labels at
 // `pixelsPerSecond`, the first step at least `room` pixels wide, and a
 // label as m:ss.d (two decimals for steps under a tenth).
 double timeStep(double pixelsPerSecond, double room);

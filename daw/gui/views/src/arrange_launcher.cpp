@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The arrange view's side of the clip launcher (docs/specs/gui.md §4.15): the
+// The arrange view's side of the clip launcher (docs/specs/gui-arrange.md#clip-launcher): the
 // pane's place and width, the selected clips and cell, its commands, and what
 // the engine says is playing or being captured.
 #include <algorithm>
@@ -101,7 +101,7 @@ Result<json::Value> ArrangeView::runLauncher(const std::string& command, json::V
         return Error("gui.launcher", "the clip launcher has no command path", {},
                      "wire ArrangeView::setLauncherCallbacks");
     // Clips laid on the timeline: what they did with their keys goes to the
-    // status line (gui.md §4.15).
+    // status line.
     const bool lays =
         command == "item.add" || command == "scene.insert" || command == "arrangement.build";
     const json::Value asked = lays ? args : json::Value();

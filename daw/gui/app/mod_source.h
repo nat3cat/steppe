@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // A modulation route's source, as the GUI names and shows it (ADR-0096;
-// gui.md §2): the module cabled into the route's Mod Out input. A lane's
-// "mod", a line of the track inspector and a control's parameter menu lead
-// there; each runs the app action ui.modulation.source {modulation}, which
-// opens the rack window on it (RackWindow::showModulationSource).
+// docs/specs/gui-arrange.md#modulation-in-the-views): the module cabled into the route's Mod Out
+// input. A lane's "mod", a line of the track inspector and a control's parameter menu lead there;
+// each runs the app action ui.modulation.source {modulation}, which opens the rack window on it
+// (RackWindow::showModulationSource).
 #pragma once
 
 #include <optional>

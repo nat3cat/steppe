@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The launcher's menus and name prompts: a clip's and a scene's (gui.md §4.15).
+// The launcher's menus and name prompts: a clip's and a scene's
+// (docs/specs/gui-arrange.md#clip-launcher).
 #include <cctype>
 #include <functional>
 #include <string>

@@ -217,7 +217,7 @@ void MidiEditor::buildHeader(ui::Node& panel) {
     quantizeButton.hint = {"Quantize", {}};
     midiOnly_.push_back(&quantizeButton);
     buildPitchButtons(header);
-    // One menu owns every lane under the roll (gui.md §4.7).
+    // One menu owns every lane under the roll.
     lanesButton_ = &header.emplace<ui::Button>("midi.lanes", "Lanes", [this] { openLanesMenu(); });
     auto& notation = header.emplace<ui::Button>("midi.notation.toggle", "Notation", [this] {
         showPart(notationPane_, !notationPane_->visible);
@@ -244,7 +244,7 @@ void MidiEditor::buildHeader(ui::Node& panel) {
 
 // The buttons that say how pitches are read.
 void MidiEditor::buildPitchButtons(ui::Node& header) {
-    // A following take (gui.md §4.7): Written shows the written pitches, the
+    // A following take: Written shows the written pitches, the
     // sounding ones outlined; Pass picks which pass of a looped item whose
     // passes sound differently the roll shows. Each only while it applies.
     writtenButton_ =
@@ -316,7 +316,7 @@ void MidiEditor::buildLanes(ui::Node& lanes) {
                                                 [this] { hearSelection(); });
     hear_->layout.width = ui::SizeRule::fixed(50);
     hear_->layout.height = ui::SizeRule::fixed(18);
-    // A MIDI clip's take envelopes and take FX envelopes (gui.md §4.7).
+    // A MIDI clip's take envelopes and take FX envelopes.
     envColumn_ = &lanes.emplace<ui::Node>("midi.envlanes");
     envColumn_->layout.dir = ui::Layout::Dir::Column;
     envColumn_->layout.height = ui::SizeRule::content();
@@ -760,7 +760,7 @@ void MidiEditor::refreshKeyButton() {
     if (!keyButton_) return;
     const model::Session& head = app_.head();
     // An item's key at its start; a clip's own at its start (ADR-0098); a
-    // following take's own in the written view (gui.md §4.7).
+    // following take's own in the written view.
     const model::ContextPoint* point = nullptr;
     const auto owner =
         state_.clip || state_.following ? midiOwner(head, state_.item) : std::optional<MidiOwner>{};

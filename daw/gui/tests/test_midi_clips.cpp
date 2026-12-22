@@ -211,7 +211,7 @@ TEST_CASE("MIDI editor: a clip's take envelopes and take FX parameters get lanes
 }
 
 TEST_CASE("MIDI editor: a clip's roll marks its end as an audio clip's pane does") {
-    // gui.md §4.7: shaded past the end over the grid, a line and "end".
+    // Shaded past the end over the grid, a line and "end".
     Fixture f;
     if (!f.ok) return;
     f.exec("scene.add", R"({"name":"Verse"})");
@@ -478,7 +478,7 @@ TEST_CASE("clip context axis: the roll reads each note's key where midi.edit doe
     CHECK(sixtyThree < 16);
 }
 
-// An audio clip for the pane (gui.md §4.7): eight decaying hits over two
+// An audio clip for the pane: eight decaying hits over two
 // seconds, as a drum break, in the Verse scene on the Keys.
 static std::string audioClip(Fixture& f) {
     audio::AudioData hits;
@@ -568,7 +568,7 @@ TEST_CASE("MIDI editor: an audio clip opens as its take's waveform in seconds, i
 }
 
 TEST_CASE("MIDI editor: a modulated clip take FX parameter gets its lane, band and live value") {
-    // gui.md §4.7 (ADR-0096): a route's lane on a clip's take FX is in clip
+    // A route's lane on a clip's take FX is in clip
     // time, as its envelopes are; without an envelope it draws the parameter's
     // value and the band, takes no press, and hides with its header.
     Fixture f({SUPPLE_CLAP_DIR});  // the stock plug-ins only
@@ -919,7 +919,7 @@ TEST_CASE("MIDI editor: an audio clip's key button sets its one key point") {
 }
 
 TEST_CASE("MIDI editor: a clip-time lane selects points, moves them together, shapes them") {
-    // As the timeline's lanes (gui.md §4.3): a click selects, Ctrl+click
+    // As the timeline's lanes: a click selects, Ctrl+click
     // adds, a drag moves the selection, the menu shapes it, Delete removes it.
     Fixture f;
     if (!f.ok) return;
@@ -1055,7 +1055,7 @@ TEST_CASE("MIDI editor: a clip-time lane selects points, moves them together, sh
 }
 
 TEST_CASE("MIDI editor: a clip-time lane takes a marquee, and copies, cuts and pastes points") {
-    // As the timeline's lanes (gui.md §4.3): a right-drag or a Ctrl-drag from
+    // As the timeline's lanes: a right-drag or a Ctrl-drag from
     // empty space selects the points inside; the editor's keys and the lane's
     // menu copy, cut and paste them.
     Fixture f;
@@ -1400,7 +1400,7 @@ TEST_CASE("clip context edit: the printed lead sheet covers the clip's bars in t
 }
 
 TEST_CASE("MIDI editor: a clip laid in another key shows its notes outside the key") {
-    // ADR-0098 X3: items keep no link to their clip, so the item's roll shows
+    // ADR-0098: items keep no link to their clip, so the item's roll shows
     // the mismatch by what it can see: notes outside the key at their beat.
     Fixture f;
     if (!f.ok) return;

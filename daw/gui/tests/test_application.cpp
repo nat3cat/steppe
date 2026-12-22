@@ -361,7 +361,7 @@ TEST_CASE("audio device: the app's wiring says Refresh's refusals in the status 
     CHECK(a->root.find("status")->valueText() == "no track a removed track");
 }
 
-// gui.md §2, Names: the status line says what the pointer rests on, and the
+// The status line says what the pointer rests on, and the
 // keys that do the same.
 TEST_CASE("the status line names the control under the pointer and its keys") {
     WholeApp a;

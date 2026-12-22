@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The parts a mixer strip is made of (gui.md §4.4), and their sizes. The mixer's
-// own: mixer.cpp, mixer_strips.cpp and mixer_drag.cpp.
+// The parts a mixer strip is made of (docs/specs/gui-arrange.md#mixer), and their sizes. The
+// mixer's own: mixer.cpp, mixer_strips.cpp and mixer_drag.cpp.
 #pragma once
 
 #include <algorithm>
@@ -430,7 +430,7 @@ class StripFrame : public ui::Node {
     ui::Node* meterPair = nullptr;
     ui::Node* values = nullptr;
     DragTracker drag;  // notify unset: this strip cannot be dragged
-    // The track selection the TCP shares (gui.md §4.2): a press on the strip's
+    // The track selection the TCP shares: a press on the strip's
     // empty part selects (Ctrl toggles, Shift extends); a right-click keeps a
     // selection the strip is part of.
     std::function<void(unsigned mods)> select;

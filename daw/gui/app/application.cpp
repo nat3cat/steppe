@@ -429,7 +429,7 @@ void Application::joinArrange() {
         notices.say(*baked);
     };
 
-    // The clip launcher (gui.md §4.15).
+    // The clip launcher.
     views::LauncherCallbacks launcher;
     launcher.run = [this](const std::string& command, json::Value args) {
         return commands.tryRun(command, std::move(args));

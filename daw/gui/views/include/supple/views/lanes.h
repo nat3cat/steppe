@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The track lanes: the arrange view's item area (gui.md §4.3). Items are
+// The track lanes: the arrange view's item area (docs/specs/gui-arrange.md#items). Items are
 // drawn with the bulk GL layers (§3): bodies, fades and MIDI notes as
 // instanced rectangles, audio as min/max bands sampled from peak pyramids,
 // fades as polyline bands. Rows and items outside the painted region are
@@ -76,7 +76,7 @@ class Lanes : public ui::Node {
     static double autoItemValue(const model::AutomationItem& ai, double value) {
         return ai.baseline + ai.amplitude * (value - ai.baseline);
     }
-    // An item's name bar (gui.md §4.3): the band across its top, in the item's
+    // An item's name bar: the band across its top, in the item's
     // colour, that carries its label and marks. An item too short for one
     // keeps its label over the body.
     static constexpr float kNameBar = 18;

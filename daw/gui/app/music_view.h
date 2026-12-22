@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// What the music editor's page says about the draft (gui.md §4.7a): which
+// What the music editor's page says about the draft (docs/specs/gui-editors.md#music-code): which
 // parts show, what its buttons do and the status line. It is worked out from
 // the draft, the song and the last check, without a widget, so every state a
 // draft can be in has a test that needs no window.

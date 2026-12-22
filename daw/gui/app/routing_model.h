@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // What the routing matrix shows: its rows, its columns and the sends between
-// them, read from route.matrix (docs/specs/gui.md §4.6).
+// them, read from route.matrix (docs/specs/gui-arrange.md#routing-matrix).
 #pragma once
 
 #include <cstddef>

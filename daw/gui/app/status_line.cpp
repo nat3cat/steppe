@@ -18,7 +18,7 @@ std::string countsText(const model::Session& s) {
     const std::size_t tracks = views::countTracks(s);
     const std::size_t scenes = s.scenes.size();
     std::string text = std::to_string(tracks) + (tracks == 1 ? " track  " : " tracks  ");
-    if (scenes > 0)  // the launcher's, only when there are some (gui.md §4.15)
+    if (scenes > 0)  // the launcher's, only when there are some
         text += std::to_string(scenes) + (scenes == 1 ? " scene  " : " scenes  ");
     return text + "version " + std::to_string(s.version);
 }

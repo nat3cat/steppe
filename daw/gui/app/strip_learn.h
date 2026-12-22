@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// MIDI learn on a strip's, a send's or a VCA's own controls (gui.md §4.5,
+// MIDI learn on a strip's, a send's or a VCA's own controls (docs/specs/gui-editors.md#fx-window,
 // ADR-0058): the parameter menu of a track's fader, pan or button (the TCP,
 // the mixer) or of a VCA's fader, mute or solo (param_menu.h), and the menu
 // of a control of the routing matrix, offer "MIDI learn…", which opens the

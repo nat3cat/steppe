@@ -166,7 +166,7 @@ Status removeHeardTakes(AppActions& a) {
 }
 
 void addItems(AppActions& a) {
-    // What the item menu has as well (gui.md §4.3): one undo step for all.
+    // What the item menu has as well: one undo step for all.
     struct Each {
         const char *id, *name, *command, *mode;
     };

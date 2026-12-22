@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The chord field (docs/specs/gui.md §4.3 and §4.7, ADR-0095): one editor for
+// The chord field (docs/specs/gui-arrange.md#ruler, ADR-0095): one editor for
 // a chord point, opened from the arrange ruler's chord row and from the piano
 // roll's chord strip. It holds the symbol of the chord point at `beat` ("" when
 // none starts there); Enter writes it with chord.set (an empty field writes "no

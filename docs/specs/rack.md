@@ -118,7 +118,7 @@ Both ends are in the same rack. At most one cable joins the same two ends.
   `route.matrix` lists each In module as a destination (`kind: "module"`,
   with its `rack` and home `track`), its sends among `sends` and the
   sources its rack's Outs reach among `cycles`; the routing matrix draws it
-  as a column (gui.md §4.6).
+  as a column ([routing matrix](gui-arrange.md#routing-matrix)).
 
 ### 2.5 Invariants (`checkInvariants`)
 
@@ -1051,7 +1051,7 @@ inputs do not invalidate the captured result. Async capture is refused
 inside a batch or script transaction (`batch.not_transactional`);
 synchronous capture continues to join that transaction. Without `async`,
 rendering and the returned item result remain synchronous. The rack window
-uses `async` (gui.md §4.12).
+uses `async` ([racks](gui-editors.md#racks)).
 
 ### 7.4 Linked captures
 
@@ -1139,46 +1139,7 @@ fingerprints, listing, guards and detach, with the samples' file hash as
 
 ## 8. The rack window (`daw/gui`)
 
-A separate, resizable utility window (`FloatingPanel`), like the routing
-matrix's, with its placement in the UI sidecar. Opened by the toolbar's
-Rack button, View → Rack (`ui.rack`), and a channel's menu (Show rack, Add
-rack). Racks are tabs along its top, with `+` for a new rack (on the
-selected channel, or a new one).
-
-- **The space.** A plain background, nothing else, until modules are
-  added. Middle-drag or Space-drag pans; the wheel scrolls vertically,
-  Ctrl+wheel (Cmd+wheel on macOS) zooms at the pointer (10 %–400 %) and
-  Shift+wheel scrolls across.
-  A sideways wheel pans horizontally. Interactive displays keep vertical
-  wheel editing. Per-rack view (offset, zoom) is in the UI sidecar.
-- **Modules** are panels dragged by their body and multi-selected with a
-  marquee or Ctrl+click. Their right-click menu offers rename, bypass, presets,
-  duplicate, randomize, delete, show source for scripts, and editor or recovery
-  actions for plug-ins.
-- **Jacks** are circles, coloured by signal kind, lit by their level.
-  Dragging from a jack draws a cable that follows the pointer; dropping on
-  a jack of the other direction connects, on a knob makes a modulation
-  cable (its amount set by dragging the ring that appears around the
-  knob). Dragging a connected input's cable away moves or removes it.
-  Cables sag, are drawn above modules, and fade while not hovered when
-  many cross.
-- **Knobs** drag vertically (Shift fine), double-click resets, show their
-  modulated value as an arc; a right-click offers MIDI learn and
-  automation.
-- **Browser.** Separate filters for Modules and Patches. Modules group by
-  origin and stock family, patches by owner and musical use. Type a name
-  or short key, double-click or drag to add. See `gui.md` for ranking.
-- **Plugin modules** show the plug-in's name (or the module's label) and open
-  its editor on a click. They follow `FxAttention` (`EngineApp::reportedFailures()`
-  and `EngineApp::loadOverridesVersion()`), where a disabled override takes
-  precedence over a failed state. A disabled plug-in module carries a 2-unit
-  `meter-hot` left bar, `ink-faint` title and jack rings (silent), "disabled"
-  on its vendor line and **Enable** at the top of its right-click menu. A
-  failed plug-in module uses `meter-clip` for the 2-unit left bar and "failed"
-  on the vendor line. Its jacks keep their signal colour
-  for latency-compensated dry audio. Clicking a failed module reports its
-  failure reason and recovery hint in the status bar, and right-clicking it
-  offers **Restart** (`fx.restart`) while omitting **Open editor**.
+What the window promises is in [gui-editors](gui-editors.md#racks).
 
 ## 9. Stock modules (`modules/stock`)
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The parts of the FX window's chain page (gui.md §4.5): an effect's row, and the
-// places a double-click adds one.
+// The parts of the FX window's chain page (docs/specs/gui-editors.md#fx-window): an effect's row,
+// and the places a double-click adds one.
 #pragma once
 
 #include <cstddef>

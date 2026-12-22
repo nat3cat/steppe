@@ -122,7 +122,7 @@ struct Geometry {
         return n;
     }
     // The note at the pitch the view draws it at (a following take's sounding
-    // pitch, gui.md §4.7): as it is, for hit tests, and with the drag preview.
+    // pitch): as it is, for hit tests, and with the drag preview.
     RollNote placed(std::size_t i) const {
         RollNote n = s.notes[i];
         n.pitch = s.drawnPitch(i, n);
@@ -159,7 +159,7 @@ class Roll : public ui::Node {
     ui::Cursor cursorAt(ui::Point p) const override;
     bool onPointer(const ui::PointerEvent& e) override;
 
-    // Edge scroll, as in the arrange view (gui.md §4.3): a note drag or a
+    // Edge scroll, as in the arrange view: a note drag or a
     // marquee held within the zone at the roll's left or right edge, or
     // past it, scrolls in time; a move and a marquee also scroll the
     // pitches at the top and bottom.
@@ -401,7 +401,7 @@ class PressureLane : public LaneNode {
 
 // ----------------------------------------------------------------- clip-time lanes
 
-// One of a MIDI clip take's envelopes, or one on its take FX (gui.md §4.7):
+// One of a MIDI clip take's envelopes, or one on its take FX:
 // the curve in clip beats on the roll's axis, dimmed past the clip's end,
 // where it holds its last value (dashed). A click adds a point and drags it;
 // a point drags in beat (snapped to the grid) and value; a right- or

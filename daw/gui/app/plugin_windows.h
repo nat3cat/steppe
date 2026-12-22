@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Plugin editors in native windows (docs/specs/gui.md §4.5): X11/NSView/HWND
+// Plugin editors in native windows (docs/specs/gui-editors.md#plug-in-editors): X11/NSView/HWND
 // embedding, or a bridge-owned floating window on macOS. Their
 // timers and file descriptors serviced from the UI thread (= the plugin's main
 // thread), its resize requests applied. Replacement retains the local/X11/Win32

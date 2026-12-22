@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The arrange view (gui.md §4.3) over a real session built through the
+// The arrange view (docs/specs/gui-arrange.md) over a real session built through the
 // command bus (the same commands an agent uses), drawn offscreen: golden
 // images for the ruler and the item states, and scripted tests for zoom,
 // alignment, the playhead overlay and virtualization.
@@ -1842,7 +1842,7 @@ TEST_CASE("TCP selection follows click, Ctrl+click and Shift+click") {
     CHECK_FALSE(tcp.is("tr_3"));
     pressRow(root, panel->rowNode(tr1));
     pressRow(root, panel->rowNode(tr3), 1, ui::kShift);  // extends
-    CHECK(tcp.selected().size() == 3);                     // tr_1..tr_3
+    CHECK(tcp.selected().size() == 3);                   // tr_1..tr_3
     CHECK(tcp.error.empty());
 }
 
@@ -1873,7 +1873,7 @@ TEST_CASE("a TCP row's meter stands at its right edge, clear of the controls") {
         CHECK(node->visible);
         CHECK(node->bounds().right() < meter.x);
     }
-    // Three lines, each in one order (gui.md §4.2). The name line: the name,
+    // Three lines, each in one order. The name line: the name,
     // then arm, monitor, mute, solo as four cells of one size.
     auto box = [&](const model::Id& track, const char* what) {
         return panel->controlNode(track, what)->bounds();
@@ -1953,7 +1953,7 @@ TEST_CASE("golden: the TCP with one strip of each type") {
     root.damageAll();
     root.frame(false);
     golden(root, "tcp-strips.png");
-    // No band at the panel's foot (gui.md §4.3): the rows' area is the whole
+    // No band at the panel's foot: the rows' area is the whole
     // panel, and scrolled to the end the last strip ends with the lanes.
     auto* panel = static_cast<views::TcpPanel*>(root.find("tcp"));
     CHECK_FALSE(root.find("tcp.foot"));
@@ -2135,8 +2135,7 @@ TEST_CASE("a double-click on the TCP's empty space adds a channel; on a row it d
     root.pointer({ui::PointerEvent::Type::Up, buss, 1, 1});
     CHECK(s.app->head().tracks.size() == before + 2);
     REQUIRE(tcp.selected().size() == 1);
-    CHECK(s.app->head().tracks.find(tcp.selected()[0])->type ==
-          model::StripType::Buss);
+    CHECK(s.app->head().tracks.find(tcp.selected()[0])->type == model::StripType::Buss);
     CHECK(tcp.error.empty());
 }
 

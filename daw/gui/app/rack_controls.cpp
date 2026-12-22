@@ -132,7 +132,7 @@ std::optional<views::ControlModulation> controlModulation(engine::EngineApp& app
 
 std::vector<ui::MenuItem> knobMenu(const model::Session& s, model::Id module,
                                    const sd::ParamModel& p, double current, KnobMenuHooks hooks) {
-    // The strips' parameter menu's order and wording (gui.md §4.2): MIDI
+    // The strips' parameter menu's order and wording: MIDI
     // learn, the lane, Reset.
     std::vector<ui::MenuItem> items;
     // MIDI learn: the dialog listens; module.learn.set binds (one per knob).

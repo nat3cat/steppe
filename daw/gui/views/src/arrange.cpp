@@ -601,7 +601,7 @@ json::Value ArrangeView::saveLayout() const {
                                   {"row_height", static_cast<double>(trackLayout().globalHeight())},
                                   {"follow", std::string(views::followName(follow()))}});
     if (chordRowChoice_) v["chords"] = *chordRowChoice_;  // View > Chords chose
-    // The clip launcher (gui.md §4.15): what View > Clip launcher chose, its
+    // The clip launcher: what View > Clip launcher chose, its
     // dragged width and whether it fills the view.
     if (launcherChoice_ || launcherWidth_ > 0 || launcherFull_ || sceneLaying_ != SceneLaying{}) {
         json::Value clips = json::Value::object();
@@ -667,7 +667,7 @@ void ArrangeView::loadLayout(const json::Value& v) {
                                                : std::nullopt);
     }
     {
-        // The clip launcher's entry (gui.md §4.15); none: the project decides.
+        // The clip launcher's entry; none: the project decides.
         const json::Value* clips = v.find("clips");
         const json::Value* shown = clips && clips->isObject() ? clips->find("shown") : nullptr;
         const json::Value* width = clips && clips->isObject() ? clips->find("width") : nullptr;
@@ -727,7 +727,7 @@ bool ArrangeView::autoScroll(double seconds) {
 }
 
 bool ArrangeView::onPointer(const ui::PointerEvent& e) {
-    // A press on the lanes clears the launcher's selection (gui.md §4.15).
+    // A press on the lanes clears the launcher's selection.
     if (e.type == ui::PointerEvent::Type::Down && lanes_ && lanes_->bounds().contains(e.pos))
         clearLauncherSelection();
     if (e.type != ui::PointerEvent::Type::Wheel) {
@@ -773,7 +773,7 @@ bool ArrangeView::onPointer(const ui::PointerEvent& e) {
         v.startSeconds =
             std::max(0.0, v.startSeconds - static_cast<double>(dx) * 60.0 / v.pixelsPerSecond);
     } else {  // horizontal zoom, held still at the anchor
-        // The anchor goes with the follow mode (gui.md §4.3): the project
+        // The anchor goes with the follow mode: the project
         // cursor (the playhead, the transport position) while the view follows
         // it, the mouse pointer when following is off. A cursor outside the
         // lanes' view has nothing to hold still: zoom at the pointer then, as

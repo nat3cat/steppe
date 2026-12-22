@@ -589,7 +589,7 @@ std::string RollModel::heldTakeChord(double beat) const {
 }
 
 std::optional<int> RollModel::outlinePitch(std::size_t i, const RollNote& n) const {
-    // A note not heard has no outline (gui.md §4.7): it is drawn dim instead.
+    // A note not heard has no outline: it is drawn dim instead.
     if (i < sounds.size() && !sounds[i].heard) return std::nullopt;
     const auto heard = soundingPitch(i, n);
     if (!heard || *heard == n.pitch) return std::nullopt;

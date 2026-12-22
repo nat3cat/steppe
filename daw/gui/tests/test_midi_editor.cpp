@@ -1316,7 +1316,7 @@ TEST_CASE("a notation draft does not overwrite MIDI edited elsewhere unless Ctrl
 }
 
 TEST_CASE("MIDI editor: a looped item's roll wraps start_offset: a split loop and a slipped loop") {
-    // gui.md §4.7, the roll's axis (review G5): a looped item plays its
+    // A looped item plays its
     // content from start_offset wrapped into one loop length, and the roll
     // draws it so. The fixture's one-bar item (C4 E4 G4 C5 on the beats of
     // bar 2) looped over three bars and split after its first: the right
@@ -1413,7 +1413,7 @@ TEST_CASE("MIDI editor: a looped item's roll wraps start_offset: a split loop an
 }
 
 TEST_CASE("MIDI editor: a looped item's roll wraps start_offset at playrate 2: CC lane and paste") {
-    // gui.md §4.7, the roll's axis: at playrate 2 the fixture's one-bar loop
+    // At playrate 2 the fixture's one-bar loop
     // lasts two song beats, so a split two beats into the loop starts its take
     // one loop (4 source beats) in, and the frame shift is that loop over the
     // playrate: 2 beats, not 4. The CC lane's writes and a paste land where

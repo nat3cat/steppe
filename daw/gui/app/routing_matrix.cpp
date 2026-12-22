@@ -247,7 +247,7 @@ void RoutingMatrix::addControls(ui::Node& row) {
             });
         }));
     // Level and pan: the strip's fader and pan control (a drag is one undo
-    // step and records automation like the fader's, gui.md §4.6).
+    // step and records automation like the fader's).
     volume_ = &row.emplace<ui::Fader>("routing.volume", ui::Fader::Orientation::Horizontal);
     volume_->layout.width = ui::SizeRule::fixed(150);
     volume_->layout.height = ui::SizeRule::fixed(20);

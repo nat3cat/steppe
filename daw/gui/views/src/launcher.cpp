@@ -457,10 +457,9 @@ void LauncherPane::paintHidden(ui::Canvas& c, const Hidden& hidden, const ui::Re
            t.color("focus"), ui::kCenter | ui::kMiddle);
 }
 
-// An audio clip's own fades over its body, as an item's are drawn (gui.md
-// §4.3): the period runs across `full`, each pass fading in from its start and
-// out to its end, so the cell shows one pass's. A fade longer than the period
-// is accepted (as the engine accepts it) and shows only the share a pass
+// An audio clip's own fades over its body, as an item's are drawn: the period runs across `full`,
+// each pass fading in from its start and out to its end, so the cell shows one pass's. A fade
+// longer than the period is accepted (as the engine accepts it) and shows only the share a pass
 // reaches: a fade-in ends at fadeGain(P / L), a fade-out starts there, as the
 // engine plays it (clipFade). Each fade is drawn on its own, overlapping or
 // not, as an item's are. A fade is drawn when the body is at least kFadeRoom

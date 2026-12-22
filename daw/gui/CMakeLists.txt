@@ -46,7 +46,7 @@ target_link_libraries(gui-platform PUBLIC gui-nanovg)
 supple_add_library(gui-peaks SOURCES peaks/src/peaks.cpp DEPS supple::audio-file supple::core-base)
 target_include_directories(gui-peaks PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/peaks/include)
 
-# The retained toolkit (gui.md §2): nodes, stack layout, input, damage, theme.
+# The retained toolkit: nodes, stack layout, input, damage, theme.
 supple_add_library(gui-ui
   SOURCES
     ui/src/canvas.cpp
@@ -120,7 +120,7 @@ supple_add_library(gui-persistence SOURCES app/ui_persistence.cpp
 target_include_directories(gui-persistence PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
 
 # The music editor's draft, its rules, what each action sends and what the
-# page says, without widgets (gui.md §4.7a).
+# page says, without widgets.
 supple_add_library(gui-music-draft SOURCES
   app/music_draft.cpp
   app/music_requests.cpp

@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Row geometry shared by the arrange view's two columns (gui.md §4.3): one
-// ordered row list per session version, one height per row and the same
-// vertical scroll in the track control panel and the lanes. UI state per
-// gui.md §1.2: the global row height and per-track overrides live here, never
-// in the session.
+// Row geometry shared by the arrange view's two columns (docs/specs/gui-arrange.md#one-row-model):
+// one ordered row list per session version, one height per row and the same vertical scroll in the
+// track control panel and the lanes. UI state per gui.md §1.2: the global row height and per-track
+// overrides live here, never in the session.
 #pragma once
 
 #include <cstdint>
@@ -128,7 +127,7 @@ class TrackLayout {
     bool hasTrackHeight(model::Id track) const { return heights_.count(track) != 0; }
     // The explicit per-track overrides, by track (saving UI state).
     const std::map<model::Id, float>& heights() const { return heights_; }
-    // "Show all takes" (gui.md §4.3): an item whose takes are spread out
+    // "Show all takes": an item whose takes are spread out
     // vertically, each in a lane as tall as its track's row; the row grows to
     // hold them. An item that goes or keeps fewer than two takes drops out.
     static constexpr float kTakeBar = 26;  // the item's name bar above its take lanes

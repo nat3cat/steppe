@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A rack's knobs outside its own space (gui.md §4.12): the Macro modules'
+// A rack's knobs outside its own space (docs/specs/gui-editors.md#racks): the Macro modules'
 // cabled knobs a channel's Rack device shows (named after what they drive),
 // the menu any rack knob offers (MIDI learn…, Show lane, Reset), and the
 // telemetry subscriptions several views share.
@@ -70,7 +70,7 @@ std::optional<views::ControlModulation> controlModulation(
     const std::map<model::Id, double>* live = nullptr);
 
 // A knob's right-click rows, in the strips' parameter menu's order and
-// wording (gui.md §4.2): MIDI learn… (and Remove MIDI learn), Show or Hide
+// wording: MIDI learn… (and Remove MIDI learn), Show or Hide
 // lane, Reset to the default, then a choice's values. `current`: its value
 // now, physical.
 struct KnobMenuHooks {
@@ -91,12 +91,11 @@ LearnRequest knobLearn(const model::Session& s, model::Id module, const std::str
 // lane (env.add, env.set).
 inline constexpr std::array<std::string_view, 5> kKnobCommands{
     "module.set", "module.learn.set", "module.learn.remove", "env.add", "env.set"};
-// The status line's words for `e`, one of kKnobCommands' refusals (gui.md
-// §4.5, "Rack devices"): what was being done, then why, from the command,
-// the code and the argument it is refused at (a modulation cycle by
-// views::modulationRefusalWords), never the engine's message, its hint, a
-// command's name or an id. A code with no words here says what was being
-// done and the code: "The knob could not be set (schema.type)."
+// The status line's words for `e`, one of kKnobCommands' refusals ("Rack devices"): what was being
+// done, then why, from the command, the code and the argument it is refused at (a modulation cycle
+// by views::modulationRefusalWords), never the engine's message, its hint, a command's name or an
+// id. A code with no words here says what was being done and the code: "The knob could not be set
+// (schema.type)."
 std::string knobRefusalWords(std::string_view command, const Error& e);
 
 // Telemetry subscriptions (rack::Instance::watch) that several views share:

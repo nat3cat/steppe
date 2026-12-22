@@ -793,7 +793,7 @@ TEST_CASE("rack window: Show lane on a knob makes an envelope, a lane on the hom
     const ui::Point level = *space.controlAt(vca, "level");
     f.rightClick(level);
     REQUIRE(f.r().find("rack.param.menu"));
-    // The strips' wording (gui.md §4.2): Reset to the default, Show lane.
+    // The strips' wording: Reset to the default, Show lane.
     {
         const auto items = ui::menuItems(*f.r().find("rack.param.menu"));
         REQUIRE(items.size() == 3);
@@ -2674,7 +2674,7 @@ TEST_CASE("rack window: a sequencer's notes are captured to a track from its men
     f.snapshot("rack-capture-stale.png");
 }
 
-// docs/specs/rack-link-editor.md: a capture from the window keeps its link;
+// docs/specs/gui-editors.md#captures: a capture from the window keeps its link;
 // Linked captures… lists what each says now and refreshes on request, guarded
 // by the state hash it listed, and never discards notes edited by hand.
 TEST_CASE("rack window: linked captures are listed and refreshed from the capture menu") {
@@ -2993,7 +2993,7 @@ TEST_CASE("rack window: every stock module's face, at 100 %") {
 }
 
 TEST_CASE("modulation: a route's source is named, and shown picked in the rack window") {
-    // gui.md §2: the module cabled into the route's Mod Out input, else
+    // The module cabled into the route's Mod Out input, else
     // "Mod N"; ui.modulation.source opens the rack on it.
     Fixture f;
     if (!f.ok) return;
@@ -3152,7 +3152,7 @@ struct NotesLoop {
 }  // namespace
 
 TEST_CASE("racks: a Notes gesture that would loop a modulation is refused in the GUI's words") {
-    // gui.md §2: module.set's source and source_sends, module.add (a Notes
+    // module.set's source and source_sends, module.add (a Notes
     // module playing its home), rack.set's track, rack.paste and
     // rack.preset.load each answer modulation.cycle at their argument; the
     // rack window says which, in the GUI's words, through its own menus.

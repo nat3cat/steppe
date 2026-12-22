@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The clip launcher pane (docs/specs/gui.md §4.15; ADR-0097, step L3):
+// The clip launcher pane (docs/specs/gui-arrange.md#clip-launcher; ADR-0097):
 // scenes as columns between the track panel and the lanes, on the arrange
 // view's one row model, and its cell in the arrange header row. The pane
 // draws what the session holds and what the engine plays (LaunchView, given

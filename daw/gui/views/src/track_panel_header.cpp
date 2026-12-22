@@ -81,7 +81,7 @@ TcpHeader::TcpHeader(ArrangeView& view) : Node("tcp-header"), view_(view) {
         [this] { return shown(view_.tcpCallbacks().racksShown); });
     racks_->hint = {{}, "ui.rack"};
     // The chord row and the clip launcher, as View > Chord row and
-    // View > Clip launcher toggle them (gui.md §4.3, §4.15): the
+    // View > Clip launcher toggle them: the
     // state is the view's, so the menu and a project's own rule show
     // here too.
     chords_ = &emplace<HeaderToggle>(

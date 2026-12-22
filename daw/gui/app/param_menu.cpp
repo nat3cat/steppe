@@ -65,7 +65,7 @@ struct Builder {
         add(stripLearnLabel(s, {{object}, param}),
             [r, a, o = object, param] { openStripLearn(*r, *a, {{o}, param}); });
     }
-    // Modulate: <name>… (ADR-0096, M-k).
+    // Modulate: <name>… (ADR-0096).
     void modulate(const std::string& param) {
         auto target = json::Value::object({{"track", object.str()}, {"param", param}});
         items.push_back(

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Scenes laid on the timeline (gui.md §4.15): how, where and for how long.
+// Scenes laid on the timeline (docs/specs/gui-arrange.md#clip-launcher): how, where and for how
+// long.
 #pragma once
 
 #include <cstdint>
@@ -10,7 +11,7 @@
 
 namespace supple::views {
 
-// How a scene is laid on the timeline (gui.md §4.15): the scene menu's two
+// How a scene is laid on the timeline: the scene menu's two
 // checks, which a scene dropped on the lanes and Lay out scenes… use too.
 // One state per project view, saved in the UI sidecar.
 struct SceneLaying {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The MIDI editor (docs/specs/gui.md §4.7), docked under the arrange view: a
+// The MIDI editor (docs/specs/gui-editors.md#midi-editor), docked under the arrange view: a
 // piano roll (draw, select, move, resize, velocity, quantize, transpose) and
 // a velocity lane over midi.notes / midi.edit, and the notation panel — the
 // item's notation text beside the roll, editable, compiled live with located
@@ -92,7 +92,7 @@ class MidiEditor {
     // The peak service an audio clip's waveform reads (the app's); none: no
     // waveform is drawn. peaksReady() repaints it when a pyramid arrives.
     void setPeaks(peaks::PeakService* peaks) { peaks_ = peaks; }
-    // Modulation on the clip-time lanes (ADR-0096, gui.md §4.7): which
+    // Modulation on the clip-time lanes (ADR-0096): which
     // sources are 0..1, for the band, and the engine's live offsets (the
     // arrange's, each pass), for the live dot. Unset: every source counts
     // as -1..1 and no live value is drawn.
@@ -118,7 +118,7 @@ class MidiEditor {
     // The strip's second row's names (a take's context, or the song's in the
     // written view), as last painted (tests).
     const std::vector<std::string>& otherChordLabels() const;
-    // Edge scroll in the piano roll (gui.md §4.7): true while a drag is held
+    // Edge scroll in the piano roll: true while a drag is held
     // at an edge of the roll; autoScroll advances it by `seconds` and is
     // true when the view moved (sync calls it with the frame's time).
     bool autoScrolling() const;
@@ -144,9 +144,8 @@ class MidiEditor {
     // The chord field for the song's chord at a project beat, opened at a
     // window point.
     void editSongChord(double beat, ui::Point at);
-    // The open clip's or item take's own key and chords (ADR-0098, gui.md
-    // §4.7), at beats of the strip over the roll: the chord field; the
-    // right-click menu (`chord`: the beat of the chord point under the
+    // The open clip's or item take's own key and chords (ADR-0098), at beats of the strip over the
+    // roll: the chord field; the right-click menu (`chord`: the beat of the chord point under the
     // pointer); a point moved, or copied, as a drag does.
     void editContextChord(double beat, ui::Point at);
     void openContextMenu(double beat, std::optional<double> chord, ui::Point at);
@@ -189,7 +188,7 @@ class MidiEditor {
     void openTurnMenu(ui::Point at);
     std::string hearingJob() const;  // the pending selection audition, empty when settled
     void enterTurn(ui::Point at, double amount);
-    // A clip-time lane's edits (gui.md §4.7): its points replaced
+    // A clip-time lane's edits: its points replaced
     // (env.points.set, clip beats), and an envelope on the clip's take or
     // its take FX shown (made with one point at the parameter's value when it
     // has none) or hidden. Refusals go to the actions' error hook.

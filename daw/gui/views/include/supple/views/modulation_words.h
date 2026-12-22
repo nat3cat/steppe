@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The GUI's own words for what ADR-0096 adds to the commands that copy,
-// move or join takes (gui.md §2, "Modulation words"): the refusals
-// modulation.limit, modulation.cycle and item.heal_fx, and the warnings
+// move or join takes (docs/specs/gui-arrange.md#modulation-in-the-views, "Modulation words"): the
+// refusals modulation.limit, modulation.cycle and item.heal_fx, and the warnings
 // modulation.not_copied and modulation.removed. Each is keyed on the
 // command and the code; a cycle refusal also on the argument it is refused
 // at (session-model.md's table of the edits that can close one: track.set's

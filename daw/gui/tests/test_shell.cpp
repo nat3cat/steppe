@@ -824,7 +824,7 @@ TEST_CASE("a plugin dragged from the browser lands on the track row or strip und
 }
 
 TEST_CASE("a scene inserted from the launcher says in the status line what its clips' keys did") {
-    // gui.md §4.15, wired as the app wires it: onNotice to Shell::setStatus.
+    // Wired as the app wires it: onNotice to Shell::setStatus.
     App a(1400, 900);
     REQUIRE(a.ok);
     const cmd::Origin origin{cmd::Origin::Type::Ui, "gui", {}};
@@ -888,7 +888,7 @@ TEST_CASE("a scene inserted from the launcher says in the status line what its c
 }
 
 TEST_CASE("status: a recording's dropped modulation routes are said in the GUI's words") {
-    // gui.md §2, "Modulation words": a MIDI overdub's copy at record stop is
+    // A MIDI overdub's copy at record stop is
     // never refused at the route limit; the routes it drops come as
     // record.warning events, whose code, path and reason the status line words
     // (views::modulationNote), never their text. Shaped as the engine sends it
@@ -933,7 +933,7 @@ TEST_CASE("status: a recording's dropped modulation routes are said in the GUI's
 }
 
 TEST_CASE("input menu: a rack's Out that would loop a modulation is refused in the GUI's words") {
-    // gui.md §2: track.set's record_rack, a rack's Out as the channel's input,
+    // track.set's record_rack, a rack's Out as the channel's input,
     // can close a modulation cycle: Cee feeds a follower that modulates Tee,
     // and Tee's MIDI send reaches Synth's Notes module, so Synth's Out as Cee's
     // input loops. The input menu says it in the GUI's words, as the rack's Out

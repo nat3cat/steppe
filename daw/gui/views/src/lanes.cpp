@@ -134,7 +134,7 @@ class LaneLabels : public ui::Node {
                     c.text(badge, follows, ui::Font::Mono, t.type("caption"), labelInk,
                            ui::kCenter | ui::kMiddle);
                 }
-                // A following take (gui.md §4.3): the Follow mark and its own
+                // A following take: the Follow mark and its own
                 // key, as a launcher cell shows a following clip's, left of the
                 // badges, in the name's ink.
                 const std::string followMark = take ? takeFollowMark(*take) : std::string();
@@ -958,7 +958,7 @@ void Lanes::drawMidi(const ui::Rect& r, const model::Item& item, const model::Ta
         std::min(window.length, tm.beatAt(std::max(0.0, timeAt(bounds().right()))) - itemBeat);
     window.end = xAt(span.endSec);
     window.loop = item.loop;
-    // A following take: its notes where they sound (gui.md §4.3).
+    // A following take: its notes where they sound.
     if (heard && take.follow != model::ClipFollow::None) {
         stats_.notes += drawSoundingBody(*notes_, r, soundingOf(*heard), take, source, window,
                                          itemBeat, rgba, border);

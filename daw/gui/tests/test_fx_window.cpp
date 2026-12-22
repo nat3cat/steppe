@@ -990,7 +990,7 @@ TEST_CASE("a parameter reached through its envelope takes Modulate; an idle rout
     f.fx->tick();
     f.frame();
     // Its row carries the mixer slot's modulation mark after the name, in
-    // signal-cv; dimmed while every route is off (gui.md §4.5).
+    // signal-cv; dimmed while every route is off.
     // The rows are on the chain tab: the name's accessible text there.
     std::string plain;  // the name as drawn
     const auto mark = [&]() -> std::string {
@@ -1014,7 +1014,7 @@ TEST_CASE("a parameter reached through its envelope takes Modulate; an idle rout
     REQUIRE(f.run("modulation.set", f.args({{"modulation", route}, {"enabled", true}})));
     f.fx->tick();
     f.frame();
-    // It plays: no idle row. The route's source is a row away (gui.md §2).
+    // It plays: no idle row. The route's source is a row away.
     menu = openMenu();
     REQUIRE(menu);
     for (const std::string& l : labels(menu)) CHECK(l.find("idle") == std::string::npos);
@@ -1039,7 +1039,7 @@ TEST_CASE("a parameter reached through its envelope takes Modulate; an idle rout
     for (const std::string& l : labels(menu)) rows += l + " | ";
     CHECK_MESSAGE(said, "menu rows: " << rows);
     // Remove modulation: <source> removes the route, one undo step, and
-    // leaves the envelope that carried it (gui.md §2).
+    // leaves the envelope that carried it.
     std::function<void()> remove;
     for (const auto& item : ui::menuItems(*menu))
         if (item.label.starts_with("Remove modulation: ")) {
@@ -2079,7 +2079,7 @@ TEST_CASE("a Rack device without Macro modules shows its name and Open; knobs fo
 }
 
 TEST_CASE("a modulated row's mark dims on a frozen track, as the mixer slot's does") {
-    // gui.md §2: the mark is drawn dimmed while every route is off or its
+    // The mark is drawn dimmed while every route is off or its
     // track is frozen; the accessible text keeps "(modulated)".
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;

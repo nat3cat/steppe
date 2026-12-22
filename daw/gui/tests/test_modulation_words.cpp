@@ -117,7 +117,7 @@ TEST_CASE("a rack knob's rack.param refusal is worded by the argument it is refu
 }
 
 TEST_CASE("modulation words: each M5 code a command the GUI runs declares has the GUI's words") {
-    // gui.md §2, "Modulation words" (ADR-0096 M5): the registry gives each
+    // The registry gives each
     // command's declared codes; every one among modulation.limit,
     // modulation.cycle and item.heal_fx on a command the GUI runs has words
     // keyed on the command and the code, with no engine message, hint, code,
@@ -367,7 +367,7 @@ TEST_CASE("modulation words: each M5 code a command the GUI runs declares has th
 }
 
 TEST_CASE("modulation words: the warnings say which route and why, from the model") {
-    // gui.md §2 (ADR-0096 M5): warnings have no registry; session-model
+    // Warnings have no registry; session-model
     // lists modulation.not_copied, modulation.stacked and
     // modulation.removed. The first and the last have words at their path
     // (stacked is a route command's, which keep their own words), and the note says the first in
@@ -474,7 +474,7 @@ TEST_CASE("modulation words: the warnings say which route and why, from the mode
 }
 
 TEST_CASE("modulation words: a delete that takes routes with it names them in a note") {
-    // gui.md §2, "Modulation words" (ADR-0096): a delete whose object a
+    // A delete whose object a
     // route reaches removes the route with it (modulation.removed); the
     // note names the route from the session before the delete, at each
     // delete path: here the FX window's Remove and Item: remove selected.
@@ -623,7 +623,7 @@ TEST_CASE("modulation words: a built-in action's own words stand on the action p
 
 TEST_CASE(
     "modulation words: a plug-in moved where its rack hears it is refused in the GUI's words") {
-    // gui.md §2: fx.move of a modulated track plug-in onto a track its rack
+    // fx.move of a modulated track plug-in onto a track its rack
     // hears is refused (modulation.cycle); the GUI says it as a plug-in's move,
     // not a take's.
     Fixture f;

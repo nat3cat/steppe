@@ -134,7 +134,7 @@ void Shell::addViewActions(AppActions& actions) {
     // The playrate's menu leads here: open in its place.
     actions.addUi("ui.master.envelopes", "Master: envelopes",
                   [this] { menus_->openEnvelopes(model::kMaster, transport_->rateAnchor()); });
-    // How the view follows the playhead (gui.md §4.3); the transport bar's
+    // How the view follows the playhead; the transport bar's
     // follow button cycles the modes.
     using views::Follow;
     for (auto [id, name, mode] :
@@ -148,7 +148,7 @@ void Shell::addViewActions(AppActions& actions) {
                             : f == Follow::Off ? Follow::Continuous
                                                : Follow::Page);
     });
-    // The chord row (gui.md §4.3) and the clip launcher (§4.15) are shown
+    // The chord row and the clip launcher are shown
     // while the project has a chord or scenes; these choose for the project
     // (the UI file keeps the choice).
     actions.addUi("ui.view.chords", "View: chord row",

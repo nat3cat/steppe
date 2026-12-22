@@ -957,7 +957,7 @@ TEST_CASE("automation lanes: a plug-in described by a list (a VST3) gets its par
 }
 
 TEST_CASE("TCP: a chain with a modulated plug-in marks its fx as the mixer does") {
-    // gui.md §4.2: views::kModMark after "fx", in signal-cv.
+    // views::kModMark after "fx", in signal-cv.
     Fixture f;
     if (!f.ok) return;
     auto run = [&](const char* command, const std::string& args) {
@@ -1006,7 +1006,7 @@ TEST_CASE("TCP: a chain with a modulated plug-in marks its fx as the mixer does"
 
 TEST_CASE(
     "lane headers: the parameter first, a fixed mod column, a modulation-only lane's header") {
-    // gui.md §4.3: "Cutoff · Marram", the owner elided first; "mod" in its
+    // "Cutoff · Marram", the owner elided first; "mod" in its
     // column, also on a lane without an envelope, whose header has title,
     // mod and hide.
     Fixture f;
@@ -1131,7 +1131,7 @@ TEST_CASE(
 }
 
 TEST_CASE("automation lanes: twin lanes' titles say their chain place or their item") {
-    // gui.md §4.3: two effects of one name in a chain are numbered; one
+    // Two effects of one name in a chain are numbered; one
     // effect's parameter on two items' takes of a track says each item.
     Fixture f;
     if (!f.ok) return;
@@ -2887,7 +2887,7 @@ TEST_CASE("arrange gestures: the menus paste where they open; the menu bar's has
 }
 
 TEST_CASE("arrange gestures: the Item menu sets how a MIDI take sounds against the song") {
-    // gui.md §6 (ADR-0098 amended): Play as written, Follow the song's key
+    // gui.md §6 (ADR-0098): Play as written, Follow the song's key
     // or chords, and Bake into notes, for an item whose heard take is MIDI.
     Fixture f;
     if (!f.ok) return;

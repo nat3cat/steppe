@@ -46,7 +46,7 @@ class RoutingGrid : public ui::Node {
 
     void paint(ui::Canvas& c) override;
 
-    // A cell that cannot be connected says so before the click (gui.md §2):
+    // A cell that cannot be connected says so before the click:
     // the cells drawn struck through, with no send to select.
     ui::Cursor cursorAt(ui::Point p) const override;
 

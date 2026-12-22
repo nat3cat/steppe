@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The arrange view (gui.md §4.3): the ruler (bars|beats, time,
+// The arrange view (docs/specs/gui-arrange.md): the ruler (bars|beats, time,
 // tempo/meter, markers/regions, the loop range) above the lanes, with the
 // track control panel column to the left sharing the row geometry and the
 // vertical scroll; the playhead lives on the root's overlay tree so a running
@@ -44,7 +44,7 @@ namespace supple::views {
 class Ruler;
 class TcpHeader;
 
-// Transport state the arrange view reads (gui.md §3.3: telemetry, not
+// Transport state the arrange view reads (telemetry, not
 // commands). Wired by the app to `EngineApp`; tests inject it.
 struct Transport {
     bool playing = false;
@@ -63,7 +63,7 @@ struct RulerCallbacks {
     std::function<void(const Error&)> onError;
 };
 
-// gui.md §4.3: the view follows the playhead off, by page (default: it jumps
+// The view follows the playhead off, by page (default: it jumps
 // when the playhead leaves it) or continuously (while playing it scrolls with
 // the playhead held in the middle; stopped, it pages).
 enum class Follow { Off, Page, Continuous };
@@ -88,7 +88,7 @@ struct RulerStats {
     std::vector<float> chordLabelXs;                  // where each label's text starts
 };
 
-// The ruler's rows, top to bottom (gui.md §4.3). Its height is their sum, a
+// The ruler's rows, top to bottom. Its height is their sum, a
 // run-time value: the header row, the ruler's painting and hit tests and the
 // tracks' visible height all read it from here, so a row can be added or
 // hidden (the context track's chord row) with nothing else to change.
@@ -159,7 +159,7 @@ class ArrangeView : public ui::Node {
     json::Value saveLayout() const;
     void loadLayout(const json::Value& value);
     // A screenset's share of it: the same but the scene laying, a choice
-    // about what laying a scene does rather than layout (gui.md §4.15), so a
+    // about what laying a scene does rather than layout, so a
     // screenset neither stores it nor changes it when recalled.
     json::Value saveScreenLayout() const;
     void loadScreenLayout(const json::Value& value);
@@ -187,11 +187,11 @@ class ArrangeView : public ui::Node {
     void setRulerCallbacks(RulerCallbacks callbacks);
     const RulerRows& rulerRows() const { return rulerRows_; }
     void setRulerRows(const RulerRows& rows);  // resizes the header row and relays out
-    // The chord row (gui.md §4.3): shown while the project has a chord, unless
+    // The chord row: shown while the project has a chord, unless
     // View > Chords chose (`shown`, saved in the UI file); nullopt: that rule.
     void setChordRow(std::optional<bool> shown);
     bool chordRowShown() const { return rulerRows_.chord > 0; }
-    // The clip launcher pane (gui.md §4.15): shown while View > Clip launcher
+    // The clip launcher pane: shown while View > Clip launcher
     // chose it (`shown`, saved in the UI file) or, with no choice, while the
     // project has scenes.
     void setLauncherShown(std::optional<bool> shown);
@@ -274,8 +274,7 @@ class ArrangeView : public ui::Node {
     // header redraws only when one changed.
     void refreshPanelToggles();
     TcpPanel& tcpPanel() { return *tcp_; }
-    // Row rectangles: the lanes' and the TCP's x, the same y and height
-    // (the alignment guarantee of §4.3).
+    // Row rectangles: the lanes' and the TCP's x, the same y and height.
     ui::Rect rowRect(std::size_t row) const;
     ui::Rect tcpRowRect(std::size_t row) const;
     // The row a height over the lanes falls in.

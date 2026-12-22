@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A channel's Rack device (gui.md §4.5, §4.12): a rack that feeds the
+// A channel's Rack device (docs/specs/gui-editors.md#fx-window): a rack that feeds the
 // channel, shown in the FX window's chain with its name, Open (the rack
 // window on that rack, as a double-click anywhere on it is) and its Macro
 // modules' cabled knobs, named after what they drive. The knobs turn

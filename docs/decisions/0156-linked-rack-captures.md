@@ -62,7 +62,7 @@ A capture may keep a **link** on its take, and the link never acts by itself.
 - A take holds a music recipe or a rack link, never both. Each owns how the
   take's notes are made.
 - The rack window links its captures by default and offers guarded refresh
-  through [Linked captures…](../specs/rack-link-editor.md).
+  through [Linked captures…](../specs/gui-editors.md#captures).
 
 ## Reuse for audio port capture
 

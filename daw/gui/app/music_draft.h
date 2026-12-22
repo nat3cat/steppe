@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The music editor's draft without its window (gui.md §4.7a): the code and
+// The music editor's draft without its window (docs/specs/gui-editors.md#music-code): the code and
 // its sources, local undo and redo, and the rules that keep a draft pinned to
 // the song it was opened from. Nothing here touches a widget or the engine.
 #pragma once

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The routing matrix (docs/specs/gui.md §4.6): strips (in hierarchy) ×
+// The routing matrix (docs/specs/gui-arrange.md#routing-matrix): strips (in hierarchy) ×
 // strips, plug-in keys and racks' In modules, from route.matrix. A strip with auxiliary channels
 // (a multi-out instrument's outputs, ADR-0021) has a row per channel pair
 // under its own, named by the outputs. A click selects a cell (Ctrl toggles,

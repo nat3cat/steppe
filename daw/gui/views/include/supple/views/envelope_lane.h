@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Automation lanes (gui.md §4.3): how an envelope's values map to a lane's
-// height and read as text. A track's volume sits on the fader's taper
-// (so the lane and the fader agree), pan is centred, mute is off/on. Plugin
-// parameter lanes take their range and curve from the plugin's description
-// (the app supplies it, see TrackLayout::pluginScales).
+// Automation lanes (docs/specs/gui-arrange.md#automation-lanes): how an envelope's values map to a
+// lane's height and read as text. A track's volume sits on the fader's taper (so the lane and the
+// fader agree), pan is centred, mute is off/on. Plugin parameter lanes take their range and curve
+// from the plugin's description (the app supplies it, see TrackLayout::pluginScales).
 #pragma once
 
 #include <functional>
@@ -72,7 +71,7 @@ double envValueAt(const model::Envelope& env, double beat, double fallback);
 // then its sends' (volume, pan, mute).
 int envOrder(const model::Envelope& env);
 
-// The modulation mark (gui.md §2), drawn in `signal-cv` wherever something
+// The modulation mark, drawn in `signal-cv` wherever something
 // is modulated: a plug-in's slot, a chain's "fx". The one place it is
 // spelled.
 inline constexpr std::string_view kModMark = "~";
@@ -83,7 +82,7 @@ bool fxModulated(const model::Session& session, model::Id fx);
 // Whether some plug-in in the track's chain or input chain is modulated.
 bool chainModulated(const model::Session& session, model::Id track);
 // The same with an enabled route: where every route is off, the mark (and a
-// lane's "mod") is drawn dimmed, in `ink-faint` (gui.md §2).
+// lane's "mod") is drawn dimmed, in `ink-faint`.
 bool routeOn(const model::Session& session, const model::EnvTarget& target);
 bool fxModulationOn(const model::Session& session, model::Id fx);
 bool chainModulationOn(const model::Session& session, model::Id track);
@@ -109,7 +108,7 @@ std::optional<ui::ModulationView> modulationBand(const model::Session& session,
 // do not.
 bool stripModulatable(const model::Session& s, const model::Id& object, std::string_view param);
 
-// A modulated control (gui.md §2): the span the enabled routes on `target`
+// A modulated control: the span the enabled routes on `target`
 // can add, in the route's depth unit (dB on a fader, percent on a pan bar, a
 // fraction of the CLAP range, which is the travel, on a plug-in's slider),
 // and the route a drag on the control's bar edits, the first enabled one,

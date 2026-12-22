@@ -264,7 +264,7 @@ ChromeLayout ChromeLayout::defaults() {
     };
     // Transport actions live in the transport bar's own row; adding a track
     // and the mixer, racks, chord row and clip launcher toggles in the track
-    // panel's header (gui.md §4.3): none is duplicated here.
+    // panel's header: none is duplicated here.
     l.toolbar = {"history.undo", "history.redo", "ui.actions"};
     for (const Menu& m : l.menus)
         for (const std::string& id : m.items)

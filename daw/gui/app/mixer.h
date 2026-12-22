@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The mixer (docs/specs/gui.md §4.4), docked under the arrange view: strips
+// The mixer (docs/specs/gui-arrange.md#mixer), docked under the arrange view: strips
 // in track panel order with masters pinned last, each with its
 // type colour, its name (a double-click renames it), "fx" (the chain) and "+"
 // (the plugin browser) at its top right, a channel's rack slots (the racks
@@ -66,7 +66,7 @@ class Mixer {
     // Every loop pass. `now` is the pass's time, which the caller gives (the
     // app the clock's, a test its own); it steps the edge scroll.
     void sync(std::chrono::steady_clock::time_point now);
-    // Edge scroll (gui.md §4.4): true while a drag is held at an edge of the
+    // Edge scroll: true while a drag is held at an edge of the
     // strips that scroll, or a plug-in at an end of its strip's plug-in
     // list; autoScroll advances it by `seconds` and is true when the strips
     // or the list moved (sync calls it with the pass's time step).

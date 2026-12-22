@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A timeline item's take following the song (ADR-0098 amended, "following is
-// playback"; gui.md §4.7 and §4.14): what the inspector's Follow and Bake,
+// A timeline item's take following the song (ADR-0098, "following is
+// playback"; docs/specs/gui-editors.md#midi-editor): what the inspector's Follow and Bake,
 // the Item menu's Follow entries and Bake into notes, and the roll's take
 // row send. take.set takes a take's context as a lead sheet in bars of the
 // meter at its item, so the GUI prints the points as that text and the

@@ -60,7 +60,7 @@ void EnvLane::paint(ui::Canvas& c) {
     const float end = g.xOf(s_.itemLength);
     // Modulation (ADR-0096): the band the enabled routes can add around
     // the base, faint signal-cv under the curve, and the live value at
-    // the playhead, as on the timeline's lanes (gui.md §4.3).
+    // the playhead, as on the timeline's lanes.
     auto baseAt = [&](float x) {
         return l->modOnly ? l->fallback
                           : views::envValueAt(env, std::clamp(g.beatOf(x), 0.0, s_.itemLength),

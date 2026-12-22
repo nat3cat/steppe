@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The rack window's captures: the notes a module plays as a MIDI item, and the
-// takes that stay linked to it (docs/specs/rack-link-editor.md).
+// takes that stay linked to it (docs/specs/gui-editors.md#captures).
 #include <algorithm>
 #include <cmath>
 

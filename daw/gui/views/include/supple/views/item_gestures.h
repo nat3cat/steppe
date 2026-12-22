@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Editing in the arrange view's lanes (docs/specs/gui.md §4.3): what a press
+// Editing in the arrange view's lanes (docs/specs/gui-arrange.md#gestures): what a press
 // takes hold of, the selection of items and automation points, the clipboard,
 // the menus and files dropped on the lanes. The drags themselves are classes
 // of their own (src/drag_tool.h); each shows a ghost on the root's overlay and
@@ -72,7 +72,7 @@ class ItemGestures {
     std::function<void(std::optional<model::Id> track, double beat)> onNewMusic;
     std::function<void(model::Id item)> onOpenMidi;  // double-click on a MIDI item
     std::function<void(model::Id take)> onTakeFx;  // the item menu's Take FX… (the app's FX window)
-    // The Item menu's take entries for a MIDI take (ADR-0098 amended): Play as
+    // The Item menu's take entries for a MIDI take (ADR-0098): Play as
     // written and Follow the song's key or chords (take.set {follow}, the
     // app's takeFollowArgs), greyed with followRefusal's words when the take
     // cannot follow; and Bake into notes (take.bake) on the selected items
@@ -129,7 +129,7 @@ class ItemGestures {
     // The beat under a window x, snapped to the grid unless `free`, never
     // before the start.
     double snappedBeatAt(float x, bool free) const { return std::max(0.0, snap(beatAtX(x), free)); }
-    // A launcher clip dragged over the lanes (gui.md §4.15): where its copy
+    // A launcher clip dragged over the lanes: where its copy
     // would land, drawn by the ghost layer.
     struct ClipGhost {
         model::Id track;

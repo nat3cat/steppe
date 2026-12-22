@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // A hardware MIDI port's menu in the routing matrix: what it sends, and its
-// timing offset (docs/specs/gui.md §4.6).
+// timing offset (docs/specs/gui-arrange.md#routing-matrix).
 #include <cmath>
 #include <cstdio>
 

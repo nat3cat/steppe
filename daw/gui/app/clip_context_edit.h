@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Editing a launcher clip's own key and chords from the piano roll (ADR-0098
-// X3, gui.md §4.7). clip.set takes a clip's context as a lead sheet in clip
-// bars, so a point edit prints the clip's points again as that text and the
-// engine reads, checks and keeps them.
+// Editing a launcher clip's own key and chords from the piano roll (ADR-0098,
+// docs/specs/gui-editors.md#midi-editor). clip.set takes a clip's context as a lead sheet in clip
+// bars, so a point edit prints the clip's points again as that text and the engine reads, checks
+// and keeps them.
 #pragma once
 
 #include <optional>

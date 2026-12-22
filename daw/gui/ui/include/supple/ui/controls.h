@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Mixer controls shared by the track control panel and the mixer (gui.md
-// §4.2, §4.4): a dB fader, a pan control, a stereo meter with peak hold, and
-// a toggle (mute, solo, arm, monitor). Drags report a gesture: Begin, Move…,
-// End — callers commit each move with the same cmd::Origin::gesture so a drag
-// is one undo step. Values set from the model (setValue) never call back.
+// Mixer controls shared by the track control panel and the mixer
+// (docs/specs/gui-arrange.md#track-panel): a dB fader, a pan control, a stereo meter with peak
+// hold, and a toggle (mute, solo, arm, monitor). Drags report a gesture: Begin, Move…, End —
+// callers commit each move with the same cmd::Origin::gesture so a drag is one undo step. Values
+// set from the model (setValue) never call back.
 #pragma once
 
 #include <chrono>
@@ -22,7 +22,7 @@ namespace supple::ui {
 
 enum class Gesture { Begin, Move, End, Set };  // Set: one-shot (double-click reset, wheel, keys)
 
-// A modulated control (ADR-0096, gui.md §4.4): what its modulation routes
+// A modulated control (ADR-0096): what its modulation routes
 // can add to it and add now, in the control's own unit (dB on a fader, the
 // normalized 0..1 travel on a slider or knob, percent on a pan bar). Drawn
 // in signal-cv as the rack knob's ring is: the span faint, the live value

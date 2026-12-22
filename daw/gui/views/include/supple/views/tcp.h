@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The track control panel (gui.md §4.2): one row per visible strip, sharing
-// the arrange view's row geometry and vertical scroll. Each row carries the
-// strip's identity (name, type badge, parentage), its state (mute, solo, arm,
-// monitor for channels) and its controls (fader, pan, meter).
+// The track control panel (docs/specs/gui-arrange.md#track-panel): one row per visible strip,
+// sharing the arrange view's row geometry and vertical scroll. Each row carries the strip's
+// identity (name, type badge, parentage), its state (mute, solo, arm, monitor for channels) and its
+// controls (fader, pan, meter).
 //
 // Every change is a command through the injected `commit` callback (gui.md
 // §1); a drag passes one gesture string for the whole drag so the bus
@@ -76,7 +76,7 @@ struct TcpCallbacks {
     std::function<Result<json::Value>(const model::Id& from, const model::Id& to)> addSend;
     std::function<void(const Error&)> onError;
     std::function<void(const model::Id& track, const ui::Rect& anchor)> routing;
-    // The panel header's Mixer and Racks toggles (gui.md §4.3): show or hide
+    // The panel header's Mixer and Racks toggles: show or hide
     // the mixer and the racks window, and whether each is shown now (the
     // toggle is lit while it is; unset: never). The arrange view asks again
     // each pass (ArrangeView::refreshPanelToggles).
@@ -89,7 +89,7 @@ struct TcpCallbacks {
     std::function<void(const model::Id& track, float height)> resizeTrack;
     // The arrange lanes accept drops too, with the TCP's shared row geometry.
     std::function<ui::Rect()> lanesRect;
-    // A lane header's "mod" (gui.md §4.3): the target's modulation source,
+    // A lane header's "mod": the target's modulation source,
     // the app opening the rack on it (or a menu of the routes, anchored at
     // the cell's window rect, when there are several).
     std::function<void(const model::EnvTarget& target, const ui::Rect& anchor)> modulationSource;

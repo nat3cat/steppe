@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Inert modulation routes in the GUI (ADR-0096; gui.md §4.5): a route the
-// plan cannot apply, as modulation.list reports it (`inert`: "source" when
-// nothing is cabled into its Mod Out input, "envelope" when the envelope that
-// carries it is off or gone, "target", "latency", and "take" when the plan
-// plays no chain for its take FX's take, ADR-0096 M5), draws idle on the rings,
-// bars and lanes, and the parameter's menu names the reason in a greyed row.
+// Inert modulation routes in the GUI (ADR-0096; docs/specs/gui-arrange.md#modulation-in-the-views):
+// a route the plan cannot apply, as modulation.list reports it (`inert`: "source" when nothing is
+// cabled into its Mod Out input, "envelope" when the envelope that carries it is off or gone,
+// "target", "latency", and "take" when the plan plays no chain for its take FX's take, ADR-0096
+// M5), draws idle on the rings, bars and lanes, and the parameter's menu names the reason in a
+// greyed row.
 #pragma once
 
 #include <cstdint>

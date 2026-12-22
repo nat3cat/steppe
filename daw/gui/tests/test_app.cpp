@@ -184,7 +184,7 @@ TEST_CASE("app actions: keys, the actions list, prompts, key binding and menus")
     a.key("Return");
     CHECK(a.tracks("buss") == 2);
     // Toolbar buttons run their actions. Adding a track and the racks are
-    // the track panel header's (gui.md §4.3), not the toolbar's; the Track
+    // the track panel header's, not the toolbar's; the Track
     // and View menus keep them.
     CHECK(a.root->find("tool.history.redo"));
     CHECK_FALSE(a.root->find("tool.track.add:channel"));

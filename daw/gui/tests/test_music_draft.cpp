@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The music editor's draft rules without a window (gui.md §4.7a).
+// The music editor's draft rules without a window (docs/specs/gui-editors.md#music-code).
 #include <doctest/doctest.h>
 #include <memory>
 #include <string>

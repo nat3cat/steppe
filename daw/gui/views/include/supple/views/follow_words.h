@@ -15,7 +15,7 @@
 namespace supple::views {
 
 // What a command that laid clips on the timeline did with their keys, in a
-// few words for the status line (gui.md §4.15), read from the answer's
+// few words for the status line, read from the answer's
 // `followed` blocks. The notes are laid as written and sound as the place
 // says (ADR-0098, following is playback): "Riff follows: sounds in E minor,
 // by degree", "Stabs follows the chords: sounds in E minor", "Keys is laid as
@@ -30,13 +30,11 @@ std::optional<std::string> followNotice(const model::Session& session, const std
                                         const json::Value& args, const json::Value& answer);
 
 // What a context edit made in the GUI (key.set, key.remove, chord.set,
-// chord.remove) did to the items that follow, for the status line (gui.md
-// §4.15): the items whose notes now sound otherwise, found by comparing
-// model::soundingNotes before and after. "Riff follows the new chord at bar
-// 6", "Bass and Keys follow the new key at bar 9: G major", "3 items follow
-// the new chord at bar 6"; where a following note found no key to read,
-// "Riff sounds as written from bar 17: no key there". Nothing when no
-// following item sounds otherwise.
+// chord.remove) did to the items that follow, for the status line: the items whose notes now sound
+// otherwise, found by comparing model::soundingNotes before and after. "Riff follows the new chord
+// at bar 6", "Bass and Keys follow the new key at bar 9: G major", "3 items follow the new chord at
+// bar 6"; where a following note found no key to read, "Riff sounds as written from bar 17: no key
+// there". Nothing when no following item sounds otherwise.
 std::optional<std::string> contextFollowNotice(const model::Session& before,
                                                const model::Session& after,
                                                const std::string& command);
@@ -47,15 +45,15 @@ std::optional<std::string> contextFollowNotice(const model::Session& before,
 // item's heard notes and passes before the bake.
 std::string bakeNotice(const std::string& name, std::size_t notes, int passes, bool unrolled);
 
-// The mark before a following clip's key (gui.md §4.15): the one place it
+// The mark before a following clip's key: the one place it
 // is spelled. An arrow: "~" is the modulation mark.
 inline constexpr std::string_view kFollowMark = "\u2192";
 
-// A clip's key at its start, short, for its launcher cell (gui.md §4.15):
+// A clip's key at its start, short, for its launcher cell:
 // "Dm", "G", "D dor", "A hm"; with kFollowMark before it when the clip
 // follows the key or the chords. "" when the clip has no readable key.
 std::string clipKeyMark(const model::Clip& clip);
-// A following take's mark for its item's name bar (gui.md §4.3): kFollowMark
+// A following take's mark for its item's name bar: kFollowMark
 // and the take's own key where its content starts, short, as a cell's ("→D");
 // the arrow alone when that key is unreadable. "" for a take that does not
 // follow.

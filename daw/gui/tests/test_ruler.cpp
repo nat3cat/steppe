@@ -964,7 +964,7 @@ TEST_CASE("ruler: an edge dragged onto the other removes a range; the menu delet
 }
 
 TEST_CASE("ruler: the key that holds at the view's left edge names itself there") {
-    // gui.md §4.3: a key change scrolled out of view, its key still holding.
+    // A key change scrolled out of view, its key still holding.
     RulerFixture f;
     f.exec("key.set", json::parse(R"({"at": 0, "tonic": "F", "scale": "major"})").value());
     f.exec("key.set", json::parse(R"({"at": 16, "tonic": "A", "scale": "minor"})").value());
@@ -991,7 +991,7 @@ TEST_CASE("ruler: the key that holds at the view's left edge names itself there"
 }
 
 TEST_CASE("ruler: the last chord holds to the project's end and keeps its name in view") {
-    // gui.md §4.3: as the engine holds it, drawn as the other chords.
+    // As the engine holds it, drawn as the other chords.
     RulerFixture f;
     f.exec("track.add", json::parse(R"({"type":"channel","name":"Keys"})").value());
     f.exec("chord.set", json::parse(R"({"at": 0, "symbol": "C"})").value());

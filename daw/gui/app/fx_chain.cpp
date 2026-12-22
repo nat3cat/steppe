@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The FX window's chain page: the racks that feed the track, its input chain
-// and its chain, an effect a row (gui.md §4.5).
+// and its chain, an effect a row (docs/specs/gui-editors.md#fx-window).
 #include <supple/engine/music.h>
 
 #include <algorithm>

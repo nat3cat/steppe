@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The clip launcher pane (gui.md §4.15; ADR-0097), driven through the same
-// pointer paths as the app.
+// The clip launcher pane (docs/specs/gui-arrange.md#clip-launcher; ADR-0097), driven through the
+// same pointer paths as the app.
 #include <SDL3/SDL_keycode.h>
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
@@ -1948,7 +1948,7 @@ TEST_CASE("launcher: a take whose commit was undone is declined: a click arms ov
 }
 
 TEST_CASE("launcher: Capture turned off while playing ends on the next bar, then commits") {
-    // gui.md §4.15: off while playing ends the capture on the project's launch
+    // Off while playing ends the capture on the project's launch
     // quantize boundary, as a launch made then would land; the commit follows
     // once the engine has heard it, and nothing is armed after it.
     LauncherFixture f;
@@ -2104,7 +2104,7 @@ TEST_CASE("launcher: an agent's quantized capture end dashes the cell; a click e
 }
 
 TEST_CASE("launcher: a Capture commit says which clips it copied under another key") {
-    // gui.md §4.15: the commit's mismatches in the status line, as a lay's.
+    // The commit's mismatches in the status line, as a lay's.
     LauncherFixture f;
     f.song();
     f.exec("key.set", R"({"at": 0, "tonic": "C", "scale": "minor"})");
@@ -3170,7 +3170,7 @@ TEST_CASE("launcher: the clip clipboard holds only for the project it was filled
 }
 
 TEST_CASE("launcher: a cell shows its clip's key, with a mark when the clip follows") {
-    // gui.md §4.15: under the preview, kFollowMark before the key for Follow.
+    // Under the preview, kFollowMark before the key for Follow.
     LauncherFixture f;
     f.song();
     // Root (Bass, Verse) in D minor, following the key; a Keys clip in G
@@ -3202,7 +3202,7 @@ TEST_CASE("launcher: a cell shows its clip's key, with a mark when the clip foll
 }
 
 TEST_CASE("launcher: laying clips on the timeline says in the status line what their keys did") {
-    // gui.md §4.15: the answers' followed blocks, in a few words, no dialog.
+    // The answers' followed blocks, in a few words, no dialog.
     LauncherFixture f;
     f.song();
     views::LauncherPane& pane = f.view->launcherPane();
@@ -3429,7 +3429,7 @@ TEST_CASE("launcher: a fader drag asks for the refusals once a frame while shown
 
 TEST_CASE(
     "launcher: a copy or a move that would loop a clip's modulation says so in the GUI's words") {
-    // gui.md §2, "Modulation words" (ADR-0096): onto the track a follower
+    // Onto the track a follower
     // modulating the clip's take FX hears, a copy goes ahead without the route
     // (modulation.not_copied, a note) and a move is refused
     // (modulation.cycle), each in the GUI's words through runLauncher.

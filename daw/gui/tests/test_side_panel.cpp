@@ -398,7 +398,7 @@ TEST_CASE("inspector: it says what is selected, and follows the selection and th
 }
 
 TEST_CASE("inspector: a MIDI take's Follow and Bake") {
-    // gui.md §4.14 (ADR-0098 amended, X4e): take.set {follow}, and take.bake.
+    // gui.md §4.14 (ADR-0098): take.set {follow}, and take.bake.
     Fixture f;
     if (!f.ok) return;
     const std::string keys = f.exec("track.add", R"({"name":"Keys"})")["track"].asString();
@@ -456,7 +456,7 @@ TEST_CASE("inspector: a MIDI take's Follow and Bake") {
 }
 
 TEST_CASE("inspector: one item's Timebase, and Written in while its take has a context") {
-    // gui.md §4.14 (ADR-0098 amended, X4e): the take's own key, read-only.
+    // gui.md §4.14 (ADR-0098): the take's own key, read-only.
     Fixture f;
     if (!f.ok) return;
     const std::string keys = f.exec("track.add", R"({"name":"Keys"})")["track"].asString();

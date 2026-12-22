@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The mixer's strips: made from the session, and kept on it (gui.md §4.4).
+// The mixer's strips: made from the session, and kept on it (docs/specs/gui-arrange.md#mixer).
 #include <algorithm>
 #include <map>
 #include <memory>
