@@ -338,9 +338,7 @@ if (SUPPLE_BUILD_PLUGIN)
     if (SUPPLE_BUILD_VST3)
         list(APPEND formats VST3)
     endif()
-    # An AU component is one plugin, its codes fixed in its bundle: a
-    # run-time product, whose plugins are found when it runs, has none.
-    if (APPLE AND NOT PRODUCT_RUNTIME)
+    if (APPLE)
         list(APPEND formats AUV2)
     endif()
     set(SUPPLE_ASSETS ${CMAKE_BINARY_DIR}/plugins)
