@@ -2551,17 +2551,17 @@ the callback stores the smallest serial it may still read (`auditionKeep_`:
 the request it took, the voice playing, the one fading) and `service()`
 frees requests below it. `auditionState()` (any thread) gives the playing
 voice's serial (0: none), its frame and the serial last taken; the end of a
-voice notifies the main thread. `EngineApp::playAudition` reads the file's
+voice notifies the main thread. `AuditionPlayer::play` reads the file's
 start with `audio::readAudioHead` (two channels), up to
 `AppOptions::auditionMaxFrames` (28,800,000) counted at the higher of the
 file's and the device's rates, so neither the decoded file nor the voice is
 longer (about 230 MB of stereo float; ten minutes at 48 kHz, 2.5 at 192 kHz;
 `truncated` when the file is longer), and resamples it to the device's rate on its own worker
-(`AuditionLoader`: one replaceable request, cancelled by a newer one or
-`stopAudition`, its result taken in `tick()`), then publishes the voice; a
-device restart before then drops it. `auditionStatus()` is what the GUI
+(`LatestJob`: one replaceable request, cancelled by a newer one or
+`stop()`, its result taken in `tick()`), then publishes the voice; a
+device restart before then drops it. `AuditionPlayer::status()` is what the GUI
 reads each frame (`playing` from `audition.play` until the end, `decoding`
-before the first sound). `stopAudition` runs when the engine halts and when a
+before the first sound). `stop()` runs when the engine halts and when a
 project is replaced.
 
 Audio made in memory plays the same way without a file.
@@ -2569,10 +2569,10 @@ Audio made in memory plays the same way without a file.
 thread, no engine needed) takes `AudioData` to a `PreparedAudition`: the voice
 (first two channels, the same cap and resampler), the rate it was made for and
 its `AuditionInfo`. It refuses unusable rates, no channels and channels of
-unequal length (`audition.audio`). `EngineApp::playPreparedAudition(prepared,
+unequal length (`audition.audio`). `AuditionPlayer::play(prepared,
 label)` (main thread) replaces what plays, a file still decoding included, and
 publishes the voice at once (never `decoding`); `label` stands as `path` in
-the info and in `auditionStatus()`. It is refused with `engine.stopped`, or
+the info and in `AuditionPlayer::status()`. It is refused with `engine.stopped`, or
 with `audition.rate` when the device no longer runs at the prepared rate; a
 refusal leaves what plays alone. `audition.stop`, the voice's end, the engine
 halting and a project replaced end it as they do a file.
@@ -2589,7 +2589,7 @@ the callback plays its first frame right after its last, at any frame of a
 cycle and as often as a cycle needs, until one of the others above ends it.
 Nothing is crossfaded at the wrap, and the 5 ms fade of a stop or a
 replacement wraps too. A replacement starts at its first frame.
-`auditionStatus()` gives `position` and `seconds` within one pass; the main
+`AuditionPlayer::status()` gives `position` and `seconds` within one pass; the main
 thread is not notified of a wrap. A pass is the voice's whole frames at the
 device's rate, so audio at another rate loops within half a device frame of
 its own length, and the resampler, which takes silence beyond both ends, can
@@ -6132,7 +6132,7 @@ prevent a selected stem from rendering.
 `sourcePreparationKey` contains source identities, sample rate, active-take selection,
 item durations and source-affecting take fields. Transient overlays, gain/pan, mute
 and FX do not change it. Unhashed files also include size and modification time.
-EngineApp source changes run on one background `SourcePreparation` worker with one
+EngineApp source changes run on one background `PlanMedia` worker with one
 replaceable pending request and one completion. Requests cancel obsolete work at
 DSP chunk boundaries. The worker owns a private cache; it never mutates the live
 cache. Completion wakes the existing portable model-thread relay. Recheck the latest

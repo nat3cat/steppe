@@ -2045,7 +2045,7 @@ TEST_CASE("render numeric fields reject non-finite values and overflowing intege
                                               {"render.bit_depth", "Bit depth: ", "17"}}) {
         f.render->setField(field, value);
         f.render->addToQueue();
-        CHECK(f.app->renderQueue().empty());
+        CHECK(f.app->renders().queue().empty());
         CHECK(f.render->refusal().starts_with(label));
         f.render->refreshPreview();
         CHECK(f.render->refusal().starts_with(label));
@@ -2100,7 +2100,7 @@ TEST_CASE("render Start and End are bars and beats as the ruler writes them, typ
     f.render->setField("render.start", "three");
     CHECK(f.render->settings().find("start_beat")->asDouble() == doctest::Approx(9.5));
     f.render->addToQueue();
-    CHECK(f.app->renderQueue().empty());
+    CHECK(f.app->renders().queue().empty());
     CHECK(f.render->refusal().starts_with("Start: "));
 }
 
@@ -4156,7 +4156,7 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
                                {.anticipative = false}));
     // The file is read off this thread: waited for by its state, not the clock.
     auto read = [&] {
-        while (f.app->auditionStatus().decoding) {
+        while (f.app->audition().status().decoding) {
             f.app->tick();
             std::this_thread::yield();
         }
@@ -4173,14 +4173,14 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     CHECK(browser.auditioned() == kick);
     CHECK(text(play) == "Stop");
     CHECK(text(status) == "Reading kick.wav…");
-    CHECK(f.app->auditionStatus().playing);
-    CHECK(std::filesystem::path(f.app->auditionStatus().path) == kick);
+    CHECK(f.app->audition().status().playing);
+    CHECK(std::filesystem::path(f.app->audition().status().path) == kick);
     read();
     CHECK(text(status) == "Playing kick.wav");
     CHECK(text(play) == "Stop");
     f.snapshot("side-browser-files-playing.png");
     // The file's end gives the button back: 50 ms is ten cycles of 256 at 48 kHz.
-    for (int cycle = 0; f.app->auditionStatus().playing; ++cycle) {
+    for (int cycle = 0; f.app->audition().status().playing; ++cycle) {
         REQUIRE(cycle < 64);
         backend.run(1);
         f.app->tick();
@@ -4196,30 +4196,30 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     // A second press stops it.
     press(play);
     read();
-    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.app->audition().status().playing);
     press(play);
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     CHECK(text(play) == "Play");
     CHECK(text(status) == "");
 
     // Another row chosen stops it; the row it was played from does not.
     press(play);
     choose(files, 1);
-    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.app->audition().status().playing);
     CHECK(text(play) == "Stop");
     choose(files, 2);
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     CHECK(text(play) == "Play");
     CHECK(button->enabled);  // the row now chosen can be played
     // A MIDI row chosen stops it too, and is not offered: a press there
     // reaches no command, with the engine running as without it.
     press(play);
     choose(files, 3);
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     CHECK(text(play) == "Play");
     CHECK_FALSE(button->enabled);
     CHECK_FALSE(f.root->click(play));
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     CHECK(browser.auditioned().empty());
     CHECK(text(status) == "");
     choose(files, 2);
@@ -4228,7 +4228,7 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     press(play);
     CHECK(browser.auditioned() == snare);
     press("side.browser.files.add");
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     REQUIRE(added.size() == 1);
     CHECK(added[0] == snare);
     CHECK(text(status) == "Added snare.wav");
@@ -4238,7 +4238,7 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     browser.focusSearch();
     f.root->text("kick");
     f.root->frame(false);
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     CHECK(text(play) == "Play");
     // The same file found by the search goes on playing.
     press(play);
@@ -4247,24 +4247,24 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     f.root->key(SDLK_BACKSPACE, 0);
     f.root->frame(false);
     CHECK(browser.page("files").rowCount() == 1);  // "kic" still finds it
-    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.app->audition().status().playing);
     for (int i = 0; i < 3; ++i) f.root->key(SDLK_BACKSPACE, 0);  // no search: no row chosen
     f.root->frame(false);
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     CHECK_FALSE(button->enabled);
 
     // Another kind shown stops it, and so does the Browser going out of view.
     choose(files, 1);
     press(play);
     browser.show("media");
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     CHECK(text(play) == "Play");
     browser.show("files");
     f.root->frame(false);
     choose(files, 1);
     press(play);
     side.hide();
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     CHECK(browser.auditioned().empty());
     side.show("browser");
     f.root->frame(false);
@@ -4281,8 +4281,8 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     CHECK(browser.auditioned().empty());
     choose(files, 2);
     choose(files, 1);
-    CHECK(f.app->auditionStatus().playing);
-    CHECK(std::filesystem::path(f.app->auditionStatus().path) == snare);
+    CHECK(f.app->audition().status().playing);
+    CHECK(std::filesystem::path(f.app->audition().status().path) == snare);
     (void)f.call("audition.stop", json::Value::object());
     // The same when a row is chosen before the loop's next pass: the page
     // gives up its own, and does not stop the other.
@@ -4291,8 +4291,8 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     (void)f.call("audition.play", other);
     choose(files, 2);
     CHECK(text(play) == "Play");
-    CHECK(f.app->auditionStatus().playing);
-    CHECK(std::filesystem::path(f.app->auditionStatus().path) == snare);
+    CHECK(f.app->audition().status().playing);
+    CHECK(std::filesystem::path(f.app->audition().status().path) == snare);
     (void)f.call("audition.stop", json::Value::object());
     choose(files, 1);
 
@@ -4344,10 +4344,10 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     REQUIRE(browser.page("media").rowCount() == 3);
     CHECK(browser.page("media").row(2).name == "snare.wav");
     CHECK(text(mediaPlay) == "Stop");
-    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.app->audition().status().playing);
     // Another project opened ends it in the engine; the button follows.
     (void)f.call("project.new", json::Value::object());
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     pass();
     CHECK(text(mediaPlay) == "Play");
     CHECK(browser.auditioned().empty());
@@ -4759,12 +4759,12 @@ TEST_CASE("the render dialog: FLAC, a second file, and the render queue") {
     CHECK(f.render->preview().find("q-01.flac") != std::string::npos);  // the extension follows
     // Queue it, change the pattern, queue again: two pinned renders.
     f.click("render.queue.add");
-    CHECK(f.app->renderQueue().size() == 1);
+    CHECK(f.app->renders().queue().size() == 1);
     CHECK(f.uiRoot().find("render.queue")->valueText() == "Queue (1)");
     f.render->setField("render.pattern", "r-{counter:02}");
     press("render.tab.remove.1");
     f.click("render.queue.add");
-    REQUIRE(f.app->renderQueue().size() == 2);
+    REQUIRE(f.app->renders().queue().size() == 2);
     // The queue panel lists both; Render all runs them as one job.
     f.click("render.queue");
     f.frame();
@@ -4779,7 +4779,7 @@ TEST_CASE("the render dialog: FLAC, a second file, and the render queue") {
     CHECK(f.render->resultFiles()[1].ends_with("r-01.flac"));
     CHECK(std::filesystem::exists(f.app->rendersDir() / "q-01.wav"));  // its second file
     CHECK_FALSE(std::filesystem::exists(f.app->rendersDir() / "r-01.wav"));
-    CHECK(f.app->renderQueue().empty());
+    CHECK(f.app->renders().queue().empty());
     f.render->tick();
     CHECK(f.uiRoot().find("render.queue")->valueText() == "Queue");
 }
@@ -5537,17 +5537,17 @@ TEST_CASE("render sheets: remove a single queued render and leave its neighbour 
     REQUIRE(f.click("render.queue.add"));
     f.render->setField("render.pattern", "second");
     REQUIRE(f.click("render.queue.add"));
-    REQUIRE(f.app->renderQueue().size() == 2);
-    auto first = f.app->renderQueue()[0].id;
-    auto second = f.app->renderQueue()[1].id;
+    REQUIRE(f.app->renders().queue().size() == 2);
+    auto first = f.app->renders().queue()[0].id;
+    auto second = f.app->renders().queue()[1].id;
     REQUIRE(f.click("render.queue"));
     REQUIRE(f.click("render.queue." + first + ".remove"));
-    REQUIRE(f.app->renderQueue().size() == 1);
-    CHECK(f.app->renderQueue()[0].id == second);
+    REQUIRE(f.app->renders().queue().size() == 1);
+    CHECK(f.app->renders().queue()[0].id == second);
     CHECK(f.uiRoot().find("render.queue.list")->valueText().find("second.wav") !=
           std::string::npos);
     REQUIRE(f.click("render.queue.clear"));
-    CHECK(f.app->renderQueue().empty());
+    CHECK(f.app->renders().queue().empty());
     CHECK_FALSE(f.uiRoot().find("render.queue.panel"));
 }
 

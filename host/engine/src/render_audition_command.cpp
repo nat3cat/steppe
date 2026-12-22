@@ -359,7 +359,7 @@ Result<json::Value> renderAudition(const AuditionArgs& a, Context& ctx) {
     EngineApp& app = engine::app(ctx);
     SUPPLE_TRY(checkAuditionArgs(a));
     // Named by its own render id, under renders/auditions.
-    const std::string id = app.reserveRenderId(), name = "auditions/" + id;
+    const std::string id = app.renders().reserve(), name = "auditions/" + id;
     std::vector<std::string> missing;
     auto b = renderAuditionSide(app, a, a.branch, a.version, true, name, missing);
     if (!b) return std::move(b).error();
@@ -376,7 +376,7 @@ Result<json::Value> renderAudition(const AuditionArgs& a, Context& ctx) {
         before ? stitch(before->side.audio, gap, b->audio) : audio::AudioData{};
     const audio::AudioData& heard = before ? stitched : b->audio;
     SUPPLE_TRY(writeAudition(heard, b->file));
-    app.publishRender(id, b->file.path);
+    app.renders().publish(id, b->file.path);
 
     auto result =
         json::Value::object({{"render", id},

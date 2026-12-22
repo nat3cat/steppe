@@ -505,7 +505,7 @@ Result<Request> request(EngineApp& host, const ScoreSpec& a, Operation op) {
                          "start the audio engine or omit play to render a file");
         work.deviceRate = host.engine()->config().sampleRate;
         work.auditionFrames = host.options().auditionMaxFrames;
-        work.auditionTicket = host.reserveAudition();
+        work.auditionTicket = host.audition().reserve();
     }
     return work;
 }

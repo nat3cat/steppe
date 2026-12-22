@@ -265,7 +265,7 @@ Result<Work> prepare(EngineApp& app, const Args& a) {
                          "start the audio engine or omit play to render a file");
         w.deviceRate = app.engine()->config().sampleRate;
         w.auditionFrames = app.options().auditionMaxFrames;
-        w.ticket = app.reserveAudition();
+        w.ticket = app.audition().reserve();
     } else
         w.previews = app.rendersDir() / "auditions";
     return w;
@@ -317,10 +317,10 @@ Result<Value> deliver(EngineApp& app, const Work& w, ResultAudio&& result) {
             w.target.branch != app.versions().branch() || w.snapshot.version != app.view().version)
             return Error("midi.stale", "the song changed during the audition", "/item",
                          "read the notes again before listening");
-        if (!app.auditionCurrent(w.ticket))
+        if (!app.audition().current(w.ticket))
             return Error("midi.superseded", "a later audition or Stop took this preview's place",
                          "/play", "play the notes again when ready");
-        auto info = app.playPreparedAudition(*result.playback, "midi:" + std::to_string(w.ticket));
+        auto info = app.audition().play(*result.playback, "midi:" + std::to_string(w.ticket));
         if (!info) return info.error();
         result.report["audition"] = info->path;
         result.report["truncated"] = info->truncated;

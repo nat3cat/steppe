@@ -666,7 +666,7 @@ void RenderDialog::addToQueue() {
 
 void RenderDialog::refreshQueueButton() {
     if (!queueButton_) return;
-    const std::size_t n = app_.renderQueue().size();
+    const std::size_t n = app_.renders().queue().size();
     queueButton_->setText(n ? "Queue (" + std::to_string(n) + ")" : "Queue");
 }
 
@@ -696,7 +696,7 @@ void RenderDialog::openQueue() {
         .emplace<ui::Button>("render.queue.close", "Close", [this] { root_.closePopup(); })
         .symbol(ui::Icon::Close);
     auto& list = panel->body().emplace<QueueList>();
-    const auto& queue = app_.renderQueue();
+    const auto& queue = app_.renders().queue();
     if (queue.empty()) {
         list.emplace<ui::Section>("render.queue.empty", "No renders queued", ui::Icon::Export);
         list.emplace<ui::TextBlock>(

@@ -647,7 +647,7 @@ TEST_CASE("midi preview: only the current audition can start after rendering") {
             r.run("midi.preview", R"({"item":"it_1","notes":[0],"play":true,"job":true})")["job"]
                 .asString();
         hold.finish();
-        CHECK_FALSE(r.app->auditionStatus().playing);
+        CHECK_FALSE(r.app->audition().status().playing);
         if (change == "stop") r.run("audition.stop");
         if (change == "another preview")
             r.run("music.preview", R"lua({"source":"emit(sine(400),0,0.5)","play":true})lua");
@@ -660,7 +660,7 @@ TEST_CASE("midi preview: only the current audition can start after rendering") {
         r.bus->flushJobEvents();
         auto state = requireValue(r.bus->jobs().status(job));
         INFO(json::writeCompact(state));
-        const auto status = r.app->auditionStatus();
+        const auto status = r.app->audition().status();
         if (change == "unchanged") {
             REQUIRE(state["status"] == "done");
             CHECK(state["result"]["audition"] == status.path);
@@ -669,7 +669,7 @@ TEST_CASE("midi preview: only the current audition can start after rendering") {
             CHECK(r.app->head().version == version);
             backend.run(6);
             r.app->tick();
-            CHECK(r.app->auditionStatus().position > 0);
+            CHECK(r.app->audition().status().position > 0);
             CHECK(peakOf(backend.capture().channels) > .01);
         } else if (change == "cancel" || change == "project") {
             CHECK(state["status"] == "cancelled");

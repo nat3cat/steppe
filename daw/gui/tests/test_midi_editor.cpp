@@ -6695,8 +6695,8 @@ struct Hearing : WordFixture {
         }
         hearingBeforeSync.clear();
         CHECK_FALSE(dispatcher->jobs().status(job));
-        REQUIRE(app->auditionStatus().playing);
-        CHECK(app->auditionStatus().path.starts_with("midi:"));
+        REQUIRE(app->audition().status().playing);
+        CHECK(app->audition().status().path.starts_with("midi:"));
     }
     std::vector<float> sample() {
         settleTrial();
@@ -6756,13 +6756,13 @@ TEST_CASE("word popup: hear A and B, keep a hand turn, apply and hear it as the 
     CHECK(f.app->head().version == version);
     CHECK(f.notes() == notes);
     CHECK(f.press("midi.words.apply"));
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     CHECK(f.editor->state().selected == std::set<std::size_t>{0});
     f.openWords({0});
     REQUIRE(f.press("midi.words.current"));
     CHECK(error(f.sample(), kept) <= tolerance);
     CHECK(f.press("midi.words.stop"));
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     f.root->key(SDLK_ESCAPE);
     f.frame();
     f.exec("history.undo", "{}");
@@ -6831,13 +6831,13 @@ TEST_CASE("word popup: rapid stepping, Stop, Escape and a newer audition own the
     CHECK(f.root->find("midi.words.message")->valueText().find("oo") != std::string::npos);
     f.snapshot("midi-words-pair.png");
     f.exec("music.preview", R"lua({"source":"emit(sine(330),0,1)","play":true})lua");
-    const auto other = f.app->auditionStatus().path;
+    const auto other = f.app->audition().status().path;
     REQUIRE(other.starts_with("music:"));
     f.root->key(SDLK_ESCAPE);
     f.frame();
     CHECK_FALSE(f.root->find("midi.words"));
-    CHECK(f.app->auditionStatus().path == other);
-    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.app->audition().status().path == other);
+    CHECK(f.app->audition().status().playing);
     f.exec("audition.stop", "{}");
     f.openWords({0});
     f.list().select(0, true);
@@ -6846,16 +6846,16 @@ TEST_CASE("word popup: rapid stepping, Stop, Escape and a newer audition own the
     f.root->key(SDLK_ESCAPE);
     CHECK_FALSE(f.dispatcher->jobs().status(trial));
     f.frame();
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     f.openWords({0});
     f.list().select(0, true);
     const auto posted = f.editor->hearingJob();
     REQUIRE_FALSE(posted.empty());
     f.exec("job.wait", json::writeCompact(json::Value::object({{"job", posted}})));
-    REQUIRE(f.app->auditionStatus().playing);
+    REQUIRE(f.app->audition().status().playing);
     // It finished between UI passes. The popup can still stop its own sound.
     f.editor->close();
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     CHECK_FALSE(f.dispatcher->jobs().status(posted));
     CHECK_FALSE(f.root->find("midi.words"));
     CHECK(f.app->head().version == before);
@@ -6919,7 +6919,7 @@ TEST_CASE("word popup: the keyboard stays inside while reading the comparison") 
     f.press("midi.words.explain");
     f.root->key(SDLK_SPACE);
     f.frame();
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     f.press("midi.words.changes");
     f.root->key(SDLK_DOWN);
     f.settleTrial();
@@ -6929,7 +6929,7 @@ TEST_CASE("word popup: the keyboard stays inside while reading the comparison") 
     f.settleTrial();
     f.root->key(SDLK_ESCAPE);
     f.frame();
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
 }
 
 TEST_CASE("word popup: an older knob with the same key is not an unchanged proposal") {
@@ -7296,7 +7296,7 @@ TEST_CASE("hear selection: the roll, its key and the word popup play the same no
     const auto one = f.sample();
     CHECK(*std::max_element(one.begin(), one.end()) > .01f);
     f.root->key(SDLK_A);
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     using T = ui::PointerEvent::Type;
     f.root->pointer({T::Down, p, 3});
     f.root->pointer({T::Up, p, 3});
@@ -7304,11 +7304,11 @@ TEST_CASE("hear selection: the roll, its key and the word popup play the same no
     f.runRow("midi.menu", "Hear selection");
     CHECK(f.sample() == one);
     f.openWords({0});
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     f.root->key(SDLK_A);
     CHECK(f.sample() == one);
     REQUIRE(f.press("midi.words.close"));
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     CHECK(f.app->head().version == before);
 }
 
@@ -7345,7 +7345,7 @@ play(v,0,69,1)
         const auto samples = f.sample();
         CHECK(button->valueText() == "Stop");
         REQUIRE(f.press("midi.pressure.hear"));
-        CHECK_FALSE(f.app->auditionStatus().playing);
+        CHECK_FALSE(f.app->audition().status().playing);
         return samples;
     };
     const auto before = f.steps();
@@ -7379,14 +7379,14 @@ TEST_CASE("hear selection: stale jobs, closing the roll and a later audition") {
     s.selected = {1};
     f.frame();
     CHECK_FALSE(f.dispatcher->jobs().status(job));
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     f.actions->invoke("ui.midi.hear");
     job = f.editor->hearingJob();
     REQUIRE_FALSE(job.empty());
     f.exec("job.wait", json::writeCompact(json::Value::object({{"job", job}})));
-    REQUIRE(f.app->auditionStatus().playing);
+    REQUIRE(f.app->audition().status().playing);
     f.editor->close();
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     CHECK_FALSE(f.dispatcher->jobs().status(job));
     REQUIRE(f.editor->open(f.item));
     f.frame();
@@ -7394,11 +7394,11 @@ TEST_CASE("hear selection: stale jobs, closing the roll and a later audition") {
     f.actions->invoke("ui.midi.hear");
     f.settleTrial();
     f.exec("music.preview", R"lua({"source":"emit(sine(330),0,1)","play":true})lua");
-    const auto path = f.app->auditionStatus().path;
+    const auto path = f.app->audition().status().path;
     REQUIRE(path.starts_with("music:"));
     f.editor->close();
-    CHECK(f.app->auditionStatus().playing);
-    CHECK(f.app->auditionStatus().path == path);
+    CHECK(f.app->audition().status().playing);
+    CHECK(f.app->audition().status().path == path);
 }
 
 namespace {
@@ -7432,18 +7432,18 @@ play(v,0,69,5)
     const auto before = f.steps();
     f.drag(listenAt(f, 4.04), listenAt(f, 1.96));
     auto first = f.sample();
-    CHECK(f.app->auditionStatus().seconds == doctest::Approx(1.));
+    CHECK(f.app->audition().status().seconds == doctest::Approx(1.));
     CHECK(f.steps() == before);
     CHECK(s.selected == std::set<std::size_t>{0});
     f.root->key(SDLK_A);
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     const auto lane = f.root->find("midi.pressure")->bounds();
     const auto high = [&](double beat) { return ui::Point{f.at(beat, 69).x, lane.y + 24}; };
     f.drag(high(.3), high(1.5));
     CHECK(f.steps() == before + 1);
     REQUIRE(f.press("midi.pressure.hear"));
     const auto next = f.sample();
-    CHECK(f.app->auditionStatus().seconds == doctest::Approx(1.));
+    CHECK(f.app->audition().status().seconds == doctest::Approx(1.));
     CHECK(*std::max_element(next.begin(), next.end()) >
           5.f * *std::max_element(first.begin(), first.end()));
     f.snapshot("midi-hear-passage.png");
@@ -7452,12 +7452,12 @@ play(v,0,69,5)
     f.frame();
     f.root->key(SDLK_A);
     CHECK(f.sample() == first);
-    CHECK(f.app->auditionStatus().seconds == doctest::Approx(1.));
+    CHECK(f.app->audition().status().seconds == doctest::Approx(1.));
     f.click(listenAt(f, 2.5));
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     f.root->key(SDLK_A);
     f.settleTrial();
-    CHECK(f.app->auditionStatus().seconds > 2.5);
+    CHECK(f.app->audition().status().seconds > 2.5);
     CHECK(f.steps() == before);
 }
 TEST_CASE("hear selection: a ruler gesture belongs to its song, selection and pass") {
@@ -7472,7 +7472,7 @@ TEST_CASE("hear selection: a ruler gesture belongs to its song, selection and pa
     const auto start = listenAt(f, .1), end = listenAt(f, .4);
     f.drag(start, end);
     f.settleTrial();
-    CHECK(f.app->auditionStatus().seconds == doctest::Approx(.15));
+    CHECK(f.app->audition().status().seconds == doctest::Approx(.15));
     f.root->key(SDLK_A);
     f.pointer(T::Down, listenAt(f, .2));
     f.pointer(T::Move, listenAt(f, .7));
@@ -7485,15 +7485,15 @@ TEST_CASE("hear selection: a ruler gesture belongs to its song, selection and pa
     }
     f.pointer(T::Up, listenAt(f, .7));
     CHECK(f.editor->hearingJob().empty());
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     if (s.selected.empty()) return;
     f.root->focus(f.editor->roll());
     f.root->key(SDLK_A);
     f.settleTrial();
     if (s.selected.size() == 2)
-        CHECK(f.app->auditionStatus().seconds == doctest::Approx(.15));
+        CHECK(f.app->audition().status().seconds == doctest::Approx(.15));
     else
-        CHECK(f.app->auditionStatus().seconds > .6);
+        CHECK(f.app->audition().status().seconds > .6);
 }
 
 TEST_CASE("hear selection: ruler uses the drawn beats for a slipped loop and a launcher clip") {
@@ -7529,13 +7529,13 @@ TEST_CASE("hear selection: ruler uses the drawn beats for a slipped loop and a l
     const auto v = f.app->head().version;
     f.drag(listenAt(f, n + .05), listenAt(f, n + .20), ui::kAlt);
     f.settleTrial();
-    CHECK(f.app->auditionStatus().seconds == doctest::Approx(.075).epsilon(.001));
+    CHECK(f.app->audition().status().seconds == doctest::Approx(.075).epsilon(.001));
     REQUIRE(f.press("midi.bars.hear"));
     CHECK_FALSE(s.passage);
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     f.frame();
     REQUIRE(f.press("midi.bars.hear"));
     f.settleTrial();
-    CHECK(f.app->auditionStatus().seconds > .15);
+    CHECK(f.app->audition().status().seconds > .15);
     CHECK(f.app->head().version == v);
 }

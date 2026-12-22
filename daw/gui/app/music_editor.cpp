@@ -194,8 +194,8 @@ MusicEditor::MusicEditor(FloatingPanel& panel, AppActions& actions, cmd::Dispatc
       scores_(std::make_unique<MusicScores>(*this)),
       transfer_(std::make_unique<MusicTransfer>(*this)),
       jobs_(bus.jobs(), execute(bus), [this] { return revision_; },
-            {[&app] { return app.reserveAudition(); },
-             [&app](std::uint64_t ticket) { return app.auditionCurrent(ticket); }}),
+            {[&app] { return app.audition().reserve(); },
+             [&app](std::uint64_t ticket) { return app.audition().current(ticket); }}),
       trace_(bus.jobs(), execute(bus)) {
     actions.addUi("ui.music.new", "Item: new music code", [this, &actions] {
         const auto [position, length] = range ? range() : std::pair{0., 4.};
@@ -1593,7 +1593,7 @@ void MusicEditor::cancel() {
 
 void MusicEditor::stop() {
     if (!publishing()) cancel();
-    if (!playing_.empty() && app_.auditionStatus().path == playing_)
+    if (!playing_.empty() && app_.audition().status().path == playing_)
         (void)bus_.execute({"audition.stop", Value::object(), kOrigin});
     playing_.clear();
     animation_.reset();
@@ -2321,7 +2321,7 @@ void MusicEditor::sync(Clock::time_point now) {
     } else if (alert_.empty() && !conflict_)
         w_.status->setText(hint.empty() ? w_.status->hint.name : hint);
     if (playing_.empty()) return;
-    const auto audition = app_.auditionStatus();
+    const auto audition = app_.audition().status();
     if (audition.path != playing_) {
         playing_.clear();
         animation_.reset();

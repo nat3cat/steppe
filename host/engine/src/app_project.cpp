@@ -54,7 +54,7 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
     keptCapture_.reset();  // the old project's (the GUI asks first: captureUncommitted)
     pendingCommit_.reset();
     commitPins_.clear();  // leases in the old project's history
-    stopAudition();       // a file audition belongs to the old project's media folder (ADR-0094)
+    audition_.engineStopping();
     // A control still moving belongs to the old project's effects.
     learnCommits_.clear();
     learnState_.clear();
@@ -87,11 +87,7 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
     unpublishedCopies_.clear();
     endMasterRecording();
     autoWrite_.clear();
-    renderQueue_.clear();
-    {
-        std::lock_guard lock(rendersMutex_);
-        renders_.clear();
-    }
+    renders_.clear();
     // The project's copies of the user's modules (ADR-0062), or none.
     const fs::path moduleFolder = projectModuleDir(path);
     std::vector<std::string> skipped;
@@ -347,13 +343,8 @@ Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warn
     recordingJournalsPending_ = std::move(retire);
     dropSavedRecordingJournals();
     if (fromScratch) releaseScratch();  // its media moved; its autosaves are older than the file
-    if (fromScratch && sourcePreparation_) {
-        // The source worker was stopped for the move and its request dropped: ask for the media
-        // where they are now.
-        pendingSourceKey_.clear();
-        headChanged();
-    }
-    autosaveMarked_ = true;  // the file itself is the newest copy
+    if (fromScratch && engine_) headChanged();  // plays the media from where they are now
+    autosaveMarked_ = true;                     // the file itself is the newest copy
     autosaveMs_ = serviceClockMs();
     autosaveHeads_ = versions_->heads();
     fileHeads_ = autosaveHeads_;

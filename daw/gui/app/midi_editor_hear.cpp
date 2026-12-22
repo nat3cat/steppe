@@ -65,14 +65,14 @@ void MidiEditor::Performance::stop() {
         job.clear();
     }
     // A new audition, even one of the very same notes, has its own ticket.
-    if (!playing.empty() && editor.app_.auditionStatus().path == playing)
+    if (!playing.empty() && editor.app_.audition().status().path == playing)
         (void)editor.dispatcher_.execute({"audition.stop", json::Value::object(), kRoll});
     playing.clear();
 }
 
 std::optional<MidiEditor::Performance::Report> MidiEditor::Performance::poll() {
     if (!playing.empty()) {
-        const auto heard = editor.app_.auditionStatus();
+        const auto heard = editor.app_.audition().status();
         if (!heard.playing || heard.path != playing) playing.clear();
     }
     if (job.empty()) return {};

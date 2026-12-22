@@ -6,15 +6,14 @@
 #include <functional>
 #include <mutex>
 #include <string_view>
+#include "app/plan_media.h"
 #include "app_internal.h"
 #include "app_library.h"
-#include "audition_loader.h"
 #include "module_library.h"
 #include "rack_runtime.h"
 #include "runtime_protection.h"
 #include "scene_launch.h"
 #include "session_lock.h"
-#include "source_preparation.h"
 #include "supple/base/files.h"
 #include "supple/commands/script_library.h"
 #include "supple/model/freeze.h"
@@ -47,6 +46,7 @@ EngineApp::EngineApp(AppOptions options) : options_(std::move(options)) {
     // way, and the registry's examples exercise exactly that.
     scripts_ = std::make_unique<lua::Runtime>();
     protections_ = std::make_unique<detail::RuntimeProtection>(options_.runtimeProtectionOps);
+    planMedia_ = std::make_unique<PlanMedia>(env_, media_);
 }
 
 EngineApp::~EngineApp() {
@@ -122,31 +122,8 @@ Result<OfflineResult> EngineApp::renderSession(const model::Session& session,
     return renderOffline(session, offlinePool, s);
 }
 
-std::string EngineApp::rememberRender(const fs::path& path) {
-    const std::string id = reserveRenderId();
-    publishRender(id, path);
-    return id;
-}
-
-std::string EngineApp::reserveRenderId() {
-    std::lock_guard lock(rendersMutex_);
-    return "rd_" + std::to_string(nextRender_++);
-}
-
-void EngineApp::publishRender(std::string id, const fs::path& path) {
-    std::lock_guard lock(rendersMutex_);
-    renders_[std::move(id)] = path;
-}
-
 Result<fs::path> EngineApp::renderPath(std::string_view reference) const {
-    if (reference.starts_with("rd_")) {
-        std::lock_guard lock(rendersMutex_);
-        auto it = renders_.find(std::string(reference));
-        if (it == renders_.end())
-            return Error("engine.unknown_render", "no such render " + std::string(reference), {},
-                         "render.mix returns a render id; use it or a WAV path");
-        return it->second;
-    }
+    if (reference.starts_with("rd_")) return renders_.find(reference);
     return resolve(fs::path(reference));
 }
 
@@ -259,33 +236,7 @@ void EngineApp::headChanged() {
         pool_->pruneInactiveTakes(head());
         return;
     }
-    const model::Session& s = head();
-    const double rate = engine_->config().sampleRate;
-    const auto& memo = sourceKeyMemo_;
-    if (!memo || !memo->items.sameStorage(s.items) || !memo->takes.sameStorage(s.takes) ||
-        !memo->media.sameStorage(s.media) || memo->project != s.project ||
-        memo->timeMap != s.timeMap || memo->dir != projectDir() || memo->rate != rate) {
-        auto key = sourcePreparationKey(s, projectDir(), rate);
-        if (!key) {
-            preparationError_ = key.error().toString();
-            emit("engine.error", preparationError_);
-            return;
-        }
-        sourceKeyMemo_ = SourceKeyMemo{s.items,   s.takes,      s.media, s.project,
-                                       s.timeMap, projectDir(), rate,    *key};
-    }
-    const std::string* sourceKey = &sourceKeyMemo_->key;
-    if (!media_.sources() || media_.sources()->key != *sourceKey || !pendingSourceKey_.empty()) {
-        if (pendingSourceKey_ != *sourceKey) {
-            if (!sourcePreparation_)
-                sourcePreparation_ =
-                    std::make_unique<SourcePreparation>([this] { mainWake_.notify(); });
-            pendingSourceKey_ = *sourceKey;
-            preparationError_.clear();
-            sourcePreparation_->request(head(), projectDir(), engine_->config().sampleRate);
-        }
-        return;
-    }
+    if (!planMedia_->ready(head(), projectDir(), engine_->config().sampleRate)) return;
     // Returning to a version before the first patch/state edit means defaults,
     // rather than retaining the previous version's live plugin state.
     if (loadedHead_)
@@ -310,6 +261,9 @@ void EngineApp::headChanged() {
     engine_->service();
     noteUnplayedEdit();
 }
+
+bool EngineApp::preparingAudio() const { return planMedia_->preparing(); }
+const std::string& EngineApp::preparationError() const { return planMedia_->error(); }
 
 void EngineApp::noteUnplayedEdit() {
     // An edit that playrate scheduling deferred (load() returned success, so

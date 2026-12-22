@@ -7,8 +7,8 @@
 #include <condition_variable>
 #include <mutex>
 #include "../../../tests/file_platform.h"
+#include "app/plan_media.h"
 #include "engine_fixture.h"
-#include "source_preparation.h"
 #include "stretch.h"
 #include "supple/engine/app.h"
 #include "supple/model/audio_warp.h"
@@ -247,29 +247,42 @@ TEST_CASE("warp prepared source snapshots retain old buffers and both executors 
         CHECK(sources->takes.at({model::Kind::Take, 1}).itemLocal);
     }
 }
-TEST_CASE("background source preparation returns complete immutable data") {
+TEST_CASE("the media a plan plays is prepared off the model thread and arrives complete") {
     WarpHost h;
     h.run("take.stretch.add", R"({"take":"tk_1","source_pos":0.6,"item_pos":0.5})");
-    std::mutex mutex;
-    std::condition_variable changed;
-    bool ready = false;
-    SourcePreparation service([&] {
-        {
-            std::lock_guard lock(mutex);
-            ready = true;
-        }
-        changed.notify_one();
-    });
-    service.request(h.app->head(), h.app->projectDir(), 48000);
-    {
-        std::unique_lock lock(mutex);
-        changed.wait(lock, [&] { return ready; });
-    }
-    auto result = service.take();
-    REQUIRE(result);
-    REQUIRE(*result);
-    REQUIRE((**result)->takes.contains({model::Kind::Take, 1}));
-    CHECK((**result)->takes.at({model::Kind::Take, 1}).data->frames() == 96000);
+    std::atomic<bool> woken{false};
+    const AppEnv env{h.app->options(),
+                     {},
+                     [&] {
+                         woken.store(true);
+                         woken.notify_all();
+                     },
+                     [](std::string_view topic, json::Value) { FAIL(topic); }};
+    MediaCache cache;
+    PlanMedia media(env, cache);
+    const auto ready = [&] { return media.ready(h.app->head(), h.app->projectDir(), 48000); };
+    CHECK_FALSE(ready());
+    CHECK(media.preparing());
+    CHECK_FALSE(ready());  // on its way: not asked for again
+    woken.wait(false);
+    CHECK(media.service());
+    CHECK_FALSE(media.preparing());
+    REQUIRE(ready());
+    REQUIRE(cache.sources()->takes.contains({model::Kind::Take, 1}));
+    CHECK(cache.sources()->takes.at({model::Kind::Take, 1}).data->frames() == 96000);
+
+    // A pause drops what is on its way; it is asked for again afterwards.
+    h.run("take.stretch.add", R"({"take":"tk_1","source_pos":0.2,"item_pos":0.1})");
+    CHECK_FALSE(ready());
+    media.pause();
+    CHECK_FALSE(media.preparing());
+    CHECK_FALSE(media.service());
+    media.resume();
+    woken.store(false);
+    CHECK_FALSE(ready());
+    woken.wait(false);
+    CHECK(media.service());
+    CHECK(ready());
 }
 
 TEST_CASE("take.add {from} copies a peered take out of its bundle (round 192 F1 g)") {

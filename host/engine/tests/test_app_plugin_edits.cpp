@@ -48,13 +48,11 @@
 #endif
 #include "app_rig.h"
 #include "app_test_support.h"
-#include "audition_loader.h"
 #include "bridge_patience.h"
 #include "command_validation.h"
 #include "engine_fixture.h"
 #include "history_sequence.h"
 #include "recording.h"
-#include "source_preparation.h"
 
 using namespace supple;
 using namespace supple::engine;

@@ -290,28 +290,28 @@ TEST_CASE("music editor: a note leads to its source and plays through the shared
     f.settle();
     INFO(f.diagnostic("music.status"));
     CHECK(f.code().caretLineColumn().first == 3);
-    REQUIRE(f.app->auditionStatus().playing);
-    CHECK(f.app->auditionStatus().seconds == doctest::Approx(.5));
+    REQUIRE(f.app->audition().status().playing);
+    CHECK(f.app->audition().status().seconds == doctest::Approx(.5));
     CHECK(f.text("music.preview") == "Stop");
     f.manualBackend->run(4);
     f.app->tick();
     f.frame();
-    CHECK(f.app->auditionStatus().position > 0);
+    CHECK(f.app->audition().status().position > 0);
     CHECK(f.music->nextDeadline().has_value());
     f.click("music.preview");
     f.frame();
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     f.r().focus(&f.code());
     f.r().key(SDLK_RETURN, ui::kCtrl);
     f.settle();
-    CHECK(f.app->auditionStatus().seconds == doctest::Approx(2));
+    CHECK(f.app->audition().status().seconds == doctest::Approx(2));
     CHECK(f.app->head().items.empty());
     CHECK_FALSE(std::filesystem::exists(f.app->rendersDir() / "auditions"));
     // The editor must never stop another owner's audition.
     f.exec("music.preview", Value::object({{"source", "note(0,60,1)"}, {"play", true}}));
-    const auto other = f.app->auditionStatus().path;
+    const auto other = f.app->audition().status().path;
     f.panel->close();
-    CHECK(f.app->auditionStatus().path == other);
+    CHECK(f.app->audition().status().path == other);
 }
 
 TEST_CASE("music editor: numeric controls survive a rename and superseded jobs") {
@@ -372,13 +372,13 @@ TEST_CASE("music editor: Vary changes the seed, not the saved source") {
     f.create();
     f.click("music.vary");
     f.settle();
-    REQUIRE(f.app->auditionStatus().playing);
+    REQUIRE(f.app->audition().status().playing);
     CHECK(f.text("music.seed") == "2");
     CHECK_FALSE(f.music->draftKey().empty());
     f.click("music.write");
     f.settle();
     CHECK(f.item()["recipe"]["seed"].asInt() == 2);
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     f.click("music.vary");
     f.settle();
     CHECK(f.text("music.seed") == "3");
@@ -495,7 +495,7 @@ TEST_CASE("music editor: draft history owns the shortcut throughout the panel") 
     f.r().focus(&f.node("music.write"));
     f.r().key(SDLK_RETURN, ui::kCtrl);
     f.settle();
-    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.app->audition().status().playing);
     CHECK(f.app->head().version == written);
     CHECK_FALSE(reachedProject);
 }
@@ -638,10 +638,10 @@ TEST_CASE("music editor: turn a recording into a new performance and keep the or
     CHECK(f.code().text().find("sample(x") != std::string::npos);
     f.click("music.preview");
     f.settle();
-    REQUIRE(f.app->auditionStatus().playing);
+    REQUIRE(f.app->audition().status().playing);
     f.click("music.write");
     f.settle();
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     CHECK(f.text("music.material") == "Saved recording…");
     auto saved = f.exec("music.get", Value::object({{"item", "it_2"}}));
     CHECK(saved["recipe"]["input"]["hash"] == recording);
@@ -704,7 +704,7 @@ TEST_CASE("music editor: a failed or stopped audition does not leave the check s
         f.click("music.preview");
         f.click("music.preview");
         f.settle();
-        CHECK_FALSE(f.app->auditionStatus().playing);
+        CHECK_FALSE(f.app->audition().status().playing);
         CHECK(f.text("music.summary").starts_with("MIDI"));
         CHECK(f.text("music.phrase") == "1");
     }
@@ -769,21 +769,21 @@ TEST_CASE("music editor: looped listening continues while editing, Ctrl+Enter ha
     f.click("music.loop");
     f.click("music.preview");
     f.settle();
-    REQUIRE(f.app->auditionStatus().playing);
-    const auto first = f.app->auditionStatus().path;
+    REQUIRE(f.app->audition().status().playing);
+    const auto first = f.app->audition().status().path;
     f.manualBackend->run(28);
     f.app->tick();
     f.frame();
-    CHECK(f.app->auditionStatus().path == first);
+    CHECK(f.app->audition().status().path == first);
     f.type("emit(sine(230),0,.125)");
     f.settle();
-    CHECK(f.app->auditionStatus().path == first);
+    CHECK(f.app->audition().status().path == first);
     f.r().key(SDLK_RETURN, ui::kCtrl);
     f.settle();
-    CHECK(f.app->auditionStatus().playing);
-    CHECK(f.app->auditionStatus().path != first);
+    CHECK(f.app->audition().status().playing);
+    CHECK(f.app->audition().status().path != first);
     f.click("music.preview");
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     CHECK(f.exec("job.list")["jobs"].size() == 0);
 }
 
@@ -1057,12 +1057,12 @@ TEST_CASE("music editor: hear a gesture in the mix, jump to its line, then write
     f.r().pointer({.type = ui::PointerEvent::Type::Up, .pos = point, .button = 1});
     f.settle();
     CHECK(f.code().caretLineColumn().first > 5);
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     f.click("music.loop");
     f.r().key(SDLK_RETURN, ui::kCtrl);
     f.settle();
-    CHECK(f.app->auditionStatus().playing);
-    CHECK(f.app->auditionStatus().seconds == doctest::Approx(2.));
+    CHECK(f.app->audition().status().playing);
+    CHECK(f.app->audition().status().seconds == doctest::Approx(2.));
     CHECK(f.app->head().autoItems.empty());
     CHECK(f.app->head().version == start);
     CHECK_FALSE(std::filesystem::exists(f.app->rendersDir() / "auditions"));
@@ -1101,7 +1101,7 @@ TEST_CASE("music editor: cover is explicit and belongs only to the chosen span")
     gui::test::snapshot(f.r(), "music-cover-light.png");
     f.click("music.preview");
     f.settle();
-    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.app->audition().status().playing);
     f.click("music.preview");
     f.click("music.cover");
     CHECK(f.node("music.write").enabled);
@@ -1168,7 +1168,7 @@ TEST_CASE("music editor: switching In mix during preview hears the channel mute"
     f.settle();
     auto peak = [&] {
         f.settle();
-        REQUIRE(f.app->auditionStatus().playing);
+        REQUIRE(f.app->audition().status().playing);
         f.manualBackend->run(8);
         f.app->tick();
         f.frame();
@@ -1333,27 +1333,27 @@ instrument("Fired clay", pan(v,sides) * oneshot(.45))
     };
     click(sharp);
     CHECK(keyboard.valueText() == "C#2");
-    const auto first = f.app->auditionStatus();
+    const auto first = f.app->audition().status();
     REQUIRE(first.playing);
     CHECK(first.seconds == doctest::Approx(.45));
     CHECK_FALSE(first.scoreBeat.has_value());
     gui::test::snapshot(f.r(), "music-keys-light.png");
     click({sharp.x + 4, b.bottom() - 6});  // D2 has no sample
-    CHECK(f.app->auditionStatus().path == first.path);
+    CHECK(f.app->audition().status().path == first.path);
     CHECK(keyboard.valueText() == "C#2");
     f.r().focus(&keyboard);
     f.r().key(SDLK_RIGHT, 0);
     f.settle();
     CHECK(keyboard.valueText() == "E2");
-    CHECK(f.app->auditionStatus().path != first.path);
+    CHECK(f.app->audition().status().path != first.path);
     f.r().key(SDLK_RIGHT, 0);
     f.settle();
     CHECK(keyboard.valueText() == "G9");
     f.click("music.preview");
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     f.click("music.preview");
     f.settle();
-    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.app->audition().status().playing);
     CHECK(f.app->head().version == v);
 }
 
@@ -1369,13 +1369,13 @@ TEST_CASE("music editor: keys are always dry even with In mix and Loop") {
     f.r().focus(&keyboard);
     f.r().key(SDLK_SPACE, 0);
     f.settle();
-    REQUIRE(f.app->auditionStatus().playing);
-    CHECK_FALSE(f.app->auditionStatus().scoreBeat.has_value());
+    REQUIRE(f.app->audition().status().playing);
+    CHECK_FALSE(f.app->audition().status().scoreBeat.has_value());
     gui::test::snapshot(f.r(), "music-keys.png");
     f.manualBackend->run(128);
     f.app->tick();
     f.frame();
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     f.type("note(0,60,1)");
     f.settle();
     CHECK_FALSE(f.node("music.keys").visible);
@@ -1393,8 +1393,8 @@ for i=1,math.floor(n) do play(v,(i-1)/2,60,.4) end
     SUBCASE("a key before the first check") {
         f.r().key(SDLK_RETURN, ui::kCtrl);
         f.settle();
-        REQUIRE(f.app->auditionStatus().playing);
-        CHECK_FALSE(f.app->auditionStatus().scoreBeat.has_value());
+        REQUIRE(f.app->audition().status().playing);
+        CHECK_FALSE(f.app->audition().status().scoreBeat.has_value());
         CHECK(f.text("music.status").find("no events") == std::string::npos);
         CHECK(f.text("music.summary").starts_with("Instrument"));
     }
@@ -1407,8 +1407,8 @@ for i=1,math.floor(n) do play(v,(i-1)/2,60,.4) end
             INFO(f.diagnostic("music.status"));
             const bool phrase = count[0] == '4';
             CHECK(f.text("music.phrase") == count);
-            REQUIRE(f.app->auditionStatus().playing);
-            CHECK(f.app->auditionStatus().scoreBeat.has_value() == phrase);
+            REQUIRE(f.app->audition().status().playing);
+            CHECK(f.app->audition().status().scoreBeat.has_value() == phrase);
             CHECK(f.node("music.write").enabled == phrase);
         }
     }
@@ -1423,15 +1423,15 @@ for i=1,math.floor(n) do play(v,(i-1)/2,60,.4) end
         f.settle();
         INFO(f.diagnostic("music.status"));
         CHECK(f.text("music.keys") == "C4");
-        CHECK(f.app->auditionStatus().playing);
+        CHECK(f.app->audition().status().playing);
     }
     SUBCASE("a later audition takes priority while the check is running") {
         f.r().key(SDLK_RETURN, ui::kCtrl);
         f.exec("music.preview", Value::object({{"source", "note(0,60,1)"}, {"play", true}}));
-        const auto other = f.app->auditionStatus().path;
+        const auto other = f.app->audition().status().path;
         f.settle();
         REQUIRE(!other.empty());
-        CHECK(f.app->auditionStatus().path == other);
+        CHECK(f.app->audition().status().path == other);
     }
     CHECK(f.app->head().items.empty());
 }
@@ -1452,11 +1452,11 @@ TEST_CASE("music editor: keyboard gestures end across a recheck and commit a fie
         f.frame();
         f.r().pointer({.type = Type::Up, .pos = c, .button = 1});
         f.settle();
-        const auto label = f.app->auditionStatus().path;
+        const auto label = f.app->audition().status().path;
         f.r().pointer({.type = Type::Move, .pos = g});
         f.settle();
         CHECK(f.text("music.keys") == "C3");
-        CHECK(f.app->auditionStatus().path == label);
+        CHECK(f.app->audition().status().path == label);
     }
     SUBCASE("a key click takes the value in the field") {
         f.fill("music.ctrl.1.value", "0.7");
@@ -1465,13 +1465,13 @@ TEST_CASE("music editor: keyboard gestures end across a recheck and commit a fie
         f.settle();
         CHECK(f.text("music.ctrl.1.value") == "0.7");
         CHECK(f.text("music.keys") == "G3");
-        const auto info = f.app->auditionStatus();
+        const auto info = f.app->audition().status();
         REQUIRE(info.playing);
         CHECK_FALSE(info.scoreBeat.has_value());
         f.click("music.loop");
         f.click("music.mix");
         f.settle();
-        CHECK(f.app->auditionStatus().path == info.path);
+        CHECK(f.app->audition().status().path == info.path);
     }
     SUBCASE("small trackpad ticks accumulate") {
         for (int i = 0; i < 7; ++i) f.r().pointer({.type = Type::Wheel, .pos = c, .wheelY = .25f});
@@ -1501,8 +1501,8 @@ play(sine(pitch), part))");
     f.r().pointer({.type = ui::PointerEvent::Type::Up, .pos = point, .button = 1});
     f.settle();
     CHECK(f.code().caretLineColumn().first == 5);
-    CHECK(f.app->auditionStatus().playing);
-    CHECK(f.app->auditionStatus().seconds == doctest::Approx(.5));
+    CHECK(f.app->audition().status().playing);
+    CHECK(f.app->audition().status().seconds == doctest::Approx(.5));
     f.type("local v = phrase([[\n1: C4:w\n2: Q2:w\n]])\nnote(v)");
     f.settle();
     REQUIRE_FALSE(f.code().marks().empty());
@@ -1539,7 +1539,7 @@ play(v,2,"C5",1.5))";
     REQUIRE_FALSE(job.empty());
     f.settle();
     CHECK_FALSE(f.dispatcher->jobs().status(job));
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     REQUIRE(f.node("music.trace").visible);
     CHECK_FALSE(f.code().visible);
     CHECK(f.text("music.trace.title").find("C5") != std::string::npos);
@@ -1551,9 +1551,9 @@ play(v,2,"C5",1.5))";
     job = f.music->jobId();
     f.settle();
     CHECK_FALSE(f.dispatcher->jobs().status(job));
-    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.app->audition().status().playing);
     CHECK(f.node("music.status").hint.name.find("Tap") != std::string::npos);
-    CHECK(f.app->auditionStatus().seconds == doctest::Approx(.75));
+    CHECK(f.app->audition().status().seconds == doctest::Approx(.75));
     f.manualBackend->run(40);
     f.app->tick();
     f.frame();
@@ -1595,18 +1595,18 @@ local v = instrument("Cup", body + edge))");
     gui::test::snapshot(f.r(), "music-inside-light.png");
     f.click("music.trace.second");
     f.settle();
-    auto a = f.app->auditionStatus().path;
+    auto a = f.app->audition().status().path;
     REQUIRE_FALSE(a.empty());
     f.click("music.trace.without");
     f.settle();
-    const auto b = f.app->auditionStatus().path;
+    const auto b = f.app->audition().status().path;
     REQUIRE_FALSE(b.empty());
     CHECK(a != b);
     f.r().focus(&f.node("music.keys"));
     f.r().key(SDLK_RIGHT, 0);
     f.settle();
     CHECK(f.text("music.trace.title").find("C#4") != std::string::npos);
-    CHECK(f.app->auditionStatus().path != b);
+    CHECK(f.app->audition().status().path != b);
     f.click("music.trace.detail");
     f.settle();
     CHECK(f.text("music.trace.detail") == "Sound path");
@@ -1614,10 +1614,10 @@ local v = instrument("Cup", body + edge))");
     f.r().key(SDLK_HOME, 0);
     f.frame();
     CHECK_FALSE(f.node("music.trace.tap").enabled);
-    const auto before = f.app->auditionStatus().path;
+    const auto before = f.app->audition().status().path;
     f.r().key(SDLK_SPACE, 0);
     f.settle();
-    CHECK(f.app->auditionStatus().path == before);
+    CHECK(f.app->audition().status().path == before);
     f.r().key(SDLK_ESCAPE, 0);
     f.frame();
     CHECK(f.code().visible);
@@ -1640,7 +1640,7 @@ local v=instrument('Tile',sine(by_key({[math.floor(n)]=330})) * oneshot(.28)))")
     CHECK(f.text("music.trace.title").find("C4") != std::string::npos);
     f.click("music.vary");
     f.settle();
-    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.app->audition().status().playing);
     CHECK(f.node("music.status").hint.name.find("C4") != std::string::npos);
     f.click("music.trace.detail");
     const auto old = f.music->jobId();
@@ -1745,7 +1745,7 @@ play(v,2,72,1))");
     f.click("music.trace.dry");
     f.settle();
     CHECK(f.text("music.trace.title").find("C3") != std::string::npos);
-    CHECK(f.app->auditionStatus().seconds == doctest::Approx(.25));
+    CHECK(f.app->audition().status().seconds == doctest::Approx(.25));
     f.r().key(SDLK_HOME);
     f.r().key(SDLK_DOWN);
     f.frame();
@@ -1795,14 +1795,14 @@ TEST_CASE("music editor: tune a decimal in the draft without touching the projec
         CHECK_FALSE(f.code().adjusting());
         CHECK(f.code().text() == source);
         CHECK(f.music->draftKey() == token);
-        CHECK_FALSE(f.app->auditionStatus().playing);
+        CHECK_FALSE(f.app->audition().status().playing);
     }
     SUBCASE("release, hear and undo in one step") {
         auto pos = f.digit(0, 15);
         pos.x += 72;
         f.r().pointer({ui::PointerEvent::Type::Up, pos, 1, 1, ui::kCtrl});
         f.settle();
-        CHECK(f.app->auditionStatus().playing);
+        CHECK(f.app->audition().status().playing);
         CHECK(f.music->draftKey() != token);
         const auto tuned = f.code().text();
         CHECK(tuned.starts_with("local ratio=2.14"));
@@ -1843,12 +1843,12 @@ TEST_CASE("music editor: tuning after a visit inside a note replays that note") 
     for (int i = 0; i < 2; ++i) {
         f.dragDigit(0, 15, 2);
         f.settle();
-        CHECK(f.app->auditionStatus().seconds == doctest::Approx(.75));
+        CHECK(f.app->audition().status().seconds == doctest::Approx(.75));
         CHECK(f.node("music.status").hint.name.starts_with("Dry note    Line 4"));
     }
     f.r().key(SDLK_RETURN, ui::kCtrl);
     f.settle();
-    CHECK(f.app->auditionStatus().seconds == doctest::Approx(2));
+    CHECK(f.app->audition().status().seconds == doctest::Approx(2));
 }
 
 TEST_CASE("music editor: tune report values offline without opening a popup") {
@@ -1878,21 +1878,21 @@ TEST_CASE("music editor: rapid tuning and comparison remember the selected attac
     f.r().pointer({Type::Down, p, 1});
     f.r().pointer({Type::Up, p, 1});
     f.settle();
-    REQUIRE(f.app->auditionStatus().seconds == doctest::Approx(.75));
+    REQUIRE(f.app->audition().status().seconds == doctest::Approx(.75));
     const auto before = f.code().text();
     const int digit = static_cast<int>(before.find(".1)") - before.find('\n'));
     SUBCASE("compare with undo and redo") {
         f.dragDigit(1, digit, 1);
         f.settle();
-        auto take = f.app->auditionStatus().path;
+        auto take = f.app->audition().status().path;
         f.r().key(SDLK_Z, ui::kCtrl);
         f.settle();
         CHECK(f.code().text() == before);
-        CHECK(f.app->auditionStatus().path != take);
-        CHECK(f.app->auditionStatus().seconds == doctest::Approx(.75));
+        CHECK(f.app->audition().status().path != take);
+        CHECK(f.app->audition().status().seconds == doctest::Approx(.75));
         f.r().key(SDLK_Y, ui::kCtrl);
         f.settle();
-        CHECK(f.app->auditionStatus().seconds == doctest::Approx(.75));
+        CHECK(f.app->audition().status().seconds == doctest::Approx(.75));
         f.r().key(SDLK_Z, ui::kCtrl);
         f.settle();
         f.dragDigit(1, digit, 2);
@@ -1911,12 +1911,12 @@ TEST_CASE("music editor: rapid tuning and comparison remember the selected attac
         f.dragDigit(0, 14, 1);
         f.settle();
         REQUIRE(f.code().text().starts_with("local repeats=3"));
-        CHECK(f.app->auditionStatus().seconds == doctest::Approx(2));
+        CHECK(f.app->audition().status().seconds == doctest::Approx(2));
         CHECK(f.node("music.status").hint.name.starts_with("Full score"));
         return;
     }
     f.settle();
-    CHECK(f.app->auditionStatus().seconds == doctest::Approx(.75));
+    CHECK(f.app->audition().status().seconds == doctest::Approx(.75));
     CHECK(f.node("music.status").hint.name.starts_with("Dry note    Line 4"));
 }
 
@@ -1971,7 +1971,7 @@ TEST_CASE("music editor: hear the player's edits or just the code before writing
     f.settle();
     CHECK(f.code().caret() == caret);
     CHECK(f.node("music.status").hint.name.starts_with("Piano-roll note"));
-    CHECK(f.app->auditionStatus().seconds == doctest::Approx(.3));
+    CHECK(f.app->audition().status().seconds == doctest::Approx(.3));
     f.click("music.keep-edits");
     f.settle();
     CHECK_FALSE(keep.on());
@@ -2057,7 +2057,7 @@ TEST_CASE("music editor: answer a played MIDI part, refresh it explicitly and ke
     INFO(f.diagnostic("music.status"));
     f.click("music.preview");
     f.settle();
-    REQUIRE(f.app->auditionStatus().playing);
+    REQUIRE(f.app->audition().status().playing);
     f.click("music.write");
     f.settle();
     auto reply = [&] { return f.exec("music.get", Value::object({{"item", "it_2"}})); };
@@ -2359,7 +2359,7 @@ TEST_CASE("music editor: take home one voice, play it and give it a new phrase")
     REQUIRE(std::filesystem::remove(file));
     f.click("music.preview");
     f.settle();
-    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.app->audition().status().playing);
     f.r().focus(&f.code());
     f.r().key(SDLK_Z, ui::kCtrl);
     f.settle();
@@ -2726,7 +2726,7 @@ TEST_CASE("music editor: a test phrase takes one undo step and plays the selecte
     INFO(f.diagnostic("music.status"));
     CHECK(f.code().text().find("play(voice, 0, \"F2\"") != std::string::npos);
     CHECK(f.text("music.phrase") == "5");
-    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.app->audition().status().playing);
     CHECK(f.app->head().version == previous);
     f.r().key(SDLK_Z, ui::kCtrl);
     f.settle();
@@ -2802,7 +2802,7 @@ TEST_CASE("music editor: a selected track instrument returns with the player's c
     gui::test::snapshot(f.r(), "music-track-voice.png");
     f.click("music.preview");
     f.settle();
-    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.app->audition().status().playing);
     f.change("sine(pitch)", "triangle(pitch)");
     REQUIRE(f.node("music.write").enabled);
     REQUIRE(f.app->head().version == version);
@@ -3521,11 +3521,11 @@ instrument("Wire", resonate(bow, pitch, 1.8, tap)))");
     gui::test::snapshot(f.r(), "music-inside-wire.png");
     f.r().key(SDLK_SPACE, 0);
     f.settle();
-    const auto ring = f.app->auditionStatus().path;
+    const auto ring = f.app->audition().status().path;
     REQUIRE_FALSE(ring.empty());
     f.r().key(SDLK_B, 0);
     f.settle();
-    auto drive = f.app->auditionStatus().path;
+    auto drive = f.app->audition().status().path;
     CHECK_FALSE(drive.empty());
     CHECK(ring != drive);
     CHECK(f.app->head().version == version);
@@ -3893,7 +3893,7 @@ TEST_CASE("music scores: edit at playhead goes to the written line through a tri
     f.settle();
     INFO(f.diagnostic("music.status"));
     CHECK(f.code().caretLineColumn().first == (midi ? 3 : 4));
-    CHECK(f.app->auditionStatus().path.empty());
+    CHECK(f.app->audition().status().path.empty());
     gui::test::snapshot(f.r(), midi ? "music-scores-seek-midi.png" : "music-scores-seek-audio.png");
 }
 
@@ -4093,7 +4093,7 @@ TEST_CASE("music scores: stopping on a recording traces the note heard before a 
     f.click("music.scores.edit");
     f.settle();
     CHECK(f.code().caretLineColumn().first == 4);
-    CHECK(f.app->auditionStatus().path.empty());
+    CHECK(f.app->audition().status().path.empty());
 }
 
 TEST_CASE("music scores: refresh after an unrelated edit keeps my choices") {
@@ -5018,7 +5018,7 @@ TEST_CASE("music words: try a word on a key, then on the next key, and hear what
     f.choose("oh");
     f.settle();
     INFO(f.diagnostic("music.status"));
-    REQUIRE(f.app->auditionStatus().playing);
+    REQUIRE(f.app->audition().status().playing);
     CHECK(f.text("music.word").find("oh") != std::string::npos);
     CHECK(f.node("music.status").hint.name.find("(oh)") != std::string::npos);
     CHECK(f.node("music.status").hint.name.find("Throat +0.92") != std::string::npos);
@@ -5498,7 +5498,7 @@ TEST_CASE("music words: interrupted comparisons belong only to their jobs") {
         f.click("music.note.done");
         f.settle();
         CHECK_FALSE(f.node("music.note.words").visible);
-        CHECK(f.app->auditionStatus().path.empty());
+        CHECK(f.app->audition().status().path.empty());
         CHECK(f.text("music.status").find("Dry note") == std::string::npos);
         return;
     }
@@ -5507,7 +5507,7 @@ TEST_CASE("music words: interrupted comparisons belong only to their jobs") {
         f.click("music.note.done");
         f.settle();
         CHECK_FALSE(f.node("music.note.words").visible);
-        CHECK(f.app->auditionStatus().path.empty());
+        CHECK(f.app->audition().status().path.empty());
         return;
     }
     SUBCASE("try the word after ah without waiting for ah") {
@@ -5581,7 +5581,7 @@ instrument("Bow",lift*sine(pitch)*adsr(.02,.1,.8,.25),
     f.settle();
     f.click("music.word.next");
     f.settle();
-    REQUIRE(f.app->auditionStatus().seconds == doctest::Approx(.6));
+    REQUIRE(f.app->audition().status().seconds == doctest::Approx(.6));
     // In-memory auditions get a fresh ticket every time, even for identical sound.
     const auto level = [&] {
         f.manualBackend->run(30);
@@ -5612,7 +5612,7 @@ instrument("Bow",lift*sine(pitch)*adsr(.02,.1,.8,.25),
     f.r().key(SDLK_RETURN, 0);
     f.settle();
     CHECK(f.text("music.hold") == "Hold 5 s");
-    CHECK(f.app->auditionStatus().seconds == doctest::Approx(5.25));
+    CHECK(f.app->audition().status().seconds == doctest::Approx(5.25));
     CHECK(f.text("music.trace.title").find("5.25 s") != std::string::npos);
     CHECK(f.text("music.status").find("C4    Velocity 0.81") != std::string::npos);
     CHECK(f.text("music.status").find("(sing)") != std::string::npos);
@@ -5622,14 +5622,14 @@ instrument("Bow",lift*sine(pitch)*adsr(.02,.1,.8,.25),
     f.frame();
     f.click("music.preview");
     f.settle();
-    CHECK(f.app->auditionStatus().seconds == doctest::Approx(5.25));
+    CHECK(f.app->audition().status().seconds == doctest::Approx(5.25));
     CHECK(level() == doctest::Approx(original).epsilon(.001));
     f.click("music.hold");
     f.choose("8 s");
     f.click("music.hold");
     f.choose("0.05 s");
     f.settle();
-    CHECK(f.app->auditionStatus().seconds == doctest::Approx(.3));
+    CHECK(f.app->audition().status().seconds == doctest::Approx(.3));
     CHECK(f.text("music.trace.title").find("300 ms") != std::string::npos);
     f.click("music.hold");
     f.choose("0.35 s");
@@ -5648,15 +5648,15 @@ TEST_CASE("music hold: a written chord keeps its timing and a pending word edit"
     f.listen(.6f, 30, true);
     f.say("oh");
     REQUIRE(f.node("music.note.use").enabled);
-    const auto offered = f.app->auditionStatus().path;
+    const auto offered = f.app->audition().status().path;
     const auto title = f.text("music.trace.title");
-    const auto duration = f.app->auditionStatus().seconds;
+    const auto duration = f.app->audition().status().seconds;
     REQUIRE(duration < 2);
     f.click("music.hold");
     f.choose("5 s");
     f.settle();
     CHECK(f.text("music.hold") == "Hold 5 s");
-    CHECK(f.app->auditionStatus().path == offered);
+    CHECK(f.app->audition().status().path == offered);
     CHECK(f.text("music.trace.title") == title);
     REQUIRE(f.node("music.note.use").enabled);
     CHECK(f.code().text() == source);
@@ -5664,11 +5664,11 @@ TEST_CASE("music hold: a written chord keeps its timing and a pending word edit"
     f.settle();
     CHECK(f.code().text().find("[E4 B4]:q(oh)") != std::string::npos);
     f.listen(.6f, 30);
-    CHECK(f.app->auditionStatus().seconds == duration);
+    CHECK(f.app->audition().status().seconds == duration);
     f.r().focus(&f.node("music.keys"));
     f.r().key(SDLK_SPACE, 0);
     f.settle();
-    CHECK(f.app->auditionStatus().seconds >= 5);
+    CHECK(f.app->audition().status().seconds >= 5);
 }
 TEST_CASE("music files: open a portable instrument from File or a drop into its own score") {
     Studio f(true);
@@ -5707,7 +5707,7 @@ TEST_CASE("music files: open a portable instrument from File or a drop into its 
     CHECK(f.node("music.live").enabled);
     f.click("music.preview");
     f.settle();
-    CHECK(f.app->auditionStatus().seconds > .3);
+    CHECK(f.app->audition().status().seconds > .3);
     CHECK(f.app->head().version == version);
     CHECK(f.app->head().fx.empty());
     f.click("music.add-phrase");
@@ -5858,7 +5858,7 @@ TEST_CASE("music stage: hear a filter change shared by two instruments and keep 
     CHECK(f.text("music.trace.option.2") == "High-pass");
     CHECK_FALSE(f.node("music.trace.option.3").visible);
     f.bandpass();
-    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.app->audition().status().playing);
     CHECK(f.text("music.trace.rows").starts_with("Band-pass"));
     CHECK(f.text("music.trace.info").find("4 notes") != std::string::npos);
     CHECK(f.text("music.trace.info").find("2 instruments") != std::string::npos);
@@ -5956,7 +5956,7 @@ TEST_CASE("music stage: a loop that builds several filters is left alone") {
     CHECK(f.r().focused() == &f.node("music.trace.rows"));
     f.click("music.trace.dry");
     f.settle();
-    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.app->audition().status().playing);
 }
 
 TEST_CASE("music stage: a comparison never outlives its address or the job that replaced it") {
@@ -5987,7 +5987,7 @@ TEST_CASE("music stage: a comparison never outlives its address or the job that 
         f.r().key(SDLK_ESCAPE, 0);
         f.settle();
         CHECK_FALSE(f.dispatcher->jobs().status(job));
-        CHECK_FALSE(f.app->auditionStatus().playing);
+        CHECK_FALSE(f.app->audition().status().playing);
     }
     SUBCASE("stop while the new choice is rendering") {
         f.click("music.trace.option.2");
@@ -6036,7 +6036,7 @@ TEST_CASE(
     REQUIRE(f.node("music.trace.use").enabled);
     CHECK(f.text("music.trace.info").find("Glass") != std::string::npos);
     CHECK(f.text("music.trace.info").find("0 notes") == std::string::npos);
-    CHECK(f.app->auditionStatus().seconds == doctest::Approx(2.002));  // 2 ms release
+    CHECK(f.app->audition().status().seconds == doctest::Approx(2.002));  // 2 ms release
     CHECK(f.node("music.status").hint.name.find("Velocity 0.81") != std::string::npos);
     auto sound = [&] {
         f.manualBackend->run(33);
@@ -6058,7 +6058,7 @@ TEST_CASE(
     CHECK(f.app->head().version == version);
     f.click("music.preview");
     f.settle();
-    CHECK(f.app->auditionStatus().seconds == doctest::Approx(2.002));  // 2 ms release
+    CHECK(f.app->audition().status().seconds == doctest::Approx(2.002));  // 2 ms release
     CHECK(f.node("music.status").hint.name.find("Velocity 0.81") != std::string::npos);
     const auto applied = sound();
     float difference = 0;
@@ -6142,7 +6142,7 @@ TEST_CASE(
         f.compare();
         f.click("music.trace.option.3");
         f.settle();
-        REQUIRE(f.app->auditionStatus().playing);
+        REQUIRE(f.app->audition().status().playing);
         REQUIRE(f.node("music.trace.use").enabled);
         CHECK(f.text("music.trace.rows").starts_with("Square"));
         CHECK(f.text("music.trace.rows").find("150 ms") != std::string::npos);
@@ -6151,7 +6151,7 @@ TEST_CASE(
 
         f.r().key(SDLK_RIGHTBRACKET, 0);
         f.settle();
-        CHECK(f.app->auditionStatus().playing);
+        CHECK(f.app->audition().status().playing);
         const auto later = f.text("music.trace.rows");
         CHECK(later.starts_with("Square"));
         CHECK(later.find("161.") != std::string::npos);
@@ -6216,7 +6216,7 @@ TEST_CASE("music stage: click anywhere on the ruler and keep that moment across 
     f.settle();
     CHECK(f.text("music.trace.zoom") == "Zoom");
     CHECK(f.text("music.trace.rows").find("0 ms") != std::string::npos);
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
 }
 TEST_CASE("music wiring: follow the cutoff past a page of arithmetic and come back to the trial") {
     for (bool small : {false, true}) {
@@ -6266,7 +6266,7 @@ play((body + .06*string)*adsr(.005,0,1,.08),0,60,.75))lua";
         f.settle();
         CHECK(f.text("music.trace.rows").starts_with("Low-pass"));
         CHECK_FALSE(f.node("music.trace.previous").enabled);
-        CHECK_FALSE(f.app->auditionStatus().playing);
+        CHECK_FALSE(f.app->audition().status().playing);
         f.compare();
         f.bandpass();
         CHECK(f.text("music.trace.rows").starts_with("Band-pass"));
@@ -6342,7 +6342,7 @@ play(lowpass(air*.001,pair,.7),0,60,.6))lua");
     CHECK(second.find("Rise") == std::string::npos);
     f.frame();
     gui::test::snapshot(f.r(), "music-wires-stereo.png");
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
 }
 TEST_CASE("music wiring: find an offscreen knob on this inlet and watch it move the cutoff") {
     InsideStudio f(true);
@@ -6384,7 +6384,7 @@ play(lowpass(sine(pitch)+noise()*air,500+edge*2000,1),0,60,1))lua");
     CHECK(f.text("music.trace.zoom") == "Full note");
     CHECK(f.code().text() == code);
     CHECK(f.app->head().version == head);
-    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.app->audition().status().playing);
     f.r().key(SDLK_Z, ui::kCtrl);
     f.settle();
     REQUIRE(f.text("music.ctrl.9.value") == "0.25");
@@ -6406,7 +6406,7 @@ TEST_CASE("music wiring: shortening this note beyond the cursor returns to its f
     CHECK(f.text("music.trace.zoom") == "Zoom");
     CHECK(f.text("music.trace.rows").starts_with("Saw"));
     CHECK(f.text("music.trace.title").find("50 ms") != std::string::npos);
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
 }
 
 struct DrawingStudio : InsideStudio {
@@ -6601,7 +6601,7 @@ TEST_CASE("music harmonics: a new stroke retires even a completed but undisplaye
     CHECK_FALSE(f.dispatcher->jobs().status(job));
     CHECK(f.music->jobId().empty());
     CHECK_FALSE(f.node("music.trace.use").enabled);
-    CHECK_FALSE(f.app->auditionStatus().playing);
+    CHECK_FALSE(f.app->audition().status().playing);
     SUBCASE("Escape keeps only the first drawing, and it must be heard again") {
         f.r().key(SDLK_ESCAPE, 0);
         f.r().pointer({Type::Up, point, 1});
@@ -6849,7 +6849,7 @@ instrument("Bow",sine(pitch)*.5))");
     f.choose("Bow");
     f.settle();
     CHECK_FALSE(f.node("music.pressure").visibleInTree());
-    const auto old = f.app->auditionStatus().path;
+    const auto old = f.app->audition().status().path;
     f.r().pointer({.type = ui::PointerEvent::Type::Move, .pos = {2, 2}});
     f.r().focus(&f.node("music.keys"));
     f.r().key(SDLK_SPACE);
@@ -6857,8 +6857,8 @@ instrument("Bow",sine(pitch)*.5))");
     CHECK(f.text("music.status").find("Pressure") == std::string::npos);
     INFO(f.text("music.status"));
     CHECK(f.text("music.status").find("Bow") != std::string::npos);
-    CHECK(f.app->auditionStatus().path != old);
-    CHECK(f.app->auditionStatus().playing);
+    CHECK(f.app->audition().status().path != old);
+    CHECK(f.app->audition().status().playing);
     f.click("music.voice");
     f.choose("Air");
     f.settle();
@@ -6879,13 +6879,13 @@ play(v,phrase([[1: C4:w(oh)]])))");
     REQUIRE(f.node("music.note.word").visibleInTree());
     f.say("ah");
     REQUIRE(f.node("music.note.use").enabled);
-    auto before = f.app->auditionStatus().path;
+    auto before = f.app->audition().status().path;
     auto title = f.text("music.trace.title");
     f.click("music.pressure");
     f.choose("80");
     f.settle();
     CHECK(f.text("music.pressure") == "Pressure 80");
-    CHECK(f.app->auditionStatus().path == before);
+    CHECK(f.app->audition().status().path == before);
     CHECK(f.text("music.trace.title") == title);
     REQUIRE(f.node("music.note.use").enabled);
     f.click("music.note.use");

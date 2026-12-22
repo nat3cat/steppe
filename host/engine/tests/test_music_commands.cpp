@@ -200,11 +200,11 @@ TEST_CASE("music: in-memory preview uses the audition bus and honours a later St
     CHECK_FALSE(result.find("path"));
     CHECK_FALSE(result.find("inline_audio"));
     CHECK(result["audition"].asString().starts_with("music:"));
-    CHECK(r.app->auditionStatus().playing);
-    CHECK(result["audition"].asString() == r.app->auditionStatus().path);
+    CHECK(r.app->audition().status().playing);
+    CHECK(result["audition"].asString() == r.app->audition().status().path);
     backend.run(6);
     r.app->tick();
-    CHECK(r.app->auditionStatus().position > 0);
+    CHECK(r.app->audition().status().position > 0);
     auto sound = backend.capture();
     REQUIRE(!sound.channels.empty());
     CHECK(*std::max_element(sound.channels[0].begin(), sound.channels[0].end()) > .1f);
@@ -215,7 +215,7 @@ TEST_CASE("music: in-memory preview uses the audition bus and honours a later St
     auto finished = r.run("job.wait", json::writeCompact(job));
     CHECK(finished["status"] == "failed");
     CHECK(finished["error"]["code"] == "music.superseded");
-    CHECK_FALSE(r.app->auditionStatus().playing);
+    CHECK_FALSE(r.app->audition().status().playing);
     CHECK(r.app->head().version == old);
     CHECK_FALSE(fs::exists(dir));
     r.app->stopEngine();
@@ -1016,7 +1016,7 @@ TEST_CASE(
         {.mode = engine::DummyBackend::Mode::Manual, .captureFrames = 65536});
     Rig r;
     auto cursor = [&] {
-        const auto status = r.app->auditionStatus();
+        const auto status = r.app->audition().status();
         REQUIRE(status.playing);
         REQUIRE(status.scoreBeat);
         auto api = r.run("audition.get");
@@ -1140,7 +1140,7 @@ TEST_CASE("music: trace pages and key comparisons share the audition path withou
     CHECK(pitch.find("op")->asString() == "pitch");
     CHECK(pitch.find("value")->asDouble() == 440);
     CHECK_FALSE(pitch.find("listen")->asBool());
-    CHECK_FALSE(r.app->auditionStatus().playing);
+    CHECK_FALSE(r.app->audition().status().playing);
     request["first"] = 2;
     request["limit"] = 2;
     request["job"] = true;
@@ -1173,19 +1173,19 @@ TEST_CASE("music: trace pages and key comparisons share the audition path withou
     audition["tap"] = *pitch.find("id");
     CHECK(requireError(r.bus->execute({"music.preview", audition, origin})).code ==
           "music.trace.control");
-    CHECK_FALSE(r.app->auditionStatus().playing);
+    CHECK_FALSE(r.app->audition().status().playing);
     audition.asObject().erase("tap");
     audition["without"] = *filter.find("id");
     auto bypass = call("music.preview", audition);
     CHECK(bypass["peak"].asDouble() > .1);
     CHECK(bypass["listen_gain_db"].asDouble() == 0);
-    CHECK(bypass["audition"].asString() == r.app->auditionStatus().path);
+    CHECK(bypass["audition"].asString() == r.app->audition().status().path);
     backend.run(4);
-    CHECK(r.app->auditionStatus().playing);
+    CHECK(r.app->audition().status().playing);
     auto bad = audition;
     bad["source"] = key.find("source")->asString() + " -- a revision";
     CHECK(requireError(r.bus->execute({"music.preview", bad, origin})).code == "music.trace.stale");
-    CHECK(r.app->auditionStatus().path == bypass["audition"].asString());
+    CHECK(r.app->audition().status().path == bypass["audition"].asString());
     CHECK(r.app->head().version == version);
     CHECK_FALSE(fs::exists(r.app->rendersDir() / "auditions"));
     r.app->stopEngine();

@@ -17,7 +17,7 @@
 #include <vector>
 
 #include "../../../tests/file_platform.h"
-#include "audition_loader.h"
+#include "app/audition_load.h"
 #include "engine_fixture.h"
 #include "realtime_common.h"
 #include "supple/audio/audio_file.h"
@@ -285,14 +285,14 @@ TEST_CASE("audition: a file's start plays at the device's rate on outputs 1/2, t
     CHECK(played.find("sample_rate")->asDouble() == 44100.0);
     CHECK(played.find("channels")->asInt() == 2);
     CHECK(played.find("truncated")->asBool());
-    CHECK(app->auditionStatus().playing);
+    CHECK(app->audition().status().playing);
     // A relative name is in the media folder: the same file.
     auto relative = json::Value::object({{"path", "take.wav"}});
     auto again = requireValue(call("audition.play", relative));
     CHECK(fs::equivalent(again.find("path")->asString(), wav));
     // Decoded off this thread: wait on the state, not the clock.
     auto decode = [&] {
-        while (app->auditionStatus().decoding) {
+        while (app->audition().status().decoding) {
             app->tick();
             std::this_thread::yield();
         }
@@ -310,7 +310,7 @@ TEST_CASE("audition: a file's start plays at the device's rate on outputs 1/2, t
         auto expected = requireValue(audio::resample(read, 48000));
         const std::size_t frames = expected.frames();
         CHECK(frames <= 12000);  // the cap holds for the voice too
-        while (app->auditionStatus().playing) {
+        while (app->audition().status().playing) {
             backend.run(1);
             app->tick();
             REQUIRE(backend.cycles() < 128);
@@ -349,12 +349,12 @@ TEST_CASE("audition: a file's start plays at the device's rate on outputs 1/2, t
     REQUIRE(call("audition.play", args));
     auto stopped = requireValue(call("audition.stop", json::Value::object()));
     CHECK_FALSE(stopped.find("playing")->asBool());
-    CHECK_FALSE(app->auditionStatus().playing);
+    CHECK_FALSE(app->audition().status().playing);
     REQUIRE(call("audition.play", args));
     decode();
-    CHECK(app->auditionStatus().playing);
+    CHECK(app->audition().status().playing);
     REQUIRE(call("project.new", json::Value::object()));
-    CHECK_FALSE(app->auditionStatus().playing);
+    CHECK_FALSE(app->audition().status().playing);
     app->stopEngine();
 }
 
@@ -437,8 +437,8 @@ TEST_CASE("audition: prepared audio plays under its label and shares the file au
     const auto prepared = requireValue(prepareAudition(sound(1000), 48000));
 
     // Headless with the engine stopped: refused, and nothing is remembered.
-    CHECK(requireError(app->playPreparedAudition(prepared, "music:1")).code == "engine.stopped");
-    CHECK_FALSE(app->auditionStatus().playing);
+    CHECK(requireError(app->audition().play(prepared, "music:1")).code == "engine.stopped");
+    CHECK_FALSE(app->audition().status().playing);
 
     constexpr std::int64_t kCaptured = 64;
     DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = kCaptured * kBlock});
@@ -447,22 +447,22 @@ TEST_CASE("audition: prepared audio plays under its label and shares the file au
     backend.run(2);
 
     // Published at once, with no decode to wait for.
-    const auto info = requireValue(app->playPreparedAudition(prepared, "music:1"));
+    const auto info = requireValue(app->audition().play(prepared, "music:1"));
     CHECK(info.path == "music:1");
     CHECK(info.seconds == doctest::Approx(1000 / 48000.0));
     CHECK(info.channels == 2);
-    auto status = app->auditionStatus();
+    auto status = app->audition().status();
     CHECK(status.playing);
     CHECK_FALSE(status.decoding);
     CHECK(status.path == "music:1");
     CHECK(status.position == 0);
     backend.run(1);
     app->tick();
-    CHECK(app->auditionStatus().position == doctest::Approx(kBlock / 48000.0));
+    CHECK(app->audition().status().position == doctest::Approx(kBlock / 48000.0));
     backend.run(3);  // 1000 frames end in the fourth cycle
     app->tick();
-    CHECK_FALSE(app->auditionStatus().playing);
-    CHECK(app->auditionStatus().path.empty());
+    CHECK_FALSE(app->audition().status().playing);
+    CHECK(app->audition().status().path.empty());
     const auto& out = backend.capture().channels;
     for (std::size_t c = 0; c < 4; ++c) {
         CAPTURE(c);
@@ -476,44 +476,44 @@ TEST_CASE("audition: prepared audio plays under its label and shares the file au
     }
 
     // It plays again; audio for another rate is refused and leaves it alone.
-    REQUIRE(app->playPreparedAudition(prepared, "music:2"));
+    REQUIRE(app->audition().play(prepared, "music:2"));
     const auto other = requireValue(prepareAudition(sound(1000), 44100));
-    CHECK(requireError(app->playPreparedAudition(other, "music:3")).code == "audition.rate");
-    CHECK(requireError(app->playPreparedAudition({}, "music:3")).code == "audition.rate");
-    CHECK(app->auditionStatus().path == "music:2");
-    app->stopAudition();
-    CHECK_FALSE(app->auditionStatus().playing);
+    CHECK(requireError(app->audition().play(other, "music:3")).code == "audition.rate");
+    CHECK(requireError(app->audition().play({}, "music:3")).code == "audition.rate");
+    CHECK(app->audition().status().path == "music:2");
+    app->audition().stop();
+    CHECK_FALSE(app->audition().status().playing);
 
     // It replaces a file, whose decode then never takes the bus back; a file
     // replaces it in turn.
     const fs::path wav = root / "tone.wav";
     REQUIRE(audio::writeWav(wav, sound(5000)));
-    REQUIRE(app->playAudition(wav));
-    CHECK(app->auditionStatus().decoding);
-    REQUIRE(app->playPreparedAudition(prepared, "music:4"));
-    CHECK_FALSE(app->auditionStatus().decoding);
+    REQUIRE(app->audition().play(wav));
+    CHECK(app->audition().status().decoding);
+    REQUIRE(app->audition().play(prepared, "music:4"));
+    CHECK_FALSE(app->audition().status().decoding);
     app->tick();
-    CHECK(app->auditionStatus().path == "music:4");
-    REQUIRE(app->playAudition(wav));
-    CHECK(app->auditionStatus().decoding);
-    CHECK(app->auditionStatus().path == wav.string());
+    CHECK(app->audition().status().path == "music:4");
+    REQUIRE(app->audition().play(wav));
+    CHECK(app->audition().status().decoding);
+    CHECK(app->audition().status().path == wav.string());
 
     // No frames: accepted as an empty file is, and nothing plays.
     const auto empty = requireValue(prepareAudition(sound(0), 48000));
-    REQUIRE(app->playPreparedAudition(empty, "music:5"));
-    CHECK_FALSE(app->auditionStatus().playing);
+    REQUIRE(app->audition().play(empty, "music:5"));
+    CHECK_FALSE(app->audition().status().playing);
 
     // The engine stopping ends it, and the rate is checked again after a
     // restart: the same voice is no longer the device's.
-    REQUIRE(app->playPreparedAudition(prepared, "music:6"));
+    REQUIRE(app->audition().play(prepared, "music:6"));
     app->stopEngine();
-    CHECK_FALSE(app->auditionStatus().playing);
+    CHECK_FALSE(app->audition().status().playing);
     DummyBackend faster({.mode = DummyBackend::Mode::Manual});
     REQUIRE(app->startEngine(faster, {.sampleRate = 96000, .blockSize = kBlock, .outputs = 4},
                              {.anticipative = false})
                 .ok());
-    CHECK(requireError(app->playPreparedAudition(prepared, "music:6")).code == "audition.rate");
-    CHECK_FALSE(app->auditionStatus().playing);
+    CHECK(requireError(app->audition().play(prepared, "music:6")).code == "audition.rate");
+    CHECK_FALSE(app->audition().status().playing);
     app->stopEngine();
 }
 
@@ -683,36 +683,36 @@ TEST_CASE("audition: prepared audio loops only when asked, and only when it is w
     REQUIRE(app->startEngine(backend, {.sampleRate = 48000, .blockSize = kBlock, .outputs = 2},
                              {.anticipative = false})
                 .ok());
-    REQUIRE(app->playPreparedAudition(looped, "music:loop"));
-    CHECK(app->auditionStatus().position == 0);
+    REQUIRE(app->audition().play(looped, "music:loop"));
+    CHECK(app->audition().status().position == 0);
     for (std::size_t c = 1; c <= 20; ++c) {
         CAPTURE(c);
         backend.run(1);
         app->tick();
-        const auto status = app->auditionStatus();
+        const auto status = app->audition().status();
         CHECK(status.playing);
         CHECK(status.path == "music:loop");
         CHECK(status.seconds == doctest::Approx(1000 / 48000.0));
         CHECK(status.position == doctest::Approx(static_cast<double>(c * kBlock % 1000) / 48000.0));
         CHECK(status.position < status.seconds);
     }
-    app->stopAudition();
-    CHECK_FALSE(app->auditionStatus().playing);
+    app->audition().stop();
+    CHECK_FALSE(app->audition().status().playing);
     // Replaced by audio that plays once, it ends with that.
-    REQUIRE(app->playPreparedAudition(looped, "music:loop"));
+    REQUIRE(app->audition().play(looped, "music:loop"));
     backend.run(5);
-    REQUIRE(app->playPreparedAudition(requireValue(prepareAudition(sound, 48000)), "music:once"));
+    REQUIRE(app->audition().play(requireValue(prepareAudition(sound, 48000)), "music:once"));
     backend.run(1);
-    CHECK(app->auditionStatus().path == "music:once");
-    CHECK(app->auditionStatus().position == doctest::Approx(kBlock / 48000.0));
+    CHECK(app->audition().status().path == "music:once");
+    CHECK(app->audition().status().position == doctest::Approx(kBlock / 48000.0));
     backend.run(3);
-    CHECK_FALSE(app->auditionStatus().playing);
+    CHECK_FALSE(app->audition().status().playing);
     // Nothing to repeat: accepted, and nothing plays.
     audio::AudioData empty = sound;
     for (auto& channel : empty.channels) channel.clear();
-    REQUIRE(app->playPreparedAudition(requireValue(prepareAudition(empty, 48000, 1000, true)),
-                                      "music:empty"));
-    CHECK_FALSE(app->auditionStatus().playing);
+    REQUIRE(app->audition().play(requireValue(prepareAudition(empty, 48000, 1000, true)),
+                                 "music:empty"));
+    CHECK_FALSE(app->audition().status().playing);
     app->stopEngine();
 }
 
@@ -736,15 +736,20 @@ TEST_CASE("audition: a cancel or a newer request ends the file's decode between 
     for (const bool newer : {false, true}) {
         CAPTURE(newer);
         std::atomic<int> asks{0}, woken{0};
-        AuditionLoader* self = nullptr;
-        AuditionLoader loader([&] { ++woken; },
-                              [&](std::uint64_t generation) {
-                                  if (generation != 1 || asks++ != 0) return;  // the first read
-                                  if (newer)
-                                      self->request({root / "missing.wav", 1 << 20, 48000});
-                                  else
-                                      self->cancel();
-                              });
+        AuditionLoadJob* self = nullptr;
+        AuditionLoadJob loader([&] { ++woken; },
+                               [&](const AuditionFile& wanted, const std::function<bool()>& stop) {
+                                   if (wanted.path != wav) return loadAudition(wanted, stop);
+                                   return loadAudition(wanted, [&] {
+                                       if (asks++ == 0) {
+                                           if (newer)
+                                               self->request({root / "missing.wav", 1 << 20});
+                                           else
+                                               self->cancel();
+                                       }
+                                       return stop();
+                                   });
+                               });
         self = &loader;
         REQUIRE(loader.request({wav, 1 << 20, 48000}) == 1);
         // Decided by the loader's state: the first read dropped, or handed over.
@@ -757,8 +762,8 @@ TEST_CASE("audition: a cancel or a newer request ends the file's decode between 
             auto done = loader.take();
             REQUIRE(done);
             CHECK(done->generation == 2);
-            REQUIRE_FALSE(done->voice);
-            CHECK(done->voice.error().code == "audio.open");
+            REQUIRE_FALSE(done->result);
+            CHECK(done->result.error().code == "audio.open");
         } else {
             CHECK(woken == 0);
             CHECK_FALSE(loader.take());

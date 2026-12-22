@@ -879,11 +879,11 @@ Result<Value> applyOutput(EngineApp& host, cmd::Dispatcher& dispatcher, const cm
         if (work.mix && host.view().version != work.snapshot.version)
             return Error("music.stale", "the mix has changed", {},
                          "preview the current arrangement again");
-        if (!host.auditionCurrent(work.auditionTicket))
+        if (!host.audition().current(work.auditionTicket))
             return Error("music.superseded", "a newer audition or Stop superseded this preview",
                          "/play", "play again when ready");
-        auto info = host.playPreparedAudition(*output.audition,
-                                              "music:" + std::to_string(work.auditionTicket));
+        auto info =
+            host.audition().play(*output.audition, "music:" + std::to_string(work.auditionTicket));
         if (!info) return info.error();
         auto& report = std::get<mr::Preview>(output.typed);
         report.audition = info->path;

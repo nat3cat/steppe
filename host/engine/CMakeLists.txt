@@ -6,6 +6,9 @@ supple_add_library(engine
   SOURCES
     src/analysis_commands.cpp
     src/app.cpp
+    src/app/audition_player.cpp
+    src/app/plan_media.cpp
+    src/app/render_registry.cpp
     src/app_automation.cpp
     src/app_autosave.cpp
     src/app_engine.cpp
@@ -274,6 +277,7 @@ set(_engine_test_sources
   tests/test_idle_hold.cpp
   tests/test_instance_pool.cpp
   tests/test_item_edits.cpp
+  tests/test_latest_job.cpp
   tests/test_launch_access.cpp
   tests/test_launch_capture_kept.cpp
   tests/test_launch_capture_stretch.cpp
@@ -354,6 +358,7 @@ set(_engine_test_sources
   tests/test_render.cpp
   tests/test_render_audition.cpp
   tests/test_render_performance.cpp
+  tests/test_render_registry.cpp
   tests/test_scene_section.cpp
   tests/test_scripts.cpp
   tests/test_signal_safety.cpp

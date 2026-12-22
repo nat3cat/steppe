@@ -68,7 +68,8 @@ void registerAuditionCommands(cmd::Registry& registry) {
                                "channels": 2, "truncated": false})"),
                        "audition_file"}};
         c.run = [](const AuditionArgs& a, Context& ctx) -> Result<AuditionInfo> {
-            return app(ctx).playAudition(a.path);
+            EngineApp& host = app(ctx);
+            return host.audition().play(host.mediaDir() / a.path);
         };
         addChecked(registry, std::move(c));
     }();
@@ -80,9 +81,9 @@ void registerAuditionCommands(cmd::Registry& registry) {
         c.result = statusSchema();
         c.examples = {{"Nothing playing", j("{}"), silentStatus(), "engine_running"}};
         c.run = [](const NoArgs&, Context& ctx) -> Result<AuditionStatus> {
-            EngineApp& a = app(ctx);
-            a.stopAudition();
-            return a.auditionStatus();
+            AuditionPlayer& audition = app(ctx).audition();
+            audition.stop();
+            return audition.status();
         };
         addChecked(registry, std::move(c));
     }();
@@ -93,7 +94,7 @@ void registerAuditionCommands(cmd::Registry& registry) {
         c.result = statusSchema();
         c.examples = {{"Nothing playing", j("{}"), silentStatus(), "empty"}};
         c.run = [](const NoArgs&, Context& ctx) -> Result<AuditionStatus> {
-            return app(ctx).auditionStatus();
+            return app(ctx).audition().status();
         };
         addChecked(registry, std::move(c));
     }();

@@ -208,7 +208,7 @@ class PlanRunner {
         entry["outputs"] = std::move(outputs);
         entry["branch"] = p.branch;
         entry["version"] = static_cast<std::int64_t>(p.version);
-        entry["render"] = run.app.rememberRender(task.outputs.front().path);
+        entry["render"] = run.app.renders().remember(task.outputs.front().path);
         entry["start_beat"] = task.session.timeMap->beatAt(startSeconds);
         entry["seconds"] = data.seconds();
         addTimeMap(entry, task.session, startSeconds, data.seconds(), 0,
@@ -274,7 +274,7 @@ void postAddToProject(EngineApp& app, RenderTarget target, cmd::Dispatcher& disp
 void keep(EngineApp& app, cmd::Dispatcher& dispatcher, const cmd::Origin& origin,
           const RenderTarget& target, const RenderPlan& plan, const json::Value& result,
           std::map<std::string, json::Value> meters) {
-    if (plan.operation == rs::Source::Mix) app.rememberRenderMeters(std::move(meters));
+    if (plan.operation == rs::Source::Mix) app.renders().setMeters(std::move(meters));
     if (*plan.settings.addToProject) postAddToProject(app, target, dispatcher, origin, result);
 }
 }  // namespace

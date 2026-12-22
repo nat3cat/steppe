@@ -1022,7 +1022,7 @@ void registerFxCommands(cmd::Registry& registry) {
             r.source = "none";
             r.meters = json::Value::object();
             if (a.from == MetersFrom::Render) {
-                if (const json::Value* rendered = app(ctx).renderMeters(*id)) {
+                if (const json::Value* rendered = app(ctx).renders().meters(*id)) {
                     r.source = "render";
                     r.meters = *rendered;
                 }

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // EngineApp's real-time engine: start and stop, the main-thread service, status and transport.
+#include "app/plan_media.h"
 #include "app_internal.h"
-#include "audition_loader.h"
 #include "launch_commit.h"
 #include "rack_runtime.h"
 #include "runtime_protection.h"
-#include "source_preparation.h"
 #include "supple/engine/app.h"
 #include "supple/engine/dummy_backend.h"
 #include "supple/model/numeric.h"
@@ -127,6 +126,7 @@ Status EngineApp::startEngine(Backend& backend, const BackendConfig& config,
         backend.setMainThreadWake(nullptr);
         return numeric.error();
     }
+    audition_.engineStarted(*engine_);
     backend_ = &backend;
     restartBackend_ = &backend;  // a caller-supplied backend: reuse it
     restartConfig_ = engine_->config();
@@ -398,10 +398,8 @@ void EngineApp::haltEngine(CaptureEnd why) {
     // must not come back as holds or a latch tail when a successor plays or
     // records (recording, unlike play, starts no new pass).
     autoWrite_.clear();
-    stopAudition();  // the engine stopping drops it (ADR-0094)
-    sourcePreparation_.reset();
-    pendingSourceKey_.clear();
-    preparationError_.clear();
+    audition_.engineStopping();
+    planMedia_->reset();
     if (engine_) {
         // The capture is kept (ADR-0097, revision 2026-11-24): a running one
         // ended here, at the heard position, while the clock still reads.
@@ -467,21 +465,10 @@ void EngineApp::emitRecordingError(const RecordingError& failure) {
 
 void EngineApp::tick() {
     mainWake_.drain();  // re-arm before inspecting producer queues
-    serviceAudition();  // a decoded file audition to the engine (ADR-0094)
+    audition_.service();
     std::erase_if(jobs_,
                   [](const auto& job) { return job.finished->load(std::memory_order_acquire); });
-    if (sourcePreparation_)
-        if (auto ready = sourcePreparation_->take()) {
-            pendingSourceKey_.clear();
-            if (*ready) {
-                media_.adoptSources(**ready);
-                preparationError_.clear();
-                headChanged();
-            } else {
-                preparationError_ = ready->error().toString();
-                emit("engine.error", preparationError_);
-            }
-        }
+    if (planMedia_->service()) headChanged();
     if (clearScripts_ && scripts_ && !scripts_->active()) {
         scripts_->clear();
         clearScripts_ = false;
@@ -814,10 +801,10 @@ EngineStatus EngineApp::engineStatus() {
     st.midiInputs = midiPortsState(false);
     st.midiOutputs = midiPortsState(true);
     st.midiLeadFrames = engine_ ? engine_->midiLeadFrames() : 0;
-    st.preparingAudio = !pendingSourceKey_.empty();
+    st.preparingAudio = planMedia_->preparing();
     st.preparationVersion = st.preparingAudio ? head().version : 0;
     st.preparedVersion = loadedHead_ ? loadedHead_->version : 0;
-    st.preparationError = preparationError_;
+    st.preparationError = planMedia_->error();
     st.memoryLock = protections_->memoryLock();
     st.cpuIdleLatency = protections_->cpuIdleLatency();
     st.thpOptOut = protections_->thpOptOut();
@@ -1112,151 +1099,6 @@ void EngineApp::startPlaying(int countInBars) {
 void EngineApp::setMetronome(const MetronomeSettings& m) {
     metronome_ = m;
     if (engine_) engine_->setMetronome(m.enabled, m.volumeDb);
-}
-
-// --- file audition (ADR-0094) ---------------------------------------------------------------
-
-namespace {
-// The cap bounds the source audio and the resampled voice alike, so it
-// counts at the higher of the source's and the device's rates (the
-// resampler's round(n * device / source) frames stay within it).
-std::int64_t auditionCap(std::int64_t maxFrames, double sourceRate, double deviceRate) {
-    return static_cast<std::int64_t>(
-        std::floor(static_cast<double>(std::max<std::int64_t>(0, maxFrames)) *
-                   std::min(1.0, sourceRate / deviceRate)));
-}
-}  // namespace
-
-Result<PreparedAudition> prepareAudition(audio::AudioData audio, double deviceRate,
-                                         std::int64_t maxFrames, bool loop) {
-    const auto usable = [](double rate) { return std::isfinite(rate) && rate > 0; };
-    if (!usable(audio.sampleRate) || !usable(deviceRate))
-        return Error("audition.audio", "the audio's or the device's sample rate is not usable", {},
-                     "give positive, finite rates; the device's is the running engine's");
-    // The callback reads both channels up to the first's length.
-    const std::size_t frames = audio.frames();
-    if (audio.channels.empty() ||
-        std::any_of(audio.channels.begin(), audio.channels.end(),
-                    [&](const auto& channel) { return channel.size() != frames; }))
-        return Error("audition.audio", "the audio has no channels, or channels of unequal length",
-                     {}, "give planar audio with the same frame count in each channel");
-    const std::int64_t cap = auditionCap(maxFrames, audio.sampleRate, deviceRate);
-    if (loop && (audio.truncated || static_cast<std::int64_t>(frames) > cap))
-        return Error("audition.loop", "the audio is too long to loop: only its start would repeat",
-                     {}, "play it once, or loop a shorter section");
-    PreparedAudition out;
-    out.deviceRate = deviceRate;
-    out.info.sampleRate = audio.sampleRate;
-    out.info.channels = static_cast<int>(audio.channels.size());
-    out.info.truncated = static_cast<std::int64_t>(frames) > cap;
-    if (out.info.truncated)
-        for (auto& channel : audio.channels) channel.resize(static_cast<std::size_t>(cap));
-    out.info.seconds = audio.seconds();
-    auto voice = auditionVoice(std::move(audio), deviceRate, loop);
-    if (!voice) return std::move(voice).error();
-    out.voice = std::move(*voice);
-    return out;
-}
-
-Result<AuditionInfo> EngineApp::playAudition(const fs::path& given) {
-    if (!engine_)
-        return Error("engine.stopped", "the engine is not running", {}, "engine.start first");
-    const fs::path path = given.is_relative() ? mediaDir() / given : given;
-    auto inspected = audio::inspect(path);
-    if (!inspected)
-        return Error("audition.file", path.string() + ": " + inspected.error().message, "/path",
-                     "give a WAV, FLAC or MP3 file: an absolute path, or a name in the "
-                     "project's media folder");
-    stopAudition();
-    const double deviceRate = engine_->config().sampleRate;
-    const std::int64_t cap =
-        auditionCap(options_.auditionMaxFrames, inspected->sampleRate, deviceRate);
-    AuditionInfo info;
-    info.path = path.string();
-    info.sampleRate = inspected->sampleRate;
-    info.channels = inspected->channels;
-    info.truncated = inspected->frames > cap;
-    info.seconds = static_cast<double>(std::min(inspected->frames, cap)) / inspected->sampleRate;
-    if (!auditionLoader_)
-        auditionLoader_ = std::make_unique<AuditionLoader>([this] { mainWake_.notify(); });
-    auditionRate_ = deviceRate;
-    auditionRequest_ = auditionLoader_->request({path, cap, auditionRate_});
-    auditionDecoding_ = true;
-    auditionInfo_ = info;
-    return info;
-}
-
-Result<AuditionInfo> EngineApp::playPreparedAudition(const PreparedAudition& prepared,
-                                                     std::string label) {
-    if (!engine_)
-        return Error("engine.stopped", "the engine is not running", {}, "engine.start first");
-    // The device it was resampled for (it may have restarted at another rate).
-    const double deviceRate = engine_->config().sampleRate;
-    if (!prepared.voice || prepared.deviceRate != deviceRate)
-        return Error("audition.rate", "the audio was not prepared for the device's sample rate", {},
-                     "prepare it again at the running engine's rate");
-    stopAudition();
-    AuditionInfo info = prepared.info;
-    info.path = std::move(label);
-    auditionRate_ = deviceRate;
-    auditionVoice_ = engine_->audition(prepared.voice);
-    if (auditionVoice_ != 0) auditionInfo_ = info;  // 0: no frames, nothing plays
-    return info;
-}
-
-void EngineApp::stopAudition() {
-    ++auditionSerial_;
-    if (auditionLoader_) auditionLoader_->cancel();
-    auditionRequest_ = 0;
-    auditionDecoding_ = false;
-    auditionInfo_ = {};
-    if (engine_ && auditionVoice_ != 0) engine_->audition(nullptr);
-    auditionVoice_ = 0;
-}
-
-void EngineApp::serviceAudition() {
-    if (!auditionLoader_) return;
-    auto done = auditionLoader_->take();
-    if (!done || !auditionDecoding_ || done->generation != auditionRequest_) return;
-    auditionDecoding_ = false;
-    if (!done->voice) {
-        auto event = json::Value::object({{"path", auditionInfo_.path},
-                                          {"code", done->voice.error().code},
-                                          {"message", done->voice.error().message}});
-        emit("audition.error", std::move(event));
-        auditionInfo_ = {};
-        return;
-    }
-    // The device it was resampled for (a restart in between drops it).
-    if (!engine_ || engine_->config().sampleRate != auditionRate_) {
-        auditionInfo_ = {};
-        return;
-    }
-    auditionVoice_ = engine_->audition(std::move(*done->voice));
-    if (auditionVoice_ == 0) auditionInfo_ = {};  // an empty file: nothing plays
-}
-
-AuditionStatus EngineApp::auditionStatus() const {
-    AuditionStatus s;
-    s.decoding = auditionDecoding_;
-    bool playing = false;
-    std::int64_t position = 0;
-    if (engine_ && auditionVoice_ != 0) {
-        const AuditionState state = engine_->auditionState();
-        // Published and not yet taken by the callback, or playing.
-        playing = state.taken < auditionVoice_ || state.serial == auditionVoice_;
-        if (state.serial == auditionVoice_) position = state.position;
-    }
-    s.playing = s.decoding || playing;
-    if (!s.playing) return s;
-    s.path = auditionInfo_.path;
-    s.seconds = auditionInfo_.seconds;
-    if (playing && auditionRate_ > 0) s.position = static_cast<double>(position) / auditionRate_;
-    if (playing && auditionInfo_.scoreBeatAt) {
-        const double beat = auditionInfo_.scoreBeatAt(s.position);
-        if (std::isfinite(beat) && beat >= 0) s.scoreBeat = beat;
-    }
-    return s;
 }
 
 void EngineApp::setLoop(const TransportRange& loop) {

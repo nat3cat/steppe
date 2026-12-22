@@ -135,14 +135,14 @@ TEST_CASE("music stage edit: listen with the transport stopped and supersede a p
     CHECK(playing.find("stage_edit"));
     CHECK_FALSE(playing.find("path"));
     backend.run(4);
-    CHECK(r.app->auditionStatus().playing);
+    CHECK(r.app->audition().status().playing);
     args["job"] = true;
     auto job = r.ask("music.preview", args);
     r.run("audition.stop");
     auto done = r.ask("job.wait", job);
     CHECK(done["status"] == "failed");
     CHECK(done["error"]["code"] == "music.superseded");
-    CHECK_FALSE(r.app->auditionStatus().playing);
+    CHECK_FALSE(r.app->audition().status().playing);
     CHECK(r.app->head().version == before);
     r.app->stopEngine();
 }

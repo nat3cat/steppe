@@ -44,7 +44,6 @@
 #include "../../clap-host/tests/gain_control.h"
 #include "app_rig.h"
 #include "app_test_support.h"
-#include "audition_loader.h"
 #include "bridge_patience.h"
 #include "command_validation.h"
 #include "cycle_refusals.h"
@@ -55,7 +54,6 @@
 #include "render_chain.h"
 #include "render_names.h"
 #include "render_run.h"
-#include "source_preparation.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -1267,119 +1265,6 @@ void firstSaveWithHeldHashWorker(bool midRead) {
 TEST_CASE("the first save closes the recording's hash reader before it removes the scratch file") {
     SUBCASE("the worker has not read yet") { firstSaveWithHeldHashWorker(false); }
     SUBCASE("the worker is part-way through the file") { firstSaveWithHeldHashWorker(true); }
-}
-
-TEST_CASE("AuditionLoader: waitIdle returns when a cancelled read has let go of its file") {
-    Root root;
-    fs::create_directories(root.path);
-    audio::AudioData tone;
-    tone.sampleRate = 48000;
-    tone.channels.assign(2, std::vector<float>(48000, 0.25f));
-    const fs::path file = root.path / "audition-held.wav";
-    REQUIRE(audio::writeWav(file, tone));
-    std::atomic<bool> inRead{false}, release{false}, idle{false};
-    // The read asks whether to stop between chunks, with the file open: hold it there.
-    AuditionLoader loader([] {},
-                          [&](std::uint64_t) {
-                              if (!inRead.exchange(true)) {
-                                  inRead.notify_all();
-                                  release.wait(false);
-                              }
-                          });
-    struct Release {
-        std::atomic<bool>& flag;
-        ~Release() {
-            flag.store(true);
-            flag.notify_all();
-        }
-    } unblock{release};
-    loader.request({file, 48000, 48000});
-    inRead.wait(false);
-#if defined(__linux__)
-    // The read has the file open (openFilesNamed lists descriptors on Linux only).
-    CHECK_FALSE(openFilesNamed("audition-held.wav").empty());
-#endif
-    loader.cancel();
-    std::atomic<bool> letGo{false};
-    std::thread waiter([&] {
-        loader.waitIdle();
-        // Not before the read was let go: waitIdle waited for it, on every platform.
-        CHECK(letGo.load());
-        idle.store(true);
-        idle.notify_all();
-    });
-    letGo.store(true);
-    release.store(true);
-    release.notify_all();
-    idle.wait(false);
-    waiter.join();
-    CHECK(openFilesNamed("audition-held.wav").empty());
-    CHECK(loader.discarded() == 1);
-}
-
-TEST_CASE("SourcePreparation: pause cancels the running request and drops the pending one") {
-    // The decode is a stand-in that records which request (by its rate) it served.
-    std::mutex mutex;
-    std::vector<double> served;
-    std::atomic<int> entered{0}, woken{0};
-    const auto session = model::Session::create(model::Project{});
-    auto prepare = [&](const model::Session&, const fs::path&, double rate,
-                       const std::function<bool()>& cancelled) {
-        {
-            std::lock_guard lock(mutex);
-            served.push_back(rate);
-        }
-        entered.fetch_add(1);
-        entered.notify_all();
-        if (rate == 1 || rate == 2)  // runs until pause() cancels it
-            while (!cancelled()) std::this_thread::yield();
-        return Result<std::shared_ptr<const PreparedSources>>(
-            std::make_shared<const PreparedSources>());
-    };
-    auto make = [&] {
-        return std::make_unique<SourcePreparation>(
-            [&] {
-                woken.fetch_add(1);
-                woken.notify_all();
-            },
-            prepare);
-    };
-    auto waitEntered = [&](int count) {
-        for (int value = entered.load(); value < count; value = entered.load()) entered.wait(value);
-    };
-    SUBCASE("pause returns once the running request is cancelled, and drops its result") {
-        auto sp = make();
-        sp->request(session, {}, 1);
-        waitEntered(1);
-        sp->pause();  // returns only when the worker is out of the decode
-        CHECK_FALSE(sp->take().has_value());
-        sp->resume();
-        sp->request(session, {}, 3);  // served after resume
-        waitEntered(2);
-        for (int value = woken.load(); value < 1; value = woken.load()) woken.wait(value);
-        CHECK(sp->take().has_value());
-        CHECK(served == std::vector<double>{1, 3});
-    }
-    SUBCASE("a request pending at pause is not run, and one after resume is served") {
-        auto sp = make();
-        sp->request(session, {}, 2);  // running, until the pause cancels it
-        waitEntered(1);
-        sp->request(session, {}, 4);  // pending behind it
-        // pause() drops 4 and cancels 2 under one lock, so when 2 sees the cancel 4 is gone and
-        // the worker cannot start it: it returns when the worker has left the decode.
-        sp->pause();
-        sp->resume();
-        sp->request(session, {}, 3);
-        waitEntered(2);
-        for (int value = woken.load(); value < 1; value = woken.load()) woken.wait(value);
-        CHECK(sp->take().has_value());
-        CHECK(served == std::vector<double>{2, 3});  // 4 never ran
-    }
-    SUBCASE("the destructor while paused returns") {
-        auto sp = make();
-        sp->pause();
-        sp.reset();
-    }
 }
 
 namespace {

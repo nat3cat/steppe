@@ -34,129 +34,29 @@
 #include "supple/base/thread.h"
 
 #include "supple/cmd/bus.h"
+#include "supple/engine/app_env.h"
+#include "supple/engine/app_options.h"
+#include "supple/engine/audition_player.h"
 #include "supple/engine/known_hashes.h"
 #include "supple/engine/midi_control.h"
 #include "supple/engine/midi_ports.h"
 #include "supple/engine/offline.h"
 #include "supple/engine/portaudio.h"
 #include "supple/engine/realtime.h"
+#include "supple/engine/render_registry.h"
 #include "supple/engine/runtime_protection.h"
 #include "supple/lua/runtime.h"
 #include "supple/model/versions.h"
 
 namespace supple::engine {
 struct RackClip;
-class SourcePreparation;
-class AuditionLoader;
+class PlanMedia;
 
 namespace detail {
 class RuntimeProtection;
 class SessionLock;
 struct HashRead;
 }  // namespace detail
-
-// AppOptions::auditionMaxFrames' default, and prepareAudition's.
-inline constexpr std::int64_t kAuditionMaxFrames = 28'800'000;
-
-struct AppOptions {
-    std::vector<std::string> dummyMidiInputs,
-        dummyMidiOutputs;                 // explicitly declared dummy fixtures
-    std::filesystem::path midiPortsFile;  // loadMidiPorts; empty: embedding owns persistence
-
-    std::vector<std::filesystem::path> pluginPath;  // empty = host::defaultSearchPath()
-    host::HostIdentity identity;
-    std::filesystem::path workdir;
-    std::filesystem::path rendersDir;  // empty = <workdir>/renders; setRendersDir changes it
-    // The library: folders that outlive a project. create() puts one left empty inside workdir,
-    // under the name given here, so a run given its own workdir never touches the user's;
-    // useUserLibrary() names the user's own.
-    std::filesystem::path chainDir;            // chains: <name>.json (fx.chain.*)
-    std::filesystem::path presetDir;           // presets: a folder per plug-in (fx.preset.*)
-    std::filesystem::path templateDir;         // track-templates: <name>.json
-    std::filesystem::path projectTemplateDir;  // templates: <name>/project.json
-    std::filesystem::path renderPresetDir;     // render-presets, with the default (ADR-0055)
-    std::filesystem::path scriptDir;           // scripts: <name>/<name>.cpp (ADR-0032)
-    std::filesystem::path musicDir;            // music-code: <name>.lua
-    std::filesystem::path moduleDir;           // modules: <name>/<name>.cpp (ADR-0062)
-    std::filesystem::path rackPresetDir;       // rack-presets: <name>.json
-    // diagnostics: the crash reports of earlier runs (crash.* commands, ADR-0083), where the
-    // diagnostics frontend writes them (diagnostics::defaultDirectory()).
-    std::filesystem::path diagnosticsDir;
-    // A service (--mcp, --rpc) says once per plug-in, on standard error, when a project it opens
-    // holds a plug-in an earlier crash report points at (topic 7d); never a prompt, and one-shot
-    // exec and the tests say nothing. The warning project.suspect_plugin is given either way.
-    bool warnSuspectsOnStderr = false;
-    // An unsaved project's own folder (the GUI's, one per run): its media (the
-    // recordings) and autosaves live in <scratchDir>/<media_dir> and
-    // <scratchDir>/autosave-<n>.json until the first save moves the media
-    // beside the project file; clearScratch() deletes it when the unsaved
-    // project is discarded. The app holds an OS lock on its session.lock
-    // while it uses it (ADR-0078); other folders beside it in the same parent
-    // are earlier runs', recoverableSessions() lists those a run left
-    // behind. Empty: <workdir>/media, never deleted, no autosaves.
-    std::filesystem::path scratchDir;
-    std::string jackLibrary = "libjack.so.0";                    // tests use a stand-in
-    std::shared_ptr<RuntimeProtectionOps> runtimeProtectionOps;  // null: Linux operations
-    std::function<void()> jobStartedHook;   // worker-entry barrier for deterministic tests
-    std::function<void()> jobFinishedHook;  // worker completion notification for tests
-    // Tests: how many bytes a recording's hash worker reads at a time (0: 64 KiB), and a call
-    // from that worker between two chunks, with nothing locked, so a test can save mid-read.
-    std::size_t hashChunkBytes = 0;
-    std::function<void()> hashChunkHook;
-    // External sync's locate time (ADR-0071 §4): how long a seek takes to be
-    // heard, which starts and relocates lead by. Unset: measured on the
-    // steady clock as the app seeks (production). Set: that many seconds
-    // (clamped to 0-0.5), never measured, for a device whose time does not
-    // pass while the main thread seeks (the dummy backend's manual mode;
-    // tests, which must not pass or fail by the wall clock).
-    std::optional<double> syncLocateSeconds;
-    // The file audition's cap (ADR-0094), in frames so that its memory is
-    // bounded at any rate: neither the decoded file nor the voice resampled to
-    // the device's rate is longer (ten minutes at 48 kHz, 2.5 at 192 kHz;
-    // about 230 MB of stereo float).
-    std::int64_t auditionMaxFrames = kAuditionMaxFrames;
-};
-
-// Names the user's own library folders, which every project, the app and the
-// command line share. For every run without a workdir of its own.
-void useUserLibrary(AppOptions& options);
-
-// An audition (audition.*, ADR-0094): transient, never saved.
-struct AuditionInfo {
-    std::string path;  // the file as resolved, or a prepared audition's label
-    double seconds = 0, sampleRate = 0;
-    int channels = 0;
-    bool truncated = false;  // longer than the cap: its start plays
-    // Optional display clock, consulted only on the model thread. The device
-    // sees an immutable AuditionVoice with no project or code references.
-    std::function<double(double)> scoreBeatAt;
-};
-struct AuditionStatus {
-    bool playing = false;              // from audition.play until it ends or stops
-    bool decoding = false;             // read and resampled before the first sound
-    std::string path;                  // as AuditionInfo::path
-    double seconds = 0, position = 0;  // of one cycle when it loops
-    std::optional<double> scoreBeat;   // beat in the score during a music preview
-};
-// Audio made in memory, ready for EngineApp::playPreparedAudition. The voice
-// is immutable and shared, so a copy is cheap and it can play again.
-struct PreparedAudition {
-    std::shared_ptr<const AuditionVoice> voice;
-    double deviceRate = 0;  // what the voice was resampled to
-    AuditionInfo info;      // the audio's; path is empty until it plays
-};
-// Any thread but the audio thread, no engine needed: the first two channels of
-// `audio`, capped at `maxFrames` as a file is (at the higher of its rate and
-// the device's) and resampled to `deviceRate` (Engine::config().sampleRate,
-// read on the model thread). Resampling is not interruptible: a job checks its
-// cancellation before and after. Error: "audition.audio" for a rate that is
-// not positive and finite, no channels, or channels of unequal length. With
-// `loop` the voice repeats from its first frame until it is stopped or
-// replaced; its end would then be the cap's, not the audio's, so audio that is
-// or would be truncated is refused: "audition.loop".
-Result<PreparedAudition> prepareAudition(audio::AudioData audio, double deviceRate,
-                                         std::int64_t maxFrames = kAuditionMaxFrames,
-                                         bool loop = false);
 
 // Meter entries a full ring dropped (P5.3c): the renderer's ring and the audio
 // callback's. A drop means a strip's peak/RMS missed a block, not that audio
@@ -797,31 +697,10 @@ class EngineApp : public cmd::Host {
     void setRackClipboard(std::shared_ptr<const RackClip> clip) {
         rackClipboard_ = std::move(clip);
     }
-    std::string rememberRender(const std::filesystem::path& path);
-    std::string reserveRenderId();
-    void publishRender(std::string id, const std::filesystem::path& path);
-    // Each plugin's readouts as the last mix render ended (render.mix), by FX
-    // id: what fx.meters {from: "render"} reads. Main thread.
-    void rememberRenderMeters(std::map<std::string, json::Value> meters) {
-        renderMeters_ = std::move(meters);
-    }
-    const json::Value* renderMeters(model::Id fx) const {
-        auto found = renderMeters_.find(fx.str());
-        return found == renderMeters_.end() ? nullptr : &found->second;
-    }
-    // The render queue (gap log #33): renders set up now, each pinned to the
-    // version it was queued at, run later in one go (render.queue.*).
-    // Transport-like state: not versioned, not saved with the project.
-    struct QueuedRender {
-        std::string id, command, label;
-        json::Value args;  // the render command's arguments
-        std::uint64_t version = 0;
-        std::string branch;  // whose version it is
-        std::shared_ptr<const model::Session> pin;
-        json::Value files;  // what a dry run said it would write
-    };
-    std::vector<QueuedRender>& renderQueue() { return renderQueue_; }
-    std::string nextQueueId() { return "q" + std::to_string(++queueCounter_); }
+    // Render ids, the last mix's readouts and the render queue.
+    RenderRegistry& renders() { return renders_; }
+    const RenderRegistry& renders() const { return renders_; }
+    // A render id's file, else a path (resolve()).
     Result<std::filesystem::path> renderPath(std::string_view reference) const;
     void startJob(std::function<void(supple::StopToken)> work);
     void stopJobs() override;
@@ -928,8 +807,8 @@ class EngineApp : public cmd::Host {
     EngineStatus engineStatus();
     // Main thread. Reads the device fields in one Backend::status() call.
     DeviceReadout deviceReadout() const;
-    bool preparingAudio() const { return !pendingSourceKey_.empty(); }
-    const std::string& preparationError() const { return preparationError_; }
+    bool preparingAudio() const;  // an edit waits for its media before it plays
+    const std::string& preparationError() const;
     // The meters (P5.3c): one reading per strip of the newest plan, covering
     // the audio heard since the last call. Call it from this (the model)
     // thread, the way the GUI's tick does; empty when the engine is stopped.
@@ -1020,25 +899,9 @@ class EngineApp : public cmd::Host {
     const TransportRange& loop() const { return loop_; }
     const MetronomeSettings& metronome() const { return metronome_; }
     void setMetronome(const MetronomeSettings& m);  // reaches the engine now and on every start
-    // File audition (ADR-0094): the file's start (AppOptions::auditionMaxFrames),
-    // read and resampled to the device's rate off the model and audio threads,
-    // then played once on outputs 1/2, outside the project. A relative path
-    // is in the project's media folder. A new one, stopAudition, the engine
-    // stopping and a project replaced end it. Main thread.
-    Result<AuditionInfo> playAudition(const std::filesystem::path& path);
-    // The same for audio made in memory (prepareAudition), with nothing left
-    // to decode: it replaces what plays at the next cycle, and ends as a file
-    // does. `label` names it as `path` in the info and in auditionStatus(), so
-    // its owner can tell it from another audition. Errors, which leave what
-    // plays alone: "engine.stopped", and "audition.rate" when the device's
-    // rate is no longer the one it was prepared for. Main thread.
-    Result<AuditionInfo> playPreparedAudition(const PreparedAudition& prepared, std::string label);
-    void stopAudition();
-    AuditionStatus auditionStatus() const;  // the GUI reads it each frame
-    // A pending render may replace what is playing only while it is the
-    // most recent request. Starting a file or pressing Stop supersedes it.
-    std::uint64_t reserveAudition() { return ++auditionSerial_; }
-    bool auditionCurrent(std::uint64_t ticket) const { return ticket == auditionSerial_; }
+    // audition.*: a file, or audio made in memory, played outside the project.
+    AuditionPlayer& audition() { return audition_; }
+    const AuditionPlayer& audition() const { return audition_; }
     const TransportRange& punch() const { return punch_; }
     // External sync (ADR-0071): the settings reach the engine now and on
     // every start; tick() turns what the engine hears into transport changes
@@ -1266,6 +1129,9 @@ class EngineApp : public cmd::Host {
                                 std::array<std::vector<MidiPortPreferenceWarning>, 2> warnings);
     std::uint64_t midiPreferencesRevision_ = 0;
     AppOptions options_;
+    const AppEnv env_{
+        options_, [this] { return clockMs(); }, [this] { mainWake_.notify(); },
+        [this](std::string_view topic, json::Value payload) { emit(topic, std::move(payload)); }};
     std::atomic<std::uint64_t> projectGeneration_{0};
     cmd::Dispatcher* commands_ = nullptr;
     bool clearScripts_ = false;
@@ -1280,12 +1146,7 @@ class EngineApp : public cmd::Host {
     model::IdMap<model::FxInstance> observedFx_;  // also follows the head while stopped
     std::shared_ptr<const rack::Catalog> modules_;
     MediaCache media_;
-    std::map<std::string, std::filesystem::path> renders_;
-    std::map<std::string, json::Value> renderMeters_;
-    std::vector<QueuedRender> renderQueue_;
-    std::uint64_t queueCounter_ = 0;
-    mutable std::mutex rendersMutex_;
-    std::uint64_t nextRender_ = 1;
+    RenderRegistry renders_;
     struct JobThread {
         supple::JoiningThread thread;
         std::shared_ptr<std::atomic<bool>> finished;
@@ -1328,30 +1189,8 @@ class EngineApp : public cmd::Host {
     Status moveScratchMedia(const std::filesystem::path& dest,
                             const std::function<Status()>& publish,
                             std::vector<schema::Warning>* warnings);
-    std::unique_ptr<SourcePreparation> sourcePreparation_;
-    // File audition (ADR-0094): the decoder, the request it serves, the
-    // engine's serial for the voice published (0: none), what plays.
-    std::unique_ptr<AuditionLoader> auditionLoader_;
-    std::uint64_t auditionRequest_ = 0, auditionVoice_ = 0, auditionSerial_ = 0;
-    bool auditionDecoding_ = false;
-    double auditionRate_ = 0;
-    AuditionInfo auditionInfo_;
-    void serviceAudition();
-    std::string pendingSourceKey_, preparationError_;
-    // The last source key and what it was computed from: most edits (a fader,
-    // a plug-in parameter) share these collections, so the key is reused. An
-    // unhashed file changed on disk is noticed at the next edit to them.
-    struct SourceKeyMemo {
-        model::IdMap<model::Item> items;
-        model::IdMap<model::Take> takes;
-        model::IdMap<model::MediaSource> media;
-        std::shared_ptr<const model::Project> project;
-        std::shared_ptr<const time::TimeMap> timeMap;
-        std::filesystem::path dir;
-        double rate = 0;
-        std::string key;
-    };
-    std::optional<SourceKeyMemo> sourceKeyMemo_;
+    std::unique_ptr<PlanMedia> planMedia_;
+    AuditionPlayer audition_{env_};
     std::shared_ptr<const model::Session> loadedHead_;
     std::unique_ptr<Engine> engine_;
     // Plans published by every engine so far (each Engine counts from 0):

@@ -16,14 +16,13 @@
 #include <string_view>
 #include <thread>
 #include <tuple>
+#include "app/plan_media.h"
 #include "app_internal.h"
-#include "audition_loader.h"
 #include "file_platform.h"
 #include "media_files.h"
 #include "rack_runtime.h"
 #include "recording.h"
 #include "session_lock.h"
-#include "source_preparation.h"
 #include "supple/audio/wav_stream.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
@@ -1069,7 +1068,7 @@ Status EngineApp::moveScratchMedia(const fs::path& dest, const std::function<Sta
     // removed on Windows) and read the copies instead, once this function is done.
     struct Readers {
         std::vector<std::pair<std::shared_ptr<detail::HashRead>, fs::path>> held;
-        SourcePreparation* preparation = nullptr;
+        PlanMedia* preparation = nullptr;
         std::vector<std::function<void()>> outside;  // what the outside readers gave back
         ~Readers() {
             for (auto& resume : outside)
@@ -1086,15 +1085,9 @@ Status EngineApp::moveScratchMedia(const fs::path& dest, const std::function<Sta
     } readers;
     // So does the worker that decodes the media for the plan: it stops reading the old files and
     // is asked again, for the new place, when the save has changed the head.
-    if (sourcePreparation_) {
-        sourcePreparation_->pause();
-        readers.preparation = sourcePreparation_.get();
-    }
-    // And the file audition's decoder, if it is reading a file now (a decoded voice is in memory).
-    if (auditionLoader_ && auditionDecoding_) {
-        stopAudition();
-        auditionLoader_->waitIdle();
-    }
+    planMedia_->pause();
+    readers.preparation = planMedia_.get();
+    audition_.releaseFile();
     // And the readers outside the engine (the GUI's waveform worker), each of which returns when it
     // has let go of the files under the folder.
     {

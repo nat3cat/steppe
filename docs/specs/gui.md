@@ -4211,7 +4211,7 @@ frames: ten minutes at 48 kHz, less at higher rates), "the first *m:ss* of
   tab, the panel closed).
 - It ends by itself at the file's end, when the engine stops and when
   another project is opened. The Browser reads the engine's state once per
-  pass of the loop (`SideBrowser::sync`, `EngineApp::auditionStatus`): the
+  pass of the loop (`SideBrowser::sync`, `AuditionPlayer::status`): the
   button reads Play again at the pass after the end, and the status line
   stops saying it plays.
 - A file that something else plays in its place (an agent's

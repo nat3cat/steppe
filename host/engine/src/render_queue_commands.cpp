@@ -24,7 +24,7 @@ struct QueueRunArgs {
     bool job = false;
 };
 
-json::Value queueEntry(const EngineApp::QueuedRender& q) {
+json::Value queueEntry(const QueuedRender& q) {
     return json::Value::object({{"id", q.id},
                                 {"command", q.command},
                                 {"label", q.label},
@@ -79,8 +79,8 @@ Result<json::Value> renderQueueAdd(const QueueAddArgs& a, Context& ctx) {
     if (!input) return queueArgsError(std::move(input).error());
     auto planned = planRender(app, *input, true);
     if (!planned) return queueArgsError(std::move(planned).error());
-    EngineApp::QueuedRender q;
-    q.id = app.nextQueueId();
+    QueuedRender q;
+    q.id = app.renders().nextQueueId();
     q.command = a.command;
     q.version = planned->version;
     q.branch = planned->branch;
@@ -93,7 +93,7 @@ Result<json::Value> renderQueueAdd(const QueueAddArgs& a, Context& ctx) {
     q.label = a.label.value_or(what + " @ v" + std::to_string(q.version) + " (" +
                                std::to_string(n) + (n == 1 ? " file)" : " files)"));
     json::Value out = queueEntry(q);
-    app.renderQueue().push_back(std::move(q));
+    app.renders().queue().push_back(std::move(q));
     return out;
 }
 
@@ -132,14 +132,14 @@ void addRenderQueueList(cmd::Registry& registry) {
     c.examples = {{"Empty", j("{}"), j(R"({"queue":[]})"), "empty"}};
     c.run = [](const cmd::NoArgs&, Context& ctx) -> Result<json::Value> {
         json::Value list = json::Value::array();
-        for (const auto& q : engine::app(ctx).renderQueue()) list.push_back(queueEntry(q));
+        for (const auto& q : engine::app(ctx).renders().queue()) list.push_back(queueEntry(q));
         return json::Value::object({{"queue", std::move(list)}});
     };
     registry.add(std::move(c));
 }
 
 Result<json::Value> renderQueueRemove(const QueueRemoveArgs& a, Context& ctx) {
-    auto& queue = engine::app(ctx).renderQueue();
+    auto& queue = engine::app(ctx).renders().queue();
     json::Value out = json::Value::object();
     if (a.all) {
         out["removed"] = static_cast<std::int64_t>(queue.size());
@@ -176,7 +176,7 @@ void addRenderQueueRemove(cmd::Registry& registry) {
 
 Result<json::Value> renderQueueRun(const QueueRunArgs& a, Context& ctx) {
     EngineApp& app = engine::app(ctx);
-    if (app.renderQueue().empty())
+    if (app.renders().queue().empty())
         return Error("render.queue_empty", "the render queue is empty", {},
                      "render.queue.add a render first");
     struct Queued {
@@ -184,7 +184,7 @@ Result<json::Value> renderQueueRun(const QueueRunArgs& a, Context& ctx) {
     };
     std::vector<Queued> queued;
     std::vector<RenderPlan> plans;  // all planned before any renders
-    for (const auto& q : app.renderQueue()) {
+    for (const auto& q : app.renders().queue()) {
         auto args = renderArgsSchema().decode(q.args);
         if (!args) return std::move(args).error();
         auto input = renderInput(app, q.command, *args);
@@ -202,7 +202,7 @@ Result<json::Value> renderQueueRun(const QueueRunArgs& a, Context& ctx) {
         return out;
     };
     const auto leave = [&app](const std::string& id) {
-        std::erase_if(app.renderQueue(), [&](const auto& q) { return q.id == id; });
+        std::erase_if(app.renders().queue(), [&](const auto& q) { return q.id == id; });
     };
     if (a.job) {
         RenderJob job;

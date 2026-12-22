@@ -544,7 +544,7 @@ void SideBrowser::play(BrowserPage& page) {
                        file->name,
                        json::number(*played, "seconds"),
                        json::flag(*played, "truncated"),
-                       app_.auditionStatus().decoding,
+                       app_.audition().status().decoding,
                        {}};
     page.setPlaying(true);
     sayPlaying();
@@ -554,7 +554,7 @@ void SideBrowser::stopPlay() {
     if (!playing_) return;
     // Only what was played from here: another file an agent has since
     // started is not this page's to stop.
-    const engine::AuditionStatus now = app_.auditionStatus();
+    const engine::AuditionStatus now = app_.audition().status();
     if (now.playing && fs::path(now.path) == playing_->path)
         (void)commands_.tryRun("audition.stop");
     playEnded({});
@@ -583,7 +583,7 @@ void SideBrowser::sync() {
     if (playing_) {
         // It ended, was stopped or replaced from elsewhere (an agent's
         // audition.play, the engine stopping, another project): Play again.
-        const engine::AuditionStatus now = app_.auditionStatus();
+        const engine::AuditionStatus now = app_.audition().status();
         if (!now.playing || fs::path(now.path) != playing_->path) {
             playEnded({});
         } else if (now.decoding != playing_->reading) {
