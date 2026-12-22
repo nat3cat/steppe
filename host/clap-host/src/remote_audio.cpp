@@ -554,7 +554,8 @@ Instance::ProcessResult RemoteInstance::process(const ProcessBlock& b,
         out->dropped += hdr_->outEventsDropped;
         out->unsupported += hdr_->outEventsUnsupported;
     }
-    sleeping_.store(hdr_->sleeping != 0, std::memory_order_relaxed);
+    // What is still carried goes with the next block, so there has to be one.
+    sleeping_.store(hdr_->sleeping != 0 && carriedCount_ == 0, std::memory_order_relaxed);
     // The bridge's word for the plug-in's call (Header::result): 1 processed,
     // 0 its error (the bridge's instance is local, never late).
     return hdr_->result != 0 ? Instance::ProcessResult::Ok : Instance::ProcessResult::Fault;

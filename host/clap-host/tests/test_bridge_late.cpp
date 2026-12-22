@@ -38,6 +38,7 @@ struct GatedPeer {
     std::atomic<bool> quit{false};
     std::atomic<unsigned> allowed, accepted{0}, completed{0};
     bool refuseStart = false;
+    std::atomic<bool> rests{false};  // its plug-in asks to sleep with every block
     // Written by the peer before it answers; read once that answer is seen.
     std::vector<bridge::Cmd> commands;
     std::vector<std::vector<Event>> blocks;  // each Process's events
@@ -101,6 +102,7 @@ struct GatedPeer {
             }
             header->processing = processing ? 1 : 0;
             header->result = 1;
+            header->sleeping = rests.load() ? 1 : 0;
             header->seenNs = header->postedNs;
             header->finishedNs = steadyNanoseconds();
             header->cpu = 0;
@@ -392,6 +394,42 @@ TEST_CASE("a full block after a late bridge loses none of its events to the carr
     CHECK(peer.blocks[2][0].value == 0.5);
     CHECK(peer.blocks[2][0].time == 0);
     CHECK(buf.ol[0] == 0.0f);  // the note ended
+}
+
+TEST_CASE("a bridged plug-in does not sleep while the host still carries values for it") {
+    // A full block leaves room for some of the values carried from late ones; a plug-in asked for
+    // no more blocks would never get the rest.
+    GatedPeer peer;
+    peer.rests = true;
+    Buffers buf(64);
+    {
+        Past past;
+        CHECK(peer.instance->process(buf.block(64), nullptr) == Outcome::Late);
+    }
+    GatedPeer::waitFor(peer.accepted, 1);
+    constexpr std::uint32_t kSkipped = 400;
+    std::vector<Event> skipped, own;
+    for (std::uint32_t i = 0; i < kSkipped; ++i) skipped.push_back(param(1000 + i, 0.25));
+    for (std::uint32_t i = 0; i < Instance::kBridgeBlockEvents - 100; ++i)
+        own.push_back(param(1, 0.5, i % 64));
+    {
+        Past past;
+        CHECK(peer.instance->process(buf.block(64, skipped), nullptr) == Outcome::Late);
+    }
+    peer.release();
+    const auto delivered = [&] {
+        std::size_t n = 0;
+        for (const auto& events : peer.blocks)
+            for (const Event& e : events) n += e.paramId >= 1000;
+        return n;
+    };
+    Patient patient;
+    CHECK(peer.instance->process(buf.block(64, own), nullptr) == Outcome::Ok);
+    CHECK(delivered() == 100);
+    CHECK_FALSE(peer.instance->sleeping());
+    CHECK(peer.instance->process(buf.block(64), nullptr) == Outcome::Ok);
+    CHECK(delivered() == kSkipped);
+    CHECK(peer.instance->sleeping());
 }
 
 TEST_CASE("a late bridge's carry full of parameters still takes a later value of one") {
