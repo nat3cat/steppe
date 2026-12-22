@@ -460,6 +460,258 @@ void writeOutputs(const Plan& p, float* const* out, std::uint32_t width, std::ui
         if (!written[c]) std::fill_n(out[c] + offset, k, 0.0f);
 }
 
+namespace {
+
+// A delay line's contents, where both have the same length.
+template <class Line>
+bool carryDelay(Line& to, Line& from) SUPPLE_RT {
+    if (to.length != from.length) return false;
+    std::swap(to.buf, from.buf);
+    to.pos = from.pos;
+    return true;
+}
+
+// The first of `from` running the same plug-in as `st`; null when none does.
+template <class Chain>
+auto* samePlugin(Chain& from, const Stage& st) SUPPLE_RT {
+    const auto it = st.instance
+                        ? std::find_if(from.begin(), from.end(),
+                                       [&](const Stage& os) { return os.instance == st.instance; })
+                        : from.end();
+    return it == from.end() ? nullptr : &*it;
+}
+
+// A locate may still be waiting for pooled module ownership: that reset stays
+// through another plan adoption by this executor. And what its Mod Outs last
+// held, by module and input: a handover holds it (ADR-0096).
+void carryRack(RackNode& now, const RackNode& was) SUPPLE_RT {
+    now.resetNotes |= was.resetNotes;
+    now.resetModules |= was.resetModules;
+    constexpr auto kModInputs = static_cast<std::size_t>(rack::host::kModOutInputs);
+    for (std::size_t k = 0; k < now.modOutIds.size(); ++k)
+        for (std::size_t j = 0; j < was.modOutIds.size(); ++j)
+            if (was.modOutIds[j] == now.modOutIds[k])
+                for (std::size_t i = 0; i < kModInputs; ++i)
+                    now.modHeld[k * kModInputs + i] = was.modHeld[j * kModInputs + i];
+}
+
+// The modulation reaching a node: its routes' delays, and its mixer targets'
+// interpolation by object and parameter.
+void carryModulation(Plan& to, Node& n, Plan& from, Node& old) SUPPLE_RT {
+    for (std::size_t mi : n.modIn) {
+        ModEdge& me = to.modEdges[mi];
+        for (std::size_t oi : old.modIn) {
+            ModEdge& was = from.modEdges[oi];
+            if (was.route != me.route) continue;
+            if (carryDelay(me.delay, was.delay)) me.preserveDelayOnLocate = true;
+            break;
+        }
+    }
+    for (Node::MixMod& mm : n.mixMods)
+        for (const Node::MixMod& was : old.mixMods)
+            if (was.object == mm.object && was.param == mm.param) {
+                mm.prev = was.prev;
+                mm.next = was.next;
+                mm.preserveOnLocate = true;
+                break;
+            }
+}
+
+// The compensation delays of a node's in-edges, each from its predecessor
+// among the old node's in-edges from the same source (matchInEdge).
+void carryInEdges(Plan& to, Node& n, Plan& from, Node& old) SUPPLE_RT {
+    for (std::size_t ei : n.in) {
+        Edge& edge = to.edges[ei];
+        const std::size_t oi = matchInEdge(edge, n, from, old);
+        if (oi == kNoEdge) continue;
+        Edge& previous = from.edges[oi];
+        if (carryDelay(edge.delay, previous.delay)) edge.preserveDelayOnLocate = true;
+        for (auto& link : edge.auxLinks)
+            for (auto& oldLink : previous.auxLinks)
+                if (link.from == oldLink.from && link.to == oldLink.to &&
+                    carryDelay(link.delay, oldLink.delay)) {
+                    link.preserveDelayOnLocate = true;
+                    break;
+                }
+    }
+}
+
+// The strip's own state: faders, polarity and mono, and the console's.
+void carryStrip(Plan& to, Node& n, const Plan& from, const Node& old) SUPPLE_RT {
+    if (n.type != old.type) return;
+    n.fader = old.fader;
+    n.utility = old.utility;
+    n.encoder.carry(old.encoder, to.smoothFrames);
+    n.keyEncoder.carry(old.keyEncoder, to.smoothFrames);
+    n.keyFader = old.keyFader;
+    n.decoder.carry(old.decoder, to.smoothFrames);
+    for (std::size_t ei : n.out)
+        for (std::size_t oi : old.out) {
+            Edge& e = to.edges[ei];
+            const Edge& oe = from.edges[oi];
+            if (e.route == oe.route && e.tap == oe.tap) {
+                e.fader = oe.fader;
+                e.encoder.carry(oe.encoder, to.smoothFrames);
+                break;
+            }
+        }
+}
+
+void carryHeldNotes(Node& n, const Node& old) SUPPLE_RT {
+    const auto target = [](const Node& x) {
+        return x.noteTarget < 0 ? nullptr
+                                : x.chain[static_cast<std::size_t>(x.noteTarget)].instance;
+    };
+    if (const host::Instance* plugin = target(n); plugin && plugin == target(old)) {
+        for (std::size_t k = 0; k < n.held.size(); ++k)
+            n.held[k] = static_cast<std::uint8_t>(std::min(255, n.held[k] + old.held[k]));
+        n.releaseHeld = n.releaseHeld || old.releaseHeld;
+    }
+    n.releaseLive = n.releaseLive || old.releaseLive;
+}
+
+// What a stage's plug-in was last sent, by CLAP id (ADR-0096): the
+// modulation, the echo window's clock, its open gestures, and each lane's
+// held sum, echo window and write hold (ADR-0061). `ParamLane::held` and
+// `holdReleaseGen` are the plan's own already (its initial bank); a latch
+// goes along unless its hold was released in between. An earlier plan's
+// slots of the same plug-in always fit.
+void carrySent(Stage& st, const Stage& os) SUPPLE_RT {
+    st.modHeard = os.modHeard;
+    st.modEpoch = os.modEpoch;
+    st.modRunStart = os.modRunStart;
+    for (ModParam& m : st.mods)
+        for (const ModParam& om : os.mods)
+            if (om.clapId == m.clapId) {
+                m.sent = om.sent;
+                m.listed = om.listed;
+                m.stale = om.stale;
+                break;
+            }
+    st.blocks = os.blocks;
+    st.openGesture = os.openGesture;
+    st.openGestures = os.openGestures;
+    for (ParamLane& ln : st.lanes)
+        for (const ParamLane& ol : os.lanes)
+            if (ol.clapId == ln.clapId) {
+                ln.modSum = ol.modSum;
+                ln.sentBlock = ol.sentBlock;
+                ln.gesture = ln.writes && ol.gesture;
+                if (ol.envelope == ln.envelope) {
+                    const bool released =
+                        (ol.held && !ln.held) || ln.holdReleaseGen != ol.holdReleaseGen;
+                    ln.latched = !released && ln.writes && ln.latches && ol.latched;
+                }
+                break;
+            }
+}
+
+// The notes a stage holds, each bound to its note in the new plan. One the
+// plan no longer has is released.
+void carryVoices(Stage& st, const Stage& os) SUPPLE_RT {
+    for (HeldVoice voice : os.voices) {
+        if (st.voices.size() == st.voices.capacity()) {
+            ++st.voiceDropped;
+            break;
+        }
+        if (voice.origin.item == kBusNoteOrigin) {
+            // A bus note follows its bus id, remapped after the pools
+            // (carryRackMidi).
+        } else if (voice.origin.item == kRackNoteOrigin) {
+            // A routed note follows its voice slot, remapped the same way.
+            if (st.rackMidiBase < 0) {
+                voice.release = true;
+                voice.live = false;
+            }
+        } else if (voice.sourceId >= 0) {
+            if (const auto* found = rebindStrike(os, st, voice.sourceId))
+                voice.sourceId = found->id;
+            else
+                voice.release = true;
+        }
+        st.voices.push_back(voice);
+    }
+}
+
+// Each stage of `chain` from the one that ran its plug-in.
+void carryStages(std::vector<Stage>& chain, std::vector<Stage>& oldChain) SUPPLE_RT {
+    for (Stage& st : chain) {
+        Stage* const os = samePlugin(oldChain, st);
+        if (!os) continue;
+        st.nextNoteId = os->nextNoteId;
+        st.sleeping = os->sleeping;
+        carryVoices(st, *os);
+        carrySent(st, *os);
+        st.appliedWet = os->appliedWet;
+        st.rampFromWet = os->rampFromWet;
+        st.rampToWet = os->rampToWet;
+        st.wetRampLeft = os->wetRampLeft;
+        if (carryDelay(st.dry, os->dry)) {
+            st.preserveDryOnLocate = true;
+            carryDelay(st.align, os->align);
+            if (st.os == os->os && carryDelay(st.osPad, os->osPad))
+                std::swap(st.osFilters, os->osFilters);
+        }
+        if (st.chanDelay.size() == os->chanDelay.size() &&
+            std::equal(std::begin(st.outPin), std::end(st.outPin), std::begin(os->outPin)))
+            for (std::size_t c = 0; c < st.chanDelay.size(); ++c)
+                carryDelay(st.chanDelay[c], os->chanDelay[c]);
+    }
+}
+
+// What the plug-ins of `chain` were sent, from another chain that ran them:
+// an FX or a take moved there starts afresh otherwise, but a route removed
+// with the move still sends its 0.
+void carryMoved(std::vector<Stage>& chain, const std::vector<Stage>& oldChain) SUPPLE_RT {
+    for (Stage& st : chain)
+        if (const Stage* os = samePlugin(oldChain, st)) carrySent(st, *os);
+}
+
+// A take chain playing on keeps playing (no reset at the swap).
+void carryTake(const Node& n, TakeChain& tc, const Node& old, TakeChain& otc) SUPPLE_RT {
+    tc.active = otc.active;
+    tc.held = otc.held;
+    // Past an early wrap, in the old chain's coordinates: a new latency or
+    // item shift wraps afresh.
+    if (tc.latency == otc.latency && n.itemShift == old.itemShift) {
+        tc.aheadFrom = otc.aheadFrom;
+        tc.aheadLoop = otc.aheadLoop;
+    }
+    // A clip chain: what its input last read, and its delay back to the
+    // switch while that keeps its length.
+    tc.inputPlayer = otc.inputPlayer >= 0 ? tc.player : -1;
+    tc.inputAnchor = tc.inputPlayer >= 0 ? otc.inputAnchor : INT64_MIN;
+    if (tc.delay.l.size() == otc.delay.l.size()) {
+        tc.delay.copyFrom(otc.delay, static_cast<std::uint32_t>(otc.delay.l.size()));
+        tc.delayAt = otc.delayAt;
+    }
+    carryStages(tc.chain, otc.chain);
+}
+
+void carryTakes(Node& n, Plan& from, Node& old, NodeClass fromClass) SUPPLE_RT {
+    const auto chainOf = [](auto& node, const TakeChain& tc) {
+        const auto it = std::find_if(node.takeChains.begin(), node.takeChains.end(),
+                                     [&](const TakeChain& x) { return x.take == tc.take; });
+        return it == node.takeChains.end() ? nullptr : &*it;
+    };
+    for (TakeChain& tc : n.takeChains) {
+        if (TakeChain* otc = chainOf(old, tc)) {
+            carryTake(n, tc, old, *otc);
+            continue;
+        }
+        // Moved here from another track. Only modulated chains look, so the
+        // search stays short.
+        if (std::none_of(tc.chain.begin(), tc.chain.end(),
+                         [](const Stage& st) { return !st.mods.empty(); }))
+            continue;
+        for (Node& other : from.nodes)
+            if (&other != &old && inClass(fromClass, other.live))
+                if (const TakeChain* otc = chainOf(other, tc)) carryMoved(tc.chain, otc->chain);
+    }
+}
+
+}  // namespace
+
 void carryMix(Plan& from, Plan& to, NodeClass cls) SUPPLE_RT { carryMix(from, to, cls, cls); }
 
 void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPPLE_RT {
@@ -475,259 +727,19 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         // over.
         if (from.rateEnabled != to.rateEnabled && n.launch.now.fadeStart != kFadeAtNext)
             n.launch.now.fade = LaunchState::Fade::None;
-        // A locate may still be waiting for pooled module ownership.
-        // Keep that reset through another plan adoption by this executor.
-        if (n.rack && old.rack) {
-            n.rack->resetNotes |= old.rack->resetNotes;
-            n.rack->resetModules |= old.rack->resetModules;
-            // What its Mod Outs last held, by module and input: a handover
-            // holds it (ADR-0096).
-            const RackNode& was = *old.rack;
-            RackNode& now = *n.rack;
-            constexpr auto kModInputs = static_cast<std::size_t>(rack::host::kModOutInputs);
-            for (std::size_t k = 0; k < now.modOutIds.size(); ++k)
-                for (std::size_t j = 0; j < was.modOutIds.size(); ++j)
-                    if (was.modOutIds[j] == now.modOutIds[k])
-                        for (std::size_t i = 0; i < kModInputs; ++i)
-                            now.modHeld[k * kModInputs + i] = was.modHeld[j * kModInputs + i];
-        }
-        // Modulation delays by route (the same length: the same alignment).
-        for (std::size_t mi : n.modIn) {
-            ModEdge& me = to.modEdges[mi];
-            for (std::size_t oi : old.modIn) {
-                ModEdge& was = from.modEdges[oi];
-                if (was.route != me.route) continue;
-                if (was.delay.length == me.delay.length) {
-                    std::swap(me.delay.buf, was.delay.buf);
-                    me.delay.pos = was.delay.pos;
-                    me.preserveDelayOnLocate = true;
-                }
-                break;
-            }
-        }
-        // A mixer target's interpolation by object and parameter.
-        for (Node::MixMod& mm : n.mixMods)
-            for (const Node::MixMod& was : old.mixMods)
-                if (was.object == mm.object && was.param == mm.param) {
-                    mm.prev = was.prev;
-                    mm.next = was.next;
-                    mm.preserveOnLocate = true;
-                    break;
-                }
-        // Each in-edge's predecessor among the old node's in-edges from
-        // the same source (matchInEdge).
-        for (std::size_t ei : n.in) {
-            Edge& edge = to.edges[ei];
-            const std::size_t oi = matchInEdge(edge, n, from, old);
-            if (oi == kNoEdge) continue;
-            Edge& previous = from.edges[oi];
-            if (edge.delay.length == previous.delay.length) {
-                for (int c = 0; c < 2; ++c) std::swap(edge.delay.buf[c], previous.delay.buf[c]);
-                edge.delay.pos = previous.delay.pos;
-                edge.preserveDelayOnLocate = true;
-            }
-            for (auto& link : edge.auxLinks)
-                for (auto& oldLink : previous.auxLinks)
-                    if (link.from == oldLink.from && link.to == oldLink.to &&
-                        link.delay.length == oldLink.delay.length) {
-                        std::swap(link.delay.buf, oldLink.delay.buf);
-                        link.delay.pos = oldLink.delay.pos;
-                        link.preserveDelayOnLocate = true;
-                        break;
-                    }
-        }
-        if (n.type == old.type) {
-            n.fader = old.fader;
-            n.utility = old.utility;
-            n.encoder.carry(old.encoder, to.smoothFrames);
-            n.keyEncoder.carry(old.keyEncoder, to.smoothFrames);
-            n.keyFader = old.keyFader;
-            n.decoder.carry(old.decoder, to.smoothFrames);
-            for (std::size_t ei : n.out)
-                for (std::size_t oi : old.out) {
-                    Edge& e = to.edges[ei];
-                    const Edge& oe = from.edges[oi];
-                    if (e.route == oe.route && e.tap == oe.tap) {
-                        e.fader = oe.fader;
-                        e.encoder.carry(oe.encoder, to.smoothFrames);
-                        break;
-                    }
-                }
-        }
-        if (n.noteTarget >= 0 && old.noteTarget >= 0 &&
-            n.chain[static_cast<std::size_t>(n.noteTarget)].instance &&
-            n.chain[static_cast<std::size_t>(n.noteTarget)].instance ==
-                old.chain[static_cast<std::size_t>(old.noteTarget)].instance) {
-            for (std::size_t k = 0; k < n.held.size(); ++k)
-                n.held[k] = static_cast<std::uint8_t>(std::min(255, n.held[k] + old.held[k]));
-            n.releaseHeld = n.releaseHeld || old.releaseHeld;
-        }
-        n.releaseLive = n.releaseLive || old.releaseLive;
-        // The modulation memo, by instance and CLAP id (ADR-0096).
-        auto carryMemo = [](Stage& st, const Stage& os) {
-            st.modHeard = os.modHeard;
-            st.modEpoch = os.modEpoch;
-            st.modRunStart = os.modRunStart;
-            for (ModParam& m : st.mods)
-                for (const ModParam& om : os.mods)
-                    if (om.clapId == m.clapId) {
-                        m.sent = om.sent;
-                        m.listed = om.listed;
-                        m.stale = om.stale;
-                        break;
-                    }
-            // The echo window's clock and the plug-in's open gestures.
-            st.blocks = os.blocks;
-            st.openGesture = os.openGesture;
-            st.openGestures = os.openGestures;
-            // Per-lane held sum, echo window (E1), and write holds
-            // (ADR-0061). `ln.held` and `ln.holdReleaseGen` are already
-            // seeded from `to`'s initial bank on main; carry only the latch,
-            // clearing it if a release occurred since `ol`.
-            for (ParamLane& ln : st.lanes)
-                for (const ParamLane& ol : os.lanes)
-                    if (ol.clapId == ln.clapId) {
-                        ln.modSum = ol.modSum;
-                        ln.sentBlock = ol.sentBlock;
-                        ln.gesture = ln.writes && ol.gesture;
-                        if (ol.envelope == ln.envelope) {
-                            const bool released =
-                                (ol.held && !ln.held) || ln.holdReleaseGen != ol.holdReleaseGen;
-                            ln.latched = !released && ln.writes && ln.latches && ol.latched;
-                        }
-                        break;
-                    }
-        };
-        auto carryStages = [&](std::vector<Stage>& chain, std::vector<Stage>& oldChain) {
-            for (Stage& st : chain)
-                for (Stage& os : oldChain)
-                    if (st.instance && os.instance == st.instance) {
-                        st.nextNoteId = os.nextNoteId;
-                        st.sleeping = os.sleeping;
-                        for (const auto& voice : os.voices) {
-                            if (st.voices.size() == st.voices.capacity()) {
-                                ++st.voiceDropped;
-                                break;
-                            }
-                            auto carried = voice;
-                            if (carried.origin.item == kBusNoteOrigin) {
-                                // A bus note follows its bus id, remapped
-                                // after the pools (carryRackMidi).
-                            } else if (carried.origin.item == kRackNoteOrigin) {
-                                // A routed note follows its voice slot,
-                                // remapped after the pool (carryRackMidi).
-                                if (st.rackMidiBase < 0) {
-                                    carried.release = true;
-                                    carried.live = false;
-                                }
-                            } else if (carried.sourceId >= 0) {
-                                if (const auto* found = rebindStrike(os, st, carried.sourceId)) {
-                                    carried.sourceId = found->id;
-                                } else {
-                                    carried.release = true;
-                                }
-                            }
-                            st.voices.push_back(carried);
-                        }
-                        // The modulation memo, by parameter (the same
-                        // instance's slots: an earlier plan's always fit).
-                        carryMemo(st, os);
-                        st.appliedWet = os.appliedWet;
-                        st.rampFromWet = os.rampFromWet;
-                        st.rampToWet = os.rampToWet;
-                        st.wetRampLeft = os.wetRampLeft;
-                        auto carryDelay = [](Delay& dst, Delay& src) {
-                            if (dst.length != src.length) return false;
-                            std::swap(dst.buf[0], src.buf[0]);
-                            std::swap(dst.buf[1], src.buf[1]);
-                            dst.pos = src.pos;
-                            return true;
-                        };
-                        if (carryDelay(st.dry, os.dry)) {
-                            st.preserveDryOnLocate = true;
-                            carryDelay(st.align, os.align);
-                            if (st.os == os.os && carryDelay(st.osPad, os.osPad))
-                                std::swap(st.osFilters, os.osFilters);
-                        }
-                        if (st.chanDelay.size() == os.chanDelay.size() &&
-                            std::equal(std::begin(st.outPin), std::end(st.outPin),
-                                       std::begin(os.outPin))) {
-                            for (std::size_t c = 0; c < st.chanDelay.size(); ++c) {
-                                MonoDelay& delay = st.chanDelay[c];
-                                MonoDelay& oldDelay = os.chanDelay[c];
-                                if (delay.length != oldDelay.length) continue;
-                                std::swap(delay.buf, oldDelay.buf);
-                                delay.pos = oldDelay.pos;
-                            }
-                        }
-                        break;
-                    }
-        };
-        // A rack's plug-in stages as a chain's, by instance: wet ramp,
-        // dry delay, oversampling filters. (Their notes are their
-        // modules', which the rack pool keeps; the voices are empty.)
+        if (n.rack && old.rack) carryRack(*n.rack, *old.rack);
+        carryModulation(to, n, from, old);
+        carryInEdges(to, n, from, old);
+        carryStrip(to, n, from, old);
+        carryHeldNotes(n, old);
+        // A rack's plug-in stages have no voices: their notes are their
+        // modules', which the rack pool keeps.
         carryStages(n.rackStages, old.rackStages);
         carryStages(n.inputChain, old.inputChain);
         carryStages(n.chain, old.chain);
-        // An FX moved between the track's input chain and its main chain
-        // keeps its memo, so a route removed with the move still sends its 0.
-        // Its other state starts afresh there.
-        const auto carryMoved = [&](std::vector<Stage>& chain, const std::vector<Stage>& oldChain) {
-            for (Stage& st : chain)
-                for (const Stage& os : oldChain)
-                    if (st.instance && os.instance == st.instance) {
-                        carryMemo(st, os);
-                        break;
-                    }
-        };
         carryMoved(n.inputChain, old.chain);
         carryMoved(n.chain, old.inputChain);
-        // A take chain playing on keeps playing (no reset at the swap).
-        for (TakeChain& tc : n.takeChains)
-            for (TakeChain& otc : old.takeChains)
-                if (otc.take == tc.take) {
-                    tc.active = otc.active;
-                    tc.held = otc.held;
-                    // Past an early wrap, in the old chain's coordinates:
-                    // a new latency or item shift wraps afresh.
-                    if (tc.latency == otc.latency && n.itemShift == old.itemShift) {
-                        tc.aheadFrom = otc.aheadFrom;
-                        tc.aheadLoop = otc.aheadLoop;
-                    }
-                    // A clip chain: what its input last read, and its delay
-                    // back to the switch while that keeps its length.
-                    tc.inputPlayer = otc.inputPlayer >= 0 ? tc.player : -1;
-                    tc.inputAnchor = tc.inputPlayer >= 0 ? otc.inputAnchor : INT64_MIN;
-                    if (tc.delay.l.size() == otc.delay.l.size()) {
-                        tc.delay.copyFrom(otc.delay,
-                                          static_cast<std::uint32_t>(otc.delay.l.size()));
-                        tc.delayAt = otc.delayAt;
-                    }
-                    carryStages(tc.chain, otc.chain);
-                    break;
-                }
-        // A modulated take moved here from another track keeps its stages'
-        // memo by instance (ADR-0096), as an FX moved between a track's
-        // chains does: a route removed in the same swap still sends its 0.
-        // Only modulated chains look, so the search stays short.
-        for (TakeChain& tc : n.takeChains) {
-            if (std::none_of(tc.chain.begin(), tc.chain.end(),
-                             [](const Stage& st) { return !st.mods.empty(); }) ||
-                std::any_of(old.takeChains.begin(), old.takeChains.end(),
-                            [&](const TakeChain& otc) { return otc.take == tc.take; }))
-                continue;
-            for (Node& other : from.nodes) {
-                if (&other == &old || !inClass(fromClass, other.live)) continue;
-                for (const TakeChain& otc : other.takeChains)
-                    if (otc.take == tc.take)
-                        for (Stage& st : tc.chain)
-                            for (const Stage& os : otc.chain)
-                                if (st.instance && os.instance == st.instance) {
-                                    carryMemo(st, os);
-                                    break;
-                                }
-            }
-        }
+        carryTakes(n, from, old, fromClass);
     }
     carryRackMidi(to, from, toClass, fromClass);
 }
