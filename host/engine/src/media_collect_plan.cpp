@@ -57,7 +57,8 @@ Uses usesOf(const model::Session& song, const fs::path& media, const std::string
         const auto& source = *row.value;
         const fs::path named(source.path);
         const bool rooted = named.has_root_path();
-        auto& use = out[{(rooted ? named : media / named).lexically_normal(), rooted}];
+        // As playback finds it: on Windows a root without a drive is one of the project's drive.
+        auto& use = out[{(media / named).lexically_normal(), rooted}];
         use.spellings.insert(source.path);
         if (!source.hash.empty()) use.hashes.insert(source.hash);
         use.branches.insert(branch);

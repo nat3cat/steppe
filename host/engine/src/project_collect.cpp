@@ -79,9 +79,9 @@ std::shared_ptr<ProjectPart> projectPart(EngineApp& host, const Snapshot& song) 
         for (const auto& row : head->modules) part->moduleTypes[row.value->type].insert(name);
         for (const auto& row : head->media) {
             const auto& source = *row.value;
-            const fs::path named = source.path;
-            const auto file =
-                (named.has_root_path() ? named : part->media / named).lexically_normal();
+            // As playback finds it: on Windows a root without a drive is one of the project's
+            // drive.
+            const auto file = (part->media / source.path).lexically_normal();
             auto& use = part->mediaUses[{file, source.path}];
             use.path = source.path;
             if (!source.hash.empty()) use.hashes.insert(source.hash);
