@@ -627,7 +627,7 @@ TEST_CASE("a plugin dragged from the browser lands on the track row or strip und
     const cmd::Origin origin{cmd::Origin::Type::Test, "t", {}};
     AppShell rig(a);
     gui::Shell& shell = rig.shell;
-    gui::Mixer mixer(*a.root, *a.actions, *a.dispatcher, *a.app, rig.meters);
+    gui::Mixer mixer(*a.root, *a.actions, rig.meters);
     struct Detach {
         ui::Root& root;
         ~Detach() { root.setContent(std::make_unique<ui::Node>("detached")); }

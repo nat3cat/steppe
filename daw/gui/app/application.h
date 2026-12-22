@@ -146,7 +146,7 @@ class Application {
     PluginWindows editors;
     MidiEditor midi{root, actions, dispatcher, *app, selection};
     RoutingMatrix routing{routingPanel, actions, dispatcher, *app};
-    Mixer mixer{root, actions, dispatcher, *app, meters};
+    Mixer mixer{root, actions, meters};
     HistoryPanel history{root, commands};
     SidePanel side{root};
     Inspector inspector{root, actions};

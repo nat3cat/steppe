@@ -57,8 +57,7 @@ class FxSlot;
 
 class Mixer {
   public:
-    Mixer(ui::Root& root, AppActions& actions, cmd::Dispatcher& dispatcher, engine::EngineApp& app,
-          MeterFeed& meters);
+    Mixer(ui::Root& root, AppActions& actions, MeterFeed& meters);
     ~Mixer();
     std::unique_ptr<ui::Node> build();  // the docked panel (hidden until shown)
     void toggle();
@@ -213,14 +212,11 @@ class Mixer {
     void setVca(model::Id group, const char* field, json::Value value,
                 const std::string& gesture = {});
     std::optional<std::string> changing(const std::string& control, ui::Gesture g);
-    void fail(const std::string& message);
     // Runs a command; false when it was refused, which the status line says.
-    bool execute(const char* command, json::Value args, const std::string& gesture = {});
-    // Removes something with its modulation routes, which the status line names.
-    void remove(const char* command, json::Value args);
+    bool edit(const char* command, json::Value args, const std::string& gesture = {});
     ui::Root& root_;
     AppActions& actions_;
-    cmd::Dispatcher& dispatcher_;
+    UiCommands& commands_;
     engine::EngineApp& app_;
     MeterFeed& meters_;
     SelectionEdit selectionEdit_;       // a strip control on a selected track: all of them

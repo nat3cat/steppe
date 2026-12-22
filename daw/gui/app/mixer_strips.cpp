@@ -19,7 +19,6 @@
 #include "supple/ui/forms.h"
 #include "supple/views/control_names.h"
 #include "supple/views/envelope_lane.h"
-#include "supple/views/modulation_words.h"
 #include "supple/views/object_name.h"
 #include "supple/views/track_layout.h"
 
@@ -244,10 +243,11 @@ std::unique_ptr<FxSlot> Mixer::makeSlot(const Strip& st, const model::Track& t,
             const model::FxInstance* now = app_.head().fx.find(fx);
             const Mark mark = now ? attention_.markOf(fx, *now) : Mark::None;
             if (mark == Mark::Disabled)
-                fail(label +
-                     " is disabled for this run and not loaded. Right-click it to enable it.");
+                commands_.notices().error(
+                    label +
+                    " is disabled for this run and not loaded. Right-click it to enable it.");
             else if (mark == Mark::Failed)
-                fail(attention_.failureMessage(fx, label));
+                commands_.notices().error(attention_.failureMessage(fx, label));
             else
                 actions_.run("ui.fx.editor", json::Value::object({{"fx", fx.str()}}));
         },
@@ -548,7 +548,7 @@ void Mixer::setVca(model::Id group, const char* field, json::Value value,
     if (!editing(group.str())) return;
     auto args = json::Value::object({{"group", group.str()}});
     args[field] = std::move(value);
-    execute("vca.set", std::move(args), gesture);
+    edit("vca.set", std::move(args), gesture);
 }
 
 const char* Mixer::learnableAt(const std::string& track, ui::Point p) const {
@@ -571,9 +571,8 @@ void Mixer::setDepth(const model::EnvTarget& target, double depth, ui::Gesture g
     const auto gesture = changing(target.object.str(), g);
     const auto mod = gesture ? racks::controlModulation(app_, target) : std::nullopt;
     if (mod)
-        execute("modulation.set",
-                json::Value::object({{"modulation", mod->route.str()}, {"depth", depth}}),
-                *gesture);
+        edit("modulation.set",
+             json::Value::object({{"modulation", mod->route.str()}, {"depth", depth}}), *gesture);
 }
 
 // The fader's and each pan bar's modulation: a bar beside it, and a drag on

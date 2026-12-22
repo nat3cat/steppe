@@ -40,7 +40,7 @@ TEST_CASE("hidden docks release their own focus and preserve focus elsewhere") {
     if (!a.ok) return;
     gui::HistoryPanel history(*a.root, *a.commands);
     gui::MeterFeed feed;
-    gui::Mixer mixer(*a.root, *a.actions, *a.dispatcher, *a.app, feed);
+    gui::Mixer mixer(*a.root, *a.actions, feed);
     auto frame = std::make_unique<ui::Node>("window");
     auto& outside = frame->emplace<ui::TextField>("outside");
     frame->add(history.build());

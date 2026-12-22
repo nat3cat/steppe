@@ -11,7 +11,6 @@
 #include "mixer.h"
 #include "mixer_widgets.h"
 #include "supple/model/groups.h"
-#include "supple/views/modulation_words.h"
 #include "supple/views/track_layout.h"
 
 namespace supple::gui {
@@ -330,31 +329,31 @@ void Mixer::endDrag(bool commit) {
     if (!commit || done.drop == DragView::Drop::None) return;
     const auto index = static_cast<std::int64_t>(done.index);
     if (done.kind == DragView::Kind::Send)
-        execute("route.add", json::Value::object({{"from", done.track}, {"to", done.target}}));
+        edit("route.add", json::Value::object({{"from", done.track}, {"to", done.target}}));
     else if (!done.moves.empty())
         moveTracks(done.moves);
     else if (done.kind == DragView::Kind::Strip)
-        execute("track.move", json::Value::object({{"track", done.track}, {"index", index}}));
+        edit("track.move", json::Value::object({{"track", done.track}, {"index", index}}));
     else if (done.drop == DragView::Drop::Reorder)
-        execute("fx.move", json::Value::object({{"fx", done.fx}, {"index", index}}));
+        edit("fx.move", json::Value::object({{"fx", done.fx}, {"index", index}}));
     else if (done.chain)
         copyChain(done.track, done.target);
     else
-        execute("fx.copy", json::Value::object({{"fx", done.fx}, {"track", done.target}}));
+        edit("fx.copy", json::Value::object({{"fx", done.fx}, {"track", done.target}}));
 }
 
 void Mixer::moveTracks(const std::vector<views::TrackMove>& moves) {
-    auto r = dispatcher_.transact(
-        moves.size() == 1 ? "Move track" : "Move tracks", kOrigin, [&]() -> Result<json::Value> {
-            for (const views::TrackMove& m : moves) {
-                auto args = json::Value::object(
-                    {{"track", m.track.str()}, {"index", static_cast<std::int64_t>(m.index)}});
-                SUPPLE_TRY(dispatcher_.execute({"track.move", std::move(args), kOrigin}));
-            }
-            return json::Value::object();
-        });
-    if (!r)
-        fail("mixer: " + views::modulationRefusal(app_.head(), "track.move", r.error()).message);
+    commands_.transact(
+        moves.size() == 1 ? "Move track" : "Move tracks",
+        [&]() -> Status {
+            for (const views::TrackMove& m : moves)
+                SUPPLE_TRY(commands_.tryRun(
+                    "track.move",
+                    json::Value::object({{"track", m.track.str()},
+                                         {"index", static_cast<std::int64_t>(m.index)}})));
+            return {};
+        },
+        "mixer");
 }
 
 // The whole chain, in order, after the target's own plug-ins.
@@ -363,14 +362,15 @@ void Mixer::copyChain(const std::string& from, const std::string& to) {
     const model::Track* t = id ? app_.head().tracks.find(*id) : nullptr;
     if (!t) return;
     const std::vector<model::Id> chain = t->chain;
-    auto r = dispatcher_.transact("Copy FX chain", kOrigin, [&]() -> Result<json::Value> {
-        for (const model::Id fx : chain) {
-            auto args = json::Value::object({{"fx", fx.str()}, {"track", to}});
-            SUPPLE_TRY(dispatcher_.execute({"fx.copy", std::move(args), kOrigin}));
-        }
-        return json::Value::object();
-    });
-    if (!r) fail("mixer: " + r.error().message);
+    commands_.transact(
+        "Copy FX chain",
+        [&]() -> Status {
+            for (const model::Id fx : chain)
+                SUPPLE_TRY(commands_.tryRun(
+                    "fx.copy", json::Value::object({{"fx", fx.str()}, {"track", to}})));
+            return {};
+        },
+        "mixer");
 }
 
 }  // namespace supple::gui

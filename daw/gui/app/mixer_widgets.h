@@ -22,8 +22,6 @@
 
 namespace supple::gui::mixer_detail {
 
-inline const cmd::Origin kOrigin{cmd::Origin::Type::Ui, "gui", {}};
-
 // Let a small set of strips share the available width. Once a mix
 // grows dense, the channel bank scrolls and the masters stay fixed.
 constexpr float kStripW = 104, kStripMax = 116, kStripGap = 2;

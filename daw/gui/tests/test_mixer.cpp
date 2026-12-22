@@ -53,7 +53,6 @@ using gui::test::texts;
 
 namespace {
 
-
 bool near(float a, float b) { return std::fabs(a - b) < 0.6f; }
 
 struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui::test::UiDriver {
@@ -89,7 +88,7 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui::test::U
                        });
         actions->onError = [this](const std::string& e) { errors.push_back(e); };
         feed = std::make_unique<gui::MeterFeed>([] { return std::vector<gui::StripReading>{}; });
-        mixer = std::make_unique<gui::Mixer>(*root, *actions, *dispatcher, *app, *feed);
+        mixer = std::make_unique<gui::Mixer>(*root, *actions, *feed);
         auto frame = std::make_unique<ui::Node>("window");
         frame->layout.dir = ui::Layout::Dir::Column;
         frame->emplace<ui::Node>("arrange").layout.height = ui::SizeRule::fraction();

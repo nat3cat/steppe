@@ -25,7 +25,7 @@ TEST_CASE("mixer: grouped strips, a fader drag is one undo step, toggles, pan, C
         f.exec("track.add", R"({"type":"buss","name":"Drums"})")["track"].asString();
     std::vector<gui::StripReading> readings;
     gui::MeterFeed feed([&] { return readings; });
-    gui::Mixer mixer(*f.root, *f.actions, *f.dispatcher, *f.app, feed);
+    gui::Mixer mixer(*f.root, *f.actions, feed);
     // Swap the editor's dock for the mixer's in the fixture's window.
     auto* window = f.root->content();
     window->add(mixer.build());
