@@ -14,8 +14,22 @@
 
 #include "supple/engine/app.h"
 #include "supple/engine/offline.h"
+#include "supple/rack/module_type.h"
 
 namespace supple::engine::rack_capture {
+
+// A port signal's name: audio, pitch, gate, cv, unipolar or phase.
+const char* signalName(script::detail::PortModel::Signal signal);
+
+// `text` as an output of a module in `rack`: the end and its port.
+Result<std::pair<model::CableEnd, const script::detail::PortModel*>> outputEnd(
+    EngineApp& e, const model::Session& s, model::Id rack, const std::string& text,
+    const std::string& path, const char* code);
+
+// Items on the tracks the rack's Notes modules play, holding `notes`
+// (notation) from `fromBeat`: what rack.probe and rack.capture play.
+Status addNotes(model::EditTxn& t, const model::Session& s, model::Id rack,
+                const std::string& notes, double fromBeat);
 
 // The arguments of a MIDI capture: what rack.capture takes and a link keeps.
 struct Spec {
@@ -49,13 +63,6 @@ Result<Render> prepare(EngineApp& e, const model::Session& s, const Spec& spec, 
 // state it rendered. `except`: the item whose notes these are, never one of its own inputs.
 model::RackCapture link(const rack::Catalog& catalog, const model::Session& s, const Spec& spec,
                         const midi::Sequence& sequence, std::optional<model::Id> except);
-
-// The link's fingerprints of `s` now (ADR-0156): the rack and its plug-ins and cables, their
-// automation, the timing map and master playrate, and the MIDI and routes the rack hears in the
-// window. `except` as for link().
-model::RackCaptureFingerprint fingerprint(const rack::Catalog& catalog, const model::Session& s,
-                                          const model::RackCapture& link,
-                                          std::optional<model::Id> except, bool* sibling = nullptr);
 
 // The Spec a midi link renders.
 Spec specOf(const model::RackCapture& link);
@@ -122,9 +129,5 @@ model::RackCapture signalLink(const rack::Catalog& catalog, const model::Session
 
 // The SignalSpec an audio link renders.
 SignalSpec signalSpecOf(const model::RackCapture& link);
-
-// The take's output now, as a link's output_hash compares it: a midi take's notes hash, an
-// audio take's media hash, or "" when the take holds neither.
-std::string outputHashOf(const model::Session& s, const model::Take& take);
 
 }  // namespace supple::engine::rack_capture

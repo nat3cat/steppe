@@ -181,6 +181,8 @@ supple_add_library(engine
     src/project_collect.cpp
     src/project_commands.cpp
     src/project_template_commands.cpp
+    src/rack_capture.cpp
+    src/rack_capture_commands.cpp
     src/rack_clip_commands.cpp
     src/rack_commands.cpp
     src/rack_graph.cpp
