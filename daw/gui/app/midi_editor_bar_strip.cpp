@@ -80,63 +80,16 @@ bool BarStrip::onKey(const ui::KeyEvent& e) {
 
 bool BarStrip::onPointer(const ui::PointerEvent& e) {
     using T = ui::PointerEvent::Type;
-    if (held_ == Held::Passage && (e.type == T::Cancel || s_.audio)) {
-        endPassage(false);
-        return true;
-    }
+    if (held_ == Held::Passage) return dragPassage(e);
     if (s_.audio) return false;  // an audio clip's ruler: no chords or keys
-    const ui::Rect b = bounds();
-    const Geometry g{s_, {b.x + kKeysWidth, b.y, b.w - kKeysWidth, b.h}};
-    const auto edge = [&] {
-        const auto at = g.beatOf(e.pos.x);
-        return (e.mods & ui::kAlt) ? at : s_.snapBeat(at);
-    };
-    if (held_ == Held::Passage) {
-        if (e.type == T::Move || e.type == T::Up) {
-            moved_ = moved_ || std::abs(e.pos.x - pressX_) >= 3;
-            editor_.markPassage(from_, moved_ ? edge() : from_);
-            if (e.type == T::Up) endPassage(true);
-        }
-        return true;
-    }
-    auto snap = [&](double at) {
-        at = std::max(0.0, at);
-        return s_.snap && s_.grid > 0 ? std::round(at / s_.grid) * s_.grid : at;
-    };
-    // A clip's chord or key in hand (ADR-0098, as the ruler's): it
-    // lands on the grid beat it is dragged to, Alt copies a chord.
-    if (held_ != Held::None) {
-        if (e.type == T::Cancel) {
-            held_ = Held::None;
-            invalidate();
-            return true;
-        }
-        if (e.type == T::Move) {
-            const double to = snap(from_ + g.beatOf(e.pos.x) - g.beatOf(pressX_));
-            moved_ = moved_ || std::abs(e.pos.x - pressX_) >= 3;
-            if (to != draft_ || moved_) invalidate();
-            draft_ = to;
-            return true;
-        }
-        if (e.type == T::Up) {
-            if (ui::Root* r = root()) r->capture(nullptr);
-            const Held held = held_;
-            held_ = Held::None;
-            invalidate();
-            if (moved_ && draft_ != from_) {
-                const model::ContextType type =
-                    held == Held::Chord ? model::ContextType::Chord : model::ContextType::Key;
-                editor_.moveContextPoint(type, from_, draft_, copy_ && held == Held::Chord);
-            }
-            return true;
-        }
-    }
-    if (e.type != T::Down || e.pos.x < b.x + kKeysWidth) return false;
+    if (held_ != Held::None && e.type != T::Down) return dragPoint(e);
+    if (e.type != T::Down || e.pos.x < bounds().x + kKeysWidth) return false;
     // The top strip is time. Leave the rows below and a clip's first
     // double click to the existing chord and key gestures.
-    if (e.pos.y < b.y + kHeight && e.button == 1 && e.clicks == 1 && editor_.beginPassage()) {
+    if (e.pos.y < bounds().y + kHeight && e.button == 1 && e.clicks == 1 &&
+        editor_.beginPassage()) {
         held_ = Held::Passage;
-        from_ = edge();
+        from_ = passageBeat(e);
         pressX_ = e.pos.x;
         moved_ = false;
         if (auto* r = root()) {
@@ -145,73 +98,129 @@ bool BarStrip::onPointer(const ui::PointerEvent& e) {
         }
         return true;
     }
-    std::optional<double> hit;
-    for (const ChordHit& h : chordHits_)
-        if (h.label.contains(e.pos)) hit = h.beat;
-    std::optional<double> keyHit;
-    for (const ChordHit& h : keyHits_)
-        if (h.label.contains(e.pos)) keyHit = h.beat;
-    auto gridBeat = [&] {
-        const double at = std::max(0.0, s_.itemPosition + g.beatOf(e.pos.x));
-        return s_.grid > 0 ? std::round(at / s_.grid) * s_.grid : at;
+    return pressRows(e);
+}
+
+// The roll's geometry over the strip: its beats at window x.
+Geometry BarStrip::geometry() const {
+    const ui::Rect b = bounds();
+    return {s_, {b.x + kKeysWidth, b.y, b.w - kKeysWidth, b.h}};
+}
+
+double BarStrip::passageBeat(const ui::PointerEvent& e) const {
+    const double at = geometry().beatOf(e.pos.x);
+    return (e.mods & ui::kAlt) ? at : s_.snapBeat(at);
+}
+
+bool BarStrip::dragPassage(const ui::PointerEvent& e) {
+    using T = ui::PointerEvent::Type;
+    if (e.type == T::Cancel || s_.audio) {
+        endPassage(false);
+    } else if (e.type == T::Move || e.type == T::Up) {
+        moved_ = moved_ || std::abs(e.pos.x - pressX_) >= 3;
+        editor_.markPassage(from_, moved_ ? passageBeat(e) : from_);
+        if (e.type == T::Up) endPassage(true);
+    }
+    return true;
+}
+
+// A clip's chord or key in hand (ADR-0098, as the ruler's): it lands on the
+// grid beat it is dragged to, Alt copies a chord.
+bool BarStrip::dragPoint(const ui::PointerEvent& e) {
+    using T = ui::PointerEvent::Type;
+    if (e.type == T::Cancel) {
+        held_ = Held::None;
+        invalidate();
+        return true;
+    }
+    if (e.type == T::Move) {
+        const Geometry g = geometry();
+        double to = std::max(0.0, from_ + g.beatOf(e.pos.x) - g.beatOf(pressX_));
+        if (s_.snap && s_.grid > 0) to = std::round(to / s_.grid) * s_.grid;
+        moved_ = moved_ || std::abs(e.pos.x - pressX_) >= 3;
+        if (to != draft_ || moved_) invalidate();
+        draft_ = to;
+        return true;
+    }
+    if (e.type != T::Up) return false;
+    if (ui::Root* r = root()) r->capture(nullptr);
+    const Held held = std::exchange(held_, Held::None);
+    invalidate();
+    if (moved_ && draft_ != from_)
+        editor_.moveContextPoint(
+            held == Held::Chord ? model::ContextType::Chord : model::ContextType::Key, from_,
+            draft_, copy_ && held == Held::Chord);
+    return true;
+}
+
+void BarStrip::takePoint(const ui::PointerEvent& e, Held what, double beat, std::string text) {
+    held_ = what;
+    from_ = draft_ = beat;
+    pressX_ = e.pos.x;
+    moved_ = false;
+    copy_ = (e.mods & ui::kAlt) != 0;
+    heldText_ = std::move(text);
+    if (ui::Root* r = root()) r->capture(this);
+}
+
+// A press on the chord and key rows.
+bool BarStrip::pressRows(const ui::PointerEvent& e) {
+    auto under = [&](const std::vector<ChordHit>& hits) {
+        std::optional<double> beat;
+        for (const ChordHit& h : hits)
+            if (h.label.contains(e.pos)) beat = h.beat;
+        return beat;
     };
-    // A timeline item's take: its own row's chords are
-    // dragged, double-clicked and right-clicked as a clip's, each edit
-    // one take.set {context}.
+    const double at = std::max(0.0, s_.itemPosition + geometry().beatOf(e.pos.x));
+    const double gridBeat = s_.grid > 0 ? std::round(at / s_.grid) * s_.grid : at;
+    // A timeline item's take: its own row's chords are dragged,
+    // double-clicked and right-clicked as a clip's, each edit one take.set
+    // {context}.
     if (!s_.clip) {
-        std::optional<double> takeHit;
-        for (const ChordHit& h : takeHits_)
-            if (h.label.contains(e.pos)) takeHit = h.beat;
+        const auto take = under(takeHits_);
         const bool onTakeRow = takeRow_.h > 0 && takeRow_.contains(e.pos);
         // The take's row, or anywhere while the take has no context of
         // its own (no row yet): the song's row is edited on the ruler.
         if (e.button == 3 && (onTakeRow || s_.rowLabel.empty())) {
-            editor_.openContextMenu(gridBeat(), takeHit, e.pos);
+            editor_.openContextMenu(gridBeat, take, e.pos);
             return true;
         }
-        if (onTakeRow && e.button == 1 && e.clicks == 1 && takeHit) {
-            held_ = Held::Chord;
+        if (onTakeRow && e.button == 1 && e.clicks == 1 && take) {
             takeHeld_ = true;
-            from_ = draft_ = *takeHit;
-            pressX_ = e.pos.x;
-            moved_ = false;
-            copy_ = (e.mods & ui::kAlt) != 0;
-            heldText_ = s_.heldTakeChord(from_);
-            if (ui::Root* r = root()) r->capture(this);
+            takePoint(e, Held::Chord, *take, s_.heldTakeChord(*take));
             return true;
         }
         if (onTakeRow && e.button == 1 && e.clicks == 2) {
-            editor_.editContextChord(takeHit ? *takeHit : gridBeat(), e.pos);
+            editor_.editContextChord(take.value_or(gridBeat), e.pos);
             return true;
         }
     }
-    if (s_.clip && e.button == 1 && e.clicks == 1 && (hit || keyHit)) {
+    const auto chord = under(chordHits_);
+    const auto key = under(keyHits_);
+    if (s_.clip && e.button == 1 && e.clicks == 1 && (chord || key)) {
+        const double beat = chord ? *chord : *key;
+        std::string text;
+        for (const RollMark& m : chord ? s_.chords : s_.keyMarks)
+            if (std::abs(m.beat - beat) < 1e-6) text = m.text.empty() ? "r" : m.text;
         takeHeld_ = false;
-        held_ = hit ? Held::Chord : Held::Key;
-        from_ = draft_ = hit ? *hit : *keyHit;
-        pressX_ = e.pos.x;
-        moved_ = false;
-        copy_ = (e.mods & ui::kAlt) != 0;
-        heldText_.clear();
-        for (const RollMark& m : hit ? s_.chords : s_.keyMarks)
-            if (std::abs(m.beat - from_) < 1e-6) heldText_ = m.text.empty() ? "r" : m.text;
-        if (ui::Root* r = root()) r->capture(this);
+        takePoint(e, chord ? Held::Chord : Held::Key, beat, std::move(text));
         return true;
     }
     // A clip's own context (ADR-0098): its menu on a right-click.
     if (s_.clip && e.button == 3) {
-        editor_.openContextMenu(gridBeat(), hit, e.pos);
+        editor_.openContextMenu(gridBeat, chord, e.pos);
         return true;
     }
     // A double-click edits the chord there; on a clip with no chords yet,
     // anywhere on the strip starts its first.
     // The first row is the project's (or a clip's own) unless it is the
     // take's, handled above; the second row is the take's or read-only.
-    const bool chordRow = !s_.chords.empty() && e.pos.y >= b.y + kHeight && s_.rowLabel != "take" &&
-                          (s_.clip || e.pos.y < b.y + kHeight + kChordRowHeight);
+    const float rows = bounds().y + kHeight;
+    const bool chordRow = !s_.chords.empty() && e.pos.y >= rows && s_.rowLabel != "take" &&
+                          (s_.clip || e.pos.y < rows + kChordRowHeight);
     const bool firstChord = s_.clip && s_.chords.empty();
     if (e.button != 1 || e.clicks != 2 || !(chordRow || firstChord)) return false;
-    const double beat = hit ? *hit : gridBeat();
+    const double beat = chord.value_or(gridBeat);
     s_.clip ? editor_.editContextChord(beat, e.pos) : editor_.editSongChord(beat, e.pos);
     return true;
 }

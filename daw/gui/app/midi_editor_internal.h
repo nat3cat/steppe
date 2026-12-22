@@ -271,8 +271,14 @@ class BarStrip : public ui::Node {
     // A clip's key points: a tick at each and its name, as the ruler's key
     // row draws them; a name this build cannot read is quiet.
     void paintKeys(ui::Canvas& c, const ui::Rect& row);
-    void endPassage(bool accept);
     enum class Held { None, Chord, Key, Passage };
+    Geometry geometry() const;
+    double passageBeat(const ui::PointerEvent& e) const;
+    bool dragPassage(const ui::PointerEvent& e);
+    void endPassage(bool accept);
+    bool dragPoint(const ui::PointerEvent& e);
+    void takePoint(const ui::PointerEvent& e, Held what, double beat, std::string text);
+    bool pressRows(const ui::PointerEvent& e);
     Held held_ = Held::None;
     double from_ = 0, draft_ = 0;  // the held point's beat, and where it would land
     float pressX_ = 0;
