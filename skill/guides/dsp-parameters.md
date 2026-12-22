@@ -123,7 +123,7 @@ snake_case, the number from 1 and the member's name; `group("Oscillator",
 "osc")` gives another stem (`osc1.level`), and `.withKey("cutoff")` in the
 struct another last part. `.in("Fine")` there is a section within the
 element's: "Band 3/Fine". `.defaults({...})` gives each element its own
-default, in order; elements past the list keep the ordinary one.
+default, in order: one for each.
 
 A group has 1 to 64 elements. Its struct holds only parameters, and functions
 that read them. Conditions name parameters of the same element. Pass an
