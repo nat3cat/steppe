@@ -48,7 +48,6 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
     projectGeneration_.fetch_add(1, std::memory_order_acq_rel);
     // A control still moving belongs to the old project's effects.
     learn_->clear();
-    touched_.reset();
     if (commands_) {
         const auto jobs = commands_->jobs().list();
         for (const auto& job : jobs.find("jobs")->asArray())
@@ -65,7 +64,7 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
     loadedHead_.reset();
     media_ = MediaCache{};
     plugins_.dropProbes();
-    reportedFailures_.clear();
+    failures_.clear();
     renders_.clear();
     // The project's copies of the user's modules (ADR-0062), or none.
     const fs::path moduleFolder = projectModuleDir(path);
@@ -96,7 +95,7 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
     pool_ = plugins_.makePool();
     pool_->racks().setCatalog(modules_);
     nameProjectScripts(path, store.head()->project->mediaDir, warnings);
-    pendingDirtyStates_.clear();
+    edits_.clear();
     clearScripts_ = scripts_->active();
     if (!clearScripts_) scripts_->clear();
     history_.replace(std::move(store));
@@ -163,7 +162,7 @@ Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warn
                        bool history) {
     const fs::path path = resolve(where);
     if (!history_.open()) learn_->commit(true);  // a control just moved: its values in the file
-    captureRunningStates(warnings);
+    edits_.captureAll(warnings);
     SUPPLE_TRY(model::checkInvariants(head()));
     SUPPLE_TRY(file_->checkpointJournals());
     // The file holds the work of every autosave already beside it, and of those this project
@@ -349,7 +348,7 @@ Status EngineApp::open(const fs::path& where, std::vector<schema::Warning>* warn
 }
 
 Status EngineApp::writeTemplate(const fs::path& folder, std::vector<schema::Warning>* warnings) {
-    captureRunningStates(warnings);
+    edits_.captureAll(warnings);
     SUPPLE_TRY(model::checkInvariants(head()));
     const model::Session& s = head();
     model::EditTxn txn(s, s.version);

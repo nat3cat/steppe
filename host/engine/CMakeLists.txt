@@ -18,6 +18,8 @@ supple_add_library(engine
     src/app/param_links.cpp
     src/app/midi_learn.cpp
     src/app/plan_media.cpp
+    src/app/plugin_edits.cpp
+    src/app/plugin_failures.cpp
     src/app/plugin_library.cpp
     src/app/plugin_suspects.cpp
     src/app/project_file.cpp
@@ -189,7 +191,6 @@ supple_add_library(engine
     src/plugin_inspect.cpp
     src/plugin_module.cpp
     src/plugin_output_queue.cpp
-    src/plugin_outputs.cpp
     src/portaudio_backend.cpp
     src/portaudio_native.cpp
     src/preset_store.cpp

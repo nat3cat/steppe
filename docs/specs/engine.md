@@ -239,13 +239,13 @@ the same `setMainThreadWake` subscription contract; the bridge owns forwarding.
 
 `tick()` drains and rearms the relay before consuming work, services instances,
 consumes outputs and control MIDI, captures dirty state, updates failure
-reports (`checkFailures()`), handles backend changes and autosave, then flushes
-dispatcher work, job events and Lua events in the same pass. `checkFailures()`
+reports (`PluginFailures::check()`), handles backend changes and autosave, then flushes
+dispatcher work, job events and Lua events in the same pass. `PluginFailures::check()`
 keeps `EngineApp::reportedFailures()` (`FxFailures`) current with each failed
 instance's reason and optional crash report ID, emitting `fx.failed` once per
 new failure, updating an `incident` observed later without a second event, and
 removing entries once recovered or restarted. `engineStatus()` passes its
-`EngineStatus` into `checkFailures()` so `failed_fx` and `failed_errors` share
+`EngineStatus` into `check()` so `failed_fx` and `failed_errors` share
 one pass and payload shape with `fx.failed`. Retained work blocked by a model
 transaction resumes on commit or rollback. Inactive instances and persistent
 probes keep their main callbacks, timers and FDs serviced, and probe outputs

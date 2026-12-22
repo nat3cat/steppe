@@ -162,7 +162,7 @@ Result<MergeResult> setPlain(EngineApp& app, Id id, const json::Value& values, b
         if (const auto list = app.fx().params(*app.view().fx.find(id)))
             for (const auto& m : changed->asObject())
                 if (const auto ref = detail::resolveParam(*list, nullptr, m.key, ""))
-                    app.touchParam(id, ref->canonical);
+                    app.pluginEdits().touch(id, ref->canonical);
     return MergeResult{std::move(*changed), "Plugin parameters updated", std::nullopt};
 }
 
@@ -189,7 +189,7 @@ Result<MergeResult> fxParamSet(const FxParamSetArgs& a, Context& ctx) {
     auto merged = mergePatch(app, *id, json::Value::object({{"params", a.values}}), "/values");
     if (!merged || !a.values.isObject()) return merged;
     if (touches)
-        for (const auto& m : a.values.asObject()) app.touchParam(*id, m.key);
+        for (const auto& m : a.values.asObject()) app.pluginEdits().touch(*id, m.key);
     recordMoves(app, *id, a.values);
     return merged;
 }

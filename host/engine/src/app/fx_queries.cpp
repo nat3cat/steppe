@@ -189,6 +189,22 @@ Result<std::string> FxQueries::describe(const model::FxInstance& fx, bool change
     return (*in)->describe(changedOnly);
 }
 
+std::string FxQueries::paramName(Id id, const std::string& param) {
+    const auto session = client_.view();
+    const model::FxInstance* fx = session.fx.find(id);
+    if (!fx) return param;
+    if (const auto described = schema(*fx); described && described->isObject()) {
+        const json::Value* all = described->find("params");
+        const json::Value* one = all && all->isObject() ? all->find(param) : nullptr;
+        const json::Value* name = one ? one->find("name") : nullptr;
+        return name && name->isString() ? name->asString() : param;
+    }
+    if (const auto plain = params(*fx))
+        for (const host::ParamInfo& p : *plain)
+            if (std::to_string(p.id) == param) return p.name;
+    return param;
+}
+
 Result<std::uint32_t> FxQueries::latencySamples(Id id, const model::FxInstance& fx,
                                                 bool compensated) {
     const auto s = client_.view();

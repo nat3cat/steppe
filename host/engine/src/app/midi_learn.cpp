@@ -441,7 +441,7 @@ void MidiLearn::commit(bool all) {
         if (!app_.head().fx.contains(fx) || model::frozenOwner(app_.head(), fx)) continue;
         const host::Instance* live = app_.instances().find(fx);
         if (pending.live && live && !live->failed() && app_.engine()) {
-            if (const auto done = app_.commitRunningParam(fx, param, pending.value); !done)
+            if (const auto done = app_.pluginEdits().commit(fx, param, pending.value); !done)
                 app_.emit("engine.error", cmd::encodeError(done.error()));
             continue;
         }

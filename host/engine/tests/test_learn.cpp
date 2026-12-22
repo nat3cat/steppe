@@ -348,31 +348,31 @@ TEST_CASE("MIDI learn: the last touched parameter is the window's last edit") {
     rig.call("track.add", "{}");
     rig.call("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
     rig.call("fx.add", R"({"track":"tr_1","plugin":"Test VST3 Gain"})");
-    CHECK_FALSE(rig.app->lastTouched());
+    CHECK_FALSE(rig.app->pluginEdits().lastTouched());
     // Agents' and tests' edits do not count; the window's do.
     rig.call("fx.param.set", R"({"fx":"fx_1","values":{"gain":-6}})");
-    CHECK_FALSE(rig.app->lastTouched());
+    CHECK_FALSE(rig.app->pluginEdits().lastTouched());
     const cmd::Origin window{cmd::Origin::Type::Ui, "gui", ""};
     REQUIRE(rig.bus->execute({"fx.param.set", j(R"({"fx":"fx_1","values":{"gain":-3}})"), window}));
-    auto t = rig.app->lastTouched();
+    auto t = rig.app->pluginEdits().lastTouched();
     REQUIRE(t);
     CHECK(t->fx.str() == "fx_1");
     CHECK(t->param == "gain");
-    CHECK(rig.app->paramName(t->fx, t->param) == "Gain");
+    CHECK(rig.app->fx().paramName(t->fx, t->param) == "Gain");
     const std::uint64_t serial = t->serial;
     // A plain parameter by name is touched by its id.
     REQUIRE(
         rig.bus->execute({"fx.param.set", j(R"({"fx":"fx_2","values":{"gain":0.5}})"), window}));
-    t = rig.app->lastTouched();
+    t = rig.app->pluginEdits().lastTouched();
     REQUIRE(t);
     CHECK(t->fx.str() == "fx_2");
     CHECK(t->param == "1");
     CHECK(t->serial > serial);
-    CHECK(rig.app->paramName(t->fx, t->param) == "Gain");
+    CHECK(rig.app->fx().paramName(t->fx, t->param) == "Gain");
 
     // moveControl moves it as a control would, without touching anything.
     rig.start();
-    const std::uint64_t before = rig.app->lastTouched()->serial;
+    const std::uint64_t before = rig.app->pluginEdits().lastTouched()->serial;
     auto set = rig.app->moveControl(*model::Id::parse("fx_1"), "gain",
                                     [](double, double) { return std::optional<double>(1.0); });
     REQUIRE(set);
@@ -388,12 +388,12 @@ TEST_CASE("MIDI learn: the last touched parameter is the window's last edit") {
     rig.app->pollControl();
     CHECK(rig.app->head().fx.find(*model::Id::parse("fx_2"))->params.at(1) ==
           doctest::Approx(0.5 - 10.0 / 128).epsilon(0.001));
-    CHECK(rig.app->lastTouched()->serial == before);
+    CHECK(rig.app->pluginEdits().lastTouched()->serial == before);
     // Unknown parameters and effects are left alone.
     CHECK_FALSE(rig.app->moveControl(*model::Id::parse("fx_1"), "nope",
                                      [](double, double) { return std::optional<double>(0.5); }));
     rig.call("fx.remove", R"({"fx":"fx_2"})");
-    CHECK_FALSE(rig.app->lastTouched());  // gone with its effect
+    CHECK_FALSE(rig.app->pluginEdits().lastTouched());  // gone with its effect
 }
 
 TEST_CASE("MIDI learn: a control's label names its note by the default table, never the context") {

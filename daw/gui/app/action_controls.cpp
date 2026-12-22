@@ -279,7 +279,7 @@ void ActionControls::addLastTouched() {
         "editor. A knob takes over once it reaches the parameter's value; an encoder "
         "moves it at once.",
         [this, mover](const actions::ControlValue& v) -> Status {
-            const auto t = actions_.app().lastTouched();
+            const auto t = actions_.app().pluginEdits().lastTouched();
             if (!t)
                 return Error("fx.untouched", "no plug-in parameter was touched yet", {},
                              "move a parameter in the FX window or a plug-in's editor");

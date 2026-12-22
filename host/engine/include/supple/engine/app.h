@@ -47,6 +47,8 @@
 #include "supple/engine/midi_control.h"
 #include "supple/engine/midi_ports.h"
 #include "supple/engine/offline.h"
+#include "supple/engine/plugin_edits.h"
+#include "supple/engine/plugin_failures.h"
 #include "supple/engine/plugin_library.h"
 #include "supple/engine/project_plugins.h"
 #include "supple/engine/realtime.h"
@@ -64,13 +66,6 @@ class PluginSuspects;
 struct ProjectFile;
 class RecordingHashes;
 class ScratchSession;
-
-// A failed FX as fx.failed reported it, kept current while it stays failed.
-struct FxFailure {
-    std::string reason, incident;  // incident: empty, or a crash report id (ADR-0083)
-    bool operator==(const FxFailure&) const = default;
-};
-using FxFailures = std::map<model::Id, FxFailure>;
 
 // A recording no version of the session uses (after a crash: a take that
 // was never committed, or committed but never saved), and where its sidecar
@@ -122,7 +117,8 @@ class EngineApp : public cmd::Host,
                   private EngineHost::Client,
                   private TransportControl::Client,
                   private SyncFollower::Client,
-                  private FxQueries::Client {
+                  private FxQueries::Client,
+                  private PluginEdits::Client {
   public:
     static Result<std::unique_ptr<EngineApp>> create(AppOptions options,
                                                      model::Project project = {});
@@ -183,6 +179,9 @@ class EngineApp : public cmd::Host,
     const PluginLibrary& plugins() const { return plugins_; }
     // What the session's plug-ins say about themselves.
     FxQueries& fx() { return fx_; }
+    // What running plug-ins change by themselves, and the parameter touched last.
+    PluginEdits& pluginEdits() { return edits_; }
+    const PluginEdits& pluginEdits() const { return edits_; }
     // Loads a plug-in in another way from now on (PluginLibrary::setOverride) and retires its
     // instances: the next plan plays fresh ones (a disabled one a pass-through placeholder, in a
     // rack silence). Returns whether anything changed.
@@ -377,11 +376,8 @@ class EngineApp : public cmd::Host,
     // freed once no plan uses it).
     void restartFx(model::Id fx);
     void restartPlayers(std::span<const model::Id> effects);
-    // Emits fx.failed once for each isolated instance that has failed and
-    // updates reportedFailures(); fills `status`'s failed FX in the same pass.
-    void checkFailures(EngineStatus* status = nullptr);
     // The failed FX, as of the last tick (or engineStatus()).
-    const FxFailures& reportedFailures() const { return reportedFailures_; }
+    const FxFailures& reportedFailures() const { return failures_.reported(); }
     // Commits recorded takes as items on their tracks (one version).
     // `mayStack` false (a recovery): every take is laid as items, whatever stackRecordedTakes()
     // says.
@@ -482,23 +478,6 @@ class EngineApp : public cmd::Host,
     std::optional<double> moveControl(
         model::Id object, const std::string& param,
         const std::function<std::optional<double>(double current, double step)>& next);
-
-    // The parameter edited last in the window (the FX window's panel, a
-    // plug-in's own editor), for "FX: last touched parameter (MIDI CC)". Not
-    // agents' edits, nor what learned controls move. `serial` grows with
-    // every touch.
-    struct TouchedParam {
-        model::Id fx;
-        std::string param;  // as fx learn names it: a semantic key or a plain id
-        std::uint64_t serial = 0;
-    };
-    // Puts a plain parameter's value, already set on the running instance, into
-    // the project as an edit in the plug-in's own editor does. Not a touch.
-    Status commitRunningParam(model::Id fx, std::uint32_t param, double value);
-    std::optional<TouchedParam> lastTouched() const;
-    void touchParam(model::Id fx, std::string param);
-    // A parameter's name for people: the semantic name, or the plug-in's.
-    std::string paramName(model::Id fx, const std::string& param);
 
     // Where autosaves go: next to the project file (<file>-data), or an unsaved project's own
     // folder (empty without one).
@@ -638,43 +617,15 @@ class EngineApp : public cmd::Host,
     };
     mutable RefusalInputs refusalInputs_;
     mutable std::uint64_t refusalGeneration_ = 0;
-    struct OutputGesture {
-        std::optional<PluginOutput> latest;
-        std::vector<PluginOutput> recording;
-        bool ended = false;
-        bool begun = false;  // opened by the plug-in's gesture begin
-    };
-    using OutputKey = std::pair<model::Id, std::uint32_t>;
-    std::map<OutputKey, OutputGesture> outputGestures_;
-    std::deque<PluginOutput> pendingOutputs_;
-    std::uint64_t outputGeneration_ = 0, outputPatches_ = 0, outputEpoch_ = 0;
-    std::uint64_t outputDrops_ = 0, voiceDrops_ = 0, consumerDrops_ = 0;
-    bool outputOverflow_ = false;
-    // Whose outputs were dropped since the last recovery (all: unknown).
-    std::vector<model::Id> overflowFx_;
-    bool overflowAll_ = false;
-    std::vector<model::Id> pendingDirtyStates_;
+    PluginEdits edits_{env_, host_, history_, automation_, *this};
+    bool playsHead() const override {  // PluginEdits::Client
+        return !loadedHead_ || loadedHead_->version == head().version;
+    }
+    PluginFailures failures_{env_};
     std::vector<host::Instance*> serviceInstances() const;
-    void consumePluginOutputs();
-    // A running plug-in's state into the model (its blob), when it differs:
-    // one coalesced undo step per plug-in. For plug-ins that report a state
-    // change their parameters do not show, and for every one before a save.
-    // A plug-in that fails to report its state sets `failure` (when given).
-    bool captureFxState(model::Id fx, Error* failure = nullptr);
-    void captureFxStates(const std::vector<model::Id>& fx,
-                         std::vector<schema::Warning>* failures = nullptr);
-    // Every running plug-in's (a sampler's loaded files), whether or not it said it changed: as
-    // hosts save it.
-    void captureRunningStates(std::vector<schema::Warning>* failures);
-    // `touch`: it counts as the parameter edited last (lastTouched).
-    Status commitOutputGesture(const OutputKey& key, const OutputGesture& gesture,
-                               bool touch = true);
     std::unique_ptr<MidiLearn> learn_;
     std::vector<ControlMidiEvent> controlTaken_;
     bool learning_ = false;
-    std::optional<TouchedParam> touched_;
-    std::uint64_t touchSerial_ = 0;
-    FxFailures reportedFailures_;
     std::unique_ptr<ProjectFile> file_;  // never null
     std::unique_ptr<lua::Runtime> scripts_;
     std::deque<cmd::LogRecord> records_;

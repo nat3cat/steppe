@@ -162,13 +162,9 @@ void EngineApp::headChanged() {
             // there, before a branch can introduce another plug-in at this ID.
             if (!next && engine()) continue;
             pool_->restart(e.id);
-            const auto belongs = [&](const auto& entry) { return entry.first.first == e.id; };
-            std::erase_if(outputGestures_, belongs);
             learn_->forget(e.id);
-            std::erase_if(pendingOutputs_, [&](const auto& o) { return o.fx == e.id; });
-            std::erase(pendingDirtyStates_, e.id);
-            if (touched_ && touched_->fx == e.id) touched_.reset();
-            reportedFailures_.erase(e.id);
+            edits_.forget(e.id);
+            failures_.forget(e.id);
             replaced = true;
         }
         observedFx_ = head().fx;

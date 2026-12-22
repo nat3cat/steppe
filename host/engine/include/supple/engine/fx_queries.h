@@ -51,6 +51,8 @@ class FxQueries {
     Result<json::Value> mergedPatch(const model::FxInstance& fx, const json::Value& patch,
                                     bool replace);
     Result<std::string> describe(const model::FxInstance& fx, bool changedOnly);
+    // A parameter's name for people, where commands use a semantic key or a plain id.
+    std::string paramName(model::Id id, const std::string& param);
 
     // What `values` (by parameter name or id, a number or the plug-in's text) make of the FX.
     struct PlainEdit {

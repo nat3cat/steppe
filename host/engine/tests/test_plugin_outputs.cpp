@@ -28,6 +28,13 @@ const supple::test::GainControl* gainControl(const clap_plugin_t* plugin) {
     REQUIRE(control);
     return control;
 }
+
+double savedGain(EngineApp& app, model::Id fx) {
+    const auto* p = app.head().fx.find(fx);
+    REQUIRE(p);
+    REQUIRE(p->patch);
+    return p->patch->find("params")->find("gain")->asDouble();
+}
 }  // namespace
 
 TEST_CASE("app consumes editor gestures as one undo step without echoing to the live instance") {
@@ -266,7 +273,7 @@ TEST_CASE_FIXTURE(AppRig, "an FX replacement retires the old editor and its unfi
     if (stopped) instance->deactivate();
     REQUIRE(instance->loadState(std::array<std::uint8_t, 4>{30, 0, 0, 0}));
     REQUIRE(instance->openEditor({nativeWindowKind(), 0x123456789abULL}, 1));
-    app->touchParam(fx, "7");
+    app->pluginEdits().touch(fx, "7");
     if (!stopped) backend.run(1);
     const auto edit = requireValue(app->beginTransaction(kTest, "Replace instrument"));
     model::FxInstance next;
@@ -274,7 +281,7 @@ TEST_CASE_FIXTURE(AppRig, "an FX replacement retires the old editor and its unfi
     next.plugin.name = "Test Gain";
     app->txn().put<model::FxInstance>(fx, next);
     REQUIRE(app->commitTransaction(edit));
-    CHECK_FALSE(app->lastTouched());
+    CHECK_FALSE(app->pluginEdits().lastTouched());
     if (stopped) {
         CHECK_FALSE(app->instanceOf(fx));
     } else {
@@ -303,6 +310,34 @@ TEST_CASE_FIXTURE(AppRig, "an FX replacement retires the old editor and its unfi
         REQUIRE(app->history().undo());
         CHECK(*app->head().fx.find(fx) == next);
     }
+}
+
+TEST_CASE_FIXTURE(AppRig, "a movement left unfinished in one project does not reach the next") {
+    // An FX of the open project with its editor's hand on the gain, and no engine to play it.
+    const auto gainAtRest = [&]() -> const clap_plugin_t* {
+        run("track.add", R"({"name":"Gain"})");
+        run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+        startInCallback(*app, backend);
+        app->stopEngine();
+        auto* instance = app->instanceOf(*model::Id::parse("fx_1"));
+        REQUIRE(instance);
+        instance->deactivate();
+        return instance->raw();
+    };
+    const auto* before = gainAtRest();
+    auto version = app->head().version;
+    gainControl(before)->hand(before, -12, 1);
+    app->tick();
+    CHECK(app->head().version == version);  // the knob is still held
+
+    REQUIRE(app->newProject({}));
+    const auto* after = gainAtRest();
+    version = app->head().version;
+    gainControl(after)->hand(after, -6, 0);
+    app->tick();
+    CHECK(app->head().version == version + 1);
+    CHECK(savedGain(*app, *model::Id::parse("fx_1")) == doctest::Approx(-6));
 }
 
 TEST_CASE_FIXTURE(AppRig, "app rejects plug-in outputs from a replaced plan and a removed FX") {
@@ -574,12 +609,6 @@ void addGains(cmd::Dispatcher& bus, unsigned n) {
             {{"fx", "fx_" + std::to_string(i + 1)}, {"patch", j(R"({"params":{"gain":0}})")}});
         REQUIRE(bus.execute({"fx.patch.merge", std::move(args), kTest}));
     }
-}
-double savedGain(EngineApp& app, model::Id fx) {
-    const auto* p = app.head().fx.find(fx);
-    REQUIRE(p);
-    REQUIRE(p->patch);
-    return p->patch->find("params")->find("gain")->asDouble();
 }
 void lowerGain(EngineApp& app, DummyBackend& backend, model::Id fx) {
     auto* p = app.instanceOf(fx);

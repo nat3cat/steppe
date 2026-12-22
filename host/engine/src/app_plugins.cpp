@@ -11,7 +11,7 @@ Result<bool> EngineApp::setLoadOverride(const host::PluginInfo& info, LoadMode m
     pool_->setOverrides(plugins_.overrides());
     pool_->restartPlugin(info.format, info.id);
     for (const auto& entry : head().fx)
-        if (plugins_.names(entry.value->plugin, info)) reportedFailures_.erase(entry.id);
+        if (plugins_.names(entry.value->plugin, info)) failures_.forget(entry.id);
     headChanged();  // a running engine plays fresh instances from its next plan
     return true;
 }
@@ -41,7 +41,7 @@ void EngineApp::restartPlayers(std::span<const model::Id> effects) {
     if (effects.empty()) return;
     for (auto id : effects) {
         pool_->restart(id);
-        reportedFailures_.erase(id);
+        failures_.forget(id);
     }
     headChanged();  // a running engine gets all the new instances in one plan
 }

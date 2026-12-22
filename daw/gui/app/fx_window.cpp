@@ -370,10 +370,10 @@ void FxWindow::projectReplaced() {
 }
 
 void FxWindow::showTouched() {
-    const auto t = app_.lastTouched();
+    const auto t = app_.pluginEdits().lastTouched();
     if (std::exchange(touchedSerial_, t ? t->serial : 0) == (t ? t->serial : 0)) return;
-    touched_->setText(t ? "Last touched: " + nameOf(t->fx) + " · " + app_.paramName(t->fx, t->param)
-                        : "");
+    touched_->setText(
+        t ? "Last touched: " + nameOf(t->fx) + " · " + app_.fx().paramName(t->fx, t->param) : "");
     root().relayout();
     root().damageAll();
 }

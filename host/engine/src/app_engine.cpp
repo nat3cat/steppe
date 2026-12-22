@@ -57,12 +57,7 @@ void EngineApp::engineStopping(CaptureEnd why) {
 void EngineApp::engineStopped(Result<std::vector<RecordedTake>> takes) {
     transport_.engineStopped(std::move(takes));
     pool_->prune(head());  // nothing processes now: replaced instances can go
-    outputGestures_.clear();
-    pendingOutputs_.clear();
-    outputGeneration_ = outputPatches_ = outputEpoch_ = 0;
-    outputDrops_ = voiceDrops_ = consumerDrops_ = 0;
-    outputOverflow_ = overflowAll_ = false;
-    overflowFx_.clear();
+    edits_.engineStopped();
 }
 
 // --- main-thread service ------------------------------------------------------------
@@ -77,24 +72,14 @@ void EngineApp::tick() {
         clearScripts_ = false;
     }
     host_.service();
-    const auto stateDirty = [this](Id fx) {
-        if (std::find(pendingDirtyStates_.begin(), pendingDirtyStates_.end(), fx) ==
-            pendingDirtyStates_.end())
-            pendingDirtyStates_.push_back(fx);
-    };
     if (engine()) {
         noteUnplayedEdit();
         transport_.service();
         sync_.service();  // what the sync master did, to the transport
         if (!history_.open() && automation_.updateHolds()) headChanged();  // a touch hold ended
-    } else {
-        for (const auto& fx : head().fx)
-            if (pool_->service(fx.id).stateDirty) stateDirty(fx.id);
     }
-    consumePluginOutputs();
+    edits_.service();
     pollControl();  // a control's action may stop or replace the engine
-    if (engine())
-        for (const Id fx : engine()->takeDirtyStates()) stateDirty(fx);
     // Probes too own callback, FD and timer subscriptions. Their idle outputs describe the probe
     // only and never edit an FX.
     for (const auto& [id, instance] : plugins_.probes()) {
@@ -102,9 +87,9 @@ void EngineApp::tick() {
         instance->takeNotifications();
         instance->takeIdleOutputs();
     }
-    checkFailures();  // reaches subscribers without a client asking
+    failures_.check(*pool_);  // reaches subscribers without a client asking
     host_.followDevice();
-    if (!history_.open()) captureFxStates(std::exchange(pendingDirtyStates_, {}));
+    edits_.captureChanged();
     if (const auto due = autosaveDueMs(); due && *due <= serviceClockMs()) autosave();
     if (commands_) commands_->flushJobEvents();
     // What the tick emitted (fx.failed, engine.restarting, …) reaches scripts
@@ -185,7 +170,7 @@ std::optional<std::chrono::steady_clock::time_point> EngineApp::nextServiceDeadl
 
 EngineStatus EngineApp::engineStatus() {
     EngineStatus st;
-    checkFailures(&st);
+    failures_.check(*pool_, &st);
     host_.report(st);
     st.midiInputs = midiPortsState(false);
     st.midiOutputs = midiPortsState(true);
@@ -204,8 +189,8 @@ EngineStatus EngineApp::engineStatus() {
     }
     for (const model::Id& id : pool_->bridgeThreadsRefused())
         st.bridgeThreadsRefused.push_back(id.str());
-    st.dropped = static_cast<std::int64_t>(outputDrops_ + consumerDrops_);
-    st.voiceDropped = static_cast<std::int64_t>(voiceDrops_);
+    st.dropped = static_cast<std::int64_t>(edits_.dropped());
+    st.voiceDropped = static_cast<std::int64_t>(edits_.voicesDropped());
     st.sync = sync_.report();
     return st;
 }

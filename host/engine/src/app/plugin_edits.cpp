@@ -1,0 +1,575 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include "supple/engine/plugin_edits.h"
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <memory>
+#include "music_material.h"
+#include "supple/base/sha256.h"
+#include "supple/engine/engine_host.h"
+#include "supple/engine/instance_pool.h"
+#include "supple/model/freeze.h"
+#include "supple/params/params.h"
+
+namespace supple::engine {
+using model::Id;
+
+namespace {
+constexpr std::size_t kPending = 8192, kMovements = 128, kMovementPoints = 4096;
+using Kind = host::OutputEvent::Kind;
+
+// About the parameter itself, not about one note's copy of it.
+bool global(const host::OutputEvent& e) {
+    return e.noteId == -1 && e.port == -1 && e.channel == -1 && e.key == -1;
+}
+
+// A parameter that can be edited. The values of the others (meters, readouts) are there to be
+// shown: they never enter the model, its history or its automation.
+std::optional<host::ParamInfo> writable(const host::Instance& instance, std::uint32_t id) {
+    for (const auto& param : instance.params())
+        if (param.id == id && !(param.flags & CLAP_PARAM_IS_READONLY)) return param;
+    return std::nullopt;
+}
+
+cmd::Origin byPlugin() { return {cmd::Origin::Type::Internal, "plugin", ""}; }
+}  // namespace
+
+// A parameter of a running plug-in, as the project names it.
+struct PluginEdits::Address {
+    host::Instance& instance;
+    host::ParamInfo info;
+    std::unique_ptr<params::DescribedParam> semantic;  // null for a plug-in without a schema
+    std::string key;                                   // the semantic key, or the id
+
+    // An envelope or a route may name a plain parameter as the plug-in shows it.
+    bool named(const std::string& param) const {
+        return param == key || (!semantic && param == info.name);
+    }
+    // A reported value in the parameter's own range: a VST3 reports a fraction of it.
+    Result<double> plain(double reported) const {
+        const auto refused = [](const char* message) {
+            return Error("fx.output_value", message, {},
+                         "disable automation recording for this FX and correct or replace the "
+                         "plugin emitting values outside its declared range");
+        };
+        if (!std::isfinite(reported)) return refused("non-finite plug-in output");
+        double value = reported;
+        if (instance.paramsNormalized()) {
+            if (value < 0 || value > 1) return refused("normalized output outside 0..1");
+            auto converted = instance.plainParam(info.id, value);
+            if (!converted) return converted;
+            value = *converted;
+        }
+        if (!std::isfinite(value) || value < info.min || value > info.max)
+            return refused("plug-in output outside the current parameter range");
+        return value;
+    }
+};
+
+// Nothing for a parameter that is gone or cannot be edited.
+Result<std::optional<PluginEdits::Address>> PluginEdits::address(host::Instance& instance,
+                                                                 std::uint32_t id) {
+    auto info = writable(instance, id);
+    if (!info) return std::optional<Address>();
+    Address at{instance, std::move(*info), nullptr, std::to_string(id)};
+    if (!instance.info().semantic) return std::optional<Address>(std::move(at));
+    auto schema = instance.semanticSchema();
+    if (!schema) return std::move(schema).error();
+    if (const auto* described = schema->find("params"); described && described->isObject())
+        for (const auto& entry : described->asObject()) {
+            const auto* own = entry.value.find("id");
+            if (!own || !own->isNumber() || own->asDouble() != id) continue;
+            auto param = params::fromDescription(entry.key, entry.value);
+            if (!param) break;
+            at.semantic = std::move(*param);
+            at.key = at.semantic->key;
+            return std::optional<Address>(std::move(at));
+        }
+    return Error("fx.output_param", "output parameter is missing from the semantic schema", {},
+                 "choose an installed plugin version whose semantic schema describes the "
+                 "output parameter, or remove that parameter's envelope");
+}
+
+// --- the last touch ------------------------------------------------------------------------
+
+std::optional<PluginEdits::Touched> PluginEdits::lastTouched() const {
+    if (touched_ && history_.head().fx.contains(touched_->fx)) return touched_;
+    return std::nullopt;
+}
+
+void PluginEdits::touch(Id fx, std::string param) {
+    touched_ = Touched{fx, std::move(param), ++touches_};
+}
+
+// --- taking reports ------------------------------------------------------------------------
+
+bool PluginEdits::Losses::of(Id id) const {
+    return all || std::find(fx.begin(), fx.end(), id) != fx.end();
+}
+
+void PluginEdits::Losses::add(Id id) {
+    if (std::find(fx.begin(), fx.end(), id) == fx.end()) fx.push_back(id);
+}
+
+PluginEdits::Source PluginEdits::source() const {
+    const Engine* engine = host_.engine();
+    if (!engine) return {};
+    return {engine->planGeneration(), engine->patchSequence(), engine->meterClock().epoch};
+}
+
+PluginOutputs PluginEdits::take() {
+    if (Engine* engine = host_.engine()) {
+        auto taken = engine->takePluginOutputs();
+        for (const Id fx : engine->takeDirtyStates()) stateChanged(fx);
+        return taken;
+    }
+    PluginOutputs taken;
+    taken.dropped = engineDrops_;
+    taken.voiceDropped = voiceDrops_;
+    InstancePool& pool = client_.instances();
+    for (const auto& fx : history_.head().fx) {
+        if (pool.service(fx.id).stateDirty) stateChanged(fx.id);
+        host::Instance* instance = pool.find(fx.id);
+        if (!instance) continue;
+        auto idle = instance->takeIdleOutputs();
+        taken.dropped += idle.dropped;
+        if (idle.dropped != 0) taken.droppedFx.push_back(fx.id);
+        for (const auto& event : idle.events) {
+            PluginOutput output;
+            output.fx = fx.id;
+            output.event = event;
+            output.idle = true;
+            taken.events.push_back(output);
+        }
+    }
+    return taken;
+}
+
+void PluginEdits::service() {
+    takeReports();
+    // A movement is a step of its own, never a part of a caller's transaction.
+    if (!history_.open()) {
+        if (lost_.any()) recover();
+        follow();
+    }
+    wakeWhenHeard();
+}
+
+void PluginEdits::takeReports() {
+    PluginOutputs taken = take();
+    const Source now = source();
+    if (now != source_) {
+        dropPending();
+        source_ = now;
+    }
+    // A count can grow before the FX it belongs to is named. Then all of them are read again; the
+    // one that is named later is too, whichever call saw its count.
+    lost_.all = lost_.all || taken.droppedAll || taken.voiceDropped != voiceDrops_ ||
+                (taken.dropped != engineDrops_ && taken.droppedFx.empty());
+    for (const Id fx : taken.droppedFx) lost_.add(fx);
+    engineDrops_ = taken.dropped;
+    voiceDrops_ = taken.voiceDropped;
+    if (host_.engine() && !client_.playsHead()) {
+        dropPending();
+        lost_ = {};
+        return;
+    }
+    for (const auto& output : taken.events) {
+        if (!history_.head().fx.contains(output.fx)) continue;
+        if (Source{output.planGeneration, output.patchSequence, output.epoch} != now) {
+            if (losesEdit(output)) stateChanged(output.fx);
+        } else if (pending_.size() == kPending) {
+            ++ownDrops_;
+            lost_.add(output.fx);
+        } else {
+            pending_.push_back(output);
+        }
+    }
+}
+
+// A report of a plan that is gone is dropped, and with it the edit it may have carried: a knob
+// moved in a VST3's editor, in audio that was rendered ahead and never heard. A VST3 does not say
+// that its state changed for an edit in its editor, so its state is read instead, and the edit
+// reaches the project as a state step.
+bool PluginEdits::losesEdit(const PluginOutput& output) {
+    const host::Instance* instance = client_.instances().find(output.fx);
+    if (!instance || instance->info().format != "vst3") return false;
+    if (output.event.kind == Kind::GestureBegin || output.event.kind == Kind::GestureEnd)
+        return true;
+    return output.event.kind == Kind::ParamValue && global(output.event) &&
+           writable(*instance, output.event.paramId);
+}
+
+void PluginEdits::dropPending() {
+    for (const auto& output : pending_)
+        if (losesEdit(output)) stateChanged(output.fx);
+    for (const auto& [param, movement] : movements_) {
+        const host::Instance* instance = client_.instances().find(param.first);
+        if ((movement.begun || movement.latest) && instance && instance->info().format == "vst3")
+            stateChanged(param.first);
+    }
+    movements_.clear();
+    pending_.clear();
+}
+
+// What the FX whose reports were lost hold now, rather than a guess at what was missed. Their
+// other reports go with them; those of the other FX are followed as always.
+void PluginEdits::recover() {
+    const Losses lost = std::exchange(lost_, {});
+    std::erase_if(pending_, [&](const PluginOutput& output) { return lost.of(output.fx); });
+    std::erase_if(movements_, [&](const auto& entry) { return lost.of(entry.first.first); });
+    automation_.releaseFx([&](Id fx) { return lost.of(fx); });
+    const model::Session session = history_.head();
+    for (const auto& fx : session.fx) {
+        if (!lost.of(fx.id)) continue;
+        const host::Instance* instance = client_.instances().find(fx.id);
+        if (!instance || instance->failed()) continue;
+        for (const auto& param : instance->params()) {
+            if (param.flags & CLAP_PARAM_IS_READONLY) continue;
+            const auto value = instance->paramValue(param.id);
+            if (!value) continue;
+            if (const auto movement = movementTo(fx.id, param.id, *value))
+                apply({fx.id, param.id}, *movement);
+        }
+    }
+}
+
+// Wakes the model thread again once the first of the reports that wait for their audio is heard.
+void PluginEdits::wakeWhenHeard() {
+    Engine* engine = host_.engine();
+    if (!engine) return;
+    const auto epoch = engine->meterClock().epoch;
+    auto next = std::numeric_limits<std::int64_t>::max();
+    if (!history_.open())
+        for (const auto& output : pending_)
+            if (output.anticipative && !output.idle && output.epoch == epoch)
+                next = std::min(next, output.streamSample);
+    engine->armOutputWake(epoch, next);
+}
+
+// --- movements -----------------------------------------------------------------------------
+
+void PluginEdits::follow() {
+    const Engine* engine = host_.engine();
+    const auto epoch = source_.epoch;
+    for (const auto& output : std::exchange(pending_, {})) {
+        const bool heard = !engine || !output.anticipative || output.idle ||
+                           output.streamSample <= engine->playedStream(epoch);
+        if (heard)
+            follow(output);
+        else
+            pending_.push_back(output);
+    }
+}
+
+void PluginEdits::follow(const PluginOutput& output) {
+    const Param param{output.fx, output.event.paramId};
+    if (output.event.kind == Kind::GestureBegin) begin(param);
+    if (output.event.kind == Kind::ParamValue && global(output.event)) move(param, output);
+    if (output.event.kind == Kind::GestureEnd) end(param);
+}
+
+void PluginEdits::begin(const Param& param) {
+    // A knob taken in the plug-in's editor is touched now, not when it is let go.
+    if (host::Instance* instance = client_.instances().find(param.first))
+        if (const auto at = address(*instance, param.second); at && *at)
+            touch(param.first, (*at)->key);
+    if (const auto before = movements_.extract(param)) apply(param, before.mapped());
+    if (movements_.size() < kMovements)
+        movements_.emplace(param, Movement{.begun = true});
+    else
+        loseTrack();
+}
+
+void PluginEdits::move(const Param& param, const PluginOutput& output) {
+    const bool alone = !movements_.contains(param);
+    if (alone && movements_.size() >= kMovements) return loseTrack();
+    const bool played = !(output.event.flags & host::OutputEvent::DontRecord);
+    Movement& movement = movements_[param];
+    if (movement.begun && played) handTakesOver(param);
+    movement.latest = output;
+    const Engine* engine = host_.engine();
+    if (engine && !output.idle && played && engine->transport().playing) {
+        if (movement.recording.size() < kMovementPoints) {
+            movement.recording.push_back(output);
+        } else {
+            loseTrack();
+            movement.recording.clear();
+            movement.ended = true;
+        }
+    }
+    if (alone || movement.ended) apply(param, movements_.extract(param).mapped());
+}
+
+void PluginEdits::end(const Param& param) {
+    auto movement = movements_.extract(param);
+    if (!movement) return;
+    movement.mapped().ended = true;
+    apply(param, movement.mapped());
+}
+
+// More at once than is followed. The next service() reads what every FX holds.
+void PluginEdits::loseTrack() {
+    ++ownDrops_;
+    lost_.all = true;
+}
+
+// A value after a real grab can take the place of one that automation left behind. An envelope
+// that is active still owns the parameter.
+void PluginEdits::handTakesOver(const Param& param) {
+    const auto& [fx, id] = param;
+    InstancePool& pool = client_.instances();
+    const auto& automated = pool.automatedKeys(fx);
+    const auto key = automated.find(id);
+    if (key == automated.end()) return;
+    const auto& envelopes = history_.head().envelopes;
+    const bool owned = std::any_of(envelopes.begin(), envelopes.end(), [&](const auto& e) {
+        return e.value->active && e.value->target.object == param.first &&
+               e.value->target.param == key->second;
+    });
+    if (!owned) pool.noteManualValue(fx, id);
+}
+
+// --- into the project ----------------------------------------------------------------------
+
+void PluginEdits::apply(const Param& param, const Movement& movement) {
+    if (auto done = commit(param, movement, true); !done)
+        env_.emit("engine.error", cmd::encodeError(done.error()));
+    // The plan this edit made does not make the other reports stale. One that someone else makes
+    // is seen by the next service().
+    const Source now = source();
+    source_.plan = now.plan;
+    source_.patches = now.patches;
+}
+
+// The movement that ends at `value`, in the parameter's own range. None when the plug-in cannot
+// say where that is.
+std::optional<PluginEdits::Movement> PluginEdits::movementTo(Id fx, std::uint32_t param,
+                                                             double value) {
+    PluginOutput output;
+    output.fx = fx;
+    output.event.paramId = param;
+    output.event.value = value;
+    output.idle = true;
+    const host::Instance* instance = client_.instances().find(fx);
+    if (instance && instance->paramsNormalized()) {
+        const auto normalized = instance->normalizedParam(param, value);
+        if (!normalized) return std::nullopt;
+        output.event.value = *normalized;
+    }
+    return Movement{.latest = output, .ended = true};
+}
+
+Status PluginEdits::commit(Id fx, std::uint32_t param, double value) {
+    const auto movement = movementTo(fx, param, value);
+    return movement ? commit({fx, param}, *movement, false) : okStatus();
+}
+
+// Whether the engine holds the parameter's envelope for the movement. Then it sends the plug-in
+// nothing, and what the plug-in reports is what the hand set.
+bool PluginEdits::held(Id id, const Address& at, const Movement& movement) const {
+    const Engine* engine = host_.engine();
+    if (!engine || !engine->transport().playing) return false;
+    if (movement.begun) return true;
+    const auto& holds = engine->writeHolds();
+    return std::any_of(holds.begin(), holds.end(), [&](const model::EnvTarget& target) {
+        return target.object == id && at.named(target.param);
+    });
+}
+
+// What modulation adds to the value the plug-in reports, as a fraction of the range (of the
+// normalized one for a VST3). A route that reaches the parameter through its envelope (a VST3's,
+// or one that cannot be modulated) makes the envelope send its value plus the modulation, so the
+// plug-in reports the sum, and a movement starts from it (ADR-0096).
+double PluginEdits::modulationOn(Id id, const model::FxInstance& fx, const Address& at) const {
+    const Engine* engine = host_.engine();
+    if (!engine || (fx.plugin.format != "vst3" && (at.info.flags & CLAP_PARAM_IS_MODULATABLE)))
+        return 0.0;
+    const auto offsets = engine->modulationOffsets();
+    for (const auto& route : history_.head().modulations) {
+        if (route.value->target.object != id || !at.named(route.value->target.param)) continue;
+        // The target's sum, the same on each of its routes.
+        if (const auto offset = offsets.find(route.id); offset != offsets.end())
+            return offset->second;
+    }
+    return 0.0;
+}
+
+Status PluginEdits::commit(const Param& param, const Movement& movement, bool touches) {
+    const auto& [id, number] = param;
+    InstancePool& pool = client_.instances();
+    const model::Session before = history_.head();
+    const model::FxInstance* fx = before.fx.find(id);
+    host::Instance* instance = pool.find(id);
+    if (!movement.latest || !fx || model::frozenOwner(before, id) || !instance ||
+        instance->failed())
+        return okStatus();
+    const auto found = address(*instance, number);
+    if (!found) return found.error();
+    if (!*found) return okStatus();
+    const Address& at = **found;
+
+    const auto named = [&](const model::EnvTarget& target) {
+        return target.object == param.first && at.named(target.param);
+    };
+    const bool writes =
+        std::any_of(before.envelopes.begin(), before.envelopes.end(), [&](const auto& e) {
+            return e.value->active && named(e.value->target) && model::writes(e.value->mode);
+        });
+    const double offset = writes && held(id, at, movement) ? 0.0 : modulationOn(id, *fx, at);
+    const auto unmodulated = [&](double reported) -> Result<double> {
+        auto plain = at.plain(reported);
+        if (!plain || offset == 0.0) return plain;
+        if (instance->paramsNormalized())
+            return instance->plainParam(param.second, std::clamp(reported - offset, 0.0, 1.0));
+        const double range = at.info.max - at.info.min;
+        return std::clamp(*plain - offset * range, at.info.min, at.info.max);
+    };
+    const auto value = unmodulated(movement.latest->event.value);
+    if (!value) return value.error();
+
+    model::FxInstance next = *fx;
+    next.params[number] = *value;
+    json::Value set = *value;
+    if (at.semantic) {
+        const auto& spec = at.semantic->spec;
+        set = params::toJson(spec, params::fromClap(spec, *value));
+        if (!next.patch) {
+            auto patch = music_code::playerPatch(*instance, *fx);
+            if (!patch) return std::move(patch).error();
+            next.patch = std::move(*patch);
+        }
+        (*next.patch)["params"][at.key] = set;
+    }
+    // A semantic plug-in's values live in its patch. Its raw parameters gain this one whatever
+    // its value, so they do not say whether anything changed.
+    const bool changed = at.semantic ? fx->patch != next.patch : fx->params != next.params;
+    if (!changed && (!writes || movement.recording.empty())) return okStatus();
+    if (touches) touch(id, at.key);
+    std::shared_ptr<const model::Blob> state;
+    if (!at.semantic) {
+        auto saved = instance->saveState();
+        if (!saved) return std::move(saved).error();
+        next.state = "sha256:" + sha256Hex(*saved);
+        state = std::make_shared<const model::Blob>(model::Blob{std::move(*saved)});
+    }
+
+    const auto step = history_.begin(byPlugin(), "Plug-in parameter edit");
+    if (!step) return step.error();
+    history_.txn().put<model::FxInstance>(id, next);
+    if (state) history_.txn().putBlob(*next.state, std::move(state));
+    if (const Engine* engine = host_.engine(); engine && writes)
+        for (const auto& output : movement.recording) {
+            const auto recorded = unmodulated(output.event.value);
+            const double seconds =
+                static_cast<double>(output.timelineSample) / engine->config().sampleRate;
+            if (!recorded || !std::isfinite(seconds) || seconds < 0) continue;
+            const double physical =
+                at.semantic ? params::fromClap(at.semantic->spec, *recorded) : *recorded;
+            for (const auto& e : before.envelopes)
+                if (named(e.value->target))
+                    automation_.recordAt(id, e.value->target.param, physical, seconds);
+        }
+    if (movement.ended)
+        for (const auto& e : before.envelopes)
+            if (named(e.value->target) && e.value->mode == model::EnvMode::Touch)
+                automation_.release(e.id);
+    // For a merge to replay. The edit itself runs no setter: the plug-in holds the value already.
+    auto args = json::Value::object({{"fx", id.str()}, {"values", json::Value::object()}});
+    args["values"][at.key] = std::move(set);
+    history_.record("fx.param.set", std::move(args));
+    const auto holds = [&](const model::FxInstance& as) {
+        if (at.semantic && as.patch)
+            pool.acknowledgeOutputPatch(param.first, *as.patch);
+        else
+            pool.acknowledgeOutputState(param.first, as.state.value_or(""));
+    };
+    holds(next);
+    auto committed = history_.commit(*step);
+    if (!committed) holds(*fx);
+    return committed;
+}
+
+// --- states --------------------------------------------------------------------------------
+
+void PluginEdits::stateChanged(Id fx) {
+    if (std::find(changed_.begin(), changed_.end(), fx) == changed_.end()) changed_.push_back(fx);
+}
+
+void PluginEdits::captureChanged() {
+    if (history_.open()) return;
+    for (const Id fx : std::exchange(changed_, {})) (void)capture(fx);
+}
+
+void PluginEdits::captureAll(std::vector<schema::Warning>* failures) {
+    if (history_.open()) return;
+    std::vector<Id> running;
+    for (const auto& e : history_.head().fx) running.push_back(e.id);
+    for (const Id id : running) {
+        const Status captured = capture(id);
+        if (captured || !failures) continue;
+        const model::Session& s = history_.head();
+        const model::FxInstance* fx = s.fx.find(id);
+        std::string where = fx ? fx->plugin.name : id.str();
+        if (const auto track = model::trackOfFx(s, id))
+            if (const model::Track* t = s.tracks.find(*track)) where += " on " + t->name;
+        failures->push_back({"fx.state",
+                             where + ": its current state could not be read (" +
+                                 captured.error().message + "); the state saved before is kept",
+                             "/fx/" + id.str()});
+    }
+}
+
+// One plug-in's state, when it differs from the project's. Later changes to it join this undo
+// step. An error is the plug-in's: it could not say what its state is.
+Status PluginEdits::capture(Id id) {
+    const model::Session& s = history_.head();
+    // Frozen, its racks' plug-ins are locked too (ADR-0075): their state stays.
+    if (model::frozenOwner(s, id) || model::frozenRackHome(s, id)) return okStatus();
+    const model::FxInstance* fx = s.fx.find(id);
+    if (!fx) return okStatus();
+    InstancePool& pool = client_.instances();
+    auto current = pool.currentState(id, *fx);
+    if (!current) return std::move(current).error();
+    if (!*current) return okStatus();
+    const std::string hash = "sha256:" + sha256Hex((*current)->data);
+    if (fx->state == hash) return okStatus();
+    cmd::Origin origin = byPlugin();
+    origin.gesture = "state:" + id.str();
+    const auto step = history_.begin(origin, "Plug-in state");
+    if (!step) return okStatus();
+    history_.record("fx.state.capture", json::Value::object({{"fx", id.str()}, {"state", hash}}));
+    history_.txn().putBlob(hash, std::move(*current));
+    model::FxInstance next = *fx;
+    next.state = hash;
+    const std::string previous = fx->state.value_or("");
+    history_.txn().put<model::FxInstance>(id, std::move(next));
+    pool.acknowledgeOutputState(id, hash);  // the instance holds it: no reload
+    if (!history_.commit(*step)) pool.acknowledgeOutputState(id, previous);
+    return okStatus();
+}
+
+// --- what goes -----------------------------------------------------------------------------
+
+void PluginEdits::forget(Id fx) {
+    std::erase_if(movements_, [&](const auto& entry) { return entry.first.first == fx; });
+    std::erase_if(pending_, [&](const auto& output) { return output.fx == fx; });
+    std::erase(changed_, fx);
+    if (touched_ && touched_->fx == fx) touched_.reset();
+}
+
+void PluginEdits::engineStopped() {
+    movements_.clear();
+    pending_.clear();
+    source_ = {};
+    lost_ = {};
+    engineDrops_ = voiceDrops_ = ownDrops_ = 0;
+}
+
+void PluginEdits::clear() {
+    engineStopped();
+    changed_.clear();
+    touched_.reset();
+}
+}  // namespace supple::engine

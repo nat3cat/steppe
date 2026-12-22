@@ -368,7 +368,7 @@ void noteSentValues(Stage& st) SUPPLE_RT {
 // plug-in that rounds what it repeats is caught too). Gestures, other
 // parameters and notes stay. An echo later than the next block, after the
 // lane stopped sending, passes: the main thread then takes the route's offset
-// off it (commitOutputGesture), so a lane holding still is not an edit
+// off it (PluginEdits::modulationOn), so a lane holding still is not an edit
 // either.
 void dropEchoes(Stage& st) SUPPLE_RT {
     using Kind = host::OutputEvent::Kind;

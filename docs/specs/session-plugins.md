@@ -8,7 +8,7 @@ a plug-in does by itself reaches the project. How a plug-in is loaded and called
 |---|---|
 | the instances | `host/engine/include/supple/engine/instance_pool.h` |
 | a plug-in's block, with everything around it | `host/engine/src/plan_stage.cpp` |
-| what plug-ins report from the audio path | `host/engine/src/plugin_output_queue.h`, then `host/engine/src/plugin_outputs.cpp` |
+| what plug-ins report from the audio path | `host/engine/src/plugin_output_queue.h`, then `host/engine/src/app/plugin_edits.cpp` |
 | overrides for one run | `host/engine/include/supple/engine/load_overrides.h` |
 | patches and presets | `host/engine/src/fx_preset_commands.cpp`, `host/engine/src/fx_value_commands.cpp` |
 
@@ -92,7 +92,7 @@ counted once for a run of such blocks and never blamed on the plug-in.
 ## Edits made in its own editor
 
 A plug-in reports parameter changes and gestures from its audio call. The executors put them into a queue each,
-and `EngineApp::consumePluginOutputs()` turns them into edits.
+and `PluginEdits::service()` turns them into edits.
 
 - **A gesture is one step to undo.** Values update it, its end commits it. A value without a gesture is a step
   of its own. The step is named as `fx.param.set` in the log, but nothing is sent back to the plug-in, which

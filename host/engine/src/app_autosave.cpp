@@ -37,65 +37,6 @@ std::optional<std::uint64_t> EngineApp::autosaveDueMs() const {
     return written_.ms + kAutosaveIntervalMs;
 }
 
-bool EngineApp::captureFxState(model::Id id, Error* failure) {
-    // A frozen home locks its racks' plug-ins (ADR-0075): their state stays.
-    if (history_.open() || model::frozenOwner(head(), id) || model::frozenRackHome(head(), id))
-        return false;
-    const model::FxInstance* fx = head().fx.find(id);
-    if (!fx) return false;
-    auto current = pool_->currentState(id, *fx);
-    if (!current) {
-        if (failure) *failure = current.error();
-        return false;
-    }
-    auto blob = std::move(*current);
-    if (!blob) return false;
-    const std::string hash = "sha256:" + sha256Hex(blob->data);
-    if (fx->state == hash) return false;
-    cmd::Origin origin{cmd::Origin::Type::Internal, "plugin", ""};
-    origin.gesture = "state:" + id.str();  // later changes to it join this step
-    auto txid = beginTransaction(origin, "Plug-in state");
-    if (!txid) return false;
-    // Logged as fx.state.capture, so a merge replays it on another branch.
-    auto args = json::Value::object({{"fx", id.str()}, {"state", hash}});
-    history_.record("fx.state.capture", std::move(args));
-    txn().putBlob(hash, std::move(blob));
-    model::FxInstance next = *fx;
-    next.state = hash;
-    const std::string previous = fx->state.value_or("");
-    txn().put<model::FxInstance>(id, std::move(next));
-    pool_->acknowledgeOutputState(id, hash);  // the instance holds it: no reload
-    if (!commitTransaction(*txid)) {
-        (void)rollbackTransaction(*txid);
-        pool_->acknowledgeOutputState(id, previous);
-        return false;
-    }
-    return true;
-}
-
-void EngineApp::captureFxStates(const std::vector<model::Id>& fx,
-                                std::vector<schema::Warning>* failures) {
-    for (model::Id id : fx) {
-        Error failure;
-        if (captureFxState(id, failures ? &failure : nullptr) || failure.code.empty()) continue;
-        const model::Session& s = head();
-        const model::FxInstance* instance = s.fx.find(id);
-        std::string where = instance ? instance->plugin.name : id.str();
-        if (const auto track = model::trackOfFx(s, id))
-            if (const model::Track* t = s.tracks.find(*track)) where += " on " + t->name;
-        failures->push_back({"fx.state",
-                             where + ": its current state could not be read (" + failure.message +
-                                 "); the state saved before is kept",
-                             "/fx/" + id.str()});
-    }
-}
-
-void EngineApp::captureRunningStates(std::vector<schema::Warning>* failures) {
-    std::vector<model::Id> running;
-    for (const auto& e : head().fx) running.push_back(e.id);
-    captureFxStates(running, failures);
-}
-
 void EngineApp::autosave() {
     const Status written = writeAutosave();
     written_.ms = serviceClockMs();  // after a failure too: the next try waits an interval

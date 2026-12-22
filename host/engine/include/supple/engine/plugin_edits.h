@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#pragma once
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+#include "supple/engine/app_env.h"
+#include "supple/engine/automation_writer.h"
+#include "supple/engine/edit_history.h"
+#include "supple/engine/realtime.h"
+#include "supple/model/session.h"
+#include "supple/schema/schema.h"
+
+namespace supple::engine {
+class EngineHost;
+class InstancePool;
+
+// What running plug-ins do to their own parameters and states, as edits of the project: a knob
+// moved in a plug-in's editor, a value it sends while it plays, a state it says has changed. A
+// movement is one undo step, and goes into the parameter's envelope while that is being written.
+// None of it is sent back to the plug-in. Model thread.
+class PluginEdits {
+  public:
+    class Client {
+      public:
+        virtual InstancePool& instances() = 0;
+        // Whether the running engine plays the head. When a plan could not be made it goes on with
+        // an older one, and what that one's plug-ins report is no edit of the head.
+        virtual bool playsHead() const = 0;
+
+      protected:
+        ~Client() = default;
+    };
+    PluginEdits(const AppEnv& env, const EngineHost& host, EditHistory& history,
+                AutomationWriter& automation, Client& client)
+        : env_(env), host_(host), history_(history), automation_(automation), client_(client) {}
+    PluginEdits(const PluginEdits&) = delete;
+    PluginEdits& operator=(const PluginEdits&) = delete;
+
+    // Takes what the plug-ins reported since the last call, and does their main-thread work while
+    // no engine runs. Reports wait while a transaction is open, and those of audio rendered ahead
+    // until it is heard.
+    void service();
+    // Reads the states that plug-ins said have changed, once no transaction is open.
+    void captureChanged();
+    // Reads every running plug-in's state (a sampler's loaded files), whether or not it said it
+    // changed, as hosts do before they save. `failures` names those that could not be read: the
+    // project keeps the state it had.
+    void captureAll(std::vector<schema::Warning>* failures);
+    // Puts a value that was already set on the running instance into the project, as a movement in
+    // the plug-in's editor. It is not a touch.
+    Status commit(model::Id fx, std::uint32_t param, double value);
+
+    // The parameter edited last in the window or in a plug-in's own editor: what "FX: last touched
+    // parameter" acts on. Agents' edits and learned controls do not count.
+    struct Touched {
+        model::Id fx;
+        std::string param;         // as fx learn names it: a semantic key or a plain id
+        std::uint64_t serial = 0;  // grows with every touch
+    };
+    std::optional<Touched> lastTouched() const;
+    void touch(model::Id fx, std::string param);
+
+    // Reports lost since the engine started, because they came faster than they were taken, and
+    // notes it could not follow.
+    std::uint64_t dropped() const { return engineDrops_ + ownDrops_; }
+    std::uint64_t voicesDropped() const { return voiceDrops_; }
+
+    void forget(model::Id fx);  // its instance goes
+    void engineStopped();
+    void clear();  // another project
+
+  private:
+    using Param = std::pair<model::Id, std::uint32_t>;
+    // One parameter moving, from the plug-in's gesture begin to its end; a value without them is a
+    // movement of its own.
+    struct Movement {
+        std::optional<PluginOutput> latest;
+        std::vector<PluginOutput> recording;  // for the envelopes being written
+        bool begun = false, ended = false;
+    };
+    // What the engine played when it made a report.
+    struct Source {
+        std::uint64_t plan = 0, patches = 0, epoch = 0;
+        bool operator==(const Source&) const = default;
+    };
+    // The FX whose reports were lost: what they hold is read instead.
+    struct Losses {
+        bool all = false;  // it is not known whose
+        std::vector<model::Id> fx;
+        bool any() const { return all || !fx.empty(); }
+        bool of(model::Id id) const;
+        void add(model::Id id);
+    };
+    struct Address;
+
+    Source source() const;
+    PluginOutputs take();
+    void takeReports();
+    void dropPending();
+    void recover();
+    void follow();
+    void follow(const PluginOutput& output);
+    void begin(const Param& param);
+    void move(const Param& param, const PluginOutput& output);
+    void end(const Param& param);
+    void loseTrack();
+    void wakeWhenHeard();
+    bool losesEdit(const PluginOutput& output);
+    void handTakesOver(const Param& param);
+
+    static Result<std::optional<Address>> address(host::Instance& instance, std::uint32_t param);
+    std::optional<Movement> movementTo(model::Id fx, std::uint32_t param, double value);
+    void apply(const Param& param, const Movement& movement);
+    Status commit(const Param& param, const Movement& movement, bool touches);
+    double modulationOn(model::Id id, const model::FxInstance& fx, const Address& at) const;
+    bool held(model::Id id, const Address& at, const Movement& movement) const;
+
+    void stateChanged(model::Id fx);
+    Status capture(model::Id fx);
+
+    const AppEnv& env_;
+    const EngineHost& host_;
+    EditHistory& history_;
+    AutomationWriter& automation_;
+    Client& client_;
+    std::deque<PluginOutput> pending_;
+    std::map<Param, Movement> movements_;
+    Source source_;  // of what is pending
+    Losses lost_;
+    std::uint64_t engineDrops_ = 0, voiceDrops_ = 0, ownDrops_ = 0;
+    std::vector<model::Id> changed_;  // whose states to read
+    std::optional<Touched> touched_;
+    std::uint64_t touches_ = 0;
+};
+}  // namespace supple::engine
