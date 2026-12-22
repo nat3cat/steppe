@@ -70,6 +70,11 @@ void prepare() {
 }
 ```
 
+Such a plugin keeps nothing its sound depends on in `Shared` members: an
+envelope or a gain that ran in one would come back too, and the first block
+after a restart would sound different from a new plugin's. Run it in a plain
+member, and `set()` the `Shared` one from that.
+
 Controls, `e.knob(p, x, y, w, h)` and the like, are the framework's own,
 bound to a parameter and labelled with its name, in design units (the
 window scales everything): `knob`, `slider` (along its longer side),

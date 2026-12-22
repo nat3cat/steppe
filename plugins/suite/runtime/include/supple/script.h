@@ -991,11 +991,6 @@ class Plugin {
     // plugin hears or is set to (a delay's, its time and feedback); Info's
     // .tail until called. The host is told of each change.
     void setTail(int samples);
-    // In prepare(): the Shared members as the editor last saw them, when the
-    // plugin was playing before (a new sample rate, a parameter that
-    // .restarts()), so a display that scrolls goes on where it was. The rest
-    // starts new all the same, so read the display's position back from them.
-    void restoreShared();
     // Debugging: value, under name (a string literal), at the start of the
     // block or at its frame i, for a host that traces the plugin (dsp.test
     // gives each name's values over the signal). While none does it costs a
@@ -1747,6 +1742,13 @@ class SharedArray : public Array<T, N> {
     SharedArray(const SharedArray& other) : Array<T, N>(other) {}
     SharedArray& operator=(const SharedArray& other) = default;
 };
+
+// In prepare(): the Shared members as the editor last saw them, when the plugin
+// was playing before (a new sample rate, a parameter that .restarts()), so a
+// display that scrolls goes on where it was. The rest starts new all the same,
+// so read the display's position back from them -- and keep nothing in Shared
+// members that the sound depends on.
+void restoreShared();
 
 // Colours are 0xRRGGBB (CSS's #6fb3a8 is 0x6fb3a8), or one of the editor's
 // palette by name, Theme::accent: the palette the automatic editor and the

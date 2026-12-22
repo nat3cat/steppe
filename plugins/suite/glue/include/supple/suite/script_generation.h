@@ -88,17 +88,18 @@ class PreparingBank final : public D::VoiceBank {
 // What restoreShared() gives back: `bytes` of the channel's members, or none.
 class SharedBefore final : public D::SharedStore {
   public:
-    SharedBefore(const SharedChannel* channel, const std::vector<unsigned char>& bytes)
-        : channel_(channel), bytes_(bytes) {}
-    void restore(S::Plugin& plugin) override {
+    SharedBefore(const SharedChannel* channel, const std::vector<unsigned char>& bytes, void* self)
+        : channel_(channel), bytes_(bytes), self_(self) {}
+    void restore() override {
         asked = true;
-        if (channel_) channel_->scatter(bytes_, &plugin);
+        if (channel_) channel_->scatter(bytes_, self_);
     }
     bool asked = false;
 
   private:
     const SharedChannel* channel_;
     const std::vector<unsigned char>& bytes_;
+    void* self_;
 };
 
 // The running struct, the copy a reset returns to, its Param members by
@@ -154,28 +155,27 @@ class Generation {
     // leaves in a new instance, and keeps a copy for reset() to return to:
     // prepare() runs on a new struct, so nothing an earlier one left can reach
     // it, or not at all where it would find all it can read as it was. Only a
-    // script that asks for its Shared members back sees that it has played.
+    // script that asks for its Shared members back sees that it has played, and
+    // its prepare() runs each time: what it makes of them is kept as well.
     // `voices`: how many an instrument has (0: not an instrument).
     void prepare(const ProcessSetup& setup, const ParamValues& v, int voices,
                  D::TraceLog* trace = nullptr) {
-        std::vector<unsigned char> shown;
-        if (reset_ && channel_) shown = channel_->copy(self_);
         // A trace records what prepare() traces too.
-        if (trace || !preparedFor(setup, v)) {
-            if (reset_) make();
-            prepared_ = run(setup, v, voices, trace, {});
-            keep();
-            setup_ = setup;
-            values_.clear();
-            for (size_t i : read_) values_.push_back(v.atIndex(i));
-        } else {
+        if (!trace && preparedFor(setup, v)) {
             reset();
             load(v, true);
+            return;
         }
-        if (prepared_.asksShared && !shown.empty()) {
+        std::vector<unsigned char> shown;
+        if (reset_) {
+            if (channel_) shown = channel_->copy(self_);
             make();
-            run(setup, v, voices, nullptr, shown);
         }
+        prepared_ = run(setup, v, voices, trace, shown);
+        keep();
+        setup_ = setup;
+        values_.clear();
+        for (size_t i : read_) values_.push_back(v.atIndex(i));
     }
     // Audio thread: back to what prepare() left.
     void reset() {
@@ -186,7 +186,7 @@ class Generation {
   private:
     // Whether prepare() would find all it can read as it was the last time.
     bool preparedFor(const ProcessSetup& setup, const ParamValues& v) const {
-        if (!reset_ || !(setup == setup_)) return false;
+        if (!reset_ || prepared_.asksShared || !(setup == setup_)) return false;
         for (size_t k = 0; k < read_.size(); ++k) {
             const double now = v.atIndex(read_[k]);
             if (std::memcmp(&now, &values_[k], sizeof now) != 0) return false;
@@ -200,7 +200,7 @@ class Generation {
         load(v, true);
         Prepared left;
         PreparingBank bank(voices, left.voices);
-        SharedBefore before(channel_.get(), shown);
+        SharedBefore before(channel_.get(), shown, self_);
         D::Instance own;
         own.sampleRate = setup.sampleRate;
         own.maxBlockSize = setup.maxBlockSize;

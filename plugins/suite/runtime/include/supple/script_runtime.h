@@ -95,7 +95,7 @@ class VoiceBank {
 // runs: restoreShared() asks for them.
 class SharedStore {
   public:
-    virtual void restore(Plugin& plugin) = 0;
+    virtual void restore() = 0;
 
   protected:
     ~SharedStore() = default;

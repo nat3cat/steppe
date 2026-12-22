@@ -177,7 +177,9 @@ when the sample rate, the block size or a parameter that `.restarts()` changes.
   goes on when the user changes the lookahead. The script asks, because only it knows
   whether the old picture still belongs to what follows. The stock plug-ins whose
   displays scroll ask, but for Lichen, whose measurement starts again, and Pollia,
-  whose sweep does. A script that asks has its `prepare()` run at each start.
+  whose sweep does. A script that asks has its `prepare()` run at each start, and a
+  reset returns to what that left, the display included. It keeps nothing the sound
+  depends on in `Shared` members, or that would come back too.
 
 **New code takes over while playing.** Script Player looks at the file twice a
 second. When the parameters are the same, the new code is prepared on the main

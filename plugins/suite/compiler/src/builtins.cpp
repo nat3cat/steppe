@@ -365,6 +365,8 @@ bool Builtins::reserved(const std::string& name) const {
         "toggle",     "audioFile", "impulseResponse", "source",       "voiceSource", "portSpec",
         "audioIn",    "audioOut",  "pitchIn",         "pitchOut",     "gateIn",      "gateOut",
         "cvIn",       "cvOut",     "unipolarIn",      "unipolarOut",  "phaseIn",     "phaseOut"};
+    // Younger than many a saved script, whose own function hides it.
+    if (name == "restoreShared") return false;
     return byName_.count(name) || factories.count(name) || name == "pi" || name == "twoPi";
 }
 
@@ -544,7 +546,6 @@ void Builtins::addClasses() {
     plugin->methods.back().instrument = true;
     // Every plugin's, in prepare().
     r.method<&S::Plugin::setLatency>(plugin, "void setLatency(int samples)", kInit);
-    r.method<&S::Plugin::restoreShared>(plugin, "void restoreShared()", kInit);
     // And in the audio hooks too: a tail may follow the tempo.
     r.method<&S::Plugin::setTail>(plugin, "void setTail(int samples)", kInit | kAudio);
     // Debugging, for a host that traces the plugin; the audio code's.
@@ -1107,6 +1108,7 @@ void Builtins::addEditor() {
 
 void Builtins::addFunctions() {
     Registrar r{*this};
+    r.fn("void restoreShared()", +[] { S::restoreShared(); }, kInit);
     // Math: the runtime's own functions, one compiled copy for every path.
     r.fn("double sin(double x)", +[](double x) { return S::sin(x); });
     r.fn("double cos(double x)", +[](double x) { return S::cos(x); });

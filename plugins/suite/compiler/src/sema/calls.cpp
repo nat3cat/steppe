@@ -301,11 +301,8 @@ void Sema::callPluginMethod(CallExpr* c, const std::string& name) {
     if (method->module && self_ && kind != PluginKind::Module)
         error(c->loc, "script.plugin.module", name + "() belongs to modules",
               "a plugin reads transport from io.transport and seeds its own Random");
-    if (kind == PluginKind::Module && name == "restoreShared")
-        error(c->loc, "script.module.restart", "restoreShared() is not a module method",
-              "a rack makes its modules anew, so there is nothing to restore: drop the call");
-    else if (kind == PluginKind::Module &&
-             (method->instrument || name == "setLatency" || name == "setTail"))
+    if (kind == PluginKind::Module &&
+        (method->instrument || name == "setLatency" || name == "setTail"))
         error(c->loc,
               method->instrument     ? "script.module.voice"
               : name == "setLatency" ? "script.module.latency"
@@ -379,6 +376,9 @@ void Sema::callRuntimeFunction(CallExpr* c, NameExpr* n) {
     c->args = callArguments(c, best->function->params, {}, name + "()");
     c->qt = best->function->result;
     if (name == "format") checkFormat(c);
+    if (name == "restoreShared" && self_ && self_->base == PluginKind::Module)
+        error(c->loc, "script.module.restart", "restoreShared() does nothing in a module",
+              "a rack makes its modules anew, so there is nothing to restore: drop the call");
 }
 
 // trace(name, value[, i]): a literal name, short enough to keep whole, and

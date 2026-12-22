@@ -610,7 +610,7 @@ struct T : Effect {
 }
 
 // restoreShared() gives a restart what the editor last saw, and nothing else:
-// the sound, and a reset, are a new instance's.
+// the sound is a new instance's.
 TEST(a_display_scrolls_on_over_a_restart_when_its_script_asks) {
     using Native = script::native_restarts::Scroll;
     const auto ways = threeWays<Native>("scroll.h", [](const Native& m) {
@@ -667,8 +667,9 @@ TEST(a_display_scrolls_on_over_a_restart_when_its_script_asks) {
             CHECK(shown(engine)[4] == head);
         }
         CHECK((shown(engine) == std::vector<float>{0.25f, 0.5f, 0.25f, 0.5f, 1}));
+        // A reset returns to what prepare() left: here, what it asked for.
         engine.reset();
-        CHECK((shown(engine) == std::vector<float>{-1, -1, -1, -1, 0}));
+        CHECK((shown(engine) == std::vector<float>{5, 0.5f, 0.25f, 4, 3}));
         CHECK(play(engine, {0.5, 0.25}) == first);
         // A script that does not ask starts its display again.
         engine.deactivate();
@@ -679,6 +680,62 @@ TEST(a_display_scrolls_on_over_a_restart_when_its_script_asks) {
         engine.deactivate();
         engine.activate(48000.0, 8, 2, 2);
         CHECK((shown(engine) == std::vector<float>{-1, -1, -1, -1, 0}));
+    }
+}
+
+// What prepare() makes of the members it asked for is what plays: a reset has
+// the storage it sized, and the host the latency it set.
+TEST(what_prepare_makes_of_restored_members_is_kept_with_them) {
+    const auto script = [](const char* members) {
+        return compileText(std::string(R"(#include <supple/script.h>
+struct T : Effect {
+    static constexpr Info info = {.name = "T", .id = "com.example.restored"};
+)") + members + "};\n");
+    };
+    const auto sized = script(R"(
+    Shared<int> count;
+    Buffer<double> hist;
+    int at = 0;
+    void prepare() {
+        restoreShared();
+        hist.resize(max(64, count.get()));
+    }
+    void process(Block& io) {
+        count.set(4096);
+        hist[at] = io[0][0];
+        at = at + 1 < hist.size() ? at + 1 : 0;
+        io[0][0] = hist.size();
+    }
+)");
+    const auto late = script(R"(
+    Shared<int> mode;
+    int have = 0;
+    void prepare() {
+        restoreShared();
+        have = mode.get() * 32;
+        setLatency(have);
+    }
+    void process(Block& io) {
+        mode.set(1);
+        io[0][0] = have;
+    }
+)");
+    if (!sized || !late) return;
+    Engine a(sized), b(late);
+    for (int k = 0; k < 3; ++k) {
+        a.activate(48000.0, 64, 2, 2);
+        CHECK(render(a, 64)[0] == (k ? 4096 : 64));
+        const size_t before = script::detail::bufferAllocations();
+        a.reset();
+        CHECK(script::detail::bufferAllocations() == before);
+        CHECK(render(a, 64)[0] == (k ? 4096 : 64));
+        a.deactivate();
+        b.activate(48000.0, 64, 2, 2);
+        CHECK(b.latency() == (k ? 32 : 0));
+        CHECK(render(b, 64)[0] == b.latency());
+        b.reset();
+        CHECK(render(b, 64)[0] == b.latency());
+        b.deactivate();
     }
 }
 
