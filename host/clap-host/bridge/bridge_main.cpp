@@ -16,19 +16,16 @@
 #endif
 #endif
 
-#include <cerrno>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "../src/editor_platform.h"
-#include "../src/main_thread_wake.h"
 #include "../src/platform.h"
 #include "scan_mode.h"
 #include "server.h"
@@ -67,98 +64,18 @@ int main(int argc, char** argv) {
     // is read; the file it writes to comes with KeepRun.
     (void)diagctx::registerThread(diagctx::ThreadRole::BridgeControl);
     (void)diagctx::installCrashHandlers(diagctx::CrashHandlers::Bridge);
-    Bridge b;
-    for (int i = 1; i + 1 < argc; ++i)
 #if defined(_WIN32)
-        if (std::string_view(argv[i]) == "--control-handle") {
-            const auto handle = reinterpret_cast<HANDLE>(
-                static_cast<std::uintptr_t>(std::strtoull(argv[i + 1], nullptr, 10)));
-            b.control = std::make_unique<NativeControl>(handle, true);
-            b.sock = b.control.get();
-        }
+    std::unique_ptr<NativeControl> pipe;
+    if (argc == 3 && std::string_view(argv[1]) == "--control-handle")
+        pipe = std::make_unique<NativeControl>(reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(
+                                                   std::strtoull(argv[2], nullptr, 10))),
+                                               true);
+    if (!pipe) return 1;
+    return Server(pipe.get()).run();
 #else
-        if (std::string_view(argv[i]) == "--control-fd") b.sock = std::atoi(argv[i + 1]);
+    const bool other = argc == 3 && std::string_view(argv[1]) == "--control-fd";
+    return Server(other ? std::atoi(argv[2]) : kControlFd).run();
 #endif
-#if defined(_WIN32)
-    if (!b.sock) return 1;
-#endif
-    if (!b.wake.waitable().valid()) {
-        std::perror("bridge main-thread eventfd");
-        return 1;
-    }
-    std::vector<WaitItem> polled;
-    std::vector<std::uint32_t> owners;  // the instance of each editor descriptor
-    for (;;) {
-#if defined(__APPLE__)
-        @autoreleasepool {
-#endif
-            // Clear the coalesced wake before consuming work: a request made
-            // during servicing must schedule another pass. Servicing before every
-            // poll also prevents a busy control socket from starving callbacks.
-            (void)b.wake.drain();
-            for (auto& [id, slot] : b.instances) {
-                (void)id;
-                std::lock_guard lock(slot->lifecycle);
-                (void)slot->instance->serviceMainThread();
-                b.collect(*slot);
-            }
-            if (!b.announce()) break;
-            // Timers and descriptors may be registered without an open editor.
-            // Host death arrives as control-socket HUP; no periodic probe is needed.
-            polled = {{controlWaitable(b.sock), kWaitRead, 0}, {b.wake.waitable(), kWaitRead, 0}};
-            owners.assign(2, 0);
-            int timeout = -1;
-            for (auto& [id, slot] : b.instances) {
-                for (const auto& [fd, flags] : slot->instance->watchedFds()) {
-                    short events = 0;
-                    if (flags & CLAP_POSIX_FD_READ) events |= kWaitRead;
-                    if (flags & CLAP_POSIX_FD_WRITE) events |= kWaitWrite;
-                    polled.push_back(WaitItem{fd, events, 0});
-                    owners.push_back(id);
-                }
-                timeout = nearestTimeout(timeout, slot->instance->nextTimerMs());
-            }
-            const int ready = waitEditorEvents(polled, timeout);
-            if (ready < 0) {
-                if (errno == EINTR) continue;  // rebuild deadlines and service work
-                break;
-            }
-            for (std::size_t i = 2; ready > 0 && i < polled.size(); ++i) {
-                if (!polled[i].ready) continue;
-                const auto it = b.instances.find(owners[i]);
-                if (it == b.instances.end()) continue;
-                std::uint32_t flags = 0;
-                if (polled[i].ready & kWaitRead) flags |= CLAP_POSIX_FD_READ;
-                if (polled[i].ready & kWaitWrite) flags |= CLAP_POSIX_FD_WRITE;
-                if (polled[i].ready & (kWaitError | kWaitHangup | kWaitInvalid))
-                    flags |= CLAP_POSIX_FD_ERROR;
-                std::lock_guard lock(it->second->lifecycle);
-                it->second->instance->onFd(polled[i].source.fd(), flags);
-            }
-            if (polled[0].ready & kWaitInvalid) break;
-            if (!(polled[0].ready & (kWaitRead | kWaitHangup | kWaitError))) continue;
-            std::uint32_t op = 0;
-            std::uint32_t id = 0;
-            std::vector<std::uint8_t> payload;
-            Resource fd = noResource;
-            int descriptorCount = 0;
-            if (!recvFrame(b.sock, op, id, payload, &fd, -1, &descriptorCount))
-                break;  // the host is gone
-            Reader r(payload.data(), payload.size());
-            if (!b.handle(static_cast<Op>(op), id, r, fd, descriptorCount)) break;
-#if defined(__APPLE__)
-        }
-#endif
-    }
-    for (auto& [id, slot] : b.instances) {
-        (void)id;
-        slot->stopAudio();
-        if (slot->instance) slot->instance->closeEditor();
-        if (slot->instance && slot->instance->processing()) slot->instance->stopProcessing();
-        slot->instance.reset();
-        slot->unmap();
-    }
-    return 0;
 }
 
 #if defined(_WIN32)

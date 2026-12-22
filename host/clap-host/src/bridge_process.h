@@ -19,9 +19,9 @@
 #include <vector>
 #include "supple/base/main_thread_wake.h"
 
-#include "backend.h"
 #include "bridge_diagnostics.h"
-#include "bridge_protocol.h"
+#include "bridge_messages.h"
+#include "bridge_transport.h"
 #include "supple/diagnostics/frontend.h"
 #include "supple/host/clap_host.h"
 
@@ -66,10 +66,24 @@ class BridgeProcess {
     static constexpr int kAbandoned = -4;  // abandon(): its user no longer wants an answer
     static Result<std::shared_ptr<BridgeProcess>> spawn();
     ~BridgeProcess();
-    Result<std::vector<std::uint8_t>> call(bridge::Op op, std::uint32_t instance,
-                                           const bridge::Writer& w,
-                                           bridge::Resource fd = bridge::noResource,
-                                           int timeoutMs = 10000);
+    // How long the bridge has to answer a request. One that has not by then is taken for hung
+    // and killed, with every plug-in in it, so this is long: a loaded machine is slow too.
+    static constexpr int kRequestMs = 10000;
+    // Asks instance `to` (0: the bridge itself) and waits for the answer. `sent` stays the
+    // caller's. An answer that is not what the request calls for fails the bridge.
+    template <class M>
+    Result<typename M::Reply> ask(M message, std::uint32_t to = 0,
+                                  bridge::Resource sent = bridge::noResource,
+                                  int timeoutMs = kRequestMs) {
+        auto reply = exchange(M::kOp, to, bridge::encode(std::move(message)), sent, timeoutMs);
+        if (!reply) return std::move(reply).error();
+        if (auto value = bridge::decode<typename M::Reply>(*reply)) return std::move(*value);
+        return malformedReply();
+    }
+    // What ask() sends, and its answer, as bytes: tests send requests no message can be.
+    Result<bridge::Bytes> exchange(bridge::Op op, std::uint32_t to, const bridge::Bytes& request,
+                                   bridge::Resource sent = bridge::noResource,
+                                   int timeoutMs = kRequestMs);
     bool failed() const { return failed_.load(); }
     std::string failure() const;
     void fail(int why) SUPPLE_RT;
@@ -94,6 +108,7 @@ class BridgeProcess {
     friend class RemoteInstance;
     static constexpr int kProtocolViolation = -3;
     BridgeProcess() = default;
+    Error malformedReply();
     Status initializeNotifications();
     // Makes the file the bridge describes its plug-ins and its own crash in, and hands it over
     // (ADR-0083). Without one the bridge works all the same.

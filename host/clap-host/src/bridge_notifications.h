@@ -5,7 +5,8 @@
 
 #include <algorithm>
 
-#include "bridge_protocol.h"
+#include "bridge_messages.h"
+#include "bridge_signals.h"
 
 namespace supple::host::bridge {
 

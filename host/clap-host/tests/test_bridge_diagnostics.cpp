@@ -19,8 +19,8 @@
 #include <string_view>
 #include <thread>
 #include <vector>
-#include "../src/remote_instance.h"
 #include "../src/bridge_diagnostics.h"
+#include "../src/remote_instance.h"
 #include "supple/diagctx/inventory.h"
 #include "supple/diagctx/scope.h"
 #include "supple/diagctx/table.h"

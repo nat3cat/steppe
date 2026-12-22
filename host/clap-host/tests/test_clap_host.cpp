@@ -32,8 +32,8 @@
 #include <thread>
 #include <vector>
 #include "../src/bridge_notifications.h"
-#include "../src/bridge_protocol.h"
 #include "../src/bridge_timing.h"
+#include "../src/bridge_transport.h"
 #include "../src/main_thread_wake.h"
 #include "../src/remote_instance.h"
 #include "supple/diagctx/scope.h"
@@ -631,36 +631,29 @@ TEST_CASE("bridge idle output codec rejects malformed replies and preserves meta
                             .port = 2,
                             .channel = 4,
                             .key = 65};
-    Writer w;
-    w.u64(17);
-    w.u32(1);
-    writeOutputEvent(w, event);
-    REQUIRE(validReply(Op::TakeIdleOutputs, Reader(w.bytes.data(), w.bytes.size())));
-    Reader r(w.bytes.data(), w.bytes.size());
-    CHECK(r.u64() == 17);
-    CHECK(r.u32() == 1);
-    const auto decoded = readOutputEvent(r);
-    CHECK(r.done());
-    CHECK(decoded.flags == event.flags);
-    CHECK(decoded.noteId == -1);
-    CHECK(decoded.port == 2);
-    CHECK(decoded.channel == 4);
-    CHECK(decoded.key == 65);
-    w.bytes.pop_back();
-    CHECK_FALSE(validReply(Op::TakeIdleOutputs, Reader(w.bytes.data(), w.bytes.size())));
-    Writer excessive;
-    excessive.u64(0);
-    excessive.u32(Instance::IdleOutputs::kCapacity + 1);
-    CHECK_FALSE(
-        validReply(Op::TakeIdleOutputs, Reader(excessive.bytes.data(), excessive.bytes.size())));
-    Writer invalid;
-    invalid.u64(0);
-    invalid.u32(1);
-    auto badKind = event;
-    badKind.kind = static_cast<OutputEvent::Kind>(255);
-    writeOutputEvent(invalid, badKind);
-    CHECK_FALSE(
-        validReply(Op::TakeIdleOutputs, Reader(invalid.bytes.data(), invalid.bytes.size())));
+    const auto sent = [](Instance::IdleOutputs outputs) { return encode(std::move(outputs)); };
+    const auto taken = [](const Bytes& bytes) { return decode<Instance::IdleOutputs>(bytes); };
+    auto bytes = sent({{event}, 17});
+    const auto outputs = taken(bytes);
+    REQUIRE(outputs);
+    CHECK(outputs->dropped == 17);
+    REQUIRE(outputs->events.size() == 1);
+    const OutputEvent& arrived = outputs->events[0];
+    CHECK(arrived.kind == event.kind);
+    CHECK(arrived.time == 12);
+    CHECK(arrived.flags == event.flags);
+    CHECK(arrived.noteId == -1);
+    CHECK(arrived.port == 2);
+    CHECK(arrived.channel == 4);
+    CHECK(arrived.key == 65);
+    bytes.pop_back();
+    CHECK_FALSE(taken(bytes));
+    CHECK_FALSE(taken(sent({std::vector(Instance::IdleOutputs::kCapacity + 1, event), 0})));
+    for (const auto kind : {OutputEvent::Kind::NoteOn, static_cast<OutputEvent::Kind>(255)}) {
+        auto other = event;
+        other.kind = kind;
+        CHECK_FALSE(taken(sent({{other}, 0})));  // a flush puts out none of these
+    }
 }
 
 TEST_CASE("lifecycle: a bridged plug-in's restart waits for processing too, and says so") {
@@ -1231,46 +1224,50 @@ TEST_CASE("bridge rejects undersized shared memory and unexpected descriptors wi
         int fd;
         ~CloseNotification() { ::close(fd); }
     } closeNotification{notifications};
-    bridge::Writer subscription;
-    subscription.u32(bridge::kVersion);
-    auto rejected = [&](bridge::Op op, const bridge::Writer& request, int fd = -1,
-                        std::uint32_t instanceId = 0) {
-        REQUIRE(bridge::sendFrame(sockets[0], static_cast<std::uint32_t>(op), instanceId,
-                                  request.bytes, fd));
-        std::uint32_t status = 0, id = 0;
-        std::vector<std::uint8_t> payload;
-        REQUIRE(bridge::recvFrame(sockets[0], status, id, payload));
-        REQUIRE(status == static_cast<std::uint32_t>(bridge::Reply::Error));
-        bridge::Reader error(payload.data(), payload.size());
-        const auto detail = error.error();
-        CHECK_FALSE(detail.code.empty());
-        CHECK_FALSE(detail.hint.empty());
-        return detail;
+    std::uint32_t status = 0, id = 0;
+    bridge::Bytes reply;
+    const auto ask = [&](bridge::Op op, std::uint32_t instance, const bridge::Bytes& request,
+                         int fd = -1) {
+        REQUIRE(
+            bridge::sendFrame(sockets[0], static_cast<std::uint32_t>(op), instance, request, fd));
+        REQUIRE(bridge::recvFrame(sockets[0], status, id, reply));
+        CHECK(id == instance);
+        return status == static_cast<std::uint32_t>(bridge::ReplyStatus::Ok);
     };
-    rejected(bridge::Op::AckNotifications, {});
-    rejected(bridge::Op::SubscribeNotifications, subscription);  // missing fd
-    rejected(bridge::Op::SubscribeNotifications, subscription, notifications, 2);
+    auto rejected = [&](bridge::Op op, const bridge::Bytes& request, int fd = -1,
+                        std::uint32_t instance = 0) {
+        REQUIRE_FALSE(ask(op, instance, request, fd));
+        const auto detail = bridge::decode<Error>(reply);
+        REQUIRE(detail);
+        CHECK_FALSE(detail->code.empty());
+        CHECK_FALSE(detail->hint.empty());
+        return *detail;
+    };
+    const auto subscription = bridge::encode(bridge::msg::Subscribe{});
+    rejected(bridge::Op::Acknowledge, {});
+    rejected(bridge::Op::Subscribe, subscription);  // missing fd
+    rejected(bridge::Op::Subscribe, subscription, notifications, 2);
     auto trailing = subscription;
-    trailing.u8(0);
-    rejected(bridge::Op::SubscribeNotifications, trailing, notifications);
-    bridge::Writer wrongVersion;
-    wrongVersion.u32(bridge::kVersion - 1);
-    const auto mismatch = rejected(bridge::Op::SubscribeNotifications, wrongVersion, notifications);
+    trailing.push_back(0);
+    rejected(bridge::Op::Subscribe, trailing, notifications);
+    const auto mismatch =
+        rejected(bridge::Op::Subscribe,
+                 bridge::encode(bridge::msg::Subscribe{bridge::kVersion - 1}), notifications);
     CHECK(mismatch.message == "bridge protocol " + std::to_string(bridge::kVersion) + ", host " +
-                                  std::to_string(bridge::kVersion - 1));  // review round 26
+                                  std::to_string(bridge::kVersion - 1));
     const int blocking = ::eventfd(0, EFD_CLOEXEC);
     REQUIRE(blocking >= 0);
-    rejected(bridge::Op::SubscribeNotifications, subscription, blocking);
+    rejected(bridge::Op::Subscribe, subscription, blocking);
     ::close(blocking);
     int pipe[2];
     REQUIRE(::pipe2(pipe, O_CLOEXEC | O_NONBLOCK) == 0);
-    rejected(bridge::Op::SubscribeNotifications, subscription, pipe[0]);
+    rejected(bridge::Op::Subscribe, subscription, pipe[0]);
     ::close(pipe[0]);
     ::close(pipe[1]);
     // Multiple SCM_RIGHTS descriptors must be counted, rejected and closed.
-    std::uint32_t prefix[] = {4, static_cast<std::uint32_t>(bridge::Op::SubscribeNotifications), 0};
+    std::uint32_t prefix[] = {4, static_cast<std::uint32_t>(bridge::Op::Subscribe), 0};
     iovec vectors[] = {{prefix, sizeof(prefix)},
-                       {subscription.bytes.data(), subscription.bytes.size()}};
+                       {const_cast<std::uint8_t*>(subscription.data()), subscription.size()}};
     alignas(cmsghdr) char ancillary[CMSG_SPACE(sizeof(int) * 2)]{};
     msghdr message{};
     message.msg_iov = vectors;
@@ -1283,41 +1280,19 @@ TEST_CASE("bridge rejects undersized shared memory and unexpected descriptors wi
     header->cmsg_len = CMSG_LEN(sizeof(int) * 2);
     const int duplicate[] = {notifications, notifications};
     std::memcpy(CMSG_DATA(header), duplicate, sizeof(duplicate));
-    REQUIRE(::sendmsg(sockets[0], &message, MSG_NOSIGNAL) ==
-            sizeof(prefix) + subscription.bytes.size());
-    std::uint32_t duplicateStatus = 0, duplicateId = 0;
-    std::vector<std::uint8_t> duplicateReply;
-    REQUIRE(bridge::recvFrame(sockets[0], duplicateStatus, duplicateId, duplicateReply));
-    CHECK(duplicateStatus == static_cast<std::uint32_t>(bridge::Reply::Error));
-    REQUIRE(bridge::sendFrame(sockets[0],
-                              static_cast<std::uint32_t>(bridge::Op::SubscribeNotifications), 0,
-                              subscription.bytes, notifications));
-    std::uint32_t subscriptionStatus = 0, subscriptionId = 0;
-    std::vector<std::uint8_t> subscriptionReply;
-    REQUIRE(bridge::recvFrame(sockets[0], subscriptionStatus, subscriptionId, subscriptionReply));
-    REQUIRE(subscriptionStatus == static_cast<std::uint32_t>(bridge::Reply::Ok));
-    rejected(bridge::Op::SubscribeNotifications, subscription,
-             notifications);  // duplicate subscription
-    bridge::Writer create;
-    create.str(kFixture.string());
-    create.str("com.suppleaudio.test.edge");
-    create.str("clap");
-    for (int i = 0; i < 4; ++i) create.str("");
-    REQUIRE(bridge::sendFrame(sockets[0], static_cast<std::uint32_t>(bridge::Op::Create), 0,
-                              create.bytes));
-    std::uint32_t status = 0, id = 0;
-    std::vector<std::uint8_t> reply;
-    REQUIRE(bridge::recvFrame(sockets[0], status, id, reply, nullptr, 2000));
-    REQUIRE(status == static_cast<std::uint32_t>(bridge::Reply::Ok));
-    bridge::Reader reader(reply.data(), reply.size());
-    const auto instance = reader.u32();
-    CHECK(bridge::validReply(bridge::Op::Create, {reply.data(), reply.size()}));
-    REQUIRE(bridge::sendFrame(sockets[0], static_cast<std::uint32_t>(bridge::Op::SetParam),
-                              instance, {}));
-    REQUIRE(bridge::recvFrame(sockets[0], status, id, reply, nullptr, 2000));
-    REQUIRE(status == static_cast<std::uint32_t>(bridge::Reply::Error));
-    bridge::Reader malformed(reply.data(), reply.size());
-    CHECK(malformed.error().code == "bridge.malformed");
+    REQUIRE(::sendmsg(sockets[0], &message, MSG_NOSIGNAL) == sizeof(prefix) + subscription.size());
+    REQUIRE(bridge::recvFrame(sockets[0], status, id, reply));
+    CHECK(status == static_cast<std::uint32_t>(bridge::ReplyStatus::Error));
+    REQUIRE(ask(bridge::Op::Subscribe, 0, subscription, notifications));
+    CHECK(bridge::decode<std::uint32_t>(reply) == bridge::kVersion);
+    rejected(bridge::Op::Subscribe, subscription, notifications);  // once only
+    REQUIRE(ask(bridge::Op::Create, 0,
+                bridge::encode(bridge::msg::Create{
+                    kFixture.string(), "com.suppleaudio.test.edge", "clap", {}})));
+    const auto created = bridge::decode<bridge::msg::Created>(reply);
+    REQUIRE(created);
+    const auto instance = created->instance;
+    CHECK(rejected(bridge::Op::SetParam, {}, -1, instance).code == "bridge.malformed");
     const int memory =
         static_cast<int>(::syscall(SYS_memfd_create, "supple-test-shm", MFD_CLOEXEC));
     REQUIRE(memory >= 0);
@@ -1325,23 +1300,14 @@ TEST_CASE("bridge rejects undersized shared memory and unexpected descriptors wi
         int fd;
         ~Memory() { ::close(fd); }
     } memoryCleanup{memory};
-    bridge::Writer activate;
-    activate.f64(48000);
-    activate.u32(1);
-    activate.u32(64);
-    activate.u32(sizeof(bridge::Header));
-    REQUIRE(bridge::sendFrame(sockets[0], static_cast<std::uint32_t>(bridge::Op::Activate),
-                              instance, activate.bytes, memory));
-    REQUIRE(bridge::recvFrame(sockets[0], status, id, reply, nullptr, 2000));
-    CHECK(status == static_cast<std::uint32_t>(bridge::Reply::Error));
-    REQUIRE(bridge::sendFrame(sockets[0], static_cast<std::uint32_t>(bridge::Op::Params), instance,
-                              {}, memory));
-    REQUIRE(bridge::recvFrame(sockets[0], status, id, reply, nullptr, 2000));
-    CHECK(status == static_cast<std::uint32_t>(bridge::Reply::Error));
-    REQUIRE(bridge::sendFrame(sockets[0], static_cast<std::uint32_t>(bridge::Op::Params), instance,
-                              {}));
-    REQUIRE(bridge::recvFrame(sockets[0], status, id, reply, nullptr, 2000));
-    CHECK(status == static_cast<std::uint32_t>(bridge::Reply::Ok));
+    const auto activate =
+        bridge::encode(bridge::msg::Activate{.sampleRate = 48000,
+                                             .minFrames = 1,
+                                             .maxFrames = 64,
+                                             .memorySize = sizeof(bridge::Header)});
+    CHECK(rejected(bridge::Op::Activate, activate, memory, instance).code == "bridge.activate");
+    CHECK(rejected(bridge::Op::Params, {}, memory, instance).code == "bridge.fd");
+    CHECK(ask(bridge::Op::Params, instance, {}));
 }
 
 TEST_CASE("invalid CLAP symlink paths return a structured error instead of throwing") {
@@ -1414,53 +1380,67 @@ TEST_CASE("bridge requests fail when a scripted child stops reading") {
     ::close(sockets[1]);
     REQUIRE(child);
     auto process = BridgeTestAccess::adopt(sockets[0], std::move(*child));
-    bridge::Writer request;
-    request.bytes.resize(1 << 20);
-    const auto reply = requireError(process->call(bridge::Op::LoadState, 1, request, -1, 20));
+    const auto reply = requireError(process->ask(bridge::msg::LoadState{{}, bridge::Bytes(1 << 20)},
+                                                 1, bridge::noResource, 20));
     CHECK(reply.code == "host.bridge_failed");
     CHECK(process->failed());
     CHECK(process->failure().find("stopped responding") != std::string::npos);
 }
 
-TEST_CASE("malformed scripted bridge replies fail the whole process") {
-    for (const auto op : {bridge::Op::ParamValue, bridge::Op::Params, bridge::Op::SaveState,
-                          bridge::Op::Service, bridge::Op::Create, bridge::Op::TakeIdleOutputs}) {
-        for (bool errorReply : {false, true}) {
-            CAPTURE(op);
-            CAPTURE(errorReply);
-            int sockets[2];
-            REQUIRE(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) == 0);
-            auto process = BridgeTestAccess::adopt(sockets[0], -1);
-            std::thread peer([&] {
-                std::uint32_t head = 0, id = 0;
-                std::vector<std::uint8_t> payload;
-                if (bridge::recvFrame(sockets[1], head, id, payload))
-                    bridge::sendFrame(sockets[1], errorReply ? 1 : 0, id, {0xff});
-                ::close(sockets[1]);
-            });
-            auto reply = process->call(op, 1, bridge::Writer{});
-            peer.join();
-            REQUIRE_FALSE(reply);
-            CHECK(reply.error().code == "bridge.malformed");
-            CHECK(process->failed());
-        }
+namespace {
+template <class M>
+void refusesMalformedReplies(M request) {
+    for (const bool errorReply : {false, true}) {
+        CAPTURE(M::kOp);
+        CAPTURE(errorReply);
+        int sockets[2];
+        REQUIRE(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) == 0);
+        auto process = BridgeTestAccess::adopt(sockets[0], -1);
+        std::thread peer([&] {
+            std::uint32_t head = 0, id = 0;
+            bridge::Bytes payload;
+            if (bridge::recvFrame(sockets[1], head, id, payload))
+                bridge::sendFrame(sockets[1], errorReply ? 1 : 0, id, {0xff});
+            ::close(sockets[1]);
+        });
+        auto reply = process->ask(request, 1);
+        peer.join();
+        REQUIRE_FALSE(reply);
+        CHECK(reply.error().code == "bridge.malformed");
+        CHECK(process->failed());
+        CHECK(process->failure() == "the plugin's bridge broke its protocol and was killed");
     }
 }
+}  // namespace
 
-TEST_CASE("bridge protocol v6 retains nested structured error details") {
+TEST_CASE("malformed scripted bridge replies fail the whole process") {
+    refusesMalformedReplies(bridge::msg::ParamValue{});
+    refusesMalformedReplies(bridge::msg::SetParam{});
+    refusesMalformedReplies(bridge::msg::Params{});
+    refusesMalformedReplies(bridge::msg::SaveState{});
+    refusesMalformedReplies(bridge::msg::Service{});
+    refusesMalformedReplies(bridge::msg::Create{});
+    refusesMalformedReplies(bridge::msg::TakeIdleOutputs{});
+}
+
+TEST_CASE("an error crosses the bridge with its details and theirs, to a depth") {
     Error original("outer", "outer message", "/value", "retry");
     original.details.emplace_back("inner", "inner message", "/id", "correct it");
     original.details[0].details.emplace_back("leaf", "leaf message");
-    bridge::Writer writer;
-    writer.error(original);
-    bridge::Reader reader(writer.bytes.data(), writer.bytes.size());
-    const auto decoded = reader.error();
-    REQUIRE(reader.done());
-    REQUIRE(decoded.details.size() == 1);
-    CHECK(decoded.details[0].path == "/id");
-    CHECK(decoded.details[0].hint == "correct it");
-    REQUIRE(decoded.details[0].details.size() == 1);
-    CHECK(decoded.details[0].details[0].code == "leaf");
+    const auto decoded = bridge::decode<Error>(bridge::encode(original));
+    REQUIRE(decoded);
+    REQUIRE(decoded->details.size() == 1);
+    CHECK(decoded->details[0].path == "/id");
+    CHECK(decoded->details[0].hint == "correct it");
+    REQUIRE(decoded->details[0].details.size() == 1);
+    CHECK(decoded->details[0].details[0].code == "leaf");
+    Error deep("bottom", "");
+    for (int i = 0; i < 40; ++i) {
+        Error outer("level", "");
+        outer.details.push_back(std::move(deep));
+        deep = std::move(outer);
+    }
+    CHECK_FALSE(bridge::decode<Error>(bridge::encode(deep)));
 }
 
 TEST_CASE("editor failures destroy the partial editor and show-hide requests reach its owner") {
@@ -1634,13 +1614,11 @@ TEST_CASE("valid bridge errors preserve details without failing the process") {
         if (bridge::recvFrame(sockets[1], head, id, payload)) {
             Error error("test.invalid", "invalid value");
             error.details.emplace_back("test.range", "out of range", "/gain", "use 0..1");
-            bridge::Writer writer;
-            writer.error(error);
-            bridge::sendFrame(sockets[1], 1, id, writer.bytes);
+            bridge::sendFrame(sockets[1], 1, id, bridge::encode(error));
         }
         ::close(sockets[1]);
     });
-    auto result = process->call(bridge::Op::SetParam, 1, bridge::Writer{});
+    auto result = process->ask(bridge::msg::SetParam{}, 1);
     peer.join();
     REQUIRE_FALSE(result);
     CHECK(result.error().code == "test.invalid");
@@ -1679,16 +1657,20 @@ TEST_CASE("bridged process requests and ordered clears survive service and resca
     CHECK(instance.takeNotifications().paramsClear.empty());
 }
 
-TEST_CASE("bridge service rejects oversized and truncated clear lists") {
-    for (const auto count : {bridge::kMaxParamClears + 1, 1U}) {
-        bridge::Writer w;
-        for (int i = 0; i < 6; ++i) w.u8(0);
-        w.u32(0);
-        w.u8(1);
-        w.u32(count);
-        CHECK_FALSE(bridge::validReply(bridge::Op::Service,
-                                       bridge::Reader(w.bytes.data(), w.bytes.size())));
-    }
+TEST_CASE("a Service reply with too many parameter clears, or cut short, is refused") {
+    const auto reply = [](std::size_t clears) {
+        bridge::msg::Serviced news;
+        news.notes.paramsClear.resize(clears);
+        return bridge::encode(std::move(news));
+    };
+    const auto valid = [](const bridge::Bytes& bytes) {
+        return bridge::decode<bridge::msg::Serviced>(bytes).has_value();
+    };
+    CHECK(valid(reply(bridge::kMaxParamClears)));
+    CHECK_FALSE(valid(reply(bridge::kMaxParamClears + 1)));
+    auto cut = reply(1);
+    cut.pop_back();
+    CHECK_FALSE(valid(cut));
 }
 
 TEST_CASE("semantic IDs absent from CLAP degrade to plain parameters with a warning") {
@@ -2038,28 +2020,27 @@ TEST_CASE("remote subscribed snapshot consumers skip IPC on unrelated app wakes"
             }
         } peer{sockets[1], std::thread([&] {
                    std::uint32_t op = 0, id = 0;
-                   std::vector<std::uint8_t> payload;
+                   bridge::Bytes payload;
                    while (bridge::recvFrame(sockets[1], op, id, payload)) {
                        ++calls;
-                       bridge::Writer reply;
+                       bridge::Bytes reply;
                        switch (static_cast<bridge::Op>(op)) {
                            case bridge::Op::Service:
-                               reply.bytes.resize(35);  // empty work/notes/log and zero status
+                               reply = bridge::encode(bridge::msg::Serviced{});
                                break;
                            case bridge::Op::TakeIdleOutputs:
-                               reply.bytes.resize(12);  // no idle events
+                               reply = bridge::encode(Instance::IdleOutputs{});
                                break;
                            case bridge::Op::EditorRequests:
-                               reply.bytes.resize(29);  // no GUI requests and no window frame
+                               reply = bridge::encode(Instance::EditorRequests{});
                                break;
-                           case bridge::Op::AckNotifications:
-                               reply.u32(1);  // the instance with new captures
-                               reply.u32(1);
+                           case bridge::Op::Acknowledge:
+                               reply = bridge::encode(std::vector<std::uint32_t>{1});
                                break;
                            default:
                                break;  // SetParam and Destroy have empty success replies
                        }
-                       if (!bridge::sendFrame(sockets[1], 0, id, reply.bytes)) break;
+                       if (!bridge::sendFrame(sockets[1], 0, id, reply)) break;
                        if (static_cast<bridge::Op>(op) == bridge::Op::Destroy) break;
                    }
                })};
@@ -2117,28 +2098,27 @@ std::vector<std::uint32_t> servicedAfterAck(const std::vector<std::uint32_t>& ac
                std::uint32_t op = 0, id = 0;
                std::vector<std::uint8_t> payload;
                while (bridge::recvFrame(s, op, id, payload)) {
-                   bridge::Writer reply;
+                   bridge::Bytes reply;
                    switch (static_cast<bridge::Op>(op)) {
                        case bridge::Op::Service: {
-                           reply.bytes.resize(35);
+                           reply = bridge::encode(bridge::msg::Serviced{});
                            std::lock_guard lock(m);
                            serviced.push_back(id);
                            break;
                        }
                        case bridge::Op::TakeIdleOutputs:
-                           reply.bytes.resize(12);
+                           reply = bridge::encode(Instance::IdleOutputs{});
                            break;
                        case bridge::Op::EditorRequests:
-                           reply.bytes.resize(29);
+                           reply = bridge::encode(Instance::EditorRequests{});
                            break;
-                       case bridge::Op::AckNotifications:
-                           reply.u32(static_cast<std::uint32_t>(ack.size()));
-                           for (const auto named : ack) reply.u32(named);
+                       case bridge::Op::Acknowledge:
+                           reply = bridge::encode(ack);
                            break;
                        default:
                            break;
                    }
-                   if (!bridge::sendFrame(s, 0, id, reply.bytes)) break;
+                   if (!bridge::sendFrame(s, 0, id, reply)) break;
                }
            })};
     MainThreadWake wake;
@@ -2175,32 +2155,6 @@ TEST_CASE("an ACK's named instances are pulled once each, in order, and a long l
     const auto all = servicedAfterAck(std::vector<std::uint32_t>(readable + 1, 2), failed);
     CHECK(all == std::vector<std::uint32_t>{1, 2, 3});  // unreadable: every member
     CHECK_FALSE(failed);
-}
-
-TEST_CASE("a bridge too old to name protocol versions is refused naming the host's") {
-    // Review round 26: a protocol-24 bridge's refusal named neither version.
-    int sockets[2];
-    REQUIRE(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) == 0);
-    auto process = BridgeTestAccess::adopt(sockets[0], -1);
-    std::thread peer([s = sockets[1]] {
-        std::uint32_t op = 0, id = 0;
-        std::vector<std::uint8_t> payload;
-        if (!bridge::recvFrame(s, op, id, payload)) return;
-        bridge::Writer reply;
-        reply.error(Error("bridge.subscription", "invalid notification subscription", "/version",
-                          "subscribe once with instance 0, matching protocol version and a "
-                          "native wake source"));
-        (void)bridge::sendFrame(s, static_cast<std::uint32_t>(bridge::Reply::Error), id,
-                                reply.bytes);
-    });
-    const auto status = BridgeTestAccess::subscribe(*process);
-    peer.join();
-    ::close(sockets[1]);
-    REQUIRE_FALSE(status);
-    CHECK(status.error().code == "bridge.subscription");
-    CHECK(status.error().message == "invalid notification subscription (host protocol " +
-                                        std::to_string(bridge::kVersion) + ")");
-    CHECK(status.error().hint == "use matching host and bridge builds");
 }
 
 TEST_CASE(
@@ -3354,23 +3308,23 @@ TEST_CASE("an unsubscribed bridged instance still pulls itself after another mem
                std::vector<std::uint8_t> payload;
                while (bridge::recvFrame(sockets[1], op, id, payload)) {
                    ++calls;
-                   bridge::Writer reply;
+                   bridge::Bytes reply;
                    switch (static_cast<bridge::Op>(op)) {
                        case bridge::Op::Service:
-                           reply.bytes.resize(35);
                            // B (id 2): latencyChanged from its second snapshot on.
-                           if (id == 2 && ++serviceOfB >= 2) reply.bytes[3] = 1;
+                           reply = bridge::encode(bridge::msg::Serviced{
+                               .notes = {.latencyChanged = id == 2 && ++serviceOfB >= 2}});
                            break;
                        case bridge::Op::TakeIdleOutputs:
-                           reply.bytes.resize(12);
+                           reply = bridge::encode(Instance::IdleOutputs{});
                            break;
                        case bridge::Op::EditorRequests:
-                           reply.bytes.resize(29);
+                           reply = bridge::encode(Instance::EditorRequests{});
                            break;
                        default:
                            break;
                    }
-                   if (!bridge::sendFrame(sockets[1], 0, id, reply.bytes)) break;
+                   if (!bridge::sendFrame(sockets[1], 0, id, reply)) break;
                    if (static_cast<bridge::Op>(op) == bridge::Op::Destroy) break;
                }
            })};

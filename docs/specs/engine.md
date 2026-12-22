@@ -3574,7 +3574,7 @@ not suppress a key connected later; a missing block key supplies silence.
 
 ## 5. Plugin isolation (`host/clap-host/bridge`)
 
-The host and the bridge must agree on `kVersion` (`bridge_protocol.h`).
+The host and the bridge must agree on `kVersion` (`host/clap-host/src/bridge_messages.h`).
 
 A `ParamMod` event's `noteId` reaches CLAP as `note_id`, with port, channel
 and key all `-1`. An ID of `-1` applies to the whole parameter; a running
@@ -4808,13 +4808,6 @@ The app-side consumer belongs in `EngineApp::tick()` after engine main servicing
    Known limit: a plain plug-in's state is one opaque blob, so when two of its
    parameters have overlapping gestures (an XY pad), the step committed for the
    first also captures the second's in-progress value.
-
-Bridge integration carries matching additions to the `Op::Service` response in
-`host/clap-host/bridge/bridge_main.cpp` and `src/bridge_client.cpp`: carry the
-process-request bit and an ordered list of `{param id, clear flags}` after
-`paramsRescanFlags`, update both reader and writer together, and expose the
-received wake bit to the proxy's RT-safe wake API. Both endpoints use the
-unreleased protocol v6 layout (ADR-0013).
 
 ### Note turns (ADR-0133)
 

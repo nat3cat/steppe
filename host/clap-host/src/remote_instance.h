@@ -10,12 +10,15 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "backend.h"
+#include "bridge_memory.h"
+#include "bridge_messages.h"
 #include "bridge_process.h"
-#include "bridge_protocol.h"
+#include "bridge_signals.h"
 
 namespace supple::host {
 
@@ -125,11 +128,12 @@ class RemoteInstance final : public Backend {
     using Backend::Backend;
     // One activation, for the widths in ports_; returns the ones the plug-in settled on.
     Result<PluginPorts> activateOnce(const Activation& how);
-    void readLatency();
+    void take(const bridge::msg::Delays& delays);
+    // Each asks the bridge for what is new and adds it to what is pending.
     void pullSnapshot();
     bool pullService();
-    Instance::IdleOutputs pullIdleOutputs();
-    Instance::EditorRequests pullEditorRequests();
+    void pullIdleOutputs();
+    void pullEditorRequests();
     MainThreadWake* wake_ = nullptr;  // protected by process subscribersMutex_
     Instance::Notifications pendingNotes_;
     Instance::IdleOutputs pendingIdle_;
@@ -137,13 +141,15 @@ class RemoteInstance final : public Backend {
     Instance::Notifications notes_;  // taken in by service(), not yet read
     bool pendingWork_ = false, editorOpen_ = false;
     bool semantic_ = false, hasEditor_ = false;
-    Result<std::vector<std::uint8_t>> call(bridge::Op op, const bridge::Writer& w = {},
-                                           bridge::Resource fd = bridge::noResource,
-                                           int timeoutMs = 10000);
-    // Requests whose reply is one value.
-    Result<double> number(bridge::Op op, const bridge::Writer& w);
-    Result<std::string> text(bridge::Op op, const bridge::Writer& w = {});
-    Status run(bridge::Op op, const bridge::Writer& w);
+    template <class M>
+    Result<typename M::Reply> ask(M message, bridge::Resource sent = bridge::noResource,
+                                  int timeoutMs = BridgeProcess::kRequestMs) {
+        if constexpr (std::is_base_of_v<bridge::msg::Changing, M>) process_->queueRefresh(this);
+        return process_->ask(std::move(message), instanceId_, sent, patience(timeoutMs));
+    }
+    // An instance with a deadline of its own (an offline render's, ADR-0090) gives its requests
+    // at least what its lifecycle commands get.
+    int patience(int timeoutMs) const;
     enum class Sent : std::uint8_t { Answered, Late, Unsent };
     // Posts `cmd` and waits for its answer; Late leaves it outstanding.
     // Requires a settled instance.
@@ -186,7 +192,7 @@ class RemoteInstance final : public Backend {
     // Steady ns of a start posted under a live deadline and not answered by
     // it (the outstanding request, ADR-0101); 0: none.
     std::int64_t startAskedNs_ = 0;
-    std::uint8_t lifecycle_ = 0;  // kept commands, a bit each (bridge_client.cpp)
+    std::uint8_t lifecycle_ = 0;  // kept commands, a bit each (remote_audio.cpp)
     std::unique_ptr<Event[]> carried_ = std::make_unique<Event[]>(kMaxCarried);
     std::uint32_t carriedCount_ = 0;
     std::int64_t lateSince_ = 0;            // steady ns of the first of consecutive late calls

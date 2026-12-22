@@ -131,7 +131,9 @@ Result<std::shared_ptr<BridgeProcess>> BridgeProcess::spawn() {
         return Error("host.bridge", "no plugin bridge is configured", {},
                      "setBridgeExecutable() at startup, or use in-process isolation");
     Resource sv[2];
-    if (!controlPair(sv)) return Error("host.bridge", "socketpair failed");
+    if (!controlPair(sv))
+        return Error("host.bridge", "could not create the bridge's control socket", {},
+                     "close other programs that hold many files open, then try again");
     std::shared_ptr<BridgeProcess> self(new BridgeProcess());
     auto child = NativeChild::launch(exe, sv[1]);
     closeResource(sv[1]);
@@ -159,9 +161,8 @@ void BridgeProcess::keepRun() {
     if (failed()) return;
     auto run = diagnostics::BridgeRun::start();
     if (!run) return;
-    Writer w;
-    w.u32(diagctx::kRunVersion);
-    if (call(Op::KeepRun, 0, w, static_cast<Resource>(run->file()))) run_ = std::move(run);
+    if (ask(msg::KeepRun{diagctx::kRunVersion}, 0, static_cast<Resource>(run->file())))
+        run_ = std::move(run);
 }
 
 Status BridgeProcess::initializeNotifications() {
@@ -169,20 +170,9 @@ Status BridgeProcess::initializeNotifications() {
     if (!watcherWake_.waitable().valid() || !notification_.waitable().valid())
         return Error("host.bridge", "could not create bridge notification wake", "/notification",
                      "free event resources or use in-process isolation");
-    Writer w;
-    w.u32(kVersion);
-    auto subscribed = call(Op::SubscribeNotifications, 0, w, notificationTarget(notification_));
-    if (!subscribed) {
-        Error error = std::move(subscribed).error();
-        if (error.code == "bridge.subscription" &&
-            error.message == "invalid notification subscription") {
-            // A bridge older than protocol 25 does not name the versions.
-            error.message = "invalid notification subscription (host protocol " +
-                            std::to_string(kVersion) + ")";
-            error.hint = "use matching host and bridge builds";
-        }
-        return error;
-    }
+    auto version = ask(msg::Subscribe{}, 0, notificationTarget(notification_));
+    if (!version) return std::move(version).error();
+    if (*version != kVersion) return malformedReply();
     notificationsReady_ = true;
     try {
         watcher_ = std::thread([this] { watch(); });
@@ -298,21 +288,16 @@ bool BridgeProcess::refresh(const RemoteInstance* self) {
         // pulled. A delivery with no ACK (a failure or death) names none.
         bool named = false;
         if (ackPending_.exchange(false, std::memory_order_acq_rel) && !failed()) {
-            if (auto reply = call(Op::AckNotifications, 0, Writer{})) {
-                Reader r(reply->data(), reply->size());
-                const std::uint32_t count = r.u32();
-                // The bridge names each of its instances at most once; a
-                // longer list is unreadable, and refreshes every member.
-                if (count <= members_.size() + kAckSlack) {
-                    for (std::uint32_t i = 0; i < count && r.ok(); ++i) {
-                        const std::uint32_t id = r.u32();
-                        for (auto* member : members_)
-                            if (member->instanceId_ == id &&
-                                std::find(only.begin(), only.end(), member) == only.end())
-                                only.push_back(member);
-                    }
-                    named = r.done();
-                }
+            // The bridge names each of its instances at most once; a longer list is
+            // unreadable, and refreshes every member.
+            if (const auto changed = ask(msg::Acknowledge{});
+                changed && changed->size() <= members_.size() + kAckSlack) {
+                for (const std::uint32_t id : *changed)
+                    for (auto* member : members_)
+                        if (member->instanceId_ == id &&
+                            std::find(only.begin(), only.end(), member) == only.end())
+                            only.push_back(member);
+                named = true;
             }
         }
         all = all || !named;
@@ -451,7 +436,7 @@ void BridgeProcess::fail(int why) SUPPLE_RT {
 std::string BridgeProcess::failure() const {
     if (!failed()) return {};
     const int s = failSignal_.load();
-    if (s == kProtocolViolation) return "the plugin bridge violated the output-event protocol";
+    if (s == kProtocolViolation) return "the plugin's bridge broke its protocol and was killed";
     if (s == kHung) return "the plugin stopped responding and its bridge was killed";
     if (s == kAbandoned) return "the host abandoned the plugin's bridge and killed it";
 #if defined(_WIN32)
@@ -466,8 +451,15 @@ std::string BridgeProcess::failure() const {
 
 // --- control plane --------------------------------------------------------------------
 
-Result<std::vector<std::uint8_t>> BridgeProcess::call(Op op, std::uint32_t instance,
-                                                      const Writer& w, Resource fd, int timeoutMs) {
+Error BridgeProcess::malformedReply() {
+    fail(kProtocolViolation);  // first: whoever sees the end also sees why
+    killBridge();
+    return Error("bridge.malformed", "malformed reply from the plugin bridge", {},
+                 "fx.restart re-creates it");
+}
+
+Result<Bytes> BridgeProcess::exchange(Op op, std::uint32_t to, const Bytes& request, Resource sent,
+                                      int timeoutMs) {
     std::lock_guard lock(requests_);
     gRequests.fetch_add(1, std::memory_order_relaxed);
     if (failed()) {
@@ -475,20 +467,19 @@ Result<std::vector<std::uint8_t>> BridgeProcess::call(Op op, std::uint32_t insta
         return Error("host.bridge_failed", failure(), {}, "fx.restart re-creates it");
     }
     const auto deadline = deadlineAfter(timeoutMs);
-    std::uint32_t status = 0;
-    std::vector<std::uint8_t> reply;
-    std::uint32_t returnedId = 0;
-    Resource replyFd = noResource;
+    std::uint32_t status = 0, from = 0;
+    Bytes reply;
+    Resource returned = noResource;
 #if defined(_WIN32)
-    if (fd != noResource) {
-        fd = child_ ? child_->duplicate(fd) : noResource;
-        if (fd == noResource)
+    if (sent != noResource) {
+        sent = child_ ? child_->duplicate(sent) : noResource;
+        if (sent == noResource)
             return Error("bridge.transfer", "could not transfer bridge resource", "/handle",
                          "check process/handle resources");
     }
 #endif
-    if (!sendFrame(sock_, static_cast<std::uint32_t>(op), instance, w.bytes, fd, deadline) ||
-        !recvFrameUntil(sock_, status, returnedId, reply, &replyFd, deadline)) {
+    if (!sendFrame(sock_, static_cast<std::uint32_t>(op), to, request, sent, deadline) ||
+        !recvFrameUntil(sock_, status, from, reply, &returned, deadline)) {
 #if defined(_WIN32)
         if (sock_->rejectedResource()) {
             fail(kProtocolViolation);
@@ -514,25 +505,17 @@ Result<std::vector<std::uint8_t>> BridgeProcess::call(Op op, std::uint32_t insta
         }
         return Error("host.bridge_failed", failure(), {}, "fx.restart re-creates it");
     }
-    if (replyFd >= 0) {
-        closeResource(replyFd);
+    if (returned != noResource) {
+        closeResource(returned);
         killBridge();
         fail(kProtocolViolation);
         return Error("bridge.malformed", "unexpected descriptor in bridge reply", "/fd",
                      "use matching host and bridge builds");
     }
-    Reader r(reply.data(), reply.size());
-    if (returnedId == instance && status == static_cast<std::uint32_t>(Reply::Error)) {
-        auto error = r.error();
-        if (r.done()) return error;
-    } else if (returnedId == instance && status == static_cast<std::uint32_t>(Reply::Ok) &&
-               validReply(op, r)) {
-        return reply;
-    }
-    killBridge();
-    fail(-1);
-    return Error("bridge.malformed", "malformed reply from the plugin bridge", {},
-                 "fx.restart re-creates it");
+    if (from == to && status == static_cast<std::uint32_t>(ReplyStatus::Ok)) return reply;
+    if (from == to && status == static_cast<std::uint32_t>(ReplyStatus::Error))
+        if (auto error = decode<Error>(reply)) return std::move(*error);
+    return malformedReply();
 }
 
 }  // namespace supple::host

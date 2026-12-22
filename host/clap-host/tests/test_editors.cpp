@@ -5,8 +5,8 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include "../src/bridge_messages.h"
 #include "../src/bridge_notifications.h"
-#include "../src/bridge_protocol.h"
 #include "../src/editor_platform.h"
 #include "supple/host/clap_host.h"
 using namespace supple;
@@ -176,76 +176,41 @@ TEST_CASE("the rescale rule only sizes pixels for editors that take a scale") {
     CHECK_FALSE(validEditorScale(std::numeric_limits<double>::infinity()));
 }
 
-TEST_CASE("the editor scale request round-trips through the bridge protocol") {
-    bridge::Writer request;
-    request.f64(1.75);
-    CHECK(bridge::validRequest(bridge::Op::EditorScale,
-                               {request.bytes.data(), request.bytes.size()}));
-    bridge::Reader read{request.bytes.data(), request.bytes.size()};
-    CHECK(read.f64() == 1.75);
-    CHECK(read.done());
-    request.u8(0);  // trailing bytes
-    CHECK_FALSE(bridge::validRequest(bridge::Op::EditorScale,
-                                     {request.bytes.data(), request.bytes.size()}));
-    CHECK_FALSE(bridge::validRequest(bridge::Op::EditorScale, {nullptr, 0}));
-    bridge::Writer reply;  // the size to give the window, as EditorOpen replies
-    reply.u32(450);
-    reply.u32(300);
-    reply.u8(1);
-    CHECK(bridge::validReply(bridge::Op::EditorScale, {reply.bytes.data(), reply.bytes.size()}));
-    reply.u8(0);
-    CHECK_FALSE(
-        bridge::validReply(bridge::Op::EditorScale, {reply.bytes.data(), reply.bytes.size()}));
-}
-
-TEST_CASE("editor window frames round-trip through the bridge protocol") {
-    using Frame = Instance::EditorFrame;
-    const auto request = [](std::optional<Frame> frame) {
-        bridge::Writer w;
-        w.u8(static_cast<std::uint8_t>(NativeWindow::Kind::Floating));
-        w.u64(0);
-        w.f64(1);
-        bridge::writeFrame(w, frame);
-        return w;
+TEST_CASE("an editor window's frame crosses the bridge, and an impossible one is refused") {
+    const auto open = [](std::optional<EditorFrame> frame) {
+        return bridge::encode(
+            bridge::msg::EditorOpen{{}, {NativeWindow::Kind::Floating, 0}, 1.75, frame});
     };
-    for (const std::optional<Frame> frame :
-         {std::optional<Frame>{}, std::optional<Frame>{Frame{-1440, 25, 0, 0}},
-          std::optional<Frame>{Frame{120, 80, 800, 500}}}) {
-        const auto w = request(frame);
-        CHECK(bridge::validRequest(bridge::Op::EditorOpen, {w.bytes.data(), w.bytes.size()}));
-        bridge::Reader r{w.bytes.data() + 17, w.bytes.size() - 17};
-        CHECK(bridge::readFrame(r) == frame);
-        CHECK(r.done());
-        // The same frame closes a window and rides along with its requests.
-        bridge::Writer closed;
-        bridge::writeFrame(closed, frame);
-        CHECK(bridge::validReply(bridge::Op::EditorClose,
-                                 {closed.bytes.data(), closed.bytes.size()}));
-        bridge::Writer requests;
-        for (int i = 0; i < 2; ++i) requests.u8(0);
-        requests.u32(0);
-        requests.u32(0);
-        requests.u8(0);
-        requests.u8(0);
-        bridge::writeFrame(requests, frame);
-        CHECK(bridge::validReply(bridge::Op::EditorRequests,
-                                 {requests.bytes.data(), requests.bytes.size()}));
+    const auto opened = [](const bridge::Bytes& bytes) {
+        return bridge::decode<bridge::msg::EditorOpen>(bytes);
+    };
+    for (const std::optional<EditorFrame> frame :
+         {std::optional<EditorFrame>{}, std::optional<EditorFrame>{EditorFrame{-1440, 25, 0, 0}},
+          std::optional<EditorFrame>{EditorFrame{120, 80, 800, 500}}}) {
+        const auto request = opened(open(frame));
+        REQUIRE(request);
+        CHECK(request->frame == frame);
+        CHECK(request->scale == 1.75);
+        // The same frame comes back when the window closes, and with its requests.
+        using Closed = bridge::msg::EditorClose::Reply;
+        const auto closed = bridge::decode<Closed>(bridge::encode(Closed(frame)));
+        REQUIRE(closed);
+        CHECK(*closed == frame);
+        Instance::EditorRequests requests;
+        requests.frame = frame;
+        const auto told =
+            bridge::decode<Instance::EditorRequests>(bridge::encode(std::move(requests)));
+        REQUIRE(told);
+        CHECK(told->frame == frame);
     }
-    // Malformed: a flag above 1, an absent frame with values, absurd sizes, and
-    // the pre-frame payloads of an older peer.
-    auto bad = request(std::nullopt);
-    bad.bytes[17] = 2;
-    CHECK_FALSE(bridge::validRequest(bridge::Op::EditorOpen, {bad.bytes.data(), bad.bytes.size()}));
-    bad = request(std::nullopt);
-    bad.bytes[18] = 1;  // x != 0 without a frame
-    CHECK_FALSE(bridge::validRequest(bridge::Op::EditorOpen, {bad.bytes.data(), bad.bytes.size()}));
-    bad = request(Frame{0, 0, bridge::kMaxEditorFrame + 1, 10});
-    CHECK_FALSE(bridge::validRequest(bridge::Op::EditorOpen, {bad.bytes.data(), bad.bytes.size()}));
-    bridge::Writer old;
-    for (int i = 0; i < 12; ++i) old.u8(0);
-    CHECK_FALSE(
-        bridge::validReply(bridge::Op::EditorRequests, {old.bytes.data(), old.bytes.size()}));
-    CHECK_FALSE(bridge::validReply(bridge::Op::EditorClose, {nullptr, 0}));
+    CHECK(opened(open(EditorFrame{0, 0, bridge::kMaxEditorFrame, 10})));
+    CHECK_FALSE(opened(open(EditorFrame{0, 0, bridge::kMaxEditorFrame + 1, 10})));
+    auto cut = open(EditorFrame{0, 0, 10, 10});
+    cut.pop_back();
+    CHECK_FALSE(opened(cut));
+    auto longer = open({});
+    longer.push_back(0);
+    CHECK_FALSE(opened(longer));
 }
 
 TEST_CASE("the latest editor window frame survives merged requests") {
@@ -357,24 +322,16 @@ TEST_CASE("reopening a bridged editor discards the previous window's close snaps
     made->closeEditor();
 }
 
-TEST_CASE("typed editor protocol rejects old payloads and unknown parent kinds") {
-    bridge::Writer old;
-    old.u64(123);
-    old.f64(1);
-    CHECK_FALSE(bridge::validRequest(bridge::Op::EditorOpen, {old.bytes.data(), old.bytes.size()}));
-    bridge::Writer typed;
-    typed.u8(static_cast<std::uint8_t>(nativeWindowKind()));
-    typed.u64(0x123456789abULL);
-    typed.f64(1);
-    // Protocol 19/20 ends the payload with the window frame to restore.
-    CHECK_FALSE(
-        bridge::validRequest(bridge::Op::EditorOpen, {typed.bytes.data(), typed.bytes.size()}));
-    bridge::writeFrame(typed, std::nullopt);
-    CHECK(bridge::validRequest(bridge::Op::EditorOpen, {typed.bytes.data(), typed.bytes.size()}));
-    typed.bytes[0] = 255;
-    CHECK_FALSE(
-        bridge::validRequest(bridge::Op::EditorOpen, {typed.bytes.data(), typed.bytes.size()}));
+TEST_CASE("an editor parent of an unknown kind does not cross the bridge") {
+    const auto crosses = [](NativeWindow::Kind kind) {
+        return bridge::decode<bridge::msg::EditorOpen>(
+                   bridge::encode(bridge::msg::EditorOpen{{}, {kind, 0x12345678}, 1, {}}))
+            .has_value();
+    };
+    CHECK(crosses(nativeWindowKind()));
+    CHECK_FALSE(crosses(static_cast<NativeWindow::Kind>(255)));
 }
+
 TEST_CASE("stock modules advertise the native editor API without creating a window") {
 #if SUPPLE_TEST_STOCK_EDITORS
     auto directory = stockPluginDir();
@@ -407,30 +364,17 @@ TEST_CASE("Cocoa bridge editor parents carry server window numbers without point
          {std::uintptr_t{0}, std::uintptr_t{1234}, std::uintptr_t{0xffffffffU}}) {
         const auto parent = cocoaBridgeParent({NativeWindow::Kind::Floating, number});
         CHECK(validFloatingEditorParent(parent));
-        bridge::Writer payload;
-        payload.u8(static_cast<std::uint8_t>(parent.kind));
-        payload.u64(parent.handle);
-        payload.f64(1);
-        bridge::writeFrame(payload, std::nullopt);
-        REQUIRE(bridge::validRequest(bridge::Op::EditorOpen,
-                                     {payload.bytes.data(), payload.bytes.size()}));
-        bridge::Reader read{payload.bytes.data(), payload.bytes.size()};
-        CHECK(read.u8() == static_cast<std::uint8_t>(NativeWindow::Kind::Floating));
-        CHECK(read.u64() == number);
-        CHECK(read.f64() == 1);
-        CHECK_FALSE(bridge::readFrame(read));
-        CHECK(read.done());
+        const auto request = bridge::decode<bridge::msg::EditorOpen>(
+            bridge::encode(bridge::msg::EditorOpen{{}, parent, 1, {}}));
+        REQUIRE(request);
+        CHECK(request->parent.kind == NativeWindow::Kind::Floating);
+        CHECK(request->parent.handle == number);
     }
     const NativeWindow invalid{NativeWindow::Kind::Floating, 0x100000000ULL};
     CHECK_FALSE(validFloatingEditorParent(invalid));
     CHECK_FALSE(validFloatingEditorParent({NativeWindow::Kind::Cocoa, 1234}));
-    bridge::Writer payload;
-    payload.u8(static_cast<std::uint8_t>(invalid.kind));
-    payload.u64(invalid.handle);
-    payload.f64(1);
-    bridge::writeFrame(payload, std::nullopt);
-    CHECK_FALSE(
-        bridge::validRequest(bridge::Op::EditorOpen, {payload.bytes.data(), payload.bytes.size()}));
+    CHECK_FALSE(bridge::decode<bridge::msg::EditorOpen>(
+        bridge::encode(bridge::msg::EditorOpen{{}, invalid, 1, {}})));
     if (nativeWindowKind() == NativeWindow::Kind::Cocoa) {
         setBridgeExecutable(BRIDGE_PATH);
         auto instance = requireValue(Instance::create(

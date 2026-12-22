@@ -24,6 +24,8 @@ inline Deadline deadlineAfter(int timeoutMs) {
                          : std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
 }
 
+enum class ReplyStatus : std::uint32_t { Ok = 0, Error = 1 };
+
 // Writes one whole frame ([u32 size][u32 head][u32 instance][payload]) with an optional
 // file descriptor; reads one (size-checked). False when the peer is gone.
 bool sendFrame(Control socket, std::uint32_t head, std::uint32_t instance,

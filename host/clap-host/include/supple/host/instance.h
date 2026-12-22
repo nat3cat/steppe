@@ -158,6 +158,7 @@ class Instance {
     bool bridgeThreadRefused() const;
 
     // --- ports (valid after create; a stereo configuration is selected when offered) ---
+    const PluginPorts& ports() const { return ports_; }
     // The main ports' widths. A mono main port meets a stereo block in
     // process() (ADR-0104): its input is the mean of the block's first two
     // channels, its output is copied to the block's second channel.

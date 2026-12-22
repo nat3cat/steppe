@@ -22,7 +22,6 @@ target_sources(clap-host PRIVATE
   src/bridge_live.cpp
   src/bridge_platform.cpp
   src/bridge_process.cpp
-  src/bridge_protocol.cpp
   src/bridge_transport.cpp
   src/remote_audio.cpp
   src/remote_instance.cpp)
@@ -45,14 +44,15 @@ target_include_directories(clap-host PRIVATE ${PROJECT_SOURCE_DIR}/plugins/suite
 
 # The plugin bridge: hosts dedicated or shared isolated plugin instances (ADR-0013), and reads
 # plug-in files for the scan (--scan).
-add_executable(${PRODUCT_SLUG}-bridge bridge/audio_class.cpp bridge/bridge_main.cpp
-               bridge/hosted_instance.cpp bridge/scan_mode.cpp bridge/server.cpp)
+add_executable(${PRODUCT_SLUG}-bridge bridge/audio_class.cpp bridge/audio_thread.cpp
+               bridge/bridge_main.cpp bridge/hosted_editor.cpp bridge/hosted_instance.cpp
+               bridge/scan_mode.cpp bridge/server.cpp)
 if(APPLE)
   set(_bridge_objcxx_options -std=c++20)
   if(SUPPLE_APPLE_RT_NOEXCEPT_WARNING)
     list(APPEND _bridge_objcxx_options -Wno-perf-constraint-implies-noexcept)
   endif()
-  set_source_files_properties(bridge/bridge_main.cpp PROPERTIES LANGUAGE OBJCXX
+  set_source_files_properties(bridge/server.cpp PROPERTIES LANGUAGE OBJCXX
                              COMPILE_OPTIONS "${_bridge_objcxx_options}")
 endif()
 target_link_libraries(${PRODUCT_SLUG}-bridge PRIVATE supple::clap-host supple::core-dsp

@@ -1,79 +1,88 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The bridge's main thread: the instances it hosts and the host's requests of them.
+// The bridge's main thread: the plug-ins it hosts, their main-thread work, and the host's
+// requests of them.
 #pragma once
 
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
+#include "../src/bridge_messages.h"
 #include "../src/bridge_notifications.h"
-#include "../src/bridge_protocol.h"
+#include "../src/bridge_transport.h"
 #include "hosted_instance.h"
 #include "supple/base/main_thread_wake.h"
 
 namespace supple::host::bridge {
 
-struct Bridge {
-#if defined(_WIN32)
-    std::unique_ptr<NativeControl> control;
-    Control sock = noControl;
-#else
-    Control sock = kControlFd;
-#endif
-    MainThreadWake wake;  // outlives every instance and its callback threads
-    Resource outward = noResource;
-    bool runKept = false;  // the run file (KeepRun), taken once
-    NotificationLatch notifications;
-    ~Bridge() {
-        if (outward != noResource) closeResource(outward);
+// A descriptor or handle a request came with: closed unless it is kept.
+class Attachment {
+  public:
+    explicit Attachment(Resource resource) : resource_(resource) {}
+    ~Attachment() {
+        if (there()) closeResource(resource_);
     }
-    // The instances with captures since the last ACK, which the ACK names so
-    // the parent pulls only those (item D: it pulled every instance).
-    std::vector<std::uint32_t> published;
-    void collect(BridgeInstance& slot) {
-        if (!slot.collect()) return;
-        notifications.publish();
-        if (!std::exchange(slot.published, true)) published.push_back(slot.id);
-    }
-    bool announce() {
-        if (outward < 0 || !notifications.announce()) return true;
-        return signalNotification(outward);
-    }
-    std::map<std::uint32_t, std::unique_ptr<BridgeInstance>> instances;
-    std::uint32_t nextId = 1;
-    std::uint32_t replyId = 0;
+    Attachment(const Attachment&) = delete;
+    Attachment& operator=(const Attachment&) = delete;
+    bool there() const { return resource_ != noResource; }
+    Resource get() const { return resource_; }
+    Resource keep() { return std::exchange(resource_, noResource); }
 
-    bool reply(const Writer& w) {
-        return sendFrame(sock, static_cast<std::uint32_t>(Reply::Ok), replyId, w.bytes);
-    }
-    bool fail(const Error& e) {
-        Writer w;
-        w.error(e);
-        return sendFrame(sock, static_cast<std::uint32_t>(Reply::Error), replyId, w.bytes);
-    }
-    template <class T>
-    bool replyOr(const Result<T>& r, auto&& write) {
-        if (!r) return fail(r.error());
-        Writer w;
-        write(w, *r);
-        return reply(w);
-    }
-    bool replyStatus(const supple::Status& st) { return st ? reply(Writer{}) : fail(st.error()); }
-    static void writeSize(Writer& w, const Instance::EditorSize& size) {
-        w.u32(size.width);
-        w.u32(size.height);
-        w.u8(size.resizable ? 1 : 0);
-    }
+  private:
+    Resource resource_;
+};
 
-    // KeepRun: the file this process describes its plug-ins and its own crash in (ADR-0083), taken
-    // once and kept open for the life of the process.
-    bool keepRun(std::uint32_t instanceId, std::uint32_t version, Resource fd);
+// What goes back for a request: the encoded reply, or the encoded error.
+struct Answer {
+    ReplyStatus status = ReplyStatus::Ok;
+    Bytes payload;
+};
 
-    // Returns false to exit.
-    bool handle(Op op, std::uint32_t instanceId, Reader& r, Resource fd, int descriptorCount = -1);
+class Server {
+  public:
+    explicit Server(Control control) : control_(control) {}
+    ~Server();
+    Server(const Server&) = delete;
+    Server& operator=(const Server&) = delete;
+
+    // Serves until the host closes the control socket. The process's exit code.
+    int run();
+
+  private:
+    using Payload = std::span<const std::uint8_t>;
+
+    // One pass: what the plug-ins asked for, then a wait for them or the host. False to end.
+    bool pass();
+    // Reads one request and answers it. False when the host is gone.
+    bool readRequest();
+    Answer handle(Op op, std::uint32_t to, Payload payload, Attachment& sent);
+    Answer handleOwn(Op op, Payload payload, Attachment& sent);
+    Answer handleInstance(Op op, std::uint32_t to, Payload payload, Attachment& sent);
+
+    Result<std::uint32_t> subscribe(const msg::Subscribe& request, Attachment& sent);
+    Result<std::vector<std::uint32_t>> acknowledge();
+    Status keepRun(const msg::KeepRun& request, Attachment& sent);
+    Result<msg::Created> create(const msg::Create& request);
+
+    // Something of `instance` is new.
+    void publish(std::uint32_t instance);
+    // Signals the host, once until it acknowledges. False when it is gone.
+    bool announce();
+
+    const Control control_;
+    MainThreadWake wake_;  // outlives every instance and its callback threads
+    std::map<std::uint32_t, std::unique_ptr<HostedInstance>> instances_;
+    std::uint32_t nextId_ = 1;
+
+    Resource outward_ = noResource;  // what announce() signals; there once subscribed
+    NotificationLatch latch_;
+    std::vector<std::uint32_t> published_;  // since the last acknowledgement, each once
+    bool runKept_ = false;
 };
 
 }  // namespace supple::host::bridge

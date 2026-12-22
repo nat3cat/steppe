@@ -1,69 +1,69 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// One plug-in of the bridge: the instance, what it has to tell the host, and the audio thread
-// that runs the host's commands from the shared memory.
+// One plug-in in the bridge, and what it has to tell the host.
 #pragma once
 
-#include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
-#include <optional>
-#include <thread>
 
-#include "../src/bridge_memory.h"
-#include "../src/bridge_signals.h"
-#include "../src/editor_platform.h"
+#include "../src/bridge_messages.h"
 #include "../src/plugin_log.h"
+#include "audio_thread.h"
+#include "hosted_editor.h"
 #include "supple/base/main_thread_wake.h"
 #include "supple/host/instance.h"
 
 namespace supple::host::bridge {
 
-struct BridgeInstance {
-    std::unique_ptr<Instance> instance;
-    MainThreadWake* wake = nullptr;
-#if defined(__APPLE__)
-    std::unique_ptr<FloatingEditorWindow> floating;
-    Instance::EditorSize floatingSize;
-    std::optional<Instance::EditorFrame> reportedFrame;  // the last one sent to the DAW
-#endif
-    std::uint32_t id = 0;
-    bool published = false;  // listed in Bridge::published, for the next ACK
-    Instance::Notifications notes;
-    Instance::IdleOutputs idle;
-    Instance::EditorRequests editor;
-    PluginLog log;
-    bool processRequested = false, clearOverflow = false;
-    std::uint32_t latency = 0, tail = 0;
-    bool reportsTail = false, restartPending = false, needsFlush = false;
+class HostedInstance {
+  public:
+    // `wake` outlives this and the plug-in's threads. `news` is called whenever something is
+    // taken in that the host has not been told, whatever call took it in.
+    HostedInstance(std::unique_ptr<Instance> instance, MainThreadWake& wake,
+                   std::function<void()> news);
+    ~HostedInstance();
+    HostedInstance(const HostedInstance&) = delete;
+    HostedInstance& operator=(const HostedInstance&) = delete;
 
-    // Main only, under lifecycle: consuming the local queues is a new
-    // publication, whereas draining these retained snapshots is not.
-    bool collect();
+    // For calls that neither start, stop nor service the plug-in.
+    Instance& plugin() { return *instance_; }
 
-    void* map = nullptr;
-    std::size_t mapSize = 0;
-    Header* hdr = nullptr;
-    SharedSignals signals;
-    Layout layout{0, 0, 0};
-    double rate = 0;  // of the current activation
-    std::thread audio;
-    std::atomic<bool> quit{false};
-    // Serializes the plugin's lifecycle: the main thread's servicing (which
-    // may restart the plugin: deactivate + activate) against the audio
-    // thread's start/stop/reset/flush commands. process() takes no lock: it
-    // only runs between start and stop, when no restart can happen.
-    std::mutex lifecycle;
+    PluginPorts ports() const;  // at most kMaxAuxPorts of its further outputs
+    msg::Delays delays() const;
 
-    // --- the audio thread ---------------------------------------------------------------
+    // Answers the ports the plug-in settled on: when they are not the ones the memory was laid
+    // out for, the host deactivates and comes back. The caller keeps `memory`.
+    Result<PluginPorts> activate(const msg::Activate& how, Resource memory);
+    void deactivate();
 
-    // `last`: the request sequence when Activate was handled — taken on the
-    // main thread before its reply, so a command the host sends right after
-    // is never mistaken for one already served, however late this starts.
-    void audioLoop(std::uint32_t last);
-    void stopAudio();
-    void unmap();
+    // Runs the plug-in's main-thread work and takes in what is new.
+    void service();
+    void onFd(int fd, std::uint32_t flags);
+    // What is new since the last call, now included.
+    Result<msg::Serviced> takeNews();
+    Instance::IdleOutputs takeIdleOutputs();
+    Instance::EditorRequests takeEditorRequests();
+
+    Result<Instance::EditorSize> openEditor(const msg::EditorOpen& how);
+    HostedEditor& editor() { return editor_; }
+
+  private:
+    void collect();  // under lifecycle_
+
+    std::unique_ptr<Instance> instance_;
+    MainThreadWake& wake_;
+    const std::function<void()> onNews_;
+    HostedEditor editor_{*instance_};
+    std::mutex lifecycle_;  // see AudioThread::start()
+    std::unique_ptr<AudioThread> audio_;
+
+    msg::Serviced news_;
+    PluginLog log_;  // the lines of news_, bounded
+    bool clearsLost_ = false;
+    Instance::IdleOutputs idle_;
+    Instance::EditorRequests editorRequests_;
 };
 
 }  // namespace supple::host::bridge

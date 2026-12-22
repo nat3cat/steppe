@@ -35,8 +35,8 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "../src/bridge_transport.h"
 #include "../src/remote_instance.h"
-#include "../src/bridge_protocol.h"
 #include "lifecycle_gate.h"
 #include "process_pause.h"
 #include "supple/diagctx/record.h"
@@ -152,10 +152,8 @@ bridge::Resource makeRunFile() {
     return fd;
 #endif
 }
-bridge::Writer runRequest(std::uint32_t version = diagctx::kRunVersion) {
-    bridge::Writer w;
-    w.u32(version);
-    return w;
+bridge::Bytes runRequest(std::uint32_t version = diagctx::kRunVersion) {
+    return bridge::encode(bridge::msg::KeepRun{version});
 }
 // Whether a child process is gone, observed without reaping it and without waiting. POSIX asks
 // waitid(WNOWAIT), where a zombie counts as gone. Windows has no zombies: a process handle opened
@@ -622,8 +620,6 @@ TEST_CASE("a publication from a bridged audio thread reaches its instance throug
 }
 
 TEST_CASE("a destroyed bridged instance is not named by the next ACK") {
-    // Review round 26: a destroyed slot stayed listed until the next ACK, so
-    // instances created, changed and destroyed between refreshes grew the list.
     setBridgeExecutable(BRIDGE_PATH);
     auto process = requireValue(createBridgeProcess());
     auto x = bridged("com.suppleaudio.test.edge", process);
@@ -631,12 +627,7 @@ TEST_CASE("a destroyed bridged instance is not named by the next ACK") {
     for (auto* i : {x.get(), y.get()})  // each requests a flush: a publication
         REQUIRE(i->loadState(std::array<std::uint8_t, 4>{0, 0, 0, 0}));
     x.reset();
-    auto reply = requireValue(process->call(bridge::Op::AckNotifications, 0, bridge::Writer{}));
-    bridge::Reader r(reply.data(), reply.size());
-    const auto count = r.u32();
-    std::vector<std::uint32_t> named;
-    for (std::uint32_t i = 0; i < count && r.ok(); ++i) named.push_back(r.u32());
-    REQUIRE(r.done());
+    const auto named = requireValue(process->ask(bridge::msg::Acknowledge{}));
     CHECK(named == std::vector<std::uint32_t>{2});  // y; x (id 1) was destroyed
 }
 
@@ -646,9 +637,9 @@ TEST_CASE("native bridge malformed payloads and unexpected resources close clean
     auto instance = bridged("com.suppleaudio.test.gain", process);
     const auto memory = bridge::createMemory(sizeof(bridge::Header));
     REQUIRE(memory != bridge::noResource);
-    auto malformed = requireError(process->call(bridge::Op::Activate, 1, bridge::Writer{}, memory));
+    auto malformed = requireError(process->exchange(bridge::Op::Activate, 1, {}, memory));
     CHECK(malformed.code == "bridge.malformed");
-    auto unexpected = process->call(bridge::Op::Params, 1, bridge::Writer{}, memory);
+    auto unexpected = process->exchange(bridge::Op::Params, 1, {}, memory);
     bridge::closeResource(memory);
     REQUIRE_FALSE(unexpected);
     CHECK(unexpected.error().code == "bridge.fd");
@@ -674,13 +665,13 @@ TEST_CASE("a bridge takes its run file once, and every damaged request is refuse
     constexpr long kAllowedGrowth = 0;
 #endif
     const auto refused =
-        [&](const char* label, bridge::Op op, std::uint32_t instance, const bridge::Writer& w,
+        [&](const char* label, bridge::Op op, std::uint32_t instance, const bridge::Bytes& request,
             const std::function<bridge::Resource()>& makeResource, std::string_view code) {
-            INFO("refusal: " << std::string(label));  // CAPTURE(label) printed "1" on Windows CI
+            INFO("refusal: " << std::string(label));
             long baseline = -1;
             for (int i = 0; i < kRepeats; ++i) {
                 const bridge::Resource resource = makeResource();
-                auto reply = process->call(op, instance, w, resource);
+                auto reply = process->exchange(op, instance, request, resource);
                 if (resource != bridge::noResource)
                     bridge::closeResource(resource);  // the sender's copy
                 REQUIRE_FALSE(reply);
@@ -697,12 +688,11 @@ TEST_CASE("a bridge takes its run file once, and every damaged request is refuse
         "no file", bridge::Op::KeepRun, 0, runRequest(), [] { return bridge::noResource; },
         "bridge.run");
     refused("a request for an instance", bridge::Op::KeepRun, 1, runRequest(), makeRunFile,
-            "bridge.run");
-    bridge::Writer trailing = runRequest();
-    trailing.u8(0);
+            "bridge.instance");
+    bridge::Bytes trailing = runRequest();
+    trailing.push_back(0);
     refused("trailing payload", bridge::Op::KeepRun, 0, trailing, makeRunFile, "bridge.malformed");
-    refused("short payload", bridge::Op::KeepRun, 0, bridge::Writer{}, makeRunFile,
-            "bridge.malformed");
+    refused("short payload", bridge::Op::KeepRun, 0, {}, makeRunFile, "bridge.malformed");
     refused(
         "an event or a pipe is no file", bridge::Op::KeepRun, 0, runRequest(),
         [] {
@@ -719,11 +709,11 @@ TEST_CASE("a bridge takes its run file once, and every damaged request is refuse
         },
         "bridge.run");
     // A request that may carry no resource still refuses one (an existing rule, kept for it).
-    refused("a resource on another operation", bridge::Op::AckNotifications, 0, bridge::Writer{},
-            makeRunFile, "bridge.fd");
+    refused("a resource on another operation", bridge::Op::Acknowledge, 0, {}, makeRunFile,
+            "bridge.fd");
     // None of that was taken: a good one is, and a second is refused.
     const auto file = makeRunFile();
-    CHECK(process->call(bridge::Op::KeepRun, 0, runRequest(), file));
+    CHECK(process->exchange(bridge::Op::KeepRun, 0, runRequest(), file));
     bridge::closeResource(file);
     refused("a second file", bridge::Op::KeepRun, 0, runRequest(), makeRunFile, "bridge.run");
     CHECK_FALSE(process->failed());
@@ -740,12 +730,13 @@ TEST_CASE("two descriptors on a request for one are refused and both closed") {
     {
         // The bridge is up once it has answered anything (it may still be opening its own files
         // before that, which would move the count under the comparison below).
-        REQUIRE(bridge::sendFrame(pair[0], static_cast<std::uint32_t>(bridge::Op::AckNotifications),
-                                  0, {}));
+        REQUIRE(
+            bridge::sendFrame(pair[0], static_cast<std::uint32_t>(bridge::Op::Acknowledge), 0, {}));
         std::uint32_t status = 0, id = 0;
         std::vector<std::uint8_t> bytes;
         REQUIRE(bridge::recvFrame(pair[0], status, id, bytes, nullptr, 10000));
-        CHECK(status == static_cast<std::uint32_t>(bridge::Reply::Error));  // no subscription yet
+        CHECK(status ==
+              static_cast<std::uint32_t>(bridge::ReplyStatus::Error));  // no subscription yet
     }
     const long before = openResourcesOf((*child)->pid());
     int first = makeRunFile(), second = makeRunFile();
@@ -771,10 +762,10 @@ TEST_CASE("two descriptors on a request for one are refused and both closed") {
     std::uint32_t status = 0, id = 0;
     std::vector<std::uint8_t> bytes;
     REQUIRE(bridge::recvFrame(pair[0], status, id, bytes, nullptr, 10000));
-    CHECK(status == static_cast<std::uint32_t>(bridge::Reply::Error));
-    bridge::Reader r(bytes.data(), bytes.size());
-    const Error error = r.error();
-    CHECK(error.code == "bridge.fd");
+    CHECK(status == static_cast<std::uint32_t>(bridge::ReplyStatus::Error));
+    const auto error = bridge::decode<Error>(bytes);
+    REQUIRE(error);
+    CHECK(error->code == "bridge.fd");
     if (before >= 0) CHECK(openResourcesOf((*child)->pid()) == before);
     bridge::closeResource(pair[0]);
 }
@@ -783,7 +774,7 @@ TEST_CASE("a bridge that faults writes its crash to the file it was handed") {
     setBridgeExecutable(BRIDGE_PATH);
     auto process = requireValue(createBridgeProcess());
     const auto file = makeRunFile();
-    REQUIRE(process->call(bridge::Op::KeepRun, 0, runRequest(), file));
+    REQUIRE(process->exchange(bridge::Op::KeepRun, 0, runRequest(), file));
     REQUIRE(::kill(process->pid(), SIGSEGV) == 0);  // the handler runs as for a fault
     // The loop ends the moment the bridge is gone. The deadline is a safety stop against a lost
     // fault, not a timing assertion.
@@ -912,31 +903,22 @@ TEST_CASE("abandoning a bridge returns a call waiting on it from another thread"
 }
 
 TEST_CASE("a Create reply cut short or with something behind it is refused") {
-    // A host and a bridge of different builds never talk: the number changes with the messages.
-#if defined(_WIN32)
-    CHECK(bridge::kVersion == 32);
-#else
-    CHECK(bridge::kVersion == 31);
-#endif
-    bridge::Writer w;
-    w.u32(3);  // the instance id
-    w.u32(2);
-    w.u32(2);  // channels
-    w.u8(1);   // accepts notes
-    w.u8(0);   // semantic
-    w.u32(0);  // key channels
-    w.u8(0);   // editor
-    w.u8(0);   // outputs notes
-    w.u32(1);  // one auxiliary output
-    w.str("Aux");
-    w.u32(2);
-    const auto valid = [&](std::size_t size) {
-        return bridge::validReply(bridge::Op::Create, bridge::Reader(w.bytes.data(), size));
+    const auto valid = [](const bridge::Bytes& bytes) {
+        return bridge::decode<bridge::msg::Created>(bytes).has_value();
     };
-    CHECK(valid(w.bytes.size()));
-    CHECK_FALSE(valid(w.bytes.size() - 1));
-    w.u8(0);
-    CHECK_FALSE(valid(w.bytes.size()));
+    bridge::msg::Created created{.instance = 3};
+    created.ports = {.in = 2, .out = 2, .aux = {{"Aux", 2}}, .acceptsNotes = true};
+    const auto reply = bridge::encode(created);
+    CHECK(valid(reply));
+    CHECK_FALSE(valid(bridge::Bytes(reply.begin(), reply.end() - 1)));
+    auto longer = reply;
+    longer.push_back(0);
+    CHECK_FALSE(valid(longer));
+    created.instance = 0;  // never an id
+    CHECK_FALSE(valid(bridge::encode(created)));
+    created.instance = 3;
+    created.ports.aux.resize(bridge::kMaxAuxPorts + 1);
+    CHECK_FALSE(valid(bridge::encode(created)));
 }
 
 TEST_CASE("CLAP note names travel through both in-process and bridged instances") {

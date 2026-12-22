@@ -253,7 +253,7 @@ continues to use its existing shared-memory backing.
 ADR-0037 extends the subscription to native WakeEvent signal targets:
 Linux eventfd (unchanged), a nonblocking write-only pipe on macOS, and a
 manual-reset event duplicated into the child on Windows. The
-protocol version is `kVersion` in `bridge_protocol.h`. Invalid resource types,
+protocol version is `kVersion` in `host/clap-host/src/bridge_messages.h`. Invalid resource types,
 counts, versions and duplicate subscriptions remain structured errors.
 The Windows control channel transfers recipient-owned handle values; the
 parent rejects handle-bearing replies without acting on the claimed value.
@@ -283,22 +283,16 @@ control) is alive, not crashed. The memfd/futex audio path remains unchanged.
 The eventfd/futex/pidfd descriptions below name Linux mechanisms; the native
 objects above implement the same publication and lifetime contracts.
 
-Before Create, the Linux parent sends process-level `SubscribeNotifications` with
-instance id 0, exactly one dedicated nonblocking eventfd via SCM_RIGHTS, and
-`u32 version` (the current `bridge::kVersion`); the reply repeats it. The descriptor is checked
-for eventfd type, read/write access and O_NONBLOCK; received copies are CLOEXEC.
-Missing, wrong-type, extra or duplicate descriptors, duplicate subscriptions,
-wrong versions/instance ids and trailing payloads are rejected with structured
-errors; rejected descriptors are closed. A wrong version's error names both
-protocols ("bridge protocol 26, host 25"); a refusal from a bridge older than
-protocol 25, which names neither, is reported with the host's. A host/bridge mismatch is detected
-even when no instance is activated. Existing operation numbers are preserved;
-SubscribeNotifications and AckNotifications are appended after TakeIdleOutputs.
-`AckNotifications` uses instance 0 and no payload/fd; since protocol 25 (26 on
-Windows) its reply names the instances with captures since the last ACK
-(`u32 count`, then `count` instance ids), each once. A destroyed instance
-leaves the list. A count above the parent's members plus 16 is unreadable.
-`KeepRun` (instance 0, payload `u32` the record's version, and one open file beside the frame) hands
+Before `Create`, the host sends `Subscribe` with instance id 0, its protocol version and
+exactly one notification resource (on Linux a dedicated nonblocking eventfd). The bridge checks the
+resource and answers its own version. Missing, wrong, extra or repeated resources, another version,
+another instance id and trailing payloads are refused with structured errors, and a refused resource
+is closed before the answer goes. A wrong version's error names both. A bridge runs only with the
+host it was built with, and this request, which never changes, finds out.
+`Acknowledge` uses instance 0 and carries nothing; its reply names the instances with captures since
+the last one, each once. A destroyed instance leaves the list. More names than the host has members
+plus 16 is a broken protocol.
+`KeepRun` (instance 0, the record's version, and one open file beside the frame) hands
 the bridge the file it describes its plug-ins and its own crash in
 ([diagnostics](diagnostics.md#plug-in-bridges)). The host sends it right after the subscription,
 once; a second one, another version or anything but a regular file is refused with `bridge.run`

@@ -29,6 +29,7 @@ TEST_CASE("bridge timeout is infinite without timers and follows the nearest dea
     CHECK(timerTimeout(now + milliseconds(UINT32_MAX), now) == std::numeric_limits<int>::max());
 }
 
+#include "../src/bridge_memory.h"
 #include "../src/bridge_notifications.h"
 
 TEST_CASE("bridge parent publications coalesce and ACK rearms without consuming work") {
