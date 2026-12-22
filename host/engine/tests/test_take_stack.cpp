@@ -166,8 +166,7 @@ struct StackFixture {
     }
     const model::Take& take(model::Id id) const { return *app->head().takes.find(id); }
     static bool warned(const RecordedInfo& info, std::string_view code) {
-        if (!info.warnings) return false;
-        return std::any_of(info.warnings->begin(), info.warnings->end(),
+        return std::any_of(info.warnings.begin(), info.warnings.end(),
                            [&](const RecordingWarning& w) { return w.code == code; });
     }
 };
@@ -226,9 +225,9 @@ TEST_CASE("a pass that starts before an item and runs into it is a new item, and
     REQUIRE(done);
     CHECK(f.app->head().items.size() == 2);  // layered, as before
     CHECK(f.item(1).takes.size() == 1);
-    REQUIRE((*done)[0].warnings);
+    REQUIRE_FALSE((*done)[0].warnings.empty());
     CHECK(StackFixture::warned((*done)[0], "record.stack_skipped"));
-    const auto& w = (*done)[0].warnings->front();
+    const auto& w = (*done)[0].warnings.front();
     CHECK(w.message.find("it_1") != std::string::npos);
     CHECK_FALSE(w.hint.empty());
     CHECK_FALSE((*done)[0].stacked);
@@ -238,7 +237,7 @@ TEST_CASE("a pass that starts clear of every item is a new item without a warnin
     StackFixture f;
     auto done = requireValue(f.app->commitTakes({f.pass("later.wav", 5.0, 1.0)}));
     CHECK(f.app->head().items.size() == 2);
-    CHECK_FALSE(done[0].warnings.has_value());
+    CHECK(done[0].warnings.empty());
 }
 
 TEST_CASE("a locked or looped item is not stacked into, and the pass says why") {
@@ -248,7 +247,7 @@ TEST_CASE("a locked or looped item is not stacked into, and the pass says why") 
         auto done = requireValue(f.app->commitTakes({f.pass("p.wav", 0.5, 0.5)}));
         CHECK(f.app->head().items.size() == 2);
         REQUIRE(StackFixture::warned(done[0], "record.stack_skipped"));
-        CHECK(done[0].warnings->front().message.find("locked") != std::string::npos);
+        CHECK(done[0].warnings.front().message.find("locked") != std::string::npos);
     }
     SUBCASE("looped") {
         StackFixture f;
@@ -266,7 +265,7 @@ TEST_CASE("record.set {stack_takes: false} lays every pass as an item again") {
     CHECK_FALSE(f.run("record.get").find("stack_takes")->asBool());
     auto done = requireValue(f.app->commitTakes({f.pass("inside.wav", 0.5, 0.5)}));
     CHECK(f.app->head().items.size() == 2);
-    CHECK_FALSE(done[0].warnings.has_value());
+    CHECK(done[0].warnings.empty());
     CHECK_FALSE(done[0].stacked);
     // Back on: the next pass stacks.
     f.run("record.set", R"({"stack_takes":true})");
@@ -607,7 +606,7 @@ TEST_CASE("a recording on a frozen track is kept out, and every other track's is
     // The frozen track's file is named by a warning and kept, as a recording still to recover: not
     // a source of the project, so that project.recover places it.
     REQUIRE(StackFixture::warned(infos[1], "record.frozen_skipped"));
-    const RecordingWarning& w = infos[1].warnings->back();
+    const RecordingWarning& w = infos[1].warnings.back();
     CHECK(w.track == "tr_2");
     CHECK(w.message.find("two.wav") != std::string::npos);
     CHECK(w.hint.find("project.recover") != std::string::npos);
@@ -758,7 +757,7 @@ TEST_CASE("an audio pass over a MIDI item is not stacked into, and says why") {
     auto done = requireValue(f.app->commitTakes({r}));
     CHECK_FALSE(done[0].stacked);
     REQUIRE(StackFixture::warned(done[0], "record.stack_skipped"));
-    CHECK(done[0].warnings->front().message.find("MIDI") != std::string::npos);
+    CHECK(done[0].warnings.front().message.find("MIDI") != std::string::npos);
     CHECK(f.pieces(model::Id{model::Kind::Track, 2}).size() == 2);  // the MIDI item and the pass
     CHECK(json::writeCompact(model::toJson(f.item(2))) == midiBefore);
 }
@@ -816,7 +815,7 @@ TEST_CASE("recording some tracks of an edit group says the others are left behin
     SUBCASE("one track of the two") {
         auto done = requireValue(f.app->commitTakes({f.pass("close.wav", 0.5, 0.5)}));
         REQUIRE(StackFixture::warned(done[0], "record.stack_group"));
-        const auto& w = done[0].warnings->front();
+        const auto& w = done[0].warnings.front();
         CHECK(w.message.find("tr_2") != std::string::npos);
         CHECK(w.message.find("Room") != std::string::npos);
         CHECK_FALSE(w.hint.empty());
@@ -989,7 +988,7 @@ TEST_CASE(
     CHECK(old.context == followed.context);
     CHECK(f.notes(item.takes[0]) == f.notes(model::Id{model::Kind::Take, 1}));
     REQUIRE(StackFixture::warned(done[0], "record.follow_kept"));
-    CHECK(done[0].warnings->front().message.find("another take") != std::string::npos);
+    CHECK(done[0].warnings.front().message.find("another take") != std::string::npos);
 }
 
 TEST_CASE(
@@ -1091,8 +1090,8 @@ TEST_CASE("an overdub past the route limit says why in its record.warning event"
     CHECK(warnings[0].find("reason")->asString() == "limit");
     CHECK(warnings[0].find("track")->asString() == "tr_1");
     // The commit's own reply says the same.
-    REQUIRE(done[0].warnings);
-    CHECK(done[0].warnings->front().reason == model::RouteWarningReason::Limit);
+    REQUIRE_FALSE(done[0].warnings.empty());
+    CHECK(done[0].warnings.front().reason == model::RouteWarningReason::Limit);
     CHECK(f.app->head().modulations.size() == model::kMaxModulations);
 }
 
@@ -1123,7 +1122,7 @@ TEST_CASE("a commit's warnings are record.warning events, once each, after the c
             if (topic == "record.warning") warnings.push_back(payload);
         REQUIRE(warnings.size() == 1);
         CHECK(warnings[0].find("code")->asString() == "record.stack_skipped");
-        CHECK(warnings[0].find("message")->asString() == done[0].warnings->front().message);
+        CHECK(warnings[0].find("message")->asString() == done[0].warnings.front().message);
         CHECK(warnings[0].find("track")->asString() == "tr_1");
         CHECK_FALSE(warnings[0].find("hint")->asString().empty());
     }

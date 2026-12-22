@@ -53,6 +53,8 @@ schema::Schema<RecordedInfo> recordedSchema() {
             .field("stacked", &RecordedInfo::stacked,
                    schema::boolean().doc("The takes went into an existing item."))
             .field("warnings", &RecordedInfo::warnings, schema::arrayOf(recordingWarningSchema()))
+            .defaultValue(json::Value::array())
+            .omitIfDefault()
             .build();
 
     return result;

@@ -2,14 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // EngineApp's commits of recorded takes.
 #include <algorithm>
-#include <cmath>
-#include <condition_variable>
-#include <cstdlib>
-#include <ctime>
-#include <fstream>
-#include <functional>
 #include <iterator>
-#include <mutex>
 #include <set>
 #include <string_view>
 #include <tuple>
@@ -18,16 +11,11 @@
 #include "app/recording_hashes.h"
 #include "app/take_placement.h"
 #include "app_internal.h"
-#include "music_midi.h"
+#include "command_helpers.h"
 #include "recording_files.h"
-#include "supple/audio/wav_stream.h"
-#include "supple/base/sha256.h"
 #include "supple/engine/app.h"
 #include "supple/model/comp.h"
-#include "supple/model/freeze.h"
 #include "supple/model/groups.h"
-#include "supple/model/numeric.h"
-#include "supple/model/take_copy.h"
 
 namespace supple::engine {
 
@@ -128,19 +116,11 @@ Result<std::vector<RecordedInfo>> EngineApp::commitTakesNow(const std::vector<Re
         for (const RecordedTake& r : takes)
             for (const Error& e : r.warnings) sent.insert({r.track.str(), e.code, e.message});
         for (const RecordedInfo& info : out) {
-            if (!info.warnings) continue;
-            for (const RecordingWarning& w : *info.warnings) {
-                const std::string track = w.track.empty() ? info.track : w.track;
-                if (!sent.insert({track, w.code, w.message}).second) continue;
-                auto ev = json::Value::object({{"code", w.code},
-                                               {"message", w.message},
-                                               {"path", w.path},
-                                               {"hint", w.hint},
-                                               {"track", track},
-                                               {"file", w.file.empty() ? info.file : w.file}});
-                if (w.reason)  // the code's cause, as a command's has
-                    ev["reason"] = std::string(model::reasonWord(*w.reason));
-                emit("record.warning", std::move(ev));
+            for (RecordingWarning w : info.warnings) {
+                if (w.track.empty()) w.track = info.track;
+                if (w.file.empty()) w.file = info.file;
+                if (sent.insert({w.track, w.code, w.message}).second)
+                    emit("record.warning", recordingWarningSchema().encode(w));
             }
         }
     }
@@ -164,13 +144,8 @@ Result<std::vector<RecordedInfo>> EngineApp::commitTakesNow(const std::vector<Re
 
 void EngineApp::reportRecorded(const std::vector<RecordedTake>& takes) {
     for (const RecordedTake& r : takes) {
-        for (const Error& e : r.warnings)
-            emit("record.warning", json::Value::object({{"code", e.code},
-                                                        {"message", e.message},
-                                                        {"path", e.path},
-                                                        {"hint", e.hint},
-                                                        {"track", r.track.str()},
-                                                        {"file", r.file.string()}}));
+        for (const RecordingWarning& w : recordingWarnings(r))
+            emit("record.warning", recordingWarningSchema().encode(w));
         if (!r.error.empty())
             transport_.reportFailure(
                 {r.track, r.file, r.failure.value_or(Error("record.write", r.error))});

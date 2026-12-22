@@ -17,6 +17,13 @@
 
 namespace supple::engine {
 namespace fs = std::filesystem;
+
+std::vector<RecordingWarning> recordingWarnings(const RecordedTake& r) {
+    std::vector<RecordingWarning> out;
+    for (const auto& e : r.warnings)
+        out.push_back({e.code, e.message, e.path, e.hint, r.track.str(), r.file.string()});
+    return out;
+}
 using model::Id;
 
 namespace {
@@ -104,14 +111,6 @@ void appendRecorded(midi::Sequence& seq, const RecordedTake& r, std::size_t run,
         }
     }
     while (!open.empty()) close(open.begin()->first, runEnd, 0);  // still held
-}
-
-std::optional<std::vector<RecordingWarning>> recordingWarnings(const RecordedTake& r) {
-    if (r.warnings.empty()) return {};
-    std::vector<RecordingWarning> out;
-    for (const auto& e : r.warnings)
-        out.push_back({e.code, e.message, e.path, e.hint, r.track.str(), r.file.string()});
-    return out;
 }
 
 // --- take stacking (ADR-0103) ----------------------------------------------------------
@@ -218,8 +217,7 @@ void warnBeyond(const model::Session& s, const RecordedTake& r, const ItemPlan& 
     const auto [from, to] = itemSamples(s, *s.items.find(st.pieces.back()), rate);
     (void)from;
     if (ip.end <= to) return;
-    if (!info.warnings) info.warnings.emplace();
-    info.warnings->push_back(
+    info.warnings.push_back(
         {"record.take_beyond_item",
          "the pass runs " + std::to_string(static_cast<double>(ip.end - to) / rate) +
              " s beyond the end of " + st.pieces.back().str() +
@@ -338,8 +336,7 @@ void warnGroup(const model::Session& s, const RecordedTake& r, const ItemPlan& i
         behind += track.str() + " (" + model::trackLabel(s, track) + ")";
     }
     if (behind.empty()) return;
-    if (!info.warnings) info.warnings.emplace();
-    info.warnings->push_back(
+    info.warnings.push_back(
         {"record.stack_group",
          r.track.str() + " is in an edit group, and " + behind +
              " did not record: their take counts are now one behind, so a group take.comp that "
@@ -357,23 +354,22 @@ void warnGroup(const model::Session& s, const RecordedTake& r, const ItemPlan& i
 RecordedInfo notPlaced(const model::Session& s, const RecordedTake& r) {
     RecordedInfo info;
     info.warnings = recordingWarnings(r);
-    if (!info.warnings) info.warnings.emplace();
     const std::string id = r.track.str(), file = r.file.string();
     const std::string kept = ", so its recording was not placed; it is kept: " + file;
     if (s.tracks.contains(r.track))
-        info.warnings->push_back({"record.frozen_skipped",
-                                  id + " (" + model::trackLabel(s, r.track) + ") is frozen" + kept,
-                                  "/track",
-                                  "track.unfreeze " + id +
-                                      ", then project.recover places it where it was played "
-                                      "(project.recoverable lists it)",
-                                  id, file});
+        info.warnings.push_back({"record.frozen_skipped",
+                                 id + " (" + model::trackLabel(s, r.track) + ") is frozen" + kept,
+                                 "/track",
+                                 "track.unfreeze " + id +
+                                     ", then project.recover places it where it was played "
+                                     "(project.recoverable lists it)",
+                                 id, file});
     else
-        info.warnings->push_back({"record.track_removed",
-                                  id + " was removed while it recorded" + kept, "/track",
-                                  "project.recover {files, track} places it on another track "
-                                  "(project.recoverable lists it)",
-                                  id, file});
+        info.warnings.push_back({"record.track_removed",
+                                 id + " was removed while it recorded" + kept, "/track",
+                                 "project.recover {files, track} places it on another track "
+                                 "(project.recoverable lists it)",
+                                 id, file});
     info.track = r.track.str();
     info.file = r.file.string();
     const double rate = r.sampleRate > 0 ? r.sampleRate : s.project->sampleRate;
@@ -437,10 +433,9 @@ Result<bool> overdubMidi(model::EditTxn& t, const model::Session& s, const Recor
         RecordedInfo info;
         info.warnings = recordingWarnings(r);
         for (const model::RouteNotCopied& d : notCopied) {
-            if (!info.warnings) info.warnings.emplace();
-            info.warnings->push_back({"modulation.not_copied", d.message,
-                                      "/modulations/" + d.original.str(), "", r.track.str(), "",
-                                      d.reason});
+            info.warnings.push_back({"modulation.not_copied", d.message,
+                                     "/modulations/" + d.original.str(), "", r.track.str(), "",
+                                     d.reason});
         }
         info.track = r.track.str();
         info.item = e.id.str();
@@ -455,11 +450,6 @@ Result<bool> overdubMidi(model::EditTxn& t, const model::Session& s, const Recor
 }
 
 // MIDI (ADR-0016): a source per take in the project's PPQ from the item start.
-
-void warn(RecordedInfo& info, RecordingWarning warning) {
-    if (!info.warnings) info.warnings.emplace();
-    info.warnings->push_back(std::move(warning));
-}
 
 RecordedInfo infoOf(const RecordedTake& r, const ItemPlan& ip, double rate) {
     RecordedInfo info;
@@ -503,7 +493,7 @@ Result<RecordedInfo> stackPasses(model::EditTxn& t, const model::Session& s, con
     for (auto& w : compWarnings) {
         w.track = r.track.str();
         w.file = r.file.string();
-        warn(info, std::move(w));
+        info.warnings.push_back(std::move(w));
     }
     for (std::size_t m = 0; m < st.pieces.size(); ++m)
         if (st.pieces[m] == st.target) {
@@ -512,13 +502,13 @@ Result<RecordedInfo> stackPasses(model::EditTxn& t, const model::Session& s, con
             info.take = made[m][*newest].str();
         }
     if (followed)
-        warn(info,
-             {"record.follow_kept",
-              "the item " + st.target.str() +
-                  " followed the project's context: the pass is its new take, heard where it was "
-                  "recorded, and the following take stays as another take, untouched",
-              "/item", "take.activate the following take to hear it again", r.track.str(),
-              r.file.string()});
+        info.warnings.push_back(
+            {"record.follow_kept",
+             "the item " + st.target.str() +
+                 " followed the project's context: the pass is its new take, heard where it was "
+                 "recorded, and the following take stays as another take, untouched",
+             "/item", "take.activate the following take to hear it again", r.track.str(),
+             r.file.string()});
     warnBeyond(s, r, ip, rate, st, info);
     warnGroup(s, r, ip, env, info);
     return info;
@@ -725,16 +715,16 @@ Result<PlacedTakes> placeTakes(model::EditTxn& t, const model::Session& s,
                 continue;
             }
             RecordedInfo info = addItem(t, s, r, ip, rate, make);
-            if (target.skipped) warn(info, std::move(*target.skipped));
+            if (target.skipped) info.warnings.push_back(std::move(*target.skipped));
             if (kept)
-                warn(info,
-                     {"record.follow_kept",
-                      "the item " + kept->str() +
-                          " follows the project's context, so the played notes are a new item "
-                          "beside it, not merged into it: it sounds as before",
-                      "/item",
-                      "take.bake it first to overdub into what it sounds as, or keep both layered",
-                      r.track.str(), r.file.string()});
+                info.warnings.push_back(
+                    {"record.follow_kept",
+                     "the item " + kept->str() +
+                         " follows the project's context, so the played notes are a new item "
+                         "beside it, not merged into it: it sounds as before",
+                     "/item",
+                     "take.bake it first to overdub into what it sounds as, or keep both layered",
+                     r.track.str(), r.file.string()});
             out.infos.push_back(std::move(info));
         }
     }

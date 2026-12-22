@@ -547,8 +547,8 @@ TEST_CASE_FIXTURE(
     CHECK(take.follow == model::ClipFollow::None);
     CHECK(take.context.empty());
     REQUIRE(recorded.size() == 1);
-    REQUIRE(recorded[0].warnings);
-    CHECK(recorded[0].warnings->at(0).code == "record.follow_kept");
+    REQUIRE_FALSE(recorded[0].warnings.empty());
+    CHECK(recorded[0].warnings.at(0).code == "record.follow_kept");
     // A track whose item does not follow still merges (the case above).
 }
 

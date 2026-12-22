@@ -28,7 +28,7 @@ struct RecordedInfo {
     std::int64_t lostFrames = 0;     // input lost (the disk fell behind, playback dropped out)
     std::vector<std::string> takes;  // every take (one per loop pass)
     bool stacked = false;            // the takes went into an existing item (ADR-0103)
-    std::optional<std::vector<RecordingWarning>> warnings;
+    std::vector<RecordingWarning> warnings;
 };
 
 // A transport range (loop or punch), in seconds (ADR-0015).

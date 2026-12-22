@@ -35,6 +35,8 @@ struct PlacedTakes {
 // is gone or frozen is left out with a warning.
 Result<PlacedTakes> placeTakes(model::EditTxn& txn, const model::Session& session,
                                const std::vector<RecordedTake>& takes, const Placement& how);
+// What the recorder said about a take, naming its track and file.
+std::vector<RecordingWarning> recordingWarnings(const RecordedTake& take);
 // Whether a take's own positions lie on the timeline.
 Status passBounds(const model::Session& session, const RecordedTake& take);
 }  // namespace supple::engine
