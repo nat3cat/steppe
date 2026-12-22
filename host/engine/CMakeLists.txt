@@ -60,6 +60,7 @@ supple_add_library(engine
     src/heal_commands.cpp
     src/history_commands.cpp
     src/instance_pool.cpp
+    src/item_apply_fx_command.cpp
     src/item_commands.cpp
     src/item_paste.cpp
     src/known_hashes.cpp
@@ -166,6 +167,7 @@ supple_add_library(engine
     src/realtime_metronome.cpp
     src/realtime_recording.cpp
     src/realtime_renderer.cpp
+    src/record_commands.cpp
     src/recording.cpp
     src/render_args.cpp
     src/render_audition_command.cpp
@@ -191,6 +193,7 @@ supple_add_library(engine
     src/suspects.cpp
     src/sync_commands.cpp
     src/sync_runtime.cpp
+    src/take_bake_command.cpp
     src/take_commands.cpp
     src/tempo_commands.cpp
     src/track_commands.cpp
