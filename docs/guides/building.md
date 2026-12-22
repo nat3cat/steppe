@@ -231,5 +231,6 @@ python tools/package/windows.py --build-dir build/windows
 ```
 
 `gh workflow run package.yml --ref <branch> -f platforms=all` builds all three and
-tries the installers. With `-f draft_release=true` it attaches them to a draft
+tries the installers. Before a release, [the REAPER check](../../tools/reaper-check/README.md)
+tries every plug-in in another host. With `-f draft_release=true` it attaches them to a draft
 release for the version in `cmake/Product.cmake`. It never publishes.

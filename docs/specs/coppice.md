@@ -68,9 +68,9 @@ peaking at −3 dBFS. They were rendered from Marram out of `recipes.json` there
 `tools/factory-samples/render.py`. The break is made of Marram's kick, snare and hats.
 
 **Their names and their audio are permanent**, because saved projects point at them. A changed sound
-ships under a new name beside the old file, and `render.py` leaves a file that exists alone. The
-recipes no longer reproduce the files that ship: Marram's sound has changed since, so today's renders
-have the same level but not the same samples.
+ships under a new name beside the old file, and `render.py` leaves a file that exists alone. A
+render of the recipes today has the level of the files that ship but not their samples, because
+Marram's sound is free to change and the files are not.
 
 The Script Player has no factory files: the default shows as missing there, and a `factory:` path is
 refused.

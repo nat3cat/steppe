@@ -23,12 +23,12 @@ from the extracted tree, or install for your user:
 Ensure `~/.local/bin` is on PATH for terminal launches. The application menu
 entry works independently of PATH. Add `--plugins` only if other DAWs should
 also find the stock CLAPs in `~/.clap`; Steppe always has its own private copy.
-Re-running the installer upgrades its own previous installation automatically;
-it remembers whether external CLAP copies were previously enabled. All collision
-checks run before removing the old version, so a refused upgrade leaves it intact. Foreign paths are refused,
-and unrelated user files and icon folders survive uninstall. X11/XWayland and OpenGL
-are required; audio uses your existing JACK/PipeWire setup. Releases target
-Ubuntu 22.04's glibc or newer. No root access or system changes are needed.
+Re-running the installer upgrades its own installation; it remembers whether
+`--plugins` was given. All collision checks run before removing the old version,
+so a refused upgrade leaves it intact. Foreign paths are refused, and unrelated
+user files and icon folders survive uninstall. X11/XWayland and OpenGL are
+required; audio uses your existing JACK/PipeWire setup. Releases target Ubuntu
+22.04's glibc or newer. No root access or system changes are needed.
 
 ```sh
 ~/.local/opt/steppe/uninstall.sh
@@ -43,7 +43,7 @@ installed integration files and optional CLAP copies.
 Open the dmg and drag **Steppe.app** to **Applications**. On first launch,
 Gatekeeper may block this unsigned, ad-hoc-signed app. On macOS 15 and later,
 use **System Settings → Privacy & Security → Open Anyway** after trying to
-launch it (the old right-click → Open bypass is no longer sufficient).
+launch it; right-click → Open is not enough there.
 Alternatively, for the trusted app you just installed:
 
 ```sh

@@ -21,4 +21,4 @@
   encoding beyond two channels.
 - **Only channel numbers for sidechains:** possible with pins, but people and agents say "key the
   compressor with the kick".
-- **Refusing mono plug-ins:** one of them used to silence the whole project.
+- **Refusing mono plug-ins:** one of them would silence the whole project.

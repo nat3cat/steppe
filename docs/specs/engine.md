@@ -47,8 +47,9 @@ Taps are taken before the effects, before the fader and after everything.
 test of strips:
 
 - Into a buss or a master goes only encoded signal, and it is only summed, mapped to channels and delayed on
-  its way ([ADR-0019](../decisions/0019-console9-strips.md)). A send that can't share its source's encoded
-  output has an encoder of its own. Mono and polarity never sit between an encode and a decode.
+  its way ([ADR-0019](../decisions/0019-console9-strips.md), the curves in
+  [`libs/console`](../../libs/console/README.md)). A send that can't share its source's encoded output has an
+  encoder of its own. Mono and polarity never sit between an encode and a decode.
 - A send from a rack is linear. It is added after the decode of the strip it goes to.
 - A node adds its inputs in a fixed order (by source, then by edge) after all of them exist. Nothing is ever
   accumulated from two threads.
@@ -57,8 +58,7 @@ test of strips:
 
 **An item** plays through its take's effects and envelopes, then its fades. A looping take wraps its offset,
 and MIDI notes held across a loop or the item's start are struck there and end where they should
-(`model::SourceBeatMapping`, which the pictures of takes use too). A take's
-`pitch` envelope can only come from a file, and isn't played.
+(`model::SourceBeatMapping`, which the pictures of takes use too).
 
 **A stage** runs one plug-in with dry and wet, bypass, pins and oversampling.
 
@@ -184,116 +184,3 @@ overflowing. A block that would cross the loop's end is split there.
 
 At a sample rate other than the project's, the engine compiles for the device's: positions are kept in
 seconds, media is resampled and plug-ins run at that rate. Renders use the project's.
-
-## Parts that belong elsewhere
-
-These sections belong to specs that [docs/README.md](../README.md#specs) names and that don't exist yet, or to the
-manual. They stay here until they are moved.
-
-### Benchmarks
-
-- **B1 capacity:** generated session: N tracks, each a stock synth
-  (Marram's pad in `host/engine/bench/session.json`; Orrery's reference
-  patch until 2026-10-21) + stock EQ + stock
-  compressor playing a 4-bar notation loop, one armed audio track with the
-  same chain monitoring input; at 48 kHz / 64 frames on this machine: find
-  the largest N with zero xruns over 5 minutes, with and without
-  anticipative processing. What matters is the capacity itself, above all
-  with anticipation, and how it compares with REAPER's (B2); there is no
-  required ratio between the two modes (2026-10-21: the earlier target,
-  anticipative on ≥ 3× off, is dropped).
-- **B2 REAPER comparison:** the same structure in REAPER 7 (the stock synth
-  loaded as CLAP in REAPER, ReaEQ/ReaComp substituted where needed and
-  noted), same device settings, anticipative FX at its default; report N for
-  both.
-- **B3 latency/PDC:** impulse through chains with known latencies across a
-  folder/send topology; outputs must align to the sample.
-- **B4 determinism:** repeated offline renders (1, 2, 8 worker threads)
-  byte-identical; real-time capture vs offline null.
-- **B5 edit responsiveness:** 1000 random edits via the bus while playing:
-  main-thread time per edit (p95 < 2 ms), no xruns, plan swap latency.
-- **B6 isolation:** crash test ([plug-ins in a session](session-plugins.md)) + CPU overhead of synchronous background bridge vs
-  in-process for 16 instances. `bridge-bench` (host/clap-host/tools) times
-  bridged against in-process calls on the gain fixture per block size,
-  stage count and isolation, paced like a callback; it prints its
-  results.
-
-Results are recorded with kernel, PipeWire version, quantum actually
-granted, and CPU governor (read-only facts).
-
-B1/B2 tooling: [tools/bench/README.md](../../tools/bench/README.md).
-The command-built shared session, paced search and REAPER offline generator
-are dry-verifiable. Real measurements require `SUPPLE_AUDIO_DEVICE_TEST=1`
-exactly. The search retains every trial, independently confirms its candidate, and labels
-a passing search cap as a lower bound. REAPER counts observed audio/media
-underrun timestamp changes (multiple events between polls can be undercounted).
-
-### Benchmark-only measurements
-
-`EngineOptions::benchProbe` and `JackOptions::benchProbe` default to null.
-Only `engine-bench` enables these pointers; there is no GUI preference.
-`BenchProbe` owns preallocated, bounded single-producer sample arrays, one for
-the backend and one for the renderer. Allocate it before start, retain it until
-both stop, and inspect it only after producers join. One measurement interval
-per probe; an atomic gate excludes preroll. Newest samples are dropped and
-counted on overflow; a benchmark with dropped samples is invalid. No sorting,
-allocation, formatting or logging occurs on a producer. Disabled probes read
-no clock and allocate no engine storage.
-
-The JACK timer surrounds the whole process callback, including all engine
-chunks and backend bookkeeping in a granted period. Paced timing surrounds
-one synthetic callback. Benchmark input is silence and physical outputs are
-silenced after measuring the pre-output peak. Render-job timing surrounds
-playing `processRendererBlock`, including pool join, excluding ring publication
-and idle/pacing waits. Nearest-rank p50/p99/p99.9/max and mean are in microseconds;
-load divides total time by the captured frame duration. Timing start/end reads
-add measurement overhead. A sample begun before the gate closes may finish
-after it; aggregate status snapshots can differ by one boundary cycle.
-
-Ring low-water is a callback observation before consumption, after priming in
-the current epoch: published renderer stream frames minus consumed stream
-frames, clamped to zero. Publication of the stream counter can lag ring
-publication; this is a conservative observed ahead distance, not an atomic
-snapshot of every frontier ring or an assertion about minimum wake latency.
-It is null when there is no sampled anticipative boundary (including an
-all-live graph); observations and anticipation misses are reported separately.
-
-`tools/bench` accepts 16 to 4096 frames per block and `--hybrid-scheduling
-on|off` (default `on`, B1 JACK). B1 run JSON uses `supple.capacity-run/2.6`. It
-records the `hybrid_scheduling` request and the actual `cpu_placement` so a
-comparison can detect OS fallback. `preferred_live_helpers` excludes the
-callback, and paced or non-RT JACK runs always report `system` placement.
-`tools/bench/README.md` lists the fields added in each version.
-`xruns` is a JACK server counter delta or null for paced runs.
-`live_helpers` reports enabled live capacity (zero means serial).
-`synthetic_over_budget` and `synthetic_late_wakes` are paced-only
-counters (null for JACK). Callback `over_budget` is a duration test, never a
-hardware xrun count. Requested block, granted quantum/rate and
-`requested_settings_granted` are separate. Mismatched grants remain useful
-fixed-run data but cannot pass a requested-setting capacity search. A model
-tick that retires the engine after device loss aborts the run with
-`bench.device_changed`, cancels automatic restart and never samples the retired
-engine. No forced quantum or rate is applied. Optional third-party effect
-fixtures take an
-installed module path and descriptor ID; binaries are never vendored by the
-harness. See the tooling README for schemas, limits and invocation details.
-
-### Headless platform mechanisms
-
-`EngineApp::serviceWaitable()` borrows its relay's typed source; `serviceFd()`
-remains POSIX compatibility (-1 on Windows). Headless loops/MCP wait on the typed
-source. Dummy/offline scheduling stays normal. Linux live affinity follows
-[realtime](realtime.md) ([ADR-0024](../decisions/0024-live-multiprocessing.md)). Windows High is a verified thread priority, macOS High a self-applied
-QoS class; neither promises real-time callback scheduling. Backend helper setup
-remains mandatory for real-time live multiprocessing. Process memory locking with
-future/on-fault semantics and the CPU latency-device preference report unsupported
-on macOS/Windows when requested; defaults remain off. RuntimeProtectionOps exposes
-portable MemoryLimit/ProtectionWriteSize types, aliased to rlimit/ssize_t on Linux.
-Chain/template/work-directory paths use core-base's platform roots.
-
-Media cache identities use Linux/macOS stat fields or Windows volume/file ID,
-size and last-write time; content hashes take precedence on every platform.
-Preset/media publication never replaces an existing destination unless explicitly
-requested. Linux retains reflink and hard-link publication; macOS copies to a
-private temporary file before linking; Windows uses a non-replacing same-directory
-MoveFileEx. Cache identity strings are internal and are not serialized.

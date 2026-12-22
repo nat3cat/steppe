@@ -17,9 +17,9 @@ Two tools live here:
 
 ## Recordings
 
-The kit was fitted to a Creative Commons licensed library of overhead
-recordings, 536 files. `kit_data.h` holds what was measured in them: partials,
-bands of noise and their decays, no audio.
+The kit was fitted to Creative Commons licensed recordings from overhead
+microphones. `kit_data.h` holds what was measured in them: partials, bands of
+noise and their decays, no audio.
 
 One hit per file, 48 kHz stereo (a pair of overhead microphones), named:
 
