@@ -31,12 +31,13 @@ inline void snapshot(ui::Root& root, const char* name) {
 }
 
 #ifdef SUPPLE_GUI_GOLDEN_DIR
-// `image` against tests/golden/<name>, written when missing or under
-// SUPPLE_UPDATE_GOLDEN=1: fewer than 1 pixel in 200 may be off by more than
-// `tolerance` in a channel (font rasterization and antialiasing differ a
-// little between drivers). Elsewhere than Linux the drivers differ more, so
-// the picture is only checked to hold something.
-inline void checkGolden(const gui::Image& image, const char* name, int tolerance = 48) {
+// `image` against tests/golden/<name>, which SUPPLE_UPDATE_GOLDEN=1 writes: a
+// `share` of the pixels (1 in 200) may be off by more than `tolerance` in a
+// channel (font rasterization and antialiasing differ a little between
+// drivers). Elsewhere than Linux the drivers differ more, so the picture is
+// only checked to hold something.
+inline void checkGolden(const gui::Image& image, const char* name, int tolerance = 48,
+                        double share = 0.005) {
 #if !defined(__linux__)
     REQUIRE(image.width > 0);
     REQUIRE(image.height > 0);
@@ -48,13 +49,16 @@ inline void checkGolden(const gui::Image& image, const char* name, int tolerance
     CHECK(varied);
     (void)name;
     (void)tolerance;
+    (void)share;
 #else
     const auto path = std::filesystem::path(SUPPLE_GUI_GOLDEN_DIR) / name;
-    if (std::getenv("SUPPLE_UPDATE_GOLDEN") || !std::filesystem::exists(path)) {
+    if (std::getenv("SUPPLE_UPDATE_GOLDEN")) {
         REQUIRE(gui::writePng(path, image));
         MESSAGE("golden written: " << path.string());
         return;
     }
+    REQUIRE_MESSAGE(std::filesystem::exists(path),
+                    path.string() << " is missing; SUPPLE_UPDATE_GOLDEN=1 writes it");
     int w = 0, h = 0, n = 0;
     std::unique_ptr<unsigned char[], decltype(&stbi_image_free)> data(
         stbi_load(path.string().c_str(), &w, &h, &n, 4), stbi_image_free);
@@ -68,15 +72,15 @@ inline void checkGolden(const gui::Image& image, const char* name, int tolerance
             d = std::max(d, std::abs(int(image.rgba[i + c]) - int(data[i + c])));
         off += d > tolerance;
     }
-    CHECK(off < image.rgba.size() / 4 / 200);  // < 0.5 % of pixels
+    CHECK(static_cast<double>(off) <= share * static_cast<double>(image.rgba.size() / 4));
 #endif
 }
 
 // The whole window, redrawn, against tests/golden/<name> (checkGolden).
-inline void golden(ui::Root& root, const char* name, int tolerance = 48) {
+inline void golden(ui::Root& root, const char* name, int tolerance = 48, double share = 0.005) {
     root.damageAll();
     root.frame(false);
-    checkGolden(root.readBack(), name, tolerance);
+    checkGolden(root.readBack(), name, tolerance, share);
 }
 #endif
 

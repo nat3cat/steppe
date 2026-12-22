@@ -2,7 +2,6 @@
 // Copyright (c) 2026 Supple Audio
 #include <SDL3/SDL.h>
 #include <doctest/doctest.h>
-#include <stb_image.h>
 #include <supple/test/result.h>
 
 #include <algorithm>
@@ -683,38 +682,8 @@ TEST_CASE("golden image: a small panel in the dark theme") {
     row.emplace<Button>("dry", "Dry run");
     content->emplace<Label>("hint", "renders/song.wav", Font::Mono, "mono", "ink-quiet");
     root.setContent(std::move(content));
-    root.frame(false);
-    const gui::Image image = root.readBack();
-#if !defined(__linux__)
-    REQUIRE(image.width > 0);
-    REQUIRE(image.height > 0);
-    REQUIRE(image.rgba.size() == static_cast<std::size_t>(image.width * image.height * 4));
-    bool varied = false;
-    for (std::size_t i = 4; i < image.rgba.size(); i += 4)
-        if (image.rgba[i] != image.rgba[0] || image.rgba[i + 1] != image.rgba[1] ||
-            image.rgba[i + 2] != image.rgba[2]) {
-            varied = true;
-            break;
-        }
-    CHECK(varied);
-    return;
-#endif
-
-    const std::filesystem::path golden =
-        std::filesystem::path(SUPPLE_GUI_GOLDEN_DIR) / "panel-dark.png";
-    if (std::getenv("SUPPLE_UPDATE_GOLDEN") || !std::filesystem::exists(golden)) {
-        REQUIRE(gui::writePng(golden, image));
-        MESSAGE("golden written: " << golden.string());
-        return;
-    }
-    int w = 0, h = 0, n = 0;
-    unsigned char* data = stbi_load(golden.string().c_str(), &w, &h, &n, 4);
-    REQUIRE(data);
-    gui::Image expected{
-        w, h, std::vector<std::uint8_t>(data, data + static_cast<std::size_t>(w * h * 4))};
-    stbi_image_free(data);
-    // Antialiasing may differ by driver; layout or colour regressions do not.
-    CHECK(pixelDistance(image, expected) <= 48);
+    // Every pixel: antialiasing may differ by driver, layout and colours do not.
+    gui::test::golden(root, "panel-dark.png", 48, 0);
 }
 
 TEST_CASE("a text field edits by UTF-8 character and word, with selection and clipboard") {
