@@ -38,8 +38,6 @@ DOTTED = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$")
 MCP_METHODS = {"tools/list", "tools/call"}
 # The files of an exported script, which name paths in it.
 EXPORT = "plugins/suite/export/"
-# The music decisions still name files and commands of their time.
-UNCHECKED = tuple(f"docs/decisions/{number:04d}-" for number in range(121, 158))
 
 
 def blank(match):
@@ -108,7 +106,7 @@ def check_links(tree, errors):
 
 def check_paths(tree, errors):
     for doc in tree.docs:
-        if doc.startswith((EXPORT, *UNCHECKED)):
+        if doc.startswith(EXPORT):
             continue
         text = tree.text[doc]
         for match in SPAN.finditer(FENCE.sub(blank, text)):
@@ -120,7 +118,7 @@ def check_paths(tree, errors):
 
 def check_code_references(tree, errors):
     for name, text in tree.text.items():
-        if name.startswith(("tools/docs-check/", *UNCHECKED)):
+        if name.startswith("tools/docs-check/"):
             continue
         for match in DOC_ANCHOR.finditer(text):
             targets = tree.by_name.get(match.group(1).rsplit("/", 1)[-1], [])
@@ -170,7 +168,7 @@ def check_commands(tree, errors):
         if not name.endswith(".md"):
             in_code.update(re.findall(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*", text))
     for doc in tree.docs:
-        if doc.startswith(("skill/generated/", EXPORT, *UNCHECKED)):
+        if doc.startswith(("skill/generated/", EXPORT)):
             continue
         text = tree.text[doc]
         for match in SPAN.finditer(FENCE.sub(blank, text)):

@@ -73,43 +73,14 @@ mention it. Numbers are never used again. `tools/docs-check` fails if a page is 
 
 ## Music code
 
-- [0121](0121-music-code.md) Music code on the timeline
-- [0122](0122-music-source-library.md) A personal library of music programs
-- [0123](0123-gesture-audition.md) Draw automation and hear a draft in the mix
-- [0124](0124-inside-a-note.md) Listen inside a note
-- [0125](0125-keeping-a-performance.md) Keep a player's edits when the score changes
-- [0126](0126-a-played-part.md) Give a score a copy of a played MIDI part
-- [0127](0127-controller-lanes.md) Give the player a whole controller lane
-- [0128](0128-portable-instruments.md) Take the instrument to another song
-- [0129](0129-instrument-revisions.md) Reopen the instrument a player shaped
-- [0130](0130-revise-a-playing-voice.md) Revise one instrument on its track
-- [0131](0131-ringing-modes.md) Let a recording set a tuned body ringing
-- [0132](0132-harmonic-bands.md) Move a band across the harmonics of a note
-- [0133](0133-playing-a-turn.md) Let each strike turn a knob
-- [0134](0134-travel.md) A speed change starts here
-- [0135](0135-revising-scores.md) One change across a song
-- [0136](0136-collect-instruments.md) Take the band to another studio
-- [0137](0137-recordings-in-another-studio.md) A player keeps the same recording in every studio
-- [0138](0138-refresh-recording.md) Keep the recording an answer heard
-- [0139](0139-instrument-words.md) Let a player give names to the sounds of a note
-- [0140](0140-trying-a-word.md) Try a word on a written note before changing the score
-- [0141](0141-words-in-the-roll.md) Play a word on piano-roll notes
-- [0142](0142-hear-the-selection.md) Hear a piano-roll selection on its track
-- [0143](0143-wrap.md) Find a point inside a repeating motion
-- [0144](0144-installed-player.md) Play the instrument in an installed studio
-- [0145](0145-changing-a-stage.md) Change one oscillator or filter from inside a note
-- [0146](0146-play-a-cycle.md) Play a handful of harmonics from a recording
-- [0147](0147-draw-harmonics.md) Shape a harmonic sound by ear
-- [0148](0148-finger-pressure.md) Play a melody without striking another key
-- [0149](0149-shared-numerical-kernels.md) Write each numerical formula once per side of the export boundary
-- [0150](0150-music-buffers.md) Compute with arrays of numbers in a score and hear them
-- [0151](0151-prepared-fft-for-scripts.md) Give DSP scripts a prepared Fourier transform with its own work storage
-- [0152](0152-music-components.md) Write a small processor once and use it in music code
-- [0153](0153-music-voice-fingerprint.md) Name a music voice apart from the script that plays it
-- [0154](0154-music-profile-writes.md) Write a music take under a larger profile and keep that profile
-- [0155](0155-scratch-buffer-reset.md) Let generated delay memory skip the reset clear
-- [0156](0156-linked-rack-captures.md) Keep a rack capture linked to its rack, refreshed only on request
-- [0157](0157-creative-mcp-discovery.md) Make creative tools discoverable in Core
+- [0121](0121-music-code.md) Music code on the timeline: takes keep their program, nothing runs on playback
+- [0124](0124-inside-a-note.md) Look inside one note, and change the score from there
+- [0125](0125-keeping-a-performance.md) A player's edits survive a new version of the score
+- [0128](0128-portable-instruments.md) An instrument leaves its score as a small program
+- [0133](0133-playing-a-turn.md) A note can turn an instrument's knobs, by amount or by word
+- [0150](0150-music-buffers.md) Compute with arrays in a score, and hear them
+- [0152](0152-music-components.md) Write a small processor once and use it in a score
+- [0156](0156-linked-rack-captures.md) A rack capture remembers its rack, and renders again only on request
 
 ## The interface
 
@@ -154,3 +125,12 @@ What these pages decided is now where the second column says.
 | 0105 | [command bus](../specs/command-bus.md) |
 | 0108 | [Drumlin](../specs/drumlin.md) |
 | 0159, 0160 | [0158](0158-workspace-designs.md) |
+| 0122, 0123, 0131, 0132, 0134, 0135, 0138, 0143, 0146 | [0121](0121-music-code.md) |
+| 0126, 0127 | [0125](0125-keeping-a-performance.md) |
+| 0129, 0130, 0136, 0137, 0144, 0153 | [0128](0128-portable-instruments.md) |
+| 0139, 0141, 0142, 0148 | [0133](0133-playing-a-turn.md) |
+| 0140, 0145, 0147 | [0124](0124-inside-a-note.md) |
+| 0149, 0155 | [components](../specs/music-components.md) |
+| 0151 | [DSP scripts](../specs/dsp-scripts.md#running-as-a-plug-in) |
+| 0154 | [music code](../specs/music-code.md#budgets) |
+| 0157 | [0007](0007-command-bus-and-control-protocol.md) |

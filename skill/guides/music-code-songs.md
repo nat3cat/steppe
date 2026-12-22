@@ -20,8 +20,8 @@ page's `first`. `music.get` reads a single saved recipe without executing it.
 `music.revise` checks up to 32 scores together. Each entry in `scores`
 identifies an `item` or `automation_item` and its `expect_hash`.
 The default dry run reports `before`, `after` and any row `error`. A ready
-plan applies with `dry_run:false` as one undoable change. Background
-and extended scores require `job:true`. A note conflict,
+plan applies with `dry_run:false` as one undoable change. Scores whose
+check says `needs_job` require `job:true`. A note conflict,
 a hand-edited drawing or a lost control setting can block the
 whole revision.
 

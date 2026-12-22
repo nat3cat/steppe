@@ -1,58 +1,34 @@
-# ADR-0133. Let each strike turn a knob
+# ADR-0133. A note can turn an instrument's knobs
 
-**Status** Accepted for development on 2026-12-16. Extends
-[ADR-0121](0121-music-code.md), [ADR-0130](0130-revise-a-playing-voice.md)
-and [ADR-0132](0132-harmonic-bands.md).
-
-## The musical problem
-
-The [Glasshouse hook](../demos/glasshouse/mouth.lua) has fourteen
-syllables. Each starts on a particular vowel, slides into pitch by a
-different amount and takes a different time to open. We'd like to
-change the size of the singer's mouth once for the whole passage. We'd
-also like to take a little bend out of just one note. Two singers on
-the same pitch may sing different vowels at the same instant.
+Fourteen syllables, each with its own vowel and slide. Turning the size of the mouth once should change them all, and
+two singers on one pitch may sing different vowels at the same moment.
 
 ## Decision
 
-Let a score add a signed amount to a knob for the lifetime of a single
-strike. Keep it in the knob's units, including when the sum reaches a
-limit. If the player turns the main knob back, the difference between
-notes can reappear. Give the musician the three numbers together when
-inspecting the strike. The instrument itself keeps the player's
-settings. A key on the keyboard knows nothing about these fourteen
-notes or how long the next key will be held.
+- **A strike adds a signed amount to a knob**, for as long as it sounds. The instrument's settings stay the player's,
+  and the difference between notes comes back when a knob leaves its stop.
+- **A piano-roll note owns its turns**, with each knob's key, name and range written in the note. It can move
+  between projects, and is played only by an instrument whose knob matches all three.
+- **A turn reaches exactly its voice**, right after its note-on and at the same frame. A stolen voice or a loop never
+  inherits one.
+- **An instrument may name sets of turns: words.** `E5:e(oh)` is written on the note, and the instrument says what *oh*
+  is. The score keeps the word; a piano-roll note keeps the amounts, so a changed instrument does not change a
+  performance.
+- **Applying a word clears the other knobs of that vocabulary**, unless told to keep them. The amounts on a note
+  cannot say whether the player wanted a refinement or a fresh start.
+- **How a voice answers finger pressure belongs to the voice** (the `pressure` signal), and what the finger did to
+  the performance, as MIDI.
+- **A piano-roll selection is heard on its track**, through a private render from the start of the item, with the
+  other layers, effects and automation. A word can be tried in it before it is applied.
 
-A piano-roll note owns its turns. Compare the knob's parameter key,
-display name and range by value. A note copied between projects can
-carry all the information needed to decide whether it can play through
-another instrument. Preserve an unmatched turn for a later reconnection.
-Share the definitions in the file and leave the old form of an
-ordinary note alone. Put the changes on the row itself so older readers
-that don't understand it refuse to open a performance they would damage
-on save. See [the session model](../specs/session-model.md#51-shape).
+## Alternatives
 
-Only deliver the changes to a matching generated instrument. Resolve
-parameter IDs and convert the amounts to host units off the audio
-thread. Once a note gets its running ID, send the changes to that
-specific voice, immediately after its note-on and at the same sample.
-Starting a voice clears its previous modulation. A stolen voice or a
-new loop pass must never inherit another note's vowel. Treat the group
-as one strike when the buffer fills. Global automation and ordinary
-modulation stay available to the player.
-
-## Alternatives and limits
-
-An absolute override disables the player's knob for part of a phrase.
-An automation lane or a controller also moves held neighbours. Using
-MIDI channels to encode combinations would take channels away from the
-player, rule out most combinations and make channel changes alter the
-timbre. Key maps are good for drums and cannot distinguish unisons.
-
-A turn is constant through the note and its release. Use it to set the
-depth, speed or direction of a gesture built into the instrument. It
-doesn't add a curve editor, a real-time controller protocol or an
-extension to Standard MIDI Files. A MIDI-only route carries ordinary
-notes. Capturing a part also reads plain notes and reports how many
-strikes carried turns. The audible comparison is a rendered pass of the performance
-through the matching instrument.
+- **Set the knob instead of adding.** The player's knob is dead for that phrase.
+- **An automation lane or controller.** It also moves the notes that are still held.
+- **A MIDI channel for each sound.** Channels run out and are not the player's any more.
+- **A curve inside a note.** A turn sets the depth, speed or direction of a gesture that the instrument makes.
+- **A list of gestures beside the tune.** Inserting one note shifted seven of thirteen; words on the notes stay where
+  they are.
+- **Built-in words.** They would tie the language to one kind of sound.
+- **A test instance of one instrument for auditions.** It knows nothing of the knobs' automation at that point, or of
+  the second instrument on the track.

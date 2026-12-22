@@ -4,7 +4,7 @@
 """Independent NumPy replay of cloud.lua and freeze.lua.
 
 Written from the contracts in docs/specs/music-buffers.md and
-docs/specs/music-grains.md, not from Steppe's code. Input is raw 32-bit
+docs/specs/music-buffers.md#parts-made-one-at-a-time, not from Steppe's code. Input is raw 32-bit
 float mono at 48 kHz (convert with
 `ffmpeg -i in.flac -ac 1 -f f32le -acodec pcm_f32le in.f32`).
 

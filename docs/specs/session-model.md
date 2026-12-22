@@ -241,10 +241,10 @@ it is allowed.
 `music` ("Take music recipes") and `rack_capture` (schema 2.29, ADR-0156): the
 link a `rack.capture {link: true}` keeps, `{kind, rack, ports: {role: "mo_N.key"},
 from_beat, beats, quantize?, notes?, output_hash, fingerprint: {rack, automation,
-timing, inputs}}`, written in full ([rack](rack.md) §7.4). A take holds a `music`
+timing, inputs}}`, written in full ([linked captures](music-racks.md#linked-captures)). A take holds a `music`
 recipe or a `rack_capture`, never both; a `midi` link's take holds MIDI, and an
 `audio` link's (`ports: {audio}` alone, no `quantize`: a port capture,
-[rack-capture](rack-capture.md) "Linked captures") a media source. A kind
+[capture](music-racks.md#capture)) a media source. A kind
 this build does not know is kept. The link is provenance: it never plays, and
 nothing renders it but `rack.capture.refresh`.
 
@@ -1081,7 +1081,7 @@ and an automation item's `music`, and a MIDI source's `music_base` ("Take music
 recipes"). Schema 2.26 adds per-note knob turns (ADR-0133), counts them
 when omitted from a captured part, and remembers a control adjustment
 when a new default equals the player's setting. Schema 2.27 remembers
-which audio item supplied a score's recording (ADR-0138). Older
+which audio item supplied a score's recording (ADR-0121). Older
 recordings keep their original ranges without a source hint.
 Schema 2.28 added a music recipe's `profile`. It is read, ignored and not
 written again.
@@ -1397,11 +1397,11 @@ and nothing else is kept (the file is then the document alone).
   moves and a save as into another folder copies whole, whichever version
   uses them (imports, recordings, renders and freezes all land there).
   A sender can explicitly collect the live instruments used by the branch
-  heads in `<media_dir>/instruments/` ([ADR-0136](../decisions/0136-collect-instruments.md)).
+  heads in `<media_dir>/instruments/` ([ADR-0128](../decisions/0128-portable-instruments.md)).
   These exchange files travel with the folder. Opening the project leaves
   them alone. Generated samplers can store a `sample:` reference in
   `properties.material`. Resolve it only when using the player
-  ([ADR-0137](../decisions/0137-recordings-in-another-studio.md)).
+  ([ADR-0128](../decisions/0128-portable-instruments.md)).
   The receiving studio installs for all branches without changing saved
   patches, including the older absolute paths in history.
   Installed DSP scripts, presets, chains, templates and rack
@@ -1670,7 +1670,7 @@ and naming. All `edit` unless marked (q) query or (a) action.
   unrolled, notes ending by their item's end; gaps empty, overlaps layered),
   or a lone item's MIDI takes layered into one take; the earliest item, its
   settings and take FX are kept.
-- **Finger pressure** ([ADR-0148](../decisions/0148-finger-pressure.md)).
+- **Finger pressure** ([ADR-0133](../decisions/0133-playing-a-turn.md)).
   `midi.notes` reports `poly_pressure_count` when nonzero. With
   `poly_pressure:true`, return the points under `poly_pressure`, including
   an empty array for a part without them. Each gives `pitch`, `beat`,
@@ -1686,7 +1686,7 @@ and naming. All `edit` unless marked (q) query or (a) action.
   - Both require a MIDI key (0–127) and default to channel 1 (1–16).
     Clear and set can run together as one undoable stroke. Code rewrites
     can keep that lane or restore it by its `chN:polyK` identifier.
-- <a id="turns-on-notes"></a>**Turns on notes** (ADR-0133, ADR-0141). `midi.notes {item, knobs:true}` includes
+- <a id="turns-on-notes"></a>**Turns on notes** (ADR-0133). `midi.notes {item, knobs:true}` includes
   available controls in `knobs`. Each entry gives the effect in `fx`,
   the stored or default value in `base`, and a `knob` object with
   `key`, `name`, `min` and `max`. The first eligible player supplies
@@ -1734,7 +1734,7 @@ and naming. All `edit` unless marked (q) query or (a) action.
     containing either operation refuses a final merge of identical
     notes with `midi.word_merge`. Replay never looks up a word.
   - `midi.preview {item, notes, word?, fx?, keep_others?, pass?, from?,
-    to?, tail_seconds?, play?, job?, preview?, include_audio?}` (ADR-0142) hears 1 to 16,384
+    to?, tail_seconds?, play?, job?, preview?, include_audio?}` (ADR-0133) hears 1 to 16,384
     zero-based indices from `midi.notes`. Duplicates count once. Omit
     `word` to hear the current performance. With a word, `fx` and
     `keep_others` work as on an edit. Resolve the turns and check for
@@ -2248,7 +2248,7 @@ to 1/960 beat.
 
 | `type` | fields | meaning |
 |---|---|---|
-| `key` | `tonic` (letter, then at most one `#` or `b`), `scale` (name, `harmony.md` §1) | the key from `beat` until the next key point |
+| `key` | `tonic` (letter, then at most one `#` or `b`), `scale` (name, `harmony.md#names`) | the key from `beat` until the next key point |
 | `chord` | `symbol` (canonical chord grammar; empty: no chord) | the chord from `beat` until the next chord point |
 
 At most one point of a type at a beat, at most 4096 of a type. Before the
@@ -2288,7 +2288,7 @@ changes and the chord runs by project bar, and it now lists the tempo and
 meter changes after the first, which it omitted. `midi.get` gains a `context`
 field: the key and chords over the item's span, with item bars and project bars
 both named. Names follow the key and chord that hold at each note's start
-(ADR-0100, `specs/harmony.md` §3): the song's where the note sounds for an item, a
+(ADR-0100, `specs/harmony.md#spelling-a-pitch`): the song's where the note sounds for an item, a
 clip's own at the clip beat it sounds at, a following take's own at the note's context
 beat for its written notes, and the song's for `sounding`. A written note sounds where
 `notePlace` puts it (the take's start offset and playrate), so the right half of a
@@ -3353,7 +3353,7 @@ whose start rule is the only rule.)*
   in all. A clip with no chords, or a clip whose notes are all on channel 10
   gives none. `launch.commit` gives it once for each launched stretch of a
   clip, not for each period the stretch is laid as.
-- **`key`.** Each note goes through `harmony::follow` (`harmony.md` §5)
+- **`key`.** Each note goes through `harmony::follow` (`harmony.md#following`)
   from the clip's key at its clip beat to the key at its place. Where no
   readable key holds at the place, the note is copied, with one
   `context.no_key` warning per item.
@@ -3463,7 +3463,7 @@ transfer cuts through beats after a tempo change. See [music code](music-code.md
 - The model permits edited notes to differ from `output_hash`. `music.get`
   reports the difference. Glue combines separate sources and drops the
   recipe. An overdub on a generated MIDI take retains the recipe and
-  preserves the original notes for [a later rewrite](music-code.md#keeping-piano-roll-edits).
+  preserves the original notes for [a later rewrite](music-code.md#keeping-a-players-edits).
   A piano-roll edit or a notation rewrite in the same tick coordinates
   does the same. Replacing a trimmed source from tick zero or flattening
   the item into new coordinates can leave the recipe without a usable base.
@@ -3912,7 +3912,7 @@ after the take's name.
 **Tests (X4b, X4d).**
 - A save and reopen round trip with the four members and each load rule; the
   invariant resets with undo; a 2.20 file opens unchanged.
-- `soundingKey` against `harmony::follow` over the `harmony.md` §5 list, plus
+- `soundingKey` against `harmony::follow` over the `harmony.md#following` list, plus
   channel 10; `soundingNotes` for a chased note, a note before song beat 0, a
   crossing note, and both halves of a split note.
 - Invariance: for split (also of a looped item past its first pass), trims

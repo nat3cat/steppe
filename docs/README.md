@@ -40,12 +40,12 @@ One file per part. The last column is the length to aim for, in lines.
 | [gui](specs/gui.md) | toolkit, app, threads, saved interface state | `daw/gui` | 500 |
 | [gui-arrange](specs/gui-arrange.md) | arrange view, launcher, mixer, routing | `daw/gui` | 550 |
 | [gui-editors](specs/gui-editors.md) | MIDI, music code, racks, FX windows | `daw/gui` | 550 |
-| [music-code](specs/music-code.md) | scores, voices, budgets, parallel rendering | `libs/music`, `host/engine` | 700 |
-| [music-buffers](specs/music-buffers.md) | arrays, recordings, grains | `libs/music` | 350 |
-| [music-components](specs/music-components.md) | components, delays, export to modules, shared numerics | `libs/music`, `modules` | 450 |
-| `music-racks` | scores that play racks, rack voices, linked captures | `libs/music`, `host/engine` | 350 |
-| [notation](specs/notation.md) | the text format for MIDI | `libs/notation` | 350 |
-| [harmony](specs/harmony.md) | keys, scales, chords, spelling, the lead sheet | `libs/harmony` | 250 |
+| [music-code](specs/music-code.md) | scores, budgets, takes, revising, tracing, instruments | `libs/music`, `host/engine` | 400 |
+| [music-buffers](specs/music-buffers.md) | arrays, notes rendered into them, grains | `libs/music` | 100 |
+| [music-components](specs/music-components.md) | components, delays, export to modules, shared numerical code | `libs/music`, `libs/core-dsp` | 150 |
+| [music-racks](specs/music-racks.md) | scores that play racks, voices as modules, captures | `libs/music`, `host/engine` | 120 |
+| [notation](specs/notation.md) | the text format for MIDI | `libs/notation`, `libs/midi` | 130 |
+| [harmony](specs/harmony.md) | keys, scales, chords, spelling, following | `libs/harmony` | 100 |
 | [dsp-scripts](specs/dsp-scripts.md) | the C++ subset, compiler, runtime, Script Player, export | `plugins/suite` | 350 |
 | `stock-plugins` | [design of the effects](specs/effects.md) and what their [DSP](specs/stock-effects.md) promises | `plugins` | 550 |
 | [marram](specs/marram.md), [coppice](specs/coppice.md), [pollard](specs/pollard.md), [drumlin](specs/drumlin.md), [alder](specs/alder.md), [rowan](specs/rowan.md), [larch](specs/larch.md), [spruce](specs/spruce.md) | one instrument each: what is modelled and why | `plugins` | 150 each |
@@ -55,8 +55,7 @@ One file per part. The last column is the length to aim for, in lines.
 | [distribution](specs/distribution.md) | what the packages contain and promise | `tools/package`, `cmake` | 80 |
 
 A name without a link is a file still to be split out of
-[engine](specs/engine.md), the `music-*` files or
-[effects](specs/effects.md); until then the old file holds it.
+[engine](specs/engine.md), [effects](specs/effects.md); until then the old file holds it.
 
 ## How we write docs
 

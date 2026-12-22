@@ -54,11 +54,11 @@ such as opening dialogs are not all engine commands.
 | music | `libs/midi`, `libs/harmony`, `libs/notation` | MIDI model + SMF I/O; keys, scales, chords and pitch spelling (MIT); the text notation compiler/decompiler | `docs/specs/notation.md`, `docs/specs/harmony.md` |
 | time | `libs/timeline` | tempo and meter maps, ramps, bar/beat conversion | `docs/specs/session-model.md` |
 | sync | `libs/sync` (vendored libltc, LGPL, DAW-only) | timecode; MIDI clock/SPP and MTC generators and receivers; LTC encode/decode; the chase tracker that turns external positions into a master playrate | ADR-0070, `docs/specs/sync.md` |
-| audio | `libs/audio-file`, `libs/core-dsp` | file I/O, resampling; shared DSP blocks and numerical kernels (windows, sinc design, FFT, interpolation) | ADR-0149, `docs/specs/numerical-kernels.md` |
+| audio | `libs/audio-file`, `libs/core-dsp` | file I/O, resampling; shared DSP blocks and numerical kernels (windows, sinc design, FFT, interpolation) | `docs/specs/music-components.md` |
 | audio | `libs/console` | the mixer's console curves: Console 9 with the fader law, six other Airwindows encode/decode pairs, deterministic dither; reference null tests | ADR-0019 |
 | perception | `libs/core-analysis` | loudness (BS.1770/R128), spectral, harmonic, envelope, stereo, comparison, masking; compact reports | `docs/specs/core-analysis.md` |
 | tuning | `libs/optimize` | CMA-ES for the patch optimizer | `docs/specs/optimizer.md` |
-| music code | `libs/music` (`music-code`), `host/engine/src/music_*` | offline score compiler, signal graphs and DSP script generation. The engine commits a performance and its recipe together | ADR-0121 to ADR-0124, `docs/specs/music-code.md` |
+| music code | `libs/music` (`music-code`), `host/engine/src/music_*` | offline score compiler, signal graphs and DSP script generation. The engine commits a performance and its recipe together | ADR-0121, `docs/specs/music-code.md` |
 | control | `libs/command-bus`, `libs/control-protocol`, `mcp/` | registry, dispatch, shared CLI and error encoding; JSON-RPC over Unix socket; MCP adapter | ADR-0007, `docs/specs/command-bus.md` |
 | Lua source | `libs/lua-source` | single-pass scanner shared by the text editor, music library and notation diagnostics | `docs/specs/music-code.md` |
 | scripting | `libs/lua-bus` (vendored PUC Lua 5.4) | sandboxed Lua scripts on the bus: generated bindings, `q.batch` transactions, `q.on` subscriptions; `script.run` | ADR-0006 |

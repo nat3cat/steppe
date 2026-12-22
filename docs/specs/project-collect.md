@@ -3,7 +3,7 @@
 `project.collect` is one guarded check of everything a song needs to open in
 another studio, and an explicit write of only the copies that check listed.
 It extends [music.collect](music-code.md#taking-a-project-to-another-studio)
-([ADR-0136](../decisions/0136-collect-instruments.md)) from generated
+([ADR-0128](../decisions/0128-portable-instruments.md)) from generated
 instruments to the whole project, and reuses its mechanisms: the same
 instrument plan, the module copies `project.save` already makes
 ([rack.md](rack.md), ADR-0062), the DSP script library (ADR-0032), and the

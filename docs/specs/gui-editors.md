@@ -147,7 +147,7 @@ turns, and a clip's envelopes.
 - **An audio clip** opens in the same panel with its waveform in place of the roll and
   the same lanes in seconds. Nothing there edits the audio. An audio item does not
   open: its lanes are on the timeline.
-- **Finger pressure** (ADR-0148) is addressed by the key in the sequence, so two
+- **Finger pressure** (ADR-0133) is addressed by the key in the sequence, so two
   unisons on one channel share it and the lane says so. A stroke stays strictly inside
   its note, since a message on the attack belongs to earlier notes. It is one exact
   curve and one edit.
@@ -169,7 +169,7 @@ the default spelling, so a new chord does not hold a draft.
 
 ### Hearing
 
-Hear selection and the word popup (ADR-0141) play through `midi.preview`, on the
+Hear selection and the word popup (ADR-0133) play through `midi.preview`, on the
 note's own track, and change nothing in the project.
 
 - A sound belongs to who started it. A new choice, a changed selection or closing
@@ -181,19 +181,24 @@ note's own track, and change nothing in the project.
 
 ## Music code
 
-`MusicEditor` edits one draft: a score, or an instrument opened from a track, a rack
-or a file. The commands are in [music-code](music-code.md), the parts about racks in
-[music-rack-editor](music-rack-editor.md).
+`MusicEditor` edits one draft: a [score](music-code.md), or an instrument opened from a
+track, a rack or a file. What a musician can do in it is in the
+[manual](../guides/manual.md#music-code).
 
 **One draft, outside the widgets.** `MusicDraft` (`daw/gui/app/music_draft.h`) holds
 the text, its material and destination, its undo history and what counts as unsaved. It
-knows neither widgets nor the engine, and `gui-music-draft.tests` checks it alone.
+knows neither widgets nor the engine, and outlives the window.
 
 - It is pinned to a project, a branch, a destination and a take. Changing the
   selection never moves it. Opening something else offers to keep, move or replace
   it.
-- Undo is the draft's own. It never brings back an earlier recording, an earlier
-  MIDI part or notes edited in the piano roll. A drag is one step.
+- A draft whose destination is gone, or was changed by someone else, is a conflict. It
+  stays readable and cannot write until it is reloaded, given another destination or
+  copied to a new track.
+- Undo is the draft's own: text, controls, material and destination. It never brings
+  back an earlier recording, an earlier MIDI part or notes edited in the piano roll,
+  and the choices about the performance (Keep, Use code for this lane) are not in it.
+  A drag is one step.
 - A draft that moves to another project or branch loses references that could mean
   something else there.
 
@@ -202,21 +207,29 @@ stamps each request with the draft's revision. An answer applies only to the
 revision it was asked for. Measurements have a slot of their own, so inspecting a
 note never takes the audio device from a preview.
 
+- What the window knows about a score comes from its last `music.check`. The window
+  never evaluates or parses one.
 - Checks, previews and measurements write nothing. Only the buttons that say so
   (write, update, install, draw) change the project, each one undo step.
-- **A write takes the draft as it is when it starts.** Typing can go on; the newer
-  text stays unsaved on the take that was written.
+- **A write takes the draft as it is when it starts,** and finishes when the window is
+  closed. Typing can go on; the newer text stays unsaved on the take that was written.
+  Writes and installs count as pending work on quit, checks and measurements do not.
 - **An answer from elsewhere is a conflict, not an overwrite.** Updating an
   instrument, a take or a drawing sends the hash of what the draft was made from. A
   change to its sound conflicts; a renamed effect or another mix does not, and
   neither does a sound that has returned to what it was.
 - Notes edited in the piano roll are kept over a new take when the original can be
   verified. Turning Keep off leaves them on the earlier take.
+- The newest audition of the whole program wins. Closing or stopping releases only what
+  this window started.
+- An error stays visible above hover hints. One that comes after the window closed goes
+  to the main window.
 
-**Trying something is not editing it.** A word, another wave or filter, drawn
-harmonics and other numbers are heard on one strike (ADR-0145, ADR-0147). The change
-is offered for the draft only after it has been heard, and only while the text, the
-strike and the settings are those it was heard with. It lands as one undo step.
+**Trying something is not editing it.** A [word](music-code.md#trying-a-word), another
+[wave or filter](music-code.md#changing-one-stage), drawn harmonics and other numbers are
+heard on one strike. The change is offered for the draft only after it has been heard, and
+only while the text, the strike and the settings are those it was heard with. It lands as
+one undo step.
 
 - A test key keeps its instrument, word, touch, hold and pressure. They are the
   editor's own and are not saved with the project.
@@ -226,16 +239,33 @@ strike and the settings are those it was heard with. It lands as one undo step.
 - Numbers in the code can be dragged (Ctrl). The written precision is kept, and text
   that is not a plain decimal is left alone.
 
-**Many scores at once** (Scores, Update from a part or a recording) check the whole
-selection before one write. A selection is never split, a row that fails says why, and
-a draft with changes is left out. Undo of the update is offered only while nothing
-came after it.
+**The list pages.** Scores (one control across a song, or scores to update from what they
+read) and Project instruments share `MusicSheet` (`daw/gui/app/music_sheet.h`): rows to
+tick, one check of exactly the ticked rows, one write.
 
-**Instruments between studios** use a page of their own that checks before it writes.
-The write needs the exact selection that was checked, and including whole
-recordings must be allowed again after every change of it.
+- A selection is never split. A row that fails says why and keeps the write disabled. A
+  draft with changes is left out; a clean one follows the update of its take.
+- Any change of the project, branch or head makes a check old, and the page asks for a
+  fresh one. Including whole recordings must be allowed again after every change of the
+  selection.
+- Undo of the update is offered only while nothing came after it. The page notices an
+  undo made elsewhere; a redo makes it old like any other change.
 
-An instrument file dropped on the main window opens as a new draft and imports nothing.
+**From the arrangement.** An item, lane or instrument that a score made is marked `</>`.
+Double-clicking opens the code of audio and the piano roll of MIDI. An instrument file
+dropped on the main window opens as a new draft and imports nothing.
+
+**Racks.** Add to rack installs a voice as a module and shows it; the module's menu opens
+the voice again. A new score can write for a Notes module, on the channel
+[`music.write` works out](music-racks.md#write-notes-for-a-rack). A module that was removed
+is never replaced by another one.
+
+**Decisions are apart from widgets,** and `gui-music-draft.tests` checks them without a
+window: `music_draft`, `music_requests` (the command and arguments of each action) and
+`music_view` (what every button, label and status line says). The other `music_*` files
+each build one part of the page. A part owns its widgets, drops its pointers when the
+panel closes, and reports a choice through a callback; the editor decides whether it
+still counts.
 
 ## Racks
 

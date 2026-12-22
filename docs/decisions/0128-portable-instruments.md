@@ -1,52 +1,31 @@
-# ADR-0128. Take the instrument to another song
+# ADR-0128. An instrument leaves its score as a small program
 
-**Status** Accepted for development on 2026-12-16. Extends
-[ADR-0121](0121-music-code.md) and
-[ADR-0122](0122-music-source-library.md).
-
-[ADR-0129](0129-instrument-revisions.md) adds recovery from a live instance.
-
-## The musical problem
-
-A producer wants the reed in the second verse. It plays a short stretch
-of piano through a filter. In the next studio the original project and
-the pianist's performance are private. A copy of the score would require
-that song's chords, its tempo and a recording on somebody else's disk.
-The producer needs the reed, an honest account of which audio will go
-with it, and a way to keep working on its sound.
+A producer wants the reed from the second verse in another song, on another computer. The score needs that song's
+chords and somebody's recording. The generated plug-in cannot be edited.
 
 ## Decision
 
-Save a named, playable signal graph as a small independent program.
-Write ordinary music code declaring a local instrument called `voice`.
-The current knobs become its defaults. Choices the score already made,
-including tuning and key maps inferred from a performance, become values.
-The recipient can play a key, use the code in a score or install a local
-Script Player instrument. Each of these is an explicit action.
+- **A named voice is written out as Lua of its own**, with today's settings as its defaults. What the score had
+  decided is a number in it. The same small program is in an `.instrument` file, beside an installed instrument, and
+  in the editor when a playing instrument is opened.
+- **Trust the program, never the product.** A script, id or path that comes with an instrument means nothing: the voice is
+  compiled, written again and compared byte for byte.
+- **The id is a digest of the script.** An id names one sound for ever, and two versions live side by side. The price
+  is that no byte that a signal writes may change.
+- **Recordings go along whole, and only on purpose.** Another key may read any part of one. Every export says how
+  much audio leaves.
+- **A project names a recording by its hash**, and each studio finds its own copy. Bringing instruments to a studio
+  therefore never edits the song.
+- **Changing an instrument on its track keeps its effect id** and everything connected to it, or is refused with the
+  connection named. Only that instance changes.
+- **The Script Player ships with the program**, since an installed instrument is part of a song. It is not among the
+  plug-ins offered to other hosts; `dsp.export` makes one for them.
 
-Put the program, the keyboard seed and any audio the voice reads in one
-`.instrument` file. For sample playback include the entire bound interval.
-A different key or knob position may reach any of it. Omit the recording
-altogether for a synth, even when the score used the sound to measure
-tuning. A user sharing a sampler must be willing to share the recording.
-Names and numbers in the voice can also describe the original work.
+## Alternatives
 
-On export, reconstruct the instrument in an empty song and require the
-same generated script. On import, read the declared language in the
-bounded music sandbox, reconstruct the graph and extract it afresh.
-Accept compatible changes in how Lua is printed. Never take a plug-in
-identifier, a path, generated C++ or a binary from the document.
-Installing a local script uses the ordinary generator and library rules.
-
-## Consequences
-
-Writing a take imports its recording into project media and stores
-the edited program as usual. Opening, undoing and replaying that edit
-are independent of the exchange file. A project containing a live
-Script Player instance still depends on the local script library.
-
-Keep the instrument file and the personal source library distinct.
-Use the library for the author's functions, comments, examples and
-the logic that adapts to each performance. Use the instrument file for
-one sound that works immediately in the next song. A native plug-in
-export remains a separate way to play a script in another host.
+- **A path in the project.** Installing in a second studio then changed the song, dirtied every branch, conflicted in
+  merges, and was refused on a frozen track, whose player is exactly what was missing.
+- **Install on opening.** Opening a file would run code from it.
+- **A version number for the generator**, so that it could change and still read older scripts. Only one has ever
+  existed. If its output has to change, that is when old scripts need a second writer.
+- **A fingerprint of the voice beside the id**, to recognise one voice under two generators. Nothing ever read it.

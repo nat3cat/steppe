@@ -158,7 +158,7 @@ main thread keeps a copy of the struct after `prepare()`; a reset copies it back
   table with a key.
 - `ScratchBuffer`, which generated music voices use, is the exception: a reset
   leaves its contents. Code that uses it never reads what it has not written since
-  ([ADR-0155](../decisions/0155-scratch-buffer-reset.md)).
+  ([why](music-components.md#delay-memory)).
 
 **New code takes over while playing.** Script Player looks at the file twice a
 second. When the parameters are the same, the new code is prepared on the main
@@ -176,7 +176,7 @@ pairs of rates, which gives the same samples as the plain one.
 `prepare()`. A size that is constant and wrong is a compile error. Anything else
 wrong (a bin outside, two transforms of different size, use before `prepare()`)
 does nothing, reads zero and is counted, as an index is. A transform takes
-`size() / 16` from the budget ([ADR-0151](../decisions/0151-prepared-fft-for-scripts.md)).
+`size() / 16` from the budget.
 
 **Patches.** State is the script's patch, by key. It opens in an older or newer
 version of the script: unknown keys are ignored, missing ones take their default.
