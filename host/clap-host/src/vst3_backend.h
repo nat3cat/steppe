@@ -63,7 +63,4 @@ class Vst3Backend final : public Backend {
     std::unique_ptr<State> state_;
 };
 
-Result<std::vector<PluginInfo>> scanVst3Module(const std::filesystem::path& path);
-std::vector<std::filesystem::path> defaultVst3SearchPath();
-
 }  // namespace supple::host

@@ -11,15 +11,21 @@ supple_add_library(clap-host
     src/instance.cpp
     src/platform.cpp
     src/scan.cpp
-    src/vst3_host.cpp
+    src/vst3_backend.cpp
+    src/vst3_module.cpp
+    src/vst3_process.cpp
   DEPS supple::core-base supple::core-json supple::clap supple::semantic-params-abi supple::vst3-host
   PRIVATE_DEPS ${CMAKE_DL_LIBS} supple::product-info supple::diagnostics-context supple::diagnostics)
 target_sources(clap-host PRIVATE
   src/bridge_child.cpp
-  src/bridge_client.cpp
   src/bridge_diagnostics.cpp
+  src/bridge_live.cpp
   src/bridge_platform.cpp
-  src/bridge_protocol.cpp)
+  src/bridge_process.cpp
+  src/bridge_protocol.cpp
+  src/bridge_transport.cpp
+  src/remote_audio.cpp
+  src/remote_instance.cpp)
 if(WIN32)
   target_sources(clap-host PRIVATE src/child_process_windows.cpp src/editor_platform_windows.cpp)
   target_link_libraries(clap-host PRIVATE User32)
@@ -39,7 +45,8 @@ target_include_directories(clap-host PRIVATE ${PROJECT_SOURCE_DIR}/plugins/suite
 
 # The plugin bridge: hosts dedicated or shared isolated plugin instances (ADR-0013), and reads
 # plug-in files for the scan (--scan).
-add_executable(${PRODUCT_SLUG}-bridge bridge/bridge_main.cpp bridge/scan_mode.cpp)
+add_executable(${PRODUCT_SLUG}-bridge bridge/audio_class.cpp bridge/bridge_main.cpp
+               bridge/hosted_instance.cpp bridge/scan_mode.cpp bridge/server.cpp)
 if(APPLE)
   set(_bridge_objcxx_options -std=c++20)
   if(SUPPLE_APPLE_RT_NOEXCEPT_WARNING)

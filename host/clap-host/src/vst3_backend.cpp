@@ -1,0 +1,634 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include "vst3_backend.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <limits>
+
+#include "editor_platform.h"
+#include "main_thread_wake.h"
+#include "pluginterfaces/vst/vstspeaker.h"
+#include "public.sdk/source/vst/utility/memoryibstream.h"
+#include "unicode.h"
+#include "vst3_module.h"
+#include "vst3_state.h"
+
+namespace supple::host {
+namespace {
+std::vector<std::uint8_t> encodeState(const std::vector<std::uint8_t>& component,
+                                      const std::vector<std::uint8_t>& controller) {
+    std::vector<std::uint8_t> out;
+    out.reserve(16 + component.size() + controller.size());
+    auto u32 = [&](std::uint32_t value) {
+        for (unsigned i = 0; i < 4; ++i) out.push_back(static_cast<std::uint8_t>(value >> (i * 8)));
+    };
+    u32(0x33545356);
+    u32(1);
+    u32(static_cast<std::uint32_t>(component.size()));
+    u32(static_cast<std::uint32_t>(controller.size()));
+    out.insert(out.end(), component.begin(), component.end());
+    out.insert(out.end(), controller.begin(), controller.end());
+    return out;
+}
+std::uint32_t read32(std::span<const std::uint8_t> b, std::size_t at) {
+    return std::uint32_t(b[at]) | (std::uint32_t(b[at + 1]) << 8) |
+           (std::uint32_t(b[at + 2]) << 16) | (std::uint32_t(b[at + 3]) << 24);
+}
+}  // namespace
+
+void Vst3Backend::State::readParameters() {
+    parameters.clear();
+    if (!controller) return;
+    const auto count = controller->getParameterCount();
+    for (Steinberg::int32 i = 0; i < count; ++i) {
+        vst::ParameterInfo p{};
+        if (controller->getParameterInfo(i, p) != kResultOk) continue;
+        p.title[std::size(p.title) - 1] = 0;
+        std::uint32_t flags = 0;
+        if (p.stepCount > 0) flags |= CLAP_PARAM_IS_STEPPED;
+        if (p.flags & vst::ParameterInfo::kCanAutomate) flags |= CLAP_PARAM_IS_AUTOMATABLE;
+        if (p.flags & vst::ParameterInfo::kIsList) flags |= CLAP_PARAM_IS_ENUM;
+        if (p.flags & vst::ParameterInfo::kIsReadOnly) flags |= CLAP_PARAM_IS_READONLY;
+        if (p.flags & vst::ParameterInfo::kIsHidden) flags |= CLAP_PARAM_IS_HIDDEN;
+        if (p.flags & vst::ParameterInfo::kIsBypass) flags |= CLAP_PARAM_IS_BYPASS;
+        parameters.push_back(
+            {p.id, unicode::toUtf8(p.title), "", controller->normalizedParamToPlain(p.id, 0),
+             controller->normalizedParamToPlain(p.id, 1),
+             controller->normalizedParamToPlain(p.id, p.defaultNormalizedValue), flags});
+    }
+}
+
+Vst3Backend::Vst3Backend(Signals& signals, PluginLog& log)
+    : Backend(signals, log), state_(std::make_unique<State>()) {
+    state_->handler->signals = &signals;
+    state_->frame->signals = &signals;
+}
+Vst3Backend::~Vst3Backend() {
+    auto& s = *state_;
+    if (s.componentPoint && s.controllerPoint) {
+        s.componentPoint->disconnect(s.controllerPoint);
+        s.controllerPoint->disconnect(s.componentPoint);
+    }
+    if (s.controller) {
+        s.controller->setComponentHandler(nullptr);
+        if (s.separateController) s.controller->terminate();
+    }
+    if (s.component) s.component->terminate();
+    s.handler->signals = nullptr;
+    s.frame->signals = nullptr;
+}
+
+Result<std::unique_ptr<Vst3Backend>> Vst3Backend::create(const PluginInfo& info,
+                                                         const HostIdentity& host, Signals& signals,
+                                                         PluginLog& log) {
+    auto module = moduleFor(info.path);
+    if (!module) return Error("host.load", "cannot load VST3 module " + info.path.string());
+    if (info.id.rfind("vst3:", 0) != 0 || info.id.size() != 37)
+        return Error("host.create", "invalid VST3 class id " + info.id);
+    auto id = VST3::UID::fromString(info.id.substr(5));
+    if (!id) return Error("host.create", "invalid VST3 class id " + info.id);
+    std::unique_ptr<Vst3Backend> self(new Vst3Backend(signals, log));
+    auto& s = *self->state_;
+    s.module = std::move(module);
+    s.context = std::make_unique<HostContext>(host.name);
+    s.component = s.module->getFactory().createInstance<vst::IComponent>(*id);
+    if (!s.component || s.component->initialize(s.context.get()) != kResultOk)
+        return Error("host.create", "VST3 component could not initialize");
+    s.processor = FUnknownPtr<vst::IAudioProcessor>(s.component);
+    if (!s.processor) return Error("host.create", "VST3 class has no audio processor");
+    Steinberg::TUID controllerId{};
+    if (s.component->getControllerClassId(controllerId) == kResultOk)
+        s.controller =
+            s.module->getFactory().createInstance<vst::IEditController>(VST3::UID(controllerId));
+    s.separateController = static_cast<bool>(s.controller);
+    if (!s.controller) s.controller = FUnknownPtr<vst::IEditController>(s.component);
+    if (s.separateController) {
+        if (s.controller->initialize(s.context.get()) != kResultOk)
+            return Error("host.create", "VST3 controller could not initialize");
+        // The SDK's host sequence: connect the two halves, then give the
+        // controller the component's state (its parameter values).
+        s.componentPoint = FUnknownPtr<vst::IConnectionPoint>(s.component);
+        s.controllerPoint = FUnknownPtr<vst::IConnectionPoint>(s.controller);
+        if (s.componentPoint && s.controllerPoint) {
+            s.componentPoint->connect(s.controllerPoint);
+            s.controllerPoint->connect(s.componentPoint);
+        } else {
+            s.componentPoint = nullptr;
+            s.controllerPoint = nullptr;
+        }
+        Steinberg::ResizableMemoryIBStream state;
+        if (s.component->getState(&state) == kResultOk) {
+            state.rewind();
+            s.controller->setComponentState(&state);
+        }
+    }
+    if (s.controller) s.controller->setComponentHandler(s.handler);
+    // Editor edits reach the processor through the same queue as setParam().
+    s.handler->processing = &s.processingNow;
+    s.handler->request = &s.editorRequest;
+    s.handler->edit = [state = &s](vst::ParamID param, vst::ParamValue normalized,
+                                   PendingEdits::Kind kind) {
+        const bool queued = state->changes.push(param, normalized, kind);
+        if (!queued && kind != PendingEdits::Value) state->endGestures();
+        return queued;
+    };
+    for (auto& channel : s.midiParams) channel.fill(vst::kNoParamId);
+    if (s.controller) {
+        FUnknownPtr<vst::IMidiMapping> mapping(s.controller);
+        if (mapping) {
+            for (Steinberg::int16 channel = 0; channel < 16; ++channel)
+                for (Steinberg::int16 control = 0; control < 130; ++control) {
+                    vst::ParamID target = vst::kNoParamId;
+                    if (mapping->getMidiControllerAssignment(0, channel, control, target) ==
+                        kResultOk)
+                        s.midiParams[channel][control] = target;
+                }
+        }
+    }
+    for (auto [dir, channels] :
+         {std::pair{vst::kInput, &s.inBusChannels}, std::pair{vst::kOutput, &s.outBusChannels}}) {
+        const auto count = s.component->getBusCount(vst::kAudio, dir);
+        if (count < 0 || count > 128)
+            return Error("host.layout", "VST3 layout exceeds 128 audio buses");
+        for (Steinberg::int32 b = 0; b < count; ++b) {
+            vst::BusInfo bus{};
+            const bool ok = s.component->getBusInfo(vst::kAudio, dir, b, bus) == kResultOk;
+            bus.name[std::size(bus.name) - 1] = 0;
+            if (ok && (bus.channelCount < 0 || bus.channelCount > 64))
+                return Error("host.layout", "VST3 audio bus exceeds 64 channels");
+            channels->push_back(ok ? static_cast<std::uint32_t>(std::max(bus.channelCount, 0)) : 0);
+            if (dir == vst::kOutput)
+                s.outBusNames.push_back(ok ? unicode::toUtf8(bus.name) : std::string());
+            if (ok && dir == vst::kInput && b > 0 && bus.busType == vst::kAux && s.keyBus < 0 &&
+                bus.channelCount > 0)
+                s.keyBus = b;
+        }
+    }
+    self->readPorts();
+    self->ports_.acceptsNotes = s.component->getBusCount(vst::kEvent, vst::kInput) > 0;
+    self->ports_.outputsNotes = s.component->getBusCount(vst::kEvent, vst::kOutput) > 0;
+    s.readParameters();
+    s.inputChanges.prepare(std::max<std::size_t>(1, s.parameters.size()));
+    s.outputChanges.prepare(std::max<std::size_t>(1, s.parameters.size()));
+    return self;
+}
+
+void Vst3Backend::readPorts() {
+    const auto& s = *state_;
+    ports_.in = s.inBusChannels.empty() ? 0 : s.inBusChannels[0];
+    ports_.out = s.outBusChannels.empty() ? 0 : s.outBusChannels[0];
+    ports_.key = s.keyBus < 0 ? 0 : s.inBusChannels[static_cast<std::size_t>(s.keyBus)];
+    ports_.aux.clear();
+    for (std::size_t b = 1; b < s.outBusChannels.size(); ++b)
+        ports_.aux.push_back({s.outBusNames[b], s.outBusChannels[b]});
+}
+
+Status Vst3Backend::activate(const Activation& how) {
+    const std::uint32_t maxFrames = how.maxFrames;
+    if (maxFrames > static_cast<std::uint32_t>(std::numeric_limits<Steinberg::int32>::max()))
+        return Error("host.activate", "maximum block size exceeds the VST3 limit");
+    auto& s = *state_;
+    // One arrangement per bus: the main buses stereo or mono, auxiliary buses
+    // as the plugin has them (a partial list is refused, and the plugin then
+    // outputs silence). Main and auxiliary outputs are activated below;
+    // the key input is activated only while connected.
+    auto arrangements = [&](vst::BusDirection dir, const std::vector<std::uint32_t>& channels,
+                            std::uint32_t main) {
+        std::vector<vst::SpeakerArrangement> out;
+        for (std::size_t b = 0; b < channels.size(); ++b) {
+            vst::SpeakerArrangement a =
+                channels[b] >= 2 ? vst::SpeakerArr::kStereo : vst::SpeakerArr::kMono;
+            if (b == 0)
+                a = main == 2 ? vst::SpeakerArr::kStereo : vst::SpeakerArr::kMono;
+            else
+                s.processor->getBusArrangement(dir, static_cast<Steinberg::int32>(b), a);
+            out.push_back(a);
+        }
+        return out;
+    };
+    auto ins = arrangements(vst::kInput, s.inBusChannels, ports_.in);
+    auto outs = arrangements(vst::kOutput, s.outBusChannels, ports_.out);
+    s.processor->setBusArrangements(ins.data(), static_cast<Steinberg::int32>(ins.size()),
+                                    outs.data(), static_cast<Steinberg::int32>(outs.size()));
+    // What the plugin settled on (it may adapt a refused layout).
+    for (auto [dir, channels] :
+         {std::pair{vst::kInput, &s.inBusChannels}, std::pair{vst::kOutput, &s.outBusChannels}})
+        for (std::size_t b = 0; b < channels->size(); ++b) {
+            vst::SpeakerArrangement a = 0;
+            if (s.processor->getBusArrangement(dir, static_cast<Steinberg::int32>(b), a) ==
+                kResultOk)
+                (*channels)[b] = static_cast<std::uint32_t>(vst::SpeakerArr::getChannelCount(a));
+        }
+    for (const auto* channels : {&s.inBusChannels, &s.outBusChannels})
+        if (std::any_of(channels->begin(), channels->end(), [](auto n) { return n > 64; }))
+            return Error("host.layout", "negotiated VST3 audio bus exceeds 64 channels");
+    if (ports_.in) s.component->activateBus(vst::kAudio, vst::kInput, 0, true);
+    if (ports_.out) s.component->activateBus(vst::kAudio, vst::kOutput, 0, true);
+    // Every auxiliary output bus: a multi-out instrument's outputs reach the
+    // track (ADR-0021).
+    for (std::size_t b = 1; b < s.outBusChannels.size(); ++b)
+        if (s.outBusChannels[b])
+            s.component->activateBus(vst::kAudio, vst::kOutput, static_cast<Steinberg::int32>(b),
+                                     true);
+    // The main buses are reported (and declared to the plug-in) as the plug-in
+    // settled on them, not as they were offered: a plug-in that adapted the
+    // layout is served its own width, and the engine's stereo check refuses a
+    // plan whose main bus is not what the host's buffers provide, instead of
+    // handing it a layout it did not ask for.
+    readPorts();
+    s.mainIn.assign(std::max<std::uint32_t>(ports_.in, 1), nullptr);
+    s.mainOut.assign(std::max<std::uint32_t>(ports_.out, 1), nullptr);
+    s.padIn.assign(maxFrames, 0.0f);
+    s.padOut.assign(maxFrames, 0.0f);
+    s.inBuses.assign(s.inBusChannels.size(), {});
+    s.outBuses.assign(s.outBusChannels.size(), {});
+    s.auxStorage.clear();
+    s.auxPointers.clear();
+    std::size_t auxChannels = 0, auxOutChannels = 0;
+    for (std::size_t b = 1; b < s.inBusChannels.size(); ++b) auxChannels += s.inBusChannels[b];
+    for (std::size_t b = 1; b < s.outBusChannels.size(); ++b) auxOutChannels += s.outBusChannels[b];
+    s.auxPointers.reserve(auxChannels);
+    s.outAuxPointers.assign(auxOutChannels, nullptr);
+    s.outAuxScratch.clear();
+    for (std::size_t b = 1; b < s.inBusChannels.size(); ++b) {
+        s.inBuses[b].numChannels = static_cast<Steinberg::int32>(s.inBusChannels[b]);
+        s.inBuses[b].channelBuffers32 = s.auxPointers.data() + s.auxPointers.size();
+        for (std::uint32_t c = 0; c < s.inBusChannels[b]; ++c) {
+            s.auxStorage.emplace_back(maxFrames, 0.0f);
+            s.auxPointers.push_back(s.auxStorage.back().data());
+        }
+    }
+    for (std::size_t b = 1; b < s.outBusChannels.size(); ++b) {
+        s.outBuses[b].numChannels = static_cast<Steinberg::int32>(s.outBusChannels[b]);
+        s.outBuses[b].channelBuffers32 = s.outAuxPointers.data() + s.outAuxScratch.size();
+        for (std::uint32_t c = 0; c < s.outBusChannels[b]; ++c) {
+            s.auxStorage.emplace_back(maxFrames, 0.0f);
+            s.outAuxScratch.push_back(s.auxStorage.back().data());
+        }
+    }
+    s.silentIn.assign(s.inBuses.size(), nullptr);
+    for (std::size_t b = 1; b < s.inBuses.size(); ++b)
+        s.silentIn[b] = s.inBuses[b].channelBuffers32;
+    // The key bus only while a route feeds it: some plug-ins take an active
+    // auxiliary bus as "key from it" and would otherwise key from silence.
+    s.keyActive = how.keyActive && s.keyBus >= 0;
+    if (s.keyBus >= 0) s.component->activateBus(vst::kAudio, vst::kInput, s.keyBus, s.keyActive);
+    s.keyPointers.assign(s.keyBus >= 0 ? s.inBusChannels[static_cast<std::size_t>(s.keyBus)] : 0,
+                         nullptr);
+    if (ports_.acceptsNotes) s.component->activateBus(vst::kEvent, vst::kInput, 0, true);
+    if (ports_.outputsNotes) s.component->activateBus(vst::kEvent, vst::kOutput, 0, true);
+    vst::ProcessSetup setup{vst::kRealtime, vst::kSample32,
+                            static_cast<Steinberg::int32>(maxFrames), how.sampleRate};
+    if (s.processor->setupProcessing(setup) != kResultOk ||
+        s.component->setActive(true) != kResultOk)
+        return Error("host.activate", "VST3 component refused processing setup");
+    s.active = true;
+    s.rate = how.sampleRate;
+    // A latency the plug-in reports while being activated is already current:
+    // a notification, not a request to activate it again.
+    if (s.handler->restart.fetch_and(~vst::kLatencyChanged) & vst::kLatencyChanged)
+        s.latencyChanged = true;
+    return okStatus();
+}
+void Vst3Backend::deactivate() {
+    state_->component->setActive(false);
+    state_->active = false;
+    state_->handler->open.clear();
+    state_->endGestures();
+    state_->releaseAll = true;  // as reset(): no note outlives the activation it began in
+}
+std::uint32_t Vst3Backend::latency() const { return state_->processor->getLatencySamples(); }
+std::uint32_t Vst3Backend::tail() const {
+    const auto samples = state_->processor->getTailSamples();
+    return samples == vst::kInfiniteTail ? UINT32_MAX : samples;
+}
+std::vector<ParamInfo> Vst3Backend::params() { return state_->parameters; }
+
+Result<double> Vst3Backend::paramValue(std::uint32_t id) {
+    if (!state_->controller) return Error("host.param", "VST3 has no controller");
+    for (const auto& p : state_->parameters)
+        if (p.id == id)
+            return state_->controller->normalizedParamToPlain(
+                id, state_->controller->getParamNormalized(id));
+    return Error("host.param", "no parameter with id " + std::to_string(id));
+}
+Result<std::string> Vst3Backend::paramText(std::uint32_t id, double plain) {
+    if (!state_->controller) return Error("host.param", "VST3 has no controller");
+    vst::String128 text{};
+    const double normalized = state_->controller->plainParamToNormalized(id, plain);
+    if (state_->controller->getParamStringByValue(id, normalized, text) != kResultOk)
+        return Error("host.param", "VST3 has no text for parameter " + std::to_string(id));
+    text[std::size(text) - 1] = 0;
+    return unicode::toUtf8(text);
+}
+Result<double> Vst3Backend::paramFromText(std::uint32_t id, std::string_view text) {
+    if (!state_->controller) return Error("host.param_text", "VST3 has no controller");
+    vst::String128 utf16{};
+    if (!unicode::toUtf16(text, utf16)) return Error("host.param_text", "invalid parameter text");
+    vst::ParamValue normalized = 0;
+    if (state_->controller->getParamValueByString(id, utf16, normalized) != kResultOk)
+        return Error("host.param_text", "VST3 could not read parameter text");
+    return state_->controller->normalizedParamToPlain(id, normalized);
+}
+Result<double> Vst3Backend::normalizedParam(std::uint32_t id, double plain) {
+    if (!state_->controller) return Error("host.param", "VST3 has no controller");
+    return state_->controller->plainParamToNormalized(id, plain);
+}
+Result<double> Vst3Backend::plainParam(std::uint32_t id, double normalized) {
+    if (!state_->controller) return Error("host.param", "VST3 has no controller");
+    return state_->controller->normalizedParamToPlain(id, normalized);
+}
+Status Vst3Backend::setParam(std::uint32_t id, double plain) {
+    auto& s = *state_;
+    const auto found = std::find_if(s.parameters.begin(), s.parameters.end(),
+                                    [&](const ParamInfo& p) { return p.id == id; });
+    if (found == s.parameters.end())
+        return Error("host.param", "no parameter with id " + std::to_string(id));
+    if (!std::isfinite(plain) || plain < found->min || plain > found->max)
+        return Error("host.param", "parameter value is outside its range");
+    // The conversion is a controller call: main thread, here, not in process().
+    const double normalized = s.controller->plainParamToNormalized(id, plain);
+    if (!s.changes.push(id, normalized))
+        return Error("host.param_queue", "too many queued parameter changes");
+    s.controller->setParamNormalized(id, normalized);
+    return okStatus();
+}
+
+// The answer of a state method. kNotImplemented is what the SDK's Component and
+// EditController say when a plug-in overrides none of them: nothing to keep or restore.
+static bool stateAccepted(Steinberg::tresult result) {
+    return result == kResultOk || result == Steinberg::kNotImplemented;
+}
+
+Result<std::vector<std::uint8_t>> Vst3Backend::saveState() {
+    auto& s = *state_;
+    if (!s.active && !s.changes.pending().empty()) {
+        s.inputChanges.clear();
+        for (const auto& edit : s.changes.pending()) {
+            if (edit.kind == PendingEdits::Begin || edit.kind == PendingEdits::End) continue;
+            Steinberg::int32 queueIndex = 0, pointIndex = 0;
+            auto* queue = s.inputChanges.addParameterData(edit.id, queueIndex);
+            if (!queue || queue->addPoint(0, edit.value, pointIndex) != kResultOk)
+                return Error("host.state", "too many pending VST3 parameters to flush");
+        }
+        vst::ProcessData data{};
+        data.processMode = vst::kRealtime;
+        data.symbolicSampleSize = vst::kSample32;
+        data.inputParameterChanges = &s.inputChanges;
+        if (s.processor->process(data) != kResultOk)
+            return Error("host.state", "VST3 idle parameter flush failed");
+        s.changes.barrier();
+        s.handler->open.clear();
+        s.endGestures();
+    }
+    // A half with no state of its own answers kNotImplemented: its part is empty.
+    Steinberg::ResizableMemoryIBStream component, controller;
+    if (!stateAccepted(state_->component->getState(&component)))
+        return Error("host.state", "VST3 component could not save state");
+    if (state_->separateController && !stateAccepted(state_->controller->getState(&controller)))
+        return Error("host.state", "VST3 controller could not save state");
+    return encodeState(component.take(), controller.take());
+}
+Status Vst3Backend::loadState(std::span<const std::uint8_t> bytes) {
+    // Framing first; then the component, the controller's copy of it and the
+    // controller's own state. A rejection at any step restores the state the
+    // plug-in had before, so a failed load leaves it as it was.
+    auto check = [](std::span<const std::uint8_t> b) -> Status {
+        if (b.size() < 16 || read32(b, 0) != 0x33545356 || read32(b, 4) != 1)
+            return Error("host.state", "invalid VST3 state header");
+        const auto c = read32(b, 8), e = read32(b, 12);
+        if (std::uint64_t(c) + e != b.size() - 16)
+            return Error("host.state", "invalid VST3 state lengths");
+        if (c > static_cast<std::uint32_t>(std::numeric_limits<Steinberg::int32>::max()) ||
+            e > static_cast<std::uint32_t>(std::numeric_limits<Steinberg::int32>::max()))
+            return Error("host.state", "VST3 state is too large");
+        return okStatus();
+    };
+    auto apply = [&](std::span<const std::uint8_t> b) -> Status {
+        const auto c = read32(b, 8), e = read32(b, 12);
+        Steinberg::ResizableMemoryIBStream component, controller;
+        component.write(const_cast<std::uint8_t*>(b.data() + 16), static_cast<Steinberg::int32>(c),
+                        nullptr);
+        component.rewind();
+        if (!stateAccepted(state_->component->setState(&component)))
+            return Error("host.state", "VST3 component rejected state");
+        if (state_->separateController) {
+            component.rewind();
+            if (!stateAccepted(state_->controller->setComponentState(&component)))
+                return Error("host.state", "VST3 controller rejected component state");
+            if (e) {
+                controller.write(const_cast<std::uint8_t*>(b.data() + 16 + c),
+                                 static_cast<Steinberg::int32>(e), nullptr);
+                controller.rewind();
+                if (!stateAccepted(state_->controller->setState(&controller)))
+                    return Error("host.state", "VST3 controller rejected state");
+            }
+        }
+        return okStatus();
+    };
+    SUPPLE_TRY(check(bytes));
+    auto previous = saveState();
+    state_->changes.barrier();
+    state_->handler->open.clear();
+    state_->endGestures();
+    auto status = apply(bytes);
+    if (status) return status;
+    Error error = status.error();
+    if (!previous || !check(*previous) || !apply(*previous))
+        error.message += "; restoring the previous state also failed";
+    error.hint = "check that the state was saved by this plug-in and version";
+    return error;
+}
+
+bool Vst3Backend::service() {
+    const auto flags = state_->handler->restart.exchange(0);
+    if (flags & vst::kLatencyChanged) {
+        state_->latencyChanged = true;
+        restart_ = true;  // "the host has to deactivate and reactivate"
+    }
+    // A preset picked in the plug-in's own editor: its state is captured whole.
+    if (flags & vst::kParamValuesChanged) {
+        state_->handler->edited = true;
+        state_->rescanFlags |= CLAP_PARAM_RESCAN_VALUES;
+    }
+    if (flags & vst::kParamTitlesChanged) {
+        state_->readParameters();
+        state_->rescanFlags |= CLAP_PARAM_RESCAN_INFO | CLAP_PARAM_RESCAN_TEXT;
+    }
+    if (flags & (vst::kReloadComponent | vst::kIoChanged))
+        log_.add(
+            "warning: the plug-in changed its buses or asked to be reloaded; it keeps the layout "
+            "it had until it is made again");
+    bool did = flags != 0;
+    const auto now = std::chrono::steady_clock::now();
+    // Copy first: a timer callback may (un)register timers.
+    const auto timers = state_->frame->timers;
+    for (const auto& t : timers)
+        if (now >= t.next) {
+            auto& liveTimers = state_->frame->timers;
+            const auto live =
+                std::find_if(liveTimers.begin(), liveTimers.end(),
+                             [&](const auto& timer) { return timer.handler == t.handler; });
+            if (live == liveTimers.end()) continue;
+            live->next = now + std::chrono::milliseconds(live->periodMs);
+            t.handler->onTimer();
+            did = true;
+        }
+    return did;
+}
+
+bool Vst3Backend::hasEditor() {
+    auto& s = *state_;
+    if (!s.hasEditor) {
+        s.hasEditor = false;
+        if (s.controller)
+            if (IPtr<Steinberg::IPlugView> v =
+                    Steinberg::owned(s.controller->createView(vst::ViewType::kEditor)))
+                s.hasEditor = v->isPlatformTypeSupported(editorVst3Api()) == kResultTrue;
+    }
+    return *s.hasEditor;
+}
+
+Result<Instance::EditorSize> Vst3Backend::openEditor(NativeWindow parent, double scale,
+                                                     std::optional<EditorFrame>) {
+    auto& s = *state_;
+    s.view = Steinberg::owned(s.controller->createView(vst::ViewType::kEditor));
+    if (!s.view) return Error("host.editor", "the plug-in could not create its editor");
+    s.frame->resize = false;
+    s.view->setFrame(s.frame);
+#if defined(__APPLE__)
+    (void)scale;  // NSView uses points; the view observes its backing scale.
+#else
+    if (FUnknownPtr<Steinberg::IPlugViewContentScaleSupport> scaling(s.view); scaling)
+        scaling->setContentScaleFactor(static_cast<float>(scale));
+#endif
+    // The view's size is asked before it is attached, as VST3 hosts do: some
+    // views (clap-wrapper's) size a resizable editor in attached() from the
+    // last size reported, and would otherwise open at their minimum.
+    Steinberg::ViewRect r;
+    (void)s.view->getSize(&r);
+    if (s.view->attached(reinterpret_cast<void*>(parent.handle), editorVst3Api()) != kResultOk) {
+        s.view->setFrame(nullptr);
+        s.view = nullptr;
+        return Error("host.editor", "the plug-in refused the parent window");
+    }
+    Instance::EditorSize size;
+    if (s.view->getSize(&r) == kResultOk) {
+        size.width = static_cast<std::uint32_t>(std::max(0, r.getWidth()));
+        size.height = static_cast<std::uint32_t>(std::max(0, r.getHeight()));
+    }
+    size.resizable = s.view->canResize() == kResultTrue;
+    return size;
+}
+
+Result<Instance::EditorSize> Vst3Backend::resizeEditor(std::uint32_t width, std::uint32_t height) {
+    auto& s = *state_;
+    Steinberg::ViewRect r(0, 0, static_cast<Steinberg::int32>(width),
+                          static_cast<Steinberg::int32>(height));
+    Instance::EditorSize size{width, height, s.view->canResize() == kResultTrue};
+    if (size.resizable) {
+        (void)s.view->checkSizeConstraint(&r);
+        (void)s.view->onSize(&r);
+    }
+    if (s.view->getSize(&r) == kResultOk) {
+        size.width = static_cast<std::uint32_t>(std::max(0, r.getWidth()));
+        size.height = static_cast<std::uint32_t>(std::max(0, r.getHeight()));
+    }
+    return size;
+}
+
+Result<Instance::EditorSize> Vst3Backend::setEditorScale(double scale, double from) {
+    auto& s = *state_;
+    const auto read = [&](Steinberg::ViewRect& r, Instance::EditorSize& size) {
+        if (s.view->getSize(&r) != kResultOk) return;
+        size.width = static_cast<std::uint32_t>(std::max(0, r.getWidth()));
+        size.height = static_cast<std::uint32_t>(std::max(0, r.getHeight()));
+    };
+    Steinberg::ViewRect r;
+    Instance::EditorSize before;
+    before.resizable = s.view->canResize() == kResultTrue;
+    read(r, before);
+    Instance::EditorSize size = before;
+    if (!editorTakesScale(nativeWindowKind())) return size;
+    if (FUnknownPtr<Steinberg::IPlugViewContentScaleSupport> scaling(s.view); scaling)
+        scaling->setContentScaleFactor(static_cast<float>(scale));
+    read(r, size);
+    // A view that rescaled itself has answered; otherwise a resizable editor
+    // keeps the logical size it had.
+    if (before.resizable && size.width == before.width && size.height == before.height) {
+        rescaleEditorSize(size.width, size.height, from, scale);
+        r = Steinberg::ViewRect(0, 0, static_cast<Steinberg::int32>(size.width),
+                                static_cast<Steinberg::int32>(size.height));
+        (void)s.view->checkSizeConstraint(&r);
+        (void)s.view->onSize(&r);
+        read(r, size);
+    }
+    return size;
+}
+
+std::optional<EditorFrame> Vst3Backend::closeEditor() {
+    auto& s = *state_;
+    // An editor closed mid-drag sends no endEdit (review round 81c E6): its
+    // grabs end here, so the drag is recorded now, not when something else
+    // ends it. Each grab's end is queued behind the editor's moves (round
+    // 92b); one the full queue refuses asks for the ends in queue order
+    // instead (edit(), endGestures()).
+    if (!s.handler->open.empty()) {
+        for (const auto id : s.handler->open) (void)s.handler->edit(id, 0, PendingEdits::End);
+        s.handler->open.clear();
+        s.handler->editorEdit();
+    }
+    if (s.view) {
+        s.view->removed();
+        s.view->setFrame(nullptr);
+        s.view = nullptr;
+    }
+    return {};
+}
+
+Instance::EditorRequests Vst3Backend::takeEditorRequests() {
+    Instance::EditorRequests r;
+    if (state_->frame->resize.exchange(false)) {
+        r.resize = true;
+        const auto size = state_->frame->size.load(std::memory_order_acquire);
+        r.width = static_cast<std::uint32_t>(size >> 32);
+        r.height = static_cast<std::uint32_t>(size);
+    }
+    return r;
+}
+
+std::vector<std::pair<int, std::uint32_t>> Vst3Backend::watchedFds() const {
+    std::vector<std::pair<int, std::uint32_t>> out;
+    for (const auto& [h, fd] : state_->frame->handlers) out.emplace_back(fd, CLAP_POSIX_FD_READ);
+    return out;
+}
+
+void Vst3Backend::onFd(int fd, std::uint32_t) {
+    const auto handlers = state_->frame->handlers;  // a callback may unregister
+    for (const auto& [h, f] : handlers)
+        if (f == fd && std::find(state_->frame->handlers.begin(), state_->frame->handlers.end(),
+                                 std::pair{h, f}) != state_->frame->handlers.end())
+            h->onFDIsSet(fd);
+}
+
+int Vst3Backend::nextTimerMs() const {
+    const auto& timers = state_->frame->timers;
+    if (timers.empty()) return -1;
+    auto next = timers.front().next;
+    for (const auto& t : timers) next = std::min(next, t.next);
+    return timerTimeout(next, std::chrono::steady_clock::now());
+}
+
+Instance::Notifications Vst3Backend::takeNotifications() {
+    Instance::Notifications n;
+    n.latencyChanged = state_->latencyChanged.exchange(false);
+    n.droppedEvents = state_->dropped.exchange(0);
+    n.stateDirty = state_->handler->edited.exchange(false);
+    n.paramsRescanFlags = std::exchange(state_->rescanFlags, 0);
+    n.paramsRescan = n.paramsRescanFlags != 0;
+    return n;
+}
+
+}  // namespace supple::host

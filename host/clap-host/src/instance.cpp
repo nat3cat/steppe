@@ -10,16 +10,16 @@
 #include <utility>
 
 #include "backend.h"
-#include "bridge_client.h"
 #include "clap_backend.h"
 #include "clap_library.h"
 #include "editor_platform.h"
 #include "midi_output.h"
 #include "plugin_log.h"
+#include "remote_instance.h"
 #include "signals.h"
 #include "supple/diagctx/inventory.h"
 #include "supple/diagctx/scope.h"
-#include "vst3_host.h"
+#include "vst3_backend.h"
 
 namespace supple::host {
 

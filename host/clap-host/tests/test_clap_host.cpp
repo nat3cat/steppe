@@ -31,10 +31,11 @@
 #include <sstream>
 #include <thread>
 #include <vector>
-#include "../src/bridge_client.h"
 #include "../src/bridge_notifications.h"
 #include "../src/bridge_protocol.h"
+#include "../src/bridge_timing.h"
 #include "../src/main_thread_wake.h"
+#include "../src/remote_instance.h"
 #include "supple/diagctx/scope.h"
 #include "supple/diagctx/table.h"
 

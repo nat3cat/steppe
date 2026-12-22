@@ -11,7 +11,7 @@
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #include <unistd.h>
-#include "../src/bridge_client.h"
+#include "../src/remote_instance.h"
 #endif
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN

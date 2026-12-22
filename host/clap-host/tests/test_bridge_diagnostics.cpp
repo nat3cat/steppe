@@ -19,7 +19,7 @@
 #include <string_view>
 #include <thread>
 #include <vector>
-#include "../src/bridge_client.h"
+#include "../src/remote_instance.h"
 #include "../src/bridge_diagnostics.h"
 #include "supple/diagctx/inventory.h"
 #include "supple/diagctx/scope.h"

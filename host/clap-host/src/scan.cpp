@@ -2,13 +2,13 @@
 // Copyright (c) 2026 Supple Audio
 #include "scan.h"
 
-#include "bridge_client.h"
+#include "bridge_process.h"
 #include "clap_library.h"
 #include "supple/base/files.h"
 #include "supple/json/json.h"
 #include "supple/product.h"
 #include "supple/script_export.hpp"
-#include "vst3_host.h"
+#include "vst3_module.h"
 
 #include "platform.h"
 #include "supple/base/paths.h"

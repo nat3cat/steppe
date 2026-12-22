@@ -35,7 +35,7 @@
 #include <string>
 #include <thread>
 #include <vector>
-#include "../src/bridge_client.h"
+#include "../src/remote_instance.h"
 #include "../src/bridge_protocol.h"
 #include "lifecycle_gate.h"
 #include "process_pause.h"

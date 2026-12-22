@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // Internal: what an Instance needs from the thing that runs its plug-in. Three implement it:
 // a CLAP in this process (clap_backend.h), a VST3 in this process (vst3_backend.h) and a
-// plug-in in a bridge process (bridge_client.h).
+// plug-in in a bridge process (remote_instance.h).
 //
 // The rules that hold for every plug-in are the Instance's, and it keeps them before it calls:
 // the calling thread, active and processing and their order, quarantine after a fault, whether
