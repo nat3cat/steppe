@@ -24,6 +24,10 @@ using Post = std::function<void(std::function<void()>)>;
 // location only when both fields are integers in [0, INT_MAX].
 json::Value errorJson(const Error& error);
 Error errorFromJson(const json::Value& value);
+// The two JSON-RPC replies; `data` goes out as errorJson.
+json::Value reply(const json::Value& id, json::Value result);
+json::Value errorReply(const json::Value& id, int code, std::string message,
+                       const std::optional<Error>& data = {});
 std::filesystem::path socketPath(std::string_view instance);
 
 enum class Delivery { Unsent, Sent };

@@ -6,39 +6,17 @@
 #include <supple/mcp/server.h>
 #include <supple/product.h>
 #include <supple/rpc/model_loop.h>
-#include "native_writer.h"
-#include "wire_size.h"
-#if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <io.h>
-#include <windows.h>
-#include <condition_variable>
-#include <mutex>
-#include <thread>
-#else
-#include <fcntl.h>
-#include <unistd.h>
-#endif
 #include <algorithm>
-#include <atomic>
-#include <cerrno>
-#include <cstring>
 #include <string>
 #include <string_view>
+#include "native_writer.h"
+#include "wire_size.h"
 
 namespace supple::mcp {
 namespace {
-json::Value typeSchema(std::string_view type) {
-    return json::Value::object({{"type", std::string(type)}});
-}
 json::Value objectSchema(std::initializer_list<std::pair<std::string, json::Value>> properties,
                          std::initializer_list<std::string> required = {}) {
-    auto value = typeSchema("object");
+    auto value = schema::typeExport("object");
     value["properties"] = json::Value::object();
     for (const auto& [name, schema] : properties) value["properties"][name] = schema;
     value["required"] = json::Value::array();
@@ -46,22 +24,12 @@ json::Value objectSchema(std::initializer_list<std::pair<std::string, json::Valu
     value["additionalProperties"] = false;
     return value;
 }
-json::Value response(const json::Value& id, json::Value value) {
-    return json::Value::object({{"jsonrpc", "2.0"}, {"id", id}, {"result", std::move(value)}});
-}
-json::Value error(const json::Value& id, int code, std::string message) {
-    auto out =
-        json::Value::object({{"jsonrpc", "2.0"}, {"id", id}, {"error", json::Value::object()}});
-    out["error"]["code"] = code;
-    out["error"]["message"] = std::move(message);
-    return out;
-}
 std::string stringField(const json::Value& value, std::string_view key) {
     auto* part = value.isObject() ? value.find(key) : nullptr;
     return part && part->isString() ? part->asString() : std::string{};
 }
 json::Value genericInput(std::string_view name) {
-    const auto string = typeSchema("string"), object = typeSchema("object");
+    const auto string = schema::typeExport("string"), object = schema::typeExport("object");
     if (name == "exec")
         return objectSchema({{"command", string}, {"args", object}, {"batch", object}});
     if (name == "query") return objectSchema({{"command", string}, {"args", object}}, {"command"});
@@ -97,7 +65,7 @@ Status validateGenericInput(std::string_view name, const json::Value& args) {
     return {};
 }
 json::Value tool(std::string name, std::string title, std::string description, json::Value input,
-                 json::Value output = typeSchema("object")) {
+                 json::Value output = schema::typeExport("object")) {
     auto value = json::Value::object({{"name", std::move(name)},
                                       {"title", std::move(title)},
                                       {"description", std::move(description)},
@@ -386,486 +354,144 @@ Result<json::Value> Server::callTool(std::string_view name, const json::Value& a
     if (it == commands_.end()) return Error("mcp.tool", "unknown tool", "/name", "use tools/list");
     return invoke_(it->second, args, origin_);
 }
-std::optional<json::Value> Server::handle(json::Value request) {
-    if (!request.isObject()) return error(nullptr, -32600, "Invalid Request");
-    auto* id = request.find("id");
-    auto* version = request.find("jsonrpc");
-    auto* method = request.find("method");
-    auto* params = request.find("params");
+std::string Server::instructions() const {
+    std::string text =
+        std::string(product::kName) +
+        (queryTool_
+             ? " DAW for recording, MIDI, Lua Music Code, modular racks, C++ DSP and mixing. "
+               "session_describe shows tracks and sound sources. "
+             : " plugin sandbox for testing instruments and effects, rendering and comparing "
+               "sounds. ");
+    text +=
+        "Dedicated tools use underscores. Registry names use dots. "
+        "describe {} lists groups, describe {group} lists commands and describe "
+        "{command} gives full usage, schemas and examples. ";
+    if (queryTool_) text += "Use query for read-only commands. ";
+    return text +
+           "Use exec with command and args, or batch for atomic edits. "
+           "Successful command results may include warnings: command warnings followed by "
+           "bus diagnostics {code: string, message: string, path: string}, with reason: string "
+           "(a fixed word for the cause) where the code names its causes. Paths are retained "
+           "as emitted. Non-object results with bus warnings become {result: value, warnings: "
+           "[...]}. Batch warnings stay on each step's result.";
+}
+namespace {
+// The reply to a request that is not JSON-RPC 2.0, or none when it is.
+std::optional<json::Value> refusedEnvelope(const json::Value& request) {
+    if (!request.isObject()) return rpc::errorReply(nullptr, -32600, "Invalid Request");
+    const auto* id = request.find("id");
+    const auto* version = request.find("jsonrpc");
+    const auto* method = request.find("method");
+    const auto* params = request.find("params");
     const bool validId = id && (id->isString() || id->isInt() || id->isNull());
-    if (validId && !rpc::requestIdFits(*id)) {
-        auto reply = error(nullptr, -32600, "Request ID exceeds 1024 serialized bytes");
-        reply["error"]["data"] =
-            rpc::errorJson(Error("rpc.id_size", "request ID exceeds 1024 serialized bytes", "/id",
-                                 "use a shorter request ID"));
-        return reply;
-    }
+    if (validId && !rpc::requestIdFits(*id))
+        return rpc::errorReply(nullptr, -32600, "Request ID exceeds 1024 serialized bytes",
+                               Error("rpc.id_size", "request ID exceeds 1024 serialized bytes",
+                                     "/id", "use a shorter request ID"));
     if (!version || !version->isString() || version->asString() != "2.0" || !method ||
         !method->isString() || (id && !validId) ||
         (params && !(params->isObject() || params->isArray())))
-        return error(validId ? *id : json::Value(nullptr), -32600, "Invalid Request");
-    if (!id) return std::nullopt;
-    if (params && !params->isObject()) return error(*id, -32602, "Invalid params");
-    auto args = params ? std::move(request["params"]) : json::Value::object();
-    auto name = method->asString();
-    if (name == "initialize") {
-        auto* requested = args.find("protocolVersion");
-        if (!requested || !requested->isString())
-            return error(*id, -32602, "Missing protocolVersion");
-        auto* clientInfo = args.find("clientInfo");
-        auto* meta = args.find("_meta");
-        auto stringMember = [](const json::Value* object, std::string_view key) {
-            const auto* member = object ? object->find(key) : nullptr;
-            return !member || member->isString();
-        };
-        if (clientInfo && (!clientInfo->isObject() || !stringMember(clientInfo, "name") ||
-                           !stringMember(clientInfo, "version")))
-            return error(*id, -32602, "clientInfo must be an object with string name/version");
-        if (meta && (!meta->isObject() || !stringMember(meta, "agent")))
-            return error(*id, -32602, "_meta must be an object with a string agent");
-        origin_.client = clientInfo ? stringField(*clientInfo, "name") : std::string{};
-        origin_.agent = meta ? stringField(*meta, "agent") : std::string{};
-        auto versionName = requested->asString();
-        if (versionName != "2025-06-18" && versionName != "2025-11-25") versionName = "2025-11-25";
-        if (proxyClient_) {
-            auto ready = prepareProxy();
-            if (!ready) return error(*id, -32000, ready.error().toString());
-            auto hello = json::Value::object(
-                {{"client", origin_.client.empty() ? "mcp-client" : origin_.client},
-                 {"agent", origin_.agent},
-                 {"protocol", 1},
-                 {"mcp", true}});
-            auto greeted = proxyClient_->call("rpc.hello", hello);
-            if (!greeted) return error(*id, -32000, greeted.error().toString());
-        }
-        initialized_ = true;
-        auto result = json::Value::object(
-            {{"protocolVersion", versionName}, {"capabilities", json::Value::object()}});
-        result["capabilities"]["tools"] = json::Value::object();
-        if (proxyClient_) result["capabilities"]["tools"]["listChanged"] = true;
-        result["serverInfo"] = json::Value::object();
-        result["serverInfo"]["name"] = std::string(product::kSlug);
-        result["serverInfo"]["version"] = std::string(product::kVersion);
-        std::string instructions =
-            std::string(product::kName) +
-            (queryTool_
-                 ? " DAW for recording, MIDI, Lua Music Code, modular racks, C++ DSP and mixing. "
-                   "session_describe shows tracks and sound sources. "
-                 : " plugin sandbox for testing instruments and effects, rendering and comparing "
-                   "sounds. ");
-        instructions +=
-            "Dedicated tools use underscores. Registry names use dots. "
-            "describe {} lists groups, describe {group} lists commands and describe "
-            "{command} gives full usage, schemas and examples. ";
-        if (queryTool_) instructions += "Use query for read-only commands. ";
-        result["instructions"] =
-            instructions +
-            "Use exec with command and args, or batch for atomic edits. "
-            "Successful command results may include warnings: command warnings followed by "
-            "bus diagnostics {code: string, message: string, path: string}, with reason: string "
-            "(a fixed word for the cause) where the code names its causes. Paths are retained "
-            "as emitted. Non-object results with bus warnings become {result: value, warnings: "
-            "[...]}. Batch warnings stay on each step's result.";
-        return response(*id, std::move(result));
-    }
-    if (!initialized_) return error(*id, -32000, "Initialize first");
-    if (name == "ping") return response(*id, json::Value::object());
-    if (name == "tools/list") {
-        auto ready = prepareProxy();
-        if (!ready) return error(*id, -32000, ready.error().toString());
-        auto result = json::Value::object({{"tools", tools()}});
-        return response(*id, std::move(result));
-    }
-    if (name == "tools/call") {
-        auto toolName = stringField(args, "name");
-        auto* arguments = args.find("arguments");
-        if (toolName.empty() || (arguments && !arguments->isObject()))
-            return error(*id, -32602, "tools/call needs name and object arguments");
-        auto result = call(toolName, arguments ? *arguments : json::Value::object());
-        if (!result && result.error().code == "mcp.tool") return error(*id, -32601, "Unknown tool");
-        if (result && !detail::resultFits(*result)) result = detail::responseTooLarge();
-        auto output = json::Value::object({{"content", json::Value::array()}});
-        json::Value text = json::Value::object();
-        text["type"] = "text";
-        json::Value audio = json::Value::array();
-        if (result) {
-            // Audio content (ADR-0105) from the files the result names; the
-            // text and structured copies carry the descriptors, not the audio.
-            if (result->isObject() &&
-                inlineAudioCommand(commandOf(toolName, arguments ? *arguments : json::Value())))
-                audio = audioBlocks(*result);
-            // MCP structured content is an object; other results go as text only.
-            text["text"] = json::writeCompact(*result);
-            if (result->isObject()) output["structuredContent"] = std::move(*result);
-        } else {
-            output["isError"] = true;
-            auto diagnostic = rpc::errorJson(result.error());
-            detail::WireSize size;
-            const bool fits =
-                size.value(diagnostic) && size.plain < (detail::NativeWriter::kCapacity - 4096) / 2;
-            if (!fits) result = detail::responseTooLarge();
-            output["structuredContent"] =
-                fits ? std::move(diagnostic) : rpc::errorJson(result.error());
-            text["text"] = result.error().toString();
-        }
-        output["content"].push_back(std::move(text));
-        for (auto& block : audio.asArray()) output["content"].push_back(std::move(block));
-        return response(*id, std::move(output));
-    }
-    return error(*id, -32601, "Method not found");
+        return rpc::errorReply(validId ? *id : json::Value(nullptr), -32600, "Invalid Request");
+    return std::nullopt;
 }
-namespace {
-
-// The byte source the framing loop waits on: a stream (tests, in-process) or an
-// fd it can poll with the tick's deadline.
-struct Reader {
-    virtual ~Reader() = default;
-    virtual int wait(
-        int timeoutMs,
-        const std::vector<Tick::Watch>& watches) = 0;  // >0 ready, 0 not ready (yet), <0 end
-    // After wait() > 0: up to `limit` (> 0) ready bytes ending at the first
-    // newline, valid until the next call; empty at the end.
-    virtual std::string_view take(std::size_t limit) = 0;
-    virtual void pause(bool) {}
-    virtual Status status() const { return {}; }
-};
-
-struct StreamReader : Reader {
-    explicit StreamReader(std::istream& input) : input_(input) {}
-    int wait(int, const std::vector<Tick::Watch>&) override {
-        if (input_.rdbuf()->in_avail() > 0) return 1;
-        return input_.peek() == std::char_traits<char>::eof() ? -1 : 1;
-    }
-    // Copies only what the stream holds (or the byte wait() peeked), so an
-    // interactive stream never blocks for more and later lines stay unread.
-    std::string_view take(std::size_t limit) override {
-        auto* buffer = input_.rdbuf();
-        const auto ready =
-            static_cast<std::size_t>(std::max<std::streamsize>(buffer->in_avail(), 1));
-        limit = std::min({limit, ready, sizeof(chunk_)});
-        std::size_t n = 0;
-        while (n < limit) {
-            const auto next = buffer->sbumpc();
-            if (std::char_traits<char>::eq_int_type(next, std::char_traits<char>::eof())) {
-                input_.setstate(std::ios::eofbit);
-                break;
-            }
-            chunk_[n++] = std::char_traits<char>::to_char_type(next);
-            if (chunk_[n - 1] == '\n') break;
-        }
-        return {chunk_, n};
-    }
-    std::istream& input_;
-    char chunk_[4096];
-};
-
-// Buffered: a multi-megabyte request costs a few reads, not a poll and a read
-// per byte.
-struct FdReader : Reader {
-    explicit FdReader(int fd) : fd_(fd) {
-#if defined(_WIN32)
-        reader_ = std::thread([this] { readLoop(); });
-#endif
-    }
-#if defined(_WIN32)
-    ~FdReader() override {
-        {
-            std::lock_guard lock(mutex_);
-            quit_ = true;
-        }
-        consumed_.notify_one();
-        // Cancellation can race the reader's entry into synchronous ReadFile.
-        // Retry only during shutdown until it exits; no idle polling.
-        while (WaitForSingleObject(reader_.native_handle(), 10) == WAIT_TIMEOUT)
-            CancelSynchronousIo(reader_.native_handle());
-        reader_.join();
-    }
-#endif
-    Status status() const override {
-        return readError_.load() ? Status(Error("mcp.read", "failed to read stdio input", "/stdin",
-                                                "check the input pipe or file"))
-                                 : Status{};
-    }
-    void pause(bool value) override {
-#if defined(_WIN32)
-        {
-            std::lock_guard lock(mutex_);
-            paused_ = value;
-        }
-        consumed_.notify_one();
-#else
-        (void)value;
-#endif
-    }
-    int wait(int timeoutMs, const std::vector<Tick::Watch>& watches) override {
-        const bool buffered = pos_ < end_;
-        if (buffered && watches.empty()) return 1;
-#if defined(_WIN32)
-        std::vector<WaitItem> fds{{inputReady_.waitable(), kWaitRead, 0}};
-#else
-        std::vector<WaitItem> fds{{fd_, kWaitRead, 0}};
-#endif
-        for (const auto& watch : watches) fds.push_back({watch.source, watch.events, 0});
-        const int ready = waitFor(fds, buffered ? 0 : timeoutMs);
-        if (ready < 0) {
-            if (errno == EINTR) return 0;
-            readError_.store(errno ? errno : EIO);
-            return -1;
-        }
-        bool serviced = false;
-        for (std::size_t i = 0; i < watches.size(); ++i) {
-            if (!fds[i + 1].ready) continue;
-            // The owner validates snapshots if a preceding callback removed a
-            // later fd; callbacks only publish work, service runs below.
-            watches[i].ready(fds[i + 1].ready);
-            serviced = true;
-        }
-        if (serviced) return 0;
-        if (buffered) return 1;
-        if (ready == 0) return 0;
-        if (fds[0].ready & kWaitInvalid) {
-            readError_.store(EBADF);
-            return -1;
-        }
-        return (fds[0].ready & (kWaitRead | kWaitHangup | kWaitError)) ? 1 : -1;
-    }
-    std::string_view take(std::size_t limit) override {
-        if (pos_ == end_) {
-#if defined(_WIN32)
-            {
-                std::lock_guard lock(mutex_);
-                if (!inboxSize_) return {};
-                inputReady_.drain();
-                std::copy_n(inbox_, inboxSize_, buffer_);
-                pos_ = 0;
-                end_ = inboxSize_;
-                inboxSize_ = 0;
-            }
-            consumed_.notify_one();
-#else
-            ssize_t n;
-            do n = ::read(fd_, buffer_, sizeof(buffer_));
-            while (n < 0 && errno == EINTR);
-            if (n <= 0) {
-                if (n < 0) readError_.store(errno);
-                return {};
-            }
-            pos_ = 0;
-            end_ = static_cast<std::size_t>(n);
-#endif
-        }
-        const char* start = buffer_ + pos_;
-        std::size_t n = std::min(limit, end_ - pos_);
-        if (const void* newline = std::memchr(start, '\n', n))
-            n = static_cast<std::size_t>(static_cast<const char*>(newline) - start) + 1;
-        pos_ += n;
-        return {start, n};
-    }
-#if defined(_WIN32)
-    void readLoop() {
-        const auto handle = reinterpret_cast<HANDLE>(detail::checkedNativeHandle(fd_));
-        for (;;) {
-            {
-                std::unique_lock lock(mutex_);
-                consumed_.wait(lock, [this] { return quit_ || (!paused_ && inboxSize_ == 0); });
-                if (quit_) return;
-            }
-            DWORD count = 0;
-            const bool ok = ReadFile(handle, inbox_, sizeof(inbox_), &count, nullptr) != 0;
-            if (!ok) {
-                const auto code = GetLastError();
-                if (code != ERROR_BROKEN_PIPE && code != ERROR_HANDLE_EOF)
-                    readError_.store(static_cast<int>(code));
-            }
-            {
-                std::lock_guard lock(mutex_);
-                inboxSize_ = ok ? count : 0;
-                inputReady_.notify();
-            }
-            if (!ok || !count) return;
-        }
-    }
-    WakeEvent inputReady_;
-    std::mutex mutex_;
-    std::condition_variable consumed_;
-    bool quit_ = false;
-    bool paused_ = false;
-    char inbox_[65536];
-    std::size_t inboxSize_ = 0;
-    std::thread reader_;
-#endif
-    int fd_;
-    std::atomic<int> readError_{0};
-    char buffer_[65536];
-    std::size_t pos_ = 0, end_ = 0;
-};
-
-// Each span ends at the next service point (newline, 4 KiB boundary
-// or refill). Service and dispatch both run on the model thread.
-Status pump(Server& server, Reader& reader, std::ostream* output, const Tick& tick,
-            detail::NativeWriter* writer = nullptr) {
-    const bool periodic = tick.fn && !tick.deadline && !tick.watches;
-    std::size_t bytes = 0;
-    std::string frame;
-    bool overflow = false;
-    auto last = std::chrono::steady_clock::now();
-    auto runTick = [&] {
-        if (tick.fn) tick.fn();
-        last = std::chrono::steady_clock::now();
-    };
-    const auto serviceTimeout = [&] {
-        if (periodic)
-            return rpc::detail::waitMilliseconds(last + tick.interval -
-                                                 std::chrono::steady_clock::now());
-        if (tick.deadline) {
-            if (auto next = tick.deadline()) {
-                const auto now = std::chrono::steady_clock::now();
-                return *next <= now ? 0 : rpc::detail::waitMilliseconds(*next - now);
-            }
-        }
-        return -1;
-    };
-    auto reserveOutput = [&]() -> Status {
-        if (!writer) return {};
-        if (writer->idle()) return writer->status();
-        reader.pause(true);
-        for (;;) {
-            writer->drainProgress();
-            SUPPLE_TRY(writer->status());
-            if (writer->idle()) {
-                reader.pause(false);
-                return writer->status();
-            }
-            auto watches = tick.watches ? tick.watches() : std::vector<Tick::Watch>{};
-            std::vector<WaitItem> sources{{writer->progress(), kWaitRead}};
-            for (const auto& watch : watches) sources.push_back({watch.source, watch.events});
-            const int timeout = serviceTimeout();
-            if (timeout == 0) {
-                runTick();
-                continue;
-            }
-            const int ready = waitFor(sources, timeout);
-            if (ready < 0) {
-                if (errno == EINTR) {
-                    runTick();
-                    continue;
-                }
-                return Error("mcp.wait", "failed waiting for output/service", "/stdout",
-                             "check native service sources");
-            }
-            bool serviced = ready == 0;
-            for (std::size_t i = 0; i < watches.size(); ++i)
-                if (sources[i + 1].ready) {
-                    watches[i].ready(sources[i + 1].ready);
-                    serviced = true;
-                }
-            if (serviced) runTick();
-        }
-    };
-    auto deliver = [&](const json::Value& notifications,
-                       std::optional<json::Value> reply) -> Status {
-        detail::WireSize size{false};
-        for (const auto& notification : notifications.asArray())
-            if (!size.value(notification) || !size.add(1, 1))
-                return Error("mcp.write", "notification packet exceeds output budget", "/stdout",
-                             "check the server notification source");
-        auto actual = std::move(reply);
-        if (actual && (!size.value(*actual) || !size.add(1, 1))) {
-            const auto* id = actual->find("id");
-            auto fallback = error(id ? *id : json::Value(nullptr), -32000, "Response too large");
-            fallback["error"]["data"] = rpc::errorJson(detail::responseTooLarge());
-            actual = std::move(fallback);
-            detail::WireSize finalSize{false};
-            for (const auto& notification : notifications.asArray())
-                if (!finalSize.value(notification) || !finalSize.add(1, 1))
-                    return Error("mcp.write", "fallback notification exceeds output budget");
-            if (!finalSize.value(*actual) || !finalSize.add(1, 1))
-                return Error("mcp.write", "fallback exceeds output budget");
-        }
-        std::string packet;
-        for (const auto& notification : notifications.asArray())
-            packet += json::writeCompact(notification) + '\n';
-        if (actual) packet += json::writeCompact(*actual) + '\n';
-        if (packet.empty()) return {};
-        if (writer) return writer->submit(std::move(packet));
-        *output << packet;
-        output->flush();
-        return *output ? Status{} : Status(Error("mcp.write", "failed to write stdio response"));
-    };
-    constexpr std::size_t kServiceBytes = 4096;
-    while (true) {
-        SUPPLE_TRY(reserveOutput());
-        const int timeout = serviceTimeout();
-        if (timeout == 0) {
-            runTick();
-            continue;
-        }
-        auto watches = tick.watches ? tick.watches() : std::vector<Tick::Watch>{};
-        const int ready = reader.wait(timeout, watches);
-        if (ready < 0) break;
-        if (ready == 0) {
-            runTick();
-            continue;
-        }
-        auto span = reader.take(kServiceBytes - bytes % kServiceBytes);
-        if (span.empty()) break;
-        bytes += span.size();
-        const bool boundary = span.back() == '\n';
-        if (boundary) span.remove_suffix(1);
-        if (!overflow) {
-            if (span.size() <= rpc::kMaxMessageBytes - frame.size())
-                frame.append(span);
-            else {
-                frame.clear();
-                overflow = true;
-            }
-        }
-        if (!boundary) continue;
-        if (overflow) {
-            SUPPLE_TRY(deliver(json::Value::array(), error(nullptr, -32600, "Message too large")));
-            frame.clear();
-            overflow = false;
-            continue;
-        }
-        auto parsed = json::parse(
-            frame, {.maxBytes = rpc::kMaxMessageBytes, .maxValues = rpc::kMaxFrameValues});
-        auto reply = parsed ? server.handle(std::move(*parsed))
-                            : std::optional<json::Value>(error(nullptr, -32700, "Parse error"));
-        if (!parsed) (*reply)["error"]["data"] = rpc::errorJson(parsed.error());
-        SUPPLE_TRY(deliver(server.takeNotifications(), std::move(reply)));
-        frame.clear();
-    }
-    if (overflow) {
-        SUPPLE_TRY(deliver(json::Value::array(), error(nullptr, -32600, "Message too large")));
-    }
-    SUPPLE_TRY(reserveOutput());
-    return reader.status();
-}
-
 }  // namespace
 
-Status Server::serve(std::istream& input, std::ostream& output, Tick tick) {
-    StreamReader reader(input);
-    return pump(*this, reader, &output, tick);
+std::optional<json::Value> Server::handle(json::Value request) {
+    if (auto refused = refusedEnvelope(request)) return refused;
+    const auto* id = request.find("id");
+    if (!id) return std::nullopt;  // a notification
+    const auto* params = request.find("params");
+    if (params && !params->isObject()) return rpc::errorReply(*id, -32602, "Invalid params");
+    const std::string method = request.find("method")->asString();
+    const json::Value args = params ? std::move(request["params"]) : json::Value::object();
+    if (method == "initialize") return initialize(*id, args);
+    if (!initialized_) return rpc::errorReply(*id, -32000, "Initialize first");
+    if (method == "ping") return rpc::reply(*id, json::Value::object());
+    if (method == "tools/list") {
+        if (auto ready = prepareProxy(); !ready)
+            return rpc::errorReply(*id, -32000, ready.error().toString());
+        return rpc::reply(*id, json::Value::object({{"tools", tools()}}));
+    }
+    if (method == "tools/call") return toolReply(*id, args);
+    return rpc::errorReply(*id, -32601, "Method not found");
 }
 
-Status Server::serve(int fd, std::ostream& output, Tick tick) {
-    FdReader reader(fd);
-    return pump(*this, reader, &output, tick);
+json::Value Server::initialize(const json::Value& id, const json::Value& args) {
+    auto* requested = args.find("protocolVersion");
+    if (!requested || !requested->isString())
+        return rpc::errorReply(id, -32602, "Missing protocolVersion");
+    auto* clientInfo = args.find("clientInfo");
+    auto* meta = args.find("_meta");
+    auto stringMember = [](const json::Value* object, std::string_view key) {
+        const auto* member = object ? object->find(key) : nullptr;
+        return !member || member->isString();
+    };
+    if (clientInfo && (!clientInfo->isObject() || !stringMember(clientInfo, "name") ||
+                       !stringMember(clientInfo, "version")))
+        return rpc::errorReply(id, -32602, "clientInfo must be an object with string name/version");
+    if (meta && (!meta->isObject() || !stringMember(meta, "agent")))
+        return rpc::errorReply(id, -32602, "_meta must be an object with a string agent");
+    origin_.client = clientInfo ? stringField(*clientInfo, "name") : std::string{};
+    origin_.agent = meta ? stringField(*meta, "agent") : std::string{};
+    auto versionName = requested->asString();
+    if (versionName != "2025-06-18" && versionName != "2025-11-25") versionName = "2025-11-25";
+    if (proxyClient_) {
+        auto ready = prepareProxy();
+        if (!ready) return rpc::errorReply(id, -32000, ready.error().toString());
+        auto hello =
+            json::Value::object({{"client", origin_.client.empty() ? "mcp-client" : origin_.client},
+                                 {"agent", origin_.agent},
+                                 {"protocol", 1},
+                                 {"mcp", true}});
+        auto greeted = proxyClient_->call("rpc.hello", hello);
+        if (!greeted) return rpc::errorReply(id, -32000, greeted.error().toString());
+    }
+    initialized_ = true;
+    auto result = json::Value::object(
+        {{"protocolVersion", versionName}, {"capabilities", json::Value::object()}});
+    result["capabilities"]["tools"] = json::Value::object();
+    if (proxyClient_) result["capabilities"]["tools"]["listChanged"] = true;
+    result["serverInfo"] = json::Value::object();
+    result["serverInfo"]["name"] = std::string(product::kSlug);
+    result["serverInfo"]["version"] = std::string(product::kVersion);
+    result["instructions"] = instructions();
+    return rpc::reply(id, std::move(result));
 }
-Status Server::serve(int inputFd, int outputFd, Tick tick) {
-    if (inputFd < 0)
-        return Error("mcp.read", "invalid input descriptor", "/stdin", "provide a pipe or file");
-#if defined(_WIN32)
-    if (detail::checkedNativeHandle(inputFd) == -1)
-        return Error("mcp.read", "invalid input descriptor", "/stdin", "provide a pipe or file");
-#else
-    if (::fcntl(inputFd, F_GETFD) < 0)
-        return Error("mcp.read", "invalid input descriptor", "/stdin", "provide a pipe or file");
-#endif
-    auto writer = detail::NativeWriter::create(outputFd);
-    if (!writer) return writer.error();
-    FdReader reader(inputFd);
-    return pump(*this, reader, nullptr, tick, writer->get());
+
+json::Value Server::toolReply(const json::Value& id, const json::Value& args) {
+    auto toolName = stringField(args, "name");
+    auto* arguments = args.find("arguments");
+    if (toolName.empty() || (arguments && !arguments->isObject()))
+        return rpc::errorReply(id, -32602, "tools/call needs name and object arguments");
+    auto result = call(toolName, arguments ? *arguments : json::Value::object());
+    if (!result && result.error().code == "mcp.tool")
+        return rpc::errorReply(id, -32601, "Unknown tool");
+    if (result && !detail::resultFits(*result)) result = detail::responseTooLarge();
+    auto output = json::Value::object({{"content", json::Value::array()}});
+    json::Value text = json::Value::object();
+    text["type"] = "text";
+    json::Value audio = json::Value::array();
+    if (result) {
+        // Audio content (ADR-0105) from the files the result names; the
+        // text and structured copies carry the descriptors, not the audio.
+        if (result->isObject() &&
+            inlineAudioCommand(commandOf(toolName, arguments ? *arguments : json::Value())))
+            audio = audioBlocks(*result);
+        // MCP structured content is an object; other results go as text only.
+        text["text"] = json::writeCompact(*result);
+        if (result->isObject()) output["structuredContent"] = std::move(*result);
+    } else {
+        output["isError"] = true;
+        auto diagnostic = rpc::errorJson(result.error());
+        detail::WireSize size;
+        const bool fits =
+            size.value(diagnostic) && size.plain < (detail::NativeWriter::kCapacity - 4096) / 2;
+        if (!fits) result = detail::responseTooLarge();
+        output["structuredContent"] = fits ? std::move(diagnostic) : rpc::errorJson(result.error());
+        text["text"] = result.error().toString();
+    }
+    output["content"].push_back(std::move(text));
+    for (auto& block : audio.asArray()) output["content"].push_back(std::move(block));
+    return rpc::reply(id, std::move(output));
 }
 }  // namespace supple::mcp

@@ -17,7 +17,7 @@ namespace supple::mcp {
 enum class ToolSet { Core, All };
 
 // Service on the serving thread, between requests or bytes of partial frames.
-// The native reader waits for async sources/deadlines; legacy callers use an interval.
+// The native reader waits for async sources/deadlines; the stream forms use an interval.
 struct Tick {
     std::function<void()> fn;
     std::chrono::milliseconds interval{100};
@@ -62,6 +62,9 @@ class Server {
     Server(rpc::Client& client, Reconnect reconnect, ToolSet tools);
     Status prepareProxy();
     Status refreshCatalogue();
+    json::Value initialize(const json::Value& id, const json::Value& args);
+    json::Value toolReply(const json::Value& id, const json::Value& args);
+    std::string instructions() const;
     Result<json::Value> call(std::string_view name, const json::Value& args);
     Result<json::Value> callTool(std::string_view name, const json::Value& args);
     json::Value tools() const;
