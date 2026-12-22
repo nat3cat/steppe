@@ -1369,15 +1369,12 @@ void registerModuleAddCommand(cmd::Registry& registry) {
         m.y = a.y.value_or(place.second);
         model::EditTxn& t = e.txn();
         if (a.plugin) {
-            model::FxInstance fx;
-            fx.plugin.id = *a.plugin;
             auto info = e.findPlugin(*a.plugin);
             if (!info)
                 return Error("fx.unknown_plugin", "no plug-in " + *a.plugin, "/plugin",
                              "give a plug-in id from plugin.list");
-            fx.plugin.name = info->name;
-            fx.plugin.vendor = info->vendor;
-            fx.plugin.version = info->version;
+            model::FxInstance fx;
+            fx.plugin = detail::pluginRef(*info);
             m.fx = t.create(fx);
             m.version = "1.0.0";
         }
@@ -1532,10 +1529,6 @@ void registerModuleDuplicateCommand(cmd::Registry& registry) {
             const std::string path = "/modules/" + std::to_string(k);
             auto id = moduleId(s, a.modules[k], path.c_str());
             if (!id) return std::move(id).error();
-            if (s.modules.find(*id)->type == model::kOutModule ||
-                s.modules.find(*id)->type == model::kInModule) {
-                // allowed: a second Out or In is a new one
-            }
             ids.push_back(*id);
         }
         if (ids.empty()) return Error("module.duplicate", "give modules", "/modules", "");
@@ -1562,7 +1555,11 @@ void registerModuleDuplicateCommand(cmd::Registry& registry) {
             m.y = std::clamp(m.y + dy, -model::kMaxRackCoordinate, model::kMaxRackCoordinate);
             if (m.fx) {
                 const Id original = *m.fx;
-                m.fx = t.create(*s.fx.find(original));
+                model::FxInstance fx = *s.fx.find(original);
+                std::shared_ptr<const model::Blob> blob;
+                SUPPLE_TRY(detail::captureLiveState(e, original, fx, blob));
+                if (blob) t.putBlob(*fx.state, std::move(blob));
+                m.fx = t.create(std::move(fx));
                 copies[original] = *m.fx;
             }
             if (!m.label.empty() && m.type == model::kOutModule) m.label += " copy";
@@ -1599,7 +1596,7 @@ void registerModuleRandomizeCommand(cmd::Registry& registry) {
                  .build();
     c.examples = {{"Nudge the VCA", j(R"({"module": "mo_3", "seed": 7})"),
                    j(R"({"params": "<any>"})"), "song_with_rack"}};
-    c.run = [](const ModuleRandomize& a, Context& ctx) -> Result<json::Value> {
+    c.run = [args = c.args](const ModuleRandomize& a, Context& ctx) -> Result<json::Value> {
         EngineApp& e = app(ctx);
         const model::Session s = e.view();
         auto id = moduleId(s, a.module);
@@ -1610,21 +1607,27 @@ void registerModuleRandomizeCommand(cmd::Registry& registry) {
             return Error("rack.param", "its knobs are not known", "/module",
                          m.fx ? "a plugin module's knobs are its plug-in's" : "module.list");
         const double amount = a.amount.value_or(0.25);
-        std::mt19937_64 rng(static_cast<std::uint64_t>(
-            a.seed.value_or(static_cast<std::int64_t>(s.version * 1315423911u + id->n))));
-        std::uniform_real_distribution<double> unit(0.0, 1.0);
+        // The seed is recorded, so a replay on another branch gives the same
+        // knobs; the standard's distributions differ between platforms.
+        ModuleRandomize seeded = a;
+        if (!a.seed) {
+            seeded.seed = static_cast<std::int64_t>(s.version * 1315423911u + id->n);
+            ctx.setResolvedArgs(args.encode(seeded));
+        }
+        std::mt19937_64 rng(static_cast<std::uint64_t>(*seeded.seed));
+        const auto unit = [&] { return static_cast<double>(rng() >> 11) * 0x1p-53; };
         json::Value given = json::Value::object();
         for (const auto& p : type->params()) {
             if (p.output || p.hidden || p.kind == sd::ParamModel::Kind::Toggle) continue;
             const double now = detail::moduleParamValue(p, m.params.find(p.key));
             if (p.kind == sd::ParamModel::Kind::Choice) {
-                if (unit(rng) < amount && p.choices.size() > 1) {
-                    const auto k = static_cast<std::size_t>(unit(rng) * double(p.choices.size()));
+                if (unit() < amount && p.choices.size() > 1) {
+                    const auto k = static_cast<std::size_t>(unit() * double(p.choices.size()));
                     given[p.key] = sd::choiceKey(p, std::min(k, p.choices.size() - 1));
                 }
                 continue;
             }
-            double v = now + (unit(rng) * 2 - 1) * amount * (p.max - p.min);
+            double v = now + (unit() * 2 - 1) * amount * (p.max - p.min);
             v = std::clamp(v, p.min, p.max);
             if (p.kind == sd::ParamModel::Kind::Integer) v = std::round(v);
             given[p.key] = v;

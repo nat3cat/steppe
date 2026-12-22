@@ -3,6 +3,7 @@
 // FX commands: fx.add/remove/set/restart/move, patches, parameters, meters and fx.describe.
 #include "command_helpers.h"
 #include "env_domain.h"
+#include "fx_presets.h"
 #include "param_ref.h"
 #include "plugin_inspect.h"
 #include "supple/json/merge.h"
@@ -248,7 +249,7 @@ void registerFxCommands(cmd::Registry& registry) {
             auto info = app.findPlugin(a.plugin);
             if (!info) return std::move(info).error().at("/plugin");
             model::FxInstance fx;
-            fx.plugin = {info->format, info->id, info->name, info->vendor, info->version};
+            fx.plugin = detail::pluginRef(*info);
             if (a.patch) {
                 auto merged = app.mergedPatch(fx, *a.patch, false);
                 if (!merged) return patchError(std::move(merged).error());

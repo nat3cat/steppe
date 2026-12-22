@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "supple/base/result.h"
+#include "supple/host/clap_host.h"
 #include "supple/json/value.h"
 #include "supple/model/session.h"
 #include "supple/schema/schema.h"
@@ -33,6 +34,11 @@ namespace supple::engine::detail {
 Result<std::vector<json::Value>> encodeEffects(EngineApp& app, const model::Session& s,
                                                const std::vector<model::Id>& chain,
                                                std::vector<schema::Warning>* live = nullptr);
+
+// How the model names an installed plug-in, whatever name found it.
+inline model::PluginRef pluginRef(const host::PluginInfo& info) {
+    return {info.format, info.id, info.name, info.vendor, info.version};
+}
 
 // A preset entry checked and ready to add: its plug-in installed, its patch
 // merged or its state loaded once (nothing changes the model yet).

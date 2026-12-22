@@ -1318,7 +1318,7 @@ template <>
 const Schema<FxInstance>& schemaOf<FxInstance>() {
     static const Schema<FxInstance> s = [] {
         const FxInstance d;
-        auto plugin = schema::object<PluginRef>("plugin_ref")
+        auto fields = schema::object<PluginRef>("plugin_ref")
                           .field("format", &PluginRef::format, str())
                           .field("id", &PluginRef::id, str())
                           .field("name", &PluginRef::name, str())
@@ -1331,6 +1331,16 @@ const Schema<FxInstance>& schemaOf<FxInstance>() {
                           .defaultValue(std::string())
                           .omitIfDefault()
                           .build();
+        // Rack modules up to schema 2.29 saved every plug-in as a CLAP one.
+        const Schema<PluginRef> plugin(
+            "plugin_ref",
+            [fields](const json::Value& v, PluginRef& out, schema::DecodeCtx& ctx,
+                     const std::string& path) {
+                if (!fields.decodeInto(v, out, ctx, path)) return false;
+                if (out.id.starts_with("vst3:")) out.format = "vst3";
+                return true;
+            },
+            [fields](const PluginRef& ref) { return fields.encode(ref); }, fields.jsonSchema());
         ObjectBuilder<FxInstance> b = schema::object<FxInstance>("fx");
         b.field("plugin", &FxInstance::plugin, plugin);
         b.field("pins", &FxInstance::pins, pinMapSchema());

@@ -109,6 +109,35 @@ TEST_CASE("rack clipboard: cut and paste retain live opaque plug-in state and in
           model::Id{model::Kind::Rack, 1});
 }
 
+TEST_CASE("module.duplicate copies the plug-in as it sounds now" * doctest::description("rt")) {
+    ClipFixture f;
+    f.run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.edge"})");  // mo_2, fx_1
+    REQUIRE(f.app->startEngine(f.backend, {.sampleRate = 48000, .blockSize = 64},
+                               {.anticipative = false, .workers = 0}));
+    const std::vector<std::uint8_t> state{0, 123, 2, 0};
+    REQUIRE(f.app->instanceOf({model::Kind::Fx, 1})->loadState(state));  // not in the project yet
+    auto made = f.run("module.duplicate", R"({"modules":["mo_2"]})");
+    const auto* copy = f.app->head().modules.find(id(made["modules"].asArray()[0]));
+    REQUIRE(copy);
+    REQUIRE(copy->fx);
+    CHECK(requireValue(f.app->instanceOf(*copy->fx)->saveState()) == state);
+}
+
+TEST_CASE("module.add stores the plug-in itself, whichever name found it") {
+    ClipFixture f;
+    f.run("module.add", R"({"rack":"rk_1","plugin":"test gain"})");
+    f.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
+    const auto& fx = f.app->head().fx;
+    CHECK(fx.find({model::Kind::Fx, 1})->plugin.id == "com.suppleaudio.test.gain");
+    CHECK(fx.find({model::Kind::Fx, 1})->plugin == fx.find({model::Kind::Fx, 2})->plugin);
+
+    // Projects saved before kept a rack's VST3 as a CLAP plug-in.
+    const auto saved = requireValue(model::schemaOf<model::FxInstance>().decode(
+        json::parse(R"({"plugin":{"format":"clap","id":"vst3:0123456789ABCDEF0123456789ABCDEF"}})")
+            .value()));
+    CHECK(saved.plugin.format == "vst3");
+}
+
 TEST_CASE("rack clipboard: semantic settings, module fields and learn bindings survive") {
     ClipFixture f;
     f.run("module.add", R"({"rack":"rk_1","type":"vca","params":{"level":-12},"x":10,"y":20})");

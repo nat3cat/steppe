@@ -268,6 +268,21 @@ TEST_CASE_FIXTURE(AppRig, "track analysis excludes unrelated tracks and validate
     CHECK(empty.code == "engine.range");
 }
 
+TEST_CASE_FIXTURE(AppRig, "a merge replays module.randomize with the values the branch heard") {
+    run("rack.add", "{}");
+    run("module.add", R"({"rack":"rk_1","type":"vca"})");  // mo_2
+    run("branch.create", R"({"name":"wild"})");
+    run("module.randomize", R"({"module":"mo_2","amount":1})");
+    const auto heard = app->head().modules.find({model::Kind::Module, 2})->params;
+    run("branch.switch", R"({"name":"main"})");
+    // Other versions than the branch had when it chose its values.
+    run("track.add", "{}");
+    run("track.add", "{}");
+    CHECK(app->head().modules.find({model::Kind::Module, 2})->params != heard);
+    run("branch.merge", R"({"from":"wild"})");
+    CHECK(app->head().modules.find({model::Kind::Module, 2})->params == heard);
+}
+
 TEST_CASE_FIXTURE(AppRig,
                   "agent branches: parallel edits merge by replay; conflicts are reported") {
     auto call = [&](std::string command, std::string_view args) {
