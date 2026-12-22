@@ -200,6 +200,13 @@ void Engine::rendererLoop(std::uint64_t seen) {
         // this pass changes the word, so FUTEX_WAIT cannot miss its wake.
         const auto event = shared_.rendered.rendererEvent_.load(std::memory_order_acquire);
         if (shared_.shutdown.rendererQuit_.load(std::memory_order_acquire)) break;
+        // For a pass that found the main thread halfway through a transport
+        // change: it wakes the renderer when done, and at real-time priority a
+        // spin here could keep it from getting there.
+        const auto awaitTransportWrite = [&] {
+            rt::waitUntil(shared_.rendered.rendererEvent_, event,
+                          std::chrono::steady_clock::now() + std::chrono::milliseconds(1));
+        };
         // The horizon for this pass, read after the event: a raise since
         // moves the event, so the waits below do not sleep through it.
         const std::int64_t ahead = shared_.rendered.primeAhead_.load(std::memory_order_acquire);
@@ -241,7 +248,10 @@ void Engine::rendererLoop(std::uint64_t seen) {
         // relocation below takes, so that its play request is always that of
         // its epoch (a stop is never acted on without the pause's epoch).
         TransportSnapshot control;
-        if (!readTransport(control, kRendererTransportTries)) continue;
+        if (!readTransport(control, kRendererTransportTries)) {
+            awaitTransportWrite();
+            continue;
+        }
         detail::Plan* plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
         bool queuedRate = false;
         if (shared_.rate.rateScheduling_.load(std::memory_order_acquire)) {
@@ -255,8 +265,11 @@ void Engine::rendererLoop(std::uint64_t seen) {
             if (!queuedRate) plan = rx.plan_;
         }
         if (shared_.rate.rateScheduling_.load(std::memory_order_acquire) &&
-            control.seekSeq != rx.seekSeen_ && (!plan || plan->rateSeekSequence != control.seekSeq))
+            control.seekSeq != rx.seekSeen_ &&
+            (!plan || plan->rateSeekSequence != control.seekSeq)) {
+            awaitTransportWrite();
             continue;
+        }
         const bool seekReady =
             !plan || plan->rateSeekSequence == 0 ||
             (control.seekSeq >= plan->rateSeekSequence && control.epoch >= plan->handEpoch);
@@ -300,8 +313,10 @@ void Engine::rendererLoop(std::uint64_t seen) {
         }
         if (shared_.xport.epoch_.load(std::memory_order_acquire) != seen)
             seen = relocate(seen, control);
-        if (rx.plan_ && rx.plan_->rateEnabled && rx.plan_->rateEpochSeekSequence != rx.seekSeen_)
+        if (rx.plan_ && rx.plan_->rateEnabled && rx.plan_->rateEpochSeekSequence != rx.seekSeen_) {
+            awaitTransportWrite();
             continue;
+        }
         // If a newer relocation is still pending, keep playing the old
         // epoch until we can take its replacement as a whole.
         if (control.epoch == seen && control.want != rx.playing_) {

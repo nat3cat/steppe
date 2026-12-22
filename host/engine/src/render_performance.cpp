@@ -276,10 +276,9 @@ Error notAsHeard(const RenderPerformance& p) {
         : first == "launch_unsettled"
             ? "commit or render it again once the transport has settled, or capture again: "
               "whether a launch near its end was heard was not known"
-        : first == "plugin_failed"   ? "capture again: a plug-in failed during it"
-        : first == "ended_by_engine" ? "the engine stopped during it: capture again"
-        : first == "from_launcher"
-            ? "render a capture (performance: \"captured\") to require as_heard"
+        : first == "plugin_failed" ? "capture again: a plug-in failed during it"
+        : first == "ended_by_engine"
+            ? "the engine stopped during it: capture again"
             : "render a capture (performance: \"captured\") to require as_heard";
     std::string because;
     for (const std::string& reason : p.notHeardBecause)

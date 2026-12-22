@@ -325,81 +325,16 @@ Status Engine::start(Backend& backend, const BackendConfig& config) {
                                        : control().scheduling_.callback,
                                    start_.config_.blockSize, start_.config_.sampleRate);
     if (start_.options_.anticipative) {
-        const auto backgroundHelpers =
-            start_.options_.workers < 0
-                ? detail::Workers::defaultHelpers()
-                : static_cast<unsigned>(std::min(start_.options_.workers, 64));
-        Backend* native = backend.nativeThreadPolicy() &&
-                                  start_.options_.background != EngineOptions::Background::Normal
-                              ? &backend
-                              : nullptr;
-        if (native && backgroundHelpers + 3 > allowedCpuCount()) {
-            native = nullptr;
-            control().startWarnings_.push_back(
-                "background audio threads run at normal priority: the pool "
-                "must leave two usable CPUs free; lower Audio processing threads and restart");
-        }
-        // macOS takes a thread's QoS only from the thread itself, so without a
-        // device policy the pool and the renderer set the background policy on
-        // themselves as they start; elsewhere scheduleBackground() sets it.
-        std::optional<ThreadPolicy> self;
-#if defined(__APPLE__)
-        control().selfApplied_ = okStatus();
-        if (!backend.nativeThreadPolicy())
-            if (const auto request = backgroundRequest(backgroundHelpers);
-                request.want.kind == ThreadPolicy::Kind::High)
-                self = request.want;
-#endif
-        // The renderer joins the pool's barrier (`extra`), so one refusal leaves
-        // every background thread normal (ADR-0026 rule 3).
-        start_.workers_ = std::make_unique<detail::Workers>(
-            backgroundHelpers, detail::Workers::Hooks{}, native, self, self ? 1u : 0u);
-        if (auto policy = start_.workers_->startupStatus(); !policy && native)
-            control().startWarnings_.push_back(policy.error().toString());
-        if (!start_.workers_->startupStatus()) native = nullptr;
-        std::shared_ptr<detail::ThreadStartup> rendererStartup;
-        if (native) rendererStartup = std::make_shared<detail::ThreadStartup>(1, native, false);
-        // The renderer's starting epoch is taken here, not on its thread: a
-        // seek or pause issued before the thread runs must still be seen.
-        const TransportSnapshot t = transportSnapshot();
-        const std::uint64_t first = t.epoch;
-        ExecutorState& rx = exec(Executor::Renderer);
-        rx.epochStart_ = rx.pos_;
-        shared_.rendered.epochStart_.store(rx.pos_);
-        rx.stream_ = 0;
-        shared_.rendered.renderedStream_.store(0);
-        rx.loop_ = t.loop;
-        shared_.rendered.epochDone_.store(first, std::memory_order_release);
-        shared_.shutdown.rendererQuit_ = false;
-        shared_.rendered.rendererWakeAt_.store(INT64_MAX);
-        const bool rendererSelf = self.has_value();
         try {
-            control().renderer_ = std::thread([this, first, rendererStartup, rendererSelf, native] {
-                nameThread("audio-render");
-                (void)diagctx::registerThread(diagctx::ThreadRole::AudioRender);
-                rt::prefaultStack();  // ADR-0025
-                if (rendererSelf) (void)start_.workers_->enterStartup(start_.workers_->helpers());
-                const bool elevated = rendererStartup && rendererStartup->enter(0);
-                detail::ThreadStartup::Cleanup cleanup{elevated ? native : nullptr};
-                rendererLoop(first);
-            });
-        } catch (...) {
-            if (rendererSelf) start_.workers_->cancelStartup();  // the helpers wait for it
-            throw;
+            startRenderer(backend);
+        } catch (const std::system_error& error) {
+            stop();
+            return Error(
+                "engine.threads",
+                "the background audio threads could not start: " + std::string(error.what()), {},
+                "lower Audio processing threads or close other programs, then start "
+                "the engine again");
         }
-#if SUPPLE_ENGINE_OWNER_CHECKS
-        owners_.renderer.store(control().renderer_.get_id(), std::memory_order_relaxed);
-#endif
-        auto rendererPolicy = rendererStartup ? rendererStartup->finish() : okStatus();
-#if defined(__APPLE__)
-        if (self) control().selfApplied_ = start_.workers_->finishStartup();
-#endif
-        control().scheduling_.renderer = {
-            native && rendererPolicy ? ThreadPolicy::Kind::High : ThreadPolicy::Kind::Normal, 0};
-        if (!rendererPolicy) control().startWarnings_.push_back(rendererPolicy.error().toString());
-        // No plan exists before start() returns, so no bridged instance has
-        // started processing with an older policy.
-        scheduleBackground();
     }
     // Every helper has joined or refused by now (the startup barriers returned).
     if (const WorkgroupStatus group = backend.workgroup();
@@ -408,6 +343,85 @@ Status Engine::start(Backend& backend, const BackendConfig& config) {
                                            "; " + group.hint);
     control().warnings_ = control().startWarnings_;
     return okStatus();
+}
+
+// The background pool and the renderer, the callback already running. Throws
+// std::system_error when a thread cannot be created.
+void Engine::startRenderer(Backend& backend) {
+    const auto backgroundHelpers =
+        start_.options_.workers < 0 ? detail::Workers::defaultHelpers()
+                                    : static_cast<unsigned>(std::min(start_.options_.workers, 64));
+    Backend* native = backend.nativeThreadPolicy() &&
+                              start_.options_.background != EngineOptions::Background::Normal
+                          ? &backend
+                          : nullptr;
+    if (native && backgroundHelpers + 3 > allowedCpuCount()) {
+        native = nullptr;
+        control().startWarnings_.push_back(
+            "background audio threads run at normal priority: the pool "
+            "must leave two usable CPUs free; lower Audio processing threads and restart");
+    }
+    // macOS takes a thread's QoS only from the thread itself, so without a
+    // device policy the pool and the renderer set the background policy on
+    // themselves as they start; elsewhere scheduleBackground() sets it.
+    std::optional<ThreadPolicy> self;
+#if defined(__APPLE__)
+    control().selfApplied_ = okStatus();
+    if (!backend.nativeThreadPolicy())
+        if (const auto request = backgroundRequest(backgroundHelpers);
+            request.want.kind == ThreadPolicy::Kind::High)
+            self = request.want;
+#endif
+    // The renderer joins the pool's barrier (`extra`), so one refusal leaves
+    // every background thread normal (ADR-0026 rule 3).
+    start_.workers_ = std::make_unique<detail::Workers>(backgroundHelpers, detail::Workers::Hooks{},
+                                                        native, self, self ? 1u : 0u);
+    if (auto policy = start_.workers_->startupStatus(); !policy && native)
+        control().startWarnings_.push_back(policy.error().toString());
+    if (!start_.workers_->startupStatus()) native = nullptr;
+    std::shared_ptr<detail::ThreadStartup> rendererStartup;
+    if (native) rendererStartup = std::make_shared<detail::ThreadStartup>(1, native, false);
+    // The renderer's starting epoch is taken here, not on its thread: a
+    // seek or pause issued before the thread runs must still be seen.
+    const TransportSnapshot t = transportSnapshot();
+    const std::uint64_t first = t.epoch;
+    ExecutorState& rx = exec(Executor::Renderer);
+    rx.epochStart_ = rx.pos_;
+    shared_.rendered.epochStart_.store(rx.pos_);
+    rx.stream_ = 0;
+    shared_.rendered.renderedStream_.store(0);
+    rx.loop_ = t.loop;
+    shared_.rendered.epochDone_.store(first, std::memory_order_release);
+    shared_.shutdown.rendererQuit_ = false;
+    shared_.rendered.rendererWakeAt_.store(INT64_MAX);
+    const bool rendererSelf = self.has_value();
+    try {
+        control().renderer_ = std::thread([this, first, rendererStartup, rendererSelf, native] {
+            nameThread("audio-render");
+            (void)diagctx::registerThread(diagctx::ThreadRole::AudioRender);
+            rt::prefaultStack();  // ADR-0025
+            if (rendererSelf) (void)start_.workers_->enterStartup(start_.workers_->helpers());
+            const bool elevated = rendererStartup && rendererStartup->enter(0);
+            detail::ThreadStartup::Cleanup cleanup{elevated ? native : nullptr};
+            rendererLoop(first);
+        });
+    } catch (...) {
+        if (rendererSelf) start_.workers_->cancelStartup();  // the helpers wait for it
+        throw;
+    }
+#if SUPPLE_ENGINE_OWNER_CHECKS
+    owners_.renderer.store(control().renderer_.get_id(), std::memory_order_relaxed);
+#endif
+    auto rendererPolicy = rendererStartup ? rendererStartup->finish() : okStatus();
+#if defined(__APPLE__)
+    if (self) control().selfApplied_ = start_.workers_->finishStartup();
+#endif
+    control().scheduling_.renderer = {
+        native && rendererPolicy ? ThreadPolicy::Kind::High : ThreadPolicy::Kind::Normal, 0};
+    if (!rendererPolicy) control().startWarnings_.push_back(rendererPolicy.error().toString());
+    // No plan exists before start() returns, so no bridged instance has
+    // started processing with an older policy.
+    scheduleBackground();
 }
 
 void Engine::publishLiveWorkers(Backend& backend) {
@@ -1627,10 +1641,10 @@ void Engine::service(const BackendStatus* device) {
             e != shared_.rate.rateSafeEpoch_.load(std::memory_order_acquire) ||
             playedStream(e) + lead >=
                 shared_.rate.rateSafeStream_.load(std::memory_order_acquire)) {
-            const auto session = *control().latest_;
+            const auto session = control().latest_;  // load() replaces latest_
             const auto dir = control().rateDeferredDir_;
             control().rateDeferred_ = false;
-            const auto loaded = load(session, dir);
+            const auto loaded = load(*session, dir);
             if (!loaded)
                 control().warnings_.push_back(
                     "deferred playrate edit: " + loaded.error().toString() +
@@ -1726,11 +1740,11 @@ void Engine::service(const BackendStatus* device) {
         reload = true;
     if ((reload || deviceReload) && !control().rateDeferred_ && control().backend_ &&
         control().latest_) {
-        const auto session = *control().latest_;
+        const auto session = control().latest_;  // load() replaces latest_
         const auto dir = control().plans_.empty() ? std::filesystem::path{}
                                                   : control().plans_.back()->projectDir;
         control().notificationReload_ = true;
-        const auto loaded = load(session, dir);
+        const auto loaded = load(*session, dir);
         control().notificationReload_ = false;
         // loadNow deferred this reload itself (a playrate span ahead).
         if (control().rateDeferred_) control().reloadOwed_ = true;

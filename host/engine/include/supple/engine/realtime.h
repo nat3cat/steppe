@@ -1361,6 +1361,7 @@ class Engine {
     static constexpr int kRendererTransportTries = 64;
     void rendererLoop(std::uint64_t firstEpoch);
     void scheduleBackground();  // main thread, start(): renderer and pool policy
+    void startRenderer(Backend& backend);
     void publishLiveWorkers(Backend& backend);
     // The background policy start() asks for under the callback's (ADR-0026),
     // or why none: for the renderer and `helpers` pool threads.
@@ -1953,7 +1954,7 @@ class Engine {
         // capture's frame 0 depends on, for the engine's life.
         bool launchAcksLost_ = false;
         std::uint64_t launchUnsettledSeen_ = 0;
-        std::uint64_t launchTakeBackUnknownSeen_ = 0, launchUndoLostSeen_ = 0;
+        std::uint64_t launchUndoLostSeen_ = 0;
         std::uint64_t launchAckDropsUnknownSeen_ = 0;
         std::vector<AckDrop> launchAckDropsWaiting_;  // main thread: not yet judged
         std::vector<LaunchLogEntry> launchLog_;
@@ -2212,10 +2213,9 @@ class Engine {
             // reused before it was read): a capture over it is not as heard
             // (launch_unsettled).
             mutable std::atomic<std::uint64_t> launchUnsettled_{0};
-            // Counted by the executors, warned once each by service: a take-back
-            // over an epoch whose hearing end was unknown (heard was assumed), and
-            // one that needed a record a full ring had dropped (not exact).
-            std::atomic<std::uint64_t> launchTakeBackUnknown_{0}, launchUndoLost_{0};
+            // Counted by the executors, warned once by service: a take-back that
+            // needed a record a full ring had dropped (not exact).
+            std::atomic<std::uint64_t> launchUndoLost_{0};
             PerSide<std::unique_ptr<SpscRing<AckDrop, 64>>> launchAckDrops_{
                 {std::make_unique<SpscRing<AckDrop, 64>>(),
                  std::make_unique<SpscRing<AckDrop, 64>>()}};

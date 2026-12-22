@@ -1525,13 +1525,6 @@ void Engine::readLaunchAcks() {
 }
 
 void Engine::serviceLaunchesRest() {
-    if (const auto n = shared_.launch.launchTakeBackUnknown_.load(std::memory_order_relaxed);
-        n != control().launchTakeBackUnknownSeen_) {
-        control().launchTakeBackUnknownSeen_ = n;
-        control().warnings_.push_back(
-            "launch: an executor could not tell whether a launch was heard "
-            "before a stop or locate, and kept it");
-    }
     if (const auto n = shared_.launch.launchUndoLost_.load(std::memory_order_relaxed);
         n != control().launchUndoLostSeen_) {
         control().launchUndoLostSeen_ = n;
@@ -2503,6 +2496,11 @@ void Engine::logReturn(const LaunchAck& ack) {
         ++control().returnAcksDuplicated_;  // never expected: the carries are disjoint by class
         return;
     }
+    // A plan no executor can still use acks no more returns.
+    if (!control().plans_.empty())
+        std::erase_if(control().returnKeys_, [&](const ReturnKey& k) {
+            return k.generation < control().plans_.front()->generation;
+        });
     control().returnKeys_.push_back(key);
     LaunchLogEntry r;
     r.runningFrame = ack.stream;
