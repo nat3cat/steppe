@@ -89,12 +89,14 @@ specify the allowed operations, temporary storage, bounds and conversions.
 | `void editor(Editor& e)`, `void draw(Canvas& g)`, `void pointer(const Pointer& p)` | The editor's (optional) | Its controls, its drawing, and what the pointer does to the drawing: see [editors](dsp-editors.md) |
 
 There is no `reset()` to write: the runtime returns every member to what
-`prepare()` left, by itself, including the tail set there. A hot reload also
-keeps the new code's prepared tail until `update()` or `process()` changes it.
-The script never calls a hook. Values that
+`prepare()` left, by itself, including the tail set there. `prepare()` need
+not clear anything either: each time audio starts, the members that audio
+code changes have their initial values again. A hot reload also keeps the new
+code's prepared tail until `update()` or `process()` changes it. The script
+never calls a hook. Values that
 glide or fade of the script's own should jump to where they are going until
-the first block plays (a `bool unplayed = true;` set in `prepare()` and
-cleared at the top of `process()`): a host sets a fresh instance's values
+the first block plays (a member `bool unplayed = true;`, cleared at the top
+of `process()`): a host sets a fresh instance's values
 after `update()` has already run once, and a render must depend only on the
 values it is given, as `.smoothed()` parameters do by themselves.
 

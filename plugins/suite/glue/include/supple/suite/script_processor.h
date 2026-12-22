@@ -15,6 +15,8 @@
 //     stock build's audio-state members), and keeps a Buffer still all zero
 //     or a DelayLine still empty as its size alone (detail::PristineCopy),
 //     which a reset clears in place.
+//     A later prepare() starts from a new struct's: what playing left is
+//     gone, and a script's prepare() need not clear it.
 //   - Each hook runs with a budget of loop iterations (code the player
 //     compiled counts them; C++ does not). A script that spends it is
 //     stopped where it was, and stays silent until its next prepare or
@@ -138,6 +140,15 @@ class Generation {
             D::FileBinding::bind(static_cast<unsigned char*>(self_) + files_[index], contents);
     }
 
+    // Main thread, before a prepare(): what audio code has changed since the
+    // struct was made, as a new struct has it. What only prepare() changes (a
+    // stock build's tables) stays, for a prepare() that makes it once.
+    void renew(const ParamTable& table, const PropertyList& properties, D::Instance* instance) {
+        if (!reset_) return;  // never prepared, so never played
+        const Generation made(program_, table, properties, instance);
+        program_->copyAudioState(self_, made.self_);
+    }
+
     // Main thread: the script's prepare(), then the copy reset() returns to.
     // Again and again: each takes a new copy into the same struct, sized as
     // this prepare() sized the running one.
@@ -242,6 +253,7 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
             voices_.prepare(setup.sampleRate);
             voices_.setCount(voiceCount_, *this);
         }
+        current_->renew(*table_, definition_->properties(), &instance_);
         load(*current_, v, true);
         bindFiles(*current_);
         resetControllers();

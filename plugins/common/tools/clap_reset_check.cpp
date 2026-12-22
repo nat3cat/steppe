@@ -12,13 +12,17 @@
 // stop) and requires two renders that end in the same state to be
 // bit-identical:
 //
-//   A: activate, state S1, render 1 s; state S2, reset(), render 1 s
-//   B: fresh instance, activate, state S2, render 1 s
+//   A: state S1, activate, render 1 s; state S2, reset(), render 1 s
+//   B: fresh instance, state S2, activate, render 1 s
 //
 // A's second render and B's render must match exactly, at block 256 and again
 // at block 64, and so must the read-only values each reports at its end (its
-// meters and readouts, which a reset must clear of the render before). Every
-// stock plugin registers this as plugin.<id>.reset.
+// meters and readouts, which a reset must clear of the render before).
+//
+// An activation starts afresh too: at block 256, A then goes back to S1,
+// plays a second activated at another sample rate, and activated again at the
+// first rate in S2 must once more match B. Every stock plugin registers this
+// as plugin.<id>.reset.
 //
 // --stepped also moves every writable stepped parameter (switches, choices)
 // off its default, the same way in S1 and S2, for a plugin whose default
@@ -46,6 +50,7 @@ using namespace supple;
 namespace {
 
 constexpr double kSampleRate = 48000.0;
+constexpr double kOtherRate = 44100.0;
 constexpr int kRenderSeconds = 1;
 constexpr double kPi = 3.14159265358979323846;
 
@@ -231,6 +236,27 @@ int firstReadoutDifference(const Capture& a, const Capture& b) {
     return -1;
 }
 
+// Whether a render of S2 is the reference's; `detail` says where not.
+bool matches(const Capture& c, const Capture& reference, const char* when, std::string& detail) {
+    if (!c.ok) {
+        detail += std::string("; the S2 render ") + when + " reported a processing error";
+        return false;
+    }
+    const auto differing = firstDifference(c, reference);
+    if (differing >= 0) {
+        detail += std::string("; the S2 render ") + when + " differs from sample " +
+                  std::to_string(differing);
+        return false;
+    }
+    const int readout = firstReadoutDifference(c, reference);
+    if (readout >= 0) {
+        detail += std::string("; the S2 render ") + when + " ends with read-only value " +
+                  std::to_string(readout) + " different";
+        return false;
+    }
+    return true;
+}
+
 bool stepped = false;  // --stepped
 
 std::vector<host::ParamInfo> paramsOf(host::Instance& in, bool wantStepped) {
@@ -300,11 +326,6 @@ bool compareAtBlock(const host::PluginInfo& info, std::uint32_t block, int pass,
         detail = "create failed";
         return false;
     }
-    if (!(*a)->activate(kSampleRate, 1, block).ok() ||
-        !(*b)->activate(kSampleRate, 1, block).ok()) {
-        detail = "activate failed";
-        return false;
-    }
     if ((*a)->audioOutputChannels() < 1 || (*b)->audioOutputChannels() < 1) {
         detail = "the plugin has no audio output";
         return false;
@@ -337,12 +358,25 @@ bool compareAtBlock(const host::PluginInfo& info, std::uint32_t block, int pass,
         moved.push_back(seen->second ? std::clamp(p.def, p.min, p.max) : v);
     }
 
+    // Switches first, while inactive: some (oversampling, a lookahead) take
+    // effect only as the plugin is activated.
     std::string error;
-    if (!applyAll(**a, steps, moved, error) || !applyAll(**b, steps, moved, error) ||
-        !applyAll(**a, params, s1, error) || !applyAll(**b, params, s2, error)) {
+    const auto activateWith = [&](host::Instance& in, double rate,
+                                  const std::vector<double>& values) {
+        in.deactivate();
+        if (!applyAll(in, params, values, error)) {
+            detail += "setParam failed: " + error;
+            return false;
+        }
+        const auto status = in.activate(rate, 1, block);
+        if (!status.ok()) detail += "activate failed: " + status.error().toString();
+        return status.ok();
+    };
+    if (!applyAll(**a, steps, moved, error) || !applyAll(**b, steps, moved, error)) {
         detail = "setParam failed: " + error;
         return false;
     }
+    if (!activateWith(**a, kSampleRate, s1) || !activateWith(**b, kSampleRate, s2)) return false;
     const Capture before = renderSecond(**a, stimulus, block, notes);
     if (!before.ok) {
         detail = "the first render reported a processing error";
@@ -354,8 +388,8 @@ bool compareAtBlock(const host::PluginInfo& info, std::uint32_t block, int pass,
     }
     const Capture afterReset = renderSecond(**a, stimulus, block, notes);
     const Capture fresh = renderSecond(**b, stimulus, block, notes);
-    if (!afterReset.ok || !fresh.ok) {
-        detail = "a render reported a processing error";
+    if (!fresh.ok) {
+        detail = "the reference render reported a processing error";
         return false;
     }
 
@@ -379,18 +413,13 @@ bool compareAtBlock(const host::PluginInfo& info, std::uint32_t block, int pass,
         return false;
     }
 
-    const auto differing = firstDifference(afterReset, fresh);
-    if (differing >= 0) {
-        detail += "; the S2 renders differ from sample " + std::to_string(differing);
-        return false;
-    }
-    const int readout = firstReadoutDifference(afterReset, fresh);
-    if (readout >= 0) {
-        detail +=
-            "; the S2 renders end with read-only value " + std::to_string(readout) + " different";
-        return false;
-    }
-    return true;
+    if (!matches(afterReset, fresh, "after reset", detail)) return false;
+    if (pass > 0) return true;
+
+    if (!activateWith(**a, kOtherRate, s1)) return false;
+    renderSecond(**a, stimulus, block, notes);
+    if (!activateWith(**a, kSampleRate, s2)) return false;
+    return matches(renderSecond(**a, stimulus, block, notes), fresh, "activated again", detail);
 }
 
 void testPlugin(const host::PluginInfo& info) {
@@ -401,7 +430,7 @@ void testPlugin(const host::PluginInfo& info) {
         std::string detail;
         const bool ok = compareAtBlock(info, block, pass, known, detail);
         std::string what =
-            "a render after reset depends only on the state (block " + std::to_string(block) + ")";
+            "a render depends only on the state set for it (block " + std::to_string(block) + ")";
         if (!detail.empty()) what += ": " + detail;
         check(ok, what);
     }

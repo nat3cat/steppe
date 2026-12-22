@@ -51,6 +51,8 @@
   registered as `plugin.<id>.reset` for every stock plugin) renders
   state S1, then S2 after `reset()`, and requires that S2 render to be
   bit-identical to a fresh instance holding S2 — at block 256 and again at 64.
+  It then plays S1 activated at another sample rate, and requires S2,
+  activated again, to match as well.
   Its stimulus is a 220 Hz tone with a noise burst, the last quarter 40 dB
   down, so a gate or an expander has a quiet passage to act on. Scripted
   stock plugins (ADR-0047) also run it with `--stepped`
