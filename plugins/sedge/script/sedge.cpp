@@ -45,8 +45,6 @@ double ratioCents(double ratio, int semitones) { return 1200.0 * log2(ratio) - 1
 constexpr int kInk = 0x1A1611;
 constexpr int kGroundTop = 0x29231B;
 constexpr int kGroundBottom = 0x1D1913;
-constexpr int kGraphTop = 0x1D1914;
-constexpr int kGraphBottom = 0x13110D;
 constexpr int kCell = 0x241F18;  // an unlit cell
 constexpr int kCellEdge = 0x3A3228;
 constexpr int kKnobLight = 0x54493B;

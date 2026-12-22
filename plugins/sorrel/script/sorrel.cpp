@@ -114,7 +114,6 @@ constexpr int kMeterLow = 0x6E7A4B;
 constexpr int kMeterHigh = 0xD8CE9C;
 constexpr int kLeaf = 0x9DBA6A;   // what passes: the leaves
 constexpr int kPetal = 0xD99CA6;  // what it takes away: the flowers
-constexpr int kVein = 0x7A4B58;
 constexpr int kStem = 0x5F7A5A;
 
 struct Sorrel : Effect {

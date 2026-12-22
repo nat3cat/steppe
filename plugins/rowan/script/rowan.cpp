@@ -48,8 +48,7 @@ constexpr int kFftMax = 512;    // the shape's inverse FFT: up to 4 points per p
 constexpr int kShapeStride = kFftMax + 4;  // a voice's copy of it
 constexpr int kTableFrets = 100;           // dispersion table: semitones per string
 constexpr double kTableLow = -27.0;        // its lowest fret (below the open string, for glides)
-constexpr int kWarm = 64;     // the loop filters' warm-up beyond the dispersion's delay
-constexpr int kAnchors = 17;  // loss-filter anchors, MIDI 21 to 85, every 4
+constexpr int kWarm = 64;  // the loop filters' warm-up beyond the dispersion's delay
 constexpr double kScaleMm = 844.55;
 constexpr double kNeckMm = 209.0;
 constexpr double kBridgeMm = 52.0;
@@ -191,13 +190,6 @@ struct Section {
         const double dr = 1.0 + a1 * c1 + a2 * c2;
         const double di = -(a1 * s1 + a2 * s2);
         return atan2(ni, nr) - atan2(di, dr);
-    }
-    double magnitude(double w) const {
-        const double nr = b0 + b1 * cos(w) + b2 * cos(2.0 * w);
-        const double ni = -(b1 * sin(w) + b2 * sin(2.0 * w));
-        const double dr = 1.0 + a1 * cos(w) + a2 * cos(2.0 * w);
-        const double di = -(a1 * sin(w) + a2 * sin(2.0 * w));
-        return sqrt((nr * nr + ni * ni) / (dr * dr + di * di));
     }
     double phase(double w) const {
         const double nr = b0 + b1 * cos(w) + b2 * cos(2.0 * w);

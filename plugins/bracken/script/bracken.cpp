@@ -29,10 +29,9 @@ constexpr double kSliceLongest = 2.5;  // seconds: the longest reversed slice
 constexpr double kWindow = 0.06;       // seconds: the heads' crossfade window
 constexpr double kModReach = 0.004;    // seconds either way at full modulation
 constexpr double kGlide = 0.07;        // seconds: each of a bend's two lags
-constexpr double kDiffuseTotal = 0.0202;
-constexpr double kDuckFloor = -60.0;  // dBFS: below this the input ducks nothing
-constexpr double kDuckSpan = 30.0;    // and this much above it ducks fully
-constexpr int kTrail = 128;           // the ducking strip's points: 4 s
+constexpr double kDuckFloor = -60.0;   // dBFS: below this the input ducks nothing
+constexpr double kDuckSpan = 30.0;     // and this much above it ducks fully
+constexpr int kTrail = 128;            // the ducking strip's points: 4 s
 
 // The diffusers' lengths, seconds: 20.2 ms together.
 double diffuseSeconds(int k) {

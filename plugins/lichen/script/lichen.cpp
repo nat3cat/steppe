@@ -1648,28 +1648,12 @@ struct Lichen : Effect {
             g.fillText(format("%.1f kHz", hz * 0.001), x, y);
     }
 
-    void fillDb(Canvas& g, double db, double x, double y) {
-        if (abs(db) < 0.05)
-            g.fillText("0.0 dB", x, y);
-        else
-            g.fillText(format("%+.1f dB", db), x, y);
-    }
-
     // A loudness: a dash while nothing has been measured.
     void fillLoud(Canvas& g, double v, double x, double y) {
         if (v <= -69.95)
             g.fillText("–", x, y);
         else
             g.fillText(format("%.1f", v), x, y);
-    }
-
-    void fillClock(Canvas& g, double ms, double x, double y) {
-        const double s = ms * 0.001;
-        const int minutes = floorToInt(s / 60.0);
-        if (minutes > 0)
-            g.fillText(format("%d:%04.1f", minutes, s - 60.0 * minutes), x, y);
-        else
-            g.fillText(format("%.1f s", s), x, y);
     }
 
     // A pitch class's name.

@@ -1909,15 +1909,6 @@ struct Ghyll : Effect {
             g.fillText(format("%+.1f dB", db), x, y);
     }
 
-    void fillSeconds(Canvas& g, double s, double x, double y) {
-        if (s < 1.0)
-            g.fillText(format("%.0f ms", s * 1000.0), x, y);
-        else if (s < 10.0)
-            g.fillText(format("%.2f s", s), x, y);
-        else
-            g.fillText(format("%.1f s", s), x, y);
-    }
-
     void drawLevel(Canvas& g, double x, double y, double w, double left, double right,
                    const char* name) {
         g.label(name, x - 8, y + 4, TextAlign::Right);

@@ -1531,11 +1531,6 @@ struct Pollard : Instrument {
         ++buttons;
     }
 
-    // Dims the buttons placed since `first` was the count.
-    void dimSince(int first) {
-        for (int k = first; k < buttons; ++k) buttonLive[k] = false;
-    }
-
     // n buttons for `code`'s values first .. first + n - 1, across w.
     void row(int code, int first, int n, double x, double y, double w, double h, int colour) {
         const double gap = 5.0;

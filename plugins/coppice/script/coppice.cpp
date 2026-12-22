@@ -44,7 +44,6 @@ constexpr int kClassic = 0;
 constexpr int kOneShot = 1;
 constexpr int kSlice = 2;
 constexpr int kTrigger = 0;
-constexpr int kGate = 1;
 constexpr int kThru = 2;
 
 #include <supple/sampler.h>

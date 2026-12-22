@@ -1716,7 +1716,6 @@ struct Hornbeam : Effect {
     Array<double, 6> sx, sy, sxx, sxy, syy;
     double sw = 0.0, momentKeep = 0.999;
     int sinceMoments = 0;
-    double sagShownDb = 0.0;
 
     void prepare() {
         rate = sampleRate();

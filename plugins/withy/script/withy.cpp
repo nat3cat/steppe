@@ -174,15 +174,6 @@ int voiceColour(int v) {
     }
 }
 
-int blend(int a, int b, double t) {
-    const double u = clamp(t, 0.0, 1.0);
-    const int ar = idiv(a, 65536), ag = imod(idiv(a, 256), 256), ab = imod(a, 256);
-    const int br = idiv(b, 65536), bg = imod(idiv(b, 256), 256), bb = imod(b, 256);
-    const int r = roundToInt(ar + (br - ar) * u), g = roundToInt(ag + (bg - ag) * u);
-    const int bl = roundToInt(ab + (bb - ab) * u);
-    return r * 65536 + g * 256 + bl;
-}
-
 // One voice: its motion, where it reads, and where it sits.
 struct Voice {
     double phase = 0.0;    // the sway's, 0..1

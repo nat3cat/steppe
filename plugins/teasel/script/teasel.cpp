@@ -761,7 +761,6 @@ struct Teasel : Effect {
     // Meters, the spectra's rings and the transfer plot's samples.
     double peakIn0 = 0.0, peakIn1 = 0.0, peakOut0 = 0.0, peakOut1 = 0.0, fall = 0.999;
     int ringAt = 0, ringCount = 0, traceAt = 0;
-    double lastDrive = 0.0;
 
     SharedArray<float, 16384> ringIn, ringOut;
     Shared<int> ringHead, ringWritten;
@@ -1274,7 +1273,6 @@ struct Teasel : Effect {
             ringAt = ringAt + 1 == kRing ? 0 : ringAt + 1;
             ringCount += 1;
         }
-        lastDrive = lastDriveDb;
         // Where the curve's input has been, about the last half second.
         const double keep = exp(-io.frames / (0.5 * rate));
         double most = 0.0;
@@ -1703,13 +1701,6 @@ struct Teasel : Effect {
             default:
                 g.fillText(format("B%d", octave), x, y);
         }
-    }
-
-    void fillStyleName(Canvas& g, int st, double x, double y) {
-        const Array<const char*, 12> labels = {"Soft",       "Tape",    "Tube",  "Transformer",
-                                               "Transistor", "Diode",   "Clip",  "Fuzz",
-                                               "Fold",       "Rectify", "Crush", "Alias"};
-        g.fillText(labels[st >= 0 && st < labels.size() ? st : labels.size() - 1], x, y);
     }
 
     // What character does to the style now, in its own words.
