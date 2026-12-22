@@ -99,8 +99,10 @@ struct TcpCallbacks {
 
 class TcpPanel : public ui::Node {
   public:
-    TcpPanel(const TrackLayout& layout, const Viewport& view, TcpCallbacks callbacks);
+    TcpPanel(const TrackLayout& layout, const Viewport& view);
     ~TcpPanel() override;
+    void setCallbacks(TcpCallbacks callbacks) { cb_ = std::move(callbacks); }
+    const TcpCallbacks& callbacks() const { return cb_; }
 
     // Values come from this session snapshot; the rows are rebound.
     void setSession(const model::Session& session);

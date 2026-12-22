@@ -70,6 +70,17 @@ class Playhead : public ui::Node {
     std::shared_ptr<ArrangeView*> alive_;
 };
 
+// Where the last item, region or marker ends, in seconds.
+double contentEnd(const model::Session& s) {
+    double end = 0;
+    for (const auto& e : s.items) end = std::max(end, model::itemSpan(s, *e.value).endSec);
+    for (const auto& e : s.regions)
+        end = std::max(end, atSeconds(*s.timeMap, e.value->end, e.value->timebase));
+    for (const auto& e : s.markers)
+        end = std::max(end, atSeconds(*s.timeMap, e.value->pos, e.value->timebase));
+    return end;
+}
+
 }  // namespace
 
 ArrangeView::ArrangeView(peaks::PeakService& peaks, Resolve resolve, TransportSource transport)
@@ -98,79 +109,8 @@ ArrangeView::ArrangeView(peaks::PeakService& peaks, Resolve resolve, TransportSo
 
     auto& body = emplace<Node>("arrange-body");
     body.layout.dir = ui::Layout::Dir::Row;
-    // The panel's callbacks forward to the view's, so the app can install them
-    // after the tree is built.
-    TcpCallbacks forward;
-    forward.selected = [this](const model::Id& id) {
-        return tcpCallbacks_.selected && tcpCallbacks_.selected(id);
-    };
-    forward.select = [this](const model::Id& id, unsigned mods) {
-        if (tcpCallbacks_.select) tcpCallbacks_.select(id, mods);
-    };
-    forward.commit = [this](std::string_view command, json::Value args, std::string gesture) {
-        if (tcpCallbacks_.commit)
-            tcpCallbacks_.commit(command, std::move(args), std::move(gesture));
-    };
-    forward.addStrip = [this](std::string_view type) {
-        if (tcpCallbacks_.addStrip) tcpCallbacks_.addStrip(type);
-    };
-    forward.meterShown = [this](const std::string& track, ui::Meter* meter) {
-        if (tcpCallbacks_.meterShown) tcpCallbacks_.meterShown(track, meter);
-    };
-    forward.meterHidden = [this](ui::Meter* meter) {
-        if (tcpCallbacks_.meterHidden) tcpCallbacks_.meterHidden(meter);
-    };
-    // The input button's two: what to write on it, and the picker (both are the
-    // app's, since it owns the engine's input list and the popup).
-    forward.inputText = [this](const model::Id& id, const std::string& channels) {
-        return tcpCallbacks_.inputText ? tcpCallbacks_.inputText(id, channels) : std::string{};
-    };
-    forward.pickInput = [this](const model::Id& id, const ui::Rect& anchor) {
-        if (tcpCallbacks_.pickInput) tcpCallbacks_.pickInput(id, anchor);
-    };
-    forward.envelopes = [this](const model::Id& id, const ui::Rect& anchor) {
-        if (tcpCallbacks_.envelopes) tcpCallbacks_.envelopes(id, anchor);
-    };
-    forward.fx = [this](const model::Id& id) {
-        if (tcpCallbacks_.fx) tcpCallbacks_.fx(id);
-    };
-    forward.addFx = [this](const model::Id& id) {
-        if (tcpCallbacks_.addFx) tcpCallbacks_.addFx(id);
-    };
-    forward.fxNeedsAttention = [this](const model::Id& id) {
-        return tcpCallbacks_.fxNeedsAttention && tcpCallbacks_.fxNeedsAttention(id);
-    };
-    forward.modulationSource = [this](const model::EnvTarget& target, const ui::Rect& anchor) {
-        if (tcpCallbacks_.modulationSource) tcpCallbacks_.modulationSource(target, anchor);
-    };
-    forward.menu = [this](const model::Id& id, const ui::Rect& anchor,
-                          std::function<void()> rename) {
-        if (tcpCallbacks_.menu) tcpCallbacks_.menu(id, anchor, std::move(rename));
-    };
-    forward.learn = [this](const model::Id& id, const std::string& param, const ui::Rect& anchor) {
-        if (tcpCallbacks_.learn) tcpCallbacks_.learn(id, param, anchor);
-    };
-    forward.addSend = [this](const model::Id& from, const model::Id& to) -> Result<json::Value> {
-        if (tcpCallbacks_.addSend) return tcpCallbacks_.addSend(from, to);
-        return Error("gui.send", "send editing is unavailable", {}, "wire the TCP send callback");
-    };
-    forward.onError = [this](const Error& error) {
-        if (tcpCallbacks_.onError) tcpCallbacks_.onError(error);
-    };
-    forward.routing = [this](const model::Id& track, const ui::Rect& anchor) {
-        if (tcpCallbacks_.routing) tcpCallbacks_.routing(track, anchor);
-    };
-    forward.resizeTrack = [this](const model::Id& id, float height) {
-        layout_.setTrackHeight(id, height);
-        clampScroll();
-        if (tcp_) tcp_->scrolled();
-        damageViews();
-    };
-    forward.lanesRect = [this] {
-        return tcpCallbacks_.lanesRect ? tcpCallbacks_.lanesRect() : ui::Rect{};
-    };
-
-    tcp_ = &body.emplace<TcpPanel>(layout_, view_, std::move(forward));
+    tcp_ = &body.emplace<TcpPanel>(layout_, view_);
+    setTcpCallbacks({});
     tcp_->layout.width = ui::SizeRule::fixed(TcpRowGeometry::kWidth);
     launcherPane_ = &body.emplace<LauncherPane>(*this, peaks_, resolve_);
     launcherPane_->visible = false;
@@ -222,6 +162,7 @@ void ArrangeView::show(const model::Session& session, const std::vector<model::C
         landing_.clear();
     }
     generation_ = generation;
+    contentEnd_.reset();
     const bool rebuilt = layout_.show(session, generation);
     syncChordRow();
     syncLauncher();
@@ -514,14 +455,10 @@ double ArrangeView::viewWidthSeconds() const {
 }
 
 double ArrangeView::totalSeconds() const {
-    double end = 0;
-    const model::Session& s = layout_.session();
-    for (const auto& e : s.items) end = std::max(end, model::itemSpan(s, *e.value).endSec);
-    for (const auto& e : s.regions)
-        end = std::max(end, atSeconds(*s.timeMap, e.value->end, e.value->timebase));
-    for (const auto& e : s.markers)
-        end = std::max(end, atSeconds(*s.timeMap, e.value->pos, e.value->timebase));
-    if (transport_.loopEnabled) end = std::max(end, transport_.loopEnd);
+    // Asked on every scroll, so each frame while the view follows the song.
+    if (!contentEnd_) contentEnd_ = contentEnd(layout_.session());
+    const double end =
+        transport_.loopEnabled ? std::max(*contentEnd_, transport_.loopEnd) : *contentEnd_;
     return end + 8.0;  // margin past the session
 }
 
@@ -573,6 +510,13 @@ bool ArrangeView::installOverlay(ui::Root& root) {
 }
 
 ui::Node& ArrangeView::tcp() { return *tcp_; }
+void ArrangeView::setTcpCallbacks(TcpCallbacks callbacks) {
+    callbacks.resizeTrack = [this](const model::Id& id, float height) {
+        layout_.setTrackHeight(id, height);
+    };
+    tcp_->setCallbacks(std::move(callbacks));
+}
+const TcpCallbacks& ArrangeView::tcpCallbacks() const { return tcp_->callbacks(); }
 ui::Node& ArrangeView::ruler() { return *ruler_; }
 void ArrangeView::setRulerCallbacks(RulerCallbacks callbacks) {
     ruler_->callbacks = std::move(callbacks);

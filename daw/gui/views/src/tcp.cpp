@@ -810,8 +810,8 @@ class RowsHost : public ui::Node {
 
 }  // namespace
 
-TcpPanel::TcpPanel(const TrackLayout& rowLayout, const Viewport& view, TcpCallbacks callbacks)
-    : Node("tcp", ui::Role::List), layout_(rowLayout), view_(view), cb_(std::move(callbacks)) {
+TcpPanel::TcpPanel(const TrackLayout& rowLayout, const Viewport& view)
+    : Node("tcp", ui::Role::List), layout_(rowLayout), view_(view) {
     clipsChildren = true;
     alive_ = std::make_shared<TcpPanel*>(this);
     interactive = true;  // its empty space takes a double-click

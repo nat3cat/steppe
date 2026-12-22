@@ -256,8 +256,8 @@ class ArrangeView : public ui::Node {
     void addRegion();  // over the loop range, through region.add
     // What the panel needs from the app (selection, commands, meters). Call
     // before build/insert; the panel keeps the callbacks.
-    void setTcpCallbacks(TcpCallbacks callbacks) { tcpCallbacks_ = std::move(callbacks); }
-    const TcpCallbacks& tcpCallbacks() const { return tcpCallbacks_; }
+    void setTcpCallbacks(TcpCallbacks callbacks);  // resizeTrack is the view's own
+    const TcpCallbacks& tcpCallbacks() const;
     // The track panel header's Mixer and Racks toggles follow the app's
     // windows (TcpCallbacks::mixerShown, racksShown): call each pass; the
     // header redraws only when one changed.
@@ -302,6 +302,7 @@ class ArrangeView : public ui::Node {
     TransportSource transportSource_;
     std::uint64_t generation_ = ~std::uint64_t{0};
     TrackLayout layout_;
+    mutable std::optional<double> contentEnd_;  // seconds; made when asked for
     Viewport view_;
     Transport transport_;
     double playhead_ = 0;
@@ -344,7 +345,6 @@ class ArrangeView : public ui::Node {
     float launcherRoom() const;  // the widest the pane is before it fills the view
     void syncLauncher();
     std::unique_ptr<ItemGestures> gestures_;
-    TcpCallbacks tcpCallbacks_;
     ui::ScrollBar* hbar_ = nullptr;
     ui::ScrollBar* vbar_ = nullptr;
     double lastPollMs_ = -1e9;
