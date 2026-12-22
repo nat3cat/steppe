@@ -521,7 +521,7 @@ bool Engine::Impl::playBlocks(ExecutorState& cx, const float* const* in, float* 
             pushMeters(*shared_.outputs.meters_, plan, plan.meterNodes, callback().rtEpoch_, stream,
                        k, false);
         stream += k;
-        cx.pos_ = advance(plan, cx.pos_, k, NodeClass::All);
+        cx.pos_ = advance(plan, loop, cx.pos_, k, NodeClass::All);
         done += k;
     }
     if (!ok) shared_.counters.processErrors_.fetch_add(1);
@@ -541,9 +541,8 @@ void Engine::Impl::record(const detail::Plan& plan, const float* const* in, std:
     captureRoutedMidi(*recorder, plan, k);
 }
 
-std::int64_t Engine::Impl::advance(detail::Plan& plan, std::int64_t pos, std::uint32_t k,
-                                   NodeClass cls) SUPPLE_RT {
-    const LoopRange& loop = callback().loopC_;
+std::int64_t Engine::Impl::advance(detail::Plan& plan, const LoopRange& loop, std::int64_t pos,
+                                   std::uint32_t k, NodeClass cls) SUPPLE_RT {
     const auto next = plan.rateEnabled ? pos + k : loop.next(pos, pos + k);
     if (detail::rateWrapped(plan, pos, pos + k, loop, cls == NodeClass::Live))
         detail::wrapTo(plan, next, cls);
@@ -922,7 +921,7 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
     if (playing) {
         metronome_.play(p, true, out, 0, lx.pos_, k);
         record(p, in, offset, k, lx.pos_, true);
-        lx.pos_ = advance(p, lx.pos_, k, NodeClass::Live);
+        lx.pos_ = advance(p, callback().loopC_, lx.pos_, k, NodeClass::Live);
         lx.stream_ += k;
         publishPlayed(p, lx.pos_, lx.stream_, true);
     }

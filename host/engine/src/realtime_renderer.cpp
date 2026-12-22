@@ -189,336 +189,391 @@ bool Engine::Impl::rendererHasRoom(std::uint64_t epoch) const {
     return (rx.plan_->rateOutput ? rx.plan_->rateOutput->slot() : start_.ring_->slot()) != nullptr;
 }
 
-void Engine::Impl::rendererLoop(std::uint64_t seen) {
-    ExecutorState& rx = exec(Executor::Renderer);
-    const std::uint32_t block = start_.options_.renderBlock;
-    const auto blockTime = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-        std::chrono::duration<double>(static_cast<double>(block) / start_.config_.sampleRate));
-    auto idleNext = std::chrono::steady_clock::now();  // the next stopped block
-    auto idleLast = idleNext - std::chrono::milliseconds(1);
-    const void* self = &rx.processing_;
+// The anticipation thread (ADR-0012): renders the session ahead of the callback,
+// a block at each pass, until the engine stops.
+class Engine::Impl::RenderLoop {
+  public:
+    RenderLoop(Impl& engine, std::uint64_t epoch) : e_(engine), seen_(epoch) {}
+    void run();
+
+  private:
+    using Clock = std::chrono::steady_clock;
+
+    void pass();
+    // Sleeps until the renderer's event moves from what this pass read before
+    // every predicate (so no wake since is missed), or `most` passes.
+    void await(Clock::duration most) const {
+        rt::waitUntil(e_.shared_.rendered.rendererEvent_, event_, Clock::now() + most);
+    }
+    // The main thread is halfway through a transport change: it wakes the
+    // renderer when done, and at real-time priority a spin here could keep it
+    // from getting there.
+    void awaitTransportWrite() const { await(std::chrono::milliseconds(1)); }
+
+    void followCallback();
+    // The plan to run in this pass's transport (plan_, queuedRate_). False while
+    // a seek's is not here yet.
+    bool pickPlan();
+    bool adoptable();
+    void adoptPlan();
+    void runStopped();
+    bool blockRequested() const;
+    // Whether plan_ waits for the renderer to reach its handover frame.
+    bool planAhead() const {
+        return queuedRate_ && plan_ && plan_->handEpoch == seen_ && plan_->rateSeekSequence == 0 &&
+               plan_->handAt > rx_.stream_;
+    }
+    bool awaitRoom();
+    bool heldForLaunch();
+    void render();
+    void fill(detail::Chunk& c, const detail::Stereo& from, std::uint32_t n, bool ok) const;
+    void publishChunks(std::uint32_t n, bool ok);
+
+    Impl& e_;
+    ExecutorState& rx_ = e_.exec(Executor::Renderer);
+    const std::uint32_t block_ = e_.start_.options_.renderBlock;
+    std::uint64_t seen_;  // the epoch it renders
+
+    // This pass's.
+    std::uint32_t event_ = 0;
+    std::int64_t ahead_ = 0;  // the horizon
+    // The transport it acts on, read whole: replaced by the one a relocation
+    // takes, so that its play request is always that of its epoch (a stop is
+    // never acted on without the pause's epoch).
+    TransportSnapshot control_;
+    detail::Plan* plan_ = nullptr;
+    bool queuedRate_ = false;  // plan_ comes from the rate queue
+
+    // Blocks while stopped, at the device's pace: the next, and the last.
+    const Clock::duration blockTime_ = std::chrono::duration_cast<Clock::duration>(
+        std::chrono::duration<double>(static_cast<double>(block_) / e_.start_.config_.sampleRate));
+    Clock::time_point idleNext_ = Clock::now();
+    Clock::time_point idleLast_ = idleNext_ - std::chrono::milliseconds(1);
+    bool idleWork_ = false;
+};
+
+void Engine::Impl::rendererLoop(std::uint64_t firstEpoch) { RenderLoop(*this, firstEpoch).run(); }
+
+void Engine::Impl::RenderLoop::run() {
     for (;;) {
-        // Observe the notification before every predicate. A publication during
-        // this pass changes the word, so FUTEX_WAIT cannot miss its wake.
-        const auto event = shared_.rendered.rendererEvent_.load(std::memory_order_acquire);
-        if (shared_.shutdown.rendererQuit_.load(std::memory_order_acquire)) break;
-        // For a pass that found the main thread halfway through a transport
-        // change: it wakes the renderer when done, and at real-time priority a
-        // spin here could keep it from getting there.
-        const auto awaitTransportWrite = [&] {
-            rt::waitUntil(shared_.rendered.rendererEvent_, event,
-                          std::chrono::steady_clock::now() + std::chrono::milliseconds(1));
-        };
-        // The horizon for this pass, read after the event: a raise since
-        // moves the event, so the waits below do not sleep through it.
-        const std::int64_t ahead = shared_.rendered.primeAhead_.load(std::memory_order_acquire);
-        shared_.rendered.rendererWakeAt_.store(INT64_MAX);
-        // Held only while its leave is pending and it waits below: a wake
-        // (awaitRendered's) leaves it held until it renders or relocates,
-        // and a settled leave (a stop, a relocation) ends it (round 211).
-        if (!shared_.launch.pending())
-            shared_.rendered.rendererLaunchHeld_.store(false, std::memory_order_release);
-        shared_.rendered.rendererAgainHeld_.store(false, std::memory_order_release);
-        if (rx.playing_ && rx.plan_ && rx.plan_->split && !rx.plan_->feedsCallback()) {
-            // Everything is live: nothing to render. Stay one render-ahead
-            // span past what the callback played, so that a plan giving the
-            // renderer work takes over where it can still render ahead (the
-            // usual edit horizon), not back at the epoch's start. Advanced
-            // like rendering would (stream and timeline together, through the
-            // loop), before the adoption below: the callback may have run far
-            // since the last pass.
-            std::int64_t target = (playedStream(seen) + ahead + 63) / 64 * 64;
-            detail::Plan* pending = nullptr;
-            if (shared_.handoff.ratePlanRequests_.peek(pending) && pending->handEpoch == seen &&
-                pending->rateSeekSequence == 0 && pending->handAt >= rx.stream_)
-                target = std::min(target, pending->handAt);
-            for (std::int64_t left = target - rx.stream_; left > 0;) {
-                auto k = detail::rateUntil(
-                    *rx.plan_, rx.pos_,
-                    static_cast<std::uint32_t>(std::min<std::int64_t>(left, rx.plan_->block)),
-                    rx.loop_, NodeClass::Rendered);
-                // The launch queue still hears from this executor: its
-                // horizon, and that it has nothing of an applied launch.
-                k = shared_.launch.switchesAt(*rx.plan_, NodeClass::Rendered, seen, rx.stream_, k,
-                                              Side::Renderer);
-                rx.pos_ = rx.plan_->rateEnabled ? rx.pos_ + k : rx.loop_.next(rx.pos_, rx.pos_ + k);
-                rx.stream_ += k;
-                left -= k;
-            }
-            shared_.rendered.renderedStream_.store(rx.stream_, std::memory_order_release);
-        }
-        // The transport this pass acts on, read whole: replaced by the one a
-        // relocation below takes, so that its play request is always that of
-        // its epoch (a stop is never acted on without the pause's epoch).
-        TransportSnapshot control;
-        if (!readTransport(control, kRendererTransportTries)) {
-            awaitTransportWrite();
-            continue;
-        }
-        detail::Plan* plan = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
-        bool queuedRate = false;
-        if (shared_.rate.rateScheduling_.load(std::memory_order_acquire)) {
-            while (shared_.handoff.ratePlanRequests_.peek(plan)) {
-                if (plan->handEpoch >= control.epoch) {
-                    queuedRate = true;
-                    break;
-                }
-                shared_.handoff.ratePlanRequests_.consume();
-            }
-            if (!queuedRate) plan = rx.plan_;
-        }
-        if (shared_.rate.rateScheduling_.load(std::memory_order_acquire) &&
-            control.seekSeq != rx.seekSeen_ &&
-            (!plan || plan->rateSeekSequence != control.seekSeq)) {
-            awaitTransportWrite();
-            continue;
-        }
-        const bool seekReady =
-            !plan || plan->rateSeekSequence == 0 ||
-            (control.seekSeq >= plan->rateSeekSequence && control.epoch >= plan->handEpoch);
-        const bool canonical = !rx.playing_ || !plan || !plan->rateEnabled ||
-                               plan->rateSeekSequence != 0 || rx.stream_ % 64 == 0;
-        const bool sourceSafe = !rx.playing_ || !rx.plan_ || !plan || plan->rateSeekSequence != 0 ||
-                                !rx.plan_->rateEnabled || rx.pos_ >= rx.plan_->rateSafeDevice;
-        bool adoptable = plan != rx.plan_ && shared_.handoff.planHandoffs_.free() > 0 &&
-                         seekReady && canonical && sourceSafe &&
-                         (!plan || plan->generation != shared_.rate.rateReseekGeneration_.load(
-                                                           std::memory_order_acquire));
-        if (adoptable && plan && plan->rateEnabled) {
-            const auto ready =
-                detail::rateAdoption(*plan, rx.plan_, rx.stream_, control.epoch, control.want);
-            if (ready == detail::RateAdoption::Reseek) {
-                shared_.rate.rateReseekGeneration_.store(plan->generation,
-                                                         std::memory_order_release);
-                notifyMain();
-            }
-            adoptable = ready == detail::RateAdoption::Ready;
-        }
-        if (adoptable) {
-            // Both halves follow the callback's real-time rules. The
-            // relocation between them, when the epoch moved, may wait for the
-            // callback's epoch acknowledgement; source/graph preparation
-            // never belongs to either half.
-            AdoptArgs args{.executor = Executor::Renderer, .epoch = seen, .queuedRate = queuedRate};
-            detail::Plan* const previous = adoptSwap(rx, plan, args);
-            if (plan) {
-                if (shared_.xport.epoch_.load(std::memory_order_acquire) != seen) {
-                    seen = relocate(seen, control);
-                    plan->handContinuable = false;  // what was carried belongs to the old epoch
-                }
-                args.epoch = seen;
-                adoptSettle(rx, *plan, previous, args);
-            }
-        } else if (rx.plan_) {
-            detail::claimRackModules(rx.plan_->rendererModules, self);
-            startFree(rx.processing_, &rx.plan_->rendererInstances,
-                      self);  // let go by the callback
-        }
-        if (shared_.xport.epoch_.load(std::memory_order_acquire) != seen)
-            seen = relocate(seen, control);
-        if (rx.plan_ && rx.plan_->rateEnabled && rx.plan_->rateEpochSeekSequence != rx.seekSeen_) {
-            awaitTransportWrite();
-            continue;
-        }
-        // If a newer relocation is still pending, keep playing the old
-        // epoch until we can take its replacement as a whole.
-        if (control.epoch == seen && control.want != rx.playing_) {
-            transition(rx, control.want);
-            shared_.played.reportedPlaying_.store(rx.playing_);
-            notifyMain();
-        }
-        const bool held = shared_.rendered.hold_.load(std::memory_order_acquire);
-        if (held) shared_.rendered.holdSeen_.store(true, std::memory_order_release);
-        // Stopped: the renderer's plugins keep running at the device's pace
-        // (nothing plays): they load files, answer their editors and ring out
-        // as hosts run them. Early requested blocks are at least 1 ms apart,
-        // even when a plug-in requests the next block from inside process().
-        const bool idleWork = !rx.playing_ && rx.plan_ && !held && !rx.plan_->rendererNodes.empty();
-        const auto requested = [&] {
-            if (idleWork)
-                for (auto* instance : rx.plan_->rendererInstances)
-                    if (instance->processRequested() || instance->needsAudioFlush()) return true;
-            return false;
-        };
-        if (idleWork) {
-            const auto now = std::chrono::steady_clock::now();
-            if (now >= stoppedRenderDeadline(idleNext, idleLast, requested())) {
-                const auto patchSequence =
-                    shared_.handoff.patchSeq_.load(std::memory_order_acquire);
-                const bool ok = detail::processRendererBlock(
-                    start_.workers_.get(), *rx.plan_, rx.pos_, block, self, &rx.loop_, false);
-                if (!ok) {
-                    shared_.counters.processErrors_.fetch_add(1);
-                    notifyMain();
-                }
-                releaseQuarantined(rx);
-                publishPluginOutputs(*rx.plan_, Side::Renderer,
-                                     {seen, rx.pos_, rx.stream_, patchSequence});
-                // An early block replaces the next regular block; repeated
-                // requests must not push its deadline ever farther ahead.
-                idleNext = now < idleNext ? now + blockTime
-                                          : std::max(idleNext, now - 4 * blockTime) + blockTime;
-                idleLast = std::chrono::steady_clock::now();
-            }
-        }
-        if (!rendererHasRoom(seen)) {
-            const bool pendingBoundary = queuedRate && plan && plan->handEpoch == seen &&
-                                         plan->rateSeekSequence == 0 && plan->handAt > rx.stream_;
-            auto target = rendererSpaceTarget(seen);
-            if (pendingBoundary)
-                target = std::min(target, std::max<std::int64_t>(0, plan->handAt - ahead));
-            shared_.rendered.rendererHeldAtEvent_.store(event);
-            shared_.rendered.rendererWakeAt_.store(target);
-            // Seq-cst arm/stream handshake: either this observes consumption
-            // before arming, or the callback observes the arm after publishing
-            // consumption (and ring slots). No callback wakes below threshold.
-            if (rendererHasRoom(seen) ||
-                (pendingBoundary && playedStream(seen) + ahead >= plan->handAt))
-                continue;
-            const auto idleDue = stoppedRenderDeadline(idleNext, idleLast, requested());
-            rt::waitUntil(shared_.rendered.rendererEvent_, event,
-                          rendererDeadline(std::chrono::steady_clock::now(), idleDue, idleWork,
-                                           rendererSafetyTimeout()));
-            continue;
-        }
-        // Its leave of the epoch before still waits for the callback's end
-        // and a launch of this epoch it has not switched falls in the next
-        // block: it waits for the callback's next cycle, which records that
-        // end and wakes it (round 209). Should the wait outlast what it has
-        // rendered ahead while playing, the callback plays silence for the
-        // frames it lacks and counts an anticipation miss (the capture is
-        // not as heard); the launch still switches at its frame.
-        // (Read before it decides: an entry after this read either settles
-        // the leave below or makes awaitRendered wait for another look.)
-        const std::uint64_t entered = shared_.launch.entered();
-        if (shared_.launch.heldByLeave(*rx.plan_, seen, rx.stream_, rx.stream_ + block)) {
-            shared_.rendered.rendererHeldEntered_.store(entered, std::memory_order_release);
-            shared_.rendered.rendererLaunchHeld_.store(true, std::memory_order_release);
-            rt::waitUntil(shared_.rendered.rendererEvent_, event,
-                          std::chrono::steady_clock::now() + rendererSafetyTimeout());
-            continue;
-        }
-        shared_.rendered.rendererLaunchHeld_.store(false, std::memory_order_release);
-        // A launch taken back at a relocation, placed again in this epoch at
-        // a frame the main thread worked out as it relocated (round 227):
-        // held before its first frame until it is placed there, while the
-        // callback still has rendered frames to play (it wakes this as it
-        // plays them all); else given up, counted, and placed later.
-        if (shared_.launch.heldForAgain(*rx.plan_, seen, rx.stream_ + block, false)) {
-            if (rx.stream_ > 0 && playedStream(seen) < rx.stream_) {
-                // Held first, then armed (awaitRendered reads them the other
-                // way round), with the callback's wake at what it has left.
-                shared_.rendered.rendererHeldAtEvent_.store(event);
-                shared_.rendered.rendererAgainHeld_.store(true);
-                shared_.rendered.rendererWakeAt_.store(rx.stream_);
-                // Seq-cst arm/stream handshake, as for room above.
-                if (playedStream(seen) < rx.stream_) {
-                    rt::waitUntil(shared_.rendered.rendererEvent_, event,
-                                  std::chrono::steady_clock::now() + rendererSafetyTimeout());
-                    continue;
-                }
-                shared_.rendered.rendererAgainHeld_.store(false);
-            }
-            (void)shared_.launch.heldForAgain(*rx.plan_, seen, rx.stream_ + block, true);
-        }
-        shared_.rendered.rendererAgainHeld_.store(false, std::memory_order_release);
-        auto renderFrames = block;
-        if (queuedRate && plan != rx.plan_ && plan->handEpoch == seen &&
-            plan->rateSeekSequence == 0 && plan->handAt > rx.stream_)
-            renderFrames =
-                std::min(renderFrames, static_cast<std::uint32_t>(plan->handAt - rx.stream_));
-        if (plan != rx.plan_ && plan && plan->rateEnabled && rx.stream_ % 64 != 0)
-            renderFrames = std::min(renderFrames, static_cast<std::uint32_t>(64 - rx.stream_ % 64));
-        std::uint32_t n = detail::rateUntil(*rx.plan_, rx.pos_, renderFrames, rx.loop_,
-                                            NodeClass::Rendered);  // no chunk crosses a loop wrap
-        n = shared_.launch.switchesAt(*rx.plan_, NodeClass::Rendered, seen, rx.stream_, n,
-                                      Side::Renderer);  // or a launch
-        const auto patchSequence = shared_.handoff.patchSeq_.load(std::memory_order_acquire);
-        const bool ok = [&] {
-            BenchProbe::Timer timer(start_.options_.benchProbe, false, n);
-            return detail::processRendererBlock(start_.workers_.get(), *rx.plan_, rx.pos_, n, self,
-                                                &rx.loop_);
-        }();
-        if (!ok) {
-            shared_.counters.processErrors_.fetch_add(1);
-            notifyMain();
-        }
-        releaseQuarantined(rx);
-        publishPluginOutputs(*rx.plan_, Side::Renderer, {seen, rx.pos_, rx.stream_, patchSequence});
-        auto fill = [&](detail::Chunk* c, const detail::Stereo& from) {
-            if (ok) {
-                std::copy_n(from.l.begin(), n, c->l.begin());
-                std::copy_n(from.r.begin(), n, c->r.begin());
-            } else {
-                std::fill(c->l.begin(), c->l.end(), 0.0f);
-                std::fill(c->r.begin(), c->r.end(), 0.0f);
-            }
-            c->epoch = seen;
-            c->start = rx.pos_;
-            c->stream = rx.stream_;
-            c->frames = n;
-            if (!c->timeline.empty()) {
-                for (std::uint32_t i = 0; i <= n; ++i) {
-                    c->timeline[i] = rx.plan_->rateSample(rx.pos_ + i);
-                    c->rates[i] =
-                        rx.plan_->rateEnabled
-                            ? rx.plan_->timelines[0]->rate(rx.pos_ + i - rx.plan_->outputLatency)
-                            : 1.;
-                }
-            }
-        };
-        // Recorded masters first (ADR-0057): the callback that sees this
-        // block's frontier or root chunk then finds their chunk too.
-        for (const detail::RecordTap& tap : rx.plan_->recordTaps)
-            if (tap.ring >= 0) {
-                detail::ChunkRing& ring =
-                    *rx.plan_->recordRings[static_cast<std::size_t>(tap.ring)];
-                fill(ring.slot(), detail::recordSignal(rx.plan_->nodes[tap.node]));
-                ring.publish();
-            }
-        if (rx.plan_->split) {  // the frontier taps, for the callback's live nodes
-            for (std::size_t j = 0; j < rx.plan_->frontier.size(); ++j) {
-                const detail::Edge& e = rx.plan_->edges[rx.plan_->frontier[j]];
-                fill(rx.plan_->frontierRings[j]->slot(), detail::edgeSignal(*rx.plan_, e));
-                rx.plan_->frontierRings[j]->publish();
-            }
-        } else {  // the device's channels (ADR-0056)
-            auto& output = rx.plan_->rateOutput ? *rx.plan_->rateOutput : *start_.ring_;
-            detail::Chunk* c = output.slot();
-            fill(c, rx.plan_->nodes[rx.plan_->mainMaster].post);
-            std::array<float*, 64> channels{};
-            const std::uint32_t width = std::min<std::uint32_t>(c->width(), 64);
-            for (std::uint32_t ch = 0; ch < width; ++ch) channels[ch] = c->channel(ch);
-            if (ok)
-                detail::writeOutputs(*rx.plan_, channels.data(), width, 0, n);
-            else
-                for (std::uint32_t ch = 2; ch < width; ++ch) std::fill_n(channels[ch], n, 0.0f);
-            output.publish();
-        }
-        // Metering (P5.3c): the renderer publishes what it just rendered, at
-        // the same coordinates as the chunk it just handed over. The reader
-        // holds these back until the callback has played them.
-        if (ok && shared_.outputs.meters_)
-            pushMeters(*shared_.outputs.meters_, *rx.plan_, rx.plan_->rendererMeterNodes, seen,
-                       rx.stream_, n, true);
-        const auto next = rx.plan_->rateEnabled ? rx.pos_ + n : rx.loop_.next(rx.pos_, rx.pos_ + n);
-        if (detail::rateWrapped(*rx.plan_, rx.pos_, rx.pos_ + n, rx.loop_, false))
-            detail::wrapTo(*rx.plan_, next, NodeClass::Rendered);
-        rx.pos_ = next;
-        rx.stream_ += n;
-        shared_.rendered.renderedStream_.store(rx.stream_, std::memory_order_release);
+        event_ = e_.shared_.rendered.rendererEvent_.load(std::memory_order_acquire);
+        if (e_.shared_.shutdown.rendererQuit_.load(std::memory_order_acquire)) break;
+        pass();
     }
     // The renderer is its plugins' audio thread: stop them here.
-    detail::adoptRackModules(rx.plan_ ? &rx.plan_->rendererModules : nullptr, nullptr, self);
-    for (host::Instance* in : rx.processing_) {
-        in->stopProcessing();
-        in->setOwner(nullptr);
+    e_.letGo(rx_, rx_.plan_ ? &rx_.plan_->rendererModules : nullptr);
+    rx_.playing_ = false;
+    e_.shared_.played.reportedPlaying_.store(false);
+    e_.shared_.shutdown.shutDown_.store(true);
+    e_.notifyMain();
+}
+
+void Engine::Impl::RenderLoop::pass() {
+    auto& rendered = e_.shared_.rendered;
+    // Read after the event: a raise since moves the event, so the waits below
+    // do not sleep through it.
+    ahead_ = rendered.primeAhead_.load(std::memory_order_acquire);
+    rendered.rendererWakeAt_.store(INT64_MAX);
+    // Held only while its leave is pending and it waits below: a wake
+    // (awaitRendered's) leaves it held until it renders or relocates, and a
+    // settled leave (a stop, a relocation) ends it.
+    if (!e_.shared_.launch.pending())
+        rendered.rendererLaunchHeld_.store(false, std::memory_order_release);
+    rendered.rendererAgainHeld_.store(false, std::memory_order_release);
+    if (rx_.playing_ && rx_.plan_ && rx_.plan_->split && !rx_.plan_->feedsCallback())
+        followCallback();
+    if (!e_.readTransport(control_, kRendererTransportTries) || !pickPlan())
+        return awaitTransportWrite();
+    adoptPlan();
+    if (e_.shared_.xport.epoch_.load(std::memory_order_acquire) != seen_)
+        seen_ = e_.relocate(seen_, control_);
+    if (rx_.plan_ && rx_.plan_->rateEnabled && rx_.plan_->rateEpochSeekSequence != rx_.seekSeen_)
+        return awaitTransportWrite();
+    // If a newer relocation is still pending, keep playing the old
+    // epoch until we can take its replacement as a whole.
+    if (control_.epoch == seen_ && control_.want != rx_.playing_) {
+        e_.transition(rx_, control_.want);
+        e_.shared_.played.reportedPlaying_.store(rx_.playing_);
+        e_.notifyMain();
     }
-    rx.processing_.clear();
-    rx.playing_ = false;
-    shared_.played.reportedPlaying_.store(false);
-    shared_.shutdown.shutDown_.store(true);
-    notifyMain();
+    const bool held = rendered.hold_.load(std::memory_order_acquire);
+    if (held) rendered.holdSeen_.store(true, std::memory_order_release);
+    idleWork_ = !rx_.playing_ && rx_.plan_ && !held && !rx_.plan_->rendererNodes.empty();
+    if (idleWork_) runStopped();
+    if (awaitRoom() && !heldForLaunch()) render();
+}
+
+void Engine::Impl::RenderLoop::followCallback() {
+    // Everything is live: nothing to render. Stay one render-ahead span past
+    // what the callback played, so that a plan giving the renderer work takes
+    // over where it can still render ahead (the usual edit horizon), not back at
+    // the epoch's start. Advanced like rendering would (stream and timeline
+    // together, through the loop), before the adoption: the callback may have
+    // run far since the last pass.
+    detail::Plan& p = *rx_.plan_;
+    std::int64_t target = (e_.playedStream(seen_) + ahead_ + 63) / 64 * 64;
+    detail::Plan* pending = nullptr;
+    if (e_.shared_.handoff.ratePlanRequests_.peek(pending) && pending->handEpoch == seen_ &&
+        pending->rateSeekSequence == 0 && pending->handAt >= rx_.stream_)
+        target = std::min(target, pending->handAt);
+    for (std::int64_t left = target - rx_.stream_; left > 0;) {
+        auto k = detail::rateUntil(
+            p, rx_.pos_, static_cast<std::uint32_t>(std::min<std::int64_t>(left, p.block)),
+            rx_.loop_, NodeClass::Rendered);
+        // The launch queue still hears from this executor: its horizon, and
+        // that it has nothing of an applied launch.
+        k = e_.shared_.launch.switchesAt(p, NodeClass::Rendered, seen_, rx_.stream_, k,
+                                         Side::Renderer);
+        rx_.pos_ = p.rateEnabled ? rx_.pos_ + k : rx_.loop_.next(rx_.pos_, rx_.pos_ + k);
+        rx_.stream_ += k;
+        left -= k;
+    }
+    e_.shared_.rendered.renderedStream_.store(rx_.stream_, std::memory_order_release);
+}
+
+bool Engine::Impl::RenderLoop::pickPlan() {
+    auto& handoff = e_.shared_.handoff;
+    const auto scheduling = [&] {
+        return e_.shared_.rate.rateScheduling_.load(std::memory_order_acquire);
+    };
+    plan_ = handoff.latestPlan_.load(std::memory_order_acquire);
+    queuedRate_ = false;
+    if (scheduling()) {
+        while (!queuedRate_ && handoff.ratePlanRequests_.peek(plan_)) {
+            if (plan_->handEpoch >= control_.epoch)
+                queuedRate_ = true;
+            else
+                handoff.ratePlanRequests_.consume();
+        }
+        if (!queuedRate_) plan_ = rx_.plan_;
+    }
+    // (Asked again: the first rate plan may have come since.)
+    return !scheduling() || control_.seekSeq == rx_.seekSeen_ ||
+           (plan_ && plan_->rateSeekSequence == control_.seekSeq);
+}
+
+bool Engine::Impl::RenderLoop::adoptable() {
+    if (plan_ == rx_.plan_ || e_.shared_.handoff.planHandoffs_.free() == 0) return false;
+    if (!plan_) return true;
+    auto& reseek = e_.shared_.rate.rateReseekGeneration_;
+    if (plan_->generation == reseek.load(std::memory_order_acquire)) return false;
+    if (plan_->rateSeekSequence != 0) {
+        if (control_.seekSeq < plan_->rateSeekSequence || control_.epoch < plan_->handEpoch)
+            return false;
+    } else if (rx_.playing_) {
+        // On the rate timeline's grid, and past what its sources still read.
+        if (plan_->rateEnabled && rx_.stream_ % 64 != 0) return false;
+        if (rx_.plan_ && rx_.plan_->rateEnabled && rx_.pos_ < rx_.plan_->rateSafeDevice)
+            return false;
+    }
+    if (!plan_->rateEnabled) return true;
+    const auto ready =
+        detail::rateAdoption(*plan_, rx_.plan_, rx_.stream_, control_.epoch, control_.want);
+    if (ready == detail::RateAdoption::Reseek) {
+        reseek.store(plan_->generation, std::memory_order_release);
+        e_.notifyMain();
+    }
+    return ready == detail::RateAdoption::Ready;
+}
+
+void Engine::Impl::RenderLoop::adoptPlan() {
+    if (!adoptable()) {
+        if (!rx_.plan_) return;
+        // Those let go by the callback.
+        detail::claimRackModules(rx_.plan_->rendererModules, &rx_.processing_);
+        e_.startFree(rx_.processing_, &rx_.plan_->rendererInstances, &rx_.processing_);
+        return;
+    }
+    // Both halves follow the callback's real-time rules. The relocation between
+    // them, when the epoch moved, may wait for the callback's epoch
+    // acknowledgement; source/graph preparation never belongs to either half.
+    AdoptArgs args{.executor = Executor::Renderer, .epoch = seen_, .queuedRate = queuedRate_};
+    detail::Plan* const previous = e_.adoptSwap(rx_, plan_, args);
+    if (!plan_) return;
+    if (e_.shared_.xport.epoch_.load(std::memory_order_acquire) != seen_) {
+        seen_ = e_.relocate(seen_, control_);
+        plan_->handContinuable = false;  // what was carried belongs to the old epoch
+    }
+    args.epoch = seen_;
+    e_.adoptSettle(rx_, *plan_, previous, args);
+}
+
+bool Engine::Impl::RenderLoop::blockRequested() const {
+    return idleWork_ && std::any_of(rx_.plan_->rendererInstances.begin(),
+                                    rx_.plan_->rendererInstances.end(), [](host::Instance* in) {
+                                        return in->processRequested() || in->needsAudioFlush();
+                                    });
+}
+
+void Engine::Impl::RenderLoop::runStopped() {
+    // The renderer's plugins keep running at the device's pace (nothing plays):
+    // they load files, answer their editors and ring out as hosts run them.
+    // Early requested blocks are at least 1 ms apart, even when a plug-in
+    // requests the next block from inside process().
+    const auto now = Clock::now();
+    if (now < stoppedRenderDeadline(idleNext_, idleLast_, blockRequested())) return;
+    const auto patchSequence = e_.shared_.handoff.patchSeq_.load(std::memory_order_acquire);
+    if (!detail::processRendererBlock(e_.start_.workers_.get(), *rx_.plan_, rx_.pos_, block_,
+                                      &rx_.processing_, &rx_.loop_, false)) {
+        e_.shared_.counters.processErrors_.fetch_add(1);
+        e_.notifyMain();
+    }
+    e_.releaseQuarantined(rx_);
+    e_.publishPluginOutputs(*rx_.plan_, Side::Renderer,
+                            {seen_, rx_.pos_, rx_.stream_, patchSequence});
+    // An early block replaces the next regular block; repeated requests must not
+    // push its deadline ever farther ahead.
+    idleNext_ =
+        now < idleNext_ ? now + blockTime_ : std::max(idleNext_, now - 4 * blockTime_) + blockTime_;
+    idleLast_ = Clock::now();
+}
+
+bool Engine::Impl::RenderLoop::awaitRoom() {
+    if (e_.rendererHasRoom(seen_)) return true;
+    auto& rendered = e_.shared_.rendered;
+    auto target = e_.rendererSpaceTarget(seen_);
+    if (planAhead()) target = std::min(target, std::max<std::int64_t>(0, plan_->handAt - ahead_));
+    rendered.rendererHeldAtEvent_.store(event_);
+    rendered.rendererWakeAt_.store(target);
+    // Seq-cst arm/stream handshake: either this observes consumption
+    // before arming, or the callback observes the arm after publishing
+    // consumption (and ring slots). No callback wakes below threshold.
+    if (e_.rendererHasRoom(seen_) ||
+        (planAhead() && e_.playedStream(seen_) + ahead_ >= plan_->handAt))
+        return false;
+    const auto idleDue = stoppedRenderDeadline(idleNext_, idleLast_, blockRequested());
+    rt::waitUntil(rendered.rendererEvent_, event_,
+                  rendererDeadline(Clock::now(), idleDue, idleWork_, e_.rendererSafetyTimeout()));
+    return false;
+}
+
+bool Engine::Impl::RenderLoop::heldForLaunch() {
+    auto& rendered = e_.shared_.rendered;
+    detail::LaunchQueue& launch = e_.shared_.launch;
+    const std::int64_t end = rx_.stream_ + block_;
+    // Its leave of the epoch before still waits for the callback's end and a
+    // launch of this epoch it has not switched falls in the next block: it waits
+    // for the callback's next cycle, which records that end and wakes it. Should
+    // the wait outlast what it has rendered ahead while playing, the callback
+    // plays silence for the frames it lacks and counts an anticipation miss (the
+    // capture is not as heard); the launch still switches at its frame.
+    // (Read before it decides: an entry after this read either settles the leave
+    // or makes awaitRendered wait for another look.)
+    const std::uint64_t entered = launch.entered();
+    if (launch.heldByLeave(*rx_.plan_, seen_, rx_.stream_, end)) {
+        rendered.rendererHeldEntered_.store(entered, std::memory_order_release);
+        rendered.rendererLaunchHeld_.store(true, std::memory_order_release);
+        await(e_.rendererSafetyTimeout());
+        return true;
+    }
+    rendered.rendererLaunchHeld_.store(false, std::memory_order_release);
+    // A launch taken back at a relocation, placed again in this epoch at a frame
+    // the main thread worked out as it relocated: held before its first frame
+    // until it is placed there, while the callback still has rendered frames to
+    // play (it wakes this as it plays them all); else given up, counted, and
+    // placed later.
+    if (!launch.heldForAgain(*rx_.plan_, seen_, end, false)) return false;
+    if (rx_.stream_ > 0 && e_.playedStream(seen_) < rx_.stream_) {
+        // Held first, then armed (awaitRendered reads them the other way round),
+        // with the callback's wake at what it has left.
+        rendered.rendererHeldAtEvent_.store(event_);
+        rendered.rendererAgainHeld_.store(true);
+        rendered.rendererWakeAt_.store(rx_.stream_);
+        // Seq-cst arm/stream handshake, as for room above.
+        if (e_.playedStream(seen_) < rx_.stream_) {
+            await(e_.rendererSafetyTimeout());
+            return true;
+        }
+        rendered.rendererAgainHeld_.store(false, std::memory_order_release);
+    }
+    (void)launch.heldForAgain(*rx_.plan_, seen_, end, true);
+    return false;
+}
+
+void Engine::Impl::RenderLoop::render() {
+    detail::Plan& p = *rx_.plan_;
+    auto frames = block_;
+    if (plan_ != &p && planAhead())
+        frames =
+            static_cast<std::uint32_t>(std::min<std::int64_t>(frames, plan_->handAt - rx_.stream_));
+    if (plan_ != &p && plan_ && plan_->rateEnabled && rx_.stream_ % 64 != 0)
+        frames = std::min(frames, static_cast<std::uint32_t>(64 - rx_.stream_ % 64));
+    // No chunk crosses a loop wrap, or a launch.
+    std::uint32_t n = detail::rateUntil(p, rx_.pos_, frames, rx_.loop_, NodeClass::Rendered);
+    n = e_.shared_.launch.switchesAt(p, NodeClass::Rendered, seen_, rx_.stream_, n, Side::Renderer);
+    const auto patchSequence = e_.shared_.handoff.patchSeq_.load(std::memory_order_acquire);
+    const bool ok = [&] {
+        BenchProbe::Timer timer(e_.start_.options_.benchProbe, false, n);
+        return detail::processRendererBlock(e_.start_.workers_.get(), p, rx_.pos_, n,
+                                            &rx_.processing_, &rx_.loop_);
+    }();
+    if (!ok) {
+        e_.shared_.counters.processErrors_.fetch_add(1);
+        e_.notifyMain();
+    }
+    e_.releaseQuarantined(rx_);
+    e_.publishPluginOutputs(p, Side::Renderer, {seen_, rx_.pos_, rx_.stream_, patchSequence});
+    publishChunks(n, ok);
+    // What it just rendered, at the same coordinates as the chunk it just handed
+    // over. The reader holds these back until the callback has played them.
+    if (ok && e_.shared_.outputs.meters_)
+        pushMeters(*e_.shared_.outputs.meters_, p, p.rendererMeterNodes, seen_, rx_.stream_, n,
+                   true);
+    rx_.pos_ = advance(p, rx_.loop_, rx_.pos_, n, NodeClass::Rendered);
+    rx_.stream_ += n;
+    e_.shared_.rendered.renderedStream_.store(rx_.stream_, std::memory_order_release);
+}
+
+void Engine::Impl::RenderLoop::fill(detail::Chunk& c, const detail::Stereo& from, std::uint32_t n,
+                                    bool ok) const {
+    const detail::Plan& p = *rx_.plan_;
+    if (ok) {
+        std::copy_n(from.l.begin(), n, c.l.begin());
+        std::copy_n(from.r.begin(), n, c.r.begin());
+    } else {
+        std::fill(c.l.begin(), c.l.end(), 0.0f);
+        std::fill(c.r.begin(), c.r.end(), 0.0f);
+    }
+    c.epoch = seen_;
+    c.start = rx_.pos_;
+    c.stream = rx_.stream_;
+    c.frames = n;
+    if (c.timeline.empty()) return;
+    for (std::uint32_t i = 0; i <= n; ++i) {
+        c.timeline[i] = p.rateSample(rx_.pos_ + i);
+        c.rates[i] = p.rateEnabled ? p.timelines[0]->rate(rx_.pos_ + i - p.outputLatency) : 1.;
+    }
+}
+
+void Engine::Impl::RenderLoop::publishChunks(std::uint32_t n, bool ok) {
+    detail::Plan& p = *rx_.plan_;
+    // Recorded masters first (ADR-0057): the callback that sees this
+    // block's frontier or root chunk then finds their chunk too.
+    for (const detail::RecordTap& tap : p.recordTaps)
+        if (tap.ring >= 0) {
+            detail::ChunkRing& ring = *p.recordRings[static_cast<std::size_t>(tap.ring)];
+            fill(*ring.slot(), detail::recordSignal(p.nodes[tap.node]), n, ok);
+            ring.publish();
+        }
+    if (p.split) {  // the frontier taps, for the callback's live nodes
+        for (std::size_t j = 0; j < p.frontier.size(); ++j) {
+            fill(*p.frontierRings[j]->slot(), detail::edgeSignal(p, p.edges[p.frontier[j]]), n, ok);
+            p.frontierRings[j]->publish();
+        }
+        return;
+    }
+    // The device's channels (ADR-0056).
+    detail::ChunkRing& output = p.rateOutput ? *p.rateOutput : *e_.start_.ring_;
+    detail::Chunk& c = *output.slot();
+    fill(c, p.nodes[p.mainMaster].post, n, ok);
+    std::array<float*, 64> channels{};
+    const std::uint32_t width = std::min<std::uint32_t>(c.width(), 64);
+    for (std::uint32_t ch = 0; ch < width; ++ch) channels[ch] = c.channel(ch);
+    if (ok)
+        detail::writeOutputs(p, channels.data(), width, 0, n);
+    else
+        for (std::uint32_t ch = 2; ch < width; ++ch) std::fill_n(channels[ch], n, 0.0f);
+    output.publish();
 }
 
 }  // namespace supple::engine

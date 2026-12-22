@@ -243,14 +243,12 @@ struct Engine::Impl {
                     std::uint32_t frames, std::uint32_t midiBase) SUPPLE_RT;
 
     // Either executor on the callback, for `k` frames of `plan` from `pos`:
-    // what it hears of the device, what the recorder takes, where it goes on,
-    // and the word of it for the other threads.
+    // what it hears of the device, what the recorder takes, and the word of
+    // where it is for the other threads.
     void giveDeviceInput(detail::Plan& plan, const float* const* in,
                          std::uint32_t midiBase) SUPPLE_RT;
     void record(const detail::Plan& plan, const float* const* in, std::uint32_t midiAt,
                 std::uint32_t k, std::int64_t pos, bool live) SUPPLE_RT;
-    std::int64_t advance(detail::Plan& plan, std::int64_t pos, std::uint32_t k,
-                         NodeClass cls) SUPPLE_RT;
     double playedRate(const detail::Plan& plan, std::int64_t pos, bool live) const SUPPLE_RT;
     void publishPlayed(detail::Plan& plan, std::int64_t pos, std::int64_t stream,
                        bool live) SUPPLE_RT;
@@ -336,7 +334,12 @@ struct Engine::Impl {
     // waiting on the main thread, and relocates on a later pass.
     static constexpr int kAudioTransportTries = 4;
     static constexpr int kRendererTransportTries = 64;
+    class RenderLoop;
     void rendererLoop(std::uint64_t firstEpoch);
+    // Where an executor goes on after `k` frames of `plan` from `pos`, its nodes
+    // of `cls` told of a loop wrap there.
+    static std::int64_t advance(detail::Plan& plan, const LoopRange& loop, std::int64_t pos,
+                                std::uint32_t k, NodeClass cls) SUPPLE_RT;
     void scheduleBackground();  // main thread, start(): renderer and pool policy
     // What the callback reads from its first cycle on.
     void prepareCallback(Backend& backend, const BackendConfig& config);
