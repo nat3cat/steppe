@@ -1,8 +1,7 @@
 # Spec: Marram — the stock synthesizer
 
-**Status:** Implemented: the voice, its modulation and its editor. The
-evaluation tasks (`tools/eval-harness/marram-recipes.json`) use
-it; Orrery, the hand-written synthesizer it replaced, was removed on
+**Status:** Implemented: the voice, its modulation and its editor. `plugins/marram/recipes.json`
+holds example patches; Orrery, the hand-written synthesizer it replaced, was removed on
 2026-10-21.
 **Plugin:** `plugins/marram`, CLAP id `com.suppleaudio.marram`,
 instrument. A DSP script compiled natively (ADR-0047),

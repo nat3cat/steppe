@@ -13,7 +13,6 @@ if(SUPPLE_BUILD_TESTS)
     supple_target_defaults(clap-unload-probe)
   endif()
 
-  if(SUPPLE_PLUGIN_HOST)
   # Checks any plugin's semantic extension through the real host (spec §7).
   add_executable(semantic-conformance tools/semantic_conformance.cpp)
   target_link_libraries(semantic-conformance PRIVATE supple::clap-host supple::core-json)
@@ -47,5 +46,4 @@ if(SUPPLE_BUILD_TESTS)
   add_executable(clap-worstblock tools/clap_worstblock.cpp)
   target_link_libraries(clap-worstblock PRIVATE supple::clap-host)
   supple_target_defaults(clap-worstblock)
-  endif()
 endif()

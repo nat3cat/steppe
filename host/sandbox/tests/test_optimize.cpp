@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The optimizer end to end with the stock synth, Marram (docs/specs/optimizer.md
-// §6): recover a hidden patch from its render, and hit a descriptor profile.
+// The optimizer end to end with the stock synth, Marram (docs/specs/optimizer.md):
+// recover a hidden patch from its render, and hit a descriptor profile.
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 #include "../../../plugins/common/tests/test_module.h"

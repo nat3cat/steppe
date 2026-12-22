@@ -526,7 +526,7 @@ TEST_CASE("dsp.edit replaces text in a script in order, and saves nothing when a
     CHECK(readTextFile(file).value().find("36, 6);\r\n    void process") != std::string::npos);
 }
 
-TEST_CASE("every eval recipe patch plays on Marram") {
+TEST_CASE("every recipe patch plays on Marram") {
     if (!fs::exists(kStock / "Marram.clap")) {
         MESSAGE("skipped: no Marram in " << kStock.string());
         return;
@@ -562,7 +562,7 @@ TEST_CASE("every eval recipe patch plays on Marram") {
               -40);
         ++patches;
     }
-    CHECK(patches == 11);  // the anatomy and ten recipes (the evaluation tasks' answers)
+    CHECK(patches == 11);  // the anatomy and ten recipes
 }
 
 TEST_CASE("dsp.test measures a script through the player and names what goes wrong") {

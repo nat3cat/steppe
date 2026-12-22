@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// optimize.start (docs/specs/optimizer.md §2–§4): tunes continuous parameters
+// optimize.start (docs/specs/optimizer.md): tunes continuous parameters
 // of a semantic plugin instance with CMA-ES against a reference render and/or
 // an analysis profile. Runs as a job on a worker thread that owns a clone of
 // the instance; the best candidate's render joins the session afterwards.
@@ -36,10 +36,9 @@ Session& S(Context& ctx) { return ctx.service<Session>(); }
 
 constexpr int kMaxParams = 32;
 constexpr double kInf = std::numeric_limits<double>::infinity();
-// Initial step size of a search against a reference (normalized domain). The
-// start is the agent's own structure, already close to the answer; see the note
-// where the options are built.
-// Measured: docs/benchmarks/optimizer/2026-10-01-tuning.md.
+// Initial step size of a search against a reference (normalized domain): the start is the
+// agent's own patch, already close. At the default 0.2 one step is a factor of eight on a
+// log-scaled time and the search never improves on its start (optimizer.md#search).
 constexpr double kReferenceSigma = 0.05;
 
 struct OptimizeArgs {
@@ -196,7 +195,7 @@ Result<std::vector<Tuned>> resolveParams(Session& s, const std::string& instance
 
 }  // namespace
 
-// --- loss (optimizer.md §3) -------------------------------------------------------------------
+// --- loss (optimizer.md#loss) -----------------------------------------------------------------
 namespace detail {
 
 void term(Loss& l, const std::string& name, double d, double weight, double scale) {
@@ -460,11 +459,6 @@ void registerOptimizeCommands(cmd::Registry& registry) {
         options.seed = static_cast<std::uint64_t>(a.seed);
         options.maxEvaluations = static_cast<int>(a.evaluations.value_or(300));
         options.maxSeconds = a.maxSeconds.value_or(60.0);
-        // A reference search starts from the agent's structure, already close:
-        // at the default σ = 0.2 of a parameter's full range a single standard
-        // step is a factor of ~8 on a log-scaled time, so the population lands
-        // far from the start and the run stagnates without ever improving on it
-        // (docs/benchmarks/optimizer/2026-10-01-tuning.md, the baseline rows).
         if (referenceFile) options.sigma = kReferenceSigma;
         JobStarted out{job, "running", {}, best.id};
         for (const auto& t : *tuned) out.params.push_back(t.key);

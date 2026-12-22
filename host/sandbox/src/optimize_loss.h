@@ -22,11 +22,9 @@ Result<analysis::Report> analyzeMatched(const audio::AudioData& audio,
                                         std::optional<double> targetLufs,
                                         std::optional<double> noteOff);
 
-// One scored reference comparison (optimizer.md §3): the reference analyzed
-// as-is, the test loudness-matched to it, each with its own note-off time,
-// then `referenceLoss`. `compare` and the evaluation scorer both go through
-// here, so the number an agent reads is the number the optimizer minimizes
-// and the scorer judges.
+// One scored reference comparison (optimizer.md#loss): the reference analyzed as it is,
+// the test loudness-matched to it, each with its own note-off time, then `referenceLoss`.
+// `compare` goes through here too, so an agent reads the number the optimizer minimizes.
 struct ReferenceScore {
     Loss loss;
     double ltasRmsDb = 0.0;

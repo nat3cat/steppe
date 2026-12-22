@@ -1,15 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The search window for a parameter the caller left unconstrained: the current
-// value ± a musically sized step, clamped to the parameter's own range.
-//
-// A reference search starts from the agent's structure, which is already close.
-// Searching each parameter's whole range spreads the population over values
-// that cannot be right (the frequency range is ten octaves, so one σ = 0.2 of
-// it is a factor of ~8), and the run stagnates without improving on the start
-// (docs/benchmarks/optimizer/2026-10-01-tuning.md). An agent that knows the
-// answer is far outside the window can still name the key with min/max, which
-// keeps the full range.
+// The search window for a parameter the caller left unconstrained: the current value ± a
+// musically sized step, clamped to the parameter's own range (optimizer.md#search). A key
+// named with min/max keeps that range.
 #pragma once
 
 #include <algorithm>

@@ -22,8 +22,7 @@ Clang 22.1.8 (with `libclang_rt.rtsan`), GCC 16.2.1, CMake 4.4.3, Ninja 1.13.2.
 - **Build:** CMake ≥ 3.25 with `CMakePresets.json`: `dev` (Clang Debug,
   `-Werror`), `release`, `gcc`, `asan`, `ubsan`, `tsan`, `rtsan`
   (RelWithDebInfo, `-fsanitize=realtime`). Workflow presets make one command
-  configure+build+test: `cmake --workflow --preset dev` (wrapped by
-  `tools/ci/build.sh`). `tools/ci/run-all.sh` is local CI: every preset plus
+  configure+build+test: `cmake --workflow --preset dev`. `tools/ci/run-all.sh` is local CI: every preset plus
   license and format checks. Build and test jobs are capped at 6 in presets (development happens on a
   working audio workstation).
 - **RT enforcement:** audio-path entry points are annotated `SUPPLE_RT`

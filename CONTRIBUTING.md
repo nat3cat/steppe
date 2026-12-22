@@ -118,9 +118,7 @@ at configure time. Only these targets use ccache's
 
 All three runners set `SUPPLE_EDITOR_PROBE_TEST=1` (editor probes via
 [plugins/README.md](plugins/README.md#editor-probes), Linux under Xvfb) and
-leave hardware audio/MIDI opt-ins and `SUPPLE_EVAL_INTEGRATION` off (real
-evaluation-harness checks require `SUPPLE_EVAL_INTEGRATION=1` and never run in
-CI). Native GUI test runners need
+leave hardware audio/MIDI opt-ins off. Native GUI test runners need
 a desktop session and OpenGL 3.3 (4.1 on macOS); Linux reference PNGs are never
 updated on native systems. Renders must be deterministic per platform;
 cross-platform bit identity is not required (ADR-0034).
@@ -131,7 +129,7 @@ cross-platform bit identity is not required (ADR-0034).
 (`host/engine/CMakeLists.txt`, `_engine_test_sources`), adding Linux-only files
 on Linux; `engine.portable-sources` enforces platform guards, and
 `-DSUPPLE_TEST_PORTABLE_ONLY=ON` checks the portable subset locally on Linux.
-Research spikes and fuzzers reject non-Linux configuration explicitly.
+The fuzz targets are Linux-only.
 
 | Gate | Off on | Reason |
 | --- | --- | --- |

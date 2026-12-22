@@ -710,7 +710,6 @@ before writing plug-in state.
 <slug>-sandbox serve [--workdir DIR] [--plugin-path P]... [--instance NAME] [--socket PATH]
 <slug>-sandbox exec '<json invocation or batch>' [--workdir DIR] [--record-midi] [--plugin-path P]...
 <slug>-sandbox registry [--markdown | --mcp-tools | --lua | --markdown-dir DIR | --groups | --group NAME]
-<slug>-sandbox eval-reference '<json>'
 ```
 
 Argument/binary-stdio setup, `registry`, `exec` dispatch and CLI error printing
@@ -727,8 +726,7 @@ Tests take the smallest instrument that proves their point:
 - the script player's test instruments (Pluck) and the example scripts
   (`plugins/suite/examples`) for DSP scripts;
 - the stock synth, Marram (`plugins/clap/Marram.clap` in the build), where a
-  real synth is needed: the MCP demo, the optimizer tests and the evaluation
-  tasks.
+  real synth is needed: the MCP demo and the optimizer tests.
 
 ## 7. Acceptance
 

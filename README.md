@@ -149,7 +149,7 @@ three platforms.
 | `plugins/` | The stock plugins and shared extension code (MIT) |
 | `skill/` | Agent skill: hand-written guides and generated command reference |
 | `docs/` | Architecture decisions (`decisions/`), component contracts (`specs/`), guides (`guides/`), research and benchmarks |
-| `tools/` | CI scripts, generators, packaging, benchmarks, evaluation harness, REAPER check |
+| `tools/` | CI scripts, generators, packaging, benchmarks, REAPER check |
 | `tests/` | Integration, fuzz and real-time safety tests |
 | `third_party/` | Vendored dependencies with their licenses |
 

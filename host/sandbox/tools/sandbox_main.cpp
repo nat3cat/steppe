@@ -26,7 +26,6 @@
 #include <supple/mcp/server.h>
 #include <supple/rpc/model_loop.h>
 #include <chrono>
-#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
@@ -35,7 +34,6 @@
 
 #include <supple/product.h>
 
-#include "../src/optimize_loss.h"
 #include "supple/sandbox/commands.h"
 
 using namespace supple;
@@ -53,9 +51,7 @@ int usage() {
         "NAME]\n"
         "       %.*s-sandbox --mcp [--workdir DIR] [--record-midi] [--plugin-path P]...\n"
         "       %.*s-sandbox serve [--workdir DIR] [--plugin-path P]... "
-        "[--instance NAME] [--socket PATH]\n"
-        "       %.*s-sandbox eval-reference '<json>'\n",
-        static_cast<int>(product::kSlug.size()), product::kSlug.data(),
+        "[--instance NAME] [--socket PATH]\n",
         static_cast<int>(product::kSlug.size()), product::kSlug.data(),
         static_cast<int>(product::kSlug.size()), product::kSlug.data(),
         static_cast<int>(product::kSlug.size()), product::kSlug.data(),
@@ -84,53 +80,6 @@ fs::path userScriptDir() {
 int main(int argc, char** argv) {
     auto args = cmd::cli::arguments(argc, argv);
     if (args.empty()) return usage();
-    // Offline evaluation tooling, outside the frozen command/MCP registry.
-    if (args[0] == "eval-reference") {
-        if (args.size() != 2) return usage();
-        auto request = json::parse(args[1]);
-        if (!request || !request->isObject()) {
-            print(Error("eval.arguments", "expected an object", {},
-                        "reference, test, reference_note_off_s, test_note_off_s"));
-            return 1;
-        }
-        auto read = [&](std::string_view fileKey, std::string_view endKey,
-                        double& noteOff) -> Result<audio::AudioData> {
-            const auto* file = request->find(fileKey);
-            const auto* end = request->find(endKey);
-            if (!file || !file->isString() || !end || !end->isNumber() ||
-                !std::isfinite(end->asDouble()) || end->asDouble() < 0)
-                return Error("eval.arguments", "expected a WAV path and a nonnegative note-off",
-                             "/" + std::string(fileKey),
-                             "give both reference and test note-off times");
-            noteOff = end->asDouble();
-            return audio::readAudio(file->asString());
-        };
-        // The scorer knows each side's input end, so it never assumes one.
-        double referenceNoteOff = 0.0, testNoteOff = 0.0;
-        auto reference = read("reference", "reference_note_off_s", referenceNoteOff);
-        if (!reference) {
-            print(reference.error());
-            return 1;
-        }
-        auto test = read("test", "test_note_off_s", testNoteOff);
-        if (!test) {
-            print(test.error());
-            return 1;
-        }
-        // The same scored comparison `compare` reports (optimize_loss.h).
-        const auto scored =
-            sandbox::detail::referenceScore(*reference, referenceNoteOff, *test, testNoteOff);
-        if (!scored) {
-            print(scored.error());
-            return 1;
-        }
-        auto result =
-            json::Value::object({{"loss", scored->loss.total}, {"terms", json::Value::object()}});
-        for (const auto& [key, value] : scored->loss.terms) result["terms"][key] = value;
-        result["ltas_rms_db"] = scored->ltasRmsDb;
-        print(result);
-        return 0;
-    }
     cmd::Registry registry;
     sandbox::registerCommands(registry);
 

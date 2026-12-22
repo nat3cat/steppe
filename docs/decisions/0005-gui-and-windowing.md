@@ -1,7 +1,6 @@
 # ADR-0005: GUI toolkit and windowing (XWayland)
 
-**Status:** Accepted, 2026-09-26. Evidence: `docs/research/gui-stack.md`,
-`docs/research/gui-spike.md` (spike code in `tools/spikes/gui-shell/`).
+**Status:** Accepted, 2026-09-26.
 
 [ADR-0158](0158-appearance.md) extends the host toolkit with four built-in
 designs and a workspace-wide Appearance switch.
@@ -66,7 +65,7 @@ The spike on this machine showed:
 5. **Performance gates for Phase 5:** p95 frame ≤ 8 ms CPU at 1080p with a
    64-track session in the arrange view at any zoom; idle CPU ≈ 0; cold
    start to interactive window < 300 ms on this machine. Tracked in
-   `docs/benchmarks/`.
+   `docs/benchmarks.md`.
 6. **Pugl** stays inside the plugins (the template's stack). It is not used
    for the DAW shell: it lacks IME/text composition, file dialogs and file
    drag-and-drop, which a DAW needs and SDL3 already has.

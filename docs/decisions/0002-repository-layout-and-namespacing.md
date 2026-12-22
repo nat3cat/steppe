@@ -15,7 +15,7 @@ audio files.
 quire/
   README.md AGENTS.md ARCHITECTURE.md STATUS.md THIRD_PARTY.md
   cmake/            Product.cmake (the name), Defaults.cmake (target helpers)
-  docs/             research/ decisions/ specs/ benchmarks/ demos/
+  docs/             decisions/ specs/ guides/ demos/
   libs/
     core-base/      Error, Result<T>, SUPPLE_RT, RT primitives (SPSC ring, atomic swap)
     core-json/      JSON value, parser with line/col errors, canonical writer,
@@ -42,7 +42,7 @@ quire/
   daw/              gui/, agent-panel/, lua/
   mcp/              MCP adapter (stdio, streamable HTTP), generated schemas
   skill/            generated/ (from registry + plugin schemas), guides/
-  tools/            license-check/, ci/, eval-harness/, benchmark/, doc-gen/
+  tools/            license-check/, ci/, bench/, gen/
   tests/            integration/, fuzz/, rt-safety/, golden/
   third_party/      vendored dependencies + manifest.json
 ```
