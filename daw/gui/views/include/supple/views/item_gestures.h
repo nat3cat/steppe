@@ -291,14 +291,7 @@ class ItemGestures {
     std::unique_ptr<DragTool> pressLane(const ui::PointerEvent& e, const TrackRow& lane);
     std::unique_ptr<DragTool> pressItem(const ui::PointerEvent& e, const Hit& hit);
     MenuPlace placeAt(ui::Point at) const;
-    std::vector<ui::MenuItem> buildItemMenu(const MenuPlace& place, bool bar);
-    // The item a menu acts on: the clicked one if selected, else the first.
-    std::optional<model::Id> menuTarget(const MenuPlace& place) const;
-    void addRecordingUpdate(std::vector<ui::MenuItem>& items, std::optional<model::Id> target,
-                            const model::Take* heard);
-    // The clipboard, consolidate/heal, split, mix and MIDI editor entries
-    // (empty space: Paste alone).
-    void addEditItems(std::vector<ui::MenuItem>& items, const MenuPlace& place, bool onItem);
+    friend class ItemMenu;  // item_menus.cpp: the rows of the menus on items
     void openShapeMenu(ui::Point at);
     using EnvEdits = std::vector<std::pair<model::Id, EnvEdit>>;
     // One env.points.set per envelope; adoptPoints makes their selections the

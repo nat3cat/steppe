@@ -26,103 +26,389 @@ ItemGestures::MenuPlace ItemGestures::placeAt(ui::Point at) const {
     return place;
 }
 
-std::optional<model::Id> ItemGestures::menuTarget(const MenuPlace& place) const {
-    if (selection_.empty()) return {};
-    return place.item && isSelected(*place.item) ? *place.item : selection_.front();
-}
+// The rows of an item's menu, of the menu bar's Item menu and of the menu of
+// the lanes' empty space, by group.
+class ItemMenu {
+  public:
+    ItemMenu(ItemGestures& gestures, const ItemGestures::MenuPlace& place)
+        : g_(gestures), s_(gestures.view_.session()), place_(place) {
+        // The item it acts on: the clicked one if selected, else the first.
+        if (selection().empty()) return;
+        id_ = place.item && g_.isSelected(*place.item) ? *place.item : selection().front();
+        item_ = s_.items.find(id_);
+        heard_ = activeTake(s_, item_);
+    }
+    std::vector<ui::MenuItem> rows;
 
-void ItemGestures::addEditItems(std::vector<ui::MenuItem>& items, const MenuPlace& place,
-                                bool onItem) {
-    auto add = [&](std::string label, const char* action, bool enabled,
-                   std::function<Status()> act) {
+    void divide() { rows.push_back(ui::MenuItem::divider()); }
+    // The clipboard, consolidate and heal, split, mix and MIDI editor rows
+    // (empty space: Paste alone).
+    void addEdits(bool onItem);
+    void addRenders();
+    void addMusic();
+    void addExport();
+    void addTimebases();
+    void addAudioEdits();
+    void addTakeFx();
+    void addFollows();
+    void addTakes();
+
+  private:
+    const std::vector<model::Id>& selection() const { return g_.selection_; }
+    bool isAudio(const model::Take* take) const {
+        return take && take->source && take->source->kind == model::Kind::Media;
+    }
+    ui::MenuItem& row(std::string label, std::function<void()> act) {
         ui::MenuItem m;
         m.label = std::move(label);
-        m.icon = ui::actionIcon(action);
-        if (keysFor) m.shortcut = keysFor(action);
+        m.run = std::move(act);
+        return rows.emplace_back(std::move(m));
+    }
+    // … one of the app's actions, with its keys.
+    ui::MenuItem& action(std::string label, const char* id, std::function<void()> act) {
+        ui::MenuItem& m = row(std::move(label), std::move(act));
+        if (g_.keysFor) m.shortcut = g_.keysFor(id);
+        return m;
+    }
+    // … whose refusal is said, with its icon.
+    void edit(std::string label, const char* id, bool enabled, std::function<Status()> act) {
+        ui::MenuItem& m =
+            action(std::move(label), id, [&g = g_, act = std::move(act)] { say(g, act()); });
+        m.icon = ui::actionIcon(id);
         m.enabled = enabled;
-        m.run = [this, act = std::move(act)] {
-            if (auto r = act(); !r && onError) onError(r.error());
-        };
-        items.push_back(std::move(m));
-    };
-    const double beat = place.beat;
-    const std::optional<model::Id> track = place.track;
-    const std::size_t n = selection_.size();
+    }
+    static void say(ItemGestures& g, const Status& done) {
+        if (!done && g.onError) g.onError(done.error());
+    }
+    static void run(ItemGestures& g, const std::string& label, const std::vector<EditStep>& steps) {
+        if (!g.run) return;
+        if (auto r = g.run(label, steps); !r && g.onError) g.onError(r.error());
+    }
+    void addRecordingUpdate();
+    bool takesMarkerAtCursor(model::Id id) const;
+
+    ItemGestures& g_;
+    const model::Session& s_;
+    const ItemGestures::MenuPlace& place_;
+    model::Id id_;
+    const model::Item* item_ = nullptr;
+    const model::Take* heard_ = nullptr;
+};
+
+void ItemMenu::addEdits(bool onItem) {
+    ItemGestures* g = &g_;
+    const std::size_t n = selection().size();
     const bool any = n > 0;
     const std::string count = n <= 1 ? "" : " " + std::to_string(n) + " items";
     if (onItem) {
-        add("Cut" + count, "ui.item.cut", any, [this] { return cutSelection(); });
-        add("Copy" + count, "ui.item.copy", any, [this] {
-            copySelection();
+        edit("Cut" + count, "ui.item.cut", any, [g] { return g->cutSelection(); });
+        edit("Copy" + count, "ui.item.copy", any, [g] {
+            g->copySelection();
             return Status{};
         });
     }
-    add("Paste", "ui.item.paste", canPaste(), [this, beat, track] { return paste(beat, track); });
+    edit("Paste", "ui.item.paste", g_.canPaste(),
+         [g, beat = place_.beat, track = place_.track] { return g->paste(beat, track); });
     if (!onItem) {
-        if (onNewMusic && track)
-            add("New music code…", "ui.music.new", true, [this, track, beat] {
-                onNewMusic(track, beat);
-                return Status{};
-            });
+        if (g_.onNewMusic && place_.track)
+            edit("New music code…", "ui.music.new", true,
+                 [g, track = place_.track, beat = place_.beat] {
+                     g->onNewMusic(track, beat);
+                     return Status{};
+                 });
         return;
     }
-    add("Duplicate" + count, "ui.item.duplicate", any, [this] { return duplicateSelection(); });
-    add("Delete" + count, "edit.delete", any, [this] { return deleteSelection(); });
+    edit("Duplicate" + count, "ui.item.duplicate", any, [g] { return g->duplicateSelection(); });
+    edit("Delete" + count, "edit.delete", any, [g] { return g->deleteSelection(); });
     // Always listed (greyed when it does not apply), so the rows keep their places.
-    add("Consolidate items", "ui.item.consolidate", canConsolidate(), [this] {
-        consolidateSelection();
+    edit("Consolidate items", "ui.item.consolidate", g_.canConsolidate(), [g] {
+        g->consolidateSelection();
         return Status{};
     });
-    add("Heal splits", "ui.item.heal", canHeal(), [this] { return healSelection(); });
-    add("Split item at cursor", "item.split:playhead", any, [this] { return splitSelection(); });
-    const auto& s = view_.session();
-    const bool audio = std::any_of(selection_.begin(), selection_.end(), [&](auto id) {
-        const auto* item = s.items.find(id);
-        const auto* take = activeTake(s, item);
-        return take && take->source && take->source->kind == model::Kind::Media;
-    });
-    add("Split item at prior zero crossing", "ui.item.split-zero", audio,
-        [this] { return splitSelection(true); });
-    const std::optional<model::Id> target = menuTarget(place);
-    const model::Item* item = target ? itemOf(s, *target) : nullptr;
-    const model::Take* heard = activeTake(s, item);
-    add("Mix to new track", "ui.item.mix-to-track", any && onMixToTrack, [this] {
-        onMixToTrack(selection_);
+    edit("Heal splits", "ui.item.heal", g_.canHeal(), [g] { return g->healSelection(); });
+    edit("Split item at cursor", "item.split:playhead", any, [g] { return g->splitSelection(); });
+    edit("Split item at prior zero crossing", "ui.item.split-zero",
+         std::ranges::any_of(
+             selection(), [&](model::Id id) { return isAudio(activeTake(s_, s_.items.find(id))); }),
+         [g] { return g->splitSelection(true); });
+    edit("Mix to new track", "ui.item.mix-to-track", any && g_.onMixToTrack, [g] {
+        g->onMixToTrack(g->selection_);
         return Status{};
     });
-    items.push_back(ui::MenuItem::divider());
-    if (onOpenMusic && heard && heard->music)
-        add("Edit music code…", "ui.music.edit", true, [this, target] {
-            onOpenMusic(*target);
+    divide();
+    if (g_.onOpenMusic && heard_ && heard_->music)
+        edit("Edit music code…", "ui.music.edit", true, [g, id = id_] {
+            g->onOpenMusic(id);
             return Status{};
         });
-    if (onSampleMusic && heard && heard->source && heard->source->kind == model::Kind::Media)
-        add("Make music from audio…", "ui.music.sample", true, [this, target] {
-            onSampleMusic(*target);
+    if (g_.onSampleMusic && isAudio(heard_))
+        edit("Make music from audio…", "ui.music.sample", true, [g, id = id_] {
+            g->onSampleMusic(id);
             return Status{};
         });
-    addRecordingUpdate(items, target, heard);
-    if (onAnswerMusic && isMidi(heard))
-        add("Answer with music code…", "ui.music.part", true, [this, target] {
-            onAnswerMusic(*target);
+    addRecordingUpdate();
+    if (g_.onAnswerMusic && isMidi(heard_))
+        edit("Answer with music code…", "ui.music.part", true, [g, id = id_] {
+            g->onAnswerMusic(id);
             return Status{};
         });
-    add("Edit MIDI", "ui.midi.edit", isMidi(heard) && onOpenMidi, [this, target] {
-        onOpenMidi(*target);
+    edit("Edit MIDI", "ui.midi.edit", isMidi(heard_) && g_.onOpenMidi, [g, id = id_] {
+        g->onOpenMidi(id);
         return Status{};
     });
-    add("Show or hide the MIDI editor", "ui.midi.toggle", static_cast<bool>(onToggleMidiEditor),
-        [this] {
-            onToggleMidiEditor();
-            return Status{};
+    edit("Show or hide the MIDI editor", "ui.midi.toggle", static_cast<bool>(g_.onToggleMidiEditor),
+         [g] {
+             g->onToggleMidiEditor();
+             return Status{};
+         });
+}
+
+// Render every selected item through its FX (MIDI through the track's
+// instrument), the clicked one's take under the pointer (heard first when it
+// is not); items without material or locked are left alone. Deleting FX removes
+// the FX the renders went through after them: the replaced takes' go with
+// them, then the tracks' chains.
+void ItemMenu::addRenders() {
+    if (!item_ || !item_->activeTake) return;
+    const model::Id heard = *item_->activeTake;
+    model::Id take = heard;
+    if (const auto h = place_.at ? g_.hit(*place_.at) : std::nullopt;
+        h && h->item == id_ && h->takeLane)
+        take = item_->takes[*h->takeLane];
+    std::vector<model::Id> render;
+    for (model::Id id : selection()) {
+        const model::Item* it = itemOf(s_, id);
+        if (!it || it->locked) continue;
+        const model::Take* tk = id == id_ ? s_.takes.find(take) : activeTake(s_, it);
+        if (tk && tk->source) render.push_back(id);
+    }
+    divide();
+    for (auto [label, mode, dropFx] :
+         {std::tuple{"Render with FX, replacing the audio", "replace", false},
+          {"Render with FX, deleting FX", "replace", true},
+          {"Render with FX as a new take", "take", false}}) {
+        ui::MenuItem& m = row(label, [&g = g_, render, id = id_, take, heard,
+                                      modeName = std::string(mode), drop = dropFx] {
+            const model::Session& now = g.view_.session();
+            std::vector<EditStep> steps;
+            if (take != heard && std::ranges::count(render, id))
+                steps.push_back({"take.activate",
+                                 json::Value::object({{"item", id.str()}, {"take", take.str()}})});
+            std::vector<model::Id> tracks;
+            for (model::Id each : render) {
+                steps.push_back({"item.apply-fx",
+                                 json::Value::object({{"item", each.str()}, {"mode", modeName}})});
+                if (const model::Item* it = itemOf(now, each);
+                    it && !std::ranges::count(tracks, it->track))
+                    tracks.push_back(it->track);
+            }
+            for (model::Id each : tracks)
+                if (const model::Track* t = drop ? now.tracks.find(each) : nullptr)
+                    for (model::Id fx : t->chain)
+                        steps.push_back({"fx.remove", json::Value::object({{"fx", fx.str()}})});
+            run(g, render.size() == 1 ? "Render item" : "Render items", steps);
         });
+        m.icon = ui::Icon::Export;
+        m.enabled = !render.empty();
+    }
+}
+
+void ItemMenu::addRecordingUpdate() {
+    if (!g_.recordingReaders || !g_.onUpdateMusic || !isAudio(heard_)) return;
+    if (const auto count = g_.recordingReaders(id_))
+        action("Scores using this recording (" + std::to_string(count) + ")…", "ui.music.update",
+               [&g = g_, id = id_] { g.onUpdateMusic(id); });
+}
+
+void ItemMenu::addMusic() {
+    ItemGestures* g = &g_;
+    if (g_.onNewMusic) action("New music code…", "ui.music.new", [g] { g->onNewMusic({}, 0); });
+    if (g_.onOpenMusic)
+        action("Edit music code…", "ui.music.edit", [g, id = id_] { g->onOpenMusic(id); }).enabled =
+            heard_ && heard_->music;
+    addRecordingUpdate();
+    if (g_.onAnswerMusic && isMidi(heard_))
+        action("Answer with music code…", "ui.music.part", [g, id = id_] { g->onAnswerMusic(id); });
+    else if (g_.onSampleMusic)
+        action("Make music from audio…", "ui.music.sample", [g, id = id_] {
+            g->onSampleMusic(id);
+        }).enabled = isAudio(heard_);
+}
+
+// The clicked item's heard take, raw (item.export); greyed for an empty take.
+void ItemMenu::addExport() {
+    action("Export…", "ui.item.export", [&g = g_, id = id_] {
+        if (g.onExport) g.onExport(id);
+    }).enabled = heard_ && heard_->source;
+}
+
+// What the selection follows when the tempo changes (item.set timebase, one
+// step; the items keep their place now).
+void ItemMenu::addTimebases() {
+    divide();
+    const model::Item* first = selection().empty() ? nullptr : itemOf(s_, selection().front());
+    for (auto [label, value, name] :
+         {std::tuple{"Follow the beat", model::ItemTimebase::Beats, "beats"},
+          {"Follow time", model::ItemTimebase::Time, "time"},
+          {"Follow the beat (start only)", model::ItemTimebase::BeatsPosition, "beats_position"},
+          {"Follow the track", model::ItemTimebase::Track, "track"}}) {
+        ui::MenuItem& m = row(label, [&g = g_, timebase = std::string(name)] {
+            std::vector<EditStep> steps;
+            for (model::Id id : g.selection_)
+                steps.push_back({"item.set", json::Value::object(
+                                                 {{"item", id.str()}, {"timebase", timebase}})});
+            run(g, "Item timebase", steps);
+        });
+        m.checked = first && first->timebase == value;
+        m.enabled = first != nullptr;
+    }
+}
+
+void ItemMenu::addAudioEdits() {
+    const auto isStored = [&](model::Id id) {
+        const auto* take = activeTake(s_, s_.items.find(id));
+        return take && take->source && s_.media.contains(*take->source);
+    };
+    for (const auto& [label, op] : {std::pair{"Detect hits", "detect"},
+                                    {"Add stretch marker at cursor", "marker"},
+                                    {"Quantize audio", "warp"},
+                                    {"Slice at hits", "slice"},
+                                    {"Remove warping", "reset"}}) {
+        const bool marker = std::string_view(op) == "marker";
+        row(label, [&g = g_, marker, operation = std::string(op)] {
+            if (marker)
+                say(g, g.addStretchMarkerAtCursor());
+            else if (g.onAudioEdit)
+                g.onAudioEdit(g.selection_, operation, g.gridBeats());
+        }).enabled = std::ranges::any_of(selection(), [&](model::Id id) {
+            return isStored(id) && (!marker || takesMarkerAtCursor(id));
+        });
+    }
+}
+
+// Whether a stretch marker can go into the item's audio at the playhead.
+bool ItemMenu::takesMarkerAtCursor(model::Id id) const {
+    const model::Item* item = itemOf(s_, id);
+    const model::Take* take = activeTake(s_, item);
+    const auto span = model::itemSpan(s_, *item);
+    const double at = g_.view_.playhead();
+    if (item->locked || model::frozenOwner(s_, id) || item->loop || !take->preservePitch ||
+        take->pitchMode != "signalsmith" || !model::validateWarpMap(*take) || at <= span.startSec ||
+        at >= span.endSec)
+        return false;
+    // Takes warped together change together.
+    return std::ranges::none_of(take->warpPeers, [&](model::Id peer) {
+        return std::ranges::any_of(s_.items, [&](const auto& owner) {
+            return std::ranges::count(owner.value->takes, peer) &&
+                   (owner.value->locked || model::frozenOwner(s_, owner.id));
+        });
+    });
+}
+
+// The heard take's own chain and envelopes.
+void ItemMenu::addTakeFx() {
+    if (!item_ || !item_->activeTake) return;
+    const model::Id take = *item_->activeTake;
+    divide();
+    row("Take FX…", [&g = g_, take] {
+        if (g.onTakeFx) g.onTakeFx(take);
+    });
+    for (auto [label, param] : {std::pair{"Take volume envelope", "volume"},
+                                {"Take pan envelope", "pan"},
+                                {"Take mute envelope", "mute"}}) {
+        std::optional<model::Id> env;
+        bool shown = false;
+        for (const auto& e : s_.envelopes)
+            if (e.value->target.object == take && e.value->target.param == param) {
+                env = e.id;
+                shown = e.value->visible;
+            }
+        // Shows or hides it, or makes one, flat at its neutral value from the
+        // item's start.
+        EditStep step{"env.set", json::Value::object({{"visible", !shown}})};
+        if (env)
+            step.args["env"] = env->str();
+        else
+            step = {"env.add",
+                    json::Value::object({{"take", take.str()},
+                                         {"param", param},
+                                         {"points", json::Array{json::Value::object(
+                                                        {{"beat", 0.0}, {"value", 0.0}})}}})};
+        row(label, [&g = g_, step, made = env.has_value()] {
+            run(g, made ? "Take envelope" : "Add take envelope", {step});
+        }).checked = shown;
+    }
+}
+
+// How the heard MIDI take sounds against the song (ADR-0098, gui.md §6): as
+// written, or following its key or chords; Bake writes what it sounds as into
+// the notes. The bar's menu only, as the inspector's Follow row.
+void ItemMenu::addFollows() {
+    if (!heard_ || !model::takeIsMidi(*heard_)) return;
+    divide();
+    const auto why = g_.followRefusal ? g_.followRefusal(id_) : std::nullopt;
+    for (auto [label, value] : {std::pair{"Play as written", model::ClipFollow::None},
+                                {"Follow the song's key", model::ClipFollow::Key},
+                                {"Follow the song's chords", model::ClipFollow::Chords}}) {
+        const bool refused = value != model::ClipFollow::None && why;
+        ui::MenuItem& m = row(refused ? std::string(label) + " (" + *why + ")" : label,
+                              [&g = g_, id = id_, value] {
+                                  if (g.onFollow) g.onFollow(id, value);
+                              });
+        m.enabled = !refused;
+        m.checked = heard_->follow == value;
+    }
+    // The selection when the item is in it, else the item.
+    std::vector<model::Id> targets = g_.isSelected(id_) ? selection() : std::vector{id_};
+    std::erase_if(targets, [&](model::Id id) {
+        const model::Take* take = activeTake(s_, itemOf(s_, id));
+        return !take || take->follow == model::ClipFollow::None;
+    });
+    action("Bake into notes", "ui.take.bake", [&g = g_, targets] {
+        if (g.onBake) g.onBake(targets);
+    }).enabled = !targets.empty();
+}
+
+// The item's takes, and Keep only the selected take: every selected item with
+// several keeps only its heard one.
+void ItemMenu::addTakes() {
+    if (!item_ || !item_->activeTake) return;
+    std::vector<EditStep> crop;
+    for (model::Id id : selection())
+        if (const model::Item* it = itemOf(s_, id); it && it->activeTake)
+            for (model::Id other : it->takes)
+                if (other != *it->activeTake)
+                    crop.push_back({"take.remove", json::Value::object({{"take", other.str()}})});
+    if (item_->takes.size() < 2 && crop.empty()) return;
+    divide();
+    if (item_->takes.size() > 1) {
+        const bool expanded = g_.view_.trackLayout().takesExpanded(id_);
+        row("Show all takes", [&g = g_, id = id_, expanded] {
+            g.view_.trackLayout().setTakesExpanded(id, !expanded);
+        }).checked = expanded;
+        for (auto [label, mode] : {std::pair{"Explode takes onto new tracks", "tracks"},
+                                   {"Explode takes in sequence on this track", "serial"}})
+            row(label, [&g = g_, id = id_, modeName = std::string(mode)] {
+                run(g, "Explode takes",
+                    {{"item.explode-takes",
+                      json::Value::object({{"item", id.str()}, {"mode", modeName}})}});
+            });
+        const model::Id take = *item_->activeTake;
+        row("Delete take “" + objectName(s_, take) + "”", [&g = g_, take] {
+            run(g, "Delete take", {{"take.remove", json::Value::object({{"take", take.str()}})}});
+        });
+    }
+    row("Keep only the selected take", [&g = g_, crop] {
+        run(g, "Keep only the selected take", crop);
+    }).enabled = !crop.empty();
 }
 
 void ItemGestures::openSpaceMenu(ui::Point at) {
     if (!root_) return;
-    std::vector<ui::MenuItem> items;
-    addEditItems(items, placeAt(at), false);
-    root_->openMenu("arrange.space.menu", std::move(items), {at.x, at.y, 0, 0});
+    const MenuPlace place = placeAt(at);
+    ItemMenu menu(*this, place);
+    menu.addEdits(false);
+    root_->openMenu("arrange.space.menu", std::move(menu.rows), {at.x, at.y, 0, 0});
 }
 
 void ItemGestures::openItemMenu(ui::Point at, model::Id item) {
@@ -132,345 +418,24 @@ void ItemGestures::openItemMenu(ui::Point at, model::Id item) {
     root_->openMenu("item.menu", itemMenu(place), {at.x, at.y, 1, 1});
 }
 
-void ItemGestures::addRecordingUpdate(std::vector<ui::MenuItem>& items,
-                                      std::optional<model::Id> target, const model::Take* heard) {
-    if (!recordingReaders || !onUpdateMusic || !target || !heard || !heard->source ||
-        heard->source->kind != model::Kind::Media)
-        return;
-    const auto count = recordingReaders(*target);
-    if (!count) return;
-    ui::MenuItem music;
-    music.label = "Scores using this recording (" + std::to_string(count) + ")…";
-    if (keysFor) music.shortcut = keysFor("ui.music.update");
-    music.run = [this, id = *target] { onUpdateMusic(id); };
-    items.push_back(std::move(music));
-}
-
 std::vector<ui::MenuItem> ItemGestures::itemMenu(const MenuPlace& place) {
-    return buildItemMenu(place, false);
+    ItemMenu menu(*this, place);
+    menu.addEdits(true);
+    menu.addRenders();
+    return std::move(menu.rows);
 }
 
-std::vector<ui::MenuItem> ItemGestures::itemBarMenu() { return buildItemMenu({}, true); }
-
-std::vector<ui::MenuItem> ItemGestures::buildItemMenu(const MenuPlace& place, bool bar) {
-    std::vector<ui::MenuItem> items;
-    const ui::MenuItem rule = ui::MenuItem::divider();
-    const model::Session& s = view_.session();
-    const std::optional<model::Id> target = menuTarget(place);
-    const model::Item* item = target ? itemOf(s, *target) : nullptr;
-    const model::Id itemId = target.value_or(model::Id{});
-    // The take under the pointer (a take lane), else the heard one.
-    std::optional<model::Id> pointed;
-    if (item && item->activeTake) {
-        pointed = *item->activeTake;
-        if (const auto h = place.at ? hit(*place.at) : std::nullopt;
-            h && h->item == itemId && h->takeLane)
-            pointed = item->takes[*h->takeLane];
-    }
-    if (!bar) {
-        addEditItems(items, place, true);
-        if (!pointed) return items;
-        const model::Id take = *pointed;
-        items.push_back(rule);
-        // Render every selected item through its FX (MIDI through the track's
-        // instrument), the clicked one's take under the pointer (heard first
-        // when it is not); items without material or locked are left alone.
-        // Deleting FX removes the FX the renders went through after them: the
-        // replaced takes' go with them, then the tracks' chains.
-        std::vector<model::Id> render;
-        for (model::Id id : selection_) {
-            const model::Item* it = itemOf(s, id);
-            if (!it || it->locked) continue;
-            const model::Take* tk = id == itemId ? s.takes.find(take) : activeTake(s, it);
-            if (tk && tk->source) render.push_back(id);
-        }
-        for (auto [label, mode, dropFx] :
-             {std::tuple{"Render with FX, replacing the audio", "replace", false},
-              {"Render with FX, deleting FX", "replace", true},
-              {"Render with FX as a new take", "take", false}}) {
-            ui::MenuItem m;
-            m.label = label;
-            m.icon = ui::Icon::Export;
-            m.enabled = !render.empty();
-            m.run = [this, render, itemId, take, heard = *item->activeTake,
-                     modeName = std::string(mode), drop = dropFx] {
-                if (!run) return;
-                const model::Session& now = view_.session();
-                std::vector<EditStep> steps;
-                if (take != heard && std::count(render.begin(), render.end(), itemId)) {
-                    auto pick = json::Value::object({{"item", itemId.str()}, {"take", take.str()}});
-                    steps.push_back({"take.activate", std::move(pick)});
-                }
-                std::vector<model::Id> tracks;
-                for (model::Id id : render) {
-                    auto args = json::Value::object({{"item", id.str()}, {"mode", modeName}});
-                    steps.push_back({"item.apply-fx", std::move(args)});
-                    if (const model::Item* it = itemOf(now, id);
-                        it && std::find(tracks.begin(), tracks.end(), it->track) == tracks.end())
-                        tracks.push_back(it->track);
-                }
-                if (drop)
-                    for (model::Id tr : tracks)
-                        if (const model::Track* t = now.tracks.find(tr))
-                            for (model::Id fx : t->chain) {
-                                auto args = json::Value::object({{"fx", fx.str()}});
-                                steps.push_back({"fx.remove", std::move(args)});
-                            }
-                if (auto r = run(render.size() == 1 ? "Render item" : "Render items", steps);
-                    !r && onError)
-                    onError(r.error());
-            };
-            items.push_back(std::move(m));
-        }
-        return items;
-    }
-    if (onNewMusic) {
-        ui::MenuItem music;
-        music.label = "New music code…";
-        if (keysFor) music.shortcut = keysFor("ui.music.new");
-        music.run = [this] { onNewMusic({}, 0); };
-        items.push_back(std::move(music));
-    }
-    if (onOpenMusic) {
-        ui::MenuItem music;
-        music.label = "Edit music code…";
-        const auto* active = activeTake(s, item);
-        music.enabled = active && active->music;
-        if (keysFor) music.shortcut = keysFor("ui.music.edit");
-        music.run = [this, target] {
-            if (target) onOpenMusic(*target);
-        };
-        items.push_back(std::move(music));
-    }
-    // The clicked item's heard take, raw (item.export); greyed for an empty take.
-    const model::Take* heard = activeTake(s, item);
-    addRecordingUpdate(items, target, heard);
-    if (onAnswerMusic && isMidi(heard)) {
-        ui::MenuItem music;
-        music.label = "Answer with music code…";
-        if (keysFor) music.shortcut = keysFor("ui.music.part");
-        music.run = [this, target] {
-            if (target) onAnswerMusic(*target);
-        };
-        items.push_back(std::move(music));
-    } else if (onSampleMusic) {
-        ui::MenuItem music;
-        music.label = "Make music from audio…";
-        music.enabled = heard && heard->source && heard->source->kind == model::Kind::Media;
-        if (keysFor) music.shortcut = keysFor("ui.music.sample");
-        music.run = [this, target] {
-            if (target) onSampleMusic(*target);
-        };
-        items.push_back(std::move(music));
-    }
-    ui::MenuItem save;
-    save.label = "Export\u2026";
-    if (keysFor) save.shortcut = keysFor("ui.item.export");
-    save.enabled = heard && heard->source;
-    save.run = [this, target] {
-        if (onExport && target) onExport(*target);
-    };
-    items.push_back(std::move(save));
-    // Timebase: what the selection follows when the tempo changes (item.set
-    // timebase, one step; the items keep their place now).
-    items.push_back(rule);
-    const model::Item* first = selection_.empty() ? nullptr : itemOf(s, selection_.front());
-    for (auto [label, value, name] :
-         {std::tuple{"Follow the beat", model::ItemTimebase::Beats, "beats"},
-          {"Follow time", model::ItemTimebase::Time, "time"},
-          {"Follow the beat (start only)", model::ItemTimebase::BeatsPosition, "beats_position"},
-          {"Follow the track", model::ItemTimebase::Track, "track"}}) {
-        ui::MenuItem m;
-        m.label = label;
-        m.checked = first && first->timebase == value;
-        m.enabled = first != nullptr;
-        m.run = [this, timebase = std::string(name)] {
-            if (!run) return;
-            std::vector<EditStep> steps;
-            for (model::Id id : selection_) {
-                auto args = json::Value::object({{"item", id.str()}, {"timebase", timebase}});
-                steps.push_back({"item.set", std::move(args)});
-            }
-            if (auto r = run("Item timebase", steps); !r && onError) onError(r.error());
-        };
-        items.push_back(std::move(m));
-    }
-    for (const auto& [label, op] : {std::pair{"Detect hits", "detect"},
-                                    {"Add stretch marker at cursor", "marker"},
-                                    {"Quantize audio", "warp"},
-                                    {"Slice at hits", "slice"},
-                                    {"Remove warping", "reset"}}) {
-        ui::MenuItem menu;
-        menu.label = label;
-        menu.run = [this, operation = std::string(op)] {
-            if (operation == "marker") {
-                if (auto result = addStretchMarkerAtCursor(); !result && onError)
-                    onError(result.error());
-            } else if (onAudioEdit)
-                onAudioEdit(selection_, operation, gridBeats());
-        };
-        menu.enabled = std::any_of(selection_.begin(), selection_.end(), [&](auto id) {
-            const auto* it = s.items.find(id);
-            const auto* tk = activeTake(s, it);
-            if (!tk || !tk->source || !s.media.contains(*tk->source)) return false;
-            if (std::string_view(op) != "marker") return true;
-            const auto span = model::itemSpan(s, *it);
-            if (it->locked || model::frozenOwner(s, id) || it->loop || !tk->preservePitch ||
-                tk->pitchMode != "signalsmith" || !model::validateWarpMap(*tk) ||
-                view_.playhead() <= span.startSec || view_.playhead() >= span.endSec)
-                return false;
-            for (auto peer : tk->warpPeers)
-                for (const auto& owner : s.items)
-                    if (std::find(owner.value->takes.begin(), owner.value->takes.end(), peer) !=
-                            owner.value->takes.end() &&
-                        (owner.value->locked || model::frozenOwner(s, owner.id)))
-                        return false;
-            return true;
-        });
-        items.push_back(std::move(menu));
-    }
-    // The active take's own chain and envelopes.
-    if (item && item->activeTake) {
-        const model::Id take = *item->activeTake;
-        items.push_back(rule);
-        ui::MenuItem fx;
-        fx.label = "Take FX\u2026";
-        fx.run = [this, take] {
-            if (onTakeFx) onTakeFx(take);
-        };
-        items.push_back(std::move(fx));
-        for (auto [label, param] : {std::pair{"Take volume envelope", "volume"},
-                                    {"Take pan envelope", "pan"},
-                                    {"Take mute envelope", "mute"}}) {
-            std::optional<model::Id> env;
-            bool shown = false;
-            for (const auto& e : s.envelopes)
-                if (e.value->target.object == take && e.value->target.param == param) {
-                    env = e.id;
-                    shown = e.value->visible;
-                }
-            ui::MenuItem m;
-            m.label = label;
-            m.checked = env && shown;
-            m.run = [this, take, env, shown, paramName = std::string(param)] {
-                if (!run) return;
-                json::Value args = json::Value::object();
-                std::string command;
-                if (env) {  // show or hide it
-                    command = "env.set";
-                    args["env"] = env->str();
-                    args["visible"] = !shown;
-                } else {  // a new one, flat at its neutral value from the item's start
-                    command = "env.add";
-                    args["take"] = take.str();
-                    args["param"] = paramName;
-                    json::Value points = json::Value::array(), start = json::Value::object();
-                    start["beat"] = 0.0;
-                    start["value"] = 0.0;
-                    points.push_back(std::move(start));
-                    args["points"] = std::move(points);
-                }
-                if (auto r = run(env ? "Take envelope" : "Add take envelope",
-                                 {{command, std::move(args)}});
-                    !r && onError)
-                    onError(r.error());
-            };
-            items.push_back(std::move(m));
-        }
-    }
-    // How the heard MIDI take sounds against the song (ADR-0098 amended,
-    // gui.md §6): as written, or following its key or chords; Bake writes
-    // what it sounds as into the notes. The bar's menu only, as the
-    // inspector's Follow row.
-    if (heard && model::takeIsMidi(*heard)) {
-        items.push_back(rule);
-        const auto why = followRefusal ? followRefusal(itemId) : std::nullopt;
-        for (auto [label, value] : {std::pair{"Play as written", model::ClipFollow::None},
-                                    {"Follow the song's key", model::ClipFollow::Key},
-                                    {"Follow the song's chords", model::ClipFollow::Chords}}) {
-            ui::MenuItem m;
-            m.label = label;
-            if (value != model::ClipFollow::None && why) {
-                m.label += " (" + *why + ")";
-                m.enabled = false;
-            }
-            m.checked = heard->follow == value;
-            m.run = [this, itemId, value] {
-                if (onFollow) onFollow(itemId, value);
-            };
-            items.push_back(std::move(m));
-        }
-        // The selection when the item is in it, else the item.
-        std::vector<model::Id> targets =
-            isSelected(itemId) ? selection_ : std::vector<model::Id>{itemId};
-        std::erase_if(targets, [&](model::Id id) {
-            const model::Item* it = itemOf(s, id);
-            const model::Take* tk = activeTake(s, it);
-            return !tk || tk->follow == model::ClipFollow::None;
-        });
-        ui::MenuItem bake;
-        bake.label = "Bake into notes";
-        if (keysFor) bake.shortcut = keysFor("ui.take.bake");
-        bake.enabled = !targets.empty();
-        bake.run = [this, targets] {
-            if (onBake) onBake(targets);
-        };
-        items.push_back(std::move(bake));
-    }
-    if (!pointed) return items;
-    const model::Id take = *pointed;
-    const std::string name = objectName(s, take);
-    // Every selected item with several takes keeps only its heard one.
-    std::vector<EditStep> crop;
-    for (model::Id id : selection_)
-        if (const model::Item* it = itemOf(s, id); it && it->activeTake)
-            for (model::Id other : it->takes)
-                if (other != *it->activeTake) {
-                    auto args = json::Value::object({{"take", other.str()}});
-                    crop.push_back({"take.remove", std::move(args)});
-                }
-    if (item->takes.size() < 2 && crop.empty()) return items;
-    items.push_back(rule);
-    if (item->takes.size() > 1) {
-        ui::MenuItem all;
-        all.label = "Show all takes";
-        all.checked = view_.trackLayout().takesExpanded(itemId);
-        all.run = [this, itemId, on = !all.checked] {
-            view_.trackLayout().setTakesExpanded(itemId, on);
-        };
-        items.push_back(std::move(all));
-        for (auto [label, mode] : {std::pair{"Explode takes onto new tracks", "tracks"},
-                                   {"Explode takes in sequence on this track", "serial"}}) {
-            ui::MenuItem m;
-            m.label = label;
-            m.run = [this, itemId, modeName = std::string(mode)] {
-                if (!run) return;
-                auto args = json::Value::object({{"item", itemId.str()}, {"mode", modeName}});
-                if (auto r = run("Explode takes", {{"item.explode-takes", std::move(args)}});
-                    !r && onError)
-                    onError(r.error());
-            };
-            items.push_back(std::move(m));
-        }
-        ui::MenuItem drop;
-        drop.label = "Delete take \u201c" + name + "\u201d";
-        drop.run = [this, take] {
-            if (!run) return;
-            auto args = json::Value::object({{"take", take.str()}});
-            if (auto r = run("Delete take", {{"take.remove", std::move(args)}}); !r && onError)
-                onError(r.error());
-        };
-        items.push_back(std::move(drop));
-    }
-    ui::MenuItem keep;
-    keep.label = "Keep only the selected take";
-    keep.enabled = !crop.empty();
-    keep.run = [this, crop] {
-        if (!run) return;
-        if (auto r = run("Keep only the selected take", crop); !r && onError) onError(r.error());
-    };
-    items.push_back(std::move(keep));
-    return items;
+std::vector<ui::MenuItem> ItemGestures::itemBarMenu() {
+    const MenuPlace place;
+    ItemMenu menu(*this, place);
+    menu.addMusic();
+    menu.addExport();
+    menu.addTimebases();
+    menu.addAudioEdits();
+    menu.addTakeFx();
+    menu.addFollows();
+    menu.addTakes();
+    return std::move(menu.rows);
 }
 
 void ItemGestures::openEnvMenu(model::Id env, ui::Point at) {
