@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Runs clap-probe (plugins/template/framework/tools/clap_probe.cpp) against a
+# Runs clap-probe (plugins/common/tools/clap_probe.cpp) against a
 # CLAP in each of its host scenarios and fails if the editor did not come up or
 # the audio path went silent (for a note effect, the notes it sends). Each
 # scenario's window capture lands in probe/<scenario>.png.
