@@ -54,7 +54,6 @@
 #include "engine_fixture.h"
 #include "history_sequence.h"
 #include "recording.h"
-#include "render_commands.h"
 #include "source_preparation.h"
 
 using namespace supple;

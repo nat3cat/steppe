@@ -22,7 +22,6 @@
 #endif
 #include "engine_fixture.h"
 #include "native_files.h"
-#include "render_commands.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -394,6 +393,29 @@ TEST_CASE("metadata: tokens in tags, BWF timecode and loudness, markers, a cover
           "/args/metadata/cover");
     CHECK(r.fails("render.mix", R"({"metadata":{"title":"{nope}"}})").path ==
           "/args/metadata/title");
+}
+
+TEST_CASE("markers sit at the file's own rate, with and without the master playrate") {
+    Rig r;
+    r.song();
+    r.run("marker.add", R"({"pos":1,"name":"Drop"})");
+    r.run("transport.playrate.set", R"({"rate":2})");
+    const auto cueFrame = [&](const std::string& args) {
+        auto mix = r.run("render.mix", args);
+        const auto wav = readFile(mix["path"].asString()).value();
+        const std::string_view text(reinterpret_cast<const char*>(wav.data()), wav.size());
+        // A cue chunk's id, size and count, then the first point's id and frame.
+        const auto at = text.find("cue ");
+        REQUIRE(at != std::string_view::npos);
+        std::uint32_t frame = 0;
+        for (int k = 3; k >= 0; --k)
+            frame = frame << 8 | wav[at + 16 + static_cast<std::size_t>(k)];
+        return frame;
+    };
+    // Beat 1 at 120 bpm: 0.5 s, and half that at double speed.
+    CHECK(cueFrame(R"({"name":"played","end_beat":4,"metadata":{"markers":true}})") == 12000);
+    CHECK(cueFrame(R"({"name":"added","end_beat":4,"add_to_project":true,
+                       "metadata":{"markers":true}})") == 24000);
 }
 
 TEST_CASE("factory presets cover the delivery targets") {

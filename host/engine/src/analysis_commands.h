@@ -8,5 +8,7 @@
 
 namespace supple::engine {
 Result<json::Value> analyzeAudio(const audio::AudioData& data, analysis::Detail detail);
+// {notable, ltas_rms_db, summary}: how the second differs from the first.
+Result<json::Value> compareAudio(audio::AudioData reference, audio::AudioData test);
 void registerEngineAnalysisCommands(cmd::Registry& registry);
 }  // namespace supple::engine

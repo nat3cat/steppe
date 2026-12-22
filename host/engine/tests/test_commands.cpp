@@ -22,7 +22,8 @@
 #include "engine_fixture.h"
 #include "midi_ticks.h"
 #include "param_ref.h"
-#include "render_commands.h"
+#include "render_chain.h"
+#include "render_names.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -167,9 +168,9 @@ TEST_CASE_FIXTURE(Commands, "render patterns reject embedded NUL bytes before pl
         CHECK_FALSE(result.hint.empty());
         CHECK_FALSE(fs::exists(app->rendersDir() / "name"));
     }
-    RenderPatternContext context;
+    RenderNames context;
     context.track = std::string("part\0hidden", 11);
-    CHECK_FALSE(expandRenderPattern("{track}", context));
+    CHECK_FALSE(expandRenderName("{track}", context));
 }
 
 TEST_CASE_FIXTURE(Commands, "unknown MIDI items and copied FX suggest existing commands") {
@@ -2564,15 +2565,15 @@ TEST_CASE_FIXTURE(
 }
 
 TEST_CASE("render filters respect pipes and braces inside quoted replacements") {
-    RenderPatternContext context;
+    RenderNames context;
     context.track = "A|{B},C";
-    const auto result = requireValue(expandRenderPattern(
+    const auto result = requireValue(expandRenderName(
         R"({track|replace("|","-")|replace("{","[")|replace("}","]")|lower})", context));
     CHECK(result == "a-[b],c");
     context.track = "a,b";
-    CHECK(expandRenderPattern(R"({track|replace(",","|")|replace("|","+")})", context).value() ==
+    CHECK(expandRenderName(R"({track|replace(",","|")|replace("|","+")})", context).value() ==
           "a+b");
-    auto malformed = expandRenderPattern(R"({track|replace("|,"-")})", context);
+    auto malformed = expandRenderName(R"({track|replace("|,"-")})", context);
     CHECK_FALSE(malformed);
     if (!malformed) CHECK_FALSE(malformed.error().hint.empty());
 }

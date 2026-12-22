@@ -52,7 +52,9 @@
 #include "engine_test_access.h"
 #include "history_sequence.h"
 #include "recording.h"
-#include "render_commands.h"
+#include "render_chain.h"
+#include "render_names.h"
+#include "render_run.h"
 #include "source_preparation.h"
 
 using namespace supple;
@@ -2219,7 +2221,7 @@ TEST_CASE("offline render reports progress and honors cancellation between block
 }
 
 TEST_CASE("render patterns cover the closed tokens, filters, empty separators and escapes") {
-    RenderPatternContext c;
+    RenderNames c;
     c.project = "Big Song";
     c.track = "Lead Vocal";
     c.folderPath = "Band/Vocals";
@@ -2257,7 +2259,7 @@ TEST_CASE("render patterns cover the closed tokens, filters, empty separators an
         {"{track|max(4)}", "Lead"},
     };
     for (const auto& [pattern, expected] : cases) {
-        auto out = expandRenderPattern(pattern, c);
+        auto out = expandRenderName(pattern, c);
         INFO(pattern);
         REQUIRE(out);
         CHECK(*out == expected);
@@ -2265,21 +2267,21 @@ TEST_CASE("render patterns cover the closed tokens, filters, empty separators an
     // Any name makes one file, and the same one on every platform.
     c.track = "AC/DC: take?";
     c.region = "Wait...";
-    CHECK(expandRenderPattern("{track}", c).value() == "AC-DC- take-");
-    CHECK(expandRenderPattern("{region}-{track_number}", c).value() == "Wait...-4");
-    CHECK(expandRenderPattern("{region}/{region}", c).value() == "Wait/Wait");
+    CHECK(expandRenderName("{track}", c).value() == "AC-DC- take-");
+    CHECK(expandRenderName("{region}-{track_number}", c).value() == "Wait...-4");
+    CHECK(expandRenderName("{region}/{region}", c).value() == "Wait/Wait");
     c.track = "Aux";
-    CHECK(expandRenderPattern("{track}", c).value() == "Aux_");
+    CHECK(expandRenderName("{track}", c).value() == "Aux_");
     c.track = "\xc3\xa9\xc3\xa9\xc3\xa9";  // three é
-    CHECK(expandRenderPattern("{track|max(2)}", c).value() == "\xc3\xa9\xc3\xa9");
-    CHECK(expandRenderPattern("x-{marker}-y", RenderPatternContext{}).value() == "x-y");
-    CHECK_FALSE(expandRenderPattern("../escape", c));
-    CHECK_FALSE(expandRenderPattern("a/../../escape", c));
-    CHECK_FALSE(expandRenderPattern("/escape", c));
-    CHECK_FALSE(expandRenderPattern("{unknown}", c));
-    CHECK_FALSE(expandRenderPattern("{track|bogus}", c));
-    CHECK(expandRenderPattern("{date:YYYY-MM-DD}", c)->size() == 10);
-    CHECK(expandRenderPattern("{time:HH-mm-ss}", c)->size() == 8);
+    CHECK(expandRenderName("{track|max(2)}", c).value() == "\xc3\xa9\xc3\xa9");
+    CHECK(expandRenderName("x-{marker}-y", RenderNames{}).value() == "x-y");
+    CHECK_FALSE(expandRenderName("../escape", c));
+    CHECK_FALSE(expandRenderName("a/../../escape", c));
+    CHECK_FALSE(expandRenderName("/escape", c));
+    CHECK_FALSE(expandRenderName("{unknown}", c));
+    CHECK_FALSE(expandRenderName("{track|bogus}", c));
+    CHECK(expandRenderName("{date:YYYY-MM-DD}", c)->size() == 10);
+    CHECK(expandRenderName("{time:HH-mm-ss}", c)->size() == 8);
 }
 
 TEST_CASE_FIXTURE(AppRig, "render dry run rejects paths through symlinks outside renders") {

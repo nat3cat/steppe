@@ -133,11 +133,19 @@ supple_add_library(engine
     src/realtime_recording.cpp
     src/realtime_renderer.cpp
     src/recording.cpp
+    src/render_args.cpp
+    src/render_audition_command.cpp
     src/render_chain.cpp
     src/render_commands.cpp
     src/render_host.cpp
+    src/render_metadata.cpp
+    src/render_names.cpp
     src/render_performance.cpp
+    src/render_plan.cpp
+    src/render_queue_commands.cpp
+    src/render_run.cpp
     src/render_settings.cpp
+    src/render_settings_commands.cpp
     src/route_commands.cpp
     src/ruler_commands.cpp
     src/runtime_protection.cpp

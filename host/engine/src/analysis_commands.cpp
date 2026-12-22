@@ -103,6 +103,20 @@ Result<json::Value> analyzeAudio(const audio::AudioData& data, analysis::Detail 
     return analysis_commands::reportJson(*result, detail);
 }
 
+Result<json::Value> compareAudio(audio::AudioData reference, audio::AudioData test) {
+    Loaded a, b;
+    a.data = std::move(reference);
+    b.data = std::move(test);
+    auto before = analysis_commands::analyze(a);
+    if (!before) return std::move(before).error();
+    auto after = analysis_commands::analyze(b);
+    if (!after) return std::move(after).error();
+    const auto result = analysis_commands::compare(*before, *after);
+    return json::Value::object({{"notable", result.notable},
+                                {"ltas_rms_db", result.ltasRmsDb},
+                                {"summary", result.summary}});
+}
+
 void registerEngineAnalysisCommands(cmd::Registry& registry) {
     {
         Command<RenderArgs, json::Value> c("analyze.render", Kind::Query, cmd::Exposure::McpTool);

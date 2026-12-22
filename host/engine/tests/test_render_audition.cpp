@@ -14,7 +14,6 @@
 
 #include "../../../tests/file_platform.h"
 #include "engine_fixture.h"
-#include "render_commands.h"
 
 using namespace supple;
 using namespace supple::engine;

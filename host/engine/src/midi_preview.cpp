@@ -13,7 +13,7 @@
 #include "fx_presets.h"
 #include "music_voice_file.h"
 #include "preview_file.h"
-#include "render_commands.h"
+#include "render_host.h"
 #include "supple/cmd/inline_audio.h"
 #include "supple/engine/music.h"
 #include "supple/model/follow.h"

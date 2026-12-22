@@ -5,7 +5,7 @@
 #include "command_helpers.h"
 #include "music_midi.h"
 #include "music_voice_file.h"
-#include "render_commands.h"
+#include "render_host.h"
 
 namespace supple::engine::music_code {
 struct InputCache;
