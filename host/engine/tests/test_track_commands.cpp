@@ -476,9 +476,7 @@ TEST_CASE("the cycle rows cover every edge the model's cycle check walks") {
     CHECK(walked == rowKinds);
 }
 
-TEST_CASE(
-    "track.set: a parent send closing a plain and a modulation cycle answers the plain one "
-    "(round 198 N2)") {
+TEST_CASE("track.set: a parent send closing a plain and a modulation cycle answers the plain one") {
     // X, a buss under the buss P with its parent send off; a send P -> X; a
     // follower of P modulating a gain on X. X's parent send turned on closes
     // X -> P -> X (plain) and P -> the rack -> X -> P (modulation). Whichever

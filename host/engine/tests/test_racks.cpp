@@ -2521,7 +2521,7 @@ TEST_CASE("MIDI sends: a source mute or a route mute while playing needs no plan
         // The renderer takes the plan where it stands, full: it takes a plan
         // at the top of its next pass, and one still finishing the pass that
         // filled it would otherwise render one more block from the old plan
-        // once the callback plays on (round 65 F1).
+        // once the callback plays on.
         if (options.anticipative)
             while (!engine.awaitPlan()) {
             }
@@ -2607,7 +2607,7 @@ TEST_CASE("racks: a rack FX's wet or bypass edit while playing sounds like a com
         // The renderer takes the plan where it stands, full: it takes a plan
         // at the top of its next pass, and one still finishing the pass that
         // filled it would otherwise render one more block from the old plan
-        // once the callback plays on (round 65 F1).
+        // once the callback plays on.
         if (options.anticipative)
             while (!engine.awaitPlan()) {
             }
@@ -2741,7 +2741,7 @@ TEST_CASE("racks: a plan swap carries a rack plug-in stage's dry delay, oversamp
                 const auto generation = engine.planGeneration();
                 if (swap) {
                     REQUIRE(engine.load(engine_fixture::recompiled(s)));
-                    // Taken where the full renderer stands (round 65 F1).
+                    // Taken where the full renderer stands.
                     if (options.anticipative)
                         while (!engine.awaitPlan()) {
                         }
@@ -4160,8 +4160,7 @@ TEST_CASE("a key route takes no value edit: its mute compiles and it carries no 
 }
 
 TEST_CASE("racks: transport() keeps its arithmetic at a nonzero start; gridTransport() is exact") {
-    // Review round 20: transport() had taken the exact grid arithmetic,
-    // (origin + sample) / rate, which rounds apart in the last bit from the
+    // The exact grid arithmetic, (origin + sample) / rate, rounds apart in the last bit from the
     // start-plus-samples arithmetic saved module source was written against.
     model::EditTxn t(model::Session::create(), 1);
     const auto channel = addChannel(t);

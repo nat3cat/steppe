@@ -157,7 +157,7 @@ TEST_CASE("the launcher's refusals answer as launch.clip and launch.scene do, an
     CHECK(moved());
     CHECK_FALSE(refusalOf(p.app->launchRefusals().clips, take));
     CHECK_FALSE(refusalOf(p.app->launchRefusals().scenes, id("sc_2")));
-    // An edit on its way (round 145 B1): a clip with new audio waits for its
+    // An edit on its way: a clip with new audio waits for its
     // preparation before the engine loads it. The pane answers from the
     // commands' session, as the press does: the running plan lacks the clip.
     p.run("scene.add", "{}");  // sc_3, away from the scenes checked below

@@ -882,11 +882,9 @@ inline Counts judge(Sequence& q, const model::Session& s, const fs::path& dir) {
             continue;
         }
         // Located by its start, at or after where it was switched on (one
-        // placed at a later service begins there). (In-callback, one
-        // switched on while stopped once kept its start across a seek while
-        // stopped, and one switched on at a play start before the first
-        // cycle began where the play before the stop ended: fault E, found
-        // in rounds 207 and 209, seeds 3 and 4.)
+        // placed at a later service begins there). In-callback, neither a
+        // seek while stopped nor a play start before the first cycle may
+        // leave it an earlier start.
         const auto located = locate(g, c.capture.startSample, c.offset);
         // (anticipative, with a live input, one switched on while playing
         // after a relocation began at the previous epoch's count: the live

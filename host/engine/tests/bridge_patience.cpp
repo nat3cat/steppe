@@ -4,7 +4,7 @@
 // off the device callback (an offline render, a renderer, the main thread)
 // fails at its deadline, and the failed node is silent (ADR-0013): on a
 // loaded machine a 2 s stall of a healthy bridge, as memory pressure can
-// cause, made such a render differ (review round 26, item 2). Every test in
+// cause, made such a render differ. Every test in
 // this binary gets a deadline no healthy plug-in misses; a test of the
 // deadline itself sets the default back (BridgeDeadline in bridge_patience.h).
 // Likewise the engine waits for a device to act on a transport request (1 s,

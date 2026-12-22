@@ -253,7 +253,7 @@ TEST(native_container_bounds_report_runtime_status_without_a_source_line) {
     CHECK(!instance.status.silent.load());
 }
 
-// Review round 33: MIR's interpreter allocates on the audio thread, so only a
+// MIR's interpreter allocates on the audio thread, so only a
 // Debug player honours SUPPLE_SCRIPT_INTERPRET; a shipped one compiles to
 // machine code whatever the environment says.
 TEST(only_a_debug_player_runs_scripts_in_the_interpreter) {

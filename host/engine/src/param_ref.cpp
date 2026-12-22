@@ -57,7 +57,7 @@ Result<ParamRef> resolveParam(std::span<const host::ParamInfo> list, const json:
     const json::Value* params = paramsOf(schema);
     // A semantic key, exactly (one may be all digits; it wins over an id).
     // Only one with an id: one without could not be found from the id or a
-    // name, so it would be a second spelling (review round 79 J2; the host
+    // name, so it would be a second spelling (the host
     // refuses such a schema at load, Instance::semanticSchema).
     if (params)
         if (const json::Value* entry = params->find(ref);
@@ -218,7 +218,7 @@ Result<PluginModTarget> resolvePluginMod(std::span<const host::ParamInfo> list,
                          "automate it with envelope points instead (env.add {fx, param, "
                          "points}); routes take continuous parameters, which fx.describe marks "
                          "modulatable or modulatable_by_envelope");
-        // Not automatable: no envelope reaches it either (review round 72 D4).
+        // Not automatable: no envelope reaches it either.
         if (allowEnvelope)
             return Error("rack.modulation",
                          found->name +

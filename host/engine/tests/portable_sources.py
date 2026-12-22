@@ -39,7 +39,7 @@ OPEN = re.compile(r"#\s*(if|ifdef|ifndef)\b")
 BRANCH = re.compile(r"#\s*(elif|elifdef|elifndef)\b")
 CLOSE = re.compile(r"#\s*endif\b")
 # Only a conditional that names a platform fences: `#if defined(__SSE2__)` or
-# `#if SUPPLE_EDITORS` is true on Windows x64 too (review round 111, E3). Its
+# `#if SUPPLE_EDITORS` is true on Windows x64 too. Its
 # #else and #elif branches are platform branches as well.
 PLATFORM = re.compile(r"\b(__linux__|_WIN32|__APPLE__|SUPPLE_TEST_JACK)\b")
 

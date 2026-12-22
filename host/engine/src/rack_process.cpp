@@ -45,7 +45,7 @@ script::Transport RackClock::transport(std::int64_t position) SUPPLE_RT {
 
 // transport() as modules have always read it: from the plan's start plus the
 // samples since, which can round apart in the last bit from the absolute
-// time above at a nonzero start (review round 20).
+// time above at a nonzero start.
 script::Transport RackClock::callTransport(std::int64_t position) SUPPLE_RT {
     const std::int64_t sample = rack->playing ? position - rack->origin : rack->stoppedAt;
     return scriptTransport(*rack, transportAt(*plan, sample, nullptr, rack->live));

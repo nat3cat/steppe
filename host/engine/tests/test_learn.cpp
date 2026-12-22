@@ -705,7 +705,7 @@ TEST_CASE("MIDI learn: all pan controls move, take over and refuse masters") {
 }
 
 TEST_CASE("MIDI learn: a parameter is named as envelopes and routes name it") {
-    // Review round 75 G2: learn goes through the one resolver. On a semantic
+    // Learn goes through the one resolver. On a semantic
     // plug-in an id or a name binds the key; a leading-zero id is refused
     // with the canonical one; an exact-case name wins among case variants,
     // and an ambiguous name is refused with the ids.
