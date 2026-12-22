@@ -6,6 +6,7 @@
 #include <functional>
 #include <mutex>
 #include <string_view>
+#include "app/midi_learn.h"
 #include "app/plan_media.h"
 #include "app_internal.h"
 #include "app_library.h"
@@ -34,6 +35,7 @@ EngineApp::EngineApp(AppOptions options) : options_(std::move(options)) {
     // way, and the registry's examples exercise exactly that.
     scripts_ = std::make_unique<lua::Runtime>();
     planMedia_ = std::make_unique<PlanMedia>(env_, media_);
+    learn_ = std::make_unique<MidiLearn>(*this);
 }
 
 EngineApp::~EngineApp() {
@@ -164,8 +166,7 @@ void EngineApp::headChanged() {
             pool_->restart(e.id);
             const auto belongs = [&](const auto& entry) { return entry.first.first == e.id; };
             std::erase_if(outputGestures_, belongs);
-            std::erase_if(learnState_, belongs);
-            std::erase_if(learnCommits_, belongs);
+            learn_->forget(e.id);
             std::erase_if(pendingOutputs_, [&](const auto& o) { return o.fx == e.id; });
             std::erase(pendingDirtyStates_, e.id);
             if (touched_ && touched_->fx == e.id) touched_.reset();

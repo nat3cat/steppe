@@ -6,7 +6,6 @@
 #include <optional>
 
 #include "command_helpers.h"
-#include "learn_binding.h"
 #include "module_catalog.h"
 #include "rack_commands.h"
 #include "rack_graph.h"
@@ -16,8 +15,6 @@
 #include "supple/model/session_edits.h"
 
 namespace supple::engine {
-
-void registerModuleLearnCommands(cmd::Registry& registry);
 
 // Called by track.remove: a track's racks go with it, except
 // a rack that another channel hears (its Out as the channel's input, else a
@@ -512,157 +509,7 @@ void registerRackCommands(cmd::Registry& registry) {
     registerModuleEditCommands(registry);
     registerCableCommands(registry);
     registerRackPresetCommands(registry);
-    registerModuleLearnCommands(registry);
     registerRackPatchCommands(registry);
 }
-
-// --- MIDI learn on module knobs (rack.md §7) ------------------------------------------
-
-namespace {
-
-struct KnobLearnArgs : LearnBindingArgs {
-    std::string module, param;
-};
-struct KnobLearnRef {
-    std::string module, param;
-};
-struct KnobLearnList {
-    std::optional<std::string> module;
-};
-
-// The module and its knob a binding names; refused for switches' meters and
-// plugin modules (their knobs are their plug-in's: fx.learn.set).
-Result<std::pair<Id, std::string>> learnTarget(EngineApp& e, const model::Session& s,
-                                               const std::string& module,
-                                               const std::string& param) {
-    auto id = existing<model::RackModule>(s, module, "/module");
-    if (!id) return std::move(id).error();
-    const model::RackModule& m = *s.modules.find(*id);
-    if (m.fx)
-        return Error("rack.param", "a plugin module's knobs are its plug-in's", "/module",
-                     "fx.learn.set {fx: \"" + m.fx->str() + "\"}");
-    const auto type = typeOfModule(e, m);
-    if (!type)
-        return Error("rack.unknown_type", "its type " + m.type + " is not installed", "/module",
-                     "module.list");
-    const int index = type->param(param);
-    if (index < 0 || type->params()[static_cast<std::size_t>(index)].output ||
-        type->params()[static_cast<std::size_t>(index)].hidden)
-        return Error("rack.param", type->info().name + " has no knob " + param, "/param",
-                     type->info().name + " has " + moduleKeys(*type, false, false, true));
-    return std::pair<Id, std::string>{*id, param};
-}
-
-json::Value knobLearnJson(Id module, const model::ParamLearn& l) {
-    auto v = json::Value::object({{"module", module.str()},
-                                  {"param", l.param},
-                                  {"midi", model::midiControlSchema().encode(l.control)},
-                                  {"control", describe(l.control)}});
-    if (l.mode != model::ControlMode::Absolute)
-        v["mode"] = model::controlModeSchema().encode(l.mode);
-    if (l.softTakeover) v["soft_takeover"] = true;
-    return v;
-}
-
-}  // namespace
-
-void registerModuleLearnCommands(cmd::Registry& registry) {
-    [&] {
-        auto c = rackCommand<KnobLearnArgs>("module.learn.set", Kind::Edit,
-                                            "Let a MIDI controller turn a module's knob.");
-        c.description =
-            "One binding per knob (a new one replaces it). midi.device: a substring of the MIDI "
-            "input's name (empty: any). mode for a CC: absolute, relative1 (127 = -1, 1 = +1), "
-            "relative2 (63 = -1, 65 = +1), relative3 (65 = -1, 1 = +1) or toggle. soft_takeover: "
-            "an absolute control acts once it reaches the knob. A knob turns along its travel "
-            "(a frequency's is logarithmic); each movement is one undo step. A plugin module's "
-            "knobs are its plug-in's: fx.learn.set.";
-        c.tags = {"rack", "modular", "midi"};
-        auto args = schema::object<KnobLearnArgs>("module_learn_set_args");
-        args.field("module", &KnobLearnArgs::module, idOf("mo", "Module"))
-            .field("param", &KnobLearnArgs::param, schema::string().minLength(1));
-        learnBindingArgFields(args);
-        c.args = args.build();
-        c.examples = {{"The VCA's level on CC 21", j(R"({"module": "mo_3", "param": "level",
-                             "midi": {"kind": "cc", "channel": 1, "number": 21}})"),
-                       j(R"({"param": "level", "control": "CC 21 · ch 1"})"), "song_with_rack"}};
-        c.run = [](const KnobLearnArgs& a, Context& ctx) -> Result<json::Value> {
-            EngineApp& e = app(ctx);
-            const model::Session s = e.view();
-            auto target = learnTarget(e, s, a.module, a.param);
-            if (!target) return std::move(target).error();
-            model::ParamLearn learn;
-            static_cast<model::ControlBinding&>(learn) = a.binding();
-            learn.param = target->second;
-            e.txn().modify<model::RackModule>(target->first, [&](model::RackModule& m) {
-                std::erase_if(m.learn, [&](const auto& l) { return l.param == learn.param; });
-                m.learn.push_back(learn);
-                std::sort(m.learn.begin(), m.learn.end(),
-                          [](const auto& x, const auto& y) { return x.param < y.param; });
-            });
-            return json::Value::object(
-                {{"param", learn.param}, {"control", describe(learn.control)}});
-        };
-        addChecked(registry, std::move(c));
-    }();
-    [&] {
-        auto c = rackCommand<KnobLearnRef>("module.learn.remove", Kind::Edit,
-                                           "Remove a module knob's MIDI controller.");
-        c.tags = {"rack", "modular", "midi"};
-        c.args = schema::object<KnobLearnRef>("module_learn_remove_args")
-                     .field("module", &KnobLearnRef::module, idOf("mo", "Module"))
-                     .field("param", &KnobLearnRef::param, schema::string().minLength(1))
-                     .build();
-        c.examples = {{"Free the level", j(R"({"module": "mo_3", "param": "level"})"), j("{}"),
-                       "song_with_rack_learn"}};
-        c.run = [](const KnobLearnRef& a, Context& ctx) -> Result<json::Value> {
-            EngineApp& e = app(ctx);
-            const model::Session s = e.view();
-            auto id = existing<model::RackModule>(s, a.module, "/module");
-            if (!id) return std::move(id).error();
-            const auto& learn = s.modules.find(*id)->learn;
-            if (std::none_of(learn.begin(), learn.end(),
-                             [&](const auto& l) { return l.param == a.param; }))
-                return Error("module.learn_unknown", a.param + " has no MIDI controller", "/param",
-                             "module.learn.list shows the bound knobs");
-            e.txn().modify<model::RackModule>(*id, [&](model::RackModule& m) {
-                std::erase_if(m.learn, [&](const auto& l) { return l.param == a.param; });
-            });
-            return json::Value::object();
-        };
-        addChecked(registry, std::move(c));
-    }();
-    [&] {
-        auto c = rackCommand<KnobLearnList>("module.learn.list", Kind::Query,
-                                            "List the MIDI controllers of module knobs.");
-        c.description = "Every module's, or one module's. control names the message in words.";
-        c.tags = {"rack", "modular", "midi"};
-        c.args = schema::object<KnobLearnList>("module_learn_list_args")
-                     .field("module", &KnobLearnList::module, idOf("mo", "Module"))
-                     .build();
-        c.examples = {{"Every binding", json::Value::object(),
-                       j(R"({"learn": [{"module": "mo_3", "param": "level",
-                             "midi": {"kind": "cc", "channel": 1, "number": 21},
-                             "control": "CC 21 · ch 1"}]})"),
-                       "song_with_rack_learn"}};
-        c.run = [](const KnobLearnList& a, Context& ctx) -> Result<json::Value> {
-            const model::Session s = app(ctx).view();
-            json::Value learn = json::Value::array();
-            if (a.module) {
-                auto id = existing<model::RackModule>(s, *a.module, "/module");
-                if (!id) return std::move(id).error();
-                for (const auto& l : s.modules.find(*id)->learn)
-                    learn.push_back(knobLearnJson(*id, l));
-            } else {
-                for (const auto& m : s.modules)
-                    for (const auto& l : m.value->learn) learn.push_back(knobLearnJson(m.id, l));
-            }
-            return json::Value::object({{"learn", std::move(learn)}});
-        };
-        registry.add(std::move(c));
-    }();
-}
-
-// --- rack.patch: a whole patch in one call (rack.md §7) --------------------------------
 
 }  // namespace supple::engine

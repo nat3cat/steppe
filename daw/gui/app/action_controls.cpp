@@ -283,7 +283,7 @@ void ActionControls::addLastTouched() {
                 return Error("fx.untouched", "no plug-in parameter was touched yet", {},
                              "move a parameter in the FX window or a plug-in's editor");
             const std::string key = t->fx.str() + ":" + t->param;
-            if (const auto set = actions_.app().moveParam(t->fx, t->param, mover(v, key)))
+            if (const auto set = actions_.app().moveControl(t->fx, t->param, mover(v, key)))
                 held(v, key, *set);
             return {};
         },

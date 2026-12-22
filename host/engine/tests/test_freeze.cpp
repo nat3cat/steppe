@@ -292,7 +292,7 @@ TEST_CASE("freeze: bridged plugins retire only after plan adoption and restore" 
         }
         CHECK(f.app->instanceOf(fx) == nullptr);
         bool moved = false;
-        CHECK_FALSE(f.app->moveParam(fx, "gain", [&](double, double) {
+        CHECK_FALSE(f.app->moveControl(fx, "gain", [&](double, double) {
             moved = true;
             return std::optional<double>(.5);
         }));

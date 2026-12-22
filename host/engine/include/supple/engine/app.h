@@ -112,6 +112,8 @@ struct MeterReading {
     float rms[2] = {0.0f, 0.0f};
 };
 
+class MidiLearn;
+
 class EngineApp : public cmd::Host,
                   private EditHistory::Client,
                   private EngineHost::Client,
@@ -472,6 +474,7 @@ class EngineApp : public cmd::Host,
     void startJob(std::function<void(supple::StopToken)> work);
     void stopJobs() override;
     void dispatcherAttached(cmd::Dispatcher* dispatcher) override { commands_ = dispatcher; }
+    cmd::Dispatcher* commands() { return commands_; }  // null until one is attached
 
     // --- real-time engine (optional) ------------------------------------------------
     // The engine and its device: what runs, how it starts, its settings.
@@ -606,12 +609,12 @@ class EngineApp : public cmd::Host,
         std::string device;
     };
     // Takes the control messages the devices sent since the last call, hands
-    // them to onControl, then moves the plug-in parameters learned for them
-    // (fx `learn`): a semantic one through fx.param.set (one undo step per
-    // movement, recorded by touch/latch envelopes), a plain one on the running
-    // instance at once and into the project when the control rests. While
-    // learning() it moves nothing. tick() calls it; device batches notify
-    // the shared relay, so event-driven callers need no control poll timer.
+    // them to onControl, then moves what is bound to them (`learn`): through
+    // the control's own command (one undo step per movement, recorded by
+    // touch/latch envelopes), except a plain plug-in parameter, which moves on
+    // the running instance at once and enters the project when the control
+    // rests. While learning() it moves nothing. tick() calls it; device batches
+    // notify the shared relay, so event-driven callers need no control poll timer.
     void pollControl();
     std::function<void(const std::vector<ControlEvent>&)> onControl;
     // Whether a binding with `when_*` conditions may act now: the window app
@@ -620,26 +623,16 @@ class EngineApp : public cmd::Host,
     void setLearning(bool on) { learning_ = on; }
     bool learning() const { return learning_; }
     bool hasLearn() const;  // any effect, track, send, VCA or module has a learned control
-    // Moves a parameter as a learned control does: `next` gets its current
-    // normalized value and one encoder step, and returns the new value (none:
-    // leave it). Returns the value set (rounded for a stepped parameter), or
-    // none when it stayed, or when there is no such parameter.
-    std::optional<double> moveParam(
-        model::Id fx, const std::string& param,
-        const std::function<std::optional<double>(double current, double step)>& next);
-    // The same for a track's, a send's or a VCA's own control (ADR-0058;
-    // `param` as track/route/vca `learn` names it; a VCA by its group's id):
-    // `current` is the level along the fader's travel, the pan from hard left
-    // (0..1), a switch 0 or 1; the move goes through track.set / route.set /
-    // vca.set, one undo step per movement.
+    // Moves a control as one bound to it does. `object` holds it: an effect
+    // (`param` a semantic key or a plain id), a rack module (a knob's key), a
+    // track, a send, or a VCA by its group (`param` as track/route/vca `learn`
+    // names it). `next` gets where it stands, 0..1 (a level along the fader's
+    // travel, a pan from hard left, a switch 0 or 1), and one encoder step, and
+    // returns the new position (none: leave it). Returns the position set
+    // (rounded where the control takes steps), or none when it stayed or there
+    // is no such control. One undo step per movement.
     std::optional<double> moveControl(
         model::Id object, const std::string& param,
-        const std::function<std::optional<double>(double current, double step)>& next);
-    // The same for a rack module's knob (`key`): `current` is the knob's
-    // travel (rack::knobPosition); the move goes through module.set, one undo
-    // step per movement.
-    std::optional<double> moveKnob(
-        model::Id module, const std::string& key,
         const std::function<std::optional<double>(double current, double step)>& next);
 
     // The parameter edited last in the window (the FX window's panel, a
@@ -651,6 +644,9 @@ class EngineApp : public cmd::Host,
         std::string param;  // as fx learn names it: a semantic key or a plain id
         std::uint64_t serial = 0;
     };
+    // Puts a plain parameter's value, already set on the running instance, into
+    // the project as an edit in the plug-in's own editor does. Not a touch.
+    Status commitRunningParam(model::Id fx, std::uint32_t param, double value);
     std::optional<TouchedParam> lastTouched() const;
     void touchParam(model::Id fx, std::string param);
     // A parameter's name for people: the semantic name, or the plug-in's.
@@ -875,28 +871,14 @@ class EngineApp : public cmd::Host,
     bool captureFxState(model::Id fx, Error* failure = nullptr);
     void captureFxStates(const std::vector<model::Id>& fx,
                          std::vector<schema::Warning>* failures = nullptr);
-    Status commitOutputGesture(const OutputKey& key, const OutputGesture& gesture);
-    // MIDI learn (learn.cpp).
-    struct LearnState {
-        Takeover takeover;
-        std::uint64_t lastMs = 0, serial = 0;
-    };
-    std::map<std::pair<model::Id, std::string>, LearnState> learnState_;
-    struct LearnCommit {  // a plain parameter set on the running instance
-        double value = 0;
-        std::uint64_t lastMs = 0;
-        bool live = false;  // false: no running instance, commit through fx.param.set
-    };
-    std::map<OutputKey, LearnCommit> learnCommits_;
+    // `touch`: it counts as the parameter edited last (lastTouched).
+    Status commitOutputGesture(const OutputKey& key, const OutputGesture& gesture,
+                               bool touch = true);
+    std::unique_ptr<MidiLearn> learn_;
     std::vector<ControlMidiEvent> controlTaken_;
     bool learning_ = false;
-    bool committingLearn_ = false;  // a learned value's commit is not a touch
     std::optional<TouchedParam> touched_;
     std::uint64_t touchSerial_ = 0;
-    void applyLearn(const std::vector<ControlEvent>& events);
-    void applyControlLearn(const std::vector<ControlEvent>& events);  // control_learn.cpp
-    // Commits the plain parameters that rested (all of them: `all`).
-    void commitLearned(bool all);
     // Audio/MIDI journals (ADR-0080/0082) of takes committed in this project and not
     // yet in a saved file or autosave: not leftovers; deleted once one is.
     std::vector<std::filesystem::path> recordingJournalsPending_;

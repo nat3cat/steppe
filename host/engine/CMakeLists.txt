@@ -20,6 +20,7 @@ supple_add_library(engine
     src/app/edit_history.cpp
     src/app/engine_host.cpp
     src/app/launch_captures.cpp
+    src/app/midi_learn.cpp
     src/app/plan_media.cpp
     src/app/record_targets.cpp
     src/app/render_registry.cpp
@@ -56,7 +57,6 @@ supple_add_library(engine
     src/comp_run.cpp
     src/consolidate_commands.cpp
     src/context_commands.cpp
-    src/control_learn.cpp
     src/crash_report_commands.cpp
     src/cycle_refusals.cpp
     src/describe_session.cpp
@@ -91,7 +91,7 @@ supple_add_library(engine
     src/launch_queue.cpp
     src/launcher_args.cpp
     src/lead_sheet.cpp
-    src/learn.cpp
+    src/learn_commands.cpp
     src/live_workers.cpp
     src/log_commands.cpp
     src/media_cache.cpp

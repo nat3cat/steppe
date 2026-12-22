@@ -43,7 +43,6 @@ void registerHealCommands(cmd::Registry& registry);
 void registerCompCommands(cmd::Registry& registry);
 void registerSyncCommands(cmd::Registry& registry);
 void registerLearnCommands(cmd::Registry& registry);
-void registerControlLearnCommands(cmd::Registry& registry);
 void registerRackCommands(cmd::Registry& registry);
 void registerRackClipCommands(cmd::Registry& registry);
 void registerRackLevelCommands(cmd::Registry& registry);
@@ -180,7 +179,6 @@ void registerEngineCommands(cmd::Registry& registry) {
     registerCompCommands(registry);
     registerSyncCommands(registry);
     registerLearnCommands(registry);
-    registerControlLearnCommands(registry);
     dsp_commands::registerCommands(
         registry,
         [](cmd::Context& ctx) {

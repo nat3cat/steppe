@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // EngineApp's real-time engine: start and stop, the main-thread service, status and transport.
+#include "app/midi_learn.h"
 #include "app/plan_media.h"
 #include "app_internal.h"
 #include "launch_commit.h"
@@ -182,7 +183,7 @@ std::optional<std::uint64_t> EngineApp::nextServiceDelayMs() const {
         at(autosaveMs_ + kAutosaveIntervalMs);
     if (const auto retry = host_.nextRetry()) at(*retry);
     if (!history_.open())
-        for (const auto& [key, commit] : learnCommits_) at(commit.lastMs + 300);
+        if (const auto due = learn_->nextCommitMs()) at(*due);
     if (!history_.open())
         if (const auto release = automation_.nextRelease()) at(*release);
     for (auto* instance : serviceInstances()) {

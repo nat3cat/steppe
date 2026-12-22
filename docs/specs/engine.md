@@ -1373,14 +1373,15 @@ The tick drains the devices' **control messages** for MIDI learn
 bends into a 1024-entry SPSC ring (`Engine::takeControlMidi`; overflow
 counted, `controlMidiDrops`), and `EngineApp::pollControl` drains it, hands
 the messages to `onControl` (the window app's action bindings and learn
-dialog) and moves the plug-in parameters learned for them (fx `learn`): a
-semantic parameter through `fx.param.set` with one gesture per movement, a
-plain one on the running instance at once and into the project when the
-control has rested for 300 ms (as an edit in the plug-in's own editor).
-Then the tracks', sends' and VCAs' own bindings (track/route/vca `learn`,
-ADR-0058) move through `moveControl`: a `track.set`, `route.set` or
-`vca.set` with one gesture per movement, so group links, the strip rules
-and touch/latch/write recording apply as for the fader. A level follows the fader's travel (`supple::fader`),
+dialog) and moves what is bound to them (`MidiLearn`), in this order: plug-in
+parameters (fx `learn`), rack modules' knobs (module `learn`), then tracks',
+sends' and VCAs' own controls (track/route/vca `learn`, ADR-0058). Each moves
+through its own command (`fx.param.set`, `module.set`, `track.set`,
+`route.set` or `vca.set`) with one gesture per movement, so group links, the
+strip rules and touch/latch/write recording apply as for the fader. A plain
+plug-in parameter moves on the running instance at once and enters the
+project when the control has rested for 300 ms, as an edit in the plug-in's
+own editor. A level follows the fader's travel (`supple::fader`),
 a button flips per press (a note, a program change, a CC in toggle mode) or
 follows an absolute CC (on above 63); a frozen strip's bindings move only its
 volume, pan, mute and solo.
@@ -1389,8 +1390,8 @@ with `when_*` conditions ask `learnGate` and wait without one. The callback
 publishes a batch and wakes main at once; the GUI needs no binding timer.
 `lastTouched()` is the
 parameter edited last from the window or a plug-in's editor (not by agents or
-controls); `moveParam` moves any parameter the way a binding does, for the
-"last touched parameter" action.
+controls); `moveControl` moves any of these the way a binding does, for the
+"last touched" actions.
 
 ### Benchmarks
 

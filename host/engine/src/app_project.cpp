@@ -10,6 +10,7 @@
 #include <mutex>
 #include <set>
 #include <string_view>
+#include "app/midi_learn.h"
 #include "app_internal.h"
 #include "media_files.h"
 #include "midi_turns.h"
@@ -46,8 +47,7 @@ Status EngineApp::replaceProject(model::VersionStore store, fs::path path,
         if (auto stopped = transport_.stop(); !stopped) return std::move(stopped).error();
     projectGeneration_.fetch_add(1, std::memory_order_acq_rel);
     // A control still moving belongs to the old project's effects.
-    learnCommits_.clear();
-    learnState_.clear();
+    learn_->clear();
     touched_.reset();
     if (commands_) {
         const auto jobs = commands_->jobs().list();
@@ -173,7 +173,7 @@ bool holds(const std::vector<fs::path>& files, const fs::path& file) {
 Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warnings,
                        bool history) {
     const fs::path path = resolve(where);
-    if (!history_.open()) commitLearned(true);  // a control just moved: its values in the file
+    if (!history_.open()) learn_->commit(true);  // a control just moved: its values in the file
     // What running plug-ins hold now (a sampler's loaded files), as hosts
     // save it, whether or not they said it changed.
     std::vector<model::Id> running;

@@ -23,7 +23,50 @@ bool global(const host::OutputEvent& e) {
 
 }  // namespace
 
-Status EngineApp::commitOutputGesture(const OutputKey& key, const OutputGesture& gesture) {
+std::optional<EngineApp::TouchedParam> EngineApp::lastTouched() const {
+    if (touched_ && head().fx.contains(touched_->fx)) return touched_;
+    return std::nullopt;
+}
+
+void EngineApp::touchParam(model::Id fx, std::string param) {
+    touched_ = TouchedParam{fx, std::move(param), ++touchSerial_};
+}
+
+std::string EngineApp::paramName(model::Id id, const std::string& param) {
+    const model::FxInstance* fx = head().fx.find(id);
+    if (!fx) return param;
+    if (auto schema = fxSchema(*fx); schema && schema->isObject()) {
+        const json::Value* ps = schema->find("params");
+        const json::Value* d = ps && ps->isObject() ? ps->find(param) : nullptr;
+        const json::Value* name = d ? d->find("name") : nullptr;
+        return name && name->isString() ? name->asString() : param;
+    }
+    if (auto list = fxParams(*fx))
+        for (const host::ParamInfo& p : *list)
+            if (std::to_string(p.id) == param) return p.name;
+    return param;
+}
+
+Status EngineApp::commitRunningParam(model::Id fx, std::uint32_t param, double value) {
+    PluginOutput output;
+    output.fx = fx;
+    output.event.paramId = param;
+    output.event.value = value;
+    output.idle = true;
+    const host::Instance* instance = pool_->find(fx);
+    if (instance && instance->paramsNormalized()) {
+        const auto normalized = instance->normalizedParam(param, value);
+        if (!normalized) return okStatus();
+        output.event.value = *normalized;
+    }
+    OutputGesture gesture;
+    gesture.latest = output;
+    gesture.ended = true;
+    return commitOutputGesture({fx, param}, gesture, false);
+}
+
+Status EngineApp::commitOutputGesture(const OutputKey& key, const OutputGesture& gesture,
+                                      bool touch) {
     if (!gesture.latest || model::frozenOwner(head(), key.first)) return {};
     const auto* fx = head().fx.find(key.first);
     auto* instance = pool_->find(key.first);
@@ -143,7 +186,7 @@ Status EngineApp::commitOutputGesture(const OutputKey& key, const OutputGesture&
         semantic ? fx->patch != next.patch : fx->params != next.params || fx->patch != next.patch;
     // A repeated processor output is not another user edit.
     if (!changed && (!records || gesture.recording.empty())) return {};
-    if (!committingLearn_) touchParam(key.first, paramKey);
+    if (touch) touchParam(key.first, paramKey);
     std::optional<std::vector<std::uint8_t>> state;
     if (!semantic) {
         auto saved = instance->saveState();
