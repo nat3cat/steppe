@@ -585,8 +585,7 @@ TEST_CASE("golden: the TCP with one strip of each type") {
     v.pixelsPerSecond = 40;
     v.scrollY = 1e6f;  // the buss and its child are the last rows
     arrange->setViewport(v);
-    root.damageAll();
-    root.frame(false);
+    settle(root, arrange->lanes(), s);
     golden(root, "tcp-strips.png");
     // No band at the panel's foot: the rows' area is the whole
     // panel, and scrolled to the end the last strip ends with the lanes.

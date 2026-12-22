@@ -117,10 +117,10 @@ inline Session& session6() {
 
 // Frames until the view has every visible pyramid. A deadline, not a frame
 // count: under a parallel ctest the peak worker can take several seconds.
-inline void settle(ui::Root& root, views::Lanes& lanes) {
+inline void settle(ui::Root& root, views::Lanes& lanes, Session& session = session6()) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
     while (std::chrono::steady_clock::now() < deadline) {
-        session6().drain();
+        session.drain();
         root.damageAll();
         root.frame(false);
         if (lanes.stats().pending == 0) return;
