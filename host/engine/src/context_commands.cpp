@@ -447,7 +447,7 @@ void registerContextCommands(cmd::Registry& registry) {
             if (!a.at == !a.bar)
                 return Error("context.args", "give at or bar, one of them", "/at",
                              "for example {\"bar\":5} or {\"at\":16}");
-            const double beat = a.at ? *a.at : s.timeMap->beatOfBar(static_cast<int>(*a.bar));
+            const double beat = beatsOf(s, a.at, a.bar);
             ContextAtResult r;
             r.beat = beat;
             const auto bb = s.timeMap->barBeat(beat);

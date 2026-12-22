@@ -187,6 +187,26 @@ void removeRoutesWhere(EditTxn& t, Pred&& pred) {
 }
 }  // namespace
 
+void setRecordInput(EditTxn& t, Id channel, RouteEnd from, std::optional<MidiRouting> midi) {
+    const bool isMidi = from.midiDevice.has_value();
+    const auto redirect = [&](Route& route) {
+        route.from = std::move(from);
+        route.midi = std::move(midi);
+    };
+    auto input = recordInput(*t.get<Track>(channel));
+    if (input) {
+        t.modify<Route>(*input, redirect);
+    } else {
+        Route route;
+        route.to.track = channel;
+        redirect(route);
+        input = t.create(std::move(route));
+    }
+    t.modify<Track>(channel, [&](Track& track) {
+        track.record.input = input;
+        track.record.midiInput = isMidi ? input : std::nullopt;
+    });
+}
 void removeModule(EditTxn& t, Id module) {
     const RackModule* found = t.get<RackModule>(module);
     if (!found) return;

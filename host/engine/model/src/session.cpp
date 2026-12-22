@@ -48,10 +48,14 @@ std::optional<Id> rackSendHome(const Session& s, const Route& r) {
     return rack->track;
 }
 
+std::optional<Id> recordInput(const Track& channel) {
+    return channel.record.midiInput ? channel.record.midiInput : channel.record.input;
+}
+
 const Route* midiInputRoute(const Session& s, Id track) {
     const auto* t = s.tracks.find(track);
     if (!t) return nullptr;
-    const auto id = t->record.midiInput ? t->record.midiInput : t->record.input;
+    const auto id = recordInput(*t);
     const auto* route = id ? s.routes.find(*id) : nullptr;
     return route && route->from.midiDevice ? route : nullptr;
 }

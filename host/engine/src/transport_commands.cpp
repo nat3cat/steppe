@@ -289,11 +289,7 @@ void registerTransportCommands(cmd::Registry& registry) {
                              "seconds, beat or bar");
             const model::Session s = app.view();
             const double seconds =
-                a.seconds
-                    ? *a.seconds
-                    : s.timeMap->secondsAt(beatsOf(
-                          s, a.beat,
-                          a.bar ? std::optional<int>(static_cast<int>(*a.bar)) : std::nullopt));
+                a.seconds ? *a.seconds : s.timeMap->secondsAt(beatsOf(s, a.beat, a.bar));
             SUPPLE_TRY(model::checkedSeconds(
                 s, seconds,
                 a.seconds ? "/seconds"
@@ -435,11 +431,7 @@ void registerTransportCommands(cmd::Registry& registry) {
                 const model::Session s = app.view();
                 auto at = [&](std::optional<double> sec, std::optional<double> beat,
                               std::optional<std::int64_t> bar) {
-                    return sec ? *sec
-                               : s.timeMap->secondsAt(
-                                     beatsOf(s, beat,
-                                             bar ? std::optional<int>(static_cast<int>(*bar))
-                                                 : std::nullopt));
+                    return sec ? *sec : s.timeMap->secondsAt(beatsOf(s, beat, bar));
                 };
                 const double start = at(a.startSeconds, a.startBeat, a.startBar);
                 const double end = at(a.endSeconds, a.endBeat, a.endBar);

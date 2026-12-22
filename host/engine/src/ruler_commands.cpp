@@ -229,9 +229,7 @@ void registerRulerCommands(cmd::Registry& registry) {
                              "remove the other time inputs");
             const auto s = app(ctx).view();
             const auto map = s.timeMap;
-            const double beat = a.seconds ? map->beatAt(*a.seconds)
-                                : a.bar   ? map->beatOfBar(static_cast<int>(*a.bar))
-                                          : *a.beat;
+            const double beat = beatsOf(s, a.beat, a.bar, a.seconds);
             SUPPLE_TRY(model::checkedBeat(s, beat,
                                           a.seconds ? "/seconds"
                                           : a.bar   ? "/bar"

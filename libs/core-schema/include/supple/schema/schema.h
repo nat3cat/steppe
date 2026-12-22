@@ -478,6 +478,28 @@ Schema<std::optional<T>> optional(Schema<T> inner) {
             },
             [in](const std::optional<T>& v) { return v ? in.encode(*v) : json::Value(); }, ex};
 }
+// A field that a set command leaves alone when it is absent, clears when it is
+// null, and otherwise sets.
+template <class T>
+using Clearable = std::optional<std::optional<T>>;
+template <class T>
+Schema<Clearable<T>> clearable(Schema<T> inner) {
+    auto null = json::Value::object();
+    null["type"] = "null";
+    auto ex = json::Value::object();
+    ex["anyOf"] = json::Value::array();
+    ex["anyOf"].push_back(inner.jsonSchema());
+    ex["anyOf"].push_back(std::move(null));
+    return {"clearable",
+            [inner](const json::Value& v, Clearable<T>& out, DecodeCtx& c, const std::string& p) {
+                std::optional<T> value;
+                if (!v.isNull() && !inner.decodeInto(v, value.emplace(), c, p)) return false;
+                out = std::move(value);
+                return true;
+            },
+            [inner](const Clearable<T>& v) { return v && *v ? inner.encode(**v) : json::Value(); },
+            std::move(ex)};
+}
 template <class T>
 Schema<std::vector<T>> arrayOf(Schema<T> item) {
     auto ex = typeExport("array");

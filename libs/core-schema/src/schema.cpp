@@ -82,6 +82,10 @@ json::Value generatedExample(const json::Value& exported) {
         }
     }
     if (const auto* minimum = exported.find("minimum")) return *minimum;
+    for (const char* choice : {"anyOf", "oneOf"})
+        if (const auto* choices = exported.find(choice);
+            choices && choices->isArray() && choices->size())
+            return generatedExample(choices->at(0));
     return 0.0;
 }
 std::string generatedExampleText(const json::Value& exported) {

@@ -150,6 +150,7 @@ supple_add_library(engine
     src/take_commands.cpp
     src/tempo_commands.cpp
     src/track_commands.cpp
+    src/track_set_command.cpp
     src/transients.cpp
     src/transport_commands.cpp
     src/workers.cpp

@@ -24,6 +24,9 @@ void removeClip(EditTxn& t, Id clip);
 void removeFx(EditTxn& t, Id fx);
 // A route; a channel it is the input of has none then.
 void removeRoute(EditTxn& t, Id route);
+// Makes `from` (hardware channels, a MIDI device or a rack's Out) the one input
+// the channel records. The route it had stays and is redirected.
+void setRecordInput(EditTxn& t, Id channel, RouteEnd from, std::optional<MidiRouting> midi = {});
 // A module with its cables, its routes and its plug-in.
 void removeModule(EditTxn& t, Id module);
 void removeRack(EditTxn& t, Id rack);

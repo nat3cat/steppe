@@ -135,10 +135,7 @@ Result<std::vector<model::EnvPoint>> envPoints(const model::Session& s, const En
             return Error("env.position", "give one of beat, bar or seconds", at,
                          "provide exactly one of beat, bar or seconds for each point");
         model::EnvPoint pt;
-        pt.pos = a.seconds
-                     ? s.timeMap->beatAt(*a.seconds)
-                     : beatsOf(s, a.beat,
-                               a.bar ? std::optional<int>(static_cast<int>(*a.bar)) : std::nullopt);
+        pt.pos = beatsOf(s, a.beat, a.bar, a.seconds);
         SUPPLE_TRY(model::checkedBeat(s, pt.pos,
                                       at + (a.seconds ? "/seconds"
                                             : a.bar   ? "/bar"
@@ -680,8 +677,7 @@ void registerEnvelopeCommands(cmd::Registry& registry) {
                                  "provide either position in beats or bar, not both");
                 model::AutomationItem ai;
                 ai.envelope = *en;
-                ai.position = a.bar ? s.timeMap->beatOfBar(static_cast<int>(*a.bar))
-                                    : a.position.value_or(0.0);
+                ai.position = beatsOf(s, a.position, a.bar);
                 ai.length = a.length;
                 ai.sourceLength = a.sourceLength.value_or(a.length);
                 ai.loop = a.loop.value_or(true);

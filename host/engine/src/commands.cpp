@@ -52,6 +52,7 @@ void registerRackLinks(cmd::Registry& registry);
 void registerProjectCommands(cmd::Registry& registry);
 void registerTempoCommands(cmd::Registry& registry);
 void registerTrackCommands(cmd::Registry& registry);
+void registerTrackSetCommand(cmd::Registry& registry);
 void registerItemCommands(cmd::Registry& registry);
 void registerItemPaste(cmd::Registry& registry);
 void registerFxCommands(cmd::Registry& registry);
@@ -187,6 +188,7 @@ void registerEngineCommands(cmd::Registry& registry) {
     registerProjectCommands(registry);
     registerTempoCommands(registry);
     registerTrackCommands(registry);
+    registerTrackSetCommand(registry);
     registerItemCommands(registry);
     registerItemPaste(registry);
     registerFxCommands(registry);

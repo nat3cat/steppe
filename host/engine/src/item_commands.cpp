@@ -586,8 +586,7 @@ void registerItemCommands(cmd::Registry& registry) {
             if (a.clip && a.length)
                 return Error("item.source", "an item from a clip is as long as the clip", "/length",
                              "leave length out, or set it after with item.set");
-            const double pos = beatsOf(
-                s, a.position, a.bar ? std::optional<int>(static_cast<int>(*a.bar)) : std::nullopt);
+            const double pos = beatsOf(s, a.position, a.bar);
             SUPPLE_TRY(model::checkedBeat(s, pos, a.bar ? "/bar" : "/position"));
             if (a.length) SUPPLE_TRY(model::checkedBeat(s, pos + *a.length, "/length"));
             model::EditTxn& t = app.txn();
@@ -1119,9 +1118,8 @@ void registerItemCommands(cmd::Registry& registry) {
                 model::retimeItem(s, it, from, model::itemTimebase(s, it));
             }
             if (a.position || a.bar || a.length) {
-                const double start = a.position ? *a.position
-                                     : a.bar    ? s.timeMap->beatOfBar(static_cast<int>(*a.bar))
-                                                : model::itemSpan(s, it).startBeat;
+                const double start = a.position || a.bar ? beatsOf(s, a.position, a.bar)
+                                                         : model::itemSpan(s, it).startBeat;
                 if (a.length)
                     model::placeItem(s, it, start, *a.length);
                 else

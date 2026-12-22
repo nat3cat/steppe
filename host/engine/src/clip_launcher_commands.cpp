@@ -756,7 +756,7 @@ struct ClipSetArgs {
     std::optional<model::FadeShape> fadeInShape, fadeOutShape;
     std::optional<LoopArg> loop;
     std::optional<model::ClipMode> mode;
-    std::optional<json::Value> quantize;  // null: the project's
+    schema::Clearable<model::LaunchQuantize> quantize;  // null: the project's
     std::optional<std::string> context;
     std::optional<ContextAtArg> contextAt;
     std::optional<model::ClipFollow> follow;
@@ -831,8 +831,7 @@ schema::Schema<ClipSetArgs> clipSetArgsSchema() {
         .field("length", &ClipSetArgs::length)
         .field("loop", &ClipSetArgs::loop, loop)
         .field("mode", &ClipSetArgs::mode, model::schemaOf<model::ClipMode>())
-        .field("quantize", &ClipSetArgs::quantize,
-               clearable("clearable_launch_quantize", model::launchQuantizeSchema()))
+        .field("quantize", &ClipSetArgs::quantize, schema::clearable(model::launchQuantizeSchema()))
         .field("context", &ClipSetArgs::context,
                schema::string().doc("As clip.add's: the lead sheet in clip bars; \"\" clears the "
                                     "context."))
@@ -847,7 +846,7 @@ Result<double> contextPlace(const model::Session& s, const ContextAtArg& at,
     if (at.bar.has_value() == at.at.has_value())
         return Error("clip.context_args", "context_at takes bar or at, one of them", path,
                      "e.g. {\"bar\": 9}, or {\"at\": 32} in beats");
-    return at.bar ? s.timeMap->beatOfBar(static_cast<int>(*at.bar)) : *at.at;
+    return beatsOf(s, at.at, at.bar);
 }
 
 // The context a command states for a clip of `kind` and `length`: its `context` text, the

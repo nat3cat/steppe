@@ -645,7 +645,7 @@ struct ModuleSet {
     std::optional<std::string> label, preset;
     std::optional<double> x, y;
     std::optional<bool> bypass, sourceSends;
-    std::optional<json::Value> source, device;
+    schema::Clearable<std::string> source, device;
 };
 struct ModuleDuplicate {
     std::vector<std::string> modules;
@@ -1368,8 +1368,8 @@ void registerModuleSetCommand(cmd::Registry& registry) {
                  .field("x", &ModuleSet::x, coordinate())
                  .field("y", &ModuleSet::y, coordinate())
                  .field("bypass", &ModuleSet::bypass)
-                 .field("source", &ModuleSet::source, clearableString(notesSourceSchema()))
-                 .field("device", &ModuleSet::device, clearableString(schema::string()))
+                 .field("source", &ModuleSet::source, schema::clearable(notesSourceSchema()))
+                 .field("device", &ModuleSet::device, schema::clearable(schema::string()))
                  .field("source_sends", &ModuleSet::sourceSends)
                  .build();
     c.examples = {

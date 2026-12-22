@@ -453,6 +453,8 @@ std::vector<Id> midiFollowers(const Session& session, Id track, std::optional<Id
 std::optional<Id> rackSendHome(const Session& s, const Route& r);
 // The independent MIDI input, falling back to the legacy record.input route.
 const Route* midiInputRoute(const Session& s, Id track);
+// The route a channel records from, whatever its kind.
+std::optional<Id> recordInput(const Track& channel);
 
 // What every view calls a track: its name, or for an unnamed one a numbered
 // label by type ("ch_2", "buss_1", "mstr_1"; the first master, tr_0, is
