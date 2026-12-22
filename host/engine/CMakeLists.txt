@@ -27,6 +27,8 @@ supple_add_library(engine
     src/audio_commands.cpp
     src/audition.cpp
     src/audition_commands.cpp
+    src/automation_item_commands.cpp
+    src/automation_points.cpp
     src/buffer_pool.cpp
     src/cable_commands.cpp
     src/clip_checks.cpp

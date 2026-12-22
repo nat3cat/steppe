@@ -57,6 +57,7 @@ void registerMidiTextCommands(cmd::Registry& registry);
 void registerFxCommands(cmd::Registry& registry);
 void registerHistoryCommands(cmd::Registry& registry);
 void registerEnvelopeCommands(cmd::Registry& registry);
+void registerAutomationItemCommands(cmd::Registry& registry);
 void registerDeviceCommands(cmd::Registry& registry);
 void registerTransportCommands(cmd::Registry& registry);
 void registerAuditionCommands(cmd::Registry& registry);
@@ -197,6 +198,7 @@ void registerEngineCommands(cmd::Registry& registry) {
     registerEngineAnalysisCommands(registry);
     registerHistoryCommands(registry);
     registerEnvelopeCommands(registry);
+    registerAutomationItemCommands(registry);
     registerDeviceCommands(registry);
     registerTransportCommands(registry);
     registerAuditionCommands(registry);
