@@ -43,7 +43,7 @@ rs::Output output(rs::Format format, std::optional<std::int64_t> bits = {},
 }
 
 fs::path presetPath(const EngineApp& app, const std::optional<std::string>& name) {
-    return renderPresetDir(app) / ((name ? *name : std::string("default")) + ".json");
+    return app.options().renderPresetDir / ((name ? *name : std::string("default")) + ".json");
 }
 
 bool isFactory(const std::string& name) {
@@ -210,11 +210,6 @@ void completeRenderSettings(rs::Settings& s) {
     }
 }
 
-fs::path renderPresetDir(const EngineApp& app) {
-    return app.options().renderPresetDir.empty() ? app.options().workdir / "render-presets"
-                                                 : app.options().renderPresetDir;
-}
-
 Result<std::optional<rs::Settings>> loadRenderDefault(const EngineApp& app) {
     const fs::path path = presetPath(app, std::nullopt);
     std::error_code ec;
@@ -323,11 +318,11 @@ Status validPresetName(const std::string& name) {
 
 Result<std::vector<RenderPreset>> listRenderPresets(const EngineApp& app) {
     auto list = factoryRenderPresets();
-    const fs::path dir = renderPresetDir(app);
+    const fs::path& dir = app.options().renderPresetDir;
     std::error_code ec;
     if (!fs::is_directory(dir, ec)) return list;
     std::vector<RenderPreset> user;
-    for (const auto& entry : fs::directory_iterator(dir, ec)) {
+    for (const auto& entry : listFolder(dir, ec)) {
         if (entry.path().extension() != ".json") continue;
         const std::string name = entry.path().stem().string();
         if (!validPresetName(name) || isFactory(name)) continue;

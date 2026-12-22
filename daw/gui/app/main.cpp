@@ -291,16 +291,8 @@ int frontendMain(int argc, char** argv) {
     // Renders go to the user's media folder (or the folder chosen in the render
     // dialog, a preference); under --workdir (tests) to <workdir>/renders.
     if (o.workdir.empty()) options.rendersDir = gui::mediaHome();
-    // DSP scripts are the user's, shared by every project: <data>/<slug>/scripts;
-    // under --workdir (tests) <workdir>/scripts.
-    if (o.workdir.empty()) options.scriptDir = dataFolder() / "scripts";
-    if (o.workdir.empty()) options.musicDir = dataFolder() / "music-code";
-    // The module library and rack presets likewise: <data>/<slug>/modules and
-    // <data>/<slug>/rack-presets (ADR-0062).
-    if (o.workdir.empty()) options.moduleDir = dataFolder() / "modules";
-    if (o.workdir.empty()) options.rackPresetDir = dataFolder() / "rack-presets";
-    // Render presets and the render default likewise (ADR-0055).
-    if (o.workdir.empty()) options.renderPresetDir = dataFolder() / "render-presets";
+    // Under --workdir (tests) the library is inside it too.
+    if (o.workdir.empty()) engine::useUserLibrary(options);
     // Earlier runs' crash reports, where the diagnostics frontend wrote them.
     if (o.workdir.empty()) options.diagnosticsDir = supple::diagnostics::defaultDirectory();
     // Locate the plugin bridge before EngineApp::create() or opening a CLI

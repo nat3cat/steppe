@@ -77,21 +77,21 @@ fs::path defaultWorkdir() {
     return base / std::string(product::kSlug) / "engine";
 }
 
-// The user's render presets, as the app keeps them: <data>/<slug>/render-presets.
-fs::path userRenderPresetDir() {
-    return paths::data(true) / std::string(product::kSlug) / "render-presets";
-}
-
 std::atomic<bool> g_interrupted{false};
 
 engine::AppOptions cliOptions() {
     engine::AppOptions options;
-    if (const auto root = paths::config(); !root.empty())
-        options.midiPreferencesFile = root / product::kSlug / "preferences.json";
     options.identity.name = std::string(product::kName);
     options.identity.vendor = std::string(product::kVendor);
     options.identity.version = std::string(product::kVersion);
     return options;
+}
+
+// A run without its own --workdir uses the app's library and MIDI preferences.
+void useUserFolders(engine::AppOptions& options) {
+    engine::useUserLibrary(options);
+    if (const auto root = paths::config(); !root.empty())
+        options.midiPreferencesFile = root / product::kSlug / "preferences.json";
 }
 
 template <class T>
@@ -150,8 +150,7 @@ int play(const cmd::Registry& registry, const std::vector<std::string>& args) {
             return usage();
     }
     options.workdir = project.parent_path();
-    options.renderPresetDir = userRenderPresetDir();
-    options.musicDir = paths::data(true) / std::string(product::kSlug) / "music-code";
+    useUserFolders(options);
     // --plugin-path first, then the bundled plugins and the standard locations.
     host::appendAppPluginPaths(options.pluginPath);
     auto app = engine::EngineApp::create(options);
@@ -210,10 +209,7 @@ int frontendMain(int argc, char** argv) {
     if (args[0] == "--mcp" || args[0] == "serve") {
         const bool rpcMode = args[0] == "serve";
         mcp::ToolSet tools = mcp::ToolSet::Core;
-        engine::AppOptions options;
-        options.identity.name = std::string(product::kName);
-        options.identity.vendor = std::string(product::kVendor);
-        options.identity.version = std::string(product::kVersion);
+        engine::AppOptions options = cliOptions();
         fs::path project;
         std::string instance = "default";
         fs::path socket;
@@ -235,12 +231,9 @@ int frontendMain(int argc, char** argv) {
             else
                 return usage();
         }
-        // Render presets are the user's, shared with the app (ADR-0055); under
-        // --workdir (tests) they stay in <workdir>/render-presets.
         if (options.workdir.empty()) {
             options.workdir = project.empty() ? defaultWorkdir() : project.parent_path();
-            options.renderPresetDir = userRenderPresetDir();
-            options.musicDir = paths::data(true) / std::string(product::kSlug) / "music-code";
+            engine::useUserLibrary(options);
             options.diagnosticsDir = supple::diagnostics::defaultDirectory();
         }
         host::appendAppPluginPaths(options.pluginPath);
@@ -382,8 +375,7 @@ int frontendMain(int argc, char** argv) {
     }
     if (options.workdir.empty()) {
         options.workdir = project.empty() ? defaultWorkdir() : project.parent_path();
-        options.renderPresetDir = userRenderPresetDir();
-        options.musicDir = paths::data(true) / std::string(product::kSlug) / "music-code";
+        useUserFolders(options);
     }
     host::appendAppPluginPaths(options.pluginPath);
     auto app = engine::EngineApp::create(options);

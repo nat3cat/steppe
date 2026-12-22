@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string_view>
 #include "app_internal.h"
+#include "app_library.h"
 #include "audition_loader.h"
 #include "clip_launcher.h"
 #include "module_library.h"
@@ -57,6 +58,7 @@ EngineApp::~EngineApp() {
 Result<std::unique_ptr<EngineApp>> EngineApp::create(AppOptions options, model::Project project) {
     if (options.workdir.empty())
         return Error("engine.workdir", "no work directory given", {}, "pass a writable directory");
+    completeLibrary(options);
     std::error_code ec;
     fs::create_directories(options.workdir / "renders", ec);
     if (ec)

@@ -11,6 +11,7 @@ supple_add_library(engine
     src/app_copy.cpp
     src/app_engine.cpp
     src/app_fixtures.cpp
+    src/app_library.cpp
     src/app_plugins.cpp
     src/app_project.cpp
     src/app_recording.cpp

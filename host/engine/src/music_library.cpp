@@ -26,10 +26,7 @@ using music::kSourceBytes;
 constexpr std::size_t kNameBytes = 96;
 constexpr std::size_t kAboutBytes = 256;
 
-fs::path directory(const EngineApp& host) {
-    const auto& options = host.options();
-    return options.musicDir.empty() ? options.workdir / "music-code" : options.musicDir;
-}
+const fs::path& directory(const EngineApp& host) { return host.options().musicDir; }
 fs::path pathFor(const fs::path& dir, const std::string& name) {
     return dir / pathFromUtf8(name + ".lua");
 }

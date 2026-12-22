@@ -64,29 +64,22 @@ struct AppOptions {
 
     std::vector<std::filesystem::path> pluginPath;  // empty = host::defaultSearchPath()
     host::HostIdentity identity;
-    std::filesystem::path chainDir;     // empty = the user config directory / <slug> / chains
-    std::filesystem::path presetDir;    // empty = … / <slug> / presets (fx.preset.*)
-    std::filesystem::path templateDir;  // empty = … / <slug> / track-templates
-    std::filesystem::path projectTemplateDir;  // empty = … / <slug> / templates
     std::filesystem::path workdir;
     std::filesystem::path rendersDir;  // empty = <workdir>/renders; setRendersDir changes it
-    // Render presets and the user's render default (ADR-0055). Empty =
-    // <workdir>/render-presets; the app passes <data>/<slug>/render-presets.
-    std::filesystem::path renderPresetDir;
-    // DSP scripts (ADR-0032): <scriptDir>/<name>/<name>.cpp, each a plugin of
-    // the script player. Empty = <workdir>/scripts.
-    std::filesystem::path scriptDir;
-    // Editable score library. Empty = <workdir>/music-code.
-    std::filesystem::path musicDir;
-    // Modular racks' module library (ADR-0062): <moduleDir>/<name>/<name>.cpp,
-    // each a module type. Empty = <workdir>/modules.
-    std::filesystem::path moduleDir;
-    // Rack presets (rack.preset.*): <rackPresetDir>/<name>.json. Empty =
-    // <workdir>/rack-presets; the app passes <data>/<slug>/rack-presets.
-    std::filesystem::path rackPresetDir;
-    // Where the crash reports of earlier runs are (crash.* commands, ADR-0083): the folder the
-    // diagnostics frontend writes to. Empty = <workdir>/diagnostics; the apps pass
-    // diagnostics::defaultDirectory() when they have no --workdir, so tests never read the user's.
+    // The library: folders that outlive a project. create() puts one left empty inside workdir,
+    // under the name given here, so a run given its own workdir never touches the user's;
+    // useUserLibrary() names the user's own.
+    std::filesystem::path chainDir;            // chains: <name>.json (fx.chain.*)
+    std::filesystem::path presetDir;           // presets: a folder per plug-in (fx.preset.*)
+    std::filesystem::path templateDir;         // track-templates: <name>.json
+    std::filesystem::path projectTemplateDir;  // templates: <name>/project.json
+    std::filesystem::path renderPresetDir;     // render-presets, with the default (ADR-0055)
+    std::filesystem::path scriptDir;           // scripts: <name>/<name>.cpp (ADR-0032)
+    std::filesystem::path musicDir;            // music-code: <name>.lua
+    std::filesystem::path moduleDir;           // modules: <name>/<name>.cpp (ADR-0062)
+    std::filesystem::path rackPresetDir;       // rack-presets: <name>.json
+    // diagnostics: the crash reports of earlier runs (crash.* commands, ADR-0083), where the
+    // diagnostics frontend writes them (diagnostics::defaultDirectory()).
     std::filesystem::path diagnosticsDir;
     // A service (--mcp, --rpc) says once per plug-in, on standard error, when a project it opens
     // holds a plug-in an earlier crash report points at (topic 7d); never a prompt, and one-shot
@@ -122,6 +115,10 @@ struct AppOptions {
     // about 230 MB of stereo float).
     std::int64_t auditionMaxFrames = kAuditionMaxFrames;
 };
+
+// Names the user's own library folders, which every project, the app and the
+// command line share. For every run without a workdir of its own.
+void useUserLibrary(AppOptions& options);
 
 // An audition (audition.*, ADR-0094): transient, never saved.
 struct AuditionInfo {
@@ -771,26 +768,16 @@ class EngineApp : public cmd::Host {
     // script player, which lists a plugin for each script there, in
     // SUPPLE_SCRIPT_LIBRARY: first, before any folders the environment
     // already named.
-    std::filesystem::path scriptDir() const {
-        return options_.scriptDir.empty() ? options_.workdir / "scripts" : options_.scriptDir;
-    }
+    const std::filesystem::path& scriptDir() const { return options_.scriptDir; }
     // The module library (module.* commands) and the module types racks use:
     // the built-in ones and the library's, compiled when the app starts.
-    std::filesystem::path moduleDir() const {
-        return options_.moduleDir.empty() ? options_.workdir / "modules" : options_.moduleDir;
-    }
+    const std::filesystem::path& moduleDir() const { return options_.moduleDir; }
     // Where a project saved at `project` keeps its copies of the user's
     // modules (<folder>/modules); empty when unsaved or when that folder is
     // the library.
     std::filesystem::path projectModuleDir(const std::filesystem::path& project) const;
-    std::filesystem::path rackPresetDir() const {
-        return options_.rackPresetDir.empty() ? options_.workdir / "rack-presets"
-                                              : options_.rackPresetDir;
-    }
-    std::filesystem::path diagnosticsDir() const {
-        return options_.diagnosticsDir.empty() ? options_.workdir / "diagnostics"
-                                               : options_.diagnosticsDir;
-    }
+    const std::filesystem::path& rackPresetDir() const { return options_.rackPresetDir; }
+    const std::filesystem::path& diagnosticsDir() const { return options_.diagnosticsDir; }
     const std::shared_ptr<const rack::Catalog>& modules() const { return modules_; }
     // Makes `catalog` the one racks use: racks playing a type whose code
     // changed get new instances of it. Main thread.
@@ -826,6 +813,7 @@ class EngineApp : public cmd::Host {
         std::string id, command, label;
         json::Value args;  // the render command's arguments
         std::uint64_t version = 0;
+        std::string branch;  // whose version it is
         std::shared_ptr<const model::Session> pin;
         json::Value files;  // what a dry run said it would write
     };

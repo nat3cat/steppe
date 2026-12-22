@@ -91,18 +91,9 @@ Status validName(const std::string& name) {
     return {};
 }
 
-Result<fs::path> chainDir(const EngineApp& app) {
-    if (!app.options().chainDir.empty()) return app.options().chainDir;
-    if (const auto root = paths::config(); !root.empty()) return root / product::kSlug / "chains";
-    return Error("chain.directory", "no configuration directory", {},
-                 "set AppOptions::chainDir to an explicit writable directory");
-}
-
 Result<fs::path> namedPath(const EngineApp& app, const std::string& name) {
     SUPPLE_TRY(validName(name));
-    auto dir = chainDir(app);
-    if (!dir) return std::move(dir).error();
-    return *dir / (name + ".json");
+    return app.options().chainDir / (name + ".json");
 }
 
 Result<Id> trackOf(const model::Session& s, const std::string& name) {
@@ -151,24 +142,11 @@ std::string stateHash(std::span<const std::uint8_t> bytes) { return "sha256:" + 
 namespace detail {
 
 Status writePreset(const fs::path& path, std::string_view text, bool replace) {
-    if (replace) return writeFileAtomic(path, text);
-    // Publishing with link is atomic and refuses an existing destination,
-    // including when another process saves the same name concurrently.
-    static std::atomic<unsigned> serial{0};
-    fs::path temp = path;
-    temp += "." + std::to_string(detail::files::processId()) + "." +
-            std::to_string(serial.fetch_add(1)) + ".preset-tmp";
-    SUPPLE_TRY(writeFileAtomic(temp, text));
-    const int result = detail::files::publishNew(temp, path);
-    const int error = errno;
-    std::error_code ignored;
-    fs::remove(temp, ignored);
-    if (result == 0) return {};
-    return Error(error == EEXIST ? "chain.exists" : "chain.write",
-                 "cannot save " + path.string() + ": " + std::strerror(error), "/name",
-                 error == EEXIST  ? "choose another name or set replace: true"
-                 : error == EBUSY ? "another program has the file open; close it and save again"
-                                  : "check directory permissions and free space");
+    const std::span bytes(reinterpret_cast<const std::uint8_t*>(text.data()), text.size());
+    auto written = replace ? writeFileAtomic(path, bytes) : writeFileNew(path, bytes);
+    if (written || written.error().code != "file.exists") return written;
+    return Error("chain.exists", path.string() + " exists", "/name",
+                 "choose another name or set replace: true");
 }
 
 namespace {
@@ -380,19 +358,9 @@ struct PathResult {
 
 constexpr std::string_view kTemplateSchema = "supple.track-template/1.0";
 
-Result<fs::path> templateDir(const EngineApp& app) {
-    if (!app.options().templateDir.empty()) return app.options().templateDir;
-    if (const auto root = paths::config(); !root.empty())
-        return root / product::kSlug / "track-templates";
-    return Error("template.directory", "no configuration directory", {},
-                 "set AppOptions::templateDir to an explicit writable directory");
-}
-
 Result<fs::path> templatePath(const EngineApp& app, const std::string& name) {
     SUPPLE_TRY(validName(name));
-    auto dir = templateDir(app);
-    if (!dir) return std::move(dir).error();
-    return *dir / (name + ".json");
+    return app.options().templateDir / (name + ".json");
 }
 
 struct TemplateDoc {
@@ -593,12 +561,10 @@ void registerTemplateCommands(cmd::Registry& registry) {
                        .build();
         c.examples = {{"None yet", j("{}"), j(R"({"templates":[]})"), "empty"}};
         c.run = [](const NoArgs&, cmd::Context& ctx) -> Result<TemplateListResult> {
-            auto dir = templateDir(ctx.service<EngineApp>());
-            if (!dir) return std::move(dir).error();
+            const fs::path& dir = ctx.service<EngineApp>().options().templateDir;
             TemplateListResult result;
             std::error_code ec;
-            if (!fs::exists(*dir, ec)) return result;
-            for (const auto& e : fs::directory_iterator(*dir, ec)) {
+            for (const auto& e : listFolder(dir, ec)) {
                 if (e.path().extension() != ".json") continue;
                 auto text = readTextFile(e.path());
                 if (!text) continue;
@@ -644,14 +610,6 @@ void registerTemplateCommands(cmd::Registry& registry) {
 
 // --- project templates ----------------------------------------------------------------------
 
-Result<fs::path> projectTemplateDir(const EngineApp& app) {
-    if (!app.options().projectTemplateDir.empty()) return app.options().projectTemplateDir;
-    if (const auto root = paths::config(); !root.empty())
-        return root / product::kSlug / "templates";
-    return Error("template.directory", "no configuration directory", {},
-                 "set AppOptions::projectTemplateDir to an explicit writable directory");
-}
-
 // A template is a folder, <dir>/<name>/project.json with media/; an older one
 // is a single file, <dir>/<name>.json, with absolute media paths.
 struct TemplateLocation {
@@ -671,9 +629,8 @@ Result<TemplateLocation> projectTemplateAt(const EngineApp& app, const std::stri
     if (name.front() == '.')
         return Error("chain.name", "a template name cannot start with a dot", "/name",
                      "use a name that starts with a letter or digit");
-    auto dir = projectTemplateDir(app);
-    if (!dir) return std::move(dir).error();
-    return TemplateLocation{*dir / name, *dir / (name + ".json")};
+    const fs::path& dir = app.options().projectTemplateDir;
+    return TemplateLocation{dir / name, dir / (name + ".json")};
 }
 
 // Writes the template into a staging folder, then puts it in place (a
@@ -823,13 +780,12 @@ void registerProjectTemplateCommands(cmd::Registry& registry) {
                 .build();
         c.examples = {{"None yet", j("{}"), j(R"({"templates":[]})"), "empty"}};
         c.run = [](const NoArgs&, cmd::Context& ctx) -> Result<ProjectTemplateListResult> {
-            auto dir = projectTemplateDir(ctx.service<EngineApp>());
-            if (!dir) return std::move(dir).error();
+            const fs::path& dir = ctx.service<EngineApp>().options().projectTemplateDir;
             ProjectTemplateListResult result;
             std::error_code ec;
-            if (!fs::exists(*dir, ec)) return result;
+            const auto entries = listFolder(dir, ec);
             std::set<std::string> folders;
-            for (const auto& e : fs::directory_iterator(*dir, ec)) {
+            for (const auto& e : entries) {
                 const std::string name = e.path().filename().string();
                 std::error_code kind;
                 if (name.front() == '.') continue;  // .staging
@@ -838,7 +794,7 @@ void registerProjectTemplateCommands(cmd::Registry& registry) {
                     result.templates.push_back({name, e.path().string()});
                 }
             }
-            for (const auto& e : fs::directory_iterator(*dir, ec)) {  // older single files
+            for (const auto& e : entries) {  // older single files
                 std::error_code kind;
                 const std::string stem = e.path().stem().string();
                 if (e.is_regular_file(kind) && e.path().extension() == ".json" &&
@@ -927,23 +883,9 @@ Status validPresetName(const std::string& name) {
                  "not starting or ending with a space or a dot");
 }
 
-Result<fs::path> presetRoot(const EngineApp& app) {
-    fs::path root = app.options().presetDir;
-    if (root.empty()) {
-        root = paths::config();
-        if (root.empty())
-            return Error("fx.preset_directory", "no configuration directory", {},
-                         "set AppOptions::presetDir to an explicit writable directory");
-        root = root / product::kSlug / "presets";
-    }
-    return root;
-}
-
 // Where the plugin's presets are saved: a folder no other plugin ID shares.
-Result<fs::path> presetDir(const EngineApp& app, const model::PluginRef& plugin) {
-    auto root = presetRoot(app);
-    if (!root) return root;
-    return *root / paths::idFolder(plugin.id);
+fs::path presetDir(const EngineApp& app, const model::PluginRef& plugin) {
+    return app.options().presetDir / paths::idFolder(plugin.id);
 }
 
 const model::FxInstance* presetFx(const model::Session& s, const std::string& fx, Id& id) {
@@ -1013,11 +955,10 @@ Status readPresets(const fs::path& dir, const model::FxInstance& fx, bool legacy
 }
 Result<std::vector<UserPreset>> userPresets(const EngineApp& app, const model::FxInstance& fx,
                                             cmd::Context* ctx) {
-    auto root = presetRoot(app);
-    if (!root) return std::move(root).error();
+    const fs::path& root = app.options().presetDir;
     std::vector<UserPreset> rows;
-    SUPPLE_TRY(readPresets(*root / paths::idFolder(fx.plugin.id), fx, false, ctx, rows));
-    SUPPLE_TRY(readPresets(*root / paths::legacyIdFolder(fx.plugin.id), fx, true, ctx, rows));
+    SUPPLE_TRY(readPresets(presetDir(app, fx.plugin), fx, false, ctx, rows));
+    SUPPLE_TRY(readPresets(root / paths::legacyIdFolder(fx.plugin.id), fx, true, ctx, rows));
     std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
         return std::tie(a.name, a.legacy, a.path) < std::tie(b.name, b.legacy, b.path);
     });
@@ -1268,15 +1209,14 @@ void registerPresetCommands(cmd::Registry& registry) {
             if (!a.replace && std::any_of(user->begin(), user->end(), taken))
                 return Error("fx.preset_exists", "a user preset named '" + a.name + "' exists",
                              "/name", "choose another name or set replace: true");
-            auto dir = presetDir(app, fx->plugin);
-            if (!dir) return std::move(dir).error();
+            const fs::path dir = presetDir(app, fx->plugin);
             std::error_code ec;
-            fs::create_directories(*dir, ec);
+            fs::create_directories(dir, ec);
             if (ec)
                 return Error("fx.preset_directory",
-                             "cannot create " + dir->string() + ": " + ec.message(), {},
+                             "cannot create " + dir.string() + ": " + ec.message(), {},
                              "check the configuration directory's permissions");
-            const fs::path path = *dir / (a.name + ".json");
+            const fs::path path = dir / (a.name + ".json");
             const auto text = json::writeCanonical(presetSchema().encode(doc)) + "\n";
             if (text.size() > kMaxFile)
                 return Error("fx.preset_size", "the preset exceeds the 64 MiB file limit", "/fx",
@@ -1499,13 +1439,12 @@ void registerChainCommands(cmd::Registry& registry) {
                        .build();
         c.examples = {{"List presets", j("{}"), j(R"({"chains":[]})"), "empty"}};
         c.run = [](const NoArgs&, cmd::Context& ctx) -> Result<ListResult> {
-            auto dir = chainDir(ctx.service<EngineApp>());
-            if (!dir) return std::move(dir).error();
+            const fs::path& dir = ctx.service<EngineApp>().options().chainDir;
             ListResult result;
             std::error_code ec;
-            if (fs::exists(*dir, ec)) {
+            if (fs::exists(dir, ec)) {
                 std::vector<ChainEntry> rows;
-                fs::directory_iterator it(*dir, ec), end;
+                fs::directory_iterator it(dir, ec), end;
                 while (!ec && it != end) {
                     const auto entry = *it;
                     it.increment(ec);
@@ -1527,9 +1466,8 @@ void registerChainCommands(cmd::Registry& registry) {
                 result.chains = std::move(rows);
             }
             if (ec)
-                return Error("chain.directory",
-                             "cannot list " + dir->string() + ": " + ec.message(), {},
-                             "check the directory permissions");
+                return Error("chain.directory", "cannot list " + dir.string() + ": " + ec.message(),
+                             {}, "check the directory permissions");
             return result;
         };
         addChecked(registry, std::move(c));
