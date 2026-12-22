@@ -20,12 +20,13 @@
 #include "music_jobs.h"
 #include "music_lanes.h"
 #include "music_requests.h"
+#include "music_view.h"
 #include "music_voice_files.h"
 #include "music_words.h"
+#include "supple/ui/text_area.h"
 #include "supple/views/selection.h"
 
 namespace supple::ui {
-class TextArea;
 class TextField;
 class Toggle;
 class Label;
@@ -114,6 +115,11 @@ class MusicEditor {
     };
 
     Status show();
+    void buildHeader(ui::Node& page);
+    void buildSource(ui::Node& left);
+    void buildSettings(ui::Node& right);
+    void buildInstrument(ui::Node& right);
+    std::optional<ui::TextArea::Adjustment> tuneNumber(std::string_view source, std::size_t byte);
     void enterSheet(ui::Node& sheet, ui::Node& draft, ui::Node& focus);
     void leaveSheet(ui::Node& sheet, ui::Node& draft);
     void closed();
@@ -132,8 +138,13 @@ class MusicEditor {
     std::string laneName(model::Id env) const;
     bool valid() const;
     void follow();
+    // Shows the draft as it stands: every widget, from one description.
     void refresh();
-    bool instrumentOnly() const;
+    music_view::Facts facts() const;
+    void showHeader(const music_view::View& view);
+    void showSource(const music_view::View& view);
+    void showSettings(const music_view::View& view);
+    void showInstrument(const music_view::View& view);
     bool auditioning(bool phraseOnly = false) const;
     void wireControls();
     void showControls(const std::vector<music_results::Control>& list);
@@ -249,7 +260,12 @@ class MusicEditor {
     void poll();
     void checked(music_results::Check report);
     void unreadable(const Job& job, const Error& error);
+    // Hands a finished job's result to the method for its action.
     void completed(const Job& job, const Value& result);
+    void checkFinished(const Job& job, music_results::Check check);
+    void heard(const Job& job, const music_results::Preview& preview);
+    void written(const Job& job, const Value& result);
+    void exported(const Job& job, const Value& result);
     void fail(const Value& error, Action action);
     void status(std::string message);
 

@@ -350,10 +350,6 @@ bool MusicEditor::auditioning(bool phraseOnly) const {
     return pending && (!phraseOnly || (pending->key < 0 && !pending->event));
 }
 
-bool MusicEditor::instrumentOnly() const {
-    return checked_ && !draft_.env && !voice_.empty() && check_.events == 0;
-}
-
 void MusicEditor::jump(int line, int column) {
     showCode();
     const auto pos = sourceOffset(draft_.source, line, column);
@@ -630,7 +626,7 @@ void MusicEditor::request(Request r) {
         return refresh();
     if (r.action == Action::Write && !draft_.env && rackNotes_ && !rackNotes())
         return status("The rack's Notes module is gone. Choose where the notes go.");
-    if (instrumentOnly()) {
+    if (music_view::onlyKeys(facts())) {
         if (r.action == Action::Write) return;
         if (r.action == Action::Preview && r.key < 0) {
             r.key = w_.keys->selected();
@@ -730,8 +726,8 @@ void MusicEditor::sync(Clock::time_point now) {
         (audition_.key >= 0 &&
          (words_.steppingKey(hover) || hover == w_.hold || hover == w_.pressure)) ||
         (audition_.event && words_.steppingNote(hover, strike_.noteWord.has_value()));
-    // The draft menu changes execution limits. Its icon's accessible name
-    // must not replace the result of the choice just made in that menu.
+    // The pointer is still over Draft after a choice in its menu. The icon's
+    // name must not replace what that choice just did.
     const auto hint = comparing || hover == w_.menu              ? std::string()
                       : (hover == w_.keys || hover == w_.phrase) ? panel_.root().hint().name
                       : hover                                    ? hover->hint.name

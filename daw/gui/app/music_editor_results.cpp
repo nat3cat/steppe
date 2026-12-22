@@ -17,6 +17,52 @@
 
 namespace supple::gui {
 using namespace music_ui;
+namespace {
+
+// What the musician is hearing, in the status line's words.
+std::string auditionText(const music_requests::Request& r, const music_results::Preview& p) {
+    const auto& solo = p.solo;
+    std::string text = r.key >= 0
+                           ? p.instrument.value_or("") + "    " + MusicKeyboard::pitchName(r.key) +
+                                 "    Velocity " + number(r.velocity, 2)
+                       : solo && solo->byHand ? "Piano-roll note"
+                       : solo                 ? "Dry note    Line " + std::to_string(solo->line)
+                       : p.mix                ? "In mix"
+                       : p.referenceVoice     ? "MIDI reference voice"
+                                              : "Full score";
+    if (r.key >= 0 && p.pressure)
+        text += "    Pressure " + std::to_string(std::lround(*p.pressure * 127));
+    text += p.peak == 0 ? "    Silent" : "    Peak " + number(20 * std::log10(p.peak), 3) + " dBFS";
+    const auto& word = solo ? solo->word : p.word;
+    const auto& turns = solo ? solo->turn : p.turn;
+    if (word) {
+        text += "    (" + *word + ")";
+        if (turns) text += turnText(*turns);
+    }
+    if (p.listenGainDb) {
+        text = (r.tap.empty() ? "Without    " : "Tap    ") + text;
+        if (*p.listenGainDb < -.001) text += "    Trim " + number(*p.listenGainDb, 3) + " dB";
+        if (p.dcRemoved.value_or(false)) text += "    DC removed";
+    }
+    return text;
+}
+
+// Where a write put the notes it wrote for a rack.
+std::string rackText(const model::Session& s, const Value& rack, const std::string& track) {
+    const auto id = model::Id::parse(str(rack, "rack"));
+    const auto module = model::Id::parse(str(rack, "module"));
+    const auto on = model::Id::parse(track);
+    const auto name = module && s.modules.contains(*module)
+                          ? music_draft::notesName(s, *module) + " rack"
+                      : id && s.racks.contains(*id) ? model::rackLabel(s, *id) + " rack"
+                                                    : std::string("rack");
+    const auto channel =
+        on && s.tracks.contains(*on) ? model::trackLabel(s, *on) : std::string("its channel");
+    return "Notes written on " + channel +
+           (str(rack, "wiring") == "route" ? ", a new track routed to the " : " for the ") + name +
+           ". Write again to add another take.";
+}
+}  // namespace
 
 void MusicEditor::installedInRack(const Value& result) {
     const auto& s = app_.head();
@@ -110,53 +156,24 @@ void MusicEditor::checked(music_results::Check latest) {
     midiSelect();
     w_.code->setMarks({});
     if (report.kind != "audio" || draft_.env) showCode();
+    w_.summary->setText(music_view::summary(report));
     if (analysis) {
-        w_.summary->setText("Score report");
         w_.readings->setText(musicReport(report.report.value_or(Value::object())));
         return status("Add a note to hear a phrase, or open Report for all values.");
     }
-    if (draft_.env) {
-        static const std::vector<music_results::CurvePoint> none;
-        const auto& points = report.points ? *report.points : none;
-        const auto count = points.size();
-        std::string summary =
-            "Automation    " + std::to_string(count) + (count == 1 ? " point" : " points");
-        if (count) {
-            auto value = [](const music_results::CurvePoint& p) {
-                return p.scaled.value.value_or(p.value);
-            };
-            const auto [lo, hi] = std::minmax_element(
-                points.begin(), points.end(),
-                [&](const auto& a, const auto& b) { return value(a) < value(b); });
-            summary += "    " + number(value(*lo), 4);
-            if (value(*lo) != value(*hi)) summary += " to " + number(value(*hi), 4);
-            if (report.lane) summary += " " + report.lane->unit;
-        }
-        w_.summary->setText(summary);
-        return refresh();
-    }
-    const bool midi = report.kind == "midi";
-    const auto count = report.events;
-    w_.summary->setText((midi ? "MIDI    " : "Audio    ") + std::to_string(count) +
-                        (count == 1 ? " note    " : " notes    ") + number(report.seconds, 4) +
-                        " s");
-    const double pct = 100 * static_cast<double>(report.nodeSamples) /
-                       static_cast<double>(std::max<std::int64_t>(report.renderBudget, 1));
-    w_.cost->setText((pct < 1 ? "Under 1" : number(pct, 3)) + "% of render budget");
-    w_.cost->setTextColor(pct > 100 ? "meter-hot" : "");
+    if (draft_.env) return refresh();
+    const double cost = music_view::budgetPercent(report);
+    w_.cost->setText((cost < 1 ? "Under 1" : number(cost, 3)) + "% of render budget");
+    w_.cost->setTextColor(cost > 100 ? "meter-hot" : "");
     w_.cost->hint.name = "Cost by voice. Choose a voice to find its source.";
-    if (midi && count == 0) {
-        w_.summary->setText("MIDI    ·    All notes removed");
+    const bool midi = report.kind == "midi";
+    if (midi && report.events == 0) {
         status("This take has no notes. Turn off Keep piano-roll edits to hear the original code.");
-    } else if (count == 0) {
-        w_.summary->setText("Instrument    ·    No phrase");
-        if (draft_.instrument)
-            refresh();
-        else
-            status(file_->voiceProgram == draft_.source
-                       ? "Try a key, then choose Add phrase to hear it in a tune."
-                       : "Try a key or make an instrument track. Add play() to write a phrase.");
-    } else if (report.refusal) {
+    } else if (report.events == 0 && !draft_.instrument) {
+        status(file_->voiceProgram == draft_.source
+                   ? "Try a key, then choose Add phrase to hear it in a tune."
+                   : "Try a key or make an instrument track. Add play() to write a phrase.");
+    } else if (report.events && report.refusal) {
         const auto& why = *report.refusal;
         if (why.line && *why.line > 0) w_.code->setMarks({{*why.line, 1, why.message}});
         status(midi ? "Too large for preview. You can still write the MIDI notes."
@@ -177,183 +194,137 @@ void MusicEditor::unreadable(const Job& job, const Error& error) {
 
 void MusicEditor::completed(const Job& job, const Value& result) {
     const auto action = job.request.action;
-    std::optional<music_results::Check> check;
-    if (action == Action::Check || action == Action::OpenFx || action == Action::OpenFile) {
-        auto read = music_results::readCheck(result);
-        if (!read) return unreadable(job, read.error());
-        check = std::move(*read);
-    }
-    std::optional<music_results::Preview> heard;
-    if (action == Action::Preview) {
-        auto read = music_results::readPreview(result);
-        if (!read) return unreadable(job, read.error());
-        heard = std::move(*read);
-    }
     switch (action) {
-        case Action::OpenFx:
-            openedInstrument(job, *check);
-            break;
-        case Action::Revise:
-            revised(job, result);
-            break;
-        case Action::OpenFile:
-            importVoice(job, *check);
-            break;
-        case Action::SaveFile:
-            status("Saved " + str(result, "instrument") + "    " + str(result, "path"));
-            break;
         case Action::Check:
-            if (!w_.code) break;
-            checked(std::move(*check));
-            if (!job.preview && !inspecting() && !draft_.dirty && !w_.code->adjusting())
-                markPlayhead(check_);
-            if (job.preview && jobs_.current(job) && jobs_.auditionCurrent(job))
-                request(*job.preview);
-            break;
+        case Action::OpenFx:
+        case Action::OpenFile: {
+            auto check = music_results::readCheck(result);
+            if (!check) return unreadable(job, check.error());
+            if (action == Action::OpenFx) return openedInstrument(job, *check);
+            if (action == Action::OpenFile) return importVoice(job, *check);
+            return checkFinished(job, std::move(*check));
+        }
         case Action::Preview: {
-            const auto& p = *heard;
-            playing_ = p.audition.value_or("");
-            audition_ = job.request;
-            w_.keys->setPlaying(job.request.key);
-            const auto& solo = p.solo;
-            const double peak = p.peak;
-            std::string info = job.request.key >= 0
-                                   ? p.instrument.value_or("") + "    " +
-                                         MusicKeyboard::pitchName(job.request.key) +
-                                         "    Velocity " + number(job.request.velocity, 2)
-                               : solo && solo->byHand ? "Piano-roll note"
-                               : solo             ? "Dry note    Line " + std::to_string(solo->line)
-                               : p.mix            ? "In mix"
-                               : p.referenceVoice ? "MIDI reference voice"
-                                                  : "Full score";
-            if (job.request.key >= 0 && p.pressure)
-                info += "    Pressure " + std::to_string(std::lround(*p.pressure * 127));
-            info +=
-                peak == 0 ? "    Silent" : "    Peak " + number(20 * std::log10(peak), 3) + " dBFS";
-            const auto& word = solo ? solo->word : p.word;
-            const auto& turns = solo ? solo->turn : p.turn;
-            if (word) {
-                info += "    (" + *word + ")";
-                if (turns) info += turnText(*turns);
-            }
-            if (p.listenGainDb) {
-                info = std::string(job.request.tap.empty() ? "Without    " : "Tap    ") + info;
-                if (*p.listenGainDb < -.001)
-                    info += "    Trim " + number(*p.listenGainDb, 3) + " dB";
-                if (p.dcRemoved.value_or(false)) info += "    DC removed";
-            }
-            if (!job.request.stage.empty()) heardStage(job, p, info);
-            if (peak > 1) info += "    Above full scale";
-            if (p.truncated.value_or(false)) info += "    Preview shortened";
-            if (p.warnings && !p.warnings->empty()) info += "    " + p.warnings->front();
-            // A pending choice belongs to its job. Stop, a failed render
-            // or a new request must leave the previous comparison intact.
-            if (job.request.compareWord && checked_ && jobs_.current(job) &&
-                job.request.event == strike_.event && noteWords()) {
-                clearWordEdit();
-                strike_.noteWord = job.request.noteWord;
-                if (p.wordEdit) heardWord(job, *p.wordEdit, info);
-                if (inspecting()) trace(true);
-            }
-            status(info);
-            break;
+            auto preview = music_results::readPreview(result);
+            if (!preview) return unreadable(job, preview.error());
+            return heard(job, *preview);
         }
-        case Action::Write: {
-            if (draft_.project != app_.projectGeneration() ||
-                draft_.branch != app_.versions().branch())
-                return follow();
-            const bool gesture = draft_.env.has_value();
-            auto next = read(str(result, gesture ? "automation_item" : "item"));
-            // A drawing keeps its ID across revisions. A second client can
-            // replace the program between our job committing and this poll,
-            // even with code that produces exactly the same points.
-            if (gesture && (!next || next->recipeHash != str(result, "recipe_hash"))) {
-                draft_.drawing = model::Id::parse(str(result, "automation_item"));
-                draft_.base.reset();
-                history_.forgetClean();
-                draft_.dirty = true;
-                ++revision_;
-                follow();
-                return schedule(Clock::now());
-            }
-            if (!next || (!gesture && (!next->take || next->take->str() != str(result, "take"))))
-                return status(gesture ? "Written. The drawing has since changed."
-                                      : "Written. The active take has since changed.");
-            const bool item = draft_.item.has_value();
-            history_.apply(draft_,
-                           [&](Sources& x) { music_draft::pinSources(x, job.sources, *next); });
-            history_.setClean(*next);
-            const bool revised = !jobs_.current(job);
-            if (revised) music_draft::keepNewer(draft_, *next);
-            draft_ = std::move(*next);
-            rackNotes_.reset();
-            cover_ = false;
-            if (gesture) drawings_ = app_.head().autoItems;
-            if (gesture || !draft_.midiHash.empty()) {
-                // Recompute lane ownership against this take, even when the
-                // notes we wrote sound identical to the previous check.
-                checked_ = false;
-                if (w_.code) due_ = Clock::now();
-            }
-            if (w_.code) {
-                w_.length->setText(draft_.length);
-                w_.seed->setText(draft_.seed);
-            }
-            ++revision_;
-            conflict_ = false;
-            takeRev_ = sourceRev_ = itemRev_ = 0;
-            if (revised)
-                status("Previous revision written. Your newer edits are still in the draft.");
-            else if (gesture)
-                status("Drawing saved. Drag its points by hand or update them here.");
-            else if (result.find("edits"))
-                status(
-                    "New take active with your piano-roll edits. The previous take is still "
-                    "available.");
-            else if (const auto* rack = result.find("rack"); rack && rack->isObject()) {
-                const auto& now = app_.head();
-                const auto rackId = model::Id::parse(str(*rack, "rack"));
-                const auto module = model::Id::parse(str(*rack, "module"));
-                const auto on = model::Id::parse(str(result, "track"));
-                const auto name = module && now.modules.contains(*module)
-                                      ? music_draft::notesName(now, *module) + " rack"
-                                  : rackId && now.racks.contains(*rackId)
-                                      ? model::rackLabel(now, *rackId) + " rack"
-                                      : std::string("rack");
-                const auto channel =
-                    on && now.tracks.contains(*on) ? model::trackLabel(now, *on) : "its channel";
-                status(str(*rack, "wiring") == "route"
-                           ? "Notes written on " + channel + ", a new track routed to the " + name +
-                                 ". Write again to add another take."
-                           : "Notes written on " + channel + " for the " + name +
-                                 ". Write again to add another take.");
-            } else if (str(result, "kind") == "midi" && !item)
-                status("MIDI item created. Add a track instrument to play the notes.");
-            else
-                status(item ? "New take active. The previous take is still available."
-                            : "Item created. Write again to add another take.");
-            break;
-        }
+        case Action::Write:
+            return written(job, result);
+        case Action::Revise:
+            return revised(job, result);
         case Action::Rack:
-            installedInRack(result);
-            break;
-        default: {
-            std::string info = job.request.action == Action::Library
-                                   ? "Saved " + voice_ + " to the instrument library."
-                                   : "Created instrument track for " + voice_ + ".";
-            if (job.request.action == Action::Library && result.find("requires_material"))
-                info += " Choose the WAV next to the script as Material when loading it.";
-            if (const auto* notes = result.find("notes"))
-                info += "    " + std::to_string(notes->asInt()) + " notes copied.";
-            if (const auto* warnings = result.find("warnings"))
-                for (const auto& warning : warnings->asArray()) info += "    " + warning.asString();
-            if (openEditor && w_.code)
-                if (auto fx = model::Id::parse(str(result, "fx")))
-                    if (auto opened = openEditor(*fx); !opened)
-                        info += "    " + opened.error().message;
-            status(info);
-        }
+            return installedInRack(result);
+        case Action::SaveFile:
+            return status("Saved " + str(result, "instrument") + "    " + str(result, "path"));
+        case Action::Library:
+        case Action::Keyboard:
+        case Action::Phrase:
+            return exported(job, result);
     }
+}
+
+void MusicEditor::checkFinished(const Job& job, music_results::Check check) {
+    if (!w_.code) return;
+    checked(std::move(check));
+    if (!job.preview && !inspecting() && !draft_.dirty && !w_.code->adjusting())
+        markPlayhead(check_);
+    if (job.preview && jobs_.current(job) && jobs_.auditionCurrent(job)) request(*job.preview);
+}
+
+void MusicEditor::heard(const Job& job, const music_results::Preview& p) {
+    const auto& r = job.request;
+    playing_ = p.audition.value_or("");
+    audition_ = r;
+    w_.keys->setPlaying(r.key);
+    auto info = auditionText(r, p);
+    if (!r.stage.empty()) heardStage(job, p, info);
+    if (p.peak > 1) info += "    Above full scale";
+    if (p.truncated.value_or(false)) info += "    Preview shortened";
+    if (p.warnings && !p.warnings->empty()) info += "    " + p.warnings->front();
+    // A pending choice belongs to its job. Stop, a failed render
+    // or a new request must leave the previous comparison intact.
+    if (r.compareWord && checked_ && jobs_.current(job) && r.event == strike_.event &&
+        noteWords()) {
+        clearWordEdit();
+        strike_.noteWord = r.noteWord;
+        if (p.wordEdit) heardWord(job, *p.wordEdit, info);
+        if (inspecting()) trace(true);
+    }
+    status(info);
+}
+
+void MusicEditor::written(const Job& job, const Value& result) {
+    if (draft_.project != app_.projectGeneration() || draft_.branch != app_.versions().branch())
+        return follow();
+    const bool gesture = draft_.env.has_value();
+    auto next = read(str(result, gesture ? "automation_item" : "item"));
+    // A drawing keeps its ID across revisions. A second client can
+    // replace the program between our job committing and this poll,
+    // even with code that produces exactly the same points.
+    if (gesture && (!next || next->recipeHash != str(result, "recipe_hash"))) {
+        draft_.drawing = model::Id::parse(str(result, "automation_item"));
+        draft_.base.reset();
+        history_.forgetClean();
+        draft_.dirty = true;
+        ++revision_;
+        follow();
+        return schedule(Clock::now());
+    }
+    if (!next || (!gesture && (!next->take || next->take->str() != str(result, "take"))))
+        return status(gesture ? "Written. The drawing has since changed."
+                              : "Written. The active take has since changed.");
+    const bool newTake = draft_.item.has_value();
+    history_.apply(draft_, [&](Sources& x) { music_draft::pinSources(x, job.sources, *next); });
+    history_.setClean(*next);
+    const bool newer = !jobs_.current(job);
+    if (newer) music_draft::keepNewer(draft_, *next);
+    draft_ = std::move(*next);
+    rackNotes_.reset();
+    cover_ = false;
+    if (gesture) drawings_ = app_.head().autoItems;
+    if (gesture || !draft_.midiHash.empty()) {
+        // Recompute lane ownership against this take, even when the
+        // notes we wrote sound identical to the previous check.
+        checked_ = false;
+        if (w_.code) due_ = Clock::now();
+    }
+    if (w_.code) {
+        w_.length->setText(draft_.length);
+        w_.seed->setText(draft_.seed);
+    }
+    ++revision_;
+    conflict_ = false;
+    takeRev_ = sourceRev_ = itemRev_ = 0;
+    if (newer)
+        status("Previous revision written. Your newer edits are still in the draft.");
+    else if (gesture)
+        status("Drawing saved. Drag its points by hand or update them here.");
+    else if (result.find("edits"))
+        status("New take active with your piano-roll edits. The previous take is still available.");
+    else if (const auto* rack = result.find("rack"); rack && rack->isObject())
+        status(rackText(app_.head(), *rack, str(result, "track")));
+    else if (str(result, "kind") == "midi" && !newTake)
+        status("MIDI item created. Add a track instrument to play the notes.");
+    else
+        status(newTake ? "New take active. The previous take is still available."
+                       : "Item created. Write again to add another take.");
+}
+
+void MusicEditor::exported(const Job& job, const Value& result) {
+    const bool library = job.request.action == Action::Library;
+    std::string info = library ? "Saved " + voice_ + " to the instrument library."
+                               : "Created instrument track for " + voice_ + ".";
+    if (library && result.find("requires_material"))
+        info += " Choose the WAV next to the script as Material when loading it.";
+    if (const auto* notes = result.find("notes"))
+        info += "    " + std::to_string(notes->asInt()) + " notes copied.";
+    if (const auto* warnings = result.find("warnings"))
+        for (const auto& warning : warnings->asArray()) info += "    " + warning.asString();
+    if (openEditor && w_.code)
+        if (auto fx = model::Id::parse(str(result, "fx")))
+            if (auto opened = openEditor(*fx); !opened) info += "    " + opened.error().message;
+    status(info);
 }
 
 // Navigation is silent. Pick the latest attack sounding now, or the
