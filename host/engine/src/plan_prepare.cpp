@@ -69,7 +69,7 @@ void bindModulation(Plan& p, std::map<host::Instance*, json::Value>& schemas) {
     };
     std::vector<Bound> bound;
     std::vector<Stage*> stages;  // every stage a route reaches, and only once
-    // Routes applied through an envelope lane (M4): the stage, the lane.
+    // Routes applied through an envelope lane: the stage, the lane.
     struct LaneBound {
         Stage* stage;
         std::size_t lane;
@@ -112,8 +112,8 @@ void bindModulation(Plan& p, std::map<host::Instance*, json::Value>& schemas) {
             me.inert = true;
             continue;
         }
-        // A mixer target (M-i): the node's volume, pan or width, or the
-        // level of one of its sends; routes on one target sum.
+        // A mixer target: the node's volume, pan or width, or the level of
+        // one of its sends; routes on one target sum.
         if (me.target.object.kind != Kind::Fx) {
             const std::string& param = me.target.param;
             int* slot = nullptr;
@@ -145,7 +145,7 @@ void bindModulation(Plan& p, std::map<host::Instance*, json::Value>& schemas) {
             me.values.assign(p.block, 0.0);
             continue;
         }
-        if (me.unplayed) {  // a take the plan does not play: nothing to bind (M5)
+        if (me.unplayed) {  // a take the plan does not play: nothing to bind
             me.inert = true;
             continue;
         }
@@ -203,7 +203,7 @@ void bindModulation(Plan& p, std::map<host::Instance*, json::Value>& schemas) {
         me.clapId = target->param;
         if (target->envelope) {
             // Through its envelope: the lane that plays the parameter adds
-            // the routes' sum (M4). With no active envelope there is none.
+            // the routes' sum. With no active envelope there is none.
             std::size_t lane = st->lanes.size();
             for (std::size_t k = 0; k < st->lanes.size(); ++k)
                 if (st->lanes[k].clapId == target->param) lane = k;
@@ -241,7 +241,7 @@ void bindModulation(Plan& p, std::map<host::Instance*, json::Value>& schemas) {
             };
             for (std::vector<Stage>* chain : {&n.chain, &n.inputChain})
                 for (Stage& st : *chain) owed(st);
-            for (TakeChain& tc : n.takeChains)  // ADR-0096 M5 (R1)
+            for (TakeChain& tc : n.takeChains)
                 for (Stage& st : tc.chain) owed(st);
         }
     std::stable_sort(bound.begin(), bound.end(), [](const Bound& a, const Bound& b) {
@@ -271,7 +271,7 @@ void bindModulation(Plan& p, std::map<host::Instance*, json::Value>& schemas) {
         // each of the others.
         st->modEvents = perParam * now.size() + (all.size() - now.size());
     }
-    // Each lane's routes, in modEdges order (M4).
+    // Each lane's routes, in modEdges order.
     for (Stage* st : laneStages) {
         st->laneModRoutes.clear();
         for (std::size_t k = 0; k < st->lanes.size(); ++k) {
@@ -282,7 +282,7 @@ void bindModulation(Plan& p, std::map<host::Instance*, json::Value>& schemas) {
             ln.modCount = static_cast<std::uint32_t>(st->laneModRoutes.size()) - ln.modFirst;
         }
     }
-    // Telemetry (M2): one slot per bound target, and each route's slot.
+    // Telemetry: one slot per bound target, and each route's slot.
     int slots = 0;
     p.modOffsetOf.assign(p.modEdges.size(), -1);
     for (Stage* st : laneStages)
@@ -510,7 +510,7 @@ Status prepareStages(Plan& p, const Session& s) {
             tc.buf.init(block);
         }
         // Clip chains run the node's launch lead ahead, each delayed back by
-        // the rest (ADR-0097, amended 2026-11-20).
+        // the rest (ADR-0097).
         n.launchLead = 0;
         for (const TakeChain& tc : n.takeChains)
             if (tc.clipChain) n.launchLead = std::max(n.launchLead, tc.latency);
@@ -576,9 +576,9 @@ void prepareLanes(Plan& p, const Session& s) {
             st.lanes.clear();
             if (!st.instance || st.instance->processFault() != host::Instance::ProcessFault::None)
                 return;
-            // On a clip's take FX its lanes are in clip time (ADR-0097,
-            // amended 2026-11-20, C2): beats on a MIDI clip, seconds on an
-            // audio one, from the clip's start.
+            // On a clip's take FX its lanes are in clip time (ADR-0097):
+            // beats on a MIDI clip, seconds on an audio one, from the clip's
+            // start.
             const model::Clip* clipOf = nullptr;
             for (const TakeChain& tc : node.takeChains)
                 if (tc.clipChain && &st >= tc.chain.data() &&
@@ -687,12 +687,12 @@ void solveLatencies(Plan& p) {
         // compensation; a mixer target follows the whole chain and reads one
         // grid interval ahead for its interpolation, so its value arrives
         // that much earlier. A frozen track's FX (no stage: the print plays)
-        // is outside compensation too.
-        // A take-chain stage (ADR-0096 M5) runs ahead of the track by its
-        // chain's lead (an item's latency, a clip's launch lead), less its
-        // place in the chain, from where the items play: negative for a
-        // channel's items and clips, possibly positive for a master's items.
-        // A take the plan does not play is outside compensation.
+        // is outside compensation too. A take-chain stage (ADR-0096) runs
+        // ahead of the track by its chain's lead (an item's latency, a clip's
+        // launch lead), less its place in the chain, from where the items
+        // play: negative for a channel's items and clips, possibly positive
+        // for a master's items. A take the plan does not play is outside
+        // compensation.
         for (std::size_t mi : n.modIn) {
             ModEdge& me = p.modEdges[mi];
             std::int64_t before = 0;
@@ -767,8 +767,8 @@ void solveLatencies(Plan& p) {
             zeroed(e.auxTmp, e.auxLinks.empty() ? 0 : block);
         }
     }
-    // A route into a take the plan does not play holds no delay (ADR-0096
-    // M5): it sends nothing, and its edge only orders the nodes.
+    // A route into a take the plan does not play holds no delay (ADR-0096):
+    // it sends nothing, and its edge only orders the nodes.
     for (ModEdge& me : p.modEdges)
         if (me.unplayed) me.delay.init(0);
     // A key route from one output master into another's path can pull the
@@ -957,7 +957,7 @@ void prepareEvents(Plan& p, const Session& s) {
                         std::min<std::size_t>(tc.events.size(), 4 * block) + st.voices.capacity();
                 for (const ParamLane& ln : st.lanes)
                     need += block / kAutomationStep + 2 + ln.curve.points.size();
-                need += st.modEvents;  // its modulation (ADR-0096 M5, R2)
+                need += st.modEvents;  // its modulation (ADR-0096)
                 st.blockEvents.reserve(need);
             }
         }
@@ -1234,7 +1234,7 @@ void prepareNoteSources(Plan& p, const Session& s) {
             Stage& target = tc.chain[static_cast<std::size_t>(tc.noteTarget)];
             if (tc.clipChain && tc.player >= 0) {
                 // A clip's chain plays its player's notes: their sources too,
-                // so a plan swap carries them (review round 86 H4).
+                // so a plan swap carries them.
                 withClips = tc.events;
                 addClip(node.players[static_cast<std::size_t>(tc.player)], true);
                 sources(target, withClips);
@@ -1383,8 +1383,8 @@ Status prepareRate(Plan& p) {
               &node.autoPanRight, &node.autoPanBoost, &node.autoMute})
             lane->timeline = timeline;
         node.vcas.timeline(timeline);
-        // A clip-time lane and a clip chain's take envelopes read the
-        // clip position, their only clock (C2; S3).
+        // A clip-time lane and a clip chain's take envelopes read the clip
+        // position, their only clock.
         forEachStage(node, [&](Stage& st) {
             st.rateLive = node.live;
             for (auto& lane : st.lanes)
@@ -1429,7 +1429,7 @@ void fillStageSlots(Plan& p) {
         n.stageSlot = static_cast<std::uint32_t>(mix.stageFx.size());
         forEachStage(n, [&](const Stage& st) { mix.stageFx.push_back(st.fx); });
     }
-    // Lane holds (ADR-0061, amended): none until a write pass publishes them.
+    // Lane holds (ADR-0061): none until a write pass publishes them.
     mix.laneEnvelopes.clear();
     for (Node& n : p.nodes)
         forEachStage(n, [&](Stage& st) {
@@ -1458,8 +1458,8 @@ void fillStageSlots(Plan& p) {
 
 // Activates instances, measures latencies, sizes buffers and delays.
 Status prepare(Plan& p, const Session& s) {
-    // Buffers come from retired plans where the engine keeps a pool, each
-    // cleared as a new one would be (step 3 of the compile profile).
+    // Buffers come from retired plans where the engine keeps a pool, each cleared as a new one
+    // would be.
     BufferPool::Scope buffers(p.buffers);
     if (!p.preparedSources && p.media) {
         auto prepared = p.media->prepareSources(s, p.projectDir, p.rate);

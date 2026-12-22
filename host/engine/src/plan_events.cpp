@@ -131,13 +131,13 @@ void prepareNoteIds(Stage& st) SUPPLE_RT {
                 else
                     event.velocity = std::clamp(event.velocity, 0.0, 1.0);
                 if (event.noteId >= 0) {
-                    // A launched clip's note, or a following take's, ends the key
-                    // its note-on sounded, whatever the context now says (ADR-0098
-                    // X4, X4c). So does a voice that sounded keyless and was carried
-                    // to a source that is not (its take stopped following, review
-                    // round 87 J1): a carried voice keeps the origin it started
-                    // with. Its source id names the note either way; a voice the
-                    // carry releases is not paired.
+                    // A launched clip's note, or a following take's, ends the
+                    // key its note-on sounded, whatever the context now says
+                    // (ADR-0098). So does a voice that sounded keyless and
+                    // was carried to a source that is not (its take stopped
+                    // following): a carried voice keeps the origin it started
+                    // with. Its source id names the note either way; a voice
+                    // the carry releases is not paired.
                     const bool clip =
                         static_cast<std::size_t>(source) < st.noteSources.size() &&
                         st.noteSources[static_cast<std::size_t>(source)].origin.keyless();
@@ -402,7 +402,7 @@ void rackTimelineEvents(Plan& p, Node& node, NotesFeed& feed, std::int64_t pos,
                         std::uint32_t frames) SUPPLE_RT {
     auto& stage = feed.midiStage;
     stage.blockEvents.clear();
-    // While a launch holds its source track, the clip's notes (S3).
+    // While a launch holds its source track, the clip's notes.
     if (feed.follows && feed.launch.kind != LaunchState::Kind::Arrangement)
         feedRateMidi(p, node, feed, pos, frames);
     else

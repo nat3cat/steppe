@@ -110,9 +110,9 @@ void carryAcross(const Plan& p, const Node& old, Node& n, PlayerReader& from, Pl
                  const LoopRange* spare) SUPPLE_RT {
     const PlayrateTimeline& timeline = *p.timelines[n.live ? 1 : 0];
     const std::int64_t S = p.rateSwitchDevice;
-    // A reader that plays only an earlier plan's reading holds none of
-    // its own to hand on: rateSafeDevice keeps the next change from
-    // being adopted until that reading is over (round 145 A1).
+    // A reader that plays only an earlier plan's reading holds none of its
+    // own to hand on: rateSafeDevice keeps the next change from being adopted
+    // until that reading is over.
     if (!read || read->midi || from.player != read || !from.state ||
         (from.previousLive && from.previousOnly) || !to.state || !to.previous)
         return;
@@ -137,14 +137,11 @@ void carryAcross(const Plan& p, const Node& old, Node& n, PlayerReader& from, Pl
     to.previousOnly = role == Across::Ends;
     if (to.previousOnly) return;
     if (stretched) {
-        // Seeked here for output from the switch; primed at its first
-        // use, a warm-up's primes at most (stretchQuantum).
-        // Its loop cycle: the reading's own, or a tape reader's switch's
-        // (a tape reader keeps none: round 152 F2). A switch whose block
-        // has not run yet starts cold there instead (stretchQuantum).
-        // (Unreached as far as known: executors adopt at the top of a
-        // slice and apply its launches after. Were it reached, a plain
-        // cold start there, as stretchSeek gives a block later.)
+        // Seeked here for output from the switch; primed at its first use, a
+        // warm-up's primes at most (stretchQuantum). Its loop cycle: the
+        // reading's own, or a tape reader's switch's (a tape reader keeps
+        // none). A switch whose block has not run yet starts cold there
+        // instead (stretchQuantum).
         const bool tape = !to.previous->state->preserve;
         if (tape && old.launch.switchPending) {
             to.previousLive = false;
@@ -198,9 +195,9 @@ void carryLaunchAcross(const Plan& p, Node& old, Node& n, const LoopRange* loop)
     for (std::size_t k = 0; k < 3; ++k)
         carryAcross(p, old, n, old.launchReaders[k], n.launchReaders[k], reads[k], roles[k],
                     warmSwitch, spare);
-    // A take chain's two readers (ADR-0097, revised 2026-11-29), each by
-    // the reading it holds: the input swaps them where it takes a warmed
-    // launch (clipChainAudio), so either may hold the warm-up.
+    // A take chain's two readers (ADR-0097), each by the reading it holds:
+    // the input swaps them where it takes a warmed launch (clipChainAudio),
+    // so either may hold the warm-up.
     for (TakeChain& from : old.takeChains) {
         TakeChain* to = chainLike(n, from);
         if (!to) continue;
@@ -273,7 +270,7 @@ void carryReader(Node& n, PlayerReader& to, PlayerReader& from) SUPPLE_RT {
     // Only a stretch converter has history to carry.
     if (!to.state || !from.state || !to.state->preserve || !from.state->preserve) return;
     to.state.swap(from.state);
-    // A previous plan's reading still heard (S3 step D4) goes along.
+    // A previous plan's reading still heard goes along.
     to.previous.swap(from.previous);
     to.previousLive = from.previousLive;
     to.previousOnly = from.previousOnly;
@@ -289,8 +286,7 @@ void carryReader(Node& n, PlayerReader& to, PlayerReader& from) SUPPLE_RT {
 void carryLaunchReaders(Node& old, Node& n) SUPPLE_RT {
     for (std::size_t k = 0; k < n.launchReaders.size(); ++k)
         carryReader(n, n.launchReaders[k], old.launchReaders[k]);
-    // A take chain's input and warm-up (ADR-0097, revised 2026-11-29), by
-    // its clip and take.
+    // A take chain's input and warm-up (ADR-0097), by its clip and take.
     for (TakeChain& from : old.takeChains)
         if (TakeChain* to = chainLike(n, from)) {
             carryReader(n, to->clipReader, from.clipReader);

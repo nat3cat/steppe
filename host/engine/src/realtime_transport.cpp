@@ -108,7 +108,7 @@ Status Engine::Impl::prepareSeek(double seconds) {
     if (shared_.rate.rateScheduling_.load(std::memory_order_acquire) && control().latest_) {
         // The sample the transport lands on (seekSample_ below), as an
         // offline render from these seconds starts on: a fractional frame
-        // seeded the rate timeline off its replay (round 229).
+        // seeded the rate timeline off its replay.
         control().rateSeekTarget_ =
             double(time::samplesAt(std::max(0., seconds), start_.config_.sampleRate));
         const auto dir = control().plans_.empty() ? std::filesystem::path{}
@@ -205,11 +205,11 @@ std::int64_t Engine::Impl::playedPosition(std::uint64_t epoch, std::int64_t epoc
 }
 
 std::int64_t Engine::Impl::anticipativePosition(std::uint64_t epoch) const {
-    // Until the renderer has relocated for `epoch` (review round 70 P3: a
-    // pause and a launch or capture in one main-thread turn), the position
-    // relocate() will take: a seek's sample when a seek opened an epoch it
-    // has not relocated for, else where the epoch it last relocated for was
-    // heard (a pause or a loop change resumes there). Not that epoch's start.
+    // Until the renderer has relocated for `epoch` (a pause and a launch or
+    // capture in one main-thread turn), the position relocate() will take: a
+    // seek's sample when a seek opened an epoch it has not relocated for,
+    // else where the epoch it last relocated for was heard (a pause or a loop
+    // change resumes there). Not that epoch's start.
     const auto done = shared_.rendered.epochDone_.load(std::memory_order_acquire);
     if (done < epoch) {
         if (shared_.xport.seekEpoch_.load(std::memory_order_acquire) > done)
@@ -385,17 +385,16 @@ bool Engine::Impl::awaitRendered(std::int64_t frames, double timeoutSeconds) {
             if (played == 0) goal = std::max(goal, prerollFrames(0));
             goal =
                 std::min(goal, shared_.rendered.holdFrom_.load(std::memory_order_acquire) - played);
-            // A renderer waiting for room has rendered all it can hold.
-            // Held for its leave (round 209), unless the callback has entered
-            // an epoch since the renderer decided so: that entry records the
-            // end the hold waits for, and wakes it to settle and render (a
-            // manual backend's test, taking the old hold for full, played its
-            // pre-roll through and found the launch not yet logged: round 219
-            // F3).
-            // Both a launch placed again (round 227) and a longer device
-            // period can free a renderer that is still armed. Only count
-            // a wait decided since the last wake. Read the arm before the
-            // launch flag, in reverse publication order.
+            // A renderer waiting for room has rendered all it can hold. Held
+            // for its leave, unless the callback has entered an epoch since
+            // the renderer decided so: that entry records the end the hold
+            // waits for, and wakes it to settle and render (a manual
+            // backend's test, taking the old hold for full, played its
+            // pre-roll through and found the launch not yet logged). Both a
+            // launch placed again and a longer device period can free a
+            // renderer that is still armed. Only count a wait decided since
+            // the last wake. Read the arm before the launch flag, in reverse
+            // publication order.
             const bool armed = shared_.rendered.rendererWakeAt_.load() != INT64_MAX;
             const bool againHeld = shared_.rendered.rendererAgainHeld_.load();
             if (shared_.rendered.renderedStream_.load(std::memory_order_acquire) - played >= goal ||
@@ -409,9 +408,8 @@ bool Engine::Impl::awaitRendered(std::int64_t frames, double timeoutSeconds) {
         if (std::chrono::steady_clock::now() > deadline) return false;
         // A renderer without work (every node live) waits for no consumption:
         // wake it, so it reports the stream position it keeps ahead. Not one
-        // still relocating for `e` under the tests' patient switch (ADR-0107
-        // F3): the transport write and the callback's entry wake it there,
-        // and this poll would hide a missed one.
+        // still relocating for `e` under the tests' patient switch (ADR-0107): the transport write
+        // and the callback's entry wake it there, and this poll would hide a missed one.
         if (!shared_.testHooks.patientRelocateForTests_.load(std::memory_order_relaxed) ||
             shared_.rendered.epochDone_.load() >= e)
             wakeRenderer();

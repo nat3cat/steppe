@@ -180,9 +180,9 @@ std::string upstreamFingerprint(const Session& source, Id target, const Session*
         if (ids.count(e.value->target.object)) ids.insert(e.id);
     for (const auto& e : s.autoItems)
         if (ids.count(e.value->envelope)) ids.insert(e.id);
-    // The warp peers of each kept take, which the render reads from the
-    // whole view (a bundle shares its synthesis): their takes, items and
-    // media, so a peer's edit shows by construction (review round 193 S1).
+    // The warp peers of each kept take, which the render reads from the whole
+    // view (a bundle shares its synthesis): their takes, items and media, so
+    // a peer's edit shows by construction.
     std::set<Id> peers;
     for (const auto& e : s.takes)
         if (ids.count(e.id))
@@ -196,8 +196,8 @@ std::string upstreamFingerprint(const Session& source, Id target, const Session*
     // IDs keep their spelling, but those the private view made itself
     // (mixView's buss and its routes, absent from `original`), whose numbers
     // follow counters that unrelated creations move: they take a range no
-    // project reaches, so nothing renumbered can share a spelling with an
-    // ID left as written (review round 193 R1).
+    // project reaches, so nothing renumbered can share a spelling with an ID
+    // left as written.
     std::map<Id, Id> remap;
     if (original) {
         model::Counters made;

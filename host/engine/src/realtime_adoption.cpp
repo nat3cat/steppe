@@ -402,10 +402,10 @@ void Engine::Impl::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
         // Its position with it: stopped, nothing else stores it, so a play
         // start's launch clock (launchClock) read the last position played
         // before the stop, and a capture switched on before the first cycle
-        // began there (fault E, seed 4); and the reported one, which
+        // began there; and the reported one, which
         // transport() reads once the epoch is taken (callbackPosition), so a
         // launch or capture made during this cycle does not take the position
-        // before a stopped seek (round 216 F-C1).
+        // before a stopped seek.
         shared_.played.rtPos_.store(x.pos_, std::memory_order_relaxed);
         shared_.played.reportedPos_.store(x.pos_);
         shared_.played.rtPosEpoch_.store(callback().rtEpoch_, std::memory_order_release);

@@ -145,7 +145,7 @@ void stripFader(Node& node, std::int64_t pos, std::uint32_t n, std::uint32_t smo
     const auto update = [&](std::uint32_t i) {
         const auto at = pos + i;
         double db = volumeCurve ? node.autoVolume.at(at) : node.volumeDb;
-        // Modulation adds after automation; the sum stays in range (M-i).
+        // Modulation adds after automation; the sum stays in range.
         if (node.modVolume >= 0 && db > model::kSilenceDb)
             db = std::clamp(db + node.modOffset(node.modVolume, i), model::kSilenceDb, kMixMaxDb);
         PanSettings panSettings = node.panSettings;
@@ -290,11 +290,11 @@ void sendFader(Node& node, Edge& e, std::int64_t pos, std::uint32_t n,
         for (std::uint32_t i = 0; i < n; ++i) e.applyMap(e.encoded.l[i], e.encoded.r[i]);
 }
 
-// A node's mixer targets (ADR-0096, M-i): at each grid point of the
-// absolute 32-frame grid the interval's end becomes the route values read
-// there (delivered one interval early), and each frame's offset is linear
-// between the interval's start and end. A rack the other executor still owns
-// holds: the end stays.
+// A node's mixer targets (ADR-0096): at each grid point of the absolute
+// 32-frame grid the interval's end becomes the route values read there
+// (delivered one interval early), and each frame's offset is linear between
+// the interval's start and end. A rack the other executor still owns holds:
+// the end stays.
 void fillMixMods(Plan& p, Node& node, std::int64_t pos, std::uint32_t n,
                  std::int64_t origin) SUPPLE_RT {
     if (node.mixMods.empty()) return;
@@ -457,13 +457,12 @@ bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
         node.launchBuf.clear(n);
         bool any = false;
         for (std::uint32_t i = 0; i < n && !any; ++i) any = g[i] != 0.0f;
-        // Silent while a launched clip holds the track, a stretch
-        // converter still runs every quantum, its output unused: skipped
-        // quanta would leave its history behind the song, and it refuses to
-        // jump when the arrangement returns (S3 step D). Those playRateClip
-        // runs: the clip's own, and the previous plan's while it is read,
-        // until the switch and through its crossfade (after a switch to
-        // tape, round 142 H1).
+        // Silent while a launched clip holds the track, a stretch converter
+        // still runs every quantum, its output unused: skipped quanta would
+        // leave its history behind the song, and it refuses to jump when the
+        // arrangement returns. Those playRateClip runs: the clip's own, and
+        // the previous plan's while it is read, until the switch and through
+        // its crossfade (after a switch to tape).
         const auto converts = [&](const Clip& c) {
             const RateClipState* s = p.rateEnabled ? c.rateState.get() : nullptr;
             return s &&
@@ -525,7 +524,7 @@ bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
             rateEvents(p, node.live, node.events, node.midiStage, pos, n, node.timelineShift,
                        node.rateEventFresh);
         else
-            rateLaunchMidi(p, node, pos, n);  // the clip's, by the rate timeline (S3)
+            rateLaunchMidi(p, node, pos, n);  // the clip's, by the rate timeline
     }
     while (!p.rateEnabled && transport.playing && node.nextEvent < node.events.size() &&
            double(node.events[node.nextEvent].sample) <

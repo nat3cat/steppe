@@ -16,9 +16,9 @@ namespace supple::engine::detail {
 
 namespace {
 
-// A following clip's note (ADR-0098 X4): its key as the tables map it, by
-// the clip beat where it began and the song beat where that start sounds
-// (`base` the pass's song beat), a note-off as its note-on.
+// A following clip's note (ADR-0098): its key as the tables map it, by the
+// clip beat where it began and the song beat where that start sounds (`base`
+// the pass's song beat), a note-off as its note-on.
 void followEvent(const Plan& p, const ClipPlayer& pl, const ClipEvent& ce, double base,
                  host::Event& e) SUPPLE_RT {
     if (!pl.follow || !p.follow) return;
@@ -48,7 +48,7 @@ void clipMidi(const Plan& p, const ClipPlayer& pl, const LaunchState& L, std::in
     auto kLo = static_cast<std::int64_t>(std::floor((b0 - L.anchorBeat) / period)) - 1;
     auto kHi = static_cast<std::int64_t>(std::floor((b1 - L.anchorBeat) / period)) + 1;
     // Nothing before the anchor, unless a wrap or relocation since the launch
-    // took the song there: a loop clip then plays by its phase (L-c).
+    // took the song there: a loop clip then plays by its phase.
     const bool before = L.unanchored && !pl.once;
     if (!before) kLo = std::max<std::int64_t>(kLo, 0);
     if (pl.once) kHi = std::min<std::int64_t>(kHi, 0);
@@ -67,14 +67,13 @@ void clipMidi(const Plan& p, const ClipPlayer& pl, const LaunchState& L, std::in
     }
 }
 
-// clipMidi on a playrate plan (S3): the events for frames [0, frames)
-// whose song positions are the rate timeline's at devices `dev0 + i` (the
-// input side). As rateEvents plays the timeline's: an event plays at the
-// first frame whose song position reaches it, and what `stage` holds ends
-// where the song enters a new loop pass. `pass`: the output's loop pass (a
-// later one, read ahead, plays before the anchor, as foldInput's fold
-// does). `pl` null: no notes, only those ends. Within capacity: never
-// allocates.
+// clipMidi on a playrate plan: the events for frames [0, frames) whose song
+// positions are the rate timeline's at devices `dev0 + i` (the input side).
+// As rateEvents plays the timeline's: an event plays at the first frame whose
+// song position reaches it, and what `stage` holds ends where the song enters
+// a new loop pass. `pass`: the output's loop pass (a later one, read ahead,
+// plays before the anchor, as foldInput's fold does). `pl` null: no notes,
+// only those ends. Within capacity: never allocates.
 void rateClipMidi(const Plan& p, const PlayrateTimeline& tl, const ClipPlayer* pl,
                   const LaunchState& L, std::int64_t dev0, std::uint32_t frames, std::int64_t pass,
                   ClipWindow from, Stage& stage) SUPPLE_RT {
@@ -341,8 +340,8 @@ ClipChainInput clipChainInput(const Node& n, int player) SUPPLE_RT {
         if (a.kind == LaunchState::Kind::Clip && a.player == player)
             return {true, a.anchorSample, a.anchorBeat, false};
         // Going out: its notes end where the switch is heard; its audio reads
-        // on through the switch's crossfade, as launchAudio's does, and on the
-        // playrate path nothing past its end (S3 B).
+        // on through the switch's crossfade, as launchAudio's does, and on
+        // the playrate path nothing past its end.
         if (pl.midi) return in;
         until = current ? outgoingEnd(n, player, L.anchorSample, a.anchorSample)
                         : a.anchorSample + n.launchFadeFrames;
@@ -374,7 +373,7 @@ double launchWeight(const Node& n, int player, double clock) SUPPLE_RT {
     const double x = fading ? std::clamp((clock - double(L.fadeStart)) / double(F), 0.0, 1.0) : 1.0;
     double w = 0;
     // Coming in with a fade-in, or going out inside its fade-out, the clip's
-    // own fade stands in for the switch's (Q4 rules 3 and 4).
+    // own fade stands in for the switch's.
     if (L.plays(player)) w += incomingStandsIn(n) ? 1.0 : x;
     if (L.fadesOut(player)) {
         const std::int64_t end = outgoingEnd(n, player, L.fadeAnchorSample, L.fadeStart);
@@ -398,7 +397,7 @@ void clipChainMidi(const Plan& p, const Node& n, int player, const ClipChainInpu
     L.anchorSample = in.anchorSample;
     L.anchorBeat = in.anchorBeat;
     L.unanchored = in.unanchored;
-    if (p.rateEnabled) {  // the input side, `lead` device frames ahead (S3)
+    if (p.rateEnabled) {  // the input side, `lead` device frames ahead
         const PlayrateTimeline& tl = *p.timelines[n.live ? 1 : 0];
         rateClipMidi(p, tl, &pl, L, pos + lead - n.timelineShift, frames,
                      tl.cycle(tl.phase(pos - n.timelineShift)), from, target);
@@ -484,8 +483,8 @@ bool clipLanePosition(const ClipLaneSource& c, std::uint32_t frame, std::int64_t
     double song = 0;
     bool folded = false;
     if (p.rateEnabled) {
-        // The song position its input reads (S3), folded when that is a
-        // later loop pass than the output's.
+        // The song position its input reads, folded when that is a later loop
+        // pass than the output's.
         const PlayrateTimeline& tl = *p.timelines[n.live ? 1 : 0];
         const std::int64_t device = c.pos + frame + c.ahead - n.timelineShift;
         song = tl.position(device);

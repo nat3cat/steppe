@@ -136,7 +136,7 @@ struct ModEdge {
     model::EnvTarget target;
     // Where the target is: a stage of the node's chain, of its input chain,
     // of one of its take chains (`takeChain`, an index into Node::takeChains,
-    // and `takeStage` in it; ADR-0096 M5), or none of them (a mixer target).
+    // and `takeStage` in it), or none of them (a mixer target).
     int stage = -1, inputStage = -1, takeChain = -1, takeStage = -1;
     // A take FX target whose take the plan does not play (an inactive take,
     // an item left out, a clip chain a render without launches dropped): an
@@ -165,7 +165,7 @@ struct ModEdge {
 // as param events at every point and every kAutomationStep samples.
 inline constexpr std::uint32_t kAutomationStep = 32;
 // The top of a strip's or send's volume_db (the model's range): a modulated
-// level is clamped to it (ADR-0096, M-i).
+// level is clamped to it (ADR-0096).
 inline constexpr double kMixMaxDb = 12.0;
 struct ParamLane {
     std::uint32_t clapId = 0;
@@ -185,21 +185,21 @@ struct ParamLane {
     double modRange = 0, lo = 0, hi = 0;
     double modSum = 0;   // the last sum, held while a source rack's modules are elsewhere
     int telemetry = -1;  // its Plan::modOffsets slot
-    // Write holds (ADR-0061, amended 2026-11-20). `writes`: its envelope is
-    // in a writing mode on a real-time plan (`latches`: not touch). From the
-    // plug-in's own gesture begin while playing, `gesture`, to its end, or for
-    // a latching mode to the pass's end, `latched`; `held`, the main thread's
-    // hold (MixSlots::lanes). While any is set the lane sends nothing, so the
+    // Write holds (ADR-0061). `writes`: its envelope is in a writing mode on
+    // a real-time plan (`latches`: not touch). From the plug-in's own gesture
+    // begin while playing, `gesture`, to its end, or for a latching mode to
+    // the pass's end, `latched`; `held`, the main thread's hold
+    // (MixSlots::lanes). While any is set the lane sends nothing, so the
     // plug-in keeps the hand's value.
     Id envelope;
     bool writes = false, latches = false;
     bool gesture = false, latched = false, held = false;
     std::uint32_t holdReleaseGen = 0;  // last MixSlots::LaneValue::releaseGen seen
     bool holding() const { return gesture || latched || held; }
-    // On a clip's take FX (ADR-0097, amended 2026-11-20, C2): the curve is in
-    // clip time, from the clip's start (clipChainTicks' domain), and follows
-    // where the clip is on its stage's input side; `clipLast`, the position it
-    // last read (runtime: a new pass or anchor resends).
+    // On a clip's take FX (ADR-0097): the curve is in clip time, from the
+    // clip's start (clipChainTicks' domain), and follows where the clip is on
+    // its stage's input side; `clipLast`, the position it last read (runtime:
+    // a new pass or anchor resends).
     bool clipTime = false;
     std::int64_t clipLast = INT64_MIN;
     double clapAt(std::int64_t sample) SUPPLE_RT {

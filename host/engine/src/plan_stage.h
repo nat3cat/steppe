@@ -35,7 +35,7 @@ struct Stage {
     host::Instance* instance = nullptr;  // null: placeholder (pass-through)
     Id fx;
     std::vector<ParamLane> lanes;
-    std::vector<std::uint32_t> laneModRoutes;  // Plan::modEdges indices, by lane (M4)
+    std::vector<std::uint32_t> laneModRoutes;  // Plan::modEdges indices, by lane
     std::uint32_t laneSlot = 0;  // its first lane's MixSlots::lanes entry (forEachStage order)
     // Modulation (ADR-0096): a slot per parameter any plan has modulated on
     // this FX (InstancePool::modulatedParams), sorted by id, and each slot's
@@ -106,14 +106,14 @@ struct Stage {
     std::uint64_t modDeferred = 0;
     std::vector<host::OutputEvent> outStorage;
     host::OutputEvents outEvents;
-    // Echoes (the gui-lead's second walk, defect 1; review round 81 E1):
-    // the blocks this stage's plug-in has processed, and the parameters
-    // whose own gesture it has open. Only lanes send it parameter values,
-    // and each lane notes its last sending block (ParamLane::sentBlock).
-    // Outside such a gesture, a value it reports for a parameter its lane
-    // sent this block or the one before is the host's value repeated, never
-    // its edit: it is dropped before the main thread (`dropEchoes`). Fixed
-    // sizes: nothing allocates on the audio path.
+    // Echoes: the blocks this stage's
+    // plug-in has processed, and the parameters whose own gesture it has
+    // open. Only lanes send it parameter values, and each lane notes its last
+    // sending block (ParamLane::sentBlock). Outside such a gesture, a value
+    // it reports for a parameter its lane sent this block or the one before
+    // is the host's value repeated, never its edit: it is dropped before the
+    // main thread (`dropEchoes`). Fixed sizes: nothing allocates on the audio
+    // path.
     static constexpr std::size_t kOpenGestures = 16;
     std::uint64_t blocks = 0;
     std::array<std::uint32_t, kOpenGestures> openGesture{};

@@ -139,8 +139,8 @@ struct Edge {
     // its mix slot, `stripMute` its mute curve, `vcas` its VCAs' mutes.
     bool rackSend = false, homeMute = false, homeSilenced = false;
     int rackHome = -1;
-    // Its level's modulation (ADR-0096, M-i): an index into its source
-    // node's `mixMods`, the node that applies the level; -1: none.
+    // Its level's modulation (ADR-0096): an index into its source node's
+    // `mixMods`, the node that applies the level; -1: none.
     int modVolume = -1;
     // A MIDI send (ADR-0067): from a channel's MIDI stream or a Note Out
     // (`rackNotes`), to a channel or a Notes module (`midiNotes`). Queues and
@@ -244,9 +244,9 @@ struct Node {
     std::vector<std::size_t> in;     // incoming edges, in summation order
     std::vector<std::size_t> out;    // source-owned send encoders
     std::vector<std::size_t> modIn;  // incoming modulation edges (Plan::modEdges)
-    // Mixer targets of modulation routes (ADR-0096, M-i), bound by prepare:
-    // the node's volume, pan and width (indices into `mixMods`, -1: none),
-    // and its sends' levels (Edge::modVolume).
+    // Mixer targets of modulation routes (ADR-0096), bound by prepare: the
+    // node's volume, pan and width (indices into `mixMods`, -1: none), and
+    // its sends' levels (Edge::modVolume).
     struct MixMod {
         std::vector<std::uint32_t> routes;  // Plan::modEdges indices, summed
         Id object{};                        // the track or route
@@ -446,11 +446,10 @@ struct Plan {
     std::uint64_t monitoredOutputs = 0;
     std::vector<Edge> edges;
     std::vector<ModEdge> modEdges;  // modulation routes (ADR-0096), in route id order
-    // Telemetry (ADR-0096, M2): each bound target's last offset, written by
-    // the executor that runs it (relaxed), read by the main thread. A
-    // plug-in's is a fraction of its CLAP range, a mixer target's in dB or
-    // percent. modOffsetOf maps each modEdges entry to its target's slot
-    // (-1: inert).
+    // Telemetry (ADR-0096): each bound target's last offset, written by the
+    // executor that runs it (relaxed), read by the main thread. A plug-in's
+    // is a fraction of its CLAP range, a mixer target's in dB or percent.
+    // modOffsetOf maps each modEdges entry to its target's slot (-1: inert).
     std::unique_ptr<std::atomic<double>[]> modOffsets;
     static_assert(std::atomic<double>::is_always_lock_free, "the executors store offsets");
     std::vector<int> modOffsetOf;
@@ -531,11 +530,11 @@ struct Plan {
     // Channels compile their clips' players (ADR-0097). Off for an offline
     // render with no launch log: renders play the arrangement only.
     bool clipPlayers = true;
-    // The project's context as following clips read it (ADR-0098 X4), built
-    // with the first such clip.
+    // The project's context as following clips read it (ADR-0098), built with
+    // the first such clip.
     std::optional<ProjectFollow> follow;
     // A real-time plan: a plug-in's own gesture holds its writing lanes
-    // (ADR-0061, amended 2026-11-20). Offline renders have no hand.
+    // (ADR-0061). Offline renders have no hand.
     bool gestureHolds = false;
     std::filesystem::path projectDir;
     std::shared_ptr<const PreparedSources> preparedSources;
@@ -579,8 +578,8 @@ struct Plan {
     bool handContinuable = false;
     // The renderer carried the live region from its previous plan into this
     // one (its continuable carry), whatever the callback's handoff turns out
-    // to be (a stop, a seek, a late adoption): such a join keeps its launch
-    // (round 178 F1). Kept when a relocation clears handContinuable.
+    // to be (a stop, a seek, a late adoption): such a join keeps its launch.
+    // Kept when a relocation clears handContinuable.
     bool liveCarried = false;
     // Two executors at work (anticipative engine with live nodes): frontier
     // edges read their rings, not their sources' taps.

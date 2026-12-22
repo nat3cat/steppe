@@ -531,14 +531,14 @@ struct Engine::Impl {
         // The session the engine plays: the newest published plan's, or a mix or
         // scalar edit of it. A playrate-deferred edit sets it before any plan
         // exists; rateDeferredFrom_ then holds the one it replaced, which load()
-        // puts back if the deferred edit fails to compile (review 37 F1).
+        // puts back if the deferred edit fails to compile.
         std::shared_ptr<const model::Session> latest_;
         // Main thread: a scalar playrate edit while stopped made the seek
         // transport.stop prepared stale (it holds the old rate: D2).
         bool preparedSeekStale_ = false;
         std::optional<std::shared_ptr<const model::Session>> rateDeferredFrom_;
         // Whether a refused playrate move was pending when the deferral began:
-        // the restore puts it back with rateDeferredFrom_ (review 37c F1).
+        // the restore puts it back with rateDeferredFrom_.
         bool rateDeferredScalarPending_ = false;
         std::optional<Error> unplayedEdit_;  // takeUnplayedEdit()
         // The session the newest published plan was compiled from: what the
@@ -657,13 +657,13 @@ struct Engine::Impl {
         // holding so (awaitRendered: as full)
         struct Rendered {
             std::atomic<bool> rendererLaunchHeld_{false};
-            // The callback's newest epoch entry (heardEndsEntered_) as the renderer
-            // decided that hold: an entry since records the end the hold waits for,
-            // so the hold is no longer known until the renderer looks again (round
-            // 219 F3).
+            // The callback's newest epoch entry (heardEndsEntered_) as the
+            // renderer decided that hold: an entry since records the end the
+            // hold waits for, so the hold is no longer known until the
+            // renderer looks again.
             std::atomic<std::uint64_t> rendererHeldEntered_{0};
-            // Holding so (awaitRendered: as full), and the holds given up because
-            // the callback had played all it had rendered (round 227).
+            // Holding so (awaitRendered: as full), and the holds given up
+            // because the callback had played all it had rendered.
             std::atomic<bool> rendererAgainHeld_{false};
             // Event word when the renderer decided to wait for space or for
             // a launch placed again. A wake can invalidate either decision
@@ -817,7 +817,7 @@ struct Engine::Impl {
             // relocate()'s waits for the callback to enter an epoch end only
             // at a wake or the renderer's quit, never at their timeout, and
             // awaitRendered() does not wake a renderer still relocating
-            // (ADR-0107 F3): a missed wake hangs the test.
+            // (ADR-0107): a missed wake hangs the test.
             std::atomic<bool> patientRelocateForTests_{false};
         };
         TestHooks testHooks;

@@ -187,9 +187,7 @@ void restartModulation(Node& n) SUPPLE_RT {
     };
     restart(n.inputChain);
     restart(n.chain);
-    // Its take chains too (ADR-0096 M5; review round 213 at the take-fx
-    // merge: a seek while playing, or a pause, seek and play, sent a take
-    // FX nothing up to the next grid point).
+    // Its take chains too (ADR-0096).
     for (TakeChain& tc : n.takeChains) restart(tc.chain);
 }
 
@@ -216,8 +214,7 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, bool restartConsole) SUPPLE_
     // A seek relocates a launched clip (not a handoff, which continues in
     // place): a loop clip then plays by its phase before its anchor
     // (engine.md §3.1). The in-callback executor's seek, once a copy of this
-    // that skipped it, left silent a clip the renderer played by its phase
-    // (F6).
+    // that skipped it, left silent a clip the renderer played by its phase.
     if (restartConsole) launchRelocated(n);
     if (restartConsole) {
         resetTrackMidi(n);
@@ -257,9 +254,9 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, bool restartConsole) SUPPLE_
         for (ParamLane& ln : st.lanes) {
             ln.curve.cursor = 0;
             ln.lastSent = std::numeric_limits<double>::quiet_NaN();  // resend at once
-            // A start or a seek ends this executor's own write holds (ADR-0061,
-            // amended): a stopped renderer never ran the stage to see the stop.
-            // The main thread's hold (`held`) stands until it lets go.
+            // A start or a seek ends this executor's own write holds
+            // (ADR-0061): a stopped renderer never ran the stage to see the
+            // stop. The main thread's hold (`held`) stands until it lets go.
             if (restartConsole) ln.gesture = ln.latched = false;
         }
     }
@@ -484,7 +481,7 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
             n.rack->resetNotes |= old.rack->resetNotes;
             n.rack->resetModules |= old.rack->resetModules;
             // What its Mod Outs last held, by module and input: a handover
-            // holds it (ADR-0096, M-f).
+            // holds it (ADR-0096).
             const RackNode& was = *old.rack;
             RackNode& now = *n.rack;
             constexpr auto kModInputs = static_cast<std::size_t>(rack::host::kModOutInputs);
@@ -508,7 +505,7 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
                 break;
             }
         }
-        // A mixer target's interpolation by object and parameter (M-i).
+        // A mixer target's interpolation by object and parameter.
         for (Node::MixMod& mm : n.mixMods)
             for (const Node::MixMod& was : old.mixMods)
                 if (was.object == mm.object && was.param == mm.param) {
@@ -583,10 +580,10 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
             st.blocks = os.blocks;
             st.openGesture = os.openGesture;
             st.openGestures = os.openGestures;
-            // Per-lane held sum (M4), echo window (E1), and write holds
-            // (ADR-0061, amended). `ln.held` and `ln.holdReleaseGen` are
-            // already seeded from `to`'s initial bank on main; carry only the
-            // latch, clearing it if a release occurred since `ol`.
+            // Per-lane held sum, echo window (E1), and write holds
+            // (ADR-0061). `ln.held` and `ln.holdReleaseGen` are already
+            // seeded from `to`'s initial bank on main; carry only the latch,
+            // clearing it if a release occurred since `ol`.
             for (ParamLane& ln : st.lanes)
                 for (const ParamLane& ol : os.lanes)
                     if (ol.clapId == ln.clapId) {
@@ -673,8 +670,8 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         carryStages(n.inputChain, old.inputChain);
         carryStages(n.chain, old.chain);
         // An FX moved between the track's input chain and its main chain
-        // keeps its memo, so a route removed with the move still sends its 0
-        // (review round 54, F2). Its other state starts afresh there.
+        // keeps its memo, so a route removed with the move still sends its 0.
+        // Its other state starts afresh there.
         const auto carryMoved = [&](std::vector<Stage>& chain, const std::vector<Stage>& oldChain) {
             for (Stage& st : chain)
                 for (const Stage& os : oldChain)
@@ -710,9 +707,9 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
                     break;
                 }
         // A modulated take moved here from another track keeps its stages'
-        // memo by instance (ADR-0096 M5, R4), as an FX moved between a
-        // track's chains does: a route removed in the same swap still sends
-        // its 0. Only modulated chains look, so the search stays short.
+        // memo by instance (ADR-0096), as an FX moved between a track's
+        // chains does: a route removed in the same swap still sends its 0.
+        // Only modulated chains look, so the search stays short.
         for (TakeChain& tc : n.takeChains) {
             if (std::none_of(tc.chain.begin(), tc.chain.end(),
                              [](const Stage& st) { return !st.mods.empty(); }) ||
@@ -997,8 +994,8 @@ ExecutorChanges changedExecutors(const Plan& p, const model::Session& s) {
 }
 
 void dropClipChains(Plan& p) {
-    // A route into a dropped clip chain's stage is left unplayed (ADR-0096
-    // M5); item chains come first in each node, so their indices stand.
+    // A route into a dropped clip chain's stage is left unplayed (ADR-0096);
+    // item chains come first in each node, so their indices stand.
     for (ModEdge& me : p.modEdges) {
         if (me.takeChain < 0) continue;
         const auto& chains = p.nodes[me.to].takeChains;

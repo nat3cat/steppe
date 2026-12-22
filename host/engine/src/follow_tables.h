@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #pragma once
-// A launched clip follows live (ADR-0098 X4): pitch tables built at compile from
-// harmony::follow, one row per pair of distinct places (a key and a chord), the
-// clip's and the project's, read as `model::soundingKey` reads them (the model's
-// place readers: a clip's first key and chord hold before its first points), and
-// looked up on the audio path by a note's clip beat and the song beat where it
-// starts. The rows live in one pool per plan, deduplicated by content across clips
-// (engine.md "Following at playback", X4c).
+// A launched clip follows live (ADR-0098): pitch tables built at compile from
+// harmony::follow, one row per pair of distinct places (a key and a chord),
+// the clip's and the project's, read as `model::soundingKey` reads them (the
+// model's place readers: a clip's first key and chord hold before its first
+// points), and looked up on the audio path by a note's clip beat and the song
+// beat where it starts. The rows live in one pool per plan, deduplicated by
+// content across clips (engine.md "Following at playback").
 #include <array>
 #include <cstdint>
 #include <map>
@@ -72,9 +72,10 @@ struct ClipFollowBuild {
 // off channel 10): none when its follow is none, it has no readable key at 0, or
 // no pitched note, as placement copies those.
 ClipFollowBuild buildClipFollow(const model::Clip& clip, bool pitched, ProjectFollow& project);
-// Whether launched MIDI clip `clip` plays a note off channel 10 among the notes its
-// player compiles (within its length and loop, not its whole source): the `pitched` both the
-// compile and launch.commit give buildClipFollow (review round 86 H8).
+// Whether launched MIDI clip `clip` plays a note off channel 10 among the
+// notes its player compiles (within its length and loop, not its whole
+// source): the `pitched` both the compile and launch.commit give
+// buildClipFollow.
 bool clipPlaysPitched(const model::Session& s, model::Id clip);
 
 // The key a note of a following clip plays: written `key` at clip beat `clipBeat`,

@@ -87,10 +87,11 @@ std::vector<TimedEvent> trackEvents(const Session& s, Id track, double startSeco
         const bool looping = it.loop && loopBeats > 0;
         const model::SourceBeatMapping mapping{take->startOffset, rateScale, loopBeats};
         const double sourceOffset = mapping.sourceOffset(looping);
-        // A following take (ADR-0098 amended, X4c): each note-on sounds as
+        // A following take (ADR-0098): each note-on sounds as
         // model::soundingKey says at the place of its start, which
         // model::notePlace gives from its unwrapped source beat, as
-        // model::soundingNotes walks the same passes; its note-off ends that key.
+        // model::soundingNotes walks the same passes; its note-off ends that
+        // key.
         const bool follows = take->follow != model::ClipFollow::None;
         const double wholeCycles = take->startOffset - sourceOffset;
         auto toSample = [&](double contentBeat, double pass) -> std::optional<std::int64_t> {
@@ -371,9 +372,10 @@ Status compileNodes(Plan& p, const Session& s, InstancePool& pool, const std::ve
         // Input FX (channels only): run on the record input, see processNode.
         if (t.type == model::StripType::Channel)
             for (Id fxId : t.inputChain) n.inputChain.push_back(makeStage(fxId));
-        // Takes with FX or envelopes play through a chain of their own (gap log #22),
-        // for each take the engine plays (model::takeFxPlays, which modulation.list's
-        // inert "take" reads too, ADR-0096 M5), unless the node drops its items.
+        // Takes with FX or envelopes play through a chain of their own, for
+        // each take the engine plays (model::takeFxPlays, which
+        // modulation.list's inert "take" reads too), unless the node drops
+        // its items.
         for (const auto& e : s.items) {
             const model::Item& it = *e.value;
             if (it.track != n.id || !it.activeTake || n.dropItems ||
@@ -393,9 +395,9 @@ Status compileNodes(Plan& p, const Session& s, InstancePool& pool, const std::ve
             for (Id fxId : take->chain) tc.chain.push_back(makeStage(fxId));
             n.takeChains.push_back(std::move(tc));
         }
-        // So does a clip launcher clip's (ADR-0097, amended 2026-11-20).
-        // prepare links it to its player (compileClipPlayers); a render
-        // without launches drops it (dropClipChains).
+        // So does a clip launcher clip's (ADR-0097). prepare links it to its
+        // player (compileClipPlayers); a render without launches drops it
+        // (dropClipChains).
         if (t.type == model::StripType::Channel)
             for (const auto& e : s.clips) {
                 const model::Clip& clip = *e.value;
@@ -662,8 +664,8 @@ void compileModulations(Plan& p, const Session& s, const std::map<Id, std::size_
             } else if (input != owner.inputChain.end()) {
                 me.inputStage = static_cast<int>(input - owner.inputChain.begin());
             } else if (const auto where = model::takeFxOwner(s, m.target.object)) {
-                // A take FX (ADR-0096 M5): the chain the plan compiled for
-                // its take, if it plays it.
+                // A take FX (ADR-0096): the chain the plan compiled for its
+                // take, if it plays it.
                 const auto& chains = p.nodes[me.to].takeChains;
                 for (std::size_t c = 0; c < chains.size() && me.takeChain < 0; ++c) {
                     if (chains[c].take != where->take) continue;
@@ -675,7 +677,7 @@ void compileModulations(Plan& p, const Session& s, const std::map<Id, std::size_
                 }
                 me.unplayed = me.takeChain < 0;
                 if (me.takeChain >= 0 && chains[static_cast<std::size_t>(me.takeChain)].clipChain)
-                    p.nodes[me.to].modClipChain = true;  // its launches enter early (G1)
+                    p.nodes[me.to].modClipChain = true;  // its launches enter early
             }
         } else if (s.tracks.contains(*target) && s.tracks.find(*target)->freeze) {
             me.inert = true;  // a frozen track's routes are inert (ADR-0096 "Freeze")
@@ -778,10 +780,9 @@ void compileEnvelopes(Plan& p, const Session& s, const std::map<Id, std::size_t>
                 for (TakeChain& tc : n.takeChains) {
                     if (tc.take != o) continue;
                     if (tc.clipChain) {
-                        // A clip's, wherever it plays (ADR-0097, amended
-                        // 2026-11-20): from its start, in beats on a MIDI
-                        // clip (kClipBeatTicks) and seconds on an audio one
-                        // (samples).
+                        // A clip's, wherever it plays (ADR-0097): from its
+                        // start, in beats on a MIDI clip (kClipBeatTicks) and
+                        // seconds on an audio one (samples).
                         const model::Clip* clip = s.clips.find(tc.item);
                         const bool midi = clip && clip->kind == model::ClipKind::Midi;
                         a.points.clear();
@@ -1037,7 +1038,7 @@ Status compileControls(Plan& p, const Session& s, std::int64_t origin,
             continue;
         }
         if (e.rackOut >= 0) continue;  // a rack's Out: its audio as is
-        // A modulated level moves, so it takes the encoder (ADR-0096, M-i).
+        // A modulated level moves, so it takes the encoder (ADR-0096).
         const bool modulated =
             e.route && std::any_of(s.modulations.begin(), s.modulations.end(), [&](const auto& m) {
                 return m.value->target.object == *e.route && m.value->target.param == "volume";

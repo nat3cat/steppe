@@ -122,19 +122,19 @@ std::pair<std::size_t, std::size_t> midiSizing(const ClipPlayer& pl, double beat
 
 // A reader on the playrate path (PlayerReader): its sources are read as
 // stereo (playerFrame's channels), by the tape converter, or with the pitch
-// preserved by a stretch converter (S3 step D).
+// preserved by a stretch converter.
 void makeReader(PlayerReader& r, const Plan& p) {
     if (!r.state) r.state = std::make_unique<RateClipState>(2, p.rate, p.rateStretch);
-    // Room for the previous plan's reading across a trajectory change (S3
-    // step D4); its state comes from that plan at adoption.
+    // Room for the previous plan's reading across a trajectory change; its
+    // state comes from that plan at adoption.
     if (!r.previous) r.previous = std::make_unique<PlayerReader>();
 }
 
 namespace {
 
-// A following clip's tables (ADR-0098 X4): what placement would follow, by
-// tables within the budget, else by its key, else as written. Its player and a
-// Notes feed's player of it share them.
+// A following clip's tables (ADR-0098): what placement would follow, by
+// tables within the budget, else by its key, else as written. Its player and
+// a Notes feed's player of it share them.
 ClipFollowBuild followPlayer(Plan& p, const ClipPlayer& pl, const model::Clip& clip,
                              const Session& s) {
     const bool pitched = std::any_of(pl.events.begin(), pl.events.end(), [](const ClipEvent& e) {
@@ -201,7 +201,7 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s) {
                     ? s.midi.find(*take->source)
                     : nullptr;
             if (src) midiEvents(pl, clip, id, *take, *src, nextId);
-            // Following live (ADR-0098 X4): what placement would follow, by
+            // Following live (ADR-0098): what placement would follow, by
             // tables within the budget, else by its key, else as written.
             if (clip.follow != model::ClipFollow::None) {
                 ClipFollowBuild built = followPlayer(p, pl, clip, s);
@@ -261,8 +261,8 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s) {
         n.players.push_back(std::move(pl));
     }
     // Their take chains (compiled with the timeline's): the clip's and the
-    // take's gain and pan apply after the chain, as an item's do (ADR-0097,
-    // amended 2026-11-20). A chain without a player never plays.
+    // take's gain and pan apply after the chain, as an item's do (ADR-0097).
+    // A chain without a player never plays.
     for (std::size_t k = 0; k < n.takeChains.size(); ++k) {
         TakeChain& tc = n.takeChains[k];
         if (!tc.clipChain) continue;
@@ -280,24 +280,24 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s) {
     n.arrangementGains.assign(p.block, 1.0f);
     n.launchBuf.init(p.block);
     n.launchUndos = std::make_unique<LaunchUndos>();
-    // On a playrate plan, the readers its audio is played through (S3).
+    // On a playrate plan, the readers its audio is played through.
     if (!p.rateEnabled) return;
     if (std::any_of(n.players.begin(), n.players.end(),
                     [](const ClipPlayer& pl) { return !pl.midi; })) {
         for (PlayerReader& r : n.launchReaders) makeReader(r, p);
         // A launch reaches it early enough to warm its converter up: one
         // prime per quantum played, over the converter's output lookahead,
-        // and a quantum to spare (S3 step D's measure).
+        // and a quantum to spare.
         if (p.rateStretch) {
             const int lookahead = n.launchReaders[0].state->stretch->lookahead();
             n.launchWarm =
                 (std::int64_t(lookahead + kRateQuantum - 1) / kRateQuantum + 1) * kRateQuantum;
         }
     }
-    // A clip with take FX or envelopes reads through its chain's input,
-    // from the source through the stretch converter into the take FX, and
-    // with the pitch kept warms its launch up on a second reader, its input
-    // the chain's lead ahead (ADR-0097, revised 2026-11-29).
+    // A clip with take FX or envelopes reads through its chain's input, from
+    // the source through the stretch converter into the take FX, and with the
+    // pitch kept warms its launch up on a second reader, its input the
+    // chain's lead ahead (ADR-0097).
     for (TakeChain& tc : n.takeChains)
         if (tc.clipChain && tc.player >= 0 &&
             !n.players[static_cast<std::size_t>(tc.player)].midi) {
@@ -341,9 +341,8 @@ void compileFeedClips(Plan& p, NotesFeed& feed, const Session& s) {
                 ? s.midi.find(*take->source)
                 : nullptr;
         if (src) midiEvents(pl, clip, e.id, *take, *src, nextId);
-        // The feed takes the notes as the track sounds them (review round 86
-        // H2): the same tables as its player (compileClipPlayers, which warns
-        // of the budget).
+        // The feed takes the notes as the track sounds them: the same tables
+        // as its player (compileClipPlayers, which warns of the budget).
         if (clip.follow != model::ClipFollow::None) givePlayer(pl, followPlayer(p, pl, clip, s));
         const auto [v, w] = midiSizing(pl, blockBeats);
         voices = std::max(voices, v);
@@ -614,8 +613,6 @@ void launchRelocated(Node& n) SUPPLE_RT {
             feed.launchFresh = false;
         }
 }
-
-// --- Clip chains (ADR-0097, amended 2026-11-20) ---------------------------------
 
 void prelaunch(Node& n, const LaunchAction& a, std::int64_t key) SUPPLE_RT {
     n.launch.next = {a, key, true};

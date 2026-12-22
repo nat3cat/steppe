@@ -35,7 +35,7 @@ std::uint64_t Engine::Impl::relocate(std::uint64_t previous, TransportSnapshot& 
     // Waits, bounded by `safety`, for the callback to enter `epoch` (it wakes
     // the renderer as it does) or for the renderer's quit. Under the tests'
     // patient switch the wait ends only at those wakes, so a missed wake
-    // hangs a threaded test instead of costing a timeout (ADR-0107 F3).
+    // hangs a threaded test instead of costing a timeout (ADR-0107).
     const auto awaitEntered = [&](std::chrono::steady_clock::duration safety) {
         const auto deadline = std::chrono::steady_clock::now() + safety;
         const bool patient =
@@ -51,14 +51,14 @@ std::uint64_t Engine::Impl::relocate(std::uint64_t previous, TransportSnapshot& 
                 return;
         }
     };
-    // What it applied ahead of the listener in `previous` (ADR-0097, dated
-    // 2026-11-26): the frames heard there are final once the callback has
-    // entered the new epoch, so it waits for that here on a seek as well
-    // (bounded, as for a pause below); a manual backend's callback runs only
-    // when its caller says, so its count is final already. Only its own
-    // nodes: on a split plan the live ones are the callback's, which writes
-    // their records as it adopts a plan (carryLaunchUndos), and the renderer
-    // takes back only its own (takeBackNodes, class 0).
+    // What it applied ahead of the listener in `previous` (ADR-0097): the
+    // frames heard there are final once the callback has entered the new
+    // epoch, so it waits for that here on a seek as well (bounded, as for a
+    // pause below); a manual backend's callback runs only when its caller
+    // says, so its count is final already. Only its own nodes: on a split
+    // plan the live ones are the callback's, which writes their records as it
+    // adopts a plan (carryLaunchUndos), and the renderer takes back only its
+    // own (takeBackNodes, class 0).
     const bool undos =
         rx.plan_ &&
         std::any_of(rx.plan_->nodes.begin(), rx.plan_->nodes.end(), [&](const detail::Node& n) {
@@ -91,7 +91,7 @@ std::uint64_t Engine::Impl::relocate(std::uint64_t previous, TransportSnapshot& 
     // left it; with a manual backend, whose callback runs only when told,
     // what it consumed is final already. Unknown (the wait timed out, or the
     // test hook): settled once the callback's end is known, nothing applied
-    // or taken back until then (settleLeave; round 201 F2).
+    // or taken back until then (settleLeave).
     if (shared_.launch.testHooks.rendererLeavesLate.load(std::memory_order_relaxed))
         args.heard = std::nullopt;
     else if (!start_.midiSource_->ownsThread())

@@ -108,16 +108,16 @@ void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t or
         return std::clamp(base + sum, ln.lo, ln.hi);
     };
     for (ParamLane& ln : st.lanes) {
-        // Held by a write pass (ADR-0061, amended): the plug-in keeps the
-        // hand's value. Released, the lane sends its value at once.
+        // Held by a write pass (ADR-0061): the plug-in keeps the hand's
+        // value. Released, the lane sends its value at once.
         if (ln.holding()) {
             ln.lastSent = std::numeric_limits<double>::quiet_NaN();
             continue;
         }
         if (ln.clipTime) {
-            // Clip time (C2): the clip position its input will be heard at,
-            // at each point it crosses, on the absolute grid, and afresh at
-            // each new pass or anchor; nothing while its input reads nothing.
+            // Clip time: the clip position its input will be heard at, at
+            // each point it crosses, on the absolute grid, and afresh at each
+            // new pass or anchor; nothing while its input reads nothing.
             for (std::uint32_t i = 0; clip && i < n; ++i) {
                 std::int64_t at = 0;
                 if (!clipLanePosition(*clip, i, at)) continue;
@@ -324,9 +324,9 @@ std::uint32_t downsample(dsp::HalfbandOversampler& f, const float* x, float* y, 
     return bad;
 }
 
-// Write holds (ADR-0061, amended 2026-11-20): the plug-in's own gesture on
-// a writing lane holds it from the next block, until the gesture ends or,
-// latching, until the transport stops. A stop ends every hold of the pass.
+// Write holds (ADR-0061): the plug-in's own gesture on a writing lane holds
+// it from the next block, until the gesture ends or, latching, until the
+// transport stops. A stop ends every hold of the pass.
 void holdGestures(Stage& st, bool playing) SUPPLE_RT {
     for (ParamLane& ln : st.lanes) {
         if (!ln.writes) continue;
@@ -363,13 +363,13 @@ void noteSentValues(Stage& st) SUPPLE_RT {
 
 // Drops the plug-in's echoes of what the host sent it: a global parameter
 // value outside the plug-in's own gesture on that parameter, for a parameter
-// its lane sent a value this block or the one before (review round 81 E1:
-// by the lane, not by a store of values, so no count of lanes or points can
-// overflow it, and a plug-in that rounds what it repeats is caught too).
-// Gestures, other parameters and notes stay. An echo later than the next
-// block, after the lane stopped sending, passes: the main thread then takes
-// the route's offset off it (commitOutputGesture), so a lane holding still
-// is not an edit either.
+// its lane sent a value this block or the one before (by the lane, not by a
+// store of values, so no count of lanes or points can overflow it, and a
+// plug-in that rounds what it repeats is caught too). Gestures, other
+// parameters and notes stay. An echo later than the next block, after the
+// lane stopped sending, passes: the main thread then takes the route's offset
+// off it (commitOutputGesture), so a lane holding still is not an edit
+// either.
 void dropEchoes(Stage& st) SUPPLE_RT {
     using Kind = host::OutputEvent::Kind;
     const auto open = [&](std::uint32_t id) {

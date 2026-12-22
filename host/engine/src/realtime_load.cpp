@@ -50,12 +50,12 @@ Status Engine::Impl::load(const model::Session& session, const std::filesystem::
     // A deferred edit compiles in the first load() past its deferral, whoever
     // calls it. If that failed, the edit never played: latest_ goes back to
     // the session that did, so the prune, the mix and scalar shortcuts and
-    // later reloads do not act on it, and the app learns it (review 37 F1).
+    // later reloads do not act on it, and the app learns it.
     // A failure before the deferral is decided leaves the edit deferred.
     if (!loaded && control().rateDeferredFrom_ && !control().rateDeferred_) {
         control().latest_ = *std::exchange(control().rateDeferredFrom_, std::nullopt);
         // A refused playrate move in that session is pending again: the
-        // compile that cleared it never published it (review 37c F1).
+        // compile that cleared it never published it.
         control().scalarPending_ = control().rateDeferredScalarPending_;
         control().unplayedEdit_ = loaded.error();
     }
@@ -195,7 +195,7 @@ Result<std::unique_ptr<detail::Plan>> Engine::Impl::buildPlan(
         built->masterPlayrate.rate == 1 && built->rateEnvelope.points.empty())
         built->rateStretch = true;  // a glide's converters (keepStretch)
     built->buffers = control().bufferPool_.get();
-    built->gestureHolds = true;  // ADR-0061, amended: the hand holds its lanes
+    built->gestureHolds = true;  // ADR-0061: the hand holds its lanes
     auto sources = media_.prepareSources(session, projectDir, start_.config_.sampleRate);
     if (!sources) return sources.error();
     built->preparedSources = *sources;

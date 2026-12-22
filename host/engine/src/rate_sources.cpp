@@ -270,9 +270,9 @@ Status configureRateTransition(Plan& p, Plan* previous, PlayrateTimeline& old,
     // a knob's glide to 1.0 still under way keeps the stretch converters
     // (Engine::loadNow), so tape takes over at once, as any switch does.
     p.rateSwitchDevice = changed ? quantumAt(p, device + ahead + 63) : previous->rateSwitchDevice;
-    // Launched audio under stretch on either side (S3 step D4, round 145 A1):
-    // an outgoing reading may still read the old trajectory through its
-    // switch crossfade, 240 song samples, at the slowest rate.
+    // Launched audio under stretch on either side: an outgoing reading may
+    // still read the old trajectory through its switch crossfade, 240 song
+    // samples, at the slowest rate.
     const auto stretchedAudio = [](const Plan& plan) {
         if (!plan.rateStretch) return false;
         for (const Node& node : plan.nodes)
@@ -380,9 +380,9 @@ void carryRateSources(Plan& from, Plan& to, NodeClass cls, const LoopRange* loop
         Node* const found = findNode(to, oldNode.id);
         if (!found) continue;
         Node& node = *found;
-        // Launched audio's stretch converters (S3 step D), as the items'.
-        // `loop` is for this executor's timeline: a node moving across the
-        // live region reads the other one.
+        // Launched audio's stretch converters, as the items'. `loop` is for
+        // this executor's timeline: a node moving across the live region
+        // reads the other one.
         if (!to.rateControlsChanged)
             carryLaunchReaders(oldNode, node);
         else

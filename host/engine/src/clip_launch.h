@@ -28,9 +28,9 @@ int playerOf(const Node& n, Id clip) SUPPLE_RT;
 void launchAudio(Plan& p, Node& n, Stereo& into, std::int64_t pos, std::uint32_t frames) SUPPLE_RT;
 // The playing MIDI clip's events in this block, into the track's MIDI stage.
 void launchMidi(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames) SUPPLE_RT;
-// Where a playrate plan's clip notes start in a block's first frame (S3):
-// after the previous frame's song position, at its own (a relocation, a
-// chain starting), or at the anchor (a switch).
+// Where a playrate plan's clip notes start in a block's first frame: after
+// the previous frame's song position, at its own (a relocation, a chain
+// starting), or at the anchor (a switch).
 enum class ClipWindow : std::uint8_t { After, Here, Anchor };
 // launchMidi on a playrate plan, while anything but the arrangement holds
 // the track: the clip's notes by the song positions of the block's frames,
@@ -46,11 +46,12 @@ void launchRelocated(Node& n) SUPPLE_RT;
 // A plan swap: what the channel plays carries by clip id; a clip the new
 // plan lacks (or a node with no players) returns it to the arrangement.
 void carryLaunch(const Node& old, Node& n) SUPPLE_RT;
-// --- Launches applied ahead of the listener (ADR-0097, dated 2026-11-26) ---
-// Notes what a launch is about to do to the node (`feed` < 0) or to its
-// rack's Notes feed `feed`, before the executor does it: its switch frame
-// `key`, in `epoch`. The record, to complete with the reader rotation; null
-// where the plan holds none for the node.
+// --- Launches applied ahead of the listener (ADR-0097) ---
+
+// Notes what a launch is about to do to the node (`feed` < 0) or to its rack's Notes feed
+// `feed`, before the executor does it: its switch frame `key`, in `epoch`.
+// The record, to complete with the reader rotation; null where the plan holds
+// none for the node.
 LaunchUndo* noteLaunchUndo(Node& n, int feed, std::int64_t key, std::uint64_t epoch,
                            int slot = -1) SUPPLE_RT;
 // The executor left `epoch`, whose hearing ended at `heardEnd` (the frames
@@ -78,25 +79,25 @@ inline std::int64_t launchEntryLead(const Node& n) SUPPLE_RT {
 // (NodeLaunch::warmAt): its converter warms up from here.
 void prewarm(Node& n, const LaunchAction& a, std::int64_t at,
              std::int64_t key = INT64_MIN) SUPPLE_RT;
-// Whether a launch of `player` warms a converter up first: an audio clip
-// on a pitch-keeping plan (S3 step D).
+// Whether a launch of `player` warms a converter up first: an audio clip on a
+// pitch-keeping plan.
 inline bool launchWarms(const Node& n, LaunchState::Kind kind, int player) SUPPLE_RT {
     return n.launchWarm > 0 && kind == LaunchState::Kind::Clip && player >= 0 &&
            static_cast<std::size_t>(player) < n.players.size() &&
            !n.players[static_cast<std::size_t>(player)].midi;
 }
 // How long before its switch that warm-up starts (prewarm): launchWarm, and
-// for a clip played through its take chain the chain's lead before that,
-// its input reading the lead ahead (ADR-0097, revised 2026-11-29). 0: none.
+// for a clip played through its take chain the chain's lead before that, its
+// input reading the lead ahead (ADR-0097). 0: none.
 inline std::int64_t launchWarmLead(const Node& n, LaunchState::Kind kind, int player) SUPPLE_RT {
     if (!launchWarms(n, kind, player)) return 0;
     return n.launchWarm +
            (n.players[static_cast<std::size_t>(player)].chain >= 0 ? n.launchLead : 0);
 }
 // How early that launch reaches the node: its clip chains' lead, or its
-// warm-up when it has one. MIDI, stops and returns keep the lead alone.
-// A modulated clip chain's entry adds one grid interval to the lead for a
-// clip launch (ADR-0096 M5, G1).
+// warm-up when it has one. MIDI, stops and returns keep the lead alone. A
+// modulated clip chain's entry adds one grid interval to the lead for a clip
+// launch (ADR-0096).
 inline std::int64_t launchEarly(const Node& n, LaunchState::Kind kind, int player) SUPPLE_RT {
     const std::int64_t warm = launchWarmLead(n, kind, player);
     const std::int64_t lead =
@@ -141,11 +142,11 @@ inline SwitchFrames switchFrames(const Node& n, LaunchState::Kind kind, int play
 // Its readers' converters carried to the new plan's node by clip, when the
 // rate controls did not change (carryRateSources).
 void carryLaunchReaders(Node& old, Node& n) SUPPLE_RT;
-// The same across a plan that changes the trajectory (S3 step D4): each
-// reading goes on as the new reader's previous, on the old trajectory, and
-// the new reader takes the reading the node has at the switch on the new
-// one; a warm-up switching later starts again there (carryRateSources).
-// `loop`: the executor's loop for n's timeline, or null (no spare taken).
+// The same across a plan that changes the trajectory: each reading goes on as
+// the new reader's previous, on the old trajectory, and the new reader takes
+// the reading the node has at the switch on the new one; a warm-up switching
+// later starts again there (carryRateSources). `loop`: the executor's loop
+// for n's timeline, or null (no spare taken).
 void carryLaunchAcross(const Plan& p, Node& old, Node& n, const LoopRange* loop) SUPPLE_RT;
 // Control thread, after configureRateTransition on an unpublished stretch plan.
 // Predict the reading at the switch from the track's newest logged launch.
@@ -166,7 +167,7 @@ struct ClipChainInput {
     double anchorBeat = 0;
     bool unanchored = false;
     // Going out on the playrate path: the song sample from which its audio
-    // reads nothing, the switch's crossfade end (S3 B).
+    // reads nothing, the switch's crossfade end.
     std::int64_t until = INT64_MAX;
     // Going out: the switch's song sample, from which a periodItems clip
     // reads on in the pass it was in, not wrapping mid-fade (playerFrame).
@@ -177,7 +178,7 @@ ClipChainInput clipChainInput(const Node& n, int player) SUPPLE_RT;
 // node's frame `pos`: its song position, whole samples on a unity plan and
 // the rate timeline's (fractional) on a playrate plan. The crossfade is
 // launchFadeFrames song samples, heard as 5 ms divided by the rate, as a
-// committed item's fade is (S3 B; ADR-0097, dated note 2026-11-22).
+// committed item's fade is (ADR-0097).
 inline double launchClock(const Plan& p, const Node& n, std::int64_t pos) SUPPLE_RT {
     const std::int64_t device = pos - n.timelineShift;
     return p.rateEnabled ? p.timelines[n.live ? 1 : 0]->position(device) : double(device);
