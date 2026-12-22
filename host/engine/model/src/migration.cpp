@@ -1,0 +1,318 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include "migration.h"
+
+#include <algorithm>
+#include <map>
+#include <set>
+#include <string>
+
+#include "project_warnings.h"
+#include "supple/model/take_owner.h"
+
+namespace supple::model {
+namespace {
+std::string text(const json::Value* v) { return v && v->isString() ? v->asString() : ""; }
+
+// Sets source_sends false on each Notes module whose source track (its
+// `source`, else its rack's home track) receives a MIDI route from a track or
+// module. Malformed entries are left to schema validation.
+void migrateNotesSends(json::Value& doc) {
+    auto* modules = doc.asObject().find("modules");
+    const auto* routes = doc.find("routes");
+    const auto* racks = doc.find("racks");
+    if (!modules || !modules->isObject() || !routes || !routes->isObject()) return;
+    std::set<std::string> fed;
+    for (const auto& r : routes->asObject()) {
+        const auto* midi = r.value.find("midi");
+        const auto* from = r.value.find("from");
+        const auto* to = r.value.find("to");
+        if (!midi || midi->isNull() || !from || !to) continue;
+        if (from->find("module") || from->find("track"))
+            if (const std::string track = text(to->find("track")); !track.empty())
+                fed.insert(track);
+    }
+    for (auto& m : modules->asObject()) {
+        if (!m.value.isObject() || text(m.value.find("type")) != kNotesModule) continue;
+        std::string track = text(m.value.find("source"));
+        if (track.empty() && racks && racks->isObject())
+            if (const auto* rack = racks->find(text(m.value.find("rack"))))
+                track = text(rack->find("track"));
+        if (fed.contains(track)) m.value["source_sends"] = false;
+    }
+}
+
+// Before 2.10 only a chain's first plug-in with a note input heard the
+// track's MIDI, and plug-ins' note output went nowhere. A chain of one
+// plug-in sounds the same on the bus; a longer one keeps the old behaviour.
+void migrateChainMidi(json::Value& doc) {
+    auto* tracks = doc.asObject().find("tracks");
+    if (!tracks || !tracks->isObject()) return;
+    for (auto& t : tracks->asObject())
+        if (const auto* chain = t.value.find("chain");
+            t.value.isObject() && chain && chain->isArray() && chain->size() >= 2)
+            t.value["chain_midi"] = "instrument";
+}
+
+// Before 2.4 a master's hardware output could be written as a route to
+// hw_channels, which nothing played (ADR-0056): it becomes the master's
+// hw_output (its first such route), and the route goes.
+void migrateMasterOutputs(json::Value& doc, const ProjectWarnings& warn) {
+    if (auto* routes = doc.asObject().find("routes"); routes && routes->isObject()) {
+        auto* tracks = doc.asObject().find("tracks");
+        std::vector<std::string> moved;
+        for (const auto& entry : routes->asObject()) {
+            const json::Value* from = entry.value.find("from");
+            const json::Value* to = entry.value.find("to");
+            const json::Value* channels = to ? to->find("hw_channels") : nullptr;
+            const json::Value* source = from ? from->find("track") : nullptr;
+            if (!channels || !channels->isArray() || !source || !source->isString() || !tracks ||
+                !tracks->isObject())
+                continue;
+            json::Value* track = tracks->asObject().find(source->asString());
+            const json::Value* type = track ? track->find("type") : nullptr;
+            if (!track || !track->isObject() || !type || !type->isString() ||
+                type->asString() != "master")
+                continue;
+            if (!track->find("hw_output")) {
+                json::Value out = json::Value::array();
+                for (std::size_t i = 0; i < channels->size() && i < 2; ++i)
+                    out.push_back(channels->at(i));
+                (*track)["hw_output"] = std::move(out);
+            }
+            moved.push_back(entry.key);
+        }
+        for (const auto& id : moved) {
+            routes->asObject().erase(id);
+            warn("project.hw_output_route",
+                 "moved a master's hardware-output route into its "
+                 "hw_output",
+                 json::pointerJoin("/routes", id));
+        }
+    }
+}
+
+// Before 2.2 "groups" was anyone's. What it holds never becomes a track group
+// merely by opening the file: it is kept among the extensions, and new groups
+// are numbered past its ids.
+Status migrateOpaqueGroups(json::Value& doc, const ProjectWarnings& warn) {
+    if (!doc.find("groups")) return okStatus();
+    auto legacy = doc["groups"];
+    std::uint32_t next = 1;
+    if (legacy.isObject())
+        for (const auto& entry : legacy.asObject())
+            if (auto id = Id::parse(entry.key); id && id->kind == Kind::Group) {
+                if (id->n == UINT32_MAX)
+                    return Error("project.id", "legacy group id exhausted", "/groups/" + entry.key,
+                                 "use a smaller group token");
+                next = std::max(next, id->n + 1);
+            }
+    if (auto* extensions = doc.find("extensions"); extensions && !extensions->isObject())
+        return Error("schema.type", "expected an extensions object", "/extensions",
+                     "keep extensions as an object");
+    std::string key = "legacy_track_groups";
+    for (int suffix = 1; doc["extensions"].find(key); ++suffix)
+        key = "legacy_track_groups_" + std::to_string(suffix);
+    doc["extensions"][key] = std::move(legacy);
+    doc.asObject().erase("groups");
+    if (auto* project = doc.asObject().find("project"); project && project->isObject()) {
+        json::Value& counters = (*project)["next_ids"];
+        if (counters.isNull()) counters = json::Value::object();
+        if (counters.isObject()) {
+            const auto* saved = counters.find("gr");
+            if (!saved || (saved->isInt() && saved->asInt() < static_cast<std::int64_t>(next)))
+                counters["gr"] = next;
+        }
+    }
+    warn("project.groups_legacy", "preserved inactive legacy groups in extensions." + key,
+         "/groups");
+    return okStatus();
+}
+
+// What a track recorded from, for a warning.
+std::string inputText(const Session& s, Id id) {
+    const auto* r = s.routes.find(id);
+    std::string text = "input";
+    if (r && r->from.midiDevice)
+        text = "MIDI input " + (r->from.midiDevice->empty() ? "*" : *r->from.midiDevice);
+    else if (r && r->from.module)
+        text = "rack input " + r->from.module->str();
+    else if (r && r->from.hwChannels) {
+        text = "audio input";
+        for (int channel : *r->from.hwChannels) text += " " + std::to_string(channel);
+    }
+    return text + " (" + id.str() + ")";
+}
+
+void removeInput(const Session& s, EditTxn& tx, Id id) {
+    for (const auto& env : s.envelopes)
+        if (env.value->target.object == id) {
+            for (const auto& item : s.autoItems)
+                if (item.value->envelope == env.id) tx.remove<AutomationItem>(item.id);
+            tx.remove<Envelope>(env.id);
+        }
+    tx.remove<Route>(id);
+}
+
+void warnInput(const ProjectWarnings& warn, const Session& s, Id track, const std::string& kept,
+               const std::string& dropped) {
+    const auto* t = s.tracks.find(track);
+    warn("project.input_conflict",
+         "track " + (t ? t->name : "") + " (" + track.str() + "): kept " + kept + "; dropped " +
+             dropped +
+             ". Use another channel for the dropped input; send MIDI to the rack's Notes.",
+         "/tracks/" + track.str() + "/record");
+}
+
+// Before 2.12 a track could have an audio and a MIDI input at once (ADR-0074).
+// A MIDI-only record.input alias is one input; distinct references must be
+// resolved.
+Result<Session> keepOneInput(Session s, const ProjectWarnings& warn) {
+    EditTxn migrated(s, 0);
+    bool changed = false;
+    for (const auto& entry : s.tracks) {
+        const auto& track = *entry.value;
+        if (!track.record.input || !track.record.midiInput ||
+            track.record.input == track.record.midiInput)
+            continue;
+        const auto* audio = s.routes.find(*track.record.input);
+        const auto* midi = s.routes.find(*track.record.midiInput);
+        if (!audio || !midi) continue;  // retain reference errors for validation
+        const bool keepMidi = !audio->from.module && !track.chain.empty();
+        const Id keep = keepMidi ? *track.record.midiInput : *track.record.input;
+        const Id drop = keepMidi ? *track.record.input : *track.record.midiInput;
+        migrated.modify<Track>(entry.id, [&](Track& t) {
+            t.record.input = keep;
+            t.record.midiInput = keepMidi ? std::optional<Id>(keep) : std::nullopt;
+        });
+        const auto dropped = inputText(s, drop);
+        removeInput(s, migrated, drop);
+        warnInput(warn, s, entry.id,
+                  keepMidi             ? "MIDI input"
+                  : audio->from.module ? "rack input"
+                                       : "audio input",
+                  dropped);
+        changed = true;
+    }
+    if (!changed) return s;
+    return migrated.commit();
+}
+
+// Before 2.19 the points of an envelope on a clip take's FX were timeline
+// positions (ADR-0097). They are in clip time, from the clip's start: beats on
+// a MIDI clip, seconds on an audio clip. They convert with the clip at 0.
+Result<Session> placeClipEnvelopes(Session s) {
+    EditTxn migrated(s, 0);
+    const auto time = migrated.preview().timeMap;  // a decoded session has none of its own yet
+    bool changed = false;
+    for (const auto& take : s.takes) {
+        const auto owner = takeOwner(s, take.id);
+        const Clip* clip = owner && owner->kind == Kind::Clip ? s.clips.find(*owner) : nullptr;
+        if (!clip || take.value->chain.empty()) continue;
+        for (const auto& e : s.envelopes) {
+            const auto& chain = take.value->chain;
+            if (std::find(chain.begin(), chain.end(), e.value->target.object) == chain.end())
+                continue;
+            migrated.modify<Envelope>(e.id, [&](Envelope& env) {
+                const bool seconds = env.timebase == Timebase::Time;
+                for (auto& p : env.points)
+                    p.pos = clip->kind == ClipKind::Midi
+                                ? (seconds ? time->beatAt(p.pos) : p.pos)
+                                : (seconds ? p.pos : time->secondsAt(p.pos));
+                env.timebase = clip->kind == ClipKind::Midi ? Timebase::Beats : Timebase::Time;
+            });
+            changed = true;
+        }
+    }
+    if (!changed) return s;
+    return migrated.commit();
+}
+
+// Up to 2.8, selecting a keyboard could replace the rack Out's route
+// (ADR-0065). Restores only the rack input, so loading such a file agrees with
+// loading what a later build saved of it.
+Session restoreRackInputs(Session s, const ProjectWarnings& warn) {
+    struct Repair {
+        Id track, midi, out;
+    };
+    std::map<Id, std::vector<Repair>> candidates;
+    for (const auto& rk : s.racks) {
+        const auto* home = s.tracks.find(rk.value->track);
+        if (!home || home->type != StripType::Channel || home->record.midiInput ||
+            !home->record.input)
+            continue;
+        const auto* midi = s.routes.find(*home->record.input);
+        if (!midi || !midi->from.midiDevice || midi->to.track != rk.value->track) continue;
+        std::vector<Id> outs;
+        for (const auto& m : s.modules)
+            if (m.value->rack == rk.id && m.value->type == kOutModule) outs.push_back(m.id);
+        if (outs.size() != 1) {
+            const auto unrouted = std::count_if(outs.begin(), outs.end(), [&](Id out) {
+                return std::none_of(s.routes.begin(), s.routes.end(),
+                                    [&](const auto& r) { return r.value->from.module == out; });
+            });
+            if (unrouted >= 2)
+                warn("project.rack_input_unrepaired",
+                     "track " + home->name + " (" + rk.value->track.str() + "): rack " +
+                         rk.id.str() + " has multiple unrouted Outs; kept " +
+                         inputText(s, *home->record.input) +
+                         ". Choose the intended Out in the channel's input menu to reconnect "
+                         "the rack.",
+                     "/tracks/" + rk.value->track.str() + "/record");
+            continue;
+        }
+        const bool routed = std::any_of(s.routes.begin(), s.routes.end(), [&](const auto& r) {
+            return r.value->from.module == outs.front();
+        });
+        if (!routed)
+            candidates[rk.value->track].push_back(
+                {rk.value->track, *home->record.input, outs.front()});
+    }
+    for (const auto& [track, repairs] : candidates) {
+        if (repairs.size() != 1) continue;
+        const auto& r = repairs.front();
+        const auto dropped = inputText(s, r.midi);
+        EditTxn tx(s, 0);
+        Route out;
+        out.from.module = r.out;
+        out.to.track = track;
+        const Id route = tx.create(out);
+        tx.modify<Track>(track, [&](auto& t) {
+            t.record.input = route;
+            t.record.midiInput.reset();
+        });
+        removeInput(s, tx, r.midi);
+        auto restored = tx.commit();
+        if (restored) {
+            s = std::move(*restored);
+            warnInput(warn, s, track, "rack input " + r.out.str(), dropped);
+        } else
+            warn("project.rack_input_unrepaired",
+                 "track " + track.str() + ": could not reconnect " + r.out.str() + "; kept " +
+                     dropped + ". Choose another rack Out or remove the feedback path.",
+                 "/tracks/" + track.str() + "/record");
+    }
+    return s;
+}
+}  // namespace
+
+Status migrateDocument(json::Value& doc, int minor, std::vector<schema::Warning>* warnings) {
+    const ProjectWarnings warn(warnings);
+    if (minor < 10) {
+        migrateNotesSends(doc);
+        migrateChainMidi(doc);
+    }
+    if (minor < 4) migrateMasterOutputs(doc, warn);
+    if (minor < 2) SUPPLE_TRY(migrateOpaqueGroups(doc, warn));
+    return okStatus();
+}
+
+Result<Session> migrateSession(Session s, int minor, std::vector<schema::Warning>* warnings) {
+    const ProjectWarnings warn(warnings);
+    Result<Session> out = std::move(s);
+    if (minor < 12) out = keepOneInput(std::move(*out), warn);
+    if (out && minor < 19) out = placeClipEnvelopes(std::move(*out));
+    if (out && minor < 9) out = restoreRackInputs(std::move(*out), warn);
+    return out;
+}
+}  // namespace supple::model

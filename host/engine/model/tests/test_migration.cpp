@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Files as earlier builds saved them, one small project per era, each with what that era wrote
+// differently or first.
+#include <doctest/doctest.h>
+#include <supple/test/result.h>
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+#include "supple/model/schemas.h"
+
+using namespace supple;
+using namespace supple::model;
+
+namespace {
+// A project document with `sections`, at 60 bpm in 4/4 (every build wrote a tempo map).
+std::string file(const std::string& minor, const std::string& sections) {
+    return R"({"schema":"supple.project/2.)" + minor + R"(",
+        "tempo":{"points":{"tp_1":{"beat":0,"bpm":60}},
+                 "meters":{"ts_1":{"bar":1,"numerator":4,"denominator":4}}},)" +
+           sections + "}";
+}
+
+// Opens `text`, and checks that what this build saves of it opens as the same project.
+Session opened(const std::string& text, std::vector<schema::Warning>* warnings = nullptr) {
+    const Session s = requireValue(parseProject(text, warnings));
+    const std::string saved = serializeProject(s);
+    CHECK(json::parse(saved)->find("schema")->asString() == kProjectSchema);
+    std::vector<schema::Warning> again;
+    const Session reopened = requireValue(parseProject(saved, &again));
+    CHECK(serializeProject(reopened) == saved);
+    CHECK(again.empty());
+    return s;
+}
+
+bool warned(const std::vector<schema::Warning>& warnings, std::string_view code) {
+    return std::any_of(warnings.begin(), warnings.end(),
+                       [&](const auto& w) { return w.code == code; });
+}
+}  // namespace
+
+TEST_CASE("a 2.1 file's own groups are kept among the extensions") {
+    std::vector<schema::Warning> warnings;
+    const Session s = opened(file("1", R"(
+        "project":{"name":"Old","masters":["tr_0"],"next_ids":{"tp":2,"ts":2,"tr":1,"gr":2}},
+        "groups":{"gr_7":{"colour":"red"}},
+        "tracks":{"tr_0":{"name":"Master","type":"master"}})"),
+                             &warnings);
+    CHECK(s.groups.empty());
+    CHECK(s.next[Kind::Group] == 8);
+    CHECK(s.extraSections->find("extensions")->find("legacy_track_groups")->find("gr_7"));
+    CHECK(warned(warnings, "project.groups_legacy"));
+}
+
+TEST_CASE("a 2.6 file: a chain keeps its MIDI at the instrument, and a track one input") {
+    std::vector<schema::Warning> warnings;
+    const Session s = opened(file("6", R"(
+        "project":{"name":"2.6","masters":["tr_0"],"console9":false,
+                   "next_ids":{"tp":2,"ts":2,"tr":3,"fx":4,"sd":3}},
+        "tracks":{
+          "tr_0":{"name":"Master","type":"master","children":["tr_1","tr_2"]},
+          "tr_1":{"name":"Keys","type":"channel","parent":"tr_0","chain":["fx_1","fx_2"]},
+          "tr_2":{"name":"Voice","type":"channel","parent":"tr_0","chain":["fx_3"],
+                  "record":{"armed":false,"input":"sd_1","midi_input":"sd_2","monitor":"on",
+                            "mode":"input"}}},
+        "fx":{
+          "fx_1":{"plugin":{"format":"clap","id":"a","name":"A"}},
+          "fx_2":{"plugin":{"format":"clap","id":"b","name":"B"}},
+          "fx_3":{"plugin":{"format":"clap","id":"c","name":"C"}}},
+        "routes":{
+          "sd_1":{"from":{"hw_channels":[1]},"to":{"track":"tr_2"}},
+          "sd_2":{"from":{"midi_device":"*"},"to":{"track":"tr_2"},
+                  "midi":{"from_channel":0,"to_channel":0}}})"),
+                             &warnings);
+    CHECK(s.project->consoleEncode == ConsoleAlgorithm::None);
+    CHECK(s.project->consoleDecode == ConsoleAlgorithm::None);
+    CHECK(s.tracks.find({Kind::Track, 1})->chainMidi == ChainMidi::Instrument);
+    CHECK(s.tracks.find({Kind::Track, 2})->chainMidi != ChainMidi::Instrument);
+    // An instrument's track keeps the keyboard.
+    const auto& record = s.tracks.find({Kind::Track, 2})->record;
+    CHECK(record.input == Id{Kind::Route, 2});
+    CHECK(record.midiInput == Id{Kind::Route, 2});
+    CHECK_FALSE(s.routes.contains({Kind::Route, 1}));
+    CHECK(warned(warnings, "project.input_conflict"));
+}
+
+TEST_CASE("a 2.18 file: a clip effect's envelope moves into the clip's own time") {
+    const Session s = opened(file("18", R"(
+        "project":{"name":"2.18","masters":["tr_0"],
+                   "next_ids":{"tp":2,"ts":2,"tr":2,"fx":2,"tk":2,"mi":2,"en":2,"sc":2,"cl":2}},
+        "tracks":{"tr_0":{"name":"Master","type":"master","children":["tr_1"]},
+                  "tr_1":{"name":"Loop","type":"channel","parent":"tr_0"}},
+        "fx":{"fx_1":{"plugin":{"format":"clap","id":"a","name":"A"}}},
+        "takes":{"tk_1":{"source":"mi_1","chain":["fx_1"]}},
+        "sources":{"midi":{"mi_1":{"sequence":{"ppq":960,"length":3840,"notes":[]}}}},
+        "envelopes":{"en_1":{"target":{"object":"fx_1","param":"gain"},"timebase":"time",
+                             "points":[{"pos":2,"value":1}]}},
+        "scenes":{"sc_1":{"name":"A","order":0}},
+        "clips":{"cl_1":{"track":"tr_1","scene":"sc_1","kind":"midi","takes":["tk_1"],
+                         "active_take":"tk_1","length":4}})"));
+    const Envelope& env = *s.envelopes.find({Kind::Envelope, 1});
+    CHECK(env.timebase == Timebase::Beats);
+    CHECK(env.points.at(0).pos == doctest::Approx(s.timeMap->beatAt(2.0)));
+}
+
+TEST_CASE("a 2.23 file: the console switch reads as both of its stages") {
+    for (const bool on : {true, false}) {
+        CAPTURE(on);
+        const Session s = opened(
+            file("23", std::string(R"("project":{"name":"2.23","masters":["tr_0"],"console9":)") +
+                           (on ? "true" : "false") + R"(,"next_ids":{"tp":2,"ts":2,"tr":1}},
+        "tracks":{"tr_0":{"name":"Master","type":"master"}})"));
+        const auto stage = on ? ConsoleAlgorithm::Console9 : ConsoleAlgorithm::None;
+        CHECK(s.project->consoleEncode == stage);
+        CHECK(s.project->consoleDecode == stage);
+    }
+}
+
+TEST_CASE("files of 2.24, 2.27 and 2.29 open as they were saved") {
+    for (const std::string minor : {"24", "27", "29"}) {
+        CAPTURE(minor);
+        std::vector<schema::Warning> warnings;
+        const Session s = opened(file(minor, R"(
+        "project":{"name":"Song","masters":["tr_0"],"console_encode":"none",
+                   "next_ids":{"tp":2,"ts":2,"tr":2,"it":2,"tk":2,"mi":2,"en":3}},
+        "tracks":{"tr_0":{"name":"Master","type":"master","children":["tr_1"]},
+                  "tr_1":{"name":"Bass","type":"channel","parent":"tr_0"}},
+        "items":{"it_1":{"track":"tr_1","position":0,"length":4,"takes":["tk_1"],"active_take":"tk_1"}},
+        "takes":{"tk_1":{"source":"mi_1"}},
+        "sources":{"midi":{"mi_1":{"sequence":{"ppq":960,"length":3840,"notes":[[0,960,1,36,110,0]]}}}},
+        "envelopes":{"en_1":{"target":{"object":"tr_1","param":"volume"},"mode":"trim"},
+                     "en_2":{"target":{"object":"tr_1","param":"pan"},"mode":"latch_preview"}})"),
+                                 &warnings);
+        CHECK(warnings.empty());
+        CHECK(s.project->consoleEncode == ConsoleAlgorithm::None);
+        CHECK(s.midi.find({Kind::Midi, 1})->sequence.notes.size() == 1);
+        CHECK(s.envelopes.find({Kind::Envelope, 1})->mode == EnvMode::Read);
+        CHECK(s.envelopes.find({Kind::Envelope, 2})->mode == EnvMode::Latch);
+    }
+}
+
+TEST_CASE("a 1.x file is refused, saying what opens") {
+    const auto refused =
+        requireError(parseProject(R"({"schema":"supple.project/1.7","project":{},"tracks":{}})"));
+    CHECK(refused.code == "project.version");
+    CHECK(refused.hint.find("supple.project/2.0") != std::string::npos);
+}

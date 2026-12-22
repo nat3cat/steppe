@@ -11,10 +11,12 @@ supple_add_library(model
     src/heal.cpp
     src/item_edits.cpp
     src/launcher.cpp
+    src/migration.cpp
     src/music_recipe.cpp
     src/note_turns.cpp
     src/project_file.cpp
     src/project_json.cpp
+    src/project_repair.cpp
     src/render_settings.cpp
     src/schemas.cpp
     src/session.cpp
@@ -33,6 +35,7 @@ if(SUPPLE_BUILD_TESTS)
     tests/test_freeze.cpp
     tests/test_groups.cpp
     tests/test_launcher.cpp
+    tests/test_migration.cpp
     tests/test_model.cpp
     tests/test_modulation.cpp
     tests/test_music_recipe.cpp
