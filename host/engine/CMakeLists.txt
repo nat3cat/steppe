@@ -9,6 +9,12 @@ supple_add_library(engine
     src/audition_player.cpp
     src/metronome.cpp
     src/plugin_output_queue.cpp
+    src/realtime_adoption.cpp
+    src/realtime_callback.cpp
+    src/realtime_load.cpp
+    src/realtime_start.cpp
+    src/realtime_sync.cpp
+    src/realtime_transport.cpp
     src/app/audition_player.cpp
     src/app/automation_writer.cpp
     src/app/edit_history.cpp
