@@ -1070,7 +1070,7 @@
     "inputSchema": {
       "type": "object",
       "title": "music_args",
-      "description": "Code comes from source or library, or the voice of fx or voice_file. Source replaces a voice's code. A voice takes no library program, or the saved recipe of item or automation_item. patch revises that code. Choose one of item for another take, track for a new item, new_track, or rack for notes a rack's Notes module plays (with new_track: on a new routed channel). item owns its track, start and length. Give position or bar, not both. code_lanes needs edits=keep. A background or extended profile needs job. item keeps the profile its take was written under unless profile is given.",
+      "description": "Code comes from source or library, or the voice of fx or voice_file. Source replaces a voice's code. A voice takes no library program, or the saved recipe of item or automation_item. patch revises that code. Choose one of item for another take, track for a new item, new_track, or rack for notes a rack's Notes module plays (with new_track: on a new routed channel). item owns its track, start and length. Give position or bar, not both. code_lanes needs edits=keep.",
       "properties": {
         "source": {
           "type": "string",
@@ -1247,11 +1247,6 @@
           "type": "boolean",
           "description": "Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls.",
           "default": false
-        },
-        "profile": {
-          "type": "string",
-          "enum": ["interactive", "background", "extended"],
-          "description": "Limits for a job (default interactive, or for item the take's saved profile). background allows about 100x the Lua, 20x the render work and 4x the buffer memory. extended also allows items up to 300 s. The take records it and regenerates under it."
         },
         "job": {
           "type": "boolean",

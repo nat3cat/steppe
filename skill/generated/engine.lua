@@ -1543,7 +1543,6 @@ q = nil
 ---@field include_source? boolean Return the complete program after any patch. (default: false)
 ---@field outline? boolean List the first 1024 strikes and first 1024 MIDI controls separately, or sample the underlying automation lane at 257 beats. (default: false)
 ---@field at? number Trace notes or inspect a curve at this item-relative beat.
----@field profile? "interactive"|"background"|"extended" Limits for a job (default interactive). background allows about 100x the Lua, 20x the render work and 4x the buffer memory. extended also allows items up to 300 s. A write job can use the same profile.
 ---@field job? boolean (default: false)
 
 ---@class Steppe.music_collect_args
@@ -1699,7 +1698,6 @@ q = nil
 ---@field include_audio? boolean
 ---@field loop? boolean Repeat an in-memory audition until stopped or replaced. (default: false)
 ---@field play? boolean Audition in memory on the running device. No file or inline data. (default: false)
----@field profile? "interactive"|"background"|"extended" Limits for a job (default interactive). background allows about 100x the Lua, 20x the render work and 4x the buffer memory. extended also allows items up to 300 s. A write job can use the same profile.
 ---@field job? boolean (default: false)
 
 ---@class Steppe.music_revise_args
@@ -1776,7 +1774,6 @@ q = nil
 ---@field seed? integer Default 1.
 ---@field controls? table<string, number> Values by control name.
 ---@field recall? boolean Start from declared defaults and recall only compatible supplied controls. Useful while editing a score with renamed or conditional controls. (default: false)
----@field profile? "interactive"|"background"|"extended" Limits for a job (default interactive, or for item the take's saved profile). background allows about 100x the Lua, 20x the render work and 4x the buffer memory. extended also allows items up to 300 s. The take records it and regenerates under it.
 ---@field job? boolean (default: false)
 
 ---@class Steppe.plugin_describe_args

@@ -137,7 +137,7 @@ A playable instrument may cost at most 192 nodes of work per frame after repeate
 | Resource | Limit |
 |---|---|
 | Work per playable instrument | 192 nodes per frame |
-| Signal work per render | 800,000,000 node-samples |
+| Signal work per render | 800,000,000 node-samples, 64,000,000,000 in a job |
 | Harmonic weights | 1 to 64 numbers, or as many sine and cosine pairs |
 | Components per program | 16 |
 | One component | 4096 bytes of text, 1 to 4 inputs, 16 fields, 128 instructions (each operator, call and distinct constant), 32 levels of nesting, names up to 63 bytes |

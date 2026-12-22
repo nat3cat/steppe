@@ -214,21 +214,14 @@ Shape 1 of 2: **`music_check`** (object). Synchronous result. With job true the 
 | `instrument_material` | array of string |  | Voices that read the recording. |
 | `instrument_keys` | object |  | Playable keys of sparse by_key voices. |
 | `node_samples` | integer | yes | Work of this score. |
-| `render_budget` | integer | yes | Work allowed for a render. |
-| `renderable` | boolean | yes | Fits the interactive limits for audio rendering. |
-| `profile` | string |  | A background or extended check's profile. |
-| `refusal` | object |  | With profile, why an interactive write refuses an unrenderable score. |
+| `render_budget` | integer | yes | Work a job may render. |
+| `renderable` | boolean | yes | Whether a job can render the score. |
+| `refusal` | object |  | When not renderable, the error a write or preview returns. |
 | `refusal.code` | string | yes | Error code a write would return. |
 | `refusal.message` | string | yes | Why. |
 | `refusal.hint` | string | yes | What to change. |
 | `refusal.line` | integer |  | Source line, when known. |
-| `profile_renderable` | boolean |  | With profile, whether a write job under that profile renders the score. |
-| `profile_render_budget` | integer |  | With profile, the work that profile allows a render. |
-| `profile_refusal` | object |  | With profile, why a write under it refuses an unrenderable score. |
-| `profile_refusal.code` | string | yes | Error code a write would return. |
-| `profile_refusal.message` | string | yes | Why. |
-| `profile_refusal.hint` | string | yes | What to change. |
-| `profile_refusal.line` | integer |  | Source line, when known. |
+| `needs_job` | boolean | yes | Whether a write needs job:true. |
 | `voice_costs` | array of object | yes | Most expensive voices first, at most 32. |
 | `voice_costs[].instrument` | string | yes | Voice. |
 | `voice_costs[].line` | integer | yes | Source line. |
