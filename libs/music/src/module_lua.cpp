@@ -6,10 +6,11 @@
 // it in the plan; it schedules nothing, builds no signal and installs
 // nothing. The music.module command turns a recorded export into a module.
 #include <algorithm>
-#include <array>
 #include <cmath>
+#include <exception>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "compiler.h"
 #include "module_export.h"
@@ -20,176 +21,7 @@ namespace {
 constexpr const char* kExample =
     "use module('Clay', clay, {inputs = {x = 'audio', heat = 'cv'}, output = 'audio'})";
 constexpr std::size_t kMaxText = 200;  // help and description, bytes
-constexpr int kMaxEntries = 16;        // inputs read before giving up
-
-// A Lua string as the argument table holds it. The table stays on the
-// stack for the whole call, so the bytes stay valid.
-struct Text {
-    const char* data = nullptr;
-    std::size_t size = 0;
-    bool given() const { return data != nullptr; }
-    std::string_view view() const { return {data ? data : "", size}; }
-};
-
-// One entry of `inputs` (or the output), read from Lua without allocating
-// any C++ object: the binding raises Lua errors while reading, and a Lua
-// error unwinds without running destructors.
-struct Entry {
-    Text name, kind, help;
-    double normal = 0;
-    bool hasNormal = false;
-    bool badNormal = false;  // normal is not a finite number
-    bool badValue = false;   // neither a kind nor a table
-    Text badField;           // the first field of a table form it does not take
-};
-
-struct Declaration {
-    Text name, description;
-    int component = -1;
-    int line = 1;
-    std::array<Entry, kMaxEntries> inputs{};
-    int inputCount = 0;
-    bool tooManyInputs = false;
-    bool inputsNotTable = false;
-    Entry output{};
-    bool outputGiven = false;
-    Text badKey;                // the first unknown field of the ports table
-    bool nonStringKey = false;  // an input or field not named by a string
-    bool descriptionNotString = false;
-};
-
-// The first string in byte order, for a stable choice among several faults
-// whatever order the table iterates in.
-void keepFirst(Text& kept, Text candidate) {
-    if (!kept.given() || candidate.view() < kept.view()) kept = candidate;
-}
-
-Text stringAt(lua_State* L, int index) {
-    Text t;
-    t.data = lua_tolstring(L, index, &t.size);
-    return t;
-}
-
-// A port: a kind ('cv') or a table {kind = 'cv', normal = 0.5, help = '...'}.
-// The value is at the top of the stack.
-void readPort(lua_State* L, Entry& e, bool input) {
-    if (lua_type(L, -1) == LUA_TSTRING) {
-        e.kind = stringAt(L, -1);
-        return;
-    }
-    if (!lua_istable(L, -1)) {
-        e.badValue = true;
-        return;
-    }
-    const int table = lua_gettop(L);
-    lua_pushnil(L);
-    while (lua_next(L, table)) {
-        lua_pop(L, 1);
-        if (lua_type(L, -1) != LUA_TSTRING) {
-            keepFirst(e.badField, Text{"?", 1});
-            continue;
-        }
-        const Text field = stringAt(L, -1);
-        const auto f = field.view();
-        if (f != "kind" && f != "help" && (!input || f != "normal")) keepFirst(e.badField, field);
-    }
-    if (lua_getfield(L, table, "kind") == LUA_TSTRING) e.kind = stringAt(L, -1);
-    lua_pop(L, 1);
-    if (lua_getfield(L, table, "help") == LUA_TSTRING) e.help = stringAt(L, -1);
-    lua_pop(L, 1);
-    if (input) {
-        const int type = lua_getfield(L, table, "normal");
-        if (type != LUA_TNIL) {
-            e.hasNormal = true;
-            e.normal = lua_tonumber(L, -1);
-            e.badNormal = type != LUA_TNUMBER || !std::isfinite(e.normal);
-        }
-        lua_pop(L, 1);
-    }
-}
-
-// Reads the call's arguments. Raises only Lua errors, before any C++
-// object exists.
-void read(lua_State* L, Declaration& d) {
-    auto& b = builder(L);
-    arity(L, 3, 3, kExample);
-    d.line = line(L);
-    if (lua_type(L, 1) != LUA_TSTRING) {
-        b.errorHint = "name the module first, e.g. module('Clay', clay, {...})";
-        fail(L, "music.arguments", "module() needs a name for the module first");
-    }
-    d.name = stringAt(L, 1);
-    d.component = componentFunction(L, 2);
-    if (d.component < 0) {
-        b.errorPath = "/source";
-        if (luaL_testudata(L, 2, kSignal)) {
-            b.errorHint =
-                "pass the function component [[...]] returned (clay), not a signal "
-                "made by calling it (clay(x, heat))";
-            fail(L, kModuleExportCode, "module() exports a component, not a signal");
-        }
-        if (lua_isfunction(L, 2)) {
-            b.errorHint =
-                "only a component can become a module: pass the function "
-                "component [[...]] returned, or move the code into the component";
-            fail(L, kModuleExportCode,
-                 "module() exports a component, not a Lua function or built-in signal");
-        }
-        b.errorHint =
-            "local clay = component [[struct Clay : Processor { ... };]], then "
-            "module('Clay', clay, {...})";
-        fail(L, kModuleExportCode, "module() exports a component made with component [[...]]");
-    }
-    if (!lua_istable(L, 3)) {
-        b.errorHint = kExample;
-        fail(L, "music.arguments", "module() needs a table of ports third");
-    }
-    lua_settop(L, 3);
-    lua_pushnil(L);
-    while (lua_next(L, 3)) {
-        lua_pop(L, 1);
-        if (lua_type(L, -1) != LUA_TSTRING) {
-            d.nonStringKey = true;
-            continue;
-        }
-        const Text key = stringAt(L, -1);
-        const auto k = key.view();
-        if (k != "inputs" && k != "output" && k != "description") keepFirst(d.badKey, key);
-    }
-    if (const int type = lua_getfield(L, 3, "inputs"); type == LUA_TTABLE) {
-        const int inputs = lua_gettop(L);
-        lua_pushnil(L);
-        while (lua_next(L, inputs)) {
-            if (lua_type(L, -2) != LUA_TSTRING) {
-                d.nonStringKey = true;
-                lua_pop(L, 1);
-                continue;
-            }
-            if (d.inputCount == kMaxEntries) {
-                d.tooManyInputs = true;
-                lua_pop(L, 1);
-                continue;
-            }
-            Entry& e = d.inputs[static_cast<std::size_t>(d.inputCount++)];
-            e.name = stringAt(L, -2);
-            readPort(L, e, true);
-            lua_settop(L, inputs + 1);  // the key, for lua_next
-        }
-    } else if (type != LUA_TNIL) {
-        d.inputsNotTable = true;
-    }
-    lua_settop(L, 3);
-    if (lua_getfield(L, 3, "output") != LUA_TNIL) {
-        d.outputGiven = true;
-        readPort(L, d.output, false);
-    }
-    lua_settop(L, 3);
-    if (const int type = lua_getfield(L, 3, "description"); type == LUA_TSTRING)
-        d.description = stringAt(L, -1);
-    else if (type != LUA_TNIL)
-        d.descriptionNotString = true;
-    lua_settop(L, 3);
-}
+constexpr std::size_t kMaxKeys = 16;   // in one table
 
 bool printable(std::string_view text) {
     return std::all_of(text.begin(), text.end(), [](char ch) { return ch >= 0x20 && ch < 0x7f; });
@@ -287,155 +119,222 @@ std::string unsupported(std::string_view key, const std::string& component) {
     return "the ports table takes inputs, output and description";
 }
 
-// Checks the declaration and records it. Returns false with b.sourceError
-// set. Raises no Lua error.
-bool admit(Builder& b, const Declaration& d) {
-    const auto failed = [&](std::string message, std::string hint) {
-        b.sourceError = Error(kModuleExportCode, std::move(message), "/source", std::move(hint))
-                            .withLoc({d.line, 1});
-        return false;
-    };
-    const auto& c = b.plan.components[static_cast<std::size_t>(d.component)];
-    const std::string name(d.name.view());
-    if (!validName(name))
-        return failed("'" + shown(name) + "' is not a module name",
-                      "use 1 to 63 letters, digits, spaces, '-' or '_', starting with a letter, "
-                      "e.g. module('Clay', ...)");
-    if (d.badKey.given())
-        return failed("module() does not take '" + shown(d.badKey.view()) + "'",
-                      unsupported(d.badKey.view(), c.name));
-    if (d.nonStringKey)
-        return failed("module()'s ports are named by strings",
-                      "name each input after a process() parameter: inputs = {x = 'audio'}");
-    if (d.inputsNotTable)
-        return failed("inputs is a table of process() parameters and their kinds",
-                      "inputs = {x = 'audio', heat = 'cv'}");
-    if (d.descriptionNotString)
-        return failed("description is a sentence in quotes",
-                      "description = 'A soft saturator that warms with heat.'");
-    if (d.tooManyInputs)
-        return failed(c.name + " has " + std::to_string(c.inputs.size()) +
-                          " inputs, and inputs lists far more",
-                      "list each process() parameter once");
-    // Each process() parameter once, in process() order.
-    std::vector<RackModulePort> ports(c.inputs.size());
-    std::vector<bool> seen(c.inputs.size(), false);
-    std::string inputs;
-    for (const auto& input : c.inputs) inputs += (inputs.empty() ? "" : ", ") + input;
-    std::array<const Entry*, kMaxEntries> order{};
-    for (int i = 0; i < d.inputCount; ++i) order[static_cast<std::size_t>(i)] = &d.inputs[i];
-    std::sort(order.begin(), order.begin() + d.inputCount,
-              [](const Entry* x, const Entry* y) { return x->name.view() < y->name.view(); });
-    for (int i = 0; i < d.inputCount; ++i) {
-        const Entry& e = *order[static_cast<std::size_t>(i)];
-        const std::string input(e.name.view());
-        const auto at = std::find(c.inputs.begin(), c.inputs.end(), input);
-        if (at == c.inputs.end())
-            return failed(c.name + " has no input '" + shown(input) + "'",
-                          "inputs are named after its process() parameters: " + inputs);
-        const auto k = static_cast<std::size_t>(at - c.inputs.begin());
-        if (e.badValue || !e.kind.given())
-            return failed(
-                "input " + input + " needs a kind",
-                "give one of " + kindList() + ", or {kind = 'cv', normal = 0, help = '...'}");
-        if (e.badField.given())
-            return failed("input " + input + " does not take '" + shown(e.badField.view()) + "'",
-                          "an input takes kind, normal and help");
-        const auto kind = portKindNamed(e.kind.view());
-        if (!kind)
-            return failed("input " + input + " has no kind '" + shown(e.kind.view()) + "'",
-                          "use one of " + kindList());
-        if (e.badNormal)
-            return failed("input " + input + "'s normal is not a finite number",
-                          "normal is what the port reads with no cable, e.g. normal = 0.5");
-        if (e.help.size > kMaxText || !printable(e.help.view()))
-            return failed("input " + input + "'s help is not a short line of plain text",
-                          "use at most 200 printable ASCII characters");
-        RackModulePort& p = ports[k];
-        p.input = input;
-        p.kind = *kind;
-        p.normal = e.hasNormal ? e.normal : 0.0;
-        p.help = std::string(e.help.view());
-        seen[k] = true;
-    }
-    for (std::size_t k = 0; k < c.inputs.size(); ++k)
-        if (!seen[k])
-            return failed("inputs does not give a kind for " + c.inputs[k],
-                          "name every process() parameter of " + c.name + ": " + inputs);
-    for (std::size_t k = 0; k < ports.size(); ++k) {
-        ports[k].key = keyOf(ports[k].input);
-        if (!validKey(ports[k].key))
-            return failed("input " + ports[k].input + " makes no port key",
-                          "port keys are lower case letters, digits and '_' from a letter: "
-                          "rename the process() parameter, e.g. without a leading '_'");
-        for (std::size_t j = 0; j < k; ++j)
-            if (ports[j].key == ports[k].key)
-                return failed("inputs " + ports[j].input + " and " + ports[k].input +
-                                  " make the same port key " + ports[k].key,
-                              "rename one process() parameter");
-    }
-    PortKind output = PortKind::Audio;
-    std::string outputHelp;
-    if (d.outputGiven) {
-        if (d.output.badValue || !d.output.kind.given())
-            return failed("output needs a kind", "give one of " + kindList());
-        if (d.output.badField.given())
-            return failed("output does not take '" + shown(d.output.badField.view()) + "'",
-                          "the output takes kind and help");
-        const auto kind = portKindNamed(d.output.kind.view());
-        if (!kind)
-            return failed("output has no kind '" + shown(d.output.kind.view()) + "'",
-                          "use one of " + kindList());
-        if (d.output.help.size > kMaxText || !printable(d.output.help.view()))
-            return failed("output's help is not a short line of plain text",
-                          "use at most 200 printable ASCII characters");
-        output = *kind;
-        outputHelp = std::string(d.output.help.view());
-    }
-    if (d.description.size > kMaxText || !printable(d.description.view()))
-        return failed("the description is not a short line of plain text",
-                      "use at most 200 printable ASCII characters");
-    ModuleExport info;
-    info.name = name;
-    info.slug = slugOf(name);
-    for (const auto& other : b.plan.exports)
-        if (other.info.slug == info.slug)
-            return failed(other.info.name == name
-                              ? "module '" + name + "' is already exported (line " +
-                                    std::to_string(other.info.line) + ")"
-                              : "modules '" + other.info.name + "' and '" + name +
-                                    "' would share the library name " + info.slug,
-                          "export each module once, outside loops, under its own name");
-    if (b.plan.exports.size() >= kMaxModuleExports)
-        return failed("use at most " + std::to_string(kMaxModuleExports) + " module exports",
-                      "export the components you mean to install; one program can declare 16");
-    info.component = c.name;
-    info.inputs = std::move(ports);
-    info.output = output;
-    for (const char* key : {"out", "output", "out_1", "out_2", "out_3", "out_4"})
-        if (std::none_of(info.inputs.begin(), info.inputs.end(),
-                         [&](const RackModulePort& p) { return p.key == key; })) {
-            info.outputKey = key;
-            break;
+// The arguments of one call. Any fault is raised as the Lua error the
+// program reports.
+class Declaration {
+  public:
+    explicit Declaration(lua_State* state) : L(state), b_(builder(state)), line_(line(state)) {}
+
+    ExportRecord read() {
+        arity(L, 3, 3, kExample);
+        if (lua_type(L, 1) != LUA_TSTRING)
+            stop("music.arguments", "module() needs a name for the module first",
+                 "name the module first, e.g. module('Clay', clay, {...})");
+        const int index = component();
+        if (!lua_istable(L, 3))
+            stop("music.arguments", "module() needs a table of ports third", kExample);
+        const auto& c = b_.plan.components[static_cast<std::size_t>(index)];
+
+        ModuleExport info;
+        info.name = text(1);
+        if (!validName(info.name))
+            refuse("'" + shown(info.name) + "' is not a module name",
+                   "use 1 to 63 letters, digits, spaces, '-' or '_', starting with a letter, "
+                   "e.g. module('Clay', ...)");
+        for (const auto& key : keys(3))
+            if (key != "inputs" && key != "output" && key != "description")
+                refuse("module() does not take '" + shown(key) + "'", unsupported(key, c.name));
+        info.component = c.name;
+        info.inputs = inputs(c);
+        if (lua_getfield(L, 3, "output") != LUA_TNIL) {
+            const auto port = this->port("output", false);
+            info.output = port.kind;
+            info.outputHelp = port.help;
         }
-    info.description = std::string(d.description.view());
-    info.line = d.line;
-    info.states = c.fields.size();
-    info.instructions = c.instructionCount();
-    info.delays = c.delays.size();
-    info.canonical = c.canonical;
-    info.outputHelp = std::move(outputHelp);
-    b.plan.exports.push_back(ExportRecord{std::move(info), d.component});
-    return true;
-}
+        lua_pop(L, 1);
+        if (const int type = lua_getfield(L, 3, "description"); type == LUA_TSTRING)
+            info.description = plainText("the description");
+        else if (type != LUA_TNIL)
+            refuse("description is a sentence in quotes",
+                   "description = 'A soft saturator that warms with heat.'");
+        lua_pop(L, 1);
+        info.slug = slug(info.name);
+        info.outputKey = outputKey(info.inputs);
+        info.line = line_;
+        info.states = c.fields.size();
+        info.instructions = c.instructionCount();
+        info.delays = c.delays.size();
+        info.canonical = c.canonical;
+        return {std::move(info), index};
+    }
+
+  private:
+    lua_State* L;
+    Builder& b_;
+    int line_;
+
+    [[noreturn]] void stop(const char* code, std::string message, std::string hint) const {
+        fail(L, Error(code, std::move(message), "/source", std::move(hint)).withLoc({line_, 1}));
+        std::terminate();  // fail() throws
+    }
+    [[noreturn]] void refuse(std::string message, std::string hint) const {
+        stop(kModuleExportCode, std::move(message), std::move(hint));
+    }
+
+    std::string text(int index) const {
+        std::size_t size = 0;
+        const char* bytes = lua_tolstring(L, index, &size);
+        return {bytes, size};
+    }
+    std::string plainText(const std::string& what) const {
+        auto out = text(-1);
+        if (out.size() > kMaxText || !printable(out))
+            refuse(what + " is not a short line of plain text",
+                   "use at most 200 printable ASCII characters");
+        return out;
+    }
+    // In byte order, so that the first fault does not depend on Lua's.
+    std::vector<std::string> keys(int table) const {
+        chargeTable(L, table);
+        table = lua_absindex(L, table);
+        std::vector<std::string> out;
+        for (lua_pushnil(L); lua_next(L, table);) {
+            lua_pop(L, 1);
+            if (lua_type(L, -1) != LUA_TSTRING)
+                refuse("module()'s ports are named by strings",
+                       "name each input after a process() parameter: inputs = {x = 'audio'}");
+            if (out.size() == kMaxKeys)
+                refuse("module()'s table lists more than 16 names",
+                       "list each process() parameter once");
+            out.push_back(text(-1));
+        }
+        std::sort(out.begin(), out.end());
+        return out;
+    }
+
+    int component() const {
+        const int index = componentFunction(L, 2);
+        if (index >= 0) return index;
+        if (luaL_testudata(L, 2, kSignal))
+            refuse("module() exports a component, not a signal",
+                   "pass the function component [[...]] returned (clay), not a signal "
+                   "made by calling it (clay(x, heat))");
+        if (lua_isfunction(L, 2))
+            refuse("module() exports a component, not a Lua function or built-in signal",
+                   "only a component can become a module: pass the function "
+                   "component [[...]] returned, or move the code into the component");
+        refuse("module() exports a component made with component [[...]]",
+               "local clay = component [[struct Clay : Processor { ... };]], then "
+               "module('Clay', clay, {...})");
+    }
+
+    // Each process() parameter once, in process() order.
+    std::vector<RackModulePort> inputs(const Component& c) const {
+        std::string names;
+        for (const auto& input : c.inputs) names += (names.empty() ? "" : ", ") + input;
+        std::vector<RackModulePort> ports(c.inputs.size());
+        if (const int type = lua_getfield(L, 3, "inputs"); type == LUA_TTABLE) {
+            for (const auto& input : keys(-1)) {
+                const auto at = std::find(c.inputs.begin(), c.inputs.end(), input);
+                if (at == c.inputs.end())
+                    refuse(c.name + " has no input '" + shown(input) + "'",
+                           "inputs are named after its process() parameters: " + names);
+                lua_getfield(L, -1, input.c_str());
+                auto& p = ports[static_cast<std::size_t>(at - c.inputs.begin())];
+                p = port("input " + input, true);
+                p.input = input;
+                lua_pop(L, 1);
+            }
+        } else if (type != LUA_TNIL) {
+            refuse("inputs is a table of process() parameters and their kinds",
+                   "inputs = {x = 'audio', heat = 'cv'}");
+        }
+        lua_pop(L, 1);
+        for (std::size_t k = 0; k < ports.size(); ++k) {
+            if (ports[k].input.empty())
+                refuse("inputs does not give a kind for " + c.inputs[k],
+                       "name every process() parameter of " + c.name + ": " + names);
+            ports[k].key = keyOf(ports[k].input);
+            if (!validKey(ports[k].key))
+                refuse("input " + ports[k].input + " makes no port key",
+                       "port keys are lower case letters, digits and '_' from a letter: "
+                       "rename the process() parameter, e.g. without a leading '_'");
+            for (std::size_t j = 0; j < k; ++j)
+                if (ports[j].key == ports[k].key)
+                    refuse("inputs " + ports[j].input + " and " + ports[k].input +
+                               " make the same port key " + ports[k].key,
+                           "rename one process() parameter");
+        }
+        return ports;
+    }
+
+    // A kind ('cv') or a table {kind = 'cv', normal = 0.5, help = '...'} at
+    // the top of the stack. An output has no normal.
+    RackModulePort port(const std::string& what, bool input) const {
+        const auto needsKind = [&] {
+            refuse(what + " needs a kind",
+                   "give one of " + kindList() +
+                       (input ? ", or {kind = 'cv', normal = 0, help = '...'}" : ""));
+        };
+        RackModulePort out;
+        std::string kind;
+        if (lua_type(L, -1) == LUA_TSTRING) {
+            kind = text(-1);
+        } else {
+            if (!lua_istable(L, -1)) needsKind();
+            for (const auto& field : keys(-1))
+                if (field != "kind" && field != "help" && (!input || field != "normal"))
+                    refuse(what + " does not take '" + shown(field) + "'",
+                           input ? "an input takes kind, normal and help"
+                                 : "the output takes kind and help");
+            if (lua_getfield(L, -1, "kind") != LUA_TSTRING) needsKind();
+            kind = text(-1);
+            lua_pop(L, 1);
+            if (const int type = lua_getfield(L, -1, "normal"); type != LUA_TNIL) {
+                out.normal = lua_tonumber(L, -1);
+                if (type != LUA_TNUMBER || !std::isfinite(out.normal))
+                    refuse(what + "'s normal is not a finite number",
+                           "normal is what the port reads with no cable, e.g. normal = 0.5");
+            }
+            lua_pop(L, 1);
+            if (lua_getfield(L, -1, "help") == LUA_TSTRING) out.help = plainText(what + "'s help");
+            lua_pop(L, 1);
+        }
+        const auto known = portKindNamed(kind);
+        if (!known) refuse(what + " has no kind '" + shown(kind) + "'", "use one of " + kindList());
+        out.kind = *known;
+        return out;
+    }
+
+    // The library form of a display name, unlike every other export's.
+    std::string slug(const std::string& name) const {
+        auto out = slugOf(name);
+        for (const auto& [other, unused] : b_.plan.exports) {
+            if (other.slug != out) continue;
+            refuse(other.name == name ? "module '" + name + "' is already exported (line " +
+                                            std::to_string(other.line) + ")"
+                                      : "modules '" + other.name + "' and '" + name +
+                                            "' would share the library name " + out,
+                   "export each module once, outside loops, under its own name");
+        }
+        if (b_.plan.exports.size() >= kMaxModuleExports)
+            refuse("use at most " + std::to_string(kMaxModuleExports) + " module exports",
+                   "export the components you mean to install; one program can declare 16");
+        return out;
+    }
+
+    static std::string outputKey(const std::vector<RackModulePort>& inputs) {
+        for (const char* key : {"out", "output", "out_1", "out_2", "out_3"})
+            if (std::none_of(inputs.begin(), inputs.end(),
+                             [&](const RackModulePort& p) { return p.key == key; }))
+                return key;
+        return "out_4";
+    }
+};
 
 int declare(lua_State* L) {
-    Declaration d;
-    read(L, d);
-    if (!admit(builder(L), d)) {
-        lua_pushliteral(L, "music source error");
-        return lua_error(L);
-    }
+    auto record = Declaration(L).read();
+    builder(L).plan.exports.push_back(std::move(record));
     return 0;
 }
 
