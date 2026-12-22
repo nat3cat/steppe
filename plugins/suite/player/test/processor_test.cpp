@@ -1395,6 +1395,32 @@ struct L : Effect {
     CHECK(engine.latency() == 32);
 }
 
+TEST(a_prepare_that_sets_no_latency_or_tail_returns_to_infos) {
+    const auto d = compileText(R"(#include <supple/script.h>
+struct L : Effect {
+    static constexpr Info info = {.name = "L", .id = "com.example.ahead", .latency = 3, .tail = 5};
+    Param ahead = toggle("Lookahead", true).restarts();
+    void prepare() {
+        if (ahead.on()) {
+            setLatency(64);
+            setTail(100);
+        }
+    }
+    void process(Block& io) {}
+};
+)");
+    if (!d) return;
+    Engine engine(d);
+    engine.activate(48000.0, 64, 2, 2);
+    CHECK(engine.latency() == 64);
+    CHECK(engine.tail() == 100);
+    setPlain(engine, d->params().at(0).id, 0.0);
+    engine.deactivate();
+    engine.activate(48000.0, 64, 2, 2);
+    CHECK(engine.latency() == 3);
+    CHECK(engine.tail() == 5);
+}
+
 TEST(embedded_payloads_are_bounded_and_validate_the_schema) {
     const auto folder = std::filesystem::temp_directory_path() /
                         ("supple-player-payload-" + std::to_string(processId()));

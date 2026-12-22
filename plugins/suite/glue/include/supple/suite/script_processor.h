@@ -244,6 +244,8 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
         instance_.maxBlockSize = setup.maxBlockSize;
         instance_.channels = setup.channels;
         instance_.offline = setup.offline;
+        // Info's again, unless this prepare() says otherwise.
+        instance_.latency = -1;
         instance_.tail = D::Instance::kInfoTail;
         offlineNow_.store(setup.offline, std::memory_order_relaxed);
         // A replacement offered before this prepare is prepared again for it.
