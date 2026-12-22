@@ -361,6 +361,7 @@ Status syncParentDirectories(const fs::path& file) {
     }
 #endif
     if (ec) return syncError(file, true, ec.message());
+    const auto own = directory;
     for (; !directory.empty();) {
         if (!durabilityAllowed(directory, true))
             return syncError(directory, true, "injected sync failure");
@@ -372,6 +373,9 @@ Status syncParentDirectories(const fs::path& file) {
             return syncError(directory, true, ec ? ec.message() : "not a directory");
 #else
         const int fd = ::open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        // An ancestor the user may not read (a /home of mode 0711) is somebody
+        // else's to sync: the file's own folder was, before it.
+        if (fd < 0 && errno == EACCES && directory != own) return okStatus();
         if (fd < 0) return syncError(directory, true, std::strerror(errno));
         const bool synced = syncDescriptor(fd);
         const int error = errno;

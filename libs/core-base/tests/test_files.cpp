@@ -111,6 +111,28 @@ TEST_CASE("files: parent checkpoints resolve symlinks before dot segments") {
     CHECK(directories.front() == fs::canonical(root / "real"));
 }
 
+#if !defined(_WIN32)
+TEST_CASE("files: a save below a folder that may not be read succeeds") {
+    const auto root = fs::temp_directory_path() /
+                      ("supple-unreadable-parent-" + std::to_string(std::random_device{}()));
+    const auto above = root / "above", folder = above / "folder";
+    fs::create_directories(folder);
+    struct Cleanup {
+        fs::path root, above;
+        ~Cleanup() {
+            std::error_code ec;
+            fs::permissions(above, fs::perms::owner_all, ec);
+            fs::remove_all(root, ec);
+        }
+    } cleanup{root, above};
+    constexpr auto kEnterOnly = fs::perms::owner_exec | fs::perms::owner_write;
+    fs::permissions(above, kEnterOnly);
+    const auto saved = writeFileAtomic(folder / "project.json", "{}");
+    CHECK_MESSAGE(saved, (saved ? "" : saved.error().toString()));
+    CHECK(readTextFile(folder / "project.json").value() == "{}");
+}
+#endif
+
 TEST_CASE("base64: RFC 4648 test vectors round-trip") {
     const std::pair<const char*, const char*> vectors[] = {
         {"", ""},

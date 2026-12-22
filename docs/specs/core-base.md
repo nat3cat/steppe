@@ -39,6 +39,7 @@ thread, which signals the native event the main loop waits on: an eventfd, a pip
 `writeFileNew` does the same and never replaces anything. `publishFile` and `moveFileNew` are those last steps for
 a file something else wrote.
 
+- The folders above a new file are synced too, up to the first that the user may not read.
 - An error `file.write` means that nothing changed. **`file.sync_published` means that the new file may be there**, so
   the caller must keep everything it refers to.
 - macOS syncs with `F_FULLFSYNC`. Windows can flush files but not directories without administrator rights, so a
