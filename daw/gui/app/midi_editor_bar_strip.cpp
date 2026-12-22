@@ -126,10 +126,7 @@ bool BarStrip::onPointer(const ui::PointerEvent& e) {
             if (moved_ && draft_ != from_) {
                 const model::ContextType type =
                     held == Held::Chord ? model::ContextType::Chord : model::ContextType::Key;
-                if (takeHeld_)
-                    editor_.moveTakePoint(type, from_, draft_, copy_ && held == Held::Chord);
-                else
-                    editor_.moveClipPoint(type, from_, draft_, copy_ && held == Held::Chord);
+                editor_.moveContextPoint(type, from_, draft_, copy_ && held == Held::Chord);
             }
             return true;
         }
@@ -169,7 +166,7 @@ bool BarStrip::onPointer(const ui::PointerEvent& e) {
         // The take's row, or anywhere while the take has no context of
         // its own (no row yet): the song's row is edited on the ruler.
         if (e.button == 3 && (onTakeRow || s_.rowLabel.empty())) {
-            editor_.openTakeContextMenu(gridBeat(), takeHit, e.pos);
+            editor_.openContextMenu(gridBeat(), takeHit, e.pos);
             return true;
         }
         if (onTakeRow && e.button == 1 && e.clicks == 1 && takeHit) {
@@ -184,7 +181,7 @@ bool BarStrip::onPointer(const ui::PointerEvent& e) {
             return true;
         }
         if (onTakeRow && e.button == 1 && e.clicks == 2) {
-            editor_.editTakeChord(takeHit ? *takeHit : gridBeat(), e.pos);
+            editor_.editContextChord(takeHit ? *takeHit : gridBeat(), e.pos);
             return true;
         }
     }
@@ -214,7 +211,8 @@ bool BarStrip::onPointer(const ui::PointerEvent& e) {
                           (s_.clip || e.pos.y < b.y + kHeight + kChordRowHeight);
     const bool firstChord = s_.clip && s_.chords.empty();
     if (e.button != 1 || e.clicks != 2 || !(chordRow || firstChord)) return false;
-    editor_.editChord(hit ? *hit : gridBeat(), e.pos);
+    const double beat = hit ? *hit : gridBeat();
+    s_.clip ? editor_.editContextChord(beat, e.pos) : editor_.editSongChord(beat, e.pos);
     return true;
 }
 

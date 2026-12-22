@@ -2334,7 +2334,7 @@ compiles) and, for a place no note has yet, `model::placeAt` and
   repeating context's repeats edit its one period): a drag moves a chord
   (Alt copies it), its label the chord alone ("Am", not "A minor: Am": a key
   named on its cell stays); a double-click opens the chord field on the take's chord
-  there; a right-click opens its menu (`midi.take.context.menu`): Key… or
+  there; a right-click opens its menu (`midi.context.menu`): Key… or
   Key at bar N…, Chord…, Remove key, Remove chord, From the song's key and
   chords (`gui::songContextUnder`: the song's under the item, replacing the
   take's), Clear the take's context. A take with no context has no row; a

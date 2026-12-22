@@ -5835,7 +5835,7 @@ TEST_CASE("a following take's strip: its own row takes edits, each one take.set 
     e.type = ui::PointerEvent::Type::Up;
     f.root->pointer(e);
     f.frame();
-    ui::Node* menu = f.root->find("midi.take.context.menu");
+    ui::Node* menu = f.root->find("midi.context.menu");
     REQUIRE(menu);
     std::vector<std::string> labels;
     std::function<void()> fromSong;

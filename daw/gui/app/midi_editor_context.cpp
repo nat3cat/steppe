@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A clip's and a take's own key and chords, edited from the strip over the roll (ADR-0098).
+// The open clip's or item take's own key and chords (ADR-0098), edited from
+// the strip over the roll. Beats here are the strip's: project beats over an
+// item, whose repeats of a looped context all edit its one period, and roll
+// beats over a clip, which shows its first pass.
+#include <algorithm>
+#include <cmath>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
 #include "clip_context_edit.h"
 #include "midi_editor.h"
 #include "midi_editor_internal.h"
@@ -11,393 +21,256 @@
 #include "supple/views/chord_field.h"
 #include "take_follow.h"
 
-#include <algorithm>
-#include <cmath>
-#include <optional>
-#include <string>
-#include <utility>
-#include <vector>
-
 namespace supple::gui {
 
 using namespace midi_editor_detail;
 
-void MidiEditor::editChord(double beat, ui::Point at) {
-    views::ChordFieldHost host{
-        [this]() -> const model::Session& { return app_.head(); },
-        [this](const std::string& command, json::Value args) {
-            auto r = dispatcher_.execute({command, std::move(args), kOrigin});
-            if (!r && actions_.onError) actions_.onError("Chord: " + r.error().message);
-            return static_cast<bool>(r);
-        },
-        [this](double b) { return bars_ ? static_cast<BarStrip*>(bars_)->chordX(b) : 0.0f; }};
-    if (state_.clip) {
-        // The clip's own chord at that clip beat: chord.set {at, symbol}
-        // becomes a point of the clip's context.
-        const std::string item = state_.item;
-        // The field works in roll beats; the clip's points are in clip beats.
-        const double shift = state_.contextShift;
-        host.symbolAt = [this, item, shift](double b) {
-            const auto owner = midiOwner(app_.head(), item);
-            if (!owner || !owner->clip) return std::string();
-            for (const model::ContextPoint& p : owner->clip->context)
-                if (p.type == model::ContextType::Chord && std::abs(p.beat + shift - b) < 1e-6)
-                    return p.symbol;
-            return std::string();
-        };
-        host.run = [this, item](const std::string& command, json::Value args) {
-            const auto owner = midiOwner(app_.head(), item);
-            if (command != "chord.set" || !owner || !owner->clip) return false;
-            const auto clipAt = clipBeatAt(args["at"].asDouble());
-            if (!clipAt) return false;
-            model::ContextPoint p;
-            p.type = model::ContextType::Chord;
-            p.beat = *clipAt;
-            p.symbol = args["symbol"].asString();
-            return static_cast<bool>(setClipContext(withContextPoint(owner->clip->context, p)));
-        };
+namespace {
+
+using model::ContextPoint;
+using model::ContextType;
+
+constexpr double kTick = 1.0 / 960.0;  // context points lie on this grid
+
+const std::vector<ContextPoint>& pointsOf(const MidiOwner& owner) {
+    return owner.clip ? owner.clip->context : owner.take->context;
+}
+
+// The point a gesture at context beat `beat` means: the one that starts there
+// on a clip, whose points are drawn once each; the one holding there on a
+// take, whose first point is also drawn from the item's start.
+const ContextPoint* pointAt(const MidiOwner& owner, ContextType type, double beat) {
+    const auto& points = pointsOf(owner);
+    if (!owner.clip)
+        return type == ContextType::Chord ? model::contextChordPointAt(points, beat)
+                                          : model::contextKeyPointAt(points, beat);
+    const auto at = std::ranges::find_if(points, [&](const ContextPoint& p) {
+        return p.type == type && std::abs(p.beat - beat) < kTick / 2;
+    });
+    return at == points.end() ? nullptr : &*at;
+}
+
+}  // namespace
+
+std::optional<MidiOwner> MidiEditor::contextOwner() const {
+    auto owner = midiOwner(app_.head(), state_.item);
+    if (!owner || !owner->take) return std::nullopt;
+    if (!owner->clip && !model::takeIsMidi(*owner->take)) return std::nullopt;
+    return owner;
+}
+
+std::optional<double> MidiEditor::contextBeatAt(double stripBeat) const {
+    const auto owner = contextOwner();
+    if (!owner) return std::nullopt;
+    if (state_.audio) return 0.0;  // an audio clip holds one point, a key at its start
+    if (owner->clip) {
+        const ClipContextAxis axis = clipContextAxis(*owner->clip);
+        const double beat = stripBeat - axis.from;
+        if (!axis.looping || (beat >= -1e-9 && beat < axis.shownEnd() - 1e-9))
+            return std::max(0.0, beat);
+        return std::nullopt;
     }
+    const auto place = model::placeAt(app_.head(), owner->id, stripBeat);
+    if (!place) return std::nullopt;
+    const double beat = std::max(0.0, std::round(place->contextBeat / kTick) * kTick);
+    const auto& period = owner->take->contextPeriod;
+    return period && beat >= *period - 1e-9 ? 0.0 : beat;
+}
+
+std::optional<double> MidiEditor::contextLandingAt(double stripBeat) {
+    const auto beat = contextBeatAt(stripBeat);
+    if (!beat && state_.clip)
+        refuse(
+            "Context: a looped clip's key and chords go inside its loop, "
+            "the part of the roll they are shown over");
+    return beat;
+}
+
+Status MidiEditor::setContext(const std::vector<ContextPoint>& points) {
+    const model::Session& head = app_.head();
+    const auto owner = contextOwner();
+    if (!owner) return Error("gui.midi", "no clip or item take is open", "/item");
+    auto args = json::Value::object();
+    if (!owner->clip) {
+        args["take"] = owner->takeId->str();
+        args["context"] = takeLeadSheet(head, *owner->item, *owner->take, points);
+        return command("take.set", std::move(args), {}, "Context");
+    }
+    // An audio clip's length is in seconds: its text is bar 1 only.
+    args["clip"] = state_.item;
+    args["context"] =
+        clipLeadSheet(points, *head.timeMap, state_.audio ? 0.0 : owner->clip->length);
+    return command("clip.set", std::move(args), {}, "Context");
+}
+
+Status MidiEditor::setContextPoint(const ContextPoint& point, bool remove) {
+    const auto owner = contextOwner();
+    return setContext(owner ? withContextPoint(pointsOf(*owner), point, remove)
+                            : std::vector<ContextPoint>{});
+}
+
+void MidiEditor::moveContextPoint(ContextType type, double from, double to, bool copy) {
+    const auto owner = contextOwner();
+    const auto start = contextBeatAt(from);
+    const ContextPoint* held = owner && start ? pointAt(*owner, type, *start) : nullptr;
+    if (!held) return;
+    const auto landing = contextLandingAt(std::max(state_.itemPosition, to));
+    if (!landing) return;
+    ContextPoint moved = *held;
+    moved.beat = *landing;
+    auto points =
+        copy ? pointsOf(*owner) : withContextPoint(pointsOf(*owner), *held, /*remove=*/true);
+    (void)setContext(withContextPoint(std::move(points), moved));
+}
+
+void MidiEditor::editSongChord(double beat, ui::Point at) {
+    views::openChordField(
+        root_,
+        {.session = [this]() -> const model::Session& { return app_.head(); },
+         .run =
+             [this](const std::string& command, json::Value args) {
+                 auto r = dispatcher_.execute({command, std::move(args), kOrigin});
+                 if (!r) refuse("Chord: " + r.error().message);
+                 return static_cast<bool>(r);
+             },
+         .xAt = [this](double b) { return static_cast<BarStrip*>(bars_)->chordX(b); }},
+        beat, at);
+}
+
+void MidiEditor::editContextChord(double beat, ui::Point at) {
+    views::ChordFieldHost host;
+    host.session = [this]() -> const model::Session& { return app_.head(); };
+    host.xAt = [this](double b) { return static_cast<BarStrip*>(bars_)->chordX(b); };
+    host.symbolAt = [this](double b) {
+        const auto owner = contextOwner();
+        const auto place = contextBeatAt(b);
+        const ContextPoint* chord =
+            owner && place ? pointAt(*owner, ContextType::Chord, *place) : nullptr;
+        return chord ? chord->symbol : std::string();
+    };
+    // The field writes chord.set {at, symbol}: here a point of the context.
+    host.run = [this, item = state_.item](const std::string& command, json::Value args) {
+        const auto owner = contextOwner();
+        if (command != "chord.set" || !owner || state_.item != item) return false;
+        const auto place = contextLandingAt(args["at"].asDouble());
+        if (!place) return false;
+        ContextPoint chord;
+        chord.type = ContextType::Chord;
+        chord.beat = *place;
+        chord.symbol = args["symbol"].asString();
+        if (const ContextPoint* held = pointAt(*owner, ContextType::Chord, *place);
+            held && std::abs(held->beat - *place) < kTick)
+            chord.beat = held->beat;  // the one the field was opened on
+        return static_cast<bool>(setContextPoint(chord));
+    };
     views::openChordField(root_, std::move(host), beat, at);
 }
 
-void MidiEditor::editClipKey(double beat, ui::Point at) {
-    const auto owner = midiOwner(app_.head(), state_.item);
-    if (!owner || !owner->clip) return;
-    // It starts from the clip's key there, else the project's at its start,
-    // else C major.
-    std::string text = "C major";
-    if (const model::ContextPoint* p = model::keyPointAt(*owner->clip, beat))
-        text = model::keyWords(*p);
-    else if (const auto id = model::keyPointAt(app_.head(), 0.0))
-        if (const model::ContextPoint* project = app_.head().context.find(*id))
-            text = model::keyWords(*project);
-    auto submit = [this, item = state_.item, beat](const std::string& typed) {
-        const auto parts = views::splitKeyText(typed);
-        if (!parts) {
-            if (actions_.onError)
-                actions_.onError("Key: '" + typed +
-                                 "' is not a key: a tonic and a scale, "
-                                 "Eb major or F# dorian");
-            return false;
-        }
-        const auto clip = midiOwner(app_.head(), item);
-        if (!clip || !clip->clip) return false;
-        model::ContextPoint p;
-        p.type = model::ContextType::Key;
-        p.beat = beat;
-        p.tonic = parts->first;
-        p.scale = parts->second;
-        return static_cast<bool>(setClipContext(withContextPoint(clip->clip->context, p)));
-    };
-    ui::openTextPrompt(root_, {.id = "midi-key-field",
-                               .text = std::move(text),
-                               .anchor = {at.x, at.y, 1, 1},
-                               .submit = std::move(submit)});
+void MidiEditor::editContextKey(double beat, ui::Point at) {
+    const model::Session& head = app_.head();
+    const auto owner = contextOwner();
+    const auto place = contextBeatAt(beat);
+    if (!owner || !place) return;
+    // It starts from the key holding there, else the song's (at its start for
+    // a clip, which has no place), else C major.
+    const ContextPoint* key = owner->clip ? model::keyPointAt(*owner->clip, *place)
+                                          : model::contextKeyPointAt(owner->take->context, *place);
+    if (!key)
+        if (const auto song = model::keyPointAt(head, owner->clip ? 0.0 : beat))
+            key = head.context.find(*song);
+    ui::openTextPrompt(
+        root_, {.id = "midi-key-field",
+                .text = key ? model::keyWords(*key) : "C major",
+                .anchor = {at.x, at.y, 1, 1},
+                .submit = [this, item = state_.item, place = *place](const std::string& typed) {
+                    const auto parts = views::splitKeyText(typed);
+                    if (!parts) {
+                        refuse("Key: '" + typed +
+                               "' is not a key: a tonic and a scale, Eb major or F# dorian");
+                        return false;
+                    }
+                    if (state_.item != item) return false;
+                    ContextPoint point;
+                    point.type = ContextType::Key;
+                    point.beat = place;
+                    point.tonic = parts->first;
+                    point.scale = parts->second;
+                    return static_cast<bool>(setContextPoint(point));
+                }});
 }
 
-void MidiEditor::openContextMenu(double rollBeat, std::optional<double> rollChord, ui::Point at) {
-    const auto owner = midiOwner(app_.head(), state_.item);
-    if (!owner || !owner->clip) return;
-    const model::Clip& clip = *owner->clip;
-    const time::TimeMap& tm = *app_.head().timeMap;
-    // The menu's beats are the clip's; the strip's are the roll's.
-    const double beat = rollBeat - state_.contextShift;
-    const std::optional<double> chord =
-        rollChord ? std::optional<double>(*rollChord - state_.contextShift) : std::nullopt;
-    // A key goes at the start of the bar under the pointer, inside the part
-    // of the clip the strip shows.
-    double barStart = tm.beatOfBar(tm.barBeat(std::max(0.0, beat)).bar);
-    if (barStart >= clipContextAxis(clip).shownEnd()) barStart = 0;
+// Remove key, where one starts at strip beat `beat`.
+void MidiEditor::addRemoveKeyRow(std::vector<ui::MenuItem>& items, double beat) {
+    const auto owner = contextOwner();
+    const auto place = contextBeatAt(beat);
+    const ContextPoint* key = owner && place ? pointAt(*owner, ContextType::Key, *place) : nullptr;
+    if (key && std::abs(key->beat - *place) < kTick)
+        items.push_back({.label = "Remove key " + model::keyWords(*key),
+                         .run = [this, gone = *key] { (void)setContextPoint(gone, true); }});
+}
+
+// The project's key and chords from the playhead, for a clip's length.
+void MidiEditor::addFromProjectRow(std::vector<ui::MenuItem>& items) {
+    const auto transport = app_.transport().state();
+    const double from = std::max(0.0, transport ? transport->beat : 0.0);
+    const int bar = app_.head().timeMap->barBeat(from).bar;
+    items.push_back(
+        {.label = "Take from the project at bar " + std::to_string(bar), .run = [this, from] {
+             (void)command(
+                 "clip.set",
+                 json::Value::object(
+                     {{"clip", state_.item}, {"context_at", json::Value::object({{"at", from}})}}),
+                 {}, "Context");
+         }});
+}
+
+void MidiEditor::openContextMenu(double beat, std::optional<double> chord, ui::Point at) {
+    const auto owner = contextOwner();
+    if (!owner) return;
+    const time::TimeMap& map = *app_.head().timeMap;
+    // A key goes at the start of the bar under the pointer, or at the start
+    // of the item or clip when that bar began before it (or, on a looped
+    // clip, lies past the pass shown).
+    const double start = owner->clip ? state_.contextShift : state_.itemPosition;
+    const double origin = owner->clip ? start : 0.0;  // where bar 1 is
+    double bar = origin + map.beatOfBar(map.barBeat(std::max(0.0, beat - origin)).bar);
+    if (bar < start || (owner->clip && bar >= state_.contextEnd)) bar = start;
+    const std::string key =
+        bar <= start + 1e-9 ? "Key…"
+                            : "Key at bar " + std::to_string(map.barBeat(bar - origin).bar) + "…";
     std::vector<ui::MenuItem> items;
-    auto add = [&](std::string label, bool enabled, std::function<void()> run) {
-        ui::MenuItem m;
-        m.label = std::move(label);
-        m.enabled = enabled;
-        m.run = std::move(run);
-        items.push_back(std::move(m));
-    };
-    const int bar = tm.barBeat(barStart).bar;
-    add(barStart == 0 ? "Key\u2026" : "Key at bar " + std::to_string(bar) + "\u2026", true,
-        [this, barStart, at] { editClipKey(barStart, at); });
-    add("Chord\u2026", true, [this, rollBeat, at] { editChord(rollBeat, at); });
-    const model::ContextPoint* key = nullptr;
-    for (const model::ContextPoint& p : clip.context)
-        if (p.type == model::ContextType::Key && std::abs(p.beat - barStart) < 1e-6) key = &p;
-    if (key) {
-        const model::ContextPoint gone = *key;
-        add("Remove key " + model::keyWords(gone), true, [this, gone] {
-            if (const auto o = midiOwner(app_.head(), state_.item); o && o->clip)
-                (void)setClipContext(withContextPoint(o->clip->context, gone, true));
-        });
-    }
-    if (chord) {
-        model::ContextPoint gone;
-        gone.type = model::ContextType::Chord;
-        gone.beat = *chord;
-        for (const model::ContextPoint& p : clip.context)
-            if (p.type == model::ContextType::Chord && std::abs(p.beat - *chord) < 1e-6)
-                gone.symbol = p.symbol;
-        add("Remove chord" + (gone.symbol.empty() ? std::string() : " " + gone.symbol), true,
-            [this, gone] {
-                if (const auto o = midiOwner(app_.head(), state_.item); o && o->clip)
-                    (void)setClipContext(withContextPoint(o->clip->context, gone, true));
-            });
-    }
+    items.push_back({.label = key, .run = [this, bar, at] { editContextKey(bar, at); }});
+    items.push_back({.label = "Chord…", .run = [this, at, place = chord.value_or(beat)] {
+                         editContextChord(place, at);
+                     }});
+    addRemoveKeyRow(items, bar);
+    const auto place = chord ? contextBeatAt(*chord) : std::nullopt;
+    if (const ContextPoint* gone = place ? pointAt(*owner, ContextType::Chord, *place) : nullptr)
+        items.push_back(
+            {.label = "Remove chord" + (gone->symbol.empty() ? std::string() : " " + gone->symbol),
+             .run = [this, gone = *gone] { (void)setContextPoint(gone, true); }});
     items.push_back(ui::MenuItem::divider());
-    // The project's key and chords from the playhead, for the clip's length.
-    const auto t = app_.transport().state();
-    const double from = t ? t->beat : 0.0;
-    add("Take from the project at bar " + std::to_string(tm.barBeat(from).bar), true, [this, from] {
-        json::Value args = json::Value::object(), place = json::Value::object();
-        args["clip"] = state_.item;
-        place["at"] = std::max(0.0, from);
-        args["context_at"] = std::move(place);
-        (void)command("clip.set", std::move(args), {}, "Context");
-    });
-    add("Clear context", !clip.context.empty(), [this] { (void)setClipContext({}); });
+    if (owner->clip)
+        addFromProjectRow(items);
+    else  // what a part written on the timeline was written against
+        items.push_back({.label = "From the song's key and chords", .run = [this, id = owner->id] {
+                             (void)setContext(songContextUnder(app_.head(), id));
+                         }});
+    items.push_back({.label = owner->clip ? "Clear context" : "Clear the take's context",
+                     .run = [this] { (void)setContext({}); },
+                     .enabled = !pointsOf(*owner).empty()});
     root_.openMenu("midi.context.menu", std::move(items), ui::Rect{at.x, at.y, 0, 0});
 }
 
 void MidiEditor::openAudioKeyMenu() {
-    const auto owner = midiOwner(app_.head(), state_.item);
-    if (!owner || !owner->clip || !keyButton_) return;
-    // An audio clip holds at most one point, a key at 0 (ADR-0098): set it,
-    // remove it, or take the project's at the playhead.
+    if (!contextOwner() || !keyButton_) return;
     const ui::Rect b = keyButton_->bounds();
     const ui::Point at{b.x, b.bottom()};
     std::vector<ui::MenuItem> items;
-    auto add = [&](std::string label, std::function<void()> run) {
-        ui::MenuItem m;
-        m.label = std::move(label);
-        m.run = std::move(run);
-        items.push_back(std::move(m));
-    };
-    add("Key\u2026", [this, at] { editClipKey(0.0, at); });
-    if (const model::ContextPoint* key = model::keyPointAt(*owner->clip, 0.0)) {
-        const model::ContextPoint gone = *key;
-        add("Remove key " + model::keyWords(gone), [this, gone] {
-            if (const auto o = midiOwner(app_.head(), state_.item); o && o->clip)
-                (void)setClipContext(withContextPoint(o->clip->context, gone, true));
-        });
-    }
-    const auto t = app_.transport().state();
-    const double from = t ? t->beat : 0.0;
-    const time::TimeMap& tm = *app_.head().timeMap;
-    add("Take from the project at bar " + std::to_string(tm.barBeat(std::max(0.0, from)).bar),
-        [this, from] {
-            json::Value args = json::Value::object(), place = json::Value::object();
-            args["clip"] = state_.item;
-            place["at"] = std::max(0.0, from);
-            args["context_at"] = std::move(place);
-            (void)command("clip.set", std::move(args), {}, "Context");
-        });
+    items.push_back({.label = "Key…", .run = [this, at] { editContextKey(0, at); }});
+    addRemoveKeyRow(items, 0);
+    addFromProjectRow(items);
     root_.openMenu("midi.key.menu", std::move(items), ui::Rect{at.x, at.y, 0, 0});
-}
-
-std::optional<double> MidiEditor::clipBeatAt(double rollBeat) {
-    const auto owner = midiOwner(app_.head(), state_.item);
-    if (!owner || !owner->clip) return std::nullopt;
-    const ClipContextAxis axis = clipContextAxis(*owner->clip);
-    const double beat = rollBeat - axis.from;
-    if (axis.looping && (beat < -1e-9 || beat >= axis.shownEnd() - 1e-9)) {
-        if (actions_.onError)
-            actions_.onError(
-                "Context: a looped clip's key and chords go inside its loop, "
-                "the part of the roll they are shown over");
-        return std::nullopt;
-    }
-    return std::max(0.0, beat);
-}
-
-void MidiEditor::moveClipPoint(model::ContextType type, double rollFrom, double rollTo, bool copy) {
-    const auto owner = midiOwner(app_.head(), state_.item);
-    if (!owner || !owner->clip) return;
-    const double from = rollFrom - state_.contextShift;
-    const auto landing = clipBeatAt(rollTo);
-    if (!landing) return;
-    const double to = *landing;
-    std::optional<model::ContextPoint> held;
-    for (const model::ContextPoint& p : owner->clip->context)
-        if (p.type == type && std::abs(p.beat - from) < 1e-6) held = p;
-    if (!held) return;
-    std::vector<model::ContextPoint> points =
-        copy ? owner->clip->context : withContextPoint(owner->clip->context, *held, true);
-    model::ContextPoint moved = *held;
-    moved.beat = to;
-    (void)setClipContext(withContextPoint(std::move(points), moved));
-}
-
-Status MidiEditor::setClipContext(const std::vector<model::ContextPoint>& points) {
-    const auto owner = midiOwner(app_.head(), state_.item);
-    if (!owner || !owner->clip) return Error("gui.midi", "no clip is open", "/clip");
-    auto args = json::Value::object({{"clip", state_.item}});
-    // An audio clip's length is in seconds: its text is bar 1 only, a key
-    // and holds (ADR-0098).
-    args["context"] =
-        clipLeadSheet(points, *app_.head().timeMap, state_.audio ? 0.0 : owner->clip->length);
-    return command("clip.set", std::move(args), {}, "Context");
-}
-
-std::optional<double> MidiEditor::takeBeatAt(double projectBeat) const {
-    const auto owner = midiOwner(app_.head(), state_.item);
-    const auto id = owner && owner->item ? model::Id::parse(state_.item) : std::nullopt;
-    if (!id || !owner->take) return std::nullopt;
-    const auto place = model::placeAt(app_.head(), *id, projectBeat);
-    if (!place) return std::nullopt;
-    double beat = std::max(0.0, std::round(place->contextBeat * 960.0) / 960.0);
-    if (owner->take->contextPeriod && beat >= *owner->take->contextPeriod - 1e-9) beat = 0;
-    return beat;
-}
-
-Status MidiEditor::setTakeContext(const std::vector<model::ContextPoint>& points) {
-    const model::Session& head = app_.head();
-    const auto owner = midiOwner(head, state_.item);
-    if (!owner || !owner->item || !owner->take || !owner->item->activeTake)
-        return Error("gui.midi", "no item take is open", "/take");
-    auto args =
-        json::Value::object({{"take", owner->item->activeTake->str()},
-                             {"context", takeLeadSheet(head, *owner->item, *owner->take, points)}});
-    return command("take.set", std::move(args), {}, "Context");
-}
-
-void MidiEditor::editTakeChord(double projectBeat, ui::Point at) {
-    views::ChordFieldHost host{
-        [this]() -> const model::Session& { return app_.head(); },
-        [](const std::string&, json::Value) { return false; },
-        [this](double b) { return bars_ ? static_cast<BarStrip*>(bars_)->chordX(b) : 0.0f; }};
-    // The take's chord holding at that place: the field starts from it.
-    host.symbolAt = [this](double b) {
-        const auto owner = midiOwner(app_.head(), state_.item);
-        const auto beat = takeBeatAt(b);
-        if (!owner || !owner->take || !beat) return std::string();
-        const model::ContextPoint* p = model::contextChordPointAt(owner->take->context, *beat);
-        return p ? p->symbol : std::string();
-    };
-    host.run = [this](const std::string& command, json::Value args) {
-        const auto owner = midiOwner(app_.head(), state_.item);
-        if (command != "chord.set" || !owner || !owner->take) return false;
-        const auto beat = takeBeatAt(args["at"].asDouble());
-        if (!beat) return false;
-        // The chord the field was opened on is replaced where it stands.
-        model::ContextPoint p;
-        p.type = model::ContextType::Chord;
-        p.beat = *beat;
-        if (const model::ContextPoint* held =
-                model::contextChordPointAt(owner->take->context, *beat);
-            held && std::abs(held->beat - *beat) < 1.0 / 960.0)
-            p.beat = held->beat;
-        p.symbol = args["symbol"].asString();
-        return static_cast<bool>(setTakeContext(withContextPoint(owner->take->context, p)));
-    };
-    views::openChordField(root_, std::move(host), projectBeat, at);
-}
-
-void MidiEditor::editTakeKey(double projectBeat, ui::Point at) {
-    const model::Session& head = app_.head();
-    const auto owner = midiOwner(head, state_.item);
-    const auto beat = takeBeatAt(projectBeat);
-    if (!owner || !owner->take || !beat) return;
-    // It starts from the take's key there, else the song's, else C major.
-    std::string text = "C major";
-    if (const model::ContextPoint* p = model::contextKeyPointAt(owner->take->context, *beat))
-        text = model::keyWords(*p);
-    else if (const auto id = model::keyPointAt(head, projectBeat))
-        if (const model::ContextPoint* song = head.context.find(*id)) text = model::keyWords(*song);
-    auto submit = [this, contextBeat = *beat](const std::string& typed) {
-        const auto parts = views::splitKeyText(typed);
-        if (!parts) {
-            if (actions_.onError)
-                actions_.onError("Key: '" + typed +
-                                 "' is not a key: a tonic and a scale, "
-                                 "Eb major or F# dorian");
-            return false;
-        }
-        const auto o = midiOwner(app_.head(), state_.item);
-        if (!o || !o->take) return false;
-        model::ContextPoint p;
-        p.type = model::ContextType::Key;
-        p.beat = contextBeat;
-        p.tonic = parts->first;
-        p.scale = parts->second;
-        return static_cast<bool>(setTakeContext(withContextPoint(o->take->context, p)));
-    };
-    ui::openTextPrompt(root_, {.id = "midi-key-field",
-                               .text = std::move(text),
-                               .anchor = {at.x, at.y, 1, 1},
-                               .submit = std::move(submit)});
-}
-
-void MidiEditor::openTakeContextMenu(double projectBeat, std::optional<double> chord,
-                                     ui::Point at) {
-    const model::Session& head = app_.head();
-    const auto owner = midiOwner(head, state_.item);
-    if (!owner || !owner->item || !owner->take || !model::takeIsMidi(*owner->take)) return;
-    const model::Take& take = *owner->take;
-    const time::TimeMap& tm = *head.timeMap;
-    // A key goes at the start of the bar under the pointer, or at the item's
-    // start when that bar began before it.
-    const double barStart =
-        std::max(state_.itemPosition, tm.beatOfBar(tm.barBeat(std::max(0.0, projectBeat)).bar));
-    std::vector<ui::MenuItem> items;
-    auto add = [&](std::string label, bool enabled, std::function<void()> run) {
-        ui::MenuItem m;
-        m.label = std::move(label);
-        m.enabled = enabled;
-        m.run = std::move(run);
-        items.push_back(std::move(m));
-    };
-    const bool atStart = barStart <= state_.itemPosition + 1e-9;
-    add(atStart ? "Key\u2026" : "Key at bar " + std::to_string(tm.barBeat(barStart).bar) + "\u2026",
-        true, [this, barStart, at] { editTakeKey(barStart, at); });
-    add("Chord\u2026", true,
-        [this, at, beat = chord.value_or(projectBeat)] { editTakeChord(beat, at); });
-    const auto keyBeat = takeBeatAt(barStart);
-    for (const model::ContextPoint& p : take.context)
-        if (keyBeat && p.type == model::ContextType::Key &&
-            std::abs(p.beat - *keyBeat) < 1.0 / 960.0) {
-            const model::ContextPoint gone = p;
-            add("Remove key " + model::keyWords(gone), true, [this, gone] {
-                if (const auto o = midiOwner(app_.head(), state_.item); o && o->take)
-                    (void)setTakeContext(withContextPoint(o->take->context, gone, true));
-            });
-        }
-    if (chord)
-        if (const auto beat = takeBeatAt(*chord))
-            if (const model::ContextPoint* p = model::contextChordPointAt(take.context, *beat)) {
-                const model::ContextPoint gone = *p;
-                add("Remove chord" + (gone.symbol.empty() ? std::string() : " " + gone.symbol),
-                    true, [this, gone] {
-                        if (const auto o = midiOwner(app_.head(), state_.item); o && o->take)
-                            (void)setTakeContext(withContextPoint(o->take->context, gone, true));
-                    });
-            }
-    items.push_back(ui::MenuItem::divider());
-    // The song's key and chords under the item: what a part written on the
-    // timeline was written against.
-    model::Id itemId = *model::Id::parse(state_.item);
-    add("From the song's key and chords", true,
-        [this, itemId] { (void)setTakeContext(songContextUnder(app_.head(), itemId)); });
-    add("Clear the take's context", !take.context.empty(), [this] { (void)setTakeContext({}); });
-    root_.openMenu("midi.take.context.menu", std::move(items), ui::Rect{at.x, at.y, 0, 0});
-}
-
-void MidiEditor::moveTakePoint(model::ContextType type, double fromProject, double toProject,
-                               bool copy) {
-    const auto owner = midiOwner(app_.head(), state_.item);
-    if (!owner || !owner->take) return;
-    const auto from = takeBeatAt(fromProject);
-    const auto to = takeBeatAt(std::max(state_.itemPosition, toProject));
-    if (!from || !to) return;
-    const std::vector<model::ContextPoint>& context = owner->take->context;
-    const model::ContextPoint* held = type == model::ContextType::Chord
-                                          ? model::contextChordPointAt(context, *from)
-                                          : model::contextKeyPointAt(context, *from);
-    if (!held) return;
-    std::vector<model::ContextPoint> points =
-        copy ? context : withContextPoint(context, *held, true);
-    model::ContextPoint moved = *held;
-    moved.beat = *to;
-    (void)setTakeContext(withContextPoint(std::move(points), moved));
 }
 
 }  // namespace supple::gui

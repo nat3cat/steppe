@@ -147,44 +147,17 @@ class MidiEditor {
     ui::Toggle* writtenButton() const { return writtenButton_; }
     ui::Button* passButton() const { return passButton_; }
     const std::string& keyText() const { return keyText_; }  // the key button's words
-    // The chord field (views/chord_field.h) for the chord point at the project
-    // beat `beat`, opened at the window point `at` (the strip's double-click).
-    // On a clip `beat` is a roll beat and it edits the clip's own chord at
-    // the clip beat there (ADR-0098; clipBeatAt).
-    void editChord(double beat, ui::Point at);
-    // A clip's own context (ADR-0098 X3): the key field for the key at clip
-    // beat `beat`; the strip's right-click menu at roll beat `rollBeat`
-    // (`rollChord`: the roll beat of a chord point under the pointer); the
-    // context replaced (clip.set {context}, printed as the lead sheet in clip
-    // bars).
-    void editClipKey(double beat, ui::Point at);
-    void openContextMenu(double rollBeat, std::optional<double> rollChord, ui::Point at);
-    // The clip's point of `type` at roll beat `rollFrom` moved to `rollTo`
-    // (`copy`: a second one there, the first kept), as a strip drag does.
-    void moveClipPoint(model::ContextType type, double rollFrom, double rollTo, bool copy = false);
-    // A timeline item's take's own context (ADR-0098 amended, gui.md §4.7),
-    // each edit one take.set {context} with the lead sheet in bars of the
-    // meter at the item (takeLeadSheet). Beats here are project beats on the
-    // strip; a point goes at the context beat of the place (model::placeAt),
-    // so a looped context's repeats edit its one period. The chord field for
-    // the take's chord there; its key field; the strip's right-click menu
-    // (`chord`: a take chord's project beat under the pointer); a point
-    // moved, as a strip drag does; the context replaced.
-    void editTakeChord(double projectBeat, ui::Point at);
-    void editTakeKey(double projectBeat, ui::Point at);
-    void openTakeContextMenu(double projectBeat, std::optional<double> chord, ui::Point at);
-    void moveTakePoint(model::ContextType type, double fromProject, double toProject,
-                       bool copy = false);
-    Status setTakeContext(const std::vector<model::ContextPoint>& points);
-    // The context beat of a project beat in the open item's heard take, on
-    // the 1/960 grid and inside its period; nothing without a MIDI take.
-    std::optional<double> takeBeatAt(double projectBeat) const;
-    // The clip beat of a roll beat on the clip's strip, or nothing (with the
-    // reason in the status line) when a looped clip's point would fall
-    // outside the first pass the strip shows.
-    std::optional<double> clipBeatAt(double rollBeat);
-    // An audio clip's key button: its menu (Key…, Remove key, Take from the
-    // project at the playhead).
+    // The chord field for the song's chord at a project beat, opened at a
+    // window point.
+    void editSongChord(double beat, ui::Point at);
+    // The open clip's or item take's own key and chords (ADR-0098, gui.md
+    // §4.7), at beats of the strip over the roll: the chord field; the
+    // right-click menu (`chord`: the beat of the chord point under the
+    // pointer); a point moved, or copied, as a drag does.
+    void editContextChord(double beat, ui::Point at);
+    void openContextMenu(double beat, std::optional<double> chord, ui::Point at);
+    void moveContextPoint(model::ContextType type, double from, double to, bool copy);
+    // An audio clip's key button: its menu.
     void openAudioKeyMenu();
     // A clip-time lane's menu at window point `at` (`pos`, `value`: the
     // lane's position and value there): Insert point, Select all points,
@@ -205,7 +178,6 @@ class MidiEditor {
     void repaint();       // every pane of the notes: roll, keys, bar strip and lanes
     void repaintLanes();  // the clip-time lanes, after their selection changed
     void shapeEnvSelection(model::PointShape shape);
-    Status setClipContext(const std::vector<model::ContextPoint>& points);
     void nudge(int steps);  // the selected notes, by grid steps
     // The selected notes; with the event list shown, its selected rows.
     void removeSelected();
@@ -234,6 +206,18 @@ class MidiEditor {
     void openFxParamsMenu(model::Id fx, ui::Point at);
 
   private:
+    std::optional<MidiOwner> contextOwner() const;  // when it can hold a context
+    // The context beat of a strip beat, on the 1/960 grid; none outside a
+    // looped clip's first pass. contextLandingAt says so in the status line.
+    std::optional<double> contextBeatAt(double stripBeat) const;
+    std::optional<double> contextLandingAt(double stripBeat);
+    // The context replaced, or one of its points: one clip.set or take.set,
+    // printed as a lead sheet.
+    Status setContext(const std::vector<model::ContextPoint>& points);
+    Status setContextPoint(const model::ContextPoint& point, bool remove = false);
+    void editContextKey(double beat, ui::Point at);
+    void addRemoveKeyRow(std::vector<ui::MenuItem>& items, double beat);
+    void addFromProjectRow(std::vector<ui::MenuItem>& items);
     // sync's work apart from the edge scroll. `pass`: the pass's time; none
     // when a gesture calls it (the pause after typing is not counted then).
     void follow(std::optional<std::chrono::steady_clock::time_point> pass);
