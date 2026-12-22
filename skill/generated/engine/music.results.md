@@ -95,19 +95,19 @@ Shape 1 of 2: **`music_check`** (object). Synchronous result. With job true the 
 | `midi_lanes[].id` | string | yes | Lane ID, such as ch1:cc64. |
 | `midi_lanes[].owner` | string | yes | Who wrote the lane. |
 | `midi_lanes[].events` | integer | yes | Events in the result. |
-| `midi_lanes[].code_changed` | boolean | yes | The program changed this lane. |
+| `midi_lanes[].code_changed` | boolean | yes | The score changed this lane. |
 | `midi_lanes[].player_changed` | boolean | yes | The player changed this lane. |
 | `midi_lanes[].played_events` | integer | yes | Events the player wrote. |
-| `midi_lanes[].code_events` | integer | yes | Events the program wrote. |
+| `midi_lanes[].code_events` | integer | yes | Events the score wrote. |
 | `midi_controls` | integer |  | MIDI only. Controller events. |
 | `turns` | object |  | Only when a strike turns a knob. |
 | `turns.events` | integer | yes | Strikes with knob turns. |
 | `turns.clamped` | integer | yes | Strikes with a turn clamped at a knob limit. |
 | `edits` | object |  | With edits=keep, how the player's edits carried. |
-| `edits.removed` | integer | yes | Program notes the player removed. |
+| `edits.removed` | integer | yes | Score notes the player removed. |
 | `edits.added` | integer | yes | Notes the player added. |
-| `edits.absorbed` | integer | yes | Player notes the program now writes. |
-| `edits.code_notes` | integer | yes | Notes from the program. |
+| `edits.absorbed` | integer | yes | Player notes the score now writes. |
+| `edits.code_notes` | integer | yes | Notes from the score. |
 | `edits.unchanged` | boolean | yes | Same as the previous take. |
 | `edits.period` | number | yes | Quarter beats. |
 | `edits.controls` | integer | yes | Controller events. |
@@ -196,7 +196,7 @@ Shape 1 of 2: **`music_check`** (object). Synchronous result. With job true the 
 | `active[].release_velocity` | integer |  | MIDI release velocity. |
 | `active[].by_hand` | boolean |  | A player's note kept with edits=keep. |
 | `active_count` | integer |  | With at, all sounding strikes. |
-| `source` | string |  | With include_source, the program after any patch. |
+| `source` | string |  | With include_source, the score after any patch. |
 | `report` | value |  | Values given to report(name, value). |
 | `live_node_limit` | integer | yes | Nodes a live instrument may use. |
 | `instrument_nodes` | object | yes | Nodes per named voice. |
@@ -329,19 +329,19 @@ Shape 1 of 2: **`music_preview`** (object). Synchronous result. With job true th
 | `midi_lanes[].id` | string | yes | Lane ID, such as ch1:cc64. |
 | `midi_lanes[].owner` | string | yes | Who wrote the lane. |
 | `midi_lanes[].events` | integer | yes | Events in the result. |
-| `midi_lanes[].code_changed` | boolean | yes | The program changed this lane. |
+| `midi_lanes[].code_changed` | boolean | yes | The score changed this lane. |
 | `midi_lanes[].player_changed` | boolean | yes | The player changed this lane. |
 | `midi_lanes[].played_events` | integer | yes | Events the player wrote. |
-| `midi_lanes[].code_events` | integer | yes | Events the program wrote. |
+| `midi_lanes[].code_events` | integer | yes | Events the score wrote. |
 | `midi_controls` | integer |  | MIDI only. Controller events. |
 | `turns` | object |  | Only when a strike turns a knob. |
 | `turns.events` | integer | yes | Strikes with knob turns. |
 | `turns.clamped` | integer | yes | Strikes with a turn clamped at a knob limit. |
 | `edits` | object |  | With edits=keep, how the player's edits carried. |
-| `edits.removed` | integer | yes | Program notes the player removed. |
+| `edits.removed` | integer | yes | Score notes the player removed. |
 | `edits.added` | integer | yes | Notes the player added. |
-| `edits.absorbed` | integer | yes | Player notes the program now writes. |
-| `edits.code_notes` | integer | yes | Notes from the program. |
+| `edits.absorbed` | integer | yes | Player notes the score now writes. |
+| `edits.code_notes` | integer | yes | Notes from the score. |
 | `edits.unchanged` | boolean | yes | Same as the previous take. |
 | `edits.period` | number | yes | Quarter beats. |
 | `edits.controls` | integer | yes | Controller events. |
@@ -590,19 +590,19 @@ Shape 1 of 2: **`music_trace`** (object). Synchronous result. With job true the 
 | `midi_lanes[].id` | string | yes | Lane ID, such as ch1:cc64. |
 | `midi_lanes[].owner` | string | yes | Who wrote the lane. |
 | `midi_lanes[].events` | integer | yes | Events in the result. |
-| `midi_lanes[].code_changed` | boolean | yes | The program changed this lane. |
+| `midi_lanes[].code_changed` | boolean | yes | The score changed this lane. |
 | `midi_lanes[].player_changed` | boolean | yes | The player changed this lane. |
 | `midi_lanes[].played_events` | integer | yes | Events the player wrote. |
-| `midi_lanes[].code_events` | integer | yes | Events the program wrote. |
+| `midi_lanes[].code_events` | integer | yes | Events the score wrote. |
 | `midi_controls` | integer |  | MIDI only. Controller events. |
 | `turns` | object |  | Only when a strike turns a knob. |
 | `turns.events` | integer | yes | Strikes with knob turns. |
 | `turns.clamped` | integer | yes | Strikes with a turn clamped at a knob limit. |
 | `edits` | object |  | With edits=keep, how the player's edits carried. |
-| `edits.removed` | integer | yes | Program notes the player removed. |
+| `edits.removed` | integer | yes | Score notes the player removed. |
 | `edits.added` | integer | yes | Notes the player added. |
-| `edits.absorbed` | integer | yes | Player notes the program now writes. |
-| `edits.code_notes` | integer | yes | Notes from the program. |
+| `edits.absorbed` | integer | yes | Player notes the score now writes. |
+| `edits.code_notes` | integer | yes | Notes from the score. |
 | `edits.unchanged` | boolean | yes | Same as the previous take. |
 | `edits.period` | number | yes | Quarter beats. |
 | `edits.controls` | integer | yes | Controller events. |
