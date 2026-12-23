@@ -48,6 +48,6 @@ if(SUPPLE_BUILD_TESTS)
   # The worst single block under stress (chords, steals, a pedalled
   # cluster) against one block's real-time budget; run by hand, not a test.
   add_executable(clap-worstblock tools/clap_worstblock.cpp tools/clap_tool.cpp)
-  target_link_libraries(clap-worstblock PRIVATE supple::clap-host)
+  target_link_libraries(clap-worstblock PRIVATE supple::clap-host supple::core-json)
   supple_target_defaults(clap-worstblock)
 endif()

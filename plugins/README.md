@@ -44,6 +44,20 @@ against its own catalog. These include project-rate defaults and factory sounds,
 embedded file references, and clean history after a bad sample on either input.
 Keep optional rate controls at `Off` or `Sample` in every factory patch.
 
+## Profiling
+
+Use `clap-bench` to compare mean cost across factory sounds and
+`clap-worstblock` for the most expensive audio callback. With the latter,
+use `--preset` for a named factory sound, `--patch` for a semantic merge
+patch or both to measure an edit to a sound. Each run starts in a fresh
+instance. For example, stress the shortest stretch window under a chord.
+
+```sh
+build/dev/plugins/common/clap-worstblock build/dev/plugins/clap/Moraine.clap \
+    com.suppleaudio.moraine --scenario pedal16 --rate 48000 --block 64 \
+    --patch '{"params":{"engine":"stretch","grain":12,"speed":68}}'
+```
+
 ## Shared parts
 
 A stock script takes a part with `#include "../../common/script/knee.h"`, once: at the top with the others, or

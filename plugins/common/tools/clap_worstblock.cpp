@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 // clap-worstblock <plugin.clap> <plugin-id> [--rate Hz] [--block frames]
-//                 [--runs N] [--scenario NAME|all]
+//                 [--runs N] [--scenario NAME|all] [--preset NAME] [--patch JSON]
+// Apply a factory preset and then a semantic merge patch before activation.
+// Timing begins after both the patch and any factory assets are in place.
 //
 // The worst single process() call a plugin makes under stress, against the
 // real-time budget of one block (block / rate). clap-bench reports a mean
@@ -44,6 +46,8 @@
 #include <limits>
 
 #include "clap_tool.h"
+#include "supple/json/json.h"
+#include "supple/json/write.h"
 
 using namespace supple;
 using tool::Timed;
@@ -141,7 +145,7 @@ struct Timing {
 };
 
 Timing run(const host::PluginInfo& info, const Scenario& s, double rate, std::uint32_t block,
-           int runs) {
+           int runs, const std::string& preset, const std::string& patch) {
     Timing res;
     const tool::Stimulus stimulus(at(s.seconds, rate), rate);
     for (int r = 0; r < runs; ++r) {
@@ -149,6 +153,18 @@ Timing run(const host::PluginInfo& info, const Scenario& s, double rate, std::ui
         if (!in) {
             res.error = "create failed: " + in.error().toString();
             return res;
+        }
+        if (!preset.empty()) {
+            if (auto st = (*in)->setPatch(preset, CLAP_SUPPLE_SET_REPLACE); !st.ok()) {
+                res.error = "preset failed: " + st.error().toString();
+                return res;
+            }
+        }
+        if (!patch.empty()) {
+            if (auto st = (*in)->setPatch(patch, CLAP_SUPPLE_SET_MERGE); !st.ok()) {
+                res.error = "patch failed: " + st.error().toString();
+                return res;
+            }
         }
         if (auto st = (*in)->activate(rate, 1, block); !st.ok()) {
             res.error = "activate failed: " + st.error().toString();
@@ -177,7 +193,7 @@ int main(int argc, char** argv) {
     double rate = 96000.0;
     long blockArg = 128;
     int runs = 5;
-    std::string only = "all";
+    std::string only = "all", presetName, preset, patch;
     std::vector<std::string> positional;
     bool usage = false;
     for (int i = 1; i < argc; ++i) {
@@ -191,6 +207,10 @@ int main(int argc, char** argv) {
             runs = std::atoi(argv[++i]);
         else if (a == "--scenario" && hasValue)
             only = argv[++i];
+        else if (a == "--preset" && hasValue && presetName.empty() && argv[i + 1][0])
+            presetName = argv[++i];
+        else if (a == "--patch" && hasValue && patch.empty() && argv[i + 1][0])
+            patch = argv[++i];
         else if (a.rfind("--", 0) == 0)
             usage = true;
         else
@@ -200,7 +220,7 @@ int main(int argc, char** argv) {
         blockArg > 16384 || runs < 1) {
         std::fprintf(stderr,
                      "usage: %s <plugin.clap> <plugin-id> [--rate Hz] [--block frames] "
-                     "[--runs N] [--scenario NAME|all]\n"
+                     "[--runs N] [--scenario NAME|all] [--preset NAME] [--patch JSON]\n"
                      "scenarios: chord4 retrigger4 chord6 pedal16 arp16 drag (instruments), "
                      "steady (effects)\n",
                      argv[0]);
@@ -215,6 +235,23 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "create failed: %s\n", probe.error().toString().c_str());
         return 1;
     }
+    if (!presetName.empty()) {
+        if (auto patches = (*probe)->factoryPatches(); patches && patches->isArray()) {
+            for (const auto& p : patches->asArray()) {
+                const auto* name = p.find("name");
+                if (name && name->isString() && name->asString() == presetName) {
+                    preset = json::writeCompact(p);
+                    break;
+                }
+            }
+        }
+        if (preset.empty()) {
+            std::fprintf(stderr, "no preset %s\n", presetName.c_str());
+            return 2;
+        }
+        std::printf("preset %s\n", presetName.c_str());
+    }
+    if (!patch.empty()) std::printf("patch %s\n", patch.c_str());
     const bool instrument = tool::wantsNotes(*info, **probe);
 
     std::vector<Scenario> all = instrumentScenarios(rate);
@@ -237,7 +274,7 @@ int main(int argc, char** argv) {
                 "budget", "peak dBFS", "non-finite");
     int failures = 0;
     for (const auto& s : chosen) {
-        const Timing r = run(*info, s, rate, block, runs);
+        const Timing r = run(*info, s, rate, block, runs, preset, patch);
         if (!r.ok) {
             std::printf("%-11s FAIL: %s\n", s.name.c_str(), r.error.c_str());
             ++failures;
