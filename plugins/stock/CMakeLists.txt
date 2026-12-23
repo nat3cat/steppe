@@ -322,6 +322,7 @@ stock_plugin(Drumlin "Kick Level" INSTRUMENT)
 stock_plugin(Rowan "Drive" INSTRUMENT LATENCY "Oversampling")
 stock_plugin(Larch "Volume" INSTRUMENT)
 stock_plugin(Spruce "Volume" INSTRUMENT)
+stock_plugin(Cirrus "Output")
 stock_plugin(Player "Gain")
 
 if(SUPPLE_BUILD_TESTS)
