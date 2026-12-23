@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Render factory samples from a stock instrument and effects through the sandbox's
-MCP server (the path an agent uses), as 16-bit FLAC. Usage:
+"""Render 16-bit FLACs from stock instruments and effects through the sandbox's
+MCP server, from synthetic percussion or from sequences of either. Usage:
   tools/factory-samples/render.py <recipes.json> [--out DIR] [--check]
       [--sandbox PATH] [--plugins DIR] [--plugin PATH] [--flac PATH]
 Defaults: build/dev binaries, and the folder holding recipes.json. A file that
@@ -18,7 +18,10 @@ recipes.json: {"schema": "supple.factory-samples/1.0", "rate": 48000,
 Each product comes from --plugins. A stage can load a named factory preset
 and then change individual parameters. An older book gives a single "patch"
 instead of a "chain" and plays it through --plugin (the Marram session reader).
-A sequence places and sums earlier sounds:
+For a self-contained percussion sound, give "seconds" and "percussion":
+  {"name": "wood", "percussion": ["claves", 491, 0.06, 0.9, 20], "seconds": 0.42}
+The five entries are the kind, pitch in Hz, lifetime in seconds, touch (0
+to 1) and seed. A sequence places and sums earlier sounds:
   {"name": "break", "tempo": 100, "beats": 8,
    "hits": [["kick", 0, 0.0], ["hat", 0.5, -6.0]]}   (sound, beat, dB)
 and takes, after it is made: "channels" (1 sums to mono, 2 keeps stereo),
@@ -27,6 +30,7 @@ end), "fade_in_ms" (one at the start, so a hit begins at zero) and
 "peak_db" (normalized to that peak). An "internal" sound is used by
 sequences and not written.
 """
+import percussion
 import argparse, array, filecmp, json, math, os, re, shutil, struct, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -186,7 +190,12 @@ def main():
     with session(server, "factory-samples", env=env) as mcp:
         mcp.call("session_set", {"sample_rate": rate})
         for sound in book["sounds"]:
-            raw = sequence(sound, made, rate) if "hits" in sound else render_note(mcp, sound, rate, a)
+            if "hits" in sound:
+                raw = sequence(sound, made, rate)
+            elif "percussion" in sound:
+                raw = percussion.render(sound["percussion"], sound["seconds"], rate)
+            else:
+                raw = render_note(mcp, sound, rate, a)
             made[sound["name"]] = finish(sound, raw, rate)
             if sound.get("internal"):
                 continue
