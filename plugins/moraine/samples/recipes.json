@@ -1,0 +1,100 @@
+{
+  "schema": "supple.factory-samples/1.0",
+  "rate": 48000,
+  "sounds": [
+    {
+      "name": "hammer",
+      "chain": [{"product": "Firefly", "preset": "Charged Reed"}],
+      "notation": "1: C4:w:107",
+      "peak_db": -2, "seconds": 4.5, "internal": true
+    },
+    {
+      "name": "string",
+      "chain": [
+        {"product": "Dew", "preset": "Wire • Close pluck"},
+        {"product": "Cavern", "preset": "Marble chapel"}
+      ],
+      "notation": "1: C5:w:98",
+      "peak_db": -2, "seconds": 4.5, "internal": true
+    },
+    {
+      "name": "sky",
+      "chain": [{"product": "Sundog", "preset": "Pad - Circles over snow"}],
+      "notation": "1: C4:w:85",
+      "peak_db": -2, "seconds": 4.5, "internal": true
+    },
+    {
+      "name": "firn",
+      "tempo": 60, "beats": 4.5,
+      "hits": [["hammer", 0, 0], ["string", 0.004, -4], ["sky", 0.043, -7]],
+      "fade_in_ms": 0.6, "fade_ms": 350, "peak_db": -2
+    },
+    {
+      "name": "lakebed",
+      "chain": [
+        {"product": "Canopy", "preset": "Flautando"},
+        {"product": "Cavern", "preset": "Orchestra balcony"}
+      ],
+      "notation": "1: C3:w:103", "tempo": 55,
+      "seconds": 5, "fade_ms": 220, "peak_db": -2
+    },
+    {
+      "name": "ford",
+      "chain": [{"product": "Dew", "preset": "Concert • Centre stage"}],
+      "notation": "1: C3:w:96& C4:e:81 G4:e:69 D5:e:91 G4:e:68 Eb5:s:83 G4:e:76 C5:e:89 Bb4:s:67 G4:e:84",
+      "tempo": 96, "seconds": 2.5, "fade_ms": 35, "peak_db": -2
+    },
+    {
+      "name": "night-train",
+      "chain": [
+        {"product": "Cairn", "preset": "In the Pocket"},
+        {"product": "Silt", "preset": "Drums • Fired clay"}
+      ],
+      "notation": "voice feet\n1: n36:q:115 r:e n35:e:78 r:s n36:e:109 n36:s:95 r:q | n36:q:114 r:s n36:e:92 n35:s:82 n36:e:112 r:e r:q\nvoice left\n1: r:q n38:e:115 r:s n25:s:55 r:q n38:e:108 r:s n25:s:37 | r:e. n25:s:50 n38:q:107 r:e n25:s:42 n38:s:76 n19:e:97 n45:s:81 n41:s:98\nvoice right\n1: n42:e:88 n54:e:65 n42:e:74 n54:e:65 n42:e:78 n46:e:93 n42:e:85 n54:e:56 | n42:e:82 n54:e:63 n42:e:81 n54:e:55 n42:e:80 n46:e:93 n44:e:87 r:e",
+      "tempo": 100, "seconds": 4.8, "fade_ms": 11, "peak_db": -2
+    },
+    {
+      "name": "facet",
+      "chain": [
+        {"product": "Flint", "preset": "Marimba · Rosewood"},
+        {"product": "Estuary", "preset": "Triplet Answers"}
+      ],
+      "notation": "1: E4:e:97 B4:s:88 D5:s:71 F#5:e:96 B4:e:77 r:e [E5 B5]:e:92 r:q",
+      "tempo": 120, "seconds": 2, "fade_ms": 27, "peak_db": -2
+    },
+    {
+      "name": "wind",
+      "chain": [{"product": "Zephyr", "preset": "Clarinet - Chalumeau"}],
+      "notation": "1: C4:q:67 r:*", "tempo": 60,
+      "seconds": 1.5, "fade_ms": 250, "peak_db": -2, "internal": true
+    },
+    {
+      "name": "horn",
+      "chain": [{"product": "Aurora", "preset": "Horn by the Lake"}],
+      "notation": "1: C4:q:112 r:*", "tempo": 60,
+      "seconds": 1.65, "fade_ms": 210, "peak_db": -2, "internal": true
+    },
+    {
+      "name": "stops",
+      "chain": [{"product": "Grove", "preset": "Vox • Slowly beating"}],
+      "notation": "1: C4:q:87 r:*", "tempo": 60,
+      "seconds": 1.85, "fade_ms": 270, "peak_db": -2, "internal": true
+    },
+    {
+      "name": "cinders",
+      "tempo": 60, "beats": 5.4,
+      "hits": [["string", 0, 0], ["wind", 0.64, -2], ["horn", 1.61, -3.5],
+               ["stops", 2.58, -5.2], ["sky", 2.8, -6.6], ["hammer", 4.01, -3.3]],
+      "fade_ms": 400, "peak_db": -2
+    },
+    {
+      "name": "carillon",
+      "chain": [
+        {"product": "Flint", "preset": "Tubular bells · Bronze"},
+        {"product": "Cavern", "preset": "Drowned bell"}
+      ],
+      "notation": "1: D5:w:114",
+      "seconds": 5, "fade_ms": 410, "peak_db": -2
+    }
+  ]
+}

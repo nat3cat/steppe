@@ -36,7 +36,10 @@ A build puts one `.clap` for each plug-in, with its licence and notices, in `bui
 For a new one, also add a `stock_plugin(...)` line to `plugins/stock/CMakeLists.txt` and
 `plugins/stock/response/<name>.py` with a `check(t)` that measures what the plug-in promises.
 
-Coppice's and Pollard's samples are rendered from Marram: `tools/factory-samples/render.py`.
+Moraine's sounds are original scores rendered through the stock instruments
+and effects by `tools/factory-samples/render.py`. Use `--out` to audition
+changed scores without touching a shipped sound. The session readers
+Coppice and Pollard keep their recordings of Marram.
 Instruments fitted to recordings follow [fitting](../docs/specs/fitting.md).
 
 Each public stock processor also runs the [common checks](common/tests/guarantees.cpp)

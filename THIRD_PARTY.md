@@ -75,11 +75,16 @@ clap-wrapper, Pugl and NanoVG trees above ([ADR-0011](docs/decisions/0011-stock-
 is vendored for the host; stock-plugin VST3 builds remain opt-in. Plugin fonts (Inter, IBM
 Plex, Fraunces; OFL-1.1) travel with each plugin copy with their license files.
 
-First-party content, not third-party: Coppice's factory samples
-(`plugins/legacy/coppice/samples/*.flac`, embedded in the plugin) are rendered
-from Marram by `tools/factory-samples/render.py` and dedicated to the public
-domain under CC0 1.0 (`plugins/legacy/coppice/samples/LICENSE`); so are Pollard's
-factory hits (`plugins/legacy/pollard/samples/*.flac`, `plugins/legacy/pollard/samples/LICENSE`).
+### Original factory recordings
+
+The scores in [Moraine](plugins/moraine/samples/recipes.json) are performed
+by the stock instruments and effects. The session readers Coppice and Pollard
+use recordings of Marram. All three sets of embedded FLACs are original
+works rendered with [the factory renderer](tools/factory-samples/render.py)
+and dedicated to the public domain under CC0 1.0. See the licences for
+[Moraine](plugins/moraine/samples/LICENSE),
+[Coppice](plugins/legacy/coppice/samples/LICENSE) and
+[Pollard](plugins/legacy/pollard/samples/LICENSE).
 
 ### Recordings the instruments were fitted to
 
