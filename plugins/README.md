@@ -39,6 +39,11 @@ For a new one, also add a `stock_plugin(...)` line to `plugins/stock/CMakeLists.
 Coppice's and Pollard's samples are rendered from Marram: `tools/factory-samples/render.py`.
 Instruments fitted to recordings follow [fitting](../docs/specs/fitting.md).
 
+Each public stock processor also runs the [common checks](common/tests/guarantees.cpp)
+against its own catalog. These include project-rate defaults and factory sounds,
+embedded file references, and clean history after a bad sample on either input.
+Keep optional rate controls at `Off` or `Sample` in every factory patch.
+
 ## Shared parts
 
 A stock script takes a part with `#include "../../common/script/knee.h"`, once: at the top with the others, or
@@ -50,5 +55,7 @@ beside the plug-in's other generated files. Scripts outside `plugins/` cannot in
 
 `plugin.<name>.embedding` opens each editor in a real host window. On macOS it runs with the other tests. On
 Linux and Windows it needs `SUPPLE_EDITOR_PROBE_TEST=1`, which CI sets, because it takes over the screen.
-Gain and the player get the long version with overlapping windows and no host timer;
-`SUPPLE_TESTS_FULL=1` gives it to all.
+Rill and the Gain session reader also get the overlapping-window check on
+Linux and run without a host timer on Windows. On macOS the longer set
+of lifecycle checks includes Cirrus, Cairn and the Yarrow and Larch session
+readers. Set `SUPPLE_TESTS_FULL=1` for the long version on every editor.
