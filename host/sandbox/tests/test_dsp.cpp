@@ -373,6 +373,57 @@ TEST_CASE("dsp.test automation uses physical values and detects abrupt steps") {
     CHECK(abrupt["signals"].at(0) == abrupt["signals"].at(1));  // a fresh initial value per pass
 }
 
+TEST_CASE("dsp.test compares the overlap with a recorded key and sends silence after it") {
+    Harness h;
+    h.write("listen", R"(#include <supple/script.h>
+struct Listen : Effect {
+    static constexpr Info info = {.name="Listen",.id="com.example.listen",.sidechain=true};
+    void process(Block& io) {
+        for(int i=0;i<io.frames;++i) {
+            const double g=!io.sidechainConnected ? 0.0 : io.sidechain(1)[i]>.1 ? .5 : 1.0;
+            io[0][i]*=g;
+            io[1][i]*=g;
+        }
+    }
+};
+)");
+    audio::AudioData key;
+    key.sampleRate = 44100;
+    key.channels.assign(1, std::vector<float>(4410, .25f));
+    const fs::path file = h.root.path / "duck.wav";
+    REQUIRE(audio::writeWav(file, key));
+    auto args = requireValue(json::parse(R"({"script":"listen","signals":["sine"],
+        "seconds":0.4,"frequency_hz":1000,"sample_rate":48000,"save":true})"));
+    args["sidechain_file"] = file.string();
+    auto result = requireValue(h.bus->execute({"dsp.test", args, kTest}));
+    INFO(json::writeCompact(result));
+    const auto& sine = result["signals"].at(0);
+    const auto& comparison = *sine.find("sidechain");
+    CHECK(comparison.find("gain_change_db")->asDouble() == doctest::Approx(-6.02));
+    CHECK_FALSE(sine.find("thd_percent"));
+    const auto wave = requireValue(audio::readAudio(sine.find("path")->asString()));
+    REQUIRE(wave.frames() >= 19200);
+    for (const auto& channel : wave.channels) {
+        CHECK(std::abs(channel[2412]) == doctest::Approx(.125594).epsilon(.001));
+        CHECK(std::abs(channel[9612]) == doctest::Approx(.251188).epsilon(.001));
+    }
+    // A longer key does not extend a shorter stimulus or move the
+    // comparison window past the end of its audio.
+    key.channels[0].resize(88200, .25f);
+    REQUIRE(audio::writeWav(file, key));
+    result = requireValue(h.bus->execute({"dsp.test", args, kTest}));
+    CHECK(result["signals"].at(0).find("sidechain")->find("gain_change_db")->asDouble() ==
+          doctest::Approx(-6.02));
+    args["sidechain_file"] = "relative.wav";
+    auto bad = requireError(h.bus->execute({"dsp.test", args, kTest}));
+    CHECK(bad.code == "dsp.file");
+    CHECK(bad.path == "/args/sidechain_file");
+    args["sidechain"] = json::Value::object();
+    bad = requireError(h.bus->execute({"dsp.test", args, kTest}));
+    CHECK(bad.code == "dsp.sidechain");
+    CHECK(bad.path == "/args/sidechain_file");
+}
+
 TEST_CASE(
     "dsp.test compressor ducks under a timed key, measures a silent reference, and keys from its "
     "input without one") {

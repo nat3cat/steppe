@@ -119,7 +119,8 @@ Result<std::vector<sandbox::TimedEvent>> customNoteEvents(const TestArgs& a, dou
 
 // Whether the sound changes on purpose while a signal plays: then no static curve describes it.
 bool changing(const TestArgs& a) {
-    return a.automation || (a.sidechain && a.sidechain->signal != Signal::Silence);
+    return a.automation || a.sidechainFile ||
+           (a.sidechain && a.sidechain->signal != Signal::Silence);
 }
 
 void measureLevels(const audio::AudioData& out, SignalResult& r) {
@@ -419,10 +420,23 @@ Status DspTest::checkFrequencies() const {
 }
 
 Status DspTest::prepareKey(const host::Instance& instance) {
-    if (!args_.sidechain) return {};
+    if (!args_.sidechain && !args_.sidechainFile) return {};
+    if (args_.sidechain && args_.sidechainFile)
+        return Error("dsp.sidechain", "two signals for one key input", "/sidechain_file",
+                     "give either sidechain or sidechain_file");
     if (!instance.sidechainChannels())
-        return Error("dsp.sidechain", "the plugin has no sidechain input", "/sidechain",
-                     "choose a plugin with a key input or omit sidechain");
+        return Error("dsp.sidechain", "the plugin has no sidechain input",
+                     args_.sidechainFile ? "/sidechain_file" : "/sidechain",
+                     "choose a plugin with a key input or omit the key");
+    if (args_.sidechainFile) {
+        auto loaded =
+            fileSignal(*args_.sidechainFile, settings_.sampleRate, out_.log, "sidechain_file");
+        if (!loaded) return std::move(loaded).error();
+        key_ = std::move(*loaded);
+        // render() supplies zeros after the last sample of a short key.
+        silentKey_ = stimulus(Signal::Silence, settings_.sampleRate, .01, 0.0, 100.0);
+        return {};
+    }
     const auto& sc = *args_.sidechain;
     const double seconds = args_.seconds, rate = settings_.sampleRate;
     auto span = timeSpan(sc.startS.value_or(seconds * 0.25), sc.lengthS.value_or(seconds * 0.5),
@@ -452,6 +466,8 @@ Status DspTest::play(Signal signal) {
     interval_ = static_cast<std::uint32_t>(
         std::max<std::size_t>(1, (std::max<std::size_t>(inputFrames_, 1) + bins_ - 1) / bins_));
 
+    if (args_.sidechainFile)
+        keySpan_ = {0, static_cast<std::int64_t>(std::min(inputFrames_, key_.frames()))};
     const auto request = requestOf(signal, input);
     std::optional<json::Value> traced;
     auto r = pass(request, &traced);
@@ -468,7 +484,7 @@ Status DspTest::play(Signal signal) {
     }
     diagnose(signal, *r, m, "");
     if (args_.automation) SUPPLE_TRY(compareUnautomated(signal, request, r->audio, m));
-    if (args_.sidechain) SUPPLE_TRY(compareSilentKey(signal, request, r->audio, m));
+    if (request.sidechain) SUPPLE_TRY(compareSilentKey(signal, request, r->audio, m));
     if (args_.save) {
         const fs::path saved =
             host_.outputDir / ("dsp-test-" + artifactId(info_.id) + "-" + m.signal + ".wav");
@@ -491,7 +507,7 @@ sandbox::RenderRequest DspTest::requestOf(Signal signal, const audio::AudioData&
                            : noteEvents(signal, settings_.sampleRate, args_.seconds);
     request.events.insert(request.events.end(), notes.begin(), notes.end());
     sortEvents(request.events);
-    if (args_.sidechain) request.sidechain = &key_;
+    if (args_.sidechain || args_.sidechainFile) request.sidechain = &key_;
     return request;
 }
 

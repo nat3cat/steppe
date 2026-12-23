@@ -30,7 +30,7 @@ struct Note {
     double velocity = 0.8, startS = 0.0, lengthS = 0.0;
 };
 struct TestArgs {
-    std::optional<std::string> plugin, script, audioFile;
+    std::optional<std::string> plugin, script, audioFile, sidechainFile;
     std::optional<json::Value> patch;
     std::optional<std::vector<Signal>> signals;
     std::optional<std::vector<AutomationEvent>> automation;

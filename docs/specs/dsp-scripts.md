@@ -231,11 +231,15 @@ host asks for the names, and again when a parameter has moved. A host that has r
 them hears when one has changed. Without the hook a plug-in does not offer CLAP's
 note names, except in Script Player, whose script may gain it.
 
-`dsp.preview` stops at the end of the signal, before a release or reverb
-tail clears the display. A `sidechain_file` starts at the same frame as
-the main signal. Use it to feed a reference microphone or a key while
-testing the drawing. The main signal sets the duration. A shorter key
-falls silent at its end. A picture (`dsp.preview`, `plugin.gui`) is drawn off
+`dsp.preview` allows for plug-in latency and stops before a release or
+reverb tail clears the display. Both `dsp.test` and `dsp.preview` accept a
+`sidechain_file`, for example to compare microphone positions or hear a
+compressor triggered by a drum track. The key starts at frame zero and
+falls silent at its end. The main signal sets the duration. In `dsp.test`
+the file takes the place of the generated key. The comparison with a
+silent key uses the middle half of the time both signals play.
+
+A picture (`dsp.preview`, `plugin.gui`) is drawn off
 screen by EGL, headless Metal
 or WGL on a hidden window, and is the same each time on the same machine. Without a
 graphics driver the answer is `dsp.no_picture`, with the reason.

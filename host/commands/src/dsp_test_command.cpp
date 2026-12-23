@@ -38,8 +38,10 @@ void registerDspTest(cmd::Registry& registry, Access app, const std::string& exa
         "amplitude; baseline_max_step uses the same render without automation; excess_step "
         "is their positive difference. A step above both four times baseline and 0.05 "
         "suggests clicks or zipper noise: a screening heuristic, not proof of an artifact "
-        "or of inaudibility. sidechain supplies a timed key; its middle half is measured "
-        "against a connected silent key with identical automation: gain_change_db is "
+        "or of inaudibility. Choose sidechain for a timed generator or sidechain_file for "
+        "a recorded key starting at frame zero. A shorter key falls silent at its end. "
+        "The middle half of the key (for a file, of its overlap) is measured "
+        "against a connected silent key with identical automation. gain_change_db is "
         "negative for ducking, null if either output is below -120 dBFS. Slow attack may "
         "not settle in that window. Each pass has a fresh instance and initial patch. "
         "THD and impulse response are omitted during automation or a non-silent key; "
@@ -109,6 +111,9 @@ void registerDspTest(cmd::Registry& registry, Access app, const std::string& exa
                             .doc("discrete physical-value changes on every signal"))
                  .field("sidechain", &TestArgs::sidechain,
                         sidechainArgs.doc("timed generated key input"))
+                 .field("sidechain_file", &TestArgs::sidechainFile,
+                        schema::string().minLength(1).doc(
+                            "absolute path to a WAV, FLAC or MP3 key (up to 10 minutes)"))
                  .field("notes", &TestArgs::notes,
                         schema::arrayOf(note).minItems(1).maxItems(1024).doc(
                             "instrument sequence replacing the notes stimulus"))
@@ -217,8 +222,8 @@ void registerDspTest(cmd::Registry& registry, Access app, const std::string& exa
                  "an effect plays audio signals, an instrument notes"},
                 {"dsp.automation", "unavailable parameter or automation time outside the render",
                  "choose a writable semantic parameter and a time before seconds"},
-                {"dsp.sidechain", "no key input or invalid key timing",
-                 "choose a plugin with a key and a nonempty span within seconds"},
+                {"dsp.sidechain", "no key input, multiple keys or invalid key timing",
+                 "use one key on a plugin with a sidechain, within seconds if timed"},
                 {"dsp.notes", "invalid custom sequence or signal selection",
                  "use an instrument, notes or notes and silence, and spans within seconds"},
                 {"dsp.frequency", "a sine at or above half the sample rate",
@@ -226,7 +231,7 @@ void registerDspTest(cmd::Registry& registry, Access app, const std::string& exa
                 {"dsp.file",
                  "the file signal without audio_file, or a file that is not absolute, is over 10 "
                  "minutes or holds no audio",
-                 "give audio_file a WAV, FLAC or MP3, or leave file out of signals"}};
+                 "give an absolute path to a WAV, FLAC or MP3 with audio"}};
     if (!exampleEffect.empty()) {
         auto args =
             json::Value::object({{"plugin", exampleEffect}, {"signals", json::Value::array()}});
