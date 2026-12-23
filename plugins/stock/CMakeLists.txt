@@ -313,6 +313,7 @@ include(../legacy/Products.cmake)
 set(session_reader OFF)
 
 stock_plugin(Cirrus "Output")
+stock_plugin(Estuary "Mix")
 stock_plugin(Player "Gain")
 
 if(SUPPLE_BUILD_TESTS)
