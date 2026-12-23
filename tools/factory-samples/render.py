@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Render a stock plugin's factory samples from Marram, through the sandbox's
+"""Render factory samples from a stock instrument and effects through the sandbox's
 MCP server (the path an agent uses), as 16-bit FLAC. Usage:
   tools/factory-samples/render.py <recipes.json> [--out DIR] [--check]
-      [--sandbox PATH] [--plugin PATH] [--flac PATH]
+      [--sandbox PATH] [--plugins DIR] [--plugin PATH] [--flac PATH]
 Defaults: build/dev binaries, and the folder holding recipes.json. A file that
 is already there is kept: factory samples are permanent, because projects play
 them, so a changed sound needs a new name. --out renders all of them elsewhere,
 to listen to. --check writes nothing and names the files this build would render
-differently, which is every sample made before Marram's sound last changed.
+differently. Product changes may affect the sound. Keep the shipped copy.
 
 recipes.json: {"schema": "supple.factory-samples/1.0", "rate": 48000,
-"sounds": [...]}. A sound is either a note, rendered from a Marram patch:
-  {"name": "keys", "patch": {...}, "notation": "1: C4:w", "tempo": 60,
-   "tail_s": 1.0}
-or a sequence of other sounds, placed at beats and summed:
+"sounds": [...]}. A sound is a phrase through a chain:
+  {"name": "keys", "chain": [{"product": "Sundog", "preset": "Twin suns"},
+     {"product": "Cavern", "params": {"mix": 14}}],
+   "notation": "1: C4:w", "tempo": 60, "tail_s": 1.0}
+Each product comes from --plugins. A stage can load a named factory preset
+and then change individual parameters. An older book gives a single "patch"
+instead of a "chain" and plays it through --plugin (the Marram session reader).
+A sequence places and sums earlier sounds:
   {"name": "break", "tempo": 100, "beats": 8,
    "hits": [["kick", 0, 0.0], ["hat", 0.5, -6.0]]}   (sound, beat, dB)
 and takes, after it is made: "channels" (1 sums to mono, 2 keeps stereo),
@@ -105,10 +109,28 @@ def finish(sound, channels, rate):
     return channels
 
 
-def render_note(mcp, instance, sound, rate):
-    mcp.call("patch_set", {"instance": instance, "patch": sound["patch"]})
+def render_note(mcp, sound, rate, args):
+    ids = []
+    if "chain" in sound:
+        for item in sound["chain"]:
+            name = item["product"]
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9 ]*", name):
+                raise ValueError("expected a product name, got " + name)
+            path = os.path.join(args.plugins, name + ".clap")
+            instance = mcp.call("plugin_load", {"plugin": path})["instance"]
+            ids.append(instance)
+            if "preset" in item:
+                mcp.call("preset_load", {"instance": instance, "source": "factory", "name": item["preset"]})
+            if "params" in item:
+                mcp.call("patch_merge", {"instance": instance, "patch": {"params": item["params"]}})
+    else:
+        instance = mcp.call("plugin_load", {"plugin": args.plugin})["instance"]
+        ids.append(instance)
+        mcp.call("patch_set", {"instance": instance, "patch": sound["patch"]})
     text = "notation 1\ntempo %g\n%s" % (sound.get("tempo", 60), sound["notation"])
     r = mcp.call("render", {"notation": text, "tail_s": sound.get("tail_s", 1.0), "name": sound["name"]})
+    for instance in reversed(ids):
+        mcp.call("plugin_remove", {"instance": instance})
     channels, got = read_wav(r["path"])
     if got != rate:
         raise RuntimeError("%s rendered at %d Hz, not %d" % (sound["name"], got, rate))
@@ -138,7 +160,8 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--sandbox", default=os.path.join(ROOT, "build/dev/host/sandbox", PRODUCT_SLUG + "-sandbox" + EXE))
-    ap.add_argument("--plugin", default=os.path.join(ROOT, "build/dev/plugins/sessions/Marram.clap"))
+    ap.add_argument("--plugins", type=os.path.abspath, default=os.path.join(ROOT, "build/dev/plugins/clap"))
+    ap.add_argument("--plugin", type=os.path.abspath, default=os.path.join(ROOT, "build/dev/plugins/sessions/Marram.clap"))
     ap.add_argument("--flac", default=os.path.join(ROOT, "build/dev/tools/factory-samples/factory-sample-flac" + EXE))
     a = ap.parse_args()
     book = json.load(open(a.recipes, encoding="utf-8"))
@@ -154,13 +177,16 @@ def main():
     env = dict(os.environ, HOME=home, USERPROFILE=home, APPDATA=os.path.join(home, "config"),
                LOCALAPPDATA=os.path.join(home, "local"), XDG_DATA_HOME=os.path.join(home, "data"))
     # A private home: nothing of the user's settings or presets reaches the renders.
-    server = [a.sandbox, "--mcp", "--workdir", os.path.join(work, "sandbox"), "--plugin-path", a.plugin]
+    server = [a.sandbox, "--mcp", "--workdir", os.path.join(work, "sandbox")]
+    if any("chain" in s for s in book["sounds"]):
+        server.extend(["--plugin-path", a.plugins])
+    if any("patch" in s for s in book["sounds"]):
+        server.extend(["--plugin-path", a.plugin])
     written, made = [], {}
     with session(server, "factory-samples", env=env) as mcp:
         mcp.call("session_set", {"sample_rate": rate})
-        instance = mcp.call("plugin_load", {"plugin": a.plugin})["instance"]
         for sound in book["sounds"]:
-            raw = sequence(sound, made, rate) if "hits" in sound else render_note(mcp, instance, sound, rate)
+            raw = sequence(sound, made, rate) if "hits" in sound else render_note(mcp, sound, rate, a)
             made[sound["name"]] = finish(sound, raw, rate)
             if sound.get("internal"):
                 continue
