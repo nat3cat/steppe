@@ -12,6 +12,7 @@
 #include <thread>
 #include <vector>
 
+#include "supple/base/chars.h"
 #include "supple/clap/semantic_params.h"
 #include "supple/host/instance.h"
 #include "supple/host/scan.h"
@@ -35,7 +36,7 @@ double probeValue(double low, double high, double fraction) {
     char text[48];
     const auto end =
         std::to_chars(text, text + sizeof(text), value, std::chars_format::general, 12);
-    if (end.ec == std::errc{}) std::from_chars(text, end.ptr, value);
+    if (end.ec == std::errc{}) fromChars(text, end.ptr, value);
     return value;
 }
 
