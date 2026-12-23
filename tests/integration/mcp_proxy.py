@@ -23,21 +23,27 @@ def check_closed(server_command, proxy_binary, socket):
             assert str(socket) in error["path"], error
             assert "no need to reconnect" in error["hint"], error
 
-        def serve():
-            server = subprocess.Popen(server_command, stdout=subprocess.DEVNULL,
-                                      stderr=subprocess.PIPE)
-            wait_for_socket(server, socket, 1200, "socket server")
-            return server
+        def reached(server):
+            """The first answer of the app. The socket's file says nothing yet: it is there
+            before the app listens, and on Windows after it was ended."""
+            for _ in range(1200):
+                result = mcp.tool("describe", probe, refused=None)["structuredContent"]
+                if result.get("code") != "mcp.app_not_running":
+                    return result
+                assert server.poll() is None, server.stderr.read().decode(errors="replace")
+                time.sleep(0.025)
+            raise AssertionError(f"the app was not reached: {result}")
 
         closed = mcp.request("tools/list", {})["result"]["tools"]
         assert {"session_describe", "describe", "exec", "query"} <= {t["name"] for t in closed}
         refused()
         for _ in range(2):
-            server = serve()
+            server = subprocess.Popen(server_command, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.PIPE)
             try:
                 # Of the same build, the app has the same list: the reply comes first, so
                 # there was no notification.
-                assert mcp.call("describe", probe)["namespaces"]
+                assert reached(server)["namespaces"]
                 assert mcp.request("tools/list", {})["result"]["tools"] == closed
             finally:
                 processes.stop(server, timeout=5)
