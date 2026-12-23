@@ -35,6 +35,7 @@ test one. Plug-ins with retired IDs live in [session readers](session-readers.md
 | --- | --- | --- |
 | [Linden](linden.md) | Acoustic pianos | Play a grand and two uprights with three independent pedals. |
 | [Firefly](firefly.md) | Electric keyboards | Strike a reed, pluck one or play an electric grand. |
+| [Bayou](bayou.md) | Electric tonewheel organ | Sweep the drawbars, rewire the contacts and coast between two speeds. |
 | [Grove](grove.md) | Pipe organ | Combine stops across the manual and pedal divisions. |
 | [Strata](strata.md) | Electric bass | Move between frets and combine the two pickups. |
 | [Cairn](cairn.md) | Acoustic drum kit | Play the heads, rims, wires and bronze through separate outputs. |

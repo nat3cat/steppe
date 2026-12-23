@@ -80,6 +80,7 @@ CASES = {
     "com.suppleaudio.grove": instrument("Grove", -48, 12, start=-5),
     "com.suppleaudio.strata": instrument("Strata", -42, 9, start=-2, notes=(28, 33, 38, 43)),
     "com.suppleaudio.cairn": instrument("Cairn", -72, 12, notes=(36, 38, 42, 46)),
+    "com.suppleaudio.bayou": instrument("Bayou", -54, 9, start=-7),
     "com.suppleaudio.sundog": instrument("Sundog", -48, 6, start=-16),
     "com.suppleaudio.moraine": instrument("Moraine", -60, 12, start=-10),
     "com.suppleaudio.shoal": instrument("Shoal", -60, 12, start=-10, notes=(36, 38, 42, 46)),

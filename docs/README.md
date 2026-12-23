@@ -68,6 +68,7 @@ One file per part. Past about 450 lines, cut one in two by subject.
 | [Cavern](specs/cavern.md) | Reverberation | `plugins/cavern` |
 | [Linden](specs/linden.md) | Acoustic pianos | `plugins/linden` |
 | [Firefly](specs/firefly.md) | Electric keyboards | `plugins/firefly` |
+| [Bayou](specs/bayou.md) | Electric tonewheel organ | `plugins/bayou` |
 | [Grove](specs/grove.md) | Pipe organ | `plugins/grove` |
 | [Strata](specs/strata.md) | Electric bass | `plugins/strata` |
 | [Cairn](specs/cairn.md) | Acoustic drum kit | `plugins/cairn` |
