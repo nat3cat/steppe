@@ -41,8 +41,9 @@ launcher clip and on the timeline in an item.
 - **Find a sound by name.** Both browsers search name, id, vendor and the stock
   family shown in the row. A match at the start of a word in the plug-in's
   description or features comes after these hits. For example, “oboe” finds
-  Zephyr and “deesser” finds Scree. Within either group the favourites come
-  first, then the stock plug-ins, then other plug-ins.
+  Zephyr and “deesser” finds Scree. Each group sorts by favourite, then
+  exact name, id or family, then stock before other plug-ins. Searching for
+  “piano” puts Linden before the “electric piano” family in an unstarred list.
 - **When an effect holds another plug-in** (a replacement, an undo), what belonged to
   the old one ends: parameter drags, typed values, menus and preset prompts. The wet
   level is the effect's, so its drag goes on. Ranges and names are read again, even

@@ -13,7 +13,7 @@ Cairn and Drumlin
   By its readme, share-alike applies only to changed samples and new sample
   libraries.
 
-Alder and Larch
+Linden and Larch
   Old Piano FB, recorded by Piotr Barcz, published by FreePats
   https://freepats.zenvoid.org/Piano/honky-tonk-piano.html
   CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/
@@ -24,7 +24,7 @@ Strata and Rowan
   MIT and Creative Commons Attribution 3.0
   https://creativecommons.org/licenses/by/3.0/
 
-Alder and Spruce
+Linden and Spruce
   Salamander Grand Piano V3, by Alexander Holm
   https://archive.org/details/SalamanderGrandPianoV3
   Creative Commons Attribution 3.0
@@ -39,7 +39,7 @@ Firefly
   Creative Commons Attribution 3.0 Unported
   https://creativecommons.org/licenses/by/3.0/
 
-Alder, Aurora, Canopy, Dew, Flint, Grove and Zephyr
+Linden, Aurora, Canopy, Dew, Flint, Grove and Zephyr
   VS Chamber Orchestra 2 Community Edition v1.1.0
   Recorded by Sam Gossner (Versilian Studios) and Simon Dalzell (Ivy Audio).
   Sample cutting by Elan Hickler (Soundemote).

@@ -240,6 +240,11 @@ TEST_CASE("the application resolves saved plug-in IDs without offering them in t
     CHECK((*old)["name"] == "Yarrow");
     CHECK_FALSE(d.execute({"plugin.describe", ask("Yarrow"), kTest}));
     CHECK(d.execute({"plugin.describe", ask("Cirrus"), kTest}));
+    // The unavailable electric piano must never resolve to an unrelated instrument.
+    CHECK_FALSE(d.execute({"plugin.describe", ask("com.suppleaudio.alder"), kTest}));
+    auto piano = d.execute({"plugin.describe", ask("com.suppleaudio.linden"), kTest});
+    REQUIRE(piano);
+    CHECK((*piano)["name"] == "Linden");
 }
 
 TEST_CASE("plugin.describe filters a session reader's parameters by group") {

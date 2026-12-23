@@ -179,8 +179,8 @@ void mark(Canvas& g) {
     g.restore();
     g.align(TextAlign::Left, TextBaseline::Middle);
     g.serifFont(39);
-    textAt(g, "Alder", 80, 42, 0x040C0D);
-    textAt(g, "Alder", 80, 40.5, 0xF6E5BF);
+    textAt(g, "Linden", 80, 42, 0x040C0D);
+    textAt(g, "Linden", 80, 40.5, 0xF6E5BF);
 }
 
 void silhouette(Canvas& g, int which, double x, double y, int colour) {

@@ -97,7 +97,7 @@ class PluginBrowser {
     };
     struct Row {
         const Entry* entry;
-        bool favourite, indirect;
+        bool favourite, indirect, exact;
     };
     std::unique_ptr<ui::Node> buildPage();
     void addFilters(ui::Node& page);

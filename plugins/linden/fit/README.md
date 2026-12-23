@@ -1,24 +1,24 @@
-# Measuring Alder
+# Measuring Linden
 
 These offline tools estimate a string scale and a hammer from local piano
 recordings. They also measure the built instrument in the same way. The
-[instrument spec](../../../docs/specs/alder.md) gives the sources, licences,
+[instrument spec](../../../docs/specs/linden.md) gives the sources, licences,
 listening notes and limits of the comparison.
 
 Use Python 3.10 or later with NumPy, SciPy and SoundFile. Set `PIANO_BANKS`
 to the parent of the extracted libraries, `WORK` to a private, writable
 directory outside the source tree, `SANDBOX` to the sandbox executable and
-`ALDER_CLAP` to the built plug-in. Run from the repository root.
+`LINDEN_CLAP` to the built plug-in. Run from the repository root.
 
 ```sh
 export OPENBLAS_NUM_THREADS=1
-fit=plugins/alder/fit
+fit=plugins/linden/fit
 python3 "$fit/measure.py" "$PIANO_BANKS" --cache "$WORK/recordings.npz"
 python3 "$fit/scale.py" "$WORK/recordings.npz"
 python3 "$fit/impact.py" "$WORK/recordings.npz"
 python3 "$fit/action.py" "$PIANO_BANKS"
 python3 "$fit/measure.py" "$PIANO_BANKS" --sandbox "$SANDBOX" \
-    --plugin "$ALDER_CLAP" --cache "$WORK/model.npz"
+    --plugin "$LINDEN_CLAP" --cache "$WORK/model.npz"
 python3 "$fit/compare.py" "$WORK/recordings.npz" "$WORK/model.npz"
 ```
 

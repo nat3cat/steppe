@@ -1526,7 +1526,9 @@ TEST_CASE("the plugin browsers find instruments inside a family and processors b
     CHECK(first("tromb") == "Aurora (brass)");
     CHECK(first("marimba") == "Flint (percussion)");
     CHECK(first("electric piano") == "Firefly (electric piano)");
-    CHECK(first("piano") == "Alder (piano)");
+    CHECK(first("piano") == "Linden (piano)");
+    const auto& pianos = catalog.shown();
+    CHECK(std::find(pianos.begin(), pianos.end(), "com.suppleaudio.firefly") != pianos.end());
     CHECK(first("expander") == "Ibis (gate)");
     CHECK(first("gain") == "Rill (utility)");
     CHECK(first("de esser") == "Scree (spectral)");

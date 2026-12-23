@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Supple Audio
-"""Measure a local set of piano recordings or repeat exactly the same probes on Alder.
+"""Measure a local set of piano recordings or repeat exactly the same probes on Linden.
 
 The files on disk are the inputs. Only aggregate statistics go to standard output.
 Pass a path to --cache to keep private intermediate measurements for repeated runs.

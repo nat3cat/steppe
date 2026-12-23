@@ -512,11 +512,15 @@ void PluginBrowser::sortAndFilter() {
                               !contains(e.name, query) && !contains(e.vendor, query) &&
                               !contains(e.kind, query);
         if (indirect && !mentions(e.words, query)) continue;
-        rows_.push_back(Row{&e, favourites_.has(e.id), indirect});
+        // A complete name or family ("piano") is a better hit than
+        // part of a longer one ("electric piano").
+        const bool exact = !query.empty() && (lower(e.kind) == query || lower(e.name) == query ||
+                                              lower(e.id) == query);
+        rows_.push_back(Row{&e, favourites_.has(e.id), indirect, exact});
     }
     auto rank = [&](const Row& r) {
         const bool stock = lower(r.entry->vendor) == lower(product::kVendor);
-        return std::tuple{r.indirect, !r.favourite, !stock};
+        return std::tuple{r.indirect, !r.favourite, !r.exact, !stock};
     };
     std::stable_sort(rows_.begin(), rows_.end(), [&](const Row& a, const Row& b) {
         if (rank(a) != rank(b)) return rank(a) < rank(b);

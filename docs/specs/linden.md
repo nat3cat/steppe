@@ -1,9 +1,9 @@
-# Alder
+# Linden
 
-Alder models 88 keys, A0 to C8, on one of three acoustic pianos. A moving
+Linden models 88 keys, A0 to C8, on one of three acoustic pianos. A moving
 hammer excites stiff strings. The strings share a bridge, a case and a room.
 The microphones hear the action as well as the strings. Every sound starts
-in the [instrument](../../plugins/alder/script/alder.cpp). It loads no
+in the [instrument](../../plugins/linden/script/linden.cpp). It loads no
 recordings or impulse responses and runs at the host rate without oversampling.
 It reports zero latency. Hammer travel and the time a wave takes to reach the
 bridge belong to the note.
@@ -27,10 +27,10 @@ At the midpoint of each sample, the compression satisfies
 `u > 0`, the solution `2u / (1 + √(1 + 4bu))` is well conditioned even for
 a light touch. The hammer can leave the string and strike again. A smaller,
 stiffer region supplies the short pulse at the centre of a hard blow.
-The [contact and string model](../../plugins/alder/script/strings.h) computes
+The [contact and string model](../../plugins/linden/script/strings.h) computes
 both forces as the note plays.
 
-The [scale](../../plugins/alder/script/scale.h) interpolates physical quantities
+The [scale](../../plugins/linden/script/scale.h) interpolates physical quantities
 between nine positions. For a tuned first partial `f₁`, partial `n` has frequency
 `n f₁ √((1 + B n²) / (1 + B))`. Dividing by the first partial's stiffness factor
 keeps A4 anchored when the wire changes. Stretch bends the tuning curve around
@@ -73,7 +73,7 @@ unbounded because a pedal can keep the dampers raised.
   when the controller has moved farther. CC121 returns all three MIDI
   pedals without changing the drawing's settings.
 
-The [shared bridge](../../plugins/alder/script/body.h) drives resonators at
+The [shared bridge](../../plugins/linden/script/body.h) drives resonators at
 the open string frequencies, including matching upper partials of lower keys.
 A damper changes their loss without clearing their displacement. Sympathy
 changes how much of that vibration reaches the microphones. The action has
@@ -105,12 +105,12 @@ mirrored, fading sound for steals. A repeated blow lets the previous
 motion die alongside it. Seeds, tuning updates and mode retirement follow
 note and sample counts, independent of block boundaries.
 The block and reset tests check repeatability. The
-[response test](../../plugins/stock/response/alder.py) checks the acoustic
+[response test](../../plugins/stock/response/linden.py) checks the acoustic
 behaviour, including a silent key that rings in response to a later note.
 
 ## Measurements
 
-The [fit tools](../../plugins/alder/fit/README.md) measure the same physical
+The [fit tools](../../plugins/linden/fit/README.md) measure the same physical
 keys at the same strengths on the recordings and on fresh instances at
 48 kHz. Each probe aligns the attack and sums the power of the two channels.
 The pitch search fits the spacing and stretch of several partials together,
@@ -131,7 +131,7 @@ These are fit measurements. At the top of the keyboard, too few partials
 remain to determine stiffness reliably. The microphones also hear room noise
 after the strings fade. The 90th percentile of the level difference at
 1.8 seconds reaches 27.5 dB on the grand and 27.9 dB on the studio upright.
-Alder leaves out that continuous background.
+Linden leaves out that continuous background.
 
 Comparisons by ear include quiet and loud single notes, broken chords,
 a stride passage and a soft upright melody. For the passages the same score

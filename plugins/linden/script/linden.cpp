@@ -52,9 +52,9 @@ struct Key {
     double light = 0.0;
 };
 
-struct Alder : Instrument {
-    static constexpr Info info = {.name = "Alder",
-                                  .id = "com.suppleaudio.alder",
+struct Linden : Instrument {
+    static constexpr Info info = {.name = "Linden",
+                                  .id = "com.suppleaudio.linden",
                                   .vendor = "Supple Audio",
                                   .version = "1.0.0",
                                   .description =
