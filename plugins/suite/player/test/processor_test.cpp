@@ -1382,6 +1382,56 @@ TEST(random_access_pitched_reads_are_in_phase_and_reject_foldover_on_either_side
     CHECK(std::isfinite(file.pitched(7, 0.99, 64.)));
 }
 
+TEST(a_sampler_finds_hits_above_a_sustained_note_even_in_opposite_channels) {
+    const auto d = compileText(R"(#include <supple/script.h>
+struct Attacks : Effect {
+    static constexpr Info info = {.name = "Attacks", .id = "com.example.attacks"};
+    AudioFile s = audioFile("Sample").forSampler();
+    void process(Block& io) {
+        io[0][0] = s.onsets();
+        io[0][1] = s.onsetFrame(-1);
+        io[0][2] = s.nearestOnset(8130);
+        io[0][3] = s.nearestOnset(0);
+        io[0][4] = s.nearestOnset(48000);
+        io[0][5] = s.onsetFrame(s.onsets());
+        for (int i = 0; i < 4; ++i) {
+            io[0][i + 6] = s.onsetFrame(i);
+            io[1][i] = s.onsetStrength(i);
+        }
+    }
+};
+)");
+    CHECK(d != nullptr);
+    if (!d) return;
+    dsp::AudioData clicks;
+    clicks.sampleRate = 48000;
+    clicks.channel.resize(2);
+    for (int i = 0; i < 12000; ++i) {
+        const double x =
+            0.3 * std::sin(6.283185307179586 * 103.0 * i / 48000.0) + (i == 2400   ? .4
+                                                                       : i == 8160 ? .08
+                                                                                   : 0.);
+        clicks.channel[0].push_back(static_cast<float>(x));
+        clicks.channel[1].push_back(static_cast<float>(-x));
+    }
+    const auto path = writeWav("clicks.wav", 1, [](int) { return 0.; });
+    CHECK(dsp::saveWavFile(path, clicks));
+    Engine engine(d);
+    CHECK(engine.activate(48000, 64, 2, 2));
+    double left[64]{}, right[64]{};
+    double* io[] = {left, right};
+    engine.process(io, io, 64);
+    CHECK(left[0] == 0. && left[2] == -1.);
+    engine.setProperty(0, path, true);
+    engine.process(io, io, 64);
+    std::filesystem::remove(path);
+    CHECK(left[0] == 3. && left[1] == -1.);
+    CHECK(left[2] == 2. && left[3] == 0. && left[4] == 2.);
+    CHECK(left[5] == -1.);
+    CHECK(left[6] == 0. && left[7] == 2400. && left[8] == 8160.);
+    CHECK(right[1] > right[2] && right[2] > .4 && right[3] == 0.);
+}
+
 TEST(an_octave_up_discards_the_source_at_15_khz_before_it_can_fold_to_18_khz) {
     const auto d = compileText(R"(#include <supple/script.h>
 struct Head : Effect {

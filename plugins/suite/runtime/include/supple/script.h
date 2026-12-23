@@ -755,6 +755,12 @@ class AudioFile {
     // Speed is source frames per output sample, positive or negative.
     // Plain files keep read()'s cubic interpolation.
     double readPitched(int channel, double frame, double speed) const;
+    // .forSampler() also measures the starts of notes and hits. Ordered
+    // by time, indexed from zero, with an attack strength in [0, 1].
+    int onsets() const;
+    int onsetFrame(int index) const;  // -1 for an invalid index
+    double onsetStrength(int index) const;
+    int nearestOnset(int frame) const;  // index, -1 when there are none
     // The largest |sample| of `channel` in frames [from, to), and their root
     // mean square (frames outside the file count as silence); 0 for none.
     // Measured when the file loads, so a range of any length -- the whole

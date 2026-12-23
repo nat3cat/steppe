@@ -44,6 +44,12 @@ struct MeasuredAudio final : FilePreview {
     struct Kernels;
     const Kernels* kernels = nullptr;
     std::array<std::vector<std::vector<float>>, 5> octaves;
+    struct Attack {
+        int frame = 0;
+        double strength = 0.0;
+    };
+    std::vector<Attack> attacks;
+    void findAttacks();
     void prepareSampler();
     double pitched(int channel, double frame, double speed) const;
 

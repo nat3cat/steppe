@@ -128,6 +128,13 @@ Integer positions at the original speed play back exactly. The loader
 prepares the lower octaves, roughly doubling the file's memory use.
 On an ordinary `audioFile()` this method gives the same result as `read()`.
 
+`.forSampler()` also finds attacks. `s.onsets()` gives the count, in
+time order. Read `s.onsetFrame(i)` and `s.onsetStrength(i)` for indices
+from zero to count minus one. An invalid index gives −1 and 0 respectively.
+`s.nearestOnset(frame)` gives an index, preferring the earlier attack
+on a tie, or −1 if there are none. Strength runs from 0 to 1. Try 0.3 as
+a starting threshold and use a lower one to catch quiet strokes.
+
 Files are members of the plugin struct only, one per member (no arrays),
 and never assigned: read them, or keep what you need in members of your
 own.

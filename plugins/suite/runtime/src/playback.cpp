@@ -116,7 +116,66 @@ struct MeasuredAudio::Kernels {
     }
 };
 
+void MeasuredAudio::findAttacks() {
+    attacks.clear();
+    if (audio.frames() == 0 || !(audio.sampleRate > 0.0)) return;
+    // Energy of the waveform and its first two differences. A hat on
+    // top of a sustained bass can be almost invisible in broadband RMS.
+    // Sum energies to keep anti-phase recordings useful.
+    using Bands = std::array<double, 3>;
+    const size_t hop = static_cast<size_t>(std::max(1.0, std::round(audio.sampleRate * .001)));
+    const size_t count = (audio.frames() + hop - 1) / hop;
+    std::vector<Bands> flux(count + 18);
+    for (const auto& channel : audio.channel) {
+        double last = 0.0, previous = 0.0;
+        size_t i = 0;
+        for (size_t n = 0; n < count; ++n) {
+            Bands& row = flux[n + 16];
+            const size_t end = std::min(i + hop, channel.size());
+            for (; i < end; ++i) {
+                const double x = static_cast<double>(channel[i]);
+                const double d = x - last, dd = d - previous;
+                last = x;
+                previous = d;
+                row[0] += x * x;
+                row[1] += d * d;
+                row[2] += dd * dd;
+            }
+        }
+    }
+    Bands ceiling{1e-16, 1e-16, 1e-16};
+    for (const Bands& row : flux)
+        for (size_t j = 0; j < 3; ++j) ceiling[j] = std::max(ceiling[j], row[j]);
+    for (Bands& row : flux)
+        for (size_t j = 0; j < 3; ++j) row[j] = std::sqrt(row[j] / ceiling[j]);
+
+    // Look ahead by two small windows. The nearest energetic rise wins
+    // ties. Compare against a peak over 16 ms so that a resonating note
+    // does not trigger anew on every zero crossing.
+    std::vector<double> score(count + 2);
+    for (size_t n = 16; n < count + 16; ++n) {
+        for (size_t j = 0; j < 3; ++j) {
+            const double peak = std::max({flux[n][j], .95 * flux[n + 1][j], .89 * flux[n + 2][j]});
+            double history = 0.0;
+            for (size_t k = n - 16; k < n; ++k) history = std::max(history, flux[k][j]);
+            if (peak <= 1.34 * history) continue;
+            const double rise = (peak - 1.34 * history) / (peak + .015);
+            score[n - 15] = std::max(score[n - 15], rise * std::pow(peak, .225));
+        }
+    }
+    for (size_t n = 1; n <= count; ++n) {
+        if (score[n] < .08 || score[n] <= score[n - 1] || score[n] < score[n + 1]) continue;
+        const auto frame = static_cast<int>((n - 1) * hop);
+        if (!attacks.empty() && frame - attacks.back().frame < static_cast<int>(18 * hop)) {
+            if (score[n] <= attacks.back().strength) continue;
+            attacks.pop_back();
+        }
+        attacks.push_back({frame, score[n]});
+    }
+}
+
 void MeasuredAudio::prepareSampler() {
+    findAttacks();
     // Shared once per module. Only the loader encounters the static guard.
     static const Kernels bank;
     kernels = &bank;
@@ -155,5 +214,27 @@ double MeasuredAudio::pitched(int channel, double frame, double speed) const {
 double AudioFile::readPitched(int channel, double frame, double speed) const {
     if (!contents_) return 0.0;
     return contents_->kernels ? contents_->pitched(channel, frame, speed) : read(channel, frame);
+}
+
+int AudioFile::onsets() const {
+    return contents_ ? static_cast<int>(contents_->attacks.size()) : 0;
+}
+int AudioFile::onsetFrame(int index) const {
+    if (index < 0 || index >= onsets()) return -1;
+    return contents_->attacks[static_cast<size_t>(index)].frame;
+}
+double AudioFile::onsetStrength(int index) const {
+    if (index < 0 || index >= onsets()) return 0.0;
+    return contents_->attacks[static_cast<size_t>(index)].strength;
+}
+int AudioFile::nearestOnset(int frame) const {
+    if (!contents_ || contents_->attacks.empty()) return -1;
+    const auto& list = contents_->attacks;
+    const auto it =
+        std::lower_bound(list.begin(), list.end(), frame,
+                         [](const detail::MeasuredAudio::Attack& p, int x) { return p.frame < x; });
+    if (it == list.begin()) return 0;
+    const int i = static_cast<int>(it - list.begin());
+    return it == list.end() || frame - (it - 1)->frame <= it->frame - frame ? i - 1 : i;
 }
 }  // namespace supple::script

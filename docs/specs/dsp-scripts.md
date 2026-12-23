@@ -222,6 +222,13 @@ positions and original speed return the original sample exactly. Speed
 sets the bandwidth up to 64× in either direction. The caller moves the
 head and handles the ends of the region. All voices run at project rate.
 
+The same loader measures attacks about once a millisecond, summing energy
+across channels in the waveform and its first and second differences. Each
+of these three measurements has its own reference peak. A rise above the
+previous 16 windows can mark an attack. Two candidates within 18 windows
+compete by strength. `nearestOnset` searches this immutable list by frame.
+Neither reading it nor querying individual markers runs the detector.
+
 **An `Fft`** has a power of two from 16 to 65,536 points and is made in
 `prepare()`. A size that is constant and wrong is a compile error. Anything else
 wrong (a bin outside, two transforms of different size, use before `prepare()`)
