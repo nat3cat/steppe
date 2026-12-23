@@ -41,7 +41,7 @@ double AudioFile::rms(int channel, int from, int to) const {
     return contents_ ? contents_->rms(channel, from, to) : 0.0;
 }
 
-void detail::FileContents::measure() {
+void detail::MeasuredAudio::measure() {
     levels.assign(audio.channel.size(), Levels{});
     for (size_t c = 0; c < audio.channel.size(); ++c) {
         const std::vector<float>& x = audio.channel[c];
@@ -81,7 +81,7 @@ bool clampRange(int from, int to, size_t frames, size_t& lo, size_t& hi) {
 
 }  // namespace
 
-double detail::FileContents::peak(int channel, int from, int to) const {
+double detail::MeasuredAudio::peak(int channel, int from, int to) const {
     if (channel < 0 || levels.empty()) return 0.0;
     const size_t c = std::min(static_cast<size_t>(channel), levels.size() - 1);
     const std::vector<float>& x = audio.channel[c];
@@ -108,7 +108,7 @@ double detail::FileContents::peak(int channel, int from, int to) const {
     return static_cast<double>(most);
 }
 
-double detail::FileContents::rms(int channel, int from, int to) const {
+double detail::MeasuredAudio::rms(int channel, int from, int to) const {
     if (channel < 0 || levels.empty() || to <= from) return 0.0;
     const size_t c = std::min(static_cast<size_t>(channel), levels.size() - 1);
     const std::vector<float>& x = audio.channel[c];

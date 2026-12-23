@@ -107,8 +107,10 @@ class FileSlots {
                 Slot& slot = slots_[i];
                 path = slot.status.path;
                 ticket = ++slot.ticket;
-                if (!path.empty() && slot.status.state != FileStatus::State::Missing)
+                if (!path.empty() && slot.status.state != FileStatus::State::Missing) {
                     slot.status.state = FileStatus::State::Loading;
+                    slot.status.preview.reset();
+                }
             }
             load(i, ticket, path, session);
         }
@@ -174,6 +176,10 @@ class FileSlots {
                 if (!contents && error.empty()) error = "could not be loaded";
                 if (contents) summary = describeFile<P>(*contents);
             }
+            std::shared_ptr<const FilePreview> preview;
+            if constexpr (requires(const Contents& c) { P::previewFile(c); }) {
+                if (contents) preview = P::previewFile(*contents);
+            }
             std::lock_guard<std::mutex> lock(mutex_);
             if (slot.ticket != ticket) return;
             slot.status.state = path.empty() ? FileStatus::State::Empty
@@ -182,6 +188,7 @@ class FileSlots {
                                              : FileStatus::State::Failed;
             slot.status.error = contents ? std::string() : error;
             slot.status.summary = summary;
+            slot.status.preview = std::move(preview);
             slot.handoff.publish(std::move(contents));
         });
     }

@@ -616,6 +616,7 @@ void Builtins::addClasses() {
     r.method<&S::AudioFile::loaded>(file, "bool loaded() const");
     r.method<&S::AudioFile::channels>(file, "int channels() const");
     r.method<&S::AudioFile::frames>(file, "int frames() const");
+    r.method<&S::AudioFile::revision>(file, "int revision() const");
     r.method<&S::AudioFile::sample>(file, "double sample(int channel, int frame) const");
     r.method<&S::AudioFile::read>(file, "double read(int channel, double frame) const");
     r.method<&S::AudioFile::peak>(file, "double peak(int channel, int from, int to) const");

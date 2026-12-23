@@ -1213,8 +1213,14 @@ TEST_CASE("editor code reads parameters and Shared members, and keeps the rest a
     CHECK(firstError(plugin("double table = 0.0;\nvoid prepare() { table = 2.0; }\n" + process +
                             "void draw(Canvas& g) { g.fillRect(0, 0, table, 1); }")) ==
           "script.editor.member");
-    CHECK(firstError(plugin("AudioFile s = audioFile(\"S\");\n" + process +
-                            "void draw(Canvas& g) { double n = s.frames(); }")) ==
+    // The editor may read the loader's immutable audio. Processing a
+    // convolution would modify audio history and still belongs to the DSP.
+    CHECK(firstError(plugin("AudioFile s = audioFile(\"S\");\n"
+                            "void process(Block& io) { io[0][0] = s.read(0, 0.5); }\n"
+                            "void draw(Canvas& g) { double n = s.frames(); }\n"
+                            "void pointer(Pointer& p) { gain.edit(s.peak(0, 0, 100)); }")) == "");
+    CHECK(firstError(plugin("Convolver s = impulseResponse(\"S\");\n" + process +
+                            "void draw(Canvas& g) { double n = s.length(); }")) ==
           "script.editor.file");
     // What editor code may not change.
     CHECK(firstError(plugin("Shared<double> level;\n" + process +
@@ -1347,6 +1353,9 @@ struct T : Instrument {
     const std::string named = "void noteNames(NoteNames& names) ";
     CHECK(firstError(script("void noteNames(const NoteNames& names) {}")) == "script.plugin.hook");
     CHECK(firstError(script(named + "{ low.edit(3); }")) == "script.editor.edit");
+    CHECK(firstError(script("AudioFile s = audioFile(\"S\");\n"
+                            "int key() { return s.frames(); }\n" +
+                            named + "{ names.add(key(), \"Hit\"); }")) == "script.editor.file");
     CHECK(firstError(script(named + "{ noteNames(names); }")) == "script.call.hook");
     CHECK(firstError("#include <supple/script.h>\nstruct T : Effect {\n"
                      "static constexpr Info info = {.name = \"T\", .id = \"com.example.t\"};\n" +

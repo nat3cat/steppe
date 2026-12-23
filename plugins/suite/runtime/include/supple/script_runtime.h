@@ -412,14 +412,19 @@ struct Layout {
 };
 
 // How the glue gives an AudioFile or Convolver member its file (or none):
-// both hold only the pointer, so the glue needs no more than the member's
-// offset.
+// only the loader and editor manage ownership. A block borrows the
+// samples until the next handoff.
 struct FileBinding {
-    static void bind(void* member, FileContents* contents) {
-        *static_cast<FileContents**>(member) = contents;
+    static void bindAudio(void* member, const MeasuredAudio* samples) {
+        auto& file = *static_cast<AudioFile*>(member);
+        if (!file.contents_ && !samples) return;
+        file.contents_ = samples;
+        file.revision_ = file.revision_ == 0x7fffffff ? 1 : file.revision_ + 1;
     }
-    static_assert(sizeof(AudioFile) == sizeof(FileContents*) &&
-                  sizeof(Convolver) == sizeof(FileContents*));
+    static void bindImpulse(void* member, FileContents* contents) {
+        static_cast<Convolver*>(member)->contents_ = contents;
+    }
+    static_assert(sizeof(Convolver) == sizeof(FileContents*));
     static constexpr int audioFileContents() { return offsetof(AudioFile, contents_); }
     static constexpr int convolverContents() { return offsetof(Convolver, contents_); }
 };

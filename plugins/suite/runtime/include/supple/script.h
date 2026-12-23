@@ -720,6 +720,7 @@ inline FileSpec impulseResponse(const char* name) {
 
 namespace detail {
 struct FileContents;
+struct MeasuredAudio;
 struct FileBinding;
 }  // namespace detail
 
@@ -735,6 +736,10 @@ class AudioFile {
     bool loaded() const;
     int channels() const;  // 0 when nothing is loaded
     int frames() const;
+    // Local change counter, including a switch between equal-length files.
+    // Compare with your own previous reading. Editor and DSP can see
+    // different numbers of replacements between calls.
+    int revision() const { return revision_; }
     // Sample `frame` of `channel`, 0 outside the file. A channel past the
     // file's last reads its last, so a mono file serves every channel.
     double sample(int channel, int frame) const;
@@ -750,7 +755,8 @@ class AudioFile {
 
   private:
     friend struct detail::FileBinding;
-    detail::FileContents* contents_ = nullptr;
+    const detail::MeasuredAudio* contents_ = nullptr;
+    int revision_ = 0;
 };
 
 // Convolution with an impulse response: a member of the plugin struct,

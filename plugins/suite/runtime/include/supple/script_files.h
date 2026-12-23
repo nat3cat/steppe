@@ -12,6 +12,7 @@
 #include <memory>
 #include <vector>
 
+#include "core/Files.h"
 #include "dsp/AudioFile.h"
 #include "dsp/Convolution.h"
 
@@ -19,7 +20,9 @@ namespace supple::script::detail {
 
 dsp::AudioData resampleFile(const dsp::AudioData& in, double rate);
 
-struct FileContents {
+// Immutable after publication. A script's audio thread reads through a
+// borrowed pointer. An editor can keep a view across a file replacement.
+struct MeasuredAudio final : FilePreview {
     // The file's audio, at the session's rate.
     dsp::AudioData audio;
     // Each channel's level by blocks, for AudioFile's peak() and rms(): the
@@ -36,6 +39,10 @@ struct FileContents {
     void measure();
     double peak(int channel, int from, int to) const;
     double rms(int channel, int from, int to) const;
+};
+
+struct FileContents {
+    std::shared_ptr<const MeasuredAudio> samples;
     // An impulse response's convolution, prepared for the session's
     // channels (impulseResponse() members only).
     std::unique_ptr<dsp::Convolution> convolution;

@@ -18,6 +18,7 @@
 #include "core/Definition.h"
 #include "core/Param.h"
 #include "supple/script_code.h"
+#include "supple/script_files.h"
 #include "supple/script_runtime.h"
 
 namespace supple::suite {
@@ -32,6 +33,9 @@ class ScriptCopy final : public D::EditorServices {
         record_.sampleRate = sampleRate > 0.0 ? sampleRate : 48000.0;
         record_.editor = this;
         D::Instance::bind(*static_cast<S::Plugin*>(self_), &record_);
+        for (const D::FileModel& f : code_->files())
+            if (f.kind == D::FileModel::Kind::Audio)
+                files_.push_back({f.id, static_cast<unsigned char*>(self_) + f.offset, {}});
         for (const D::ParamModel& m : code_->params()) {
             const int i = table.indexOf(m.id);
             if (i < 0) continue;
@@ -55,6 +59,21 @@ class ScriptCopy final : public D::EditorServices {
     void setParams(Plain plain) {
         for (const auto& [param, index] : params_)
             D::ParamBinding::setValue(*param, plain(table_.at(index), index), false);
+    }
+
+    // Pin one immutable source per slot. The worker can finish another
+    // load at any time, including in the middle of a paint or a gesture.
+    template <class GetPreview>
+    bool refreshFiles(GetPreview preview) {
+        bool changed = false;
+        for (auto& f : files_) {
+            auto next = preview(f.id);
+            if (next == f.samples) continue;
+            f.samples = std::dynamic_pointer_cast<const D::MeasuredAudio>(std::move(next));
+            D::FileBinding::bindAudio(f.member, f.samples.get());
+            changed = true;
+        }
+        return changed;
     }
 
     // A hook, in the copy, on its budget. False when it was stopped.
@@ -140,6 +159,12 @@ class ScriptCopy final : public D::EditorServices {
     void* self_;
     D::Instance record_;
     std::vector<std::pair<S::Param*, size_t>> params_;  // each Param member, and its table index
+    struct File {
+        std::uint32_t id;
+        void* member;
+        std::shared_ptr<const D::MeasuredAudio> samples;
+    };
+    std::vector<File> files_;
     std::vector<char> text_;
     int used_ = 0;
     bool editing_ = false;

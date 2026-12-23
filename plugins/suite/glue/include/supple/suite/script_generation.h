@@ -139,8 +139,12 @@ class Generation {
     const S::Source& source(size_t k) const { return *sources_[k]; }
     // Points file property `index`'s member at `contents` (null: none).
     void bindFile(size_t index, D::FileContents* contents) {
-        if (index < files_.size() && files_[index] >= 0)
-            D::FileBinding::bind(static_cast<unsigned char*>(self_) + files_[index], contents);
+        if (index >= files_.size() || files_[index] < 0) return;
+        auto* member = static_cast<unsigned char*>(self_) + files_[index];
+        if (properties_.at(index).kind == static_cast<uint32_t>(D::FileModel::Kind::Impulse))
+            D::FileBinding::bindImpulse(member, contents);
+        else
+            D::FileBinding::bindAudio(member, contents ? contents->samples.get() : nullptr);
     }
     // Every value into its Param member, marked changed where it is (`all`:
     // everywhere).

@@ -180,26 +180,32 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
     static std::unique_ptr<D::FileContents> loadFile(const FileRequest& r, std::string& error) {
         const bool impulse = r.kind == static_cast<uint32_t>(D::FileModel::Kind::Impulse);
         auto contents = std::make_unique<D::FileContents>();
-        auto& audio = contents->audio;
+        auto samples = std::make_shared<D::MeasuredAudio>();
+        auto& audio = samples->audio;
         if (!dsp::loadAudioFile(r.path, audio, &error, impulse ? 20.0 : 600.0)) return nullptr;
         if (!audio.frames() || !audio.channels()) {
             error = "the file holds no audio";
             return nullptr;
         }
         if (audio.sampleRate != r.sampleRate) audio = D::resampleFile(audio, r.sampleRate);
-        contents->measure();
         if (impulse) {
-            const dsp::AudioData& ir = contents->audio;
+            const dsp::AudioData& ir = audio;
             contents->length = static_cast<int>(ir.frames());
             contents->convolution = std::make_unique<dsp::Convolution>();
             contents->convolution->prepare(ir.data().data(), ir.channels(), ir.frames(),
                                            std::max(1, r.channels));
-        }
+        } else
+            samples->measure();
+        contents->samples = std::move(samples);
         return contents;
+    }
+    static std::shared_ptr<const FilePreview> previewFile(const D::FileContents& c) {
+        return c.convolution ? nullptr : c.samples;
     }
     static std::string describeFile(const D::FileContents& c) {
         char line[64];
-        std::snprintf(line, sizeof(line), "%d ch, %.2f s", c.audio.channels(), c.audio.seconds());
+        std::snprintf(line, sizeof(line), "%d ch, %.2f s", c.samples->audio.channels(),
+                      c.samples->audio.seconds());
         return line;
     }
 

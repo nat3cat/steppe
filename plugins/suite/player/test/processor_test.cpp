@@ -39,6 +39,7 @@
 #include "supple/script_export.h"
 #include "supple/script_native.h"
 #include "supple/script_program.h"
+#include "supple/suite/script_copy.h"
 
 // Example scripts compiled as C++, as a source export builds them.
 namespace supple::script::native_synth {
@@ -1336,6 +1337,85 @@ struct Levels : Effect {
         CHECK_NEAR(right[static_cast<size_t>(k)], to > from ? std::sqrt(sum / (to - from)) : 0.0,
                    1e-9);
     }
+}
+
+TEST(an_editor_can_hold_a_sample_through_a_same_size_replacement) {
+    const auto d = compileText(R"(#include <supple/script.h>
+struct View : Effect {
+    static constexpr Info info = {.name = "View", .id = "com.example.view"};
+    AudioFile source = audioFile("Source");
+    Param mark = continuous("Mark", -1, 1, 0);
+    Param change = integer("Change", 0, 100, 0);
+    void process(Block& io) {
+        for (int i = 0; i < io.frames; ++i) {
+            io[0][i] = source.read(0, 73.0);
+            io[1][i] = source.revision() * 0.125;
+        }
+    }
+    void draw(Canvas& g) {}
+    void pointer(const Pointer& p) {
+        mark.edit(source.sample(0, 73));
+        change.edit(source.revision());
+    }
+};
+)");
+    if (!d) return;
+    const auto a = writeWav("first.wav", 129, [](int n) { return n == 73 ? 0.25 : 0.0; });
+    const auto b = writeWav("second.wav", 129, [](int n) { return n == 73 ? -0.25 : 0.0; });
+    ScriptCopy view(d->code(), d->params(), 48000);
+    auto read = [&](double sample, int change) {
+        script::Pointer p;
+        view.allowEdits(true);
+        CHECK(view.run(view.code().pointer(), &p));
+        const auto edits = view.takeEdits();
+        CHECK(edits.size() == 2);
+        for (const auto& e : edits) {
+            const auto& param = d->params().at(e.index);
+            const double want = std::string_view(param.name) == "Mark" ? sample : change;
+            CHECK_NEAR(toPlain(param, e.host), want, 1e-9);
+        }
+    };
+    read(0, 0);
+    {
+        Engine engine(d);
+        CHECK(engine.activate(48000, 64, 2, 2));
+        auto refresh = [&] {
+            return view.refreshFiles([&](uint32_t id) {
+                CHECK(id == d->properties().at(0).id);
+                return engine.fileStatus(0).preview;
+            });
+        };
+        auto heard = [&](double sample, int change) {
+            double l = 0, r = 0;
+            double* out[] = {&l, &r};
+            engine.process<double>(nullptr, out, 1);
+            CHECK(l == sample);
+            CHECK(r == 0.125 * change);
+        };
+        CHECK(engine.setProperty(0, a, true));
+        CHECK(refresh());
+        CHECK(!refresh());
+        read(0.25, 1);
+        heard(0.25, 1);
+        CHECK(engine.setProperty(0, b, true));
+        heard(-0.25, 2);
+        read(0.25, 1);
+        CHECK(refresh());
+        read(-0.25, 2);
+        CHECK(engine.setProperty(0, "", true));
+        CHECK(refresh());
+        read(0, 3);
+        heard(0, 3);
+        CHECK(engine.setProperty(0, a, true));
+        CHECK(refresh());
+        heard(0.25, 4);
+        engine.reset();
+        heard(0.25, 1);
+        engine.deactivate();
+    }
+    std::filesystem::remove(a);
+    std::filesystem::remove(b);
+    read(0.25, 4);  // even the loader and its retired objects are gone
 }
 
 TEST(a_files_default_and_a_patchs_file_are_factory_files) {

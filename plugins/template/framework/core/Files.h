@@ -36,6 +36,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -43,6 +44,12 @@
 #include "core/Assets.h"
 
 namespace supple {
+
+// Optional immutable data prepared by the file loader for the editor.
+// Only the worker and the main thread ever acquire or release a reference.
+struct FilePreview {
+    virtual ~FilePreview() = default;
+};
 
 // What became of a file property's file, for the editor.
 struct FileStatus {
@@ -57,6 +64,7 @@ struct FileStatus {
     std::string path;     // as the property holds it
     std::string error;    // Failed: why
     std::string summary;  // Ready: a line about it ("2 ch, 48 kHz, 1.50 s")
+    std::shared_ptr<const FilePreview> preview;
 };
 
 // Everything a FileProcessor's load() hears about the session.

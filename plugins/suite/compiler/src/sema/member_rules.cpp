@@ -3,8 +3,8 @@
 //
 // Which side of the plugin owns each member. Editor code (editor(), draw(),
 // pointer(), noteNames() and what they call) runs on the main thread, in an instance of the
-// plugin struct of its own that shares only parameters and Shared members with
-// the audio code's. So a member only one side uses is that side's, and one
+// plugin struct of its own that sees parameters, Shared members and immutable
+// audio files. So a member only one side uses is that side's, and one
 // both use is refused. Editor code reads parameters and Shared members and
 // never assigns them; it changes a parameter only by edit() in pointer(), as a
 // user would. Each side calls only the built-ins it has.
@@ -76,9 +76,10 @@ bool isParams(const Builtins& b, const Type* t) {
 class MemberRules {
   public:
     explicit MemberRules(Sema& sema) : sema_(sema), b_(sema.b_), plugin_(sema.out_.plugin) {
+        reach(plugin_.noteNames);
+        naming_ = drawing_;
         reach(plugin_.draw);
         reach(plugin_.editor);
-        reach(plugin_.noteNames);
     }
 
     void run() {
@@ -96,6 +97,7 @@ class MemberRules {
     };
     struct Uses {
         Use editor, audio;  // the first on each side
+        Use names;          // note names can depend on parameters but have no file view
     };
 
     // What draw() and editor() reach, where a parameter may not be edited.
@@ -127,6 +129,7 @@ class MemberRules {
                 if (FieldDecl* field = pluginField(e, plugin_.decl); field && !field->isStatic) {
                     Uses& uses = uses_[field];
                     if (ui_ && !uses.editor.f) uses.editor = {fn_, e->loc};
+                    if (ui_ && !uses.names.f && naming_.count(fn_)) uses.names = {fn_, e->loc};
                     if (fn_->contexts & (kInit | kAudio) && !uses.audio.f)
                         uses.audio = {fn_, e->loc};
                     if (audio_) named_.insert(field);
@@ -284,6 +287,13 @@ class MemberRules {
             return;
         const Use& editor = it->second.editor;
         const Use& audio = it->second.audio;
+        if (b_.isFile(t) && t->builtin == b_.audioFile()) {
+            if (it->second.names.f)
+                sema_.error(it->second.names.loc, "script.editor.file",
+                            "noteNames() cannot read the file member '" + field->name + "'",
+                            "derive the note names from parameters");
+            return;
+        }
         if (b_.isFile(t))
             sema_.error(editor.loc, "script.editor.file",
                         "editor code cannot read the file member '" + field->name + "'",
@@ -302,7 +312,7 @@ class MemberRules {
     Sema& sema_;
     const Builtins& b_;
     PluginModel& plugin_;
-    std::set<const FunctionDecl*> drawing_;
+    std::set<const FunctionDecl*> drawing_, naming_;
     std::map<const FieldDecl*, Uses> uses_;
     std::set<const FieldDecl*> named_, changed_;  // by audio code
     std::set<const FieldDecl*> preparing_;        // named by prepare()'s

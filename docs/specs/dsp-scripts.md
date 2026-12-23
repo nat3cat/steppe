@@ -202,6 +202,15 @@ exposes the damper and key positions as audio for sample-by-sample checks.
 the audio thread sees them. The converter has a fast path with a table for ordinary
 pairs of rates, which gives the same samples as the plain one.
 
+The loader measures peaks and sums of squares once for an `AudioFile`.
+It keeps those tables and the samples together in an immutable object.
+The audio thread borrows a pointer from the slot until the next handoff.
+The editor holds its own reference, refreshed before painting or editing.
+A change invalidates the drawing even when the transport stands still.
+Only the worker and main thread manage references. A `Convolver` has
+mutable history and no editor view. `noteNames()` uses parameters alone.
+Each `AudioFile` copy keeps a local revision counter for cache invalidation.
+
 **An `Fft`** has a power of two from 16 to 65,536 points and is made in
 `prepare()`. A size that is constant and wrong is a compile error. Anything else
 wrong (a bin outside, two transforms of different size, use before `prepare()`)

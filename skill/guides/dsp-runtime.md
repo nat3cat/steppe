@@ -117,12 +117,18 @@ is false. Not in `prepare()`: files arrive after it.
 
 | Object | Use |
 |---|---|
-| `AudioFile` | `loaded()`, `channels()`, `frames()`; `sample(c, i)` (0 outside; a channel past the file's last reads its last), `read(c, position)` between samples (cubic), for playing at another speed; `peak(c, from, to)` and `rms(c, from, to)` of frames [from, to), measured when the file loads, so the whole file costs about what a few hundred `sample()` calls do (a waveform overview, onsets, normalizing) |
+| `AudioFile` | `loaded()`, `channels()`, `frames()`, `revision()`; `sample(c, i)` (0 outside; a channel past the file's last reads its last), `read(c, position)` between samples (cubic), for playing at another speed; `peak(c, from, to)` and `rms(c, from, to)` of frames [from, to), measured when the file loads, so the whole file costs about what a few hundred `sample()` calls do (a waveform overview, onsets, normalizing) |
 | `Convolver` | `process(c, x)`: channel `c` through the impulse response (its first 20 s), no latency; 0 until loaded. `loaded()`, `length()` |
 
 Files are members of the plugin struct only, one per member (no arrays),
 and never assigned: read them, or keep what you need in members of your
 own.
+
+Compare the integer `revision()` with the last value you saw to notice a
+replacement or a clear, including two sounds of equal length. The counter
+belongs to the copy reading it. A reset starts the audio copy fresh. A
+[drawing](dsp-editors.md) can see fewer changes between frames, so compare
+successive values within one copy only.
 
 **Loading and resampling.** Files decode off the audio thread (up to 20 seconds
 for `Convolver` impulse responses and 600 seconds for `AudioFile` samples).

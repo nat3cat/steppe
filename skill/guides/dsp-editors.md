@@ -44,10 +44,20 @@ struct Level : Effect {
 
 Editor code runs on the host's main thread, in a copy of the plugin of its
 own. There each `Param` reads the value being heard (with the host's
-modulation; a `.meter()` what the plugin reports) and each `Shared` member
-what the audio code last sent; any other member it uses is the editor's own
-(a zoom, a hover). A member both editor code and `prepare()` or `process()`
-use is refused, so the audio code shares what the editor shows:
+modulation) and a `.meter()` reads what the plugin reports. A `Shared`
+member holds what the audio code last sent.
+
+A drawing can read an [`AudioFile`](dsp-runtime.md#files) directly.
+For a waveform, draw each pixel from `sample.peak(0, first, last)`. Zoomed
+in to individual frames, use `sample.sample(0, i)`. The file stays the
+same throughout each call to `editor()`, `draw()` or `pointer()`. A
+replacement triggers a repaint. Check `loaded()` first. At opening time
+there may be no file yet. `Convolver` stays on the audio side. Neither
+kind of file is available to `noteNames()`.
+
+Other members the editor uses belong to it alone, such as a zoom or a
+hover. To share a playhead or meter with the drawing, use one of these
+members.
 
 | Member | Audio code | Editor code |
 |---|---|---|

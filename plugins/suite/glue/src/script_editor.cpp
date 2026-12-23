@@ -40,6 +40,10 @@ double heard(const gui::EditorHost& host, const ParamDef& def) {
     return toPlain(def, sanitizeHost(def, host.value(def.id) + host.modulation(def.id)));
 }
 
+bool refreshFiles(ScriptCopy& copy, const gui::EditorHost& host) {
+    return copy.refreshFiles([&](uint32_t id) { return host.fileStatus(id).preview; });
+}
+
 // Every Param of the copy to the value the DSP is using.
 void listen(ScriptCopy& copy, const gui::EditorHost& host) {
     copy.setParams([&](const ParamDef& def, size_t) { return heard(host, def); });
@@ -549,6 +553,7 @@ class ScriptEditor final : public gui::EditorBase {
 
     void animate(double seconds) override {
         (void)seconds;
+        if (refreshFiles(*copy_, host())) markDirty();
         for (auto& list : routes_)
             if (list->idle()) markDirty();
         if (channel_ && channel_->take(arrived_, revision_) && arrived_ != shown_) {
@@ -566,6 +571,7 @@ class ScriptEditor final : public gui::EditorBase {
         nvgFill(vg);
         if (auto hook = copy_->code().draw(); hook && !stopped_) {
             listen(*copy_, host());
+            refreshFiles(*copy_, host());
             Painter painter(vg, t, width(), height());
             S::Canvas canvas;
             D::Layout::bind(canvas, &painter);
@@ -628,6 +634,7 @@ class ScriptEditor final : public gui::EditorBase {
         lastX_ = x;
         lastY_ = y;
         listen(*copy_, host());
+        if (refreshFiles(*copy_, host())) markDirty();
         copy_->allowEdits(editing && action != A::Move && action != A::Leave);
         stopped_ = !copy_->run(copy_->code().pointer(), &p);
         copy_->allowEdits(false);
@@ -726,6 +733,7 @@ std::unique_ptr<gui::EditorBase> makeScriptEditor(gui::EditorHost& host,
     if (!code || (!code->editor() && !code->draw())) return nullptr;
     auto copy =
         std::make_unique<ScriptCopy>(code, host.pluginDefinition().params(), host.sampleRate());
+    refreshFiles(*copy, host);
     Recorder layout;
     bool stopped = false;
     if (auto hook = code->editor()) {
