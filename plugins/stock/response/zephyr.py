@@ -155,6 +155,17 @@ def breath(t):
         threshold = max(curve) - 6
         return next(i for i, v in enumerate(curve) if v >= threshold) * 10
 
+    # At the throat a sustained reed emerges from a small opening.
+    # The key sound must not be mistaken for the start of oscillation.
+    throat = play(t, "clarinet", [note(65, .65, length=.63)], .8)
+    t.within("time to half amplitude on a fresh clarinet, ms", attack(throat), 125, 165)
+    t.within("throat opening relative to sustain, dB",
+             throat.loudness(.026, .08) - throat.loudness(.35, .56), -29, -21)
+    t.within("clarinet approaches from below, cents",
+             throat.pitch(hz(65), .09, .033, .01), -7, -2.5)
+    t.near("reed settles to its playing pitch, cents",
+           throat.pitch(hz(65), .31, .033, .01), 0, .5)
+
     phrase = [note(62, .71, length=.55)]
     firm = play(t, "clarinet", phrase, .75, {"tongue": 100, "release": 280})
     soft = play(t, "clarinet", phrase, .75, {"tongue": 0})

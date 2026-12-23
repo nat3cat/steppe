@@ -73,6 +73,9 @@ struct BoreMode {
                             2.3 * middle) +
                    9.3 * (1.0 - upper) * resonance(hz, 690.0, 1.9) + 5.0 * head -
                    2.25 * roll(hz / 2300.0) + 0.6 * upper * roll(hz / 4600.0) + 0.6 * odd;
+            // A long flute couples more strongly to the head joint.
+            loss += 2.85 * longTube * (1.0 - first) * resonance(hz, 1510.0, 1.15) +
+                    2.0 * longTube * crossing(hz, 900.0, 2300.0);
             slope = (1.85 + 2.0 * longTube) * octave -
                     first * (2.0 + 10.0 * longTube + 2.5 * (1.0 - upper)) + 4.2 * head;
             // The second mode speaks earlier when a strong jet crosses
@@ -117,11 +120,19 @@ struct BoreMode {
         const double throatLoss = joint * (0.72 * octave - 2.0 * first + 1.6 * bearing);
         const double cane = clarion * resonance(hz, 3700.0, 2.1);
         loss += throatLoss + 3.2 * cane;
+        // The bell loads the first mode across its low impedance peak.
+        // Higher up the tube, leakage into the joint limits the narrow
+        // jet's upper partials even as blowing pressure rises.
+        const double seat = bell * resonance(hz, 174.0, 6.0) * first;
+        loss += first * bell - 5.7 * seat + 4.5 * joint * bell * bearing;
+        loss -= (3.2 * bell + 2.5 * joint) * crossing(hz, 800.0, 1070.0) * (1.0 - 0.94 * bearing);
+        loss += 3.2 * throat * resonance(hz, 1410.0, 3.0) +
+                (n == 2 ? 3.85 * alt * crossing(key, 85.0, 91.0) : 0.0);
         if (n == 2)
             loss += vent * (2.1 * resonance(hz, 1670.0, 3.0) - 5.4 * resonance(hz, 2300.0, 7.1) +
                             5.8 * resonance(hz, 2870.0, 6.0));
         slope = 4.25 * octave - 3.1 * first + 3.1 * bearing * (1.0 - vent) + 1.45 * throatLoss +
-                5.5 * cane;
+                5.5 * cane - 1.05 * (bell + 0.9 * joint) * octave;
         phase = -1.1 * atan(hz / 1100.0) - 1.3 * atan2(hz / 2700.0, 1.0 - square(hz / 2400.0)) +
                 0.8 * even;
         tilt = 1.4 * octave + 1.0 * bearing;
@@ -145,8 +156,15 @@ struct BoreMode {
             const double wing = crossing(key, 39.0, 45.0) * (1.0 - crossing(key, 47.0, 53.0));
             loss += 2.9 * (1.0 - wing) * (1.0 - tenor) * resonance(hz, 295.0, 1.7) -
                     6.8 * wing * resonance(hz, 190.0, 1.15) +
-                    tenor * (1.0 - upper) * (6.0 * resonance(hz, 795.0, 2.5) + 7.0 * first) +
-                    4.0 * upper * resonance(hz, 1270.0, 3.0);
+                    tenor * (1.0 - upper) * (6.0 * resonance(hz, 795.0, 2.5) + 3.9 * first) +
+                    7.0 * upper * resonance(hz, 1270.0, 3.0);
+            // As the middle register opens, sound escapes at the wing
+            // joint as well as the bell. The third mode of the upper
+            // register then crosses the radiation peak around 1.3 kHz.
+            loss += 3.7 * wing * resonance(hz, 763.0, 4.0) - 2.75 * wing * first +
+                    2.8 * tenor * resonance(hz, 1250.0, 2.0) -
+                    3.9 * tenor * first * resonance(hz, 310.0, 3.5);
+            loss -= 3.5 * crossing(key, 42.0, 48.0) * (1.0 - tenor) * resonance(hz, 750.0, 1.9);
             slope = 2.7 * octave + 1.1 * resonance(hz, 650.0, 1.3) + 0.9 * roll(hz / 1500.0);
             phase = -1.7 * atan2(hz / 820.0, 1.0 - square(hz / 520.0)) - 1.2 * atan(hz / 850.0);
             tilt = 2.2 * log2(1.0 + hz / 480.0);
@@ -188,7 +206,7 @@ struct BoreMode {
         phase += 0.46 * sin(angle) + 0.18 * scatter;
         x = cos(phase);
         y = sin(phase);
-        const double radiation = family < kClarinet ? 0.74 : (family == kBassoon ? 0.42 : 0.55);
+        const double radiation = family < kClarinet ? 0.86 : (family == kBassoon ? 0.50 : 0.71);
         side = radiation * sin(across + 0.4 * key);
         // A lip displacement changes the balance of opposing sources.
         // The nulls between them move farther for the higher modes.

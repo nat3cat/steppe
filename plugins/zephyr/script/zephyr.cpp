@@ -182,7 +182,8 @@ struct Zephyr : Instrument {
 
     void process(Block& io) {
         for (int i = 0; i < io.frames; ++i) {
-            const double wet = room.at(i);
+            const double space = room.at(i);
+            const double wet = space * (1.0 + 0.62 * (1.0 - space));
             double l = 0.0;
             double r = 0.0;
             double weight = 0.0;
@@ -205,7 +206,7 @@ struct Zephyr : Instrument {
             // its combined blowing energy, including keys in release.
             section += gather * (weight - section);
             const double seating = 1.0 / sqrt(1.0 + 0.40 * max(0.0, section - 2.2));
-            stage.next(l * seating, r * seating, wet);
+            stage.next(l * seating, r * seating, space);
             const double gain = output.get(volume.at(i));
             l = stage.left * gain;
             r = stage.right * gain;

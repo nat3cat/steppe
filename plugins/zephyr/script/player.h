@@ -32,6 +32,7 @@ struct Player {
     double untilCut = 0.0;
     double decay = 0.0;
     double attack = 0.0;
+    double seedFloor = 0.0;
     double change = 0.0;
     double startBend = 0.0;
     double tongue = 0.0;
@@ -130,10 +131,25 @@ struct Player {
         const bool jet = family < kClarinet;
         tongue = clamp(contact + 0.18 * (velocity - 0.65) + 0.07 * character, 0.0, 1.0);
         const double upper = crossing(key, bottomKey(kind) + 3.0, topKey(kind) - 4.0);
-        // Low reeds and a long flute take time to speak. The shorter air
-        // column can build in fewer milliseconds at the same pressure.
-        const Array<double, 5> rise = {0.102, 0.035, 0.137, 0.092, 0.062};
-        const Array<double, 5> duration = {0.98, 0.73, 0.86, 1.61, 1.71};
+        // The air jet has to spread across the mouth before it locks
+        // to the edge. The reed starts from a smaller aperture at rest.
+        // Preserve its energy when changing fingering within a slur.
+        seedFloor = 0.00023;
+        if (!joined && !staccato) {
+            const double poised = 1.0 - crossing(tongue, 0.65, 1.0);
+            double distance = 0.0;
+            if (kind == kClarinet) distance = 1.64 + 1.02 * upper + 1.16 * (velocity - 0.56);
+            if (kind == kFlute) {
+                const double longTube = 1.0 - crossing(key, 64.0, 77.0);
+                distance = 1.64 * longTube + 0.65 * (1.0 - velocity) + 0.80 * upper;
+            }
+            if (kind == kPiccolo) distance = 2.24 - 1.23 * upper;
+            const double fraction = exp(-distance * poised);
+            energy *= fraction;
+            seedFloor *= fraction;
+        }
+        const Array<double, 5> rise = {0.102, 0.042, 0.137, 0.099, 0.062};
+        const Array<double, 5> duration = {0.896, 0.567, 0.828, 1.55, 1.67};
         const Array<double, 5> sustain = {0.55, 0.76, 0.50, 0.62, 0.65};
         const Array<double, 5> pitch = {13.7, 18.5, 7.5, 10.3, 4.55};
         const Array<double, 5> pulse = {0.225, 0.38, 0.10, 0.26, 0.116};
@@ -142,12 +158,13 @@ struct Player {
         swell = pulse[kind];
         startBend = joined ? clamp(-3.5 * interval, -25.0, 25.0) : lip[kind] + 9.0 * character;
         if (staccato && kind == kClarinet) startBend -= 16.0 + 10.0 * (1.0 - upper);
+        if (!staccato && !joined && kind == kClarinet) startBend -= 10.0 + 6.0 * upper;
         if (staccato && kind == kFlute) startBend += 17.0;
         // When the tongue lifts the tube can briefly sound both
         // registers. This is strongest on the long cone and much
         // weaker across a slur.
         const Array<double, 5> coupling = {0.046, 0.068, 0.021, 0.022, 0.165};
-        const double strokeAir = staccato && kind == kClarinet ? 1.55 : 1.0;
+        const double strokeAir = staccato && kind == kClarinet ? 1.72 : 1.0;
         lowerPulse = 0.0;
         if (tube[live].times > 1.0) {
             const double vent = kind == kBassoon ? crossing(key, 51.0, 59.0) : 1.0;
@@ -157,7 +174,8 @@ struct Player {
         const double stroke = length * duration[kind] * (0.92 + 0.12 * velocity + 0.05 * character);
         untilCut = 0.010 + sustain[kind] * stroke;
         decay = stroke * (1.02 - sustain[kind]);
-        const double longRise = rise[kind] * (1.0 - (kind == kBassoon ? 0.08 : 0.52) * upper);
+        double longRise = rise[kind] * (1.0 - (kind == kBassoon ? 0.08 : 0.52) * upper);
+        if (kind == kBassoon) longRise *= 1.0 - 0.28 * crossing(velocity, 0.62, 0.95);
         const double shortRise =
             min(0.27 * stroke, min(jet ? 0.037 : (kind == kClarinet ? 0.043 : 0.055), longRise));
         attack = (shortNote ? shortRise : longRise) * (1.95 - 1.64 * tongue) *
@@ -167,13 +185,13 @@ struct Player {
         attackAir = (joined ? 0.012 : 0.015 + 0.078 * tongue * tongue) * hiss[kind] * strokeAir;
         if (kind == kFlute) {
             toneDb = -3.6 + 3.6 * crossing(key, 60.0, 75.0) - 1.5 * upper;
-            airDb = -35.5 + 5.0 * (1.0 - crossing(key, 60.0, 69.0)) - 1.5 * upper;
+            airDb = -36.8 + 6.0 * (1.0 - crossing(key, 60.0, 69.0)) - 1.5 * upper;
         } else if (kind == kPiccolo) {
             toneDb = -2.7 - 2.0 * upper;
             airDb = -28.5 - 7.0 * upper;
         } else if (kind == kClarinet) {
             toneDb = -0.3 - 1.4 * upper;
-            airDb = (staccato ? -26.0 : -31.5) - 8.0 * crossing(key, 52.0, 67.0);
+            airDb = (staccato ? -26.0 : -33.0) - 8.0 * crossing(key, 52.0, 67.0);
         } else if (kind == kOboe) {
             toneDb = -1.3 - 1.2 * upper;
             airDb = (staccato ? -37.0 : -39.0) - 3.0 * upper;
@@ -204,7 +222,7 @@ struct Player {
         if (drive > 0.001) {
             const double equilibrium = drive / 0.86;
             const double loss = exp(-rate * drive * dt);
-            const double seed = max(energy, 0.00023 * target);
+            const double seed = max(energy, seedFloor * target);
             energy = equilibrium * seed / (seed + (equilibrium - seed) * loss);
         } else {
             energy *= exp(-dt / 0.015);
@@ -243,16 +261,19 @@ struct Player {
         const double shakePitch = expression * pitchDepth * beat;
         const double pulse = expression * swell * (0.68 * beat + 0.65 * cos(tremor));
         const double shape = joined ? 1.0 : 1.0 - exp(-time / (0.018 - 0.014 * tongue));
+        const double strength = shortNote || family == kBassoon ? 0.21 : 0.12;
         const double accent =
-            joined ? 0.0 : (0.21 * tongue + (shortNote ? 0.095 : 0.0)) * exp(-time / 0.083);
+            joined ? 0.0 : (strength * tongue + (shortNote ? 0.095 : 0.0)) * exp(-time / 0.083);
         const double finish = shortNote ? 0.18 * crossing(time / untilCut, 0.47, 1.0) : 0.0;
-        const double push = clamp(
-            supply * (1.0 + pulse + play * 0.46 + accent - finish + 0.023 * character), 0.0, 1.18);
+        const double airMotion = family == kBassoon ? 0.46 : 0.68;
+        const double push =
+            clamp(supply * (1.0 + pulse + play * airMotion + accent - finish + 0.023 * character),
+                  0.0, 1.18);
         excite(push * shape, t.power);
         const double oscillation = sqrt(energy);
         pressure = oscillation * min(1.0, supply * 12.0);
         const double fall = cut ? (1.0 - exp(-sinceCut * 2.8 / decay)) : 0.0;
-        const double settle = shortNote && family == kClarinet ? 0.076 : 0.033;
+        const double settle = family == kClarinet ? 0.076 : 0.033;
         const double approach = joined ? exp(-time / (0.5 * change)) : exp(-time / settle);
         const double slump =
             shortNote && family != kPiccolo ? 3.0 : (family < kClarinet ? 16.0 : 8.0);
@@ -267,7 +288,7 @@ struct Player {
                 extra = 0.12 * (1.0 - crossing(key, 52.0, 57.0)) + 0.15 * crossing(key, 58.0, 65.0);
         }
         const double lip = clamp(push + extra + 0.15 * (energy - push) - 0.36 * loss, 0.0, 1.0);
-        const double wander = family == kFlute || family == kBassoon ? 3.8 : 7.5;
+        const double wander = family == kFlute ? 3.8 : (family == kBassoon ? 2.8 : 10.5);
         // A quick change in blowing bends the pitch briefly before
         // the embouchure catches up. A single reed bends the other way.
         const double pull = family < kClarinet ? 9.0 : (family == kClarinet ? -5.0 : 4.0);

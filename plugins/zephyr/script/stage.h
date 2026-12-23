@@ -42,7 +42,12 @@ struct Chamber {
         }
         room.feed(pressure, 0.067 * (l + r + room.el + room.er),
                   0.105 * (l - r + room.el - room.er));
-        left = (1.0 - 0.32 * wet) * l + wet * (room.el + room.tl);
-        right = (1.0 - 0.32 * wet) * r + wet * (room.er + room.tr);
+        // The microphone pair opens before moving away from the player.
+        // The extra separation must disappear in the mono sum.
+        const double a = room.el + room.tl;
+        const double b = room.er + room.tr;
+        const double field = 0.35 * (1.0 - wet) * (a - b);
+        left = (1.0 - 0.32 * wet) * l + wet * (a + field);
+        right = (1.0 - 0.32 * wet) * r + wet * (b - field);
     }
 };

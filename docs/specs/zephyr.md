@@ -73,12 +73,20 @@ integrates that growth with a finite equilibrium, updates the slower motion
 about 1,200 times per second and ramps between updates. Nothing advances
 by host blocks.
 
+The energy left at the aperture as the tongue comes away depends on
+the register, length of tube and whether the reed was already vibrating.
+It sets the delay before a steady wave builds. The sustained clarinet
+emerges from below pitch. On F4 with a normal tongue stroke its main
+tone takes about 140 ms to reach half amplitude. Short notes need
+the tongue to supply an initial impulse. Slurs keep the oscillation.
+
 Each new stroke draws a repeatable variation in the attack. Slower changes
 of air support and faster changes at the lip continue through the phrase.
 Vibrato affects pressure and colour as well as pitch. The moving pad makes
 a separate impact on contact and lifting. The off-axis radiation enters
 the stereo difference so the direct centre survives folding to mono. Room
 adds that width, twelve early paths and an eight-line damped chamber.
+The microphone angle opens before the pair pulls back from the player.
 At zero Room a centred note is mono.
 
 ## Fit and limits
@@ -100,16 +108,16 @@ in milliseconds, reference first, with Length at 200 ms.
 
 | Pipe | Compass | Character of the fit | Centroid error | Short, ms |
 | --- | --- | --- | ---: | ---: |
-| Flute | C4–C7 | A low jet opens into its octave under pressure. The upper tube favours the first mode. | 3.0% | 196 / 202 |
-| Piccolo | D5–C8 | A shorter jet, stronger third mode and higher breath band | 0.6% | 154 / 158 |
-| Clarinet | D3–Bb6 | Dark throat, weak low even modes and an audible change at the register vent | 6.8% | 176 / 180 |
-| Oboe | Bb3–F6 | The cane emphasises a band near 1.3 kHz as successive modes pass through it. | 5.4% | 330 / 328 |
-| Bassoon | Bb1–Eb5 | A long folded cone, with a weak bottom fundamental and a broad 500 Hz formant | 3.7% | 352 / 347 |
+| Flute | C4–C7 | A low jet opens into its octave under pressure. The upper tube favours the first mode. | 3.1% | 196 / 210 |
+| Piccolo | D5–C8 | A shorter jet, stronger third mode and higher breath band | 0.5% | 154 / 172 |
+| Clarinet | D3–Bb6 | Dark throat, weak low even modes and an audible change at the register vent | 6.5% | 176 / 177 |
+| Oboe | Bb3–F6 | The cane emphasises a band near 1.3 kHz as successive modes pass through it. | 5.5% | 330 / 330 |
+| Bassoon | Bb1–Eb5 | A long folded cone, with a weak bottom fundamental and a broad 500 Hz formant | 3.0% | 352 / 350 |
 
 The centroid measures only one aspect of timbre. To check the movement of
 a held pitch, compare **Flute - Concert vibrato** with the 13 flute vibrato
 takes. The median pulse is 5.05 Hz with a peak depth of 7.04 cents in the
-recordings and 4.96 Hz with a depth of 6.96 cents in the patch.
+recordings and 4.96 Hz with a depth of 6.65 cents in the patch.
 
 The piccolo has only five ordinary held pitches in the library, all at one
 strength. The pressure response there is an extrapolation. The model keeps
