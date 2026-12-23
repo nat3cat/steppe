@@ -707,7 +707,7 @@ Result:
 
 Draw a plugin's editor to a PNG, after a test signal plays through it.
 
-Give plugin (an id) or script (a name in the library). A fresh instance, set by patch (a merge patch) when given, plays signal -- an effect: sine (the default, at frequency_hz), sweep, impulse, noise or silence, peaking at level_db, for seconds, or file (the default with audio_file), the file played whole as dsp.test plays it; an instrument: notes (the default), note or silence, for seconds -- while its editor watches, so meters and the script's draw() show what played. Then the editor is drawn without a window, scale times its design size, and saved as a PNG (path; width and height in pixels): read the file to see it. A script with neither editor() nor draw() shows the automatic editor. pointer, if given, acts on the editor first, in its design units (the picture's pixels at scale 1): move (a hover; a drag after a press), press, release, click, double_click, drag (from x, y to to_x, to_y) and wheel (steps notches, up positive), with shift, ctrl or alt held; edits is a merge patch of what they changed, as a user's edits would. problems says what went wrong in the editor's code (a loop stopped by its budget, an index out of range), with the line. Headless pictures use EGL on Linux, Metal on macOS and WGL on Windows; an unavailable renderer returns dsp.no_picture.
+Give plugin (an id) or script (a name in the library). A fresh instance, set by patch (a merge patch) when given, plays signal -- an effect: sine (the default, at frequency_hz), sweep, impulse, noise or silence, peaking at level_db, for seconds, or file (the default with audio_file), the file played whole as dsp.test plays it; an instrument: notes (the default), note or silence, for seconds -- while its editor watches, so meters and the script's draw() show what played. Then the editor is drawn without a window, scale times its design size, and saved as a PNG (path; width and height in pixels): read the file to see it. A script with neither editor() nor draw() shows the automatic editor. pointer, if given, acts on the editor first, in its design units (the picture's pixels at scale 1): move (a hover; a drag after a press), press, release, click, double_click, drag (from x, y to to_x, to_y), wheel (steps notches, up positive) or key (key name in place of x and y). Click the drawing or a control to focus it before sending keys. Each step can hold shift, ctrl or alt. Edits is a merge patch of what changed. problems says what went wrong in the editor's code (a loop stopped by its budget, an index out of range), with the line. Headless pictures use EGL on Linux, Metal on macOS and WGL on Windows; an unavailable renderer returns dsp.no_picture.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -725,7 +725,8 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `seconds` | number |  | 0.0..10.0 | 1.0 |  |
 | `scale` | number |  | 0.5..3.0 | 1.0 |  |
 | `pointer` | array |  |  |  |  |
-| `pointer[].action` | string |  |  |  | One of: move, press, release, click, double_click, drag, wheel. |
+| `pointer[].action` | string |  |  |  | One of: move, press, release, click, double_click, drag, wheel, key. |
+| `pointer[].key` | string |  |  |  | A printable ASCII character, Backspace, Delete, Enter, Escape, Tab, Space, Left, Right, Up, Down, PageUp, PageDown, Home or End |
 | `pointer[].x` | number |  | -1000.0..5000.0 |  | design units: the picture's pixels at scale 1 |
 | `pointer[].y` | number |  | -1000.0..5000.0 |  | design units: the picture's pixels at scale 1 |
 | `pointer[].to_x` | number |  | -1000.0..5000.0 |  | drag: where it ends |
@@ -792,7 +793,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `dsp.not_listed`: the script compiles but no plugin has its id Hint: put the script player on the plugin path
 - `dsp.signal`: a signal the plugin cannot play Hint: an effect plays audio signals, an instrument notes
 - `dsp.file`: the file signal without audio_file, or a file that is not absolute, is over 10 minutes or holds no audio Hint: give audio_file a WAV, FLAC or MP3, or another signal
-- `dsp.pointer`: a drag without its end, or too many steps Hint: give a drag to_x and to_y; at most 64 steps
+- `dsp.pointer`: a missing position, unknown key or too many steps Hint: give a key name or mouse coordinates and a drag's end, in at most 64 steps
 - `dsp.no_picture`: the plugin cannot draw its editor without a window Hint: scripts can, through the script player; other plugins need the editor-picture extension
 
 ### Examples

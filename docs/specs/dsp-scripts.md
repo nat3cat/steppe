@@ -211,7 +211,10 @@ use. `Shared` members travel from the audio thread through a lock-free channel, 
 only while something looks.
 
 An edit goes through the same path as the framework's own controls, so a press is
-one gesture in the host until it is released, however many parameters it moves.
+one gesture in the host until it is released, however many parameters it moves. A
+drawing requesting `keyInput()` hears shortcuts after a press focuses it.
+Its key repeats use the wheel's gesture timing, and a loss of focus cancels
+the drawing's unfinished input. See [editors](../../skill/guides/dsp-editors.md).
 
 An instrument's `noteNames()` runs the same way, in an instance of its own: when a
 host asks for the names, and again when a parameter has moved. A host that has read

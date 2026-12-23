@@ -20,6 +20,7 @@
 #include "supple/clap/editor_picture.h"
 #include "supple/json/merge.h"
 #include "supple/png/encode.h"
+#include "supple/script_runtime.h"
 #include "test_signals.h"
 
 namespace supple::dsp_commands {
@@ -28,10 +29,11 @@ using namespace test;
 namespace fs = std::filesystem;
 
 // What the pointer does before the picture, in the editor's design units.
-enum class Action { Move, Press, Release, Click, DoubleClick, Drag, Wheel };
+enum class Action { Move, Press, Release, Click, DoubleClick, Drag, Wheel, Key };
 struct PointerStep {
     Action action = Action::Click;
-    double x = 0.0, y = 0.0;
+    std::optional<double> x, y;
+    std::optional<std::string> key;
     std::optional<double> toX, toY;  // a drag's end
     double steps = 1.0;              // the wheel's notches, positive up
     bool shift = false, ctrl = false, alt = false;
@@ -67,36 +69,42 @@ std::vector<clap_supple_pointer_input_t> pointerInput(const std::vector<PointerS
                                    (s.alt ? std::uint32_t{CLAP_SUPPLE_POINTER_ALT} : 0u);
         auto add = [&](std::uint32_t kind, double x, double y, std::uint32_t more = 0,
                        double wheel = 0.0) { out.push_back({kind, keys | more, x, y, wheel}); };
-        add(CLAP_SUPPLE_POINTER_MOVE, s.x, s.y);
+        if (s.action == Action::Key) {
+            const auto key = static_cast<std::uint32_t>(script::detail::editorKey(*s.key));
+            add(CLAP_SUPPLE_POINTER_KEY, 0.0, 0.0, key << CLAP_SUPPLE_POINTER_KEY_SHIFT);
+            continue;
+        }
+        const double x = *s.x, y = *s.y;
+        add(CLAP_SUPPLE_POINTER_MOVE, x, y);
         switch (s.action) {
+            case Action::Key:
             case Action::Move:
                 break;
             case Action::Press:
-                add(CLAP_SUPPLE_POINTER_PRESS, s.x, s.y);
+                add(CLAP_SUPPLE_POINTER_PRESS, x, y);
                 break;
             case Action::Release:
-                add(CLAP_SUPPLE_POINTER_RELEASE, s.x, s.y);
+                add(CLAP_SUPPLE_POINTER_RELEASE, x, y);
                 break;
             case Action::Click:
             case Action::DoubleClick:
-                add(CLAP_SUPPLE_POINTER_PRESS, s.x, s.y);
-                add(CLAP_SUPPLE_POINTER_RELEASE, s.x, s.y);
+                add(CLAP_SUPPLE_POINTER_PRESS, x, y);
+                add(CLAP_SUPPLE_POINTER_RELEASE, x, y);
                 if (s.action == Action::DoubleClick) {
-                    add(CLAP_SUPPLE_POINTER_PRESS, s.x, s.y, CLAP_SUPPLE_POINTER_DOUBLE_CLICK);
-                    add(CLAP_SUPPLE_POINTER_RELEASE, s.x, s.y);
+                    add(CLAP_SUPPLE_POINTER_PRESS, x, y, CLAP_SUPPLE_POINTER_DOUBLE_CLICK);
+                    add(CLAP_SUPPLE_POINTER_RELEASE, x, y);
                 }
                 break;
             case Action::Drag: {
-                const double toX = s.toX.value_or(s.x), toY = s.toY.value_or(s.y);
-                add(CLAP_SUPPLE_POINTER_PRESS, s.x, s.y);
+                const double toX = s.toX.value_or(x), toY = s.toY.value_or(y);
+                add(CLAP_SUPPLE_POINTER_PRESS, x, y);
                 for (int k = 1; k <= 8; ++k)
-                    add(CLAP_SUPPLE_POINTER_MOVE, s.x + (toX - s.x) * k / 8.0,
-                        s.y + (toY - s.y) * k / 8.0);
+                    add(CLAP_SUPPLE_POINTER_MOVE, x + (toX - x) * k / 8.0, y + (toY - y) * k / 8.0);
                 add(CLAP_SUPPLE_POINTER_RELEASE, toX, toY);
                 break;
             }
             case Action::Wheel:
-                add(CLAP_SUPPLE_POINTER_WHEEL, s.x, s.y, 0, s.steps);
+                add(CLAP_SUPPLE_POINTER_WHEEL, x, y, 0, s.steps);
                 break;
         }
     }
@@ -109,11 +117,20 @@ Status checkSteps(const std::vector<PointerStep>& steps) {
             "dsp.pointer",
             std::to_string(steps.size()) + " pointer steps; at most " + std::to_string(kMaxSteps),
             "/pointer", "split the actions over more than one call");
-    for (std::size_t i = 0; i < steps.size(); ++i)
+    for (std::size_t i = 0; i < steps.size(); ++i) {
+        const auto path = "/pointer/" + std::to_string(i);
+        if (steps[i].action == Action::Key) {
+            if (!steps[i].key || !script::detail::editorKey(*steps[i].key))
+                return Error("dsp.pointer", "a key needs a recognized name", path + "/key",
+                             "use a printable character or a name such as Enter, Tab or Left");
+        } else if (!steps[i].x || !steps[i].y) {
+            return Error("dsp.pointer", "a mouse action needs a position", path,
+                         "give x and y in the editor's design units");
+        }
         if (steps[i].action == Action::Drag && !(steps[i].toX && steps[i].toY))
-            return Error("dsp.pointer", "a drag needs where it ends",
-                         "/pointer/" + std::to_string(i),
+            return Error("dsp.pointer", "a drag needs where it ends", path,
                          "give to_x and to_y: the drag goes from (x, y) to there");
+    }
     return {};
 }
 
@@ -248,8 +265,9 @@ void registerDspPreview(cmd::Registry& registry, Access app, cmd::Exposure expos
         "file to see it. A script with neither editor() nor draw() shows the automatic editor. "
         "pointer, if given, acts on the editor first, in its design units (the picture's pixels "
         "at scale 1): move (a hover; a drag after a press), press, release, click, double_click, "
-        "drag (from x, y to to_x, to_y) and wheel (steps notches, up positive), with shift, ctrl "
-        "or alt held; edits is a merge patch of what they changed, as a user's edits would. "
+        "drag (from x, y to to_x, to_y), wheel (steps notches, up positive) or key (key name "
+        "in place of x and y). Click the drawing or a control to focus it before sending keys. "
+        "Each step can hold shift, ctrl or alt. Edits is a merge patch of what changed. "
         "problems says what went wrong in the editor's code (a loop stopped by its budget, an "
         "index out of range), with the line. Headless pictures use EGL on Linux, Metal on "
         "macOS and WGL on Windows; an unavailable renderer returns dsp.no_picture.";
@@ -270,7 +288,12 @@ void registerDspPreview(cmd::Registry& registry, Access app, cmd::Exposure expos
                                                 {Action::Click, "click"},
                                                 {Action::DoubleClick, "double_click"},
                                                 {Action::Drag, "drag"},
-                                                {Action::Wheel, "wheel"}}))
+                                                {Action::Wheel, "wheel"},
+                                                {Action::Key, "key"}}))
+            .field("key", &PointerStep::key,
+                   schema::string().minLength(1).doc(
+                       "A printable ASCII character, Backspace, Delete, Enter, Escape, Tab, Space, "
+                       "Left, Right, Up, Down, PageUp, PageDown, Home or End"))
             .field("x", &PointerStep::x, place())
             .field("y", &PointerStep::y, place())
             .field("to_x", &PointerStep::toX, place().doc("drag: where it ends"))
@@ -327,8 +350,8 @@ void registerDspPreview(cmd::Registry& registry, Access app, cmd::Exposure expos
                  "the file signal without audio_file, or a file that is not absolute, is over 10 "
                  "minutes or holds no audio",
                  "give audio_file a WAV, FLAC or MP3, or another signal"},
-                {"dsp.pointer", "a drag without its end, or too many steps",
-                 "give a drag to_x and to_y; at most 64 steps"},
+                {"dsp.pointer", "a missing position, unknown key or too many steps",
+                 "give a key name or mouse coordinates and a drag's end, in at most 64 steps"},
                 {"dsp.no_picture", "the plugin cannot draw its editor without a window",
                  "scripts can, through the script player; other plugins need the editor-picture "
                  "extension"}};

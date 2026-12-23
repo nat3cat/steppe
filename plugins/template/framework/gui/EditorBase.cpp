@@ -181,6 +181,10 @@ bool EditorBase::wheel(float x, float y, float dx, float dy, uint32_t mods) {
 
 bool EditorBase::key(uint32_t code, uint32_t mods) {
     if (held_ >= 0 && !ui_.menu().open && !ui_.textEdit().open) return true;
+    if (ui_.focus() < 0 && !ui_.menu().open && !ui_.textEdit().open && !ui_.dragging() && onKey(code, mods)) {
+        dirty_ = true;
+        return true;
+    }
     return ui_.key(code, mods);
 }
 

@@ -76,6 +76,11 @@ class EditorBase {
         (void)x, (void)y, (void)dx, (void)dy, (void)mods;
         return false;
     }
+    // Keys over a custom drawing, when no control, gesture or overlay has them.
+    virtual bool onKey(uint32_t code, uint32_t mods) {
+        (void)code, (void)mods;
+        return false;
+    }
     // The pointer left the editor (during a held press too): drop any hover
     // state, and markDirty() if that shows. Ui drops its own.
     virtual void onPointerLeave() {}

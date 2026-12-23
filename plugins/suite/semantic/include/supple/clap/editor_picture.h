@@ -24,13 +24,16 @@ static const CLAP_CONSTEXPR char CLAP_EXT_SUPPLE_EDITOR_PICTURE[] =
 
 /* What the pointer does: moves to (x, y) (a drag while the main button is
  * down), presses or releases the main button there, turns the wheel there,
- * or leaves the editor. */
+ * leaves the editor, or presses a key. For KEY, flags bits 16..31 hold
+ * the unshifted key code (ASCII or a navigation key as in pugl).
+ * A plugin that predates KEY ignores that input. */
 enum {
     CLAP_SUPPLE_POINTER_MOVE = 0,
     CLAP_SUPPLE_POINTER_PRESS = 1,
     CLAP_SUPPLE_POINTER_RELEASE = 2,
     CLAP_SUPPLE_POINTER_WHEEL = 3,
     CLAP_SUPPLE_POINTER_LEAVE = 4,
+    CLAP_SUPPLE_POINTER_KEY = 5,
 };
 
 /* Keys held, and a press that is the second of a double click. */
@@ -39,6 +42,7 @@ enum {
     CLAP_SUPPLE_POINTER_CTRL = 1 << 1, /* Cmd on a Mac */
     CLAP_SUPPLE_POINTER_ALT = 1 << 2,
     CLAP_SUPPLE_POINTER_DOUBLE_CLICK = 1 << 3,
+    CLAP_SUPPLE_POINTER_KEY_SHIFT = 16,
 };
 
 typedef struct clap_supple_pointer_input {

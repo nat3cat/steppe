@@ -135,7 +135,7 @@ Each signal goes through a fresh instance with the same patch. `automation`, a
 ### Pictures
 
 `dsp.preview` draws the editor without a window, after playing a signal and
-moving the pointer as told, through the
+sending the requested mouse and keyboard events through the
 [editor-picture extension](editor-picture-extension.md). The same state gives
 the same picture on the same machine. Without a usable renderer it answers
 `dsp.no_picture` and why.

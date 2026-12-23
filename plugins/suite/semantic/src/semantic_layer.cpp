@@ -54,7 +54,8 @@ const clap_plugin_supple_semantic_params_t kExtension = {
     },
 };
 
-static_assert(static_cast<int>(PointerInput::Kind::Leave) == CLAP_SUPPLE_POINTER_LEAVE &&
+static_assert(static_cast<int>(PointerInput::Kind::Key) == CLAP_SUPPLE_POINTER_KEY &&
+              static_cast<int>(PointerInput::Kind::Leave) == CLAP_SUPPLE_POINTER_LEAVE &&
               static_cast<int>(PointerInput::Kind::Wheel) == CLAP_SUPPLE_POINTER_WHEEL &&
               static_cast<int>(PointerInput::Kind::Release) == CLAP_SUPPLE_POINTER_RELEASE &&
               static_cast<int>(PointerInput::Kind::Press) == CLAP_SUPPLE_POINTER_PRESS);
@@ -113,12 +114,13 @@ bool SemanticLayer::drawEditor(double scale, const clap_supple_pointer_input_t* 
     if (input)
         for (uint32_t i = 0; i < count; ++i) {
             const clap_supple_pointer_input_t& in = input[i];
-            if (in.kind > CLAP_SUPPLE_POINTER_LEAVE) continue;
+            if (in.kind > CLAP_SUPPLE_POINTER_KEY) continue;
             auto place = [](double v) {
                 return static_cast<float>(std::isfinite(v) ? std::clamp(v, -1e5, 1e5) : 0.0);
             };
             PointerInput p;
             p.kind = static_cast<PointerInput::Kind>(in.kind);
+            p.key = in.flags >> CLAP_SUPPLE_POINTER_KEY_SHIFT;
             p.x = place(in.x);
             p.y = place(in.y);
             p.wheel = static_cast<float>(

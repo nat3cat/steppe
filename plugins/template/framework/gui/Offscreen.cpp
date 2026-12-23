@@ -288,6 +288,7 @@ void apply(EditorBase& editor, std::span<const PointerInput> input) {
             case PointerInput::Kind::Release: editor.pointerUp(in.x, in.y, 0, mods); break;
             case PointerInput::Kind::Wheel: editor.wheel(in.x, in.y, 0.0f, in.wheel, mods); break;
             case PointerInput::Kind::Leave: editor.pointerLeave(); break;
+            case PointerInput::Kind::Key: editor.key(in.key, mods); break;
         }
     }
 }

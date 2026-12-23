@@ -1021,14 +1021,22 @@ void Builtins::addEditor() {
                               ui);
 
     // Pointer: pointer()'s.
-    addEnum("PointerAction",
-            {{"Press", 0}, {"Drag", 1}, {"Release", 2}, {"Move", 3}, {"Wheel", 4}, {"Leave", 5}});
-    static_assert(static_cast<int>(S::PointerAction::Leave) == 5);
+    addEnum("PointerAction", {{"Press", 0},
+                              {"Drag", 1},
+                              {"Release", 2},
+                              {"Move", 3},
+                              {"Wheel", 4},
+                              {"Leave", 5},
+                              {"Key", 6},
+                              {"Blur", 7}});
+    static_assert(static_cast<int>(S::PointerAction::Blur) == 7);
     auto* pt = addClass("Pointer", sizeof(S::Pointer), alignof(S::Pointer));
     pt->declarable = false;
     pointer_ = pt;
     using Pt = S::Pointer;
     r.method<&Pt::action>(pt, "PointerAction action() const", ui);
+    r.method<&Pt::key>(pt, "bool key(const char* name) const", ui);
+    r.method<&Pt::digit>(pt, "int digit() const", ui);
     r.method<&Pt::x>(pt, "double x() const", ui);
     r.method<&Pt::y>(pt, "double y() const", ui);
     r.method<&Pt::dx>(pt, "double dx() const", ui);
@@ -1047,6 +1055,7 @@ void Builtins::addEditor() {
     editor_ = e;
     using E = S::Editor;
     using P = S::Param;
+    r.method<&E::keyInput>(e, "void keyInput()", ui);
     r.method<&E::size>(e, "void size(double width, double height)", ui);
     r.method(
         e, "void knob(const Param& p, double x, double y, double w, double h)",

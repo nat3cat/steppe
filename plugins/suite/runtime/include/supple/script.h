@@ -1909,10 +1909,9 @@ double xToHz(double at, double lowHz, double highHz, double x, double w);
 double yToDb(double at, double lowDb, double highDb, double y, double h);
 
 // What the pointer did, for pointer(): pressed the main button where no
-// control is, moved with it held (each move a Drag, wherever it goes),
-// released it, moved with it up (a hover), turned the wheel where no
-// control is, or left the editor.
-enum class PointerAction { Press, Drag, Release, Move, Wheel, Leave };
+// control is, dragged, released, hovered, turned the wheel, or left.
+// A drawing that opts in also hears keys and the loss of focus.
+enum class PointerAction { Press, Drag, Release, Move, Wheel, Leave, Key, Blur };
 
 // The pointer as pointer() sees it, in the editor's design units. The
 // editor repaints after every call.
@@ -1926,6 +1925,9 @@ enum class PointerAction { Press, Drag, Release, Move, Wheel, Leave };
 class Pointer {
   public:
     PointerAction action() const { return action_; }
+    // Key: an unshifted printable ASCII key or a name such as "Left" or "Enter".
+    bool key(const char* name) const;
+    int digit() const { return key_ >= 48 && key_ <= 57 ? key_ - 48 : -1; }
     double x() const { return x_; }
     double y() const { return y_; }
     // Drag and Move: how far it went since the last one.
@@ -1951,6 +1953,7 @@ class Pointer {
   private:
     friend struct detail::Layout;
     PointerAction action_ = PointerAction::Move;
+    int key_ = 0;
     double x_ = 0.0, y_ = 0.0, dx_ = 0.0, dy_ = 0.0, wheel_ = 0.0;
     bool doubleClick_ = false, shift_ = false, ctrl_ = false, alt_ = false;
 };
@@ -1997,6 +2000,8 @@ class NoteNames {
 class Editor {
   public:
     void size(double width, double height);
+    // After a press on the drawing, send shortcut keys to pointer().
+    void keyInput();
     void knob(const Param& p, double x, double y, double w, double h);
     void slider(const Param& p, double x, double y, double w, double h);  // along its longer side
     void toggle(const Param& p, double x, double y, double w, double h);

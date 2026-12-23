@@ -420,6 +420,52 @@ namespace {
 int slotOf(const Param& p) { return detail::ParamBinding::slot(p); }
 }  // namespace
 
+// Match the framework's unmodified keys on every platform. A number pad
+// types the same values as the main keyboard.
+int detail::normalizeKey(std::uint32_t code) {
+    if (code >= 'A' && code <= 'Z') return static_cast<int>(code) + 'a' - 'A';
+    if (code >= 0xe060 && code <= 0xe069) return static_cast<int>(code) - 0xe060 + '0';
+    if (code >= 0xe071 && code <= 0xe078) return static_cast<int>(code) - 0x40;
+    switch (code) {
+        case 0xe070:
+            return 13;
+        case 0xe09f:
+            return 127;
+        case 0xe0ab:
+            return '+';
+        case 0xe0ad:
+            return '-';
+        case 0xe0ac:
+        case 0xe0ae:
+            return '.';
+        default:
+            return code <= 0xffff ? static_cast<int>(code) : 0;
+    }
+}
+
+int detail::editorKey(std::string_view name) {
+    if (name.size() == 1 && name.front() >= ' ' && name.front() <= '~')
+        return normalizeKey(static_cast<unsigned char>(name.front()));
+    if (name == "Backspace") return 8;
+    if (name == "Tab") return 9;
+    if (name == "Enter") return 13;
+    if (name == "Escape") return 27;
+    if (name == "Space") return 32;
+    if (name == "Delete") return 127;
+    constexpr std::string_view navigation[]{"PageUp", "PageDown", "End",   "Home",
+                                            "Left",   "Up",       "Right", "Down"};
+    for (int i = 0; i < 8; ++i)
+        if (name == navigation[i]) return 0xe031 + i;
+    return 0;
+}
+
+bool Pointer::key(const char* name) const {
+    return name && key_ != 0 && key_ == detail::editorKey(name);
+}
+
+void Editor::keyInput() {
+    if (builder_) builder_->keyInput();
+}
 void Editor::size(double width, double height) {
     if (builder_) builder_->size(width, height);
 }

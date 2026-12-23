@@ -29,12 +29,13 @@ struct Picture {
 // picture's pixels at scale 1), with the main button: a drag is a Press,
 // Moves, and a Release. What it edits reaches the host as a user's edits do.
 struct PointerInput {
-    enum class Kind : uint8_t { Move, Press, Release, Wheel, Leave };
+    enum class Kind : uint8_t { Move, Press, Release, Wheel, Leave, Key };
     Kind kind = Kind::Move;
     float x = 0.0f, y = 0.0f;
     float wheel = 0.0f;        // Wheel: notches turned, positive up
     bool doubleClick = false;  // Press: the second press of a double click
     bool shift = false, ctrl = false, alt = false;
+    uint32_t key = 0;  // Key: the same code as a window passes to the editor.
 };
 
 }  // namespace supple

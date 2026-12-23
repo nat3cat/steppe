@@ -128,6 +128,8 @@ repaints after each call. `p.action()` is what happened:
 | `Move` | It moved with the button up: a hover, over controls too |
 | `Wheel` | The wheel turned here: `p.wheel()` notches, positive up |
 | `Leave` | It left the editor |
+| `Key` | A key went down on a focused drawing that requested `e.keyInput()` |
+| `Blur` | The drawing lost keyboard focus. Drop any unfinished entry here |
 
 `p.x()`, `p.y()` are where, in design units; `p.over(x, y, w, h)` and
 `p.within(x, y, radius)` test it; `p.shift()` (fine adjustment, by custom),
@@ -139,7 +141,7 @@ travels; `p.normalized()` reads it) or `p.reset()` (its default). The host
 records it, the audio code hears it, and `value()` has it at once. A
 press's edits, through its drags to its release, are one gesture, however
 many parameters they change; a wheel's are one per burst, and
-edits on a `Move` or a `Leave` do nothing. Only `pointer()` (and what it
+edits on a `Move`, `Leave` or `Blur` do nothing. Only `pointer()` (and what it
 calls) may edit; `draw()` runs with no user acting. An instrument's
 `pointer()` may also play itself, as its keyboard does:
 `playNote(key, velocity, on)` (velocity 0 to 1) on a `Press`, `Drag` or
@@ -162,7 +164,18 @@ state is a member of the editor's own:
     }
 ```
 
+A drawing can request shortcuts with `e.keyInput()` in `editor()`. Click the
+drawing to focus it. A held press, a focused control, text entry or a menu
+still has first claim on keys. A key edits as the wheel does, one gesture
+per burst. Only a pointer press can hold a note.
+
+In a `PointerAction::Key`, `p.key("a")` tests the unshifted key, ignoring
+case. Use `p.shift()`, `p.ctrl()` and `p.alt()` for modifiers. `p.digit()` is
+0 through 9, including on a number pad, or −1. Key names are a single
+printable ASCII character, `Left`, `Right`, `Up`, `Down`, `PageUp`, `PageDown`,
+`Home`, `End`, `Tab`, `Space`, `Enter`, `Escape`, `Backspace` or `Delete`.
+
 The `bell` example drags an EQ band's node. `dsp.preview` takes pointer
-actions (a click, a drag, a turn of the wheel) before it draws, and says
+actions (including `{"action":"key","key":"Up","shift":true}`) before it draws, and says
 what they edited, so a script's `pointer()` can be checked without a
 mouse.

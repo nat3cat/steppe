@@ -1846,6 +1846,45 @@ TEST(custom_pointer_hooks_preserve_gestures_and_respect_overlays) {
     CHECK(editor.moves == 1 && host.clean());
 }
 
+TEST(drawing_keys_leave_controls_drags_and_overlays_alone) {
+    const auto ids = continuousParams(1);
+    if (ids.empty()) return;
+    struct Drawing : EditorBase {
+        using EditorBase::ui;
+        int keys = 0;
+        explicit Drawing(EditorHost& host, uint32_t id) : EditorBase(host, Theme{}, 800, 600) {
+            ui().knob(id, {20, 20, 100, 120});
+        }
+        void paint(NVGcontext*) override {}
+        bool onPointerDown(float x, float, int, uint32_t, bool) override { return x > 300; }
+        bool onKey(uint32_t code, uint32_t mods) override {
+            if (code != key::kUp || !(mods & mod::kShift)) return false;
+            ++keys;
+            return true;
+        }
+    };
+    MockHost host;
+    Drawing editor(host, ids[0]);
+    CHECK(!editor.key(key::kUp, 0));
+    CHECK(editor.key(key::kUp, mod::kShift));
+    CHECK(editor.keys == 1);
+    editor.pointerDown(500, 300, 0, 0, false);
+    editor.key(key::kUp, mod::kShift);
+    editor.pointerUp(500, 300, 0, 0);
+    editor.ui().setFocus(0);
+    editor.key(key::kUp, mod::kShift);
+    editor.ui().setFocus(-1);
+    editor.ui().openTextEdit(0);
+    editor.key(key::kUp, mod::kShift);
+    editor.key(key::kEscape, 0);
+    editor.ui().openContextMenu(0, 40, 40);
+    editor.key(key::kUp, mod::kShift);
+    editor.key(key::kEscape, 0);
+    CHECK(editor.keys == 1);
+    editor.focusLost();
+    CHECK(host.clean());
+}
+
 TEST(a_press_a_pointer_hook_takes_holds_the_pointer_until_its_release) {
     const auto ids = continuousParams(2);
     if (ids.size() < 2) return;

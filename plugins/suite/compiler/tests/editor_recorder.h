@@ -121,6 +121,7 @@ class EditorRecorder final : public script::detail::Painter,
     }
 
     // --- EditorBuilder ---
+    void keyInput() override { add("keyInput"); }
     void size(double w, double h) override { add("size", {w, h}); }
     void control(Control kind, int slot, double x, double y, double w, double h) override {
         add("control", {double(int(kind)), double(slot), x, y, w, h});

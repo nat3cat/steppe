@@ -66,6 +66,9 @@ class Recorder final : public D::EditorBuilder {
     };
     double width = kDefaultWidth, height = kDefaultHeight;
     std::vector<Item> items;
+    bool shortcuts = false;
+
+    void keyInput() override { shortcuts = true; }
 
     void size(double w, double h) override {
         if (std::isfinite(w) && std::isfinite(h)) {
@@ -344,6 +347,7 @@ class ScriptEditor final : public gui::EditorBase {
           copy_(std::move(copy)),
           channel_(std::move(channel)),
           problems_(std::move(problems)),
+          shortcuts_(layout.shortcuts && copy_->code().pointer()),
           stopped_(stopped) {
         const ParamTable& table = paramTable();
         auto id = [&](int slot) {
@@ -460,12 +464,17 @@ class ScriptEditor final : public gui::EditorBase {
     // script; a press it gets holds the pointer until its release.
 
     bool onPointerDown(float x, float y, int button, uint32_t mods, bool doubleClick) override {
+        if (focused_ && (overControl(x, y) || routesAt(x, y))) blur();
         if (RouteList* list = routesAt(x, y)) {
             if (!list->pointerDown(x, y, button, mods, doubleClick)) return false;
             heldRoutes_ = list;
             return true;
         }
         if (!copy_->code().pointer() || stopped_ || button != 0 || overControl(x, y)) return false;
+        if (shortcuts_) {
+            ui().setFocus(-1);
+            focused_ = true;
+        }
         pressed_ = true;
         point(S::PointerAction::Press, x, y, mods, 0.0, doubleClick);
         return true;
@@ -504,6 +513,13 @@ class ScriptEditor final : public gui::EditorBase {
         point(S::PointerAction::Wheel, x, y, mods, dy, false);
         return true;
     }
+    bool onKey(uint32_t code, uint32_t mods) override {
+        if (!focused_ || stopped_) return false;
+        const int key = D::normalizeKey(code);
+        if (!key) return false;
+        point(S::PointerAction::Key, lastX_, lastY_, mods, 0.0, false, true, key);
+        return true;
+    }
     void onPointerLeave() override {
         if (hoverRoutes_) hoverRoutes_->pointerLeave();
         hoverRoutes_ = nullptr;
@@ -518,10 +534,12 @@ class ScriptEditor final : public gui::EditorBase {
     void onCancel() override {
         heldRoutes_ = nullptr;
         for (auto& list : routes_) list->cancel();
-        if (!pressed_) return;
-        pressed_ = left_ = false;
-        point(S::PointerAction::Release, lastX_, lastY_, 0, 0.0, false, false);
-        endNotes();
+        if (pressed_) {
+            pressed_ = left_ = false;
+            point(S::PointerAction::Release, lastX_, lastY_, 0, 0.0, false, false);
+            endNotes();
+        }
+        blur();
     }
 
     gui::Cursor cursor() const override {
@@ -576,6 +594,11 @@ class ScriptEditor final : public gui::EditorBase {
     }
 
   private:
+    void blur() {
+        if (std::exchange(focused_, false))
+            point(S::PointerAction::Blur, lastX_, lastY_, 0, 0.0, false, false);
+    }
+
     // The route list at (x, y), or null.
     RouteList* routesAt(float x, float y) const {
         for (const auto& list : routes_)
@@ -593,7 +616,7 @@ class ScriptEditor final : public gui::EditorBase {
     // through Ui: a press's as one gesture until the release, a wheel's as
     // one per burst.
     void point(S::PointerAction action, float x, float y, uint32_t mods, double wheel,
-               bool doubleClick, bool editing = true) {
+               bool doubleClick, bool editing = true, int key = 0) {
         using A = S::PointerAction;
         if (stopped_) return;
         const bool moved = action == A::Drag || action == A::Move;
@@ -601,7 +624,7 @@ class ScriptEditor final : public gui::EditorBase {
         D::Layout::set(p, action, x, y, moved ? x - lastX_ : 0.0, moved ? y - lastY_ : 0.0, wheel,
                        doubleClick, (mods & gui::mod::kShift) != 0,
                        (mods & (gui::mod::kCtrl | gui::mod::kSuper)) != 0,
-                       (mods & gui::mod::kAlt) != 0);
+                       (mods & gui::mod::kAlt) != 0, key);
         lastX_ = x;
         lastY_ = y;
         listen(*copy_, host());
@@ -610,12 +633,13 @@ class ScriptEditor final : public gui::EditorBase {
         copy_->allowEdits(false);
         report("pointer()");
         for (const ScriptCopy::Edited& e : copy_->takeEdits()) {
-            if (action == A::Wheel)
+            if (action == A::Wheel || action == A::Key)
                 ui().wheelEdit(hidden_[e.index], e.host);
             else
                 ui().dragEdit(hidden_[e.index], e.host);
         }
         for (const ScriptCopy::Note& n : copy_->takeNotes()) {
+            if (action == A::Key) continue;  // keys have no matching pointer release
             if (n.on == held_.test(static_cast<size_t>(n.key))) {
                 if (!n.on) continue;
                 host().playNote(n.key, 0.0, false);  // again: the last one ends first
@@ -687,6 +711,7 @@ class ScriptEditor final : public gui::EditorBase {
     bool pressed_ = false;   // a press pointer() got, until its release
     bool left_ = false;      // the pointer left during that press
     float lastX_ = 0.0f, lastY_ = 0.0f;
+    bool shortcuts_ = false, focused_ = false;
     bool stopped_ = false;
     std::uint32_t budgetReported_ = 0, rangeReported_ = 0;
 };

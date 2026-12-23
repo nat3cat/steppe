@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "supple/script.h"
@@ -194,12 +195,17 @@ class Painter {
     ~Painter() = default;
 };
 
+// Window events and offscreen edits use the same names and key codes.
+int editorKey(std::string_view name);
+int normalizeKey(std::uint32_t code);
+
 // What an Editor builds with (the glue's). Parameters are by table index
 // (Param's slot); a file by its member's address in the plugin struct.
 class EditorBuilder {
   public:
     enum class Control { Knob, Slider, Toggle, Choice, Readout };
     virtual void size(double width, double height) = 0;
+    virtual void keyInput() = 0;
     virtual void control(Control kind, int slot, double x, double y, double w, double h) = 0;
     virtual void xyPad(int across, int up, double x, double y, double w, double h) = 0;
     virtual void envelope(int attack, int decay, int sustain, int release, double x, double y,
@@ -378,8 +384,9 @@ struct Layout {
     static void bind(Editor& editor, EditorBuilder* builder) { editor.builder_ = builder; }
     static void bind(Panel& panel, PanelBuilder* builder) { panel.builder_ = builder; }
     static void set(Pointer& p, PointerAction action, double x, double y, double dx, double dy,
-                    double wheel, bool doubleClick, bool shift, bool ctrl, bool alt) {
+                    double wheel, bool doubleClick, bool shift, bool ctrl, bool alt, int key = 0) {
         p.action_ = action;
+        p.key_ = key;
         p.x_ = x;
         p.y_ = y;
         p.dx_ = dx;

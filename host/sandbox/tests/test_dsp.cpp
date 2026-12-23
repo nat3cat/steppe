@@ -130,6 +130,47 @@ TEST_CASE("DSP render commands locate invalid patch values inside the patch argu
 }
 
 #if SUPPLE_EDITORS
+TEST_CASE("a custom drawing takes keys only while focused and outside a drag") {
+    Harness h;
+    h.write("focus", R"(#include <supple/script.h>
+struct Focus : Effect {
+    static constexpr Info info = {.name = "Focus", .id = "com.example.focus"};
+    Param gain = decibels("Gain", -24, 24, 0);
+    void process(Block& io) {}
+    void editor(Editor& e) {
+        e.keyInput();
+        e.knob(gain, 10, 10, 80, 80);
+    }
+    void draw(Canvas& g) {}
+    void pointer(const Pointer& p) {
+        if (p.action() != PointerAction::Key) return;
+        if (p.key("Up")) gain.edit(gain + (p.shift() ? 0.5 : 1.0));
+        if (p.digit() >= 0) gain.edit(gain + p.digit());
+        if (p.key("a")) gain.edit(-gain);
+    }
+};
+)");
+    auto args = json::parse(R"({"script":"focus","seconds":0,"pointer":[
+        {"action":"key","key":"9"},
+        {"action":"press","x":170,"y":20},
+        {"action":"key","key":"9"},
+        {"action":"release","x":170,"y":20},
+        {"action":"key","key":"4"},
+        {"action":"key","key":"Up","shift":true},
+        {"action":"key","key":"A"},
+        {"action":"click","x":50,"y":50},
+        {"action":"key","key":"9"}]})")
+                    .value();
+    auto result = requireValue(h.bus->execute({"dsp.preview", args, kTest}));
+    CHECK(result["problems"].size() == 0);
+    CHECK(result["edits"]["params"]["gain"].asDouble() == doctest::Approx(-4.5));
+    args["pointer"].asArray().front()["key"] = "Missing";
+    auto error = requireError(h.bus->execute({"dsp.preview", args, kTest}));
+    CHECK(error.code == "dsp.pointer");
+    CHECK(error.path == "/args/pointer/0/key");
+    CHECK_FALSE(error.hint.empty());
+}
+
 TEST_CASE("the automatic editor lists a script's routes and edits them as a patch would") {
     Harness h;
     h.write("routed", R"(#include <supple/script.h>
