@@ -2,13 +2,10 @@
 # Copyright (c) 2026 Supple Audio
 """Cavern's travelling fronts, stereo density, decay in three bands and response to a phrase."""
 
-import array
 import cmath
 import math
-import sys
-import wave
 
-from sound import read_float
+from sound import read_float, write_pcm
 
 
 RATE = 48000
@@ -215,7 +212,7 @@ def capture(t):
 
 def phrase(path):
     """A short G minor ninth with staggered entries, then space to breathe."""
-    audio = array.array("h")
+    audio = []
     for i in range(2 * RATE):
         now = i / RATE
         sample = 0.0
@@ -226,12 +223,8 @@ def phrase(path):
             phase = 2 * math.pi * 440 * 2**((key - 69) / 12) * age
             env = min(1, age * 450, (0.85 - now) * 95) * math.exp(-1.7 * age)
             sample += env * (math.sin(phase) + 0.24 * math.sin(phase * 2.001))
-        audio.append(round(sample * 4350))
-    if sys.byteorder != "little":
-        audio.byteswap()
-    with wave.open(str(path), "wb") as writer:
-        writer.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
-        writer.writeframes(audio.tobytes())
+        audio.append(sample * (4350 / 32768))
+    write_pcm(path, RATE, audio)
 
 
 def music(t):

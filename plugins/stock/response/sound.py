@@ -5,6 +5,7 @@
 import math
 import struct
 import sys
+import wave
 from array import array
 from pathlib import Path
 
@@ -27,6 +28,19 @@ def tone(samples, hz, rate):
         real += a * math.cos(i * theta)
         imag += a * math.sin(i * theta)
     return db(2 * math.hypot(real, imag) / len(samples))
+
+
+def write_pcm(path, rate, *channels):
+    """Make a short PCM16 stimulus exactly representable in the host's float buffers."""
+    if not channels or len({len(c) for c in channels}) != 1:
+        raise ValueError("Expected equally long channels")
+    values = array("h", (round(x * 32768) for frame in zip(*channels) for x in frame))
+    if sys.byteorder != "little":
+        values.byteswap()
+    with wave.open(str(path), "wb") as wav:
+        wav.setparams((len(channels), 2, rate, 0, "NONE", ""))
+        wav.writeframes(values.tobytes())
+    return str(path.resolve())
 
 
 def read_float(path):

@@ -2,13 +2,10 @@
 # Copyright (c) 2026 Supple Audio
 """Measure the positions, colour, motion and returns of the pattern against the rendered samples."""
 
-import array
 import cmath
 import math
-from pathlib import Path
-import struct
-import sys
-import wave
+
+from sound import read_float, write_pcm
 
 SR = 48000
 DB = -18
@@ -19,19 +16,10 @@ ONE = {"steps": 1, "tap1.level": 100, "sync": False, "time": 100, "feedback": 0,
 
 def channels(result):
     """The sandbox saves stereo IEEE float WAV. Keep the samples through the tail."""
-    raw = Path(result.sig["path"]).read_bytes()
-    pos = 12
-    while pos + 8 <= len(raw):
-        kind, size = struct.unpack_from("<4sI", raw, pos)
-        pos += 8
-        if kind == b"data":
-            values = array.array("f")
-            values.frombytes(raw[pos:pos + size])
-            if sys.byteorder == "big":
-                values.byteswap()
-            return values[::2], values[1::2]
-        pos += size + size % 2
-    raise ValueError("render has no WAV data chunk")
+    _, count, values = read_float(result.sig["path"])
+    if count != 2:
+        raise ValueError("Expected stereo audio")
+    return values[::2], values[1::2]
 
 
 def render(t, params, signal="impulse", seconds=0.85, **args):
@@ -195,17 +183,16 @@ def test_return(t):
 
 def phrase(path):
     # A plucked chord on the left and a moving top voice on the right, with rests.
-    data = bytearray()
+    left, right = [], []
     for i in range(SR * 2):
         n = i % SR
         t = n / SR
         envelope = max(0, min(1, t / 0.003, (0.42 - t) / 0.015))
         a = 0.18 * math.sin(math.tau * 220 * t) + 0.15 * math.sin(math.tau * 330 * t)
         b = 0.19 * math.sin(math.tau * (494 if i < SR else 523) * t)
-        data.extend(struct.pack("<hh", round(a * envelope * 32767), round(b * envelope * 32767)))
-    with wave.open(str(path), "wb") as sink:
-        sink.setparams((2, 2, SR, 0, "NONE", ""))
-        sink.writeframes(data)
+        left.append(a * envelope * (32767 / 32768))
+        right.append(b * envelope * (32767 / 32768))
+    write_pcm(path, SR, left, right)
 
 
 def rms(x, start, end):
