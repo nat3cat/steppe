@@ -13,7 +13,8 @@ python3 tools/reaper-check/check.py --reaper /usr/lib/REAPER/reaper --timeout 30
 
 Results go to a new `build/reaper-check/<time>-<random>/`: `report.json`, logs, scripts, projects and WAVs.
 The exit code is 0 only if everything passed. A CLAP without an entry in `CASES` fails, so a new plug-in
-cannot be forgotten. The plug-ins in `plugins/clap` and the session readers in `plugins/sessions` have separate
+cannot be forgotten. The plug-ins in `build/<preset>/plugins/clap/` and the session readers in
+`build/<preset>/plugins/sessions/` have separate
 scan folders and private configurations. The check accepts a `--plugin` from either folder.
 
 ## What it checks
