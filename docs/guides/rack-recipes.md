@@ -32,13 +32,13 @@ and listen to the two pickups, panned apart on Four Faders.
    ["mix.left", "mo_1.l"], ["mix.right", "mo_1.r"]]}
 ```
 
-**A plug-in with a moving mouth** plays the Marram instrument from the
+**A plug-in with a moving mouth** plays the Sundog instrument from the
 rack's Notes input. Choose a bright sound and play a chord. Drag in
 Vowel Plane while the slow oscillator changes the opening.
 
 ```json
 {"rack": "rk_1", "modules": {
-  "keys": {"type": "notes"}, "voice": {"plugin": "com.suppleaudio.marram"},
+  "keys": {"type": "notes"}, "voice": {"plugin": "com.suppleaudio.sundog"},
   "sweep": {"type": "lfo", "params": {"rate": 0.5}}, "mouth": {"type": "vowelbank"}},
  "cables": [["keys.pitch", "voice.pitch"], ["keys.gate", "voice.gate"],
    ["keys.velocity", "voice.velocity"], ["voice.out_l", "mouth.in"],

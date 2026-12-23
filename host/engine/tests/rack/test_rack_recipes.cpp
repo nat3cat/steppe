@@ -155,12 +155,12 @@ TEST_CASE("rack recipes: every recipe in the guide patches as printed") {
         CAPTURE(recipe.title);
         std::vector<std::filesystem::path> plugins;
         if (recipe.json.find("\"plugin\"") != std::string::npos) {
-            const auto marram = std::filesystem::path(SESSION_CLAP_DIR) / "Marram.clap";
-            if (!std::filesystem::exists(marram)) {
-                MESSAGE("Marram is not built: the plug-in recipe is skipped");
+            const auto sundog = std::filesystem::path(STOCK_CLAP_DIR) / "Sundog.clap";
+            if (!std::filesystem::exists(sundog)) {
+                MESSAGE("Sundog is not built: the plug-in recipe is skipped");
                 continue;
             }
-            plugins.push_back(marram);
+            plugins.push_back(sundog);
         }
         // An effect is silent until a send reaches its In, so it only patches.
         const bool effect = recipe.json.find("\"type\": \"in\"") != std::string::npos;
