@@ -15,13 +15,13 @@ struct Grain {
         left = sqrt(1.0 - pan);
         right = sqrt(1.0 + pan);
     }
-    double location(const Region& region) const {
+    double location(const SampleRegion& region) const {
         const double u = region.position(abs(position));
         const double last = region.count - 1.0;
         if (last <= 0.0) return 0.0;
         return u <= last ? u : last - abs(fmod(u, 2.0 * last) - last);
     }
-    void render(Pair& out, const AudioFile& f, const Region& region, double rate) {
+    void render(SamplePair& out, const AudioFile& f, const SampleRegion& region, double rate) {
         window = 0.0;
         if (age >= 1.0) return;
         // Smooth to zero at both ends. Read through a turn in the
@@ -65,7 +65,7 @@ struct Cloud {
         if (chord == 4) return i == 1 ? 4.0 : i == 2 ? 11.0 : 19.0;
         return i == 1 ? 7.0 : i == 2 ? 14.0 : 21.0;
     }
-    void spawn(const Region& region, double clock, double rate, double speed) {
+    void spawn(const SampleRegion& region, double clock, double rate, double speed) {
         seed = (seed + 353) % 65521;
         const double pitch = exp2((interval() + detune * .01 * hashUnit(seed + 31)) / 12.0);
         const double initial = first ? .5 : 0.0;
@@ -78,8 +78,8 @@ struct Cloud {
         pause = max(1, roundToInt(frames * .25));
         first = false;
     }
-    void play(Pair& out, const AudioFile& f, const Region& region, double clock, double rate,
-              double speed) {
+    void play(SamplePair& out, const AudioFile& f, const SampleRegion& region, double clock,
+              double rate, double speed) {
         if (pause <= 0 && heads[lane].age >= 1.0) spawn(region, clock, rate, speed);
         if (pause > 0) --pause;
         double power = 0.0, sum = 0.0;

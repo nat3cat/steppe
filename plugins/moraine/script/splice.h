@@ -13,12 +13,12 @@ struct Alignment {
     int side = 0;
     bool fixed = true;
 
-    double at(const AudioFile& f, const Region& region, double t, int c) const {
+    double at(const AudioFile& f, const SampleRegion& region, double t, int c) const {
         const double p = region.position(t);
         if (p < 0.0 || p >= region.count) return 0.0;
         return f.read(c, region.frame(p));
     }
-    double measure(const AudioFile& f, const Region& region, double t, int c) {
+    double measure(const AudioFile& f, const SampleRegion& region, double t, int c) {
         double e = 0.0;
         for (int i = 0; i < kProbe; ++i) {
             // Unequal spacings prevent all probes landing on the same
@@ -29,7 +29,7 @@ struct Alignment {
         }
         return e;
     }
-    double suggest(const AudioFile& f, const Region& region, double shift) {
+    double suggest(const AudioFile& f, const SampleRegion& region, double shift) {
         if (abs(shift) > radius) return -2.0;
         const double t = desired + shift;
         if (t < 0.0 || (region.mode == 0 && t >= region.count)) return -2.0;
@@ -51,8 +51,8 @@ struct Alignment {
     // Put a shared attack at the same output sample in both overlapping
     // grains. Material around it plays at the requested pitch, taking
     // up or giving back the timing difference between attacks.
-    bool anchor(const AudioFile& f, const Region& region, double pivot, double rate, double speed,
-                int hop, double sr) {
+    bool anchor(const AudioFile& f, const SampleRegion& region, double pivot, double rate,
+                double speed, int hop, double sr) {
         if (speed < .35 * rate || speed > 3.0 * rate || f.onsets() == 0) return false;
         const double local = region.position(pivot);
         const double direction =
@@ -86,7 +86,7 @@ struct Alignment {
         best = max(0.0, pivot - rate * hop + delta * (1.0 - rate / speed));
         return true;
     }
-    void begin(const AudioFile& f, const Region& region, double previous, double target,
+    void begin(const AudioFile& f, const SampleRegion& region, double previous, double target,
                double rate, double speed, int hop, double sr) {
         fixed = true;
         best = target;
@@ -120,7 +120,7 @@ struct Alignment {
         offset = 0.0;
         suggest(f, region, previous - desired);
     }
-    void refine(const AudioFile& f, const Region& region, int i) {
+    void refine(const AudioFile& f, const SampleRegion& region, int i) {
         if (fixed) return;
         // Use distance to choose a period, then let phase alone decide
         // the subsample alignment. A distance penalty here bends bass
@@ -167,8 +167,8 @@ struct Stretch {
         after = 0.0;
         hop = max(kSearch + 1, frames);
     }
-    void play(Pair& out, const AudioFile& f, const Region& region, double clock, double step,
-              double speed, double sr) {
+    void play(SamplePair& out, const AudioFile& f, const SampleRegion& region, double clock,
+              double step, double speed, double sr) {
         const int left = hop - count;
         if (left == kSearch) {
             const double aim = clock + (left + hop) * speed - hop * step;
@@ -177,7 +177,7 @@ struct Stretch {
         if (left <= kSearch) next.refine(f, region, kSearch - left);
         out.read(f, region, before, step);
         if (after != before) {
-            Pair b;
+            SamplePair b;
             b.read(f, region, after, step);
             const double u = count * 1.0 / hop;
             out.mix(b, u * u * (3.0 - 2.0 * u));

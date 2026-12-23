@@ -9,12 +9,12 @@
 #include "supple/script_native.h"
 
 namespace supple::script::moraine_test {
-#include "../script/region.h"
+#include "../../common/script/sample_region.h"
 }  // namespace supple::script::moraine_test
 
 TEST(loop_positions_are_independent_of_direction_and_of_the_number_of_wraps) {
     for (bool reverse : {true, false}) {
-        supple::script::moraine_test::Region region;
+        supple::script::moraine_test::SampleRegion region;
         region.trim(400, 530, reverse);
         region.repeat(1, 431, 487, 12.);
         CHECK(region.period() == 44.);

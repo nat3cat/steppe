@@ -3,7 +3,7 @@
 
 // The sampler measures distance along the initial direction of travel.
 // In reverse the same loop therefore has its two ends exchanged.
-struct Region {
+struct SampleRegion {
     int first = 0, count = 0, mode = 0;
     double lo = 0.0, hi = 0.0, fade = 0.0, sign = 1.0;
 
@@ -59,14 +59,14 @@ struct Region {
     }
 };
 
-struct Pair {
+struct SamplePair {
     double l = 0.0, r = 0.0;
-    void read(const AudioFile& source, const Region& region, double t, double step) {
+    void read(const AudioFile& source, const SampleRegion& region, double t, double step) {
         const double pos = region.position(t);
         l = region.channel(source, 0, pos, step);
         r = source.channels() == 1 ? l : region.channel(source, 1, pos, step);
     }
-    void mix(const Pair& b, double amount) {
+    void mix(const SamplePair& b, double amount) {
         l += (b.l - l) * amount;
         r += (b.r - r) * amount;
     }

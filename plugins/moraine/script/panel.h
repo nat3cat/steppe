@@ -3,7 +3,7 @@
 
 Surface ui;
 Zoom zoom;
-Tuner tuner;
+SampleTuner tuner;
 Entry entry;
 int hover = 0, focus = 0, held = 0, flag = -1, selected = 0, sounding = -1;
 int menu = 0, row = -1, feedback = 0, target = -1;

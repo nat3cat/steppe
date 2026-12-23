@@ -3,7 +3,7 @@
 
 // These searches run only on a direct editor gesture. The resulting
 // root, fine tune and boundaries are ordinary, undoable parameters.
-struct Tuner {
+struct SampleTuner {
     Array<double, 2048> x;
     Array<double, 641> agreement;
     double pitch = 0.0, strength = 0.0;

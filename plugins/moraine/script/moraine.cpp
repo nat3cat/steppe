@@ -9,10 +9,10 @@
 #include "../../common/script/keyboard.h"
 #include "../../common/script/lettering.h"
 #include "../../common/script/note_name.h"
+#include "../../common/script/sample_analysis.h"
+#include "../../common/script/sample_region.h"
 #include "../../common/script/voice_filter.h"
 
-#include "measure.h"
-#include "region.h"
 #include "surface.h"
 
 #include "cloud.h"

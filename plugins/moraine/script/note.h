@@ -3,7 +3,7 @@
 
 constexpr int kVoices = 16;
 struct Note {
-    Region region;
+    SampleRegion region;
     Stretch stretch;
     Cloud cloud;
     Filter left, right;
@@ -33,7 +33,7 @@ struct Note {
     bool next(const AudioFile& f, double sr) {
         if (!env.active() || revision != f.revision()) return false;
         const double step = ratio.next();
-        Pair out;
+        SamplePair out;
         if (kind == 0) {
             out.read(f, region, head, step);
             travel = step;
