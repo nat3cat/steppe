@@ -16,6 +16,7 @@ import importlib.util
 import json
 import math
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -157,10 +158,41 @@ class Response:
     def chain(self, params, render, workdir="workdir"):
         """The plugin loaded alone, these params merged, and one render with
         `render`'s args: the render's result."""
+        return self._render({"params": params}, None, render, workdir)
+
+    def _render(self, patch, preset, render, workdir="workdir"):
+        step = {"command": "patch.merge", "args": {"instance": "${p.instance}", "patch": patch}}
+        if preset is not None:
+            step = {"command": "preset.load", "args": {"instance": "${p.instance}",
+                                                       "source": "factory", "name": preset}}
         steps = [{"command": "plugin.load", "args": {"plugin": self.plugin}, "as": "p"},
-                 {"command": "patch.merge", "args": {"instance": "${p.instance}", "patch": {"params": params}}},
-                 {"command": "render", "args": render}]
+                 step, {"command": "render", "args": render}]
         return self.sandbox.exec({"batch": {"steps": steps}}, workdir)["results"][2]
+
+    def midi(self, events, params=None, *, preset=None, patch=None, ppq=500, **render):
+        """Play absolute (tick, status, data...) channel messages through the host.
+        The default division makes a tick one millisecond at 120 beats per minute.
+        """
+        track = bytearray((0, 0xff, 0x51, 3, 7, 0xa1, 0x20))
+        previous = 0
+        for tick, *message in events:
+            delta = tick - previous
+            if delta < 0 or delta >= 1 << 28:
+                raise ValueError(f"Invalid delta at tick {tick}")
+            encoded = [delta & 127]
+            while delta >= 128:
+                delta >>= 7
+                encoded.append(128 | (delta & 127))
+            track.extend(reversed(encoded))
+            track.extend(message)
+            previous = tick
+        track.extend((0, 0xff, 0x2f, 0))
+        path = self.sandbox.work / "performance.mid"
+        path.write_bytes(struct.pack(">4sIHHH4sI", b"MThd", 6, 0, 1, ppq, b"MTrk", len(track)) + track)
+        args = dict(render, midi_file=str(path))
+        if sum(x is not None for x in (params, preset, patch)) > 1:
+            raise ValueError("Choose a factory preset, a patch or explicit parameters")
+        return self._render(patch if patch is not None else {"params": params or {}}, preset, args)
 
     # --- checking --------------------------------------------------------
 

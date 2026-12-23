@@ -3,7 +3,6 @@
 """Reed travel, bridge pressure, dampers, key expression and the optical tremolo."""
 
 import math
-import struct
 
 from harness import note
 from sound import read_float
@@ -127,14 +126,10 @@ def dampers(t):
     t.near("a soft repeat under pedal replaces the loud stroke",
            twice.level(0.49, 0.64), once.level(0.49, 0.64), 0.05)
 
-    # Format 0 at 120 bpm, five milliseconds per tick. Bend the sustained
-    # note after key-up, return it to pitch, then release CC64.
-    track = bytes([0, 0x90, 69, 108, 15, 0xB0, 64, 127, 25, 0x80, 69, 64,
-                   20, 0xE0, 127, 127, 45, 0xE0, 0, 64, 55, 0xB0, 64, 0, 0, 255, 47, 0])
-    midi = t.sandbox.work / "pedal.mid"
-    header = b"MThd" + struct.pack(">IHHH", 6, 0, 1, 100)
-    midi.write_bytes(header + b"MTrk" + struct.pack(">I", len(track)) + track)
-    rendered = t.chain({"mechanism": "pluck"}, {"midi_file": str(midi), "seconds": 1.3, "tail_s": 0.1})
+    # Bend the sustained note after key-up, return it to pitch, then release CC64.
+    rendered = t.midi([(0, 0x90, 69, 108), (75, 0xb0, 64, 127), (200, 0x80, 69, 64),
+                       (300, 0xe0, 127, 127), (525, 0xe0, 0, 64), (800, 0xb0, 64, 0)],
+                      {"mechanism": "pluck"}, seconds=1.3, tail_s=.1)
     x = Sound(rendered["path"])
     t.over("CC64 keeps the pad clear after note-off", x.level(0.6, 0.74), -39)
     t.over("sustained reed follows a two-semitone bend", x.line(493.88, 0.35, 0.5) - x.line(440, 0.35, 0.5), 25)

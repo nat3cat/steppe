@@ -5,7 +5,6 @@
 import cmath
 import math
 import statistics
-import struct
 
 from harness import note
 from sound import db, read_float, rms
@@ -252,26 +251,9 @@ def expression(t):
 
 def held_note(t, preset, events, stop):
     """Play a held A4 with controller events in tenths of a second."""
-    # At 500 PPQ and 120 BPM there are 1000 ticks/s. Use a tempo event and
-    # ordinary channel messages so this checks the live routes in a preset.
-    track = bytearray([0, 0xff, 0x51, 3, 7, 0xa1, 0x20, 0, 0x90, 69, 90])
-    tick = 0
-    for step, data in [*events, (stop, [0x80, 69, 0])]:
-        delta = (step - tick) * 100
-        if delta > 127:
-            track.append(128 + (delta >> 7))
-        track.append(delta & 127)
-        track.extend(data)
-        tick = step
-    track.extend([0, 0xff, 0x2f, 0])
-    midi = t.sandbox.work / "wind.mid"
-    midi.write_bytes(b"MThd" + struct.pack(">IHHH", 6, 0, 1, 500) +
-                     b"MTrk" + struct.pack(">I", len(track)) + track)
-    steps = [{"command": "plugin.load", "args": {"plugin": t.plugin}, "as": "wind"},
-             {"command": "preset.load", "args": {"source": "factory",
-                                                 "instance": "${wind.instance}", "name": preset}},
-             {"command": "render", "args": {"midi_file": str(midi), "tail_s": 1.5}}]
-    render = t.sandbox.exec({"batch": {"steps": steps}})["results"][-1]
+    messages = [(0, 0x90, 69, 90)] + [(step * 100, *data) for step, data in events]
+    messages.append((stop * 100, 0x80, 69, 0))
+    render = t.midi(messages, preset=preset, tail_s=1.5)
     return Sound(render["path"])
 
 

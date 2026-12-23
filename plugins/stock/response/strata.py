@@ -4,7 +4,6 @@
 
 import cmath
 import math
-import struct
 
 from harness import note
 from sound import read_float
@@ -247,23 +246,7 @@ def rig(t):
 
 
 def performance(t, patch, messages):
-    # Quarter notes are a half second. A real MIDI track exercises the
-    # host's bend, sustain and controller path through a loaded instance.
-    track = bytearray((0, 255, 81, 3, 7, 161, 32))
-    previous = 0
-    for tick, kind, a, b in messages:
-        dt = tick - previous
-        if dt >= 128:
-            track.append(128 | (dt >> 7))
-        track.extend((dt & 127, kind, a, b))
-        previous = tick
-    track.extend((0, 255, 47, 0))
-    path = t.sandbox.work / "performance.mid"
-    path.write_bytes(struct.pack(">4sIHHH4sI", b"MThd", 6, 0, 1, 480, b"MTrk", len(track)) + track)
-    steps = [{"command": "plugin.load", "args": {"plugin": t.plugin}, "as": "bass"},
-             {"command": "patch.merge", "args": {"instance": "${bass.instance}", "patch": patch}},
-             {"command": "render", "args": {"midi_file": str(path), "seconds": 1.76, "tail_s": .5}}]
-    result = t.sandbox.exec({"batch": {"steps": steps}})["results"][-1]
+    result = t.midi(messages, patch=patch, ppq=480, seconds=1.76, tail_s=.5)
     t.near("no reported latency", result["latency_samples"], 0, 0)
     return stereo(result["path"])[0]
 
