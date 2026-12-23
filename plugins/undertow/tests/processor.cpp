@@ -11,6 +11,7 @@
 
 namespace supple::script::dynamics {
 #include "../../common/script/crest.h"
+#include "../../common/script/key_cuts.h"
 #include "../script/dynamics.h"
 #include "../script/key_filter.h"
 }  // namespace supple::script::dynamics

@@ -6,6 +6,7 @@
 #include "../../common/script/crest.h"
 #include "../../common/script/entry.h"
 #include "../../common/script/gain_cache.h"
+#include "../../common/script/key_cuts.h"
 #include "../../common/script/lettering.h"
 #include "../../common/script/lookahead.h"
 
