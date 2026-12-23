@@ -216,8 +216,12 @@ lower octaves. An 81-tap half-band filter centres each new frame on
 an even input frame. Together these tables take about as much space
 as the decoded audio. Ordinary files omit them. `readPitched()` takes
 a position and a signed speed in source frames per output frame.
-It interpolates a 96-tap Kaiser-windowed sinc in phase and cutoff,
-blending adjacent octaves near each change of rate. Reads at integer
+It interpolates a Kaiser-windowed sinc in phase and cutoff, blending
+adjacent octaves near each change of rate. The filter has 96 taps below
+80 kHz, 48 from 80 kHz and 24 from 160 kHz. The transition widens at high
+rates, where it can stay above hearing. `plugin.player.processor` checks
+the response at 20.1 kHz and rejection of a tone that would otherwise
+fold to 21.2 kHz through both sides of an octave change. Reads at integer
 positions and original speed return the original sample exactly. Speed
 sets the bandwidth up to 64× in either direction. The caller moves the
 head and handles the ends of the region. All voices run at project rate.

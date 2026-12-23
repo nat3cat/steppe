@@ -1341,6 +1341,39 @@ struct Levels : Effect {
     }
 }
 
+TEST(pitched_heads_preserve_treble_and_reject_audible_images_through_all_three_filter_lengths) {
+    constexpr double tau = 6.283185307179586;
+    script::detail::MeasuredAudio file;
+    file.audio.channel.resize(2);
+    auto& pass = file.audio.channel[0];
+    auto& stop = file.audio.channel[1];
+    pass.resize(16384);
+    stop.resize(pass.size());
+    for (double rate : {48000., 80000., 96000., 160000., 192000.}) {
+        file.audio.sampleRate = rate;
+        for (double speed : {1.87, 2., 2.125, 2.183, 2.238, 2.25, 2.26, 2.31, 2.38, 4.37, 64.}) {
+            const double hz = 20100. / (rate * speed);
+            // An unfiltered read would bring the second channel back at 21.2 kHz.
+            const double image = (1. - 21200. / rate) / speed;
+            for (size_t i = 0; i < pass.size(); ++i) {
+                pass[i] = static_cast<float>(std::sin(tau * hz * static_cast<double>(i)));
+                stop[i] = static_cast<float>(std::sin(tau * image * static_cast<double>(i)));
+            }
+            file.prepareSampler();
+            double error = 0., folded = 0.;
+            for (int n = 0; n < 128; ++n) {
+                const double frame = 4096.23 + n * speed;
+                const double wanted = std::sin(tau * hz * frame);
+                error = std::max(error, std::abs(file.pitched(0, frame, speed) - wanted));
+                folded = std::max(folded, std::abs(file.pitched(1, frame, speed)));
+            }
+            CHECK(error < (rate == 48000. ? .026 : .001));
+            CHECK(folded < .00004);
+            CHECK(file.pitched(1, 2047., 1.) == static_cast<double>(stop[2047]));
+        }
+    }
+}
+
 TEST(random_access_pitched_reads_are_in_phase_and_reject_foldover_on_either_side_of_each_octave) {
     constexpr double tau = 6.283185307179586;
     script::detail::MeasuredAudio file;

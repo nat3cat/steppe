@@ -18,11 +18,9 @@ namespace supple::script {
 namespace detail {
 namespace {
 
-constexpr int kRadius = 48;
 constexpr int kPhases = 128;
-constexpr int kBands = 32;
-constexpr double kRange = 0.66;
-constexpr double kCross = 2.5;
+constexpr int kBands = 64;
+constexpr double kRange = 0.6875;
 constexpr double kFade = 0.125;
 
 // Centre each new sample on the even sample of the previous octave.
@@ -51,56 +49,72 @@ std::vector<float> halve(const std::vector<float>& x, const std::vector<double>&
 }  // namespace
 
 struct MeasuredAudio::Kernels {
-    using Row = std::array<float, 2 * kRadius>;
-    std::vector<std::array<Row, kPhases + 1>> rows;
+    // Keep a generous transition band above hearing. At each doubling
+    // of the project rate we can spend half as many taps. The crossover
+    // and cutoff margin keep images out of the audible band.
+    const size_t radius;
+    const double cross;
+    std::vector<float> rows;
 
-    Kernels() : rows(kBands + 1) {
+    explicit Kernels(size_t r)
+        : radius(r), cross(r == 48 ? 2.375 : 2.25), rows((kBands + 1) * (kPhases + 1) * 2 * r) {
         const double beta = dsp::kaiserBeta(96.0);
         for (size_t phase = 0; phase <= kPhases; ++phase) {
-            const double offset = (kRadius - 1) + static_cast<double>(phase) / kPhases;
-            std::array<double, 2 * kRadius> window{};
-            for (size_t i = 0; i < window.size(); ++i)
-                window[i] = dsp::kaiser((static_cast<double>(i) - offset) / kRadius, beta);
+            const double half = static_cast<double>(radius);
+            const double offset = (half - 1.0) + static_cast<double>(phase) / kPhases;
+            std::array<double, 96> window{};
+            for (size_t i = 0; i < 2 * radius; ++i)
+                window[i] = dsp::kaiser((static_cast<double>(i) - offset) / half, beta);
             for (size_t b = 0; b <= kBands; ++b) {
                 const double cutoff = 1.0 - kRange * static_cast<double>(b) / kBands;
-                Row& row = rows[b][phase];
+                float* row = rows.data() + (b * (kPhases + 1) + phase) * 2 * radius;
                 double sum = 0.0;
-                for (size_t i = 0; i < row.size(); ++i) {
+                for (size_t i = 0; i < 2 * radius; ++i) {
                     const double t = static_cast<double>(i) - offset;
                     const double v = window[i] * dsp::sinc(cutoff * t);
                     row[i] = static_cast<float>(v);
                     sum += v;
                 }
-                for (float& v : row) v = static_cast<float>(static_cast<double>(v) / sum);
+                for (size_t i = 0; i < 2 * radius; ++i)
+                    row[i] = static_cast<float>(static_cast<double>(row[i]) / sum);
             }
         }
     }
 
     double read(const std::vector<float>& x, double frame, double speed) const {
+        if (radius == 48) return interpolate<48>(x, frame, speed);
+        if (radius == 24) return interpolate<24>(x, frame, speed);
+        return interpolate<12>(x, frame, speed);
+    }
+
+    template <size_t kRadius>
+    double interpolate(const std::vector<float>& x, double frame, double speed) const {
         // Ease the transition band in around unity so a slow pitch bend
         // through the original speed has no switch in brightness.
-        const double roll = std::min(0.042, 0.55 * std::abs(speed - 1.0));
+        constexpr size_t taps = 2 * kRadius;
+        constexpr double margin = kRadius == 48 ? .032 : kRadius == 24 ? .086 : .120;
+        const double roll = std::min(margin, 0.9 * std::abs(speed - 1.0));
         const double band = (1.0 - 1.0 / std::max(1.0, speed) + roll) * (kBands / kRange);
-        const auto b = static_cast<size_t>(band);
+        const auto b = std::min(static_cast<size_t>(band), static_cast<size_t>(kBands - 1));
         const double whole = std::floor(frame);
         const double phase = (frame - whole) * kPhases;
         const auto p = static_cast<size_t>(phase);
-        const Row& a0 = rows[b][p];
-        const Row& a1 = rows[b][p + 1];
-        const Row& b0 = rows[b + 1][p];
-        const Row& b1 = rows[b + 1][p + 1];
+        const float* a0 = rows.data() + (b * (kPhases + 1) + p) * taps;
+        const float* a1 = a0 + taps;
+        const float* b0 = a0 + (kPhases + 1) * taps;
+        const float* b1 = b0 + taps;
 
         const auto centre = static_cast<size_t>(whole);
         const size_t from = centre >= kRadius - 1 ? 0 : kRadius - 1 - centre;
-        const size_t to = std::min(a0.size(), x.size() - centre + (kRadius - 1));
+        const size_t to = std::min(taps, x.size() - centre + (kRadius - 1));
         // Four independent lanes let the compiler use packed operations
         // without reassociating floating point sums. At a file end, read
         // the same taps with silence beyond the first or last frame.
-        auto dot = [&](const Row& a) {
+        auto dot = [&](const float* a) {
             std::array<float, 4> s{};
-            if (from == 0 && to == a0.size()) {
+            if (from == 0 && to == taps) {
                 const float* input = x.data() + (centre - (kRadius - 1));
-                for (size_t i = 0; i < a.size(); i += 4)
+                for (size_t i = 0; i < taps; i += 4)
                     for (size_t k = 0; k < 4; ++k) s[k] += a[i + k] * input[i + k];
             } else {
                 for (size_t i = from; i < to; ++i) s[i % 4] += a[i] * x[centre + i - (kRadius - 1)];
@@ -177,8 +191,16 @@ void MeasuredAudio::findAttacks() {
 void MeasuredAudio::prepareSampler() {
     findAttacks();
     // Shared once per module. Only the loader encounters the static guard.
-    static const Kernels bank;
-    kernels = &bank;
+    if (audio.sampleRate >= 160000.0) {
+        static const Kernels bank(12);
+        kernels = &bank;
+    } else if (audio.sampleRate >= 80000.0) {
+        static const Kernels bank(24);
+        kernels = &bank;
+    } else {
+        static const Kernels bank(48);
+        kernels = &bank;
+    }
     const auto h = dsp::lowpassKernel(81, 0.25);
     const auto* source = &audio.channel;
     for (auto& octave : octaves) {
@@ -198,15 +220,15 @@ double MeasuredAudio::pitched(int channel, double frame, double speed) const {
     if (speed == 1.0 && frame == std::floor(frame))
         return static_cast<double>((*x)[static_cast<size_t>(frame)]);
     size_t index = 0;
-    while (speed > kCross) {
+    while (speed > kernels->cross) {
         x = &octaves[index++][c];
         speed *= 0.5;
         frame *= 0.5;
     }
     const double y = kernels->read(*x, frame, speed);
-    if (speed <= kCross - kFade || index == octaves.size()) return y;
+    if (speed <= kernels->cross - kFade || index == octaves.size()) return y;
     const double z = kernels->read(octaves[index][c], frame * 0.5, speed * 0.5);
-    const double u = (speed - (kCross - kFade)) / kFade;
+    const double u = (speed - (kernels->cross - kFade)) / kFade;
     return y + (z - y) * u * u * (3.0 - 2.0 * u);
 }
 }  // namespace detail
