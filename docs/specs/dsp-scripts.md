@@ -221,7 +221,9 @@ host asks for the names, and again when a parameter has moved. A host that has r
 them hears when one has changed. Without the hook a plug-in does not offer CLAP's
 note names, except in Script Player, whose script may gain it.
 
-A picture (`dsp.preview`, `plugin.gui`) is drawn off screen by EGL, headless Metal
+`dsp.preview` stops at the end of the signal, before a release or reverb
+tail clears the display. A picture (`dsp.preview`, `plugin.gui`) is drawn off
+screen by EGL, headless Metal
 or WGL on a hidden window, and is the same each time on the same machine. Without a
 graphics driver the answer is `dsp.no_picture`, with the reason.
 

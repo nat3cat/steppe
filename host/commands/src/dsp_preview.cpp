@@ -135,7 +135,7 @@ Status checkSteps(const std::vector<PointerStep>& steps) {
 }
 
 Status playThrough(host::Instance& instance, Signal signal, const PreviewArgs& a,
-                   const sandbox::RenderSettings& settings, std::vector<std::string>& log) {
+                   sandbox::RenderSettings settings, std::vector<std::string>& log) {
     if (a.seconds <= 0.0 && signal != Signal::File) return {};
     const double rate = settings.sampleRate;
     sandbox::RenderRequest request;
@@ -154,6 +154,9 @@ Status playThrough(host::Instance& instance, Signal signal, const PreviewArgs& a
         request.input = &input;
     }
     host::Instance* chain[] = {&instance};
+    // Shared drawings follow every audio block. Advancing through the
+    // release would leave them showing the end of the silence instead.
+    settings.tailLimitSeconds = 0.0;
     auto r = sandbox::render(chain, settings, request);
     if (!r) return std::move(r).error();
     log.insert(log.end(), r->log.begin(), r->log.end());
@@ -259,8 +262,8 @@ void registerDspPreview(cmd::Registry& registry, Access app, cmd::Exposure expos
         "sweep, impulse, noise or silence, peaking at level_db, for seconds, or file (the "
         "default with audio_file), the file played whole as dsp.test plays it; an instrument: "
         "notes (the default), note or silence, for seconds -- while its editor watches, so "
-        "meters and the script's draw() show what played. Then the editor is drawn without a "
-        "window, scale "
+        "meters and the script's draw() show the end of the signal before its tail. "
+        "Then the editor is drawn without a window, scale "
         "times its design size, and saved as a PNG (path; width and height in pixels): read the "
         "file to see it. A script with neither editor() nor draw() shows the automatic editor. "
         "pointer, if given, acts on the editor first, in its design units (the picture's pixels "

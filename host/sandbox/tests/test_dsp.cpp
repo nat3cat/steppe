@@ -130,6 +130,35 @@ TEST_CASE("DSP render commands locate invalid patch values inside the patch argu
 }
 
 #if SUPPLE_EDITORS
+TEST_CASE("a preview shows the signal before its tail runs down") {
+    Harness h;
+    h.write("last", R"(#include <supple/script.h>
+struct Last : Effect {
+    static constexpr Info info = {.name = "Last", .id = "com.example.last"};
+    Param heard = toggle("Heard", false);
+    Shared<bool> active;
+    void prepare() { setTail(96000); }
+    void process(Block& io) {
+        double peak = 0;
+        for (int i = 0; i < io.frames; ++i) peak = max(peak, abs(io[0][i]));
+        active.set(peak > .01);
+    }
+    void editor(Editor& e) {}
+    void draw(Canvas& g) {}
+    void pointer(const Pointer& p) {
+        if (p.action() == PointerAction::Press && active.get()) heard.edit(1);
+    }
+};
+)");
+    auto args = json::parse(R"({"script":"last","seconds":0.25,"pointer":[
+        {"action":"click","x":170,"y":20}]})")
+                    .value();
+    auto result = requireValue(h.bus->execute({"dsp.preview", args, kTest}));
+    INFO(json::writeCompact(result));
+    CHECK(result["problems"].size() == 0);
+    CHECK(json::writeCompact(result["edits"]) == R"({"params":{"heard":true}})");
+}
+
 TEST_CASE("a custom drawing takes keys only while focused and outside a drag") {
     Harness h;
     h.write("focus", R"(#include <supple/script.h>
