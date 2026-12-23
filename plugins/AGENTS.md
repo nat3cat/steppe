@@ -25,7 +25,8 @@ stock plugins, DSP scripting suite and plug-in framework).
 
 - **The framework** (`template/framework/`) goes into every source export: no
   Steppe-only dependency, no name of ours. Run `plugin.framework.*` after changing
-  it, and `plugin.export.source` before merging.
+  it, and `plugin.export.source` and [the Exports workflow](../docs/guides/building.md#exported-plug-ins)
+  before merging.
 - **Permanent identifiers and factory assets.** Never change or reuse a shipped
   CLAP id (`com.suppleaudio.<name>`), state tag or parameter key—only add new
   keys. Factory sample names (`factory:<name>` from `samples/*.flac`) and their

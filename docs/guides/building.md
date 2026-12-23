@@ -208,6 +208,23 @@ gh workflow run build.yml --ref main -f platforms=all -f tests='^core-json'
 gh cache delete --all --ref refs/heads/<branch> --succeed-on-no-caches
 ```
 
+## Exported plug-ins
+
+`plugin.export.source` checks in every run that an export sounds like its script, as a
+Debug CLAP from the compiler that built Steppe. `.github/workflows/exports.yml` checks
+the rest of what an export promises. It exports an effect and an instrument, then does
+what [the export's own guide](../../plugins/template/framework/BUILDING.md) says on each
+system: a Release build of every format, with GCC, Apple's Clang and Microsoft's
+compiler; the export's tests; pluginval, clap-validator and `auval`; the archive and
+the installers. The packages are attached to the run.
+
+```sh
+gh workflow run exports.yml --ref <branch> -f platforms=all   # or linux, macos, windows
+```
+
+Run it before a release, and before merging a change to `plugins/template/`,
+`plugins/suite/` or `host/commands/src/source_export.cpp`.
+
 ## Packages
 
 What they contain and promise is in the [packages spec](../specs/distribution.md).

@@ -1,0 +1,173 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (c) 2026 Supple Audio
+# Exports an effect and an instrument, then builds, checks and packages them on each system
+# as someone who exported them would: docs/guides/building.md#exported-plug-ins.
+name: Exports
+run-name: ${{ github.workflow }} (${{ inputs.platforms }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: Platforms to build the exports on
+        type: choice
+        options: [linux, macos, windows, all]
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.platforms }}
+  cancel-in-progress: true
+
+jobs:
+  export:
+    name: Export
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y ninja-build
+          wget -q https://apt.llvm.org/llvm.sh -O "$RUNNER_TEMP/llvm.sh"
+          sudo bash "$RUNNER_TEMP/llvm.sh" 22
+          echo /usr/lib/llvm-22/bin >> "$GITHUB_PATH"
+      - name: Build what exports a script
+        run: |
+          slug=$(sed -n 's/^set(PRODUCT_SLUG "\(.*\)").*/\1/p' cmake/Product.cmake)
+          echo "SANDBOX=$PWD/build/release/host/sandbox/$slug-sandbox" >> "$GITHUB_ENV"
+          cmake --preset release -DSUPPLE_BUILD_TESTS=OFF -DSUPPLE_BUILD_GUI=OFF
+          cmake --build --preset release --target "$slug-sandbox" script-export-kit
+      # The effect has a sidechain and the instrument plays chords, so that buses, notes and
+      # per-note modulation cross into every format.
+      - name: Export
+        run: |
+          for script in compressor synth; do
+            install -D "plugins/suite/examples/$script.cpp" "$RUNNER_TEMP/work/scripts/$script/$script.cpp"
+            "$SANDBOX" exec "$(jq -cn --arg script "$script" --arg folder "$PWD/exports/$script" \
+              '{command: "dsp.export", args: {script: $script, format: "source", folder: $folder}}')" \
+              --workdir "$RUNNER_TEMP/work"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exports
+          path: exports/
+          include-hidden-files: true
+          if-no-files-found: error
+
+  build:
+    needs: export
+    name: ${{ matrix.script }} (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [compressor, synth]
+        runner: >-
+          ${{ fromJSON(inputs.platforms == 'linux' && '["ubuntu-24.04"]'
+          || inputs.platforms == 'macos' && '["macos-15"]'
+          || inputs.platforms == 'windows' && '["windows-2022"]'
+          || '["ubuntu-24.04", "macos-15", "windows-2022"]') }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      PROJECT: exports/${{ matrix.script }}
+      CMAKE_GENERATOR: Ninja
+      CTEST_OUTPUT_ON_FAILURE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: exports
+          path: exports
+      # The packages framework/BUILDING.md names, and a display for the editors.
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y build-essential ninja-build libx11-dev libxcursor-dev libxrandr-dev libxext-dev \
+            libgl1-mesa-dev xvfb xauth
+          echo LIBGL_ALWAYS_SOFTWARE=1 >> "$GITHUB_ENV"
+      - name: macOS tools
+        if: runner.os == 'macOS'
+        run: command -v ninja || HOMEBREW_NO_AUTO_UPDATE=1 brew install ninja
+      # The developer prompt that framework/BUILDING.md asks for, with Microsoft's compiler:
+      # Steppe itself is only ever built with clang-cl.
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - name: Windows tools
+        if: runner.os == 'Windows'
+        run: |
+          printf '%s\n' CC=cl CXX=cl >> "$GITHUB_ENV"
+          if [[ ! -f '/c/Program Files (x86)/Inno Setup 6/ISCC.exe' ]]; then
+            choco install innosetup -y --no-progress --limit-output
+          fi
+      - uses: actions/cache@v4
+        with:
+          path: .deps/cache
+          key: exports-validator-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/validator/build.sh') }}
+      - name: The pinned CLAP validator
+        run: |
+          export XDG_CACHE_HOME="$GITHUB_WORKSPACE/.deps/cache"
+          dirname "$(tools/validator/build.sh)" >> "$GITHUB_PATH"
+      - name: Build
+        id: build
+        working-directory: ${{ env.PROJECT }}
+        run: |
+          cmake --preset release
+          cmake --build --preset release -- -k 0
+      - name: Windows display and software OpenGL
+        if: runner.os == 'Windows'
+        run: |
+          # The runner's 1024x768 desktop is smaller than the editors the probes look at.
+          pwsh -Command 'Set-DisplayResolution -Width 1920 -Height 1080 -Force' || true
+          .github/scripts/gui-mesa-windows.sh "$PROJECT/build/release"
+          # Pluginval needs it too, in the folder where validate.cmake will unpack it.
+          version=$(sed -n 's/^set(pluginval_version \(.*\))/\1/p' "$PROJECT/framework/tools/validate.cmake")
+          mkdir -p "$PROJECT/build/tools/pluginval-$version"
+          cp "$PROJECT"/build/release/{opengl32,libglapi,libgallium_wgl}.dll "$PROJECT/build/tools/pluginval-$version/"
+      - name: Test
+        working-directory: ${{ env.PROJECT }}
+        run: |
+          run=(ctest --preset release --timeout 600)
+          if [[ $RUNNER_OS == Linux ]]; then run=(xvfb-run -a -s '-screen 0 1920x1080x24' "${run[@]}"); fi
+          "${run[@]}"
+      - name: Validate
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: ${{ env.PROJECT }}
+        run: |
+          run=(cmake -DPRESET=release -P framework/tools/validate.cmake)
+          if [[ $RUNNER_OS == Linux ]]; then run=(xvfb-run -a -s '-screen 0 1920x1080x24' "${run[@]}"); fi
+          "${run[@]}"
+      - name: Package
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: ${{ env.PROJECT }}
+        run: cmake --build build/release --target product-package
+      - name: Install the package
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os != 'Linux' }}
+        working-directory: ${{ env.PROJECT }}/build/release/package
+        run: |
+          if [[ $RUNNER_OS == macOS ]]; then
+            installer=$(ls ./*.pkg)
+            sudo installer -pkg "$installer" -target /
+            root=/Library/Audio/Plug-Ins formats=(CLAP/%.clap VST3/%.vst3 Components/%.component)
+          else
+            installer=$(ls ./*-setup.exe)
+            MSYS_NO_PATHCONV=1 "$installer" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+            root=$(cygpath "$COMMONPROGRAMFILES") formats=(CLAP/%.clap VST3/%.vst3)
+          fi
+          name=$(basename "$installer")
+          for format in "${formats[@]}"; do ls -d "$root/${format/\%/${name%%-*}}"; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.script }}-${{ matrix.runner }}
+          path: |
+            ${{ env.PROJECT }}/build/release/package/
+            ${{ env.PROJECT }}/build/release/Testing/Temporary/
+          if-no-files-found: ignore
