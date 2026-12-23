@@ -57,8 +57,8 @@ Each pickup has its own equalizer, tone control and volume; *Vintage Cap* is the
 with the bridge pickup. Then selector or split output, tube preamp, bands, cabinet and a safety
 limit. All of the string and the preamp runs at the voice's rate.
 
-*Oversampling* is off by default, restarts the plug-in, and is never chosen from the sample rate, as
-for [Alder](alder.md#oversampling). Latency is 0 or 1 sample.
+*Oversampling* is off by default and restarts the plug-in. It is never chosen from the sample rate, so
+that a session sounds alike and has the same latency at every rate: 0 or 1 sample.
 
 ## The editor
 

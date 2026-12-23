@@ -74,8 +74,6 @@ CASES = {
     "com.suppleaudio.drumlin": Case("Drumlin", True, "Output",
                                   normalized(0, -36, 12), normalized(-12, -36, 12), "gain",
                                   notes=(36, 38, 42, 46)),
-    "com.suppleaudio.alder": Case("Alder", True, "Volume",
-                                normalized(0, -48, 12), normalized(-12, -48, 12), "gain"),
     "com.suppleaudio.rowan": Case("Rowan", True, "Volume",
                                 normalized(0, -48, 12), normalized(-12, -48, 12), "gain"),
     "com.suppleaudio.larch": Case("Larch", True, "Volume",

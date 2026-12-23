@@ -35,9 +35,9 @@ configuration.
 **Plug-ins you need and don't have** can be written on the spot, by you or by an
 agent: a small, checked part of C++ that compiles as you save and keeps
 playing. Export one as a CLAP for other hosts, or as source for CLAP, VST3 and
-AU. The 24 plug-ins that come with Steppe are made this way. Among them are a
-synthesizer, two pianos, an electric piano, a bass, an acoustic drum kit,
-samplers and the usual mixing tools.
+AU. The 23 plug-ins that come with Steppe are made this way. Among them are a
+synthesizer, two pianos, a bass, an acoustic drum kit, samplers and the usual
+mixing tools.
 
 ![Halos source, note preview and keyboard on the left, with a patched modular synth on the right](docs/images/instruments.png)
 

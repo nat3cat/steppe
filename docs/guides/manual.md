@@ -602,7 +602,7 @@ chain of them.
 
 ## Plug-ins
 
-Steppe comes with 24 effects and instruments and hosts CLAP and VST3. Click **+** beside **fx** to add one. It looks
+Steppe comes with 23 effects and instruments and hosts CLAP and VST3. Click **+** beside **fx** to add one. It looks
 in the standard folders of your system, and in `CLAP_PATH` and `VST3_PATH`. If two copies have the same id, the
 first one found is used, Steppe's own before others.
 

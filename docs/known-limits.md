@@ -74,6 +74,8 @@ delete its line.
   block.
 - A project with the first Drumlin (the drum machine) opens with it silent.
   Remove it and add Drumlin again.
+- Alder, the electric piano that came with Steppe up to 0.7.3, is gone. A project
+  with it opens and keeps its settings, but that track is silent.
 - Yarrow has no linear-phase mode.
 - The displays of Lichen and Pollia start empty when the audio restarts.
 

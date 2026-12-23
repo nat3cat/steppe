@@ -1,8 +1,8 @@
 # Fitting an instrument to recordings
 
 How an instrument that plays no samples is made from physics and measurements, as
-[Alder](alder.md), [Rowan](rowan.md), [Larch](larch.md), [Spruce](spruce.md) and
-[Drumlin](drumlin.md) were. It is the plan for the next one.
+[Rowan](rowan.md), [Larch](larch.md), [Spruce](spruce.md) and [Drumlin](drumlin.md)
+were. It is the plan for the next one.
 
 ## Rules
 
@@ -13,7 +13,7 @@ How an instrument that plays no samples is made from physics and measurements, a
   code. The script is MIT.
 - **Read the licence before measuring.** Drumlin's first sounds came from a library with restrictive
   terms, and the maintainer had them replaced.
-- **No maker's name** in a parameter, a patch, the editor or a document: "a stage tine piano of 1977".
+- **No maker's name** in a parameter, a patch, the editor or a document: "an old saloon upright".
 - **A person decides.** Measurements catch most faults and miss some that matter. Nothing ships
   before somebody has compared it with the recording by ear.
 
@@ -51,14 +51,14 @@ narrow partials.
 
 | Way | Used by | Good at | Costs |
 |---|---|---|---|
-| bank of phasors | Alder, Larch, Spruce, Drumlin | exact partials, strings and decays | grows with partials × voices: drop quiet ones |
+| bank of phasors | Larch, Spruce, Drumlin | exact partials, strings and decays | grows with partials × voices: drop quiet ones |
 | delay loops | Rowan | any number of partials, pickups, slides | hard to keep stable while they move |
 | overlapping frames | Drumlin's cymbals | a thousand partials and noise | slow to start: needs a bridge |
 
 **The budget is one block**: 128 frames at 96 kHz are 1.33 ms, in a debug build. The worst block should
 stay under 0.5 ms when a chord is struck and under 0.8 ms for sixteen keys under the pedal.
 `clap-worstblock` measures it, `clap-bench` the average. When this was last measured, the worst
-block for a chord was 0.13 ms for Alder and between 0.4 and 0.5 ms for the others.
+block for a chord was between 0.4 and 0.5 ms.
 
 The worst block is nearly always the one with the note-ons in it, so a note may not cost more for
 being low or rich:

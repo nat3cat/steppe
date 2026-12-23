@@ -1,9 +1,9 @@
 # Stock plug-ins
 
-Steppe ships 24 plug-ins, each one [DSP script](../../skill/guides/dsp-language.md) in
+Steppe ships 23 plug-ins, each one [DSP script](../../skill/guides/dsp-language.md) in
 `plugins/<name>/script/`. This file says what all of them promise, and what is behind the
-sixteen effects. The eight instruments have a spec each: [Marram](marram.md),
-[Coppice](coppice.md), [Pollard](pollard.md), [Drumlin](drumlin.md), [Alder](alder.md),
+sixteen effects. The seven instruments have a spec each: [Marram](marram.md),
+[Coppice](coppice.md), [Pollard](pollard.md), [Drumlin](drumlin.md),
 [Rowan](rowan.md), [Larch](larch.md) and [Spruce](spruce.md).
 
 | Effect | For | Latency |

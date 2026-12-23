@@ -220,7 +220,7 @@ def main(argv=None):
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("name", help="the plugin's folder name (alder, gain, ...)")
+    parser.add_argument("name", help="the plugin's folder name (larch, gain, ...)")
     parser.add_argument("--sandbox", required=True, help="the built <slug>-sandbox")
     parser.add_argument("--plugin", required=True, help="the built <Artifact>.clap")
     parser.add_argument("--work", required=True, help="parent folder for a private test directory")
