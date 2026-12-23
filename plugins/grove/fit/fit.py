@@ -14,7 +14,7 @@ import numpy as np
 from scipy.optimize import least_squares
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "common" / "fit"))
-from vsco import db, envelope, notes, peaks, rms, table  # noqa: E402
+from vsco import db, envelope, header, notes, peaks, rms, table  # noqa: E402
 
 
 def observe(key, nominal, x, rate):
@@ -176,7 +176,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bank", type=Path)
     root = parser.parse_args().bank
-    print("// SPDX-License-Identifier: MIT\n// Copyright (c) 2026 Supple Audio")
+    header()
     print("// From fit/fit.py. Pitch offsets and spread in cents, rise times in ms,")
     print("// flute shape in dB, paired flute ratio, then the level of each rank.")
     print("// clang-format off")

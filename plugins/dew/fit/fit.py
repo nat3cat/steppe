@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "common" / "fit"))
-from vsco import db, envelope, notes, peaks, rms, table  # noqa: E402
+from vsco import db, envelope, header, notes, peaks, rms, table  # noqa: E402
 
 
 def stiffness(x, rate, hz):
@@ -177,7 +177,7 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("root", type=Path, help="VSCO CE folder containing Harp.sfz")
     rows = fit(cli.parse_args().root)
-    print("// SPDX-License-Identifier: MIT\n// Copyright (c) 2026 Supple Audio")
+    header()
     print("// Fitted by fit/fit.py. One knot per measured string.\n// clang-format off")
     print(table("law", rows[:, :8], "Key, cents, stiffness (ppm), two losses (dB/s), slow share, contact and impact (dB)."))
     print(table("drive", rows[:, 8:19], "Seven modal couplings, three register levels and even-mode loss (dB)."))

@@ -13,6 +13,12 @@ from pathlib import Path
 import numpy as np
 
 
+def header():
+    """Carry this source file's licence into the C++ tables."""
+    for line in Path(__file__).read_text(encoding="utf-8").splitlines()[:2]:
+        print("//" + line.removeprefix("#"))
+
+
 def notes(root, bank):
     text = (Path(root) / (bank + ".sfz")).read_text(encoding="utf-8").replace("\\", "/")
     folder = root / re.search(r"default_path=([^\n]+)", text)[1].strip()
