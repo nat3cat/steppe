@@ -318,6 +318,7 @@ stock_plugin(Dew "Output" INSTRUMENT)
 stock_plugin(Firefly "Volume" INSTRUMENT)
 stock_plugin(Grove "Output" INSTRUMENT)
 stock_plugin(Zephyr "Pressure" INSTRUMENT)
+stock_plugin(Undertow "Threshold" LATENCY "Lookahead")
 stock_plugin(Player "Gain")
 
 if(SUPPLE_BUILD_TESTS)
