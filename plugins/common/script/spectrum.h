@@ -164,7 +164,7 @@ struct Spectrum {
     // A biweight kernel around the cursor bins. It widens with frequency
     // but the level of an isolated sinusoid must stay put. Account for
     // the two neighbours of a Hann-windowed tone in the normalization.
-    double read(double position) const {
+    double weighted(const Array<double, 2049>& bins, double position) const {
         const double radius = max(2.0, 0.027 * position);
         const int first = max(0, ceilToInt(position - radius));
         const int end = min(2048, floorToInt(position + radius));
@@ -172,11 +172,13 @@ struct Spectrum {
         for (int k = first; k <= end; ++k) {
             const double x = (k - position) / radius;
             const double w = 1.0 - x * x;
-            sum += w * w * power[k];
+            sum += w * w * bins[k];
         }
         const double w = 1.0 - 1.0 / (radius * radius);
         return sum / (1.0 + 0.5 * w * w);
     }
+
+    double read(double position) const { return weighted(power, position); }
 
     void measure(const SharedArray<float, 24576>& data, int now, double rate) {
         if (!made) tables();
