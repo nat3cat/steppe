@@ -130,6 +130,38 @@ TEST_CASE("DSP render commands locate invalid patch values inside the patch argu
 }
 
 #if SUPPLE_EDITORS
+TEST_CASE("a stopped picture sees the loaded file before any audio plays") {
+    Harness h;
+    h.write("still", R"(#include <supple/script.h>
+struct Still : Effect {
+    static constexpr Info info = {.name = "Still", .id = "com.example.still"};
+    AudioFile sample = audioFile("Sample").forSampler();
+    Param ready = toggle("Ready",false);
+    Shared<bool> played;
+    void process(Block& io) { played.set(true); }
+    void editor(Editor& e) {}
+    void draw(Canvas& g) {}
+    void pointer(const Pointer& p) {
+        if (p.action()==PointerAction::Press && sample.frames()==4800 &&
+            sample.sample(0,35)>.2 && !played.get()) ready.edit(1);
+    }
+};
+)");
+    audio::AudioData source;
+    source.sampleRate = 44100;
+    source.channels.assign(1, std::vector<float>(4410, .25f));
+    const fs::path file = h.root.path / "clip.wav";
+    REQUIRE(audio::writeWav(file, source));
+    auto args = json::parse(R"({"script":"still","seconds":0,"patch":{"properties":{}},
+        "pointer":[{"action":"click","x":170,"y":20}]})")
+                    .value();
+    args["patch"]["properties"]["sample"] = file.string();
+    auto result = requireValue(h.bus->execute({"dsp.preview", args, kTest}));
+    INFO(json::writeCompact(result));
+    CHECK(result["problems"].size() == 0);
+    CHECK(json::writeCompact(result["edits"]) == R"({"params":{"ready":true}})");
+}
+
 TEST_CASE("a preview shows the signal before its tail runs down") {
     Harness h;
     h.write("last", R"(#include <supple/script.h>

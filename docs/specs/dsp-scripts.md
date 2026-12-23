@@ -259,7 +259,9 @@ them hears when one has changed. Without the hook a plug-in does not offer CLAP'
 note names, except in Script Player, whose script may gain it.
 
 `dsp.preview` allows for plug-in latency and stops before a release or
-reverb tail clears the display. Both `dsp.test` and `dsp.preview` accept a
+reverb tail clears the display. With a generated signal and zero seconds
+it still activates the plug-in at the session rate so the editor can
+inspect its files before any audio plays. Both `dsp.test` and `dsp.preview` accept a
 `sidechain_file`, for example to compare microphone positions or hear a
 compressor triggered by a drum track. The key starts at frame zero and
 falls silent at its end. The main signal sets the duration. In `dsp.test`

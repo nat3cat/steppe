@@ -144,6 +144,11 @@ Status playThrough(host::Instance& instance, Signal signal, const PreviewArgs& a
             return Error("dsp.sidechain", "the preview has no duration for the key input",
                          "/seconds",
                          "choose a positive duration or supply a file for the main signal");
+        // A stopped picture still needs the session rate and the
+        // requested file contents. Activation prepares both without
+        // advancing an envelope or publishing a block of silence.
+        if (!instance.active())
+            SUPPLE_TRY(instance.activate(settings.sampleRate, 1, settings.blockSize));
         return {};
     }
     const double rate = settings.sampleRate;
@@ -279,6 +284,7 @@ void registerDspPreview(cmd::Registry& registry, Access app, cmd::Exposure expos
         "default with audio_file), the file played whole as dsp.test plays it; an instrument: "
         "notes (the default), note or silence, for seconds -- while its editor watches, so "
         "meters and the script's draw() show the end of the signal before its tail. "
+        "At zero seconds a generated signal prepares files without playing audio. "
         "An optional sidechain_file feeds the key input from the same start, with silence "
         "after the file ends. Then the editor is drawn without a window, scale "
         "times its design size, and saved as a PNG (path; width and height in pixels): read the "
