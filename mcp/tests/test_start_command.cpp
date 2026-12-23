@@ -24,11 +24,6 @@ struct Folder {
         return fs::canonical(path / name);
     }
 };
-#if defined(_WIN32)
-const std::string kSuffix = ".exe";
-#else
-const std::string kSuffix;
-#endif
 }  // namespace
 
 TEST_CASE("the command that opens the app is found beside the proxy or in its build tree") {
@@ -44,13 +39,18 @@ TEST_CASE("the command that opens the app is found beside the proxy or in its bu
     const auto gui = folder.file("build/daw/gui/" + slug + ".app/Contents/MacOS/" + slug);
     const auto start = "open \"" + pathToUtf8(gui.parent_path().parent_path().parent_path()) + '"';
 #else
-    const auto proxy = folder.file("bin/" + slug + "-mcp" + kSuffix);
+#if defined(_WIN32)
+    const std::string suffix = ".exe";
+#else
+    const std::string suffix;
+#endif
+    const auto proxy = folder.file("bin/" + slug + "-mcp" + suffix);
     CHECK(mcp::startCommand(proxy, {}).empty());
-    const auto app = pathToUtf8(folder.file("bin/" + slug + kSuffix));
+    const auto app = pathToUtf8(folder.file("bin/" + slug + suffix));
     CHECK(mcp::startCommand(proxy, {}) == '"' + app + '"');
     CHECK(mcp::startCommand(proxy, {"--instance", "two"}) == '"' + app + "\" --instance \"two\"");
-    const auto built = folder.file("build/mcp/" + slug + "-mcp" + kSuffix);
-    const auto start = '"' + pathToUtf8(folder.file("build/daw/gui/" + slug + kSuffix)) + '"';
+    const auto built = folder.file("build/mcp/" + slug + "-mcp" + suffix);
+    const auto start = '"' + pathToUtf8(folder.file("build/daw/gui/" + slug + suffix)) + '"';
 #endif
     // Only a folder that CMake made is taken for a build tree.
     CHECK(mcp::startCommand(built, {}).empty());
