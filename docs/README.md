@@ -62,6 +62,7 @@ One file per part. Past about 450 lines, cut one in two by subject.
 | [Wren](specs/wren.md) | Strobe tuner and reference tone | `plugins/wren` |
 | [Silt](specs/silt.md) | Saturation | `plugins/silt` |
 | [Basalt](specs/basalt.md) | Amplifier, speaker and microphone pair | `plugins/basalt` |
+| [Whorl](specs/whorl.md) | Rotary speaker | `plugins/whorl` |
 | [Eddy](specs/eddy.md) | Chorus, flanging, phasing and tremolo | `plugins/eddy` |
 | [Estuary](specs/estuary.md) | Delay | `plugins/estuary` |
 | [Cavern](specs/cavern.md) | Reverberation | `plugins/cavern` |

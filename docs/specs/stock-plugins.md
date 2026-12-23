@@ -24,6 +24,7 @@ test one. Plug-ins with retired IDs live in [session readers](session-readers.md
 | --- | --- | --- |
 | [Silt](silt.md) | Saturation | Drive a set of slipping springs and listen to the change alone. |
 | [Basalt](basalt.md) | Amplifier, speaker and microphone pair | Aim two mics at the same cone and inspect their combined response. |
+| [Whorl](whorl.md) | Rotary speaker | Park the bass drum and move a pair of mics around the spinning horn. |
 | [Eddy](eddy.md) | Chorus, flanging, phasing and tremolo | Draw one lap of a stereo movement. |
 | [Estuary](estuary.md) | Delay | Paint a rhythm of echoes that repeats as a unit. |
 | [Cavern](cavern.md) | Reverberation | Place a source and shape the reflections in a connected space. |

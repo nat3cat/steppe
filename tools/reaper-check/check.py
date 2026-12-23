@@ -66,6 +66,7 @@ CASES = {
     "com.suppleaudio.meridian": Case("Meridian", False, "Target", 0, 1, "transparent", True),
     "com.suppleaudio.silt": gain_case("Silt", -36, 24, "Trim"),
     "com.suppleaudio.basalt": gain_case("Basalt", -42, 18, start=-6),
+    "com.suppleaudio.whorl": gain_case("Whorl", -30, 12, start=-2),
     "com.suppleaudio.eddy": gain_case("Eddy", -24, 18),
     "com.suppleaudio.estuary": gain_case("Estuary", -24, 12),
     "com.suppleaudio.cavern": Case("Cavern", False, "Mix", 0, 1, "mix"),
