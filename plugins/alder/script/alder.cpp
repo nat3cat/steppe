@@ -125,15 +125,15 @@ struct Alder : Instrument {
                       .in("Microphones")
                       .help("Trim the stereo output after the microphones.");
     Param soft = percent("Soft", 0).in("Pedals").help(
-        "Shift the hammers on the grand or shorten their travel on an upright.");
+        "CC67 or this pedal shifts the grand hammers or shortens upright travel.");
     Param sostenuto =
         toggle("Sostenuto", false)
             .in("Pedals")
-            .help("Catch only the dampers that are raised by held keys at this instant.");
+            .help("Catch only the dampers of keys held now. MIDI CC66 works here too.");
     Param sustain = percent("Sustain", 0)
                         .in("Pedals")
                         .help(
-                            "Lift all dampers together, with half pedalling and the option to "
+                            "CC64 or this pedal lifts all dampers. Half pedal or "
                             "catch a fading chord.");
     Param peakLeft = decibels("Left peak", -96, 12, -96)
                          .meter()
@@ -250,6 +250,8 @@ struct Alder : Instrument {
     Buffer<double> spill;
     Random hand;
     bool started = false;
+    double damperLift = 0.0, shiftLift = 0.0;
+    SharedArray<double, 3> feet;
     bool sostenutoDown = false;
     bool softDown = false;
     bool pedalDown = false;
@@ -292,24 +294,37 @@ struct Alder : Instrument {
         fall = exp(-1.0 / (0.22 * sr));
     }
 
-    void update() {
-        const bool latch = sostenuto.on();
+    void pedalChange(int number, int value) {
+        feet[number == 67 ? 0 : number == 66 ? 1 : 2] = value / 127.0;
+        moveRail();
+    }
+
+    // The controller and the drawing can each hold a pedal away from its stop.
+    void moveRail() {
+        const double lift = max(sustain.value(), feet[2]);
+        if (lift != damperLift) moved = true;
+        damperLift = lift;
+        shiftLift = max(soft.value(), feet[0]);
+        const bool latch = sostenuto.on() || feet[1] > .5;
         if (latch != sostenutoDown) {
             for (Key& k : keys) k.caught = latch && k.live && !k.free;
             sostenutoDown = latch;
+            moved = true;
             if (started) linkage.move(latch ? 0.0017 : -0.0015);
         }
-        const bool shift = soft > (softDown ? 0.47 : 0.53);
+        const bool shift = shiftLift > (softDown ? 0.47 : 0.53);
         if (shift != softDown && started) linkage.move(shift ? 0.0013 : -0.0011);
         softDown = shift;
-        const bool lifted = sustain > (pedalDown ? 0.47 : 0.53);
+        const bool lifted = damperLift > (pedalDown ? 0.47 : 0.53);
         if (lifted != pedalDown && started) linkage.move(lifted ? 0.0042 : -0.0037);
         pedalDown = lifted;
-        slow = (1 - exp(-6.90776 / (sr * release * 0.001))) * (1 - sustain) * (1 - sustain) *
-               (1 - sustain);
-        if (sostenuto.changed() || sustain.changed() || piano.changed() || tuning.changed() ||
-            stretch.changed())
-            moved = true;
+        slow = (1 - exp(-6.90776 / (sr * release * 0.001))) * (1 - damperLift) * (1 - damperLift) *
+               (1 - damperLift);
+    }
+
+    void update() {
+        moveRail();
+        if (piano.changed() || tuning.changed() || stretch.changed()) moved = true;
     }
 
     // One physical key owns the damper even under repeated notes. Let the
@@ -333,7 +348,7 @@ struct Alder : Instrument {
         const double force = pow(max(0.0001, voiceVelocity(v)), exp2(touch * 0.85));
         const double variation = hand.bipolar();
         const double age = 2 * character;
-        const double reach = soft * (model == 0 ? 0.23 : 0.38);
+        const double reach = shiftLift * (model == 0 ? 0.23 : 0.38);
         const double speed = force * (1 - reach);
         const double root =
             mtof(key) * tuning / 440.0 * exp2((a.pitch * stretch + a.pin * age) / 1200);
@@ -402,14 +417,14 @@ struct Alder : Instrument {
         const double steel = model == 0 ? 0.13 : (model == 1 ? 0.18 : 0.033);
         const double top = span(key, 87, 108);
         const double edge = 0.014 + steel * span(key, 38, 69) + top * top * 0.59;
-        k.rail = edge * speed * speed * (1 - 0.54 * soft);
+        k.rail = edge * speed * speed * (1 - 0.54 * shiftLift);
         const double power =
             model == 0 ? scales.concert.compression
                        : (model == 1 ? scales.parlour.compression : scales.console.compression);
         // Delay the first vibration at the bridge. The sound of the action
         // reaches the case immediately, ahead of the bass note.
         const int travel = roundToInt(sr * (model == 1 ? 0.28 : 0.22) / root);
-        k.strings.strike(a, key, model, sr, root, speed, soft, voicing, age, decay, variation,
+        k.strings.strike(a, key, model, sr, root, speed, shiftLift, voicing, age, decay, variation,
                          power, flight + travel);
         moved = true;
     }
@@ -451,11 +466,11 @@ struct Alder : Instrument {
         for (const Key& k : keys)
             if (k.live && (!k.free || k.caught)) harp.lift(k.note);
         if (piano.index() == 0)
-            harp.losses(sr, sustain, tuning, stretch, scales.concert, 89);
+            harp.losses(sr, damperLift, tuning, stretch, scales.concert, 89);
         else if (piano.index() == 1)
-            harp.losses(sr, sustain, tuning, stretch, scales.parlour, 86);
+            harp.losses(sr, damperLift, tuning, stretch, scales.parlour, 86);
         else
-            harp.losses(sr, sustain, tuning, stretch, scales.console, 89);
+            harp.losses(sr, damperLift, tuning, stretch, scales.console, 89);
         moved = false;
     }
 
@@ -528,7 +543,7 @@ struct Alder : Instrument {
                 const bool closed = k.free && !k.caught && !k.bare;
                 const bool touching = closed && !pedalDown;
                 if (touching && !k.touching && !k.repeated)
-                    k.action.knock(0.36 * k.weight * (1 - sustain), 0.32);
+                    k.action.knock(0.36 * k.weight * (1 - damperLift), 0.32);
                 k.touching = touching;
                 const double damping = closed ? slow * k.release : 0.0;
                 k.shade += mute * (damping - k.shade);

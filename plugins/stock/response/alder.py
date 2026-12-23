@@ -136,11 +136,46 @@ def check(t):
          first.channel(.1, .58) == switched.channel(.1, .58), "")
 
     dampers(t, isolated)
+    pedals(t, isolated)
     microphones(t)
     # Cross the voice limit while previous notes still move.
     chord = [note(24 + k % 48, .23, .003 * k, .34) for k in range(76)]
     stress = t.dsp(signals=["notes"], seconds=.65, clean=True, notes=chord)
     t.within("Overlapping notes and voice steals", stress.read("peak"), -28, -1)
+
+
+def pedals(t, isolated):
+    def play(events, **params):
+        result = t.midi(events, {**isolated, **params}, seconds=1.25, tail_s=.1)
+        return Take({"signals": [result], "sample_rate": 48000})
+
+    def lift(depth, **params):
+        return play([(0, 0x90, 57, 104), (50, 0xb0, 64, depth), (140, 0x80, 57, 0),
+                     (800, 0xb0, 64, 0)], **params)
+
+    rail = {n: lift(n) for n in (0, 32, 64, 96, 127)}
+    t.rising("CC64 gives continuous damper travel",
+             {n: x.level(.37, .55) for n, x in rail.items()})
+    t.over("A half-pedalled wire still loses energy",
+           rail[127].level(.44, .7) - rail[64].level(.44, .7), 4)
+    t.over("CC64 up damps the wire",
+           rail[127].level(.58, .76) - rail[127].level(1.02, 1.17), 30)
+    panel = lift(32, sustain=100)
+    t.near("Panel and MIDI produce the same lift", panel.level(.48, .69),
+           rail[127].level(.48, .69), .03)
+    t.over("Returning the foot leaves the panel pedal down",
+           panel.level(1.02, 1.17) - rail[127].level(1.02, 1.17), 30)
+
+    caught = play([(0, 0x90, 57, 104), (100, 0xb0, 66, 127), (180, 0x80, 57, 0),
+                   (260, 0x90, 61, 104), (420, 0x80, 61, 0), (850, 0xb0, 121, 0)], release=148)
+    t.over("CC66 catches the key already down",
+           caught.tone(220, .57, .82) - caught.tone(277.18, .57, .82), 28)
+    t.over("Reset controllers releases the captured damper",
+           caught.tone(220, .57, .82) - caught.tone(220, .99, 1.16), 36)
+    keys = [(10, 0x90, 57, 104), (300, 0x80, 57, 0)]
+    soft = play([(0, 0xb0, 67, 127), *keys])
+    t.over("CC67 shifts the hammer before the strike", play(keys).level() - soft.level(), 1.5)
+    t.near("Shifted contact matches Soft", soft.brightness(), play(keys, soft=100).brightness(), .03)
 
 
 def dampers(t, isolated):

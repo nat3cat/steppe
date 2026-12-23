@@ -66,11 +66,12 @@ unbounded because a pedal can keep the dampers raised.
 - Sostenuto catches the dampers of the keys held at the instant it goes
   down. Repeating a caught key leaves its damper up. New keys remain free.
   A held or caught key can keep a damper up after its own motion dies.
-- The instrument runtime handles MIDI CC64 as a switch and defers the
-  key release until pedal up. It does not tell the script the pedal depth
-  or the earlier key-up time. Use the Sustain parameter for half pedalling,
-  continuous catches and the sound of the linkage. Soft and Sostenuto are
-  parameters too. A host can map controllers to them.
+- A MIDI pedal moves the same mechanism as its on-screen control. CC64
+  (Sustain) and CC67 (Soft) accept all 128 positions. CC66 (Sostenuto)
+  catches at 64. The greater of the two positions wins, so either the
+  controller or the drawing can hold the pedal down. Amber values show
+  when the controller has moved farther. CC121 returns all three MIDI
+  pedals without changing the drawing's settings.
 
 The [shared bridge](../../plugins/alder/script/body.h) drives resonators at
 the open string frequencies, including matching upper partials of lower keys.

@@ -351,7 +351,9 @@ void tuningRoll(Canvas& g, int i) {
 void pedal(Canvas& g, int i) {
     const Param& p = parameter(14 + i);
     const double x = pedalX(i);
-    const double norm = p.normalized();
+    const double foot = i == 1 ? (feet[i] > .5 ? 1.0 : 0.0) : feet[i];
+    const double norm = max(p.normalized(), foot);
+    const bool midi = foot > p.normalized();
     const bool hot = active(14 + i);
     const bool on = norm > 0.001;
     g.save();
@@ -400,7 +402,11 @@ void pedal(Canvas& g, int i) {
     g.fillStyle(on ? 0x96E9C9 : 0x4F7165);
     g.fillCircle(x + 59.5, 482, 3.1);
     g.monoFont(11.7);
-    textAt(g, p.text(), x + 70, 482, on ? 0xA6E4C8 : 0x9AAF9F);
+    textAt(g, midi ? (i == 1 ? "CC66" : format("%.0f %% MIDI", foot * 100.0)) : p.text(), x + 70,
+           482,
+           midi ? 0xF4CB8B
+           : on ? 0xA6E4C8
+                : 0x9AAF9F);
 }
 
 void detail(Canvas& g) {
