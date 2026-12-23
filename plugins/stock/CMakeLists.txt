@@ -337,6 +337,7 @@ stock_plugin(Sundog "Output" INSTRUMENT)
 stock_plugin(Cairn "Output" INSTRUMENT)
 stock_plugin(Moraine "Output" INSTRUMENT)
 stock_plugin(Shoal "Output" INSTRUMENT)
+stock_plugin(Eddy "Mix" LATENCY "Through")
 stock_plugin(Player "Gain")
 
 if(SUPPLE_BUILD_TESTS)
