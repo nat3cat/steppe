@@ -15,7 +15,7 @@ Studio's and Xcode's own generators are refused.
 | System | Formats | Notes |
 | --- | --- | --- |
 | Linux | CLAP, VST3 | Debian and Ubuntu: `build-essential libx11-dev libxcursor-dev libxrandr-dev libxext-dev libgl1-mesa-dev` |
-| macOS 11 or later | CLAP, VST3, Audio Unit | the Xcode command-line tools; the editor draws with Metal (`-DSUPPLE_METAL=OFF` for OpenGL) |
+| macOS 13.3 or later | CLAP, VST3, Audio Unit | the Xcode command-line tools; the editor draws with Metal (`-DSUPPLE_METAL=OFF` for OpenGL) |
 | Windows, x64 | CLAP, VST3 | in a Visual Studio developer prompt, with `-G Ninja`; the editor needs an OpenGL 2 driver |
 
 Configure again after changing `product/product.cmake`, and from an empty build folder after changing the plug-in's ID.

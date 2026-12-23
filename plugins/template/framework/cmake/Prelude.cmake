@@ -40,9 +40,10 @@ if (NOT PRODUCT_CODE MATCHES "^[a-z][a-z0-9]*$")
 endif()
 
 # Before project(): project() creates the cache entry, after which a plain
-# set() is silently ignored. macOS 11 is the first release that runs arm64.
+# set() is silently ignored. macOS 13.3 is the first whose C++ library writes
+# doubles with std::to_chars, as the suite does.
 if (NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET OR CMAKE_OSX_DEPLOYMENT_TARGET STREQUAL "")
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version" FORCE)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "13.3" CACHE STRING "Minimum macOS version" FORCE)
 endif()
 
 # Windows: link the C++ runtime statically into every binary, so a plugin
