@@ -7,13 +7,14 @@ is not part of CTest; its own tests are (`tools.reaper-check.tests`).
 ```sh
 python3 tools/reaper-check/check.py --build-dir build/dev
 python3 tools/reaper-check/check.py --build-dir build/dev --editor       # also opens every editor; needs a display
-python3 tools/reaper-check/check.py --build-dir build/dev --plugin com.suppleaudio.hickory
+python3 tools/reaper-check/check.py --build-dir build/dev --plugin com.suppleaudio.cirrus
 python3 tools/reaper-check/check.py --reaper /usr/lib/REAPER/reaper --timeout 30
 ```
 
 Results go to a new `build/reaper-check/<time>-<random>/`: `report.json`, logs, scripts, projects and WAVs.
 The exit code is 0 only if everything passed. A CLAP without an entry in `CASES` fails, so a new plug-in
-cannot be forgotten.
+cannot be forgotten. The plug-ins in `plugins/clap` and the session readers in `plugins/sessions` have separate
+scan folders and private configurations. The check accepts a `--plugin` from either folder.
 
 ## What it checks
 
@@ -24,8 +25,9 @@ stepped at two seconds.
 - The file has the right length, rate and channels, and no NaN or infinity.
 - Defaults are audible. A neutral effect equals its bypass sample for sample; others differ from it. A
   bypassed instrument is silent.
-- The automated step changes the level as the entry in `CASES` says, usually by -12 ±1 dB. Lichen and Sedge
-  change nothing audible, so only their saved envelope is checked.
+- The automated step changes the level as the entry in `CASES` says, usually by -12 ±1 dB. For Cavern the step
+  switches from a dry copy to a return without dry sound. For meters the saved envelope must leave every
+  sample unchanged.
 - A changed parameter survives saving and loading.
 
 To add a plug-in, add its line to `CASES`: id, file name, kind, parameter, the two values in CLAP's

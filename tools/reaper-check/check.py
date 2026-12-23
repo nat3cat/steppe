@@ -45,7 +45,43 @@ def normalized(db, low, high):
 
 
 # Continuous CLAP values are normalized curve positions (ADR-0010).
+def gain_case(name, low, high, parameter="Output", *, start=0, **options):
+    return Case(name, False, parameter, normalized(start, low, high),
+                normalized(start - 12, low, high), "gain", **options)
+
+
+def instrument(name, low, high, parameter="Output", *, start=0, **options):
+    return Case(name, True, parameter, normalized(start, low, high),
+                normalized(start - 12, low, high), "gain", **options)
+
+
 CASES = {
+    "com.suppleaudio.rill": gain_case("Rill", -90, 24, "Gain", passthrough=True),
+    "com.suppleaudio.cirrus": gain_case("Cirrus", -30, 18, passthrough=True),
+    "com.suppleaudio.undertow": gain_case("Undertow", -24, 24),
+    "com.suppleaudio.ibis": Case("Ibis", False, "Threshold", 0, 1, passthrough=True),
+    "com.suppleaudio.scree": Case("Scree", False, "Depth", 0, 1),
+    "com.suppleaudio.kestrel": gain_case("Kestrel", -24, 36, "Gain", passthrough=True),
+    "com.suppleaudio.meridian": Case("Meridian", False, "Target", 0, 1, "transparent", True),
+    "com.suppleaudio.silt": gain_case("Silt", -36, 24, "Trim"),
+    "com.suppleaudio.basalt": gain_case("Basalt", -42, 18, start=-6),
+    "com.suppleaudio.eddy": gain_case("Eddy", -24, 18),
+    "com.suppleaudio.estuary": gain_case("Estuary", -24, 12),
+    "com.suppleaudio.cavern": Case("Cavern", False, "Mix", 0, 1, "mix"),
+    "com.suppleaudio.aurora": instrument("Aurora", -48, 6, "Level", start=-9, notes=(60, 64, 67, 72)),
+    "com.suppleaudio.zephyr": instrument("Zephyr", -54, 6, "Volume", notes=(64, 71, 76, 79)),
+    "com.suppleaudio.flint": instrument("Flint", -48, 6, "Volume", start=-8.5),
+    "com.suppleaudio.canopy": instrument("Canopy", -48, 12, notes=(60, 62, 67, 71)),
+    "com.suppleaudio.dew": instrument("Dew", -48, 12, start=-7),
+    "com.suppleaudio.linden": instrument("Linden", -36, 9, "Level"),
+    "com.suppleaudio.firefly": instrument("Firefly", -48, 9, "Volume"),
+    "com.suppleaudio.grove": instrument("Grove", -48, 12, start=-5),
+    "com.suppleaudio.strata": instrument("Strata", -42, 9, start=-2, notes=(28, 33, 38, 43)),
+    "com.suppleaudio.cairn": instrument("Cairn", -72, 12, notes=(36, 38, 42, 46)),
+    "com.suppleaudio.sundog": instrument("Sundog", -48, 6, start=-16),
+    "com.suppleaudio.moraine": instrument("Moraine", -60, 12, start=-10),
+    "com.suppleaudio.shoal": instrument("Shoal", -60, 12, start=-10, notes=(36, 38, 42, 46)),
+    # Session readers keep their own acceptance cases.
     "com.suppleaudio.yarrow": Case("Yarrow", False, "Output", .5, .25, "gain", True),
     "com.suppleaudio.sundew": Case("Sundew", False, "Threshold", 1, .4),
     "com.suppleaudio.treeline": Case("Treeline", False, "Ceiling", 1, 0, passthrough=True),
@@ -611,6 +647,12 @@ def check_plugin(plugin_id, case, runner, folder, cfg, media, editor=False):
         if case.expectation == "transparent":
             correct = automated == bypass
             row["reason"] = f"{case.parameter} envelope/save/reload and audio transparency checked; readouts not measured"
+        elif case.expectation == "mix":
+            # A room can change the whole sound without changing its level.
+            early, late = slice(RATE, 3 * RATE), slice(5 * RATE, 7 * RATE)
+            correct = (automated[early] == bypass[early] and
+                       difference(automated[late], bypass[late]) > 1e-3 and
+                       difference(automated[late], audio[late]) > 1e-3)
         else:
             correct = -13 <= delta <= -11 if case.expectation == "gain" else delta < -3
         row["automation"] = "pass" if correct else "fail"
@@ -652,8 +694,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not args.reaper or not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error("REAPER executable and positive finite timeout required")
-    plugin_dir = args.build_dir.resolve() / "plugins/clap"
-    inventory = sorted(plugin_dir.glob("*.clap"))
+    plugin_dir = args.build_dir.resolve() / "plugins"
+    inventory = [p for subdir in ("clap", "sessions")
+                 for p in sorted((plugin_dir / subdir).glob("*.clap"))]
     if not inventory:
         parser.error(f"no CLAP artifacts in {plugin_dir}; build the selected preset first")
     directory = ROOT / "build/reaper-check" / (time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8])
@@ -661,12 +704,10 @@ def main(argv=None):
     user_config = Path.home() / ".config/REAPER"
     before = snapshot(user_config)
     write_json(directory / "suite.config-before.json", before)
-    results, runner = [], None
+    results, runners = [], {}
     fatal = None
     fatal_error = None
     try:
-        ini = private_config(directory, plugin_dir, user_config)
-        runner = Runner(args.reaper, ini, user_config, directory, args.timeout)
         media = directory / "signal.wav"
         test_signal(media)
         by_artifact = {case.artifact: (key, case) for key, case in CASES.items()}
@@ -684,8 +725,15 @@ def main(argv=None):
             if args.plugin and plugin_id not in args.plugin:
                 continue
             seen.add(plugin_id)
+            # Load the public and private catalogues in independent host profiles.
+            if artifact.parent not in runners:
+                profile = directory / artifact.parent.name
+                profile.mkdir(mode=0o700)
+                ini = private_config(profile, artifact.parent, user_config)
+                runners[artifact.parent] = Runner(args.reaper, ini, user_config, directory, args.timeout)
+            runner = runners[artifact.parent]
             results.append(check_plugin(plugin_id, case, runner, directory / case.artifact,
-                                        ini.parent, media, args.editor))
+                                        runner.ini.parent, media, args.editor))
         for missing in set(args.plugin or ()) - seen:
             results.append({"plugin": missing, "load": "fail", "signal": "skipped",
                             "automation": "skipped", "state": "skipped", "editor": "skipped",
@@ -706,7 +754,7 @@ def main(argv=None):
                                 for p in inventory],
                   "version": next((r.get("metadata", {}).get("version") for r in results
                                    if r.get("metadata", {}).get("version")), "unavailable"),
-                  "commands": runner.commands if runner else [], "results": results,
+                  "commands": [cmd for r in runners.values() for cmd in r.commands], "results": results,
                   "editor_requested": args.editor,
                   "fatal": fatal, "error": fatal_error, "user_config_unchanged": not changed}
         write_json(directory / "report.json", report)

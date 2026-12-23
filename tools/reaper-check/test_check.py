@@ -7,6 +7,7 @@ import importlib.util
 import json
 import math
 import os
+import re
 from pathlib import Path
 import struct
 import sys
@@ -23,6 +24,46 @@ spec.loader.exec_module(check)
 
 
 class Helpers(unittest.TestCase):
+    def test_all_stock_products_have_an_automation_case(self):
+        products = set()
+        for path in ("plugins/stock/CMakeLists.txt", "plugins/legacy/Products.cmake"):
+            cmake = (check.ROOT / path).read_text(encoding="utf-8")
+            for name, flags in re.findall(r"^stock_plugin\((\w+)([^)]*)\)", cmake, re.MULTILINE):
+                player = name == "Player"
+                key = "com.suppleaudio." + ("script-player" if player else name.lower())
+                products.add(key)
+                case = check.CASES[key]
+                self.assertEqual(case.artifact, "Script Player" if player else name)
+                self.assertEqual(case.instrument, "INSTRUMENT" in flags)
+                self.assertNotEqual(case.first, case.second)
+                self.assertTrue(all(0 <= v <= 1 for v in (case.first, case.second)))
+        self.assertEqual(products, set(check.CASES))
+
+    def test_stock_and_session_readers_use_separate_host_scans(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build = root / "build/dev"
+            for folder, name in (("clap", "Cirrus"), ("sessions", "Yarrow")):
+                directory = build / "plugins" / folder
+                directory.mkdir(parents=True)
+                (directory / (name + ".clap")).write_bytes(b"test artifact")
+            scans = {}
+
+            def run(key, case, runner, folder, config, *args):
+                self.assertEqual(runner.ini.parent, config)
+                scans[key] = runner.ini.read_text()
+                return dict(plugin=key, load="pass", signal="pass", automation="pass",
+                            state="pass", editor="skipped", reason="")
+
+            with patch.object(check, "ROOT", root), patch.object(check.Path, "home", return_value=root), \
+                    patch.object(check, "test_signal"), patch.object(check, "check_plugin", side_effect=run), \
+                    redirect_stdout(StringIO()):
+                self.assertEqual(check.main(["--build-dir", str(build), "--reaper", "fake-reaper"]), 0)
+            self.assertIn(f"clap_path_linux-x86_64={build.resolve()}/plugins/clap\n",
+                          scans["com.suppleaudio.cirrus"])
+            self.assertIn(f"clap_path_linux-x86_64={build.resolve()}/plugins/sessions\n",
+                          scans["com.suppleaudio.yarrow"])
+
     def test_config_guard_detects_content_metadata_and_tree_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
