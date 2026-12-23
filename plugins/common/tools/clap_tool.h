@@ -80,7 +80,8 @@ struct Capture {
 
 // Plays the stimulus through an active instance, in blocks cycling through
 // `blocks`, each event at its frame (`events` are sorted). `timed` hears how
-// long each process() took, in milliseconds.
+// long each process() took, in milliseconds. An active sidechain receives
+// the stimulus with left and right swapped.
 Capture render(host::Instance& instance, const Stimulus& stimulus, const std::vector<Timed>& events,
                const std::vector<std::uint32_t>& blocks,
                const std::function<void(double)>& timed = {});

@@ -25,7 +25,7 @@ rate, an instance plays what a new one would, meters included and a held pedal o
 forgotten. The [runtime](dsp-scripts.md#running-as-a-plug-in) sees to that, so a script clears nothing by hand.
 Only a display that scrolls goes on over an activation. What a script must do is start its own glides at their targets, since the first `update()`
 comes before the host's settings. `plugin.<name>.reset` compares with a new instance, and
-`reset-stepped` does it again with every switch and choice moved, so that a plug-in whose defaults
+`reset-stepped` does it again with every switch and choice moved and a signal on the key input, so that a plug-in whose defaults
 pass the input through shows its state as well. Randomness comes from fixed seeds.
 
 **Any saved bytes are safe to load.** A damaged state is refused whole, or accepted and then saves

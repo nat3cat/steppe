@@ -187,6 +187,7 @@ Capture render(host::Instance& instance, const Stimulus& stimulus, const std::ve
     std::vector<float*> inputs, outputs;
     for (auto& channel : in) inputs.push_back(channel.data());
     for (auto& channel : block) outputs.push_back(channel.data());
+    std::vector<const float*> key(instance.sidechainActive() ? instance.sidechainChannels() : 0);
     std::vector<host::OutputEvent> storage(1024);
     host::OutputEvents heard;
     heard.storage = storage;
@@ -209,6 +210,12 @@ Capture render(host::Instance& instance, const Stimulus& stimulus, const std::ve
         host::ProcessBlock call;
         call.inputs = inputs.empty() ? nullptr : inputs.data();
         call.inputChannels = static_cast<std::uint32_t>(inputs.size());
+        // An activated key hears the same passage with channels exchanged.
+        // Use the unmodified stimulus even if the effect processes in place.
+        for (std::size_t c = 0; c < key.size(); ++c)
+            key[c] = (c % 2 ? stimulus.left : stimulus.right).data() + at;
+        call.sidechain = key.empty() ? nullptr : key.data();
+        call.sidechainChannels = static_cast<std::uint32_t>(key.size());
         call.outputs = outputs.data();
         call.outputChannels = mains;
         call.auxOutputs = extras ? outputs.data() + mains : nullptr;

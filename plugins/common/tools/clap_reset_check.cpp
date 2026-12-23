@@ -29,7 +29,9 @@
 // off its default, the same way in S1 and S2, for a plugin whose default
 // state leaves its processing switched off (an EQ with every band off). A
 // switch that silences the plugin by itself (a mute) stays at its default,
-// since the reference render has to carry signal.
+// since the reference render has to carry signal. A sidechain, disconnected
+// in the default run, has a signal in the stepped run. Choosing both an
+// external source and key monitoring would otherwise audition a missing cable.
 // Exit 0 = every plugin in the file passed.
 #include <clap/clap.h>
 
@@ -121,6 +123,10 @@ bool matches(const Capture& c, const Capture& reference, const char* when, std::
 
 bool stepped = false;  // --stepped
 
+bool connectKey(host::Instance& in) {
+    return !stepped || in.sidechainChannels() == 0 || in.setSidechainActive(true).ok();
+}
+
 std::vector<host::ParamInfo> paramsOf(host::Instance& in, bool wantStepped) {
     auto params = tool::writableParams(in, false);
     std::erase_if(params, [&](const host::ParamInfo& p) {
@@ -156,7 +162,8 @@ using Silences = std::map<std::uint32_t, bool>;
 bool silences(const host::PluginInfo& info, std::uint32_t block, const host::ParamInfo& p,
               double value, const tool::Stimulus& stimulus, const std::vector<Timed>& notes) {
     auto in = host::Instance::create(info, {});
-    if (!in || !(*in)->activate(kSampleRate, 1, block).ok() || !(*in)->setParam(p.id, value).ok())
+    if (!in || !connectKey(**in) || !(*in)->activate(kSampleRate, 1, block).ok() ||
+        !(*in)->setParam(p.id, value).ok())
         return false;
     const Capture c = renderSecond(**in, stimulus, block, notes);
     return c.ok && c.peak() <= 0.0;
@@ -224,6 +231,10 @@ bool compareAtBlock(const host::PluginInfo& info, std::uint32_t block, int pass,
     const auto activateWith = [&](host::Instance& in, double rate,
                                   const std::vector<double>& values) {
         in.deactivate();
+        if (!connectKey(in)) {
+            detail += "sidechain activation failed";
+            return false;
+        }
         if (!applyAll(in, params, values, error)) {
             detail += "setParam failed: " + error;
             return false;
