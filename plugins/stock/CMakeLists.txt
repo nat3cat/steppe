@@ -136,17 +136,21 @@ add_library(stock-layer OBJECT ${product_files}/Layer.cpp)
 target_link_libraries(stock-layer PRIVATE product-impl)
 supple_defaults(stock-layer)
 
-# Use the same product notices and license as a standalone build.
+# The product notices and license of a standalone build, then who recorded what
+# the instruments were fitted to.
 set(stage "${CMAKE_BINARY_DIR}/plugins/clap")
 set(license "${SUPPLE_ROOT}/LICENSE")
-function(module_notices output source)
-  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${fw}/NOTICES.txt ${source}/NOTICES.txt)
-  file(READ "${fw}/NOTICES.txt" framework_notices)
-  file(READ "${source}/NOTICES.txt" suite_notices)
-  file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${output}"
-       CONTENT "${framework_notices}\n\n${suite_notices}" @ONLY)
+function(module_notices output)
+  file(READ "${fw}/NOTICES.txt" text)
+  foreach(folder IN LISTS ARGN)
+    file(READ "${folder}/NOTICES.txt" part)
+    string(APPEND text "\n\n${part}")
+  endforeach()
+  list(TRANSFORM ARGN APPEND "/NOTICES.txt")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${fw}/NOTICES.txt ${ARGN})
+  file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${output}" CONTENT "${text}" @ONLY)
 endfunction()
-module_notices(NOTICES.txt "${product_files}")
+module_notices(NOTICES.txt "${product_files}" "${CMAKE_CURRENT_SOURCE_DIR}")
 module_notices(Player-NOTICES.txt "${SUPPLE_SUITE}/player")
 
 # Embed factory samples as ordinary object files. Their lengths come from

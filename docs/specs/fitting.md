@@ -11,9 +11,13 @@ were. It is the plan for the next one.
   equations, constants and a few anchors along the keyboard.
 - **Original work.** Write from the physics and your own measurements, never from another product's
   code. The script is MIT.
-- **Read the licence before measuring.** Drumlin's first sounds came from a library with restrictive
-  terms, and the maintainer had them replaced.
-- **No maker's name** in a parameter, a patch, the editor or a document: "an old saloon upright".
+- **Read the licence before measuring**, and take only recordings whose licence allows commercial use.
+  Drumlin's first sounds and a finished electric piano were dropped for their sources' terms.
+- **Credit the source.** Title, author and licence go into the instrument's spec,
+  [THIRD_PARTY.md](../../THIRD_PARTY.md#recordings-the-instruments-were-fitted-to) and
+  `plugins/stock/NOTICES.txt`, which ships beside every stock plug-in.
+- **No maker's name** in a parameter, a patch or the editor, and in a document only in a source's
+  title: "an old saloon upright".
 - **A person decides.** Measurements catch most faults and miss some that matter. Nothing ships
   before somebody has compared it with the recording by ear.
 

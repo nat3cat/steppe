@@ -7,9 +7,11 @@ grand.
 
 A note is a bank of decaying partials at a stiff string's frequencies. The lowest six sound once
 for each of the key's strings, a few cents apart, and beat as a neglected upright does. Around them
-are the hammer's knock, the harp's sympathy and the room. The curves were fitted to a recorded
-antique upright: 78 keys, one velocity, a coincident pair of microphones. Only equations and
-compact tables are in the script ([fitting](fitting.md)). *Hammer* at 50 %, and 100 % of
+are the hammer's knock, the harp's sympathy and the room. The curves were fitted to Old Piano FB,
+an antique upright recorded by Piotr Barcz and published by FreePats (CC0, [credited in
+THIRD_PARTY.md](../../THIRD_PARTY.md#recordings-the-instruments-were-fitted-to)): 78 keys, one
+velocity, a coincident pair of microphones. Only equations and compact tables are in the script
+([fitting](fitting.md)). *Hammer* at 50 %, and 100 % of
 *Honky-Tonk* and *Age*, are the measured piano.
 
 ## A voice
