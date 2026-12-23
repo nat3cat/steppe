@@ -286,7 +286,10 @@ void keyboard(const Pointer& p) {
         } else if (p.key("Enter"))
             finishEntry();
         else
-            entry.type(p);
+            entry.type(p,
+                       entry.field == kGain || entry.field == kOutput || entry.field == kRange ||
+                           entry.field == kThreshold,
+                       entry.field == kFrequency);
         return;
     }
     if (p.key("h") || p.key("/")) help = !help;
@@ -342,6 +345,6 @@ void keyboard(const Pointer& p) {
             adjust(kGain, dir * (p.shift() ? 0.1 : 0.5));
     } else if (p.digit() >= 0) {
         entry.start(kFrequency);
-        entry.type(p);
+        entry.type(p, false, true);
     }
 }

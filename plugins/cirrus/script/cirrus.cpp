@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Supple Audio
 #include <supple/script.h>
 
+#include "../../common/script/entry.h"
+#include "../../common/script/lettering.h"
 #include "../../common/script/note_name.h"
 #include "../../common/script/spectrum.h"
 #include "filter.h"
