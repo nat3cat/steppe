@@ -83,17 +83,19 @@ factory hits (`plugins/legacy/pollard/samples/*.flac`, `plugins/legacy/pollard/s
 
 ### Recordings the instruments were fitted to
 
-Four stock instruments are equations and numbers fitted to measurements of these
-recordings ([how](docs/specs/fitting.md)). No audio of them is in this
-repository, in a plug-in or in a package. Thanks to the people who made them and
-gave them away.
+The instruments below [synthesize their sound](docs/specs/fitting.md). We used
+these recordings for measurements and listening tests. No audio from them is
+in this repository, in a plug-in or in a package. Drumlin, Larch, Rowan and
+Spruce remain available to [saved sessions](docs/specs/session-readers.md).
 
 | Instrument | Recordings | By | Licence |
 |---|---|---|---|
-| Drumlin | [Salamander Drumkit](https://archive.org/details/SalamanderDrumkit), version 1, the overhead microphones | Alexander Holm | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/); by its readme, share-alike applies only to changed samples and new sample libraries |
-| Larch | [Old Piano FB](https://freepats.zenvoid.org/Piano/honky-tonk-piano.html), 2020-04-01 | Piotr Barcz, published by FreePats | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
-| Rowan | [RickenbackerBass](https://www.airwindows.com/rickenbackerbass/) | Chris Johnson, Airwindows | MIT and [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
-| Spruce | [Salamander Grand Piano V3](https://archive.org/details/SalamanderGrandPianoV3) | Alexander Holm | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
+| Cairn, Drumlin | [Salamander Drumkit](https://archive.org/details/SalamanderDrumkit), version 1 | Alexander Holm | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/); by its readme, share-alike applies only to changed samples and new sample libraries |
+| Alder, Larch | [Old Piano FB](https://freepats.zenvoid.org/Piano/honky-tonk-piano.html), 2020-04-01 | Piotr Barcz, published by FreePats | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| Strata, Rowan | [RickenbackerBass](https://www.airwindows.com/rickenbackerbass/) | Chris Johnson, Airwindows | MIT and [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
+| Alder, Spruce | [Salamander Grand Piano V3](https://archive.org/details/SalamanderGrandPianoV3) | Alexander Holm | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
+| Firefly | [Greg Sullivan’s E-Pianos](http://www.sullivang.net/), Yamaha CP80 v1.3, Hohner Pianet T (type 2) v1.3, Wurlitzer EP200 v1.1 | Greg Sullivan, SFZ mapping by kinwie | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
+| Alder, Aurora, Canopy, Dew, Flint, Grove, Zephyr | [VS Chamber Orchestra 2 Community Edition](http://vis.versilstudios.net/vsco-community.html), v1.1.0 | Sam Gossner (Versilian Studios) and Simon Dalzell (Ivy Audio), sample cutting by Elan Hickler (Soundemote) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 
 The notices beside every stock plug-in say the same (`plugins/stock/NOTICES.txt`).
 

@@ -1,11 +1,11 @@
 ==============================================================================
 RECORDINGS THE STOCK INSTRUMENTS WERE FITTED TO
 ==============================================================================
-Drumlin, Larch, Rowan and Spruce play no samples. They are equations and numbers
-fitted to measurements of the recordings below, and no audio of them is in any
-plugin. Thanks to the people who made them and gave them away.
+The instruments below synthesize their sound. We measured the recordings to
+design and check the models. None of the recordings are in the plugins.
+Drumlin, Larch, Rowan and Spruce still play in saved sessions.
 
-Drumlin
+Cairn and Drumlin
   Salamander Drumkit, version 1, by Alexander Holm
   https://archive.org/details/SalamanderDrumkit
   Creative Commons Attribution-ShareAlike 3.0
@@ -13,19 +13,35 @@ Drumlin
   By its readme, share-alike applies only to changed samples and new sample
   libraries.
 
-Larch
+Alder and Larch
   Old Piano FB, recorded by Piotr Barcz, published by FreePats
   https://freepats.zenvoid.org/Piano/honky-tonk-piano.html
   CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/
 
-Rowan
+Strata and Rowan
   RickenbackerBass, by Chris Johnson, Airwindows
   https://www.airwindows.com/rickenbackerbass/
   MIT and Creative Commons Attribution 3.0
   https://creativecommons.org/licenses/by/3.0/
 
-Spruce
+Alder and Spruce
   Salamander Grand Piano V3, by Alexander Holm
   https://archive.org/details/SalamanderGrandPianoV3
   Creative Commons Attribution 3.0
   https://creativecommons.org/licenses/by/3.0/
+
+Firefly
+  Greg Sullivan's E-Pianos, by Greg Sullivan. SFZ mapping by kinwie.
+  Yamaha CP80 Electric Grand Piano v1.3
+  Hohner Pianet T (type 2) v1.3
+  Wurlitzer EP200 Electric Piano v1.1
+  http://www.sullivang.net/
+  Creative Commons Attribution 3.0 Unported
+  https://creativecommons.org/licenses/by/3.0/
+
+Alder, Aurora, Canopy, Dew, Flint, Grove and Zephyr
+  VS Chamber Orchestra 2 Community Edition v1.1.0
+  Recorded by Sam Gossner (Versilian Studios) and Simon Dalzell (Ivy Audio).
+  Sample cutting by Elan Hickler (Soundemote).
+  http://vis.versilstudios.net/vsco-community.html
+  CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/
