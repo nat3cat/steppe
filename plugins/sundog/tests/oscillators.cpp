@@ -9,6 +9,8 @@
 #include "supple/script_native.h"
 
 namespace supple::script::sundog_test {
+#include "../../common/script/voice_filter.h"
+
 #include "../script/contour.h"
 #include "../script/sun.h"
 

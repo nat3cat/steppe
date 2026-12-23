@@ -9,6 +9,8 @@
 #include "../../common/script/keyboard.h"
 #include "../../common/script/lettering.h"
 
+#include "../../common/script/voice_filter.h"
+
 #include "sun.h"
 
 #include "contour.h"

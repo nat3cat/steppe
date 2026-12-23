@@ -4,7 +4,7 @@
 // A source at the centre and a pair at each harmonic. The centre can
 // have hundreds of partials on a bass key, so it reads octave tables.
 // The two side sources build their spectra one line at a time.
-constexpr int kRays = 24, kVoices = 16, kStep = 32;
+constexpr int kRays = 24, kVoices = 16;
 constexpr int kPeriod = 8192, kRow = kPeriod + 5, kLevels = 11;
 
 double ease(double x) {
@@ -53,18 +53,6 @@ struct Sun {
     }
     double mix(int row, double amount, double phase) const {
         return lerp(at(row - kRow, phase), at(row, phase), amount);
-    }
-};
-
-struct Ramp {
-    double at = 0.0, inc = 0.0;
-    void aim(double value, bool now) {
-        if (now) at = value;
-        inc = (value - at) / kStep;
-    }
-    double next() {
-        at += inc;
-        return at;
     }
 };
 
