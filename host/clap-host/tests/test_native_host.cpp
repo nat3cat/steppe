@@ -5,6 +5,7 @@
 #include <array>
 #include <filesystem>
 #include <vector>
+#include "../src/scan.h"
 #include "supple/host/app_paths.h"
 #include "supple/host/bridge.h"
 #include "supple/host/scan.h"
@@ -47,6 +48,19 @@ TEST_CASE("the agent skill and the interface fonts ship beside the binary") {
           "afterimage/afterimage.lua", "threadwood/threadwood.lua", "ripple-loom/wheel.cpp",
           "ripple-loom/reed.lua", "ripple-loom/answer.lua"})
         CHECK(fs::is_regular_file(*skill / "examples" / name));
+}
+
+TEST_CASE("an upgrade skips a stale bundled binary but keeps explicit third-party paths") {
+    const fs::path stock("clap"), readers("sessions"), external("elsewhere");
+    const fs::path file("Instrument.clap");
+    const std::vector<fs::path> publicOnly{external / file, stock / file, stock / "Current.clap"};
+    auto modules = publicOnly;
+    omitRetiredCopies(modules, stock, readers);
+    CHECK(modules == publicOnly);
+    modules.push_back(readers / file);
+    omitRetiredCopies(modules, stock, readers);
+    const std::vector<fs::path> both{external / file, stock / "Current.clap", readers / file};
+    CHECK(modules == both);
 }
 
 TEST_CASE("a missing bridge is named when a background scan needs it") {

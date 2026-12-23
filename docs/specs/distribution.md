@@ -27,7 +27,9 @@ build tree. Fonts are in `fonts/` beside the skill.
 The session readers live beside the Script Player folder, in `sessions`
 (`Sessions` on macOS). `host::appendAppPluginPaths()` keeps explicit paths
 first, then adds the stock folder, session readers, Script Player and the
-standard paths. The app resolves old IDs without advertising the readers in
+standard paths. The engine and sandbox use that order. The GUI uses that
+list by default and replaces it altogether when given explicit plug-in paths.
+The app resolves old IDs without advertising the readers in
 the browser. Script Player is scanned under supervision like a third-party
 plug-in. Copies for other hosts exclude both private folders.
 

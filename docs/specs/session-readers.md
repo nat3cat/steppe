@@ -9,8 +9,12 @@ hosts. [Packages](distribution.md) describes their private location.
 
 An application scan keeps the readers in the internal catalogue for exact
 ID lookup. The host derives this status from the module's resolved location,
-including when a bridge or the scan cache supplies the descriptors. Name
-lookup, suggestions and plug-in lists omit them. A shadowed copy of the same
+including when a bridge or the scan cache supplies the descriptors. When
+a build or an installation still contains an older copy of a reader in
+the public folder, a scan of both skips that copy before opening any
+modules. Copies outside the bundled folders keep their usual path priority.
+Name lookup, suggestions and plug-in lists omit the private readers.
+A shadowed copy of the same
 ID cannot lead a browser selection to a hidden reader. An explicit scan of
 the readers alone can still inspect them. The engine's
 `test_plugin_describe` checks lookup and both listing paths.
