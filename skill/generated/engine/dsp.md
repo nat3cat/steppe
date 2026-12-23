@@ -707,7 +707,7 @@ Result:
 
 Draw a plugin's editor to a PNG, after a test signal plays through it.
 
-Give plugin (an id) or script (a name in the library). A fresh instance, set by patch (a merge patch) when given, plays signal -- an effect: sine (the default, at frequency_hz), sweep, impulse, noise or silence, peaking at level_db, for seconds, or file (the default with audio_file), the file played whole as dsp.test plays it; an instrument: notes (the default), note or silence, for seconds -- while its editor watches, so meters and the script's draw() show the end of the signal before its tail. Then the editor is drawn without a window, scale times its design size, and saved as a PNG (path; width and height in pixels): read the file to see it. A script with neither editor() nor draw() shows the automatic editor. pointer, if given, acts on the editor first, in its design units (the picture's pixels at scale 1): move (a hover; a drag after a press), press, release, click, double_click, drag (from x, y to to_x, to_y), wheel (steps notches, up positive) or key (key name in place of x and y). Click the drawing or a control to focus it before sending keys. Each step can hold shift, ctrl or alt. Edits is a merge patch of what changed. problems says what went wrong in the editor's code (a loop stopped by its budget, an index out of range), with the line. Headless pictures use EGL on Linux, Metal on macOS and WGL on Windows; an unavailable renderer returns dsp.no_picture.
+Give plugin (an id) or script (a name in the library). A fresh instance, set by patch (a merge patch) when given, plays signal -- an effect: sine (the default, at frequency_hz), sweep, impulse, noise or silence, peaking at level_db, for seconds, or file (the default with audio_file), the file played whole as dsp.test plays it; an instrument: notes (the default), note or silence, for seconds -- while its editor watches, so meters and the script's draw() show the end of the signal before its tail. An optional sidechain_file feeds the key input from the same start, with silence after the file ends. Then the editor is drawn without a window, scale times its design size, and saved as a PNG (path; width and height in pixels): read the file to see it. A script with neither editor() nor draw() shows the automatic editor. pointer, if given, acts on the editor first, in its design units (the picture's pixels at scale 1): move (a hover; a drag after a press), press, release, click, double_click, drag (from x, y to to_x, to_y), wheel (steps notches, up positive) or key (key name in place of x and y). Click the drawing or a control to focus it before sending keys. Each step can hold shift, ctrl or alt. Edits is a merge patch of what changed. problems says what went wrong in the editor's code (a loop stopped by its budget, an index out of range), with the line. Headless pictures use EGL on Linux, Metal on macOS and WGL on Windows; an unavailable renderer returns dsp.no_picture.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -720,6 +720,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `patch` | value |  |  |  |  |
 | `signal` | string |  |  |  | One of: sine, sweep, impulse, noise, silence, notes, note, file. |
 | `audio_file` | string |  |  |  | the absolute path of a WAV, FLAC or MP3 (10 minutes at most) the file signal plays through an effect |
+| `sidechain_file` | string |  |  |  | absolute path to a WAV, FLAC or MP3 for the key input, up to 10 minutes |
 | `level_db` | number or string | dB | -60.0..0.0 | -12.0 | Quantity strings are range-checked by the server. |
 | `frequency_hz` | number or string | Hz | 10.0..20000.0 | 1000.0 | Quantity strings are range-checked by the server. |
 | `seconds` | number |  | 0.0..10.0 | 1.0 |  |
@@ -792,7 +793,8 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `dsp.id_taken`: another script in the library has the script's id Hint: give each script its own Info.id
 - `dsp.not_listed`: the script compiles but no plugin has its id Hint: put the script player on the plugin path
 - `dsp.signal`: a signal the plugin cannot play Hint: an effect plays audio signals, an instrument notes
-- `dsp.file`: the file signal without audio_file, or a file that is not absolute, is over 10 minutes or holds no audio Hint: give audio_file a WAV, FLAC or MP3, or another signal
+- `dsp.file`: the file signal without audio_file, or a file that is not absolute, is over 10 minutes or holds no audio Hint: choose a WAV, FLAC or MP3 for the indicated input
+- `dsp.sidechain`: a key file without a key input or a signal to play Hint: choose a plugin with a key input and play a signal of positive duration
 - `dsp.pointer`: a missing position, unknown key or too many steps Hint: give a key name or mouse coordinates and a drag's end, in at most 64 steps
 - `dsp.no_picture`: the plugin cannot draw its editor without a window Hint: scripts can, through the script player; other plugins need the editor-picture extension
 

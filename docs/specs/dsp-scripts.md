@@ -232,7 +232,10 @@ them hears when one has changed. Without the hook a plug-in does not offer CLAP'
 note names, except in Script Player, whose script may gain it.
 
 `dsp.preview` stops at the end of the signal, before a release or reverb
-tail clears the display. A picture (`dsp.preview`, `plugin.gui`) is drawn off
+tail clears the display. A `sidechain_file` starts at the same frame as
+the main signal. Use it to feed a reference microphone or a key while
+testing the drawing. The main signal sets the duration. A shorter key
+falls silent at its end. A picture (`dsp.preview`, `plugin.gui`) is drawn off
 screen by EGL, headless Metal
 or WGL on a hidden window, and is the same each time on the same machine. Without a
 graphics driver the answer is `dsp.no_picture`, with the reason.

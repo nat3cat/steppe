@@ -159,6 +159,52 @@ struct Last : Effect {
     CHECK(json::writeCompact(result["edits"]) == R"({"params":{"heard":true}})");
 }
 
+TEST_CASE("a picture can compare a signal with a file at the key input") {
+    Harness h;
+    h.write("pair", R"(#include <supple/script.h>
+struct Pair : Effect {
+    static constexpr Info info = {.name="Pair",.id="com.example.pair",.sidechain=true};
+    Param heard = toggle("Heard", false);
+    Shared<bool> present;
+    bool found = false;
+    void process(Block& io) {
+        if(!io.sidechainConnected)return;
+        for(int i=0;i<io.frames;++i)
+            if(io.sidechain(1)[i]>.1 && io[1][i]==0.0)found=true;
+        present.set(found && io.sidechain(1)[io.frames-1]==0.0);
+    }
+    void editor(Editor& e) {}
+    void draw(Canvas& g) {}
+    void pointer(const Pointer& p) {
+        if(p.action()==PointerAction::Press && present.get()) heard.edit(1);
+    }
+};
+)");
+    audio::AudioData key;
+    key.sampleRate = 44100;
+    key.channels.assign(1, std::vector<float>(4410, 0.25f));
+    const fs::path file = h.root.path / "key.wav";
+    REQUIRE(audio::writeWav(file, key));
+    auto args = json::parse(R"({"script":"pair","signal":"silence","seconds":0.25,
+        "pointer":[{"action":"click","x":170,"y":20}]})")
+                    .value();
+    args["sidechain_file"] = file.string();
+    auto result = requireValue(h.bus->execute({"dsp.preview", args, kTest}));
+    INFO(json::writeCompact(result));
+    CHECK(result["problems"].size() == 0);
+    CHECK(json::writeCompact(result["edits"]) == R"({"params":{"heard":true}})");
+
+    args["sidechain_file"] = "relative.wav";
+    auto bad = requireError(h.bus->execute({"dsp.preview", args, kTest}));
+    CHECK(bad.code == "dsp.file");
+    CHECK(bad.path == "/args/sidechain_file");
+    h.write("plain", script("Plain", "com.example.plain", "void process(Block& io) {}"));
+    args["script"] = "plain";
+    bad = requireError(h.bus->execute({"dsp.preview", args, kTest}));
+    CHECK(bad.code == "dsp.sidechain");
+    CHECK(bad.path == "/args/sidechain_file");
+}
+
 TEST_CASE("a custom drawing takes keys only while focused and outside a drag") {
     Harness h;
     h.write("focus", R"(#include <supple/script.h>

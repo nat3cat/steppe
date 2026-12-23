@@ -37,7 +37,8 @@ audio::AudioData stimulus(Signal s, double rate, double seconds, double levelDb,
 // What a file signal plays: the file at the render's rate, stereo (a mono
 // file on both sides, of more channels the first two), its first 60 s.
 Result<audio::AudioData> fileSignal(const std::string& path, double rate,
-                                    std::vector<std::string>& log);
+                                    std::vector<std::string>& log,
+                                    const std::string& field = "audio_file");
 
 // An instrument's stimulus: its notes (key, on, at a fraction of `seconds`),
 // at velocity 0.8. notes: a note, then a chord, released 0.2 s before the

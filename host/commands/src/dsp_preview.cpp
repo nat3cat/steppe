@@ -41,7 +41,7 @@ struct PointerStep {
 inline constexpr std::size_t kMaxSteps = 64;
 
 struct PreviewArgs {
-    std::optional<std::string> plugin, script, audioFile;
+    std::optional<std::string> plugin, script, audioFile, sidechainFile;
     std::optional<json::Value> patch;
     std::optional<test::Signal> signal;
     double levelDb = -12.0;
@@ -136,7 +136,16 @@ Status checkSteps(const std::vector<PointerStep>& steps) {
 
 Status playThrough(host::Instance& instance, Signal signal, const PreviewArgs& a,
                    sandbox::RenderSettings settings, std::vector<std::string>& log) {
-    if (a.seconds <= 0.0 && signal != Signal::File) return {};
+    if (a.sidechainFile && !instance.sidechainChannels())
+        return Error("dsp.sidechain", "the plugin has no sidechain input", "/sidechain_file",
+                     "choose a plugin with a key input or omit sidechain_file");
+    if (a.seconds <= 0.0 && signal != Signal::File) {
+        if (a.sidechainFile)
+            return Error("dsp.sidechain", "the preview has no duration for the key input",
+                         "/seconds",
+                         "choose a positive duration or supply a file for the main signal");
+        return {};
+    }
     const double rate = settings.sampleRate;
     sandbox::RenderRequest request;
     audio::AudioData input;
@@ -152,6 +161,13 @@ Status playThrough(host::Instance& instance, Signal signal, const PreviewArgs& a
             input = stimulus(signal, rate, a.seconds, a.levelDb, a.frequencyHz);
         }
         request.input = &input;
+    }
+    audio::AudioData key;
+    if (a.sidechainFile) {
+        auto loaded = fileSignal(*a.sidechainFile, rate, log, "sidechain_file");
+        if (!loaded) return std::move(loaded).error();
+        key = std::move(*loaded);
+        request.sidechain = &key;
     }
     host::Instance* chain[] = {&instance};
     // Shared drawings follow every audio block. Advancing through the
@@ -263,7 +279,8 @@ void registerDspPreview(cmd::Registry& registry, Access app, cmd::Exposure expos
         "default with audio_file), the file played whole as dsp.test plays it; an instrument: "
         "notes (the default), note or silence, for seconds -- while its editor watches, so "
         "meters and the script's draw() show the end of the signal before its tail. "
-        "Then the editor is drawn without a window, scale "
+        "An optional sidechain_file feeds the key input from the same start, with silence "
+        "after the file ends. Then the editor is drawn without a window, scale "
         "times its design size, and saved as a PNG (path; width and height in pixels): read the "
         "file to see it. A script with neither editor() nor draw() shows the automatic editor. "
         "pointer, if given, acts on the editor first, in its design units (the picture's pixels "
@@ -311,27 +328,31 @@ void registerDspPreview(cmd::Registry& registry, Access app, cmd::Exposure expos
             .field("alt", &PointerStep::alt)
             .defaultValue(false)
             .build();
-    c.args = schema::object<PreviewArgs>("dsp_preview_args")
-                 .field("plugin", &PreviewArgs::plugin, schema::string().minLength(1))
-                 .field("script", &PreviewArgs::script, schema::string().minLength(1))
-                 .field("patch", &PreviewArgs::patch)
-                 .field("signal", &PreviewArgs::signal, signalSchema())
-                 .field("audio_file", &PreviewArgs::audioFile,
-                        schema::string().minLength(1).doc(
-                            "the absolute path of a WAV, FLAC or MP3 (10 minutes at most) the file "
-                            "signal plays through an effect"))
-                 .field("level_db", &PreviewArgs::levelDb,
-                        schema::number().range(-60, 0).unit(units::Unit::dB))
-                 .defaultValue(-12.0)
-                 .field("frequency_hz", &PreviewArgs::frequencyHz,
-                        schema::number().range(10, 20000).unit(units::Unit::Hz))
-                 .defaultValue(1000.0)
-                 .field("seconds", &PreviewArgs::seconds, schema::number().range(0, 10))
-                 .defaultValue(1.0)
-                 .field("scale", &PreviewArgs::scale, schema::number().range(0.5, 3))
-                 .defaultValue(1.0)
-                 .field("pointer", &PreviewArgs::pointer, schema::arrayOf(step))
-                 .build();
+    c.args =
+        schema::object<PreviewArgs>("dsp_preview_args")
+            .field("plugin", &PreviewArgs::plugin, schema::string().minLength(1))
+            .field("script", &PreviewArgs::script, schema::string().minLength(1))
+            .field("patch", &PreviewArgs::patch)
+            .field("signal", &PreviewArgs::signal, signalSchema())
+            .field("audio_file", &PreviewArgs::audioFile,
+                   schema::string().minLength(1).doc(
+                       "the absolute path of a WAV, FLAC or MP3 (10 minutes at most) the file "
+                       "signal plays through an effect"))
+            .field("sidechain_file", &PreviewArgs::sidechainFile,
+                   schema::string().minLength(1).doc(
+                       "absolute path to a WAV, FLAC or MP3 for the key input, up to 10 minutes"))
+            .field("level_db", &PreviewArgs::levelDb,
+                   schema::number().range(-60, 0).unit(units::Unit::dB))
+            .defaultValue(-12.0)
+            .field("frequency_hz", &PreviewArgs::frequencyHz,
+                   schema::number().range(10, 20000).unit(units::Unit::Hz))
+            .defaultValue(1000.0)
+            .field("seconds", &PreviewArgs::seconds, schema::number().range(0, 10))
+            .defaultValue(1.0)
+            .field("scale", &PreviewArgs::scale, schema::number().range(0.5, 3))
+            .defaultValue(1.0)
+            .field("pointer", &PreviewArgs::pointer, schema::arrayOf(step))
+            .build();
     c.result = schema::object<PreviewResult>("dsp_preview_result")
                    .field("plugin", &PreviewResult::plugin)
                    .field("path", &PreviewResult::path, schema::string().doc("the PNG"))
@@ -352,7 +373,9 @@ void registerDspPreview(cmd::Registry& registry, Access app, cmd::Exposure expos
                 {"dsp.file",
                  "the file signal without audio_file, or a file that is not absolute, is over 10 "
                  "minutes or holds no audio",
-                 "give audio_file a WAV, FLAC or MP3, or another signal"},
+                 "choose a WAV, FLAC or MP3 for the indicated input"},
+                {"dsp.sidechain", "a key file without a key input or a signal to play",
+                 "choose a plugin with a key input and play a signal of positive duration"},
                 {"dsp.pointer", "a missing position, unknown key or too many steps",
                  "give a key name or mouse coordinates and a drag's end, in at most 64 steps"},
                 {"dsp.no_picture", "the plugin cannot draw its editor without a window",

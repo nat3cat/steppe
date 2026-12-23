@@ -127,27 +127,27 @@ audio::AudioData stimulus(Signal s, double rate, double seconds, double levelDb,
 }
 
 Result<audio::AudioData> fileSignal(const std::string& path, double rate,
-                                    std::vector<std::string>& log) {
+                                    std::vector<std::string>& log, const std::string& field) {
+    const std::string arg = "/" + field;
     if (!fs::path(path).is_absolute())
-        return Error("dsp.file", "audio_file is not an absolute path", "/audio_file",
+        return Error("dsp.file", field + " is not an absolute path", arg,
                      "give the file's full path");
     auto info = audio::inspect(path);
-    if (!info) return std::move(info).error().at("/audio_file");
+    if (!info) return std::move(info).error().at(arg);
     if (info->sampleRate > 0 &&
         static_cast<double>(info->frames) / info->sampleRate > kFileReadSeconds)
         return Error("dsp.file",
-                     "audio_file is " +
-                         std::to_string(std::lround(info->frames / info->sampleRate)) +
+                     field + " is " + std::to_string(std::lround(info->frames / info->sampleRate)) +
                          " s long; at most its first 60 s would play",
-                     "/audio_file", "give a file of 10 minutes or less: a section of it");
+                     arg, "give a file of 10 minutes or less: a section of it");
     auto audio = audio::readAudio(path);
-    if (!audio) return std::move(audio).error().at("/audio_file");
+    if (!audio) return std::move(audio).error().at(arg);
     if (audio->channels.empty() || audio->frames() == 0)
-        return Error("dsp.file", "audio_file holds no audio", "/audio_file",
+        return Error("dsp.file", field + " holds no audio", arg,
                      "give a WAV, FLAC or MP3 with at least one frame");
-    if (audio->truncated) log.push_back("audio_file is truncated; playing what is there");
+    if (audio->truncated) log.push_back(field + " is truncated; playing what is there");
     if (audio->channels.size() > 2) {
-        log.push_back("audio_file has " + std::to_string(audio->channels.size()) +
+        log.push_back(field + " has " + std::to_string(audio->channels.size()) +
                       " channels; the first two played");
         audio->channels.resize(2);
     }
@@ -160,12 +160,12 @@ Result<audio::AudioData> fileSignal(const std::string& path, double rate,
         return true;
     };
     if (cut(audio->sampleRate))
-        log.push_back("audio_file is longer than 60 s; its first 60 s played");
+        log.push_back(field + " is longer than 60 s; its first 60 s played");
     if (audio->sampleRate != rate) {
-        log.push_back("audio_file is at " + std::to_string(std::lround(audio->sampleRate)) +
+        log.push_back(field + " is at " + std::to_string(std::lround(audio->sampleRate)) +
                       " Hz; resampled to " + std::to_string(std::lround(rate)) + " Hz");
         auto resampled = audio::resample(*audio, rate);
-        if (!resampled) return std::move(resampled).error().at("/audio_file");
+        if (!resampled) return std::move(resampled).error().at(arg);
         audio = std::move(resampled);
         cut(rate);  // the resampler's rounding
     }
