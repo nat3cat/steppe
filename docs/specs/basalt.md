@@ -43,7 +43,7 @@ readout uses 512 samples taken at 12 kHz.
 
 ## Head
 
-The [valve law](../../plugins/basalt/script/amplifier.h) has unit slope
+The [valve law](../../plugins/common/script/valve.h) has unit slope
 at rest. For the rail *r* of the current half cycle, let
 `u = x / (1.5 r)`. Voltage tends towards the rail as
 

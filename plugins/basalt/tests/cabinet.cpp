@@ -13,6 +13,7 @@
 
 namespace supple::script::basalt_test {
 #include "../../common/script/gain_cache.h"
+#include "../../common/script/valve.h"
 #include "../script/amplifier.h"
 
 #include "../script/motor.h"

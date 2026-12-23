@@ -8,6 +8,7 @@
 #include "../../common/script/gain_cache.h"
 #include "../../common/script/lettering.h"
 #include "../../common/script/lookahead.h"
+#include "../../common/script/valve.h"
 
 #include "amplifier.h"
 
