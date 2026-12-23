@@ -135,9 +135,21 @@ from zero to count minus one. An invalid index gives −1 and 0 respectively.
 on a tie, or −1 if there are none. Strength runs from 0 to 1. Try 0.3 as
 a starting threshold and use a lower one to catch quiet strokes.
 
-Files are members of the plugin struct only, one per member (no arrays),
-and never assigned: read them, or keep what you need in members of your
-own.
+Declare files as individual members of the plugin struct. A method can
+select one for a voice, an editor or a drawing. Return the member itself
+and use the selection as a reference.
+
+```cpp
+AudioFile soft = audioFile("Soft");
+AudioFile hard = audioFile("Hard");
+const AudioFile& hit(double velocity) const {
+    if (velocity < .65) return soft;
+    return hard;
+}
+```
+
+Each call to `hit(velocity).read(0, frame)` sees the current binding of
+the selected file. A file cannot be assigned or copied.
 
 Compare the integer `revision()` with the last value you saw to notice a
 replacement or a clear, including two sounds of equal length. The counter

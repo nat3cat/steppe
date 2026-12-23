@@ -43,8 +43,11 @@ from each hook. `prepare()` may size things and take its time; `update()`,
 editor. Calling one from the wrong place is an error in the script, so the audio
 thread needs no check for it.
 
-**References.** A method of the plug-in struct may return `const Param&`, and
-nothing else may return a reference. It names a parameter member, a `const Param&`
+**References.** A non-static method of the plug-in struct may return
+`const Param&` or `const AudioFile&`. A file selector returns one of the
+plug-in's own audio file members by name. It follows the current binding
+on the calling instance, even after a file replacement. A parameter
+selector names a parameter member, a `const Param&`
 argument, or what another such method returned, so a script can choose between
 parameters without copying one. The parameter keeps its identity: a gesture or
 `.changed()` reaches the real one.

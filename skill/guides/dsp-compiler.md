@@ -35,7 +35,9 @@
   for example `const auto& p = pick(i);`, `pick(i).value()` or
   `pick(i).edit(v)` in `pointer()`. A selector may return a parameter member
   by name, a `const Param&` argument, or another selector's result on the same
-  instance. Local aliases and other reference results are rejected
+  instance. A method of a plug-in can also select a file by returning
+  `const AudioFile&`. Return the name of an audio file member directly.
+  Local aliases and other reference results are rejected
   (`script.function.result_reference`).
 - A function with a result returns on every path that can reach its end
   (`script.return.missing_path`). A `break` that leaves a `switch` is such a

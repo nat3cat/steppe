@@ -25,14 +25,14 @@ void Sema::signature(FunctionDecl* f) {
                         "(Canvas& g, double x, double y) that calls g.fillText()"
                   : "fill a struct passed by reference instead: void " + f->name + "(" + r->name +
                         "& out)");
-    // A parameter lives as long as the plugin. A selector can share it with
+    // File and parameter members live as long as the plugin. Share one with
     // the caller without copying it or exposing a reference into a stack frame.
-    if (f->result->isRef &&
-        !(f->owner && !f->isStatic && f->owner->base != PluginKind::None && f->result->isConst &&
-          r && r->kind == TypeKind::Object && r->builtin == b_.param()))
+    if (f->result->isRef && !(f->owner && !f->isStatic && f->owner->base != PluginKind::None &&
+                              f->result->isConst && r && r->kind == TypeKind::Object &&
+                              (r->builtin == b_.param() || r->builtin == b_.audioFile())))
         error(f->result->loc, "script.function.result_reference",
-              "only a plugin method selecting a const Param& may return a reference",
-              "select a parameter with a const Param& result, or return an index");
+              "only a plugin method selecting a parameter or an audio file may return a reference",
+              "return const Param&, const AudioFile& or an index");
     if (f->isConstexpr)
         error(f->loc, "script.unsupported.constexpr_function",
               "constexpr functions are not in the subset",
@@ -523,6 +523,17 @@ void Sema::checkReturn(ReturnStmt* r) {
     }
     if (rt.isRef) {
         r->value = check(r->value);
+        if (rt.type->kind == TypeKind::Object && rt.type->builtin == b_.audioFile()) {
+            // Select the stable binding, never an alias to file contents.
+            const auto* n =
+                r->value->kind == ExprKind::Name ? static_cast<NameExpr*>(r->value) : nullptr;
+            if (!n || n->ref != RefKind::Field || n->field->owner != fn_->owner ||
+                n->field->isStatic || n->type() != rt.type)
+                error(r->loc, "script.function.result_reference",
+                      "a file selector must return this plugin's own AudioFile member",
+                      "return a named member directly, for example return kick;");
+            return;
+        }
         // Param objects live in the plugin. A const Param& argument
         // binds only to an existing parameter, never a temporary.
         bool parameter = false;

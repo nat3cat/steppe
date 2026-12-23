@@ -36,6 +36,7 @@
 #include "compile_checks.h"
 #include "dsp/Math.h"
 #include "runner.h"
+#include "supple/script_files.h"
 
 using namespace supple;
 using scripttest::Audio;
@@ -749,6 +750,60 @@ TEST_CASE("a gain script compiles and applies its gain") {
     }
 }
 
+TEST_CASE("a file selector follows the binding on this instance") {
+    auto source = [](const std::string& selector) {
+        return R"(#include <supple/script.h>
+struct T : Effect {
+    static constexpr Info info = {.name = "T", .id = "com.example.t"};
+    AudioFile a = audioFile("A");
+    AudioFile b = audioFile("B").forSampler();
+    )" + selector +
+               R"(
+    void editor(Editor& e) { e.file(pick(1), 0, 0, 100, 40); }
+    void draw(Canvas& g) { g.fillRect(0, 0, pick(0).frames(), 2); }
+    void process(Block& io) {
+        for (int i = 0; i < io.frames; ++i) {
+            const auto& sound = pick(i);
+            io[0][i] = sound.sample(0, 0);
+            io[1][i] = pick(i).frames();
+        }
+    }
+};
+)";
+    };
+    for (bool interpret : {false, true}) {
+        CAPTURE(interpret);
+        const auto code = compileOk(
+            source("const AudioFile& pick(int i) const { if (i == 0) return a; return b; }"),
+            {.interpret = interpret});
+        script::detail::MeasuredAudio x, y;
+        x.audio.channel = {{.25f, .75f}};
+        y.audio.channel = {{-.5f}};
+        JitRunner run(code.program);
+        auto member = [&](size_t i) {
+            return static_cast<unsigned char*>(run.self()) + code.program->files()[i].offset;
+        };
+        script::detail::FileBinding::bindAudio(member(0), &x);
+        script::detail::FileBinding::bindAudio(member(1), &y);
+        run.prepare();
+        Audio audio(2, 2);
+        run.process(audio);
+        CHECK(audio.data[0][0] == .25);
+        CHECK(audio.data[1][0] == 2.);
+        CHECK(audio.data[0][1] == -.5);
+        CHECK(audio.data[1][1] == 1.);
+        script::detail::FileBinding::bindAudio(member(1), &x);
+        run.process(audio);
+        CHECK(audio.data[0][1] == .25);
+        CHECK(audio.data[1][1] == 2.);
+    }
+    for (const char* invalid : {"AudioFile& pick(int i) { return a; }",
+                                "const AudioFile& pick(int i) { const auto& x = a; return x; }",
+                                "const AudioFile& pick(int i) { return i; }",
+                                "const AudioFile& pick(const AudioFile& f) { return f; }"})
+        CHECK(firstError(source(invalid)) == "script.function.result_reference");
+}
+
 TEST_CASE("a read-only selector returns a parameter belonging to this instance") {
     auto source = [](const std::string& selector) {
         return R"(#include <supple/script.h>
@@ -1360,6 +1415,10 @@ struct T : Instrument {
     CHECK(firstError(script("AudioFile s = audioFile(\"S\");\n"
                             "int key() { return s.frames(); }\n" +
                             named + "{ names.add(key(), \"Hit\"); }")) == "script.editor.file");
+    CHECK(firstError(script(R"(AudioFile s = audioFile("S");
+        const AudioFile& pick() const { return s; }
+        void noteNames(NoteNames& names) { names.add(pick().frames(), "Sample"); })")) ==
+          "script.editor.file");
     CHECK(firstError(script(named + "{ noteNames(names); }")) == "script.call.hook");
     CHECK(firstError("#include <supple/script.h>\nstruct T : Effect {\n"
                      "static constexpr Info info = {.name = \"T\", .id = \"com.example.t\"};\n" +
