@@ -24,8 +24,8 @@ struct Kestrel : Effect {
                                   .vendor = "Supple Audio",
                                   .version = "1.0.0",
                                   .description =
-                                      "Lookahead limiting with bass support, independent stereo "
-                                      "recovery and an optional intersample detector.",
+                                      "Lookahead limiter with bass support, independent stereo "
+                                      "recovery and an optional true peak detector.",
                                   .features = {"limiter", "stereo"}};
 
     Param drive =

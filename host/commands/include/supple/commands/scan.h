@@ -33,6 +33,7 @@ struct PluginEntry {
     bool instrument = false, semantic = false;
     std::vector<std::string> features;
     std::optional<bool> shadowed;
+    std::optional<std::string> description;
 };
 struct PluginList {
     std::vector<PluginEntry> plugins;

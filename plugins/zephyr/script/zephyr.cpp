@@ -25,8 +25,9 @@ struct Zephyr : Instrument {
         .vendor = "Supple Audio",
         .version = "1.0.0",
         .description =
-            "Orchestral woodwinds with a breathing jet or reed and a resonating air column.",
-        .features = {"synthesizer", "stereo"},
+            "Orchestral woodwinds with a breathing jet or reed. Play piccolo, flute, oboe, "
+            "clarinet or bassoon.",
+        .features = {"com.suppleaudio:woodwinds", "synthesizer", "stereo"},
         .voices = kVoices,
     };
 

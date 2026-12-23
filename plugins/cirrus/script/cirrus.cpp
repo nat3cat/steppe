@@ -20,8 +20,8 @@ struct Cirrus : Effect {
         .vendor = "Supple Audio",
         .version = "1.0.0",
         .description =
-            "Sixteen-band dynamic EQ with independent stereo placement, external keys "
-            "and a multi-resolution spectrum.",
+            "Sixteen-band dynamic EQ with independent stereo and mid-side filters, external "
+            "sidechain and a multi-resolution spectrum analyzer.",
         .features = {"equalizer", "stereo"},
         .sidechain = true};
 

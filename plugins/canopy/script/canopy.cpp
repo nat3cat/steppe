@@ -20,8 +20,9 @@ struct Canopy : Instrument {
         .vendor = "Supple Audio",
         .version = "1.0.0",
         .description =
-            "Bowed and plucked orchestral strings, from a single player to a full section.",
-        .features = {"synthesizer", "stereo"},
+            "Solo and section strings with bowed and pizzicato violin, viola, cello and double "
+            "bass.",
+        .features = {"com.suppleaudio:strings", "synthesizer", "stereo"},
         .channels = {2},
         .voices = 20,
     };

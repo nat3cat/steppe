@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <tuple>
 
 #include "supple/product.h"
 #include "supple/ui/list.h"
@@ -22,8 +23,24 @@ std::string lower(std::string_view s) {
     return out;
 }
 
-bool contains(std::string_view haystack, std::string_view needle) {
-    return lower(haystack).find(lower(needle)) != std::string::npos;
+bool contains(std::string_view haystack, std::string_view query) {
+    return lower(haystack).find(query) != std::string::npos;
+}
+
+std::string_view unqualified(std::string_view feature) {
+    const auto colon = feature.find(':');
+    return colon == std::string_view::npos ? feature : feature.substr(colon + 1);
+}
+
+// Search the start of a word in the longer, invisible text. Looking for
+// "eq" should not bring up every mention of frequency.
+bool mentions(std::string_view words, std::string_view query) {
+    auto at = words.find(query);
+    while (at != std::string_view::npos) {
+        if (!at || !std::isalnum(static_cast<unsigned char>(words[at - 1]))) return true;
+        at = words.find(query, at + 1);
+    }
+    return false;
 }
 
 constexpr std::string_view kFavouritesSchema = "supple.favourites/1.0";
@@ -37,7 +54,7 @@ std::string stockKind(const std::string& vendor, const std::vector<std::string>&
     if (lower(vendor) != lower(product::kVendor) || features.size() < 2) return {};
     if (features[1] == "equalizer") return "eq";
     if (features[1] == "synthesizer") return "synth";
-    std::string kind = features[1];
+    std::string kind(unqualified(features[1]));
     std::replace(kind.begin(), kind.end(), '-', ' ');
     return kind;
 }
@@ -465,6 +482,18 @@ void PluginBrowser::refresh() {
                 for (const json::Value& x : f->asArray())
                     if (x.isString()) features.push_back(x.asString());
             e.kind = stockKind(e.vendor, features);
+            e.words = lower(str("description"));
+            for (const std::string& feature : features) {
+                auto term = lower(unqualified(feature));
+                e.words += " " + term;
+                if (term.find('-') == std::string::npos) continue;
+                // Three spellings are common at the keyboard, for instance
+                // "de-esser", "de esser" and "deesser".
+                std::replace(term.begin(), term.end(), '-', ' ');
+                e.words += " " + term;
+                std::erase(term, ' ');
+                e.words += " " + term;
+            }
             all_.push_back(std::move(e));
         }
     sortAndFilter();
@@ -472,21 +501,22 @@ void PluginBrowser::refresh() {
 }
 
 void PluginBrowser::sortAndFilter() {
-    const std::string query = search_ ? search_->text() : std::string();
+    const std::string query = search_ ? lower(search_->text()) : std::string();
     rows_.clear();
     for (const Entry& e : all_) {
         if ((filter_ == Filter::Instruments && !e.instrument) ||
             (filter_ == Filter::Effects && e.instrument) ||
             (filter_ == Filter::Favourites && !favourites_.has(e.id)))
             continue;
-        if (!query.empty() && !contains(e.id, query) && !contains(e.name, query) &&
-            !contains(e.vendor, query) && !contains(e.kind, query))
-            continue;
-        rows_.push_back(Row{&e, favourites_.has(e.id)});
+        const bool indirect = !query.empty() && !contains(e.id, query) &&
+                              !contains(e.name, query) && !contains(e.vendor, query) &&
+                              !contains(e.kind, query);
+        if (indirect && !mentions(e.words, query)) continue;
+        rows_.push_back(Row{&e, favourites_.has(e.id), indirect});
     }
     auto rank = [&](const Row& r) {
         const bool stock = lower(r.entry->vendor) == lower(product::kVendor);
-        return std::pair{r.favourite ? 0 : 1, stock ? 0 : 1};
+        return std::tuple{r.indirect, !r.favourite, !stock};
     };
     std::stable_sort(rows_.begin(), rows_.end(), [&](const Row& a, const Row& b) {
         if (rank(a) != rank(b)) return rank(a) < rank(b);

@@ -38,6 +38,11 @@ launcher clip and on the timeline in an item.
   from the action to every selected track. Both browsers read the favourites file
   before they change it, so two open at once keep each other's changes. A file that
   cannot be read is kept as a copy, and the browser says so.
+- **Find a sound by name.** Both browsers search name, id, vendor and the stock
+  family shown in the row. A match at the start of a word in the plug-in's
+  description or features comes after these hits. For example, “oboe” finds
+  Zephyr and “deesser” finds Scree. Within either group the favourites come
+  first, then the stock plug-ins, then other plug-ins.
 - **When an effect holds another plug-in** (a replacement, an undo), what belonged to
   the old one ends: parameter drags, typed values, menus and preset prompts. The wet
   level is the effect's, so its drag goes on. Ranges and names are read again, even

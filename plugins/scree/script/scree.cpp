@@ -20,15 +20,16 @@ struct Point {
 };
 
 struct Scree : Effect {
-    static constexpr Info info = {.name = "Scree",
-                                  .id = "com.suppleaudio.scree",
-                                  .vendor = "Supple Audio",
-                                  .version = "1.0.0",
-                                  .description =
-                                      "Ease resonances and sibilance, make room for a track or "
-                                      "remove a noise print. Paint the frequencies to treat.",
-                                  .features = {"spectral", "stereo"},
-                                  .sidechain = true};
+    static constexpr Info info = {
+        .name = "Scree",
+        .id = "com.suppleaudio.scree",
+        .vendor = "Supple Audio",
+        .version = "1.0.0",
+        .description =
+            "Spectral de-esser and noise reduction. Tame resonances and sibilance, make room for a "
+            "track or subtract a noise print.",
+        .features = {"com.suppleaudio:spectral", "de-esser", "restoration", "stereo"},
+        .sidechain = true};
     Param mode = choice("Mode", {"Tame", "De-ess", "Make room", "Hush"}, 0)
                      .keys({"tame", "ess", "space", "hush"})
                      .in("Reduction")

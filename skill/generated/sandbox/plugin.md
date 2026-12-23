@@ -139,6 +139,10 @@ Kind: `query`. Exposure: `mcp-tool`.
           "vendor": {
             "type": "string"
           },
+          "description": {
+            "type": "string",
+            "description": "The plug-in's own description, when available"
+          },
           "instrument": {
             "type": "boolean"
           },

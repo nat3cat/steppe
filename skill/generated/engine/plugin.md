@@ -174,6 +174,10 @@ Kind: `query`. Exposure: `mcp-tool`.
           "vendor": {
             "type": "string"
           },
+          "description": {
+            "type": "string",
+            "description": "The plug-in's own description, when available"
+          },
           "format": {
             "type": "string",
             "description": "clap or vst3"
@@ -521,6 +525,10 @@ Kind: `action`. Exposure: `mcp-exec`.
           },
           "vendor": {
             "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "description": "The plug-in's own description, when available"
           },
           "format": {
             "type": "string",

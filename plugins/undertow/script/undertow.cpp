@@ -22,7 +22,7 @@ struct Undertow : Effect {
         .vendor = "Supple Audio",
         .version = "1.0.0",
         .description =
-            "Stereo and mid-side compression with a programmable recovery and a filtered key.",
+            "Stereo and mid-side compression with programmable recovery and a filtered sidechain.",
         .features = {"compressor", "stereo"},
         .sidechain = true};
 

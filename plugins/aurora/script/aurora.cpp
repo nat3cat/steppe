@@ -840,8 +840,10 @@ struct Aurora : Instrument {
         .id = "com.suppleaudio.aurora",
         .vendor = "Supple Audio",
         .version = "1.0.0",
-        .description = "Orchestral brass with vibrating lips, a resonant air column and a chamber.",
-        .features = {"brass", "stereo"},
+        .description =
+            "Orchestral brass with vibrating lips and a resonant air column. Play trumpet, French "
+            "horn, tenor trombone or tuba.",
+        .features = {"com.suppleaudio:brass", "synthesizer", "stereo"},
         .channels = {2, 1},
         .voices = kNotes,
     };

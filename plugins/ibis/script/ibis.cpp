@@ -34,8 +34,8 @@ struct Ibis : Effect {
         .vendor = "Supple Audio",
         .version = "1.0.0",
         .description =
-            "Gate, expander, ducker and transient shaper that can learn which sounds to follow.",
-        .features = {"gate", "stereo"},
+            "Gate, expander, ducking and transient shaper that can learn which sounds to follow.",
+        .features = {"gate", "expander", "transient-shaper", "stereo"},
         .sidechain = true};
     Param mode = choice("Mode", {"Gate", "Expand", "Duck", "Shape"}, 0)
                      .in("Action")

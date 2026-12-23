@@ -28,7 +28,7 @@ class Label;
 namespace supple::gui {
 
 // $XDG_CONFIG_HOME/<slug>/favourites.json — a supple.favourites/1.0 document
-// {"favourites": ["com.suppleaudio.yarrow", …]}. Order is the user's, not sorted.
+// {"favourites": ["com.suppleaudio.cirrus", …]}. Order is the user's, not sorted.
 struct Favourites {
     std::vector<std::string> ids;  // plugin ids
     static std::filesystem::path defaultFile(std::string_view slug);
@@ -77,7 +77,7 @@ class PluginBrowser {
     const std::function<void(const std::string&)>& onAdd() const { return onAdd_; }
     // The composed text of a row, including its favourite and kind, so tests can
     // read a row without pixels. `name` follows a stock plugin's with what it
-    // is ("Ghyll (reverb)"); `vendor` is "stock", the vendor, or "shadowed"
+    // is ("Cavern (reverb)"); `vendor` is "stock", the vendor, or "shadowed"
     // for a copy an earlier path entry wins over; `format` is "VST3" for one,
     // else empty (the side panel's rows show it, having no id column).
     struct RowText {
@@ -91,12 +91,13 @@ class PluginBrowser {
   private:
     struct Entry {
         std::string id, name, vendor, format, path;
-        std::string kind;  // a stock plugin's: "reverb", from its CLAP features; else empty
+        std::string words;  // lower case description and feature names
+        std::string kind;   // a stock plugin's: "reverb", from its CLAP features; else empty
         bool instrument = false, semantic = false, shadowed = false;
     };
     struct Row {
         const Entry* entry;
-        bool favourite;
+        bool favourite, indirect;
     };
     std::unique_ptr<ui::Node> buildPage();
     void addFilters(ui::Node& page);

@@ -71,7 +71,9 @@ PluginList pluginList(std::span<const host::PluginInfo> plugins, const host::Sca
                                p.instrument,
                                p.semantic,
                                p.features,
+                               {},
                                {}});
+        if (!p.description.empty()) out.plugins.back().description = p.description;
         if (host::shadowed(plugins, i)) out.plugins.back().shadowed = true;
     }
     return out;
@@ -82,7 +84,9 @@ schema::Schema<PluginList> listSchema(Listing view) {
     auto entry = schema::object<PluginEntry>(sandbox ? "plugin" : "plugin_entry");
     entry.field("id", &PluginEntry::id)
         .field("name", &PluginEntry::name)
-        .field("vendor", &PluginEntry::vendor);
+        .field("vendor", &PluginEntry::vendor)
+        .field("description", &PluginEntry::description,
+               schema::string().doc("The plug-in's own description, when available"));
     auto features = schema::arrayOf(schema::string());
     if (!sandbox) {
         entry.field("format", &PluginEntry::format, schema::string().doc("clap or vst3"));

@@ -124,8 +124,9 @@ struct Flint : Instrument {
         .vendor = "Supple Audio",
         .version = "1.0.0",
         .description =
-            "Orchestral percussion with struck bars, tubular bells, timpani and a concert section.",
-        .features = {"drum", "synthesizer", "stereo"},
+            "Concert percussion with marimba, xylophone, glockenspiel, tubular bells, timpani, "
+            "drums and cymbals.",
+        .features = {"com.suppleaudio:percussion", "synthesizer", "stereo"},
         .voices = kPolyphony};
 
     Param instrument =

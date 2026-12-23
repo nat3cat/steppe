@@ -1504,6 +1504,61 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
           "Playing the first 10:00 of long.mp3");
 }
 
+#if SUPPLE_GUI_TEST_STOCK_PLUGINS
+TEST_CASE("the plugin browsers find instruments inside a family and processors by task") {
+    Fixture f(false, Fixture::Bundle::Current);
+    if (!f.ok) return;
+    auto& catalog = f.fx->browser();
+    std::string added;
+    catalog.open([&](const std::string& id) { added = id; });
+    f.frame();
+    f.snapshot("stock-browser.png");
+    auto* search = dynamic_cast<ui::TextField*>(f.uiRoot().find("browser.search"));
+    REQUIRE(search);
+    auto first = [&](const char* word) {
+        search->setText("");
+        f.root->focus(search);
+        f.type(word);
+        REQUIRE(catalog.rowCount() > 0);
+        return catalog.rowText(0).name;
+    };
+    CHECK(first("OBoe") == "Zephyr (woodwinds)");
+    CHECK(first("tromb") == "Aurora (brass)");
+    CHECK(first("marimba") == "Flint (percussion)");
+    CHECK(first("electric piano") == "Firefly (electric piano)");
+    CHECK(first("piano") == "Alder (piano)");
+    CHECK(first("expander") == "Ibis (gate)");
+    CHECK(first("gain") == "Rill (utility)");
+    CHECK(first("de esser") == "Scree (spectral)");
+    CHECK(first("de-esser") == "Scree (spectral)");
+    CHECK(first("deesser") == "Scree (spectral)");
+    CHECK(first("analyzer") == "Meridian (analyzer)");  // ahead of a mention in the EQ
+    CHECK(first("eq") == "Cirrus (eq)");
+    f.key("Return");
+    CHECK(added == "com.suppleaudio.cirrus");
+    CHECK_FALSE(catalog.isOpen());
+
+    const model::Id bass = f.addTrack("Bass");
+    f.selection.selectTracks(ids({bass.str()}));
+    gui::SidePanel side(*f.root);
+    side.addTab("browser", "Browser", ui::Icon::Browser, f.fx->buildSideBrowser(f.selection, {}),
+                [&](bool on) {
+                    if (on) f.fx->sideBrowser().reload();
+                });
+    f.root->find("window")->add(side.build());
+    side.show("browser");
+    f.root->frame(false);
+    auto* field = f.root->find("side.browser.plugins.search");
+    REQUIRE(field);
+    f.root->focus(field);
+    f.type("pickup");
+    REQUIRE(f.fx->sideBrowser().rowCount() > 0);
+    CHECK(f.fx->sideBrowser().rowText(0).name == "Strata (bass guitar)");
+    f.key("Return");
+    CHECK(f.app->head().tracks.find(bass)->chain.size() == 1);
+}
+#endif
+
 TEST_CASE("the plugin browser finds a stock plugin by what it is") {
     Fixture f;
     if (!f.ok || !f.stockPlugins()) return;

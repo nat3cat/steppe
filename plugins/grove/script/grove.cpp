@@ -15,16 +15,17 @@
 #include "facade.h"
 
 struct Grove : Instrument {
-    static constexpr Info info = {.name = "Grove",
-                                  .id = "com.suppleaudio.grove",
-                                  .vendor = "Supple Audio",
-                                  .version = "1.0.0",
-                                  .description =
-                                      "A pipe organ with a divided windchest, seventeen drawstops, "
-                                      "a pedalboard and three temperaments.",
-                                  .features = {"organ", "stereo"},
-                                  .channels = {2, 1},
-                                  .voices = kNotes};
+    static constexpr Info info = {
+        .name = "Grove",
+        .id = "com.suppleaudio.grove",
+        .vendor = "Supple Audio",
+        .version = "1.0.0",
+        .description =
+            "A pipe organ with a divided windchest, seventeen drawstops, "
+            "a pedalboard and three temperaments.",
+        .features = {"com.suppleaudio:pipe-organ", "synthesizer", "stereo"},
+        .channels = {2, 1},
+        .voices = kNotes};
 
     Param route = choice("Division", {"Manual", "Split", "Channel 2", "Pedal"}, 0)
                       .keys({"manual", "split", "channel_2", "pedal"})

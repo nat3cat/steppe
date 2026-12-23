@@ -21,8 +21,9 @@ struct Firefly : Instrument {
         .vendor = "Supple Audio",
         .version = "1.0.0",
         .description =
-            "Three electro-acoustic keyboards with a transistor preamp and optical tremolo.",
-        .features = {"piano", "stereo"},
+            "Three vintage electric pianos with tremolo. Choose struck reed, plucked reed or "
+            "electric grand.",
+        .features = {"com.suppleaudio:electric-piano", "synthesizer", "stereo"},
         .channels = {2, 1},
         .voices = kPoly,
     };

@@ -42,8 +42,9 @@ struct FxFixture : OffscreenWindow, TestEngine {
     bool ok = false;
     std::optional<model::Id> editVoice;
 
+    enum class Bundle { Archived, Current };
     // `fixtures`: the host test plug-ins too (com.suppleaudio.test.*).
-    explicit FxFixture(bool fixtures = false) {
+    explicit FxFixture(bool fixtures = false, Bundle bundle = Bundle::Archived) {
         dir = std::filesystem::path(__FILE__)
                   .parent_path()
                   .parent_path()
@@ -59,8 +60,11 @@ struct FxFixture : OffscreenWindow, TestEngine {
         options.workdir = dir;
         options.chainDir = dir / "chains";
         options.presetDir = dir / "presets";
-        options.pluginPath = {std::filesystem::path(SUPPLE_SESSION_CLAP_DIR),
-                              std::filesystem::path(SUPPLE_CLAP_DIR) / "Script Player.clap"};
+        if (bundle == Bundle::Current)
+            options.pluginPath = {std::filesystem::path(SUPPLE_CLAP_DIR)};
+        else
+            options.pluginPath = {std::filesystem::path(SUPPLE_SESSION_CLAP_DIR),
+                                  std::filesystem::path(SUPPLE_CLAP_DIR) / "Script Player.clap"};
         if (fixtures) options.pluginPath.push_back(FIXTURE_CLAP_PATH);
         options.identity = host::HostIdentity{name(), "Supple Audio", "", "0"};
         startEngine(std::move(options), Attach::Yes,

@@ -12,15 +12,15 @@
 #include "survey.h"
 
 struct Rill : Effect {
-    static constexpr Info info = {
-        .name = "Rill",
-        .id = "com.suppleaudio.rill",
-        .vendor = "Supple Audio",
-        .version = "1.0.0",
-        .description =
-            "Place a stereo pair, check it in mono and line up microphones or a reference track.",
-        .features = {"utility", "stereo"},
-        .sidechain = true};
+    static constexpr Info info = {.name = "Rill",
+                                  .id = "com.suppleaudio.rill",
+                                  .vendor = "Supple Audio",
+                                  .version = "1.0.0",
+                                  .description =
+                                      "Stereo gain, pan, width, polarity, phase and mono checks. "
+                                      "Align microphones or a reference track.",
+                                  .features = {"utility", "stereo"},
+                                  .sidechain = true};
 
     Param trimA = decibels("Trim A", -24, 24, 0)
                       .in("Inputs")

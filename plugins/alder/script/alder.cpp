@@ -60,7 +60,7 @@ struct Alder : Instrument {
                                   .description =
                                       "Acoustic piano with a grand and two upright actions, three "
                                       "pedals and a movable microphone pair.",
-                                  .features = {"piano", "stereo"},
+                                  .features = {"com.suppleaudio:piano", "synthesizer", "stereo"},
                                   .voices = 64,
                                   .tail = -1};
 

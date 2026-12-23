@@ -434,8 +434,11 @@ if(SUPPLE_BUILD_TESTS)
   # Building the test target alone must stage its runtime prerequisites.
   add_dependencies(gui-app.tests clap-host-fixtures skill-tree ${PRODUCT_SLUG}-mcp)
   if(SUPPLE_BUILD_PLUGINS)
-    # The effects that tests name or open an editor of, and one instrument for
-    # the browser's Instruments filter.
+    # Public instruments and effects for browser and editor tests, and the
+    # archived readers used to exercise saved chains and their editors.
+    add_dependencies(gui-app.tests plugin-zephyr plugin-alder plugin-firefly plugin-strata
+                     plugin-scree plugin-cirrus plugin-ibis plugin-aurora plugin-rill plugin-flint
+                     plugin-meridian)
     add_dependencies(gui-app.tests plugin-player plugin-bracken plugin-hickory plugin-yarrow plugin-ghyll plugin-sundew
                      plugin-gorse plugin-treeline plugin-sorrel plugin-teasel plugin-larch)
     target_compile_definitions(gui-app.tests PRIVATE SUPPLE_GUI_TEST_STOCK_PLUGINS=1)

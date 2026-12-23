@@ -23,8 +23,8 @@ struct Meridian : Effect {
                                   .vendor = "Supple Audio",
                                   .version = "1.0.0",
                                   .description =
-                                      "Compare loudness, stereo image and tonal balance with a "
-                                      "reference, without changing the sound.",
+                                      "Loudness meter with LUFS, true peak, stereo image and tonal "
+                                      "balance. Compare with a reference.",
                                   .features = {"analyzer", "stereo"},
                                   .sidechain = true};
     Param aim = continuous("Target", -40, -5, -14)

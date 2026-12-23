@@ -1005,9 +1005,9 @@ struct Strata : Instrument {
         .vendor = "Supple Audio",
         .version = "1.0.0",
         .description =
-            "Four wound strings, two magnetic pickups and a split bass rig. Overlap "
+            "Electric bass guitar with four wound strings, two pickups and a split amp. Overlap "
             "notes to hammer on, pull off or slide.",
-        .features = {"bass", "stereo"},
+        .features = {"com.suppleaudio:bass-guitar", "synthesizer", "stereo"},
         .channels = {2, 1},
         .voices = 4};
 

@@ -17,7 +17,7 @@ struct Dew : Instrument {
                                   .description =
                                       "A concert harp with two vibrating directions per string, a "
                                       "resonant bridge and seven working pedals.",
-                                  .features = {"synthesizer", "stereo"},
+                                  .features = {"com.suppleaudio:harp", "synthesizer", "stereo"},
                                   .voices = kVoices};
 
     Param position =
