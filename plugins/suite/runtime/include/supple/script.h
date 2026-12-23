@@ -242,6 +242,7 @@ class Param;
 
 // A parameter's description, made by the factories below and refined by
 // chained modifiers: decibels("Gain", -24, 24, 0).smoothed(20).help("...").
+// Its lists have no "= {}": Microsoft's compiler refuses one on a member.
 struct ParamSpec {
     enum class Kind { Continuous, Integer, Choice, Toggle };
     Kind kind = Kind::Continuous;
@@ -250,7 +251,7 @@ struct ParamSpec {
     Unit unit = Unit::None;
     Curve curve = Curve::Linear;
     double curveK = 1.0;
-    std::initializer_list<const char*> choices = {};
+    std::initializer_list<const char*> choices;
     const char* group = "";
     const char* description = "";
     const char* key = "";      // the patch key; the member's name when empty
@@ -259,16 +260,16 @@ struct ParamSpec {
     bool automatable = true, modulatable = false, offAtMinimum = false, output = false;
     bool polyModulatable = false;  // an instrument's, modulated per voice: forVoice(v)
     bool bypass = false, hidden = false;
-    bool restart = false;  // a change restarts the plugin: prepare() runs again
-    std::initializer_list<const char*> roles = {};       // "level", "time", "brightness" ...
-    std::initializer_list<const char*> choiceKeys = {};  // a choice's patch keys (.keys())
-    std::initializer_list<double> elementDefaults = {};  // .defaults()
+    bool restart = false;                      // a change restarts the plugin: prepare() runs again
+    std::initializer_list<const char*> roles;  // "level", "time", "brightness" ...
+    std::initializer_list<const char*> choiceKeys;  // a choice's patch keys (.keys())
+    std::initializer_list<double> elementDefaults;  // .defaults()
     // When it applies (.activeWhen(), .activeUnless(), .activeAbove(),
     // .activeBelow()), each condition on a parameter declared above.
     struct Condition {
         enum class Kind { When, Unless, Above, Below };
         const Param* param = nullptr;
-        std::initializer_list<const char*> options = {};  // a choice's labels or keys
+        std::initializer_list<const char*> options;  // a choice's labels or keys
         Kind kind = Kind::When;
         double bound = 0.0;  // Above's or Below's, in the parameter's physical unit
     };
@@ -392,7 +393,7 @@ struct ParamSpec {
     // adds a condition and all must hold, with the parameter each names
     // applying itself. Hosts and agents see which parameters apply, and the
     // editor dims the rest; the script still reads every value.
-    ParamSpec activeWhen(const Param& on) const { return condition({&on}); }
+    ParamSpec activeWhen(const Param& on) const { return condition({&on, {}}); }
     ParamSpec activeWhen(const Param& mode, std::initializer_list<const char*> options) const {
         return condition({&mode, options});
     }
