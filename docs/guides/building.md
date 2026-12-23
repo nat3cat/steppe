@@ -120,6 +120,7 @@ Audio uses WASAPI by default, with ASIO available in **Edit > Audio device…**.
 | `build/<preset>/host/engine/steppe-engine` | the engine without a window: renders, scripts, an MCP server |
 | `build/<preset>/mcp/steppe-mcp` | connects an agent to the running app |
 | `build/<preset>/plugins/clap/` | the stock plug-ins and Script Player |
+| `build/<preset>/plugins/sessions/` | [session readers](../specs/session-readers.md) |
 
 On Windows the programs end in `.exe`. [The manual](manual.md#agents-mcp) explains
 how to connect an agent to this copy.

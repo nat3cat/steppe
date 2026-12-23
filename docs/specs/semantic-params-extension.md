@@ -30,9 +30,9 @@ host.
 ```json
 {
   "schema": "supple.semantic-schema/1.0",
-  "plugin": { "id": "com.suppleaudio.yarrow", "name": "Yarrow", "version": "1.0.0" },
-  "patch_type": "supple.yarrow-patch/1.0",
-  "params": { "band1.freq": { "id": 12, "name": "Frequency", "type": "float", "unit": "Hz", "…": "…" } },
+  "plugin": { "id": "com.suppleaudio.cirrus", "name": "Cirrus", "version": "1.0.0" },
+  "patch_type": "supple.cirrus-patch/1.0",
+  "params": { "band1.freq": { "id": 1403250803, "name": "Band 1 Frequency", "type": "float", "unit": "Hz", "…": "…" } },
   "patch": { "…": "JSON Schema of the patch" },
   "docs": "What the plug-in is and how its patch is organised."
 }
@@ -46,7 +46,7 @@ parameter and its values (`in`), or limits it must lie strictly between (`above`
 right now. An inactive parameter keeps its value and accepts writes; it just does nothing.
 
 ```json
-"active_when": [{"param": "band1.enabled", "in": [true]}, {"param": "voices", "above": 1}]
+"active_when": [{"param": "band1.enabled", "in": [true]}]
 ```
 
 **Modulation** adds `sources` (`name`, `per_voice`, `range`, `description`), and `route` on each parameter they can move, with
@@ -59,10 +59,13 @@ the plug-in's state in every host.
 
 ```json
 {
-  "schema": "supple.yarrow-patch/1.0",
+  "schema": "supple.cirrus-patch/1.0",
   "name": "Vocal cleanup",
   "tags": ["vocal"],
-  "params": { "band1.type": "high_pass", "band1.freq": 90.0, "band2.gain": -3.0 }
+  "params": {
+    "band1.enabled": true, "band1.shape": "low_cut", "band1.freq": 90,
+    "band2.enabled": true, "band2.freq": 320, "band2.gain": -3
+  }
 }
 ```
 

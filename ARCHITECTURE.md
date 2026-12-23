@@ -43,6 +43,8 @@ Three ideas carry the rest.
 | `plugins/template` | the plug-in framework, also part of every exported plug-in | MIT |
 | `plugins/suite` | DSP scripts: compiler, runtime, Script Player, export | MIT |
 | `plugins/<name>`, `plugins/stock` | the stock plug-ins, each a DSP script, and their common build | MIT |
+| `plugins/common` | shared script headers, fit tools and plug-in checks | MIT |
+| `plugins/legacy` | [session readers](docs/specs/session-readers.md) for retired plug-ins | MIT |
 | `modules/rack`, `modules/stock` | what runs a rack, and its modules, each a DSP script | MIT |
 | `libs/midi`, `notation`, `timeline`, `sync` | MIDI files, notes as text, tempo maps, clock and timecode | GPL |
 | `libs/audio-file`, `audio-codecs`, `console` | audio files, lossy formats, the mixer's console sums | GPL |

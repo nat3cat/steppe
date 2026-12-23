@@ -5,6 +5,56 @@ compiled into a self-contained module. The [build list](../../plugins/stock/CMak
 and the [plug-in guide](../../plugins/README.md) describe how to build and
 test one. Plug-ins with retired IDs live in [session readers](session-readers.md).
 
+## Signal and level
+
+| Plug-in | Use | Try this |
+| --- | --- | --- |
+| [Rill](rill.md) | Channel trim, polarity, width, timing and reference matching | Align two mics and check their sum in mono. |
+| [Cirrus](cirrus.md) | Equalization and dynamic bands | Pull a partial out of a chord or follow the level of a sidechain. |
+| [Undertow](undertow.md) | Compression | Drag the threshold on a recorded peak and limit the gain reduction. |
+| [Ibis](ibis.md) | Gate, expander, ducking and transient shaping | Teach the key the difference between a drum hit and spill. |
+| [Scree](scree.md) | Spectral attenuation and de-essing | Paint where to listen for a ring, sibilant or masking signal. |
+| [Kestrel](kestrel.md) | Limiting | Set the output ceiling and link the two releases. |
+| [Meridian](meridian.md) | Loudness, spectrum and stereo comparison | Pin a mix and compare it with a second pass. |
+
+## Colour and space
+
+| Plug-in | Use | Try this |
+| --- | --- | --- |
+| [Silt](silt.md) | Saturation | Drive a set of slipping springs and listen to the change alone. |
+| [Basalt](basalt.md) | Amplifier, speaker and microphone pair | Aim two mics at the same cone and inspect their combined response. |
+| [Eddy](eddy.md) | Chorus, flanging, phasing and tremolo | Draw one lap of a stereo movement. |
+| [Estuary](estuary.md) | Delay | Paint a rhythm of echoes that repeats as a unit. |
+| [Cavern](cavern.md) | Reverberation | Place a source and shape the reflections in a connected space. |
+
+## Keys, strings and drums
+
+| Plug-in | Use | Try this |
+| --- | --- | --- |
+| [Linden](linden.md) | Acoustic pianos | Play a grand and two uprights with three independent pedals. |
+| [Firefly](firefly.md) | Electric keyboards | Strike a reed, pluck one or play an electric grand. |
+| [Grove](grove.md) | Pipe organ | Combine stops across the manual and pedal divisions. |
+| [Strata](strata.md) | Electric bass | Move between frets and combine the two pickups. |
+| [Cairn](cairn.md) | Acoustic drum kit | Play the heads, rims, wires and bronze through separate outputs. |
+
+## Orchestra
+
+| Plug-in | Use | Try this |
+| --- | --- | --- |
+| [Canopy](canopy.md) | Bowed and plucked strings | Play violin, viola, cello or double bass as a solo or a section. |
+| [Dew](dew.md) | Concert harp | Pluck one string and damp the others as the harmony changes. |
+| [Zephyr](zephyr.md) | Woodwinds | Connect notes on flute, piccolo, clarinet, oboe or bassoon. |
+| [Aurora](aurora.md) | Brass | Shape notes on trumpet, horn, trombone or tuba. |
+| [Flint](flint.md) | Concert percussion | Play bars, bells, timpani and the unpitched section. |
+
+## Synthesis and sampling
+
+| Plug-in | Use | Try this |
+| --- | --- | --- |
+| [Sundog](sundog.md) | Synthesizer | Draw partials and move them between stereo voices. |
+| [Moraine](moraine.md) | One recording | Play it in tune, stretch it, scatter grains or trigger slices. |
+| [Shoal](shoal.md) | Multisampler | Map pads, velocity layers and alternate takes to eight stereo pairs. |
+
 ## What all of them promise
 
 Each processor starts at the project rate. A factory sound must not enable
@@ -35,8 +85,3 @@ Every effect replaces a non-finite input sample with zero before storing it
 in a filter, delay, meter or detector. A processor running at unity without
 an active stage preserves the input samples, apart from its reported
 latency. A change that needs different latency requests a restart.
-
-## Equalization
-
-[Cirrus](cirrus.md) combines sixteen bands, independent stereo placement,
-external and internal keys, detector solo and a three-window spectrum.

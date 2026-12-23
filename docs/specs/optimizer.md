@@ -26,7 +26,7 @@ at most 32 parameters.
 The same seed, inputs and parameter order give the same result bit for bit. The
 order matters because random numbers are drawn per coordinate.
 
-Two defaults come from measuring searches against hidden Marram patches:
+Two defaults come from measuring searches against hidden patches of the Marram [session reader](session-readers.md):
 
 - **The first step is 0.05 for a reference, 0.2 for a profile.** A reference
   search starts from a patch that is already close. At 0.2 of a full range one

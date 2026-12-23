@@ -602,9 +602,10 @@ chain of them.
 
 ## Plug-ins
 
-Steppe comes with 23 effects and instruments and hosts CLAP and VST3. Click **+** beside **fx** to add one. It looks
-in the standard folders of your system, and in `CLAP_PATH` and `VST3_PATH`. If two copies have the same id, the
-first one found is used, Steppe's own before others.
+Click **+** beside **fx** to add a [stock effect or instrument](../specs/stock-plugins.md),
+or a CLAP or VST3 from another maker. Search for what it does, such as *piano*, *oboe* or *equalizer*.
+Steppe looks in the standard folders of your system and in `CLAP_PATH` and `VST3_PATH`. If two copies have
+the same id, it uses the first, Steppe's own before others.
 
 **fx** opens the chain. Drag plug-ins to reorder them, Ctrl-click to select several, and use **<** and **>** to go to
 the next track. In the mixer, right-click a plug-in to rename, duplicate or delete it, or Alt-click to delete it. A
@@ -627,6 +628,45 @@ chooses it, from the next time they are loaded:
 
 A plug-in that fails is marked red. A failed effect lets the sound through, a failed instrument is silent. **Restart**
 tries again. If it fails during a render, the render stops, so you never get a file with something missing.
+
+### Stock plug-ins
+
+For a recording, start with **Rill** to align the microphones, **Cirrus** to balance
+frequencies and **Undertow** to even out levels. Use **Scree** for a sharp sound that moves
+around, **Ibis** to control spill and **Meridian** to compare passes. On a send, try
+**Estuary** for echoes or **Cavern** for a room. **Kestrel** sets a ceiling on the finished mix.
+All start at the song's sample rate. Where a plug-in offers oversampling, you turn it on yourself.
+
+For a part, try **Linden** for acoustic pianos or **Firefly** for electric keys.
+**Cairn** puts a drum kit under the fingers, **Strata** a bass. The
+[orchestra](../specs/stock-plugins.md#orchestra) includes both solos and sections.
+To play a recording of your own, drop one sound into **Moraine** or arrange a set
+of sounds in **Shoal**. A plug-in retired from the browser still opens and plays
+in a [saved project](../specs/session-readers.md).
+
+### Finding a ring with Cirrus
+
+1. Play the passage. The white line follows the sound. Give the bass a second or two
+   to settle. Press **P** in the editor to hold the trace. Playback continues.
+2. Point near the offending peak and press **A**. Cirrus puts a bell on the peak,
+   with gain at zero. Press **S** to hear just that region. Wheel over the dot to
+   change its width. **Shift+A** moves the bell to another peak under the pointer.
+3. Press **S** again and pull the dot down. Hold **Alt** as you drag to stay on one
+   axis, **Shift** for finer moves. Try **Delta** to hear what you took out.
+   **Esc** returns to the mix. **P** releases the trace.
+4. If the ring only flares on some notes, set the gain back to zero and press **D**.
+   Drag the range handle down for the deepest cut you want. Lower **Threshold**
+   until the curve dips on just those notes.
+
+Click and drag on empty space for a bell, **Alt** for a shelf or **Alt+Shift** for
+a cut. Wheel on empty space to zoom and press **Home** to see everything again.
+**Ctrl**-drag a box to move several bands together. On a Mac use **Cmd** for **Ctrl**.
+
+From the keyboard, **N** makes a band and **Tab** visits the bands from low to high.
+Press **F**, **G** or **Q**, type a value and press **Enter**. For 2,500 Hz type
+`2.5k`. The arrows move a semitone or a decibel, **Shift** and an arrow a cent or a
+tenth of a decibel. **B** bypasses a band, **Delete** removes it and **H** shows
+the shortcuts.
 
 ## Mixing
 

@@ -52,9 +52,33 @@ One file per part. Past about 450 lines, cut one in two by subject.
 | [harmony](specs/harmony.md) | keys, scales, chords, spelling, following | `libs/harmony` |
 | [dsp-scripts](specs/dsp-scripts.md) | the C++ subset, compiler, runtime, Script Player, export | `plugins/suite` |
 | [stock-plugins](specs/stock-plugins.md) | the current instruments and effects and their common contracts | `plugins` |
-| [Cirrus](specs/cirrus.md) | dynamic equalization, stereo projections and spectrum | `plugins/cirrus` |
+| [Rill](specs/rill.md) | Channel trim, polarity, width, timing and reference matching | `plugins/rill` |
+| [Cirrus](specs/cirrus.md) | Equalization and dynamic bands | `plugins/cirrus` |
+| [Undertow](specs/undertow.md) | Compression | `plugins/undertow` |
+| [Ibis](specs/ibis.md) | Gate, expander, ducking and transient shaping | `plugins/ibis` |
+| [Scree](specs/scree.md) | Spectral attenuation and de-essing | `plugins/scree` |
+| [Kestrel](specs/kestrel.md) | Limiting | `plugins/kestrel` |
+| [Meridian](specs/meridian.md) | Loudness, spectrum and stereo comparison | `plugins/meridian` |
+| [Silt](specs/silt.md) | Saturation | `plugins/silt` |
+| [Basalt](specs/basalt.md) | Amplifier, speaker and microphone pair | `plugins/basalt` |
+| [Eddy](specs/eddy.md) | Chorus, flanging, phasing and tremolo | `plugins/eddy` |
+| [Estuary](specs/estuary.md) | Delay | `plugins/estuary` |
+| [Cavern](specs/cavern.md) | Reverberation | `plugins/cavern` |
+| [Linden](specs/linden.md) | Acoustic pianos | `plugins/linden` |
+| [Firefly](specs/firefly.md) | Electric keyboards | `plugins/firefly` |
+| [Grove](specs/grove.md) | Pipe organ | `plugins/grove` |
+| [Strata](specs/strata.md) | Electric bass | `plugins/strata` |
+| [Cairn](specs/cairn.md) | Acoustic drum kit | `plugins/cairn` |
+| [Canopy](specs/canopy.md) | Bowed and plucked strings | `plugins/canopy` |
+| [Dew](specs/dew.md) | Concert harp | `plugins/dew` |
+| [Zephyr](specs/zephyr.md) | Woodwinds | `plugins/zephyr` |
+| [Aurora](specs/aurora.md) | Brass | `plugins/aurora` |
+| [Flint](specs/flint.md) | Concert percussion | `plugins/flint` |
+| [Sundog](specs/sundog.md) | Synthesizer | `plugins/sundog` |
+| [Moraine](specs/moraine.md) | One recording | `plugins/moraine` |
+| [Shoal](specs/shoal.md) | Multisampler | `plugins/shoal` |
 | [session readers](specs/session-readers.md) | plug-ins and factory sounds retained for saved projects | `plugins/legacy` |
-| [marram](specs/marram.md), [coppice](specs/coppice.md), [pollard](specs/pollard.md), [drumlin](specs/drumlin.md), [rowan](specs/rowan.md), [larch](specs/larch.md), [spruce](specs/spruce.md) | one instrument each: what is modelled and why | `plugins` |
+| [marram](specs/marram.md), [coppice](specs/coppice.md), [pollard](specs/pollard.md), [drumlin](specs/drumlin.md), [rowan](specs/rowan.md), [larch](specs/larch.md), [spruce](specs/spruce.md) | instruments in saved sessions | `plugins/legacy` |
 | [fitting](specs/fitting.md) | fitting an instrument to recordings | `plugins` |
 | [core-base](specs/core-base.md), [core-json](specs/core-json.md), [core-params](specs/core-params.md), [core-analysis](specs/core-analysis.md) | the MIT libraries | `libs` |
 | [semantic-params](specs/semantic-params-extension.md), [plugin-status](specs/plugin-status-extension.md), [editor-picture](specs/editor-picture-extension.md), [trace](specs/trace-extension.md) | our CLAP extensions, for other hosts and plug-ins | `plugins/suite/semantic` |

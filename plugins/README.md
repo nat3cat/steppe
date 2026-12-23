@@ -14,6 +14,8 @@ lists them, and [their spec](../docs/specs/stock-plugins.md) says what they prom
 | `plugins/suite/` | compiler, runtime, Script Player, semantic parameters |
 | `plugins/template/` | the framework, and what a source export contains |
 | `plugins/common/` | host-side test programs and profiling tools |
+| `plugins/common/fit/` | measurements shared by the instrument fit tools |
+| `plugins/legacy/` | [session readers](../docs/specs/session-readers.md), built in `build/<preset>/plugins/sessions/` |
 
 A build puts one `.clap` for each plug-in, with its licence and notices, in `build/<preset>/plugins/clap/`.
 `SUPPLE_PLUGIN_VST3=ON` with `VST3_SDK_ROOT` adds VST3.

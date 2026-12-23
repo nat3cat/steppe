@@ -170,6 +170,6 @@ has a report too.
 
 `sandbox.tests` uses the smallest instrument that proves its point: the plug-ins
 in `host/clap-host/tests/fixture_plugins.cpp`, the scripts in
-`plugins/suite/examples`, and Marram where it takes a real synth.
+`plugins/suite/examples`, and the Marram [session reader](session-readers.md) where it takes a real synth.
 `sandbox.mcp-sound-design` works as an agent would: over MCP it loads a synth,
 patches it, renders, measures, compares and optimizes.
