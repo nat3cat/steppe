@@ -334,6 +334,7 @@ stock_plugin(Ibis "Threshold" LATENCY "Lookahead")
 stock_plugin(Meridian "Target" TRANSPARENT)
 stock_plugin(Scree "Depth" LATENCY "Window")
 stock_plugin(Sundog "Output" INSTRUMENT)
+stock_plugin(Cairn "Output" INSTRUMENT)
 stock_plugin(Player "Gain")
 
 if(SUPPLE_BUILD_TESTS)
