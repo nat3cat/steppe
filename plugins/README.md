@@ -36,8 +36,10 @@ A build puts one `.clap` for each plug-in, with its licence and notices, in `bui
 For a new one, also add a `stock_plugin(...)` line to `plugins/stock/CMakeLists.txt` and
 `plugins/stock/response/<name>.py` with a `check(t)` that measures what the plug-in promises.
 
-Moraine's sounds are original scores rendered through the stock instruments
-and effects by `tools/factory-samples/render.py`. Use `--out` to audition
+[The factory renderer](../tools/factory-samples/render.py) plays Moraine's
+scores through the stock instruments and effects and Shoal's through
+[a percussion synthesizer](../tools/factory-samples/percussion.py).
+Use `--out` to audition
 changed scores without touching a shipped sound. The session readers
 Coppice and Pollard keep their recordings of Marram.
 Instruments fitted to recordings follow [fitting](../docs/specs/fitting.md).

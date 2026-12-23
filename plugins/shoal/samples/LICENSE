@@ -1,0 +1,10 @@
+Shoal's factory samples (*.flac in this folder)
+
+The sounds listed in recipes.json were synthesized by the percussion
+score in tools/factory-samples/percussion.py and encoded by
+tools/factory-samples/render.py. They are originals by Supple Audio.
+
+To the extent possible under law, Supple Audio has waived all copyright and
+related or neighboring rights to these samples, dedicating them to the
+public domain under CC0 1.0 Universal:
+https://creativecommons.org/publicdomain/zero/1.0/

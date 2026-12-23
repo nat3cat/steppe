@@ -78,11 +78,14 @@ Plex, Fraunces; OFL-1.1) travel with each plugin copy with their license files.
 ### Original factory recordings
 
 The scores in [Moraine](plugins/moraine/samples/recipes.json) are performed
-by the stock instruments and effects. The session readers Coppice and Pollard
-use recordings of Marram. All three sets of embedded FLACs are original
+by the stock instruments and effects. [Shoal](plugins/shoal/samples/recipes.json)
+uses a [percussion synthesizer](tools/factory-samples/percussion.py).
+The session readers Coppice and Pollard use recordings of Marram.
+All four sets of embedded FLACs are original
 works rendered with [the factory renderer](tools/factory-samples/render.py)
 and dedicated to the public domain under CC0 1.0. See the licences for
 [Moraine](plugins/moraine/samples/LICENSE),
+[Shoal](plugins/shoal/samples/LICENSE),
 [Coppice](plugins/legacy/coppice/samples/LICENSE) and
 [Pollard](plugins/legacy/pollard/samples/LICENSE).
 
