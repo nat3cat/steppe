@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Supple Audio
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <complex>
+#include <numbers>
+#include <vector>
+
+#include "../../common/tests/stock_engine.h"
+#include "supple/script_native.h"
+
+namespace supple::script::basalt_test {
+#include "../../common/script/gain_cache.h"
+#include "../script/amplifier.h"
+
+#include "../script/motor.h"
+
+#include "../script/air.h"
+
+#include "../script/response.h"
+}  // namespace supple::script::basalt_test
+
+namespace {
+using supple::test::StockEngine;
+namespace model = supple::script::basalt_test;
+
+TEST(an_asymmetric_grid_integrates_in_both_directions) {
+    for (double bias : {-.58, .0, .37, .58})
+        for (double x : {-11., -.074, 1.2, 9.6})
+            for (double y : {-2., -.074 + 1.e-13, .0, 1.2, 6.}) {
+                double left = 0., right = 0.;
+                constexpr int n = 16384;
+                for (int j = 0; j < n; ++j) {
+                    const double at = (j + .5) / n;
+                    const double v = x + (y - x) * at;
+                    const double r = v > 0. ? 1. - bias : 1. + bias;
+                    const double u = v / (1.5 * r), s = 1. + u * u;
+                    const double f = r * u / std::sqrt(s) * (1. + .5 / s);
+                    left += f * (1. - at);
+                    right += f * at;
+                }
+                model::Valve v;
+                v.old = x;
+                v.older = x;
+                CHECK_NEAR(v.step(y, bias), 2. * left / n, 2.e-8);
+                CHECK_NEAR(v.step(y, bias), 2. * right / n, 2.e-8);
+                v.old = y;
+                v.older = y;
+                CHECK_NEAR(v.step(x, bias), 2. * right / n, 2.e-8);
+            }
+}
+
+TEST(the_drawing_predicts_the_phase_and_magnitude_of_both_mics) {
+    for (const int rate : {22050, 48000, 96000}) {
+        for (int box = 0; box < 4; ++box) {
+            StockEngine p;
+            const bool align = box % 2 != 0;
+            const double brake = box / 3.;
+            p.set("Head", 0);
+            p.set("Speaker", box);
+            p.set("Brake", brake);
+            p.set("Edge", .71);
+            p.set("Breakup", .96);
+            p.set("A mic", box % 3);
+            p.set("A distance", .012);
+            p.set("A radius", .077);
+            p.set("A angle", -21.);
+            p.set("B mic", (box + 1) % 3);
+            p.set("B distance", .758);
+            p.set("B radius", 1.08);
+            p.set("B angle", 43.);
+            p.set("Align", align);
+            p.set("Blend", .5);
+            p.set("Spread", 1.);
+            p.set("Output", 0.);
+            CHECK(p.activate(rate, 512, 2, 2));
+            model::Plot plot;
+            model::Aim a, b;
+            a.move(box % 3, .077, .012, -21.);
+            b.move((box + 1) % 3, 1.08, .758, 43.);
+            plot.update(rate, box, brake, .71, .96, a, b, align);
+            plot.blendMics(.5, true);
+            const int length = rate / 3;
+            std::vector<double> l(length), r(length);
+            l[0] = r[0] = .25;
+            supple::NoEvents empty;
+            for (int at = 0; at < length; at += 512) {
+                double* bus[]{l.data() + at, r.data() + at};
+                p.process<double>(bus, bus, std::min(512, length - at), empty, nullptr);
+            }
+            using Complex = std::complex<double>;
+            for (int k = 0; k < model::kBins; k += 21) {
+                Complex u{}, v{};
+                const Complex turn = std::polar(1., -2. * std::numbers::pi * plot.freq(k) / rate);
+                // The four integrated stages cost four samples. The
+                // acoustic travel time is part of each plotted transfer.
+                for (int i = length - 1; i >= 4; --i) {
+                    u = u * turn + 4. * l[i];
+                    v = v * turn + 4. * r[i];
+                }
+                CHECK_NEAR(u.real(), plot.a[k].x, 1.e-7);
+                CHECK_NEAR(u.imag(), plot.a[k].y, 1.e-7);
+                CHECK_NEAR(v.real(), plot.b[k].x, 1.e-7);
+                CHECK_NEAR(v.imag(), plot.b[k].y, 1.e-7);
+                const double actual = std::abs(u - v) * .5;
+                if (actual > .002) CHECK_NEAR(20. * std::log10(actual), plot.sum[k], 1.e-4);
+            }
+            CHECK(p.safetyResets() == 0);
+        }
+    }
+}
+
+using Output = std::array<std::vector<double>, 2>;
+Output moveMics(int block) {
+    StockEngine p;
+    p.set("Drive", 25);
+    p.set("Sag", .91);
+    CHECK(p.activate(48000, block, 2, 2));
+    Output x;
+    for (auto& side : x) side.resize(9000);
+    for (int i = 0; i < 9000; ++i) {
+        x[0][i] = .27 * std::sin(.031 * i);
+        x[1][i] = .11 * std::cos(.072 * i);
+    }
+    int at = 0;
+    supple::NoEvents empty;
+    for (int j = 0; j < 30; ++j) {
+        p.set("Head", j % 4);
+        p.set("Speaker", (j / 2) % 4);
+        p.set("A radius", .035 * j);
+        p.set("B distance", .74 - .021 * j);
+        p.set("Flip B", j % 2);
+        p.set("A mic", j % 3);
+        p.set("Align", (j / 7) % 2);
+        p.set("Breakup", j * .03);
+        const int end = (j + 1) * 300;
+        while (at < end) {
+            const int n = std::min(block, end - at);
+            double* bus[]{x[0].data() + at, x[1].data() + at};
+            p.process<double>(bus, bus, n, empty, nullptr);
+            at += n;
+        }
+    }
+    CHECK(p.safetyResets() == 0);
+    return x;
+}
+TEST(swapping_heads_and_moving_mics_uses_a_continuous_clock) {
+    const auto reference = moveMics(512);
+    CHECK(reference == moveMics(1));
+    CHECK(reference == moveMics(37));
+}
+TEST(a_third_solo_during_a_fade_keeps_coincident_mics_at_unity) {
+    StockEngine plain, switched;
+    for (auto* p : {&plain, &switched}) {
+        p->set("B mic", 0);
+        p->set("B distance", .045);
+        p->set("B angle", 0.);
+        p->set("B radius", .19);
+        CHECK(p->activate(48000, 64, 1, 1));
+    }
+    supple::NoEvents empty;
+    for (int j = 0; j < 24; ++j) {
+        double x[64], y[64];
+        for (int i = 0; i < 64; ++i) x[i] = y[i] = .26 * std::sin(.072 * (64 * j + i));
+        double* a[]{x};
+        double* b[]{y};
+        switched.set("Listen", j % 3);
+        plain.process<double>(a, a, 64, empty, nullptr);
+        switched.process<double>(b, b, 64, empty, nullptr);
+        for (int i = 0; i < 64; ++i) CHECK_NEAR(x[i], y[i], 1.e-12);
+    }
+}
+}  // namespace
+
+SUPPLE_TEST_MAIN
