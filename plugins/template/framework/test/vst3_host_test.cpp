@@ -447,7 +447,8 @@ Result renderVst3(Vst3Module& m, int channels, bool dense = false) {
             else e.noteOff = {0, static_cast<int16>(n.key), kVelocity, n.id, 0.0f};
             events.addEvent(e);
         }
-        if (param >= 0 && block == kParamBlock) point(declared.automated.id, kAutomated);
+        // VST3 keeps the top bit of an id for itself, so clap-wrapper leaves it out.
+        if (param >= 0 && block == kParamBlock) point(declared.automated.id & 0x7FFFFFFF, kAutomated);
 
         Vst::ProcessData data{};
         data.processMode = Vst::kRealtime;
