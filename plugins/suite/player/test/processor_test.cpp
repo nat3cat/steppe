@@ -626,7 +626,14 @@ TEST(a_display_scrolls_on_over_a_restart_when_its_script_asks) {
         const auto shown = [](Engine& e) {
             std::vector<unsigned char> bytes;
             e.processor().telemetryTaken();
-            CHECK(e.processor().editorChannel()->take(bytes));
+            const auto& channel = e.processor().editorChannel();
+            std::uint64_t window = 0, picture = 0;
+            CHECK(channel->take(bytes, window));
+            std::vector<unsigned char> second;
+            CHECK(channel->take(second, picture));
+            CHECK(bytes == second);
+            CHECK(!channel->take(bytes, window));
+            CHECK(!channel->take(second, picture));
             std::vector<float> trail(4);
             std::memcpy(trail.data(), bytes.data(), 4 * sizeof(float));
             int head = 0;

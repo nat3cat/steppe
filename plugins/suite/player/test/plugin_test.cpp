@@ -599,6 +599,48 @@ TEST(a_scripts_pointer_edits_its_parameters_in_a_picture) {
     CHECK_NEAR(patch.find("params")->find("gain")->asDouble(), 10.0, 1e-9);
 }
 
+TEST(reopening_an_editor_sees_the_same_last_frame_without_more_audio) {
+    Library library("smoke");
+    library.edit("smoke", "    void process(Block& io) {", R"(
+    Shared<double> last;
+    void draw(Canvas& g) {
+        g.fillStyle(last.get() > 0.1 ? 0xff0000 : 0x000000);
+        g.fillRect(0, 0, 480, 320);
+    }
+    void process(Block& io) {
+        last.set(io[0][0]);)",
+                 0);
+    Instance a("com.suppleaudio.script-player");
+    const auto* picture = static_cast<const clap_plugin_supple_editor_picture_t*>(
+        a.plugin->get_extension(a.plugin, CLAP_EXT_SUPPLE_EDITOR_PICTURE));
+    CHECK(picture != nullptr);
+    if (!picture) return;
+    a.activate();
+    picture->watch(a.plugin, true);
+    const auto play = [&](float level) {
+        CHECK(a.plugin->start_processing(a.plugin));
+        for (int i = 0; i < 16; ++i) a.play(level);
+        a.plugin->stop_processing(a.plugin);
+    };
+    Text first, second, quiet, why;
+    const auto draw = [&](Text& result) {
+        return picture->draw(a.plugin, .5, nullptr, 0, &result.out, &why.out);
+    };
+    play(.5f);
+    if (!draw(first)) {
+        picture->watch(a.plugin, false);
+        CHECK_MSG(!std::getenv("SUPPLE_REQUIRE_OFFSCREEN"), "%s", why.text.c_str());
+        std::printf("    (%s: skipped)\n", why.text.c_str());
+        return;
+    }
+    CHECK(draw(second));
+    CHECK(first.text == second.text);
+    play(0.f);
+    CHECK(draw(quiet));
+    CHECK(first.text != quiet.text);
+    picture->watch(a.plugin, false);
+}
+
 TEST(an_instruments_pointer_plays_a_note_in_a_picture) {
     Library library("pluck");
     library.edit("pluck", "    void process(Block& io) {",

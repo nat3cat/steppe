@@ -551,7 +551,7 @@ class ScriptEditor final : public gui::EditorBase {
         (void)seconds;
         for (auto& list : routes_)
             if (list->idle()) markDirty();
-        if (channel_ && channel_->take(arrived_) && arrived_ != shown_) {
+        if (channel_ && channel_->take(arrived_, revision_) && arrived_ != shown_) {
             shown_ = arrived_;
             channel_->scatter(shown_, copy_->self());
             markDirty();
@@ -700,6 +700,7 @@ class ScriptEditor final : public gui::EditorBase {
     std::unique_ptr<ScriptCopy> copy_;
     std::shared_ptr<SharedChannel> channel_;
     std::shared_ptr<json::Value> problems_;
+    std::uint64_t revision_ = 0;
     std::vector<unsigned char> arrived_, shown_;
     std::vector<gui::Rect> meters_;
     std::vector<int> hidden_;  // each parameter's hidden control, by table index

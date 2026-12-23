@@ -208,7 +208,9 @@ version of the script: unknown keys are ignored, missing ones take their default
 A script's editor runs on the main thread in its own instance of the struct, so
 drawing never touches what plays. Before each call its parameters take the values in
 use. `Shared` members travel from the audio thread through a lock-free channel, and
-only while something looks.
+only while something looks. Each editor sees the latest published frame.
+Taking a picture leaves the frame available to other windows and pictures
+even when the transport has stopped.
 
 An edit goes through the same path as the framework's own controls, so a press is
 one gesture in the host until it is released, however many parameters it moves. A

@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -43,12 +44,17 @@ class SharedChannel {
         back_ = middle_.exchange(back_ | kFresh, std::memory_order_acq_rel) & kIndex;
     }
 
-    // Main thread: the newest bytes published, into `out` (bytes() long);
-    // false, leaving `out` alone, when nothing arrived since the last take.
-    bool take(std::vector<unsigned char>& out) {
-        if (!(middle_.load(std::memory_order_acquire) & kFresh)) return false;
-        front_ = middle_.exchange(front_, std::memory_order_acq_rel) & kIndex;
+    // Each editor starts at revision zero. A window and a succession of
+    // offscreen pictures all read on the main thread. Swapping in a frame
+    // for one leaves it available to every other reader until the next swap.
+    bool take(std::vector<unsigned char>& out, std::uint64_t& seen) {
+        if (middle_.load(std::memory_order_acquire) & kFresh) {
+            front_ = middle_.exchange(front_, std::memory_order_acq_rel) & kIndex;
+            ++revision_;
+        }
+        if (seen == revision_) return false;
         out.assign(buffer(front_), buffer(front_) + bytes_);
+        seen = revision_;
         return true;
     }
 
@@ -78,8 +84,9 @@ class SharedChannel {
     std::vector<script::detail::SharedModel> regions_;
     size_t bytes_ = 0;
     std::unique_ptr<unsigned char[]> buffers_;
-    int back_ = 0;   // the audio thread's
-    int front_ = 1;  // the main thread's
+    int back_ = 0;                // the audio thread's
+    int front_ = 1;               // the main thread's
+    std::uint64_t revision_ = 0;  // main thread only
     // The third, with kFresh while it holds what the main thread has not taken.
     std::atomic<int> middle_{2};
 };
