@@ -6,6 +6,7 @@
 // docs/specs/semantic-params-extension.md through the real CLAP host.
 // Every stock plugin registers it as a CTest test. Exit 0 = conforming.
 #include <atomic>
+#include <charconv>
 #include <cstdio>
 #include <string>
 #include <thread>
@@ -25,6 +26,17 @@ int failures = 0;
 void check(bool ok, const std::string& what) {
     std::printf("%s %s\n", ok ? "ok  " : "FAIL", what.c_str());
     if (!ok) ++failures;
+}
+
+// Send values exactly expressible in the patch's twelve significant
+// digits. The interpolation itself can put a quarter step one ulp off.
+double probeValue(double low, double high, double fraction) {
+    double value = low + (high - low) * fraction;
+    char text[48];
+    const auto end =
+        std::to_chars(text, text + sizeof(text), value, std::chars_format::general, 12);
+    if (end.ec == std::errc{}) std::from_chars(text, end.ptr, value);
+    return value;
 }
 
 std::string get(host::Instance& in, bool changed) {
@@ -216,8 +228,7 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 200 && !failed.load(); ++i) {
             if (flat) {
                 json::Value merge = json::Value::object();
-                merge["params"][firstFloat] =
-                    floatMin + (floatMax - floatMin) * ((i % 2) ? 0.25 : 0.75);
+                merge["params"][firstFloat] = probeValue(floatMin, floatMax, (i % 2) ? 0.25 : 0.75);
                 last = json::writeCompact(merge);
                 allOk = in.setPatch(last, CLAP_SUPPLE_SET_MERGE).ok() && allOk;
             } else {
