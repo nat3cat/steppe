@@ -9,7 +9,7 @@ every fret, and the bridge pickup's magnet gives a hard pluck its snarl. The cur
 RickenbackerBass, recordings of a bass of this kind by Chris Johnson of Airwindows (MIT and CC BY
 3.0, [credited in THIRD_PARTY.md](../../THIRD_PARTY.md#recordings-the-instruments-were-fitted-to)):
 finger, thumb and palm mute, the pickups apart. Only equations and compact curves are in the script
-([fitting](fitting.md)). 100 % of *Clank* and *Growl* is as
+([fitting](legacy-fitting.md)). 100 % of *Clank* and *Growl* is as
 measured.
 
 ## Strings and notes

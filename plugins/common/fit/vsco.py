@@ -19,7 +19,7 @@ def header():
         print("//" + line.removeprefix("#"))
 
 
-def notes(root, bank):
+def regions(root, bank):
     text = (Path(root) / (bank + ".sfz")).read_text(encoding="utf-8").replace("\\", "/")
     folder = root / re.search(r"default_path=([^\n]+)", text)[1].strip()
     files = {}
@@ -29,7 +29,11 @@ def notes(root, bank):
         if key in files:
             raise ValueError(f"{bank} has more than one layer at {key}")
         files[key] = path
-    for key, path in sorted(files.items()):
+    yield from sorted(files.items())
+
+
+def notes(root, bank):
+    for key, path in regions(root, bank):
         with wave.open(str(path), "rb") as f:
             if f.getsampwidth() != 2 or f.getnchannels() != 2:
                 raise ValueError(f"Expected stereo PCM16 in {path}")

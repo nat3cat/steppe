@@ -79,7 +79,8 @@ One file per part. Past about 450 lines, cut one in two by subject.
 | [Shoal](specs/shoal.md) | Multisampler | `plugins/shoal` |
 | [session readers](specs/session-readers.md) | plug-ins and factory sounds retained for saved projects | `plugins/legacy` |
 | [marram](specs/marram.md), [coppice](specs/coppice.md), [pollard](specs/pollard.md), [drumlin](specs/drumlin.md), [rowan](specs/rowan.md), [larch](specs/larch.md), [spruce](specs/spruce.md) | instruments in saved sessions | `plugins/legacy` |
-| [fitting](specs/fitting.md) | fitting an instrument to recordings | `plugins` |
+| [legacy fitting](specs/legacy-fitting.md) | how to measure the fitted session readers | `plugins/legacy` |
+| [fitting](specs/fitting.md) | measuring and auditioning the stock instruments against recordings | `plugins/common/fit` |
 | [core-base](specs/core-base.md), [core-json](specs/core-json.md), [core-params](specs/core-params.md), [core-analysis](specs/core-analysis.md) | the MIT libraries | `libs` |
 | [semantic-params](specs/semantic-params-extension.md), [plugin-status](specs/plugin-status-extension.md), [editor-picture](specs/editor-picture-extension.md), [trace](specs/trace-extension.md) | our CLAP extensions, for other hosts and plug-ins | `plugins/suite/semantic` |
 | [distribution](specs/distribution.md) | what the packages contain and promise | `tools/package`, `cmake` |

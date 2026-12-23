@@ -4,7 +4,7 @@ The stock acoustic drum kit, made of physics fitted to a real kit: no samples, n
 What every stock plug-in promises is in
 [session readers](session-readers.md#what-all-of-them-promise). How the kit's numbers were found is in
 [the fit tool's README](../../plugins/legacy/drumlin/fit/README.md); the rules for such fits are in
-[fitting](fitting.md).
+[fitting](legacy-fitting.md).
 
 An 18-inch stave kick with a hard and a round beater, two snares with their wires on or off, four
 toms, a hi-hat with a continuous pedal, two rides, three crashes, two chinas, a splash, an accent

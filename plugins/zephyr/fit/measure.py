@@ -172,8 +172,7 @@ def factory(args, work):
     return patch
 
 
-def render(take, sandbox, plugin, work, held=1.4, patch=None):
-    """Use the native build. Reuse a private work folder and read each result immediately."""
+def settings(take):
     params = {"instrument": take.wind, "vibrato": 0}
     if take.stroke == "short":
         params["playing"] = "short"
@@ -184,14 +183,24 @@ def render(take, sandbox, plugin, work, held=1.4, patch=None):
     elif take.wind == "piccolo" and take.stroke == "long":
         # There is no non-vibrato piccolo program.
         params.update(vibrato=46, rate=5.5)
+    return params
+
+
+def swell(held):
+    # One crescendo for the entire program. A 46 to 81 percent rise
+    # gives about four dB between the two measured windows.
+    return [dict(param="pressure", at_s=i / 25, value=46 + 35 * i / 100)
+            for i in range(1, min(100, round(25 * held)))]
+
+
+def render(take, sandbox, plugin, work, held=1.4, patch=None):
+    """Use the native build. Reuse a private work folder and read each result immediately."""
+    params = settings(take)
     args = dict(plugin=str(plugin.resolve()), seconds=held + .6, sample_rate=44100, signals=["notes"],
                 notes=[dict(key=take.key, velocity=take.velocity, start_s=0, length_s=held)],
                 save=True, patch=patch if patch is not None else dict(params=params))
     if patch is None and take.stroke == "expressive":
-        # One crescendo for the entire program. A 46 to 81 percent rise
-        # gives about four dB between the two measured windows.
-        args["automation"] = [dict(param="pressure", at_s=i / 25, value=46 + 35 * i / 100)
-                              for i in range(1, min(100, round(25 * held)))]
+        args["automation"] = swell(held)
     result = invoke(sandbox, work, dict(command="dsp.test", args=args))
     if result["signals"][0]["peak_dbfs"] < -120:
         raise ValueError("the patch is silent at this key and strength")

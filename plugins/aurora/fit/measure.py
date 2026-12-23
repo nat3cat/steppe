@@ -204,16 +204,16 @@ def velocity(note, top):
     return 0.25 + 0.65 * (note.layer - 1) / (top - 1)
 
 
-def play(note, strength, args, work, env):
+def settings(note, alternate_trombone):
     params = {"instrument": note.instrument}
     length = 1.85
-    if args.alternate_trombone and note.playing in ("open", "vibrato", "short"):
+    if alternate_trombone and note.playing in ("open", "vibrato", "short"):
         # These takes have a brighter bell and closer microphones.
         params.update(buzz=69, opening=59, touch=74, breath=62, motion=22,
                       vibrato=1.2, tongue=54, air=26, hall=16)
     if note.playing == "short":
         params["articulation"] = "staccato"
-        if args.alternate_trombone:
+        if alternate_trombone:
             params["length"] = 325
     elif note.playing == "fall":
         length = 0.235
@@ -224,6 +224,11 @@ def play(note, strength, args, work, env):
         params["vibrato"] = 9
     elif note.playing != "open":
         params["mute"] = note.playing
+    return params, length
+
+
+def play(note, strength, args, work, env):
+    params, length = settings(note, args.alternate_trombone)
     request = {"plugin": str(args.plugin.resolve()), "patch": {"params": params},
                "signals": ["notes"], "sample_rate": 48000, "seconds": 2, "save": True,
                "notes": [{"key": note.key, "velocity": strength, "start_s": 0, "length_s": length}]}

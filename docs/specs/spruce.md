@@ -8,7 +8,7 @@ bank of decaying partials with two decays; this file says where it differs.
 The curves were fitted to the Salamander Grand Piano V3, a modern grand recorded by Alexander Holm (CC
 BY 3.0, [credited in THIRD_PARTY.md](../../THIRD_PARTY.md#recordings-the-instruments-were-fitted-to)):
 a key every minor third, sixteen strengths of strike, a spaced pair close to the strings. Only equations and compact tables are in the script
-([fitting](fitting.md)). *Hammer* and *Duplex* at 50 % and the others at 100 % are the measured
+([fitting](legacy-fitting.md)). *Hammer* and *Duplex* at 50 % and the others at 100 % are the measured
 piano.
 
 ## A voice
