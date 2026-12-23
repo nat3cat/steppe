@@ -118,7 +118,7 @@ host that note is over: a voice never finished keeps its note open forever.
 | `voiceVolume(v)`, `voicePan(v)` | The note's expressions as the host sends them: a gain 0..4 (1 until sent), 0..1 (0.5, the centre) |
 | `voiceVibrato(v)`, `voiceExpression(v)`, `voiceBrightness(v)`, `voicePressure(v)` | 0..1, 0 until sent (MPE arrives as these; a tuning expression is in `voicePitch`) |
 | `setVoiceMode(VoiceMode::Poly)` | Or `Mono` (the newest key held, returning to the last), `Legato` (Mono, gliding without restarting) |
-| `setGlide(ms)`, `setBendRange(semitones)` | The slide between notes (Mono, Legato); the bend's reach (2) |
+| `setGlide(ms)`, `setBendRange(semitones)` | Portamento from the last note in every mode, including Poly, and the bend’s reach (2 semitones) |
 | `setVoiceLimit(n)` | Poly mode plays at most `n` voices at once, 1 to `voiceCount()`: a Voices parameter. Lowering it stops the voices above it (through `stopVoice`) |
 
 A drum machine or a kit names its keys, and hosts show the names in the piano roll:

@@ -232,6 +232,13 @@ def phrasing(t):
     t.over("The second breath fills the bell", second.level(2.20, 2.275) - second.level(1.69, 1.765), 11)
 
     seq = [note(60, 0.74, length=1.35), note(67, 0.75, 0.4, 0.57)]
+    together = record(t, {"glide": 350}, seq)
+    t.ok("A chord starts in tune even with a long slur set",
+         together.left == record(t, {"glide": 0}, seq).left)
+    separated = [note(60, length=.28), note(67, start=.51, length=.46)]
+    isolated = record(t, {"articulation": "legato", "glide": 350}, separated)
+    t.ok("A new breath in Legato starts at the played pitch",
+         isolated.left == record(t, {"articulation": "legato", "glide": 0}, separated).left)
     slide = record(t, {"articulation": "legato", "glide": 139}, seq)
     quick = record(t, {"articulation": "legato", "glide": 7}, seq)
     t.over("A slow slur crosses Eb4", slide.band(63, 0.42) - quick.band(63, 0.42), 13)

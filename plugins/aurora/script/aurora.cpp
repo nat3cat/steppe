@@ -1152,7 +1152,8 @@ struct Aurora : Instrument {
 
     void update() {
         setVoiceMode(articulation.index() == 1 ? VoiceMode::Legato : VoiceMode::Poly);
-        setGlide(glide);
+        setGlide(articulation.index() == 1 && voicePlaying(0) && notes[0].p.held ? glide.value()
+                                                                                 : 0.0);
     }
 
     void startVoice(int v, bool retrigger) {
@@ -1160,6 +1161,9 @@ struct Aurora : Instrument {
         Phrase& p = note.p;
         const int key = voiceKey(v);
         p.held = true;
+        // The voice bank takes its slide time at note-on. Arm the
+        // next join only while the player is still blowing this note.
+        if (articulation.index() == 1) setGlide(glide);
         if (!retrigger) {
             for (int j = 0; j < p.players; ++j) note.desk[j].slur(note.key, key, p.kind);
         } else {
@@ -1182,9 +1186,15 @@ struct Aurora : Instrument {
         note.key = key;
     }
 
-    void releaseVoice(int v) { notes[v].p.held = false; }
+    void releaseVoice(int v) {
+        notes[v].p.held = false;
+        if (v == 0) setGlide(0.0);
+    }
 
-    void stopVoice(int v) { notes[v].history.spill(seats, notes[v].angle); }
+    void stopVoice(int v) {
+        notes[v].history.spill(seats, notes[v].angle);
+        if (v == 0) setGlide(0.0);
+    }
 
     bool drive(int v, int i) {
         Note& note = notes[v];

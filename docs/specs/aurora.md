@@ -47,7 +47,8 @@ pressure and expression add force, brightness tightens the closure and
 vibrato adds pitch motion.
 
 Only Legato is monophonic. An overlap keeps the oscillation, wind and vibrato
-running. The change in tube length estimates which valves move and hence how
+running. Glide sets the travel time on that overlap. A detached note starts
+on its own pitch, including in Legato. The change in tube length estimates which valves move and hence how
 much pressure escapes. A slide keeps its seal. Lifting the newest key can
 return to one still held. The editor sends the new note before releasing the
 old one on a drag. Its fingering and slide positions are guides. Players can
