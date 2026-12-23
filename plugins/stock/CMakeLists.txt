@@ -81,7 +81,9 @@ add_library(product-core STATIC
 target_include_directories(product-core PUBLIC ${fw} ${CMAKE_CURRENT_SOURCE_DIR} ${product_files})
 target_link_libraries(product-core PUBLIC supple-drlibs Threads::Threads)
 supple_defaults(product-core)
-supple_hot_sources(${fw}/core/Definition.cpp
+# The wrapper and runtime instantiate the same inline FFT. Optimize both
+# in debug builds so link order cannot pick an unoptimized audio kernel.
+supple_hot_sources(${SUPPLE_PLUGIN_SOURCES} ${fw}/core/Definition.cpp
   ${SUPPLE_SUITE}/glue/src/script_files.cpp ${SUPPLE_SUITE_RUNTIME_SOURCES})
 add_library(product-impl STATIC ${SUPPLE_PLUGIN_SOURCES})
 target_link_libraries(product-impl PUBLIC product-core clap)
