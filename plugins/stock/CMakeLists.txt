@@ -332,6 +332,7 @@ stock_plugin(Rill "Gain" LATENCY "Precision")
 stock_plugin(Silt "Drive" LATENCY "Oversampling")
 stock_plugin(Ibis "Threshold" LATENCY "Lookahead")
 stock_plugin(Meridian "Target" TRANSPARENT)
+stock_plugin(Scree "Depth" LATENCY "Window")
 stock_plugin(Player "Gain")
 
 if(SUPPLE_BUILD_TESTS)
