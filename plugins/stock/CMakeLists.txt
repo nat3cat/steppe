@@ -325,6 +325,7 @@ stock_plugin(Alder "Voicing" INSTRUMENT)
 stock_plugin(Aurora "Breath" INSTRUMENT)
 stock_plugin(Flint "Volume" INSTRUMENT)
 stock_plugin(Kestrel "Ceiling" LATENCY "Lookahead")
+stock_plugin(Canopy "Output" INSTRUMENT)
 stock_plugin(Player "Gain")
 
 if(SUPPLE_BUILD_TESTS)
