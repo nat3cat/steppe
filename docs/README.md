@@ -59,6 +59,7 @@ One file per part. Past about 450 lines, cut one in two by subject.
 | [Scree](specs/scree.md) | Spectral attenuation and de-essing | `plugins/scree` |
 | [Kestrel](specs/kestrel.md) | Limiting | `plugins/kestrel` |
 | [Meridian](specs/meridian.md) | Loudness, spectrum and stereo comparison | `plugins/meridian` |
+| [Wren](specs/wren.md) | Strobe tuner and reference tone | `plugins/wren` |
 | [Silt](specs/silt.md) | Saturation | `plugins/silt` |
 | [Basalt](specs/basalt.md) | Amplifier, speaker and microphone pair | `plugins/basalt` |
 | [Eddy](specs/eddy.md) | Chorus, flanging, phasing and tremolo | `plugins/eddy` |

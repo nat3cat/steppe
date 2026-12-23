@@ -339,6 +339,7 @@ stock_plugin(Moraine "Output" INSTRUMENT)
 stock_plugin(Shoal "Output" INSTRUMENT)
 stock_plugin(Eddy "Mix" LATENCY "Through")
 stock_plugin(Basalt "Drive" LATENCY "Oversampling")
+stock_plugin(Wren "Tolerance" TRANSPARENT)
 stock_plugin(Player "Gain")
 
 if(SUPPLE_BUILD_TESTS)

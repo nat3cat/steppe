@@ -62,6 +62,7 @@ CASES = {
     "com.suppleaudio.ibis": Case("Ibis", False, "Threshold", 0, 1, passthrough=True),
     "com.suppleaudio.scree": Case("Scree", False, "Depth", 0, 1),
     "com.suppleaudio.kestrel": gain_case("Kestrel", -24, 36, "Gain", passthrough=True),
+    "com.suppleaudio.wren": Case("Wren", False, "Tolerance", 0, 1, "transparent", True),
     "com.suppleaudio.meridian": Case("Meridian", False, "Target", 0, 1, "transparent", True),
     "com.suppleaudio.silt": gain_case("Silt", -36, 24, "Trim"),
     "com.suppleaudio.basalt": gain_case("Basalt", -42, 18, start=-6),

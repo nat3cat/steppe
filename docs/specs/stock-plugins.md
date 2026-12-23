@@ -16,6 +16,7 @@ test one. Plug-ins with retired IDs live in [session readers](session-readers.md
 | [Scree](scree.md) | Spectral attenuation and de-essing | Paint where to listen for a ring, sibilant or masking signal. |
 | [Kestrel](kestrel.md) | Limiting | Set the output ceiling and link the two releases. |
 | [Meridian](meridian.md) | Loudness, spectrum and stereo comparison | Pin a mix and compare it with a second pass. |
+| [Wren](wren.md) | Strobe tuner and reference tone | Watch the upper partials of a piano string move past the fundamental. |
 
 ## Colour and space
 
