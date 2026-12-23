@@ -156,8 +156,11 @@ Each patch is `p.add("Name")` and `.set(member, value)` calls with a
 constant, a bool or a choice's key (`.set(shape, "soft")`), `.route()`
 calls for its routes (see [modulation](dsp-modulation.md)), and `.file(sample, "factory:pad.flac")`
 for a file member's factory file (see [files](dsp-runtime.md#files)); a parameter left out takes its
-default. Nothing else belongs here (no loops or locals), and
-the compiler checks names, ranges and choices.
+default. You can continue a patch on a new statement. For example,
+`p.add("Warm"); p.set(tilt, -3); p.set(pivot, 800);` builds one patch.
+The next `p.add()` starts a new one. Only these declarations are allowed.
+The compiler checks names, ranges, choices and repeated assignments across
+all statements in a patch.
 
 **Keys and IDs.** A parameter's patch key is its member's name in
 snake_case (`lowCut` is `low_cut`), and its CLAP id is a hash of the key.

@@ -271,6 +271,9 @@ void Sema::evaluatePatches(FunctionDecl* f) {
     scopes_.emplace_back();
     declareLocal(f->params[0]);
     std::set<std::string> names;
+    std::set<uint32_t> assigned;
+    std::set<std::string> routed;
+    auto& patches = out_.plugin.factoryPatches;
     for (Stmt* stmt : static_cast<CompoundStmt*>(f->body)->body) {
         if (stmt->kind != StmtKind::Expr) {
             syntax(stmt->loc);
@@ -291,26 +294,36 @@ void Sema::evaluatePatches(FunctionDecl* f) {
             continue;
         }
         std::reverse(chain.begin(), chain.end());
+        // Like the native builder, continue the patch up to the next
+        // add(). A large key map need not be one deeply nested call.
         auto* add = chain.front();
-        if (static_cast<MemberExpr*>(add->callee)->member != "add" || add->args.size() != 1) {
+        size_t begin = 0;
+        if (static_cast<MemberExpr*>(add->callee)->member == "add") {
+            if (add->args.size() != 1) {
+                syntax(add->loc);
+                continue;
+            }
+            auto name = evaluate(add->args[0]);
+            if (!name || name->kind != Constant::Kind::String) {
+                syntax(add->loc);
+                continue;
+            }
+            auto& entry = patches.emplace_back();
+            entry.name = name->stringValue;
+            if (entry.name.empty() || entry.name.size() > 64 ||
+                entry.name.find('\0') != std::string::npos || !names.insert(entry.name).second)
+                error(add->loc, "script.patch.name",
+                      "factory patch names must be unique, nonempty and at most 64 bytes",
+                      "give each patch a distinct short name");
+            assigned.clear();
+            routed.clear();
+            begin = 1;
+        } else if (patches.empty()) {
             syntax(add->loc);
             continue;
         }
-        auto name = evaluate(add->args[0]);
-        if (!name || name->kind != Constant::Kind::String) {
-            syntax(add->loc);
-            continue;
-        }
-        FactoryPatchModel patch;
-        patch.name = name->stringValue;
-        if (patch.name.empty() || patch.name.size() > 64 ||
-            patch.name.find('\0') != std::string::npos || !names.insert(patch.name).second)
-            error(add->loc, "script.patch.name",
-                  "factory patch names must be unique, nonempty and at most 64 bytes",
-                  "give each patch a distinct short name");
-        std::set<uint32_t> assigned;
-        std::set<std::string> routed;
-        for (size_t i = 1; i < chain.size(); ++i) {
+        FactoryPatchModel& patch = patches.back();
+        for (size_t i = begin; i < chain.size(); ++i) {
             auto* set = chain[i];
             if (static_cast<MemberExpr*>(set->callee)->member == "route") {
                 if (out_.plugin.kind == PluginKind::Module)
@@ -379,7 +392,6 @@ void Sema::evaluatePatches(FunctionDecl* f) {
                     "use a value in the Param's declared physical range (percent as 30, not 0.3)");
             patch.values.emplace_back(p->id, physical);
         }
-        out_.plugin.factoryPatches.push_back(std::move(patch));
     }
     scopes_ = std::move(savedScopes);
     fn_ = savedFn;

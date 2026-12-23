@@ -539,6 +539,15 @@ TEST_CASE("factory patches are constant checked declarations with physical value
     CHECK(firstError(source("for (int i = 0; i < 2; ++i) p.add(\"A\");")) ==
           "script.patch.declaration");
     CHECK(firstError(source("p.add(\"A\").set(gain, 1e308 * 1e308);")) == "script.patch.range");
+    CHECK(firstError(source("p.set(gain, 1);")) == "script.patch.declaration");
+    CHECK(firstError(source(R"(p.add("A").set(gain, 1); p.set(gain, 2);)")) ==
+          "script.patch.duplicate");
+    const auto split = compileOk(source(R"(p.add("A"); p.set(gain, 1);
+                                             p.add("B"); p.set(gain, 2);)"));
+    const auto combined = compileOk(source(R"(p.add("A").set(gain, 1);
+                                                p.add("B").set(gain, 2);)"));
+    REQUIRE(split.program->factoryPatches().size() == 2);
+    CHECK(split.program->factoryPatches() == combined.program->factoryPatches());
     auto good = source("p.add(\"Useful\").set(gain, -3).set(mix, 30).set(mode, \"highpass\");",
                        "    Param mix = percent(\"Mix\", 100);\n    Param mode = choice(\"Mode\", "
                        "{\"Low Pass\", \"HighPass\"}, 0);\n");
