@@ -194,8 +194,11 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
             contents->convolution = std::make_unique<dsp::Convolution>();
             contents->convolution->prepare(ir.data().data(), ir.channels(), ir.frames(),
                                            std::max(1, r.channels));
-        } else
+        } else {
             samples->measure();
+            if (r.kind == static_cast<uint32_t>(D::FileModel::Kind::Sampler))
+                samples->prepareSampler();
+        }
         contents->samples = std::move(samples);
         return contents;
     }

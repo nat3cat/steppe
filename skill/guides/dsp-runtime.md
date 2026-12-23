@@ -120,6 +120,14 @@ is false. Not in `prepare()`: files arrive after it.
 | `AudioFile` | `loaded()`, `channels()`, `frames()`, `revision()`; `sample(c, i)` (0 outside; a channel past the file's last reads its last), `read(c, position)` between samples (cubic), for playing at another speed; `peak(c, from, to)` and `rms(c, from, to)` of frames [from, to), measured when the file loads, so the whole file costs about what a few hundred `sample()` calls do (a waveform overview, onsets, normalizing) |
 | `Convolver` | `process(c, x)`: channel `c` through the impulse response (its first 20 s), no latency; 0 until loaded. `loaded()`, `length()` |
 
+For wide pitch shifts declare `AudioFile s = audioFile("Sound").forSampler();`
+and use `s.readPitched(c, position, step)`. Advance the position yourself.
+The filter follows the absolute step in source frames per output sample,
+up to 64 in either direction. A step of 2 plays an octave higher.
+Integer positions at the original speed play back exactly. The loader
+prepares the lower octaves, roughly doubling the file's memory use.
+On an ordinary `audioFile()` this method gives the same result as `read()`.
+
 Files are members of the plugin struct only, one per member (no arrays),
 and never assigned: read them, or keep what you need in members of your
 own.

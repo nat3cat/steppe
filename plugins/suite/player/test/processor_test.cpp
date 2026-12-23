@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -37,6 +38,7 @@
 #include "supple/base/rt.h"
 #include "supple/script_catalog.h"
 #include "supple/script_export.h"
+#include "supple/script_files.h"
 #include "supple/script_native.h"
 #include "supple/script_program.h"
 #include "supple/suite/script_copy.h"
@@ -1337,6 +1339,76 @@ struct Levels : Effect {
         CHECK_NEAR(right[static_cast<size_t>(k)], to > from ? std::sqrt(sum / (to - from)) : 0.0,
                    1e-9);
     }
+}
+
+TEST(random_access_pitched_reads_are_in_phase_and_reject_foldover_on_either_side_of_each_octave) {
+    constexpr double tau = 6.283185307179586;
+    script::detail::MeasuredAudio file;
+    file.audio.channel.resize(2);
+    auto& pass = file.audio.channel[0];
+    auto& stop = file.audio.channel[1];
+    pass.resize(32769);
+    stop.resize(pass.size());
+    for (double speed : {0.5,  1., 1.5, 1.95,  2.,  2.375, 2.444, 2.5, 2.50001, 4.,    4.99, 5.001,
+                         7.21, 8., 10., 10.01, 16., 20.,   20.01, 32., 40.,     40.01, 64.}) {
+        const double frequency = 0.375 / std::max(1., speed);
+        for (size_t i = 0; i < pass.size(); ++i) {
+            pass[i] = static_cast<float>(std::sin(tau * frequency * static_cast<double>(i)));
+            stop[i] = static_cast<float>(std::sin(tau * (0.545 / speed) * static_cast<double>(i)));
+        }
+        file.prepareSampler();
+        double maxError = 0.0, maxFold = 0.0;
+        for (int n = 0; n < 320; ++n) {
+            const double frame = 4096.31 + n * speed;
+            const double expected = std::sin(tau * frequency * frame);
+            const double actual = file.pitched(0, frame, speed);
+            maxError = std::max(maxError, std::abs(actual - expected));
+            CHECK(file.pitched(0, frame, -speed) == actual);
+            if (speed >= 1.5) maxFold = std::max(maxFold, std::abs(file.pitched(2, frame, speed)));
+        }
+        CHECK(maxError < 0.003);
+        CHECK(maxFold < 0.00005);
+    }
+    CHECK(file.pitched(0, 32768., 1.) == static_cast<double>(pass.back()));
+    CHECK(file.pitched(0, 53., -1.) == static_cast<double>(pass[53]));
+    CHECK(file.pitched(0, -0.25, 1.) == 0.);
+    CHECK(file.pitched(0, 32769., 64.) == 0.);
+    CHECK(file.pitched(-1, 53., 1.) == 0.);
+    CHECK(file.pitched(0, 53., std::numeric_limits<double>::infinity()) == 0.);
+    CHECK(file.pitched(0, std::numeric_limits<double>::quiet_NaN(), -1.) == 0.);
+    CHECK(file.pitched(0, 53., 1000000.) == file.pitched(0, 53., 64.));
+    for (auto& channel : file.audio.channel) channel.assign(1, 1.0f);
+    file.prepareSampler();
+    CHECK(std::isfinite(file.pitched(7, 0.99, 64.)));
+}
+
+TEST(an_octave_up_discards_the_source_at_15_khz_before_it_can_fold_to_18_khz) {
+    const auto d = compileText(R"(#include <supple/script.h>
+struct Head : Effect {
+    static constexpr Info info = {.name = "Head", .id = "com.example.head"};
+    AudioFile s = audioFile("Sample").forSampler().help("Head source.");
+    void process(Block& io) {
+        for (int i = 0; i < io.frames; ++i) {
+            io[0][i] = s.read(0, 256 + 2 * i);
+            io[1][i] = s.readPitched(1, 256 + 2 * i, 2.0);
+        }
+    }
+};
+)");
+    CHECK(d != nullptr);
+    if (!d) return;
+    const auto path = writeWav("fold.wav", 512, [](int i) {
+        return std::sin(6.283185307179586 * (15000.0 / 48000.0) * i);
+    });
+    Engine engine(d);
+    CHECK(engine.activate(48000, 64, 2, 2));
+    engine.setProperty(0, path, true);
+    double left[64]{}, right[64]{};
+    double* io[] = {left, right};
+    engine.process(io, io, 64);
+    std::filesystem::remove(path);
+    CHECK(*std::max_element(left, left + 64) > 0.99);
+    for (double x : right) CHECK(std::abs(x) < 0.00005);
 }
 
 TEST(an_editor_can_hold_a_sample_through_a_same_size_replacement) {

@@ -1048,6 +1048,10 @@ TEST_CASE("the first scripts' mistakes are refused with a hint") {
           "script.file.declaration");
     CHECK(firstError(plugin("Convolver r = audioFile(\"Room\");\nvoid process(Block& io) {}")) ==
           "script.file.kind");
+    CHECK(firstError(plugin("AudioFile s = audioFile(\"S\").forSampler(2);\n"
+                            "void process(Block& io) {}")) == "script.file.modifier");
+    CHECK(firstError(plugin("Convolver s = impulseResponse(\"S\").forSampler();\n"
+                            "void process(Block& io) {}")) == "script.file.modifier");
     CHECK(firstError(plugin("AudioFile s = audioFile(\"S\").smoothed(5);\n"
                             "void process(Block& io) {}")) == "script.file.modifier");
     CHECK(firstError(plugin("AudioFile s = audioFile(\"S\");\n"

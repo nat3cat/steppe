@@ -211,6 +211,17 @@ Only the worker and main thread manage references. A `Convolver` has
 mutable history and no editor view. `noteNames()` uses parameters alone.
 Each `AudioFile` copy keeps a local revision counter for cache invalidation.
 
+For `audioFile("Source").forSampler()` the loader also prepares five
+lower octaves. An 81-tap half-band filter centres each new frame on
+an even input frame. Together these tables take about as much space
+as the decoded audio. Ordinary files omit them. `readPitched()` takes
+a position and a signed speed in source frames per output frame.
+It interpolates a 96-tap Kaiser-windowed sinc in phase and cutoff,
+blending adjacent octaves near each change of rate. Reads at integer
+positions and original speed return the original sample exactly. Speed
+sets the bandwidth up to 64× in either direction. The caller moves the
+head and handles the ends of the region. All voices run at project rate.
+
 **An `Fft`** has a power of two from 16 to 65,536 points and is made in
 `prepare()`. A size that is constant and wrong is a compile error. Anything else
 wrong (a bin outside, two transforms of different size, use before `prepare()`)

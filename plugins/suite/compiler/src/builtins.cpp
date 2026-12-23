@@ -619,6 +619,8 @@ void Builtins::addClasses() {
     r.method<&S::AudioFile::revision>(file, "int revision() const");
     r.method<&S::AudioFile::sample>(file, "double sample(int channel, int frame) const");
     r.method<&S::AudioFile::read>(file, "double read(int channel, double frame) const");
+    r.method<&S::AudioFile::readPitched>(
+        file, "double readPitched(int channel, double frame, double speed) const");
     r.method<&S::AudioFile::peak>(file, "double peak(int channel, int from, int to) const");
     r.method<&S::AudioFile::rms>(file, "double rms(int channel, int from, int to) const");
     auto* convolver = addClass("Convolver", sizeof(S::Convolver), alignof(S::Convolver));

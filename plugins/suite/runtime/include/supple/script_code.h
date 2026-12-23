@@ -167,7 +167,7 @@ inline constexpr BuiltinSource kInstrumentSources[] = {
 // A file member (AudioFile, Convolver) as the script declares it: a file
 // property of the plugin.
 struct FileModel {
-    enum class Kind { Audio, Impulse };  // audioFile(), impulseResponse()
+    enum class Kind { Audio, Impulse, Sampler };  // audioFile(), impulseResponse(), .forSampler()
 
     std::string member;    // the member's name
     std::string key;       // the patch key (the member's name in snake_case unless given)

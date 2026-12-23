@@ -34,7 +34,7 @@ class ScriptCopy final : public D::EditorServices {
         record_.editor = this;
         D::Instance::bind(*static_cast<S::Plugin*>(self_), &record_);
         for (const D::FileModel& f : code_->files())
-            if (f.kind == D::FileModel::Kind::Audio)
+            if (f.kind != D::FileModel::Kind::Impulse)
                 files_.push_back({f.id, static_cast<unsigned char*>(self_) + f.offset, {}});
         for (const D::ParamModel& m : code_->params()) {
             const int i = table.indexOf(m.id);

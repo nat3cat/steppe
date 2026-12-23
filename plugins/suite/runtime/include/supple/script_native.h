@@ -111,6 +111,8 @@ struct FactoryCollector final : PatchBuilder {
     std::vector<FileModel> fileModels;
 };
 
+static_assert(static_cast<int>(FileSpec::Kind::Sampler) ==
+              static_cast<int>(FileModel::Kind::Sampler));
 static_assert(static_cast<int>(FileSpec::Kind::Impulse) ==
               static_cast<int>(FileModel::Kind::Impulse));
 static_assert(static_cast<int>(SignalKind::Phase) == static_cast<int>(PortModel::Signal::Phase));

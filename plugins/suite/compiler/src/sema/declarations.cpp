@@ -402,16 +402,24 @@ class Reader {
     }
 
     Value fileModifier(const std::string& mod, Constant c) {
+        if (mod == "forSampler") {
+            if (!call_->args.empty() || c.file.kind == FileModel::Kind::Impulse)
+                return refuse(call_->loc, "script.file.modifier",
+                              ".forSampler() takes no arguments and needs an audio file",
+                              "audioFile(\"Source\").forSampler()");
+            c.file.kind = FileModel::Kind::Sampler;
+            return c;
+        }
         std::string* text = mod == "help"          ? &c.file.description
                             : mod == "withKey"     ? &c.file.key
                             : mod == "withDefault" ? &c.file.def
                                                    : nullptr;
         if (!text)
-            return refuse(
-                call_->loc, "script.file.modifier",
-                "'." + mod +
-                    "()' is a parameter's; a file takes .help(), .withKey() and .withDefault()",
-                "audioFile(\"Sample\").help(\"...\")");
+            return refuse(call_->loc, "script.file.modifier",
+                          "'." + mod +
+                              "()' is not a file modifier. Use .help(), .withKey(), .withDefault() "
+                              "or .forSampler()",
+                          "audioFile(\"Sample\").help(\"...\")");
         const auto arg = onlyText();
         if (!arg) return needsText(mod, "script.file.modifier");
         if (mod == "withDefault" && !script::detail::factoryFileName(*arg))

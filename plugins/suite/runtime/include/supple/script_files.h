@@ -8,6 +8,7 @@
 // the framework's DSP headers), and scripts never see it.
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <vector>
@@ -37,6 +38,15 @@ struct MeasuredAudio final : FilePreview {
     };
     std::vector<Levels> levels;
     void measure();
+
+    // Pitched sources only. The sum of the five lower octaves is less
+    // than one more copy of the original for a long file.
+    struct Kernels;
+    const Kernels* kernels = nullptr;
+    std::array<std::vector<std::vector<float>>, 5> octaves;
+    void prepareSampler();
+    double pitched(int channel, double frame, double speed) const;
+
     double peak(int channel, int from, int to) const;
     double rms(int channel, int from, int to) const;
 };

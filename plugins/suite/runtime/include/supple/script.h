@@ -679,13 +679,19 @@ class Group {
 // factory file plays in the plugin built from the script, in any host; the
 // script player has none, so there the member starts with no file.
 struct FileSpec {
-    enum class Kind { Audio, Impulse };
+    enum class Kind { Audio, Impulse, Sampler };
     Kind kind = Kind::Audio;
     const char* name = "";
     const char* description = "";
     const char* key = "";  // the patch key; the member's name when empty
     const char* def = "";  // a factory file, "factory:<name>"; none when empty
 
+    // Ask the loader to prepare lower octaves for readPitched().
+    FileSpec forSampler() const {
+        FileSpec f = *this;
+        if (kind == Kind::Audio) f.kind = Kind::Sampler;
+        return f;
+    }
     FileSpec help(const char* text) const {
         FileSpec f = *this;
         f.description = text;
@@ -745,6 +751,10 @@ class AudioFile {
     double sample(int channel, int frame) const;
     // Between samples, interpolated (cubic): for playing at another speed.
     double read(int channel, double frame) const;
+    // Windowed-sinc playback on a file declared with .forSampler().
+    // Speed is source frames per output sample, positive or negative.
+    // Plain files keep read()'s cubic interpolation.
+    double readPitched(int channel, double frame, double speed) const;
     // The largest |sample| of `channel` in frames [from, to), and their root
     // mean square (frames outside the file count as silence); 0 for none.
     // Measured when the file loads, so a range of any length -- the whole
