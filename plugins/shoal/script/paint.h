@@ -133,6 +133,25 @@ void header(Canvas& g) const {
     field(g, 6, "Choke time");
     button(g, 7, "Mirror pairs", mirror.on());
     field(g, 8, "Output");
+    // The signal meters can be still while a mix automation lane is
+    // moving. Leave the gain itself visible, with a mark at unity.
+    const Cell& fader = desk.box[8];
+    const double left = fader.x + kFaderInset, y = fader.y + fader.h - 3;
+    const double length = fader.w - 2 * kFaderInset;
+    const double position = length * output.normalized();
+    const double unity = length * kUnity;
+    g.fillStyle(0x534f46);
+    g.fillRect(left, y, length, 2);
+    g.fillStyle(sea);
+    g.fillRect(left, y, min(position, unity), 2);
+    if (position > unity) {
+        g.fillStyle(coral);
+        g.fillRect(left + unity, y, position - unity, 2);
+    }
+    g.fillStyle(letter);
+    g.fillRect(left + unity, y - 2, 1, 4);
+    g.fillStyle(paper);
+    g.fillRoundRect(left + position - 2, y - 2, 4, 5, 1);
     for (int i = 0; i < 2; ++i) {
         const double db = gainToDb(i == 0 ? peakL.get() : peakR.get());
         for (int k = 0; k < 16; ++k) {

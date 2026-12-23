@@ -91,6 +91,10 @@ def editor(t):
     def drag(x, y, u, v, **flags):
         return dict(action="drag", x=x, y=y, to_x=u, to_y=v, **flags)
 
+    trim = t.preview([drag(933, 47, 947, 47)])
+    t.near("Output strip catches at unity from any starting position", trim["output"], 0, .0001)
+    trim = t.preview([drag(933, 47, 985, 47, shift=True)])
+    t.near("Shift trims a tenth of a throw", trim["output"], -6.4, .0001)
     layers = t.preview([click(82, 410), click(411, 409, shift=True), click(881, 340),
                         *[key(c) for c in "-7.5"], key("Enter"), click(507, 534)])
     t.ok("link three pads and distribute all velocities", layers.get("zone1.loud") == 42 and

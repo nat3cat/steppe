@@ -88,7 +88,15 @@ void pressArea(const Pointer& p) {
     }
 }
 void drag(const Pointer& p) {
-    if (numeric(target)) {
+    const Cell& fader = desk.box[8];
+    if (target == 8 && startY >= fader.y + fader.h - 7) {
+        // Grab relative to the setting, so starting a drag at the far
+        // end of the travel can never cause a gain jump.
+        const double length = fader.w - 2 * kFaderInset;
+        const double position = values[current] + (mx - startX) * (p.shift() ? .1 : 1.) / length;
+        output.editNormalized(!p.shift() && abs(position - kUnity) * length <= 1.5 ? kUnity
+                                                                                   : position);
+    } else if (numeric(target)) {
         const double delta = ((mx - startX) - (my - startY)) * (p.shift() ? .0005 : .005);
         for (int i = 0; i < kZones; ++i)
             if (affected(target, i)) setting(target, i).editNormalized(values[i] + delta);

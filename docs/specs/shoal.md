@@ -87,6 +87,8 @@ specifies a 60 dB fall during playback, or zero to keep the recorded decay.
 Routing, trim, loop, direction, mapping, attack, decay and delay latch
 at the strike. Pair zero goes to the main output. Mirror pairs adds
 each routed pad to the main mix as well. Output trims all nine buses.
+The strip below Output follows the gain even in silence. Drag horizontally
+to ride it. The white marker catches at unity unless you hold Shift.
 Leave Mirror pairs off if the receiving mixer sums every pair.
 
 ## Editing

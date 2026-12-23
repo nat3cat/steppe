@@ -8,6 +8,7 @@ constexpr int coral = 0xff9278, sea = 0x70d8ba, corn = 0xf6cf77, lilac = 0xc1b1f
 constexpr double sampleX = 633.0, sampleY = 116.0, sampleW = 502.0, sampleH = 96.0;
 constexpr double fieldX = 46.0, fieldY = 556.0, fieldW = 1088.0, fieldH = 100.0, foot = 695.0;
 constexpr int kFields = 51;
+constexpr double kFaderInset = 7., kUnity = 60. / 72.;
 int colour(int i) { return i < 4 ? coral : i < 8 ? corn : i < 12 ? sea : lilac; }
 int shadowOf(int i) { return i < 4 ? 0xb1543b : i < 8 ? 0xc69030 : i < 12 ? 0x3c987f : 0x8875be; }
 double padX(int i) { return 23.0 + (i % 4) * 148.0; }
