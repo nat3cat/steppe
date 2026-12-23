@@ -328,6 +328,7 @@ stock_plugin(Kestrel "Ceiling" LATENCY "Lookahead")
 stock_plugin(Canopy "Output" INSTRUMENT)
 stock_plugin(Rill "Gain" LATENCY "Precision")
 stock_plugin(Silt "Drive" LATENCY "Oversampling")
+stock_plugin(Ibis "Threshold" LATENCY "Lookahead")
 stock_plugin(Player "Gain")
 
 if(SUPPLE_BUILD_TESTS)
