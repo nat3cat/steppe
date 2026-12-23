@@ -826,7 +826,8 @@ step in the same history. It can also work on a branch, which you listen to and 
 
 **Help > Connect an agent…** sets up Claude Code, Codex, Hermes, Antigravity or Pi. Choose one, look at the command
 and click **Connect**. It also links the Steppe skill, which explains the project's structure and languages to
-the agent. Start Steppe first, then the agent.
+the agent. It doesn't matter which you start first: the tools are always listed, and work while Steppe is open. If
+you want them out of an agent's way, switch the server off in the agent's own settings.
 
 For another client, **Help > MCP server…** has the paths and the JSON to paste, and **Help > Download skill…** a copy of
 the skill. In a build tree:

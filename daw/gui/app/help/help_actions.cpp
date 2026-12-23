@@ -302,10 +302,10 @@ void HelpActions::mcp() {
                              [this, engine] { copy(engine); })
         .icon = ui::Icon::Copy;
     paragraph(content, "help.mcp.instructions",
-              "Start " + std::string(product::kName) +
-                  " first when using the running-app server. It reconnects on the next tool call "
-                  "after the app restarts. For a second instance, start the app with --instance "
-                  "NAME and add --instance NAME to the server's arguments.");
+              "The running-app server's tools work while " + std::string(product::kName) +
+                  " is open, however often it closes and starts again. For a second instance, "
+                  "start the app with --instance NAME and add --instance NAME to the server's "
+                  "arguments.");
     json::Value entry = json::Value::object(), servers = json::Value::object(),
                 config = json::Value::object();
     entry["command"] = pathText(executables_.mcp);
@@ -340,7 +340,7 @@ void HelpActions::agents() {
               "Adds " + name +
                   "'s MCP server to your agent's settings and links the bundled skill into its "
                   "skills folder, so the agent can operate this copy of " +
-                  name + ". Start " + name + " before you use the agent.");
+                  name + ". Its tools work while " + name + " is open.");
     form->body().emplace<ui::Section>("help.agent.host", "Agent", ui::Icon::Code);
     auto& choices = row(form->body(), "help.agent.choices");
     choices

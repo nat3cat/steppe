@@ -75,6 +75,13 @@ json::Value tool(std::string name, std::string title, std::string description, j
     if (stringField(output, "type") == "object") value["outputSchema"] = std::move(output);
     return value;
 }
+// One order wherever a proxy's list came from, so that an unchanged one compares equal.
+void sortTools(json::Value& tools) {
+    auto& list = tools.asArray();
+    std::sort(list.begin(), list.end(), [](const auto& a, const auto& b) {
+        return stringField(a, "name") < stringField(b, "name");
+    });
+}
 // The commands whose results may name files to attach as audio content: only these, so no other
 // result (a script's, say) can make the adapter read a file.
 bool inlineAudioCommand(std::string_view command) {
@@ -161,20 +168,34 @@ Server::Server(const cmd::Registry& registry, cmd::Dispatcher& dispatcher, ToolS
     }
     queryTool_ = registry.find("session.describe") != nullptr;
 }
-Server::Server(rpc::Client& client, Reconnect reconnect, ToolSet tools)
-    : proxyClient_(&client), reconnect_(std::move(reconnect)), toolSet_(tools) {
+Server::Server(rpc::Client& client, Reconnect reconnect, ToolSet tools, json::Value known)
+    : dedicated_(std::move(known)),
+      proxyClient_(&client),
+      reconnect_(std::move(reconnect)),
+      toolSet_(tools) {
+    sortTools(dedicated_);
+    for (const auto& item : dedicated_.asArray())
+        if (stringField(item, "name") == "session_describe") queryTool_ = true;
     invoke_ = [this, &client](std::string_view name, const json::Value& args, const cmd::Origin&) {
         auto call = client.callWithDelivery(name, args);
         delivery_ = call.delivery;
         return std::move(call.result);
     };
 }
-Result<std::unique_ptr<Server>> Server::proxy(rpc::Client& client, Reconnect reconnect,
-                                              ToolSet tools) {
-    auto server = std::unique_ptr<Server>(new Server(client, std::move(reconnect), tools));
-    auto ready = server->refreshCatalogue();
-    if (!ready) return ready.error();
-    return server;
+std::unique_ptr<Server> Server::proxy(rpc::Client& client, Reconnect reconnect, ToolSet tools,
+                                      json::Value known) {
+    return std::unique_ptr<Server>(
+        new Server(client, std::move(reconnect), tools, std::move(known)));
+}
+void Server::tryProxy() {
+    if (!proxyClient_) return;
+    // A client gives a server that says nothing at its start up, and an app that
+    // is busy or hangs may not answer for a minute.
+    constexpr std::chrono::milliseconds kPatience{5000};
+    const auto usual = proxyClient_->timeout();
+    proxyClient_->setTimeout(std::min(usual, kPatience));
+    (void)prepareProxy();  // the next call tries again, and reports what is wrong
+    proxyClient_->setTimeout(usual);
 }
 Status Server::prepareProxy() {
     if (!proxyClient_) return {};
@@ -242,14 +263,14 @@ Status Server::refreshCatalogue() {
     if (proxyClient_->connectionGeneration() != generation)
         return Error("mcp.registry", "connection changed while reading the command catalogue",
                      "/commands", "retry after the application has restarted");
-    const bool notify = initialized_ && !index_.isNull();
+    sortTools(dedicated);
     index_ = std::move(*listed);
     dedicated_ = std::move(dedicated);
     commands_.swap(commandsByTool);
     kinds_.swap(kinds);
     queryTool_ = latest.contains("session.describe");
     catalogueGeneration_ = generation;
-    if (notify) toolsChanged_ = true;
+    toolsChanged_ = !shown_.isNull() && tools() != shown_;
     return {};
 }
 json::Value Server::takeNotifications() {
@@ -297,7 +318,9 @@ Result<json::Value> Server::call(std::string_view name, const json::Value& args)
     // Only a request known not to have been sent may run again; reroute it
     // through fresh query admission and dedicated-tool lookup before retrying.
     const auto ready = prepareProxy();
-    return ready && unsent ? callTool(name, args) : result;
+    if (!unsent) return result;
+    if (!ready) return ready.error();
+    return callTool(name, args);
 }
 Result<json::Value> Server::callTool(std::string_view name, const json::Value& args) {
     if (name == "describe" || name == "exec" || (name == "query" && queryTool_))
@@ -407,9 +430,10 @@ std::optional<json::Value> Server::handle(json::Value request) {
     if (!initialized_) return rpc::errorReply(*id, -32000, "Initialize first");
     if (method == "ping") return rpc::reply(*id, json::Value::object());
     if (method == "tools/list") {
-        if (auto ready = prepareProxy(); !ready)
-            return rpc::errorReply(*id, -32000, ready.error().toString());
-        return rpc::reply(*id, json::Value::object({{"tools", tools()}}));
+        tryProxy();
+        toolsChanged_ = false;  // this answer is the news
+        shown_ = tools();
+        return rpc::reply(*id, json::Value::object({{"tools", shown_}}));
     }
     if (method == "tools/call") return toolReply(*id, args);
     return rpc::errorReply(*id, -32601, "Method not found");
@@ -434,16 +458,15 @@ json::Value Server::initialize(const json::Value& id, const json::Value& args) {
     origin_.agent = meta ? stringField(*meta, "agent") : std::string{};
     auto versionName = requested->asString();
     if (versionName != "2025-06-18" && versionName != "2025-11-25") versionName = "2025-11-25";
-    if (proxyClient_) {
-        auto ready = prepareProxy();
-        if (!ready) return rpc::errorReply(id, -32000, ready.error().toString());
+    tryProxy();
+    if (proxyClient_ && proxyClient_->connectionGeneration()) {
+        // A connection made before this client introduced itself.
         auto hello =
             json::Value::object({{"client", origin_.client.empty() ? "mcp-client" : origin_.client},
                                  {"agent", origin_.agent},
                                  {"protocol", 1},
                                  {"mcp", true}});
-        auto greeted = proxyClient_->call("rpc.hello", hello);
-        if (!greeted) return rpc::errorReply(id, -32000, greeted.error().toString());
+        (void)proxyClient_->call("rpc.hello", hello);
     }
     initialized_ = true;
     auto result = json::Value::object(

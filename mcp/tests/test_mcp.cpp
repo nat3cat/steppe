@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/cmd/describe.h>
 #include <supple/mcp/server.h>
 #include <supple/product.h>
 #include <supple/test/result.h>
@@ -387,7 +388,7 @@ TEST_CASE("proxy MCP forwards calls over the Unix control socket") {
     REQUIRE(started);
     rpc::Client client;
     REQUIRE(client.connect(path, "proxy", {}, true));
-    auto proxy = requireValue(mcp::Server::proxy(client));
+    auto proxy = mcp::Server::proxy(client);
     auto initialized = request(
         *proxy,
         R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"remote-client"}}})");
@@ -449,10 +450,10 @@ TEST_CASE("the proxy reconnects after the app restarts") {
     rpc::Client client;
     REQUIRE(client.connect(path, "proxy", {}, true));
     int reconnects = 0;
-    auto proxy = requireValue(mcp::Server::proxy(client, [&](const cmd::Origin&) {
+    auto proxy = mcp::Server::proxy(client, [&](const cmd::Origin&) {
         ++reconnects;
         return client.connect(path, "proxy", {}, true);
-    }));
+    });
     request(
         *proxy,
         R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"remote-client"}}})");
@@ -540,10 +541,11 @@ TEST_CASE("restarted catalogues refresh query admission and notify the MCP clien
                 reconnect = [&](const cmd::Origin&) {
                     return client.connect(path, "catalogue-test", {}, true);
                 };
-            auto proxy = requireValue(mcp::Server::proxy(client, reconnect, tools));
+            auto proxy = mcp::Server::proxy(client, reconnect, tools);
             auto initialized = request(
                 *proxy,
                 R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}})");
+            request(*proxy, R"({"jsonrpc":"2.0","id":0,"method":"tools/list"})");
             first.stop();
             if (customReconnect) {
                 client.close();  // force the explicit reconnect callback
@@ -652,6 +654,125 @@ TEST_CASE("restarted catalogues refresh query admission and notify the MCP clien
     }
 }
 
+TEST_CASE("a proxy starts without the app, shows what it knows and finds the app by itself") {
+    auto commands = registry();
+    Host host;
+    cmd::Dispatcher bus(commands, host);
+    ModelQueue model;
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("mcp-closed-" + std::to_string(::getpid()) + ".sock");
+    const auto names = [](const json::Value& listed) {
+        std::set<std::string> out;
+        for (const auto& tool : listed.find("result")->find("tools")->asArray())
+            out.insert(tool.find("name")->asString());
+        return out;
+    };
+    const char* initialize =
+        R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"early"}}})";
+    const char* list = R"({"jsonrpc":"2.0","id":2,"method":"tools/list"})";
+    const char* add =
+        R"({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"counter_add","arguments":{"value":2}}})";
+    const auto count = [&](mcp::Server& proxy) {
+        const auto reply = request(proxy, add);
+        const auto* content = reply.find("result")->find("structuredContent");
+        REQUIRE(content->find("count"));
+        return content->find("count")->asInt();
+    };
+    // The same list, and one of another build: a tool more and one with another text.
+    for (const bool same : {true, false}) {
+        INFO("same build: ", same);
+        host.count = 0;
+        auto known = cmd::mcpToolList(commands);
+        if (!same) {
+            auto gone = known.asArray().front();
+            gone["name"] = "counter_gone";
+            known.push_back(std::move(gone));
+        }
+        rpc::Client client;
+        auto proxy = mcp::Server::proxy(
+            client,
+            [&](const cmd::Origin& origin) -> Status {
+                if (auto status = client.connect(path, origin.client, origin.agent, true); !status)
+                    return Error("test.closed", "closed", "", "open it");
+                return {};
+            },
+            mcp::ToolSet::Core, known);
+        const auto started = request(*proxy, initialize);
+        REQUIRE(started.find("result"));
+        CHECK(started.find("result")->find("capabilities")->find("tools")->find("listChanged"));
+        auto expected = names(request(*proxy, list));
+        CHECK(expected.contains("counter_add"));
+        CHECK(expected.contains("exec"));
+        CHECK(expected.contains("counter_gone") == !same);
+        const auto closed = request(*proxy, add);
+        CHECK(closed.find("result")->find("isError")->asBool());
+        CHECK(closed.find("result")->find("structuredContent")->find("code")->asString() ==
+              "test.closed");
+        CHECK(proxy->takeNotifications().asArray().empty());
+
+        {
+            rpc::Server app(commands, bus, [&](auto task) { model.post(std::move(task)); });
+            REQUIRE(app.start(path));
+            CHECK(count(*proxy) == 2);
+            CHECK(host.last.client == "early");
+            CHECK(proxy->takeNotifications().size() == (same ? 0U : 1U));
+            expected.erase("counter_gone");
+            CHECK(names(request(*proxy, list)) == expected);
+            app.stop();
+        }
+        // Closed again: the tools stay, calls say so, and the next start is found too.
+        CHECK(names(request(*proxy, list)) == expected);
+        CHECK(request(*proxy, add)
+                  .find("result")
+                  ->find("structuredContent")
+                  ->find("code")
+                  ->asString() == "test.closed");
+        rpc::Server again(commands, bus, [&](auto task) { model.post(std::move(task)); });
+        REQUIRE(again.start(path));
+        CHECK(count(*proxy) == 4);
+        CHECK(proxy->takeNotifications().asArray().empty());
+        client.close();
+        again.stop();
+    }
+}
+
+TEST_CASE("an app that hangs delays the start of a proxy by seconds, and its calls say why") {
+    auto commands = registry();
+    Host host;
+    cmd::Dispatcher bus(commands, host);
+    std::vector<std::function<void()>> never;  // accepted, never run
+    std::mutex mutex;
+    rpc::Server app(commands, bus, [&](auto task) {
+        std::lock_guard lock(mutex);
+        never.push_back(std::move(task));
+    });
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("mcp-hang-" + std::to_string(::getpid()) + ".sock");
+    REQUIRE(app.start(path));
+    rpc::Client client;
+    client.setTimeout(std::chrono::milliseconds(50));
+    auto proxy = mcp::Server::proxy(
+        client,
+        [&](const cmd::Origin& origin) {
+            return client.connect(path, origin.client, origin.agent, true);
+        },
+        mcp::ToolSet::Core, cmd::mcpToolList(commands));
+    CHECK(
+        request(
+            *proxy,
+            R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}})")
+            .find("result"));
+    CHECK(request(*proxy, R"({"jsonrpc":"2.0","id":2,"method":"tools/list"})").find("result"));
+    CHECK(client.timeout() == std::chrono::milliseconds(50));
+    const auto reply = request(
+        *proxy,
+        R"({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"counter_add","arguments":{"value":1}}})");
+    CHECK(reply.find("result")->find("structuredContent")->find("code")->asString() ==
+          "rpc.timeout");
+    client.close();
+    app.stop();
+}
+
 TEST_CASE("an edit whose reply is lost is not resent after catalogue refresh") {
     struct StopAfterEdit : Host {
         std::function<void()> afterEdit;
@@ -674,11 +795,11 @@ TEST_CASE("an edit whose reply is lost is not resent after catalogue refresh") {
     REQUIRE(client.connect(path, "lost-reply", {}, true));
     std::promise<Status> restarted;
     auto ready = restarted.get_future().share();
-    auto proxy = requireValue(mcp::Server::proxy(client, [&](const cmd::Origin& origin) -> Status {
+    auto proxy = mcp::Server::proxy(client, [&](const cmd::Origin& origin) -> Status {
         const auto& status = ready.get();
         if (!status) return status.error();
         return client.connect(path, origin.client, origin.agent, true);
-    }));
+    });
     request(
         *proxy,
         R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"lost-reply"}}})");
@@ -735,7 +856,7 @@ TEST_CASE("remote transport-looking command errors never authorize edit replay")
         REQUIRE(remote.start(path));
         rpc::Client client;
         REQUIRE(client.connect(path, "delivery"));
-        auto proxy = requireValue(mcp::Server::proxy(client));
+        auto proxy = mcp::Server::proxy(client);
         request(
             *proxy,
             R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}})");
@@ -806,7 +927,11 @@ TEST_CASE("proxy startup fetches only selected tools and resolves other commands
     for (auto set : {mcp::ToolSet::Core, mcp::ToolSet::All}) {
         mcp::Server local(commands, dispatcher, set);
         host.takeLog();
-        auto proxy = requireValue(mcp::Server::proxy(client, {}, set));
+        auto proxy = mcp::Server::proxy(client, {}, set);
+        CHECK(host.takeLog().empty());
+        request(
+            *proxy,
+            R"({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}})");
         auto startup = host.takeLog();
         std::set<std::string> expected;
         for (const auto* info : commands.all()) {

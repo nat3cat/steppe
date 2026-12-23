@@ -6,7 +6,8 @@
 //       One invocation {"command": "...", "args": {...}} or a batch
 //       {"batch": {"label": ..., "steps": [...]}} against a fresh session;
 //       prints the result (or the error) as JSON. Exit 0 = ok, 1 = error.
-//   <slug>-sandbox registry [--markdown | --mcp-tools | --lua | --markdown-dir DIR | --groups |
+//   <slug>-sandbox registry [--markdown | --mcp-tools [core|all] | --lua | --markdown-dir DIR |
+//   --groups |
 //   --group NAME]
 //       The command registry document, the Markdown reference, or the MCP
 //       tool list (generator output; drift-tested against skill/generated/).
@@ -41,7 +42,8 @@ int usage() {
     std::fprintf(
         stderr,
         "usage: %.*s-sandbox exec '<json>' [--workdir DIR] [--record-midi] [--plugin-path P]...\n"
-        "       %.*s-sandbox registry [--markdown | --mcp-tools | --lua | --markdown-dir DIR | "
+        "       %.*s-sandbox registry [--markdown | --mcp-tools [core|all] | --lua | "
+        "--markdown-dir DIR | "
         "--groups | --group "
         "NAME]\n"
         "       %.*s-sandbox --mcp [--workdir DIR] [--record-midi] [--plugin-path P]...\n"

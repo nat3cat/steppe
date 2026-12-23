@@ -277,8 +277,7 @@ TEST_CASE("proxy MCP attaches render audio as audio content") {
     rpc::Client client;
     REQUIRE(client.connect(path, "proxy", {}, true));
     auto proxy = mcp::Server::proxy(client);
-    REQUIRE(proxy);
-    checkAudio(**proxy);
+    checkAudio(*proxy);
     client.close();
     rpcServer.stop();
 }

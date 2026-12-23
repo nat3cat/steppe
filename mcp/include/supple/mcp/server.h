@@ -38,12 +38,16 @@ class Server {
   public:
     Server(const cmd::Registry& registry, cmd::Dispatcher& dispatcher,
            ToolSet tools = ToolSet::Core);
-    // A proxy to an app's control socket. `reconnect` (optional) connects the
-    // client again after the app restarted; a call whose request never reached
-    // the app (it was gone) reconnects once and is sent again.
+    // A proxy to an app's control socket, whether the app runs or not. `reconnect`
+    // (optional) connects the client, at first and after the app restarted; a
+    // call whose request never reached the app (it was gone) reconnects once and
+    // is sent again. Its error is the answer to a call while the app is closed.
+    // `known`, an array as cmd::mcpToolList makes it, is what tools/list shows
+    // until the app has been reached; from then on it is the app's own list.
     using Reconnect = std::function<Status(const cmd::Origin&)>;
-    static Result<std::unique_ptr<Server>> proxy(rpc::Client& client, Reconnect reconnect = {},
-                                                 ToolSet tools = ToolSet::Core);
+    static std::unique_ptr<Server> proxy(rpc::Client& client, Reconnect reconnect = {},
+                                         ToolSet tools = ToolSet::Core,
+                                         json::Value known = json::Value::array());
     // Synchronous test/embedding overloads. Production stdio uses two fds.
     Status serve(std::istream& input, std::ostream& output, Tick tick = {});
     // As above, reading requests from `fd` so it can be polled with the tick's
@@ -59,8 +63,10 @@ class Server {
     json::Value takeNotifications();
 
   private:
-    Server(rpc::Client& client, Reconnect reconnect, ToolSet tools);
+    Server(rpc::Client& client, Reconnect reconnect, ToolSet tools, json::Value known);
     Status prepareProxy();
+    // prepareProxy() where the answer does not depend on it.
+    void tryProxy();
     Status refreshCatalogue();
     json::Value initialize(const json::Value& id, const json::Value& args);
     json::Value toolReply(const json::Value& id, const json::Value& args);
@@ -82,6 +88,7 @@ class Server {
     ToolSet toolSet_ = ToolSet::Core;
     std::uint64_t catalogueGeneration_ = 0;
     json::Value index_;
+    json::Value shown_;  // the last answer to tools/list, null before one
     bool toolsChanged_ = false;
     bool queryTool_ = false;
     bool initialized_ = false;

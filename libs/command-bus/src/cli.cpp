@@ -49,8 +49,10 @@ int showRegistry(const Registry& registry, const std::vector<std::string>& args,
         print(registry.exportJson());
     else if (args[1] == "--markdown")
         writeText(markdownReference(registry));
-    else if (args[1] == "--mcp-tools")
+    else if (args[1] == "--mcp-tools" && (args.size() == 2 || args[2] == "core"))
         print(mcpToolList(registry));
+    else if (args[1] == "--mcp-tools" && args[2] == "all")
+        print(mcpToolList(registry, true));
     else if (args[1] == "--markdown-dir" && args.size() == 3) {
         if (auto written = writeMarkdownDirectory(registry, args[2]); !written) {
             print(written.error());

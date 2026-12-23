@@ -90,6 +90,7 @@ class Client {
     // that stops accepting data ends it with rpc.timeout, or rpc.connect
     // while connecting.
     void setTimeout(std::chrono::milliseconds timeout);
+    std::chrono::milliseconds timeout() const { return timeout_; }
     Result<json::Value> call(std::string_view method,
                              const json::Value& params = json::Value::object());
     // Local provenance of this command, independent of a reconnect handshake or

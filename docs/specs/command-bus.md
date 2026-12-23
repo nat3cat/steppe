@@ -234,14 +234,20 @@ listed in `inline_audio_omitted`.
 
 ### The proxy
 
-- At start it reads the list of commands once and the description of each tool it shows. Everything else it asks for
-  when it is needed.
-- After the application restarts, the next call finds a new connection and reads the list again before it decides
-  anything. If the list changed, the client gets `notifications/tools/list_changed` before the answer.
+- **It starts whether the application runs or not**, because clients report a server that doesn't start as broken. The
+  build puts the engine's tool lists into the program (`mcp/tools/embed_tools.cmake`), and it shows those until it has
+  reached the application. It never shows fewer: many clients read the list once and ignore later changes.
+- A call while the application is closed fails with `mcp.app_not_running`. The hint has the command that opens it. The
+  proxy never opens it itself.
+- From the application it reads the list of commands once and the description of each tool it shows. Everything else it
+  asks for when it is needed. Starting and listing wait 5 seconds for it at most.
+- After the application starts or restarts, the next call finds the new connection and reads the list again before it
+  decides anything. If the client was shown another list, as from another version, it gets
+  `notifications/tools/list_changed` before the answer.
 - **A call is repeated once, and only if it was certainly not sent.** It then goes through the new list from the
   start. An edit whose answer was lost is not repeated (`mcp/tests/test_mcp.cpp`).
-- An application of a version without `exposure` in its list is refused with a hint to update both, not served from
-  guesses.
+- Calls to an application of a version without `exposure` in its list are refused with a hint to update both, not
+  served from guesses.
 - It waits 60 seconds for an answer, twice what `job.wait` may take.
 
 ### Standard input and output

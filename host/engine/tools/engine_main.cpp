@@ -6,7 +6,8 @@
 //       One invocation {"command": ..., "args": {...}} or {"batch": {...}}
 //       against the project (a new one when --project is absent or missing);
 //       --save writes the project back afterwards. Prints the result JSON.
-//   <slug>-engine registry [--markdown | --mcp-tools | --lua | --markdown-dir DIR | --groups |
+//   <slug>-engine registry [--markdown | --mcp-tools [core|all] | --lua | --markdown-dir DIR |
+//   --groups |
 //   --group NAME]
 //       The engine's command registry, Markdown reference, MCP tool list or
 //       the LuaLS annotations of the scripting bindings; --groups the command groups
@@ -61,7 +62,8 @@ int usage() {
         stderr,
         "usage: %s-engine exec '<json>' [--project FILE] [--save] [--workdir DIR] "
         "[--plugin-path P]...\n"
-        "       %s-engine registry [--markdown | --mcp-tools | --lua | --markdown-dir DIR | "
+        "       %s-engine registry [--markdown | --mcp-tools [core|all] | --lua | --markdown-dir "
+        "DIR | "
         "--groups | --group NAME]\n"
         "       %s-engine modules --markdown\n"
         "       %s-engine --mcp [--tools core|all] [--project FILE] [--workdir DIR] [--plugin-path "

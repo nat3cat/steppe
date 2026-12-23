@@ -13,6 +13,38 @@ from pathlib import Path
 from mcp_stdio import session, wait_for_socket
 
 
+def check_closed(server_command, proxy_binary, socket):
+    """A client that connected before the app keeps its tools through starts and stops, and
+    needs neither a new list nor a new connection."""
+    probe = {"text": "track.add"}
+    with session([proxy_binary, "--socket", str(socket)], "early-bird", timeout=30) as mcp:
+        def refused():
+            error = mcp.refused("track.add", {"name": "Bass"}, "mcp.app_not_running")
+            assert str(socket) in error["path"], error
+            assert "no need to reconnect" in error["hint"], error
+
+        def serve():
+            server = subprocess.Popen(server_command, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.PIPE)
+            wait_for_socket(server, socket, 1200, "socket server")
+            return server
+
+        closed = mcp.request("tools/list", {})["result"]["tools"]
+        assert {"session_describe", "describe", "exec", "query"} <= {t["name"] for t in closed}
+        refused()
+        for _ in range(2):
+            server = serve()
+            try:
+                # Of the same build, the app has the same list: the reply comes first, so
+                # there was no notification.
+                assert mcp.call("describe", probe)["namespaces"]
+                assert mcp.request("tools/list", {})["result"]["tools"] == closed
+            finally:
+                processes.stop(server, timeout=5)
+            refused()
+            assert mcp.request("tools/list", {})["result"]["tools"] == closed
+
+
 def main():
     server_binary, proxy_binary, target = sys.argv[1:4]
     engine_mode = target == "--engine"
@@ -23,6 +55,8 @@ def main():
         command = [server_binary, "serve", "--socket", str(socket), "--workdir", temporary]
         if not engine_mode:
             command += ["--plugin-path", str(Path(target).parent)]
+        if engine_mode:
+            check_closed(command, proxy_binary, socket)
         server = subprocess.Popen(
             command,
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
