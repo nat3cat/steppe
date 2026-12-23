@@ -2,8 +2,8 @@
 
 The stock sampler: one sound, played three ways. *Classic* pitches it across the keys with a sustain
 loop, *one-shot* plays it whole at any key, *slice* cuts it up, a slice a key. One script,
-`plugins/coppice/script/coppice.cpp`; what every stock plug-in promises is in
-[stock plug-ins](stock-plugins.md#what-all-of-them-promise).
+`plugins/legacy/coppice/script/coppice.cpp`; what every stock plug-in promises is in
+[session readers](session-readers.md#what-all-of-them-promise).
 
 Where Coppice has what [Marram](marram.md) has, it has the same keys, filters, envelopes, LFOs,
 routes and look, so that whoever knows one knows most of the other. Zones, velocity layers, round
@@ -63,7 +63,7 @@ The file is the property `sample`: a path, or `factory:<name>` for one inside th
 ([semantic params](semantic-params-extension.md#the-patch)). A new instance plays
 `factory:keys.flac`.
 
-The factory samples in `plugins/coppice/samples/` are first-party and CC0, 48 kHz and 16-bit, each
+The factory samples in `plugins/legacy/coppice/samples/` are first-party and CC0, 48 kHz and 16-bit, each
 peaking at −3 dBFS. They were rendered from Marram out of `recipes.json` there, by
 `tools/factory-samples/render.py`. The break is made of Marram's kick, snare and hats.
 

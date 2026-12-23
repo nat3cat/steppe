@@ -22,6 +22,9 @@ struct PluginInfo {
     std::vector<std::string> features;
     bool instrument = false;  // declares the "instrument" feature
     bool semantic = false;    // implements com.suppleaudio.semantic-params/1
+    // Available to saved references by ID, omitted from lists and name suggestions.
+    // Set by the host from the installation path, never from a module or its cache.
+    bool sessionOnly = false;
 };
 
 // Scans files or directories (recursively) for.clap binaries and.vst3 bundles. Third-party

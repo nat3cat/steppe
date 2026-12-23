@@ -468,6 +468,10 @@ Result<std::vector<PluginInfo>> scan(std::span<const fs::path> paths, const Scan
     const auto directory =
         options.cacheDirectory.empty() ? cacheDirectory() : options.cacheDirectory;
     const auto stock = stockPluginDir();
+    const auto sessions = sessionPluginDir();
+    // An explicit scan of the readers alone is useful for inspecting them.
+    // In the application's search path they only resolve saved references.
+    const bool appScan = stock && std::find(paths.begin(), paths.end(), *stock) != paths.end();
 
     const auto files = modules(paths);
     std::vector<Module> all(files.size());
@@ -475,7 +479,8 @@ Result<std::vector<PluginInfo>> scan(std::span<const fs::path> paths, const Scan
     for (std::size_t k = 0; k < files.size(); ++k) {
         Module& m = all[k];
         m.path = files[k];
-        const bool ours = stock && m.path.parent_path() == *stock;
+        const bool ours = (stock && m.path.parent_path() == *stock) ||
+                          (sessions && m.path.parent_path() == *sessions);
         if (options.forceInProcess || (ours && !options.superviseAll)) {
             m.outcome = scanModuleInProcess(m.path);
             continue;
@@ -503,9 +508,11 @@ Result<std::vector<PluginInfo>> scan(std::span<const fs::path> paths, const Scan
     for (Module& m : all) {
         if (m.cached) ++found.cachedModules;
         if (m.warning) found.warnings.push_back(std::move(*m.warning));
-        if (*m.outcome)
+        if (*m.outcome) {
+            if (appScan && sessions && m.path.parent_path() == *sessions)
+                for (auto& plugin : **m.outcome) plugin.sessionOnly = true;
             std::move((*m.outcome)->begin(), (*m.outcome)->end(), std::back_inserter(plugins));
-        else
+        } else
             found.failures.push_back({m.path, m.outcome->error(), m.cached});
     }
     return plugins;

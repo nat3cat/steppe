@@ -632,7 +632,7 @@ TEST_CASE("render previews are 16-bit WAVs named in inline_audio") {
 }
 
 TEST_CASE("plugin.describe exposes live CLAP note_names for Drumlin and tracks MIDI map edits") {
-    const auto stock = host::stockPluginDir();
+    const auto stock = host::sessionPluginDir();
     if (!stock || !fs::exists(*stock / "Drumlin.clap")) {
         MESSAGE("Drumlin.clap not built: skipping Drumlin plugin.describe note_names test");
         return;

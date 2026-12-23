@@ -55,9 +55,13 @@ PluginList pluginList(std::span<const host::PluginInfo> plugins, const host::Sca
     PluginList out;
     out.scan = scanReport(report);
     if (filter.empty()) out.plugins.reserve(plugins.size());
+    bool privateId = false;
     for (std::size_t i = 0; i < plugins.size(); ++i) {
         const auto& p = plugins[i];
-        if (!matches(p, filter)) continue;
+        // A copy left in a user's CLAP folder can be shadowed by the
+        // private reader. Offering that row would load a different copy.
+        if (!host::shadowed(plugins, i)) privateId = p.sessionOnly;
+        if (privateId || p.sessionOnly || !matches(p, filter)) continue;
         out.plugins.push_back({p.id,
                                p.name,
                                p.vendor,

@@ -13,8 +13,10 @@
 - **A reset copies as little as it can.** The compiler finds which fields the audio code can change and
   restores those; empty delay memory is restored by its size and cleared in place. Where it cannot prove
   this, it copies everything.
-- Names come from plants and landscape, with `Gain` the exception. Ids and state tags are permanent:
-  `com.suppleaudio.<name>`.
+- Names come from nature. IDs (`com.suppleaudio.<name>`) and state tags are permanent.
+  A different instrument or processor gets a fresh ID. [Session readers](../specs/session-readers.md)
+  keep their own modules, assets and regression tests. The application can load a project by ID
+  without requiring a user to install a second collection in another host.
 
 ## Why
 
@@ -24,7 +26,7 @@ into it.
 
 ## Alternatives
 
-- **A project for each plug-in:** 24 configurations and 24 copies of the same objects and tests.
+- **A project for each plug-in:** as many configurations and copies of the same objects and tests.
 - **One module with all plug-ins:** a crash takes them all, and they cannot be shipped one by one.
 - **A shared runtime library:** a copied plug-in would need it beside it.
 - **Asking script authors to write the reset:** they would have to find every changing field, always.

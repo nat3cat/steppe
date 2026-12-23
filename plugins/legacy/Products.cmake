@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Supple Audio
+# Private session readers. The same scripts, assets, IDs and parameter keys
+# keep a saved mix playable. Each module also retains its regression tests.
+stock_plugin(Yarrow "Output")
+stock_plugin(Sundew "Output" LATENCY "Lookahead")
+stock_plugin(Treeline "Gain")
+stock_plugin(Gorse "Output")
+stock_plugin(Hickory "Gain")
+stock_plugin(Sorrel "Threshold" LATENCY "Lookahead")
+stock_plugin(Teasel "Drive" LATENCY "Quality")
+stock_plugin(Bracken "Output")
+stock_plugin(Ghyll "Room Width")
+stock_plugin(Lichen "Target" TRANSPARENT)
+stock_plugin(Marram "Osc 1 Level" INSTRUMENT LATENCY "Oversampling")
+stock_plugin(Withy "Delay")
+stock_plugin(Pollia "Output")
+stock_plugin(Umber "Drive" LATENCY "Latency")
+stock_plugin(Sedge "Tolerance" TRANSPARENT)
+stock_plugin(Gain "Gain")
+stock_plugin(Hornbeam "Gain" LATENCY "Quality")
+stock_plugin(Coppice "Gain" INSTRUMENT LATENCY "Oversampling")
+stock_plugin(Pollard "Pad 1 Level" INSTRUMENT LATENCY "Oversampling")
+stock_plugin(Drumlin "Kick Level" INSTRUMENT)
+stock_plugin(Rowan "Drive" INSTRUMENT LATENCY "Oversampling")
+stock_plugin(Larch "Volume" INSTRUMENT)
+stock_plugin(Spruce "Volume" INSTRUMENT)

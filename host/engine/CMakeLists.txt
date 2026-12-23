@@ -519,12 +519,13 @@ target_link_libraries(engine.tests PRIVATE supple::diagnostics supple::host-comm
 supple_precompile(engine.tests doctest/doctest.h supple/engine/app.h)
 add_dependencies(engine.tests clap-host-fixtures clap-host-vst3-fixtures ${PRODUCT_SLUG}-bridge)
 if(SUPPLE_BUILD_PLUGINS)
-  add_dependencies(engine.tests plugin-player plugin-marram plugin-drumlin script-export-kit)
+  add_dependencies(engine.tests plugin-player plugin-marram plugin-drumlin plugin-yarrow plugin-cirrus script-export-kit)
 endif()
 target_compile_definitions(engine.tests PRIVATE FIXTURE_CLAP_PATH="$<TARGET_FILE:clap-host-fixtures>"
                            FIXTURE_VST3_PATH="${CMAKE_BINARY_DIR}/host/clap-host/test-vst3.vst3"
                            BRIDGE_PATH="$<TARGET_FILE:${PRODUCT_SLUG}-bridge>"
                            STOCK_CLAP_DIR="${CMAKE_BINARY_DIR}/plugins/clap"
+                           SESSION_CLAP_DIR="${CMAKE_BINARY_DIR}/plugins/sessions"
                            SUPPLE_SCRIPT_EXAMPLES="${PROJECT_SOURCE_DIR}/plugins/suite/examples"
                            SUPPLE_RACK_RECIPES="${PROJECT_SOURCE_DIR}/docs/guides/rack-recipes.md"
                            SAVED_MUSIC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/saved_music"
@@ -619,7 +620,7 @@ if(_engine_linux_tests)
   target_compile_definitions(engine-bench PRIVATE
     BENCH_DRIVER="${PROJECT_SOURCE_DIR}/tools/bench/run.py"
     BENCH_RECIPE="${CMAKE_CURRENT_SOURCE_DIR}/bench/session.json"
-    BENCH_PLUGINS="${CMAKE_BINARY_DIR}/plugins/clap")
+    BENCH_PLUGINS="${CMAKE_BINARY_DIR}/plugins/sessions")
   target_sources(engine.tests PRIVATE tests/playback/test_bench.cpp bench/session.cpp)
   target_include_directories(engine.tests PRIVATE bench)
   target_compile_definitions(engine.tests PRIVATE BENCH_RECIPE="${CMAKE_CURRENT_SOURCE_DIR}/bench/session.json")
@@ -663,7 +664,7 @@ if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT SUPPLE_SANITIZE)
     list(APPEND _songs mcp-music-ripple mcp-music-skater)
     engine_script_test(mcp-music-ripple ${_demos}/ripple-loom/make_session.py)
     engine_script_test(mcp-music-skater ${_demos}/house-on-the-water/make_skater.py)
-    engine_script_test(mcp-journey ${_integration}/mcp_journey.py ${CMAKE_BINARY_DIR}/plugins/clap
+    engine_script_test(mcp-journey ${_integration}/mcp_journey.py ${CMAKE_BINARY_DIR}/plugins/sessions
       $<TARGET_FILE:clap-host-fixtures>)
     # COST starts this long one early, before the short checks run out.
     set_tests_properties(engine.mcp-journey PROPERTIES LABELS "engine;slow" TIMEOUT 1800 COST 60)

@@ -138,7 +138,7 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--sandbox", default=os.path.join(ROOT, "build/dev/host/sandbox", PRODUCT_SLUG + "-sandbox" + EXE))
-    ap.add_argument("--plugin", default=os.path.join(ROOT, "build/dev/plugins/clap/Marram.clap"))
+    ap.add_argument("--plugin", default=os.path.join(ROOT, "build/dev/plugins/sessions/Marram.clap"))
     ap.add_argument("--flac", default=os.path.join(ROOT, "build/dev/tools/factory-samples/factory-sample-flac" + EXE))
     a = ap.parse_args()
     book = json.load(open(a.recipes, encoding="utf-8"))

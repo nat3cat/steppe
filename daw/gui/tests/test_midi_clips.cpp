@@ -30,7 +30,8 @@ using Fixture = gui::test::MidiFixture;
 using gui::test::kTest;
 
 TEST_CASE("MIDI editor: a clip's take envelopes and take FX parameters get lanes in clip beats") {
-    Fixture f({SUPPLE_CLAP_DIR});  // the stock plug-ins only
+    Fixture f(
+        {SUPPLE_SESSION_CLAP_DIR, std::filesystem::path(SUPPLE_CLAP_DIR) / "Script Player.clap"});
     if (!f.ok) return;
     f.exec("scene.add", R"({"name":"Verse"})");
     const std::string track = f.app->head().items.find(*model::Id::parse(f.item))->track.str();
@@ -571,7 +572,8 @@ TEST_CASE("MIDI editor: a modulated clip take FX parameter gets its lane, band a
     // A route's lane on a clip's take FX is in clip
     // time, as its envelopes are; without an envelope it draws the parameter's
     // value and the band, takes no press, and hides with its header.
-    Fixture f({SUPPLE_CLAP_DIR});  // the stock plug-ins only
+    Fixture f(
+        {SUPPLE_SESSION_CLAP_DIR, std::filesystem::path(SUPPLE_CLAP_DIR) / "Script Player.clap"});
     if (!f.ok) return;
     f.exec("scene.add", R"({"name":"Verse"})");
     const std::string track = f.app->head().items.find(*model::Id::parse(f.item))->track.str();
@@ -718,7 +720,8 @@ TEST_CASE("MIDI editor: a modulated clip take FX parameter gets its lane, band a
 }
 
 TEST_CASE("MIDI editor: an audio clip's Lanes menu and clip-time lanes are in seconds") {
-    Fixture f({SUPPLE_CLAP_DIR});  // the stock plug-ins only
+    // The golden includes the name and the Time knob's initial value.
+    Fixture f({std::filesystem::path(SUPPLE_SESSION_CLAP_DIR) / "Bracken.clap"});
     if (!f.ok) return;
     peaks::PeakService peaks(f.dir / "peaks", [](std::function<void()>) {});
     f.editor->setPeaks(&peaks);

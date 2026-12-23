@@ -47,7 +47,8 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui::test::U
         engine::AppOptions options;
         options.workdir = dir;
         options.jobFinishedHook = std::move(jobFinished);
-        options.pluginPath = {std::filesystem::path(SUPPLE_CLAP_DIR)};  // the stock plugins only
+        options.pluginPath = {std::filesystem::path(SUPPLE_SESSION_CLAP_DIR),
+                              std::filesystem::path(SUPPLE_CLAP_DIR) / "Script Player.clap"};
         startEngine(std::move(options), gui::test::Attach::Yes);
         gui::test::linkGeneratedMedia(app->mediaDir());
         REQUIRE(gui::generateSession(*dispatcher, app->mediaDir(), 6));

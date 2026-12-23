@@ -215,6 +215,7 @@ class InstancePool {
     model::Isolation defaultIsolation_ = model::Isolation::InProcess;
     LoadOverrides overrides_;
     mutable std::optional<std::optional<std::filesystem::path>> stockDir_;  // found when needed
+    mutable std::optional<std::filesystem::path> sessionDir_;
     MainThreadWake* mainWake_ = nullptr;
     Resolver resolve_;
     host::HostIdentity identity_;

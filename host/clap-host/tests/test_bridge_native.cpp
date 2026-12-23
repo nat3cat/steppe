@@ -950,7 +950,7 @@ TEST_CASE("a Create reply cut short or with something behind it is refused") {
 }
 
 TEST_CASE("CLAP note names travel through both in-process and bridged instances") {
-    const auto stock = stockPluginDir();
+    const auto stock = sessionPluginDir();
     if (!stock || !std::filesystem::exists(*stock / "Drumlin.clap")) {
         MESSAGE("Drumlin.clap not built: skipping Drumlin note-name test");
         return;

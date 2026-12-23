@@ -312,7 +312,7 @@ TEST_CASE("an editor follows its effect onto a replacement instance (needs a dis
     engine::AppOptions options;
     options.workdir = std::filesystem::temp_directory_path() /
                       ("supple-editor-replace-" + std::to_string(testProcessId()));
-    options.pluginPath = {std::filesystem::path(SUPPLE_CLAP_DIR)};
+    options.pluginPath = {std::filesystem::path(SUPPLE_SESSION_CLAP_DIR)};
     options.identity = host::HostIdentity{gui::test::name(), "Supple Audio", "", "0"};
     auto app = requireValue(engine::EngineApp::create(options));
     auto registry = engine::engineCommands();

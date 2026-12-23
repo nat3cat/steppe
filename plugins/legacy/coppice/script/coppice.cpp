@@ -1,0 +1,2424 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Supple Audio
+#include <supple/script.h>
+
+#include "../../../common/script/lfo.h"
+#include "../../../common/script/note_name.h"
+#include "../../../common/script/palette_earth.h"
+
+// Coppice: Steppe's sampler.
+//
+// A coppiced wood is cut back to its stools and grows again from them, every
+// shoot a new stem from the same root. Coppice plays one sound -- a file of
+// the user's, or one of its factory samples -- three ways:
+//
+//   Classic    pitched across the keys from its root: a region of the file,
+//              forward or reversed, and inside it a loop (forward with a
+//              crossfade, or ping-pong) that sustains while the key is held
+//              and, with Play On, lets the sound run to its end once it is up.
+//   One-Shot   the region whole at each key, whatever the key does.
+//   Slice      the region cut at its hits (or into equal parts), a slice a
+//              key from First Key up: Trigger plays a slice to its end, Gate
+//              while the key is held, Thru on through the rest of the region.
+//
+// Each voice then goes through one filter (a ladder or a state-variable
+// filter) and its amp envelope; a second envelope bends the pitch and moves
+// the cutoff; two LFOs, four macros and what every instrument has (velocity,
+// the key, the mod wheel...) reach the rest through modulation routes:
+// "velocity>sample.start": {"amount": "20 %"} starts harder notes later.
+//
+// Files arrive resampled to the session's rate, measured as they load (the
+// runtime's peak() and rms()), so a slice's place, the waveform and the
+// level found for Normalize are ready in the block the file arrives in. As
+// in Marram, every voice runs oversampled (2x at Normal, 4x at High) and is
+// brought down once; modulation is worked out every 16 samples of a voice's
+// life, so a render is the same at any block size.
+
+constexpr int kVoices = 32;
+constexpr int kColumns = 1024;  // the waveform's, per channel
+constexpr int kSlices = 64;
+// Room for a chord: the factory samples peak at -3 dBFS, and with this the
+// default's note peaks near -16 dBFS and a chord near -7, about as Marram's do.
+constexpr double kHeadroom = 0.35481339;  // -9 dB
+constexpr int kPane = 256;                // points in a close-up
+constexpr double kPaneMs = 2.5;           // each side of a close-up's centre
+
+// Modes, by their choices' indices.
+constexpr int kClassic = 0;
+constexpr int kOneShot = 1;
+constexpr int kSlice = 2;
+constexpr int kTrigger = 0;
+constexpr int kThru = 2;
+
+#include <supple/sampler.h>
+
+#include "../../../common/script/synth.h"
+
+// What one LFO is set to.
+struct LfoKnobs {
+    Param shape =
+        choice("Shape", {"Sine", "Triangle", "Saw Up", "Saw Down", "Square", "Random", "Drift"}, 0)
+            .keys({"sine", "triangle", "saw_up", "saw_down", "square", "random", "drift"})
+            .help("Its wave: random holds a new value each cycle, drift glides between them.");
+    Param sync = toggle("Sync", false).help("Follow the song's tempo: a cycle per note value.");
+    Param rate =
+        frequency("Rate", 0.01, 50, 2)
+            .defaults({2, 0.5})
+            .polyModulated()
+            .activeUnless(sync)
+            .help("Cycles a second. Routes move it for each note's LFO, not a free one's.");
+    Param division = choice("Division",
+                            {"1/32", "1/16", "1/8T", "1/8", "1/8.", "1/4T", "1/4", "1/4.", "1/2",
+                             "1 Bar", "2 Bars", "4 Bars"},
+                            6)
+                         .keys({"n1_32", "n1_16", "n1_8t", "n1_8", "n1_8d", "n1_4t", "n1_4",
+                                "n1_4d", "n1_2", "bar1", "bar2", "bar4"})
+                         .activeWhen(sync)
+                         .help("How long a cycle lasts, in notes of the song's tempo.");
+    Param mode = choice("Mode", {"Note", "Free"}, 0)
+                     .help(
+                         "Note: each note's own, from its start. Free: one for every voice, "
+                         "running on (synced, it follows the song's position).");
+    Param phase = degrees("Phase", 0, 360, 0)
+                      .help("Where in its cycle it starts (Note), or how far it is moved (Free).");
+    Param delay = milliseconds("Delay", 0, 10000, 0)
+                      .help("How long it takes to fade in after a note starts: a late vibrato.");
+};
+
+struct Coppice : Instrument {
+    static constexpr Info info = {
+        .name = "Coppice",
+        .id = "com.suppleaudio.coppice",
+        .vendor = "Supple Audio",
+        .description =
+            "Sampler: one sound, played pitched with a crossfaded or ping-pong loop, as a "
+            "one-shot, or cut into slices across the keys, through a filter, two envelopes, two "
+            "LFOs and four macros, connected by modulation routes.",
+        .features = {"sampler"},
+        .voices = kVoices};
+
+    // --- Sample ---------------------------------------------------------------------------
+
+    AudioFile sample = audioFile("Sample")
+                           .withDefault("factory:keys.flac")
+                           .help(
+                               "The sound it plays: a WAV, AIFF or FLAC of your own, or one of "
+                               "its factory samples.");
+    Param mode = choice("Mode", {"Classic", "One-Shot", "Slice"}, 0)
+                     .keys({"classic", "one_shot", "slice"})
+                     .withKey("sample.mode")
+                     .in("Sample")
+                     .help(
+                         "Classic plays the sound pitched across the keys, with a loop; "
+                         "One-Shot plays it whole at each key; Slice cuts it into slices, one "
+                         "a key.");
+    Param start = percent("Start", 0)
+                      .withKey("sample.start")
+                      .polyModulated()
+                      .in("Sample")
+                      .help(
+                          "Where in the file the sound starts. Routes move each note's own "
+                          "start, read as it begins: velocity to start, a harder note later.");
+    Param end = percent("End", 100)
+                    .withKey("sample.end")
+                    .in("Sample")
+                    .help("Where it ends: the region between the two is what plays.");
+    Param reverse = toggle("Reverse", false)
+                        .withKey("sample.reverse")
+                        .in("Sample")
+                        .help("Play the region backwards, from its end to its start.");
+    Param normalize = toggle("Normalize", false)
+                          .withKey("sample.normalize")
+                          .in("Sample")
+                          .help("Raise or lower the file so its loudest sample is at 0 dBFS.");
+    Param gain = decibels("Gain", -24, 24, 0)
+                     .withKey("sample.gain")
+                     .in("Sample")
+                     .help("The file's level into the voice.");
+    Param root = integer("Root", 0, 127, 60)
+                     .withKey("sample.root")
+                     .in("Sample")
+                     .activeUnless(mode, {"slice"})
+                     .help("The key that plays the sound as it was recorded (60 is middle C).");
+    Param transpose = semitones("Transpose", -48, 48, 0)
+                          .withKey("sample.transpose")
+                          .in("Sample")
+                          .help("Every key's pitch, moved by whole semitones.");
+    Param keytrack = toggle("Keytrack", true)
+                         .withKey("sample.keytrack")
+                         .in("Sample")
+                         .activeUnless(mode, {"slice"})
+                         .help("Keys change the pitch. Off, every key plays it at the root's.");
+
+    // --- Loop -----------------------------------------------------------------------------
+
+    Param loopMode = choice("Loop", {"Off", "Forward", "Ping-Pong"}, 0)
+                         .keys({"off", "forward", "ping_pong"})
+                         .withKey("loop.mode")
+                         .in("Loop")
+                         .activeWhen(mode, {"classic"})
+                         .help(
+                             "While the key is held, play the loop again and again: forward, "
+                             "or back and forth.");
+    Param loopStart = percent("Loop Start", 50)
+                          .withKey("loop.start")
+                          .in("Loop")
+                          .activeWhen(loopMode, {"forward", "ping_pong"})
+                          .help("Where in the file the loop starts, kept inside the region.");
+    Param loopEnd = percent("Loop End", 100)
+                        .withKey("loop.end")
+                        .in("Loop")
+                        .activeWhen(loopMode, {"forward", "ping_pong"})
+                        .help("Where it ends.");
+    Param crossfade = milliseconds("Crossfade", 0, 1000, 20)
+                          .withKey("loop.crossfade")
+                          .in("Loop")
+                          .activeWhen(loopMode, {"forward"})
+                          .help(
+                              "How long the end of the loop fades into its start, so the seam "
+                              "is not heard; at most half the loop.");
+    Param snap = toggle("Snap", true)
+                     .withKey("loop.snap")
+                     .in("Loop")
+                     .activeWhen(loopMode, {"forward", "ping_pong"})
+                     .help(
+                         "Move the loop's ends to the nearest rising zero crossings (within "
+                         "5 ms), where joining makes no click.");
+    Param playOn = toggle("Play On", false)
+                       .withKey("loop.release")
+                       .in("Loop")
+                       .activeWhen(loopMode, {"forward", "ping_pong"})
+                       .help(
+                           "Once the key is up, leave the loop and play on to the end of the "
+                           "region; off, the loop goes on through the release.");
+
+    // --- Slice ----------------------------------------------------------------------------
+
+    Param sliceBy = choice("Slice By", {"Transients", "Grid"}, 0)
+                        .withKey("slice.by")
+                        .in("Slice")
+                        .activeWhen(mode, {"slice"})
+                        .help("Cut at the sound's hits, or into equal parts.");
+    Param sensitivity = percent("Sensitivity", 50)
+                            .withKey("slice.sensitivity")
+                            .in("Slice")
+                            .activeWhen(sliceBy, {"transients"})
+                            .help("How small a hit makes a slice: more finds softer ones.");
+    Param sliceCount = integer("Slices", 2, kSlices, 16)
+                           .withKey("slice.count")
+                           .in("Slice")
+                           .activeWhen(sliceBy, {"grid"})
+                           .help("How many equal parts.");
+    Param firstKey = integer("First Key", 0, 127, 36)
+                         .withKey("slice.key")
+                         .in("Slice")
+                         .activeWhen(mode, {"slice"})
+                         .help("The key that plays the first slice; each key above, the next.");
+    Param slicePlay = choice("Play", {"Trigger", "Gate", "Thru"}, 0)
+                          .keys({"trigger", "gate", "thru"})
+                          .withKey("slice.play")
+                          .in("Slice")
+                          .activeWhen(mode, {"slice"})
+                          .help(
+                              "Trigger plays a slice to its end; Gate while its key is held; "
+                              "Thru from its start on through the rest of the region.");
+
+    // --- Voice ----------------------------------------------------------------------------
+
+    Param voiceMode = choice("Voice Mode", {"Poly", "Mono", "Legato"}, 0)
+                          .withKey("voice.mode")
+                          .in("Voice")
+                          .help(
+                              "Poly plays chords; Mono one note at a time, each restarting the "
+                              "envelopes; Legato one at a time, gliding without restarting them.");
+    Param polyphony =
+        integer("Polyphony", 1, kVoices, 16)
+            .withKey("voice.polyphony")
+            .in("Voice")
+            .activeWhen(voiceMode, {"poly"})
+            .help("How many notes sound at once; a note past them takes the oldest's voice.");
+    Param glide = milliseconds("Glide", 0, 5000, 0)
+                      .withKey("voice.glide")
+                      .in("Voice")
+                      .help("How long the pitch takes to slide to a new note.");
+    Param bendRange = semitones("Bend Range", 0, 48, 2)
+                          .withKey("voice.bend_range")
+                          .in("Voice")
+                          .help("How far the pitch wheel bends, each way.");
+    Param tune = cents("Tune", -100, 100, 0)
+                     .withKey("voice.tune")
+                     .polyModulated()
+                     .routeRange(-4800, 4800)
+                     .in("Voice")
+                     .help(
+                         "Fine tuning. Routes move the whole voice's pitch through it: an "
+                         "LFO's vibrato, an envelope's sweep.");
+    Param oversampling =
+        choice("Oversampling", {"1x", "2x", "4x"}, 1)
+            .keys({"x1", "x2", "x4"})
+            .withKey("voice.oversampling")
+            .in("Voice")
+            .restarts()
+            .help("Oversampling, which keeps a sound played far above its root free of aliasing.");
+
+    // --- Filter ---------------------------------------------------------------------------
+
+    Param fType = choice("Filter", {"Off", "Ladder", "SVF"}, 0)
+                      .withKey("filter.type")
+                      .in("Filter")
+                      .help("A warm transistor ladder, or a clean state-variable filter.");
+    Param cutoff = frequency("Cutoff", 20, 20000, 2000)
+                       .withKey("filter.cutoff")
+                       .polyModulated()
+                       .in("Filter")
+                       .activeUnless(fType, {"off"})
+                       .help(
+                           "The corner frequency. Key tracking, Env 2 and velocity move it "
+                           "from here.");
+    Param resonance = percent("Resonance", 10)
+                          .withKey("filter.resonance")
+                          .polyModulated()
+                          .in("Filter")
+                          .activeUnless(fType, {"off"})
+                          .help("The peak at the cutoff: near 100 % it rings.");
+    Param slope = choice("Slope", {"12 dB/oct", "24 dB/oct"}, 1)
+                      .keys({"db12", "db24"})
+                      .withKey("filter.slope")
+                      .in("Filter")
+                      .activeWhen(fType, {"ladder"})
+                      .help("How steeply the ladder cuts above the cutoff.");
+    Param fMode = choice("Filter Mode", {"Low Pass", "Band Pass", "High Pass", "Notch"}, 0)
+                      .keys({"lowpass", "bandpass", "highpass", "notch"})
+                      .withKey("filter.mode")
+                      .in("Filter")
+                      .activeWhen(fType, {"svf"})
+                      .help("What the state-variable filter keeps.");
+    Param fKeytrack = percent("Filter Keytrack", 0, 0, 200)
+                          .withKey("filter.keytrack")
+                          .in("Filter")
+                          .activeUnless(fType, {"off"})
+                          .help(
+                              "How far the cutoff follows the note from middle C: 100 % moves "
+                              "it an octave per octave.");
+    Param fEnv = octaves("Filter Env", -8, 8, 0)
+                     .withKey("filter.env")
+                     .in("Filter")
+                     .activeUnless(fType, {"off"})
+                     .help("How far Env 2 moves the cutoff at its peak, in octaves.");
+    Param fVelocity =
+        octaves("Filter Velocity", 0, 4, 0)
+            .withKey("filter.velocity")
+            .in("Filter")
+            .activeUnless(fType, {"off"})
+            .help("How far the hardest notes open the cutoff, in octaves; softer ones less.");
+    Param fDrive = decibels("Drive", 0, 24, 0)
+                       .withKey("filter.drive")
+                       .polyModulated()
+                       .in("Filter")
+                       .activeUnless(fType, {"off"})
+                       .help("Gain into the filter: the ladder saturates and thickens.");
+
+    // --- Amp, Env 2 -------------------------------------------------------------------------
+
+    Param ampAttack = milliseconds("Amp Attack", 0, 30000, 0)
+                          .withKey("amp.attack")
+                          .polyModulated()
+                          .in("Amp")
+                          .help(
+                              "How long a note takes to rise; 0 keeps a drum's attack as "
+                              "sharp as it was recorded.");
+    Param ampDecay = milliseconds("Amp Decay", 1, 30000, 1000)
+                         .withKey("amp.decay")
+                         .polyModulated()
+                         .in("Amp")
+                         .help("How long it then takes to fall to the sustain level.");
+    Param ampSustain = percent("Amp Sustain", 100)
+                           .withKey("amp.sustain")
+                           .in("Amp")
+                           .help("The level held while the key is down.");
+    Param ampRelease = milliseconds("Amp Release", 1, 30000, 100)
+                           .withKey("amp.release")
+                           .polyModulated()
+                           .in("Amp")
+                           .help("How long the note takes to die away once the key is up.");
+    Param ampVelocity =
+        percent("Amp Velocity", 50)
+            .withKey("amp.velocity")
+            .in("Amp")
+            .help("How much softer quiet notes play: at 100 % the softest is 40 dB down.");
+    Param ampLevel = decibels("Amp Level", -48, 12, 0)
+                         .withKey("amp.level")
+                         .polyModulated()
+                         .in("Amp")
+                         .help("Each voice's level after the envelope; routes make a tremolo.");
+    Param ampPan = percent("Pan", 0, -100, 100)
+                       .withKey("amp.pan")
+                       .polyModulated()
+                       .in("Amp")
+                       .help("Where the sound sits, left to right.");
+
+    Param envAttack = milliseconds("Env 2 Attack", 0, 30000, 1)
+                          .withKey("env2.attack")
+                          .polyModulated()
+                          .in("Env 2")
+                          .help("The mod envelope's rise. It moves the pitch and the cutoff.");
+    Param envDecay = milliseconds("Env 2 Decay", 1, 30000, 400)
+                         .withKey("env2.decay")
+                         .polyModulated()
+                         .in("Env 2")
+                         .help("Its fall to the sustain level.");
+    Param envSustain = percent("Env 2 Sustain", 0)
+                           .withKey("env2.sustain")
+                           .in("Env 2")
+                           .help("Its level while the key is down.");
+    Param envRelease = milliseconds("Env 2 Release", 1, 30000, 300)
+                           .withKey("env2.release")
+                           .polyModulated()
+                           .in("Env 2")
+                           .help("Its fall once the key is up.");
+    Param envPitch =
+        semitones("Env 2 Pitch", -48, 48, 0)
+            .withKey("env2.pitch")
+            .in("Env 2")
+            .help("How far it bends the pitch at its peak: a drum's or a zap's sweep.");
+
+    // --- LFOs, macros ---------------------------------------------------------------------
+
+    Group<LfoKnobs, 2> lfoKnobs = group("LFO");
+
+    Param m1 = percent("Macro 1", 0)
+                   .withKey("macro1")
+                   .in("Macros")
+                   .help("A knob for routes to follow (source macro1): one move, many changes.");
+    Param m2 = percent("Macro 2", 0)
+                   .withKey("macro2")
+                   .in("Macros")
+                   .help("A knob for routes to follow (source macro2): one move, many changes.");
+    Param m3 = percent("Macro 3", 0)
+                   .withKey("macro3")
+                   .in("Macros")
+                   .help("A knob for routes to follow (source macro3): one move, many changes.");
+    Param m4 = percent("Macro 4", 0)
+                   .withKey("macro4")
+                   .in("Macros")
+                   .help("A knob for routes to follow (source macro4): one move, many changes.");
+
+    // --- Sources: what the routes may name ------------------------------------------------
+
+    Source ampSource = voiceSource("Amp").unipolar().withKey("amp").help("The amp envelope.");
+    Source env2Source =
+        voiceSource("Env 2").unipolar().withKey("env2").help("The mod envelope, Env 2.");
+    Source lfo1 = voiceSource("LFO 1").help("LFO 1, -1 to 1.");
+    Source lfo2 = voiceSource("LFO 2").help("LFO 2, -1 to 1.");
+    Source macro1 = source("Macro 1").unipolar().help("The Macro 1 knob.");
+    Source macro2 = source("Macro 2").unipolar().help("The Macro 2 knob.");
+    Source macro3 = source("Macro 3").unipolar().help("The Macro 3 knob.");
+    Source macro4 = source("Macro 4").unipolar().help("The Macro 4 knob.");
+
+    Param output =
+        decibels("Output", -36, 12, 0)
+            .smoothed(20)
+            .in("Amp")
+            .help("The level out. A gentle limit above -1 dBFS keeps chords from clipping.");
+
+    // --- What the editor shows, sent by the audio code ---------------------------------------
+
+    Shared<double> outLeft;  // the output's peak, dB, falling back
+    Shared<double> outRight;
+    Shared<int> soundingNow;            // voices playing
+    Shared<int> fileFrames;             // the file's length, 0 for none
+    Shared<int> fileChannels;           // its channels, 1 or 2
+    SharedArray<float, 2048> overview;  // each channel's peak over kColumns columns
+    Shared<int> regionA;                // the region, in file frames
+    Shared<int> regionB;
+    Shared<int> loopA;  // the loop as it plays (snapped), and its crossfade
+    Shared<int> loopB;
+    Shared<double> fadeShown;
+    SharedArray<int, 65> sliceShown;  // the slices' starts, and how many
+    Shared<int> slicesShown;
+    SharedArray<double, 32> heads;  // each sounding voice's file frame; -1 none
+    SharedArray<float, 512> pane;   // the close-ups: kPane points each
+    Shared<int> paneKind;  // 0 start and end, 3 a slice; +10 the loop's seam; +100 reversed
+    Shared<int> paneSlice;
+    SharedArray<double, 2> envShown;  // the newest note's amp and Env 2: their level,
+    SharedArray<int, 2> stageShown;   // and stage (0 idle, 1 attack ... 4 release)
+    SharedArray<double, 2> lfoShown;  // each LFO's place in its two drawn cycles (0..1); -1: none
+    Shared<int> newestKey;            // the newest note's key, -1 none
+
+    // --- State ------------------------------------------------------------------------------
+
+    Array<Voice, kVoices> voice;
+    int factor = 2;
+    double rate = 96000.0;  // the voices' (oversampled) rate
+    Buffer<double> mixL;
+    Buffer<double> mixR;
+    Array<Oversampler, 2> over;
+    int newest = -1;     // the voice of the latest note
+    double peakL = 0.0;  // the output's peaks, falling back
+    double peakR = 0.0;
+    double peakFall = 1.0;  // a sample's, 62.5 dB a second
+    double restL = 0.0;     // what stolen voices were playing, fading out
+    double restR = 0.0;
+    double restFade = 0.99;
+    int notes = 0;
+    int quiet = 0;
+    int tail = 0;  // the tail last reported, in samples
+    Array<FreeLfo, 2> freeLfo;
+    double tempo = 120.0;
+    double beats = 0.0;
+    bool playing = false;
+
+    // The file as measured, and the places worked out from it and the
+    // settings: redone when either changes.
+    int frames = 0;
+    int channels = 0;
+    double mark = -1.0;   // the file's fingerprint
+    double normal = 1.0;  // Normalize's gain
+    int s0 = 0;           // the region
+    int s1 = 0;
+    int ls = 0;  // the loop, snapped
+    int le = 0;
+    Array<int, 65> slices;  // their starts, then the region's end
+    int sliceN = 0;
+    Array<double, 4096> hopLevel;
+    // What the places were worked out for.
+    double wasStart = -1.0, wasEnd = -1.0, wasLoopStart = -1.0, wasLoopEnd = -1.0;
+    double wasSensitivity = -1.0;
+    int wasBy = -1, wasCount = -1, wasSnap = -1;
+
+    // --- Hooks ------------------------------------------------------------------------------
+
+    void prepare() {
+        factor = oversampling.index() == 0 ? 1 : oversampling.index() == 1 ? 2 : 4;
+        rate = sampleRate() * factor;
+        for (int c = 0; c < 2; ++c) {
+            over[c].prepare(factor);
+        }
+        // The voices are made at the oversampled rate and only come down, so the
+        // delay is the down filters' alone, not latency()'s way up and down: 1.4
+        // samples at 2x and 1.8 at 4x (the suite's Oversampler test measures it).
+        setLatency(factor == 1 ? 0 : factor == 2 ? 1 : 2);
+        peakFall = pow(0.99985, 48000.0 / sampleRate());
+        mixL.resize(maxBlockSize() * 4);
+        mixR.resize(maxBlockSize() * 4);
+        restFade = exp(-1.0 / (0.003 * rate));
+        reportTail(false);
+    }
+
+    void update() {
+        setVoiceMode(voiceMode.index() == 0   ? VoiceMode::Poly
+                     : voiceMode.index() == 1 ? VoiceMode::Mono
+                                              : VoiceMode::Legato);
+        setGlide(glide);
+        setBendRange(bendRange);
+        setVoiceLimit(polyphony.index());
+    }
+
+    // --- The file and its places ------------------------------------------------------------
+
+    // Enough of the file to tell one from another: its length, channels, and
+    // its level over the whole and over its first half.
+    double fingerprint() {
+        if (!sample.loaded()) return 0.0;
+        const int n = sample.frames();
+        double m = n * 3.0 + sample.channels();
+        for (int c = 0; c < min(sample.channels(), 2); ++c)
+            m += sample.rms(c, 0, n) * 1e3 * (c + 1) + sample.rms(c, 0, n / 2) * 7e3;
+        return m;
+    }
+
+    // The overview's column k starts at this frame. (An int product would
+    // overflow in a file of a minute.)
+    int columnStart(int k) const { return toInt(static_cast<double>(frames) * k / kColumns); }
+
+    // At a block's start: a new file is measured and drawn, and the places
+    // (the region, the loop, the slices) worked out again when they move.
+    void places() {
+        const double m = fingerprint();
+        const bool fresh = m != mark;
+        if (fresh) {
+            mark = m;
+            frames = sample.loaded() ? sample.frames() : 0;
+            channels = sample.loaded() ? min(sample.channels(), 2) : 0;
+            const double loudest = frames > 0 ? peakOf(sample, 0, frames) : 0.0;
+            normal = loudest > 1e-6 ? 1.0 / loudest : 1.0;
+            for (int c = 0; c < 2; ++c)
+                for (int k = 0; k < kColumns; ++k) {
+                    const int a = columnStart(k), b = max(a + 1, columnStart(k + 1));
+                    overview[c * kColumns + k] =
+                        frames > 0 ? sample.peak(min(c, channels - 1), a, b) : 0.0;
+                }
+            fileFrames.set(frames);
+            fileChannels.set(max(channels, 1));
+            // What the voices were playing is gone: they fade out.
+            for (int v = 0; v < voiceCount(); ++v)
+                if (voice[v].sounding) {
+                    restL += voice[v].lastL;
+                    restR += voice[v].lastR;
+                    voice[v].done = true;
+                }
+        }
+        const bool moved = fresh || start.value() != wasStart || end.value() != wasEnd ||
+                           loopStart.value() != wasLoopStart || loopEnd.value() != wasLoopEnd ||
+                           snap.index() != wasSnap || sliceBy.index() != wasBy ||
+                           sliceCount.index() != wasCount || sensitivity.value() != wasSensitivity;
+        if (!moved) return;
+        wasStart = start.value();
+        wasEnd = end.value();
+        wasLoopStart = loopStart.value();
+        wasLoopEnd = loopEnd.value();
+        wasSnap = snap.index();
+        wasBy = sliceBy.index();
+        wasCount = sliceCount.index();
+        wasSensitivity = sensitivity.value();
+        const int a = toInt(min(start.value(), end.value()) * frames);
+        const int b = toInt(max(start.value(), end.value()) * frames);
+        s0 = clampInt(a, 0, max(frames - 1, 0));
+        s1 = clampInt(max(b, s0 + 1), 0, frames);
+        // The loop: inside the region, and on zero crossings when asked.
+        const int reach = ceilToInt(0.005 * sampleRate());
+        int x = clampInt(toInt(min(loopStart.value(), loopEnd.value()) * frames), s0, s1);
+        int y = clampInt(toInt(max(loopStart.value(), loopEnd.value()) * frames), s0, s1);
+        if (snap.on() && frames > 0) {
+            x = clampInt(zeroNear(sample, x, reach), s0, s1);
+            y = clampInt(zeroNear(sample, y, reach), s0, s1);
+        }
+        ls = x;
+        le = max(y, x);
+        fadeShown.set(min(crossfade * 0.001 * sampleRate(), (le - ls) * 0.5));
+        // The slices.
+        if (frames == 0) {
+            sliceN = 0;
+        } else if (sliceBy.index() == 1) {
+            sliceN = sliceCount.index();
+            for (int k = 0; k < sliceN; ++k) slices[k] = s0 + toInt((s1 - s0) * (k * 1.0 / sliceN));
+        } else {
+            sliceN = findHits(sample, s0, s1, sensitivity.value(), sampleRate(), slices, hopLevel,
+                              kSlices);
+        }
+        slices[sliceN] = s1;
+        regionA.set(s0);
+        regionB.set(s1);
+        loopA.set(ls);
+        loopB.set(le);
+        for (int k = 0; k <= sliceN; ++k) sliceShown[k] = slices[k];
+        slicesShown.set(sliceN);
+    }
+
+    // --- Notes ------------------------------------------------------------------------------
+
+    void startVoice(int v, bool retrigger) {
+        // A note may come before the block's process(), with a new file.
+        places();
+        Voice& s = voice[v];
+        ++notes;
+        newest = v;
+        s.velocity = voiceVelocity(v);
+        const bool fresh = !s.sounding;
+        if (fresh) {
+            for (int c = 0; c < 2; ++c) s.filter[c].clear();
+            s.amp.kill();
+            s.mod.kill();
+            s.ampL = 0.0;
+            s.ampR = 0.0;
+            s.ampLStep = 0.0;
+            s.ampRStep = 0.0;
+            s.ending = false;
+            s.fresh = true;
+            s.tickLeft = 0;
+        }
+        if (retrigger || fresh) {
+            s.amp.gate();
+            s.mod.gate();
+            for (int n = 0; n < 2; ++n) s.lfoPhase[n] = lfoKnobs[n].phase / 360.0;
+            s.lfoCycle.fill(0);
+            s.lfoSeed = imod(notes * 7919 + 17, 1000000);
+            s.age = 0.0;
+            aim(v);
+        }
+        s.sounding = true;
+        s.done = frames == 0 || s.span.length() <= 0;
+    }
+
+    // Where voice v reads, for the note it starts: the region, a slice, and
+    // in Classic the loop; and from where.
+    void aim(int v) {
+        Voice& s = voice[v];
+        const int m = mode.index();
+        s.span.reversed = reverse.on();
+        s.span.loop = kLoopOff;
+        s.slice = -1;
+        s.gated = true;
+        if (m == kSlice) {
+            const int k = voiceKey(v) - firstKey.index();
+            s.slice = k;
+            if (k < 0 || k >= sliceN) {
+                s.span.a = 0;
+                s.span.b = 0;
+                return;
+            }
+            const int play = slicePlay.index();
+            s.span.a = slices[k];
+            s.span.b = play == kThru ? s1 : slices[k + 1];
+            s.gated = play != kTrigger;
+        } else {
+            // A route moves where a note starts (the region's start, or
+            // played backwards its end), within the region.
+            const int moved = toInt(start.forVoice(v) * frames) - toInt(start * frames);
+            s.span.a = s0;
+            s.span.b = s1;
+            if (s.span.reversed)
+                s.span.b = clampInt(s1 - max(moved, 0), s0 + 1, s1);
+            else
+                s.span.a = clampInt(s0 + moved, s0, s1 - 1);
+            s.gated = m == kClassic;
+            if (m == kClassic && loopMode.index() != kLoopOff)
+                s.span.loopOn(loopMode.index(), ls, le, crossfade * 0.001 * sampleRate());
+        }
+        s.q = 0.0;
+        s.dir = 1.0;
+        s.looping = s.span.loop != kLoopOff;
+        s.narrow = channels < 2;
+    }
+
+    void releaseVoice(int v) {
+        Voice& s = voice[v];
+        if (s.gated) {
+            s.amp.release();
+            s.mod.release();
+        }
+        if (playOn.on()) s.looping = false;
+    }
+
+    // Stolen or choked: it stops now, and what it was playing fades out over
+    // a few milliseconds instead of stepping to silence.
+    void stopVoice(int v) {
+        Voice& s = voice[v];
+        if (s.sounding) {
+            restL += s.lastL;
+            restR += s.lastR;
+        }
+        silence(s);
+    }
+
+    void silence(Voice& s) {
+        s.sounding = false;
+        s.done = false;
+        s.amp.kill();
+        s.mod.kill();
+        s.ampL = 0.0;
+        s.ampR = 0.0;
+        s.ampLStep = 0.0;
+        s.ampRStep = 0.0;
+        s.lastL = 0.0;
+        s.lastR = 0.0;
+        s.tickLeft = 0;
+        s.span.a = 0;
+        s.span.b = 0;
+        for (int c = 0; c < 2; ++c) s.filter[c].clear();
+    }
+
+    // --- Control: every kTick frames of a voice -------------------------------------------
+
+    double ms(double t) { return t * 0.001 * sampleRate(); }
+
+    void control(int v, int i) {
+        Voice& s = voice[v];
+        const double steps = kTick * factor;
+        const bool snapNow = s.fresh;
+        s.fresh = false;
+
+        const double ampEnv =
+            s.amp.advance(kTick, ms(ampAttack.forVoice(v)), ms(ampDecay.forVoice(v)), ampSustain,
+                          ms(ampRelease.forVoice(v)));
+        const double modEnv =
+            s.mod.advance(kTick, ms(envAttack.forVoice(v)), ms(envDecay.forVoice(v)), envSustain,
+                          ms(envRelease.forVoice(v)));
+        if (s.ending && s.amp.stage == 0 && !snapNow) {
+            s.done = true;
+            return;
+        }
+        ampSource.set(v, ampEnv);
+        env2Source.set(v, modEnv);
+        lfo1.set(v, lfo(s, v, 0, i));
+        lfo2.set(v, lfo(s, v, 1, i));
+        s.age += kTick;
+
+        // The speed: the key from the root (or the root's own pitch), with
+        // the bend and glide either way, transposed, tuned and swept by Env 2.
+        const double pitch = voicePitch(v, i);
+        const bool tracked = mode.index() != kSlice && keytrack.on();
+        const double semis = (tracked ? pitch - root.index() : pitch - voiceKey(v)) +
+                             transpose.index() + tune.forVoice(v) / 100.0 + envPitch * modEnv;
+        const double target = clamp(exp2(semis / 12.0), 1.0 / 256.0, 32.0) / factor;
+        if (snapNow) {
+            s.step = target;
+            s.stepStep = 0.0;
+        } else {
+            s.stepStep = (target - s.step) / steps;
+        }
+
+        // The filter.
+        if (fType.index() != kOff) {
+            const double keyOct = (pitch - 60.0) / 12.0;
+            const double octs = fKeytrack * keyOct + fEnv * modEnv + fVelocity * s.velocity;
+            const double hz =
+                clamp(cutoff.forVoice(v) * exp2(octs), 10.0, min(22000.0, 0.45 * rate));
+            const double g = tan(pi * hz / rate);
+            const double r = clamp(resonance.forVoice(v), 0.0, 1.0);
+            const double k =
+                fType.index() == kLadder ? 4.0 * r : max(0.005, 2.0 * (1.0 - r) * (1.0 - r));
+            if (snapNow) {
+                s.g = g;
+                s.gStep = 0.0;
+                s.k = k;
+                s.kStep = 0.0;
+            } else {
+                s.gStep = (g - s.g) / steps;
+                s.kStep = (k - s.k) / steps;
+            }
+            s.drive = dbToGain(fDrive.forVoice(v));
+        }
+
+        // Amp: the envelope, velocity, the file's gain, its level, the note's
+        // own volume and pan.
+        const double velDb = -(1.0 - s.velocity) * 40.0 * ampVelocity;
+        const double level = ampEnv * dbToGain(velDb + ampLevel.forVoice(v) + gain) *
+                             (normalize.on() ? normal : 1.0) * voiceVolume(v);
+        const double p = clamp(ampPan.forVoice(v) + (voicePan(v) - 0.5) * 2.0, -1.0, 1.0);
+        if (s.ampPanAt != p) {
+            const double a = (p + 1.0) * 0.25 * pi;
+            s.ampCos = cos(a);
+            s.ampSin = sin(a);
+            s.ampPanAt = p;
+        }
+        const double l = level * s.ampCos * sqrt(2.0);
+        const double rr = level * s.ampSin * sqrt(2.0);
+        if (snapNow) {
+            s.ampL = 0.0;
+            s.ampR = 0.0;
+        }
+        s.ampLStep = (l - s.ampL) / steps;
+        s.ampRStep = (rr - s.ampR) / steps;
+        s.ending = level == 0.0;
+    }
+
+    // LFO n's value for voice v at frame i of the block, faded in over its
+    // delay from the note's start. A note's own moves on by a tick.
+    double lfo(Voice& s, int v, int n, int i) {
+        const LfoKnobs& k = lfoKnobs[n];
+        const double fade = k.delay > 0.0 ? min(1.0, s.age / ms(k.delay)) : 1.0;
+        const double beatHz = tempo / 60.0 / divisionBeats(k.division.index());
+        double t = 0.0;
+        int cycle = 0;
+        int seed = n + 1;
+        if (k.mode.index() == 1) {
+            const bool song = k.sync.on() && playing;
+            const double total = (song ? freeLfo[n].songPhase(i, sampleRate())
+                                       : freeLfo[n].freePhase(i, sampleRate())) +
+                                 k.phase / 360.0;
+            if (!song) cycle = freeLfo[n].cycle;
+            const double whole = floor(total);
+            t = total - whole;
+            cycle += toInt(whole);
+        } else {
+            t = s.lfoPhase[n];
+            cycle = s.lfoCycle[n];
+            seed = s.lfoSeed + n * 7919;
+            const double hz = k.sync.on() ? beatHz : k.rate.forVoice(v);
+            const double next = t + hz * kTick / sampleRate();
+            const double whole = floor(next);
+            s.lfoPhase[n] = next - whole;
+            s.lfoCycle[n] = cycle + toInt(whole);
+        }
+        return lfoWave(k.shape.index(), t, cycle, seed) * fade;
+    }
+
+    void runFree(int n) {
+        const LfoKnobs& k = lfoKnobs[n];
+        const double span = divisionBeats(k.division.index());
+        freeLfo[n].run(k.sync.on() ? tempo / 60.0 / span : k.rate.value(), sampleRate());
+        if (playing && k.sync.on())
+            freeLfo[n].follow(beats, tempo, span, sampleRate());
+        else
+            freeLfo[n].synced = false;
+    }
+
+    // --- Playing ------------------------------------------------------------------------------
+
+    void play(int v, int count) {
+        Voice& s = voice[v];
+        const double endFade = 0.001 * sampleRate();  // a region's last millisecond fades
+        int i = 0;
+        while (i < count) {
+            if (s.tickLeft == 0) {
+                control(v, i);
+                s.tickLeft = kTick;
+                if (s.done) return;
+            }
+            const int run = min(s.tickLeft, count - i);
+            render(s, sample, i, run, factor, endFade, fType.index(), slope.index() == 1,
+                   fMode.index(), mixL, mixR, 0);
+            s.tickLeft -= run;
+            i += run;
+            if (s.done) return;
+        }
+    }
+
+    void process(Block& io) {
+        tempo = io.transport.tempo;
+        beats = io.transport.beats;
+        playing = io.transport.playing;
+        places();
+        for (int n = 0; n < 2; ++n) runFree(n);
+        macro1.set(m1);
+        macro2.set(m2);
+        macro3.set(m3);
+        macro4.set(m4);
+        const int n = io.frames * factor;
+        for (int k = 0; k < n; ++k) {
+            mixL[k] = 0.0;
+            mixR[k] = 0.0;
+        }
+        for (int v = 0; v < voiceCount(); ++v) {
+            Voice& s = voice[v];
+            if (!s.sounding || !voicePlaying(v)) continue;
+            if (!s.done) play(v, io.frames);
+            if (s.done) {
+                silence(s);
+                voiceFinished(v);
+            }
+        }
+        for (int k = 0; k < n; ++k) {
+            if (restL == 0.0 && restR == 0.0) break;
+            mixL[k] += restL;
+            mixR[k] += restR;
+            restL *= restFade;
+            restR *= restFade;
+            if (abs(restL) + abs(restR) < 1e-9) {
+                restL = 0.0;
+                restR = 0.0;
+            }
+        }
+        for (int i = 0; i < io.frames; ++i) {
+            // Long silent: nothing to bring down, and the downsampler has
+            // long since rung out.
+            bool any = false;
+            for (int k = 0; k < factor; ++k)
+                if (mixL[i * factor + k] != 0.0 || mixR[i * factor + k] != 0.0) any = true;
+            if (any)
+                quiet = 0;
+            else if (quiet < 4096)
+                ++quiet;
+            if (quiet == 4095) {
+                over[0].clear();
+                over[1].clear();
+            }
+            double l = 0.0;
+            double r = 0.0;
+            if (quiet < 4096) {
+                over[0].up(0.0);
+                over[1].up(0.0);
+                for (int k = 0; k < factor; ++k) {
+                    over[0].set(k, mixL[i * factor + k]);
+                    over[1].set(k, mixR[i * factor + k]);
+                }
+                l = over[0].down();
+                r = over[1].down();
+            }
+            const double g = kHeadroom * dbToGain(output.at(i));
+            if (io.channels == 1) {
+                io[0][i] = ceiling((l + r) * 0.5 * g);
+            } else {
+                io[0][i] = ceiling(l * g);
+                io[1][i] = ceiling(r * g);
+            }
+            peakL = max(abs(io[0][i]), peakL * peakFall);
+            peakR = max(abs(io[io.channels - 1][i]), peakR * peakFall);
+        }
+        bool sounding = false;
+        for (int v = 0; v < voiceCount(); ++v)
+            if (voice[v].sounding && voicePlaying(v)) sounding = true;
+        reportTail(sounding);
+        for (FreeLfo& l : freeLfo) l.advance(io.frames);
+        show();
+    }
+
+    // How long the output goes on once the keys are up: the longest amp
+    // release (a route may lengthen a voice's), or what is left of a note
+    // that plays on whatever its key does; and 20 ms for a stolen voice's
+    // fade and the downsampler. Raised whenever a voice needs more, lowered
+    // only with no voice sounding.
+    void reportTail(bool sounding) {
+        double longest = ampRelease;
+        for (int v = 0; v < voiceCount(); ++v) {
+            const Voice& s = voice[v];
+            if (!s.sounding || !voicePlaying(v)) continue;
+            longest = max(longest, ampRelease.forVoice(v));
+            if ((!s.gated || !s.looping) && s.step > 0.0)
+                longest = max(longest,
+                              (s.span.length() - s.q) / (s.step * factor) / sampleRate() * 1000.0);
+        }
+        const int want = ceilToInt((min(longest, 600000.0) + 20.0) * 0.001 * sampleRate());
+        if (want > tail || (!sounding && want != tail)) {
+            tail = want;
+            setTail(tail);
+        }
+    }
+
+    // What the editor shows: the level, the voices, where each plays, the
+    // newest note's envelopes and LFOs, and a close-up.
+    void show() {
+        outLeft.set(gainToDb(peakL));
+        outRight.set(gainToDb(peakR));
+        int count = 0;
+        for (int v = 0; v < kVoices; ++v) {
+            const Voice& s = voice[v];
+            const bool on = v < voiceCount() && s.sounding && voicePlaying(v) && !s.done;
+            if (on) ++count;
+            heads[v] = on ? s.span.frame(s.q) : -1.0;
+        }
+        soundingNow.set(count);
+        const bool on = newest >= 0 && voice[newest].sounding && voicePlaying(newest);
+        envShown[0] = on ? voice[newest].amp.level : 0.0;
+        envShown[1] = on ? voice[newest].mod.level : 0.0;
+        stageShown[0] = on ? voice[newest].amp.stage : 0;
+        stageShown[1] = on ? voice[newest].mod.stage : 0;
+        // Each LFO's place in the two cycles the editor draws from its start
+        // phase, so its dot crosses both: a free one from its anchor and the
+        // frames since, a note's from the newest note's start.
+        for (int k = 0; k < 2; ++k) {
+            const bool free = lfoKnobs[k].mode.index() == 1;
+            const double phase = lfoKnobs[k].phase / 360.0;
+            lfoShown[k] =
+                free ? wrap01((freeLfo[k].cycle + freeLfo[k].freePhase(0, sampleRate())) * 0.5)
+                : on ? wrap01((voice[newest].lfoCycle[k] + voice[newest].lfoPhase[k] - phase) * 0.5)
+                     : -1.0;
+        }
+        newestKey.set(on ? voiceKey(newest) : -1);
+        closeUp(on);
+    }
+
+    // The close-ups, 2.5 ms each side: the start (or in Slice the newest
+    // note's slice), and the loop's seam as it plays (or in One-Shot the end).
+    // Each runs as it plays: reversed, from the region's end backwards.
+    void closeUp(bool on) {
+        const int m = mode.index();
+        const double reach = kPaneMs * 0.001 * sampleRate();
+        const bool back = reverse.on();
+        const double way = back ? -1.0 : 1.0;
+        int kind = 0;
+        double at = back ? s1 : s0;
+        if (m == kSlice) {
+            kind = 3;
+            int k = on ? voice[newest].slice : 0;
+            if (k < 0 || k >= sliceN) k = 0;
+            paneSlice.set(k);
+            const double end = slicePlay.index() == kThru ? s1 : slices[k + 1];
+            at = sliceN == 0 ? s0 : back ? end : slices[k];
+        }
+        paneKind.set(kind + (back ? 100 : 0));
+        for (int j = 0; j < kPane; ++j) {
+            const double x = at + way * (2.0 * j / (kPane - 1) - 1.0) * reach;
+            pane[j] = frames > 0 && x >= 0.0 && x < frames ? sample.read(0, x) : 0.0;
+        }
+        // The second: the seam, as the loop's end runs into its start.
+        if (m == kClassic && loopMode.index() != kLoopOff && le > ls) {
+            Span sp;
+            sp.a = s0;
+            sp.b = s1;
+            sp.reversed = reverse.on();
+            sp.loopOn(loopMode.index(), ls, le, crossfade * 0.001 * sampleRate());
+            for (int j = 0; j < kPane; ++j) {
+                double q = sp.l1 + (2.0 * j / (kPane - 1) - 1.0) * reach;
+                if (sp.loop == kForward && q >= sp.l1) q -= sp.l1 - sp.l0;
+                if (sp.loop == kPingPong && q >= sp.l1) q = 2.0 * sp.l1 - q;
+                pane[kPane + j] = frames > 0 ? hear(sample, sp, 0, q, true) : 0.0;
+            }
+            paneKind.set(kind + 10 + (back ? 100 : 0));
+        } else {
+            const double e = back ? s0 : s1;
+            for (int j = 0; j < kPane; ++j) {
+                const double x = e + way * (2.0 * j / (kPane - 1) - 1.0) * reach;
+                pane[kPane + j] = frames > 0 && x >= 0.0 && x < frames ? sample.read(0, x) : 0.0;
+            }
+        }
+    }
+
+    // --- The editor ---------------------------------------------------------------------------
+    //
+    // A header with the play mode, the macros, the voices and the level; the
+    // sample: its file, the waveform with the region, the loop or the slices
+    // and where each voice plays, the controls the mode uses, and close-ups
+    // of the places that matter to the sample; pitch and voice, and the
+    // filter; the envelopes, the LFOs and the routes (e.routes); a keyboard.
+    // Every control is drawn here and answers in pointer(), as Marram's do: a
+    // dial drags up and down (Shift finely), turns with the wheel and goes
+    // back to its default on a double click; a button sets its choice; the
+    // waveform's flags, the loop's ends, the filter's curve and the
+    // envelope's handles drag as well.
+
+    static constexpr double kW = 1240;
+    static constexpr double kH = 940;
+    static constexpr double smpX = 16;  // the panels
+    static constexpr double smpY = 76;
+    static constexpr double smpW = 1208;
+    static constexpr double smpH = 364;
+    static constexpr double pitX = 16;
+    static constexpr double pitY = 452;
+    static constexpr double pitW = 604;
+    static constexpr double pitH = 196;
+    static constexpr double filX = 632;
+    static constexpr double filY = 452;
+    static constexpr double filW = 592;
+    static constexpr double filH = 196;
+    static constexpr double envX = 16;
+    static constexpr double envY = 660;
+    static constexpr double envW = 397;
+    static constexpr double envH = 196;
+    static constexpr double lfoX = 421;
+    static constexpr double lfoY = 660;
+    static constexpr double lfoW = 397;
+    static constexpr double lfoH = 196;
+    static constexpr double modX = 826;
+    static constexpr double modY = 660;
+    static constexpr double modW = 398;
+    static constexpr double modH = 196;
+    static constexpr double keyY = 878;  // the keyboard
+    static constexpr double keyH = 48;
+    static constexpr double stripY = 862;  // over it, the slices' keys or the root's
+    static constexpr int kLowKey = 24;
+    static constexpr int kHighKey = 96;
+    static constexpr double wavX = smpX + 16;  // the waveform
+    static constexpr double wavY = smpY + 50;
+    static constexpr double wavW = smpW - 32;
+    static constexpr double wavH = 156;
+    static constexpr double flagH = 16;               // the band the start and end flags hang from
+    static constexpr double loopH = 14;               // the loop's bracket, under them
+    static constexpr double rowY = wavY + wavH + 62;  // the mode's controls
+    static constexpr double paneW = 214;              // the close-ups
+    static constexpr double paneH = 92;
+    static constexpr double paneY = wavY + wavH + 24;
+    static constexpr double paneAX = smpX + smpW - 16 - 2 * paneW - 12;
+    static constexpr double paneBX = smpX + smpW - 16 - paneW;
+    static constexpr double curveX = filX + 16;  // the filter's response
+    static constexpr double curveY = filY + 70;
+    static constexpr double curveW = 250;
+    static constexpr double curveH = 112;
+    static constexpr double shapeX = envX + 16;  // the envelope
+    static constexpr double shapeY = envY + 42;
+    static constexpr double shapeW = envW - 32;
+    static constexpr double shapeH = 76;
+    static constexpr double cycleX = lfoX + 16;  // the LFO
+    static constexpr double cycleY = lfoY + 76;
+    static constexpr double cycleW = 210;
+    static constexpr double cycleH = 104;
+
+    // The palette: the theme's, and the wood's.
+    static constexpr int kHazel = 0xC9A46A;  // the sample: hazel wood
+    static constexpr int kShoot = 0xA9BC72;  // the loop and the slices: new shoots
+    static constexpr int kBark = 0x8C7553;
+    static constexpr int kSand = 0xDDBA80;      // the filter
+    static constexpr int kSeaGlass = 0x8FB3AC;  // pitch and voice
+
+    // The editor's own codes.
+    static constexpr int eEnvTab = -1;
+    static constexpr int eLfoTab = -2;
+
+    int envTab = 0;
+    int lfoTab = 0;
+    double hoverX = -1.0, hoverY = -1.0;
+    // 1 a dial, 2 the filter's curve, 3 the envelope, 4 a flag or a loop end,
+    // 5 the whole loop
+    int dragging = 0;
+    int dragDial = -1;
+    double dialPos = 0.0;
+    int handle =
+        -1;  // the envelope's: 0 attack, 1 decay and sustain, 2 release; the waveform's code
+    double pressX = 0.0, pressY = 0.0, pressA = 0.0, pressB = 0.0;
+    int hotDial = -1;
+    int hotButton = -1;
+    int hotHandle = -1;  // the waveform's handle under the pointer
+    Controls controls;
+    EnvelopePicture shape;
+
+    void editor(Editor& e) {
+        e.size(kW, kH);
+        e.file(sample, smpX + 120, smpY + 11, 560, 28);
+        e.routes(modX + 16, modY + 38, modW - 32, modH - 48);
+        e.keyboard(kLowKey, kHighKey, smpX, keyY, smpW, keyH);
+    }
+
+    int choiceOf(int code) const { return roundToInt(readParam(code, 2)); }
+    double valueOf(int code) const { return readParam(code, 1); }
+    int lc(int l, int field) const { return 60 + 10 * l + field; }
+
+    bool bipolar(int code) const {
+        return code == 8 || code == 25 || code == 36 || code == 46 || code == 54;
+    }
+
+    // --- parameters by code -------------------------------------------------------------------
+    //
+    // The editor names each parameter by a code:
+    // the sample's 1-9, the loop's 10-15, the slices' 16-20, the voice's 21-26,
+    // the filter's 30-38, the amp's 40-46, Env 2's 50-54, LFO l's 60 + 10 l +
+    // field (in the order the struct declares them), the macros 80-83 and the
+    // output 84.
+
+    const Param& lfoParam(int n, int field) const {
+        if (field == 0) return lfoKnobs[n].shape;
+        if (field == 1) return lfoKnobs[n].sync;
+        if (field == 2) return lfoKnobs[n].rate;
+        if (field == 3) return lfoKnobs[n].division;
+        if (field == 4) return lfoKnobs[n].mode;
+        if (field == 5) return lfoKnobs[n].phase;
+        return lfoKnobs[n].delay;
+    }
+
+    // Each control resolves to the same parameter when drawn, read and edited.
+    // A code for a tab or another editor-only control has no parameter.
+    const Param& parameter(int code, bool& found) const {
+        found = true;
+        if (code == 1) return mode;
+        if (code == 2) return start;
+        if (code == 3) return end;
+        if (code == 4) return reverse;
+        if (code == 5) return normalize;
+        if (code == 6) return gain;
+        if (code == 7) return root;
+        if (code == 8) return transpose;
+        if (code == 9) return keytrack;
+        if (code == 10) return loopMode;
+        if (code == 11) return loopStart;
+        if (code == 12) return loopEnd;
+        if (code == 13) return crossfade;
+        if (code == 14) return snap;
+        if (code == 15) return playOn;
+        if (code == 16) return sliceBy;
+        if (code == 17) return sensitivity;
+        if (code == 18) return sliceCount;
+        if (code == 19) return firstKey;
+
+        if (code == 20) return slicePlay;
+        if (code == 21) return voiceMode;
+        if (code == 22) return polyphony;
+        if (code == 23) return glide;
+        if (code == 24) return bendRange;
+        if (code == 25) return tune;
+        if (code == 26) return oversampling;
+
+        if (code == 30) return fType;
+        if (code == 31) return cutoff;
+        if (code == 32) return resonance;
+        if (code == 33) return slope;
+        if (code == 34) return fMode;
+        if (code == 35) return fKeytrack;
+        if (code == 36) return fEnv;
+        if (code == 37) return fVelocity;
+        if (code == 38) return fDrive;
+
+        if (code == 40) return ampAttack;
+        if (code == 41) return ampDecay;
+        if (code == 42) return ampSustain;
+        if (code == 43) return ampRelease;
+        if (code == 44) return ampVelocity;
+        if (code == 45) return ampLevel;
+        if (code == 46) return ampPan;
+
+        if (code == 50) return envAttack;
+        if (code == 51) return envDecay;
+        if (code == 52) return envSustain;
+        if (code == 53) return envRelease;
+        if (code == 54) return envPitch;
+
+        if (code >= 60 && code < 80 && code % 10 < 7)
+            return lfoParam(idiv(code - 60, 10), code % 10);
+
+        if (code == 80) return m1;
+        if (code == 81) return m2;
+        if (code == 82) return m3;
+        if (code == 83) return m4;
+        if (code == 84) return output;
+        found = false;
+        return mode;
+    }
+
+    double readParam(int code, int how) const {
+        bool found = false;
+        const auto& p = parameter(code, found);
+        if (!found) return 0.0;
+        if (how == 0) return p.normalized();
+        if (how == 1) return p.value();
+        return p.index();
+    }
+
+    void editParam(int code, int how, double v) {
+        bool found = false;
+        const auto& p = parameter(code, found);
+        if (!found) return;
+        if (how == 0)
+            p.edit(v);
+        else if (how == 1)
+            p.editNormalized(v);
+        else
+            p.reset();
+    }
+
+    void fillParam(Canvas& g, int code, double x, double y) const {
+        bool found = false;
+        const auto& p = parameter(code, found);
+        if (!found) return;
+        if (code == 7 || code == 19)
+            fillNote(g, roundToInt(p.value()), x, y);
+        else
+            g.fillText(p.text(), x, y);
+    }
+
+    // Its name over its dial.
+    void fillDialName(Canvas& g, int code, double x, double y) const {
+        if (code >= 1 && code <= 26) {
+            const Array<const char*, 26> names = {
+                "MODE",      "START",       "END",      "REVERSE",  "NORMALIZE",   "GAIN",
+                "ROOT",      "TRANSPOSE",   "KEYTRACK", "LOOP",     "LOOP START",  "LOOP END",
+                "CROSSFADE", "SNAP",        "PLAY ON",  "SLICE BY", "SENSITIVITY", "SLICES",
+                "FIRST KEY", "PLAY",        "MODE",     "VOICES",   "GLIDE",       "BEND",
+                "TUNE",      "OVERSAMPLING"};
+            g.fillText(names[code - 1], x, y);
+            return;
+        }
+        if (code >= 30 && code <= 38) {
+            const Array<const char*, 9> names = {"TYPE",     "CUTOFF", "RESONANCE", "SLOPE", "MODE",
+                                                 "KEYTRACK", "ENV 2",  "VELOCITY",  "DRIVE"};
+            g.fillText(names[code - 30], x, y);
+            return;
+        }
+        if (code >= 40 && code <= 46) {
+            const Array<const char*, 7> names = {"ATTACK",   "DECAY", "SUSTAIN", "RELEASE",
+                                                 "VELOCITY", "LEVEL", "PAN"};
+            g.fillText(names[code - 40], x, y);
+            return;
+        }
+        if (code >= 50 && code <= 54) {
+            const Array<const char*, 5> names = {"ATTACK", "DECAY", "SUSTAIN", "RELEASE", "PITCH"};
+            g.fillText(names[code - 50], x, y);
+            return;
+        }
+        if (code >= 60 && code <= 66) {
+            const Array<const char*, 7> names = {"SHAPE", "SYNC",  "RATE", "DIVISION",
+                                                 "MODE",  "PHASE", "DELAY"};
+            g.fillText(names[code - 60], x, y);
+            return;
+        }
+        if (code >= 70 && code <= 76) {
+            const Array<const char*, 7> names = {"SHAPE", "SYNC",  "RATE", "DIVISION",
+                                                 "MODE",  "PHASE", "DELAY"};
+            g.fillText(names[code - 70], x, y);
+            return;
+        }
+        if (code >= 80 && code <= 84) {
+            const Array<const char*, 5> names = {"MACRO 1", "MACRO 2", "MACRO 3", "MACRO 4",
+                                                 "OUTPUT"};
+            g.fillText(names[code - 80], x, y);
+            return;
+        }
+    }
+
+    // A button's text: a choice's option, or a toggle's name.
+    void fillButton(Canvas& g, int code, int value, double x, double y) const {
+        if (code == eEnvTab) {
+            g.fillText(value == 0 ? "AMP" : "ENV 2", x, y);
+            return;
+        }
+        if (code == eLfoTab) {
+            g.fillText(value == 0 ? "1" : "2", x, y);
+            return;
+        }
+        if (code == 1) {
+            if (value == 0) {
+                g.fillText("CLASSIC", x, y);
+                return;
+            }
+            if (value == 1) {
+                g.fillText("ONE-SHOT", x, y);
+                return;
+            }
+            g.fillText("SLICE", x, y);
+            return;
+        }
+        if (code == 10) {
+            if (value == 0) {
+                g.fillText("OFF", x, y);
+                return;
+            }
+            if (value == 1) {
+                g.fillText("FORWARD", x, y);
+                return;
+            }
+            g.fillText("PING-PONG", x, y);
+            return;
+        }
+        if (code == 16) {
+            if (value == 0) {
+                g.fillText("TRANSIENTS", x, y);
+                return;
+            }
+            g.fillText("GRID", x, y);
+            return;
+        }
+        if (code == 20) {
+            if (value == 0) {
+                g.fillText("TRIGGER", x, y);
+                return;
+            }
+            if (value == 1) {
+                g.fillText("GATE", x, y);
+                return;
+            }
+            g.fillText("THRU", x, y);
+            return;
+        }
+        if (code == 21) {
+            if (value == 0) {
+                g.fillText("POLY", x, y);
+                return;
+            }
+            if (value == 1) {
+                g.fillText("MONO", x, y);
+                return;
+            }
+            g.fillText("LEGATO", x, y);
+            return;
+        }
+        if (code == 26) {
+            g.fillText(value == 0 ? "1x" : value == 1 ? "2x" : "4x", x, y);
+            return;
+        }
+        if (code == 30) {
+            if (value == 0) {
+                g.fillText("OFF", x, y);
+                return;
+            }
+            if (value == 1) {
+                g.fillText("LADDER", x, y);
+                return;
+            }
+            g.fillText("SVF", x, y);
+            return;
+        }
+        if (code == 33) {
+            if (value == 0) {
+                g.fillText("12 dB", x, y);
+                return;
+            }
+            g.fillText("24 dB", x, y);
+            return;
+        }
+        if (code == 34) {
+            if (value == 0) {
+                g.fillText("LOW", x, y);
+                return;
+            }
+            if (value == 1) {
+                g.fillText("BAND", x, y);
+                return;
+            }
+            if (value == 2) {
+                g.fillText("HIGH", x, y);
+                return;
+            }
+            g.fillText("NOTCH", x, y);
+            return;
+        }
+        if (code == 64) {
+            if (value == 0) {
+                g.fillText("NOTE", x, y);
+                return;
+            }
+            g.fillText("FREE", x, y);
+            return;
+        }
+        if (code == 74) {
+            if (value == 0) {
+                g.fillText("NOTE", x, y);
+                return;
+            }
+            g.fillText("FREE", x, y);
+            return;
+        }
+        fillDialName(g, code, x, y);
+    }
+
+    // --- what the editor shows, laid out -----------------------------------------------------
+
+    // Everything the editor shows for the settings now.
+    void place() {
+        controls.clear();
+        controls.row(1, 0, 3, 404, 20, 300, 24, kHazel);
+        for (int k = 0; k < 4; ++k) controls.dial(80 + k, 752 + 52 * k, 36, 13, Theme::modulation);
+        controls.dial(84, 966, 36, 13, kLinen);
+        layoutSample();
+        layoutPitch();
+        layoutFilter();
+        layoutEnv();
+        layoutLfo();
+    }
+
+    // Under the waveform: where it starts and ends and its gain, then the
+    // mode's own: the loop, or how it is sliced and how a slice plays.
+    void layoutSample() {
+        controls.button(4, 0, smpX + smpW - 212, smpY + 14, 92, 22, bToggle, kHazel);
+        controls.button(5, 0, smpX + smpW - 112, smpY + 14, 96, 22, bToggle, kHazel);
+        const double r = 17;
+        controls.dial(2, smpX + 36, rowY, r, kHazel);
+        controls.dial(3, smpX + 96, rowY, r, kHazel);
+        controls.dial(6, smpX + 156, rowY, r, kHazel);
+        const int m = choiceOf(1);
+        if (m == kClassic) {
+            controls.row(10, 0, 3, smpX + 200, rowY - 11, 252, 22, kShoot);
+            const bool on = choiceOf(10) != kLoopOff;
+            controls.dial(11, smpX + 492, rowY, r, kShoot, on);
+            controls.dial(12, smpX + 552, rowY, r, kShoot, on);
+            controls.dial(13, smpX + 612, rowY, r, kShoot, choiceOf(10) == kForward);
+            const int first = controls.buttonCount;
+            controls.button(14, 0, smpX + 652, rowY - 25, 76, 21, bToggle, kShoot);
+            controls.button(15, 0, smpX + 652, rowY + 4, 76, 21, bToggle, kShoot);
+            if (!on) controls.dimSince(first);
+        } else if (m == kSlice) {
+            controls.row(16, 0, 2, smpX + 200, rowY - 11, 176, 22, kShoot);
+            controls.dial(choiceOf(16) == 0 ? 17 : 18, smpX + 418, rowY, r, kShoot);
+            controls.dial(19, smpX + 478, rowY, r, kShoot);
+            controls.row(20, 0, 3, smpX + 518, rowY - 11, 210, 22, kShoot);
+        }
+    }
+
+    // The pitch: the root, transposing, tuning, bending and key tracking; the
+    // voices: how notes take them, how many, the glide and the oversampling.
+    static constexpr double pRow1 = pitY + 88;
+    static constexpr double pRow2 = pitY + 160;
+
+    void layoutPitch() {
+        const bool sliced = choiceOf(1) == kSlice;
+        const double r = 19;
+        controls.dial(7, pitX + 48, pRow1, r, kSeaGlass, !sliced);
+        controls.dial(8, pitX + 124, pRow1, r, kSeaGlass);
+        controls.dial(25, pitX + 200, pRow1, r, kSeaGlass);
+        controls.dial(24, pitX + 276, pRow1, r, kSeaGlass);
+        if (!sliced) controls.button(9, 0, pitX + 176, pRow2 - 11, 92, 22, bToggle, kSeaGlass);
+        controls.dial(22, pitX + 48, pRow2, r, kSeaGlass, choiceOf(21) == 0);
+        controls.dial(23, pitX + 124, pRow2, r, kSeaGlass);
+        controls.row(21, 0, 3, pitX + 400, pRow1 - 11, 188, 22, kSeaGlass);
+        controls.row(26, 0, 3, pitX + 400, pRow2 - 11, 188, 22, kSeaGlass);
+    }
+
+    // The filter's type over its response; its dials in two rows: the
+    // cutoff and resonance (and the ladder's slope or the svf's mode), then
+    // what moves the cutoff and the drive.
+    static constexpr double fCol = filX + 304;
+    static constexpr double fStep = 72;
+    static constexpr double fRow1 = filY + 80;
+    static constexpr double fRow2 = filY + 156;
+
+    // Off, all of it stays in place dimmed, with the ladder's slope.
+    void layoutFilter() {
+        controls.row(30, 0, 3, filX + filW - 256, filY + 13, 240, 22, kSand);
+        const int type = choiceOf(30);
+        const bool on = type != kOff;
+        const double r = 19;
+        controls.dial(31, fCol, fRow1, r, kSand, on);
+        controls.dial(32, fCol + fStep, fRow1, r, kSand, on);
+        if (type != kSvf) {
+            const int first = controls.buttonCount;
+            controls.row(33, 0, 2, fCol + fStep + 40, fRow1 - 11, 136, 22, kSand);
+            if (!on) controls.dimSince(first);
+        } else {
+            const double half = 65.5;
+            for (int k = 0; k < 4; ++k)
+                controls.button(34, k, fCol + fStep + 40 + imod(k, 2) * (half + 5),
+                                fRow1 - 24 + idiv(k, 2) * 26, half, 22, bChoice, kSand);
+        }
+        controls.dial(35, fCol, fRow2, r, kSand, on);
+        controls.dial(36, fCol + fStep, fRow2, r, kSand, on);
+        controls.dial(37, fCol + 2 * fStep, fRow2, r, kSand, on);
+        controls.dial(38, fCol + 3 * fStep, fRow2, r, kSand, on);
+    }
+
+    int envColour(int k) const { return k == 0 ? Theme::accent : kSand; }
+    int envBase(int k) const { return k == 0 ? 40 : 50; }
+
+    void layoutEnv() {
+        for (int k = 0; k < 2; ++k)
+            controls.button(eEnvTab, k, envX + envW - 148 + k * 66, envY + 13, 62, 22, bSmallTab,
+                            envColour(k));
+        const int base = envBase(envTab);
+        shape.x = shapeX;
+        shape.y = shapeY;
+        shape.w = shapeW;
+        shape.h = shapeH;
+        shape.attack = valueOf(base);
+        shape.decay = valueOf(base + 1);
+        shape.sustain = valueOf(base + 2);
+        shape.release = valueOf(base + 3);
+        const int colour = envColour(envTab);
+        const int n = envTab == 0 ? 7 : 5;
+        // The amp's release does not apply where notes play on whatever the key does.
+        const bool unheld =
+            choiceOf(1) == kOneShot || (choiceOf(1) == kSlice && choiceOf(20) == kTrigger);
+        for (int k = 0; k < n; ++k)
+            controls.dial(base + k, shapeX + 26 + k * 52, envY + 158, 15, colour,
+                          !(envTab == 0 && k == 3 && unheld));
+    }
+
+    void layoutLfo() {
+        const int l = lfoTab;
+        for (int k = 0; k < 2; ++k)
+            controls.button(eLfoTab, k, lfoX + lfoW - 82 + k * 34, lfoY + 13, 30, 22, bSmallTab,
+                            Theme::modulation);
+        const double each = (lfoW - 32 - 6 * 4.0) / 7.0;
+        for (int k = 0; k < 7; ++k)
+            controls.button(lc(l, 0), k, lfoX + 16 + k * (each + 4), lfoY + 42, each, 24, bShape,
+                            Theme::modulation);
+        const double x0 = cycleX + cycleW + 12, w = lfoX + lfoW - 16 - x0;
+        const bool synced = valueOf(lc(l, 1)) > 0.5;
+        const double y = cycleY + 34;
+        controls.dial(lc(l, synced ? 3 : 2), x0 + w / 6.0, y, 15, Theme::modulation);
+        controls.dial(lc(l, 5), x0 + w * 0.5, y, 15, Theme::modulation);
+        controls.dial(lc(l, 6), x0 + w * 5.0 / 6.0, y, 15, Theme::modulation);
+        const double by = cycleY + cycleH - 22;
+        controls.row(lc(l, 4), 0, 2, x0, by, w - 50, 22, Theme::modulation);
+        controls.button(lc(l, 1), 0, x0 + w - 46, by, 46, 22, bToggle, Theme::modulation);
+    }
+
+    // --- drawing --------------------------------------------------------------------------------
+
+    bool hovered(double x, double y, double w, double h) const {
+        return dragging == 0 && hoverX >= x && hoverX < x + w && hoverY >= y && hoverY < y + h;
+    }
+
+    // A knob, its name over it and its value under it.
+    void drawDial(Canvas& g, int k) {
+        const Dial& d = controls.dials[k];
+        const bool hot = k == hotDial || (dragging == 1 && k == dragDial);
+        if (!d.live) g.globalAlpha(0.35);
+        dialFace(g, d, readParam(d.code, 0), bipolar(d.code) ? 0.5 : 0.0, hot);
+        g.fillStyle(Theme::textFaint);
+        g.boldFont(8);
+        g.align(TextAlign::Center, TextBaseline::Middle);
+        fillDialName(g, d.code, d.x, d.y - d.r - 9);
+        g.fillStyle(hot ? Theme::text : Theme::textMuted);
+        g.monoFont(9.5);
+        fillParam(g, d.code, d.x, d.y + d.r + 9);
+        g.globalAlpha(1.0);
+    }
+
+    bool buttonLit(int k) const {
+        const int code = controls.buttons[k].code, value = controls.buttons[k].value;
+        if (code == eEnvTab) return value == envTab;
+        if (code == eLfoTab) return value == lfoTab;
+        if (code < 0) return false;
+        if (controls.buttons[k].style == bToggle) return valueOf(code) > 0.5;
+        return choiceOf(code) == value;
+    }
+
+    void drawButton(Canvas& g, int k) {
+        const Button& b = controls.buttons[k];
+        const bool hot = k == hotButton;
+        const bool lit = buttonLit(k);
+        if (b.style == bShape) {
+            drawShapeButton(g, b, lit, hot);
+            return;
+        }
+        if (!b.live) g.globalAlpha(0.35);
+        buttonFace(g, b, lit, hot);
+        fillButton(g, b.code, b.value, b.x + b.w * 0.5, b.y + b.h * 0.5 + 0.5);
+        g.globalAlpha(1.0);
+    }
+
+    // --- the mark and the header --------------------------------------------------------------
+
+    // A coppice stool: a cut stump, and the shoots that grow from it; a shoot
+    // lights for each voice playing.
+    void drawMark(Canvas& g, double x, double y) {
+        g.linearGradient(0, y + 10, 0, y + 22, kBark, 0x5E4B36);
+        g.beginPath();
+        g.moveTo(x - 15, y + 22);
+        g.lineTo(x - 11, y + 11);
+        g.quadraticCurveTo(x, y + 8, x + 11, y + 11);
+        g.lineTo(x + 15, y + 22);
+        g.closePath();
+        g.fill();
+        g.fillStyle(kHazel);
+        g.fillEllipse(x, y + 11, 11, 3);
+        const int playing = soundingNow.get();
+        g.lineCap(LineCap::Round);
+        for (int k = 0; k < 7; ++k) {
+            const double base = x - 8 + k * 2.7;
+            const double lean = (k - 3) * 2.6;
+            const double tall = 18 + 5 * sin(k * 2.1);
+            g.setStroke(k < playing ? kLinen : (imod(k, 2) == 0 ? kShoot : 0x8A9A57), 1.5);
+            g.beginPath();
+            g.moveTo(base, y + 10);
+            g.quadraticCurveTo(base + lean * 0.2, y + 10 - tall * 0.6, base + lean, y + 10 - tall);
+            g.stroke();
+        }
+    }
+
+    // The patch in a phrase: how it plays.
+    void drawSummary(Canvas& g, double x, double y) {
+        g.fillStyle(Theme::textMuted);
+        g.serifItalicFont(13);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
+        if (fileFrames.get() == 0) {
+            g.fillText("no sound: choose a file", x, y);
+            return;
+        }
+        const int m = choiceOf(1);
+        const bool back = valueOf(4) > 0.5;
+        if (m == kSlice) {
+            g.fillText(format("%d slices from ", slicesShown.get()), x, y);
+            fillNote(g, choiceOf(19),
+                     x + g.measureText(format("%d slices from ", slicesShown.get())), y);
+            return;
+        }
+        if (m == kOneShot) {
+            g.fillText(back ? "one-shot, backwards" : "one-shot", x, y);
+            return;
+        }
+        const int loop = choiceOf(10);
+        if (loop == kLoopOff)
+            g.fillText(back ? "pitched, backwards" : "pitched from its root", x, y);
+        else if (loop == kForward)
+            g.fillText(back ? "pitched, backwards, looping" : "pitched, looping", x, y);
+        else
+            g.fillText(back ? "pitched, backwards, ping-pong" : "pitched, ping-pong", x, y);
+    }
+
+    void drawHeader(Canvas& g) {
+        drawMark(g, 34, 30);
+        g.fillStyle(Theme::text);
+        g.serifFont(25);
+        g.align(TextAlign::Left, TextBaseline::Alphabetic);
+        g.fillText("Coppice", 60, 41);
+        drawSummary(g, 68 + g.measureText("Coppice"), 41);
+        const int most = choiceOf(21) == 0 ? roundToInt(valueOf(22)) : 1;
+        drawVoices(g, 1032, soundingNow.get(), most);
+        g.label("OUT", 1080, 30, TextAlign::Right);
+        g.stereoMeter(1088, 25, 120, outLeft.get(), outRight.get(), kInk, kMeterLow, kMeterHigh);
+    }
+
+    // --- the sample ---------------------------------------------------------------------------
+
+    // The waveform's inside, and where a file frame or a percent of it falls.
+    static constexpr double inX = wavX + 8;
+    static constexpr double inW = wavW - 16;
+    static constexpr double laneTop = wavY + flagH + loopH + 4;
+    static constexpr double laneBottom = wavY + wavH - 18;
+
+    double xOfFrame(double f) const {
+        const int n = fileFrames.get();
+        return inX + inW * (n > 0 ? clamp(f / n, 0.0, 1.0) : 0.0);
+    }
+    double xOfShare(double p) const { return inX + inW * clamp(p, 0.0, 1.0); }
+
+    // Channel c's peaks, mirrored about the middle of its lane.
+    void drawPeaks(Canvas& g, int c, double top, double bottom) {
+        const double mid = (top + bottom) * 0.5, half = (bottom - top) * 0.5 - 1;
+        const int columns = floorToInt(inW);
+        g.beginPath();
+        for (int px = 0; px <= columns; ++px) {
+            const int k = min(kColumns - 1, idiv(px * kColumns, columns + 1));
+            const double y = mid - min(1.0, overview[c * kColumns + k]) * half;
+            if (px == 0)
+                g.moveTo(inX + px, y);
+            else
+                g.lineTo(inX + px, y);
+        }
+        for (int px = columns; px >= 0; --px) {
+            const int k = min(kColumns - 1, idiv(px * kColumns, columns + 1));
+            g.lineTo(inX + px, mid + min(1.0, overview[c * kColumns + k]) * half + 0.5);
+        }
+        g.closePath();
+        g.fill();
+    }
+
+    void drawWave(Canvas& g) {
+        g.shadedWell(wavX, wavY, wavW, wavH, kGraphTop, kGraphBottom);
+        const int n = fileFrames.get();
+        if (n == 0) {
+            g.aside(
+                "no file: drop one on the box above, click it to choose, or pick a factory "
+                "patch",
+                wavX + wavW * 0.5, wavY + wavH * 0.5, TextAlign::Center, 10.5);
+            return;
+        }
+        const int m = choiceOf(1);
+        const int lanes = fileChannels.get() > 1 ? 2 : 1;
+        const double laneH = (laneBottom - laneTop) / lanes;
+        // The file, dim, then the region lit.
+        const double ra = xOfFrame(regionA.get()), rb = xOfFrame(regionB.get());
+        for (int pass = 0; pass < 2; ++pass) {
+            g.save();
+            if (pass == 1) g.clip(ra, wavY, max(rb - ra, 1.0), wavH);
+            g.fillStyle(kHazel);
+            g.globalAlpha(pass == 0 ? 0.25 : 0.85);
+            for (int c = 0; c < lanes; ++c)
+                drawPeaks(g, c, laneTop + c * laneH, laneTop + (c + 1) * laneH);
+            g.restore();
+        }
+        g.globalAlpha(1.0);
+        // The loop: a bracket over the waveform, and the crossfade before its end.
+        if (m == kClassic && choiceOf(10) != kLoopOff) {
+            const double la = xOfFrame(loopA.get()), lb = xOfFrame(loopB.get());
+            const double y = wavY + flagH + loopH * 0.5 + 1;
+            const double fade = choiceOf(10) == kForward ? fadeShown.get() / max(n, 1) * inW : 0.0;
+            if (fade > 0.5) {
+                g.fillStyle(kShoot);
+                g.globalAlpha(0.12);
+                g.beginPath();
+                g.moveTo(lb - fade, laneBottom);
+                g.lineTo(lb, laneTop);
+                g.lineTo(lb, laneBottom);
+                g.closePath();
+                g.fill();
+                g.globalAlpha(1.0);
+            }
+            g.fillStyle(kShoot);
+            g.globalAlpha(0.07);
+            g.fillRect(la, laneTop, max(lb - la, 1.0), laneBottom - laneTop);
+            g.globalAlpha(1.0);
+            g.setStroke(kShoot, hotHandle == -10 || (dragging == 5) ? 2.4 : 1.6);
+            g.beginPath();
+            g.moveTo(la, laneBottom);
+            g.lineTo(la, y);
+            g.lineTo(lb, y);
+            g.lineTo(lb, laneBottom);
+            g.stroke();
+            for (int k = 0; k < 2; ++k) {
+                const double x = k == 0 ? la : lb;
+                const bool hot = hotHandle == 11 + k || (dragging == 4 && handle == 11 + k);
+                g.fillStyle(hot ? kLinen : kShoot);
+                g.fillRoundRect(x - 4, y - 5, 8, 10, 2);
+            }
+            if (choiceOf(10) == kPingPong)
+                g.aside("back and forth", (la + lb) * 0.5, y - 1, TextAlign::Center, 10.5);
+        }
+        // The slices, numbered, with the keys that play them.
+        if (m == kSlice) {
+            const int count = slicesShown.get();
+            double lastLabel = -100.0;
+            const int first = choiceOf(19);
+            const int playing = newestKey.get() - first;
+            for (int k = 0; k < count; ++k) {
+                const double x = xOfFrame(sliceShown[k]);
+                const bool lit = k == playing;
+                g.strokeStyle(lit ? kLinen : kShoot);
+                g.globalAlpha(lit ? 1.0 : 0.6);
+                g.lineWidth(lit ? 1.6 : 1.0);
+                g.strokeLine(x + 0.5, wavY + flagH + 2, x + 0.5, laneBottom);
+                g.globalAlpha(1.0);
+                if (x - lastLabel >= 24.0) {
+                    g.fillStyle(lit ? kLinen : kShoot);
+                    g.boldFont(8);
+                    g.align(TextAlign::Left, TextBaseline::Middle);
+                    g.fillText(format("%d", k + 1), x + 3, wavY + flagH + loopH * 0.5 + 1);
+                    g.fillStyle(lit ? kLinen : Theme::textFaint);
+                    g.monoFont(8);
+                    fillNote(g, first + k, x + 3, wavY + wavH - 9);
+                    lastLabel = x;
+                }
+            }
+        }
+        // Where each voice plays.
+        g.setStroke(kLinen, 1);
+        g.globalAlpha(0.8);
+        for (int v = 0; v < kVoices; ++v) {
+            if (heads[v] < 0.0) continue;
+            const double x = xOfFrame(heads[v]);
+            g.strokeLine(x + 0.5, laneTop, x + 0.5, laneBottom);
+        }
+        g.globalAlpha(1.0);
+        // The start and end flags.
+        for (int k = 0; k < 2; ++k) {
+            const double x = xOfShare(valueOf(2 + k));
+            const bool hot = hotHandle == 2 + k || (dragging == 4 && handle == 2 + k);
+            g.setStroke(hot ? kLinen : kHazel, hot ? 1.6 : 1.1);
+            g.strokeLine(x + 0.5, wavY + 3, x + 0.5, laneBottom);
+            const double d = k == 0 ? 1.0 : -1.0;
+            g.fillStyle(hot ? kLinen : kHazel);
+            g.beginPath();
+            g.moveTo(x + 0.5, wavY + 3);
+            g.lineTo(x + 0.5 + 10 * d, wavY + 8);
+            g.lineTo(x + 0.5, wavY + 13);
+            g.closePath();
+            g.fill();
+            g.fillStyle(kInk);
+            g.boldFont(7);
+            g.align(TextAlign::Center, TextBaseline::Middle);
+            g.fillText(k == 0 ? "S" : "E", x + 0.5 + 3.5 * d, wavY + 8.5);
+        }
+    }
+
+    // A close-up: kPane points of the sound from `from`, scaled to fill it.
+    void drawPane(Canvas& g, double x, int from, const char* name) {
+        g.label(name, x + 2, paneY - 8, TextAlign::Left);
+        g.aside("2.5 ms each way", x + paneW - 2, paneY - 8, TextAlign::Right, 10.5);
+        g.shadedWell(x, paneY, paneW, paneH, kGraphTop, kGraphBottom);
+        const double mid = paneY + paneH * 0.5;
+        g.setStroke(Theme::line, 1);
+        g.beginPath();
+        g.moveTo(x + 4, mid);
+        g.lineTo(x + paneW - 4, mid);
+        g.moveTo(x + paneW * 0.5, paneY + 4);
+        g.lineTo(x + paneW * 0.5, paneY + paneH - 4);
+        g.stroke();
+        if (fileFrames.get() == 0) return;
+        double most = 0.05;
+        for (int j = 0; j < kPane; ++j) most = max(most, abs(pane[from + j]));
+        g.setStroke(kHazel, 1.4);
+        g.lineJoin(LineJoin::Round);
+        g.beginPath();
+        for (int j = 0; j < kPane; ++j) {
+            const double px = x + 6 + (paneW - 12) * j / (kPane - 1.0);
+            const double py = mid - pane[from + j] / most * (paneH * 0.5 - 8);
+            if (j == 0)
+                g.moveTo(px, py);
+            else
+                g.lineTo(px, py);
+        }
+        g.stroke();
+    }
+
+    void drawSamplePanel(Canvas& g) {
+        g.shadedPanel(smpX, smpY, smpW, smpH, kGroundBottom);
+        g.heading("Sample", smpX + 18, smpY + 25, 15);
+        drawWave(g);
+        const int m = choiceOf(1);
+        if (m == kClassic) g.label("LOOP", smpX + 326, rowY - 26, TextAlign::Center);
+        if (m == kSlice) {
+            g.label("SLICE BY", smpX + 288, rowY - 26, TextAlign::Center);
+            g.label("PLAY", smpX + 623, rowY - 26, TextAlign::Center);
+        }
+        if (m == kOneShot) {
+            g.aside("plays the region whole at each key, whatever the key does after", smpX + 200,
+                    rowY - 8, TextAlign::Left, 10.5);
+            g.aside("(so the amp's release does not apply)", smpX + 200, rowY + 8, TextAlign::Left,
+                    10.5);
+        }
+        // Reversed, the start is the region's end (or the slice's), and the
+        // end its start.
+        const int kind = imod(paneKind.get(), 100);
+        const bool back = paneKind.get() >= 100;
+        if (kind == 3 || kind == 13)
+            drawPane(g, paneAX, 0, back ? "SLICE START, FROM ITS END" : "SLICE START");
+        else
+            drawPane(g, paneAX, 0, back ? "START, FROM THE END" : "START");
+        if (kind >= 10)
+            drawPane(g, paneBX, kPane, "LOOP SEAM");
+        else
+            drawPane(g, paneBX, kPane, back ? "END, AT THE START" : "END");
+    }
+
+    // --- pitch, voice and the filter ----------------------------------------------------------
+
+    void drawPitchPanel(Canvas& g) {
+        g.shadedPanel(pitX, pitY, pitW, pitH, kGroundBottom);
+        g.heading("Pitch & Voice", pitX + 18, pitY + 25, 15);
+        g.label("MODE", pitX + 494, pRow1 - 26, TextAlign::Center);
+        g.label("OVERSAMPLING", pitX + 494, pRow2 - 26, TextAlign::Center);
+        if (choiceOf(1) == kSlice)
+            g.aside("a slice keeps its own pitch", pitX + 176, pRow2, TextAlign::Left, 10.5);
+    }
+
+    double hzAt(double x) const { return 20.0 * exp2((x - curveX) / curveW * log2(1000.0)); }
+    double xAt(double hz) const {
+        return curveX + curveW * log2(max(hz, 20.0) / 20.0) / log2(1000.0);
+    }
+    double dbY(double db) const {
+        return curveY + 10 + (curveH - 20) * (18.0 - clamp(db, -42.0, 18.0)) / 60.0;
+    }
+
+    // The filter's response at hz, in dB.
+    double responseDb(double hz) {
+        const int type = choiceOf(30);
+        const double drive = dbToGain(valueOf(38));
+        const double w = hz / valueOf(31);
+        const double res = valueOf(32);
+        double re = 1.0, im = 0.0;
+        if (type == kLadder) {
+            // G = 1 / (1 + jw); the ladder's G^4 / (1 + k G^4), or G^2 over
+            // the same for 12 dB.
+            const double k = 4.0 * res;
+            const double d = 1.0 + w * w;
+            const double gr = 1.0 / d, gi = -w / d;
+            const double g2r = gr * gr - gi * gi, g2i = 2.0 * gr * gi;
+            const double g4r = g2r * g2r - g2i * g2i, g4i = 2.0 * g2r * g2i;
+            const double nr = choiceOf(33) == 1 ? g4r : g2r;
+            const double ni = choiceOf(33) == 1 ? g4i : g2i;
+            const double dr = 1.0 + k * g4r, di = k * g4i;
+            const double m = dr * dr + di * di;
+            const double scale = (1.0 + 0.5 * k) * drive / max(1.0, drive * 0.5 + 0.5);
+            re = (nr * dr + ni * di) / m * scale;
+            im = (ni * dr - nr * di) / m * scale;
+        } else if (type == kSvf) {
+            const double k = max(0.005, 2.0 * (1.0 - res) * (1.0 - res));
+            const double dr = 1.0 - w * w, di = k * w;
+            const int mode = choiceOf(34);
+            double nr = 1.0, ni = 0.0;
+            if (mode == 1) {
+                nr = 0.0;
+                ni = w;
+            } else if (mode == 2) {
+                nr = -w * w;
+            } else if (mode == 3) {
+                nr = 1.0 - w * w;
+            }
+            const double m = dr * dr + di * di;
+            re = (nr * dr + ni * di) / m * drive;
+            im = (ni * dr - nr * di) / m * drive;
+        }
+        return gainToDb(sqrt(re * re + im * im));
+    }
+
+    void drawFilterPanel(Canvas& g) {
+        g.shadedPanel(filX, filY, filW, filH, kGroundBottom);
+        g.heading("Filter", filX + 18, filY + 25, 15);
+        g.shadedWell(curveX, curveY, curveW, curveH, kGraphTop, kGraphBottom);
+        g.frequencyGrid(curveX, curveY, curveW, curveH, 20, 20000);
+        g.setStroke(Theme::line, 1);
+        g.strokeLine(curveX + 4, dbY(0.0), curveX + curveW - 4, dbY(0.0));
+        const int type = choiceOf(30);
+        const double cx = fCol + fStep + 40 + 68;
+        if (type == kOff) g.globalAlpha(0.35);
+        if (type != kSvf) g.label("SLOPE", cx, fRow1 - 26, TextAlign::Center);
+        g.globalAlpha(1.0);
+        if (type == kSvf) g.label("MODE", cx, fRow1 - 36, TextAlign::Center);
+        if (type == kOff) {
+            g.aside("off: the sample plays as it is", curveX + curveW * 0.5,
+                    curveY + curveH * 0.5 - 14, TextAlign::Center, 10.5);
+            return;
+        }
+        g.save();
+        g.clip(curveX + 1, curveY + 1, curveW - 2, curveH - 2);
+        for (int pass = 0; pass < 2; ++pass) {
+            g.beginPath();
+            for (int i = 0; i <= 160; ++i) {
+                const double x = curveX + curveW * i / 160.0;
+                const double y = dbY(responseDb(hzAt(x)));
+                if (i == 0)
+                    g.moveTo(x, y);
+                else
+                    g.lineTo(x, y);
+            }
+            if (pass == 0) {
+                g.lineTo(curveX + curveW, curveY + curveH);
+                g.lineTo(curveX, curveY + curveH);
+                g.closePath();
+                g.fillStyle(kSand);
+                g.globalAlpha(0.08);
+                g.fill();
+                g.globalAlpha(1.0);
+            } else {
+                g.setStroke(kSand, 1.8);
+                g.lineJoin(LineJoin::Round);
+                g.stroke();
+            }
+        }
+        g.restore();
+        const double nx = clamp(xAt(valueOf(31)), curveX + 6, curveX + curveW - 6);
+        const double ny = curveY + curveH - 12 - (curveH - 24) * clamp(valueOf(32), 0.0, 1.0);
+        const bool hot = dragging == 2 || hovered(nx - 10, ny - 10, 20, 20);
+        g.fillStyle(kInk);
+        g.fillCircle(nx, ny, hot ? 7.5 : 6.5);
+        g.setStroke(kSand, 2);
+        g.stroke();
+    }
+
+    // --- the envelopes ------------------------------------------------------------------------
+
+    void drawEnvPanel(Canvas& g) {
+        g.shadedPanel(envX, envY, envW, envH, kGroundBottom);
+        g.heading("Envelopes", envX + 18, envY + 25, 15);
+        g.shadedWell(shapeX, shapeY, shapeW, shapeH, kGraphTop, kGraphBottom);
+        shape.draw(g, envColour(envTab), dragging == 3 ? handle : -1,
+                   dragging == 0 ? hoverX : -99.0, hoverY);
+        shape.drawNote(g, stageShown[envTab], envShown[envTab]);
+    }
+
+    // --- the LFOs -----------------------------------------------------------------------------
+
+    void drawLfoPanel(Canvas& g) {
+        g.shadedPanel(lfoX, lfoY, lfoW, lfoH, kGroundBottom);
+        g.heading("LFOs", lfoX + 18, lfoY + 25, 15);
+        g.shadedWell(cycleX, cycleY, cycleW, cycleH, kGraphTop, kGraphBottom);
+        const int l = lfoTab;
+        const int shape = choiceOf(lc(l, 0));
+        const double mid = cycleY + cycleH * 0.5, half = cycleH * 0.38;
+        g.setStroke(Theme::line, 1);
+        g.strokeLine(cycleX + 6, mid, cycleX + cycleW - 6, mid);
+        // Two cycles from a note's start, fading in over the delay.
+        const bool synced = valueOf(lc(l, 1)) > 0.5;
+        const double hz = synced ? 2.0 / divisionBeats(choiceOf(lc(l, 3))) : valueOf(lc(l, 2));
+        const double seconds = 2.0 / max(hz, 0.001);
+        const double delay = valueOf(lc(l, 6)) * 0.001;
+        const double from = valueOf(lc(l, 5)) / 360.0;
+        const bool note = choiceOf(lc(l, 4)) == 0;
+        for (int pass = 0; pass < 2; ++pass) {
+            g.beginPath();
+            for (int i = 0; i <= 120; ++i) {
+                const double t = i / 120.0;
+                const double total = from + 2.0 * t;
+                const double fade =
+                    pass == 0 || !note || delay <= 0.0 ? 1.0 : min(1.0, t * seconds / delay);
+                const double v = lfoWave(shape, total - floor(total), floorToInt(total), 7) * fade;
+                const double x = cycleX + 8 + t * (cycleW - 16);
+                if (i == 0)
+                    g.moveTo(x, mid - v * half);
+                else
+                    g.lineTo(x, mid - v * half);
+            }
+            g.strokeStyle(Theme::modulation);
+            g.globalAlpha(pass == 0 ? 0.25 : 1.0);
+            g.lineWidth(pass == 0 ? 1.0 : 1.8);
+            g.stroke();
+        }
+        g.globalAlpha(1.0);
+        const double t = lfoShown[l];
+        if (t >= 0.0) {
+            const double total = from + 2.0 * t;
+            const double v = lfoWave(shape, total - floor(total), floorToInt(total), 7);
+            g.fillStyle(kLinen);
+            g.fillCircle(cycleX + 8 + t * (cycleW - 16), mid - v * half, 3.5);
+        }
+    }
+
+    void drawModPanel(Canvas& g) {
+        g.shadedPanel(modX, modY, modW, modH, kGroundBottom);
+        g.heading("Modulation", modX + 18, modY + 25, 15);
+        g.aside("a source moves a setting by its amount", modX + modW - 18, modY + 25,
+                TextAlign::Right, 10.5);
+    }
+
+    void draw(Canvas& g) {
+        place();
+        g.linearGradient(0, 0, 0, kH, Theme::ground, kGroundBottom);
+        g.fillRect(0, 0, kW, kH);
+        drawHeader(g);
+        drawSamplePanel(g);
+        drawPitchPanel(g);
+        drawFilterPanel(g);
+        drawEnvPanel(g);
+        drawLfoPanel(g);
+        drawModPanel(g);
+        drawStrip(g);
+        for (int k = 0; k < controls.buttonCount; ++k) drawButton(g, k);
+        for (int k = 0; k < controls.dialCount; ++k) drawDial(g, k);
+    }
+
+    // --- over the keyboard --------------------------------------------------------------------
+
+    // Where the keyboard draws a key, as the framework lays it out: the white
+    // keys share the width, a black one sits across their join.
+    bool black(int key) const {
+        const int n = imod(key, 12);
+        return n == 1 || n == 3 || n == 6 || n == 8 || n == 10;
+    }
+    int whitesBefore(int key) const {
+        int n = 0;
+        for (int k = kLowKey; k < key; ++k)
+            if (!black(k)) ++n;
+        return n;
+    }
+    double keyWidth(int key) const {
+        const double white = smpW / whitesBefore(kHighKey + 1);
+        return black(key) ? white * 0.62 : white;
+    }
+    double keyLeft(int key) const {
+        const double x = smpX + smpW / whitesBefore(kHighKey + 1) * whitesBefore(key);
+        return black(key) ? x - keyWidth(key) * 0.5 : x;
+    }
+
+    // In Slice a bar over each slice's key, the newest note's lit; otherwise
+    // a mark over the root.
+    void drawStrip(Canvas& g) {
+        if (choiceOf(1) == kSlice) {
+            const int first = choiceOf(19);
+            const int count = slicesShown.get();
+            for (int k = 0; k < count; ++k) {
+                const int key = first + k;
+                if (key < kLowKey || key > kHighKey) continue;
+                g.fillStyle(key == newestKey.get() ? kLinen : kShoot);
+                g.fillRoundRect(keyLeft(key) + 1, stripY + (black(key) ? 0 : 6), keyWidth(key) - 2,
+                                6, 1.5);
+            }
+            return;
+        }
+        const int key = choiceOf(7);
+        if (key < kLowKey || key > kHighKey) return;
+        const double x = keyLeft(key) + keyWidth(key) * 0.5;
+        g.fillStyle(kHazel);
+        g.beginPath();
+        g.moveTo(x - 5, stripY + 3);
+        g.lineTo(x + 5, stripY + 3);
+        g.lineTo(x, stripY + 11);
+        g.closePath();
+        g.fill();
+    }
+
+    // --- the pointer --------------------------------------------------------------------------
+
+    // The waveform's handle at (x, y): the start or end flag (2, 3), a loop
+    // end (11, 12) or the loop's middle (-10); 0 for none.
+    int waveHandle(double x, double y) const {
+        if (fileFrames.get() == 0 || x < wavX || x >= wavX + wavW || y < wavY || y >= wavY + wavH)
+            return 0;
+        const double xs = xOfShare(valueOf(2)), xe = xOfShare(valueOf(3));
+        const bool loop = choiceOf(1) == kClassic && choiceOf(10) != kLoopOff;
+        if (loop && y >= wavY + flagH && y < wavY + flagH + loopH + 4) {
+            const double la = xOfFrame(loopA.get()), lb = xOfFrame(loopB.get());
+            if (abs(x - la) <= 7) return 11;
+            if (abs(x - lb) <= 7) return 12;
+            if (x > la && x < lb) return -10;
+        }
+        const double reach = y < wavY + flagH ? 10.0 : 6.0;
+        const double ds = abs(x - xs), de = abs(x - xe);
+        if (ds <= reach && ds <= de) return 2;
+        if (de <= reach) return 3;
+        return 0;
+    }
+
+    void pointer(const Pointer& p) {
+        place();
+        const PointerAction a = p.action();
+        const double fine = p.shift() ? 0.2 : 1.0;
+        if (a == PointerAction::Leave) {
+            hoverX = -1.0;
+            hoverY = -1.0;
+            hotDial = -1;
+            hotButton = -1;
+            hotHandle = 0;
+            return;
+        }
+        hoverX = p.x();
+        hoverY = p.y();
+        if (a == PointerAction::Move) {
+            hotDial = controls.dialAt(p.x(), p.y());
+            hotButton = controls.buttonAt(p.x(), p.y());
+            hotHandle = waveHandle(p.x(), p.y());
+            return;
+        }
+        if (a == PointerAction::Press) {
+            pressed(p);
+            return;
+        }
+        if (a == PointerAction::Drag) {
+            if (dragging == 1) {
+                dialPos = clamp(dialPos - p.dy() * fine / 200.0, 0.0, 1.0);
+                editParam(controls.dials[dragDial].code, 1, dialPos);
+            } else if (dragging == 2) {
+                const double across = (p.x() - pressX) * fine / curveW;
+                const double up = -(p.y() - pressY) * fine / (curveH - 24);
+                editParam(31, 0, pressA * exp2(across * log2(1000.0)));
+                editParam(32, 0, pressB + up);
+            } else if (dragging == 3) {
+                const int base = envBase(envTab);
+                const int time = base + (handle == 0 ? 0 : handle == 1 ? 1 : 3);
+                editParam(time, 0, max(pressA, 1.0) * exp2((p.x() - pressX) * fine / 40.0));
+                if (handle == 1)
+                    editParam(base + 2, 0, pressB - (p.y() - pressY) * fine / (shapeH - 18));
+            } else if (dragging == 4) {
+                editParam(handle, 0, clamp(pressA + (p.x() - pressX) * fine / inW, 0.0, 1.0));
+            } else if (dragging == 5) {
+                // The whole loop, its length kept.
+                const double d = clamp((p.x() - pressX) * fine / inW, -min(pressA, pressB),
+                                       1.0 - max(pressA, pressB));
+                editParam(11, 0, pressA + d);
+                editParam(12, 0, pressB + d);
+            }
+            return;
+        }
+        if (a == PointerAction::Release) {
+            dragging = 0;
+            hotDial = controls.dialAt(p.x(), p.y());
+            hotHandle = waveHandle(p.x(), p.y());
+            return;
+        }
+        if (a == PointerAction::Wheel) {
+            const double notches = p.wheel();
+            const int k = controls.dialAt(p.x(), p.y());
+            if (k >= 0) {
+                const int code = controls.dials[k].code;
+                editParam(code, 1, clamp(readParam(code, 0) + notches * 0.02 * fine, 0.0, 1.0));
+                return;
+            }
+            const int h = waveHandle(p.x(), p.y());
+            if (h > 0) editParam(h, 0, clamp(valueOf(h) + notches * 0.001 * fine, 0.0, 1.0));
+        }
+    }
+
+    void pressed(const Pointer& p) {
+        const double x = p.x(), y = p.y();
+        const int k = controls.dialAt(x, y);
+        if (k >= 0) {
+            if (p.doubleClick()) {
+                editParam(controls.dials[k].code, 2, 0.0);
+                return;
+            }
+            dragging = 1;
+            dragDial = k;
+            dialPos = readParam(controls.dials[k].code, 0);
+            return;
+        }
+        const int b = controls.buttonAt(x, y);
+        if (b >= 0) {
+            press(b);
+            return;
+        }
+        const int h = waveHandle(x, y);
+        if (h != 0) {
+            pressX = x;
+            pressY = y;
+            if (h == -10) {
+                dragging = 5;
+                pressA = valueOf(11);
+                pressB = valueOf(12);
+                return;
+            }
+            if (p.doubleClick()) {
+                editParam(h, 2, 0.0);
+                return;
+            }
+            dragging = 4;
+            handle = h;
+            pressA = valueOf(h);
+            return;
+        }
+        if (choiceOf(30) != kOff && p.over(curveX, curveY, curveW, curveH)) {
+            dragging = 2;
+            pressX = x;
+            pressY = y;
+            pressA = valueOf(31);
+            pressB = valueOf(32);
+            return;
+        }
+        if (p.over(shapeX, shapeY, shapeW, shapeH)) {
+            const int best = shape.handleAt(x, y);
+            if (best < 0) return;
+            dragging = 3;
+            handle = best;
+            pressX = x;
+            pressY = y;
+            pressA = valueOf(envBase(envTab) + (best == 2 ? 3 : best));
+            pressB = shape.sustain;
+        }
+    }
+
+    void press(int b) {
+        const int code = controls.buttons[b].code, value = controls.buttons[b].value;
+        if (code == eEnvTab) envTab = value;
+        if (code == eLfoTab) lfoTab = value;
+        if (code < 0) return;
+        if (controls.buttons[b].style == bToggle) {
+            editParam(code, 0, valueOf(code) > 0.5 ? 0.0 : 1.0);
+            return;
+        }
+        editParam(code, 0, value);
+    }
+
+    // --- Factory sounds ---------------------------------------------------------------------
+
+    void factoryPatches(Patches& p) {
+        p.add("Tine Keys")
+            .file(sample, "factory:keys.flac")
+            .set(fType, "ladder")
+            .set(cutoff, 1800)
+            .set(resonance, 15)
+            .set(fKeytrack, 50)
+            .set(fVelocity, 2.5)
+            .set(ampRelease, 350)
+            .set(ampVelocity, 60);
+        p.add("Air Pad")
+            .file(sample, "factory:pad.flac")
+            .set(root, 48)
+            .set(loopMode, "forward")
+            .set(loopStart, 35)
+            .set(loopEnd, 95)
+            .set(crossfade, 300)
+            .set(ampAttack, 400)
+            .set(ampRelease, 1500)
+            .set(fType, "ladder")
+            .set(cutoff, 2600)
+            .set(resonance, 20)
+            .set(lfoKnobs[0].rate, 0.3)
+            .set(lfoKnobs[0].mode, "free")
+            .route("lfo1>filter.cutoff", 0.6, "modwheel");
+        p.add("Ping-Pong Pad")
+            .file(sample, "factory:pad.flac")
+            .set(root, 48)
+            .set(loopMode, "ping_pong")
+            .set(loopStart, 30)
+            .set(loopEnd, 90)
+            .set(ampAttack, 200)
+            .set(ampRelease, 1200);
+        p.add("Reverse Swell")
+            .file(sample, "factory:pad.flac")
+            .set(mode, "one_shot")
+            .set(root, 48)
+            .set(reverse, true)
+            .set(end, 85);
+        p.add("Harp")
+            .file(sample, "factory:pluck.flac")
+            .set(fType, "ladder")
+            .set(cutoff, 1100)
+            .set(resonance, 25)
+            .set(fEnv, 3)
+            .set(fKeytrack, 60)
+            .set(envDecay, 350)
+            .set(ampRelease, 900)
+            .set(ampVelocity, 70);
+        p.add("Glide Bass")
+            .file(sample, "factory:bass.flac")
+            .set(root, 36)
+            .set(voiceMode, "legato")
+            .set(glide, 80)
+            .set(fType, "ladder")
+            .set(cutoff, 900)
+            .set(resonance, 30)
+            .set(fEnv, 2)
+            .set(envDecay, 250)
+            .set(ampRelease, 80);
+        p.add("Chime")
+            .file(sample, "factory:bell.flac")
+            .set(root, 72)
+            .set(ampRelease, 1800)
+            .set(lfoKnobs[0].rate, 4.5)
+            .route("lfo1>voice.tune", 12, "modwheel");
+        p.add("Chopped Break")
+            .file(sample, "factory:break.flac")
+            .set(mode, "slice")
+            .set(voiceMode, "mono");
+        p.add("Gated Break")
+            .file(sample, "factory:break.flac")
+            .set(mode, "slice")
+            .set(sliceBy, "grid")
+            .set(sliceCount, 16)
+            .set(slicePlay, "gate")
+            .set(ampRelease, 30);
+        p.add("Break Thru")
+            .file(sample, "factory:break.flac")
+            .set(mode, "slice")
+            .set(slicePlay, "thru")
+            .set(voiceMode, "mono")
+            .set(ampRelease, 60);
+        p.add("Vowel Chop")
+            .file(sample, "factory:voice.flac")
+            .set(mode, "slice")
+            .set(sliceBy, "grid")
+            .set(sliceCount, 8)
+            .set(ampAttack, 5)
+            .set(ampRelease, 120);
+        p.add("First Hit")
+            .file(sample, "factory:break.flac")
+            .set(mode, "one_shot")
+            .set(end, 6)
+            .set(keytrack, false);
+    }
+};

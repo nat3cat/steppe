@@ -1,8 +1,8 @@
 # Pollard
 
 The stock drum sampler: sixteen pads on sixteen keys from C2, the General MIDI map from kick to
-ride. One script, `plugins/pollard/script/pollard.cpp`; what every stock plug-in promises is in
-[stock plug-ins](stock-plugins.md#what-all-of-them-promise).
+ride. One script, `plugins/legacy/pollard/script/pollard.cpp`; what every stock plug-in promises is in
+[session readers](session-readers.md#what-all-of-them-promise).
 
 Each pad plays a region of its file through an envelope and a filter to the main output or one of
 eight more. The voice is the one [Coppice](coppice.md) plays, without loops, slices and the ladder
@@ -47,7 +47,7 @@ families: `analog-` and `fm-`, after drum machines, and `hand-`, percussion. The
 seven kits. The default, Analog Kit, is laid out on the General MIDI keys, with one tom at six
 pitches.
 
-The hits in `plugins/pollard/samples/` are first-party and CC0, 48 kHz, 16-bit and mono, and start
+The hits in `plugins/legacy/pollard/samples/` are first-party and CC0, 48 kHz, 16-bit and mono, and start
 with a fade of 0.5 ms. They were rendered from Marram as Coppice's samples were, and like those,
 [their names and audio are permanent](coppice.md#the-sample-and-the-factory-samples).
 

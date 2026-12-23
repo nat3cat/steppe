@@ -51,21 +51,25 @@ void InstancePool::setStockDir(std::filesystem::path dir) {
     std::error_code ec;
     auto canonical = std::filesystem::weakly_canonical(dir, ec);
     stockDir_ = std::optional<std::filesystem::path>(ec ? std::move(dir) : std::move(canonical));
+    sessionDir_.reset();
 }
 
 bool InstancePool::isStock(const host::PluginInfo& info) const {
     if (!stockDir_) {
         std::error_code ec;
         auto dir = host::stockPluginDir();
+        sessionDir_ = host::sessionPluginDir();
         if (dir) {
             auto canonical = std::filesystem::weakly_canonical(*dir, ec);
             if (!ec) dir = std::move(canonical);
         }
         stockDir_ = std::move(dir);
     }
-    if (!*stockDir_ || info.path.empty()) return false;
+    if (info.path.empty()) return false;
     std::error_code ec;
     const auto path = std::filesystem::weakly_canonical(info.path, ec);
+    if (sessionDir_ && !ec && path.parent_path() == *sessionDir_) return true;
+    if (!*stockDir_) return false;
     const auto inside = (ec ? info.path : path).lexically_relative(**stockDir_);
     return !inside.empty() && *inside.begin() != "..";
 }

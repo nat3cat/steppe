@@ -11,19 +11,19 @@
 #include "supple/script_native.h"
 
 namespace supple::script::test_bracken {
-#include "../../bracken/script/bracken.cpp"
+#include "../../legacy/bracken/script/bracken.cpp"
 }
 namespace supple::script::test_umber {
-#include "../../umber/script/umber.cpp"
+#include "../../legacy/umber/script/umber.cpp"
 }
 namespace supple::script::test_ghyll {
-#include "../../ghyll/script/ghyll.cpp"
+#include "../../legacy/ghyll/script/ghyll.cpp"
 }
 namespace supple::script::test_pollia {
-#include "../../pollia/script/pollia.cpp"
+#include "../../legacy/pollia/script/pollia.cpp"
 }
 namespace supple::script::test_withy {
-#include "../../withy/script/withy.cpp"
+#include "../../legacy/withy/script/withy.cpp"
 }
 
 namespace {

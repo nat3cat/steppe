@@ -74,7 +74,8 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine {
         if (!openWindow("side-test", 1200, 800)) return;
         engine::AppOptions options;
         options.workdir = dir;
-        options.pluginPath = {std::filesystem::path(SUPPLE_CLAP_DIR)};  // the stock plug-ins only
+        options.pluginPath = {std::filesystem::path(SUPPLE_SESSION_CLAP_DIR),
+                              std::filesystem::path(SUPPLE_CLAP_DIR) / "Script Player.clap"};
         startEngine(std::move(options), gui::test::Attach::No);
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
         actions = std::make_unique<gui::AppActions>(

@@ -57,6 +57,6 @@ def check(t):
 
     # factory:keys.flac plays exactly as samples/keys.flac does from disk.
     levels = [t.dsp(seconds=2, signals=["notes"], patch={"properties": {"sample": source}}, clean=True)
-              for source in ("factory:keys.flac", str(PLUGINS / "coppice" / "samples" / "keys.flac"))]
+              for source in ("factory:keys.flac", str(PLUGINS / "legacy" / "coppice" / "samples" / "keys.flac"))]
     factory, disk = ((r.read("peak"), r.read("rms")) for r in levels)
     t.ok("factory:keys.flac plays as the file does: peak/RMS (dBFS)", factory == disk, f"{factory} and {disk}")

@@ -3,6 +3,7 @@
 // plugin.describe, which reads a plug-in without adding it to the project, and
 // plugin.list's feature filter.
 #include <doctest/doctest.h>
+#include <supple/host/app_paths.h>
 #include <supple/model/schemas.h>
 
 #include <algorithm>
@@ -204,8 +205,45 @@ TEST_CASE_FIXTURE(DescribeRig, "plugin.describe filters semantic parameters, nev
     CHECK(none["patch"] == all["patch"]);
 }
 
-TEST_CASE("plugin.describe filters a stock plug-in's parameters by group") {
-    const auto module = fs::path(STOCK_CLAP_DIR) / "Hickory.clap";
+TEST_CASE("the application resolves saved plug-in IDs without offering them in the browser") {
+    const auto stock = host::stockPluginDir();
+    const auto readers = host::sessionPluginDir();
+    if (!stock || !readers) {
+        MESSAGE("partial build without installed plug-ins");
+        return;
+    }
+    REQUIRE(fs::exists(*stock / "Cirrus.clap"));
+    REQUIRE(fs::exists(*readers / "Yarrow.clap"));
+    Root root;
+    AppOptions options;
+    options.workdir = root.path;
+    options.pluginPath = {*stock, *readers};
+    auto app = engine_fixture::createApp(options, model::Project::linear());
+    engine_fixture::EngineRegistry registry;
+    cmd::Dispatcher d{registry, *app};
+    for (const char* name : {"plugin.list", "plugin.scan"}) {
+        const auto result = d.execute(
+            {name, name == std::string_view("plugin.scan") ? j(R"({"wait":true})") : j("{}"),
+             kTest});
+        REQUIRE(result);
+        bool found = false;
+        REQUIRE(result->find("plugins"));
+        for (const auto& plugin : result->find("plugins")->asArray()) {
+            REQUIRE(plugin.find("id"));
+            found |= *plugin.find("id") == "com.suppleaudio.cirrus";
+            CHECK(*plugin.find("id") != "com.suppleaudio.yarrow");
+        }
+        CHECK(found);
+    }
+    auto old = d.execute({"plugin.describe", ask("com.suppleaudio.yarrow"), kTest});
+    REQUIRE(old);
+    CHECK((*old)["name"] == "Yarrow");
+    CHECK_FALSE(d.execute({"plugin.describe", ask("Yarrow"), kTest}));
+    CHECK(d.execute({"plugin.describe", ask("Cirrus"), kTest}));
+}
+
+TEST_CASE("plugin.describe filters a session reader's parameters by group") {
+    const auto module = fs::path(SESSION_CLAP_DIR) / "Hickory.clap";
     if (!fs::exists(module)) {
         MESSAGE("Hickory.clap not built: skipping the plugin.describe group test");
         return;

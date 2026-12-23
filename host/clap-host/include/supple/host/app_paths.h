@@ -15,8 +15,11 @@ namespace supple::host {
 // two folders above daw/gui/ and host/engine/. The apps search it before
 // defaultSearchPath(), so an older stock copy in ~/.clap never wins.
 std::optional<std::filesystem::path> stockPluginDir();
-// Preserve explicit entries, then add the stock folder, the installed
-// Script Player module and defaultSearchPath(), in that priority order.
+// The private CLAPs which implement the IDs in saved projects. They stay
+// separate from the stock copies offered to other hosts.
+std::optional<std::filesystem::path> sessionPluginDir();
+// Preserve explicit entries, then add the stock folder, session readers,
+// the installed Script Player and defaultSearchPath(), in that order.
 // Build trees already stage the player in the stock folder.
 void appendAppPluginPaths(std::vector<std::filesystem::path>& paths);
 // The agent skill (the folder holding SKILL.md) that ships with the running

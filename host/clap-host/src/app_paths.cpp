@@ -47,8 +47,20 @@ std::optional<fs::path> stockPluginDir() {
     return resourceDir(installed, fs::path("plugins") / "clap");
 }
 
+std::optional<fs::path> sessionPluginDir() {
+#if defined(_WIN32)
+    const fs::path installed = fs::path("plugins") / "sessions";
+#elif defined(__APPLE__)
+    const fs::path installed = fs::path("..") / "PlugIns" / "Sessions";
+#else
+    const fs::path installed = fs::path("..") / "lib" / std::string(product::kSlug) / "sessions";
+#endif
+    return resourceDir(installed, fs::path("plugins") / "sessions");
+}
+
 void appendAppPluginPaths(std::vector<fs::path>& paths) {
     if (auto stock = stockPluginDir()) paths.push_back(*stock);
+    if (auto sessions = sessionPluginDir()) paths.push_back(*sessions);
     // The installed player runs scripts from the user's library. Keep it
     // outside the stock trust boundary, and only look for this one module.
     const auto exe = paths::executable();

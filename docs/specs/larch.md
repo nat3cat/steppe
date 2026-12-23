@@ -1,8 +1,8 @@
 # Larch
 
 The stock upright piano: 88 keys of an old, tired saloon instrument, in one script,
-`plugins/larch/script/larch.cpp`, with no samples. What every stock plug-in promises is in
-[stock plug-ins](stock-plugins.md#what-all-of-them-promise). [Spruce](spruce.md) is the concert
+`plugins/legacy/larch/script/larch.cpp`, with no samples. What every stock plug-in promises is in
+[session readers](session-readers.md#what-all-of-them-promise). [Spruce](spruce.md) is the concert
 grand.
 
 A note is a bank of decaying partials at a stiff string's frequencies. The lowest six sound once

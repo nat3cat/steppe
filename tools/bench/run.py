@@ -394,7 +394,7 @@ def main(argv=None):
     if args.plugin_file:
         args.plugin_file = args.plugin_file.resolve()
     args.engine = args.engine.resolve()
-    args.plugins = (args.plugins or args.engine.parents[2] / "plugins/clap").resolve()
+    args.plugins = (args.plugins or args.engine.parents[2] / "plugins/sessions").resolve()
     args.report = (args.report or ROOT / f"build/bench/{args.host}.md").resolve()
     directory = (args.output_dir or ROOT / "build/bench" / (time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + uuid.uuid4().hex[:8])).resolve()
     directory.mkdir(parents=True, mode=0o700, exist_ok=False)

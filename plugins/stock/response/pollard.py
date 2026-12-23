@@ -9,7 +9,7 @@ main one."""
 from harness import PLUGINS, note
 
 # Coppice's keys sample, a C4.
-KEYS = PLUGINS / "coppice" / "samples" / "keys.flac"
+KEYS = PLUGINS / "legacy" / "coppice" / "samples" / "keys.flac"
 
 
 def check(t):

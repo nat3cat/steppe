@@ -98,7 +98,7 @@ def main():
         text = "\n\nGCC runtime library notices (statically linked with hidden symbols)\n"
         text += "\n\n".join(path.read_text() for path in sorted(notices.iterdir()))
         # The player's notices also follow a standalone dsp.export.
-        for subdir in ("plugins", "player"):
+        for subdir in ("plugins", "player", "sessions"):
             for plugin_notice in (tree / "lib" / slug / subdir).glob("*-NOTICES.txt"):
                 plugin_notice.write_text(plugin_notice.read_text() + text)
 

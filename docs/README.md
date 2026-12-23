@@ -51,7 +51,9 @@ One file per part. Past about 450 lines, cut one in two by subject.
 | [notation](specs/notation.md) | the text format for MIDI | `libs/notation`, `libs/midi` |
 | [harmony](specs/harmony.md) | keys, scales, chords, spelling, following | `libs/harmony` |
 | [dsp-scripts](specs/dsp-scripts.md) | the C++ subset, compiler, runtime, Script Player, export | `plugins/suite` |
-| [stock-plugins](specs/stock-plugins.md) | what all 23 promise, and the design of the sixteen effects | `plugins` |
+| [stock-plugins](specs/stock-plugins.md) | the current instruments and effects and their common contracts | `plugins` |
+| [Cirrus](specs/cirrus.md) | dynamic equalization, stereo projections and spectrum | `plugins/cirrus` |
+| [session readers](specs/session-readers.md) | plug-ins and factory sounds retained for saved projects | `plugins/legacy` |
 | [marram](specs/marram.md), [coppice](specs/coppice.md), [pollard](specs/pollard.md), [drumlin](specs/drumlin.md), [rowan](specs/rowan.md), [larch](specs/larch.md), [spruce](specs/spruce.md) | one instrument each: what is modelled and why | `plugins` |
 | [fitting](specs/fitting.md) | fitting an instrument to recordings | `plugins` |
 | [core-base](specs/core-base.md), [core-json](specs/core-json.md), [core-params](specs/core-params.md), [core-analysis](specs/core-analysis.md) | the MIT libraries | `libs` |

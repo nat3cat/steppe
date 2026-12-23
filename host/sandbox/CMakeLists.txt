@@ -40,8 +40,9 @@ if(SUPPLE_BUILD_TESTS)
                              FIXTURE_CLAP_PATH="$<TARGET_FILE:clap-host-fixtures>"
                              FIXTURE_VST3_PATH="${CMAKE_BINARY_DIR}/host/clap-host/test-vst3.vst3"
                              STOCK_CLAP_DIR="${CMAKE_BINARY_DIR}/plugins/clap"
+                             SESSION_CLAP_DIR="${CMAKE_BINARY_DIR}/plugins/sessions"
                              SUPPLE_SCRIPT_EXAMPLES="${PROJECT_SOURCE_DIR}/plugins/suite/examples"
-                             SUPPLE_MARRAM_RECIPES="${PROJECT_SOURCE_DIR}/plugins/marram/recipes.json"
+                             SUPPLE_MARRAM_RECIPES="${PROJECT_SOURCE_DIR}/plugins/legacy/marram/recipes.json"
                              SUPPLE_EDITORS=$<BOOL:${SUPPLE_BUILD_GUI}>)
   # The optimizer end to end with the real synth (slow-ish; single-threaded).
   add_executable(sandbox-optimize.tests tests/test_optimize.cpp)
@@ -56,14 +57,14 @@ if(SUPPLE_BUILD_TESTS)
   if(SUPPLE_SANITIZE MATCHES "address")
     set_property(TEST sandbox-optimize.tests PROPERTY TIMEOUT 1800)
   endif()
-  # Marram comes from the stock plugins' build (plugins/clap).
+  # Marram is the fixed target for the optimizer regression.
   add_dependencies(sandbox-optimize.tests clap-host-fixtures)
   if(SUPPLE_BUILD_PLUGINS)
     add_dependencies(sandbox.tests plugin-player plugin-marram plugin-drumlin script-export-kit)
     add_dependencies(sandbox-optimize.tests plugin-marram)
   endif()
   target_compile_definitions(sandbox-optimize.tests PRIVATE
-    STOCK_CLAP_DIR="${CMAKE_BINARY_DIR}/plugins/clap"
+    SESSION_CLAP_DIR="${CMAKE_BINARY_DIR}/plugins/sessions"
     FIXTURE_CLAP_PATH="$<TARGET_FILE:clap-host-fixtures>")
 endif()
 
@@ -91,12 +92,12 @@ if(SUPPLE_BUILD_TESTS)
   add_test(NAME sandbox.mcp-proxy
     COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/mcp_proxy.py
             $<TARGET_FILE:${PRODUCT_SLUG}-sandbox> $<TARGET_FILE:${PRODUCT_SLUG}-mcp>
-            ${CMAKE_BINARY_DIR}/plugins/clap/Marram.clap)
+            ${CMAKE_BINARY_DIR}/plugins/sessions/Marram.clap)
   if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT SUPPLE_SANITIZE)
     add_test(NAME sandbox.mcp-sound-design
       COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/integration/mcp_sound_design.py
               $<TARGET_FILE:${PRODUCT_SLUG}-sandbox> $<TARGET_FILE:${PRODUCT_SLUG}-mcp>
-              ${CMAKE_BINARY_DIR}/plugins/clap/Marram.clap)
+              ${CMAKE_BINARY_DIR}/plugins/sessions/Marram.clap)
     set_tests_properties(sandbox.mcp-sound-design PROPERTIES LABELS "sandbox;slow")
   endif()
 endif()

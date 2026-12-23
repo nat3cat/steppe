@@ -569,8 +569,9 @@ TEST_CASE("dsp.edit replaces text in a script in order, and saves nothing when a
 }
 
 TEST_CASE("every recipe patch plays on Marram") {
-    if (!fs::exists(kStock / "Marram.clap")) {
-        MESSAGE("skipped: no Marram in " << kStock.string());
+    const fs::path readers = SESSION_CLAP_DIR;
+    if (!fs::exists(readers / "Marram.clap")) {
+        MESSAGE("skipped: no Marram in " << readers.string());
         return;
     }
     std::ifstream in(SUPPLE_MARRAM_RECIPES);
@@ -583,7 +584,7 @@ TEST_CASE("every recipe patch plays on Marram") {
     Root root;
     SessionOptions o;
     o.workdir = root.path;
-    o.pluginPath = {kStock};
+    o.pluginPath = {readers};
     auto session = requireValue(Session::open(o));
     SandboxHost host(std::move(session), {});
     cmd::Registry registry;

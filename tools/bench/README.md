@@ -6,7 +6,9 @@ same plug-ins, patches and notes (`b2`). Results worth keeping go into
 
 The session is `host/engine/bench/session.json`: N tracks of a Marram pad →
 Yarrow → Sundew, one armed and monitored stereo input with the same chain, and
-Sundew on the master. `b2` exports the notes and the plug-ins' saved states and
+Sundew on the master. The benchmark keeps this workload fixed for comparisons.
+Its three modules build in `plugins/sessions` under the chosen preset.
+`b2` exports the notes and the plug-ins' saved states and
 builds the REAPER project through ReaScript.
 
 ## Measure

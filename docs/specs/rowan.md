@@ -1,8 +1,8 @@
 # Rowan
 
 The stock electric bass: four strings, E1 to G2 open, two pickups, in one script,
-`plugins/rowan/script/rowan.cpp`, with no samples. What every stock plug-in promises is in
-[stock plug-ins](stock-plugins.md#what-all-of-them-promise).
+`plugins/legacy/rowan/script/rowan.cpp`, with no samples. What every stock plug-in promises is in
+[session readers](session-readers.md#what-all-of-them-promise).
 
 Each note is a plucked string, read by two pickups where they sit. A pickup's comb therefore follows
 every fret, and the bridge pickup's magnet gives a hard pluck its snarl. The curves were fitted to

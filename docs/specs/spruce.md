@@ -1,8 +1,8 @@
 # Spruce
 
-The stock concert grand: 88 keys in one script, `plugins/spruce/script/spruce.cpp`, with no samples
+The stock concert grand: 88 keys in one script, `plugins/legacy/spruce/script/spruce.cpp`, with no samples
 and no impulse responses. What every stock plug-in promises is in
-[stock plug-ins](stock-plugins.md#what-all-of-them-promise). It is built as [Larch](larch.md) is, a
+[session readers](session-readers.md#what-all-of-them-promise). It is built as [Larch](larch.md) is, a
 bank of decaying partials with two decays; this file says where it differs.
 
 The curves were fitted to the Salamander Grand Piano V3, a modern grand recorded by Alexander Holm (CC

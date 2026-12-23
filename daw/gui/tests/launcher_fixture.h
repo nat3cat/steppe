@@ -57,7 +57,8 @@ struct LauncherFixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui:
         REQUIRE(openWindow("launcher-test", 1100, 600));
         engine::AppOptions options;
         options.workdir = dir;
-        options.pluginPath = {std::filesystem::path(SUPPLE_CLAP_DIR)};  // the stock plug-ins only
+        options.pluginPath = {std::filesystem::path(SUPPLE_SESSION_CLAP_DIR),
+                              std::filesystem::path(SUPPLE_CLAP_DIR) / "Script Player.clap"};
         startEngine(std::move(options), gui::test::Attach::Yes);
         peaks = std::make_unique<peaks::PeakService>(dir / "cache", [](std::function<void()>) {});
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());

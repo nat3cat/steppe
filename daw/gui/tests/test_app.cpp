@@ -86,7 +86,7 @@ TEST_CASE("GUI app test runtime prerequisites are staged") {
 #ifdef SUPPLE_GUI_TEST_STOCK_PLUGINS
     for (const char* plugin : {"Hickory.clap", "Yarrow.clap", "Ghyll.clap", "Sundew.clap",
                                "Gorse.clap", "Treeline.clap", "Sorrel.clap", "Teasel.clap"})
-        CHECK(std::filesystem::exists(std::filesystem::path(SUPPLE_CLAP_DIR) / plugin));
+        CHECK(std::filesystem::exists(std::filesystem::path(SUPPLE_SESSION_CLAP_DIR) / plugin));
 #endif
 }
 

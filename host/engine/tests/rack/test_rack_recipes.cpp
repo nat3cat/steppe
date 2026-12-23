@@ -155,7 +155,7 @@ TEST_CASE("rack recipes: every recipe in the guide patches as printed") {
         CAPTURE(recipe.title);
         std::vector<std::filesystem::path> plugins;
         if (recipe.json.find("\"plugin\"") != std::string::npos) {
-            const auto marram = std::filesystem::path(STOCK_CLAP_DIR) / "Marram.clap";
+            const auto marram = std::filesystem::path(SESSION_CLAP_DIR) / "Marram.clap";
             if (!std::filesystem::exists(marram)) {
                 MESSAGE("Marram is not built: the plug-in recipe is skipped");
                 continue;

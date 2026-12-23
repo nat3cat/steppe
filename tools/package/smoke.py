@@ -65,14 +65,17 @@ def main():
         discovered = {Path(plugin["path"]).resolve() for plugin in listing["plugins"]}
         player = plugins.parent / ("Player" if sys.platform == "darwin" else "player") / "Script Player.clap"
         assert player.exists(), "private Script Player missing"
-        for plugin in [*plugins.glob("*.clap"), player]:
+        readers = plugins.parent / ("Sessions" if sys.platform == "darwin" else "sessions")
+        assert (readers / "Yarrow.clap").exists(), "private session readers missing"
+        assert all(path.parent != readers.resolve() for path in discovered), "readers in browser"
+        for plugin in [*plugins.glob("*.clap"), *readers.glob("*.clap"), player]:
             if sys.platform == "darwin":
                 with (plugin / "Contents/Info.plist").open("rb") as stream:
                     executable = plistlib.load(stream)["CFBundleExecutable"]
                 assert os.access(plugin / "Contents/MacOS" / executable, os.X_OK), "CLAP bundle lost executable permissions"
                 for notice in ("LICENSE.txt", "NOTICES.txt"):
                     assert (plugin / "Contents/Resources" / notice).is_file(), "CLAP bundle lost embedded notices"
-            if plugin != player:
+            if plugin.parent == plugins:
                 assert plugin.resolve() in discovered, f"{plugin.name} not discovered from the packaged location"
         assert len(list(plugins.glob("*.clap"))) == product["stock_plugins"]
         # With an empty library Script Player has nothing to list. Create
@@ -109,6 +112,17 @@ def main():
         water = in_song("music.check", voice_file=str((skill / "guides" / example).resolve()))
         assert water["instruments"] == ["Water Piano"], water
         assert (data / "fonts/Inter-Regular.ttf").is_file()
+        # Load a saved instrument and filter by permanent ID from another
+        # process. The private folder is never an explicit scan path here.
+        project = user / "session.json"
+        track = in_song("track.add", save=True, name="Keys")["track"]
+        in_song("fx.add", save=True, track=track, plugin=product["vendor_id"] + ".spruce")
+        in_song("fx.add", save=True, track=track, plugin=product["vendor_id"] + ".yarrow",
+                patch={"params": {"band3.enabled": True, "band3.gain": -4}})
+        item = in_song("item.add", save=True, track=track, position=0, notation="1: C4:q E4:q G4:h")
+        note = in_song("midi.preview", item=item["item"], notes=[0],
+                       preview=False, include_audio=False, job=False)
+        assert note["peak"] > .001, note
     print(f"Packaged smoke: GUI help/snapshot, {product['stock_plugins']} plugins, MCP failure, "
           "helpers, skill, fonts, playable MIDI and exported instrument passed")
 

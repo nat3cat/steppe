@@ -462,7 +462,7 @@ TEST_CASE_FIXTURE(Commands, "FX descriptions reset shared scratch instances") {
 }
 
 TEST_CASE("fx.describe exposes live CLAP note_names for Drumlin and tracks MIDI map edits") {
-    const auto stock = host::stockPluginDir();
+    const auto stock = host::sessionPluginDir();
     if (!stock || !std::filesystem::exists(*stock / "Drumlin.clap")) {
         MESSAGE("Drumlin.clap not built: skipping Drumlin fx.describe note_names test");
         return;

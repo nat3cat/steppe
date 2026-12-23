@@ -59,7 +59,8 @@ struct FxFixture : OffscreenWindow, TestEngine {
         options.workdir = dir;
         options.chainDir = dir / "chains";
         options.presetDir = dir / "presets";
-        options.pluginPath = {std::filesystem::path(SUPPLE_CLAP_DIR)};
+        options.pluginPath = {std::filesystem::path(SUPPLE_SESSION_CLAP_DIR),
+                              std::filesystem::path(SUPPLE_CLAP_DIR) / "Script Player.clap"};
         if (fixtures) options.pluginPath.push_back(FIXTURE_CLAP_PATH);
         options.identity = host::HostIdentity{name(), "Supple Audio", "", "0"};
         startEngine(std::move(options), Attach::Yes,

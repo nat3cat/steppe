@@ -26,7 +26,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-const fs::path kSynth = fs::path(STOCK_CLAP_DIR) / "Marram.clap";
+const fs::path kSynth = fs::path(SESSION_CLAP_DIR) / "Marram.clap";
 const fs::path kFixture = FIXTURE_CLAP_PATH;
 std::atomic<unsigned> gRootNumber{0};
 

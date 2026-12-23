@@ -36,7 +36,8 @@ const PluginInfo* findPlugin(std::span<const PluginInfo> plugins, std::string_vi
     for (const auto& p : plugins)
         if (p.id == idOrName) return &p;
     for (const auto& p : plugins)
-        if (ascii::equalsIgnoreCase(p.id, idOrName) || ascii::equalsIgnoreCase(p.name, idOrName))
+        if (!p.sessionOnly &&
+            (ascii::equalsIgnoreCase(p.id, idOrName) || ascii::equalsIgnoreCase(p.name, idOrName)))
             return &p;
     return nullptr;
 }
@@ -45,7 +46,8 @@ Result<PluginInfo> requirePlugin(std::span<const PluginInfo> plugins, std::strin
                                  const char* code) {
     if (const auto* found = findPlugin(plugins, idOrName)) return *found;
     std::vector<std::string_view> ids;
-    for (const auto& p : plugins) ids.push_back(p.id);
+    for (const auto& p : plugins)
+        if (!p.sessionOnly) ids.push_back(p.id);
     const std::string best = closestMatch(idOrName, ids);
     return Error(
         code, "no plugin \"" + std::string(idOrName) + "\"", {},

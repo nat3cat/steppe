@@ -49,7 +49,7 @@ partial, and an ear hears nothing else.
 cymbals. It is faster and closer than a search. Use one take and never an average, which smears
 narrow partials.
 
-[The fit tool's README](../../plugins/drumlin/fit/README.md) describes the last two in full.
+[The fit tool's README](../../plugins/legacy/drumlin/fit/README.md) describes the last two in full.
 
 ## The engine
 

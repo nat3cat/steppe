@@ -60,13 +60,13 @@ TEST_CASE("the plugin browser names the plugin's file and marks a shadowed copy"
     // one; the browser says which copy wins and which is ignored.
     const std::filesystem::path dup = f.dir / "shadow";
     std::filesystem::create_directories(dup);
-    std::filesystem::copy(std::filesystem::path(SUPPLE_CLAP_DIR) / "Hickory.clap",
+    std::filesystem::copy(std::filesystem::path(SUPPLE_SESSION_CLAP_DIR) / "Hickory.clap",
                           dup / "Hickory.clap",
                           std::filesystem::copy_options::overwrite_existing |
                               std::filesystem::copy_options::recursive);
     engine::AppOptions options;
     options.workdir = f.dir / "shadow-work";
-    options.pluginPath = {dup, std::filesystem::path(SUPPLE_CLAP_DIR)};
+    options.pluginPath = {dup, std::filesystem::path(SUPPLE_SESSION_CLAP_DIR)};
     options.identity = host::HostIdentity{gui::test::name(), "Supple Audio", "", "0"};
     auto app = requireValue(engine::EngineApp::create(options));
     auto registry = engine::engineCommands();

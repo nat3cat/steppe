@@ -76,10 +76,10 @@ is vendored for the host; stock-plugin VST3 builds remain opt-in. Plugin fonts (
 Plex, Fraunces; OFL-1.1) travel with each plugin copy with their license files.
 
 First-party content, not third-party: Coppice's factory samples
-(`plugins/coppice/samples/*.flac`, embedded in the plugin) are rendered
+(`plugins/legacy/coppice/samples/*.flac`, embedded in the plugin) are rendered
 from Marram by `tools/factory-samples/render.py` and dedicated to the public
-domain under CC0 1.0 (`plugins/coppice/samples/LICENSE`); so are Pollard's
-factory hits (`plugins/pollard/samples/*.flac`, `plugins/pollard/samples/LICENSE`).
+domain under CC0 1.0 (`plugins/legacy/coppice/samples/LICENSE`); so are Pollard's
+factory hits (`plugins/legacy/pollard/samples/*.flac`, `plugins/legacy/pollard/samples/LICENSE`).
 
 ### Recordings the instruments were fitted to
 

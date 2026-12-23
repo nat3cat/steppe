@@ -1,14 +1,14 @@
 # Marram
 
 The stock synthesizer: four oscillators, two filters, three envelopes, three LFOs and free routing
-between them, in one script, `plugins/marram/script/marram.cpp`. What every stock plug-in promises
-is in [stock plug-ins](stock-plugins.md#what-all-of-them-promise); the parameters are described in
+between them, in one script, `plugins/legacy/marram/script/marram.cpp`. What every stock plug-in promises
+is in [session readers](session-readers.md#what-all-of-them-promise); the parameters are described in
 the script.
 
 A script has a fixed list of parameters, so every slot exists and has a type that can be `off`.
 The parameters' activity conditions say what a patch uses, and descriptions and the editor show
 only that. Marram has no effects of its own: saturation, delay, reverb, EQ and chorus are stock
-effects after it in the chain. `plugins/marram/recipes.json` holds example patches.
+effects after it in the chain. `plugins/legacy/marram/recipes.json` holds example patches.
 
 The keys `drive.type`, `drive.amount`, `drive.bias` and `drive.mix` belonged to an earlier version
 and are never used again.

@@ -10,7 +10,7 @@
 #include "supple/script_native.h"
 
 namespace supple::script::test_marram {
-#include "../../marram/script/marram.cpp"
+#include "../../legacy/marram/script/marram.cpp"
 }
 
 namespace {
