@@ -134,6 +134,14 @@ class Response:
             self.ok(f"dsp.test {show(args)}: no problems", not found, show(found))
         return result
 
+    def preview(self, pointer, **args):
+        """Play an interaction through the built editor and return its parameter edits."""
+        result = self.sandbox.exec({"command": "dsp.preview",
+                                    "args": {"plugin": self.plugin, "seconds": 0,
+                                             "pointer": pointer, **args}})
+        self.ok("editor ran without errors", not result["problems"], show(result["problems"]))
+        return result.get("edits", {}).get("params", {})
+
     def analyze(self, saved):
         """The analysis report of each saved result (a dict or list of
         dsp.test results with save on), in one sandbox run."""
@@ -224,6 +232,7 @@ def main(argv=None):
     parser.add_argument("--sandbox", required=True, help="the built <slug>-sandbox")
     parser.add_argument("--plugin", required=True, help="the built <Artifact>.clap")
     parser.add_argument("--work", required=True, help="parent folder for a private test directory")
+    parser.add_argument("--editors", action="store_true", help="also run editor checks when present")
     args = parser.parse_args(argv)
 
     if not args.name.isalpha():
@@ -249,6 +258,8 @@ def measure(args, module, work):
     print(f"{args.name}: {(module.__doc__ or '').strip()}\n")
     try:
         module.check(response)
+        if args.editors and hasattr(module, "editor"):
+            module.editor(response)
     except SetupError as error:
         print(f"\nERROR {error}")
         return 1

@@ -179,7 +179,8 @@ function(stock_tests name id knob)
   if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/response/${name}.py")
     add_test(NAME ${t}.response COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/response/run.py" ${name}
       --sandbox $<TARGET_FILE:${PRODUCT_SLUG}-sandbox> --plugin "${clap}"
-      --work "${CMAKE_BINARY_DIR}/plugins/stock-test/${name}-response")
+      --work "${CMAKE_BINARY_DIR}/plugins/stock-test/${name}-response"
+      $<$<BOOL:${SUPPLE_BUILD_GUI}>:--editors> COMMAND_EXPAND_LISTS)
   endif()
   if(UNIX AND NOT APPLE)
     add_test(NAME ${t}.exports COMMAND ${CMAKE_COMMAND} "-DMODULE=${clap}" -DEXPECTED=clap_entry
