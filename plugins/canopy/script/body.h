@@ -17,6 +17,8 @@ int stringStep(int part) { return part == kBass ? 5 : 7; }
 // can excite two areas of the plate that cancel in a given direction.
 struct Body {
     Array<Biquad, 12> band;
+    Array<Biquad, 8> plate;
+    bool fine = false;
 
     void radiation(double low, double high, double rate) {
         band[0].highpass(low, 0.5411961);
@@ -27,6 +29,7 @@ struct Body {
     void tune(int kind, double side, double rate) {
         // The two sides favour slightly different instruments in a section.
         const double d = 1.0 + side * (kind == kSoloViolin ? 0.003 : 0.016);
+        fine = kind == kSoloViolin || kind == kBass;
         if (kind == kSoloViolin) {
             radiation(350, 7030, rate);
             band[3].peak(270 * d, 7, 14);
@@ -38,6 +41,18 @@ struct Body {
             band[9].peak(2300 * d, 7.4, 6.6);
             band[10].peak(2810 / d, 1.4, 2.7);
             band[11].peak(min(rate * 0.45, 4450 * d), 2.7, 7.8);
+            // Across a small change of pitch a partial can move from
+            // cancellation to reinforcement. A section averages those
+            // fine features across different instruments.
+            const double b = 1.0 + 0.0023 * side;
+            plate[0].peak(396.1 * b, 43, -23.4);
+            plate[1].peak(1056 / b, 42, -5.8);
+            plate[2].peak(1193 * b, 36, 6.9);
+            plate[3].peak(1329 / b, 44, -5.3);
+            plate[4].peak(383.2 * b, 21, 6.8);
+            plate[5].peak(1970 / b, 15, -5.6);
+            plate[6].peak(2646 * b, 44, -4.2);
+            plate[7].peak(3571 / b, 43, -5.6);
         } else if (kind == kViolin) {
             radiation(465, 6200, rate);
             band[3].peak(291 * d, 6.2, 15.3);
@@ -79,25 +94,40 @@ struct Body {
             band[6].peak(196 / d, 5.2, 3);
             band[7].peak(302 * d, 5.5, -9);
             band[8].peak(397 / d, 4.7, 5);
-            band[9].peak(787 * d, 3.4, -2.8);
+            band[9].peak(787 * d, 3.4, -1.6);
             band[10].peak(1116 / d, 4, 3.6);
-            band[11].peak(1516 * d, 2.3, 3.4);
+            band[11].peak(1516 * d, 2.3, 5.45);
+            const double b = 1.0 + 0.0039 * side;
+            plate[0].peak(115.6 * b, 7.9, 5.1);
+            plate[1].peak(247.8 / b, 43, 3.6);
+            plate[2].peak(139.2 * b, 29, -4.2);
+            plate[3].peak(583.2 / b, 23, -7.2);
+            plate[4].peak(163.6 * b, 18, 3.9);
+            plate[5].peak(59.8 / b, 5.1, 5.6);
+            plate[6].peak(391.6 * b, 31, -5.8);
+            plate[7].peak(408.9 / b, 15, 2.3);
         }
     }
 
     double power(double hz) const {
         double db = 0.0;
         for (const Biquad& b : band) db += b.responseDb(hz);
+        if (fine)
+            for (const Biquad& b : plate) db += b.responseDb(hz);
         return dbToGain(db * 2.0);
     }
 
     double sound(double x) {
         for (Biquad& b : band) x = b.process(x);
+        if (fine)
+            for (Biquad& b : plate) x = b.process(x);
         return x;
     }
 
     void clear() {
         for (Biquad& b : band) b.clear();
+        if (fine)
+            for (Biquad& b : plate) b.clear();
     }
 };
 
@@ -269,12 +299,15 @@ struct Bridge {
     Buffer<double> right;
     Buffer<double> effort;
     Buffer<double> lateral;
+    Buffer<double> contactL, contactR;
 
     void prepare(int frames) {
         left.resize(frames);
         right.resize(frames);
         effort.resize(frames);
         lateral.resize(frames);
+        contactL.resize(frames);
+        contactR.resize(frames);
     }
 };
 
@@ -377,8 +410,10 @@ struct Section {
             const double ra = rays[2].send(y);
             const double rb = rays[3].send(y);
             const double side = 0.5 * angle * (la - lb + ra - rb);
-            io[0][i] += 0.65 * (la + lb + side);
-            io[1][i] += 0.65 * (ra + rb - side);
+            io[0][i] += 0.65 * (la + lb + side) + bridge.contactL[i];
+            io[1][i] += 0.65 * (ra + rb - side) + bridge.contactR[i];
+            bridge.contactL[i] = 0.0;
+            bridge.contactR[i] = 0.0;
             bridge.left[i] = 0.0;
             bridge.right[i] = 0.0;
             bridge.effort[i] = 0.0;

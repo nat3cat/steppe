@@ -186,6 +186,19 @@ def check(t):
     movement = [pitch(window(wrist, i / 50, (i + 2) / 50), rate, 440)[0] for i in range(20, 128)]
     t.within("solo wrist excursion, cents RMS", statistics.pstdev(movement), 8, 37)
     t.within("vibrato pulse in Hz", main_rate(movement, 50, 2, 10), 4, 7.4)
+    # Track the finger with the third partial. Near G4 the fundamental
+    # approaches a radiation cancellation as the finger raises the pitch.
+    g, _ = play([note(67, .87, length=2.6)], 2.8, instrument="violin", vibrato=24, speed=5.4)
+    positions, levels = [], []
+    for i in range(25, 117):
+        clip = window(g, i / 50, (i + 2) / 50)
+        c, _ = pitch(clip, rate, 3 * 392)
+        positions.append(c)
+        levels.append(db(abs(pick(clip, rate, 392 * 2 ** (c / 1200))) ** 2))
+    high = statistics.mean(y for c, y in zip(positions, levels) if c > 6)
+    low = statistics.mean(y for c, y in zip(positions, levels) if c < -6)
+    t.over("the lower half of the wrist motion carries more G4, dB", low - high, 3.0)
+    t.over("G4 changes colour within each vibrato cycle, dB", statistics.pstdev(levels), 2.0)
     rates = []
     for speed in (6, 14):
         strokes, _ = play(solo, 2.8, instrument="violin", stroke="tremolo", tremolo=speed)
@@ -223,6 +236,14 @@ def check(t):
                         instrument="violin", snap=snap)
         fingertips.append(brilliance(window(sound, .002, .037)))
     t.over("a sharper fingertip excites more high modes, dB", fingertips[1] - fingertips[0], 2)
+    # Two finite differences isolate the brief scrape from the first
+    # few transverse modes on a stopped cello string.
+    def rasp(s):
+        return brilliance([a - b for a, b in zip(s, s[1:])]) + brilliance(s)
+    plucked, _ = play([note(60, .86, length=.47)], .55, **pluck, snap=88)
+    click = rasp(window(plucked, .001, .019))
+    sustain = rasp(window(plucked, .043, .126))
+    t.over("cello finger noise sits at the front of the note, dB", click - sustain, 20)
     # With zero scatter all five fingers move at the same instant. Equal
     # power panning alone would let this chord clip at the first attack.
     plucks = [note(key, 1, length=.91) for key in (55, 60, 64, 67, 71, 76)]

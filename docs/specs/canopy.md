@@ -66,6 +66,9 @@ energy at the all-pass. A reused path returns silence until written.
 Pizzicato releases a rounded displacement with a short rub and a force
 pulse into the body. The angle of each player's fingertip changes the
 release. A sharp pluck high on the fingerboard can strike the wood.
+The rub of a finger on a cello string and the hair against a bass
+winding also send a little sound straight to the microphones. The
+bridge and soundboard would remove much of this short, bright noise.
 Open strings ring longer. Lifting a key damps a pluck. Spiccato gives
 one complete bounce, even for a tap. Holding it longer cannot start
 another stroke. The lower cello strings keep ringing longer after a
@@ -96,6 +99,15 @@ cancellations, four damped returns across the plates and the first two
 modes of each open string. The body still rings when a player moves on.
 Only part of the expected level change with pitch is taken out, so strong
 and weak notes remain audible.
+
+For the solo violin and bass recordings the player's own vibrato gives a
+second measurement. Track the power of each harmonic as it slides across
+a resonance. Fit eight narrow features per body to the changes in level
+as well as the average. On a strong solo violin G4 the fundamental falls
+by 6.7 dB per 15 cents of upward motion in the take and 6.5 dB in the
+model. The third harmonic grows instead, by 3.6 and 2.0 dB respectively.
+The section recordings combine several instruments with different
+resonances. They support only the broader fit.
 
 In Full strings the violins sit to the left and the lower strings to the
 right. Two all-pass paths per microphone give a sum and a difference in
@@ -132,7 +144,8 @@ slur or the timing of a quartet recorded together.
 The body fit withholds every fourth pitch in turn. The median absolute
 partial-level error on those pitches is 2.4 dB for solo violin, 2.3 for
 violins, 2.4 for violas, 2.3 for cellos and 2.7 for bass. This tests the
-idealised bridge force and body alone within the same collection.
+idealised bridge force and broad body alone within the same collection.
+The subsequent fit to vibrato uses all available pitches.
 
 The following pairs give the recording first and the complete instrument
 second at 44.1 kHz. The centroid weights each frequency by power. The
@@ -141,21 +154,22 @@ peak above the RMS level over the whole phrase.
 
 | Phrase | Centroid (Hz) | Above 3 kHz (dB) | Crest (dB) |
 |---|---:|---:|---:|
-| Solo violin line | 1396 / 1485 | −8.7 / −9.6 | 17.6 / 17.0 |
+| Solo violin line | 1396 / 1454 | −8.7 / −8.9 | 17.6 / 17.4 |
 | Viola line | 719 / 711 | −19.9 / −18.0 | 15.7 / 14.1 |
-| Bass line | 178 / 167 | −41.4 / −41.3 | 12.4 / 14.6 |
-| Four parts together | 703 / 724 | −14.5 / −14.7 | 16.8 / 16.9 |
-| Solo violin holding G4 | 1886 / 1610 | −8.0 / −8.9 | 12.6 / 14.8 |
-| Cellos in pizzicato | 220 / 207 | −34.7 / −40.8 | 20.2 / 15.9 |
-| Cellos in spiccato | 455 / 408 | −23.5 / −22.0 | 18.9 / 17.3 |
-| Violins in tremolo | 1144 / 1331 | −12.2 / −12.0 | 18.3 / 18.2 |
+| Bass line | 178 / 174 | −41.4 / −41.4 | 12.4 / 14.0 |
+| Four parts together | 703 / 720 | −14.5 / −14.8 | 16.8 / 17.2 |
+| Solo violin holding G4 | 1886 / 1806 | −8.0 / −8.2 | 12.6 / 17.1 |
+| Cellos in pizzicato | 220 / 235 | −34.7 / −34.4 | 20.2 / 19.3 |
+| Cellos in spiccato | 455 / 433 | −23.5 / −23.8 | 18.9 / 18.6 |
+| Violins in tremolo | 1144 / 1273 | −12.2 / −12.7 | 18.3 / 17.8 |
 
 On forte sustains from 0.45 to 5.8 seconds, pitch varies more in a single
-violin than in a section. The median standard deviation is 10.7 / 11.3
+violin than in a section. The median standard deviation is 10.7 / 10.9
 cents for the solo and 6.1 / 5.6 cents for the section. The strongest
 vibrato rates are 5.4 / 5.4 Hz and 4.9 / 4.8 Hz respectively.
 
-The long solo sounds darker than the recorded G4. The repeated cello
-plucks have a more even attack and less of the sharp finger noise on
-the highest note. The bouncing bows have less weight in the middle
-harmonics and the tremolo has a brighter centre.
+The solo G4 has more pronounced bow changes and a more regular vibrato
+than the recording. The long bass notes sound smoother. Cello plucks
+have a rounder middle register and a sharp attack higher up the neck.
+The bouncing bows have less weight in the middle harmonics and the
+tremolo has a brighter centre.

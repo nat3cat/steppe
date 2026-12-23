@@ -89,6 +89,8 @@ struct Excitation {
     double warp = 0.0;
     double secondSlip = 0.0;
     double edge = 0.0;
+    double direct = 0.0;
+    double bite = 0.0;
 };
 
 struct String {
@@ -143,6 +145,10 @@ struct String {
     Motion displaced;
     Motion split;
     Motion speedForce;
+    Motion air;
+    Motion resonance;
+    double direct = 0.0;
+    double lower = 0.0, upper = 0.0, poleA = 0.0, poleB = 0.0;
     double bridgeMass = 0.0;
     double relax = 0.0;
 
@@ -157,6 +163,8 @@ struct String {
         twistLoss = 1.0 - exp(-twoPi * min(5300.0, 0.38 * sr) / sr);
         grainRate = 1.0 - exp(-twoPi * min(10200.0, 0.42 * sr) / sr);
         grainScale = sqrt(sr / 48000.0);
+        poleA = 1.0 - exp(-twoPi * 572.0 / sr);
+        poleB = 1.0 - exp(-twoPi * 2630.0 / sr);
     }
 
     void mount(double startPhase) {
@@ -172,6 +180,9 @@ struct String {
         colour = 0.0;
         phase = startPhase;
         bridgeMass = 0.0;
+        lower = 0.0;
+        upper = 0.0;
+        direct = 0.0;
     }
 
     void begin(int seed, double position, double hz, double pluck, double startPhase,
@@ -254,6 +265,8 @@ struct String {
         displaced.aim(x.warp, step, fresh);
         split.aim(x.secondSlip, step, fresh);
         speedForce.aim(x.edge, step, fresh);
+        air.aim(x.direct, step, fresh);
+        resonance.aim(x.bite, step, fresh);
         pressure.aim(0.84 + 0.15 * x.pressure, step, fresh);
         grip.aim(x.grip, step, fresh);
         noise.aim(x.grain, step, fresh);
@@ -270,6 +283,8 @@ struct String {
         const double dt = turn.advance();
         const double beta = point.advance();
         const double roughness = noise.advance();
+        const double contact = air.advance();
+        direct = 0.0;
         double touch = 0.0;
         double knock = 0.0;
         double down = 0.0;
@@ -306,6 +321,9 @@ struct String {
             surface += grainRate * (hair.bipolar() * grainScale - surface);
             winding += relax * (surface - winding);
             touch = roughness * 0.77 * winding;
+            // The bow meeting a thick winding radiates a short rasp
+            // above the low pass of the bass bridge.
+            direct = contact * roughness * (surface - winding) * (0.45 + 0.91 * slipping);
             const double grit = roughness * (surface - 0.35 * previous);
             previous = surface;
             const double relative = 2.0 * beta * speed + grit - (a + b + rotation);
@@ -345,6 +363,9 @@ struct String {
                 surface += grainRate * (hair.bipolar() * grainScale - surface);
                 winding += relax * (surface - winding);
                 touch = roughness * (surface + 0.50 * previous + 2.9 * winding);
+                // The finger rub and the collision with the board also
+                // reach the listener directly, ahead of the box response.
+                direct = contact * (roughness * (surface - winding) + 0.33 * knock);
                 previous = surface;
             }
         }
@@ -367,7 +388,10 @@ struct String {
         if (written <= toNut.mask) ++written;
         const double slope = bridge + loading.advance() * (bridge + nut) + rock * up;
         bridgeMass += relax * (slope - bridgeMass);
-        const double force = slope + speedForce.advance() * (slope - bridgeMass);
+        lower += poleA * (slope - lower);
+        upper += poleB * (slope - upper);
+        const double force = slope + speedForce.advance() * (slope - bridgeMass) +
+                             resonance.advance() * (upper - lower);
         colour += brightness.advance() * (force * compensation.advance() + touch - colour);
         return colour + knock;
     }

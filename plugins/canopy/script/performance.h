@@ -120,7 +120,8 @@ struct Note {
         // A bouncing bow gives up most of its energy at the first
         // contact. The short strokes span a smaller range of levels.
         exponent = style == kSpic ? 1.36 : 1.72;
-        if (style == kPizz && part == kCello) exponent = 1.51;
+        if (style == kPizz && part == kCello) exponent = 1.78;
+        if (style == kSpic && part == kCello) exponent = 1.8;
         if (style == kPizz && part == kSoloViolin) exponent = 1.93;
         if (style == kTrem && (part == kViola || part == kCello)) exponent = 2.18;
         age = 0.0;
@@ -138,7 +139,7 @@ struct Note {
             rise = lengthMs * 0.001 * (part == kSoloViolin ? 0.93 : (part == kBass ? 1.85 : 1.12));
             if (part == kViolin) rise *= 1.32;
             if (part == kCello) {
-                rise *= 1.19;
+                rise *= 1.11;
                 trim *= 1.16 - 0.42 * positionOnNeck(part, key);
             }
             decay = (0.1 + 0.36 * sqrt(24.0 / hz)) * (open ? 1.34 : 1.0);
@@ -156,6 +157,7 @@ struct Note {
             const double length = 0.234 * pow(440.0 / hz, 0.76);
             decay = sqrt(length * length + 0.0042) * (open ? 1.36 : 1.0);
             if (part == kBass) decay *= 1.39;
+            if (part == kCello) decay *= 0.76 + 0.30 * positionOnNeck(part, key);
             if (part == kViola) decay *= 0.82 + 0.12 * velocity;
             if (part == kViolin) decay *= 0.75;
             if (part == kSoloViolin) decay *= 1.10;
@@ -163,6 +165,13 @@ struct Note {
         } else {
             const double scale = part == kBass ? 1.6 : (part == kViolin ? 2.67 : 4.6);
             rise = 0.00135 * attackMs * attackScale(part) * exp2((0.78 - velocity) * scale);
+            if (part == kBass && style == kArco) {
+                // The lower positions allow more bow to bear on the
+                // string just as the first reflected waves arrive.
+                rise *= 0.30 + 0.29 * ease((key - bottomKey(part) - 5.0) / 6.0);
+                trim *= 0.92 + 0.22 * ease((key - bottomKey(part) - 3.0) / 6.0);
+            }
+            if (part == kSoloViolin && style == kArco) rise *= 1.07;
             if (style == kTrem) {
                 const Array<double, 5> light = {0.78, 1.31, 2.06, 1.1, 0.71};
                 const Array<double, 5> hard = {0.82, 0.59, 1.34, 1.1, 1.02};
@@ -203,13 +212,17 @@ struct Note {
     }
 
     double bowWeight(double strength) const {
+        if (style == kPizz && part == kCello) {
+            const double time = max(0.0, age - lift);
+            return 0.76 + 0.74 * exp(-time / 0.082);
+        }
         if (style != kArco) return 1.0;
         // The catch and the longer swell have different time scales.
         // A forte cello leans into the catch. A soft violin section
         // continues gathering weight well after its strings speak.
         const Array<double, 5> softCatch = {-3.5, -1.0, -7.0, -8.0, 3.0};
-        const Array<double, 5> hardCatch = {1.5, -1.0, 5.9, 8.4, 3.5};
-        const Array<double, 5> softDraw = {-8.5, -9.5, -4.1, -2.3, 0.0};
+        const Array<double, 5> hardCatch = {1.5, -1.0, 5.9, 8.4, 5.4};
+        const Array<double, 5> softDraw = {-8.5, -9.5, -4.1, -2.3, -1.6};
         const Array<double, 5> hardDraw = {0.0, -2.8, 1.1, 0.4, 0.1};
         const Array<double, 5> length = {1.7, 1.68, 1.17, 0.92, 1.0};
         const double strong = ease((strength - 0.35) / 0.51);
@@ -382,10 +395,16 @@ struct Player {
         const double amount =
             n.part == kBass ? 0.31
                             : (n.part == kSoloViolin ? 0.91 : (n.part == kViolin ? 0.94 : 0.83));
-        const double depthScale = amount * (0.51 + 0.67 * reg) * (0.27 + t.dynamic * 0.86);
+        const double hand = n.part == kSoloViolin ? 0.69 + 0.49 * reg : 0.51 + 0.67 * reg;
+        const double depthScale = amount * hand * (0.27 + t.dynamic * 0.86);
         const double wrist = t.vibrato * depthScale * depth * freedom;
         const double arm = clamp(1.0 + 0.48 * sway + 0.23 * weight, 0.31, 1.51);
-        g.wristForce = clamp(wrist / 15.0, 0.0, 1.2) * wave * vibAge;
+        // The solo takes put most of the friction change near peak
+        // finger speed, about a quarter cycle from peak displacement.
+        double rolling = wave;
+        if (n.part == kSoloViolin) rolling = 0.17 * wave + 0.79 * cos(twoPi * pulse);
+        if (n.part == kBass) rolling = -0.47 * wave + 0.88 * cos(twoPi * pulse);
+        g.wristForce = clamp(wrist / 15.0, 0.0, 1.2) * rolling * vibAge;
         return wrist * wave * vibAge * (n.style == kTrem ? 0.54 : 1.0) * arm *
                (1.0 - 0.79 * g.crossing);
     }
@@ -404,7 +423,7 @@ struct Player {
         // weight shifts along the bow. On a long bass string the larger
         // excursions come later than the small movement of the wrist.
         const double roaming = n.part == kBass
-                                   ? (6.5 + 9.0 * t.dynamic) * ease((g.age - 0.8) / 2.1)
+                                   ? (6.9 + 8.3 * t.dynamic) * ease((g.age - 0.25) / 1.7)
                                    : (n.count == 1 ? 2.0 + 10.0 * t.dynamic * t.dynamic : 2.1);
         const double reach = pluck || shortBow ? 3.4 : 3.4 + roaming * freedom;
         const double tuning = pluck ? 1.74 * error : error;
@@ -420,6 +439,15 @@ struct Player {
         const double tap =
             winding[n.part] + 0.34 * (n.part == kSoloViolin ? ease((finger - 60) / 12.0) : g.high);
         x.grain = tap * (0.26 + 1.35 * tip) * ease(g.age / 0.002) * exp(-noiseTime * 56);
+        if (n.part == kCello) {
+            // A sharp fingertip can hit a nearly stopped string against
+            // the fingerboard. Clearance falls towards the bridge.
+            const double hit = ease((tip - 0.31) / 0.36) * sqrt(g.high);
+            x.direct = (0.012 + 0.46 * hit) * ease(g.age / 0.003) * exp(-noiseTime * 84);
+            x.bite = 0.64 * (0.24 + 1.18 * tip);
+            x.edge = 0.04 + 0.39 * hit;
+            x.grain *= 0.96 + 1.29 * hit;
+        }
         if (n.lifting >= 0.0 && g.age > 0.048) x.decay = min(x.decay, n.release * 1.3);
         const Array<double, 5> response = {1.0, 1.0, 0.94, 0.82, 0.75};
         x.cutoff = max(hz * 2.2, (860.0 + 3600.0 * x.contact) * response[n.part]);
@@ -435,7 +463,7 @@ struct Player {
                 // The low cello string speaks early under a bouncing bow.
                 // Its second and third modes ring on after the hair leaves.
                 x.grip = 1.0 - ease((g.attack - 0.78) / 0.22);
-                x.speed = ease(g.attack * (3.65 - 1.44 * g.high)) * (1.29 - 0.27 * g.attack);
+                x.speed = ease(g.attack * (3.9 - 1.28 * g.high)) * (1.28 - 0.35 * g.attack);
                 x.flexure = 0.072 + 0.21 * g.high;
             } else {
                 x.grip = 1.0 - ease((g.attack - 0.61) / 0.39);
@@ -460,23 +488,24 @@ struct Player {
         const double accent = 0.18 * t.dynamic * g.landing * intro;
         const double breath = (n.count == 1 ? 0.76 : 0.54) * (n.part == kBass ? 0.64 : 1.0) *
                               (1.0 + 1.31 * (1.0 - t.dynamic));
-        const double movement = 1.0 + t.scatter * breath * (0.41 * sway + 0.22 * weight);
+        const double activity = n.part == kSoloViolin ? 0.53 : n.part == kBass ? 0.58 : 1.0;
+        const double movement = 1.0 + t.scatter * breath * activity * (0.41 * sway + 0.22 * weight);
         x.speed = direction * (x.speed + accent) * clamp(movement, 0.54, 1.52) *
                   (1.0 - 0.42 * g.crossing);
         // A fresh catch has irregular slips. The smaller sustained
         // scrape follows the bow through its turns and finger changes.
-        const double texture = n.part == kBass ? 0.20 : (n.part == kCello ? 0.86 : 1.0);
+        const double texture = n.part == kBass ? 0.153 : (n.part == kCello ? 0.86 : 1.0);
         const double softness = 1.0 - t.dynamic;
         const double rub = (0.16 + 1.12 * softness * softness) * texture;
-        const Array<double, 5> start = {1.38, 0.29, 1.38, 1.38, 0.74};
+        const Array<double, 5> start = {1.07, 0.29, 1.38, 1.38, 0.63};
         double catchNoise = start[n.part];
         double rough = trem ? 0.41 : 0.0;
         if (shortBow) {
             catchNoise = n.part == kBass ? 0.89 : 1.53;
             rough = 0.25;
             if (n.part == kCello) {
-                catchNoise = (0.54 + g.high) * ease(g.age / 0.03);
-                rough = 0.45 + 0.50 * g.high;
+                catchNoise = (1.36 + 0.57 * g.high) * ease(g.age / 0.019);
+                rough = 0.38 + 0.39 * g.high;
             }
         }
         x.grain = t.rosin * intro * x.grip *
@@ -502,7 +531,19 @@ struct Player {
         double push = 0.0;
         if (shortBow && n.part == kCello) push = 1.03;
         if (trem) push = n.part == kCello ? 0.76 : 0.27;
-        const double pointShare = n.part == kSoloViolin ? 0.155 : 0.079;
+        if (n.part == kCello && shortBow) {
+            x.bite = 1.80 * (0.35 + t.dynamic);
+            x.cutoff *= 0.58;
+        }
+        if (n.part == kBass && n.style == kArco) {
+            x.bite = 0.87;
+            x.direct = 0.10 + 0.09 * g.landing;
+        }
+        if (n.part == kViolin && trem) {
+            x.cutoff *= 0.76;
+            x.bite = 0.19;
+        }
+        const double pointShare = n.part == kSoloViolin ? 0.20 : 0.079;
         const double base =
             n.part == kBass ? (n.style == kArco ? 0.13 : -0.04) : (n.part == kViola ? 0.10 : 0.13);
         x.load = clamp(base + push + 0.73 * (x.contact - 0.46) + 0.29 * (t.dynamic - 0.54) +
@@ -512,10 +553,11 @@ struct Player {
         const double reset = trem ? g.turning : (shortBow ? 0.61 : 0.74 * g.turning);
         const double scrape = min(1.0, g.landing + reset + 0.49 * g.crossing);
         const double tremor = clamp(flex - weight, -1.4, 1.4);
-        const double drag = n.part == kCello ? 0.011 : 0.005;
+        const double drag = n.part == kCello ? 0.011 : n.part == kBass ? 0.003 : 0.005;
         const double shudder =
             n.part == kCello ? (trem ? 0.21 : (shortBow ? 0.21 * g.high : 0.0)) : 0.0;
-        x.warp = t.rosin * tremor * (drag + (0.149 + 0.127 * large + shudder) * scrape);
+        x.warp = t.rosin * tremor *
+                 (drag + ((n.part == kBass ? 0.087 : 0.149 + 0.127 * large) + shudder) * scrape);
         const double edge = shortBow && n.part <= kViola ? 0.055 : 0.14;
         x.secondSlip = (edge + 0.064 * large + 0.085 * weight) * scrape;
         const double kick =
@@ -523,7 +565,7 @@ struct Player {
         // Stopping high on the string shortens the radiating length and
         // leaves more of each slip's upper partials in the bridge force.
         const double fibre =
-            n.part == kCello ? 0.11 + 0.95 * g.high : (n.part == kSoloViolin ? 0.14 : 0.0);
+            n.part == kCello ? 0.11 + 0.95 * g.high : (n.part == kSoloViolin ? 0.22 : 0.0);
         const double changeTone =
             (n.count == 1 ? 0.83 : 0.22) * (weight + sway * 0.54 + 0.62 * g.wristForce);
         const double registerGain = n.part <= kViola ? g.high * 0.38 : 0.0;
@@ -531,7 +573,7 @@ struct Player {
         const Array<double, 5> sustained = {0.0, 0.13, 0.22, 0.0, 0.22};
         double edgeGain = sustained[n.part] * (n.part == kViolin ? 1.0 - g.high : 1.0);
         if (shortBow) edgeGain = struck[n.part];
-        if (trem) edgeGain = n.part == kBass ? 0.0 : 0.15;
+        if (trem) edgeGain = n.part == kBass ? 0.0 : n.part == kViolin ? -0.012 : 0.15;
         x.edge =
             clamp(kick + fibre + registerGain + edgeGain + t.scatter * changeTone, -0.37, 1.67);
     }
@@ -615,15 +657,21 @@ struct Desk {
         for (int i = first; i < first + length; ++i) {
             double a = 0.0;
             double b = 0.0;
+            double contactA = 0.0, contactB = 0.0;
             for (int k = 0; k < note.count; ++k) {
                 Player& player = strings[k];
                 if (!player.started) continue;
                 const double x = player.wire.next();
                 a += x * player.gainL;
                 b += x * player.gainR;
+                contactA += player.wire.direct * player.gainL;
+                contactB += player.wire.direct * player.gainR;
             }
-            a *= left.advance();
-            b *= right.advance();
+            const double l = left.advance(), r = right.advance();
+            a *= l;
+            b *= r;
+            bridge.contactL[i] += contactA * l;
+            bridge.contactR[i] += contactB * r;
             if (previous.left > 0) previous.release(memory[1 - live], a, b);
             bridge.left[i] += a;
             bridge.right[i] += b;

@@ -27,6 +27,9 @@ compare_canopy
 compare_canopy --parts cello bass --styles arco pizzicato --registers
 compare_canopy --held
 compare_canopy --listen build/canopy-audition
+python3 "$fit/vibrato.py" "$library" --key 67 --modes 4 \
+    --sandbox build/dev/host/sandbox/steppe-sandbox \
+    --plugin build/dev/plugins/clap/Canopy.clap
 ```
 
 The comparison renders the built CLAP through `dsp.test` at 44.1 kHz with
@@ -109,6 +112,43 @@ Use the fit to find the broad resonances. The running instrument also has string
 loss, contact motion, reflections and a room. Refine the broad modes and
 playing curves against the rendered comparisons across registers and by
 ear. Never import the measured spectra into a script.
+
+## Measure the slope of a mode
+
+A peak in the spectrum could come from the string, the room or the body.
+A single player's vibrato moves the harmonics up and down through the
+same narrow band many times. Watch which harmonics get stronger as pitch
+rises and which get weaker. A dip in a body response can then explain a
+large change in a partial that the average level alone would miss.
+
+`vibrato.py` follows the solo violin, or the double bass with `--part bass`.
+Between 350 ms and 5.25 seconds, integrate the pitch estimate to obtain the
+phase of the first mode. Multiply each microphone signal by a complex
+sinusoid following a multiple of that phase. Average with a Hann window at
+least 34 ms and 4½ periods long, then average the two powers. Use the first
+61 harmonics up to 5.7 kHz. Repeat every 18 ms. Discard frames more than
+18 dB below the strongest. Subtract a Gaussian average with 80 ms standard
+deviation from the pitch and the level of each partial in dB to remove
+the slower motion of the bow.
+
+Each row gives the take then the render. `pitch sd` is the remaining motion
+in cents RMS, `level` is mean partial power relative to the tracked total
+and `swing` is the variation of level in dB RMS. The last two columns give the
+regression slope in dB per 15 cents and the correlation with pitch. A small
+pitch excursion or weak correlation gives little evidence about the slope.
+
+`--modes N` proposes up to N **additional** resonances or cancellations.
+It looks for a mismatch shared across the register, even with `--key`.
+The loss includes both relative level and slope. Each trial mode is probed
+at seven offsets within 21 cents of the partial. A weighted line through
+those points predicts both readings. Reduce the weight of uncertain slopes,
+remove the gain of each note and penalise very large gains and narrow
+bandwidths. Add the best candidate, then refit all candidates together
+with a soft absolute loss. To start a fresh fit, measure a local build
+with the fine modes bypassed in both `Body.power` and `Body.sound`. The
+shipped build already includes the features chosen by ear and by comparing
+the renders. The remaining errors also include the microphone position,
+changes in bow pressure and natural differences between performances.
 
 ## Listen to the phrases
 
