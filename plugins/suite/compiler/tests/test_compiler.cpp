@@ -1075,6 +1075,15 @@ TEST_CASE("the first scripts' mistakes are refused with a hint") {
     // CLAP features after the main category, which the kind gives.
     CHECK(firstError(withInfo(".id = \"com.example.t\", .features = {\"reverb\", \"stereo\"}")) ==
           "");
+    CHECK(firstError(
+              withInfo(R"(.id = "com.example.t", .features = {"example:harp", "stereo"})")) == "");
+    CHECK(firstError(withInfo(R"(.id = "com.example.t", .features = {"org.example:strings"})")) ==
+          "");
+    for (const char* tag : {"a:", ":t", "a..b:t", "a:b:c", ".a:b", "a.:b", "a:B"}) {
+        CAPTURE(tag);
+        CHECK(firstError(withInfo(std::string(".id = \"com.example.t\", .features = {\"") + tag +
+                                  "\"}")) == "script.plugin.info");
+    }
     CHECK(firstError(withInfo(".id = \"com.example.t\", .features = {\"Reverb\"}")) ==
           "script.plugin.info");
     CHECK(firstError(withInfo(".id = \"com.example.t\", .features = {\"audio-effect\"}")) ==

@@ -11,6 +11,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -611,21 +612,38 @@ class InfoReader {
             sema_.error(loc_, code_, "at most four channel layouts",
                         "keep the four layouts the plugin needs most");
     }
-    // CLAP's spelling: lower case, digits and '-'.
+    // CLAP also allows a vendor namespace on a custom feature.
+    // Module tags stay a flat vocabulary.
+    static bool word(std::string_view text) {
+        return !text.empty() && std::all_of(text.begin(), text.end(), [](char ch) {
+            return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-';
+        });
+    }
+    bool tagName(std::string_view text) const {
+        if (text.size() > 32) return false;
+        const auto split = text.find(':');
+        if (split == std::string_view::npos) return word(text);
+        if (module_ || !word(text.substr(split + 1))) return false;
+        auto owner = text.substr(0, split);
+        for (;;) {
+            const auto dot = owner.find('.');
+            if (!word(owner.substr(0, dot))) return false;
+            if (dot == std::string_view::npos) return true;
+            owner.remove_prefix(dot + 1);
+        }
+    }
     void tags(const Constant& v, const Member&) {
         if (v.kind != Constant::Kind::List)
             return refuse(" is a list of tags: {\"utility\"}", " = {\"utility\"}");
         auto& tags = module_ ? info_.tags : info_.features;
         for (const Constant& c : v.list) {
             const std::string& tag = c.stringValue;
-            const bool ok =
-                c.kind == Constant::Kind::String && !tag.empty() && tag.size() <= 32 &&
-                std::all_of(tag.begin(), tag.end(), [](char ch) {
-                    return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-';
-                });
-            if (!ok)
-                return refuse(" lists tags: lower case, digits and '-'",
-                              " = {\"utility\", \"poly\"}");
+            if (c.kind != Constant::Kind::String || !tagName(tag))
+                return refuse(module_ ? " lists tags: lower case, digits and '-'"
+                                      : " lists features in lower case, digits and '-' with an "
+                                        "optional namespace",
+                              module_ ? " = {\"utility\", \"poly\"}"
+                                      : " = {\"example:harp\", \"synthesizer\"}");
             if (!module_ && (tag == "instrument" || tag == "audio-effect" || tag == "note-effect"))
                 return sema_.error(
                     loc_, code_, "'" + tag + "' is the main category, which the kind gives",

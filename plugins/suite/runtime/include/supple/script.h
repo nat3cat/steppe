@@ -875,6 +875,7 @@ struct Info {
     const char* url = "";
     // CLAP features after the main category (which the kind gives): what the
     // plugin is, first ("reverb", "distortion"), as hosts sort and label it.
+    // A custom feature takes a namespace, for example "maker:harp".
     const char* features[4] = {};
     // Main bus widths offered, the first the default: {2, 1} is stereo, then
     // mono. 0 entries means stereo and mono for an effect, stereo otherwise.

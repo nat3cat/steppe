@@ -64,7 +64,7 @@ A parameter's patch key and CLAP ID identify it across edits.
 | `id` | Reverse DNS, `com.example.tilt-eq`: words of letters, digits and `-` joined by `.` (no `_`). Saved sessions find the plugin by it: never change it once the plugin is used |
 | `version` | Major, minor, patch: `"1.0.0"` (the default) |
 | `vendor`, `description`, `url` | As they say |
-| `features` | What the plugin is, as CLAP features after the main category (which the kind gives): `{"reverb"}`, `{"equalizer", "stereo"}`; lower case, digits and `-`, at most four. Hosts sort plugins by them, and Steppe's plugin browser shows a stock plugin's first one after its name |
+| `features` | What the plugin is, as CLAP features after the main category (which the kind gives): `{"reverb"}`, `{"equalizer", "stereo"}`; up to four, each up to 32 characters in lower case, digits and `-`. Prefix a custom feature with a namespace, as in `example:strings` or `org.example:harp`. The plug-in browser shows the first feature of a stock plug-in without the namespace |
 | `channels` | Main bus widths offered, the first the default: `{2, 1}` (the default) is stereo, then mono |
 | `sidechain` | `true`: a key input as wide as the main bus (`io.sidechain(c)`) |
 | `outputs` | Names of extra outputs (`io.output(bus, c)`) |
