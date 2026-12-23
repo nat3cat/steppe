@@ -362,6 +362,10 @@ Hooks hooks() {
         h.stopVoice = [](void*, void* self, std::int64_t v) {
             static_cast<T*>(self)->stopVoice(static_cast<int>(v));
         };
+    if constexpr (requires(T& t) { t.pedalChange(0, 0); })
+        h.pedalChange = [](void*, void* self, std::int64_t number, std::int64_t value) {
+            static_cast<T*>(self)->pedalChange(static_cast<int>(number), static_cast<int>(value));
+        };
     if constexpr (requires(T& t, NoteNames& n) { t.noteNames(n); })
         h.noteNames = [](void*, void* self, void* n) {
             static_cast<T*>(self)->noteNames(*static_cast<NoteNames*>(n));

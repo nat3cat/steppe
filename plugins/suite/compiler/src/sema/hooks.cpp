@@ -43,6 +43,10 @@ const std::vector<Hook>& hooks(PluginKind kind) {
               {"startVoice", "void startVoice(int v)", {"int", "bool"}, &M::startVoiceRetrigger},
               {"releaseVoice", "void releaseVoice(int v)", {"int"}, &M::releaseVoice},
               {"stopVoice", "void stopVoice(int v)", {"int"}, &M::stopVoice},
+              {"pedalChange",
+               "void pedalChange(int number, int value)",
+               {"int", "int"},
+               &M::pedalChange},
               {"noteNames", "void noteNames(NoteNames& names)", {"NoteNames"}, &M::noteNames}});
     static const std::vector<Hook> module =
         with({{"process", "void process(int frames)", {"int"}, &M::process},
@@ -179,7 +183,8 @@ void Sema::extractHook(FunctionDecl* f) {
             evaluatePatches(f);
         else
             declareAs("void factoryPatches(Patches& p)");
-    } else if (n == "startVoice" || n == "releaseVoice" || n == "stopVoice" || n == "noteNames") {
+    } else if (n == "startVoice" || n == "releaseVoice" || n == "stopVoice" || n == "pedalChange" ||
+               n == "noteNames") {
         if (module && n != "noteNames")
             error(f->loc, "script.module.voice", "modules have polyphonic cables, not voice hooks",
                   "use pitchIn() and gateIn() inputs and per-channel state in the module");

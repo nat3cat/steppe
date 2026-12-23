@@ -63,6 +63,7 @@ struct PluginModel : script::detail::Description {
     FunctionDecl* startVoiceRetrigger = nullptr;
     FunctionDecl* releaseVoice = nullptr;
     FunctionDecl* stopVoice = nullptr;
+    FunctionDecl* pedalChange = nullptr;
     // The face: editor(Editor&) or panel(Panel&) for modules, then draw/pointer.
     FunctionDecl* editor = nullptr;
     FunctionDecl* draw = nullptr;

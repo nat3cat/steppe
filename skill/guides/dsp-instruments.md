@@ -2,7 +2,7 @@
 
 An instrument derives from `Instrument`. The runtime gives each note to one
 of its voices (stealing the oldest when all are busy, holding released
-notes while the sustain pedal is down), and calls its voice hooks. The
+notes while the sustain pedal is down by default), and calls its voice hooks. The
 script keeps each voice's sound in its own array, indexed the same way:
 
 ```cpp
@@ -93,8 +93,17 @@ struct Synth : Instrument {
 | Hook | When |
 |---|---|
 | `void startVoice(int v)` | Voice `v` starts a note. Or `startVoice(int v, bool retrigger)`: `retrigger` is false in Legato mode for a note that glides on from the one sounding |
-| `void releaseVoice(int v)` | Its key is up (and no pedal holds it): start the release |
+| `void releaseVoice(int v)` | Start the release at key-up, deferred under automatic sustain |
 | `void stopVoice(int v)` | (optional) Silence it at once: stolen for a new note, or choked |
+| `void pedalChange(int number, int value)` | (optional) Take over damper, sostenuto and soft pedal handling |
+
+Without `pedalChange`, MIDI CC64 at 64 or above holds released notes
+until pedal up. With the hook you receive each change of CC64, 66 and
+67 on any channel as a number and a raw value from 0 to 127. The first
+value of each is zero. CC121 returns them to zero. A key release reaches
+`releaseVoice` at once, even under a pedal. Remember its position and
+let the string ring or damp according to the pedal depth. For sostenuto
+(CC66), catch only the keys down when the value first reaches 64.
 
 `process()` receives `io` silent and adds every voice into it. Once a
 voice's release has died away it calls `voiceFinished(v)`, which tells the

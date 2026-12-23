@@ -1095,6 +1095,13 @@ TEST_CASE("the first scripts' mistakes are refused with a hint") {
                                 "void process(Block& io) {}")) == "script.plugin.hook");
     CHECK(firstError(plugin("void releaseVoice(int v) {}\nvoid process(Block& io) {}")) ==
           "script.plugin.hook");
+    CHECK(
+        firstError(plugin("void pedalChange(int cc, int value) {}\nvoid process(Block& io) {}")) ==
+        "script.plugin.hook");
+    CHECK(firstError(instrument(
+              "void startVoice(int v) {}\nvoid releaseVoice(int v) {}\n"
+              "void pedalChange(int cc, double value) {}\nvoid process(Block& io) {}")) ==
+          "script.plugin.hook");
     CHECK(firstError(plugin("void process(Block& io) { int k = voiceKey(0); }")) ==
           "script.plugin.instrument");
     CHECK(firstError(head + "struct T : NoteEffect {\n" + info + "};\n") == "script.plugin.kind");
@@ -1385,6 +1392,7 @@ struct Synth : Instrument {
     }
     void releaseVoice(int v) { voice[v].env.gate(false); }
     void stopVoice(int v) { voice[v].env.kill(); }
+    void pedalChange(int number, int value) { if (number == 67) setGlide(value); }
     void process(Block& io) {
         for (int v = 0; v < voiceCount(); ++v) {
             if (!voicePlaying(v)) continue;
@@ -1406,6 +1414,7 @@ struct Synth : Instrument {
     CHECK(r.program->startVoice() == nullptr);
     CHECK(r.program->releaseVoice() != nullptr);
     CHECK(r.program->stopVoice() != nullptr);
+    CHECK(r.program->pedalChange() != nullptr);
 }
 
 TEST_CASE("every whole script in the guides compiles") {

@@ -69,6 +69,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -209,7 +210,15 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
     }
     void midi(const MidiMessage& m) {
         if (!instrument_) return;
-        voices_.midi(m, *this);
+        const int cc = m.isController() ? m.controller() : -1;
+        const bool manual = current_->program().pedalChange() != nullptr;
+        if ((cc == 64 || cc == 66 || cc == 67) && m.value() < 128) pedal(cc, m.value());
+        if (cc == 121 && manual) {
+            for (int number : {64, 66, 67}) pedal(number, 0);
+        }
+        // Hand a piano its real key releases, including the one that
+        // happens with the damper rail only part way up.
+        if (!manual || cc != 64) voices_.midi(m, *this);
         notes_.receive(m);
         // MIDI poly pressure addresses all sounding notes on this port,
         // channel and key, including notes that started with a CLAP ID.
@@ -353,6 +362,7 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
     // --- the voice manager's (dsp/Voices.h): the script's voice hooks -------------
 
     void voiceStart(int v, bool retrigger) {
+        caught_[static_cast<size_t>(v)] = false;
         notes_.begin(v);
         startVoice(v, retrigger);
     }
@@ -374,6 +384,25 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
     void voiceEnded(const NoteEvent& n) { noteEnded(n, endFrame_); }
 
   private:
+    void sendPedal(int number, int value) {
+        if (auto hook = current_->program().pedalChange())
+            callVoice([&] { hook(&instance_, current_->self(), number, value); });
+    }
+
+    void pedal(int number, int value) {
+        auto& previous = pedals_[static_cast<size_t>(number - 64)];
+        if (previous == value) return;
+        if (number == 66 && (previous >= 64) != (value >= 64)) {
+            for (int v = 0; v < voiceCount_; ++v) {
+                const auto& voice = voices_[v];
+                caught_[static_cast<size_t>(v)] =
+                    value >= 64 && voice.active && voice.held && !voice.pedal;
+            }
+        }
+        previous = value;
+        sendPedal(number, value);
+    }
+
     // The runtime record, the notes and the voices as prepare() leaves them:
     // the counterpart, beside the struct, of the copy a reset returns to.
     void asPrepared() {
@@ -387,6 +416,8 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
         stopped_ = refusedMemory();
         notes_.rest();
         if (!instrument_) return;
+        pedals_.fill(0);
+        caught_.fill(false);
         voices_ = Voices();
         voices_.prepare(instance_.sampleRate);
         voices_.setCount(std::clamp(left.voices.limit.value_or(voiceCount_), 1, voiceCount_),
@@ -458,6 +489,11 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
     }
 
     void adopt(Generation* next) {
+        const bool manual = current_->program().pedalChange() != nullptr;
+        if (instrument_ && !manual && next->program().pedalChange()) {
+            // Retire the voice manager's latch through the old hooks.
+            voices_.midi(MidiMessage::cc(0, 64, 0), *this);
+        }
         // Old code its budget stopped stays silent through the fade.
         const bool stopped = stopped_;
         instance_.status.clear();
@@ -496,14 +532,30 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
         stopped_ = false;
         running_ = current_.get();
         checkBudget();
-        // The voices sounding carry on in the new code: each starts again,
-        // and a released one is released again.
-        if (instrument_)
-            for (int v = 0; v < voiceCount_; ++v)
-                if (voices_[v].active) {
-                    startVoice(v, true);  // the same note: its expressions stay
-                    if (!voices_[v].held) voiceRelease(v);
-                }
+        if (instrument_) resumeVoices(manual);
+    }
+
+    void resumeVoices(bool wasManual) {
+        // Restart the voices under the same pedals. Only keys already down
+        // at the sostenuto edge may sound before that edge is replayed.
+        const bool manual = current_->program().pedalChange() != nullptr;
+        const bool latched = manual && pedals_[2] >= 64;
+        if (manual) {
+            for (int cc : {64, 67})
+                if (pedals_[static_cast<size_t>(cc - 64)])
+                    sendPedal(cc, pedals_[static_cast<size_t>(cc - 64)]);
+            if (latched)
+                for (int v = 0; v < voiceCount_; ++v)
+                    if (voices_[v].active && caught_[static_cast<size_t>(v)]) startVoice(v, true);
+            if (pedals_[2]) sendPedal(66, pedals_[2]);
+        } else if (wasManual) {
+            voices_.midi(MidiMessage::cc(0, 64, pedals_[0]), *this);
+        }
+        for (int v = 0; v < voiceCount_; ++v)
+            if (voices_[v].active) {
+                if (!latched || !caught_[static_cast<size_t>(v)]) startVoice(v, true);
+                if (!voices_[v].held) voiceRelease(v);
+            }
     }
 
     void bindFiles(Generation& g) {
@@ -677,6 +729,8 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
     bool instrument_ = false;
     int voiceCount_ = kDefaultVoices;
     Voices voices_;
+    std::array<int, 4> pedals_{};  // CC64..67, excluding portamento
+    std::array<bool, kMaxVoices> caught_{};
     Bank bank_{*this};
     int pendingMode_ = -1, pendingLimit_ = -1;
     int endFrame_ = 0;

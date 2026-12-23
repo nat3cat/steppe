@@ -205,6 +205,7 @@ void Sema::contexts() {
     mark(p.startVoiceRetrigger, kAudio);
     mark(p.releaseVoice, kAudio);
     mark(p.stopVoice, kAudio);
+    mark(p.pedalChange, kAudio);
     mark(p.editor, kUi);
     mark(p.draw, kUi);
     mark(p.pointer, kUi);

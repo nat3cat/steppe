@@ -40,7 +40,7 @@ A parameter's patch key and CLAP ID identify it across edits.
 
 - Every script requires `#include <supple/script.h>`. Sampler scripts may also
   add `#include <supple/sampler.h>` once to use the fixed bundled voice, filter
-  and hit-detection library shared by Coppice and Pollard. No other `#include`
+  and hit-detection library for sample instruments. No other `#include`
   is accepted, and the compiler never reads arbitrary files from disk (repeating
   `<supple/sampler.h>` fails with `script.include.duplicate`, and any other
   header or relative path such as `<../supple/sampler.h>` fails with

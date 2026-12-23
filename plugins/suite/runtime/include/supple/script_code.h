@@ -293,6 +293,7 @@ struct Hooks {
     using FramesHook = void (*)(void* ctx, void* self, std::int64_t frames);
     using VoiceHook = void (*)(void* ctx, void* self, std::int64_t v);
     using StartHook = void (*)(void* ctx, void* self, std::int64_t v, std::int64_t retrigger);
+    using PedalHook = void (*)(void* ctx, void* self, std::int64_t number, std::int64_t value);
     using UiHook = void (*)(void* ctx, void* self, void* object);
 
     Hook prepare = nullptr, update = nullptr;
@@ -302,6 +303,7 @@ struct Hooks {
     // form, startVoiceRetrigger the two-argument one; a script has at most one.
     VoiceHook startVoice = nullptr, releaseVoice = nullptr, stopVoice = nullptr;
     StartHook startVoiceRetrigger = nullptr;
+    PedalHook pedalChange = nullptr;
     // On the main thread, in the editor's own instance, with the script::Editor,
     // Panel, Canvas or Pointer. A plugin with neither editor() nor draw() has
     // the automatic editor (and pointer() is never called); a module without
@@ -334,6 +336,7 @@ class Code {
     Hooks::StartHook startVoiceRetrigger() const { return hooks_.startVoiceRetrigger; }
     Hooks::VoiceHook releaseVoice() const { return hooks_.releaseVoice; }
     Hooks::VoiceHook stopVoice() const { return hooks_.stopVoice; }
+    Hooks::PedalHook pedalChange() const { return hooks_.pedalChange; }
     Hooks::UiHook editor() const { return hooks_.editor; }
     Hooks::UiHook panel() const { return hooks_.panel; }
     Hooks::UiHook draw() const { return hooks_.draw; }

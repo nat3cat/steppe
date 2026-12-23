@@ -1025,6 +1025,11 @@ enum class VoiceMode { Poly, Mono, Legato };
 //   void releaseVoice(int v)   its key is up: start the release
 //   void stopVoice(int v)      (optional) silence it at once: stolen or choked
 //
+// Optional: void pedalChange(int number, int value) takes over the pedals.
+// It receives CC 64, 66 and 67 on any channel, value 0..127. With this
+// hook releaseVoice() always follows key-up. The instrument controls
+// damping, including half-pedalling and catching a fading string.
+//
 // process() adds every voice that voicePlaying(v) into io, which arrives
 // silent, and calls voiceFinished(v) once a voice's release has died away,
 // which tells the host its note is over. startVoice may take a second

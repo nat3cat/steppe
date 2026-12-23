@@ -315,6 +315,7 @@ bool Codegen::generateProgram(D::Hooks& hooks) {
     bind(hooks.startVoiceRetrigger, model.startVoiceRetrigger);
     bind(hooks.releaseVoice, model.releaseVoice);
     bind(hooks.stopVoice, model.stopVoice);
+    bind(hooks.pedalChange, model.pedalChange);
     bind(module ? hooks.panel : hooks.editor, model.editor);
     bind(hooks.draw, model.draw);
     bind(hooks.pointer, model.pointer);

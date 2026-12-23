@@ -52,6 +52,7 @@ namespace supple::script::native_reverb {
 }  // namespace supple::script::native_reverb
 namespace supple::script::native_restarts {
 #include "once_table.h"
+#include "pedals.h"
 #include "scroll.h"
 #include "sum_table.h"
 }  // namespace supple::script::native_restarts
@@ -1416,6 +1417,82 @@ struct BlockEvents {
         return false;
     }
 };
+
+TEST(a_piano_hears_each_pedal_depth_and_key_up_at_its_frame_in_all_three_runtimes) {
+    const auto ways = threeWays<script::native_restarts::Pedals>(
+        "pedals.h", [](const auto&) { return script::detail::NamedMembers{}; });
+    for (const auto& [way, d] : ways) {
+        CHECK(d != nullptr);
+        if (!d) continue;
+        const InterpreterAllocates allowed(way);
+        for (int block : {11, 64}) {
+            Engine engine(d);
+            engine.activate(48000, block, 0, 2);
+            std::vector<std::pair<int, EngineEvent>> events;
+            const auto key = [&](int time, int16_t pitch, bool on) {
+                EngineEvent e;
+                e.type = EngineEvent::Type::Note;
+                e.note = {on ? NoteEvent::Type::On : NoteEvent::Type::Off, pitch, 0, 0, pitch, 1.0};
+                events.emplace_back(time, e);
+            };
+            const auto pedal = [&](int time, int controller, int value) {
+                EngineEvent e;
+                e.type = EngineEvent::Type::Midi;
+                e.midi = MidiMessage::cc(2, controller, value);
+                events.emplace_back(time, e);
+            };
+            key(2, 62, true);
+            pedal(7, 64, 42);
+            pedal(13, 66, 127);
+            pedal(17, 64, 93);
+            key(19, 65, true);
+            key(23, 62, false);
+            pedal(26, 67, 85);
+            pedal(28, 65, 127);  // portamento should not lift any of these pedals
+            pedal(36, 66, 90);
+            pedal(48, 64, 127);
+            std::vector<double> l(64), r(64);
+            auto play = [&] {
+                for (int start = 0; start < 64; start += block) {
+                    const int n = std::min(block, 64 - start);
+                    BlockEvents b{&events, start, n};
+                    double* out[] = {l.data() + start, r.data() + start};
+                    engine.process<double>(nullptr, out, n, b);
+                }
+            };
+            play();
+            for (int i = 0; i < 64; ++i) {
+                const double sustain = (i >= 48 ? 127 : i >= 17 ? 93 : i >= 7 ? 42 : 0) / 256.;
+                CHECK(l[i] == sustain + (i >= 2 && i < 23 ? .5 : 0.));
+                CHECK(r[i] == (i >= 13 ? .25 : 0.) + (i >= 26 ? 85. / 512. : 0.));
+            }
+            events.clear();
+            CHECK(
+                engine.processor().swap(engine.processor().editorCode(), ParamValues(d->params())));
+            for (int i = 0; i < 10; ++i) play();
+            // The first key had gone up under sostenuto. The second key
+            // was pressed after the edge and must not be caught on reload.
+            CHECK(l.back() == 127. / 256.);
+            CHECK(r.back() == .25 + 85. / 512.);
+            pedal(13, 121, 0);
+            play();
+            CHECK(l[12] == 127. / 256.);
+            CHECK(l[13] == 0.);
+            CHECK(r[12] == .25 + 85. / 512.);
+            CHECK(r[13] == 0.);
+            events.clear();
+            pedal(1, 64, 96);
+            pedal(3, 67, 91);
+            play();
+            CHECK(l.back() == 96. / 256.);
+            engine.reset();
+            events.clear();
+            play();
+            CHECK(l[0] == 0.);
+            CHECK(r[0] == 0.);
+        }
+    }
+}
 
 TEST(note_expressions_and_per_note_modulation_reach_the_voice_they_address) {
     const auto d = compileText(R"(#include <supple/script.h>

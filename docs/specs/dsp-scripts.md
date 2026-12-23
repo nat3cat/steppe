@@ -50,8 +50,7 @@ parameters without copying one. The parameter keeps its identity: a gesture or
 `.changed()` reaches the real one.
 
 **Includes.** Every script includes `<supple/script.h>` and may include
-`<supple/sampler.h>`, the voice, filter and hit detection Coppice and Pollard
-share. Its text is built into the compiler, which opens no file for an include;
+`<supple/sampler.h>` for sample voices, filtering and hit detection. Its text is built into the compiler, which opens no file for an include;
 any other name is refused.
 
 ### Parameters
@@ -176,9 +175,9 @@ when the sample rate, the block size or a parameter that `.restarts()` changes.
 - What the editor shows is not sound, so it may stay. `restoreShared()` in
   `prepare()` gives back the `Shared` members as they were, and a display that scrolls
   goes on when the user changes the lookahead. The script asks, because only it knows
-  whether the old picture still belongs to what follows. The stock plug-ins whose
-  displays scroll ask, but for Lichen, whose measurement starts again, and Pollia,
-  whose sweep does. A script that asks has its `prepare()` run at each start, and a
+  whether the old picture still belongs to what follows. [Undertow](undertow.md)
+  uses this to keep the passage in view across changes of lookahead.
+  A script that asks has its `prepare()` run at each start, and a
   reset returns to what that left, the display included. It keeps nothing the sound
   depends on in `Shared` members, or that would come back too.
 
@@ -188,6 +187,15 @@ thread, taken at a block's start and crossfaded over 10 ms, with files and sound
 voices carried over. When they are not, the plug-in is defined again and values
 follow by key. Code that does not compile, or reports another latency, changes
 nothing: the old one plays on, and the reason goes to the host's log.
+
+**Pedals.** Instruments normally leave sustain to the voice manager. An
+instrument that defines [`pedalChange`](../../skill/guides/dsp-instruments.md)
+receives controller numbers 64, 66 and 67 with their seven-bit values at the
+event frame. It also receives every key release at once. Pedals act across
+channels. A reset clears all three. On a live code change a held sostenuto
+pedal is reapplied to the surviving keys caught at its original edge, before
+later keys restart. The [player test](../../plugins/suite/player/test/pedals.h)
+exposes the damper and key positions as audio for sample-by-sample checks.
 
 **Files** load on the framework's thread: an `AudioFile` up to 600 seconds, a
 `Convolver`'s response up to 20. They are converted to the plug-in's rate before
