@@ -18,6 +18,9 @@ std::filesystem::path data(bool allowTemporary = false);
 std::filesystem::path localData();
 std::filesystem::path cache(bool allowTemporary = false);
 std::filesystem::path runtime();
+// The running program's file, as the system names it (links are not resolved);
+// empty if the system does not say.
+std::filesystem::path executable();
 
 // Compare the last extension (including its dot) with ASCII case folding.
 bool extensionIs(const std::filesystem::path& path, std::string_view extension);

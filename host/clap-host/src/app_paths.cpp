@@ -6,7 +6,7 @@
 #include <system_error>
 #include <utility>
 
-#include "platform.h"
+#include "supple/base/paths.h"
 #include "supple/host/scan.h"
 #include "supple/product.h"
 
@@ -20,7 +20,7 @@ namespace {
 // an installed binary's build-tree guess lands outside the installation.
 std::optional<fs::path> resourceDir(const fs::path& installed, const fs::path& built) {
     std::error_code ec;
-    const fs::path exe = platform::executablePath();
+    const fs::path exe = paths::executable();
     if (exe.empty()) return std::nullopt;
     const fs::path dir = exe.parent_path();
     for (const fs::path& candidate : {dir / installed, dir.parent_path().parent_path() / built})
@@ -51,7 +51,7 @@ void appendAppPluginPaths(std::vector<fs::path>& paths) {
     if (auto stock = stockPluginDir()) paths.push_back(*stock);
     // The installed player runs scripts from the user's library. Keep it
     // outside the stock trust boundary, and only look for this one module.
-    const auto exe = platform::executablePath();
+    const auto exe = paths::executable();
     if (!exe.empty()) {
         const auto dir = exe.parent_path();
 #if defined(_WIN32)

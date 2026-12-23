@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 #include "child_status.h"
-#include "platform.h"
+#include "supple/base/paths.h"
 #if defined(__APPLE__)
 #include <fcntl.h>
 #include <sys/event.h>
@@ -18,7 +18,7 @@
 #include <sys/syscall.h>
 #endif
 namespace supple::host::bridge {
-std::filesystem::path ownExecutable() { return platform::executablePath(); }
+std::filesystem::path ownExecutable() { return paths::executable(); }
 Result<std::unique_ptr<NativeChild>> NativeChild::launch(const std::filesystem::path& exe,
                                                          Resource control) {
     std::unique_ptr<NativeChild> child(new NativeChild);

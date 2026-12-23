@@ -19,7 +19,6 @@
 #include <windows.h>
 #include <winioctl.h>
 #elif defined(__APPLE__)
-#include <mach-o/dyld.h>
 #include <unistd.h>
 #else
 #include <unistd.h>
@@ -175,23 +174,7 @@ Platform nativePlatform() {
 }
 fs::path ownExecutable() {
     std::error_code ec;
-#if defined(_WIN32)
-    std::wstring text(32768, L'\0');
-    const auto size = GetModuleFileNameW(nullptr, text.data(), static_cast<DWORD>(text.size()));
-    if (!size || size == text.size()) return {};
-    text.resize(size);
-    const fs::path path(text);
-#elif defined(__APPLE__)
-    std::uint32_t size = 0;
-    _NSGetExecutablePath(nullptr, &size);
-    std::string text(size, '\0');
-    if (_NSGetExecutablePath(text.data(), &size) != 0) return {};
-    const fs::path path(text.c_str());
-#else
-    const auto path = fs::read_symlink("/proc/self/exe", ec);
-    if (ec) return {};
-#endif
-    return fs::canonical(path, ec);
+    return fs::canonical(paths::executable(), ec);
 }
 std::string harnessCommand(Harness h) {
     switch (h) {

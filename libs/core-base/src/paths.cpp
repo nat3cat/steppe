@@ -14,8 +14,11 @@
 #endif
 #include <windows.h>
 #elif defined(__APPLE__)
+#include <mach-o/dyld.h>
 #include <unistd.h>
 #include <climits>
+#include <cstdint>
+#include <string>
 #elif defined(__linux__)
 #include <sys/stat.h>
 #include <unistd.h>
@@ -139,6 +142,25 @@ std::string legacyIdFolder(std::string_view id) {
             c = '_';
     if (folder.empty() || folder.front() == '.') folder.insert(folder.begin(), '_');
     return folder;
+}
+
+std::filesystem::path executable() {
+#if defined(_WIN32)
+    std::wstring text(32768, L'\0');
+    const auto size = GetModuleFileNameW(nullptr, text.data(), static_cast<DWORD>(text.size()));
+    if (size == 0 || size == text.size()) return {};
+    text.resize(size);
+    return text;
+#elif defined(__APPLE__)
+    std::uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    std::string text(size, '\0');
+    if (_NSGetExecutablePath(text.data(), &size) != 0) return {};
+    return text.c_str();
+#else
+    std::error_code ec;
+    return std::filesystem::read_symlink("/proc/self/exe", ec);
+#endif
 }
 
 bool extensionIs(const std::filesystem::path& path, std::string_view extension) {

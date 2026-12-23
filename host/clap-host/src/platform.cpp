@@ -10,7 +10,6 @@
 #include <unistd.h>
 #if defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
-#include <mach-o/dyld.h>
 #endif
 #endif
 namespace supple::host::platform {
@@ -21,24 +20,6 @@ fs::path pathFromText(std::string_view text) {
 std::string pathText(const fs::path& path) {
     const auto text = path.u8string();
     return {reinterpret_cast<const char*>(text.data()), text.size()};
-}
-fs::path executablePath() {
-#if defined(_WIN32)
-    std::wstring text(32768, L'\0');
-    const auto size = GetModuleFileNameW(nullptr, text.data(), static_cast<DWORD>(text.size()));
-    if (size == 0 || size == text.size()) return {};
-    text.resize(size);
-    return text;
-#elif defined(__APPLE__)
-    std::uint32_t size = 0;
-    _NSGetExecutablePath(nullptr, &size);
-    std::string text(size, '\0');
-    if (_NSGetExecutablePath(text.data(), &size) != 0) return {};
-    return fs::path(text.c_str());
-#else
-    std::error_code ec;
-    return fs::read_symlink("/proc/self/exe", ec);
-#endif
 }
 fs::path bundleExecutable(const fs::path& path) {
 #if defined(__APPLE__)

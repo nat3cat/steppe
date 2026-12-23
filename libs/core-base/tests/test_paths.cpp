@@ -23,6 +23,13 @@ TEST_CASE("path extensions fold ASCII on the last suffix, independently of the f
     CHECK_FALSE(extensionIs("folder.instrument/Piano", ".instrument"));
 }
 
+TEST_CASE("a program knows its own file") {
+    const auto file = supple::paths::executable();
+    CHECK(file.is_absolute());
+    CHECK(std::filesystem::is_regular_file(file));
+    CHECK(file.stem().string().starts_with("core-base"));
+}
+
 namespace {
 struct Environment {
     std::string key;
