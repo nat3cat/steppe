@@ -19,7 +19,7 @@ Two tools live here:
 
 The kit was fitted to the files in the `OH` folder of the
 [Salamander Drumkit](https://archive.org/details/SalamanderDrumkit), version 1,
-by Alexander Holm ([licence and credit](../../../THIRD_PARTY.md#recordings-the-instruments-were-fitted-to)).
+by Alexander Holm ([licence and credit](../../../../THIRD_PARTY.md#recordings-the-instruments-were-fitted-to)).
 `kit_data.h` holds what was measured in them: partials, bands of noise and their
 decays, no audio.
 
