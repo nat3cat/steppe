@@ -103,7 +103,7 @@ Spruce remain available to [saved sessions](docs/specs/session-readers.md).
 | Strata, Rowan | [RickenbackerBass](https://www.airwindows.com/rickenbackerbass/) | Chris Johnson, Airwindows | MIT and [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
 | Linden, Spruce | [Salamander Grand Piano V3](https://archive.org/details/SalamanderGrandPianoV3) | Alexander Holm | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
 | Firefly | [Greg Sullivan’s E-Pianos](http://www.sullivang.net/), Yamaha CP80 v1.3, Hohner Pianet T (type 2) v1.3, Wurlitzer EP200 v1.1 | Greg Sullivan, SFZ mapping by kinwie | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
-| Linden, Aurora, Canopy, Dew, Flint, Grove, Zephyr | [VS Chamber Orchestra 2 Community Edition](http://vis.versilstudios.net/vsco-community.html), v1.1.0 | Sam Gossner (Versilian Studios) and Simon Dalzell (Ivy Audio), sample cutting by Elan Hickler (Soundemote) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| Linden, Aurora, Canopy, Dew, Flint, Grove, Rime, Zephyr | [VS Chamber Orchestra 2 Community Edition](http://vis.versilstudios.net/vsco-community.html), v1.1.0 | Sam Gossner (Versilian Studios) and Simon Dalzell (Ivy Audio), sample cutting by Elan Hickler (Soundemote) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 
 The notices beside every stock plug-in say the same (`plugins/stock/NOTICES.txt`).
 

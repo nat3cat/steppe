@@ -73,6 +73,7 @@ CASES = {
     "com.suppleaudio.aurora": instrument("Aurora", -48, 6, "Level", start=-9, notes=(60, 64, 67, 72)),
     "com.suppleaudio.zephyr": instrument("Zephyr", -54, 6, "Volume", notes=(64, 71, 76, 79)),
     "com.suppleaudio.flint": instrument("Flint", -48, 6, "Volume", start=-8.5),
+    "com.suppleaudio.rime": instrument("Rime", -48, 6, start=-10),
     "com.suppleaudio.canopy": instrument("Canopy", -48, 12, notes=(60, 62, 67, 71)),
     "com.suppleaudio.dew": instrument("Dew", -48, 12, start=-7),
     "com.suppleaudio.linden": instrument("Linden", -36, 9, "Level"),

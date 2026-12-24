@@ -13,7 +13,7 @@ import sys
 
 
 FAMILIES = ("linden", "firefly", "strata", "cairn", "canopy", "aurora", "zephyr", "flint",
-            "dew", "grove")
+            "dew", "grove", "rime")
 
 
 @dataclass
@@ -74,6 +74,9 @@ def trials(root, name):
         from compare import settings
         for (part, stroke, layer, key), file in fit.library(orchestra):
             yield Trial(part + "-" + stroke, key, fit.DYNAMIC[layer], file, settings(part, stroke))
+    elif name == "rime":
+        for t in fit.takes(orchestra):
+            yield Trial(t.group, 60, t.velocity, t.path, t.params, hold=t.hold)
     elif name == "flint":
         for t in fit.takes(orchestra):
             params, hold = dict(instrument=t.family), None if t.roll else .12

@@ -342,6 +342,7 @@ stock_plugin(Basalt "Drive" LATENCY "Oversampling")
 stock_plugin(Wren "Tolerance" TRANSPARENT)
 stock_plugin(Whorl "Mix")
 stock_plugin(Bayou "Output" INSTRUMENT)
+stock_plugin(Rime "Output" INSTRUMENT)
 stock_plugin(Player "Gain")
 
 if(SUPPLE_BUILD_TESTS)
