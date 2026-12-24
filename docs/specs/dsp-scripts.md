@@ -118,7 +118,11 @@ Windows runtime, compiles its own copy.
 **All three give the same bits.** This is why MIR is compiled so that integers
 wrap (`-fwrapv`), why C++ builds of scripts turn contraction off
 (`-ffp-contract=off`), and why functions such as `sin` go through the runtime
-instead of a compiler's own version. Three tests hold it:
+instead of a compiler's own version. The framework also disables contraction
+when it scales a host position back to plain units. Otherwise a position
+such as 2/3 on a −24 to +12 dB fader can miss unity by a few bits.
+
+Three tests hold it:
 
 - `script-examples.tests` runs every example, and files that use each corner of
   the language, all three ways and compares the output and the editor's drawing.

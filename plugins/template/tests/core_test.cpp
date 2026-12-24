@@ -258,6 +258,18 @@ TEST(tapers_are_monotonic_and_invert) {
 
 // --- DSP building blocks ------------------------------------------------------------
 
+TEST(asymmetric_gain_ranges_return_to_exact_unity_through_the_host) {
+    // 0 dB lands between binary fractions. Round the travel to the
+    // nearest double before adding the offset from the left stop.
+    for (const auto& gain : {decibels(0, "Gain", -24.0, 12.0, 0.0),
+                             decibels(0, "Gain", -24.0, 36.0, 0.0),
+                             decibels(0, "Gain", -90.0, 24.0, 0.0),
+                             decibels(0, "Gain", -72.0, 12.0, 0.0)}) {
+        const ParamDef p = gain.normalizedHostValue();
+        CHECK(toPlain(p, hostDefault(p)) == 0.0);
+    }
+}
+
 TEST(normalized_host_value_reaches_hosts_as_a_position) {
     // A linear parameter whose host value is its 0..1 position, as hosts
     // that keep normalized values expect; the plain value is unchanged.

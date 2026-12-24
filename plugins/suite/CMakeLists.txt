@@ -31,6 +31,8 @@ add_library(suite-framework-core STATIC ${SUPPLE_TEMPLATE_FRAMEWORK}/core/Param.
 target_include_directories(suite-framework-core SYSTEM PUBLIC ${SUPPLE_TEMPLATE_FRAMEWORK})
 target_compile_features(suite-framework-core PUBLIC cxx_std_20)
 target_compile_options(suite-framework-core PRIVATE -w ${_supple_sanitize_flags})
+# The normalized gain conversion must round like the script using it.
+supple_compile_options(suite-framework-core PRIVATE -ffp-contract=off)
 supple_hot_sources(${SUPPLE_TEMPLATE_FRAMEWORK}/core/Definition.cpp)
 
 # The semantic layer's documents: JSON, meaning, patches, schemas.
