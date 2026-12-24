@@ -31,11 +31,16 @@ The [contact and string model](../../plugins/linden/script/strings.h) computes
 both forces as the note plays.
 
 The [scale](../../plugins/linden/script/scale.h) interpolates physical quantities
-between nine positions. For a tuned first partial `f₁`, partial `n` has frequency
-`n f₁ √((1 + B n²) / (1 + B))`. Dividing by the first partial's stiffness factor
-keeps A4 anchored when the wire changes. Stretch bends the tuning curve around
-A4. Character sets the spread within each unison and the departures of the pins
-from the curve. Those departures belong to a key across repeated blows.
+between nine positions. It interpolates stiffness `B` on a log scale. For a
+tuned first partial `f₁`, bending mode `n` has frequency
+`n f₁ √((1 + B n²) / (1 + B))`. On a wound wire the turns of the winding
+can slip against one another on short waves. The model uses
+`B (1 + 17² C) / (1 + n² C)` in place of `B`, preserving the fitted value
+at mode 17. The slip coefficient `C` tapers to zero by E2. Dividing by the
+first partial's stiffness factor keeps A4 anchored when the wire changes.
+Stretch bends the tuning curve around A4. Character sets the spread within
+each unison and the departures of the pins from the curve.
+Those departures belong to a key across repeated blows.
 
 The place of contact determines how strongly the force excites each bending
 mode. The first motion of the unison drives the bridge efficiently and dies
@@ -43,6 +48,14 @@ quickly. Weaker combinations of string motion and the second plane of motion
 of a single bass wire produce a slower tail. Slightly different frequencies
 let those motions beat. A strong blow briefly increases tension. Pitch changes
 move the speaking lengths while the soundboard stays in tune with the case.
+
+Bending a wire in either direction makes it longer. The change of length
+depends on the square of the slope. A mode with quadrature components
+`x` and `y` therefore drives a lengthwise pressure at twice its frequency
+through `2xy`. The model weights that pressure by the longitudinal resonances
+of the core and wrap. It follows the instantaneous motion of the wire,
+including bends and damping. The pressure fades out between 38% and 48.1%
+of the sample rate as measured at the doubled frequency.
 
 The model keeps at most 96 partials per course and 176 modes per voice,
 including the short lengths beyond the bridge and the flexural modes of the
@@ -75,10 +88,13 @@ unbounded because a pedal can keep the dampers raised.
 
 The [shared bridge](../../plugins/linden/script/body.h) drives resonators at
 the open string frequencies, including matching upper partials of lower keys.
-A damper changes their loss without clearing their displacement. Sympathy
+The first brief pulse of hammer force shakes the undamped treble even when
+a low note has no partial at those pitches. A damper changes the strings'
+loss without clearing their displacement. Sympathy
 changes how much of that vibration reaches the microphones. The action has
-its own key, shank, heel and pedal impacts. Turning Action down leaves the
-force of the hammer on the wire intact.
+its own jack, shank, heel and pedal impacts. A quiet note on a short wire
+can reveal the flexing of the hammer shank and the scrape of its bushing.
+Turning Action down leaves the force of the hammer on the wire intact.
 
 ## Soundboard and microphones
 
@@ -86,7 +102,13 @@ The fast part of the blow reaches the ribs and the short treble corner of
 the board. The case scatters it over paths of unequal length. Only a small
 fraction of the sustained vibration reaches those same paths, since a narrow
 case resonance can otherwise give adjacent keys very different levels.
-The bridge also drives four lossy paths through the plate.
+Four paths from the bridge to the edges of the plate give each partial
+a different loss and phase. A bending wave travels faster along the grain
+than across it. Its phase along a fixed path grows with the square root
+of frequency. For a return `z` from a clamped edge, the real part of
+`(1 + z) / (1 - z)` is positive and gives the conductance. This is why a
+strongly radiating partial can die out while its neighbour keeps singing.
+The bridge also feeds a short scattering network shared by the keys.
 
 The two microphones take different projections of the same modes. Distance
 softens direct sound and changes the balance of the action and reflections.
@@ -123,22 +145,34 @@ same strike. A difference in recording gain therefore cancels out.
 
 | Frame | Strikes | Pitch, cents | Stiffness B | Attack centroid | Tone centroid | Level at 840 ms |
 |---|---:|---:|---:|---:|---:|---:|
-| Grand | 480 | 1.45 | 6.26% | 10.49% | 6.71% | 2.60 dB |
-| Old upright | 77 | 7.10 | 8.59% | 9.42% | 7.40% | 2.63 dB |
-| Studio upright | 69 | 2.20 | 5.71% | 11.50% | 7.53% | 2.88 dB |
+| Grand | 480 | 1.50 | 2.85% | 11.17% | 6.23% | 1.98 dB |
+| Old upright | 77 | 5.35 | 4.83% | 12.97% | 5.45% | 2.58 dB |
+| Studio upright | 69 | 2.30 | 4.86% | 10.32% | 8.67% | 2.78 dB |
 
 These are fit measurements. At the top of the keyboard, too few partials
 remain to determine stiffness reliably. The microphones also hear room noise
 after the strings fade. The 90th percentile of the level difference at
-1.8 seconds reaches 27.5 dB on the grand and 27.9 dB on the studio upright.
+1.8 seconds reaches 19.02 dB on the grand and 13.36 dB on the studio upright.
 Linden leaves out that continuous background.
+
+The [bridge probe](../../plugins/linden/fit/bridge.py) compares partials
+*within* a given bass note. For the grand the median spread in their
+individual losses by 840 ms is 9.27 dB in the recordings and 8.45 dB
+in Linden. The old upright gives 12.89 and 12.69 dB, the studio upright
+9.44 and 7.80 dB. On the grand's C2 at velocity 116, the thirteenth
+bending mode measures 852.91 Hz in both. Its lengthwise double measures
+1706.18 Hz in the recording and 1705.81 Hz in Linden, 19.4 and 17.8 dB
+below the bending mode respectively. An ordinary 26th bending mode would
+fall higher because of stiffness.
 
 Comparisons by ear include quiet and loud single notes, broken chords,
 a stride passage and a soft upright melody. For the passages the same score
 also plays the nearest recorded keys and strengths with simple release fades.
-The wooden impact and the changing beats in the treble are
-particularly exposed on isolated notes. The old upright recordings have only
-one strength per key. Its softer and harder responses come from the model.
+On isolated keys the recorded grand has a stronger growl on some bass
+notes and the wood sounds less pitched at the top. The roll into the note
+can be smoother in the model, especially on the old upright. There is only
+one recorded strength per key on that piano. The model supplies its softer
+and harder responses.
 
 ## Recording credits
 

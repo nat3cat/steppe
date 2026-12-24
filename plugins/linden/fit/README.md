@@ -20,6 +20,8 @@ python3 "$fit/action.py" "$PIANO_BANKS"
 python3 "$fit/measure.py" "$PIANO_BANKS" --sandbox "$SANDBOX" \
     --plugin "$LINDEN_CLAP" --cache "$WORK/model.npz"
 python3 "$fit/compare.py" "$WORK/recordings.npz" "$WORK/model.npz"
+python3 "$fit/bridge.py" "$PIANO_BANKS" "$WORK/recordings.npz" "$WORK/model.npz" \
+    --sandbox "$SANDBOX" --plugin "$LINDEN_CLAP"
 ```
 
 `measure.py` reads the original keys. The library names may have a release
@@ -66,6 +68,18 @@ contain per-take measurements, including partial levels.
   strength. Bias is the median signed error. The other two columns are the
   median and 90th percentile of the absolute error. A truncated recording
   contributes only to the windows it covers.
+
+The bridge probe needs the full caches. For each key below MIDI 43 it keeps
+partials within 36 dB of the early tone, provided at least three qualify.
+It finds the 10th to 90th percentile span of their individual losses by
+840 ms, then reports the median span for each frame. A single envelope
+applied to every partial would score close to zero.
+
+For a second check the probe reads and renders a loud C2 on the grand. It
+fits the bending frequencies before looking for a separate peak within
+1.5 Hz of twice the thirteenth. The test skips a match if another predicted
+bending peak falls within 0.9% or 8 Hz of the target. The dB figure
+compares the two peak heights in the same 55–940 ms window.
 
 Listen to original and model strikes matched in early level, then to the same
 phrases with the velocity differences intact. In the last octave, compare

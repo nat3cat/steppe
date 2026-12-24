@@ -98,6 +98,24 @@ def check(t):
     harmonic = 12 * root
     t.over("Stiff wire raises the twelfth partial",
            wire.tone(harmonic + 4.6, .16, 1.12) - wire.tone(harmonic, .16, 1.12), 12)
+    # Stretching the wire twice per cycle makes a peak at twice the
+    # thirteenth bending frequency, well below the 26th bending frequency.
+    b = 97e-6 * (74 / 97) ** (4 / 11)
+    c = 61e-6 * 4 / 19
+    rigidity = b * (1 + 289 * c) / (1 + 169 * c)
+    double = 2 * 13 * root * math.sqrt((1 + 169 * rigidity) / (1 + rigidity))
+    peak = wire.tone(double, .16, 1.12)
+    t.over("The bass changes length twice per cycle", peak, -93)
+    nearby = max(wire.tone(double + offset, .16, 1.12) for offset in (-11, 11))
+    t.over("The longitudinal pressure has a distinct pitch", peak - nearby, 16)
+    # A blow on a low string also sets the undamped treble moving. Choose
+    # a string between the low note's harmonics so there is no direct drive.
+    bare = strike(t, 33, .94, .48, **isolated)
+    ring = strike(t, 33, .94, .48, **{**isolated, "sympathy": 100})
+    treble = 440 * 2 ** ((91 - 69) / 12)
+    t.over("The G6 wire sings after striking A1", ring.tone(treble, .055, .34), -96)
+    t.over("Shock reaches the undamped treble through the bridge",
+           ring.tone(treble, .055, .34) - bare.tone(treble, .055, .34), 25)
     tune = strike(t, 69, .9, .8, tuning=432, **isolated)
     t.over("A4 follows tuning", tune.tone(432, .1, .72) - tune.tone(440, .1, .72), 20)
     stretched = strike(t, 84, .92, .6, stretch=150, character=0, sympathy=0)

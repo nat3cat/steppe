@@ -119,6 +119,7 @@ struct OpenWire {
     double c = 0.0;
     double s = 0.0;
     double force = 0.0;
+    double hammer = 0.;
     double side = 0.0;
 };
 
@@ -126,7 +127,7 @@ struct OpenWire {
 // nobody struck. Close the dampers by raising their loss, never by clearing
 // their displacement. Coincident harmonics share a resonator.
 struct Harp {
-    Array<OpenWire, 67> strings;
+    Array<OpenWire, 77> strings;
     Array<double, 128> open;
     double mid = 0.0;
     double side = 0.0;
@@ -148,19 +149,24 @@ struct Harp {
                 mtof(key) * reference / 440.0 * exp2((scaling * offsetAt(key, a) - 0.72) / 1200.0);
             const double angle = twoPi * hz / sr;
             const double loss = 1.18 + 0.0036 * hz;
-            const double r = exp(-(loss + 48 * contact * contact) / sr);
+            const double band = 1. - span(hz / sr, .39, .47);
+            const double r = exp(-(loss + 48 * contact * contact) / sr) * (.56 + .44 * band);
             p.c = r * cos(angle);
             p.s = r * sin(angle);
-            p.force = (0.15 + 0.85 * lift) * 2 * loss / sr;
-            p.side = 0.55 * sin(key * 4.43);
+            p.force = band * (0.15 + 0.85 * lift) * 2 * loss / sr;
+            // The first impulse through the bridge reaches the top strings
+            // before a full period of the low string has passed. Opposite
+            // lobes of the plate drive them with opposite signs.
+            p.hammer = key >= undamped ? .158 * band * sin(.57 * key + .0084 * hz) : 0.;
+            p.side = .72 * sin(key * 4.43);
         }
     }
 
-    void advance(double pressure) {
+    void advance(double pressure, double pulse) {
         double l = 0.0;
         double r = 0.0;
         for (OpenWire& p : strings) {
-            const double x = p.c * p.x - p.s * p.y + pressure * p.force;
+            const double x = p.c * p.x - p.s * p.y + pressure * p.force + pulse * p.hammer;
             p.y = p.c * p.y + p.s * p.x;
             p.x = x;
             l += x;
@@ -249,8 +255,8 @@ struct Air {
             room.gainR[i] = (i % 4 == 1 ? -0.28 : 0.34) / (1 + i * 0.2);
         }
         absorb = 1 - exp(-twoPi * min(sr * 0.43, 4880.0) / sr);
-        farMid.setCutoff(2140);
-        farSide.setCutoff(2710);
+        farMid.setCutoff(980);
+        farSide.setCutoff(1210);
         floorMid.highpass(26, 0.66);
         floorSide.highpass(38, 0.67);
     }
@@ -263,8 +269,9 @@ struct Air {
         room.feed(wall, 0.58 * m + 0.39 * earlyMid, 0.68 * s + 0.36 * earlySide);
         const double proximity = 1.0 - 0.26 * distance;
         const double mix = ambience * (0.72 + 1.05 * distance);
-        const double centre = lerp(m, farMid.lowpass(m), distance * 0.91);
-        const double edges = lerp(s, farSide.lowpass(s), distance * 0.97);
+        const double airLoss = distance * (.55 + .45 * distance);
+        const double centre = lerp(m, farMid.lowpass(m), airLoss * 0.98);
+        const double edges = lerp(s, farSide.lowpass(s), airLoss * 0.99);
         mid = floorMid.process(proximity * centre +
                                mix * (0.76 * earlyMid + (room.tl + room.tr) * 0.138));
         side = floorSide.process(proximity * edges +
@@ -334,7 +341,7 @@ struct Casework {
             paths[j * size + pos] = push + gain[j] * (cross - end[j]);
         }
         mid = 0.43 * x + 0.19 * heelTap + 0.39 * (end[0] + end[5] - end[2] - end[6]);
-        side = 0.26 * (end[1] + end[3] - end[4] - end[7]);
+        side = 0.435 * (end[1] + end[3] - end[4] - end[7]);
 
         // On the shortest strings the shock at the bearing is nearly as
         // loud as the note. It travels in the metal, well above the low

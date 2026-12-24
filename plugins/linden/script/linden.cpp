@@ -18,8 +18,10 @@ struct Key {
     Knuckle heel;
     Random contact;
     double burst = 0.0;
+    double rub = 0.;
     double rail = 0.0;
     double friction = 0.0;
+    double fibre = 0., fibrePole = 0., pressure = 0., compress = 0.;
     double touchDown = 0.0;
     int foot = 0;
     int returnAt = -1;
@@ -352,8 +354,8 @@ struct Linden : Instrument {
         const double speed = force * (1 - reach);
         const double root =
             mtof(key) * tuning / 440.0 * exp2((a.pitch * stretch + a.pin * age) / 1200);
-        const int flight =
-            roundToInt(sr * ((model == 0 ? 0.00074 : 0.00106) + 0.0017 * (1 - force)));
+        const double travelTime = model == 0 ? .0022 : (model == 1 ? .00088 : .00145);
+        const int flight = roundToInt(sr * (travelTime + .0021 * (1 - force)));
         k.note = key;
         k.live = true;
         k.free = false;
@@ -371,8 +373,8 @@ struct Linden : Instrument {
         const double upper = span(key, 70, 103);
         const double middle = span(key, 37, 52) * (1 - span(key, 69, 84));
         const double spread = model == 1 ? 0.0059 * middle : (model == 2 ? -0.0018 * middle : 0.0);
-        k.bloom = exp(-1.0 / (sr * (0.0041 - 0.0034 * upper + spread + 0.37 / root)));
-        k.balance = (model == 0 ? 0.24 : 0.14) * clamp((key - 62.0) / 40, -1.0, 1.0);
+        k.bloom = exp(-1.0 / (sr * (0.0047 - 0.0026 * upper + spread + 0.33 / root)));
+        k.balance = (model == 0 ? 0.198 : 0.06) * clamp((key - 59.0) / 40, -1.0, 1.0);
         k.damperGain = 1.0;
         k.shade = 0.0;
         k.release = (0.60 + 0.81 * span(key, 25, 86)) * (model == 1 ? 0.79 : 1.0);
@@ -391,33 +393,55 @@ struct Linden : Instrument {
         const double friction = model == 1 ? 1.23 : (model == 2 ? 0.85 : 1.0);
         k.action.set(sr, (132 + 1.13 * key + 25 * variation) * friction, 2.27,
                      0.024 * (1 + 0.19 * variation), hand.below(300000) + 6);
-        k.action.knock(0.61 * k.weight, 0.33 + speed * 0.29);
+        k.action.knock((model == 0 ? .039 : (model == 2 ? .31 : .5)) * k.weight, .19 + speed * .18);
         const int seed = hand.below(201883);
         k.contact.seed(seed + 32);
         k.heel.set(sr, (model == 0 ? 87 : (model == 1 ? 137 : 106)) + 12 * variation, 2.27,
-                   model == 2 ? 0.073 : 0.068, seed + 89);
+                   (model == 2 ? .094 : .083) * (1. - .36 * upper * (1. - speed)), seed + 89);
         // On a quiet high note the short wooden shank is often louder
         // than the wire. Its flexing depends on travel as well as speed.
         const double wood = span(key, 66, 92);
         const double flex = (model == 0 ? 792 + 192 * wood : 468 + 168 * wood) + 21 * variation;
         const double stock = model == 0 ? 0.014 : (model == 1 ? 0.016 : 0.038);
-        k.shank.set(sr, flex, model == 0 ? 0.61 : 1.53, model == 2 ? 0.021 : 0.018, seed + 157);
-        k.recoil = stock * wood * pow(speed, model == 2 ? 0.42 : 0.56) * (1 + variation * 0.14);
+        const double shortKey = span(key, 76, 102) * (1. - speed);
+        const double flexTime = (model == 2 ? .021 : .018) * (1. - .265 * shortKey);
+        k.shank.set(sr, flex, model == 0 ? .61 : 1.53, flexTime, seed + 157);
+        k.recoil = stock * wood * pow(speed, model == 2 ? 0.42 : 0.56) * (1 + variation * .14) *
+                   (1. + .31 * shortKey);
         k.foot = k.bed + roundToInt(sr * (0.009 + 0.004 * variation + 0.012 * (1 - speed)));
         k.returnAt = -1;
         k.restAt = -1;
-        k.friction = exp(-1 / (sr * (0.014 + 0.0036 * variation)));
+        k.friction = exp(-1 / (sr * (0.017 + 0.0036 * variation)));
+        // The jack moves first. The hammer packs the felt as it meets
+        // the wire. Both the rate and the texture depend on the action.
+        k.pressure = model == 0 ? .024 : (model == 2 ? .17 : .26);
+        k.compress = 1 - exp(-1 / (sr * (.00062 + .00083 * (1 - speed))));
+        k.fibre = 0.;
+        const double cutoff = model == 2 ? 515 + 9070 * span(key, 67, 91) : 12400;
+        k.fibrePole = 1 - exp(-twoPi * cutoff / sr);
         const double caseSize = model == 0 ? 0.81 : (model == 1 ? 1.08 : 1.65);
-        k.touchDown = (model == 1 ? 0.14 : 0.18) * caseSize * k.gain * (1.13 - 0.32 * speed);
+        const double oak = model == 0 ? .43 : (model == 1 ? .28 : .27);
+        const double corner = span(key, 66, 87) * speed;
+        k.touchDown = (oak - .19 * span(key, 54, 82) + .29 * corner) * caseSize * k.gain *
+                      (1.13 - .32 * speed);
+        // The heel still meets the key bed over a very quiet, short wire.
+        const double heel = (model == 0 ? .39 : (model == 2 ? .37 : .22)) * (1 - speed);
+        k.touchDown += k.weight * heel * span(key, 77, 105);
         const double lift = span(key, 48, 106);
         const double depth = model == 2 ? 1.21 + 0.65 * (1 - speed) : 1.0;
         const double bass = 1 + 0.47 * (1 - span(key, 24, 40)) * speed;
         const double knock = (0.69 + 0.38 * speed) * (1.28 + 1.47 * lift * lift) * depth * bass;
+        // On a short wire the shank pushes against its bushing even
+        // when the hammer only grazes the string.
+        k.rub = shortKey * k.recoil * (model == 0 ? 1.47 : .55) * sqrt(sr / 48000.);
         k.burst = k.gain * knock * caseSize * sqrt(sr / 48000.0);
-        const double steel = model == 0 ? 0.13 : (model == 1 ? 0.18 : 0.033);
+        const double steel = model == 0 ? .109 : (model == 1 ? .255 : .014);
         const double top = span(key, 87, 108);
-        const double edge = 0.014 + steel * span(key, 38, 69) + top * top * 0.59;
-        k.rail = edge * speed * speed * (1 - 0.54 * shiftLift);
+        const double winding = 1 - span(key, 29, 47);
+        const double edge = .012 + steel * span(key, 38, 69) + top * top * .47 +
+                            winding * (model == 0 ? .084 : (model == 1 ? .23 : .007));
+        k.rail =
+            (edge * speed * speed + (model == 2 ? .065 : .14) * shortKey) * (1 - .54 * shiftLift);
         const double power =
             model == 0 ? scales.concert.compression
                        : (model == 1 ? scales.parlour.compression : scales.console.compression);
@@ -501,6 +525,7 @@ struct Linden : Instrument {
             const double noise = mechanics.at(i) * 2;
             const double amount = noise * noise * (1.08 - 0.58 * proximity);
             double impact = 0.0;
+            double shock = 0.;
             double tap = 0.0;
             double m = spill[here] + amount * linkage.advance();
             double s = spill[here + history];
@@ -522,9 +547,12 @@ struct Linden : Instrument {
                     continue;
                 }
                 if ((k.age & 31) == 0) k.strings.tune(voicePitch(v, i) - k.note);
-                if (k.age == k.hit && k.recoil > 0) k.shank.knock(k.recoil, 0.072);
+                if (k.age == k.hit) {
+                    if (k.recoil > 0) k.shank.knock(k.recoil, 0.072);
+                    k.action.knock(.41 * k.weight, .40);
+                }
                 if (k.age == k.bed) {
-                    k.action.knock(-0.77 * k.weight, 0.26);
+                    k.action.knock(-(.34 + .43 * k.velocity) * k.weight, .26);
                     if (k.recoil > 0) k.shank.knock(-0.39 * k.recoil * k.velocity, 0.064);
                 }
                 if (k.age == k.foot) k.heel.knock(k.touchDown, 0.12);
@@ -533,9 +561,13 @@ struct Linden : Instrument {
                     k.heel.knock(0.41 * k.weight, 0.13);
                     k.action.knock(-0.64 * k.weight, 0.11);
                 }
-                if (k.burst > 0.00000009) {
+                if (k.burst + k.rub > 0.00000009) {
+                    if (k.age >= k.hit) k.pressure += k.compress * (1. - k.pressure);
                     const double grain = k.contact.bipolar();
-                    const double brush = k.burst * grain * k.level;
+                    k.fibre += k.fibrePole * (grain - k.fibre);
+                    k.rub *= k.friction;
+                    const double brush =
+                        (k.burst + amount * k.rub) * k.pressure * k.fibre * k.level;
                     impact += brush;
                     if (k.age >= k.hit) tap += k.rail * brush;
                     k.burst *= k.friction;
@@ -549,6 +581,7 @@ struct Linden : Instrument {
                 k.shade += mute * (damping - k.shade);
                 if (k.shade < 1.0e-14) k.shade = 0.0;
                 k.strings.advance(k.shade);
+                shock += k.level * k.gain * k.damperGain * k.strings.shock;
                 k.damperGain *= k.repeated ? rise : 1 - k.shade;
                 k.level += smooth * (voiceVolume(v) - k.level);
                 k.pan += smooth * (2 * voicePan(v) - 1 - k.pan);
@@ -580,7 +613,7 @@ struct Linden : Instrument {
             const double incidental = 0.86 * sqrt(2 * board);
             m += incidental * cabinet.mid;
             s += incidental * cabinet.side;
-            harp.advance(m);
+            harp.advance(m, shock);
             const double ring = sympathy.at(i) * 0.49;
             m += ring * harp.mid;
             s += ring * harp.side;
