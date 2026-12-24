@@ -264,6 +264,31 @@ def phrasing(t):
            linger.level(1.7, 1.77) - sustained.level(1.7, 1.77), 18)
 
 
+def slides(t):
+    tune = {"instrument": "trombone", "articulation": "lyrical"}
+    notes = [note(53, 0.54, length=2.1)]
+    concert = record(t, tune, notes)
+    close = record(t, {**tune, "tenor": "bandstand"}, notes)
+    t.over("The concert line takes a breath to fill the bell",
+           concert.level(1.12, 1.4) - concert.level(.18, .3), 10)
+    t.over("The small tenor lets go after the accent",
+           close.level(.32, .48) - close.level(1.74, 1.94), 3)
+    faster = record(t, {**tune, "swell": 390}, notes)
+    t.over("Swell Time can bring the crest forward",
+           faster.level(.38, .5) - concert.level(.38, .5), 4)
+    changed = record(t, tune, notes, automation=[{"param": "tenor", "at_s": .17, "value": "bandstand"}])
+    t.ok("Changing the slide leaves the sounding player alone", changed.left == concert.left)
+    notes = [note(48, .6, length=.85), note(48, .96, 1.0, .85)]
+    close = record(t, {**tune, "tenor": "bandstand", "articulation": "staccato"}, notes)
+    t.over("The middle layer carries a long, detached stroke", close.level(.32, .38), -46)
+    t.under("The louder layer stops sooner", close.level(1.36, 1.42), -66)
+    close = record(t, {"instrument": "trombone", "tenor": "bandstand",
+                       "articulation": "staccato", "touch": 0, "breath": 98},
+                   [note(48, .6, length=.85)],
+                   automation=[{"param": "breath", "at_s": .30, "value": 60}])
+    t.under("Easing off cannot reopen an ended stroke", close.level(.34, .42), -65)
+
+
 def controller(t):
     # Open the lips and bend a held C up to D.
     events = [(0, 0xb0, 2, 0), (0, 0x90, 60, 96), (200, 0xb0, 2, 40), (400, 0xb0, 2, 90),
@@ -302,9 +327,16 @@ def editor(t):
     t.within("Slur time from the strip", edits["glide"], 100, 110)
     t.within("Turn up the wind", edits["breath"], 89, 92)
     t.within("Soften the buzz", edits["buzz"], 28, 31)
-    edits = t.preview([{"action": "click", "x": 715, "y": 346},
+    edits = t.preview([{"action": "click", "x": 674, "y": 346},
                        {"action": "click", "x": 157, "y": 526}])
     t.within("Staccato reveals Length in place of Release", edits["length"], 223, 227)
+    edits = t.preview([{"action": "click", "x": 78, "y": 202},
+                       {"action": "click", "x": 294, "y": 289},
+                       {"action": "click", "x": 905, "y": 346},
+                       {"action": "click", "x": 397, "y": 526}])
+    t.ok("Choose the smaller bell on the slide", edits.get("tenor") == "bandstand", edits)
+    t.ok("Play the lyrical breath", edits.get("articulation") == "lyrical", edits)
+    t.over("Lyrical reveals the time strip", edits["swell"], 1800)
     for kind, x, y in (("trumpet", 675, 161), ("horn", 622, 165),
                        ("trombone", 565, 154), ("tuba", 416, 109)):
         edits = t.preview([{"action": "drag", "x": x, "y": y, "to_x": x + 57, "to_y": y}],
@@ -323,6 +355,7 @@ def check(t):
     player(t)
     mutes(t)
     phrasing(t)
+    slides(t)
     controller(t)
     longest_fall(t)
     solo = record(t, {})

@@ -6,7 +6,7 @@ reads the `Brass` folder of VSCO 2 CE 1.1.0. It needs Python 3, NumPy, SciPy
 and SoundFile. The plug-in has no dependency on them.
 
 Set `VSCO` to the directory containing `Brass`. From the repository root, measure
-the takes and estimate starting values for the seven measured bell loads.
+the takes and estimate starting values for the seven principal bell loads.
 
 ```sh
 python3 plugins/aurora/fit/measure.py "$VSCO" --fit
@@ -35,7 +35,8 @@ on its own, including the growls and falls.
 Read the note and layer from each filename. C3 in the library maps to key 60.
 Use the median of repeated attacks at each key and layer, so each gets one
 vote. For the four principal instruments leave Aurora at its defaults apart
-from the instrument, mute or staccato, and 9 cents for a vibrato take.
+from the instrument and its mute or articulation. For a vibrato take use
+Lyrical with 9 cents of vibrato. Use Staccato on the short takes.
 Render at 48 kHz with the key down for 1.85 seconds.
 
 The layer gives an ordered strength. Between the bottom and top layers use a
@@ -76,9 +77,12 @@ tuba.
 ## Second tenor
 
 The `OldTrombone` folder has 388 takes at 173 combinations of key, layer and
-gesture. Compare the sustained and short notes with **Bandstand Tenor**.
-Use 9 cents for vibrato. For the short takes select Staccato with Length at
-325%. These strokes are broader than the short notes of the main tenor.
+gesture. Select Trombone, then Bandstand. Compare the sustained notes
+with **Bandstand Tenor** and the short notes with **Bandstand Shorts**.
+They share the same pressure, opening and microphone distance. Leave
+Length at 100%. For the vibrato takes start with **Bandstand Tenor**,
+choose Lyrical and set Vibrato to 9 cents. Its pressure rises and falls in
+a shorter phrase than the main tenor’s.
 
 The growls and falls have rumble at about 28 Hz. High-pass both the
 recording and the render at 59 Hz for these two comparisons. Include the

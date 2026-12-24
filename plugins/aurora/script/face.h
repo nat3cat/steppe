@@ -95,8 +95,8 @@ void strip(Canvas& g, int id) {
 
 void keyboard(Canvas& g) {
     const int kind = instrument.index();
-    const int low = toInt(family(kind, 53.0, 33.0, 34.0, 29.0));
-    const int high = toInt(family(kind, 84.0, 77.0, 65.0, 62.0));
+    const int low = toInt(family(kind, 53.0, 33.0, tenor.index() ? 41. : 34., 29.0));
+    const int high = toInt(family(kind, 84.0, 77.0, tenor.index() ? 67. : 65., 62.0));
     g.fillStyle(0x050f13);
     g.fillRoundRect(20, 553, 449, 92, 5);
     Array<bool, 61> down;
@@ -146,8 +146,9 @@ void rail(Canvas& g, const Param& param, int first, int count, double x, double 
           int colour) {
     const Array<const char*, 3> groups = {"Solo", "Pair", "Section"};
     const Array<const char*, 4> dampers = {"Open", "Straight", "Wah", "Stopped"};
-    const Array<const char*, 6> styles = {"Sustain",  "Legato", "Marcato",
-                                          "Staccato", "Swell",  "Fall"};
+    const Array<const char*, 2> slides = {"Concert", "Bandstand"};
+    const Array<const char*, 7> styles = {"Sustain", "Legato", "Marcato", "Staccato",
+                                          "Swell",   "Fall",   "Lyrical"};
     g.align(TextAlign::Center, TextBaseline::Middle);
     g.fillStyle(0x08181f);
     g.fillRoundRect(x - 2, y - 2, size * count + 4, 34, 6);
@@ -158,7 +159,9 @@ void rail(Canvas& g, const Param& param, int first, int count, double x, double 
         g.fillRoundRect(px + 0.65, y, size - 1.3, 30.0, 4);
         g.fillStyle(lit ? kInk : kIvory);
         g.boldFont(12.0);
-        const char* label = first == 110 ? groups[i] : (first == 120 ? dampers[i] : styles[i]);
+        const char* label = first == 140   ? slides[i]
+                            : first == 110 ? groups[i]
+                                           : (first == 120 ? dampers[i] : styles[i]);
         g.fillText(label, px + 0.5 * size, y + 15);
     }
 }
@@ -231,9 +234,10 @@ void hero(Canvas& g) {
     }
     g.monoFont(11.5);
     g.fillStyle(kMist);
-    g.fillText(ranges[kind], 25, 284);
+    g.fillText(kind == 2 && tenor.index() ? "F2 – G4" : ranges[kind], 25, 284);
     BellView view;
     view.mute = mute.index();
+    view.bandstand = kind == 2 && tenor.index() == 1;
     view.hot = hover == 15 || drag == 15 || hover == 3 || drag == 3;
     view.opening = opening.normalized();
     int key = -1;
@@ -260,6 +264,7 @@ void hero(Canvas& g) {
     if (kind == 2) trombonePicture(g, view, distance);
     if (kind == 3) tubaPicture(g, view, distance);
     g.restore();
+    if (kind == 2) rail(g, tenor, 140, 2, 164, 270, 89, kGold);
     if (hover == 15 || drag == 15) {
         g.fillStyle(kInk);
         g.fillRoundRect(590, 266, 158, 27, 6);
@@ -295,12 +300,12 @@ void draw(Canvas& g) {
     heading(g, "MUTE", 23, 323);
     heading(g, "ARTICULATION", 413, 323);
     rail(g, mute, 120, 4, 23, 335, 91, kGold);
-    rail(g, articulation, 130, 6, 413, 335, 87.5, kLeaf);
+    rail(g, articulation, 130, 7, 413, 335, 75, kLeaf);
     smallControls(g);
     heading(g, "MODULATION", 495, 514);
     const int style = articulation.index();
     strip(g, 12);
-    if (style == 1 || style == 4) {
+    if (style == 1 || style == 4 || style == 6) {
         strip(g, style == 1 ? 13 : 14);
     } else {
         g.align(TextAlign::Right, TextBaseline::Middle);
@@ -329,12 +334,13 @@ int hit(const Pointer& p) {
     if (p.over(16, 510, 224, 33)) return 12;
     if (p.over(245, 510, 230, 33)) {
         if (articulation.index() == 1) return 13;
-        if (articulation.index() == 4) return 14;
+        if (articulation.index() == 4 || articulation.index() == 6) return 14;
     }
     if (p.over(15, 103, 141, 160)) return 100 + clamp(toInt((p.y() - 103.0) / 40.0), 0, 3);
     if (p.over(436, 16, 219, 30)) return 110 + clamp(toInt((p.x() - 436.0) / 73.0), 0, 2);
     if (p.over(23, 335, 364, 30)) return 120 + clamp(toInt((p.x() - 23.0) / 91.0), 0, 3);
-    if (p.over(413, 335, 525, 30)) return 130 + clamp(toInt((p.x() - 413.0) / 87.5), 0, 5);
+    if (p.over(413, 335, 525, 30)) return 130 + clamp(toInt((p.x() - 413.0) / 75.), 0, 6);
+    if (kind == 2 && p.over(164, 270, 178, 30)) return p.x() < 253. ? 140 : 141;
     const int key = keys.at(p.x(), p.y());
     return key >= 0 ? 200 + key : -1;
 }
@@ -364,6 +370,8 @@ void pointer(const Pointer& p) {
         if (drag < 0) return;
         if (drag >= 200) {
             play(drag - 200, p.y());
+        } else if (drag >= 140) {
+            tenor.edit(drag - 140);
         } else if (drag >= 130) {
             articulation.edit(drag - 130);
         } else if (drag >= 120) {

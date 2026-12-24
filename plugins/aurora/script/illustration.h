@@ -177,7 +177,7 @@ void piston(Canvas& g, double x, double y, double length, bool down) {
 struct BellView {
     int mute = 0;
     double opening = 0.0, pressure = 0.0;
-    bool hot = false;
+    bool hot = false, bandstand = false;
 };
 
 void muteShape(Canvas& g, const BellView& view, double r) {
@@ -328,10 +328,10 @@ void trombonePicture(Canvas& g, const BellView& view, int distance) {
     tube(g, 12.6);
     brace(g, 57, 60, 57, 139, 6.7);
     g.fillStyle(0xa76427);
-    g.fillCircle(57, 99, 16);
+    g.fillCircle(57, 99, view.bandstand ? 12 : 16);
     g.setStroke(0xffce70, 2.6);
     g.stroke();
-    g.strokeCircle(57, 99, 10);
+    g.strokeCircle(57, 99, view.bandstand ? 7 : 10);
     ferrule(g, 80, 52, 12, 16, false);
     ferrule(g, 80, 131, 12, 16, false);
     brace(g, 151, 60, 151, 167, 4.5);
@@ -341,7 +341,7 @@ void trombonePicture(Canvas& g, const BellView& view, int distance) {
     g.bezierCurveTo(507.0 + slide, 119, 507.0 + slide, 167, 474.0 + slide, 167);
     g.lineTo(151, 167);
     g.lineTo(151, 138);
-    tube(g, 8.4);
+    tube(g, view.bandstand ? 7.0 : 8.4);
     mouthpiece(g, 103, 119);
     for (int i = 0; i < 2; ++i) {
         const double y = 119.0 + 48.0 * i;
@@ -351,8 +351,8 @@ void trombonePicture(Canvas& g, const BellView& view, int distance) {
         ferrule(g, 448.0 + slide, y - 5.4, 14, 10.8, false);
     }
     brace(g, 251.0 + slide, 119, 251.0 + slide, 167, 5.6);
-    brace(g, 280.0 + slide, 119, 280.0 + slide, 167, 3.4);
-    flare(g, 183, 60, 170, 7.3, 61, view);
+    if (!view.bandstand) brace(g, 280.0 + slide, 119, 280.0 + slide, 167, 3.4);
+    flare(g, 183, 60, view.bandstand ? 155 : 170, 7.3, view.bandstand ? 49 : 61, view);
     ferrule(g, 182, 51, 9, 18, false);
     g.restore();
 }

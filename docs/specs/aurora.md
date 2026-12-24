@@ -1,8 +1,10 @@
 # Aurora
 
 [Aurora](../../plugins/aurora/script/aurora.cpp) plays trumpet, horn, tenor
-trombone and tuba at concert pitch. One mechanism plays the whole keyboard.
-The gold line marks the measured compass. Other keys extrapolate the curves.
+trombone and tuba at concert pitch. On trombone choose **Concert** for a
+broad bell or **Bandstand** for a smaller, closer one. Drag the bell while
+playing to change the opening. The gold line marks the measured compass.
+Other keys extrapolate the curves.
 The sound starts with air, a vibrating lip and an air column. There are no
 samples, stored spectra, impulse responses or tuning tables.
 
@@ -24,18 +26,34 @@ bands with phase rotation, direct lip motion, short internal reflections and
 high frequency loss. Normalise the resulting modes before applying the
 pressure envelope. Buzz can then sharpen a note without a jump in loudness.
 
+A partial reaches the bell by two paths. The direct sound follows the lip.
+The returning wave has its own complex amplitude, stored between ticks.
+In the frame of harmonic `n`, its rotation in radians per second is
+`2π n (lip frequency − bore frequency)`. Its loss per second rises with
+frequency. A backward Euler step follows the change of drive and detuning
+together. This lets the previous pitch ring briefly through a bend. A rolled
+tongue damps the returning path on each interruption. Taper that path
+before the upper frequency guard so a sharp bend cannot uncover a loud
+partial at the edge of the band.
+
+On the tuba a low note takes a burst of air to get going, then settles
+back. A sustained push can bring the upper partials out after the attack.
+A second, broader resonance favours the third harmonic in the middle
+register. Moving the bell and changing the pressure affect their balance.
+
 A straight mute cuts much of the bottom. A wah retains a low resonance
 below a deep notch and a bright cavity peak. Stopping a horn shifts both
 the resonance and the notch. Dragging the bell moves the hand, as does
-Opening. Instrument, mute and player count belong to the attack. Changing
-them leaves a sounding note on its own instrument.
+Opening. Instrument, tenor, mute and player count belong to the attack.
+Changing them leaves a sounding note on its own instrument.
 
 The jet sees a damped round trip and two freely ringing tube modes. A burst of
 air reaches them as the tongue lifts or a valve moves. A rolled tongue
 interrupts the jet even while the slower supply stays steady. Tighten Buzz
 with Flutter up and the roll speeds up, tugging at the pitch as well as the
-pressure. At low pitches the lower mode also shakes the lip opening. Small
-changes in transit time roughen the upper harmonics more than the fundamental.
+pressure. At low pitches the lower mode shakes the lip opening even when
+the bell hardly radiates it. Small changes in transit time roughen the
+upper harmonics more than the fundamental.
 
 ## Phrasing
 
@@ -48,15 +66,28 @@ vibrato adds pitch motion.
 
 Only Legato is monophonic. An overlap keeps the oscillation, wind and vibrato
 running. Glide sets the travel time on that overlap. A detached note starts
-on its own pitch, including in Legato. The change in tube length estimates which valves move and hence how
-much pressure escapes. A slide keeps its seal. Lifting the newest key can
-return to one still held. The editor sends the new note before releasing the
+on its own pitch, including in Legato. The change in tube length estimates
+which valves move and hence how much pressure escapes. A slide keeps its
+seal. Lifting the newest key can return to one still held. The editor sends the new note before releasing the
 old one on a drag. Its fingering and slide positions are guides. Players can
 use other fingerings for the same pitch.
 
 Marcato accents the attack, then settles. Staccato cuts off its own air even
 with the key down. Length scales the next stroke around its natural duration.
-An early lift still clips it short. Swell builds pressure over a chosen time.
+An early lift still clips it short. The two tenors play different lengths.
+On Bandstand the middle dynamic has a particularly broad stroke. Play
+**Bandstand Shorts** softly, then at medium velocity, then hard on the
+same key. Riding pressure during a note changes the tone and level while
+keeping the length set at the tongue.
+
+**Swell** builds pressure over a chosen time. **Lyrical** gives each
+instrument a breath of its own. Try **Trumpet Aria**, **Long Line** and
+**Last Call** on the same held note. The trumpet leans on the attack.
+The concert slide takes a long breath to crest. The smaller bell speaks
+much sooner and lets the sound recede. Swell Time scales the phrase and
+Vibrato sets the lip movement. For direct control, start with Sustain and
+draw the breath instead.
+
 Fall starts a descending bend at key release. On trombone the slide extends
 under sustained wind, then the air cuts off. Release sets the speed. Changing
 it while the slide moves keeps the direction of travel.
@@ -77,7 +108,8 @@ faded copy of its recent output so the new attack can begin at once. The dry
 solo is centred. The chamber adds twelve early paths and eight damped feedback
 lines. Two extra pairs of reflections carry the difference in arrival times
 at the ears. A backward-facing horn sends more sound to these paths than
-a forward-facing trumpet. This difference disappears in mono. The output
+a forward-facing trumpet. This difference disappears in mono. Turning
+Hall up brings in the early paths first, then the diffuse tail. The output
 has a soft ceiling and no latency.
 
 Keep the control tick tied to each note's elapsed frames across host block
@@ -106,36 +138,44 @@ the short note's peak. Values are medians over the relevant keys and layers.
 
 | Open bell | Measured keys | Soft centre, Hz | Loud centre, Hz | Loud rise, ms | Loud short duration, ms |
 |---|---|---|---|---|---|
-| Trumpet | 53–84 | 611 / 673 | 1171 / 1137 | 94 / 77 | 333 / 324 |
-| Horn | 33–77 | 430 / 399 | 499 / 507 | 138 / 104 | 310 / 288 |
-| Trombone | 34–65 | 403 / 410 | 711 / 708 | 181 / 118 | 208 / 232 |
-| Tuba | 29–62 | 202 / 202 | 365 / 355 | 241 / 179 | 308 / 314 |
+| Trumpet | 53–84 | 611 / 638 | 1171 / 1217 | 94 / 101 | 333 / 318 |
+| Horn | 33–77 | 430 / 402 | 499 / 495 | 138 / 153 | 310 / 301 |
+| Concert tenor | 34–65 | 403 / 405 | 711 / 709 | 181 / 187 | 208 / 214 |
+| Tuba | 29–62 | 202 / 198 | 365 / 360 | 241 / 237 | 308 / 316 |
 
 For each instrument and dynamic band, the median tuning of Aurora's open
-sustained notes falls within 1.3 cents of concert pitch. The first waves can
+sustained notes falls within 1.6 cents of concert pitch. The first waves can
 be well below pitch. In the loud low trumpet, 30 ms after the first air,
-the median offset is −67 / −60 cents. At 80 ms it is −24 / −24.
+the median offset is −67 / −53 cents. At 80 ms it is −24 / −24.
 
-At the loud end the straight trumpet mute gives 2560 / 2603 Hz, the wah
-3223 / 3297 Hz and the stopped horn 651 / 736 Hz. Other mute and instrument
-pairings scale these loads by the family. The ensemble combines model players.
+At the loud end the straight trumpet mute gives 2560 / 2608 Hz, the wah
+3223 / 3386 Hz and the stopped horn 651 / 714 Hz. Other mute and instrument
+pairings scale these loads by family. The ensemble combines model players.
 There are no ensemble takes in the fit.
 
-Some recorded long notes swell for several hundred milliseconds. The default
-attack responds sooner, especially on the trombone. Use Swell or draw the
-breath for a slow entrance. The room and levels serve the four instruments
-together. In particular the recorded tuba microphones often oppose one
-another at low frequencies. The fit combines their powers and leaves the
-dry solo compatible with mono.
+The second tenor accounts for 388 takes at 173 combinations of key, layer
+and gesture. **Bandstand Tenor** has a brighter edge and a closer perspective.
+The loud sustained centre is 955 / 931 Hz. On **Bandstand Shorts** the
+loud strokes last 289 / 288 ms with a centre of 1250 / 1212 Hz. The middle
+layer lasts 512 / 508 ms. On the concert tenor it lasts 223 / 218 ms.
+Both use Staccato with Length at 100%.
 
-The other 388 recordings come from a second tenor. **Bandstand Tenor**
-brings its brighter edge and closer perspective to the same model. The
-loud sustained centre is 955 / 965 Hz. With Staccato and Length at 325%,
-the loud strokes come close in duration at 289 / 310 ms. Aurora gives
-them a brighter edge at 1250 / 1549 Hz and cuts the middle layer off
-sooner at 512 / 313 ms.
+On a held note with vibrato, compare Lyrical at the same Swell Time across
+the three players. Rise varies by more than an order of magnitude.
+
+| Lyrical | Rise, ms | Centre, Hz |
+| --- | --- | --- |
+| Trumpet | 31 / 38 | 1105 / 1068 |
+| Concert tenor | 681 / 704 | 554 / 563 |
+| Bandstand tenor | 113 / 122 | 579 / 581 |
 
 With **Trombone Growl** the measured pulse is 39 / 39 Hz in the lower
 layer and 43 / 43 Hz in the upper. With **Slide Fall** the slide has
-lowered the pitch by 1.29 / 1.28 semitones when the level drops by 6 dB.
-By 18 dB the drop is 2.18 / 2.39 semitones.
+lowered the pitch by 1.29 / 1.26 semitones when the level drops by 6 dB.
+By 18 dB the drop is 2.18 / 2.40 semitones.
+
+The loud concert tenor shorts are brighter than the takes at 917 / 1074 Hz.
+Some high horn strokes ring longer and the tuba has a steadier tone through
+the breath. The room and levels serve the whole family. In particular the
+recorded tuba microphones often oppose one another at low frequencies.
+The fit combines their powers and leaves the dry solo compatible with mono.

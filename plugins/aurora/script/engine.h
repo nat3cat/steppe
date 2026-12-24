@@ -37,8 +37,12 @@ void startVoice(int v, bool retrigger) {
         note.history.spill(seats, note.angle);
         note.tick = 0;
         p.kind = instrument.index();
+        p.bandstand = p.kind == 2 && tenor.index() == 1;
         p.mute = mute.index();
-        note.angle = family(p.kind, 0.0, 0.76, 0.72, 0.36);
+        note.angle = family(p.kind, .24, .76, .96, .77);
+        if (articulation.index() == 3) note.angle = max(note.angle, .97);
+        if (articulation.index() == 6 && p.kind == 0) note.angle = .88;
+        if (p.bandstand) note.angle = 1.08;
         if (p.mute == 1) note.angle = max(0.56, note.angle);
         if (p.mute == 3) note.angle *= 0.68;
         p.style = articulation.index();

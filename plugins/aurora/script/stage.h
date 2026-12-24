@@ -109,7 +109,7 @@ struct Stage {
         }
         for (int i = 0; i < 8; ++i) {
             room.length[i] = roundToInt(rate * 0.001 * paths[i]);
-            decay[i] = exp(-6.91 * 0.001 * paths[i] / 1.24);
+            decay[i] = exp(-6.91 * 0.001 * paths[i] / 1.335);
         }
         damping = 1.0 - exp(-twoPi * 4700.0 / rate);
     }
@@ -132,8 +132,11 @@ struct Stage {
             output[j] = decay[j] * filter[j];
         }
         room.feed(output, 0.124 * (l + r + room.el + room.er), 0.16 * (l - r + room.el - room.er));
-        left = (1.0 - 0.58 * mix) * l + mix * (room.el + room.tl + side);
-        right = (1.0 - 0.58 * mix) * r + mix * (room.er + room.tr - side);
+        // Close to the bell the first reflections dominate. Only
+        // deeper in the room do the diffuse arrivals catch up.
+        const double late = .305 + .695 * ease(mix);
+        left = (1.0 - 0.58 * mix) * l + mix * (room.el + late * room.tl + side);
+        right = (1.0 - 0.58 * mix) * r + mix * (room.er + late * room.tr - side);
     }
 };
 

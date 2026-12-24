@@ -37,6 +37,7 @@ struct Jet {
     double low = 0.0, high = 0.0, middle = 0.0, shell = 0.0;
     double kLow = 0.0, kHigh = 0.0;
     double eddy = 0.0, kEddy = 0.0, transit = 0.0;
+    double driftNoise = 0., kDrift = 0., trapped = 0., dTrapped = 0.;
     double delay = 0.0, drift = 0.0, amplitude = 0.0, rise = 0.0;
     FreeMode lower, upper;
     double pedal = 0.0, burst = 0.0, attack = 0.0;
@@ -62,6 +63,9 @@ struct Jet {
         middle = 0.0;
         shell = 0.0;
         eddy = 0.0;
+        driftNoise = 0.;
+        trapped = 0.;
+        kDrift = 1. - exp(-twoPi * family(kind, 3910., 1220., 3700., 820.) / rate);
         kLow = 1.0 - exp(-twoPi * family(kind, 285.0, 165.0, 165.0, 85.0) / rate);
         const double top = family(kind, 3200.0, 1010.0, 2210.0, 825.0);
         kHigh = 1.0 - exp(-twoPi * min(top * (mute == 0 ? 1.0 : 1.87), rate * 0.41) / rate);
@@ -81,6 +85,10 @@ struct Jet {
         rise = (gain - amplitude) / frames;
         const double f = 1.0 / period;
         const double spacing = f / slot(f / pedal);
+        // At the foot of the range the lower slot falls below
+        // bell cut-on. It shakes the air but projects very little.
+        const double loss = .041 + .63 * ease((f / pedal - 2.) / 4.);
+        dTrapped = (loss - trapped) / frames;
         lower.tune(f - spacing);
         upper.tune(2.0 * f + spacing);
         attack = (noiseGain - burst) / frames;
@@ -96,7 +104,8 @@ struct Jet {
             wave = lerp(pipe[(at - back) & mask], pipe[(at - back - 1) & mask], delay - back);
         }
         const double turbulence = noise.bipolar();
-        eddy += kEddy * (turbulence - eddy);
+        driftNoise += kDrift * (turbulence - driftNoise);
+        eddy += kEddy * (driftNoise - eddy);
         const double wind = turbulence * (0.37 + 0.63 * opening) + 0.81 * wave;
         high += kHigh * (wind - high);
         middle += kHigh * (high - middle);
@@ -105,7 +114,8 @@ struct Jet {
         pipe[at] = static_cast<float>(high);
         at = (at + 1) & mask;
         written = min(mask, written + 1);
-        const double rough = lower.next(turbulence) + 0.71 * upper.next(turbulence);
+        trapped += dTrapped;
+        const double rough = trapped * lower.next(turbulence) + .99 * upper.next(turbulence);
         return (shell - low) * amplitude + burst * rough;
     }
 };

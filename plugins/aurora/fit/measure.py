@@ -207,21 +207,21 @@ def velocity(note, top):
 def settings(note, alternate_trombone):
     params = {"instrument": note.instrument}
     length = 1.85
+    if alternate_trombone:
+        params["tenor"] = "bandstand"
     if alternate_trombone and note.playing in ("open", "vibrato", "short"):
         # These takes have a brighter bell and closer microphones.
         params.update(buzz=69, opening=59, touch=74, breath=62, motion=22,
                       vibrato=1.2, tongue=54, air=26, hall=16)
     if note.playing == "short":
         params["articulation"] = "staccato"
-        if alternate_trombone:
-            params["length"] = 325
     elif note.playing == "fall":
         length = 0.235
         params.update(articulation="fall", release=176, hall=12, buzz=88)
     elif note.playing == "buzz":
         params.update(buzz=83, flutter=96, hall=18, breath=58, air=37, tongue=61)
     elif note.playing == "vibrato":
-        params["vibrato"] = 9
+        params.update(articulation="lyrical", vibrato=9)
     elif note.playing != "open":
         params["mute"] = note.playing
     return params, length

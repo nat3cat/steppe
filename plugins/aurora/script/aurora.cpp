@@ -26,7 +26,7 @@ struct Aurora : Instrument {
         .version = "1.0.0",
         .description =
             "Orchestral brass with vibrating lips and a resonant air column. Play trumpet, French "
-            "horn, tenor trombone or tuba.",
+            "horn, concert or bandstand tenor trombone or tuba.",
         .features = {"com.suppleaudio:brass", "synthesizer", "stereo"},
         .channels = {2, 1},
         .voices = kNotes,
@@ -35,6 +35,12 @@ struct Aurora : Instrument {
     Param instrument = choice("Instrument", {"Trumpet", "Horn", "Trombone", "Tuba"}, 0)
                            .in("Brass")
                            .help("Choose the bore and bell for the next note, at concert pitch.");
+    Param tenor = choice("Tenor", {"Concert", "Bandstand"}, 0)
+                      .in("Brass")
+                      .activeWhen(instrument, {"trombone"})
+                      .help(
+                          "Concert has a broad ring. Bandstand puts a closer, brighter bell on the "
+                          "slide with a second band of resonance.");
     Param mute = choice("Mute", {"Open", "Straight", "Wah", "Stopped"}, 0)
                      .in("Brass")
                      .help("Change the bell load on the next note. Move Opening to shape a wah.");
@@ -43,9 +49,12 @@ struct Aurora : Instrument {
             .in("Brass")
             .help("One, two or three independent players per note, seated across the stage.");
     Param articulation =
-        choice("Articulation", {"Sustain", "Legato", "Marcato", "Staccato", "Swell", "Fall"}, 0)
+        choice("Articulation",
+               {"Sustain", "Legato", "Marcato", "Staccato", "Swell", "Fall", "Lyrical"}, 0)
             .in("Brass")
-            .help("Legato connects overlapping keys in one line. Fall bends down on release.");
+            .help(
+                "Legato connects overlapping keys. Fall bends down on release. Lyrical shapes a "
+                "breath for each instrument.");
     Param breath = percent("Breath", 60)
                        .polyModulated()
                        .in("Player")
@@ -100,10 +109,11 @@ struct Aurora : Instrument {
                       .activeWhen(articulation, {"Legato"})
                       .in("Expression")
                       .help("Travel time between overlapping keys in a legato line.");
-    Param swell = milliseconds("Swell Time", 150, 4800, 960)
-                      .activeWhen(articulation, {"Swell"})
-                      .in("Expression")
-                      .help("Time to reach full breath in a swell.");
+    Param swell =
+        milliseconds("Swell Time", 150, 4800, 960)
+            .activeWhen(articulation, {"Swell", "Lyrical"})
+            .in("Expression")
+            .help("Time to reach full breath in a swell. In Lyrical, scale the whole phrase.");
     Param hall = percent("Hall", 33)
                      .smoothed(20)
                      .in("Stage")
