@@ -13,6 +13,9 @@ struct Wire {
     double dt = 0.0;
     double pitch = 0.0;
     double from = 0.0;
+    double destination = 0.0;
+    bool falling = false;
+    double retreat = 1.;
     double move = 1.0;
     double travel = 0.0;
     bool sliding = false;
@@ -50,8 +53,11 @@ struct Wire {
     double slideForce = 0.0;
     double slideTouch = 0.0;
     double slideLoad = 0.0;
-    double friction = 0.0;
-    Scrape padMode, ridge, rasp, heel;
+    Drag drag;
+    Scrape heel;
+    BridgeSpan shortWire;
+    RestStroke adjacent;
+    Graze graze;
     double flatHand = 0.0;
     double velocityNoise = 0.0;
     double noise = 0.0;
@@ -72,6 +78,10 @@ struct Wire {
         double edge = 1.0 / sqrt(1.0 + squareOf(n * ratio * (hand.kind == 1 ? 0.061 : 0.019)));
         double softness = hand.kind == 1 ? 0.30 : 0.057;
         double taper = blur * edge / (1.0 + softness * k * k);
+        // Under a flat palm the moving patch is wide from the first
+        // instant. Its opposite edges cancel short waves before they
+        // reach the pickup. The short span can still clank against it.
+        if (flatHand > 0.) taper /= 1. + squareOf(.092 * flatHand * n * ratio);
         double place = point + (other ? 0.011 : 0.0);
         // A triangular displacement and a shorter impulse as the skin lets
         // go. Their zeroes lie a few millimetres apart.
@@ -91,7 +101,7 @@ struct Wire {
         // remaining length and the fundamental carries a larger share.
         level *= 1.0 + smoothStep((ratio - 1.5) / 1.5) * (n <= 2.0 ? 0.15 : -0.14);
         m.u = level * spatial * cos(phase);
-        m.v = level * (spatial * sin(phase) - snap * contact);
+        m.v = level * (spatial * sin(phase) - snap * contact * (1. - .72 * flatHand));
         m.contact = other ? 0.0 : sin(pi * 0.893 * n) / (1.0 + squareOf(n * 0.018));
         inverseMass += m.contact * m.contact;
         m.length(ratio, stiffness, f0, dt, hand.wear);
@@ -105,6 +115,8 @@ struct Wire {
         damping = false;
         pitch = hand.key;
         from = pitch;
+        destination = pitch;
+        falling = false;
         move = 1.0;
         travel = 0.0;
         sliding = false;
@@ -132,10 +144,7 @@ struct Wire {
         slideForce = 0.0;
         slideTouch = 0.0;
         slideLoad = 0.0;
-        friction = 0.0;
-        padMode.clear();
-        ridge.clear();
-        rasp.clear();
+        drag.start(hand, dt);
         heel.clear();
         flatHand = smoothStep((hand.mute - 0.78) / 0.22);
         double speed = hand.speed;
@@ -173,12 +182,14 @@ struct Wire {
         // it. The two coils can be on opposite sides of the finger.
         peak = 0.0;
         pressureTime = (pick ? 0.0064 : 0.016) / (0.75 + 1.36 * hardness);
-        if (thumb) pressureTime = 0.0089 - 0.0018 * hardness;
+        if (thumb) pressureTime = 0.0127 - 0.0048 * hardness;
         pressureTime /= 1.0 + 0.006 * max(0, hand.key - 33);
         if (!thumb) pressureTime *= 1.0 - 0.34 * smoothStep((speed - 0.47) / 0.48);
         double push =
             thumb ? 0.31 + 0.71 * hardness + 0.32 * pad : 0.57 + 1.93 * hardness * hardness;
         if (pick) push *= 0.58;
+        if (thumb) push *= 1.51 + .74 * pad;
+        if (!thumb) push *= 1.16 + .43 * smoothStep((.83 - speed) / .5);
         double sweep = force * push / (4.0 * clamp(f0, 39.0, 70.0) * pressureTime);
         if (!pick) sweep *= 1.0 + squareOf(hardness) * (0.03 + 0.21 * hand.course);
         if (thumb) sweep *= 1.0 + 0.45 * smoothStep(fret) * hardness;
@@ -188,11 +199,16 @@ struct Wire {
         double xb = bridgeCoil * ratio;
         fingerNeck = sweep * (min(point, xn) - point * xn + 0.03 * hand.course);
         fingerBridge = sweep * (min(point, xb) - point * xb);
+        fingerNeck *= 1. - .46 * flatHand;
+        fingerBridge *= 1. - .67 * flatHand;
+        shortWire.load(hand, force, dt, flatHand);
+        adjacent.load(hand, force, dt);
+        graze.start(hand, force, dt);
         moveNoise = 0.0;
         scuff = 0.0;
         velocityNoise = 0.0;
         double nail = smoothStep((speed - 0.67) / 0.26);
-        glint = hand.metal * force *
+        glint = hand.metal * force * (1. - .22 * flatHand) *
                 (thumb ? 0.022 + 0.121 * nail : 1.05 * hardness * hardness + (pick ? 0.22 : 0.036));
         double colour =
             thumb ? 505.0 + 290.0 * hardness + 597.0 * nail : 1090.0 + 2880.0 * hardness;
@@ -200,7 +216,7 @@ struct Wire {
         // The finger sinks further into the string away from the saddle.
         // The wider contact takes the edge off a neck-side stroke.
         double reach = thumb ? 0.34 * (0.23 - hand.point) : 2.9 * (0.165 - hand.point);
-        colour *= (1.30 - hand.wear) * (1.0 + 0.17 * hand.course) * (1.0 + reach);
+        colour *= (1.31 - hand.wear) * (1.0 + 0.17 * hand.course) * (1.0 + reach);
         colour *= 1.0 - 0.16 * heavy * hardness * (1.0 - 0.75 * smoothStep(fret));
         colour *= 1.0 - 0.13 * high * (thumb ? 1.0 - 1.5 * nail : nail);
         double rigidity = bendingStiffness(hand.course);
@@ -232,6 +248,7 @@ struct Wire {
         from = pitch;
         crossed = roundToInt(from);
         hand.key = key;
+        destination = key;
         move = 0.0;
         sliding = glide;
         travel = 1.0 / max(0.004, seconds);
@@ -240,6 +257,7 @@ struct Wire {
             // A hard shift can speak even on a dead string. The landing
             // velocity sets the finger pressure independently of the pull.
             slideTouch = speed * speed;
+            drag.stroke(seconds, key - from);
             slideLoad = hand.metal * (0.40 * force * sqrt(speed) + 0.20 * slideTouch) *
                         (1.0 + 0.28 * playingMute);
         }
@@ -280,6 +298,32 @@ struct Wire {
         }
     }
 
+    // Lifting the last finger can pull the string back along a row
+    // of frets. Keep the key for the host's bend and expression. Only
+    // the stopped length travels, at nearly constant speed.
+    void fallAway(double seconds) {
+        const double distance = min(12., pitch - openNote(hand.course));
+        if (distance < .5 || age < pressureTime || !live) return;
+        from = pitch;
+        destination = from - distance;
+        crossed = roundToInt(from);
+        move = 0.;
+        sliding = true;
+        falling = true;
+        clock = 0;
+        const double duration = seconds * max(.27, distance / 6.);
+        travel = 1. / duration;
+        retreat = exp(-dt * (1.13 * travel + .82));
+        slideTouch = hand.speed * hand.speed;
+        slideLoad = hand.metal * min(1., peak * 13.) * (.18 * force + .102 * slideTouch);
+        drag.stroke(duration, -distance);
+    }
+
+    double position() const {
+        const double t = falling ? move + .06 * move * (1. - move) : smoothStep(move);
+        return lerp(from, destination, t);
+    }
+
     void release(double seconds, bool shortStop) {
         if (!live) return;
         if (held && !shortStop) {
@@ -291,6 +335,7 @@ struct Wire {
         }
         held = false;
         if (shortStop && age == 0.0) live = false;
+        if (shortStop) falling = false;
         damping = shortStop;
         close = exp(-6.908 * dt / seconds);
     }
@@ -304,17 +349,18 @@ struct Wire {
         double elapsed = span * dt;
         slideForce = 0.0;
         if (moving) {
-            double before = lerp(from, hand.key, smoothStep(move));
+            double before = position();
             move = min(1.0, move + elapsed * travel);
-            double t = lerp(from, hand.key, smoothStep(move));
+            double t = position();
             // The pitch dwells at each crown. The hand keeps moving, so
             // take the speed from its path before snapping the pitch.
             pitch = sliding ? t - 0.119 * sin(twoPi * t) : t;
-            if (move == 1.0) pitch = hand.key;
+            if (move == 1.0) pitch = destination;
             if (sliding) {
                 double speed =
                     abs(t - before) / (elapsed * stoppedRatio(t - openNote(hand.course)));
-                slideForce = speed / (speed + 33.0);
+                slideForce = speed / (speed + 26.0);
+                drag.tension(speed, move, t, falling);
             }
             int next = roundToInt(pitch);
             if (next != crossed && sliding) {
@@ -355,7 +401,10 @@ struct Wire {
             if (j == used) break;
             ++j;
             if (moving) m.length(ratio, stiffness, f0, dt, hand.wear);
-            m.tune(multiplier, load, stopped * dt * 35.2);
+            // As the finger rolls off the string the fundamental keeps
+            // moving. More of each higher mode rubs against the pad.
+            const double smear = move < 1. && falling ? dt * travel * 1.63 * (1. - 1. / m.n) : 0.;
+            m.tune(multiplier, load, stopped * dt * 35.2 + smear);
         }
     }
 
@@ -385,6 +434,7 @@ struct Wire {
             for (int i = 0; i < used; ++i) modes[i].v += impulse * modes[i].fret;
             rub = min(0.11, rub + hand.metal * impulse * 0.052);
         }
+        if (age < 1.18) graze.press(plane, velocity, limit);
         signal.neck = n;
         signal.bridge = b;
     }
@@ -397,8 +447,8 @@ struct Wire {
             // catches the winding. A finger moves it from the first touch.
             bool thumb = hand.kind == 1;
             double t = age / pressureTime;
-            if (thumb) surface = 0.1 + 0.9 * smoothStep(t);
-            double rise = sin(pi * (thumb ? t * t : t));
+            if (thumb) surface = smoothStep((t - .38) / .62);
+            double rise = sin(pi * (thumb ? t * t * t : t));
             signal.neck = fingerNeck * rise;
             signal.bridge = fingerBridge * rise;
             if (age + dt >= pressureTime) {
@@ -408,21 +458,28 @@ struct Wire {
                 knock += hit;
                 rub += 0.08 * hit;
                 if (thumb) glint += 0.40 * edge * hand.metal * force;
-                heel.v = 2.18 * force * flatHand;
+                heel.v = 2.34 * force * flatHand;
+                shortWire.knock(.46);
             }
         } else {
             if (gesture < 1.0) hammerPulse();
+            if (sliding || playingMute > .58) adjacent.stop();
             freeMotion(signal);
+            const double spread = flatHand * (1. - smoothStep((age - pressureTime) / .0009));
+            signal.neck *= 1. - spread;
+            signal.bridge *= (1. - spread) * (1. - .32 * flatHand);
             // With a flat hand the heel takes some of the blow. It
             // rebounds below the note as the string dies under it.
             if (flatHand > 0.0 && age < 0.75) {
                 double omega = twoPi * dt * (44.0 + 3.2 * hand.course);
-                double returnStroke = heel.ring(omega, 0.0, 0.0, 0.197);
+                double returnStroke = heel.ring(omega, 0.0, 0.0, 0.192);
                 signal.neck += returnStroke;
-                signal.bridge += 0.47 * returnStroke;
+                signal.bridge += 0.48 * returnStroke;
             }
         }
         double grit = gritMix * grain.bipolar() + hand.variation * skin.bipolar();
+        if (age < .125) shortWire.tick(signal, age, grit);
+        if (age >= pressureTime) adjacent.tick(signal, age - pressureTime);
         noise += min(1.0, dt * 5300.0) * (grit - noise);
         moveNoise += dt * 3700.0 * (noise - moveNoise);
         double swipe = (grit - lastGrain) * rub + knock * (noise - moveNoise) * 0.48;
@@ -434,23 +491,16 @@ struct Wire {
             scuff += dt * (660.0 + 970.0 * hand.speed) * (1.0 + 0.95 * velocityNoise) * travelSpeed;
             if (scuff >= 1.0) scuff -= 1.0;
             swipe += glint * (0.48 * sin(twoPi * scuff) + 0.59 * noise + 0.11 * grit);
-            if (age > pressureTime) glint *= 1.0 - dt * (105.0 - 55.0 * flatHand);
+            if (age > pressureTime) glint *= 1.0 - dt * (105.0 - 63.0 * flatHand);
         }
-        // The pad barely follows the ridges. The shallow skin at the edge
-        // of the contact responds more quickly. Both excite the pickups.
-        if (slideForce > 0.0 || friction > 0.0001) {
-            friction += dt * 138.0 * (slideForce - friction);
-            double omega = twoPi * dt * (780.0 + 588.0 * friction + 82.0 * hand.course);
-            double grip = friction * hand.metal * slideTouch;
-            double body = padMode.ring(0.54 * omega, grit, 0.26 * grip, 0.098);
-            double scrape = ridge.ring(omega, grit, 0.25 * grip, 0.077);
-            double high = rasp.ring(1.51 * omega, grit, 0.20 * grip, 0.16);
-            swipe += 0.11 * friction * slideLoad *
-                     (1.19 * body + 0.77 * scrape + 1.62 * high + 1.10 * moveNoise);
-        }
+        const double shift = slideLoad * drag.tick(slideForce, hand.metal * slideTouch, grit);
+        // The moving hand is nearer the neck magnet.
+        signal.neck += 1.35 * shift;
+        signal.bridge += shift;
         lastGrain = grit;
         rub *= 1.0 - dt * 120.0;
         knock *= 1.0 - dt * 204.0;
+        if (age < 1.18) swipe += graze.tick(grit, playingMute, age);
         swipe *= surface;
         double n = signal.neck + swipe * 0.92;
         double b = signal.bridge + swipe;
@@ -463,7 +513,7 @@ struct Wire {
         age += dt;
         --clock;
         if (!held) {
-            envelope *= close;
+            envelope *= falling && move < 1. ? retreat : close;
             if (envelope < 0.00008) live = false;
         }
     }

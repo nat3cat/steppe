@@ -63,6 +63,17 @@ void factoryPatches(Patches& p) {
         .set(drive, 4)
         .set(release, 47)
         .set(output, 2);
+    p.add("Down the Neck")
+        .set(fingering, "fall")
+        .set(frets, 69)
+        .set(slideTime, 201)
+        .set(freshness, 81)
+        .set(pluck, 32)
+        .set(drive, 1.5)
+        .set(release, 88)
+        .set(split, 49)
+        .set(variation, 52)
+        .route("modwheel>slide_time", -96);
     p.add("Dead String Slide")
         .set(fingering, "slide")
         .set(home, 5)

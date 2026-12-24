@@ -7,6 +7,12 @@
 #include "geometry.h"
 
 #include "cabinets.h"
+
+#include "drag.h"
+#include "graze.h"
+#include "rest.h"
+#include "span.h"
+
 #include "wire.h"
 
 #include "board.h"
@@ -41,27 +47,33 @@ struct Strata : Instrument {
         percent("Variation", 42)
             .in("Right hand")
             .help("Vary contact, strength and pitch between strokes. Zero repeats exactly.");
-    Param fingering = choice("Fingering", {"Line", "Slide", "Chords"}, 0)
+    Param fingering = choice("Fingering", {"Line", "Slide", "Chords", "Fall"}, 0)
                           .in("Left hand")
                           .help(
-                              "Overlap nearby notes for hammer-ons in Line, glide in Slide or play "
-                              "four strings in Chords.");
-    Param home =
-        integer("Home Fret", 0, 12, 0)
-            .in("Left hand")
-            .help("Prefer nearby frets. Zero starts near the nut, or near fret five in Slide.");
-    Param slideTime =
-        milliseconds("Slide Time", 25, 480, 104)
-            .in("Left hand")
-            .activeWhen(fingering, {"Slide"})
-            .help("Time to travel six frets. Wider leaps take longer. Hard landings scrape more.");
-    Param frets =
-        percent("Fret Noise", 48)
-            .in("Left hand")
-            .help("Lower the action and hear the frets, finger drag and lift on each new note.");
+                              "Overlap for hammer-ons in Line or glides in Slide and Fall. Fall "
+                              "slides down on release. Chords plays four strings.");
+    Param home = integer("Home Fret", 0, 12, 0)
+                     .in("Left hand")
+                     .help(
+                         "Prefer nearby frets. Zero starts near fret five in Slide, twelve in Fall "
+                         "and the nut otherwise.");
+    Param slideTime = milliseconds("Slide Time", 25, 480, 104)
+                          .in("Left hand")
+                          .modulated()
+                          .activeWhen(fingering, {"Slide", "Fall"})
+                          .help(
+                              "Travel time over six frets. In Fall this also sets the speed of the "
+                              "release slide.");
+    Param frets = percent("Fret Noise", 48)
+                      .in("Left hand")
+                      .help(
+                          "Lower the action and hear the frets, finger drag and the stroke landing "
+                          "on the next string.");
     Param release = milliseconds("Release", 24, 540, 115)
                         .in("Left hand")
-                        .help("Time to damp a released note by 60 dB unless held under the pedal.");
+                        .help(
+                            "Time to damp a released note by 60 dB. In Fall this starts at the end "
+                            "of the slide.");
     Param bendRange = semitones("Bend Range", 1, 12, 2)
                           .in("Left hand")
                           .help("Pitch wheel travel either side of the fretted note.");

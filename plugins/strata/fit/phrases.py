@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Supple Audio
 """Original scores shared by the source and model. Times are in sixteenth notes."""
 
-from measure import RATE, VELOCITY, audio
+from measure import RATE, VELOCITY, audio, fall_pitch
 import numpy as np
 
 
@@ -83,6 +83,17 @@ def gestures(name, bank, render):
                 params = {"fingering": "slide", "slide_time": 130 if i < 4 else 275,
                           "mute": 100, "frets": 100}
                 y.append(render(notes, params, .80)[round(.36 * RATE):round(.72 * RATE)])
+    elif name == "falls":
+        x = [audio(t.path, .57) for t in extras if 18 <= t.index <= 22]
+        y = []
+        if render:
+            for clip in x:
+                # The map keys trigger gestures. Read the sounding pitch from
+                # the first few cycles and give each player the same release.
+                key = round(69 + 12 * np.log2(fall_pitch(clip, .044) / 440))
+                y.append(render([(key, .92, 0., .048)],
+                                {"fingering": "fall", "slide_time": 201, "frets": 69,
+                                 "release": 88}, .57))
     elif name == "ghosts":
         x = [audio(t.path, .30) for t in extras if 25 <= t.index <= 40]
         y = [render([(k, .92, 0, .29)], {"mute": 100}, .30)

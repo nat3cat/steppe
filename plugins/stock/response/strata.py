@@ -200,6 +200,48 @@ def hand(t):
     t.under("the scrape dies away on landing", level(part(hard, .62, .76)), -105)
 
 
+def landing(t):
+    # On G3 the next string is the D, lightly held at the eleventh fret.
+    keys = [note(55, .79, length=.92)]
+    free = listen(t, DIRECT, keys)[0]
+    brushed = listen(t, {**DIRECT, "frets": 60}, keys)[0]
+    early = window(part(brushed, .032, .207))
+    near = component(early, 138.59)
+    t.over("a rest stroke can catch the D string",
+           near - component(window(part(free, .032, .207)), 138.59), 12)
+    t.under("the played string is much louder", near - component(early, 196), -17)
+    t.under("the touched string dies away",
+            component(window(part(brushed, .52, .74)), 138.59) - near, -16)
+    quiet, struck = [listen(t, {**DIRECT, "frets": amount, "mute": 100},
+                             [note(33, .88, length=.55)])[1] for amount in (0, 65)]
+    t.over("the short string at the bridge still rings with a flat palm",
+           edge(part(struck, .002, .017)) - edge(part(quiet, .002, .017)), 5)
+
+
+def falls(t):
+    # In the twelfth position the finger can return from A2 to the open A.
+    params = {**DIRECT, "fingering": "fall", "slide_time": 240, "release": 400}
+    keys = [note(45, .77, length=.30)]
+    x = listen(t, params, keys, 1.38)[0]
+    t.near("hold A2 until lifting the key", peak_hz(window(part(x, .12, .29)), 110, 5), 110, .9)
+    t.near("six frets in Slide Time", peak_hz(window(part(x, .47, .61)), 78, 12), 77.78, 3)
+    t.near("land back on the open A", peak_hz(window(part(x, .79, .91)), 55, 6), 55, 1.2)
+    t.under("damp after landing", level(part(x, 1.24, 1.35)), -94)
+    fast = listen(t, {**params, "slide_time": 63}, keys, .94)[0]
+    t.near("move faster down the same neck",
+           peak_hz(window(part(fast, .44, .57)), 55, 6), 55, 1.2)
+    short = listen(t, {**params, "home": 2}, keys, .86)[0]
+    t.near("two frets reach the nut of the G string",
+           peak_hz(window(part(short, .39, .55)), 98, 9), 98, 1.2)
+    pedal = performance(t, {"params": params},
+                        [(0, 0x90, 45, 97), (80, 0xB0, 64, 127),
+                         (270, 0x80, 45, 0), (650, 0xB0, 64, 0)])
+    t.near("pedal keeps the hand in position",
+           peak_hz(window(part(pedal, .44, .63)), 110, 5), 110, .9)
+    t.near("pedal up starts the fall",
+           peak_hz(window(part(pedal, .84, .98)), 78, 12), 77.78, 3)
+
+
 def rig(t):
     keys = [note(33, .71, length=.55)]
     left, right = listen(t, {"split": 0}, keys, .72)
@@ -243,6 +285,12 @@ def rig(t):
     r = t.dsp(clean=True, sample_rate=8000, seconds=1.22, signals=["notes"], notes=moves,
               patch={"params": {"fingering": "slide", "frets": 100, "mute": 100, "slide_time": 25}})
     t.near("rapid shifts at the lowest rate die away", r.read("active"), 0, 0)
+    # A short shift high on the G string nearly stops at either end.
+    # Keep the resonator stable even when a new shift reverses the first.
+    moves = [note(key, .96, i * .053, .061) for i, key in enumerate((63, 64, 63, 61, 63, 64, 62))]
+    r = t.dsp(clean=True, sample_rate=8000, seconds=1.38, signals=["notes"], notes=moves,
+              patch={"params": {"fingering": "fall", "frets": 100, "slide_time": 138}})
+    t.near("slow contact on the G string releases cleanly", r.read("active"), 0, 0)
 
 
 def performance(t, patch, messages):
@@ -274,13 +322,13 @@ def patches(t):
                               "args": {"source": "factory", "plugin": t.plugin}})["presets"]
     names = {item["name"] for item in presets}
     t.ok("factory techniques", {"Two Cabinets", "Backbeat Ghosts", "Five Fret Slide", "Dead String Slide",
-                                "Mute on the Wheel", "Open Fifths"} <= names)
+                                "Mute on the Wheel", "Open Fifths", "Down the Neck"} <= names)
     steps = [{"command": "plugin.load", "args": {"plugin": t.plugin}, "as": "bass"}]
-    for name in ("Two Cabinets", "Mute on the Wheel", "Open Fifths"):
+    for name in ("Two Cabinets", "Mute on the Wheel", "Open Fifths", "Down the Neck"):
         steps.append({"command": "preset.load",
                       "args": {"instance": "${bass.instance}", "name": name, "source": "factory"}})
         steps.append({"command": "patch.get", "args": {"instance": "${bass.instance}"}})
-    twin, wheel, fifths = [item["patch"] for item in t.sandbox.exec(
+    twin, wheel, fifths, down = [item["patch"] for item in t.sandbox.exec(
         {"batch": {"steps": steps}})["results"][2::2]]
     t.near("the split preset isolates the pickups", twin["params"]["split"], 100, 0)
     t.near("the wheel can close the mute", wheel["routes"]["modwheel>mute"]["amount"]
@@ -290,6 +338,10 @@ def patches(t):
     t.under("the wheel stops a sounding string", level(part(y, .84, 1.12)), -95)
     t.ok("fifths leave the wheel route behind", not fifths.get("routes"))
     t.ok("fifths select independent strings", fifths["params"]["fingering"] == "chords")
+    x, y = [performance(t, down, [(0, 0x90, 45, 105), (187, 0xB0, 1, value), (340, 0x80, 45, 0)])
+            for value in (0, 127)]
+    t.over("the wheel speeds the exit on Down the Neck",
+           level(part(x, .69, .74)) - level(part(y, .69, .74)), 22)
 
 
 def editor(t):
@@ -304,6 +356,10 @@ def editor(t):
     t.near("pluck position on the thumb rail", edits["pluck"], 12, .1)
     t.within("slide rail follows the selector", edits["slide_time"], 450, 480)
     t.near("wheel output", edits["output"], -4.55, .01)
+    edits = t.preview([{"action": "click", "x": 692, "y": 46},
+                       {"action": "click", "x": 348, "y": 505}])
+    t.ok("Fall unlocks the travel time", edits.get("fingering") == "fall" and
+         edits.get("slide_time", 0) > 450, edits)
     edits = t.preview([{"action": "click", "x": 340, "y": 505},
                        {"action": "drag", "x": 123, "y": 228, "to_x": 366, "to_y": 233}])
     t.ok("playing a line leaves the disabled slide time and all parameters alone", not edits)
@@ -325,6 +381,8 @@ def check(t):
     strings(t)
     touch(t)
     hand(t)
+    landing(t)
+    falls(t)
     rig(t)
     expression(t)
     patches(t)

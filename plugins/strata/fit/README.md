@@ -28,7 +28,7 @@ so the tool skips the model's physical estimates in that mode.
 
 Add `--listen D:28` to pipe a mono WAV to a player. The recording comes first,
 then the instrument at the same RMS level. Use a layer and sounding MIDI key
-or one of `pocket`, `thumb`, `drive`, `run`, `fifths`, `shifts` and `ghosts`.
+or one of `pocket`, `thumb`, `drive`, `run`, `fifths`, `shifts`, `falls` and `ghosts`.
 For stereo WAVs of the instrument alone use `--auditions build/strata-fit/listen`.
 The tool never saves the reference takes.
 
@@ -58,6 +58,14 @@ The tool never saves the reference takes.
 - [plugins/strata/fit/phrases.py](phrases.py) plays original scores with the matching takes,
   fading each take at note-off. The fifths use recorded chords against a
   modelled root, fifth and octave. The extras also give eight winding
-  scrapes and sixteen dead strokes. Compare these as groups. Their left-hand
-  positions and speeds are unknown. For the model, shift after a muted
-  stroke has died away to hear the moving contact in isolation.
+  scrapes, five release slides and sixteen dead strokes. Compare these as
+  groups. Their left-hand positions and speeds are unknown. In Strata,
+  shift after a muted stroke has died away to hear the moving contact
+  in isolation.
+- For a release slide take the strongest candidate in 36–128 Hz. Add
+  the magnitudes of the first three partials across both pickups, giving
+  each higher partial less weight. Use 80 ms Hann windows. The first
+  reading at 44 ms sets the key. Lift it at 48 ms with Slide Time at
+  201 ms. Compare the pitch at 55, 210 and 375 ms, taking the median of
+  all five takes. This estimates the path of the hand. It cannot tell
+  which string the player used.

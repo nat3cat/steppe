@@ -12,7 +12,7 @@ import numpy as np
 import soundfile as sf
 
 sys.dont_write_bytecode = True
-from measure import (OPEN, RATE, VELOCITY, attack_pitch, audio, db, extract, level, losses,
+from measure import (OPEN, RATE, VELOCITY, attack_pitch, audio, db, extract, fall_pitch, level, losses,
                      measurements, phase_delay, pickups, plucking_point, spectrum, takes)
 from phrases import SCORES, gestures, join, phrase
 
@@ -129,8 +129,12 @@ def report_gestures(bank, render, folder):
         ms = RATE // 1000
         return [level(x[a * ms:b * ms].mean(axis=1)) for a, b in zip(spans, spans[1:])]
 
+    def falls(x):
+        return [fall_pitch(x, t) for t in (.055, .210, .375)]
+
     for name, read, label in (
         ("shifts", slide, "Slides, median peak in 700–2800 Hz, then left and right dBFS"),
+        ("falls", falls, "Release slides, median pitch at 55, 210 and 375 ms in Hz"),
         ("ghosts", levels, f"Dead strokes, median dBFS by ms {spans}"),
     ):
         print(f"\n{label}")
@@ -158,7 +162,7 @@ def passages(bank, render, folder):
 def listen(which, bank, render):
     if which in SCORES:
         x, y = phrase(which, bank, render)
-    elif which in ("shifts", "ghosts"):
+    elif which in ("shifts", "falls", "ghosts"):
         x, y = [join(group[:8]) for group in gestures(which, bank, render)]
     else:
         try:
@@ -207,7 +211,7 @@ def main():
                         help="use the initial sound instead of Two Cabinets")
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--listen", help="send a matched mono WAV to stdout for a layer and key "
-                        "(D:28) or " + ", ".join((*SCORES, "shifts", "ghosts")))
+                        "(D:28) or " + ", ".join((*SCORES, "shifts", "falls", "ghosts")))
     output.add_argument("--auditions", type=Path, help="save the instrument's stereo scores here")
     args = parser.parse_args()
     if args.listen and sys.stdout.isatty():

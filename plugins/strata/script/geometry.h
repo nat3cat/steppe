@@ -68,9 +68,15 @@ struct Mode {
         double f = order * hz;
         double k = f * 0.001;
         // Bending and winding losses, with a lossy patch near a neck mode.
-        double sink = 3.8 / (1.0 + squareOf((f - 111.0) / 21.0));
+        double sink = 2.35 / (1.0 + squareOf((f - 111.0) / 21.0));
         double winding = 1.66 / (1.0 + squareOf((k - 1.31) / 0.84));
         double fall = 2.17 + sink + winding + (4.5 + worn * 11.6) * k + 1.57 * k * k;
+        // A stopped string loses energy into the player's finger at each
+        // return. Shortening the active length brings the returns closer.
+        const double stopped = smoothStep((ratio - 1.21) / .68);
+        const double heavy = smoothStep((rigidity - .000052) / .00008);
+        fall += (2.41 + 2.98 * min(k, 3.)) * stopped + .83 * heavy * min(1., k * 3.);
+        fall -= 1.48 * (1. - stopped) / (1. + squareOf((f - 79.) / 20.));
         if (split != 1.0) fall *= 0.79;
         loss = fall * dt * 0.11512925;
         // A broad strip near the bridge damps modes in proportion to their

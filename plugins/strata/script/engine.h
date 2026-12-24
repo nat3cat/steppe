@@ -8,7 +8,7 @@ void prepare() {
     leftRig.setup(sampleRate());
     rightRig.setup(sampleRate());
     variationSource.seed(817);
-    setTail(ceilToInt(sampleRate() * 1.05));
+    setTail(ceilToInt(sampleRate() * 1.93));
 }
 
 void update() {
@@ -20,7 +20,11 @@ int courseFor(int key, int v) const {
     int best = 0;
     double cost = 10000.0;
     // Leave space for a descending slide below the first note.
-    int homeFret = fingering.index() == 1 && home.index() == 0 ? 5 : home.index();
+    int homeFret = home.index();
+    if (homeFret == 0) {
+        if (fingering.index() == 1) homeFret = 5;
+        if (fingering.index() == 3) homeFret = 12;
+    }
     for (int c = 0; c < 4; ++c) {
         int fret = key - openNote(c);
         // Only the outer strings extend beyond the instrument. A
@@ -56,11 +60,12 @@ void startVoice(int v, bool retrigger) {
     if (!retrigger && prior.live && prior.held && prior.age >= prior.pressureTime &&
         prior.hand.key != key) {
         double leap = abs(key - prior.pitch);
-        bool glide = fingering.index() == 1;
+        bool glide = fingering.index() == 1 || fingering.index() == 3;
         int stop = key - openNote(prior.hand.course);
         if ((glide || leap <= 4.0) && stop >= 0 && stop <= 21) {
-            double seconds = glide ? slideTime * 0.001 * clamp(0.58 + 0.07 * leap, 0.60, 1.70)
-                                   : 0.005 + leap * 0.001;
+            double seconds =
+                glide ? slideTime.routed(0) * 0.001 * clamp(0.58 + 0.07 * leap, 0.60, 1.70)
+                      : 0.005 + leap * 0.001;
             prior.join(key, speed, seconds, glide);
             return;
         }
@@ -68,10 +73,14 @@ void startVoice(int v, bool retrigger) {
     // A string can hold one stopped length. Give its old vibration a
     // few milliseconds to die under the finger, even on a voice steal.
     prior.release(0.010, true);
+    bool occupied = false;
     for (int i = 0; i < 4; ++i) {
         if (i == v) continue;
         Wire& w = strings[2 * i + side[i]];
-        if (w.live && w.hand.course == course) w.release(0.012, true);
+        if (!w.live) continue;
+        if (w.hand.course == course) w.release(0.012, true);
+        if (w.held && w.hand.course == course - 1) occupied = true;
+        if (w.adjacent.course == course) w.adjacent.stop();
     }
     side[v] = 1 - side[v];
     Stroke touch;
@@ -99,13 +108,17 @@ void startVoice(int v, bool retrigger) {
     touch.mute = mute.forVoice(v);
     touch.metal = frets;
     touch.wear = 1.0 - freshness;
-    strings[2 * v + side[v]].start(touch, period);
+    Wire& next = strings[2 * v + side[v]];
+    next.start(touch, period);
+    if (occupied) next.adjacent.course = -1;
     strokes = (strokes + 1) % 1048576;
 }
 
 void releaseVoice(int v) {
     Wire& w = strings[2 * v + side[v]];
-    if (w.held) w.release(release * 0.001, false);
+    if (!w.held) return;
+    w.release(release * 0.001, false);
+    if (fingering.index() == 3) w.fallAway(slideTime.routed(0) * 0.001);
 }
 
 void stopVoice(int v) { strings[2 * v + side[v]].release(0.008, true); }

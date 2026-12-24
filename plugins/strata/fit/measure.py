@@ -72,6 +72,16 @@ def spectrum(x, start, end):
     return z, RATE / size
 
 
+def fall_pitch(x, at):
+    """Follow the bottom octave through the release even if the second partial wins."""
+    z, step = spectrum(x, at - .040, at + .040)
+    a = np.linalg.norm(z, axis=1)
+    hz = np.arange(len(a)) * step
+    band = np.flatnonzero((hz >= 36) & (hz <= 128))
+    weight = a[band] + .52 * a[2 * band] + .23 * a[3 * band]
+    return step * band[np.argmax(weight)]
+
+
 def peaks(x):
     # The neck has less overload. Read both coils at its peaks to preserve
     # their relative phase, even if the bridge has a stronger peak nearby.

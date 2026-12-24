@@ -38,7 +38,7 @@ const Param& control(int id) const {
 
 bool enabled(int id) const {
     if (id == 6) return amp > 0.0;
-    if (id == 10) return fingering.index() == 1;
+    if (id == 10) return fingering.index() == 1 || fingering.index() == 3;
     return true;
 }
 
@@ -55,7 +55,9 @@ double slideX(int id) const {
 
 double slideWidth(int id) const { return id < 12 ? 86.0 : 198.0; }
 
-double choiceX(int id) const { return id == 15 ? 209.0 : 476.0; }
+double choiceX(int id) const { return id == 15 ? 209.0 : 480.0; }
+int positions(int id) const { return id == 15 ? 3 : 4; }
+double stepWidth(int id) const { return 243. / positions(id); }
 
 double pickEnd() const { return saddleX - handPoint(stroke.index(), 0.0) * scaleLength; }
 
@@ -89,23 +91,25 @@ void switches(Canvas& g, int id) const {
     g.fillStyle(0x091719);
     g.fillRoundRect(x - 3.0, 29.0, 249.0, 39.0, 7.0);
     g.align(TextAlign::Center, TextBaseline::Middle);
-    for (int i = 0; i < 3; ++i) {
+    const double step = stepWidth(id);
+    for (int i = 0; i < positions(id); ++i) {
         bool down = control(id).index() == i;
         bool hot = lit(id) && (i == selector || keyboard == id);
-        double a = x + i * 81.0;
+        double a = x + i * step;
         if (down)
             g.linearGradient(a, 31.0, a, 65.0, 0xffcf7a, 0xe69841);
         else
             g.linearGradient(a, 31.0, a, 65.0, hot ? 0x526967 : 0x395250, 0x233c3c);
-        g.fillRoundRect(a, 32.0, 79.8, 32.0, 4.0);
+        g.fillRoundRect(a, 32.0, step - 1.2, 32.0, 4.0);
         g.setStroke(down ? 0xffedaa : (hot ? 0x9db8a6 : 0x53706b), 1.15);
-        g.strokeLine(a + 4.0, 32.7, a + 75.0, 32.7);
+        g.strokeLine(a + 4.0, 32.7, a + step - 6.0, 32.7);
         g.boldFont(13.0);
         g.fillStyle(down ? 0x382113 : 0xf4efdd);
         if (id == 15)
             g.fillText(i == 0 ? "Finger" : (i == 1 ? "Thumb" : "Pick"), a + 40.0, 47.5);
         else
-            g.fillText(i == 0 ? "Line" : (i == 1 ? "Slide" : "Chords"), a + 40.0, 47.5);
+            g.fillText(i == 0 ? "Line" : (i == 1 ? "Slide" : (i == 2 ? "Chords" : "Fall")),
+                       a + step * .5, 47.5);
     }
 }
 
@@ -353,6 +357,8 @@ void legend(Canvas& g) const {
             "again.";
     if (fingering.index() == 2)
         cue = "Each string holds one pitch. Set Home Fret to move your chord up the neck.";
+    if (fingering.index() == 3)
+        cue = "Lift the last finger to fall back toward the nut. Slide Time sets the speed.";
     if (id == 0) cue = "Rest your palm at the bridge. Turn fully up for dead strokes.";
     if (id == 1)
         cue = "Bring the string closer to the frets for more clank, scrape and finger noise.";
@@ -366,11 +372,11 @@ void legend(Canvas& g) const {
         cue = enabled(6) ? "Drive the bridge cabinet and soften the peaks on the neck channel."
                          : "Turn Amp up to hear the drive circuit.";
     if (id == 7) cue = "Trim the whole bass. Fully left mutes the output.";
-    if (id == 8) cue = "Higher frets favour thicker strings. Zero starts near fret five in Slide.";
+    if (id == 8) cue = "At zero, Slide starts near fret five and Fall near fret twelve.";
     if (id == 9) cue = "Alternate fingers and vary the touch. Turn down for repeatable attacks.";
     if (id == 10)
         cue = enabled(10) ? "Set the travel time for a slide of six frets."
-                          : "Choose Slide to set the travel time between notes.";
+                          : "Choose Slide or Fall to set the travel time between notes.";
     if (id == 11) cue = "Set the pitch wheel range in either direction.";
     if (id == 12) cue = "Blend the direct pickups with the two amp channels.";
     if (id == 13)
@@ -385,8 +391,7 @@ void legend(Canvas& g) const {
         cue = "Pull with two fingers, let the string roll off your thumb or strike with a pick.";
     if (id == 16)
         cue =
-            "Line connects close notes. Slide glides over frets. Chords gives each string a "
-            "voice.";
+            "Line hammers on. Slide glides. Chords frees the strings. Fall slides down on release.";
     if (id == 17)
         cue =
             "Click to play. Hold Shift for a softer stroke. Drag between frets to connect "
@@ -512,7 +517,8 @@ void pointer(const Pointer& p) {
         audition(p, press || drag);
         return;
     }
-    if (id >= 15) selector = clamp(floorToInt((p.x() - choiceX(id)) / 81.0), 0, 2);
+    if (id >= 15)
+        selector = clamp(floorToInt((p.x() - choiceX(id)) / stepWidth(id)), 0, positions(id) - 1);
     if (p.action() == PointerAction::Wheel) nudge(id, p.wheel(), p.shift());
     if (!press && !drag) return;
     const Param& parameter = control(id);
