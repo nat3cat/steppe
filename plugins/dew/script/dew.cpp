@@ -3,6 +3,7 @@
 #include <supple/script.h>
 
 #include "../../common/script/chamber.h"
+#include "../../common/script/controller.h"
 #include "resonance.h"
 
 #include "paper.h"
@@ -146,6 +147,16 @@ struct Dew : Instrument {
             .set(a, "sharp")
             .set(b, "sharp")
             .set(sympathy, 62);
+        p.add("Tide • Resonance on the wheel")
+            .set(body, 16)
+            .set(sympathy, 5)
+            .set(position, 28)
+            .set(distance, 23)
+            .set(width, 114)
+            .set(duration, 142)
+            .route("modwheel>body", 80)
+            .route("modwheel>sympathy", 95)
+            .route("modwheel>output", -2.8);
         p.add("D minor • Under glass")
             .set(pedals, true)
             .set(b, "flat")
@@ -181,8 +192,12 @@ struct Dew : Instrument {
     double fade = 0.0, tailL = 0.0, tailR = 0.0;
     double gritFade = 0.0, scrapeC = 0.0, scrapeR2 = 0.0;
 
+    Controller wood, coupling, trim;
     void prepare() {
         const double sr = sampleRate();
+        wood.prepare(sr);
+        coupling.prepare(sr);
+        trim.prepare(sr);
         board.prepare(sr);
         room.prepare(sr, 1.14, 1.12);
         fastMute = exp(-1.0 / (0.006 * sr));
@@ -270,10 +285,11 @@ struct Dew : Instrument {
             levels[v] = static_cast<float>(str.target);
         }
         for (int i = 0; i < io.frames; ++i) {
-            board.play(io[0][i] + tailL, io[1][i] + tailR, body.at(i), sympathy.at(i), width.at(i));
+            board.play(io[0][i] + tailL, io[1][i] + tailR, wood.move(body.routed(i)),
+                       coupling.move(sympathy.routed(i)), width.at(i));
             tailL *= fade;
             tailR *= fade;
-            const double gain = dbToGain(output.at(i));
+            const double gain = dbToGain(trim.move(output.routed(i)));
             room.listen(board.left, board.right, distance.at(i), width.at(i));
             io[0][i] = room.left * gain;
             io[1][i] = room.right * gain;

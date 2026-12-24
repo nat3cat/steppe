@@ -33,6 +33,11 @@ Zero closes the whole set. Shift-click Zero to recall its initial levels.
 | Split | B through Last B Key, A above. Shift-click the keyboard to set the boundary and enter Split. |
 | Channels | B on MIDI channel 2, A on every other channel. The drawn keyboard plays channel 1. |
 
+Try **Bars on the wheel**. Hold a key and roll the mod wheel up. It
+pulls the second registration into the mix and opens the expression
+pedal with it. In Split or Channels the pedal still moves both manuals
+and Blend has no effect.
+
 **W** opens Wiring. Assign each bar a semitone offset, shared across
 the manuals. The bottom row gives the note that middle C will play.
 Try Fourth stack on a single-note line or restore Standard. The

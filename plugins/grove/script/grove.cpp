@@ -3,6 +3,7 @@
 #include <supple/script.h>
 
 #include "../../common/script/chamber.h"
+#include "../../common/script/controller.h"
 #include "../../common/script/hash.h"
 #include "../../common/script/keyboard.h"
 #include "../../common/script/note_name.h"
@@ -314,6 +315,16 @@ struct Grove : Instrument {
             .set(scatter, 163)
             .set(trem, 51)
             .set(rate, 1.85);
+        p.add("Shutters • Open on the wheel")
+            .set(gedackt, 36)
+            .set(principal, 84)
+            .set(octave, 60)
+            .set(nazard, 38)
+            .set(celeste, 47)
+            .set(swell, 13)
+            .set(rate, 4.35)
+            .route("modwheel>swell", 87)
+            .route("aftertouch>trem", 39);
         p.add("Doors • Practice room")
             .set(principal, 80)
             .set(gedackt, 30)
@@ -338,8 +349,15 @@ struct Grove : Instrument {
     int seed = 0;
     Random air;
 
+    Controller reservoir, breathing, shutterPedal, pulsation, tuning, trim;
     void prepare() {
         const double sr = sampleRate();
+        reservoir.prepare(sr);
+        breathing.prepare(sr);
+        shutterPedal.prepare(sr);
+        pulsation.prepare(sr);
+        tuning.prepare(sr);
+        trim.prepare(sr);
         wind.prepare(sr);
         room.prepare(sr);
         drop = exp(-1.0 / (.0016 * sr));
@@ -380,7 +398,10 @@ struct Grove : Instrument {
         }
         const double pace = 1.0 / speech;
         for (int i = 0; i < io.frames; ++i) {
-            wind.pump(demand, bloom.at(i), rate.at(i), trem.at(i));
+            const double windDepth = reservoir.move(bloom.routed(i));
+            const double breathNoise = breathing.move(chiff.routed(i));
+            const double fine = tuning.move(pitch.routed(i));
+            wind.pump(demand, windDepth, rate.at(i), pulsation.move(trem.routed(i)));
             double l = tailL, r = tailR;
             tailL *= drop;
             tailR *= drop;
@@ -398,14 +419,13 @@ struct Grove : Instrument {
                         playing[j] = -1;
                         continue;
                     }
-                    const double correction =
-                        pitch + fifths(note.key, root.index(), accord.index());
+                    const double correction = fine + fifths(note.key, root.index(), accord.index());
                     const double hz = mtof(voicePitch(v, i) + .01 * correction);
-                    const double bend = 92.0 * (head - 1.0) + 2.3 * wind.wander * bloom.at(i);
+                    const double bend = 92.0 * (head - 1.0) + 2.3 * wind.wander * windDepth;
                     note.tune(hz, bend, scatter, sr, stops);
                 }
                 note.tick = (note.tick + 1) & (kTick - 1);
-                note.speak(stops, chiff.at(i), pace, action.at(i), stretch, lower);
+                note.speak(stops, breathNoise, pace, action.at(i), stretch, lower);
                 l += note.left;
                 r += note.right;
                 demand += note.load;
@@ -416,12 +436,13 @@ struct Grove : Instrument {
             const double blower = action.at(i) * wind.breeze * (motor * .084 + noise * .006);
             l = l * pressure + blower;
             r = r * pressure + blower;
-            const double shutters = swell.at(i);
+            const double shutters = shutterPedal.move(swell.routed(i));
             louverL += louver * (l - louverL);
             louverR += louver * (r - louverR);
             room.listen(lerp(louverL, l, shutters * shutters),
                         lerp(louverR, r, shutters * shutters), distance.at(i), stretch);
-            const double amp = .131 * (.21 + .79 * shutters) * dbToGain(output.at(i));
+            const double amp =
+                .131 * (.21 + .79 * shutters) * dbToGain(trim.move(output.routed(i)));
             const double a = amp * room.left, b = amp * room.right;
             if (io.channels == 2) {
                 io[0][i] = a;

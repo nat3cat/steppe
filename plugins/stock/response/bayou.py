@@ -100,6 +100,25 @@ def check(t):
     t.near("Swell controls level and tone",
            low.level(.14, .37)-click.level(.14, .37), db(.4/.84), .1)
 
+    messages = [(0, 0x90, 69, 100), (300, 0xb0, 1, 127), (700, 0xb0, 1, 0), (1040, 0x80, 69, 0)]
+    for target, amount in [("blend", 100), ("swell", -84)]:
+        patch = {"params": {**direct, **bars("800000000", "b")},
+                 "routes": {"modwheel>" + target: {"amount": amount}}}
+        w = Sound(t.midi(messages, patch=patch, seconds=1.06, tail_s=.05))
+        t.over(target + " starts on A", w.tone(440, .13, .28), -34)
+        t.under(target + " fades A out", w.tone(440, .48, .67), -100)
+        t.near(target + " returns to A", w.tone(440, .84, 1.), w.tone(440, .13, .28), .02)
+        if target == "blend":
+            t.over("held note crosses to B", w.tone(220, .48, .67), -34)
+        else:
+            t.under("expression pedal closes both manuals", w.level(.48, .67), -100)
+            t.within("the pedal travels between positions", w.level(.301, .305) - w.level(.2, .3),
+                     -12., -.5)
+
+    stage = Sound(t.midi(messages, preset="Stage • Bars on the wheel", seconds=1.06, tail_s=.05))
+    t.over("wheel registration brings in the fifth",
+           stage.tone(659.26, .48, .67) - stage.tone(659.26, .13, .28), 22)
+
 
 def editor(t):
     def click(x, y, **mods):

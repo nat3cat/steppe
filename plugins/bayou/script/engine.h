@@ -51,8 +51,11 @@ const Param& pull(int bank, int index) const {
     if (index == 7) return wire8;
     return wire9;
 }
+Controller expressionPedal, crossfade;
 void prepare() {
     sr = sampleRate();
+    expressionPedal.prepare(sr);
+    crossfade.prepare(sr);
     gears.prepare(sr);
     coilL.bandpass(3110., 1.31);
     coilR.bandpass(3110., 1.31);
@@ -136,7 +139,7 @@ void process(Block& io) {
     }
     for (int i = 0; i < io.frames; ++i) {
         gears.turn(eccentric, pickup, leakage);
-        manuals.move(blendAB.at(i));
+        manuals.move(crossfade.move(blendAB.routed(i)));
         const double hit = impact.at(i) * 1.44;
         double l = crossL, r = crossR, sparkL = 0., sparkR = 0.;
         crossL *= drop;
@@ -166,7 +169,7 @@ void process(Block& io) {
         l += transient * coilL.process(sparkL);
         r += transient * coilR.process(sparkR);
         accent *= manuals.accentLoss;
-        const double pedal = swell.at(i);
+        const double pedal = expressionPedal.move(swell.routed(i));
         shape(tone.at(i), pedal);
         roundL += highPole * (l - roundL);
         roundR += highPole * (r - roundR);

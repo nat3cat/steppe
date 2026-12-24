@@ -4,6 +4,7 @@
 #include <supple/script.h>
 
 #include "../../common/script/blend.h"
+#include "../../common/script/controller.h"
 #include "../../common/script/divide.h"
 #include "../../common/script/entry.h"
 #include "../../common/script/gain_cache.h"

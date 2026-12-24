@@ -6,7 +6,7 @@ import cmath
 import math
 
 from harness import note
-from sound import Sound
+from sound import Sound, db, rms
 
 
 def pitch(sound, expected):
@@ -76,6 +76,29 @@ def check(t):
                  mixture=100, bombarde=100, choral=100, posaune=100, subbass=100)
     rich = t.dsp(signals=["notes"], notes=chord, seconds=1., patch={"params": tutti}, clean=True)
     t.within("forte chord headroom", rich.read("peak"), -17, -1)
+
+    def sweep(key, amount):
+        patch = {"params": dry, "routes": {"modwheel>" + key: {"amount": amount}}}
+        return Sound(t.midi([(0, 0x90, 69, 90), (350, 0xb0, 1, 127), (1200, 0x80, 69, 0)],
+                            patch=patch, seconds=1.23, tail_s=.1))
+
+    base = sweep("swell", 0)
+    closed = sweep("swell", -100)
+    t.over("the wheel closes the shutters", base.level(.68, 1.14) - closed.level(.68, 1.14), 13)
+    t.near("gain on a held key", sweep("output", -12).level(.68, 1.14) -
+           base.level(.68, 1.14), -12, .001)
+    sharp = sweep("pitch", 50)
+    t.over("half a semitone on the wheel", sharp.tone(452.89, .61, 1.14) -
+           sharp.tone(440, .61, 1.14), 40)
+    for key in ("bloom", "chiff", "trem"):
+        moving = sweep(key, 100)
+        t.ok(key + " waits for the wheel", base.channel(0, .35) == moving.channel(0, .35))
+        t.over(key + " reaches a speaking pipe",
+               db(rms([x-y for x, y in zip(base.channel(.42, 1.1), moving.channel(.42, 1.1))])), -95)
+
+    shutters = Sound(t.midi([(0, 0x90, 69, 90), (520, 0xb0, 1, 127), (1200, 0x80, 69, 0)],
+                            preset="Shutters • Open on the wheel", seconds=1.24, tail_s=.1))
+    t.over("opening the box in Shutters", shutters.level(.84, 1.17) - shutters.level(.21, .48), 5)
 
 
 def editor(t):

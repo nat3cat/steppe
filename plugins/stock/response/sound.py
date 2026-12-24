@@ -71,8 +71,10 @@ def read_float(path):
 
 class Sound:
     def __init__(self, result, signal=0):
-        self.rate, self.channels, self.audio = read_float(result["signals"][signal]["path"])
-        if self.rate != result["sample_rate"]:
+        # A MIDI render has one path. A dsp.test can save several signals.
+        source = result["signals"][signal] if "signals" in result else result
+        self.rate, self.channels, self.audio = read_float(source["path"])
+        if "signals" in result and self.rate != result["sample_rate"]:
             raise ValueError("Saved signal has the wrong sample rate")
 
     def channel(self, start=0.0, end=None, index=0):

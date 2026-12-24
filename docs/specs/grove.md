@@ -22,6 +22,10 @@ reference registrations of each row. Alt-click either to clear the row.
 | Channel 2 | MIDI channel 2 to the pedal, the other channels to the manual |
 | Pedal | The lower row |
 
+In **Shutters** raise the mod wheel to open the swell box. The high
+pipes come forward as the shutters open. Channel pressure brings in the tremulant.
+Routes to Fine, Wind, Chiff and Output also reach sounding pipes.
+
 Alt-click the keyboard to enter Split and place the boundary, or drag
 with Alt to move it. A held note stays on its original chest. The drawn
 keyboard plays on channel 1. The dimmed row is still editable.

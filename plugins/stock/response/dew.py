@@ -54,6 +54,32 @@ def check(t):
         gesture = t.dsp(signals=["notes"], notes=gliss, seconds=1., clean=True)
         t.within("glissando peak", gesture.read("peak"), -16, -1)
 
+    def sweep(name, amount):
+        patch = {"params": dry, "routes": {"modwheel>" + name: {"amount": amount}}}
+        return Sound(t.midi([(0, 0x90, 48, 110), (210, 0xb0, 1, 127), (910, 0x80, 48, 0)],
+                            patch=patch, seconds=.93, tail_s=.1))
+
+    still = sweep("body", 0)
+    for name in ("sympathy", "body"):
+        moved = sweep(name, 100)
+        t.ok(name + " starts still", moved.channel(0, .21) == still.channel(0, .21))
+        t.over(name + " changes the ringing note",
+               db(rms([x-y for x, y in zip(still.channel(.27, .81), moved.channel(.27, .81))])), -86)
+    quiet = sweep("output", -18)
+    t.near("the wheel takes 18 dB off the tail",
+           quiet.level(.47, .81) - still.level(.47, .81), -18, .001)
+    t.within("no step in level when the controller moves",
+             quiet.level(.211, .217) - still.level(.211, .217), -14, -1)
+
+    def tide(value):
+        return Sound(t.midi([(0, 0x90, 48, 110), (160, 0x80, 48, 0), (230, 0xb0, 1, value)],
+                            preset="Tide • Resonance on the wheel", seconds=.75, tail_s=.1))
+
+    a, b = tide(0), tide(127)
+    t.ok("same pluck in Tide", a.channel(0, .23) == b.channel(0, .23))
+    t.over("Tide keeps listening after key-up",
+           db(rms([x-y for x, y in zip(a.channel(.27, .61), b.channel(.27, .61))])), -82)
+
 
 def editor(t):
     def key(name, **mods):

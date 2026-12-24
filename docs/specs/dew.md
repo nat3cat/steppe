@@ -22,6 +22,10 @@ excites more short waves. Harmonics touches the string in the middle to
 silence its odd modes. The same key then sounds an octave up with the small
 stretch of a stiff string. Pressure damps an individual note.
 
+In **Tide**, lift the mod wheel after a pluck. It brings up Wood and
+Sympathy while taking a little off Output. All three routes keep working
+after the finger has left the string.
+
 Let ring leaves the first part of the release almost untouched and brings
 the rest down by about 6.6 dB times the square of the seconds since key-up.
 Hold a key or use sustain for the full bass decay. Finger and Palm add
