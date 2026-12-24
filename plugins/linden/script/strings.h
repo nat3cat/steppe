@@ -103,11 +103,14 @@ struct Drive {
     double bendAngle = 0.0;
     double rate = 0.0;
     double conversion = 0.;
+    int pickup = -1;
 };
 
 struct Strings {
     Hammer hammer;
     Hammer crown;
+    Bead bead;
+    bool rolling = false;
     double edge = 0.0;
     double shock = 0., transfer = 0.;
     Array<Mode, kModes> modes;
@@ -128,6 +131,7 @@ struct Strings {
         Drive& d = drives[count];
         d.bendAngle = hz * step;
         d.rate = damping * loss;
+        d.pickup = -1;
         d.conversion = 0.;
         m.axial = 0.;
         const double r = exp(-d.rate);
@@ -183,7 +187,10 @@ struct Strings {
     // combinations radiate through a slightly different part of the board.
     void strike(const Course& a, int key, int model, double sr, double root, double v,
                 double softness, double voicing, double age, double decay, double variation,
-                double compression, int flight) {
+                double compression, int flight, const Preparation& prep) {
+        rolling = prep.kind == 4;
+        if (rolling) bead.set(sr, root, v, prep.depth);
+        const double pad = prep.felt();
         count = 0;
         step = twoPi / sr;
         fundamental = root;
@@ -193,7 +200,8 @@ struct Strings {
         pitch = -1000.0;
         const double power = pow(max(v, 0.075), compression);
         const double impact = power * exp2(0.82 * voicing - 0.61 * softness);
-        const double tau = a.contact * (1 + variation * age * 0.019) / max(0.16, impact);
+        const double tau =
+            (a.contact * (1 + variation * age * 0.019) / max(0.16, impact)) * (1. + .64 * pad);
         const double loading = a.mobility * power;
         const double point = strikePoint(key, model) + 0.0012 * variation * age +
                              (model == 0 ? 0.003 : 0.0006) * softness;
@@ -207,6 +215,7 @@ struct Strings {
         // A few compacted fibres meet even a slow, shallow indentation.
         // They carry a larger part of the blow on the shorter hammers.
         edge += (model == 0 ? .013 : .01) * stiff * (1. - v) * (1. - .73 * softness);
+        edge *= 1. - .87 * pad;
         const double winding = 1. - span(key, 35, 54);
         const double corner = span(key, 77, 102);
         transfer = (.12 + .88 * v) * (1 - .66 * softness) * (.13 + .91 * winding + .69 * corner) *
@@ -237,9 +246,11 @@ struct Strings {
         for (int j = 0; j < a.count; ++j) {
             const Wire& w = a.wire[j];
             const double n = j + 1.0;
-            const double f = root * w.ratio;
+            Bolt bolt;
+            if (prep.kind == 3) bolt.fasten(prep.steps, n, prep.mass, prep.point, point);
+            const double f = root * w.ratio * bolt.ratio;
             if (f >= sr * 0.439) break;
-            const double contact = sin(pi * n * point);
+            const double contact = prep.kind == 3 ? bolt.atHammer : sin(pi * n * point);
             const double band = 1 - span(f, sr * 0.372, sr * 0.439);
             const double leverage = contact * contact;
             const double imprint = sqrt(leverage + 0.0067) * (contact < 0 ? -1 : 1);
@@ -286,7 +297,8 @@ struct Strings {
             const double node = model == 0 && j == 1 ? .245 * woundEnd : 0.;
             const double colour = exp2(lift * voice * focus + correction + pass * bridge +
                                        shoulder - node + brilliance * span(n, 1, 2));
-            const double push = band * w.radiationGain * imprint * tilt * colour;
+            const double push = band * w.radiationGain * imprint * tilt * colour *
+                                (1. - .68 * pad * span(f, 173., 2700.));
             // Estimate stroke energy without running the impact in advance.
             // This is only for level matching. The force itself drives every mode.
             const double angle = twoPi * f * tau;
@@ -300,7 +312,8 @@ struct Strings {
             const double highLoss = (0.00000043 + 0.00000129 * span(key, 37, 76)) * f * f;
             const double crownLoss = tip * (model == 1 ? 20 : 10.7);
             const double sustain = model == 0 && j == 1 ? 1 - 0.19 * weight : 1.0;
-            const double radiationLoss = 4.1 * weight * span(n, 2, 4);
+            const double radiationLoss =
+                4.1 * weight * span(n, 2, 4) + prep.loss(n, f) + 43. * bolt.participation;
             const double bright = (a.startLoss + highLoss + 0.075 * j) * w.loss * sustain +
                                   2.1 * crownLoss * tip + radiationLoss;
             const double slow = (a.endLoss + 0.36 * highLoss + 0.045 * j) * w.loss * sustain +
@@ -309,7 +322,10 @@ struct Strings {
             const double primary = f * (1 - distance * multiple * 0.08);
             attach(primary, bright, push, w.phase, w.spread, w.phaseWidth);
             if (length.pressure > 0. && j > 1)
-                drives[first].conversion = .59 * length.coupling(w.ratio);
+                drives[first].conversion = .59 * length.coupling(w.ratio * bolt.ratio);
+            if (rolling && j < bead.points.size())
+                drives[first].pickup =
+                    bead.follow(first, w.ratio, w.phase, sin(pi * prep.point * n));
             if (j < 16) {
                 // A single wound string can also turn energy into the second
                 // plane of motion. It does not acquire a second tuning pin.
@@ -472,6 +488,30 @@ struct Strings {
 
     bool contacting() const { return hammer.at < hammer.limit || crown.at < crown.limit; }
 
+    bool quiet() const { return count == 0 && (!rolling || bead.remaining == 0); }
+
+    double collisions() {
+        double height = 0., velocity = 0.;
+        for (int j = 0; j < bead.count; ++j) {
+            const Contact& p = bead.points[j];
+            if (p.mode < 0) continue;
+            const Mode& m = modes[p.mode];
+            height += p.arm * (p.x * m.y - p.y * m.x);
+            velocity += p.x * m.x + p.y * m.y;
+        }
+        const double ring = bead.advance(height, velocity);
+        if (bead.recoil > 0.) {
+            for (int j = 0; j < bead.count; ++j) {
+                const Contact& p = bead.points[j];
+                if (p.mode < 0) continue;
+                Mode& m = modes[p.mode];
+                m.x -= bead.recoil * p.x;
+                m.y -= bead.recoil * p.y;
+            }
+        }
+        return ring;
+    }
+
     void advance(double contact) {
         shock = 0.;
         if (contacting()) {
@@ -488,8 +528,9 @@ struct Strings {
                 }
             }
         }
-        double centre = 0.0;
-        double sides = 0.0;
+        const double rattle = rolling ? collisions() : 0.;
+        double centre = rattle;
+        double sides = .27 * rattle;
         int n = 0;
         for (Mode& m : modes) {
             if (n == count) break;
@@ -515,6 +556,16 @@ struct Strings {
             const double power = (m.x * m.x + m.y * m.y) * gain * gain;
             if (power < 0.00000000000019) {
                 --count;
+                // Keep the bead on the moving wire as quiet modes retire.
+                if (rolling) {
+                    const int old = drives[j].pickup;
+                    if (old >= 0) {
+                        bead.mobility -= bead.points[old].weight;
+                        bead.points[old].mode = -1;
+                    }
+                    const int moved = drives[count].pickup;
+                    if (moved >= 0 && j != count) bead.points[moved].mode = j;
+                }
                 modes[j] = modes[count];
                 drives[j] = drives[count];
             } else {

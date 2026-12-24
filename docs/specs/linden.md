@@ -130,6 +130,62 @@ The block and reset tests check repeatability. The
 [response test](../../plugins/stock/response/linden.py) checks the acoustic
 behaviour, including a silent key that rings in response to a later note.
 
+## Workshop
+
+Click **Workshop** or focus the drawing and press **W**. A preparation
+changes the next blow on every key inside the highlighted range. An
+already ringing string keeps the preparation it had when struck. **Mics**
+and **Escape** return to the microphone view without removing anything.
+Choose **Open** to play the bare wires again.
+
+| Key | Preparation | Try this |
+| --- | --- | --- |
+| 1 | Open | Compare with the untreated piano. The other controls keep their settings. |
+| 2 | Felt | Put a strip close to the tuning pins for a short, round bass. Move it towards the middle for a hollow knock. |
+| 3 | Harmonic | Touch the midpoint to leave the even partials ringing. Touch a third of the way along the wire to hear multiples of three. |
+| 4 | Bolt | Clamp the centre, then move the bolt a little off centre. Listen for the change in pitch of the second partial. |
+| 5 | Bead | Listen to how far the wire throws the bead as you play harder. A heavier bead sits lower and takes more energy from the string. |
+
+Drag horizontally on the wire to place an object and vertically to
+set Amount. Hold Alt to move only along the wire or Ctrl to change
+only the amount. The position catches at the marked fractions. Shift
+releases the catch. Click a fraction to land exactly on it. The arrows
+move the object and adjust its weight or pressure.
+Use the small keyboard to drag either limit, or Shift-drag a range on
+the playing keyboard in either direction. Double click the small keyboard
+for the whole instrument. A green strip above the keys marks the range
+even when the microphones are in view.
+
+Once the drawing has focus, Tab and Shift-Tab step through the controls
+of the current view. The arrows adjust the selected value. Hold Shift
+for small changes. Home restores the selected control. Touch, Voicing,
+Character, Decay, Position and Amount accept per-note modulation at the
+blow. Try **Mute on the wheel** to vary the pressure between notes.
+
+### How the objects load the string
+
+The [model](../../plugins/linden/script/preparation.h) adds loss under
+the felt in proportion to the mean squared displacement across its width.
+A finger touches just one point. A bending mode with a node there sees
+no additional loss.
+
+A bolt changes the mass and the shape of each mode. For a string of unit
+length, a bolt at `a` with mass `m` relative to the wire gives a phase `q`
+satisfying `sin(q) = m q sin(a q) sin((1 − a) q)`. The two string segments
+meet with equal displacement. Their tensions supply the acceleration of
+the bolt. The solver brackets each root between successive unloaded
+modes, retaining exact nodes. It projects the hammer and the force at
+the bridge onto the resulting shape, including the bolt in the kinetic
+energy. The frequency ratio scales the corresponding stiff-wire partial.
+This approximates the bending correction using the unloaded wire.
+
+The bead falls under gravity. At impact the first twelve bending modes
+present an inverse mass proportional to the sum of their squared shapes
+at the contact. The wire and bead exchange opposite impulses. The same
+collision excites three short resonances in the metal. The drawing follows
+the highest bouncing bead. No recorded taps, repeating clock or extra
+sample rate are involved.
+
 ## Measurements
 
 The [fit tools](../../plugins/linden/fit/README.md) measure the same physical
@@ -139,8 +195,9 @@ The pitch search fits the spacing and stretch of several partials together,
 so it can hear a bass note whose first partial hardly radiates.
 
 These are median absolute differences across individual strikes with each
-frame at its defaults. The centroids use 0–27 ms for the attack and 24–170 ms
-for the tone. The level at 660–1020 ms is relative to the early tone of that
+frame at its defaults and the wires open. The centroids use 0–27 ms for
+the attack and 24–170 ms for the tone.
+The level at 660–1020 ms is relative to the early tone of that
 same strike. A difference in recording gain therefore cancels out.
 
 | Frame | Strikes | Pitch, cents | Stiffness B | Attack centroid | Tone centroid | Level at 840 ms |

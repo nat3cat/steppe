@@ -7,6 +7,7 @@
 
 #include "scale.h"
 
+#include "preparation.h"
 #include "strings.h"
 
 #include "body.h"
@@ -60,7 +61,7 @@ struct Linden : Instrument {
                                   .vendor = "Supple Audio",
                                   .version = "1.0.0",
                                   .description =
-                                      "Acoustic piano with a grand and two upright actions, three "
+                                      "Acoustic and prepared piano. A grand, two uprights, three "
                                       "pedals and a movable microphone pair.",
                                   .features = {"com.suppleaudio:piano", "synthesizer", "stereo"},
                                   .voices = 64,
@@ -71,15 +72,18 @@ struct Linden : Instrument {
                       .in("Instrument")
                       .help("Choose the frame, action and strings for the next notes.");
     Param voicing = percent("Voicing", 0, -100, 100)
+                        .polyModulated()
                         .in("Instrument")
                         .help("Soften the felt to the left or harden the attack to the right.");
     Param touch = percent("Touch", 0, -100, 100)
+                      .polyModulated()
                       .in("Instrument")
                       .help(
                           "A light action reaches forte sooner. A heavy action gives more room for "
                           "quiet playing.");
     Param character =
         percent("Character", 50)
+            .polyModulated()
             .in("Instrument")
             .help("Open up the unisons and let the tuning and hammer blows vary more.");
     Param tuning = frequency("A4", 415, 466, 440)
@@ -91,6 +95,7 @@ struct Linden : Instrument {
             .help("Tune bass notes lower and treble notes higher to match their stiff strings.");
     Param decay =
         percent("Decay", 100, 35, 200)
+            .polyModulated()
             .in("Strings")
             .help("Scale the ringing time of new notes before a damper touches the strings.");
     Param release = milliseconds("Release", 90, 1350, 350)
@@ -137,6 +142,33 @@ struct Linden : Instrument {
                         .help(
                             "CC64 or this pedal lifts all dampers. Half pedal or "
                             "catch a fading chord.");
+    Param preparation = choice("Preparation", {"Open", "Felt", "Harmonic", "Bolt", "Bead"}, 0)
+                            .keys({"open", "felt", "harmonic", "bolt", "bead"})
+                            .in("Workshop")
+                            .help(
+                                "Rest felt on the wires, touch a harmonic, clamp a bolt or let a "
+                                "bead bounce. Applies at the next blow.");
+    Param prepPoint =
+        percent("Position", 50, 3, 97)
+            .polyModulated()
+            .activeUnless(preparation, {"open"})
+            .in("Workshop")
+            .help("Place the object along the wire, from the tuning pin towards the bridge.");
+    Param prepDepth =
+        percent("Amount", 65)
+            .polyModulated()
+            .activeUnless(preparation, {"open"})
+            .in("Workshop")
+            .help(
+                "Set contact pressure or the mass of the object. At zero the strings play freely.");
+    Param lowKey = integer("Low key", 21, 108, 21)
+                       .in("Workshop")
+                       .activeUnless(preparation, {"open"})
+                       .help("First prepared MIDI key. The two limits may cross.");
+    Param highKey = integer("High key", 21, 108, 108)
+                        .in("Workshop")
+                        .activeUnless(preparation, {"open"})
+                        .help("Last prepared MIDI key, inclusive.");
     Param peakLeft = decibels("Left peak", -96, 12, -96)
                          .meter()
                          .in("Output")
@@ -222,6 +254,9 @@ struct Linden : Instrument {
             .set(voicing, 7);
         p.add("Felt rail")
             .set(piano, "studio")
+            .set(preparation, "felt")
+            .set(prepPoint, 11.)
+            .set(prepDepth, 26.)
             .set(voicing, -56)
             .set(soft, 71)
             .set(level, 4)
@@ -239,6 +274,71 @@ struct Linden : Instrument {
             .set(distance, 61)
             .set(width, 134)
             .set(release, 560);
+        p.add("Under wool")
+            .set(piano, "studio")
+            .set(preparation, "felt")
+            .set(prepPoint, 9.)
+            .set(prepDepth, 74.)
+            .set(soft, 31)
+            .set(character, 39)
+            .set(level, 4)
+            .set(width, 87)
+            .set(mechanics, 53)
+            .set(room, 9)
+            .set(sympathy, 16);
+        p.add("Mute on the wheel")
+            .set(preparation, "felt")
+            .set(prepPoint, 16.)
+            .set(prepDepth, 0.)
+            .set(room, 6)
+            .set(sympathy, 16)
+            .route("modwheel>prep_depth", 100);
+        p.add("Glass harmonics")
+            .set(preparation, "harmonic")
+            .set(prepPoint, 50.)
+            .set(prepDepth, 95.)
+            .set(voicing, 16)
+            .set(mechanics, 32)
+            .set(decay, 118)
+            .set(room, 38)
+            .set(distance, 38)
+            .set(sympathy, 70)
+            .set(level, 2);
+        p.add("Thirds of a string")
+            .set(piano, "old")
+            .set(preparation, "harmonic")
+            .set(prepPoint, 100. / 3.)
+            .set(prepDepth, 93.)
+            .set(highKey, 69)
+            .set(body, 28)
+            .set(voicing, 36)
+            .set(touch, -23)
+            .set(character, 40)
+            .set(room, 24);
+        p.add("Bell metal")
+            .set(preparation, "bolt")
+            .set(prepPoint, 32.)
+            .set(prepDepth, 82.)
+            .set(lowKey, 48)
+            .set(character, 29)
+            .set(voicing, 31)
+            .set(decay, 135)
+            .set(room, 29)
+            .set(body, 31)
+            .set(release, 620)
+            .set(level, 1);
+        p.add("Loose change")
+            .set(piano, "old")
+            .set(preparation, "bead")
+            .set(prepPoint, 18.)
+            .set(prepDepth, 64.)
+            .set(lowKey, 33)
+            .set(highKey, 85)
+            .set(room, 7)
+            .set(distance, 12)
+            .set(voicing, -17)
+            .set(release, 238)
+            .set(body, 37);
     }
 
     Scales scales;
@@ -270,6 +370,7 @@ struct Linden : Instrument {
     double pr = 0.0;
     SharedArray<float, 88> energy;
     SharedArray<float, 88> down;
+    SharedArray<float, 1> liftHeight;
 
     void prepare() {
         sr = sampleRate();
@@ -347,9 +448,9 @@ struct Linden : Instrument {
         Key& k = keys[v];
         const int model = piano.index();
         const Course& a = courses[model * 88 + key - 21];
-        const double force = pow(max(0.0001, voiceVelocity(v)), exp2(touch * 0.85));
+        const double force = pow(max(0.0001, voiceVelocity(v)), exp2(touch.forVoice(v) * 0.85));
         const double variation = hand.bipolar();
-        const double age = 2 * character;
+        const double age = 2 * character.forVoice(v);
         const double reach = shiftLift * (model == 0 ? 0.23 : 0.38);
         const double speed = force * (1 - reach);
         const double root =
@@ -442,14 +543,18 @@ struct Linden : Instrument {
                             winding * (model == 0 ? .084 : (model == 1 ? .23 : .007));
         k.rail =
             (edge * speed * speed + (model == 2 ? .065 : .14) * shortKey) * (1 - .54 * shiftLift);
+        Preparation prep;
+        const int left = roundToInt(lowKey.value()), right = roundToInt(highKey.value());
+        if (preparation.index() && key >= min(left, right) && key <= max(left, right))
+            prep.place(preparation.index(), key, prepPoint.forVoice(v), prepDepth.forVoice(v));
         const double power =
             model == 0 ? scales.concert.compression
                        : (model == 1 ? scales.parlour.compression : scales.console.compression);
         // Delay the first vibration at the bridge. The sound of the action
         // reaches the case immediately, ahead of the bass note.
         const int travel = roundToInt(sr * (model == 1 ? 0.28 : 0.22) / root);
-        k.strings.strike(a, key, model, sr, root, speed, shiftLift, voicing, age, decay, variation,
-                         power, flight + travel);
+        k.strings.strike(a, key, model, sr, root, speed, shiftLift, voicing.forVoice(v), age,
+                         decay.forVoice(v), variation, power, flight + travel, prep);
         moved = true;
     }
 
@@ -499,6 +604,7 @@ struct Linden : Instrument {
     }
 
     void display() {
+        double bounce = 0.;
         for (int i = 0; i < 88; ++i) {
             down[i] = 0.0f;
             energy[i] = 0.0f;
@@ -508,7 +614,10 @@ struct Linden : Instrument {
             const int j = k.note - 21;
             if (!k.free) down[j] = static_cast<float>(k.velocity);
             energy[j] = static_cast<float>(max(energy[j], k.light));
+            if (k.strings.rolling && !k.resting)
+                bounce = max(bounce, k.strings.bead.height * k.damperGain);
         }
+        liftHeight[0] = static_cast<float>(bounce);
         peakLeft.set(clamp(gainToDb(pl), -96.0, 12.0));
         peakRight.set(clamp(gainToDb(pr), -96.0, 12.0));
     }
@@ -602,7 +711,7 @@ struct Linden : Instrument {
                 if ((k.age & 511) == 0 && !k.strings.contacting()) {
                     const double energyLeft = k.strings.prune(gain);
                     k.light = min(1.0, sqrt(sqrt(energyLeft)) * 3.25);
-                    k.resting = k.strings.count == 0 && k.action.left == 0 && k.shank.left == 0 &&
+                    k.resting = k.strings.quiet() && k.action.left == 0 && k.shank.left == 0 &&
                                 k.heel.left == 0;
                 }
             }

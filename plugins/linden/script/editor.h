@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 
 PianoKeys keyboard;
+PianoKeys mini;
 int hover = -1;
 int grabbed = -1;
 int playing = -1;
@@ -12,6 +13,11 @@ double keySpeed = 0.0;
 
 void editor(Editor& e) {
     e.size(988, 636);
+    e.keyInput();
+    mini.lay(21, 88, 242, 746, .60);
+    mini.top = 365.;
+    mini.bottom = 396.;
+    mini.blackLength = 18.;
     keyboard.lay(21, 88, 25, 963, 0.61);
     keyboard.top = 523;
     keyboard.bottom = 624;
@@ -36,6 +42,11 @@ const Param& parameter(int id) const {
     if (id == 14) return soft;
     if (id == 15) return sostenuto;
     if (id == 16) return sustain;
+    if (id == 32) return preparation;
+    if (id == 33) return prepPoint;
+    if (id == 34) return prepDepth;
+    if (id == 35) return lowKey;
+    if (id == 36) return highKey;
     return piano;
 }
 
@@ -46,6 +57,8 @@ double pedalX(int i) const { return 292.0 + i * 144; }
 double micX(int direction) const { return 494.0 + direction * (25 + 182 * width.normalized()); }
 double micY() const { return 344.0 - 197 * distance.normalized(); }
 
+#include "workshop_input.h"
+
 int hit(const Pointer& p) const {
     for (int i = 0; i < 3; ++i) {
         if (p.over(badgeX(i), 13, 180, 53)) return 20 + i;
@@ -55,7 +68,10 @@ int hit(const Pointer& p) const {
         if (p.over(dialX(i) - 45, dialY(i) - 39, 90, 104)) return i;
     if (p.over(16, 438, 90, 70)) return 12;
     if (p.over(114, 438, 92, 70)) return 13;
-    if (p.over(224, 99, 540, 314)) return 30;
+    if (p.over(783, 437, 194, 39)) return p.x() < 855 ? 38 : 39;
+    if (p.over(218, 94, 552, 322)) return workbench() ? workshopHit(p) : 30;
+    if (workbench() && preparation.index() && p.shift() && keyboard.at(p.x(), p.y()) >= 0)
+        return 37;
     if (keyboard.at(p.x(), p.y()) >= 0) return 31;
     return -1;
 }
@@ -74,7 +90,16 @@ void pointer(const Pointer& p) {
         overKey = -1;
         return;
     }
-    if (event == PointerAction::Blur || event == PointerAction::Key) return;
+    if (event == PointerAction::Key) {
+        workshopKeys(p);
+        return;
+    }
+    if (event == PointerAction::Blur) {
+        play(-1, 0.);
+        hover = grabbed = tab = overKey = -1;
+        return;
+    }
+    if (event == PointerAction::Press || event == PointerAction::Wheel) tab = -1;
     hover = hit(p);
     overKey = keyboard.at(p.x(), p.y());
     if (overKey >= 0) keySpeed = keyboard.velocity(overKey, p.y());
@@ -88,7 +113,15 @@ void pointer(const Pointer& p) {
         return;
     }
     if (event == PointerAction::Wheel && hover >= 0) {
-        if (hover == 31) return;
+        if (hover == 31 || hover == 37 || hover == 38 || hover == 39) return;
+        if (hover >= 40) {
+            preparation.edit(preparation.index() + (p.wheel() < 0. ? 1 : -1));
+            return;
+        }
+        if (hover >= 33) {
+            adjust(hover, p.wheel(), p.shift());
+            return;
+        }
         if (hover >= 20 && hover < 23) {
             piano.edit(piano.index() + (p.wheel() < 0.0 ? 1 : -1));
             return;
@@ -109,7 +142,9 @@ void pointer(const Pointer& p) {
         grabbed = hover;
         travel = 0;
         if (grabbed < 0) return;
-        if (grabbed == 31) {
+        if (grabbed >= 33) {
+            benchPress(p);
+        } else if (grabbed == 31) {
             play(overKey, keySpeed);
         } else if (grabbed == 30) {
             side = p.x() > 494 ? 1 : -1;
@@ -135,7 +170,9 @@ void pointer(const Pointer& p) {
     if (event != PointerAction::Drag || grabbed < 0) return;
     const double scale = p.shift() ? 0.14 : 1.0;
     travel += abs(p.dx()) + abs(p.dy());
-    if (grabbed == 31) {
+    if (grabbed >= 33) {
+        benchDrag(p);
+    } else if (grabbed == 31) {
         play(overKey, keySpeed);
     } else if (grabbed == 30) {
         distance.editNormalized(distance.normalized() - scale * p.dy() / 197);
@@ -147,7 +184,7 @@ void pointer(const Pointer& p) {
     }
 }
 
-bool active(int id) const { return grabbed == id || (grabbed < 0 && hover == id); }
+bool active(int id) const { return grabbed == id || (grabbed < 0 && (hover == id || tab == id)); }
 
 void line(Canvas& g, int colour, double weight, double x, double y, double u, double v) {
     g.setStroke(colour, weight);
@@ -229,7 +266,7 @@ void silhouette(Canvas& g, int which, double x, double y, int colour) {
 
 void badge(Canvas& g, int which) {
     const bool chosen = piano.index() == which;
-    const bool hot = active(20 + which);
+    const bool hot = active(20 + which) || (chosen && active(17));
     const double x = badgeX(which);
     g.fillStyle(0x071211);
     g.fillRoundRect(x, 15, 180, 52, 6);
@@ -239,7 +276,7 @@ void badge(Canvas& g, int which) {
     g.setStroke(chosen ? 0xFFE2A8 : 0x50625D, 0.8);
     g.strokeRoundRect(x + 2, 16.5, 176, 46.5, 4.4);
     if (chosen) {
-        g.setStroke(0xAD8149, 0.75);
+        g.setStroke(hot ? 0xFFFBDC : 0xAD8149, hot ? 1.7 : .75);
         g.strokeRoundRect(x + 5, 19, 170, 42, 3.2);
     }
     const int ink = chosen ? 0x302415 : (hot ? 0xFFF2CE : 0xD1D6C8);
@@ -409,9 +446,12 @@ void pedal(Canvas& g, int i) {
                 : 0x9AAF9F);
 }
 
+#include "workshop.h"
+
 void detail(Canvas& g) {
+    viewTabs(g);
     g.align(TextAlign::Center, TextBaseline::Middle);
-    const int focus = grabbed >= 0 ? grabbed : hover;
+    const int focus = grabbed >= 0 ? grabbed : (tab >= 0 ? tab : hover);
     const Array<const char*, 17> hints = {"Soft to hard felt",
                                           "Light to heavy keys",
                                           "Unison spread and drift",
@@ -429,28 +469,27 @@ void detail(Canvas& g) {
                                           "Click or drag for depth",
                                           "Hold these notes only",
                                           "Click or drag for depth"};
+    g.font(11.6);
+    const int ink = 0xC3D4C8;
     if (focus >= 0 && focus < 17) {
-        g.serifItalicFont(17);
-        textAt(g, parameter(focus).name(), 882, 459, 0xE8C894);
-        g.font(11.6);
-        textAt(g, hints[focus], 882, 483, 0xB9CBC2);
+        textAt(g, hints[focus], 880., 492., ink);
     } else if (overKey >= 0) {
-        const Array<const char*, 12> notes = {"C",  "C#", "D",  "D#", "E",  "F",
-                                              "F#", "G",  "G#", "A",  "A#", "B"};
-        const int note = overKey + 21;
-        g.serifFont(19);
-        g.align(TextAlign::Right, TextBaseline::Middle);
-        textAt(g, notes[note % 12], 882, 458, 0xF2CB8C);
-        g.align(TextAlign::Left, TextBaseline::Middle);
-        textAt(g, format("%.0f", 1.0 * (note / 12 - 1)), 882, 458, 0xF2CB8C);
-        g.align(TextAlign::Center, TextBaseline::Middle);
-        g.monoFont(12);
-        textAt(g, format("Velocity %.0f", 127.0 * keySpeed), 882, 483, 0xC0D4C7);
+        g.monoFont(12.);
+        keyLabel(g, overKey + 21, 828., 492., 0xF2CB8C);
+        textAt(g, format("Velocity %.0f", 127. * keySpeed), 851., 492., ink);
+    } else if (workbench()) {
+        const char* advice = "1–5 choose a preparation";
+        if (focus == 35 || focus == 36)
+            advice = "Double click for all keys";
+        else if (focus == 33)
+            advice = "Hold Shift to avoid snapping";
+        else if (focus == 34)
+            advice = "Set the pressure or mass";
+        else if (preparation.index() > 0)
+            advice = "Arrows move and apply weight";
+        textAt(g, advice, 880., 492., ink);
     } else {
-        g.serifItalicFont(17.5);
-        textAt(g, "Microphone pair", 882, 459, 0xE8C894);
-        g.font(11.6);
-        textAt(g, "Drag either mic to place it", 882, 483, 0xB9CBC2);
+        textAt(g, "Drag either mic to place it", 880., 492., ink);
     }
 }
 
@@ -471,6 +510,13 @@ void keybed(Canvas& g) {
     g.fillRect(0, 514, 988, 122);
     g.linearGradient(0, 513, 0, 523, 0x401710, 0xAA4633);
     g.fillRect(24, 513, 940, 10);
+    if (preparation.index() > 0) {
+        const int low = roundToInt(lowKey.value()), high = roundToInt(highKey.value());
+        const double left = keyboard.left[min(low, high) - 21],
+                     right = keyboard.right[max(low, high) - 21];
+        g.linearGradient(0., 514., 0., 522., 0x39604E, 0x97DAC1);
+        g.fillRect(left, 514., right - left, 8.);
+    }
     g.align(TextAlign::Center, TextBaseline::Middle);
     g.monoFont(9.8);
     for (int i = 0; i < 88; ++i) {
@@ -539,7 +585,10 @@ void draw(Canvas& g) {
     g.linearGradient(0, 78, 0, 435, 0x233531, 0x142422);
     g.fillRect(0, 0, 988, 636);
     top(g);
-    cutaway(g);
+    if (workbench())
+        workshop(g);
+    else
+        cutaway(g);
     for (int i = 0; i < 12; ++i) dial(g, i);
     rail(g);
     keybed(g);

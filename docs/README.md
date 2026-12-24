@@ -66,7 +66,7 @@ One file per part. Past about 450 lines, cut one in two by subject.
 | [Eddy](specs/eddy.md) | Chorus, flanging, phasing and tremolo | `plugins/eddy` |
 | [Estuary](specs/estuary.md) | Delay | `plugins/estuary` |
 | [Cavern](specs/cavern.md) | Reverberation | `plugins/cavern` |
-| [Linden](specs/linden.md) | Acoustic pianos | `plugins/linden` |
+| [Linden](specs/linden.md) | Acoustic and prepared pianos | `plugins/linden` |
 | [Firefly](specs/firefly.md) | Electric keyboards | `plugins/firefly` |
 | [Bayou](specs/bayou.md) | Electric tonewheel organ | `plugins/bayou` |
 | [Grove](specs/grove.md) | Pipe organ | `plugins/grove` |

@@ -33,7 +33,7 @@ test one. Plug-ins with retired IDs live in [session readers](session-readers.md
 
 | Plug-in | Use | Try this |
 | --- | --- | --- |
-| [Linden](linden.md) | Acoustic pianos | Play a grand and two uprights with three independent pedals. |
+| [Linden](linden.md) | Acoustic and prepared pianos | Open Workshop and place a bolt on just the upper half of a grand or upright. |
 | [Firefly](firefly.md) | Electric keyboards | Strike a reed, pluck one or play an electric grand. |
 | [Bayou](bayou.md) | Electric tonewheel organ | Sweep the drawbars, rewire the contacts and coast between two speeds. |
 | [Grove](grove.md) | Pipe organ | Combine stops across the manual and pedal divisions. |

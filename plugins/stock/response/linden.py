@@ -156,10 +156,84 @@ def check(t):
     dampers(t, isolated)
     pedals(t, isolated)
     microphones(t)
+    workshop(t, isolated)
     # Cross the voice limit while previous notes still move.
     chord = [note(24 + k % 48, .23, .003 * k, .34) for k in range(76)]
     stress = t.dsp(signals=["notes"], seconds=.65, clean=True, notes=chord)
     t.within("Overlapping notes and voice steals", stress.read("peak"), -28, -1)
+
+
+def workshop(t, isolated):
+    def play(kind, point=50, depth=90, key=53, **settings):
+        return strike(t, key, .84, .94, **isolated, preparation=kind, prep_point=point,
+                      prep_depth=depth, **settings)
+
+    raw = play("open")
+    midpoint = play("harmonic")
+    third = play("harmonic", 100 / 3)
+    root = 440 * 2 ** ((53 - 69) / 12)
+    upper = 2 * root + .08
+    t.over("At half length the first partial meets the finger",
+           raw.tone(root, .17, .76) - midpoint.tone(root, .17, .76), 44)
+    t.near("Its second partial has a node there",
+           midpoint.tone(upper, .17, .76), raw.tone(upper, .17, .76), 3)
+    t.over("At a third of the length the third partial wins",
+           third.tone(3 * root + .34, .17, .76) - third.tone(upper, .17, .76), 38)
+    felt = play("felt", 23)
+    t.over("The broad felt damps even the nodes",
+           raw.level(.52, .88) - felt.level(.52, .88), 14)
+    t.over("Felt softens the attack", raw.brightness() - felt.brightness(), 2)
+
+    # At the centre the mass-loaded equation simplifies to
+    # cot(q/2) = mass * q/2. This estimate uses neither the general shape
+    # equation nor the phase rotations that put the root between two modes.
+    depth = .51
+    mass = (.034 + .79 * depth) * depth * 2 ** ((53 - 62) / 41)
+    q = 1.
+    for _ in range(6):
+        q += (1 / math.tan(q) - mass * q) / (math.sin(q) ** -2 + mass)
+    expected = root * q * 2 / math.pi
+    clamped = play("bolt", depth=100 * depth)
+    t.over("The bolt lowers the first bending frequency",
+           clamped.tone(expected, .15, .83) - clamped.tone(root, .15, .83), 28)
+    t.over("The second mode stays on pitch under the bolt",
+           clamped.tone(upper, .15, .83) - clamped.tone(2 * expected, .15, .83), 28)
+    t.over("The bolt transmits the lowered mode", clamped.tone(expected, .15, .83), -53)
+
+    bead = play("bead", 18, 70)
+    # A bouncing mass exchanges energy with the wire after the blow.
+    # Isolate the changes between two otherwise identical strikes.
+    dry, wet = raw.channel(.12, .43), bead.channel(.12, .43)
+    t.over("The bead keeps moving after the hammer leaves",
+           db(sum((x - y) ** 2 for x, y in zip(dry, wet)) / len(dry)), -62)
+    # Use a different duration to force a fresh sandbox instance.
+    repeat = strike(t, 53, .84, 1.05, preparation="bead", prep_point=18, prep_depth=70, **isolated)
+    t.ok("A fixed bead start repeats exactly",
+         all(bead.channel(0, .92, ch) == repeat.channel(0, .92, ch) for ch in (0, 1)))
+    for kind in ("bolt", "bead", "harmonic", "felt"):
+        t.ok(kind + " at zero leaves the note intact", play(kind, depth=0).audio == raw.audio)
+    t.ok("Outside a preparation the wire is untouched",
+         play("bolt", depth=51, low_key=54, high_key=69).audio == raw.audio)
+    t.ok("Swapping the two inclusive limits keeps the preparation",
+         play("bolt", depth=51, low_key=81, high_key=53).audio == clamped.audio)
+    held = [note(53, .84, length=.94)]
+    swap = take(t, held, .97, [move("preparation", .22, "open"), move("prep_point", .31, 9),
+                                move("prep_depth", .39, 0), move("low_key", .52, 62)],
+                preparation="bead", prep_point=18, prep_depth=70, **isolated)
+    t.ok("Moving the object leaves a sounding string alone", swap.audio == bead.audio)
+    for rate in (8000, 44100, 96000):
+        for obj in ("bead", "bolt"):
+            bank = t.dsp(sample_rate=rate, clean=True, seconds=.64, signals=["notes"],
+                         notes=[note(k, .82, length=.22) for k in (21, 36, 59, 85, 108)],
+                         patch={"params": {"preparation": obj, "prep_depth": 100, "prep_point": 3}})
+            t.within(f"{obj} from bass to treble at {rate}", bank.read("peak"), -31, -2)
+
+    def wheel(value):
+        events = [(0, 0xb0, 1, value), (98, 0x90, 53, 108), (778, 0x80, 53, 0)]
+        return Take(t.midi(events, preset="Mute on the wheel", seconds=.83, tail_s=.1))
+
+    t.over("The wheel lowers the felt before the blow",
+           wheel(0).level(.51, .74) - wheel(127).level(.51, .74), 12)
 
 
 def pedals(t, isolated):
@@ -320,3 +394,26 @@ def editor(t):
     t.near("Tune with the wheel", knobs.get("tuning", -1), 441, .1)
     keys = t.preview([drag(29, 532, 950, 601), click(456, 542)])
     t.ok("Playing the keyboard leaves the patch intact", not keys, t.show(keys))
+
+    def key(name, **mods):
+        return {"action": "key", "key": name, **mods}
+
+    edits = t.preview([click(82, 34), key("w"), key("3"), click(414, 261), key("Up", shift=True),
+                       {**drag(801, 604, 362, 604), "shift": True}])
+    t.ok("W opens the workshop and 3 selects harmonics", edits.get("preparation") == "harmonic")
+    t.near("Hit the exact third", edits["prep_point"], 100 / 3, .0001)
+    t.near("Nudge the pressure by a tenth", edits["prep_depth"], 65.1, .001)
+    t.ok("Shift-drag selects an ascending range either way",
+         (edits["low_key"], edits["high_key"]) == (52, 95))
+    edits = t.preview([click(910, 457), click(597, 127), drag(494, 215, 614, 190),
+                       drag(416, 378, 356, 378)])
+    t.ok("Clamp a bolt to the string", edits.get("preparation") == "bolt")
+    t.near("Drag toward the bridge", edits["prep_point"], 75, .01)
+    t.near("Lift to add mass", edits["prep_depth"], 85, .01)
+    t.within("Drag the low split point", edits["low_key"], 39, 43)
+    edits = t.preview([click(898, 453), key("5"), key("Tab"), key("Tab"), key("Right"),
+                       key("Tab"), key("Left"), key("Escape"), drag(355, 293, 322, 223)])
+    t.ok("Place the bead by keyboard", edits.get("preparation") == "bead")
+    t.near("Tab to Position", edits["prep_point"], 51, .01)
+    t.near("Tab to Amount", edits["prep_depth"], 64, .01)
+    t.within("Escape gives the microphones back", edits["width"], 128, 130)
