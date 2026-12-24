@@ -72,7 +72,9 @@ bool chokes(int key, int ringing) {
 
 double seat(int key) {
     if (key == 35 || key == 36) return -0.22;
-    if (key >= 37 && key <= 41) return 0.17;
+    if (key == 37) return 0.16;
+    if (key == 38) return 0.096;
+    if (key == 40) return 0.041;
     if (key == 46) return -0.32;
     if (key == 49 || key == 50) return 0.31;
     if (key == 51 || key == 59) return -0.07;
@@ -118,67 +120,136 @@ void bassDrum(Body& b, bool muted) {
     b.band(2400.0, 1.11, 0.008 + (muted ? 0.050 : 0.202) * hard, 0.00092, muted ? 0.071 : 0.217);
 }
 
-void snareDrum(Body& b, int key) {
-    const bool wires = key == 38;
-    const bool rim = key == 37;
-    const double hard = b.hardness * 0.71 + b.strength * 0.61;
-    const double f = wires ? 237.0 : 220.0;
-    const double r = b.position;
-    const bool press = b.rolling && !rim;
-    const bool field = press && !wires;
-    const double loss = rim ? 0.27 : (wires ? (press ? 0.293 : 0.49) : (field ? 0.92 : 0.72));
-    b.impact *= rim ? 0.50 : (wires ? 0.40 : (field ? 0.46 : 0.54));
-    b.collision(rim ? 0.0015 : (field ? 0.0041 : 0.00209), 0.163);
+// The tip clips the edge a little before the shoulder lands. A thin
+// hoop rings at the contact, while the stick flexes right across the
+// head. The high doublet depends on where the shoulder can pivot.
+void rimTap(Body& b) {
+    const double tip = 0.53 * b.hardness + 0.47 * b.strength;
+    const double randomTilt = b.noise.bipolar();
+    const double angle = b.scatter * randomTilt;
+    const double centre = 3300.0 + 1280.0 * tip + 735.0 * angle;
+    const double shoulder = 0.00142 - 0.00048 * tip + 0.00052 * b.position;
+    const double snap = 0.73 + 0.54 * tip;
+    b.impact *= 0.54;
+    b.collision(0.00091, 0.208);
+    b.plate.start(b.rate, 0.415 * sqrt(b.ring), 0.87, 0.54);
+    b.stretch(0.0012 * angle, 0.015);
+    b.mode(219.0, 0.123, 0.184);
+    b.mode(328.0, -0.024, 0.26);
+    b.mode(382.0, 0.019, 0.417);
+    b.mode(403.0, 0.026, 0.218);
+    b.mode(563.0, -0.026, 0.21);
+    b.mode(962.0 + 22.0 * b.position, -0.094, 0.181);
+    b.mode(1003.0, -0.054, 0.121);
+    b.mode(1382.0, 0.081, 0.105);
+    b.mode(1773.0, b.stick * 0.085, 0.081);
+    b.mode(centre * 0.80, -0.247, 0.039, false, shoulder + 0.00021);
+    b.mode(centre * 0.982, -0.23, 0.066, false, shoulder);
+    b.mode(centre, 0.37, 0.048, false, shoulder);
+    b.mode(centre * 1.028, -0.24, 0.056, false, shoulder);
+    b.mode(centre * 1.121, 0.27, 0.027, false, shoulder);
+    b.mode(centre * 1.224, -0.255, 0.042, false, shoulder);
+    b.mode(centre * 1.652, -0.087 * snap, 0.028, false, shoulder);
+    b.band(1820.0, 2.1, 0.13, 0.00038, 0.069);
+    b.band(centre, 3.32, 0.97 * snap, 0.0018, 0.028);
+    b.band(6160.0, 1.76, 0.43 * tip, 0.00087, 0.063);
+    b.band(8890.0, 3.1, 0.24 * tip, 0.0017, 0.055);
+    b.soften(8700.0 + 4200.0 * tip);
+}
+
+void looseHead(Body& b) {
+    const bool press = b.rolling;
+    const double hard = (0.49 * b.hardness + 0.51 * b.strength) *
+                        (press ? 0.49 + 1.24 * square(1.0 - b.strength) : 1.0);
+    const double r = b.position - 0.28;
+    const double randomTilt = b.noise.bipolar();
+    const double lift = b.scatter * randomTilt;
+    const double edge = 1.0 + 1.43 * r;
+    b.impact *= press ? 0.36 : 0.517;
+    b.collision(0.0036 - 0.0012 * hard, 0.085);
+    b.plate.start(b.rate, 0.35 * sqrt(b.ring), 0.64, 0.23);
+    b.stretch(0.017 * square(b.strength) + (press ? 0.005 + 0.007 * lift : 0.003 * lift), 0.012);
+    b.mode(219.54, 1.17 - 0.48 * r, press ? 0.592 : 0.491);
+    b.mode(179.0, 0.116, 0.29);
+    b.mode(259.0, -0.139, 0.325);
+    b.mode(316.0, -0.115 * edge, 0.265);
+    b.mode(374.0, b.stick * 0.114 * edge, 0.276);
+    b.mode(493.0, -0.084 * edge, 0.311);
+    b.mode(563.0, 0.179 * edge, 0.318);
+    b.mode(729.0, -0.101 * hard, 0.27);
+    b.mode(916.0, b.stick * 0.155 * hard, 0.273);
+    b.mode(1187.0, 0.088 * hard, 0.147);
+    b.mode(1360.0, -0.089 * hard, 0.181);
+    b.mode(1450.0, 0.081 * hard * edge, 0.112);
+    b.mode(1754.0, -0.093 * hard, 0.099);
+    b.mode(2041.0, 0.116 * hard * edge, 0.093);
+    b.band(892.0, 1.4, 0.122 * hard, 0.00043, 0.079);
+    b.band(1640.0, 1.81, 0.15 * hard, 0.00032, 0.069);
+    b.band(3980.0, 2.10, 0.058 * hard, 0.00058, 0.055);
+    b.band(6120.0, 2.1, 0.041 * hard, 0.00042, 0.064);
+    b.soften(10600.0);
+}
+
+void wireHead(Body& b) {
+    const bool press = b.rolling;
+    const double hard = b.hardness * 0.47 + b.strength * 0.53;
+    const double r = b.position - 0.28;
+    const double off = 1.0 + 1.1 * r;
     const double tug = b.noise.bipolar();
-    // The stick stays against the head during the rebounds of a press
-    // roll. It damps the top skin while the wire bed keeps rattling.
-    if (press) b.delay += b.stick * 0.183 + b.scatter * 0.51 * tug;
-    const double hit =
-        press && !b.first ? max(0.17, 0.67 + 1.03 * tug * b.scatter) : (field ? 0.75 : 1.0);
-    b.plate.start(b.rate, (rim ? 0.23 : 0.32) * sqrt(b.ring), 0.61, 0.19);
-    b.stretch(0.010 * square(b.strength) + (press ? 0.037 : 0.008) * b.scatter * tug, 0.026);
-    b.mode(f, rim ? 0.23 : (1.32 - 0.62 * r) * hit * (field ? 1.35 : 1.0), 0.51 * loss);
-    const double head = wires && !press ? 1.87 : (field ? 0.68 : 1.0);
-    b.mode(f * 1.41, -0.26 * (r + 0.33) * head, 0.39 * loss);
-    b.mode(f * 1.71, b.stick * (0.079 + 0.16 * r) * head, 0.41 * loss);
-    if (field) b.mode(f * 4.21, 0.10 * hit, 0.14);
-    b.mode(f * 2.42, 0.25 * (r + 0.47), 0.25 * loss);
-    if (rim) {
-        b.mode(975.0, 0.19, 0.055);
-        b.mode(4190.0, -0.33, 0.102);
-        b.mode(5620.0, 0.26, 0.11);
-        b.band(3430.0, 2.2, 0.34, 0.00008, 0.071);
-        b.band(5600.0, 1.54, 0.235 * hard, 0.00008, 0.098);
-    } else {
-        b.mode(f * 0.86, wires ? (press ? 0.71 : 0.52) * hit : 0.092, press ? 0.156 : 0.21);
-        b.mode(f * 1.096, wires ? -0.56 * hit : -0.093, press ? 0.111 : 0.139);
-        b.mode(f * 0.77, wires ? 0.33 * hit : 0.087, 0.17);
-        b.mode(f * 1.87, wires ? 0.22 * head : 0.074, 0.18);
-        b.mode(f * 2.84, -0.134 * hard, 0.26);
-        b.mode(f * 3.97, -b.stick * 0.091 * hard, 0.155);
-        if (press)
-            b.band(f * 0.92, 5.74, 0.264, 0.0035, 0.137);
-        else
-            b.band(880.0, 0.84, 0.11 * hard, 0.00018, 0.036);
-        b.band(3160.0, 1.3, (press ? 0.028 : 0.083) * hard, 0.00008, field ? 0.020 : 0.031);
-        if (wires) {
-            // The wire bed rubs against the lower head after the tip
-            // has left. The head's motion drives a cluster of impacts.
-            b.wires = true;
-            b.mode(f * 0.673, -0.162 * hit, 0.18);
-            b.mode(f * 2.27, (press ? 0.115 : 0.23) * (0.49 + b.strength), 0.174);
-            // In a press roll the first stroke has to lift the wires
-            // off the bottom head before they can chatter freely.
-            const double rollingBed = b.first ? 0.43 : 0.67;
-            const double bed = press ? rollingBed : 1.0;
-            const double metal = (0.57 + 0.51 * b.hardness) * bed;
-            const double tension = press ? 1.46 : 1.0;
-            b.band(484.0, 1.96, 0.225 * bed, 0.00069, 0.21);
-            b.band(1450.0, 1.94, 0.24 * bed, press ? 0.0034 : 0.00091, press ? 0.32 : 0.252);
-            b.band(3250.0, 1.42, 0.203 * metal, press ? 0.0116 : 0.00113, 0.45 * tension);
-            b.band(6980.0, 1.69, 0.104 * metal, press ? 0.012 : 0.00093, 0.334 * tension);
-        }
-    }
+    const double lift = tug * b.scatter;
+    const double effort = b.strength;
+    const double f = 246.1 - 11.74 * effort;
+    const double load = press && !b.first ? 0.59 : 1.0;
+    const bool follow = press && !b.first;
+    const double hit = follow ? max(0.24, 0.87 + 0.74 * lift) : 1.0;
+    const double upper = follow ? 0.63 * off : off;
+    b.impact *= 0.44;
+    b.collision(0.00231 - 0.00053 * hard, 0.105);
+    if (press) b.delay += b.stick * 0.183 + 0.51 * lift;
+    b.plate.start(b.rate, 0.425 * sqrt(b.ring), 0.56, 0.29);
+    b.stretch(0.009 * square(effort) + (press ? 0.028 : 0.005) * lift, 0.021);
+    b.mode(f, (1.16 - 0.62 * r) * hit, 0.267 * load);
+    b.mode(207.0 - 11.0 * effort, (0.83 - 0.41 * effort) * hit, (0.321 - 0.057 * effort) * load);
+    b.mode(165.0, -0.341 * hit, 0.215 * load);
+    b.mode(290.0, -(0.065 + 0.175 * effort) * upper, 0.229 * load);
+    b.mode(334.0 - 5.0 * effort, (0.367 - 0.148 * effort) * upper, 0.355 * load);
+    b.mode(381.0, b.stick * 0.218 * upper, 0.336 * load);
+    b.mode(439.0, -0.398 * upper * hard, (0.276 + 0.083 * effort) * load);
+    b.mode(496.0, -0.241 * hit, 0.214 * load);
+    b.mode(562.0 - 19.0 * square(effort), 0.337 * upper, (0.286 + 0.078 * effort) * load);
+    b.mode(117.4, -0.171 * hit, 0.18 * load);
+    b.mode(661.0, -0.172 * hard, 0.245);
+    b.mode(923.0, -b.stick * 0.172 * hard, 0.174);
+    b.mode(1073.0, b.stick * 0.144 * hard, 0.141);
+    b.mode(1388.0, 0.117 * hard, 0.126);
+    b.mode(1622.0, -0.104 * hard, 0.108);
+    b.band(980.0, 1.81, 0.15 * hard, 0.00024, 0.093);
+    b.band(2440.0, 1.19, 0.116 * (0.62 + b.hardness - 0.28 * effort), 0.00011, 0.038);
+
+    b.wires = true;
+    b.snare.strike(b.rate, b.ring, b.impact, b.position, b.tension, b.first);
+    // Only contact between a wire and the lower head excites these
+    // bands. The mallet has no direct path to them.
+    // A very soft stroke barely parts the wires from the lower skin.
+    // During a roll the preceding strokes have already set them free.
+    const double liftOff =
+        press ? clamp(3.1 * effort, 0.33, 1.0) : clamp(4.51 * (effort - 0.074), 0.15, 1.0);
+    const double metal = (0.73 + 0.61 * b.hardness - (press ? 0.0 : 0.23 * effort)) * liftOff;
+    const double wireLoss = 1.52 - 1.04 * b.tension;
+    const double chatter = (press ? 1.13 : 1.0) * wireLoss;
+    const double pitch = 0.85 + 0.30 * b.tension;
+    b.impact = 0.0;
+    b.band(911.0 * pitch, 2.26, 0.119 * (0.52 + 0.48 * liftOff), 0.0024, 0.232 * wireLoss);
+    b.band(1560.0 * pitch, 1.78, 0.149 * (0.34 + 0.66 * liftOff), 0.0031, 0.273 * wireLoss);
+    b.band(4110.0 * pitch, 1.96, 0.176 * metal, 0.0053, 0.261 * chatter);
+    b.band(7870.0 * pitch, 1.89, 0.122 * metal, 0.0058, 0.239 * chatter);
+    b.soften(12800.0 * pitch);
+}
+
+void snareDrum(Body& b, int key) {
+    if (key == 37) rimTap(b);
+    if (key == 38) wireHead(b);
+    if (key == 40) looseHead(b);
 }
 
 void handDrum(Body& b, int key) {

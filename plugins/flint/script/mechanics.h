@@ -11,6 +11,8 @@ double square(double x) { return x * x; }
 
 double lossPerSample(double seconds, double rate) { return exp(-kLogThousand / (seconds * rate)); }
 
+#include "wires.h"
+
 struct Mode {
     int wait = 0;
     double displacement = 0.0, velocity = 0.0;
@@ -166,6 +168,7 @@ struct Body {
     Array<Mode, kModes> modes;
     Array<Band, kBands> bands;
     Plate plate;
+    WireBed snare;
     Random noise, diffuseNoise, radiation;
 
     int count = 0, colours = 0;
@@ -173,6 +176,7 @@ struct Body {
     double impact = 1.0, ring = 1.0, position = 0.25, hardness = 0.5;
     double strength = 0.8, stick = 1.0, dispersion = 0.0;
     double bend = 0.0, bendLoss = 0.0;
+    double tension = 0.5;
     double contactAge = 0.0, contactRate = 1.0, scatter = 0.0;
     double travel = 0.0, delay = 0.0;
     double pan = 0.0, scale = 1.0;
@@ -299,6 +303,9 @@ struct Body {
         }
         // A silent band between consecutive cups still has work to do.
         if (sweep && count > 0) return false;
+        // The last four bands still have assigned wire contacts.
+        if (wires && (count > 0 || plate.remaining > 0)) return false;
+        wires = false;
         i = 0;
         while (i < colours) {
             if (fade * (bands[i].energy + bands[i].amplitude) < 0.000003) {
@@ -311,7 +318,7 @@ struct Body {
         return count + colours + plate.remaining == 0;
     }
 
-    double side = 0.0;
+    double side = 0.0, head = 0.0;
 
     double next() {
         double mid = 0.0;
@@ -357,6 +364,7 @@ struct Body {
                 source *= 1.0 - delayed;
                 phase *= 1.0 - delayed;
             }
+            if (i == 0) head = source;
             mid += source;
             side += p.across * source + p.quadrature * phase;
         }
@@ -366,6 +374,11 @@ struct Body {
         }
         double air = 0.0;
         double airSide = 0.0;
+        if (wires) {
+            const double buzz = snare.next(mid, side);
+            if (buzz > 0.0)
+                for (int j = 2; j < colours; ++j) bands[j].hit(buzz);
+        }
         if (contactPower > 0.0)
             for (int i = 0; i < colours; ++i) bands[i].hit(contactPower);
         for (int i = 0; i < colours; ++i) {
@@ -384,11 +397,6 @@ struct Body {
             side2 += cutoff * (side1 - side2);
             side3 += cutoff * (side2 - side3);
             airSide = side3;
-        }
-        if (wires) {
-            const double buzz = 0.74 + min(0.71, 2.53 * abs(mid));
-            air *= buzz;
-            airSide *= buzz;
         }
         if (collisions) {
             bounce *= bounceLoss;

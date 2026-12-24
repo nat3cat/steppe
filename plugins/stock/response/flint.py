@@ -217,6 +217,49 @@ def section(t):
     t.silent("Unmapped section keys stay silent", blank.read("peak"))
 
 
+def snares(t):
+    # The wire bed should chatter after the direct impact has passed.
+    # The second difference favours the coils over the two drumheads.
+    def treble(x):
+        return [(c - 2 * b + a) ** 2 for a, b, c in zip(x, x[2:], x[4:])]
+
+    def arrival(x, fraction):
+        y = treble(x)
+        threshold = sum(y) * fraction
+        for i, energy in enumerate(y):
+            threshold -= energy
+            if threshold <= 0:
+                return i * 500.0 / RATE
+        raise ValueError("expected a snare contact")
+
+    blow = [note(38, 0.91, length=0.31)]
+    loose, normal, tight = [
+        play(t, "section", blow, 0.48, tension=tension) for tension in (0, 50, 100)]
+    t.within("Wire rattle follows the tip by several milliseconds", arrival(normal, 0.05), 10, 25)
+    t.over("Tighter wires catch the head sooner", arrival(loose, 0.05) - arrival(tight, 0.05), 5)
+    t.over("Tightening the wires shortens their chatter", arrival(loose, 0.9) - arrival(tight, 0.9), 23)
+    field = [note(40, 0.91, length=0.31)]
+    t.ok("Wire tension leaves the loose head alone",
+         play(t, "section", field, 0.48, tension=0) == play(t, "section", field, 0.48, tension=100))
+    roll = [note(41, 0.91, length=0.96)]
+    free = play(t, "section", roll, 1.18, squeeze=0)
+    pressed = play(t, "section", roll, 1.18, squeeze=50)
+    # With no rebounds, high frequencies have time to fall away.
+    def floor(x):
+        bursts = [sum(treble(window(x, k * 0.004, k * 0.004 + 0.008))) for k in range(10, 222)]
+        return db(sorted(bursts)[len(bursts) // 5])
+
+    t.over("Rebounds fill the spaces between alternate hands", floor(pressed) - floor(free), 8)
+    t.under("Release cuts off both sticks", level(window(pressed, 1.1, 1.18)), -98)
+    for rate in (8000, 44100, 96000, 192000):
+        accent = [note(39, 0.98, length=0.5)]
+        args = {"rate": rate, "squeeze": 98, "variation": 97, "roll_rate": 24, "ring": 197}
+        first = play(t, "section", accent, 0.78, **args)
+        again = play(t, "section", accent, 0.78, **args)
+        t.ok(f"Rapid wire contacts at {rate} Hz repeat on a fresh drum", first == again)
+        t.within(f"Rapid wire contacts at {rate} Hz stay bounded", max(map(abs, first)), 0.1, 1.0)
+
+
 def stage(t):
     n = [note(60, 0.84, length=0.12)]
     mono = play(t, "marimba", n, width=0)
@@ -296,10 +339,19 @@ def check(t):
     contact(t)
     rolls(t)
     section(t)
+    snares(t)
     stage(t)
 
 
 def editor(t):
+    desk = {"params": {"instrument": "section"}}
+    controls = t.preview([{"action": "click", "x": 336, "y": 377},
+                          {"action": "click", "x": 627, "y": 377}], patch=desk)
+    t.near("The wire clamp sets tension", controls["tension"], 18.09, 0.03)
+    t.near("The second rail changes roll pressure", controls["squeeze"], 93.62, 0.03)
+    fine = t.preview([{"action": "drag", "x": 366, "y": 377, "to_x": 412, "to_y": 377,
+                       "shift": True}], patch=desk)
+    t.within("Shift moves the wire clamp by a tenth", fine["tension"], 54.7, 55.1)
     bank = t.preview([{"action": "click", "x": 487, "y": 45},
                       {"action": "click", "x": 871, "y": 377}])
     t.ok("Glockenspiel and concert pitch", bank == {"instrument": "glockenspiel", "notation": "concert"}, bank)

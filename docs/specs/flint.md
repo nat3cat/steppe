@@ -41,12 +41,34 @@ ring again. Pressure adds force and note brightness hardens the tip. A swell rai
 of successive impacts. Fine tuning and pitch expression turn the poles of notes already in
 flight. Damping acts when the host releases the voice, including after the sustain pedal lifts.
 
-Roll Rate counts both hands together. Snare rebounds fall between the main strokes. The hands
-alternate sides, with a slowly varying arm movement and smaller independent changes of aim,
-timing and force. A stronger rebound speeds up a loud timpani roll. Set Variation to zero
-to keep the exact rate and make repeated strikes reproducible in isolation. With Variation
-up, the seed also depends on note order. Neither the hands nor the retuning ticks restart
-at host block boundaries.
+Roll Rate counts both hands together. The hands alternate sides, with a slowly varying
+arm movement and smaller independent changes of aim, timing and force. A strong rebound
+speeds up a loud timpani roll and brings the first two snare strokes closer together.
+Set Variation to zero to keep the exact hand rate and make repeated strikes reproducible
+in isolation. With Variation up, the seed also depends on note order. Neither the hands
+nor the retuning ticks restart at host block boundaries.
+
+### The snare
+
+On the Section desk, hold D♯2 (39) and slide **Press** up from zero. At zero only the
+two hands strike. As the grip tightens, each tip returns to the skin sooner and can rebound
+several times before the next stroke. The *Silk and wire* preset puts this on the mod wheel.
+Try F2 (41) to hear the rebounds without the wires. The two sticks move separately under
+the pressure of the wrists. The gap to the moving skin decides when a tip lands. A hand
+already in contact can stop a second tip from striking.
+
+**Wire tension** applies to D2 (38) and its roll. The first pressure pulse lifts eight pairs
+of wires free of the lower skin. The skin can move as a whole and tilt across the bed.
+Each pair swings back at its own rate, catches the surface and gives it a small kick.
+Only these contacts excite the fast coil vibrations. Tightening the bed brings them in
+earlier and shortens the rattle. See [the wire model](../../plugins/flint/script/wires.h).
+
+C♯2 (37) catches the hoop with the tip and then the shoulder of the stick. The short
+high notes come from the hoop. The wooden shaft and the membranes keep ringing underneath.
+The head and wires sit closer to the microphones than the rim does. Turn up Hall to pull
+the whole desk back into the room.
+
+### The sounding body
 
 [`plugins/flint/script/mechanics.h`](../../plugins/flint/script/mechanics.h) integrates a
 damped rotation for each bending or membrane mode. A strike puts momentum into the rotation
@@ -90,6 +112,11 @@ VSCO 1 set. See [Fitting an instrument to recordings](fitting.md) for the source
   high-frequency envelope of the recorded rolls gives median hand rates of 12.6 strokes/s
   at the moderate layer and 13.9 at the loud layer. The former sets the default. The same
   measurement across five kettles in Flint gives 12.5 and 13.7 strokes/s.
+- **Snare.** In the loud rim taps the stick flexes near 970 Hz under a cluster around
+  4.2 kHz. The open head rings near 220 Hz. With the wires on, the upper energy dips after
+  the tip leaves and builds again about 25–45 ms into the stroke. Across seven snare,
+  rim and field drum conditions, median T20 is 120 ms in the takes and 113 ms in Flint.
+  The model leaves out the noise floor audible under some of the very soft hits.
 - **Plates.** With two soft mallets the long waves can build before the short ones escape.
   The recorded short crescendo starts near a 330 Hz power centroid and passes 3 kHz a
   second later. A stick brings out those short waves immediately.

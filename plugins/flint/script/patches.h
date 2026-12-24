@@ -81,6 +81,22 @@ void factoryPatches(Patches& p) {
         .set(position, 36)
         .set(hall, 38);
     p.add("Section · Concert platform").set(instrument, "section").set(hall, 30);
+    p.add("Section · Parade line")
+        .set(instrument, "section")
+        .set(tension, 83)
+        .set(squeeze, 0)
+        .set(rollRate, 15.4)
+        .set(hardness, 68)
+        .set(position, 41)
+        .set(hall, 35);
+    p.add("Section · Silk and wire")
+        .set(instrument, "section")
+        .set(tension, 23)
+        .set(squeeze, 55)
+        .set(rollRate, 11.6)
+        .set(hardness, 37)
+        .set(hall, 19)
+        .route("modwheel>squeeze", 45);
     p.add("Section · Theatre pit")
         .set(instrument, "section")
         .set(damping, 57)

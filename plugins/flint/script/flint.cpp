@@ -93,13 +93,55 @@ struct Hall {
     }
 };
 
+// In a press roll the wrist sends the stick back towards the skin
+// after every contact. Velocities are relative to the first rebound.
+// Using the gap to the moving head lets a rising skin catch the tip.
+struct Stick {
+    double height = 0.0, speed = 0.0, acceleration = 0.0, carry = 0.0, touch = 1.0;
+    double compliance = 0.0, dt = 0.0, age = 0.0, last = 0.0, rate = 0.0;
+    int flights = 0;
+
+    void lift(double sr, double flight, double spring, double load, double skin) {
+        dt = 1.0 / sr;
+        acceleration = 2.0 * dt / flight;
+        compliance = load;
+        height = skin * compliance;
+        last = height;
+        rate = sr;
+        speed = 1.0;
+        age = 0.0;
+        carry = spring;
+        flights = 6;
+    }
+
+    double returnSpeed(double skin) {
+        if (flights == 0) return 0.0;
+        height += (speed - 0.5 * acceleration) * dt;
+        age += dt;
+        speed -= acceleration;
+        const double surface = compliance * skin;
+        const double motion = (surface - last) * rate;
+        last = surface;
+        if (speed > 0.0 || height > surface || age < 0.0038) return 0.0;
+        --flights;
+        const double arrival = clamp(0.52 * motion - speed, 0.0, 1.22);
+        speed = carry * arrival;
+        if (speed < 0.145) flights = 0;
+        height = surface;
+        age = 0.0;
+        return min(0.86, 0.73 * arrival * touch);
+    }
+};
+
 struct Player {
     Body body;
     Random gesture;
     int key = 0, pitch = 0, desk = 0, piece = 0;
-    int clock = 0, strokes = 0, until = 0, rebound = 0, bounces = 0;
+    int clock = 0, strokes = 0, until = 0;
+    Array<Stick, 2> sticks;
+    bool pressing = false;
     double fade = 1.0, pressure = 0.0, balance = 0.0, volume = 1.0, touch = 0.0;
-    double grip = 1.0, arm = 0.0;
+    double grip = 1.0, arm = 0.0, close = 0.0;
     bool roll = false, swell = false, lifted = false, choke = false;
     // A steal plays the last instant backwards under a short fade.
     Array<double, 512> pastL, pastR;
@@ -211,11 +253,27 @@ struct Flint : Instrument {
                       .in("Output")
                       .help("Right output peak in dBFS.");
 
+    Param tension = percent("Wire tension", 50.0)
+                        .in("Snare")
+                        .activeWhen(instrument, {"Section"})
+                        .polyModulated()
+                        .help(
+                            "Tighten the wires beneath the drum for an earlier, shorter rattle on "
+                            "keys 38 and 39.");
+    Param squeeze = percent("Press", 50.0)
+                        .in("Snare")
+                        .activeWhen(instrument, {"Section"})
+                        .polyModulated()
+                        .help(
+                            "Raise the pressure for denser rebounds in both snare rolls. At zero, "
+                            "only the hands strike.");
+
     Array<Player, kPolyphony> players;
     Hall room;
     GainCache output;
     int sequence = 0, tailIndex = 0, tailLength = 0;
-    Array<double, 512> tailL, tailR;
+    Array<double, 512> tailL, tailR, tailCloseL, tailCloseR;
+    Buffer<double> closeL, closeR;
     double peakLoss = 0.0, fadeLoss = 0.0, touchLoss = 0.0, shape = 0.0;
     int catchAt = 0;
     double catchLoss = 0.0;
@@ -232,6 +290,8 @@ struct Flint : Instrument {
         const double sr = sampleRate();
         for (Player& p : players) p.body.prepare(sr);
         room.prepare(sr);
+        closeL.resize(maxBlockSize());
+        closeR.resize(maxBlockSize());
         peakLoss = exp(-1.0 / (0.32 * sr));
         fadeLoss = lossPerSample(0.043, sr);
         catchAt = roundToInt(0.354 * sr);
@@ -281,8 +341,9 @@ struct Flint : Instrument {
         p.clock = 0;
         p.strokes = 0;
         p.until = 0;
-        p.rebound = 0;
-        p.bounces = 0;
+        p.pressing = p.roll && p.desk == 5 && (p.piece == 38 || p.piece == 40);
+        p.sticks[0].flights = 0;
+        p.sticks[1].flights = 0;
         p.index = 0;
         p.history = 0;
         p.touch = 0.0;
@@ -298,6 +359,12 @@ struct Flint : Instrument {
             p.grip = lerp(0.15, 1.0, square(clamp((b.fundamental - 150.0) / 110.0, 0.0, 1.0)));
         if (p.desk == 4) p.grip = 0.32;
         if (p.desk == 5 && p.piece == 36) p.grip = 0.14;
+        // The lower head and its wires have a pair of close microphones.
+        // The stick on the hoop carries further into the room.
+        p.close = 0.0;
+        if (p.piece == 37) p.close = 0.25;
+        if (p.piece == 38) p.close = 0.69;
+        if (p.piece == 40) p.close = 0.71;
         b.first = true;
         b.rolling = p.roll;
         b.pan = p.desk == 5 ? seat(p.piece)
@@ -350,14 +417,17 @@ struct Flint : Instrument {
             const double fade = square(1.0 - (i + 1.0) / count);
             tailL[writeAt] += p.pastL[readAt] * fade;
             tailR[writeAt] += p.pastR[readAt] * fade;
+            tailCloseL[writeAt] += p.pastL[readAt] * fade * p.close;
+            tailCloseR[writeAt] += p.pastR[readAt] * fade * p.close;
         }
         lights[v] = 0.0;
     }
 
-    void strike(int v, Player& p, bool bounce) {
+    void strike(int v, Player& p, int which, double returning) {
         Body& b = p.body;
         const double spread = variation.value();
-        const double hand = (p.strokes - (bounce ? 1 : 0)) % 2 == 0 ? 1.0 : -1.0;
+        const bool bounce = returning > 0.0;
+        const double hand = which == 0 ? 1.0 : -1.0;
         const bool rolling = p.roll;
         if (rolling && !bounce) {
             const double forceChange = p.gesture.bipolar();
@@ -369,19 +439,22 @@ struct Flint : Instrument {
         const double light = max(0.0, 1.0 - weight);
         const double wrist = rolling ? (p.desk == 4 ? 0.216 + 0.43 * light : 0.29) : 0.078;
         const double accent = p.gesture.bipolar() * wrist;
-        const bool press = p.desk == 5 && (p.piece == 38 || p.piece == 40) && rolling;
+        const bool press = p.pressing;
         const bool wires = press && p.piece == 38;
-        const double drift =
-            p.desk == 4 ? 0.37 + 3.82 * square(light) : (press && !wires ? 1.44 : 0.81);
+        const double drift = p.desk == 4 ? 0.37 + 3.82 * square(light)
+                                         : (press && !wires ? 0.54 + 1.14 * light : 0.81);
         const double jitter = spread * (accent + drift * p.arm);
         const double lean = p.gesture.bipolar() * (rolling ? 0.137 : 0.043) * spread;
         const double start = p.clock / (b.rate * 0.001 * rise.value());
         const double motion = p.swell ? 0.24 + 0.76 * min(1.0, start) : 1.0;
         const bool drumRoll = (rolling && p.desk == 4) || press;
-        const double follow = drumRoll && p.strokes > 0 && !p.swell ? 1.0 - 0.24 * spread : 1.0;
+        const double follow =
+            drumRoll && p.strokes > 0 && !p.swell
+                ? 1.0 - (press ? 0.23 * clamp(2.0 * (weight - 0.29), 0.0, 1.0) : 0.24) * spread
+                : 1.0;
         const double vHit =
             weight * motion * follow * (1.0 + jitter + (hand - 1.0) * spread * 0.05);
-        b.strength = clamp(vHit * (bounce ? 0.18 + 0.185 * p.bounces : 1.0), 0.0, 1.0);
+        b.strength = clamp(vHit * (bounce ? returning : 1.0), 0.0, 1.0);
         b.position =
             clamp(position.forVoice(v) + lean + (p.roll ? 0.121 : 0.016) * spread * hand, 0.0, 1.0);
         b.hardness = clamp(hardness.forVoice(v) + 0.28 * voiceBrightness(v) + lean, 0.0, 1.0);
@@ -396,9 +469,11 @@ struct Flint : Instrument {
         // soft timpani roll starts with the mallets already near the head.
         double accentScale = 1.0;
         if (!p.swell && drumRoll) {
-            if (press)
-                accentScale += spread * (wires ? 3.1 : 0.61) * exp(-p.clock / (0.10 * b.rate));
-            else if (p.strokes == 0)
+            if (press) {
+                const double lead = wires ? 2.33 * clamp(4.0 * (weight - 0.33), 0.0, 1.0)
+                                          : 3.61 * square(clamp((weight - 0.18) / 0.78, 0.0, 1.0));
+                accentScale += spread * lead * exp(-p.clock / ((wires ? 0.085 : 0.054) * b.rate));
+            } else if (p.strokes == 0)
                 accentScale += spread * 1.5 * clamp(2.4 * (weight - 0.49), 0.0, 1.0);
         }
         b.impact = pow(b.strength, p.desk == 4 ? 2.07 : 1.58) * rollScale * accentScale;
@@ -409,28 +484,40 @@ struct Flint : Instrument {
         if (p.desk == 2) steelBar(b);
         if (p.desk == 3) chime(b);
         if (p.desk == 4) kettle(b);
-        if (p.desk == 5) section(b, p.piece);
+        if (p.desk == 5) {
+            b.tension = tension.forVoice(v);
+            section(b, p.piece);
+        }
         b.first = false;
         p.touch = b.strength;
-        if (bounce) {
-            --p.bounces;
-            const double bouncePeriod = (0.114 + 0.052 * p.bounces) * max(0.63, 1.0 + jitter);
-            p.rebound = p.bounces > 0 ? roundToInt(b.rate * bouncePeriod / max(12.0, speed)) : 0;
-        } else {
-            p.strokes = 1 + (p.strokes & 1);
-            const double sway = drumRoll ? 0.381 : 0.282;
-            const double wobble = p.gesture.bipolar() * spread * sway;
-            const double period = p.desk == 5 && p.piece == 83 ? 26.2 + wobble : 1.0 + wobble;
-            // With a harder rebound the timpanist's hands turn over faster.
-            const double push =
-                p.desk == 4 ? clamp(0.67 * spread * (weight * motion - 0.54), -0.12, 0.12) : 0.0;
-            p.until = roundToInt(b.rate * period / (speed * (1.0 + push)));
-            if (press) {
-                p.bounces = 3;
-                const double reboundTime = 0.32 + spread * 0.16 * p.gesture.bipolar();
-                p.rebound = roundToInt(b.rate * reboundTime / max(12.0, speed));
-            }
+        if (bounce) return;
+
+        p.strokes = 1 + (p.strokes & 1);
+        const double sway = press ? 0.214 : (drumRoll ? 0.381 : 0.282);
+        const double wobble = p.gesture.bipolar() * spread * sway;
+        const double period = p.desk == 5 && p.piece == 83 ? 26.2 + wobble : 1.0 + wobble;
+        // A stronger blow assists the return. Start the press roll with
+        // a pair of close strokes, then settle at the requested hand rate.
+        double push = 0.0;
+        if (p.desk == 4) push = clamp(0.67 * spread * (weight * motion - 0.54), -0.12, 0.12);
+        if (press) {
+            const double riseInSpeed = p.swell ? 0.0 : exp(-p.clock / (0.193 * b.rate));
+            push = spread * clamp((wires ? -0.148 : 0.10) + 0.54 * (weight * motion - 0.49) +
+                                      (wires ? 1.22 : 0.87) * riseInSpeed,
+                                  -0.18, 1.25);
+            const double pressureShift = p.gesture.bipolar() * 0.185 * spread;
+            const double grip = squeeze.forVoice(v);
+            const double flight = (1.65 - 1.30 * grip) *
+                                  ((wires ? 0.299 : 0.341) + 0.068 * weight + pressureShift) /
+                                  max(11.5, speed);
+            const double spring = 0.546 + 0.30 * grip - 0.088 * b.hardness + pressureShift;
+            const double contact = (wires ? 0.00128 : 0.00084) / (0.21 + weight);
+            const double head = p.clock == 0 ? 0.0 : b.head;
+            p.sticks[which].lift(b.rate, flight, spring, contact, head);
+            p.sticks[which].touch = min(1.0, 3.0 * grip);
+            if (grip == 0.0) p.sticks[which].flights = 0;
         }
+        p.until = roundToInt(b.rate * period / (speed * (1.0 + push)));
     }
 
     void renderVoice(int v, Block& io) {
@@ -450,9 +537,22 @@ struct Flint : Instrument {
         }
         for (int i = 0; i < io.frames; ++i) {
             const bool holding = !p.lifted && !p.choke && p.roll;
-            const bool bounce = holding && p.rebound == 1;
-            const bool fresh = p.clock == 0 || (holding && p.until == 0) || bounce;
-            if (fresh) strike(v, p, bounce);
+            const bool firstBlow = p.clock == 0 || (holding && p.until == 0);
+            int hand = p.strokes % 2;
+            double speed = 0.0;
+            if (holding && p.pressing && p.clock != 0) {
+                const double head = b.head;
+                const double a = p.sticks[0].returnSpeed(head);
+                const double c = p.sticks[1].returnSpeed(head);
+                // A blow already on the skin traps another tip landing
+                // during contact. Give a main stroke room to land, too.
+                if (!firstBlow && b.contactAge >= 1.0 && p.until > 0.0036 * b.rate) {
+                    hand = c > a ? 1 : 0;
+                    speed = min(0.92, max(a, c) + 0.42 * min(a, c));
+                }
+            }
+            const bool fresh = firstBlow || speed > 0.0;
+            if (fresh) strike(v, p, hand, speed);
             if (fresh || (p.clock & 31) == 0) {
                 if (!fresh && !holding && (p.clock & 127) == 0 && b.prune(p.fade)) {
                     voiceFinished(v);
@@ -465,7 +565,6 @@ struct Flint : Instrument {
                 b.bend = abs(b.bend) > 0.000001 ? b.bend * b.bendLoss : 0.0;
             }
             if (p.until > 0) --p.until;
-            if (p.rebound > 0) --p.rebound;
             if (p.piece == 50 && !holding && p.clock >= catchAt) p.choke = true;
             if (p.lifted || p.choke) {
                 p.pressure += armSpeed * (1.0 - p.pressure);
@@ -485,6 +584,10 @@ struct Flint : Instrument {
             const double r = (mid + b.side) * level * (1.0 + p.balance);
             io[0][i] += l;
             io[1][i] += r;
+            if (p.close > 0.0) {
+                closeL[i] += l * p.close;
+                closeR[i] += r * p.close;
+            }
             p.pastL[p.index] = l;
             p.pastR[p.index] = r;
             p.index = (p.index + 1) & 511;
@@ -505,21 +608,34 @@ struct Flint : Instrument {
     }
 
     void process(Block& io) {
+        for (int i = 0; i < io.frames; ++i) {
+            closeL[i] = 0.0;
+            closeR[i] = 0.0;
+        }
         for (int v = 0; v < kPolyphony; ++v)
             if (voicePlaying(v)) renderVoice(v, io);
         for (int i = 0; i < io.frames; ++i) {
             const double l = io[0][i] + tailL[tailIndex];
             const double r = io[1][i] + tailR[tailIndex];
+            const double support = 1.0 - square(hall.at(i));
+            const double nearL = (closeL[i] + tailCloseL[tailIndex]) * support;
+            const double nearR = (closeR[i] + tailCloseR[tailIndex]) * support;
+            tailCloseL[tailIndex] = 0.0;
+            tailCloseR[tailIndex] = 0.0;
             tailL[tailIndex] = 0.0;
             tailR[tailIndex] = 0.0;
             tailIndex = (tailIndex + 1) & 511;
-            room.next(l, r);
+            room.next(l - nearL, r - nearR);
             const double wet = hall.at(i) * (1.79 - 0.68 * hall.at(i));
             const double dry = 1.0 - 0.33 * wet;
             // Repeated strokes in one direction can displace a loose head
             // from equilibrium. The microphones reject steady pressure.
-            const double mid = (dry * (l + r) + wet * (room.left + room.right)) * 0.5 - centreBias;
-            const double spread = (dry * (l - r) + wet * (room.left - room.right)) * 0.5 - sideBias;
+            const double mid =
+                (dry * (l + r) + wet * (room.left + room.right + 0.33 * (nearL + nearR))) * 0.5 -
+                centreBias;
+            const double spread =
+                (dry * (l - r) + wet * (room.left - room.right + 0.33 * (nearL - nearR))) * 0.5 -
+                sideBias;
             centreBias += bias * mid;
             sideBias += bias * spread;
             const double side = spread * width.at(i);

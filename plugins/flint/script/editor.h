@@ -23,12 +23,20 @@ const Param& control(int i) {
     if (i == 11) return volume;
     if (i < 18) return instrument;
     if (i < 21) return stroke;
+    if (i == 24) return tension;
+    if (i == 25) return squeeze;
     return notation;
 }
 
 bool transposing() { return instrument.index() == 1 || instrument.index() == 2; }
 
+double slotX(int id) { return id == 24 ? 319.0 : 539.0; }
+
 int findControl(const Pointer& p) {
+    if (instrument.index() == 5) {
+        if (p.over(236, 364, 238, 26)) return 24;
+        if (p.over(487, 364, 209, 26)) return 25;
+    }
     for (int i = 0; i < 6; ++i) {
         if (p.over(188.5 + 122 * i, 12, 120, 56)) return 12 + i;
         if (p.over(dialX(i) - 42, 428, 84, 116)) return i;
@@ -111,7 +119,7 @@ void pointer(const Pointer& p) {
     }
     if (action == PointerAction::Wheel && hover >= 0 && (hover != 7 || stroke.index() == 2)) {
         const Param& a = control(hover);
-        if (hover < 12)
+        if (hover < 12 || hover >= 24)
             a.editNormalized(a.normalized() + p.wheel() * (p.shift() ? 0.002 : 0.025));
         else
             a.edit(a.index() + (p.wheel() > 0 ? 1 : -1));
@@ -119,7 +127,17 @@ void pointer(const Pointer& p) {
     }
     if (action == PointerAction::Press) {
         dragging = aimed >= 0 ? 23 : -1;
-        if (hover >= 12) {
+        if (hover >= 24) {
+            const Param& a = control(hover);
+            if (p.doubleClick()) {
+                a.reset();
+                return;
+            }
+            dragging = hover;
+            const double x = p.x() - slotX(hover);
+            if (!p.shift() && x >= -4 && x <= 98 && abs(x - 94.0 * a.normalized()) > 5)
+                a.editNormalized(x / 94.0);
+        } else if (hover >= 12) {
             if (hover < 18)
                 instrument.edit(hover - 12);
             else if (hover < 21)
@@ -140,6 +158,10 @@ void pointer(const Pointer& p) {
                     control(hover).editNormalized(x / w);
             }
         }
+    }
+    if (action == PointerAction::Drag && dragging >= 24) {
+        const Param& a = control(dragging);
+        a.editNormalized(a.normalized() + p.dx() * (p.shift() ? 0.00106 : 1.0 / 94.0));
     }
     if (action == PointerAction::Drag && dragging >= 0 && dragging < 12) {
         const Param& a = control(dragging);
@@ -202,6 +224,47 @@ void hint(Canvas& g, int i, int desk, double x) {
         g.fillText("Drag across the bars    ·    Strike lower for more force", x, 377.5);
 }
 
+void wireRail(Canvas& g, int id, int focus) {
+    const Param& a = control(id);
+    const double x = slotX(id);
+    const double at = a.normalized();
+    const double pin = x + 94.0 * at;
+    const bool active = focus == id;
+    g.fillStyle(active ? 0xffdfa5 : kShell);
+    g.align(TextAlign::Right, TextBaseline::Middle);
+    g.boldFont(11.5);
+    g.fillText(a.name(), x - 13.0, 377.5);
+    g.fillStyle(active ? 0xffdfa5 : kGold);
+    g.monoFont(11.25);
+    g.fillText(a.text(), x + 149.0, 377.5);
+    // The three parallel strands share a clamp. Press shows the
+    // rebound heights of successive taps on the way back down.
+    g.fillStyle(0x071713);
+    g.fillRoundRect(x - 6, 369.0, 106, 16, 4);
+    if (id == 24) {
+        for (int j = 0; j < 3; ++j) {
+            const double y = 373.0 + 4.0 * j;
+            g.setStroke(0x5a6c61, 1.0);
+            g.strokeLine(x, y, x + 94.0, y);
+            g.setStroke(0xf3b960, 1.0);
+            g.strokeLine(x, y, pin, y);
+        }
+    } else {
+        for (int j = 0; j < 20; ++j) {
+            const double mark = x + j * 94.0 / 19.0;
+            const double size = 1.45 + 4.0 * square(1.0 - (j % 5) * 0.197);
+            g.setStroke(mark <= pin ? 0xf3b960 : 0x59685b, 1.74);
+            g.strokeLine(mark, 377.0 - size, mark, 377.0 + size);
+        }
+    }
+    g.fillStyle(0x07130d);
+    g.fillRoundRect(pin - 4.8, 366.0, 9.6, 22.0, 3.0);
+    g.linearGradient(pin - 3.0, 368, pin + 3.0, 386, active ? 0xffe2b2 : 0xf5cf91, 0xb47b3a);
+    g.fillRoundRect(pin - 3.9, 367.4, 7.8, 19.2, 2.0);
+    g.setStroke(0x5f391a, 1.1);
+    g.strokeLine(pin, 372, pin, 382);
+}
+
 void status(Canvas& g, int desk, int playing, bool rolling, int focus) {
     const int key = target >= 0 ? target : playing;
     const int trans = shiftFor(desk, notation.index() == 0);
@@ -261,6 +324,22 @@ void status(Canvas& g, int desk, int playing, bool rolling, int focus) {
     }
     g.fillStyle(0xd1d2be);
     g.font(12.2);
+    if (desk == 5 && (focus < 0 || focus >= 23 || focus == 17)) {
+        wireRail(g, 24, focus);
+        wireRail(g, 25, focus);
+        g.font(11.5);
+        g.fillStyle(0xd9ccb1);
+        g.align(TextAlign::Right, TextBaseline::Middle);
+        if (focus == 24)
+            g.fillText("Loose rattle to a short snap", 921, 377.5);
+        else if (focus == 25)
+            g.fillText("Open roll to a tight buzz", 921, 377.5);
+        else if (showRate)
+            g.fillText(format("%.1f strokes/s", rollRate.value()), 921, 377.5);
+        else
+            g.fillText("Hold striped pads for rolls", 921, 377.5);
+        return;
+    }
     hint(g, focus, desk, 252);
     if (transposing()) {
         rocker(g, 763, 364.5, 78, 25, "Written", notation.index() == 0, hover == 21);
