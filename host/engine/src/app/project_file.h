@@ -56,7 +56,7 @@ struct FileOnDisk {
     // alone), published beside the file by the first save as <file><kind>.bak before the autosaves
     // go, then removed.
     struct Keep {
-        std::filesystem::path copy;
+        std::filesystem::path file;
         std::string kind;  // ".pre-branches", ".unreadable-autosave"
     };
     std::vector<Keep> keeps;

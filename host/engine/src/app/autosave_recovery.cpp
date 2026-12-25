@@ -2,7 +2,6 @@
 // Copyright (c) 2026 Supple Audio
 #include "app/autosave_recovery.h"
 #include <algorithm>
-#include <span>
 #include <utility>
 #include "app/autosaves.h"
 #include "app/plugin_suspects.h"
@@ -49,16 +48,17 @@ RecoveredAutosave readForRecovery(const fs::path& folder, const std::vector<fs::
                                   const std::string& path, PluginSuspects& crashed,
                                   std::vector<RecordingWarning>& warnings) {
     RecoveredAutosave out;
-    auto read = firstReadable(
-        folder, files, [&](const fs::path& file, const Error& why, const std::string* text) {
-            const std::string name = file.filename().string();
-            if (text) out.keep.push_back({name, *text, ".unreadable-autosave"});
-            out.failure = why;
-            warnings.push_back(
-                {"recover.autosave",
-                 name + " cannot be read, an older autosave was tried: " + why.message, path, "",
-                 "", name});
-        });
+    auto read = firstReadable(folder, files, [&](const fs::path& file, const Error& why) {
+        const std::string name = file.filename().string();
+        // What is no file of this folder is left alone.
+        std::error_code ec;
+        if (why.code != "recover.outside" && why.code != "recover.not_file" && fs::exists(file, ec))
+            out.keep.push_back({file, ".unreadable-autosave"});
+        out.failure = why;
+        warnings.push_back({"recover.autosave",
+                            name + " cannot be read, an older autosave was tried: " + why.message,
+                            path, "", "", name});
+    });
     if (!read) return out;
     out.name = read->file.filename().string();
     const auto warn = [&](const std::vector<schema::Warning>& list) {
@@ -71,7 +71,7 @@ RecoveredAutosave readForRecovery(const fs::path& folder, const std::vector<fs::
                             "opened main alone: the autosave's branches could not be restored (" +
                                 dropped->message + ")",
                             "/branches", "", "", out.name});
-        out.keep.push_back({out.name, std::move(read->text), ".pre-branches"});
+        out.keep.push_back({read->file, ".pre-branches"});
     }
     // A plug-in a crash report points at, before anything of it loads.
     std::vector<schema::Warning> suspects;
@@ -82,30 +82,28 @@ RecoveredAutosave readForRecovery(const fs::path& folder, const std::vector<fs::
 }
 
 Result<std::vector<ProjectFile::Keep>> keepForFirstSave(
-    const fs::path& folder, const std::vector<RawAutosave>& raw,
+    const fs::path& folder, const std::vector<ProjectFile::Keep>& autosaves,
     const std::vector<ProjectFile::Keep>& already, const std::string& path) {
     std::vector<ProjectFile::Keep> kept;
-    for (const RawAutosave& autosave : raw) {
+    for (const ProjectFile::Keep& autosave : autosaves) {
+        const std::string name = autosave.file.filename().string();
+        std::error_code same;
         if (std::any_of(already.begin(), already.end(), [&](const ProjectFile::Keep& keep) {
-                if (keep.kind != autosave.kind) return false;
-                const auto text = detail::readRecoveryText(keep.copy.parent_path(), keep.copy,
-                                                           model::kMaxProjectBytes);
-                return text && *text == autosave.bytes;
+                return keep.kind == autosave.kind &&
+                       (fs::equivalent(keep.file, autosave.file, same) ||
+                        detail::sameBytes(keep.file, autosave.file));
             }))
             continue;
-        const auto copy =
-            writeCopy(folder, autosave.name + autosave.kind, ".keep",
-                      std::span(reinterpret_cast<const std::uint8_t*>(autosave.bytes.data()),
-                                autosave.bytes.size()));
+        const auto copy = keepCopy(autosave.file, folder, name + autosave.kind, ".keep");
         if (copy) {
             kept.push_back({*copy, autosave.kind});
             continue;
         }
         std::error_code ec;
-        for (const auto& k : kept) fs::remove(k.copy, ec);
+        for (const auto& k : kept) fs::remove(k.file, ec);
         return Error(
             "recover.keep",
-            "could not keep a copy of " + autosave.name +
+            "could not keep a copy of " + name +
                 ", which saving the recovered project would delete: " + copy.error().message,
             path,
             "make " + folder.string() + " writable (or free space) and retry; nothing was changed");

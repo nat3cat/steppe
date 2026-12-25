@@ -709,7 +709,6 @@ Status FileWriter::patch(std::uint64_t at, std::span<const std::uint8_t> bytes) 
     if (seekStream(file_, 0, SEEK_END)) return {};
     return writeError("cannot write " + pathToUtf8(temp_), std::strerror(errno ? errno : EIO));
 }
-Status FileWriter::finish() { return finish(true); }
 Status FileWriter::finish(bool replace) {
     std::string failed;
     errno = 0;
@@ -739,7 +738,7 @@ Status writeFileNew(const fs::path& path, std::span<const std::uint8_t> bytes) {
     auto file = FileWriter::create(path);
     if (!file) return std::move(file).error();
     SUPPLE_TRY(file->write(bytes));
-    return file->finish(false);
+    return file->finishNew();
 }
 
 Status writeFileAtomic(const fs::path& path, std::string_view text) {

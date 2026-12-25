@@ -67,17 +67,17 @@ struct ReadAutosave {
     model::OpenedProject project;
     std::vector<schema::Warning> warnings;
 };
-// The first of `files` in `folder` that opens. `unreadable` hears of each before it that does not,
-// with its bytes when it could be read at all.
+// The first of `files` in `folder` that opens. `unreadable` hears of each before it that does not.
 std::optional<ReadAutosave> firstReadable(
     const std::filesystem::path& folder, const std::vector<std::filesystem::path>& files,
-    const std::function<void(const std::filesystem::path& file, const Error& why,
-                             const std::string* text)>& unreadable = {});
+    const std::function<void(const std::filesystem::path& file, const Error& why)>& unreadable =
+        {});
 
-// Writes `bytes` to a file of its own in `folder`: <base><extension>, or <base>-2<extension> and
-// so on when that is taken. Whole or absent after a power loss, and never over a file another app
-// is writing.
-Result<std::filesystem::path> writeCopy(const std::filesystem::path& folder,
-                                        const std::string& base, const std::string& extension,
-                                        std::span<const std::uint8_t> bytes);
+// Copies `file` to one of its own in `folder`: <base><extension>, or <base>-2<extension> and so on
+// when that is taken. Whole or absent after a power loss, and never over a file another app is
+// writing. A file whose bytes cannot be read gets a second name there instead; "file.unreadable"
+// when it can't have one.
+Result<std::filesystem::path> keepCopy(const std::filesystem::path& file,
+                                       const std::filesystem::path& folder, const std::string& base,
+                                       const std::string& extension);
 }  // namespace supple::engine

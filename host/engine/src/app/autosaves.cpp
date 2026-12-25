@@ -2,7 +2,12 @@
 // Copyright (c) 2026 Supple Audio
 #include "app/autosaves.h"
 #include <algorithm>
+#include <cerrno>
 #include <charconv>
+#include <cstdio>
+#include <memory>
+#include <span>
+#include <system_error>
 #include <utility>
 #include "app/project_file.h"
 #include "project/media_files.h"
@@ -115,17 +120,17 @@ std::vector<fs::path> autosavesAfter(const fs::path& project,
 
 std::optional<ReadAutosave> firstReadable(
     const fs::path& folder, const std::vector<fs::path>& files,
-    const std::function<void(const fs::path&, const Error&, const std::string*)>& unreadable) {
+    const std::function<void(const fs::path&, const Error&)>& unreadable) {
     for (const fs::path& file : files) {
         auto text = detail::readRecoveryText(folder, file, model::kMaxProjectBytes);
         if (!text) {
-            if (unreadable) unreadable(file, text.error(), nullptr);
+            if (unreadable) unreadable(file, text.error());
             continue;
         }
         std::vector<schema::Warning> warnings;
         auto opened = model::parseProjectFile(*text, &warnings, replayableStep);
         if (!opened) {
-            if (unreadable) unreadable(file, opened.error(), &*text);
+            if (unreadable) unreadable(file, opened.error());
             continue;
         }
         return ReadAutosave{file, std::move(*text), std::move(*opened), std::move(warnings)};
@@ -133,13 +138,57 @@ std::optional<ReadAutosave> firstReadable(
     return std::nullopt;
 }
 
-Result<fs::path> writeCopy(const fs::path& folder, const std::string& base,
-                           const std::string& extension, std::span<const std::uint8_t> bytes) {
+namespace {
+// `why`: the reason when the bytes of `file` cannot be read.
+Status copyTo(const fs::path& file, const fs::path& to, std::string& why) {
+    struct Close {
+        void operator()(std::FILE* stream) const { std::fclose(stream); }
+    };
+    std::error_code ec;
+    const std::unique_ptr<std::FILE, Close> in(openRegular(file, FileOpen::ReadLinked, ec));
+    if (!in) {
+        why = ec.message();
+        return okStatus();
+    }
+    auto out = FileWriter::create(to);
+    if (!out) return std::move(out).error();
+    std::vector<std::uint8_t> chunk(std::size_t{1} << 20);
+    while (const std::size_t n = std::fread(chunk.data(), 1, chunk.size(), in.get()))
+        SUPPLE_TRY(out->write(std::span(chunk).first(n)));
+    if (std::ferror(in.get())) {
+        why = std::generic_category().message(errno);
+        return okStatus();
+    }
+    return out->finishNew();
+}
+
+Status linkTo(const fs::path& file, const fs::path& to, const std::string& why) {
+    std::error_code ec;
+    fs::create_directories(to.parent_path(), ec);
+    const Status linked = fs::is_symlink(fs::symlink_status(file, ec))
+                              ? Status(Error("file.link", file.string() + " is a link"))
+                              : linkFile(file, to);
+    if (!linked && linked.error().code == "file.exists") return linked;
+    if (!linked)
+        return Error("file.unreadable", "cannot read " + file.string() + ": " + why, file.string(),
+                     "make the file readable, or move it away");
+    const Status synced = syncParentDirectories(to);
+    if (!synced) fs::remove(to, ec);
+    return synced;
+}
+}  // namespace
+
+Result<fs::path> keepCopy(const fs::path& file, const fs::path& folder, const std::string& base,
+                          const std::string& extension) {
+    std::error_code ec;
     for (int n = 1; n < 10000; ++n) {
-        const fs::path file = folder / (base + (n == 1 ? "" : "-" + std::to_string(n)) + extension);
-        const Status written = writeFileNew(file, bytes);
-        if (written) return file;
-        if (written.error().code != "file.exists") return written.error();
+        const fs::path to = folder / (base + (n == 1 ? "" : "-" + std::to_string(n)) + extension);
+        if (fs::exists(fs::symlink_status(to, ec))) continue;
+        std::string why;
+        Status kept = copyTo(file, to, why);
+        if (!why.empty()) kept = linkTo(file, to, why);
+        if (kept) return to;
+        if (kept.error().code != "file.exists") return kept.error();
     }
     return Error("file.exists", "too many copies of " + base + extension + " are kept",
                  folder.string(), "move the older copies away");

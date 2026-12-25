@@ -77,10 +77,8 @@ Status FileOnDisk::keepUnreadBranches(const fs::path& saving,
     if (branchesUnread.empty() || !fs::exists(saving, ec) ||
         !fs::equivalent(saving, branchesUnread, ec))
         return okStatus();
-    auto bytes = readFile(saving, model::kMaxProjectBytes);
-    auto copy = bytes ? writeCopy(saving.parent_path(),
-                                  saving.filename().string() + ".pre-branches", ".bak", *bytes)
-                      : Result<fs::path>(bytes.error());
+    const auto copy = keepCopy(saving, saving.parent_path(),
+                               saving.filename().string() + ".pre-branches", ".bak");
     if (!copy)
         return Error("project.history_backup",
                      "could not keep a copy of the file before saving over its unreadable "
@@ -99,11 +97,20 @@ Status FileOnDisk::keepUnreadBranches(const fs::path& saving,
 Status FileOnDisk::publishKeeps(const fs::path& saving, std::vector<schema::Warning>* warnings) {
     while (!keeps.empty()) {
         const Keep& keep = keeps.front();
-        auto bytes =
-            detail::readRecoveryFile(keep.copy.parent_path(), keep.copy, model::kMaxProjectBytes);
-        auto backup = bytes ? writeCopy(saving.parent_path(),
-                                        saving.filename().string() + keep.kind, ".bak", *bytes)
-                            : Result<fs::path>(bytes.error());
+        const Status inside = detail::recoveryFileInside(keep.file.parent_path(), keep.file);
+        const auto backup = inside ? keepCopy(keep.file, saving.parent_path(),
+                                              saving.filename().string() + keep.kind, ".bak")
+                                   : Result<fs::path>(inside.error());
+        if (!backup && backup.error().code == "file.unreadable") {
+            // Its folder stays with it (ScratchSession::release).
+            if (warnings)
+                warnings->push_back({"project.history_backup",
+                                     "an autosave that could not be read stays where it is: " +
+                                         backup.error().message,
+                                     keep.file.string()});
+            keeps.erase(keeps.begin());
+            continue;
+        }
         if (!backup)
             return Error("project.history_backup",
                          "could not keep a copy of the recovered autosave before its folder is "
@@ -120,7 +127,7 @@ Status FileOnDisk::publishKeeps(const fs::path& saving, std::vector<schema::Warn
                                      " as " + backup->filename().string(),
                                  backup->string()});
         std::error_code ec;
-        fs::remove(keep.copy, ec);
+        fs::remove(keep.file, ec);
         keeps.erase(keeps.begin());
     }
     return okStatus();

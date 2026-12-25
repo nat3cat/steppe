@@ -1002,6 +1002,57 @@ TEST_CASE("a session with no readable autosave recovers only recordings it can p
     }
 }
 
+TEST_CASE("an autosave whose bytes cannot be had is kept for another time") {
+    // It may be whole: too large for the memory there is now, or on a disk with a fault.
+    Unsaved u;
+    const std::string left = "20261114-085000-9";
+    {
+        auto earlier = u.run(left);
+        rename(*earlier, "Older");
+        earlier->setFixedClock(1'060'000);
+        tickAndAutosave(*earlier);
+    }
+    const fs::path newest = u.folder(left) / "autosave-2.json";
+    REQUIRE(writeFileAtomic(newest, "newest"));
+    fs::permissions(newest, fs::perms::none);  // where that means something
+    auto app = u.run("20261114-100000-1");
+    CHECK(requireValue(app->recoverSession(left)).autosave == "autosave-1.json");
+    std::vector<schema::Warning> warnings;
+    REQUIRE(app->save(u.root / "song" / "song.json", &warnings));
+    CHECK(hasWarning(warnings, "project.history_backup"));
+    CHECK_FALSE(fs::exists(newest));
+    const fs::path kept = u.root / "song" / "song.json.unreadable-autosave.bak";
+    REQUIRE(fs::exists(kept));
+    fs::permissions(kept, fs::perms::owner_read | fs::perms::owner_write);
+    CHECK(*readTextFile(kept) == "newest");
+}
+
+TEST_CASE("an autosave that can be neither read nor linked stays, and the project is saved") {
+    Unsaved u;
+    const std::string left = "20261114-085000-9";
+    {
+        auto earlier = u.run(left);
+        rename(*earlier, "Older");
+        earlier->setFixedClock(1'060'000);
+        tickAndAutosave(*earlier);
+    }
+    REQUIRE(writeFileAtomic(u.folder(left) / "autosave-2.json", "garbage"));
+    auto app = u.run("20261114-100000-1");
+    REQUIRE(app->recoverSession(left));
+    const fs::path kept = u.folder(left) / "autosave-2.json.unreadable-autosave.keep";
+    REQUIRE(fs::exists(kept));
+    fs::permissions(kept, fs::perms::none);
+    if (readTextFile(kept)) return;  // a system or a user that reads it all the same
+    setPlainRenamesForTesting(true);
+    std::vector<schema::Warning> warnings;
+    const auto saved = app->save(u.root / "song" / "song.json", &warnings);
+    setPlainRenamesForTesting(false);
+    REQUIRE(saved);
+    CHECK(hasWarning(warnings, "project.history_backup"));
+    fs::permissions(kept, fs::perms::owner_read | fs::perms::owner_write);
+    CHECK(*readTextFile(kept) == "garbage");
+}
+
 TEST_CASE("a saved project's newer autosave is opened only when asked, keeping the file's path") {
     // Offered, never loaded unasked; it stays unsaved.
     Project p;

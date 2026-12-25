@@ -115,11 +115,12 @@ class FileWriter final : public ByteSink {
     Status write(std::span<const std::uint8_t> bytes) override;
     Status patch(std::uint64_t at, std::span<const std::uint8_t> bytes) override;
     // Synced, and in place of what had the name. Errors as writeFileAtomic's.
-    Status finish();
+    Status finish() { return finish(true); }
+    // Synced, unless something has the name. Errors as writeFileNew's.
+    Status finishNew() { return finish(false); }
 
   private:
     FileWriter() = default;
-    friend Status writeFileNew(const std::filesystem::path&, std::span<const std::uint8_t>);
     Status finish(bool replace);
     std::filesystem::path path_, temp_;
     std::FILE* file_ = nullptr;

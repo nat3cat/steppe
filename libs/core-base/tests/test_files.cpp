@@ -638,6 +638,13 @@ TEST_CASE("a file written a run at a time appears whole or not at all") {
         REQUIRE(writer->write(bytes("given up")));
     }
     CHECK(*readTextFile(file) == "sIZebodyend");
+    {
+        auto writer = FileWriter::create(file);
+        REQUIRE(writer);
+        REQUIRE(writer->write(bytes("not in its place")));
+        CHECK(writer->finishNew().error().code == "file.exists");
+    }
+    CHECK(*readTextFile(file) == "sIZebodyend");
     // A failed sync leaves neither the file nor its beginnings.
     setFileSyncHookForTesting([](const fs::path&) { return false; });
     auto refused = FileWriter::create(file);

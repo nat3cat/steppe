@@ -147,7 +147,7 @@ Result<SessionRecovery> EngineApp::recoverAutosave(const std::string& name) {
     std::vector<schema::Warning> replaced;
     if (Status st = replaceProject(std::move(*found.store), std::move(file), {}, &replaced); !st) {
         std::error_code ec;
-        for (const auto& k : *kept) fs::remove(k.copy, ec);
+        for (const auto& k : *kept) fs::remove(k.file, ec);
         return std::move(st).error();
     }
     // The recovered heads came from another file, though their version numbers may coincide with
@@ -222,7 +222,7 @@ Result<SessionRecovery> EngineApp::recoverSession(const std::string& session) {
         &replaced));
     if (!replacing) {
         std::error_code removeError;
-        for (const auto& k : *kept) fs::remove(k.copy, removeError);
+        for (const auto& k : *kept) fs::remove(k.file, removeError);
         return std::move(replacing).error();
     }
     for (auto& w : replaced) out.warnings.push_back({w.code, w.message, w.path, "", "", ""});

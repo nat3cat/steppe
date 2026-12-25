@@ -21,17 +21,12 @@ Error noAutosave();
 Result<std::vector<std::filesystem::path>> autosaveCandidates(const ProjectFile& project,
                                                               const std::string& name);
 
-// An autosave as it is on disk.
-struct RawAutosave {
-    std::string name, bytes;
-    std::string kind;  // ProjectFile::Keep's
-};
 // What a recovery found. Without a store none of the files opens, and `failure` says why the last
 // did not.
 struct RecoveredAutosave {
     std::optional<model::VersionStore> store;
     std::string name;
-    std::vector<RawAutosave> keep;  // what the store does not restore
+    std::vector<ProjectFile::Keep> keep;  // the autosaves with what the store does not restore
     std::optional<Error> failure;
 };
 // The first of `files` in `folder` that opens. `path`: the argument a warning is about.
@@ -43,6 +38,6 @@ RecoveredAutosave readForRecovery(const std::filesystem::path& folder,
 // before a recovery replaces anything, as the first save deletes the autosaves. Not again what is
 // among `already`, from an earlier recovery.
 Result<std::vector<ProjectFile::Keep>> keepForFirstSave(
-    const std::filesystem::path& folder, const std::vector<RawAutosave>& raw,
+    const std::filesystem::path& folder, const std::vector<ProjectFile::Keep>& autosaves,
     const std::vector<ProjectFile::Keep>& already, const std::string& path);
 }  // namespace supple::engine

@@ -112,7 +112,7 @@ std::vector<RecoverableSession> leftSessions(const fs::path& own,
         s.startedMs = sessionStartedMs(s.session);
         std::string media = model::Project{}.mediaDir;
         std::set<std::string> used;
-        const auto unreadable = [&](const fs::path& file, const Error& why, const std::string*) {
+        const auto unreadable = [&](const fs::path& file, const Error& why) {
             if (warnings)
                 warnings->push_back(
                     {"recover.autosave",
