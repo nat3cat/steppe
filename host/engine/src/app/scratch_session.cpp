@@ -130,6 +130,10 @@ Result<std::vector<fs::path>> ScratchSession::filesToMove(
     ec.clear();  // there is no `to` yet
     for (fs::recursive_directory_iterator it(from, ec), end; !ec && it != end; it.increment(ec)) {
         const auto status = it->symlink_status(ec);
+        if (absent(ec)) {  // a temporary file of a recorder's, gone since the folder was read
+            ec.clear();
+            continue;
+        }
         if (ec) break;
         if (fs::is_symlink(status))
             return Error("project.media_move", "scratch media contains a symlink",

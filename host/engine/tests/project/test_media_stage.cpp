@@ -278,6 +278,21 @@ TEST_CASE_FIXTURE(Rig, "copying says how far it is and can be stopped within a f
     CHECK(fs::file_size(from / "big.wav") == 5u << 20);
 }
 
+TEST_CASE_FIXTURE(Rig, "a file that went since it was listed does not stop the others") {
+    write(from / "a.wav", "a");
+    const Files listed{"a.wav", "a.rec.json.tmp"};
+    for (const Originals originals : {Originals::Go, Originals::Stay}) {
+        begin(originals);
+        REQUIRE(stage->make(listed));
+        CHECK_FALSE(stage->made(listed));
+        CHECK_FALSE(stage->place(listed));
+        CHECK(stage->made({"a.wav"}));
+        REQUIRE(stage->place({"a.wav"}));
+        stage.reset();
+        fs::remove_all(root.path / "song");
+    }
+}
+
 TEST_CASE_FIXTURE(Rig, "what a crashed save left in the folder goes with the next one") {
     // Its process is gone, so nobody holds the lock.
     write(to / ".pending/1-1/session.lock", "");

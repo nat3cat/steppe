@@ -428,7 +428,9 @@ TEST_CASE("a recording begun while a save copies is in the file") {
     SUBCASE("the save goes on when it ends") {
         r.run("transport.stop");
         r.app->tick();
-        CHECK(r.wait(job)["status"] == "done");
+        const json::Value ended = r.wait(job);
+        INFO(requireValue(json::write(ended)));
+        CHECK(ended.find("status")->asString() == "done");
     }
     SUBCASE("quitting ends both") { r.app->clearScratch(); }
     SUBCASE("another project ends both") { REQUIRE(r.app->newProject({})); }

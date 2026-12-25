@@ -116,10 +116,14 @@ Status MediaStage::make(const std::vector<fs::path>& files, const Work& work) {
     for (const auto& file : left) {
         if (work.stop && work.stop()) return stopped();
         advance(0, file, work);
-        const Status made = makeOne(file, work);
-        // One that went meanwhile, as a journal does when its take is in a saved file, is not the
-        // project's any more.
-        if (std::error_code ec; !made && fs::exists(from_ / file, ec)) return made;
+        if (auto one = makeOne(file, work); !one) {
+            // One that went meanwhile is not the project's any more: a journal whose take is in a
+            // saved file, a temporary file of the recording that goes on. Who still counts on it
+            // learns it from made() or place().
+            std::error_code ec;
+            const auto now = fs::symlink_status(from_ / file, ec);
+            if (now.type() != fs::file_type::not_found) return one;
+        }
     }
     return okStatus();
 }
