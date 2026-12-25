@@ -255,6 +255,48 @@ TEST_CASE("bridge requests fail when a scripted child stops reading") {
     CHECK(process->failure().find("stopped responding") != std::string::npos);
 }
 
+TEST_CASE("a state too large for a bridge is refused, and the bridge and its plug-ins live on") {
+    const auto memory = find("com.suppleaudio.test.memory");
+    const auto gain = find("com.suppleaudio.test.gain");
+    char pattern[] = "/tmp/supple-small-bridge-XXXXXX";
+    const char* root = ::mkdtemp(pattern);
+    REQUIRE(root);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            setBridgeExecutable(BRIDGE_PATH);
+            std::filesystem::remove_all(path);
+        }
+    } cleanup{root};
+    const auto executable = cleanup.path / "bridge";
+    std::ofstream(executable) << "#!/bin/sh\nexec '" << BRIDGE_PATH << "' --control-fd "
+                              << bridge::kControlFd << " --max-answer 1048576\n";
+    std::filesystem::permissions(executable, std::filesystem::perms::owner_all);
+    setBridgeExecutable(executable);
+    auto process = requireValue(createBridgeProcess());
+    auto sampler = requireValue(Instance::create(memory, {}, true, process));
+    auto other = requireValue(Instance::create(gain, {}, true, process));
+    const auto refused = [&](const Error& error) {
+        CHECK(error.code == "bridge.message_size");
+        CHECK(error.path == "/instance");
+        CHECK(error.message.find(" 1 MiB") != std::string::npos);
+        CHECK_FALSE(error.hint.empty());
+        CHECK_FALSE(process->failed());
+        CHECK(process->alive());
+        CHECK(other->paramValue(1));
+    };
+    // The bridge's answer. An answer's own few bytes count, so this one is just too large.
+    const std::vector<std::uint8_t> large(1 << 20, 7), small((1 << 20) - 64, 7);
+    REQUIRE(sampler->loadState(large));
+    refused(requireError(sampler->saveState()));
+    REQUIRE(sampler->loadState(small));
+    CHECK(bool(requireValue(sampler->saveState()) == small));
+    // The host's request.
+    BridgeTestAccess::setMaxMessage(*process, 1 << 20);
+    refused(requireError(sampler->loadState(large)));
+    CHECK(bool(requireValue(sampler->saveState()) == small));
+}
+
 namespace {
 template <class M>
 void refusesMalformedReplies(M request) {

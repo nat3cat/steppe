@@ -470,7 +470,7 @@ Result<Bytes> BridgeProcess::exchange(Op op, std::uint32_t to, const Bytes& requ
         reap();
         return Error("host.bridge_failed", failure(), {}, "fx.restart re-creates it");
     }
-    const auto deadline = deadlineAfter(timeoutMs);
+    if (auto refused = tooLarge(request, maxMessage_)) return std::move(*refused);
     std::uint32_t status = 0, from = 0;
     Bytes reply;
     Resource returned = noResource;
@@ -482,8 +482,10 @@ Result<Bytes> BridgeProcess::exchange(Op op, std::uint32_t to, const Bytes& requ
                          "check process/handle resources");
     }
 #endif
-    if (!sendFrame(sock_, static_cast<std::uint32_t>(op), to, request, sent, deadline) ||
-        !recvFrameUntil(sock_, status, from, reply, &returned, deadline)) {
+    // A plug-in reads its own state too: a second more for each part of a large one.
+    const int answerMs = timeoutMs + static_cast<int>(request.size() / kFramePart) * 1000;
+    if (!sendFrame(sock_, static_cast<std::uint32_t>(op), to, request, sent, timeoutMs) ||
+        !recvFrame(sock_, status, from, reply, &returned, answerMs)) {
 #if defined(_WIN32)
         if (sock_->rejectedResource()) {
             fail(kProtocolViolation);

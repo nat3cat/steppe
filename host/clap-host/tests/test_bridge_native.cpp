@@ -340,6 +340,26 @@ TEST_CASE("native bridge shared memory and wakes preserve exact CLAP and VST3 au
         (*local)->deactivate();
     }
 }
+TEST_CASE("a plug-in's large state passes its bridge unchanged, and the others there play on") {
+    setBridgeExecutable(BRIDGE_PATH);
+    auto process = requireValue(createBridgeProcess());
+    auto sampler = bridged("com.suppleaudio.test.memory", process);
+    auto other = bridged("com.suppleaudio.test.gain", process);
+    REQUIRE(sampler->bridgePid() == other->bridgePid());
+    activateAndStart(*other);
+    // Several parts of a frame, and not a whole number of them.
+    std::vector<std::uint8_t> state((std::size_t{70} << 20) + 3);
+    std::uint32_t word = 1;
+    for (auto& byte : state) byte = static_cast<std::uint8_t>((word = word * 1664525 + 7) >> 24);
+    REQUIRE(sampler->loadState(state));
+    const auto saved = requireValue(sampler->saveState());
+    CHECK(bool(saved == state));
+    CHECK_FALSE(sampler->failed());
+    Audio audio(0.25f);
+    REQUIRE(other->process(audio.block()));
+    CHECK(audio.outLeft[0] == doctest::Approx(0.25));
+    stopAndDeactivate(*other);
+}
 TEST_CASE("native bridge crashes isolate shared members and preserve a dedicated process") {
     setBridgeExecutable(BRIDGE_PATH);
     auto shared = requireValue(createBridgeProcess());

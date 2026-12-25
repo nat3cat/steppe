@@ -40,6 +40,9 @@ struct BridgeTestAccess {
         instance->process_->members_.push_back(instance.get());
         return instance;
     }
+    static void setMaxMessage(BridgeProcess& process, std::size_t bytes) {
+        process.maxMessage_ = bytes;
+    }
     static void setId(RemoteInstance& i, std::uint32_t id) { i.instanceId_ = id; }
     static void deliver(BridgeProcess& process) {
         process.ackPending_.store(true, std::memory_order_release);

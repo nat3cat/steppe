@@ -146,6 +146,7 @@ class BridgeProcess {
     bridge::Control sock_ = bridge::noControl;
     std::unique_ptr<bridge::NativeChild> child_;
     std::mutex requests_;  // control calls from instances on the main thread
+    std::size_t maxMessage_ = bridge::kMaxMessage;  // of a request
     std::atomic<bool> failed_{false};
     std::atomic<int> failSignal_{0};
     std::atomic<std::int64_t> hungAt_{0};  // steady ns when it was failed as kHung

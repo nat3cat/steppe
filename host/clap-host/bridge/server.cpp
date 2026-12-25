@@ -138,6 +138,8 @@ bool Server::readRequest() {
                                        "send only the descriptor required by the operation")
                               : handle(static_cast<Op>(op), instance, payload, sent);
     }
+    if (auto large = tooLarge(reply.payload, maxAnswer_))
+        reply = {ReplyStatus::Error, encode(std::move(*large))};
     return sendFrame(control_, static_cast<std::uint32_t>(reply.status), instance, reply.payload);
 }
 

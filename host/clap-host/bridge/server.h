@@ -4,6 +4,7 @@
 // requests of them.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -45,7 +46,8 @@ struct Answer {
 
 class Server {
   public:
-    explicit Server(Control control) : control_(control) {}
+    explicit Server(Control control, std::size_t maxAnswer = kMaxMessage)
+        : control_(control), maxAnswer_(maxAnswer) {}
     ~Server();
     Server(const Server&) = delete;
     Server& operator=(const Server&) = delete;
@@ -75,6 +77,7 @@ class Server {
     bool announce();
 
     const Control control_;
+    const std::size_t maxAnswer_;
     MainThreadWake wake_;  // outlives every instance and its callback threads
     std::map<std::uint32_t, std::unique_ptr<HostedInstance>> instances_;
     std::uint32_t nextId_ = 1;

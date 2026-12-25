@@ -5,7 +5,8 @@
 // --control-fd N). Main-thread requests arrive on the socket; audio-thread
 // commands arrive in per-instance shared memory sent with Activate and run on
 // that instance's audio thread. Exits when the host closes the control socket.
-// `--scan MODULE` instead reads one plug-in file for the scan (scan_mode.h).
+// `--max-answer BYTES` behind it lowers what an answer may be, for a test of what
+// happens above it. `--scan MODULE` instead reads one plug-in file for the scan (scan_mode.h).
 #if defined(_WIN32)
 #include <crtdbg.h>
 #include <windows.h>
@@ -63,17 +64,20 @@ int main(int argc, char** argv) {
     // is read; the file it writes to comes with KeepRun.
     (void)diagctx::registerThread(diagctx::ThreadRole::BridgeControl);
     (void)diagctx::installCrashHandlers(diagctx::CrashHandlers::Bridge);
+    const std::size_t most = argc == 5 && std::string_view(argv[3]) == "--max-answer"
+                                 ? static_cast<std::size_t>(std::strtoull(argv[4], nullptr, 10))
+                                 : kMaxMessage;
 #if defined(_WIN32)
     std::unique_ptr<NativeControl> pipe;
-    if (argc == 3 && std::string_view(argv[1]) == "--control-handle")
+    if (argc >= 3 && std::string_view(argv[1]) == "--control-handle")
         pipe = std::make_unique<NativeControl>(reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(
                                                    std::strtoull(argv[2], nullptr, 10))),
                                                true);
     if (!pipe) return 1;
-    return Server(pipe.get()).run();
+    return Server(pipe.get(), most).run();
 #else
-    const bool other = argc == 3 && std::string_view(argv[1]) == "--control-fd";
-    return Server(other ? std::atoi(argv[2]) : kControlFd).run();
+    const bool other = argc >= 3 && std::string_view(argv[1]) == "--control-fd";
+    return Server(other ? std::atoi(argv[2]) : kControlFd, most).run();
 #endif
 }
 

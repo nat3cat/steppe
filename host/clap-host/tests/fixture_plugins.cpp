@@ -1528,6 +1528,57 @@ clap_process_status CLAP_ABI keyMixProcess(const clap_plugin_t* plugin, const cl
     return CLAP_PROCESS_CONTINUE;
 }
 
+// --- memory (a sampler that keeps its samples in its state) ----------------------------------
+// Its state is whatever was loaded last, of any size; it passes audio on.
+
+const clap_plugin_descriptor_t* memoryDescriptor() {
+    static const char* features[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, nullptr};
+    static const clap_plugin_descriptor_t d = {
+        CLAP_VERSION_INIT, "com.suppleaudio.test.memory", "Test Memory", "Supple Audio", "", "", "",
+        "0.1.0",           "A state of any size",         features};
+    return &d;
+}
+struct Memory {
+    clap_plugin_t plugin{};
+    const clap_host_t* host = nullptr;
+    std::vector<std::uint8_t> kept{1, 2, 3, 4};
+};
+std::vector<std::uint8_t>& kept(const clap_plugin_t* p) {
+    return static_cast<Memory*>(p->plugin_data)->kept;
+}
+bool CLAP_ABI memorySave(const clap_plugin_t* p, const clap_ostream_t* os) {
+    const auto& bytes = kept(p);
+    for (std::size_t at = 0; at < bytes.size();) {
+        const auto wrote = os->write(os, bytes.data() + at, bytes.size() - at);
+        if (wrote <= 0) return false;
+        at += static_cast<std::size_t>(wrote);
+    }
+    return true;
+}
+bool CLAP_ABI memoryLoad(const clap_plugin_t* p, const clap_istream_t* is) {
+    kept(p).clear();
+    std::vector<std::uint8_t> part(std::size_t{1} << 20);
+    for (;;) {
+        const auto got = is->read(is, part.data(), part.size());
+        if (got <= 0) return got == 0;
+        kept(p).insert(kept(p).end(), part.begin(), part.begin() + got);
+    }
+}
+const clap_plugin_state_t kMemoryState = {memorySave, memoryLoad};
+const clap_plugin_audio_ports_t kMemoryPorts = {[](const clap_plugin_t*, bool) { return 1u; },
+                                                gainPortGet};
+const void* CLAP_ABI memoryExt(const clap_plugin_t*, const char* id) {
+    if (!std::strcmp(id, CLAP_EXT_AUDIO_PORTS)) return &kMemoryPorts;
+    return !std::strcmp(id, CLAP_EXT_STATE) ? &kMemoryState : nullptr;
+}
+bool CLAP_ABI memoryActivate(const clap_plugin_t*, double, uint32_t, uint32_t) { return true; }
+clap_process_status CLAP_ABI memoryProcess(const clap_plugin_t*, const clap_process_t* pr) {
+    for (uint32_t c = 0; c < 2; ++c)
+        std::copy_n(pr->audio_inputs[0].data32[c], pr->frames_count,
+                    pr->audio_outputs[0].data32[c]);
+    return CLAP_PROCESS_CONTINUE;
+}
+
 // --- multi-out (a multi-output instrument) -------------------------------------------------
 // No inputs; outputs: "Main" (stereo), "Kick" (stereo) and "Snare" (stereo),
 // each a constant level (0.125, 0.25, 0.5 on both channels) so where each
@@ -2294,7 +2345,7 @@ clap_process_status CLAP_ABI monoProcess(const clap_plugin_t* pl, const clap_pro
 }
 
 uint32_t CLAP_ABI factoryCount(const clap_plugin_factory_t*) {
-    return 25 + static_cast<uint32_t>(std::size(kMonoLayouts));
+    return 26 + static_cast<uint32_t>(std::size(kMonoLayouts));
 }
 const clap_plugin_descriptor_t* CLAP_ABI factoryDesc(const clap_plugin_factory_t*, uint32_t i) {
     return i == 0                                        ? gainDescriptor()
@@ -2323,6 +2374,7 @@ const clap_plugin_descriptor_t* CLAP_ABI factoryDesc(const clap_plugin_factory_t
            : i == 23                                     ? tremoloDescriptor()
            : i >= 24 && i < 24 + std::size(kMonoLayouts) ? monoDescriptor(i - 24)
            : i == 24 + std::size(kMonoLayouts)           ? voiceSineDescriptor()
+           : i == 25 + std::size(kMonoLayouts)           ? memoryDescriptor()
                                                          : nullptr;
 }
 const clap_plugin_t* CLAP_ABI factoryCreate(const clap_plugin_factory_t*, const clap_host_t* host,
@@ -2468,6 +2520,8 @@ const clap_plugin_t* CLAP_ABI factoryCreate(const clap_plugin_factory_t*, const 
     }
     if (!std::strcmp(id, crashDescriptor()->id))
         return make<Crash>(host, crashDescriptor(), crashActivate, crashProcess, crashExt);
+    if (!std::strcmp(id, memoryDescriptor()->id))
+        return make<Memory>(host, memoryDescriptor(), memoryActivate, memoryProcess, memoryExt);
     for (const auto* desc : {keyMixDescriptor(), legacyKeyMixDescriptor()})
         if (!std::strcmp(id, desc->id))
             return make<KeyMix>(host, desc, keyMixActivate, keyMixProcess, keyMixExt);

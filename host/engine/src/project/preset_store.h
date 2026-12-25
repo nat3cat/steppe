@@ -28,7 +28,8 @@ struct PresetKind {
 
 class PresetStore {
   public:
-    static constexpr std::size_t kMaxBytes = 64 * 1024 * 1024;
+    // Room for a plug-in with its samples in its state, and what json::parse() reads.
+    static constexpr std::size_t kMaxBytes = 256 * 1024 * 1024;
 
     PresetStore(std::filesystem::path folder, const PresetKind& kind)
         : folder_(std::move(folder)), kind_(kind) {}

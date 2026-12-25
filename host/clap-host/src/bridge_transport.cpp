@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <string>
 
 namespace supple::host::bridge {
 
@@ -128,31 +129,43 @@ bool readAll(int s, void* data, std::size_t n, int* fd, Deadline deadline, int* 
 #endif
 }  // namespace
 
+std::optional<Error> tooLarge(const std::vector<std::uint8_t>& payload, std::size_t most) {
+    if (payload.size() <= most) return {};
+    return Error("bridge.message_size",
+                 "the plug-in's state is larger than the " + std::to_string(most >> 20) +
+                     " MiB that pass between the app and a plug-in's own process",
+                 "/instance", "fx.set isolation in_process has no such bound");
+}
+
 bool sendFrame(Control socket, std::uint32_t head, std::uint32_t instance,
-               const std::vector<std::uint8_t>& payload, Resource fd, Deadline deadline) {
+               const std::vector<std::uint8_t>& payload, Resource fd, int timeoutMs) {
     if (payload.size() > kMaxMessage) return false;
+    auto deadline = deadlineAfter(timeoutMs);
     std::uint32_t prefix[3] = {static_cast<std::uint32_t>(payload.size()), head, instance};
 #if defined(_WIN32)
     const auto attachment = static_cast<std::uint64_t>(fd);
-    return socket && socket->write(prefix, sizeof(prefix), deadline) &&
-           socket->write(&attachment, sizeof(attachment), deadline) &&
-           (payload.empty() || socket->write(payload.data(), payload.size(), deadline));
+    if (!socket || !socket->write(prefix, sizeof(prefix), deadline) ||
+        !socket->write(&attachment, sizeof(attachment), deadline))
+        return false;
 #else
-    return writeAll(socket, prefix, sizeof prefix, fd, deadline) &&
-           (payload.empty() || writeAll(socket, payload.data(), payload.size(), -1, deadline));
+    if (!writeAll(socket, prefix, sizeof prefix, fd, deadline)) return false;
 #endif
+    for (std::size_t at = 0; at < payload.size(); at += kFramePart) {
+        const std::size_t part = std::min(kFramePart, payload.size() - at);
+        if (at) deadline = deadlineAfter(timeoutMs);
+#if defined(_WIN32)
+        if (!socket->write(payload.data() + at, part, deadline)) return false;
+#else
+        if (!writeAll(socket, payload.data() + at, part, -1, deadline)) return false;
+#endif
+    }
+    return true;
 }
 
 bool recvFrame(Control socket, std::uint32_t& head, std::uint32_t& instance,
                std::vector<std::uint8_t>& payload, Resource* fd, int timeoutMs,
                int* descriptorCount) {
-    return recvFrameUntil(socket, head, instance, payload, fd, deadlineAfter(timeoutMs),
-                          descriptorCount);
-}
-
-bool recvFrameUntil(Control socket, std::uint32_t& head, std::uint32_t& instance,
-                    std::vector<std::uint8_t>& payload, Resource* fd, Deadline deadline,
-                    int* descriptorCount) {
+    auto deadline = deadlineAfter(timeoutMs);
     if (fd) *fd = -1;
     if (descriptorCount) *descriptorCount = 0;
     auto fail = [&] {
@@ -189,14 +202,20 @@ bool recvFrameUntil(Control socket, std::uint32_t& head, std::uint32_t& instance
     if (prefix[0] > kMaxMessage) return fail();
     head = prefix[1];
     instance = prefix[2];
-    payload.resize(prefix[0]);
+    // Grown as it arrives: a size alone, which may be a corrupted peer's, takes no memory.
+    payload.clear();
+    while (payload.size() < prefix[0]) {
+        const std::size_t at = payload.size();
+        const std::size_t part = std::min(kFramePart, prefix[0] - at);
+        if (at) deadline = deadlineAfter(timeoutMs);
+        payload.resize(at + part);
 #if defined(_WIN32)
-    if (prefix[0] && !socket->read(payload.data(), payload.size(), deadline)) return fail();
+        if (!socket->read(payload.data() + at, part, deadline)) return fail();
 #else
-    if (prefix[0] &&
-        !readAll(socket, payload.data(), payload.size(), fd, deadline, descriptorCount))
-        return fail();
+        if (!readAll(socket, payload.data() + at, part, fd, deadline, descriptorCount))
+            return fail();
 #endif
+    }
     return true;
 }
 

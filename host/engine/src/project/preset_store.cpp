@@ -41,8 +41,10 @@ Result<fs::path> PresetStore::save(const std::string& name, const json::Value& d
     SUPPLE_TRY(checkNewName(name));
     const std::string text = json::writeCanonical(document) + "\n";
     if (text.size() > kMaxBytes)
-        return Error("preset.size", std::string("the ") + kind_.noun + " exceeds 64 MiB", "/name",
-                     "save fewer plug-ins, or ones with a smaller state");
+        return Error("preset.size",
+                     std::string("the ") + kind_.noun + " exceeds " +
+                         std::to_string(kMaxBytes >> 20) + " MiB",
+                     "/name", "save fewer plug-ins, or ones with a smaller state");
     std::error_code ec;
     fs::create_directories(folder_, ec);
     if (ec)

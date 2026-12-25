@@ -209,6 +209,9 @@ error, never a crash.
   closes one it does not keep before it answers.
 - The bridge refuses a bad request and goes on. A bad *reply* ends the bridge: the
   stream can no longer be trusted. The host never touches a handle a reply names.
+- A message may be 1 GiB, for plug-ins that keep their samples in their state. It
+  is carried in parts of 16 MiB. A larger one is not sent: the request fails with
+  `bridge.message_size`, and the bridge and everything in it goes on.
 
 ### Hearing from it
 
@@ -236,6 +239,9 @@ killed with every instance in it.
 | start, stop, reset, flush | 5/2 of that, plus 2 s |
 | making an instance | 20 s |
 | any other request | 10 s, or longer when the instance's own deadline is |
+
+The deadline is for each part of a message, and a plug-in given a large state has
+a second more for each part of it.
 
 `abandonBridge()` ends such a wait from any thread within 10 ms, for a render
 nobody wants any more. It takes every instance in that bridge along, so only the
