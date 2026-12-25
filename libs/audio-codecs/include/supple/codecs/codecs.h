@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Lossy render encoders (render.md Chain, ADR-0055): MP3 (LAME 3.100) and
-// Ogg Vorbis (libvorbis 1.3.7), and an Ogg Vorbis decoder (vorbisfile) for
-// the delivery checks. Main/worker threads only. Deterministic: the same
+// Ogg Vorbis (libvorbis 1.3.7); audio-file decodes both. They encode a run of
+// frames at a time and hold neither the audio nor the file; the ones that take
+// AudioData are the same encoders. Main/worker threads only. Deterministic: the same
 // audio and options give the same bytes (no clock, no randomness; the Ogg
 // stream serial number is an option). Thread-safe: MP3 encodes run one at a
 // time (LAME keeps shared static tables); Vorbis encodes run in parallel.
@@ -29,6 +30,7 @@ struct Mp3Options {
     int vbrQuality = 2;     // VBR, 0 (best) to 9
     audio::FileTags tags;
 };
+Status encodeMp3(FrameSource& source, ByteSink& to, const Mp3Options& options = {});
 Result<std::vector<std::uint8_t>> encodeMp3(const audio::AudioData& data,
                                             const Mp3Options& options = {});
 
@@ -39,8 +41,8 @@ struct VorbisOptions {
     std::uint32_t serial = 1;  // the Ogg logical stream's serial number
     audio::FileTags tags;
 };
+Status encodeVorbis(FrameSource& source, ByteSink& to, const VorbisOptions& options = {});
 Result<std::vector<std::uint8_t>> encodeVorbis(const audio::AudioData& data,
                                                const VorbisOptions& options = {});
-Result<audio::AudioData> decodeVorbis(std::span<const std::uint8_t> bytes);
 
 }  // namespace supple::codecs

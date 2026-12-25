@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <memory>
+#include <span>
 
 #include "supple/audio/audio_file.h"
 
@@ -19,16 +20,24 @@ class Decoder {
   public:
     // Errors as readAudioHead's, without the file's name.
     static Result<std::unique_ptr<Decoder>> open(const std::filesystem::path& path);
+    // It borrows `bytes`.
+    static Result<std::unique_ptr<Decoder>> open(std::span<const std::uint8_t> bytes);
     virtual ~Decoder() = default;
 
     Container container = Container::Unknown;
     unsigned channels = 0;
     double rate = 0;
-    // The frames the header gives, but no more than two a byte, the most any
-    // encoding stores (0: it does not say, MP3).
+    // The frames the header gives (0: it does not say, as in MP3). Only a fixed
+    // frame size makes it more than a claim.
     std::uint64_t declared = 0;
-    // A WAV whose data chunk declares more than the file holds.
+    // Frames to make room for: the claim, as far as the size of the file makes it
+    // likely.
+    std::uint64_t likely() const { return std::min(declared, 2 * bytes); }
+    std::uint64_t bytes = 0;  // of the file
+    // A WAV or AIFF whose header declares more than the file holds.
     bool truncated = false;
+    int bitsPerSample = 0;  // WAV and AIFF
+    bool floatSamples = false;
     // Every frame has the same size in the file, so that seek() works and
     // `declared` is exact.
     bool fixedFrames = false;
@@ -43,8 +52,10 @@ class Decoder {
     virtual std::uint64_t read(std::uint64_t frames, float* out) = 0;
     // The next frame to read. Only with fixedFrames, and at most `declared`.
     virtual bool seek(std::uint64_t) { return false; }
-    // The open file, to tell whether it was changed meanwhile.
+    // The open file, to tell whether it was changed meanwhile; null for bytes.
     virtual std::FILE* file() const = 0;
+    // Whether the end of its frames was an error of the disk.
+    bool failed() const { return file() && std::ferror(file()); }
 };
 
 }  // namespace supple::audio::detail

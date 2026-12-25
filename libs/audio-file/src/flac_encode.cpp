@@ -18,7 +18,7 @@
 
 #include "metadata.h"
 #include "quantize.h"
-#include "supple/audio/audio_file.h"
+#include "supple/audio/audio_store.h"
 #include "supple/base/files.h"
 #include "supple/base/md5.h"
 #include "supple/base/rng.h"
@@ -289,43 +289,28 @@ int sampleSizeCode(int bps) {
 
 }  // namespace
 
-Result<std::vector<std::uint8_t>> encodeFlac(const AudioData& data, const FlacOptions& options,
-                                             const EncodeExtras& extras) {
-    const std::size_t channels = data.channelCount();
-    const std::size_t frames = data.frames();
+Status encodeFlac(FrameSource& source, ByteSink& to, const FlacOptions& options,
+                  const EncodeExtras& extras) {
+    const std::size_t channels = source.channels();
+    const auto frames = static_cast<std::uint64_t>(source.frames());
     const int bps = options.bitsPerSample;
     if (channels < 1 || channels > 8)
         return Error("audio.encode", "FLAC holds 1 to 8 channels", {}, "mix down first");
     if (bps != 16 && bps != 24)
         return Error("audio.encode", "FLAC bit depth must be 16 or 24", "/bit_depth");
-    if (!std::isfinite(data.sampleRate) || data.sampleRate < 1 || data.sampleRate > 655350)
+    if (!std::isfinite(source.sampleRate()) || source.sampleRate() < 1 ||
+        source.sampleRate() > 655350)
         return Error("audio.encode", "invalid sample rate for FLAC", {}, "use 1 .. 655350 Hz");
-    for (const auto& channel : data.channels)
-        if (channel.size() != frames)
-            return Error("audio.encode", "channels have different lengths");
+    if (frames >= std::uint64_t{1} << 36)
+        return Error("audio.encode", "FLAC is limited to 2^36 frames", {}, "use WAV (RF64)");
     const auto blockSize = static_cast<std::size_t>(std::clamp(options.blockSize, 16, 65535));
-
-    // Quantize exactly as encodeWav does (one dither stream, frame by frame).
-    std::vector<std::vector<std::int64_t>> pcm(channels, std::vector<std::int64_t>(frames));
-    detail::Quantizer quantize(bps, options.dither, extras.shaped, options.ditherSeed, channels);
-    Md5 md5;
-    const std::size_t bytesPer = static_cast<std::size_t>(bps / 8);
-    std::vector<std::uint8_t> md5Frame(channels * bytesPer);
-    for (std::size_t i = 0; i < frames; ++i) {
-        std::size_t w = 0;
-        for (std::size_t c = 0; c < channels; ++c) {
-            const auto q = static_cast<std::int64_t>(quantize(data.channels[c][i], c));
-            pcm[c][i] = q;
-            for (std::size_t b = 0; b < bytesPer; ++b)
-                md5Frame[w++] = static_cast<std::uint8_t>(static_cast<std::uint64_t>(q) >> (8 * b));
-        }
-        md5.update(md5Frame);
-    }
+    auto tags = detail::flacTagBlocks(extras.metadata.tags);
+    if (!tags) return std::move(tags).error();
 
     BitWriter out;
     out.bits(0x664C6143u, 32);  // "fLaC"
-    // STREAMINFO (last metadata block, 34 bytes); frame sizes patched below.
-    out.bit(1);
+    // STREAMINFO (34 bytes); the frame sizes and the MD5 are patched below.
+    out.bit(tags->empty());  // the last metadata block
     out.bits(0, 7);
     out.bits(34, 24);
     const std::size_t info = out.size();
@@ -333,111 +318,138 @@ Result<std::vector<std::uint8_t>> encodeFlac(const AudioData& data, const FlacOp
     out.bits(blockSize, 16);
     out.bits(0, 24);  // min frame size
     out.bits(0, 24);  // max frame size
-    out.bits(static_cast<std::uint64_t>(std::lround(data.sampleRate)), 20);
+    out.bits(static_cast<std::uint64_t>(std::lround(source.sampleRate())), 20);
     out.bits(channels - 1, 3);
     out.bits(static_cast<std::uint64_t>(bps - 1), 5);
     out.bits(frames, 36);
-    for (std::uint8_t byte : md5.finish()) out.bits(byte, 8);
+    for (int i = 0; i < 16; ++i) out.bits(0, 8);  // MD5
+    out.bytes.insert(out.bytes.end(), tags->begin(), tags->end());
+    SUPPLE_TRY(to.write(out.bytes));
 
+    // Quantized exactly as encodeWav does (one dither stream, frame by frame).
+    detail::Quantizer quantize(bps, options.dither, extras.shaped, options.ditherSeed, channels);
+    Md5 md5;
+    const std::size_t bytesPer = static_cast<std::size_t>(bps / 8);
+    std::vector<std::uint8_t> md5Run(blockSize * channels * bytesPer);
     std::size_t minFrame = std::numeric_limits<std::size_t>::max(), maxFrame = 0;
     std::vector<std::int64_t> side(blockSize), mid(blockSize);
     std::vector<std::vector<std::int64_t>> block(channels, std::vector<std::int64_t>(blockSize));
     std::uint64_t frameNumber = 0;
-    for (std::size_t start = 0; start < frames; start += blockSize, ++frameNumber) {
-        const std::size_t n = std::min(blockSize, frames - start);
-        for (std::size_t c = 0; c < channels; ++c)
-            std::copy_n(pcm[c].begin() + static_cast<std::ptrdiff_t>(start), n, block[c].begin());
-        // Channel assignment: 0..7 independent; stereo may decorrelate.
-        int assignment = static_cast<int>(channels) - 1;
-        std::vector<SubframePlan> plans;
-        std::vector<const std::vector<std::int64_t>*> signals;
-        std::vector<int> depths;
-        if (channels == 2) {
-            for (std::size_t i = 0; i < n; ++i) {
-                side[i] = block[0][i] - block[1][i];
-                mid[i] = (block[0][i] + block[1][i]) >> 1;
+    SUPPLE_TRY(forEachRun(
+        source,
+        [&](float* const* in, std::size_t n) {
+            std::size_t w = 0;
+            for (std::size_t i = 0; i < n; ++i)
+                for (std::size_t c = 0; c < channels; ++c) {
+                    const auto q = static_cast<std::int64_t>(quantize(in[c][i], c));
+                    block[c][i] = q;
+                    for (std::size_t b = 0; b < bytesPer; ++b)
+                        md5Run[w++] =
+                            static_cast<std::uint8_t>(static_cast<std::uint64_t>(q) >> (8 * b));
+                }
+            md5.update(std::span<const std::uint8_t>(md5Run).first(w));
+            // Channel assignment: 0..7 independent; stereo may decorrelate.
+            int assignment = static_cast<int>(channels) - 1;
+            std::vector<SubframePlan> plans;
+            std::vector<const std::vector<std::int64_t>*> signals;
+            std::vector<int> depths;
+            if (channels == 2) {
+                for (std::size_t i = 0; i < n; ++i) {
+                    side[i] = block[0][i] - block[1][i];
+                    mid[i] = (block[0][i] + block[1][i]) >> 1;
+                }
+                const SubframePlan l = planSubframe(block[0], n, bps);
+                const SubframePlan r = planSubframe(block[1], n, bps);
+                const SubframePlan s = planSubframe(side, n, bps + 1);
+                const SubframePlan m = planSubframe(mid, n, bps);
+                const std::uint64_t costs[4] = {l.bits + r.bits, l.bits + s.bits, s.bits + r.bits,
+                                                m.bits + s.bits};
+                const int pick =
+                    static_cast<int>(std::min_element(std::begin(costs), std::end(costs)) - costs);
+                switch (pick) {
+                    case 0:
+                        assignment = 1;
+                        plans = {l, r};
+                        signals = {&block[0], &block[1]};
+                        depths = {bps, bps};
+                        break;
+                    case 1:
+                        assignment = 8;  // left/side
+                        plans = {l, s};
+                        signals = {&block[0], &side};
+                        depths = {bps, bps + 1};
+                        break;
+                    case 2:
+                        assignment = 9;  // side/right
+                        plans = {s, r};
+                        signals = {&side, &block[1]};
+                        depths = {bps + 1, bps};
+                        break;
+                    default:
+                        assignment = 10;  // mid/side
+                        plans = {m, s};
+                        signals = {&mid, &side};
+                        depths = {bps, bps + 1};
+                        break;
+                }
+            } else {
+                for (std::size_t c = 0; c < channels; ++c) {
+                    plans.push_back(planSubframe(block[c], n, bps));
+                    signals.push_back(&block[c]);
+                    depths.push_back(bps);
+                }
             }
-            const SubframePlan l = planSubframe(block[0], n, bps);
-            const SubframePlan r = planSubframe(block[1], n, bps);
-            const SubframePlan s = planSubframe(side, n, bps + 1);
-            const SubframePlan m = planSubframe(mid, n, bps);
-            const std::uint64_t costs[4] = {l.bits + r.bits, l.bits + s.bits, s.bits + r.bits,
-                                            m.bits + s.bits};
-            const int pick =
-                static_cast<int>(std::min_element(std::begin(costs), std::end(costs)) - costs);
-            switch (pick) {
-                case 0:
-                    assignment = 1;
-                    plans = {l, r};
-                    signals = {&block[0], &block[1]};
-                    depths = {bps, bps};
-                    break;
-                case 1:
-                    assignment = 8;  // left/side
-                    plans = {l, s};
-                    signals = {&block[0], &side};
-                    depths = {bps, bps + 1};
-                    break;
-                case 2:
-                    assignment = 9;  // side/right
-                    plans = {s, r};
-                    signals = {&side, &block[1]};
-                    depths = {bps + 1, bps};
-                    break;
-                default:
-                    assignment = 10;  // mid/side
-                    plans = {m, s};
-                    signals = {&mid, &side};
-                    depths = {bps, bps + 1};
-                    break;
-            }
-        } else {
-            for (std::size_t c = 0; c < channels; ++c) {
-                plans.push_back(planSubframe(block[c], n, bps));
-                signals.push_back(&block[c]);
-                depths.push_back(bps);
-            }
-        }
-        BitWriter f;
-        f.bits(0x3FFE, 14);
-        f.bit(0);  // reserved
-        f.bit(0);  // fixed block size
-        int extra = 0;
-        const int sizeCode = blockSizeCode(n, extra);
-        f.bits(static_cast<std::uint64_t>(sizeCode), 4);
-        f.bits(0, 4);  // sample rate: from STREAMINFO
-        f.bits(static_cast<std::uint64_t>(assignment), 4);
-        f.bits(static_cast<std::uint64_t>(sampleSizeCode(bps)), 3);
-        f.bit(0);
-        writeFrameNumber(f, frameNumber);
-        if (extra) f.bits(n - 1, extra);
-        f.bits(crc8(f.bytes.data(), f.size()), 8);
-        for (std::size_t c = 0; c < plans.size(); ++c)
-            writeSubframe(f, plans[c], *signals[c], n, depths[c]);
-        f.align();
-        const std::uint16_t crc = crc16(f.bytes.data(), f.size());
-        f.bits(crc, 16);
-        minFrame = std::min(minFrame, f.size());
-        maxFrame = std::max(maxFrame, f.size());
-        out.bytes.insert(out.bytes.end(), f.bytes.begin(), f.bytes.end());
-    }
+            BitWriter f;
+            f.bits(0x3FFE, 14);
+            f.bit(0);  // reserved
+            f.bit(0);  // fixed block size
+            int extra = 0;
+            const int sizeCode = blockSizeCode(n, extra);
+            f.bits(static_cast<std::uint64_t>(sizeCode), 4);
+            f.bits(0, 4);  // sample rate: from STREAMINFO
+            f.bits(static_cast<std::uint64_t>(assignment), 4);
+            f.bits(static_cast<std::uint64_t>(sampleSizeCode(bps)), 3);
+            f.bit(0);
+            writeFrameNumber(f, frameNumber++);
+            if (extra) f.bits(n - 1, extra);
+            f.bits(crc8(f.bytes.data(), f.size()), 8);
+            for (std::size_t c = 0; c < plans.size(); ++c)
+                writeSubframe(f, plans[c], *signals[c], n, depths[c]);
+            f.align();
+            const std::uint16_t crc = crc16(f.bytes.data(), f.size());
+            f.bits(crc, 16);
+            minFrame = std::min(minFrame, f.size());
+            maxFrame = std::max(maxFrame, f.size());
+            return to.write(f.bytes);
+        },
+        blockSize));
     if (frames == 0) minFrame = 0;
-    for (int b = 0; b < 3; ++b) {
-        out.bytes[info + 4 + static_cast<std::size_t>(b)] =
-            static_cast<std::uint8_t>(minFrame >> (8 * (2 - b)));
-        out.bytes[info + 7 + static_cast<std::size_t>(b)] =
-            static_cast<std::uint8_t>(maxFrame >> (8 * (2 - b)));
+    std::array<std::uint8_t, 6> sizes{};
+    for (std::size_t b = 0; b < 3; ++b) {
+        sizes[b] = static_cast<std::uint8_t>(minFrame >> (8 * (2 - b)));
+        sizes[3 + b] = static_cast<std::uint8_t>(maxFrame >> (8 * (2 - b)));
     }
-    return detail::flacWithTags(std::move(out.bytes), extras.metadata.tags);
+    SUPPLE_TRY(to.patch(info + 4, sizes));
+    return to.patch(info + 18, md5.finish());
+}
+
+Result<std::vector<std::uint8_t>> encodeFlac(const AudioData& data, const FlacOptions& options,
+                                             const EncodeExtras& extras) {
+    SUPPLE_TRY(detail::checkLengths(data));
+    HeldAudio source(data);
+    ByteBuffer out;
+    SUPPLE_TRY(encodeFlac(source, out, options, extras));
+    return std::move(out.bytes);
 }
 
 Status writeFlac(const std::filesystem::path& path, const AudioData& data,
                  const FlacOptions& options) {
-    auto bytes = encodeFlac(data, options);
-    if (!bytes) return std::move(bytes).error();
-    std::error_code ec;
-    std::filesystem::create_directories(path.parent_path(), ec);
-    return writeFileAtomic(path, *bytes);
+    SUPPLE_TRY(detail::checkLengths(data));
+    HeldAudio source(data);
+    auto file = FileWriter::create(path);
+    if (!file) return std::move(file).error();
+    SUPPLE_TRY(encodeFlac(source, *file, options));
+    return file->finish();
 }
 
 }  // namespace supple::audio

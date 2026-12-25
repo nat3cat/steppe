@@ -10,9 +10,12 @@
 #include "supple/audio/audio_file.h"
 
 namespace supple::audio::detail {
-// Adds bext (before fmt), LIST INFO and cue/adtl (after data) to a RIFF WAV.
-Result<std::vector<std::uint8_t>> wavWithMetadata(std::vector<std::uint8_t> riff,
-                                                  const FileMetadata& metadata);
-// Adds VORBIS_COMMENT and PICTURE blocks after STREAMINFO.
-std::vector<std::uint8_t> flacWithTags(std::vector<std::uint8_t> flac, const FileTags& tags);
+// The chunks of a WAV before its fmt chunk (bext) and after its audio, which
+// ends on an even byte (LIST INFO, cue, adtl).
+std::vector<std::uint8_t> wavFront(const FileMetadata& metadata);
+std::vector<std::uint8_t> wavBehind(const FileMetadata& metadata);
+// The blocks after a FLAC's STREAMINFO: VORBIS_COMMENT and PICTURE, or none.
+Result<std::vector<std::uint8_t>> flacTagBlocks(const FileTags& tags);
+// "audio.encode" unless the channels are equally long.
+Status checkLengths(const AudioData& data);
 }  // namespace supple::audio::detail

@@ -5,12 +5,11 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 
+#include "supple/audio/audio_store.h"
 #include "supple/base/files.h"
 #include "vorbis/codec.h"
 #include "vorbis/vorbisenc.h"
-#include "vorbis/vorbisfile.h"
 
 namespace supple::codecs {
 namespace {
@@ -45,46 +44,17 @@ struct Encoder {
     Encoder& operator=(const Encoder&) = delete;
 };
 
-void append(std::vector<std::uint8_t>& out, const ogg_page& page) {
-    out.insert(out.end(), page.header, page.header + page.header_len);
-    out.insert(out.end(), page.body, page.body + page.body_len);
-}
-
-// vorbisfile reads from memory through these callbacks.
-struct Memory {
-    std::span<const std::uint8_t> bytes;
-    std::size_t at = 0;
-};
-std::size_t readMemory(void* into, std::size_t size, std::size_t count, void* source) {
-    auto& m = *static_cast<Memory*>(source);
-    const std::size_t n = std::min(size * count, m.bytes.size() - m.at);
-    if (n) std::memcpy(into, m.bytes.data() + m.at, n);
-    m.at += n;
-    return size ? n / size : 0;
-}
-int seekMemory(void* source, ogg_int64_t offset, int whence) {
-    auto& m = *static_cast<Memory*>(source);
-    const auto base = whence == SEEK_SET   ? ogg_int64_t{0}
-                      : whence == SEEK_CUR ? static_cast<ogg_int64_t>(m.at)
-                                           : static_cast<ogg_int64_t>(m.bytes.size());
-    const ogg_int64_t target = base + offset;
-    if (target < 0 || target > static_cast<ogg_int64_t>(m.bytes.size())) return -1;
-    m.at = static_cast<std::size_t>(target);
-    return 0;
-}
-long tellMemory(void* source) { return static_cast<long>(static_cast<Memory*>(source)->at); }
 }  // namespace
 
-Result<std::vector<std::uint8_t>> encodeVorbis(const audio::AudioData& data,
-                                               const VorbisOptions& options) {
-    const std::size_t channels = data.channelCount();
+Status encodeVorbis(FrameSource& source, ByteSink& to, const VorbisOptions& options) {
+    const std::size_t channels = source.channels();
     if (channels != 1 && channels != 2) return encodeError("1 or 2 channels");
-    if (!(data.sampleRate >= 8000 && data.sampleRate <= 192000))
+    if (!(source.sampleRate() >= 8000 && source.sampleRate() <= 192000))
         return encodeError("unsupported sample rate");
     if (!(options.quality >= -1 && options.quality <= 10)) return encodeError("quality");
     Encoder e;
     if (vorbis_encode_init_vbr(&e.info, static_cast<long>(channels),
-                               static_cast<long>(std::lround(data.sampleRate)),
+                               static_cast<long>(std::lround(source.sampleRate())),
                                static_cast<float>(options.quality / 10.0)) != 0)
         return encodeError("this rate and quality are not supported");
     for (const auto& [key, value] : audio::vorbisComments(options.tags))
@@ -98,67 +68,50 @@ Result<std::vector<std::uint8_t>> encodeVorbis(const audio::AudioData& data,
     e.dspReady = true;
     ogg_stream_init(&e.stream, static_cast<int>(options.serial));
     e.streamReady = true;
-    std::vector<std::uint8_t> out;
+    const auto give = [&](const ogg_page& page) -> Status {
+        SUPPLE_TRY(to.write({page.header, static_cast<std::size_t>(page.header_len)}));
+        return to.write({page.body, static_cast<std::size_t>(page.body_len)});
+    };
     ogg_packet identification, comments, codebooks;
     vorbis_analysis_headerout(&e.dsp, &e.comment, &identification, &comments, &codebooks);
     ogg_stream_packetin(&e.stream, &identification);
     ogg_stream_packetin(&e.stream, &comments);
     ogg_stream_packetin(&e.stream, &codebooks);
     ogg_page page;
-    while (ogg_stream_flush(&e.stream, &page) != 0) append(out, page);  // audio starts a page
-    auto drain = [&] {
+    while (ogg_stream_flush(&e.stream, &page) != 0) SUPPLE_TRY(give(page));  // audio starts a page
+    auto drain = [&]() -> Status {
         ogg_packet packet;
         while (vorbis_analysis_blockout(&e.dsp, &e.block) == 1) {
             vorbis_analysis(&e.block, nullptr);
             vorbis_bitrate_addblock(&e.block);
             while (vorbis_bitrate_flushpacket(&e.dsp, &packet) == 1) {
                 ogg_stream_packetin(&e.stream, &packet);
-                while (ogg_stream_pageout(&e.stream, &page) != 0) append(out, page);
+                while (ogg_stream_pageout(&e.stream, &page) != 0) SUPPLE_TRY(give(page));
             }
         }
+        return okStatus();
     };
-    const std::size_t frames = data.frames();
-    constexpr std::size_t kChunk = 4096;
-    for (std::size_t at = 0; at < frames; at += kChunk) {
-        const std::size_t n = std::min(kChunk, frames - at);
-        float** buffer = vorbis_analysis_buffer(&e.dsp, static_cast<int>(n));
-        for (std::size_t c = 0; c < channels; ++c)
-            std::copy_n(data.channels[c].data() + at, n, buffer[c]);
-        vorbis_analysis_wrote(&e.dsp, static_cast<int>(n));
-        drain();
-    }
+    SUPPLE_TRY(forEachRun(
+        source,
+        [&](float* const* in, std::size_t count) {
+            float** buffer = vorbis_analysis_buffer(&e.dsp, static_cast<int>(count));
+            for (std::size_t c = 0; c < channels; ++c) std::copy_n(in[c], count, buffer[c]);
+            vorbis_analysis_wrote(&e.dsp, static_cast<int>(count));
+            return drain();
+        },
+        4096));
     vorbis_analysis_wrote(&e.dsp, 0);  // end of stream
-    drain();
-    while (ogg_stream_flush(&e.stream, &page) != 0) append(out, page);
-    return out;
+    SUPPLE_TRY(drain());
+    while (ogg_stream_flush(&e.stream, &page) != 0) SUPPLE_TRY(give(page));
+    return okStatus();
 }
 
-Result<audio::AudioData> decodeVorbis(std::span<const std::uint8_t> bytes) {
-    Memory memory{bytes, 0};
-    ov_callbacks callbacks{readMemory, seekMemory, nullptr, tellMemory};
-    OggVorbis_File file;
-    if (ov_open_callbacks(&memory, &file, nullptr, 0, callbacks) != 0)
-        return Error("audio.decode", "could not decode the Ogg Vorbis data", {},
-                     "the file may be truncated or not Ogg Vorbis");
-    const vorbis_info* info = ov_info(&file, -1);
-    audio::AudioData out;
-    out.sampleRate = static_cast<double>(info->rate);
-    const auto channels = static_cast<std::size_t>(info->channels);
-    out.channels.assign(channels, {});
-    int section = 0;
-    for (;;) {
-        float** pcm = nullptr;
-        const long n = ov_read_float(&file, &pcm, 4096, &section);
-        if (n == 0) break;
-        if (n < 0) {
-            ov_clear(&file);
-            return Error("audio.decode", "Ogg Vorbis data is damaged", {}, "render the file again");
-        }
-        for (std::size_t c = 0; c < channels; ++c)
-            out.channels[c].insert(out.channels[c].end(), pcm[c], pcm[c] + n);
-    }
-    ov_clear(&file);
-    return out;
+Result<std::vector<std::uint8_t>> encodeVorbis(const audio::AudioData& data,
+                                               const VorbisOptions& options) {
+    audio::HeldAudio source(data);
+    ByteBuffer out;
+    SUPPLE_TRY(encodeVorbis(source, out, options));
+    return std::move(out.bytes);
 }
 
 }  // namespace supple::codecs

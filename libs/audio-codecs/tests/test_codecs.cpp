@@ -8,7 +8,9 @@
 #include <string_view>
 #include <thread>
 
+#include <supple/base/files.h>
 #include <supple/codecs/codecs.h>
+#include "../../../tests/file_platform.h"
 
 using namespace supple;
 
@@ -76,16 +78,62 @@ TEST_CASE("Ogg Vorbis: a round trip keeps length and level; comments; determinis
     CHECK(contains(bytes, "OggS"));
     CHECK(contains(bytes, "TITLE=Loop"));
     CHECK(contains(bytes, "METADATA_BLOCK_PICTURE="));
-    auto decoded = requireValue(codecs::decodeVorbis(bytes));
+    auto decoded = requireValue(audio::readAudio(bytes));
     CHECK(decoded.sampleRate == 44100);
     CHECK(decoded.frames() == d.frames());  // granule positions trim exactly
     CHECK(rms(decoded.channels[1], 4410, 39690) ==
           doctest::Approx(rms(d.channels[1], 4410, 39690)).epsilon(0.05));
     options.serial = 99;
     CHECK(codecs::encodeVorbis(d, options).value() != bytes);
-    CHECK_FALSE(codecs::decodeVorbis(std::vector<std::uint8_t>{1, 2, 3}));
+    CHECK_FALSE(audio::readAudio(std::span<const std::uint8_t>(bytes).first(60)));
     options.quality = 11;
     CHECK_FALSE(codecs::encodeVorbis(d, options));
+}
+
+TEST_CASE("Ogg Vorbis files are read like the others") {
+    const auto dir = test::uniqueTempDir("supple-vorbis-");
+    const auto file = dir / "sound.ogg";
+    const auto bytes = requireValue(codecs::encodeVorbis(tone(44100, 2, 1.0)));
+    REQUIRE(writeFileAtomic(file, bytes));
+    const auto whole = requireValue(audio::readAudio(bytes));
+    REQUIRE(whole.frames() == 44100);
+    CHECK_FALSE(whole.truncated);
+    CHECK(requireValue(audio::readAudio(file)).channels == whole.channels);
+    const auto info = requireValue(audio::inspect(file));
+    CHECK(info.container == audio::Container::Vorbis);
+    CHECK(info.sampleRate == 44100);
+    CHECK(info.channels == 2);
+    CHECK(info.frames == 44100);
+    bool cut = false;
+    const auto head =
+        requireValue(audio::readAudioHead(file, {.maxFrames = 1000, .firstFrame = 30000}, &cut));
+    CHECK(cut);
+    REQUIRE(head.frames() == 1000);
+    CHECK(std::equal(head.channels[1].begin(), head.channels[1].end(),
+                     whole.channels[1].begin() + 30000));
+    CHECK(requireError(audio::FrameReader::open(file)).code == "audio.sequential");
+
+    // Two files in one: played on when they are alike, refused when they are not.
+    const auto joined = [&](double rate, std::size_t channels) {
+        auto both = bytes;
+        const auto more = requireValue(
+            codecs::encodeVorbis(tone(rate, channels, 0.5), {.serial = 2, .tags = {}}));
+        both.insert(both.end(), more.begin(), more.end());
+        return audio::readAudio(both);
+    };
+    CHECK(requireValue(joined(44100, 2)).frames() == 44100 + 22050);
+    CHECK(requireError(joined(44100, 1)).code == "audio.decode");
+    CHECK(requireError(joined(48000, 2)).code == "audio.decode");
+
+    // A page lost in the middle: what is left, and it says so.
+    auto damaged = requireValue(codecs::encodeVorbis(tone(44100, 2, 10.0)));
+    REQUIRE(damaged.size() > 30000);
+    damaged[damaged.size() / 2] ^= 0x55;
+    const auto rest = requireValue(audio::readAudio(damaged));
+    CHECK(rest.truncated);
+    CHECK(rest.frames() > 300000);
+    CHECK(rest.frames() < 441000);
+    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("encoders on several threads at once give the same bytes (run under tsan)") {

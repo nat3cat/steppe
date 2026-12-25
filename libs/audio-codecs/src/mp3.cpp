@@ -10,6 +10,8 @@
 #include <mutex>
 
 #include "lame.h"
+#include "supple/audio/audio_store.h"
+#include "supple/base/files.h"
 
 namespace supple::codecs {
 namespace {
@@ -73,14 +75,13 @@ void setText(lame_global_flags* gf, const char* id, const std::string& value) {
 }
 }  // namespace
 
-Result<std::vector<std::uint8_t>> encodeMp3(const audio::AudioData& data,
-                                            const Mp3Options& options) {
-    const std::size_t channels = data.channelCount();
+Status encodeMp3(FrameSource& source, ByteSink& to, const Mp3Options& options) {
+    const std::size_t channels = source.channels();
     if (channels != 1 && channels != 2) return encodeError("1 or 2 channels");
     static constexpr std::array<int, 9> kRates{8000,  11025, 12000, 16000, 22050,
                                                24000, 32000, 44100, 48000};
-    const int rate = static_cast<int>(data.sampleRate);
-    if (static_cast<double>(rate) != data.sampleRate ||
+    const int rate = static_cast<int>(source.sampleRate());
+    if (static_cast<double>(rate) != source.sampleRate() ||
         std::find(kRates.begin(), kRates.end(), rate) == kRates.end())
         return encodeError("unsupported sample rate " + std::to_string(rate));
     // LAME keeps shared static tables: lame_init fills the log table
@@ -129,36 +130,46 @@ Result<std::vector<std::uint8_t>> encodeMp3(const audio::AudioData& data,
                      "/metadata/cover", "use a PNG or JPEG cover");
     if (lame_init_params(gf.get()) < 0) return encodeError("invalid parameters");
 
-    std::vector<std::uint8_t> stream;
-    const std::size_t frames = data.frames();
+    std::vector<std::uint8_t> tag(lame_get_id3v2_tag(gf.get(), nullptr, 0));
+    if (!tag.empty() && lame_get_id3v2_tag(gf.get(), tag.data(), tag.size()) != tag.size())
+        return encodeError("ID3 tag failed");
+    SUPPLE_TRY(to.write(tag));
+    std::uint64_t written = 0;  // of the stream
     constexpr std::size_t kChunk = 1 << 15;
     std::vector<unsigned char> buffer(kChunk * 5 / 4 + 7200);
-    const float* left = data.channels[0].data();
-    const float* right = channels == 2 ? data.channels[1].data() : nullptr;
-    for (std::size_t at = 0; at < frames; at += kChunk) {
-        const auto n = static_cast<int>(std::min(kChunk, frames - at));
-        const int written =
-            lame_encode_buffer_ieee_float(gf.get(), left + at, right ? right + at : nullptr, n,
-                                          buffer.data(), static_cast<int>(buffer.size()));
-        if (written < 0) return encodeError("encoding failed (" + std::to_string(written) + ")");
-        stream.insert(stream.end(), buffer.begin(), buffer.begin() + written);
-    }
-    const int flushed = lame_encode_flush(gf.get(), buffer.data(), static_cast<int>(buffer.size()));
-    if (flushed < 0) return encodeError("flush failed");
-    stream.insert(stream.end(), buffer.begin(), buffer.begin() + flushed);
+    const auto give = [&](int bytes, const char* what) -> Status {
+        if (bytes < 0)
+            return encodeError(std::string(what) + " failed (" + std::to_string(bytes) + ")");
+        written += static_cast<std::uint64_t>(bytes);
+        return to.write(
+            std::span<const std::uint8_t>(buffer).first(static_cast<std::size_t>(bytes)));
+    };
+    SUPPLE_TRY(forEachRun(
+        source,
+        [&](float* const* in, std::size_t count) {
+            return give(
+                lame_encode_buffer_ieee_float(gf.get(), in[0], channels == 2 ? in[1] : nullptr,
+                                              static_cast<int>(count), buffer.data(),
+                                              static_cast<int>(buffer.size())),
+                "encoding");
+        },
+        kChunk));
+    SUPPLE_TRY(give(lame_encode_flush(gf.get(), buffer.data(), static_cast<int>(buffer.size())),
+                    "the end"));
     // The LAME/Xing frame replaces the empty frame LAME put first.
     std::vector<unsigned char> lametag(4096);
     const std::size_t tagSize = lame_get_lametag_frame(gf.get(), lametag.data(), lametag.size());
-    if (tagSize > lametag.size() || tagSize > stream.size())
+    if (tagSize > lametag.size() || tagSize > written)
         return encodeError("LAME tag frame too large");
-    std::copy(lametag.begin(), lametag.begin() + static_cast<std::ptrdiff_t>(tagSize),
-              stream.begin());
-    const std::size_t id3Size = lame_get_id3v2_tag(gf.get(), nullptr, 0);
-    std::vector<std::uint8_t> out(id3Size);
-    if (id3Size && lame_get_id3v2_tag(gf.get(), out.data(), out.size()) != id3Size)
-        return encodeError("ID3 tag failed");
-    out.insert(out.end(), stream.begin(), stream.end());
-    return out;
+    return to.patch(tag.size(), std::span<const std::uint8_t>(lametag).first(tagSize));
+}
+
+Result<std::vector<std::uint8_t>> encodeMp3(const audio::AudioData& data,
+                                            const Mp3Options& options) {
+    audio::HeldAudio source(data);
+    ByteBuffer out;
+    SUPPLE_TRY(encodeMp3(source, out, options));
+    return std::move(out.bytes);
 }
 
 }  // namespace supple::codecs

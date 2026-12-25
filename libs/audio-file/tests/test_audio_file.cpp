@@ -790,7 +790,7 @@ TEST_CASE("AIFF: 16 and 24 bits decode as the same WAV does, with markers and na
         CHECK(contains(bytes, "MARK"));
         CHECK(contains(bytes, "Verse"));
         CHECK(contains(bytes, "NAME"));
-        auto decoded = requireValue(decodeAiff(bytes));
+        auto decoded = requireValue(readAudio(bytes));
         CHECK(decoded.sampleRate == 44100);
         WavOptions wav{bits == 16 ? SampleFormat::Pcm16 : SampleFormat::Pcm24, true, 9};
         auto reference = requireValue(readAudio(*encodeWav(d, wav)));
@@ -800,7 +800,6 @@ TEST_CASE("AIFF: 16 and 24 bits decode as the same WAV does, with markers and na
     AiffOptions bad;
     bad.bitsPerSample = 32;
     CHECK_FALSE(encodeAiff(d, bad));
-    CHECK_FALSE(decodeAiff(*encodeWav(d)));
 }
 
 TEST_CASE("noise-shaped dither is deterministic and moves the error up the band") {
@@ -875,6 +874,169 @@ TEST_CASE("WAV and FLAC metadata: INFO, bext v2, cue points and Vorbis comments"
     CHECK(contains(flac, "TITLE=Song"));
     CHECK(contains(flac, "ISRC=USRC17607839"));
     CHECK(readAudio(flac)->channels == readAudio(*encodeFlac(d))->channels);
+}
+
+namespace {
+std::uint32_t le32(const std::vector<std::uint8_t>& b, std::size_t at) {
+    return b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (std::uint32_t{b[at + 3]} << 24);
+}
+std::string tagAt(const std::vector<std::uint8_t>& b, std::size_t at) {
+    return {b.begin() + static_cast<std::ptrdiff_t>(at),
+            b.begin() + static_cast<std::ptrdiff_t>(at) + 4};
+}
+}  // namespace
+
+TEST_CASE("a WAV written before its length is known is the same audio, RIFF or RF64") {
+    const AudioData d = tone(20001, 48000, 1);
+    EncodeExtras extras;
+    extras.metadata.tags.title = "Song";
+    extras.metadata.cues = {{100, 0, "Verse"}};
+    const WavOptions options{SampleFormat::Pcm24, true, 3};
+    const auto held = requireValue(encodeWav(d, options, extras));
+    const auto audio = requireValue(readAudio(held));
+    const auto encoded = [&](std::int64_t atMost, std::uint64_t limit) {
+        supple::ByteBuffer out;
+        WavEncoder encoder(out, options, extras, limit);
+        REQUIRE(encoder.begin(48000, 1, atMost));
+        for (std::size_t at = 0; at < d.frames();) {  // runs of any length
+            const std::size_t n = std::min<std::size_t>(at % 7000 + 1, d.frames() - at);
+            const float* in[] = {d.channels[0].data() + at};
+            REQUIRE(encoder.write(in, n));
+            at += n;
+        }
+        REQUIRE(encoder.finish());
+        return out.bytes;
+    };
+    // Announced as longer than it was, but nothing a RIFF header cannot count.
+    CHECK(encoded(1000000, UINT32_MAX) == held);
+    // It could have passed 4 GiB and did not: the room for the sizes stays unused.
+    const auto junk = encoded(std::int64_t{1} << 40, UINT32_MAX);
+    CHECK(tagAt(junk, 0) == "RIFF");
+    CHECK(tagAt(junk, 12) == "JUNK");
+    CHECK(le32(junk, 4) == junk.size() - 8);
+    CHECK(requireValue(readAudio(junk)).channels == audio.channels);
+    CHECK(contains(junk, "Verse"));
+    // It did.
+    const auto big = encoded(20001, 60000);
+    CHECK(tagAt(big, 0) == "RF64");
+    CHECK(tagAt(big, 12) == "ds64");
+    CHECK(le32(big, 4) == UINT32_MAX);
+    CHECK(le32(big, 20) == big.size() - 8);
+    CHECK(le32(big, 28) == 60003);
+    CHECK(le32(big, 36) == 20001);
+    CHECK(contains(big, "Verse"));
+    CHECK(tagAt(big, 80 + 60003 + 1) == "LIST");  // after the pad byte of odd audio
+    const auto back = requireValue(readAudio(big));
+    CHECK(back.channels == audio.channels);
+    CHECK_FALSE(back.truncated);
+    const auto dir = supple::test::uniqueTempDir("supple-audio-rf64-");
+    REQUIRE(supple::writeFileAtomic(dir / "big.wav", big));
+    CHECK(requireValue(inspect(dir / "big.wav")).frames == 20001);
+    fs::remove_all(dir);
+    // More than was announced, where the header has no room for it.
+    supple::ByteBuffer out;
+    WavEncoder encoder(out, options, {}, 60000);
+    REQUIRE(encoder.begin(48000, 1, 10));
+    const float* in[] = {d.channels[0].data()};
+    REQUIRE(encoder.write(in, d.frames()));
+    CHECK(requireError(encoder.finish()).code == "audio.encode");
+}
+
+TEST_CASE("FLAC: a long silence keeps the frame count its header gives") {
+    // Far more frames than the file has bytes.
+    AudioData d;
+    d.sampleRate = 48000;
+    d.channels.assign(1, std::vector<float>(48000 * 60));
+    const auto dir = supple::test::uniqueTempDir("supple-audio-silence-");
+    REQUIRE(writeFlac(dir / "silence.flac", d, {.dither = false}));
+    REQUIRE(fs::file_size(dir / "silence.flac") * 2 < d.frames());
+    std::int64_t expected = 0;
+    const auto decoded = requireValue(decodeAudio(
+        dir / "silence.flac", {.begin =
+                                   [&](double, int, std::int64_t frames) {
+                                       expected = frames;
+                                       return supple::okStatus();
+                                   },
+                               .frames = [](std::span<const float>) { return supple::okStatus(); },
+                               .stop = {}}));
+    CHECK(expected == static_cast<std::int64_t>(d.frames()));
+    CHECK(decoded.frames == expected);
+    fs::remove_all(dir);
+}
+
+namespace {
+// An AIFC of one channel at 44.1 kHz.
+std::vector<std::uint8_t> aifc(const char* compression, int bits, std::uint32_t frames,
+                               const std::vector<std::uint8_t>& audio, std::uint32_t offset = 0) {
+    std::vector<std::uint8_t> out;
+    const auto tag = [&](const char* id) { out.insert(out.end(), id, id + 4); };
+    const auto be = [&](std::uint32_t v, int bytes) {
+        while (bytes-- > 0) out.push_back(static_cast<std::uint8_t>(v >> (8 * bytes)));
+    };
+    tag("FORM");
+    be(static_cast<std::uint32_t>(4 + 8 + 24 + 8 + 8 + offset + audio.size()), 4);
+    tag("AIFC");
+    tag("COMM");
+    be(24, 4);
+    be(1, 2);
+    be(frames, 4);
+    be(static_cast<std::uint32_t>(bits), 2);
+    for (int v : {0x40, 0x0E, 0xAC, 0x44, 0, 0, 0, 0, 0, 0}) out.push_back(std::uint8_t(v));
+    tag(compression);
+    be(0, 2);  // no name
+    tag("SSND");
+    be(static_cast<std::uint32_t>(8 + offset + audio.size()), 4);
+    be(offset, 4);
+    be(0, 4);
+    out.insert(out.end(), offset, 0x55);
+    out.insert(out.end(), audio.begin(), audio.end());
+    return out;
+}
+}  // namespace
+
+TEST_CASE("AIFF and AIFC files are read like WAV files") {
+    const auto dir = supple::test::uniqueTempDir("supple-audio-aiff-");
+    const auto file = dir / "sound.aif";
+    const auto read = [&](const std::vector<std::uint8_t>& bytes) {
+        REQUIRE(supple::writeFileAtomic(file, bytes));
+        const auto whole = requireValue(readAudio(bytes));
+        CHECK(requireValue(readAudio(file)).channels == whole.channels);
+        const auto info = requireValue(inspect(file));
+        CHECK(info.container == Container::Aiff);
+        CHECK(info.sampleRate == whole.sampleRate);
+        CHECK(info.channels == static_cast<int>(whole.channelCount()));
+        CHECK(info.frames == static_cast<std::int64_t>(whole.frames()));
+        CHECK(info.truncated == whole.truncated);
+        return whole;
+    };
+    const std::vector<float> steps{0.5f, -0.5f, 0.25f};
+    CHECK(read(aifc("NONE", 16, 3, {0x40, 0, 0xC0, 0, 0x20, 0})).channels[0] == steps);
+    CHECK(read(aifc("sowt", 16, 3, {0, 0x40, 0, 0xC0, 0, 0x20})).channels[0] == steps);
+    CHECK(read(aifc("fl32", 32, 3, {0x3F, 0, 0, 0, 0xBF, 0, 0, 0, 0x3E, 0x80, 0, 0})).channels[0] ==
+          steps);
+    CHECK(requireValue(inspect(file)).floatSamples);
+    // Samples of 14 bits fill the upper part of two bytes.
+    CHECK(read(aifc("NONE", 14, 3, {0x40, 0, 0xC0, 0, 0x20, 0})).channels[0] == steps);
+    CHECK(read(aifc("NONE", 20, 3, {0x40, 0, 0, 0xC0, 0, 0, 0x20, 0, 0})).channels[0] == steps);
+    // The audio may start further in.
+    CHECK(read(aifc("NONE", 16, 3, {0x40, 0, 0xC0, 0, 0x20, 0}, 4)).channels[0] == steps);
+    // Fewer frames than it announces: the audio that is there, and it says so.
+    const auto cut = read(aifc("NONE", 16, 100, {0x40, 0, 0xC0, 0, 0x20, 0}));
+    CHECK(cut.channels[0] == steps);
+    CHECK(cut.truncated);
+    CHECK(requireError(readAudio(aifc("ima4", 16, 3, {0, 0, 0, 0, 0, 0}))).code == "audio.decode");
+
+    // Ours, cut short in the middle of a frame.
+    auto bytes = requireValue(encodeAiff(tone(4410, 44100, 2)));
+    const auto whole = read(bytes);
+    CHECK_FALSE(whole.truncated);
+    bytes.resize(bytes.size() / 2);
+    const auto half = read(bytes);
+    CHECK(half.truncated);
+    REQUIRE(half.frames() > 2000);
+    REQUIRE(half.frames() < 2210);
+    CHECK(std::equal(half.channels[1].begin(), half.channels[1].end(), whole.channels[1].begin()));
+    fs::remove_all(dir);
 }
 
 TEST_CASE("streamed recordings reserve ds64 space while short takes remain RIFF") {
@@ -1174,6 +1336,7 @@ struct EveryKind {
         REQUIRE(writeWav(dir / "wide.wav", wide));
         REQUIRE(writeWav(dir / "pcm24.wav", wide, {.format = SampleFormat::Pcm24}));
         REQUIRE(writeWav(dir / "pcm16.wav", wide, {.format = SampleFormat::Pcm16}));
+        REQUIRE(supple::writeFileAtomic(dir / "wide.aiff", requireValue(encodeAiff(wide))));
         REQUIRE(writeFlac(dir / "wide.flac", wide));
         // A FLAC with a damaged frame, which readAudio drops, closing the gap.
         auto damaged = requireValue(supple::readFile(dir / "wide.flac"));
@@ -1195,7 +1358,8 @@ struct EveryKind {
         for (int i = 0; i < 5; ++i) repeated.insert(repeated.end(), once.begin(), once.end());
         REQUIRE(supple::writeFileAtomic(dir / "repeated.mp3", repeated));
         REQUIRE(requireValue(readAudio(dir / "repeated.mp3")).frames() > 40000);
-        seekable = {dir / "wide.wav", dir / "pcm24.wav", dir / "pcm16.wav", dir / "alaw.wav"};
+        seekable = {dir / "wide.wav", dir / "pcm24.wav", dir / "pcm16.wav", dir / "alaw.wav",
+                    dir / "wide.aiff"};
         sequential = {dir / "ima.wav",        dir / "wide.flac",     dir / "damaged.flac",
                       kData / "sine440.flac", kData / "sine440.mp3", dir / "repeated.mp3"};
     }
@@ -1281,7 +1445,6 @@ TEST_CASE("decodeAudio hands a whole file over as readAudio decodes its bytes") 
     const EveryKind kinds;
     for (const auto& file : kinds.all()) {
         CAPTURE(file.string());
-        // From memory, as dr_libs' own whole-file decode gives it.
         const auto whole = requireValue(readAudio(requireValue(supple::readFile(file))));
         AudioData got;
         std::size_t largest = 0;

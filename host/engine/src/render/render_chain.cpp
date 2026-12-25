@@ -288,15 +288,8 @@ Result<std::vector<std::uint8_t>> encodeRender(const audio::AudioData& data,
                  "use wav, aiff, flac, mp3 or vorbis");
 }
 
-Result<audio::AudioData> decodeRender(std::span<const std::uint8_t> bytes, rs::Format format) {
-    switch (format) {
-        case rs::Format::Aiff:
-            return audio::decodeAiff(bytes);
-        case rs::Format::Vorbis:
-            return codecs::decodeVorbis(bytes);
-        default:
-            return audio::readAudio(bytes);  // WAV, FLAC and MP3 (dr_mp3)
-    }
+Result<audio::AudioData> decodeRender(std::span<const std::uint8_t> bytes, rs::Format) {
+    return audio::readAudio(bytes);
 }
 
 Result<RenderMeasurement> measureRender(const audio::AudioData& data) {

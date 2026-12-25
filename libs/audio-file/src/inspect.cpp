@@ -4,7 +4,8 @@
 // needs a file's rate, channel count and frame count must not pay for a full
 // decode (item.add, the media model). WAV/RF64 walk their chunks, FLAC reads
 // STREAMINFO, MP3 takes the Xing/Info frame count when present and otherwise
-// walks the frames — music data is never touched.
+// walks the frames — music data is never touched. AIFF and Ogg Vorbis are opened
+// by their decoders, which read as little.
 #include <algorithm>
 #include <cstring>
 #include <fstream>
@@ -13,7 +14,9 @@
 #include <vector>
 
 #include "bytes.h"
+#include "decoder.h"
 #include "supple/audio/audio_file.h"
+#include "supple/base/files.h"
 
 namespace supple::audio {
 
@@ -333,13 +336,14 @@ Result<FileInfo> inspectMp3(std::ifstream& in, std::span<const std::uint8_t> hea
 Result<FileInfo> inspect(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in)
-        return Error("audio.open", "cannot open " + path.string(), path.string(), "check the path");
+        return Error("audio.open", "cannot open " + pathToUtf8(path), pathToUtf8(path),
+                     "check the path");
     in.seekg(0, std::ios::end);
     const auto end = in.tellg();
-    if (end < 0) return Error("audio.read", "cannot read " + path.string());
+    if (end < 0) return Error("audio.read", "cannot read " + pathToUtf8(path));
     const auto fileBytes = static_cast<std::uint64_t>(end);
     const auto head = readHead(in, fileBytes, kHeadBytes);
-    if (head.empty()) return Error("audio.read", "cannot read " + path.string());
+    if (head.empty()) return Error("audio.read", "cannot read " + pathToUtf8(path));
     switch (detect(head)) {
         case Container::Wav:
             return inspectWav(in, head, fileBytes);
@@ -347,10 +351,30 @@ Result<FileInfo> inspect(const fs::path& path) {
             return inspectFlac(head);
         case Container::Mp3:
             return inspectMp3(in, head, fileBytes);
+        case Container::Aiff:
+        case Container::Vorbis: {
+            // Opening one reads its header, and where an Ogg file's streams end.
+            auto opened = detail::Decoder::open(path);
+            if (!opened) return std::move(opened).error();
+            detail::Decoder& decoder = **opened;
+            if (decoder.declared == 0) {  // it does not say
+                std::vector<float> run(4096 * std::size_t{decoder.channels});
+                while (const auto got = decoder.read(4096, run.data())) decoder.declared += got;
+            }
+            FileInfo info;
+            info.container = decoder.container;
+            info.sampleRate = decoder.rate;
+            info.channels = static_cast<int>(decoder.channels);
+            info.frames = static_cast<std::int64_t>(decoder.declared);
+            info.truncated = decoder.truncated;
+            info.bitsPerSample = decoder.bitsPerSample;
+            info.floatSamples = decoder.floatSamples;
+            return info;
+        }
         case Container::Unknown:
             break;
     }
-    return Error("audio.format", "unknown audio container in " + path.string());
+    return Error("audio.format", "unknown audio container in " + pathToUtf8(path));
 }
 
 }  // namespace supple::audio

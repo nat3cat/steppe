@@ -2,14 +2,17 @@
 // Copyright (c) 2026 Supple Audio
 // Audio file I/O (docs/specs/core-analysis.md#sound-files). Main/I-O threads only.
 //
-// Reading: WAV (PCM 8/16/24/32, float 32/64, RF64/BW64), FLAC and MP3, detected
-// by content (not extension), decoded to planar float at the file's own rate.
+// Reading: WAV (PCM 8/16/24/32, float 32/64, RF64/BW64), AIFF and AIFC (PCM,
+// float, companded), FLAC, MP3 and Ogg Vorbis, detected by content (not
+// extension), decoded to planar float at the file's own rate.
 // Writing: RIFF WAV or RF64 beyond 4 GiB as 16/24-bit PCM with seeded TPDF
-// dither, or 32-bit float; FLAC at 16 or 24 bits.
+// dither, or 32-bit float; AIFF and FLAC at 16 or 24 bits. Every encoder takes
+// its audio a run of frames at a time and gives the file's bytes as it goes, so
+// neither is held; the ones that take AudioData are the same encoders.
 // Writes are atomic (temporary file + rename, see writeFileAtomic). PCM
 // encoding maps NaN to 0 and clamps infinities to full scale; float32 stores
-// samples unchanged. A WAV whose data is shorter than its header declares
-// decodes to the audio present with AudioData::truncated set.
+// samples unchanged. A WAV or AIFF whose data is shorter than its header
+// declares decodes to the audio present with AudioData::truncated set.
 #pragma once
 
 #include <cstdint>
@@ -24,9 +27,19 @@
 #include <utility>
 #include <vector>
 
+#include "supple/base/frames.h"
 #include "supple/base/result.h"
 
+namespace supple {
+class ByteSink;
+}
+
 namespace supple::audio {
+
+namespace detail {
+class Decoder;
+class Quantizer;
+}  // namespace detail
 
 struct AudioData {
     double sampleRate = 48000.0;
@@ -44,7 +57,7 @@ struct AudioData {
     std::vector<const float*> pointers() const;
 };
 
-enum class Container { Wav, Flac, Mp3, Unknown };
+enum class Container { Wav, Aiff, Flac, Mp3, Vorbis, Unknown };
 Container detect(std::span<const std::uint8_t> head);  // from the first bytes
 
 // What a file's header says, without decoding it: the media model's
@@ -58,8 +71,8 @@ struct FileInfo {
     int channels = 0;
     std::int64_t frames = 0;
     bool truncated = false;
-    // WAV only (0/false otherwise): the stored sample size and whether the
-    // samples are IEEE float rather than integer PCM.
+    // WAV and AIFF only (0/false otherwise): the stored sample size and whether
+    // the samples are IEEE float rather than integer PCM.
     int bitsPerSample = 0;
     bool floatSamples = false;
 };
@@ -81,7 +94,7 @@ Result<AudioData> readAudio(std::span<const std::uint8_t> bytes);
 // frames [firstFrame, firstFrame + maxFrames), sample for sample, in every
 // format. At or past the end it holds no frames (its channels are empty) and
 // nothing is cut; a negative one is "audio.range". PCM, float and companded
-// WAV seek there. ADPCM WAV, FLAC and MP3 are decoded from the start, the
+// WAV and AIFF seek there. The other formats are decoded from the start, the
 // frames before the window dropped a chunk at a time (so memory stays bounded
 // and `stop` is still asked): their time grows with `firstFrame`.
 struct HeadOptions {
@@ -111,16 +124,13 @@ struct DecodedAudio {
 // An error of the sink's ends it and is returned.
 Result<DecodedAudio> decodeAudio(const std::filesystem::path& path, const DecodeSink& sink);
 
-namespace detail {
-class Decoder;
-}
-// Any frames of a file whose frames all have one size (WAV with PCM, float or
-// companded samples), as readAudio decodes them, sample for sample. It holds the
+// Any frames of a file whose frames all have one size (WAV and AIFF with PCM,
+// float or companded samples), as readAudio decodes them, sample for sample. It holds the
 // file open, so a file renamed or deleted meanwhile reads on. One thread at a time.
 class FrameReader {
   public:
     // As readAudio, and "audio.sequential" for a format that has to be decoded
-    // from its start (FLAC, MP3, ADPCM WAV): decodeAudio.
+    // from its start (FLAC, MP3, Ogg Vorbis, ADPCM WAV): decodeAudio.
     static Result<FrameReader> open(const std::filesystem::path& path);
     FrameReader(FrameReader&&) noexcept;
     FrameReader& operator=(FrameReader&&) noexcept;
@@ -195,8 +205,7 @@ struct WavOptions {
     std::uint64_t ditherSeed = 0;  // deterministic
 };
 // What the render writers add to WavOptions/FlacOptions: noise-shaped TPDF
-// dither (implies dither) and metadata. RF64 files (beyond 4 GiB) carry no
-// metadata.
+// dither (implies dither) and metadata.
 struct EncodeExtras {
     bool shaped = false;
     FileMetadata metadata;
@@ -207,8 +216,36 @@ struct EncodeExtras {
 Result<std::vector<std::uint8_t>> wavHeader(std::uint64_t frames, std::uint32_t channels,
                                             std::uint32_t sampleRate, SampleFormat format);
 
+// A WAV from audio whose length is known only at its end: begin, write, finish,
+// each once and in that order (write as often as it takes). The header is RIFF
+// when `atMost` frames fit it; else it keeps room for the 64-bit sizes (a JUNK
+// chunk), and finish() makes the file RF64 if it became that long.
+class WavEncoder final : public FrameSink {
+  public:
+    // `riffLimit`: tests, for the bytes a RIFF header can count.
+    explicit WavEncoder(ByteSink& to, WavOptions options = {}, EncodeExtras extras = {},
+                        std::uint64_t riffLimit = UINT32_MAX);
+    ~WavEncoder() override;
+    Status begin(double sampleRate, std::size_t channels, std::int64_t atMost) override;
+    Status write(const float* const* in, std::size_t count) override;
+    Status finish();
+
+  private:
+    ByteSink& to_;
+    WavOptions options_;
+    EncodeExtras extras_;
+    std::unique_ptr<detail::Quantizer> quantize_;
+    std::uint32_t channels_ = 0, rate_ = 0;
+    std::uint64_t frames_ = 0, riffLimit_;
+    bool room_ = false;
+    std::vector<std::uint8_t> front_, behind_, header_, run_;
+};
+Status encodeWav(FrameSource& source, ByteSink& to, const WavOptions& options = {},
+                 const EncodeExtras& extras = {});
 Result<std::vector<std::uint8_t>> encodeWav(const AudioData& data, const WavOptions& options = {},
                                             const EncodeExtras& extras = {});
+Status writeWav(const std::filesystem::path& path, FrameSource& source,
+                const WavOptions& options = {}, const EncodeExtras& extras = {});
 Status writeWav(const std::filesystem::path& path, const AudioData& data,
                 const WavOptions& options = {}, const EncodeExtras& extras = {});
 
@@ -222,6 +259,8 @@ struct FlacOptions {
     int blockSize = 4096;
 };
 // extras.metadata.tags become a Vorbis comment block and a PICTURE block.
+Status encodeFlac(FrameSource& source, ByteSink& to, const FlacOptions& options = {},
+                  const EncodeExtras& extras = {});
 Result<std::vector<std::uint8_t>> encodeFlac(const AudioData& data, const FlacOptions& options = {},
                                              const EncodeExtras& extras = {});
 Status writeFlac(const std::filesystem::path& path, const AudioData& data,
@@ -238,10 +277,9 @@ struct AiffOptions {
     std::uint64_t ditherSeed = 0;
     FileMetadata metadata;
 };
+// "audio.encode" past the 4 GiB an AIFF can count.
+Status encodeAiff(FrameSource& source, ByteSink& to, const AiffOptions& options = {});
 Result<std::vector<std::uint8_t>> encodeAiff(const AudioData& data,
                                              const AiffOptions& options = {});
-// Decodes AIFF bytes (dr_wav). Not a media import format: detect() and
-// readAudio() do not take AIFF.
-Result<AudioData> decodeAiff(std::span<const std::uint8_t> bytes);
 
 }  // namespace supple::audio
