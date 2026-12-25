@@ -339,6 +339,12 @@ Status Engine::Impl::prepareRatePlan(detail::Plan& p) {
         previous = control().ratePreparedTail_;
         seed = previous->rateControl[0];
         baseStream = previous->preparedRateBoundary.stream;
+    } else if (!seek && published.epoch != transport.epoch &&
+               shared_.xport.wantPlaying_.load(std::memory_order_acquire)) {
+        // Relocated, and nothing of it was heard yet: what was published is
+        // the song before that. The caller locates there instead.
+        return Error("playrate.history", "playback has only just moved", {},
+                     "try again in a moment");
     }
     p.rateFromGeneration = previous ? previous->generation : 0;
     p.rateFromUnity = !previous || !previous->rateEnabled;

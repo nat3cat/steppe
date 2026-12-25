@@ -16,6 +16,7 @@
 #include "engine_test_access.h"
 #include "playback/playback_fixture.h"
 #include "plugins/bridge_patience.h"
+#include "realtime/realtime_common.h"
 #include "supple/audio/audio_file.h"
 #include "supple/engine/app.h"
 #include "supple/model/schemas.h"
@@ -877,6 +878,43 @@ TEST_CASE("master playrate seek: play retains a prepared stopped seek before the
     CHECK(h.app->engine()->transport().sample == 6256);
     h.run("transport.stop");
 }
+TEST_CASE("master playrate edits: a change right after a seek or a loop change plays on from it") {
+    // The device has not run since: the clock it published last is the song
+    // before the relocation, which the new playrate must not go back to.
+    for (const bool anticipative : {false, true})
+        for (const bool loop : {false, true}) {
+            INFO("anticipative " << anticipative << ", loop " << loop);
+            PlayrateHost h;
+            h.start(anticipative);
+            Engine& engine = *h.app->engine();
+            REQUIRE(h.app->transport().play());
+            const auto run = [&](int cycles) {
+                if (anticipative)
+                    runAheadOnState(engine, h.backend, cycles, 128);
+                else
+                    h.backend.run(cycles);
+                engine.service();
+            };
+            run(100);  // to 12800
+            if (loop)
+                h.run("transport.loop",
+                      R"({"start_seconds": 0, "end_seconds": 5, "enabled": true})");
+            else
+                h.run("transport.seek", R"({"seconds": 10})");
+            h.run("transport.playrate.set", R"({"rate": 0.75, "preserve_pitch": false})");
+            h.app->tick();  // the edit reaches the engine
+            const double from = loop ? 12800 : 480000;
+            for (int k = 1; k <= 20; ++k) {
+                run(10);
+                const auto at = double(engine.transport().sample);
+                INFO("after " << k * 10 << " cycles");
+                CHECK(at >= from + 0.75 * (k - 1) * 1280);
+                CHECK(at <= from + (k + 1) * 1280);
+            }
+            CHECK(engine.effectivePlayrate() == doctest::Approx(0.75));
+        }
+}
+
 TEST_CASE("master playrate range: a fresh seek matches a nonzero offline timeline range") {
     for (bool curve : {false, true})
         for (bool preserve : {false, true}) {
