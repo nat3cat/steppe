@@ -607,6 +607,29 @@ TEST_CASE("a file gets a second name, and never one that is taken") {
     fs::remove_all(dir);
 }
 
+TEST_CASE("a cloned file is a copy of its own, and a volume that can't clone leaves it empty") {
+    const fs::path dir = fs::temp_directory_path() / ("supple-clone-" + std::to_string(getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::string text(300'001, 'x');  // ends within a cluster
+    REQUIRE(writeFileAtomic(dir / "from", text));
+    std::ofstream(dir / "to").flush();
+    const bool cloned = cloneFile(dir / "from", dir / "to");
+    MESSAGE(std::string(cloned ? "this volume clones" : "this volume does not clone"));
+    CHECK(*readTextFile(dir / "to") == (cloned ? text : std::string()));
+    std::ofstream(dir / "to", std::ios::app) << "more";
+    CHECK(*readTextFile(dir / "from") == text);
+    std::ofstream(dir / "other").flush();
+    CHECK_FALSE(cloneFile(dir / "missing", dir / "other"));
+    CHECK_FALSE(cloneFile(dir / "from", dir / "missing"));
+    setPlainRenamesForTesting(true);
+    CHECK_FALSE(cloneFile(dir / "from", dir / "other"));
+    setPlainRenamesForTesting(false);
+    CHECK(fs::file_size(dir / "other") == 0);
+    CHECK(std::distance(fs::directory_iterator(dir), fs::directory_iterator{}) == 3);
+    fs::remove_all(dir);
+}
+
 TEST_CASE("file tags never repeat") {
     const auto first = uniqueFileTag(), second = uniqueFileTag();
     CHECK(first != second);

@@ -6,15 +6,19 @@
 #include <fcntl.h>
 #include <io.h>
 #include <windows.h>
+#include <winioctl.h>
 #else
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #if defined(__linux__)
+#include <linux/fs.h>
+#include <sys/ioctl.h>
 #include <sys/syscall.h>
 #endif
 #if defined(__APPLE__)
 #include <stdio.h>  // renamex_np
+#include <sys/clonefile.h>
 #endif
 #endif
 
@@ -641,6 +645,115 @@ Status linkFile(const fs::path& file, const fs::path& to) {
     return Error("file.link",
                  "cannot link " + pathToUtf8(file) + " as " + pathToUtf8(to) + ": " + ec.message(),
                  pathToUtf8(to), "copy the file instead");
+}
+
+#ifdef _WIN32
+namespace {
+// ReFS shares whole clusters, less than 4 GiB of them in one call. The target has to have its
+// size before, and must be as the source is in two things: whether it is sparse, and whether
+// it has integrity streams.
+bool shareClusters(HANDLE from, HANDLE to) {
+    const auto control = [](HANDLE file, DWORD code, void* in, DWORD inBytes, void* out,
+                            DWORD outBytes) {
+        DWORD got = 0;
+        return ::DeviceIoControl(file, code, in, inBytes, out, outBytes, &got, nullptr) != 0;
+    };
+    DWORD volume = 0;
+    if (!::GetVolumeInformationByHandleW(to, nullptr, 0, nullptr, nullptr, &volume, nullptr, 0) ||
+        !(volume & FILE_SUPPORTS_BLOCK_REFCOUNTING))
+        return false;
+    FILE_BASIC_INFO basic{};
+    LARGE_INTEGER size{};
+    FSCTL_GET_INTEGRITY_INFORMATION_BUFFER source{}, target{};
+    if (!::GetFileInformationByHandleEx(from, FileBasicInfo, &basic, sizeof(basic)) ||
+        !::GetFileSizeEx(from, &size) ||
+        !control(from, FSCTL_GET_INTEGRITY_INFORMATION, nullptr, 0, &source, sizeof(source)) ||
+        !control(to, FSCTL_GET_INTEGRITY_INFORMATION, nullptr, 0, &target, sizeof(target)) ||
+        source.ClusterSizeInBytes == 0 || source.ClusterSizeInBytes != target.ClusterSizeInBytes)
+        return false;
+    if (source.ChecksumAlgorithm != target.ChecksumAlgorithm || source.Flags != target.Flags) {
+        FSCTL_SET_INTEGRITY_INFORMATION_BUFFER same{};
+        same.ChecksumAlgorithm = source.ChecksumAlgorithm;
+        same.Flags = source.Flags;
+        if (!control(to, FSCTL_SET_INTEGRITY_INFORMATION, &same, sizeof(same), nullptr, 0))
+            return false;
+    }
+    if ((basic.FileAttributes & FILE_ATTRIBUTE_SPARSE_FILE) &&
+        !control(to, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0))
+        return false;
+    FILE_END_OF_FILE_INFO end{};
+    end.EndOfFile = size;
+    if (!::SetFileInformationByHandle(to, FileEndOfFileInfo, &end, sizeof(end))) return false;
+    // The last cluster is shared whole, although the file ends within it.
+    const LONGLONG cluster = source.ClusterSizeInBytes;
+    const LONGLONG clusters = (size.QuadPart + cluster - 1) / cluster;
+    const LONGLONG atOnce = (LONGLONG{1} << 31) / cluster;
+    for (LONGLONG at = 0; at < clusters; at += atOnce) {
+        DUPLICATE_EXTENTS_DATA extent{};
+        extent.FileHandle = from;
+        extent.SourceFileOffset.QuadPart = extent.TargetFileOffset.QuadPart = at * cluster;
+        extent.ByteCount.QuadPart = std::min(atOnce, clusters - at) * cluster;
+        if (!control(to, FSCTL_DUPLICATE_EXTENTS_TO_FILE, &extent, sizeof(extent), nullptr, 0))
+            return false;
+    }
+    return true;
+}
+}  // namespace
+#endif
+
+bool cloneFile(const fs::path& from, const fs::path& to) {
+    if (gPlainRenames) return false;
+    std::error_code ec;
+    if (!fs::is_regular_file(from, ec) || !fs::is_regular_file(to, ec)) return false;
+#if defined(_WIN32)
+    const auto open = [](const fs::path& path, DWORD access, DWORD flags) {
+        return ::CreateFileW(path.c_str(), access,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | flags, nullptr);
+    };
+    const HANDLE in = open(from, GENERIC_READ, 0);
+    if (in == INVALID_HANDLE_VALUE) return false;
+    const HANDLE out = open(to, GENERIC_READ | GENERIC_WRITE, FILE_FLAG_OPEN_REPARSE_POINT);
+    if (out == INVALID_HANDLE_VALUE) {
+        ::CloseHandle(in);
+        return false;
+    }
+    const bool cloned = shareClusters(in, out);
+    if (!cloned) {
+        FILE_END_OF_FILE_INFO empty{};
+        (void)::SetFileInformationByHandle(out, FileEndOfFileInfo, &empty, sizeof(empty));
+    }
+    ::CloseHandle(out);
+    ::CloseHandle(in);
+    return cloned;
+#elif defined(__APPLE__)
+    // APFS makes a clone as a new file only, which then takes the place of the empty one. It
+    // brings the source's attributes: one that is locked or read-only could not be renamed,
+    // or not be written later.
+    fs::path made = to;
+    made += "." + uniqueFileTag();
+    if (::clonefile(from.c_str(), made.c_str(), 0) != 0) return false;
+    struct stat info{};
+    constexpr unsigned kLocked = UF_IMMUTABLE | UF_APPEND;
+    if (::stat(made.c_str(), &info) == 0 &&
+        (!(info.st_flags & kLocked) || ::chflags(made.c_str(), info.st_flags & ~kLocked) == 0) &&
+        ((info.st_mode & S_IWUSR) ||
+         ::chmod(made.c_str(), (info.st_mode & 07777) | S_IWUSR) == 0) &&
+        ::rename(made.c_str(), to.c_str()) == 0)
+        return true;
+    ::unlink(made.c_str());
+    return false;
+#elif defined(__linux__)
+    const int in = ::open(from.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (in < 0) return false;
+    const int out = ::open(to.c_str(), O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    const bool cloned = out >= 0 && ::ioctl(out, FICLONE, in) == 0;
+    if (out >= 0) ::close(out);
+    ::close(in);
+    return cloned;
+#else
+    return false;
+#endif
 }
 
 Status publishFile(const fs::path& temp, const fs::path& target) {

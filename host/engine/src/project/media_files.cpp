@@ -2,13 +2,6 @@
 // Copyright (c) 2026 Supple Audio
 #include "project/media_files.h"
 
-#if defined(__linux__)
-#include <fcntl.h>
-#include <linux/fs.h>
-#include <sys/ioctl.h>
-#include <unistd.h>
-#endif
-
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
@@ -58,10 +51,9 @@ Status copyNew(const fs::path& from, const fs::path& to, bool* raced = nullptr,
             if (ec) return copyError(from, to, ec.message());
         }
     }
-    const bool cloned = cloneInto(from, reserved);
     if (std::fclose(reserved) != 0) return fail(std::strerror(errno));
     ec.clear();
-    if (!cloned) fs::copy_file(from, temp, fs::copy_options::overwrite_existing, ec);
+    if (!cloneFile(from, temp)) fs::copy_file(from, temp, fs::copy_options::overwrite_existing, ec);
 #if defined(_WIN32)
     // CopyFile may copy the source's read-only attribute. This staging file
     // is ours; FlushFileBuffers needs a writable handle. The source stays as is.
@@ -100,18 +92,6 @@ bool sameBytes(const fs::path& a, const fs::path& b, const std::function<bool()>
         if (na != nb || std::memcmp(ca.data(), cb.data(), na) != 0) return false;
         if (na < kChunk) return !std::ferror(fa.get()) && !std::ferror(fb.get());
     }
-}
-
-bool cloneInto([[maybe_unused]] const fs::path& from, [[maybe_unused]] std::FILE* out) {
-#if defined(__linux__)
-    const int in = ::open(from.c_str(), O_RDONLY | O_CLOEXEC);
-    if (in < 0) return false;
-    const bool cloned = ::ioctl(::fileno(out), FICLONE, in) == 0;
-    ::close(in);
-    return cloned;
-#else
-    return false;
-#endif
 }
 
 fs::path mediaFile(const model::Session& s, const model::MediaSource& source,

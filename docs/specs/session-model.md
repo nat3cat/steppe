@@ -403,8 +403,9 @@ in or named where it is, as the user prefers. A missing file is reported and nev
 - **A first save moves the files** of an unsaved project into the new folder. On the same disk each gets a second name
   there; on another one it is copied, and read back to check it. Then the project is written, and only then the
   originals go. A file that something still holds open stays, with a warning.
-- **A save into another folder copies the whole media folder**, since any version may use any of it. A different file of
-  the same name there refuses the save.
+- **A save into another folder copies the whole media folder**, since any version may use any of it: at once and without
+  using the space twice where the disk can (btrfs, XFS, APFS, ReFS). A different file of the same name there refuses the
+  save.
 - **Both can be a job** (`project.save` with `job`), as the interface asks for them. A worker makes the files in the new
   media folder's `.pending`, and the project goes on meanwhile. Then the main thread gives them their names and writes
   the project as it is by then. What came or changed since, the worker makes first. Cancelled before that, the save

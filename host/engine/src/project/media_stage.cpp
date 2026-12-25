@@ -170,16 +170,17 @@ Status MediaStage::makeOne(const fs::path& file, const Work& work) {
 
 Status MediaStage::copy(const fs::path& file, const fs::path& to, const Work& work) {
     std::error_code ec;
-    const Stream in(openRegular(from_ / file, FileOpen::ReadLinked, ec));
-    if (!in) return failed(ec.message(), file);
     Stream out(openRegular(to, FileOpen::Create, ec));
     if (!out) return failed(ec.message(), file);
-    if (detail::cloneInto(from_ / file, out.get())) {
-        out.reset();
+    out.reset();
+    if (cloneFile(from_ / file, to)) {
         const auto size = fs::file_size(to, ec);
         advance(ec ? 0 : size, file, work);
         return syncFile(to);
     }
+    const Stream in(openRegular(from_ / file, FileOpen::ReadLinked, ec));
+    if (in) out.reset(openRegular(to, FileOpen::Update, ec));
+    if (!in || !out) return failed(ec.message(), file);
     std::vector<std::uint8_t> chunk(kChunkBytes);
     Sha256 read;
     std::size_t unsynced = 0;

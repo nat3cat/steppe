@@ -137,6 +137,12 @@ Status moveFileNew(const std::filesystem::path& from, const std::filesystem::pat
 // shares, another volume). Not for a symlink. Does not sync the directory.
 Status linkFile(const std::filesystem::path& file, const std::filesystem::path& to);
 
+// Fills the empty file `to` with the bytes of `from` at once, and without using more of
+// the disk until one of the two is changed. False where the volume can't (it is not btrfs,
+// XFS, APFS or ReFS) or the two are on different ones; `to` is empty then. Follows a link
+// at `from`. Close `to` first. Does not sync it.
+bool cloneFile(const std::filesystem::path& from, const std::filesystem::path& to);
+
 // The publication step of writeFileAtomic, for a file written by other means:
 // `temp`, complete, synced and in the target's folder, replaces `target` and the
 // directory is synced. After "file.write" the caller still has `temp` to remove.
@@ -152,9 +158,9 @@ void setFileSyncHookForTesting(std::function<bool(const std::filesystem::path&)>
 void setDurabilityHookForTesting(std::function<bool(const std::filesystem::path&, bool)> hook);
 
 // Tests only: from now on a file takes a free name as on exFAT, FAT and many
-// network shares, which refuse both a hard link and a rename that would not
-// replace. On Windows, where a move needs neither, only linkFile() changes. Not
-// for concurrent use with moves.
+// network shares, which refuse a hard link, a clone and a rename that would not
+// replace. On Windows, where a move needs none of them, only linkFile() and
+// cloneFile() change. Not for concurrent use with moves.
 void setPlainRenamesForTesting(bool plain);
 
 #ifdef _WIN32
