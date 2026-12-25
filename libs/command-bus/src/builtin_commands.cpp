@@ -97,9 +97,17 @@ Result<json::Value> jobStatus(const JobArgs& args, Context& ctx) {
 Result<json::Value> jobWait(const WaitArgs& args, Context& ctx) {
     using Clock = std::chrono::steady_clock;
     const double requested = args.timeout.value_or(kMaxWaitSeconds);
-    const std::chrono::duration<double> allowed(std::min(requested, kMaxWaitSeconds));
-    const auto until = Clock::now() + std::chrono::duration_cast<Clock::duration>(allowed);
+    const double allowed = std::min(requested, kMaxWaitSeconds);
+    const auto finish = [clamped = requested > allowed](json::Value& status, Context&) {
+        if (clamped) status["timeout_clamped_s"] = kMaxWaitSeconds;
+    };
     auto& jobs = ctx.service<JobManager>();
+    if (ctx.canAnswerLater()) {
+        if (auto known = jobs.status(args.job); !known) return known;
+        return ctx.answerLater({args.job, Later::Answer::Status, allowed, finish});
+    }
+    const auto until = Clock::now() + std::chrono::duration_cast<Clock::duration>(
+                                          std::chrono::duration<double>(allowed));
     for (;;) {
         // A worker's result can need work on this thread before the job is done (importing the
         // file it wrote), so what workers posted runs here while the caller waits.
@@ -108,10 +116,11 @@ Result<json::Value> jobWait(const WaitArgs& args, Context& ctx) {
         if (!status) return status;
         const double left = std::chrono::duration<double>(until - Clock::now()).count();
         if (*status->find("status") != "running" || left <= 0) {
-            if (requested > kMaxWaitSeconds) (*status)["timeout_clamped_s"] = kMaxWaitSeconds;
+            finish(*status, ctx);
             return status;
         }
-        if (auto waited = jobs.wait(args.job, std::min(0.01, left)); !waited) return waited;
+        if (auto waited = jobs.wait(args.job, std::min(detail::kWaitSlice, left)); !waited)
+            return waited;
     }
 }
 
@@ -152,14 +161,16 @@ void addJobCommands(Registry& registry) {
         "job.wait", Kind::Query, "Wait for a job.",
         jobExample("Wait for job", "running", json::Value::object({{"timeout_s", 0}})));
     wait.description =
-        "Wait for a job. Blocks for up to timeout_s seconds (default 30) until the job finishes; "
+        "Wait for a job. Answers when the job finishes, after timeout_s seconds (default 30) at "
+        "the "
+        "latest; "
         "a larger timeout_s is accepted and clamped to 30, and the result then carries "
         "\"timeout_clamped_s\": 30. Otherwise the result is what job.status returns.";
     wait.args = schema::object<WaitArgs>("job_wait_args")
                     .field("job", &WaitArgs::job)
                     .field("timeout_s", &WaitArgs::timeout,
                            schema::number().min(0).doc(
-                               "Seconds to block (default 30). A larger value is clamped to 30 and "
+                               "Seconds to wait (default 30). A larger value is clamped to 30 and "
                                "reported as timeout_clamped_s."))
                     .build();
     wait.run = jobWait;

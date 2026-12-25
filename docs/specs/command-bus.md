@@ -114,7 +114,14 @@ that and never the message.
 Work that takes long runs on a thread of the host. The command returns a job at once; `job.get` shows its progress,
 and the events `job.progress` (at most twice a second) and `job.done` go to subscribers.
 
-- `job.wait` blocks the model thread for at most 30 seconds. A longer wish is cut to that, and the reply says so.
+- **An agent's long command doesn't hold the window up.** A caller that can wait without the model thread says so
+  (`Dispatcher::execute` with an `Answer`), and the handler then gives its work to a job and returns
+  `Context::answerLater`. The caller gets the job's result or error as if the command had done the work itself. Every
+  command with long work does this: renders, analyses, listening, freezing, exports, captures and collecting. For all
+  other callers (the window's own code, scripts, the command line, a step of a batch) it works on the calling thread.
+- After 20 seconds such a caller is answered with the job's status and the warning `job.running` instead: the work goes
+  on, and `job.wait` has the rest. So no client loses a long render to its own time limit.
+- `job.wait` waits for at most 30 seconds. A longer wish is cut to that, and the reply says so.
 - **Cancelling takes effect at once for the caller**: the job is `cancelled`, and its thread stops when it next looks
   at its flag. A job that fails or is cancelled may still have a `result`, such as the files it wrote until then.
 - The last 100 finished jobs are kept. A `Transient` job belongs to one part of the program instead: it has no events,
@@ -157,7 +164,8 @@ value per line, and a method is a command name.
 - **`rpc.hello` comes first**, with a client name and protocol 1. The name is what the log and the history show.
 - `rpc.subscribe {topics, filter}` sends events until `rpc.unsubscribe`. Each has a number per topic, so that a gap
   can be seen.
-- Requests of one connection are answered in order. Arrays of requests are refused in favour of `batch`, and requests
+- Requests of one connection are answered in order. Those behind one that a job works for wait until it is answered;
+  other connections and the window don't. Arrays of requests are refused in favour of `batch`, and requests
   without an `id` are ignored.
 - `data` of an error is the command's error with its code, path, hint and details.
 

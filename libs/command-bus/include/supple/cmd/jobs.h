@@ -26,6 +26,9 @@ namespace supple::cmd {
 // The longest `wait` blocks; a longer timeout_s is clamped to this, not
 // rejected (the result then carries timeout_clamped_s).
 inline constexpr double kMaxWaitSeconds = 30.0;
+// How long a caller waits for a command that a job works for before it is told to follow the
+// job: well inside the 30 s an rpc::Client gives a call by default.
+inline constexpr double kAnswerSeconds = 20.0;
 
 class JobManager {
   public:
@@ -55,7 +58,16 @@ class JobManager {
     // example render.stale_target); this never changes its cancelled status.
     Status cancel(std::string_view id, std::optional<json::Value> result = {});
     Result<json::Value> status(std::string_view id) const;
+    struct Outcome {
+        std::string status;  // done, failed or cancelled
+        json::Value result;
+        Error error;  // of a failed one
+    };
+    // How the job ended; none while it runs. One the store has dropped is cancelled.
+    std::optional<Outcome> outcome(std::string_view id) const;
     Result<json::Value> wait(std::string_view id, double timeoutSeconds);
+    // Until a job reports something, for at most `seconds`.
+    void waitForChange(double seconds);
     json::Value list() const;
     std::vector<std::pair<std::string, json::Value>> drainEvents();
 

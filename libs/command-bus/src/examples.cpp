@@ -25,32 +25,41 @@ bool matches(const json::Value& expected, const json::Value& actual) {
 
 Status runExamples(const Registry& registry, const FixtureFactory& factory,
                    const FixtureSetup& setup, const FixtureAvailable& available) {
+    const auto run = [&](const CommandInfo& info, const Example& example, bool waiting) -> Status {
+        auto host = factory(example.fixture);
+        if (!host)
+            return Error("command.example", "unknown example fixture", "",
+                         "provide fixture \"" + example.fixture + "\"");
+        Dispatcher dispatcher(registry, *host);
+        if (example.fixture == "job_running")
+            (void)dispatcher.jobs().create();
+        else if (setup)
+            setup(*host, dispatcher, example.fixture);
+        const Invocation invocation{info.name + "@" + std::to_string(info.version),
+                                    example.args,
+                                    {Origin::Type::Test, "examples", {}}};
+        auto output =
+            waiting ? dispatcher.executeWaiting(invocation) : dispatcher.execute(invocation);
+        const std::string caller = waiting ? " (for a caller that can wait)" : "";
+        if (!output)
+            return Error(
+                "command.example",
+                "example failed" + caller + ": " + info.name + ": " + output.error().toString(), "",
+                "update the example or handler");
+        if (!matches(example.result, *output))
+            return Error("command.example",
+                         "example result differs" + caller + ": " + info.name + ": expected " +
+                             json::writeCompact(example.result) + ", got " +
+                             json::writeCompact(*output),
+                         "", "update the expected result or handler");
+        return {};
+    };
     for (auto* info : registry.all()) {
         if (info->exposure == Exposure::Internal) continue;
         for (const auto& example : info->examples) {
             if (available && !available(example.fixture)) continue;
-            auto host = factory(example.fixture);
-            if (!host)
-                return Error("command.example", "unknown example fixture", "",
-                             "provide fixture \"" + example.fixture + "\"");
-            Dispatcher dispatcher(registry, *host);
-            if (example.fixture == "job_running")
-                (void)dispatcher.jobs().create();
-            else if (setup)
-                setup(*host, dispatcher, example.fixture);
-            auto output = dispatcher.execute({info->name + "@" + std::to_string(info->version),
-                                              example.args,
-                                              {Origin::Type::Test, "examples", {}}});
-            if (!output)
-                return Error("command.example",
-                             "example failed: " + info->name + ": " + output.error().toString(), "",
-                             "update the example or handler");
-            if (!matches(example.result, *output))
-                return Error("command.example",
-                             "example result differs: " + info->name + ": expected " +
-                                 json::writeCompact(example.result) + ", got " +
-                                 json::writeCompact(*output),
-                             "", "update the expected result or handler");
+            SUPPLE_TRY(run(*info, example, false));
+            if (info->kind != Kind::Edit) SUPPLE_TRY(run(*info, example, true));
         }
     }
     return {};

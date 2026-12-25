@@ -78,7 +78,7 @@ json::Value detail::replySchema(json::Value raw) {
     return raw;
 }
 
-void detail::appendWarnings(json::Value& result, const std::vector<Warning>& warnings) {
+void appendWarnings(json::Value& result, const std::vector<Warning>& warnings) {
     if (warnings.empty()) return;
     if (!result.isObject()) {
         auto wrapped = json::Value::object({{"result", std::move(result)}});

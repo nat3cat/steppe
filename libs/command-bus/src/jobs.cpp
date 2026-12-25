@@ -152,6 +152,14 @@ Result<json::Value> JobManager::status(std::string_view id) const {
     if (it == jobs_.end()) return unknownJob();
     return snapshot(it->second);
 }
+std::optional<JobManager::Outcome> JobManager::outcome(std::string_view id) const {
+    std::lock_guard lock(mutex_);
+    const auto it = jobs_.find(std::string(id));
+    if (it == jobs_.end()) return Outcome{"cancelled", {}, {}};
+    const Job& job = it->second;
+    if (job.status == "running") return std::nullopt;
+    return Outcome{job.status, job.result, job.error};
+}
 Result<json::Value> JobManager::wait(std::string_view id, double timeoutSeconds) {
     if (!std::isfinite(timeoutSeconds) || timeoutSeconds < 0)
         return Error("job.timeout", "timeout_s must be a nonnegative number of seconds",
@@ -173,6 +181,10 @@ Result<json::Value> JobManager::wait(std::string_view id, double timeoutSeconds)
     json::Value result = snapshot(it->second);
     if (clamped) result["timeout_clamped_s"] = kMaxWaitSeconds;
     return result;
+}
+void JobManager::waitForChange(double seconds) {
+    std::unique_lock lock(mutex_);
+    cv_.wait_for(lock, std::chrono::duration<double>(seconds));
 }
 json::Value JobManager::list() const {
     std::lock_guard lock(mutex_);

@@ -60,11 +60,40 @@ struct Origin {
     }
 };
 using Warning = schema::Warning;
+// Adds a reply's warnings behind those it has: `warnings` of an object, {result, warnings} for
+// any other value. None changes nothing.
+void appendWarnings(json::Value& result, const std::vector<Warning>& warnings);
+
+class Context;
+// How a command that handed its work to a job is answered (Context::answerLater).
+struct Later {
+    std::string job;
+    // The job's result, or its error, as if the command had done the work itself; or the job as
+    // job.status shows it.
+    enum class Answer { Result, Status } answer = Answer::Result;
+    // The longest the caller waits. A job that still runs by then is answered with its status.
+    double seconds = kAnswerSeconds;
+    // The rest of the answer, on the model thread: called for a job that is done, and for every
+    // Status. It may warn.
+    std::function<void(json::Value& answer, Context&)> finish = {};
+};
 
 class Context {
   public:
     explicit Context(Origin origin = {}) : origin_(std::move(origin)) {}
     const Origin& origin() const { return origin_; }
+    // Whether the caller can wait without this thread (Dispatcher::execute with an Answer). A
+    // command with long work then starts a job for it and returns answerLater(), so that the
+    // model thread, which is the window's, stays free. Never inside a transaction or for a
+    // command that another one runs.
+    bool canAnswerLater() const { return laterAllowed_ && depth_ <= 1; }
+    // What such a handler returns: not a failure, though it has an error's type so that a
+    // handler with any result can return it.
+    Error answerLater(Later later) {
+        assert(canAnswerLater());
+        later_ = std::move(later);
+        return Error("command.later", "the job answers");
+    }
     template <class S>
     void provide(S& service) {
         services_[std::type_index(typeid(S))] = {&service, !std::is_const_v<S>};
@@ -118,7 +147,10 @@ class Context {
     };
 
   private:
+    friend class Dispatcher;
     Origin origin_;
+    bool laterAllowed_ = false;
+    std::optional<Later> later_;
     struct ServiceEntry {
         const void* pointer;
         bool mutableAccess;
@@ -332,6 +364,16 @@ class Dispatcher {
     Dispatcher(const Dispatcher&) = delete;
     Dispatcher& operator=(const Dispatcher&) = delete;
     Result<json::Value> execute(const Invocation& invocation);
+    // The same for a caller that can wait without this thread: `answer` is called once, before
+    // this returns or, for a command whose work a job does (Context::answerLater), from the
+    // flushJobEvents() that sees the job ended or its time over. Never after the dispatcher.
+    using Answer = std::function<void(Result<json::Value>)>;
+    void execute(const Invocation& invocation, Answer answer);
+    // The same for a caller that has nothing else to do on this thread: it waits here.
+    Result<json::Value> executeWaiting(const Invocation& invocation);
+    // When flushJobEvents() has to run for an answer whose time is over, if nothing wakes it
+    // before; none while no caller waits.
+    std::optional<std::chrono::steady_clock::time_point> nextAnswerDue() const;
     // Runs `body` inside one host transaction: every command `body` executes
     // through this dispatcher joins it (no nested transaction, and an Action
     // that is not transaction-safe is refused like a batch step), so the whole
@@ -364,9 +406,21 @@ class Dispatcher {
     void flushJobEvents();
 
   private:
-    Result<json::Value> dispatch(const Invocation&);  // logs what run() did
+    // A caller of execute() whose command a job works for.
+    struct Waiting {
+        Later later;
+        std::vector<Warning> warnings;  // the command's own
+        std::chrono::steady_clock::time_point until;
+        Answer answer;
+    };
+    // Logs what run() did. A command that answers later fills in `waiting`, which is null for a
+    // caller that can't wait.
+    Result<json::Value> dispatch(const Invocation&, std::optional<Waiting>* waiting = nullptr);
     // Fills in the record's command, version and arguments as it settles them.
-    Result<json::Value> run(const Invocation&, LogRecord&);
+    Result<json::Value> run(const Invocation&, LogRecord&, std::optional<Waiting>* waiting);
+    // Answers the callers whose job ended or whose time is over.
+    void answerWaiting();
+    Result<json::Value> laterAnswer(Waiting&, std::optional<JobManager::Outcome>);
     static Result<json::Value> handlerResult(const CommandInfo&, const CommandInfo::Prepared&,
                                              Context&);
     Result<json::Value> batch(const json::Value& args, const Origin&);
@@ -375,6 +429,7 @@ class Dispatcher {
     JobManager jobs_;
     std::uint64_t sequence_ = 0;
     std::vector<Admission> admissions_;
+    std::vector<Waiting> waiting_;
     int transactionDepth_ = 0;  // > 0: commands join the open transact() transaction
     std::optional<Error> transactionFailure_;
     std::mutex postedMutex_;

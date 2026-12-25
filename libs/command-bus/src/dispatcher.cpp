@@ -11,6 +11,8 @@
 
 namespace supple::cmd {
 namespace {
+using Clock = std::chrono::steady_clock;
+
 diagctx::CommandOrigin breadcrumbOrigin(Origin::Type type) {
     switch (type) {
         case Origin::Type::Ui:
@@ -54,6 +56,13 @@ Error argumentsRefused(const std::string& name, Error found) {
     const auto& first = error.details.front();
     if (!first.hint.empty() && first.path.size() + first.hint.size() <= 300)
         error.hint = first.path + " — " + first.hint;
+    return error;
+}
+
+// A handler names the member at fault; the caller sent it under /args.
+Error commandError(Error error) {
+    if (error.path.starts_with('/') && !error.path.starts_with("/args"))
+        prefixError(error, "/args");
     return error;
 }
 
@@ -152,6 +161,77 @@ Result<json::Value> Dispatcher::execute(const Invocation& invocation) {
     host_.commandFinished();
     return result;
 }
+void Dispatcher::execute(const Invocation& invocation, Answer answer) {
+    std::optional<Waiting> waiting;
+    auto result = dispatch(invocation, transactionDepth_ == 0 ? &waiting : nullptr);
+    const bool later = waiting.has_value();
+    if (later) {
+        waiting->answer = std::move(answer);
+        waiting_.push_back(std::move(*waiting));
+    }
+    flushJobEvents();
+    host_.commandFinished();
+    if (!later) answer(std::move(result));
+}
+Result<json::Value> Dispatcher::executeWaiting(const Invocation& invocation) {
+    // Shared: a waiting caller whose dispatcher goes away is never answered.
+    const auto answered = std::make_shared<std::optional<Result<json::Value>>>();
+    execute(invocation, [answered](Result<json::Value> result) { *answered = std::move(result); });
+    while (!*answered) {
+        jobs_.waitForChange(detail::kWaitSlice);  // what a worker posts wakes nobody here
+        flushJobEvents();
+    }
+    return std::move(**answered);
+}
+std::optional<Clock::time_point> Dispatcher::nextAnswerDue() const {
+    if (waiting_.empty()) return std::nullopt;
+    return std::ranges::min(waiting_, {}, &Waiting::until).until;
+}
+void Dispatcher::answerWaiting() {
+    if (waiting_.empty()) return;
+    const auto now = Clock::now();
+    // Taken out before the first is told: an answer may lead to more commands.
+    std::vector<std::pair<Waiting, std::optional<JobManager::Outcome>>> ready;
+    std::erase_if(waiting_, [&](Waiting& waiting) {
+        auto outcome = jobs_.outcome(waiting.later.job);
+        if (!outcome && now < waiting.until) return false;
+        ready.emplace_back(std::move(waiting), std::move(outcome));
+        return true;
+    });
+    for (auto& [waiting, outcome] : ready) {
+        auto result = laterAnswer(waiting, std::move(outcome));
+        waiting.answer(std::move(result));
+    }
+}
+Result<json::Value> Dispatcher::laterAnswer(Waiting& waiting,
+                                            std::optional<JobManager::Outcome> outcome) {
+    const Later& later = waiting.later;
+    Context notes;
+    for (auto& w : waiting.warnings)
+        notes.warn(std::move(w.code), std::move(w.message), std::move(w.path), std::move(w.reason));
+    json::Value answer;
+    if (outcome && later.answer == Later::Answer::Result) {
+        if (outcome->status == "failed") return commandError(std::move(outcome->error));
+        if (outcome->status != "done")
+            return Error("job.cancelled", "the job doing this was cancelled", {},
+                         "nothing is wrong with the command: run it again if it is still wanted");
+        answer = std::move(outcome->result);
+    } else {
+        auto status = jobs_.status(later.job);
+        if (!status) return status;
+        answer = std::move(*status);
+        if (later.answer == Later::Answer::Result)
+            notes.warn("job.running",
+                       "this takes longer than a call may: " + later.job +
+                           " goes on with it. job.wait waits for it and then has the result; "
+                           "job.cancel stops it",
+                       "/job");
+    }
+    if (later.finish && (outcome || later.answer == Later::Answer::Status))
+        later.finish(answer, notes);
+    appendWarnings(answer, notes.warnings());
+    return answer;
+}
 void Dispatcher::post(std::string label, std::function<Status()> work, PostKind kind) {
     {
         std::lock_guard lock(postedMutex_);
@@ -188,6 +268,7 @@ void Dispatcher::flushJobEvents() {
             }
     }
     for (auto& [topic, payload] : jobs_.drainEvents()) host_.emit(topic, std::move(payload));
+    answerWaiting();
 }
 Result<json::Value> Dispatcher::transact(std::string_view label, const Origin& origin,
                                          const std::function<Result<json::Value>()>& body) {
@@ -227,17 +308,18 @@ Result<json::Value> Dispatcher::transact(std::string_view label, const Origin& o
     return result;
 }
 
-Result<json::Value> Dispatcher::dispatch(const Invocation& invocation) {
+Result<json::Value> Dispatcher::dispatch(const Invocation& invocation,
+                                         std::optional<Waiting>* waiting) {
     for (const auto& admit : admissions_)
         if (auto allowed = admit(invocation); !allowed) return allowed.error();
     if (transactionDepth_ > 0 && transactionFailure_) return *transactionFailure_;
-    const auto start = std::chrono::steady_clock::now();
+    const auto start = Clock::now();
     LogRecord record;
     record.origin = invocation.origin;
     record.command = invocation.command;
     record.version = 0;
     record.args = invocation.args;
-    auto result = run(invocation, record);
+    auto result = run(invocation, record, waiting);
     record.seq = ++sequence_;
     record.time_ms = host_.clockMs();
     record.ok = result.ok();
@@ -245,14 +327,15 @@ Result<json::Value> Dispatcher::dispatch(const Invocation& invocation) {
         record.resultDigest = json::writeCompactPrefix(*result, 200);
     else
         record.errorCode = result.error().code;
-    const auto took = std::chrono::steady_clock::now() - start;
+    const auto took = Clock::now() - start;
     record.duration_us = static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::microseconds>(took).count());
     host_.log(std::move(record));
     return result;
 }
 
-Result<json::Value> Dispatcher::run(const Invocation& invocation, LogRecord& record) {
+Result<json::Value> Dispatcher::run(const Invocation& invocation, LogRecord& record,
+                                    std::optional<Waiting>* waiting) {
     const auto named = detail::parseCommandName(invocation.command);
     if (!named) return named.error();
     record.command = named->name;
@@ -279,6 +362,7 @@ Result<json::Value> Dispatcher::run(const Invocation& invocation, LogRecord& rec
     context.provide<const Registry>(registry_);
     context.provide<JobManager>(jobs_);
     context.provide<Dispatcher>(*this);
+    context.laterAllowed_ = waiting && !joining && info.kind != Kind::Edit;
     const auto invoke = [&]() -> Result<json::Value> {
         std::function<Status()> restore;
         if (joining) {
@@ -304,7 +388,15 @@ Result<json::Value> Dispatcher::run(const Invocation& invocation, LogRecord& rec
     auto result = info.kind == Kind::Edit && !joining
                       ? transact(info.name, invocation.origin, invoke)
                       : invoke();
-    if (result) detail::appendWarnings(*result, context.warnings());
+    if (context.later_) {
+        const std::chrono::duration<double> allowed(context.later_->seconds);
+        *waiting = Waiting{std::move(*context.later_),
+                           context.warnings(),
+                           Clock::now() + std::chrono::duration_cast<Clock::duration>(allowed),
+                           {}};
+        return result;
+    }
+    if (result) appendWarnings(*result, context.warnings());
     return result;
 }
 
@@ -312,13 +404,9 @@ Result<json::Value> Dispatcher::handlerResult(const CommandInfo& info,
                                               const CommandInfo::Prepared& prepared,
                                               Context& context) {
     auto result = prepared(context);
-    if (!result) {
-        auto error = result.error();
-        // A handler names the member at fault; the caller sent it under /args.
-        if (error.path.starts_with('/') && !error.path.starts_with("/args"))
-            prefixError(error, "/args");
-        return error;
-    }
+    if (context.later_)  // what the log and the history see of it
+        return json::Value::object({{"job", context.later_->job}, {"status", "running"}});
+    if (!result) return commandError(std::move(result).error());
     if (auto checked = info.validateResult(*result); !checked) {
         Error error("command.bad_result", "handler returned a value outside its result schema",
                     "/result", "fix the command handler or result schema");

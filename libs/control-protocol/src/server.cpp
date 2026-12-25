@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <supple/product.h>
+#include <supple/rpc/model_loop.h>
 #include <supple/rpc/protocol.h>
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -35,6 +38,7 @@ json::Value badParams(const json::Value& id, Error error) {
 }  // namespace
 
 struct Server::Impl : std::enable_shared_from_this<Impl> {
+    using Clock = std::chrono::steady_clock;
     static constexpr std::size_t kPeerBytes = 32 * 1024 * 1024;
     // Leave room for bounded error replies to requests already in flight.
     static constexpr std::size_t kOutputLimit = kPeerBytes - 64 * 1024;
@@ -58,6 +62,7 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
         std::vector<Subscription> subscriptions;
         std::uint64_t nextSubscription = 1;
         std::uint64_t dropped = 0;
+        bool answering = false;  // model thread: a request has no answer yet
 
         // Under outputMutex. Reading more needs at least one byte of credit.
         bool hasRoom(std::size_t bytes) const {
@@ -104,10 +109,16 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
     net::Identity socketIdentity;
     std::unique_ptr<net::EndpointLock> ownership;  // held from start() until stop()
     std::thread acceptThread;
-    net::Wake acceptWake;  // the server stops
+    net::Wake acceptWake;  // the server stops, or answerDue is another
+    // When an answer's time is over (steady clock), for a model thread that sleeps till then.
+    static constexpr Clock::rep kNever = std::numeric_limits<Clock::rep>::max();
+    std::atomic<Clock::rep> answerDue = kNever;
     std::mutex peersMutex;
     std::vector<std::shared_ptr<Peer>> peers;
     std::map<std::string, std::uint64_t> topicSequence;
+    // Model thread. The answers of a connection keep the order of its requests: while a job
+    // works for one, those behind it wait here.
+    std::map<const Peer*, std::deque<std::shared_ptr<Admission>>> held;
     std::atomic<bool> running = false;
     std::shared_ptr<Budget> budget = std::make_shared<Budget>();
     std::mutex rejectionMutex;  // bound concurrent DOM expansion of rejected frames
@@ -181,8 +192,64 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
         peer->outputBytes += message.size();
         peer->output.push_back(std::move(message));
     }
-    // The answer to one frame, or none for a client's notification. Model thread.
-    std::optional<json::Value> respond(Peer& peer, const std::string& frame) {
+    // Model thread, as is everything from here to run().
+    void take(const std::shared_ptr<Admission>& admission) {
+        held[admission->peer.get()].push_back(admission);
+        serveHeld(admission->peer);
+    }
+    // The requests of one connection, up to one that a job works for.
+    void serveHeld(const std::shared_ptr<Peer>& peer) {
+        while (!peer->answering) {
+            const auto at = held.find(peer.get());
+            if (at == held.end()) break;
+            const auto admission = std::move(at->second.front());
+            at->second.pop_front();
+            if (at->second.empty()) held.erase(at);
+            admission->begin();
+            peer->answering = true;
+            respond(*peer, admission->frame,
+                    [weak = weak_from_this(), admission](std::optional<json::Value> answer) {
+                        if (auto self = weak.lock(); self && self->running)
+                            self->answered(admission, std::move(answer));
+                    });
+        }
+        watchAnswers();
+    }
+    void answered(const std::shared_ptr<Admission>& admission, std::optional<json::Value> answer) {
+        const auto& peer = admission->peer;
+        if (answer) enqueue(peer, std::move(*answer));
+        admission->finish();
+        peer->answering = false;
+        // A job's answer comes from inside the dispatcher, where no other command may start.
+        if (held.contains(peer.get()))
+            post([weak = weak_from_this(), peer] {
+                if (auto self = weak.lock(); self && self->running) self->serveHeld(peer);
+            });
+    }
+    void watchAnswers() {
+        const auto next = dispatcher.nextAnswerDue();
+        const auto due = next ? next->time_since_epoch().count() : kNever;
+        if (answerDue.exchange(due) > due) acceptWake.notify();
+    }
+    using Reply = std::function<void(std::optional<json::Value>)>;
+    // Gives `reply` the answer to one frame, or none for a client's notification: at once, or
+    // later for a command that a job works for.
+    void respond(Peer& peer, const std::string& frame, Reply reply) {
+        std::optional<Command> command;
+        auto answer = read(peer, frame, command);
+        if (!command) return reply(std::move(answer));
+        dispatcher.execute({std::move(command->name), std::move(command->args), peer.origin},
+                           [id = std::move(command->id), reply = std::move(reply)](
+                               Result<json::Value> result) { reply(commandReply(id, result)); });
+    }
+    struct Command {
+        json::Value id;
+        std::string name;
+        json::Value args;
+    };
+    // The answer to a frame that names no command, else the command.
+    std::optional<json::Value> read(Peer& peer, const std::string& frame,
+                                    std::optional<Command>& command) {
         auto parsed =
             json::parse(frame, {.maxBytes = kMaxMessageBytes, .maxValues = kMaxFrameValues});
         if (!parsed) return errorReply(nullptr, -32700, "Parse error", parsed.error());
@@ -221,7 +288,8 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
                                     "call rpc.hello with protocol 1"));
         if (name == "rpc.subscribe") return subscribe(peer, id, args);
         if (name == "rpc.unsubscribe") return unsubscribe(peer, id, args);
-        return run(peer, id, name, std::move(args));
+        command = Command{id, name, std::move(args)};
+        return std::nullopt;
     }
     json::Value hello(Peer& peer, const json::Value& id, const json::Value& args) {
         const auto* client = args.find("client");
@@ -278,9 +346,7 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
                       [&](const Subscription& item) { return item.id == sub->asString(); });
         return reply(id, json::Value::object());
     }
-    json::Value run(Peer& peer, const json::Value& id, const std::string& command,
-                    json::Value args) {
-        auto result = dispatcher.execute({command, std::move(args), peer.origin});
+    static json::Value commandReply(const json::Value& id, Result<json::Value>& result) {
         if (result) return reply(id, std::move(*result));
         const auto& code = result.error().code;
         if (code == "command.unknown" || code == "command.version")
@@ -328,11 +394,7 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
                 } else {
                     auto weak = weak_from_this();
                     post([weak, admission] {
-                        admission->begin();
-                        if (auto self = weak.lock(); self && self->running)
-                            if (auto answer = self->respond(*admission->peer, admission->frame))
-                                self->enqueue(admission->peer, std::move(*answer));
-                        admission->finish();
+                        if (auto self = weak.lock(); self && self->running) self->take(admission);
                     });
                 }
                 frame.clear();
@@ -384,10 +446,32 @@ struct Server::Impl : std::enable_shared_from_this<Impl> {
         auto closingFd = peer->fd.exchange(net::invalid);
         if (closingFd != net::invalid) net::close(closingFd);
     }
+    // For poll: till answerDue, or without end.
+    int answerDueMilliseconds() const {
+        const auto due = answerDue.load();
+        if (due == kNever) return -1;
+        return detail::waitMilliseconds(Clock::duration(due) - Clock::now().time_since_epoch());
+    }
+    // Wakes the model thread for an answer whose time is over. The accept thread's, which has
+    // nothing else to do between connections.
+    void endAnswerWaits() {
+        auto due = answerDue.load();
+        if (due > Clock::now().time_since_epoch().count()) return;
+        if (!answerDue.compare_exchange_strong(due, kNever)) return;
+        post([weak = weak_from_this()] {
+            const auto self = weak.lock();
+            if (!self || !self->running) return;
+            self->dispatcher.flushJobEvents();
+            self->watchAnswers();
+        });
+    }
     void acceptLoop() {
         while (running) {
             net::PollFd fds[]{{listener, POLLIN, 0}, {acceptWake.fd(), POLLIN, 0}};
-            if (net::poll(fds, 2, -1) <= 0 || !(fds[0].revents & POLLIN)) continue;
+            const int ready = net::poll(fds, 2, answerDueMilliseconds());
+            if (fds[1].revents) acceptWake.drain();  // `running` is read after it
+            endAnswerWaits();
+            if (ready <= 0 || !(fds[0].revents & POLLIN)) continue;
             auto fd = net::accept(listener);
             if (fd == net::invalid) {
                 // Out of descriptors, the connection stays pending: do not spin on it.

@@ -153,7 +153,7 @@ std::string Server::commandOf(std::string_view tool, const json::Value& args) co
 Server::Server(const cmd::Registry& registry, cmd::Dispatcher& dispatcher, ToolSet tools) {
     invoke_ = [&dispatcher](std::string_view name, const json::Value& args,
                             const cmd::Origin& origin) {
-        return dispatcher.execute({std::string(name), args, origin});
+        return dispatcher.executeWaiting({std::string(name), args, origin});
     };
     dedicated_ = cmd::mcpToolList(registry, tools == ToolSet::All);
     for (auto* info : registry.all()) {

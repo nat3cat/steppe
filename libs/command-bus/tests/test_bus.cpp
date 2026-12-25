@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <set>
 #include <thread>
 using namespace supple;
@@ -840,6 +841,123 @@ TEST_CASE("job lifecycle, cancellation, timeout and event throttling") {
     auto fourth = dispatcher.jobs().create();
     CHECK(dispatcher.jobs().completeWith(fourth, json::Value::object(), [&] { published = true; }));
     CHECK(published);
+}
+
+// With a command that leaves its work to a job (which the test ends) where the caller can wait,
+// for at most `seconds`.
+Registry laterRegistry(double seconds = kAnswerSeconds) {
+    auto registry = makeRegistry();
+    Command<NoArgs, Count> c("toy.long", Kind::Action, Exposure::Internal);
+    c.summary = "Count for long.";
+    c.args = schema::object<NoArgs>("no_args").build();
+    c.result = schema::object<Count>("count").field("count", &Count::count).build();
+    c.run = [seconds](const NoArgs&, Context& ctx) -> Result<Count> {
+        ctx.warn("toy.slow", "counting takes long");
+        if (!ctx.canAnswerLater()) return Count{1};
+        return ctx.answerLater({.job = ctx.service<JobManager>().create(),
+                                .seconds = seconds,
+                                .finish = [](json::Value& out, Context& notes) {
+                                    out["finished"] = true;
+                                    notes.warn("toy.finished", "the rest was added");
+                                }});
+    };
+    registry.add(std::move(c));
+    return registry;
+}
+
+TEST_CASE("a command that hands its work to a job is answered when that ends") {
+    const auto registry = laterRegistry();
+    FakeHost host;
+    Dispatcher dispatcher(registry, host);
+    std::vector<Result<json::Value>> answers;
+    const auto ask = [&] {
+        dispatcher.execute({"toy.long", json::Value::object(), testOrigin},
+                           [&](Result<json::Value> r) { answers.push_back(std::move(r)); });
+    };
+    ask();
+    dispatcher.flushJobEvents();
+    CHECK(answers.empty());
+    CHECK(dispatcher.nextAnswerDue());
+    // The log has the command as one that worked, and what it answered then.
+    CHECK(host.records.back().ok);
+    CHECK(host.records.back().resultDigest == R"({"job":"jb_1","status":"running"})");
+    CHECK(host.invokedCalls.size() == 1);
+    // Other commands run meanwhile.
+    CHECK(call(dispatcher, "toy.add", obj(R"({"value":2})")));
+    CHECK(answers.empty());
+
+    CHECK(dispatcher.jobs().complete("jb_1", obj(R"({"count":7})")));
+    CHECK(answers.empty());  // it is told on the model thread
+    dispatcher.flushJobEvents();
+    REQUIRE(answers.size() == 1);
+    CHECK(requireValue(answers.back()) == obj(R"({"count":7,"finished":true,"warnings":[
+        {"code":"toy.slow","message":"counting takes long","path":""},
+        {"code":"toy.finished","message":"the rest was added","path":""}]})"));
+    CHECK_FALSE(dispatcher.nextAnswerDue());
+
+    // The job's error is the command's, at the argument it names.
+    ask();
+    CHECK(dispatcher.jobs().fail("jb_2", Error("toy.failed", "no luck", "/value")));
+    dispatcher.flushJobEvents();
+    REQUIRE(answers.size() == 2);
+    CHECK(requireError(answers.back()).code == "toy.failed");
+    CHECK(requireError(answers.back()).path == "/args/value");
+
+    ask();
+    CHECK(call(dispatcher, "job.cancel", obj(R"({"job":"jb_3"})")));
+    REQUIRE(answers.size() == 3);
+    CHECK(requireError(answers.back()).code == "job.cancelled");
+}
+
+TEST_CASE("a caller that can't wait gets the whole answer at once") {
+    const auto registry = laterRegistry();
+    FakeHost host;
+    Dispatcher dispatcher(registry, host);
+    CHECK(*requireValue(call(dispatcher, "toy.long")).find("count") == 1);
+    // Nor does a command inside a transaction leave its work to a job.
+    std::optional<Result<json::Value>> inside;
+    auto done = dispatcher.transact("edit", testOrigin, [&]() -> Result<json::Value> {
+        dispatcher.execute({"toy.safe", json::Value::object(), testOrigin},
+                           [&](Result<json::Value> r) { inside = std::move(r); });
+        return json::Value::object();
+    });
+    CHECK(done);
+    REQUIRE(inside);
+    CHECK(*inside);
+    CHECK_FALSE(dispatcher.nextAnswerDue());
+}
+
+TEST_CASE("a command that takes too long is answered with the job that goes on with it") {
+    const auto registry = laterRegistry(0);
+    FakeHost host;
+    Dispatcher dispatcher(registry, host);
+    const auto running =
+        requireValue(dispatcher.executeWaiting({"toy.long", json::Value::object(), testOrigin}));
+    CHECK(*running.find("job") == "jb_1");
+    CHECK(*running.find("status") == "running");
+    CHECK(running.find("finished") == nullptr);
+    REQUIRE(running.find("warnings"));
+    CHECK(running.find("warnings")->size() == 2);
+    CHECK(*running.find("warnings")->at(1).find("code") == "job.running");
+    // job.wait gives the rest, to a caller that waits elsewhere too.
+    std::optional<Result<json::Value>> rest;
+    dispatcher.execute({"job.wait", obj(R"({"job":"jb_1","timeout_s":300})"), testOrigin},
+                       [&](Result<json::Value> r) { rest = std::move(r); });
+    CHECK_FALSE(rest);
+    CHECK(dispatcher.jobs().complete("jb_1", obj(R"({"count":7})")));
+    dispatcher.flushJobEvents();
+    REQUIRE(rest);
+    CHECK(*requireValue(*rest).find("status") == "done");
+    CHECK(*requireValue(*rest).find("result") == obj(R"({"count":7})"));
+    CHECK(requireValue(*rest).find("timeout_clamped_s")->asDouble() == kMaxWaitSeconds);
+    // One that has no such job, and one whose time is over.
+    CHECK(
+        requireError(dispatcher.executeWaiting({"job.wait", obj(R"({"job":"jb_9"})"), testOrigin}))
+            .code == "job.unknown");
+    const auto id = dispatcher.jobs().create();
+    auto waited = requireValue(dispatcher.executeWaiting(
+        {"job.wait", json::Value::object({{"job", id}, {"timeout_s", 0}}), testOrigin}));
+    CHECK(*waited.find("status") == "running");
 }
 
 TEST_CASE("posted edits wait for the open transaction to close") {

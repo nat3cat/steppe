@@ -389,6 +389,73 @@ TEST_CASE("large pipelined frames stop at the per-peer posted byte limit") {
     server.stop();
 }
 
+TEST_CASE("a request whose job still works holds back only the answers of its connection") {
+    auto reg = registry();
+    cmd::Command<Amount, Count> later("counter.later", cmd::Kind::Action, cmd::Exposure::Internal);
+    later.summary = "Count in a job.";
+    later.args = schema::object<Amount>("amount").field("value", &Amount::value).build();
+    later.result = schema::object<Count>("count").field("count", &Count::count).build();
+    later.run = [](const Amount& args, cmd::Context& ctx) -> Result<Count> {
+        // The time a caller waits, in ms: over at once, or not in this test.
+        return ctx.answerLater({.job = ctx.service<cmd::JobManager>().create(),
+                                .seconds = args.value ? args.value / 1000.0 : 3600});
+    };
+    reg.add(std::move(later));
+    Host host;
+    cmd::Dispatcher dispatcher(reg, host);
+    ModelQueue model;
+    rpc::Server server(reg, dispatcher, [&](auto task) { model.post(std::move(task)); });
+    const auto path = testSocket("later");
+    REQUIRE(server.start(path));
+    const int first = rawConnect(path), second = rawConnect(path);
+    const auto hello = std::string(
+        R"({"jsonrpc":"2.0","id":0,"method":"rpc.hello","params":{"client":"t","protocol":1}})");
+    CHECK(exchange(first, hello).find("result"));
+    CHECK(exchange(second, hello).find("result"));
+    const std::string pipelined =
+        R"({"jsonrpc":"2.0","id":1,"method":"counter.later","params":{"value":0}})"
+        "\n"
+        R"({"jsonrpc":"2.0","id":2,"method":"counter.add","params":{"value":5}})"
+        "\n"
+        R"({"jsonrpc":"2.0","id":3,"method":"counter.add","params":{"value":1}})"
+        "\n";
+    const auto posted = model.postCount();
+    REQUIRE(sendAll(first, pipelined));
+    REQUIRE(model.waitForPostAfter(posted + 2));
+    // Another connection is served, and the requests behind the job have not run.
+    auto other = exchange(
+        second, R"({"jsonrpc":"2.0","id":7,"method":"counter.add","params":{"value":100}})");
+    CHECK(*other.find("result")->find("count") == 100);
+    model.post([&] {
+        CHECK(dispatcher.jobs().complete("jb_1", json::Value::object({{"count", 42}})));
+        dispatcher.flushJobEvents();
+    });
+    auto answer = readFrame(first);
+    CHECK(*answer.find("id") == 1);
+    CHECK(*answer.find("result")->find("count") == 42);
+    answer = readFrame(first);
+    CHECK(*answer.find("id") == 2);
+    CHECK(*answer.find("result")->find("count") == 105);
+    answer = readFrame(first);
+    CHECK(*answer.find("id") == 3);
+    CHECK(*answer.find("result")->find("count") == 106);
+
+    // Nothing else happens in the program when its time is over: the server wakes the model.
+    answer = exchange(first,
+                      R"({"jsonrpc":"2.0","id":4,"method":"counter.later","params":{"value":20}})");
+    CHECK(*answer.find("id") == 4);
+    CHECK(*answer.find("result")->find("job") == "jb_2");
+    CHECK(*answer.find("result")->find("status") == "running");
+
+    // One that is never answered, its connection gone and a request behind it, ends nothing.
+    REQUIRE(sendAll(first, pipelined));
+    ::close(first);
+    CHECK(
+        exchange(second, R"({"jsonrpc":"2.0","id":8,"method":"counter.add","params":{"value":0}})")
+            .find("result"));
+    server.stop();
+    ::close(second);
+}
 TEST_CASE("structured errors keep their text locations across RPC") {
     Error source("test.located", "located problem", "/text", "fix line 3");
     source.loc = SourceLoc{3, 14};

@@ -11,6 +11,9 @@
 
 namespace supple::cmd::detail {
 
+// How long a thread that waits for a job sleeps before it runs what the workers posted to it.
+inline constexpr double kWaitSlice = 0.01;
+
 std::string kindName(Kind);
 std::string exposureName(Exposure);
 // A command as registry.describe and the export show it.
@@ -38,8 +41,7 @@ struct BatchArgs {
 const schema::Schema<BatchArgs>& batchArgsSchema();
 
 // Handlers return what their own schema says. A reply can carry bus warnings on top: replySchema
-// is the exported schema of such a reply, appendWarnings puts them in.
+// is the exported schema of such a reply, cmd::appendWarnings puts them in.
 json::Value replySchema(json::Value handlerSchema);
-void appendWarnings(json::Value& result, const std::vector<Warning>&);
 
 }  // namespace supple::cmd::detail
