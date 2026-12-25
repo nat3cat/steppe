@@ -410,9 +410,9 @@ class EngineApp : public cmd::Host,
                                                   std::string_view label = "record",
                                                   bool mayStack = true);
     // record.commit on another branch: puts `takes` in the open transaction as the commit did, with
-    // its `punch` and `stack`.
+    // its `punch`, `stack` and `overdub_all`.
     Status replayRecording(const std::vector<RecordedTake>& takes, const TransportRange& punch,
-                           bool stack);
+                           bool stack, bool overdubAll);
 
     // --- recordings (crash recovery) ------------------------------------------------
     // Where media lives: next to the project file, or the work directory's

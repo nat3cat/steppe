@@ -437,7 +437,7 @@ void registerTrackSetCommand(cmd::Registry& registry) {
         "the MIDI port (\"*\" = every device), with midi_channel 1-16 (0 = all). monitor: "
         "off | on | auto (auto: while armed) — a monitored track hears its input live (an "
         "instrument plays the keyboard), also while stopped. record_mode: input (new "
-        "items), midi_overdub (merge into the MIDI item under the start, as a new take), "
+        "items), midi_overdub (merge into the MIDI items under it, as new takes), "
         "midi_replace. color: red | orange | yellow | green | teal | blue | violet | grey | "
         "\"#rrggbb\" (\"\" clears it), shown as a stripe on the track. A master takes "
         "armed alone: transport.record then records its output (after its fader, before "

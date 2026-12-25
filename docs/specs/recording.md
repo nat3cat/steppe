@@ -116,8 +116,11 @@ starts). A take starts that much before the position its first frame came in at,
   so that recovery uses it too, and not whatever the transport says later.
 - **MIDI** notes are paired from their ons and offs. A note held at the end of a run ends there. Notes sent from other
   tracks keep their route and voice, so equal pitches from two sources stay two notes.
-- **`midi_overdub`** merges into the MIDI item under the pass, as one new take for all passes over that item. If its take
-  [follows the harmony](launcher.md#following-the-harmony), the notes become items of their own (`record.follow_kept`).
+- **`midi_overdub`** merges into the MIDI items under the pass, as one new take of each for all passes over it, and what
+  lies before, between and past them becomes items of its own. A note goes where it began. In an item that loops, each
+  repeat plays into the same loop. A piece of a [comp](session-model.md#comps) gets the take together with the other
+  pieces. An item that is locked (`record.stack_skipped`) or whose take
+  [follows the harmony](launcher.md#following-the-harmony) (`record.follow_kept`) stays as it is, with the notes beside it.
 
 ## Recording over an item
 

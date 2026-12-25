@@ -22,6 +22,10 @@ struct Placement {
     // `comp`, a pass over a part of the item is heard where it was recorded.
     bool stack = false;
     CompTake comp;
+    // midi_overdub merges into every item under a pass, in a loop's repeats too, and what was
+    // played beside them is an item. False for a step of an older history, which merged into the
+    // item under the pass's start and left out the rest.
+    bool overdubAll = true;
     // The project's media folder, which paths inside it are stored relative to; may be empty.
     std::filesystem::path media;
     // The hash the project has for a media path, or "". May be null.

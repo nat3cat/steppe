@@ -172,10 +172,11 @@ Placement EngineApp::placement(const TransportRange& punch, bool stack) {
 }
 
 Status EngineApp::replayRecording(const std::vector<RecordedTake>& takes,
-                                  const TransportRange& punch, bool stack) {
+                                  const TransportRange& punch, bool stack, bool overdubAll) {
     const model::Session s = view();
     for (const auto& r : takes) SUPPLE_TRY(passBounds(s, r));
     Placement how = placement(punch, stack);
+    how.overdubAll = overdubAll;
     // Recorded before its hash was known: a version of the project may have it by now.
     how.knownHash = [this](const std::string& path) {
         std::string hash;

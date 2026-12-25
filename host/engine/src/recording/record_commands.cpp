@@ -43,7 +43,9 @@ struct RecPunchArg {
 struct RecordCommitArgs {
     std::vector<RecTakeArg> takes;
     RecPunchArg punch;
-    bool stack = false;  // ADR-0014; absent in older histories: laid as items
+    // Absent in older histories, which are placed as they were then.
+    bool stack = false;       // ADR-0014: else laid as items
+    bool overdubAll = false;  // Placement::overdubAll
 };
 
 struct RecordSettings {
@@ -111,6 +113,10 @@ schema::Schema<RecordCommitArgs> recordCommitSchema() {
                    .build())
         .field("stack", &RecordCommitArgs::stack,
                schema::boolean().doc("A pass over an item becomes a take of it"))
+        .defaultValue(false)
+        .field("overdub_all", &RecordCommitArgs::overdubAll,
+               schema::boolean().doc("midi_overdub merges into every item under a pass and "
+                                     "keeps what was played beside them"))
         .defaultValue(false)
         .build();
 }
@@ -215,7 +221,7 @@ Result<json::Value> recordCommit(const RecordCommitArgs& a, Context& ctx) {
     punch.enabled = a.punch.enabled;
     punch.start = a.punch.start;
     punch.end = a.punch.end;
-    SUPPLE_TRY(engine.replayRecording(takes, punch, a.stack));
+    SUPPLE_TRY(engine.replayRecording(takes, punch, a.stack, a.overdubAll));
     return json::Value::object();
 }
 
@@ -290,6 +296,7 @@ json::Value recordCommitArgs(const std::vector<RecordedTake>& takes, const Trans
                              const fs::path& media, bool stack) {
     RecordCommitArgs a;
     a.stack = stack;
+    a.overdubAll = true;
     for (const RecordedTake& r : takes) {
         RecTakeArg t;
         t.track = r.track.str();

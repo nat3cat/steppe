@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -15,6 +16,7 @@
 #include <regex>
 #include <set>
 #include <string>
+#include <tuple>
 
 #include "../../../../tests/file_platform.h"
 #include "commands/command_helpers.h"
@@ -1423,6 +1425,210 @@ TEST_CASE("midi_overdub under a loop that moves: each pass goes into the item un
     CHECK(played(1) == std::pair{std::size_t{2}, std::vector<int>{60, 60, 62}});
     CHECK(played(2) == std::pair{std::size_t{2}, std::vector<int>{48, 64, 65}});
     CHECK(played(3) == std::pair{std::size_t{1}, std::vector<int>{67}});  // no item under it
+}
+
+// Keys, and from when to when in seconds, of a pass of `seconds` from the song's start.
+struct Key {
+    int pitch;
+    double on, off;
+    bool operator==(const Key&) const = default;
+};
+RecordedTake played(double seconds, const std::vector<Key>& keys) {
+    RecordedTake r;
+    r.track = model::Id{model::Kind::Track, 1};
+    r.isMidi = true;
+    r.sampleRate = kRate;
+    playRuns(r, {{0, seconds}});
+    for (const Key& key : keys) {
+        r.midi.push_back({at(key.on), 0, {0x90, static_cast<std::uint8_t>(key.pitch), 100}});
+        r.midi.push_back({at(key.off), 0, {0x80, static_cast<std::uint8_t>(key.pitch), 0}});
+    }
+    std::stable_sort(r.midi.begin(), r.midi.end(),
+                     [](const auto& a, const auto& b) { return a.timeline < b.timeline; });
+    return r;
+}
+// What the items that don't loop sound, at 120 BPM.
+std::vector<Key> sounding(const MidiFixture& f) {
+    std::vector<Key> out;
+    for (const auto& e : f.app->head().items) {
+        const model::Item& it = *e.value;
+        const auto span = model::itemSpan(f.app->head(), it);
+        const model::Take& take = *f.app->head().takes.find(*it.activeTake);
+        for (const auto& n : f.notes(*it.activeTake).notes) {
+            const auto second = [&](std::int64_t tick) {
+                return span.startSec + (double(tick) / 960 - take.startOffset) / 2;
+            };
+            const double on = std::max(second(n.start), span.startSec);
+            const double off = std::min(second(n.start + n.length), span.endSec);
+            if (off > on) out.push_back({n.pitch, on, off});
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const Key& a, const Key& b) {
+        return std::tie(a.on, a.pitch) < std::tie(b.on, b.pitch);
+    });
+    return out;
+}
+
+TEST_CASE("midi_overdub keeps what is played before, between and past the items") {
+    MidiFixture f;
+    f.run("item.set", R"({"item":"it_1","position":4})");  // C4 in bar 2, [2, 4) s
+    f.run("item.add", R"({"track":"tr_1","bar":4,"notation":"voice v; 1: C3:w"})");
+    f.run("track.set", R"({"track":"tr_1","record_mode":"midi_overdub"})");
+    const model::Session before = f.app->head();
+    // 65 is let go in the next item, 67 past the end of its own, and 71 is held to the stop.
+    const auto done = requireValue(f.app->commitTakes({played(10, {{62, 0.5, 1},
+                                                                   {64, 2.5, 3},
+                                                                   {67, 3.5, 4.25},
+                                                                   {65, 5.5, 6.5},
+                                                                   {69, 7, 7.5},
+                                                                   {71, 9, 11}})}));
+    const model::Session after = f.app->head();
+    CHECK(sounding(f) == std::vector<Key>{{62, 0.5, 1},
+                                          {60, 2, 4},
+                                          {64, 2.5, 3},
+                                          {67, 3.5, 4},
+                                          {65, 5.5, 6.5},
+                                          {48, 6, 8},
+                                          {69, 7, 7.5},
+                                          {71, 9, 10}});
+    CHECK(after.items.size() == 5);
+    CHECK(done.size() == 5);
+    for (const unsigned item : {1u, 2u})
+        CHECK(after.items.find(model::Id{model::Kind::Item, item})->takes.size() == 2);
+
+    // One step, that comes back.
+    const auto invocations = f.app->versions().version(after.version)->txn.invocations;
+    f.run("history.undo");
+    CHECK(objectsOf(f.app->head()) == objectsOf(before));
+    const auto replayed =
+        requireValue(f.app->history().replay(f.registry, before, invocations, after.version + 1));
+    CHECK(objectsOf(replayed.session) == objectsOf(after));
+}
+
+TEST_CASE("midi_overdub makes no item of what the hands did after the last note") {
+    MidiFixture f;  // it_1 is bar 1, [0, 2) s
+    f.run("track.set", R"({"track":"tr_1","record_mode":"midi_overdub"})");
+    RecordedTake r = played(4, {{62, 0.5, 2.5}});
+    r.midi.push_back({at(1), 0, {0xb0, 1, 90}});
+    r.midi.push_back({at(3), 0, {0xb0, 1, 0}});
+    SUBCASE("but keeps controllers that are all there is") {
+        r.midi.erase(r.midi.begin(), r.midi.begin() + 2);
+        CHECK(requireValue(f.app->commitTakes({r})).size() == 2);
+        CHECK(f.app->head().items.size() == 2);
+        return;
+    }
+    CHECK(requireValue(f.app->commitTakes({r})).size() == 1);
+    CHECK(f.app->head().items.size() == 1);
+}
+
+TEST_CASE("midi_overdub into a looping item adds to its loop, whichever repeat it is played in") {
+    MidiFixture f;
+    f.run("item.set", R"({"item":"it_1","loop":true,"length":12})");  // three times, [0, 6) s
+    f.run("track.set", R"({"track":"tr_1","record_mode":"midi_overdub"})");
+    // 67 is held from the second repeat into the third.
+    (void)requireValue(f.app->commitTakes(
+        {played(8, {{62, 0.5, 1}, {64, 3, 3.25}, {67, 3.5, 4.5}, {65, 5.5, 5.75}, {69, 7, 7.5}})}));
+    REQUIRE(f.app->head().items.size() == 2);  // 69 is past its end
+    const model::Item& item = *f.app->head().items.find(model::Id{model::Kind::Item, 1});
+    const midi::Sequence& seq = f.notes(*item.activeTake);
+    CHECK(seq.length == 3840);
+    std::vector<std::array<std::int64_t, 3>> notes;
+    for (const auto& n : seq.notes) notes.push_back({n.pitch, n.start, n.length});
+    std::sort(notes.begin(), notes.end());
+    CHECK(notes ==
+          std::vector<std::array<std::int64_t, 3>>{
+              {60, 0, 3840}, {62, 960, 960}, {64, 1920, 480}, {65, 2880, 480}, {67, 2880, 1920}});
+}
+
+TEST_CASE("midi_overdub into a comp gives every piece the take, and it stays a comp") {
+    MidiFixture f;
+    f.run("item.set", R"({"item":"it_1","length":8})");  // [0, 4) s
+    (void)requireValue(f.app->commitTakes({played(4, {{72, 1, 1.5}, {74, 3, 3.5}})}));
+    const bool same = GENERATE(false, true);  // the pieces play one take
+    CAPTURE(same);
+    f.run("item.split", R"({"item":"it_1","at":4})");
+    if (!same) f.run("take.comp", R"({"item":"it_1","spans":[{"from":0,"to":4,"index":0}]})");
+    f.run("track.set", R"({"track":"tr_1","record_mode":"midi_overdub"})");
+    const auto pieces = [&] {
+        return f.run("take.comp.get", R"({"item":"it_1"})").find("pieces")->asArray().size();
+    };
+    REQUIRE(pieces() == 2);
+    // 64 is held over the seam: one note while the pieces play one take.
+    const bool both = GENERATE(false, true);
+    CAPTURE(both);
+    std::vector<Key> keys{{62, 0.5, 1}};
+    if (both) keys = {{62, 0.5, 1}, {64, 1.5, 2.5}, {65, 3, 3.5}};
+    const auto was = sounding(f);
+    const auto done = requireValue(f.app->commitTakes({played(both ? 4 : 2, keys)}));
+    CHECK(done.size() == (both ? 2 : 1));
+    CHECK(pieces() == 2);
+    CHECK(f.app->head().items.size() == 2);
+    std::vector<Key> want = was;
+    for (const Key& key : keys)
+        if (key.pitch != 64)
+            want.push_back(key);
+        else if (same)
+            want.insert(want.end(), {{64, 1.5, 2}, {64, 2, 2.5}});  // each piece its part of it
+        else
+            want.push_back({64, 1.5, 2});
+    std::sort(want.begin(), want.end(), [](const Key& a, const Key& b) {
+        return std::tie(a.on, a.pitch) < std::tie(b.on, b.pitch);
+    });
+    CHECK(sounding(f) == want);
+    // The old takes are there, and any can be chosen again.
+    f.run("take.comp", R"({"item":"it_1","spans":[{"from":0,"to":8,"index":1}]})");
+    CHECK(sounding(f) == std::vector<Key>{{72, 1, 1.5}, {74, 3, 3.5}});
+}
+
+TEST_CASE("midi_overdub over a loop layers the passes, over an item or beside it") {
+    MidiFixture f;  // it_1 is bar 1, [0, 2) s
+    f.run("track.set", R"({"track":"tr_1","record_mode":"midi_overdub"})");
+    RecordedTake r = played(4, {});
+    playRuns(r, {{0, 4}, {0, 4, 0, 4}, {0, 1, 0, 4}}, {0, at(4)});
+    const auto note = [&](std::uint32_t run, double on, std::uint8_t key) {
+        r.midi.push_back({at(on), run, {0x90, key, 100}});
+        r.midi.push_back({at(on + 0.25), run, {0x80, key, 0}});
+    };
+    note(0, 1, 62);
+    note(0, 3, 64);
+    note(1, 3.5, 65);
+    note(2, 0.5, 67);
+    CHECK(requireValue(f.app->commitTakes({r})).size() == 2);
+    CHECK(sounding(f) ==
+          std::vector<Key>{
+              {60, 0, 2}, {67, 0.5, 0.75}, {62, 1, 1.25}, {64, 3, 3.25}, {65, 3.5, 3.75}});
+    CHECK(f.app->head().items.find(model::Id{model::Kind::Item, 2})->takes.size() == 1);
+}
+
+TEST_CASE("midi_overdub leaves a locked item alone and lays the notes beside it") {
+    MidiFixture f;
+    f.run("item.set", R"({"item":"it_1","locked":true})");
+    f.run("track.set", R"({"track":"tr_1","record_mode":"midi_overdub"})");
+    const auto done = requireValue(f.app->commitTakes({played(2, {{62, 0.5, 1}})}));
+    CHECK(f.app->head().items.find(model::Id{model::Kind::Item, 1})->takes.size() == 1);
+    CHECK(sounding(f) == std::vector<Key>{{60, 0, 2}, {62, 0.5, 1}});
+    REQUIRE(done.size() == 1);
+    REQUIRE(done[0].warnings.size() == 1);
+    CHECK(done[0].warnings[0].code == "record.stack_skipped");
+}
+
+TEST_CASE("midi_overdub of an older history merges into the first item alone, as it did") {
+    MidiFixture f;
+    f.run("track.set", R"({"track":"tr_1","record_mode":"midi_overdub"})");
+    auto args = *json::parse(R"({"takes":[{"track":"tr_1","file":"","hash":"","start_sample":0,
+        "frames":192000,"loop_start":0,"loop_end":0,"overflow_frames":0,"midi":true,
+        "sample_rate":48000,"segments":[{"file_frame":0,"timeline":0}],"events":[
+        {"timeline":24000,"run":0,"bytes":[144,62,100],"voice":-1},
+        {"timeline":48000,"run":0,"bytes":[128,62,0],"voice":-1},
+        {"timeline":120000,"run":0,"bytes":[144,64,100],"voice":-1},
+        {"timeline":144000,"run":0,"bytes":[128,64,0],"voice":-1}]}],
+        "punch":{"enabled":false,"start":0,"end":0},"stack":true})");
+    const bool now = GENERATE(false, true);
+    if (now) args["overdub_all"] = true;
+    requireValue(f.bus->execute({"record.commit", args, origin}));
+    std::vector<Key> want{{60, 0, 2}, {62, 0.5, 1}};
+    if (now) want.push_back({64, 2.5, 3});
+    CHECK(sounding(f) == want);
 }
 
 TEST_CASE("midi_overdub keeps its own rule: a take with the played notes added") {
