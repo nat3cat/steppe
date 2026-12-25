@@ -4,6 +4,7 @@
 // the model thread puts it in the project.
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -126,6 +127,22 @@ std::string startJob(cmd::Context& ctx, Work work) {
         (void)(made ? jobs.complete(id, std::move(*made)) : jobs.fail(id, std::move(made).error()));
     });
     return job.id;
+}
+
+// Runs `work(const JobRun&, cmd::Context&)`, a Result<Res> that leaves the project alone and may
+// warn: now, or on a worker for a caller that can wait without this thread.
+template <class Res, class Work>
+Result<Res> workedOut(cmd::Context& ctx, const schema::Schema<Res>& shape, Work work) {
+    if (!ctx.canAnswerLater()) return work(JobRun(), ctx);
+    auto job = [shape, work = std::move(work)](const JobRun& run) mutable -> Result<json::Value> {
+        cmd::Context notes;
+        auto made = work(run, notes);
+        if (!made) return std::move(made).error();
+        auto answer = shape.encode(*made);
+        cmd::appendWarnings(answer, notes.warnings());
+        return answer;
+    };
+    return ctx.answerLater({.job = startJob(ctx, std::move(job))});
 }
 
 }  // namespace supple::engine

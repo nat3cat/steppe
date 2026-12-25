@@ -670,7 +670,7 @@ Result<Value> transfer::run(Transfer&& planned, Context& context, Steps steps) {
     auto& bus = context.service<cmd::Dispatcher>();
     const auto options = planned.options;
     auto work = std::optional<Transfer>(std::move(planned));
-    if (!options.job) {
+    if (!options.job && !context.canAnswerLater()) {
         SUPPLE_TRY(steps.check(*work, {}, {}));
         if (!options.dry) SUPPLE_TRY(stage(*work, {}));
         return steps.publish(host, *work);
@@ -713,6 +713,7 @@ Result<Value> transfer::run(Transfer&& planned, Context& context, Steps steps) {
             },
             cmd::Dispatcher::PostKind::Edit);
     });
+    if (!options.job) return context.answerLater({.job = id});
     return Value::object({{"job", id}});
 }
 

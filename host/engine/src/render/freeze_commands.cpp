@@ -299,9 +299,9 @@ Result<json::Value> trackFreeze(const Args& a, cmd::Context& ctx) {
                 break;
             }
     }
-    auto host = RenderHost::of(app);
+    auto host = RenderHost::of(app, !work->snapshot.fx.empty());
     if (!host) return host.error();
-    if (!a.job) {
+    if (!a.job && !ctx.canAnswerLater()) {
         auto made = render(*host, std::move(*work), {});
         if (!made) return made.error();
         SUPPLE_TRY(checkStillTrue(app, *made));
@@ -317,6 +317,7 @@ Result<json::Value> trackFreeze(const Args& a, cmd::Context& ctx) {
             return publish(job, host, std::move(made), origin);
         },
         stale());
+    if (!a.job) return ctx.answerLater({.job = job.id});
     return json::Value::object({{"job", job.id}, {"status", "running"}});
 }
 

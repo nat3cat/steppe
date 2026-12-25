@@ -75,6 +75,9 @@ A linked rack capture is a separate kind of snapshot.
 | What reaches the mix? | A mix render includes downstream routing and master processing. `render.audition` can return a passage as audio. |
 | What differs between two signals? | `analyze.compare` accepts files or track outputs. `analyze.masking` examines two tracks over a shared interval. |
 
+A render or measurement that takes longer than 20 seconds answers with
+`status: running` and its `job`. `job.wait` then returns the result.
+
 A track's post-fader signal can differ from what reaches the listener through
 its parent, parallel sends and master. `render.audition` compares project
 versions at their actual levels. The `before` version plays first, then a gap,

@@ -59,6 +59,10 @@ double samplePeakDb(double peak) { return peak > 0 ? 20.0 * std::log10(peak) : -
 
 }  // namespace
 
+bool rendersPlugins(const RenderPlan& plan) {
+    return std::ranges::any_of(plan.tasks, [](const auto& t) { return !t.session.fx.empty(); });
+}
+
 Result<RenderedAudio> renderTask(const RenderRun& run, const RenderPlan& p, const RenderTask& task,
                                  std::size_t index, std::size_t count) {
     OfflineSettings settings = task.settings;
@@ -77,8 +81,7 @@ Result<RenderedAudio> renderTask(const RenderRun& run, const RenderPlan& p, cons
         {},
         {}};
     settings.sink = &r.sound.sink();
-    auto offline = run.host ? run.host->render(task.session, settings)
-                            : run.app.renderSession(task.session, settings);
+    auto offline = run.host.render(task.session, settings);
     if (!offline) return std::move(offline).error();
     r.outputLatency = offline->outputLatency;
     r.warnings = std::move(offline->warnings);
@@ -297,7 +300,9 @@ Result<json::Value> runRender(RenderRun& run, const RenderPlan& plan) {
 
 Result<json::Value> renderNow(cmd::Context& ctx, const RenderPlan& plan) {
     auto& app = ctx.service<EngineApp>();
-    RenderRun run{app};
+    auto host = RenderHost::of(app, rendersPlugins(plan));
+    if (!host) return std::move(host).error();
+    RenderRun run{app, std::move(*host)};
     const auto target = renderTarget(app);
     auto result = runRender(run, plan);
     if (result)
@@ -310,7 +315,7 @@ Result<std::string> startRenderJob(cmd::Context& ctx, RenderJob job) {
     auto& app = ctx.service<EngineApp>();
     auto& dispatcher = ctx.service<cmd::Dispatcher>();
     auto& jobs = ctx.service<cmd::JobManager>();
-    auto host = RenderHost::of(app);
+    auto host = RenderHost::of(app, std::ranges::any_of(job.plans, rendersPlugins));
     if (!host) return std::move(host).error();
     const std::string id = jobs.create();
     struct Work {

@@ -223,7 +223,7 @@ Result<json::Value> itemMixToTrack(const Args& a, cmd::Context& ctx) {
     if (!plan) return plan.error();
     auto view = mixView(s, *plan, std::set<Id>(a.items.begin(), a.items.end()));
     if (!view) return view.error();
-    auto host = RenderHost::of(app);
+    auto host = RenderHost::of(app, !view->first.fx.empty());
     if (!host) return host.error();
     OfflineSettings settings;
     settings.applyMasterPlayrate = false;  // the result plays under the master rate itself

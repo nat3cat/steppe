@@ -118,9 +118,11 @@ emit(hit, 3 + math.random(0, 1) / 2, .25)
 
 ## Jobs
 
-Pass `job:true` for long or heavy scores. A job has larger [limits](#limits)
-and renders items of up to 300 seconds. Follow it with `job.wait`.
-`music.check` reports `needs_job` when a write must be a job. `renderable` and
+Your calls do their work in a job and answer when it ends, or after 20 seconds
+with the job that goes on, which `job.wait` follows. `job:true` answers with
+the job at once. In a script a call works directly unless it says `job:true`,
+and has the smaller [limits](#limits); `music.check` reports `needs_job` when a
+write is too much for that. `renderable` and
 `refusal` say whether and why even a job can't render the score. `music.busy`
 means other large jobs hold the memory. Retry when they finish.
 

@@ -20,8 +20,8 @@ page's `first`. `music.get` reads a single saved recipe without executing it.
 `music.revise` checks up to 32 scores together. Each entry in `scores`
 identifies an `item` or `automation_item` and its `expect_hash`.
 The default dry run reports `before`, `after` and any row `error`. A ready
-plan applies with `dry_run:false` as one undoable change. Scores whose
-check says `needs_job` require `job:true`. A note conflict,
+plan applies with `dry_run:false` as one undoable change. In a script, scores
+whose check says `needs_job` require `job:true`. A note conflict,
 a hand-edited drawing or a lost control setting can block the
 whole revision.
 
@@ -84,7 +84,6 @@ master are in play. MIDI needs an instrument on its channel. Leave out
 `mix` and the destination track to listen to the score alone, with a
 reference voice for MIDI. A single `event` always plays dry.
 
-Use `job:true` for longer renders. Read the result from `job.get` and
-use `path` to find the listening copy. For playback on the running device
+`path` in the result is the listening copy. For playback on the running device
 use `play:true`, optionally with `loop:true`. Stop with `audition.stop`.
 The project stays as it was.

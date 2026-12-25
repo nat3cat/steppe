@@ -211,6 +211,5 @@ If a dense cloud grows costly or exceeds the budget, run `music.check` to read
 `offset + t` and the window envelope in mono before combining with `stereo()`
 so those nodes evaluate once per grain. Shorten the `oneshot()` length, lower
 grain density, simplify filters or oscillators inside the grain, move shared
-filtering onto track FX, or split a long cloud across shorter items. For heavy
-renders that fit inside the budget, pass `job:true` to `music.preview` or
-`music.write`.
+filtering onto track FX, or split a long cloud across shorter items. In a
+script, pass `job:true` to `music.preview` or `music.write` for heavy renders.

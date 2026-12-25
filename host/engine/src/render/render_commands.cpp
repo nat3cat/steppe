@@ -3,7 +3,9 @@
 // render.mix, .stems, .regions and .dry-run (render.md) and branch.render-ab.
 #include "render/render_commands.h"
 
+#include <algorithm>
 #include <cmath>
+#include <memory>
 
 #include "commands/command_helpers.h"
 #include "render/analysis_commands.h"
@@ -32,6 +34,19 @@ json::Value mixResult(json::Value result) {
     return out;
 }
 
+// The first output of each file in the answer, for the caller to hear.
+void attachAudio(json::Value& out, Context& ctx) {
+    std::vector<fs::path> paths;
+    const auto add = [&](const json::Value& file) {
+        if (const auto* path = file.find("path")) paths.emplace_back(path->asString());
+    };
+    if (const auto* files = out.find("files"))
+        for (const auto& file : files->asArray()) add(file);
+    else
+        add(out);  // a mix of one file
+    cmd::addInlineAudio(out, paths, ctx);
+}
+
 // render.mix, .stems and .regions.
 Result<json::Value> render(const std::string& name, const RenderArgs& a, Context& ctx) {
     EngineApp& app = engine::app(ctx);
@@ -50,21 +65,20 @@ Result<json::Value> render(const std::string& name, const RenderArgs& a, Context
         if (performance) addPerformanceResult(out, *performance);
         return out;
     };
-    if (a.sel.job) {
+    const auto finish = a.sel.includeAudio ? attachAudio : nullptr;
+    if (a.sel.job || ctx.canAnswerLater()) {
         RenderJob job;
         job.plans.push_back(std::move(*plan));
         job.result = [answer](const auto& results) { return answer(results.front()); };
         auto id = startRenderJob(ctx, std::move(job));
         if (!id) return std::move(id).error();
+        if (!a.sel.job) return ctx.answerLater({.job = *id, .finish = finish});
         return json::Value::object({{"job", *id}, {"status", "running"}});
     }
     auto result = renderNow(ctx, *plan);
     if (!result) return std::move(result).error();
-    std::vector<fs::path> paths;  // each file's first output
-    for (const auto& file : result->find("files")->asArray())
-        paths.emplace_back(file.find("path")->asString());
     json::Value out = answer(std::move(*result));
-    if (a.sel.includeAudio) cmd::addInlineAudio(out, paths, ctx);
+    if (finish) finish(out, ctx);
     return out;
 }
 
@@ -96,9 +110,8 @@ void addRender(cmd::Registry& registry, const std::string& name) {
             "Use bounds custom with start_beat and end_beat for a range. See render.stems for "
             "individual tracks.";
     c.description =
-        "Arguments override project.render (then your default, then built-ins) for this call; "
-        "render.settings shows what applies. Files go to the renders folder, "
-        "named by pattern. job: true runs it as a job (job.get, job.cancel). Each file lists "
+        "Arguments override the render settings (render.settings) for this call. Files go to the "
+        "renders folder, named by pattern. job: true answers at once with a job. Each file lists "
         "its outputs (with delivery "
         "checks when a loudness target or a ceiling is set), branch, version, start_beat, "
         "seconds, a render id (analyze.render, analyze.compare), an analysis summary, and "
@@ -115,10 +128,9 @@ void addRender(cmd::Registry& registry, const std::string& name) {
             " performance plays a launcher performance instead of the arrangement: "
             "\"captured\" (the capture, on the version it began on unless version is "
             "given), a captured_performance (launch.commit's), or {from: \"launcher\", "
-            "start_beat, end_beat}. Its range replaces bounds (bounds in the call is "
-            "refused). The result adds performance (the object played), range, as_heard and "
-            "not_heard_because; as_heard: true refuses any other "
-            "(render.not_as_heard). Refusals name the launch: /performance/launches/N.";
+            "start_beat, end_beat}. Its range replaces bounds. The result adds performance (the "
+            "object played), range, as_heard and not_heard_because; as_heard: true refuses any "
+            "other. Refusals name the launch: /performance/launches/N.";
     if (which == "render.mix")
         c.description +=
             " The mix answers with its file's entry at the top level (path, secondary_path, "
@@ -160,6 +172,7 @@ struct AbArgs {
     std::optional<double> startBeat, endBeat, tailS;
 };
 
+// Both sides are planned before the first is rendered.
 Result<json::Value> renderAb(const AbArgs& a, Context& ctx) {
     auto& app = engine::app(ctx);
     // Plain float WAVs of the two mixes: no delivery processing.
@@ -179,8 +192,11 @@ Result<json::Value> renderAb(const AbArgs& a, Context& ctx) {
     opts.settings.metadata = rs::Metadata{};
     opts.settings.limitTruePeakDb.reset();
     if (!a.startBeat && !a.endBeat) opts.settings.bounds = rs::Bounds::Project;
-    std::vector<fs::path> paths;
-    std::vector<json::Value> results;
+    struct Side {
+        std::string branch;
+        RenderPlan plan;
+    };
+    std::vector<Side> sides;
     for (const auto& [branch, file] : {std::pair{a.a, "ab-a"}, std::pair{a.b, "ab-b"}}) {
         opts.sel.name = file;
         opts.sel.branch = branch;
@@ -188,22 +204,34 @@ Result<json::Value> renderAb(const AbArgs& a, Context& ctx) {
         if (!input) return std::move(input).error();
         auto planned = planRender(app, *input);
         if (!planned) return std::move(planned).error();
-        RenderRun run{app};
-        auto result = runRender(run, *planned);
-        if (!result) return std::move(result).error();
-        if (const auto* warnings = result->find("files")->at(0).find("warnings"))
-            for (const auto& warning : warnings->asArray())
-                ctx.warn("render.warning", branch + ": " + warning.asString());
-        paths.push_back(planned->tasks.at(0).outputs.front().path);
-        results.push_back(*result->find("files")->at(0).find("render"));
+        sides.push_back({branch, std::move(*planned)});
     }
-    auto left = audio::openAudio(paths[0], MediaCache::scratch());
-    if (!left) return std::move(left).error();
-    auto right = audio::openAudio(paths[1], MediaCache::scratch());
-    if (!right) return std::move(right).error();
-    auto comparison = compareAudio(**left, **right);
-    if (!comparison) return std::move(comparison).error();
-    return json::Value::object({{"a", results[0]}, {"b", results[1]}, {"comparison", *comparison}});
+    auto host = RenderHost::of(
+        app, std::ranges::any_of(sides, [](const Side& s) { return rendersPlugins(s.plan); }));
+    if (!host) return std::move(host).error();
+    auto work = [&app, host = std::move(*host), sides = std::move(sides)](
+                    const JobRun& job, Context& notes) -> Result<json::Value> {
+        std::vector<std::unique_ptr<FrameSource>> sounds;
+        std::vector<json::Value> results;
+        for (const Side& side : sides) {
+            RenderRun run{app, host, job};
+            auto result = runRender(run, side.plan);
+            if (!result) return std::move(result).error();
+            const auto& file = result->find("files")->at(0);
+            if (const auto* warnings = file.find("warnings"))
+                for (const auto& warning : warnings->asArray())
+                    notes.warn("render.warning", side.branch + ": " + warning.asString());
+            results.push_back(*file.find("render"));
+            auto sound = openSound(side.plan.tasks.at(0).outputs.front().path, job);
+            if (!sound) return std::move(sound).error();
+            sounds.push_back(std::move(*sound));
+        }
+        auto comparison = compareAudio(*sounds[0], *sounds[1]);
+        if (!comparison) return std::move(comparison).error();
+        return json::Value::object(
+            {{"a", results[0]}, {"b", results[1]}, {"comparison", std::move(*comparison)}});
+    };
+    return workedOut(ctx, schema::any(), std::move(work));
 }
 
 void addRenderAb(cmd::Registry& registry) {

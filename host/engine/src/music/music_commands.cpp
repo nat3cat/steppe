@@ -453,20 +453,25 @@ Result<Value> perform(const A& args, Context& ctx,
     auto& dispatcher = ctx.service<cmd::Dispatcher>();
     auto spec = music_code::validate(args);
     if (!spec) return spec.error();
+    // The smaller limits are for work that holds the model thread up.
+    spec->job = args.job || ctx.canAnswerLater();
     auto work = request(host, *spec, op);
     if (!work) return work.error();
     work->inputCache = inputCache;
     work->voiceCache = voiceCache;
-    if (!args.job) {
+    // The shared attachment helper adds inline_audio, which the schema describes.
+    std::function<void(Value&, Context&)> attach;
+    if constexpr (op == Operation::Preview)
+        if (!args.play && args.includeAudio.value_or(true))
+            attach = [](Value& preview, Context& notes) {
+                const fs::path file = preview.find("path")->asString();
+                cmd::addInlineAudio(preview, {&file, 1}, notes);
+            };
+    if (!spec->job) {
         auto result = run(*work, args, *spec);
         if (!result) return result.error();
-        std::optional<fs::path> file;
-        if constexpr (op == Operation::Preview)
-            if (!args.play && args.includeAudio.value_or(true))
-                file = std::get<mr::Preview>(result->typed).path.value();
         auto done = finish(host, dispatcher, ctx.origin(), *work, std::move(*result));
-        // The shared attachment helper adds inline_audio, which the schema describes.
-        if (done && file) cmd::addInlineAudio(*done, {&*file, 1}, ctx);
+        if (done && attach) attach(*done, ctx);
         return done;
     }
     auto& jobs = ctx.service<cmd::JobManager>();
@@ -505,6 +510,7 @@ Result<Value> perform(const A& args, Context& ctx,
             },
             cmd::Dispatcher::PostKind::Edit);
     });
+    if (!args.job) return ctx.answerLater({.job = job, .finish = std::move(attach)});
     return Value::object({{"job", job}});
 }
 
@@ -542,8 +548,8 @@ void registerMusicCommands(cmd::Registry& registry) {
             "give item for its active music take. The full saved period uses the current "
             "tempo and harmony at the source origin, before trimming and looping. With unchanged "
             "source, controls override the saved values. New source starts from its own defaults. "
-            "For long or heavy scores set job true, which has larger limits, and follow the job "
-            "id with job.get. ";
+            "With job true the answer is a job to follow with job.get. A script sets it for a long "
+            "or heavy score: a call that holds the program up has smaller limits. ";
         command.errors = {
             {"music.*", "invalid score, timing, target or signal",
              "check the source line, controls and the available item span"},
@@ -614,7 +620,7 @@ void registerMusicCommands(cmd::Registry& registry) {
                 "float WAV. note() creates editable MIDI and needs a track instrument for "
                 "playback, or give rack to write for its Notes module. If needed this creates "
                 "a routed channel in the same undo step. A score whose music.check says "
-                "needs_job is written with job:true.";
+                "needs_job is written with job:true from a script.";
             command.examples = {
                 {"Play a bell on a channel",
                  j(R"json({"track":"tr_1","source":"play(sine(pitch)*decay(.15),0,'D5',1)"})json"),

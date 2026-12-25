@@ -82,9 +82,10 @@ without editing the project. Its `mix` option includes project routing.
 `music.automate` writes a lane. `music.instrument` converts a compatible named
 voice to a playable instrument for a track or rack.
 
-Pass `job:true` for a long or heavy score. Jobs have larger
-[limits](music-code-reference.md#jobs), and `music.check` reports `needs_job`
-when a write must be one.
+Long and heavy scores run beside the program. A script passes `job:true` for
+them, since its direct calls have smaller
+[limits](music-code-reference.md#jobs). `music.check` reports `needs_job` for
+such a score.
 
 ## References
 

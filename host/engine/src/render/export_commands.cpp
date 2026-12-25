@@ -315,7 +315,9 @@ schema::Schema<ExportResult> resultSchema() {
 // `make(const JobRun&)`, a Result<ExportResult>: now, or on a worker.
 template <class Make>
 Result<ExportResult> exported(cmd::Context& ctx, bool job, Make make) {
-    if (!job) return make(JobRun());
+    if (!job)
+        return workedOut(ctx, resultSchema(),
+                         [make = std::move(make)](const JobRun& run, auto&) { return make(run); });
     ExportResult result;
     result.job = startJob(ctx, [make = std::move(make)](const JobRun& run) -> Result<json::Value> {
         auto made = make(run);

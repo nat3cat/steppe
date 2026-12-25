@@ -55,8 +55,7 @@ the tape and 0 runs it backwards at twice the original speed.
 ### Take a song to another studio
 
 Instrument IDs bind automation, settings, routes and note turns to a player.
-Collection and installation preserve those IDs. Both require `job:true`
-when recordings are involved. `job.get` returns the completed result.
+Collection and installation preserve those IDs.
 
 - `music.collect` needs a saved project. Its plan covers **all branch heads**
   and alternate takes. `recordings` and `recording_seconds` count the full

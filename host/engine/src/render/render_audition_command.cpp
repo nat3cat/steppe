@@ -173,11 +173,15 @@ rs::Settings asHeard(rs::Settings e, const AuditionArgs& a) {
     return e;
 }
 
-Result<AuditionSide> renderAuditionSide(EngineApp& app, const AuditionArgs& a,
-                                        std::optional<std::string> branch,
-                                        std::optional<std::int64_t> version, bool strictSolo,
-                                        const std::string& name,
-                                        std::vector<std::string>& missingSolo) {
+// A side to render, worked out before any of it is.
+struct SidePlan {
+    std::pair<double, double> range;  // beats
+    RenderPlan plan;
+};
+
+Result<SidePlan> planSide(EngineApp& app, const AuditionArgs& a, std::optional<std::string> branch,
+                          std::optional<std::int64_t> version, bool strictSolo,
+                          const std::string& name, std::vector<std::string>& missingSolo) {
     RenderArgs args;
     args.sel.branch = std::move(branch);
     args.sel.version = version;
@@ -193,29 +197,30 @@ Result<AuditionSide> renderAuditionSide(EngineApp& app, const AuditionArgs& a,
     input->settings.endBeat = range->second;
     auto planned = planRender(app, *input);
     if (!planned) return std::move(planned).error();
-    RenderTask& task = planned->tasks.at(0);
-    auto rendered = renderTask(RenderRun{app}, *planned, task);
+    return SidePlan{*range, std::move(*planned)};
+}
+
+// The `index`th of `count` sides.
+Result<AuditionSide> renderSide(const RenderRun& run, SidePlan side, std::size_t index,
+                                std::size_t count) {
+    RenderTask& task = side.plan.tasks.at(0);
+    auto rendered = renderTask(run, side.plan, task, index, count);
     if (!rendered) return std::move(rendered).error();
-    AuditionSide side;
-    side.sound = std::move(rendered->sound);
-    side.startSeconds = task.settings.startSeconds;
-    side.startBeat = range->first;
-    side.endBeat = range->second;
-    side.warnings = std::move(rendered->warnings);
-    side.file = std::move(task.outputs.front());
-    side.session = std::move(task.session);
-    return side;
+    AuditionSide out;
+    out.sound = std::move(rendered->sound);
+    out.startSeconds = task.settings.startSeconds;
+    out.startBeat = side.range.first;
+    out.endBeat = side.range.second;
+    out.warnings = std::move(rendered->warnings);
+    out.file = std::move(task.outputs.front());
+    out.session = std::move(task.session);
+    return out;
 }
 
 // A render's file as side A: resampled to the chain rate, on two channels.
-Result<AuditionSide> renderFileSide(EngineApp& app, const std::string& id, double rate) {
-    auto path = app.renderPath(id);
-    if (!path) {
-        auto error = std::move(path).error();
-        error.path = "/before/render";
-        return error;
-    }
-    auto file = audio::openAudio(*path, MediaCache::scratch());
+Result<AuditionSide> renderFileSide(const fs::path& path, const std::string& id, double rate,
+                                    const JobRun& job) {
+    auto file = openSound(path, job);
     if (!file) return std::move(file).error().at("/before/render");
     FrameSource& from = **file;
     if (!from.channels() || !from.frames())
@@ -233,31 +238,52 @@ Result<AuditionSide> renderFileSide(EngineApp& app, const std::string& id, doubl
     return side;
 }
 
-// Side A as `before` names it, and what it names.
-struct Before {
-    AuditionSide side;
+// Side A as `before` names it: what to render, or a render's file.
+struct BeforePlan {
     json::Value source = json::Value::object();
+    std::optional<SidePlan> side;
+    fs::path file;
 };
-Result<Before> renderBefore(EngineApp& app, const AuditionArgs& a, const std::string& name,
-                            double rate, std::vector<std::string>& missingSolo) {
+Result<BeforePlan> planBefore(EngineApp& app, const AuditionArgs& a, const std::string& name,
+                              std::vector<std::string>& missingSolo) {
     const AuditionBefore& from = *a.before;
-    Before out;
+    BeforePlan out;
     if (from.version) out.source["version"] = *from.version;
     if (from.branch) out.source["branch"] = *from.branch;
     if (from.render) {
         out.source["render"] = *from.render;
-        auto side = renderFileSide(app, *from.render, rate);
-        if (!side) return std::move(side).error();
-        out.side = std::move(*side);
+        auto path = app.renderPath(*from.render);
+        if (!path) return std::move(path).error().at("/before/render");
+        out.file = std::move(*path);
         return out;
     }
-    auto side = renderAuditionSide(app, a, from.branch, from.version, false, name, missingSolo);
+    auto side = planSide(app, a, from.branch, from.version, false, name, missingSolo);
     if (!side) {
         auto error = std::move(side).error();
         if (error.path == "/version" || error.path == "/branch")
             error.path = "/before" + error.path;
         return error;
     }
+    out.side = std::move(*side);
+    return out;
+}
+
+struct Before {
+    AuditionSide side;
+    json::Value source;
+};
+Result<Before> renderBefore(const RenderRun& run, BeforePlan plan, double rate) {
+    Before out;
+    out.source = std::move(plan.source);
+    if (!plan.side) {
+        const auto id = out.source.find("render")->asString();
+        auto side = renderFileSide(plan.file, id, rate, run.job);
+        if (!side) return std::move(side).error();
+        out.side = std::move(*side);
+        return out;
+    }
+    auto side = renderSide(run, std::move(*plan.side), 1, 2);
+    if (!side) return std::move(side).error();
     out.side = std::move(*side);
     SUPPLE_TRY(out.side.sound.resample(rate));
     return out;
@@ -344,19 +370,25 @@ Status checkAuditionArgs(const AuditionArgs& a) {
     return {};
 }
 
-Result<json::Value> renderAudition(const AuditionArgs& a, Context& ctx) {
-    EngineApp& app = engine::app(ctx);
-    SUPPLE_TRY(checkAuditionArgs(a));
-    // Named by its own render id, under renders/auditions.
-    const std::string id = app.renders().reserve(), name = "auditions/" + id;
-    std::vector<std::string> missing;
-    auto b = renderAuditionSide(app, a, a.branch, a.version, true, name, missing);
+// What an audition needs of the app before a worker can make it.
+struct Audition {
+    AuditionArgs args;
+    std::string id;      // its render's
+    std::string branch;  // whose sound it is
+    SidePlan heard;
+    std::optional<BeforePlan> before;
+    std::vector<std::string> missing;  // solo tracks the before side lacks
+};
+
+Result<json::Value> makeAudition(const RenderRun& run, Audition work, Context& ctx) {
+    const AuditionArgs& a = work.args;
+    auto b = renderSide(run, std::move(work.heard), 0, work.before ? 2 : 1);
     if (!b) return std::move(b).error();
     const double rate = b->sound.sampleRate();
     std::optional<Before> before;
     std::int64_t gap = 0;
-    if (a.before) {
-        auto side = renderBefore(app, a, name + "-a", rate, missing);
+    if (work.before) {
+        auto side = renderBefore(run, std::move(*work.before), rate);
         if (!side) return std::move(side).error();
         before = std::move(*side);
         gap = std::llround(a.gapS * rate);
@@ -372,15 +404,15 @@ Result<json::Value> renderAudition(const AuditionArgs& a, Context& ctx) {
     SUPPLE_TRY(heard.resample(b->file.encoding.sampleRate));
     // planRender checked it is inside renders.
     SUPPLE_TRY(writeRenderFile(b->file.path, heard, b->file.encoding, {}));
-    app.renders().publish(id, b->file.path);
+    run.app.renders().publish(work.id, b->file.path);
 
     auto result =
-        json::Value::object({{"render", id},
+        json::Value::object({{"render", work.id},
                              {"path", b->file.path.string()},
                              {"format", std::string(rs::formatName(b->file.encoding.format))},
                              {"sample_rate", b->file.encoding.sampleRate},
                              {"seconds", round4(seconds)},
-                             {"branch", a.branch.value_or(app.versions().branch())},
+                             {"branch", work.branch},
                              {"version", static_cast<std::int64_t>(b->session->version)},
                              {"range", rangeJson(a, *b)}});
     if (a.solo) {
@@ -402,7 +434,7 @@ Result<json::Value> renderAudition(const AuditionArgs& a, Context& ctx) {
         for (const auto& warning : warnings) list.push_back(warning);
         result["render_warnings"] = std::move(list);
     }
-    if (!missing.empty())
+    if (const auto& missing = work.missing; !missing.empty())
         ctx.warn("render.audition_solo",
                  "the before side has no track " + missing.front() +
                      (missing.size() > 1 ? " (and " + std::to_string(missing.size() - 1) + " more)"
@@ -411,6 +443,38 @@ Result<json::Value> renderAudition(const AuditionArgs& a, Context& ctx) {
                  "/solo");
     if (a.includeAudio) cmd::addInlineAudio(result, std::vector<fs::path>{b->file.path}, ctx);
     return result;
+}
+
+Result<json::Value> renderAudition(const AuditionArgs& a, Context& ctx) {
+    EngineApp& app = engine::app(ctx);
+    SUPPLE_TRY(checkAuditionArgs(a));
+    // Named by its own render id, under renders/auditions.
+    const std::string id = app.renders().reserve(), name = "auditions/" + id;
+    std::vector<std::string> missing;
+    auto heard = planSide(app, a, a.branch, a.version, true, name, missing);
+    if (!heard) return std::move(heard).error();
+    std::optional<BeforePlan> before;
+    if (a.before) {
+        auto planned = planBefore(app, a, name + "-a", missing);
+        if (!planned) return std::move(planned).error();
+        before = std::move(*planned);
+    }
+    auto host =
+        RenderHost::of(app, rendersPlugins(heard->plan) ||
+                                (before && before->side && rendersPlugins(before->side->plan)));
+    if (!host) return std::move(host).error();
+    Audition work{a,
+                  id,
+                  a.branch.value_or(app.versions().branch()),
+                  std::move(*heard),
+                  std::move(before),
+                  std::move(missing)};
+    return workedOut(ctx, schema::any(),
+                     [&app, host = std::move(*host), work = std::move(work)](
+                         const JobRun& job, Context& notes) mutable {
+                         return makeAudition(RenderRun{app, std::move(host), job}, std::move(work),
+                                             notes);
+                     });
 }
 }  // namespace
 

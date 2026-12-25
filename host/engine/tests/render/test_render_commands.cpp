@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cmath>
 #include <filesystem>
+#include <optional>
 
 #include "app_rig.h"
 #include "render/render_chain.h"
@@ -131,6 +132,56 @@ TEST_CASE("render job cancellation is observable before worker renders") {
     release.notify_one();
     REQUIRE(cancelled);
     CHECK(d.jobs().status(id)->find("status")->asString() == "cancelled");
+}
+
+TEST_CASE("the project stays in use while a caller waits for a render or an analysis") {
+    Root root;
+    std::atomic<bool> go{false};
+    AppOptions options;
+    options.workdir = root.path;
+    options.pluginPath = {kFixture};
+    options.jobStartedHook = [&] { go.wait(false); };
+    auto app = createApp(std::move(options));
+    EngineRegistry registry;
+    cmd::Dispatcher d(registry, *app);
+    setupFixture(*app, d, "song_with_item");
+    REQUIRE(d.execute({"fx.add", j(R"({"track":"tr_1","plugin":"Test Sine"})"), kTest}));
+    const std::vector<cmd::Invocation> work{
+        {"render.mix", j(R"({"end_beat":2,"name":"mix","include_audio":true})"), kTest},
+        {"render.audition", j(R"({"end_beat":2,"analyze":"summary"})"), kTest},
+        {"analyze.track", j(R"({"track":"tr_1","end_beat":2})"), kTest},
+        {"analyze.compare", j(R"({"reference":"tr_1","test":"tr_1"})"), kTest},
+        {"branch.render-ab", j(R"({"a":"main","b":"main","end_beat":2})"), kTest},
+    };
+    std::vector<std::optional<Result<json::Value>>> answers(work.size());
+    for (std::size_t i = 0; i < work.size(); ++i)
+        d.execute(work[i], [&, i](Result<json::Value> r) { answers[i] = std::move(r); });
+    // The workers are held: whatever happens now is not after them.
+    const auto edited = d.execute({"track.set", j(R"({"track":"tr_1","volume_db":-90})"), kTest});
+    CHECK(edited);
+    for (const auto& answer : answers) CHECK_FALSE(answer);
+    go.store(true);
+    go.notify_all();
+    while (d.nextAnswerDue()) {
+        d.jobs().waitForChange(0.01);
+        d.flushJobEvents();
+    }
+    // Each heard the project as it was when it was asked, and says what it would have said.
+    REQUIRE(d.execute({"history.undo", json::Value::object(), kTest}));
+    const auto alike = [](json::Value a, json::Value b) {
+        for (auto* v : {&a, &b})  // each has a file of its own
+            for (const char* own :
+                 {"render", "path", "inline_audio", "outputs", "a", "b", "version"})
+                v->asObject().erase(own);
+        return a == b;
+    };
+    for (std::size_t i = 0; i < work.size(); ++i) {
+        CAPTURE(work[i].command);
+        REQUIRE(answers[i]);
+        const auto later = requireValue(*answers[i]);
+        CHECK(alike(later, requireValue(d.execute(work[i]))));
+        if (work[i].command.starts_with("render.")) CHECK(later.find("inline_audio")->size() == 1);
+    }
 }
 
 TEST_CASE_FIXTURE(AppRig,

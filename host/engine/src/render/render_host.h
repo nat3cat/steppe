@@ -18,7 +18,7 @@ namespace supple::engine {
 class EngineApp;
 class NewMedia;
 
-// What such a render needs of the app, copied on the model thread.
+// What a render on another thread needs of the app, copied on the model thread.
 struct RenderHost {
     std::vector<host::PluginInfo> catalogue;
     host::HostIdentity identity;
@@ -26,7 +26,9 @@ struct RenderHost {
     std::shared_ptr<const rack::Catalog> modules;
     std::filesystem::path projectDir;
 
-    static Result<RenderHost> of(EngineApp& app);
+    // `plugins`: whether there are any in what it will render. The first look at the
+    // catalogue is a scan, which a render without them doesn't wait for.
+    static Result<RenderHost> of(EngineApp& app, bool plugins);
     // renderSnapshot(), with the modules and the media of this project.
     Result<OfflineResult> render(const model::Session& session, OfflineSettings settings) const;
     // The same into a new file of the project's, whatever its length.

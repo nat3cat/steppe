@@ -435,9 +435,11 @@ Result<Value> revise(const Change& change, Context& ctx,
                      const std::shared_ptr<InputCache>& inputs) {
     auto& host = app(ctx);
     auto& bus = ctx.service<cmd::Dispatcher>();
-    auto group = plan(host, change, inputs);
+    Change work = change;
+    work.job = change.job || ctx.canAnswerLater();
+    auto group = plan(host, work, inputs);
     if (!group) return group.error();
-    if (!change.job) {
+    if (!work.job) {
         SUPPLE_TRY(generate(*group));
         return apply(host, bus, ctx.origin(), *group);
     }
@@ -472,6 +474,7 @@ Result<Value> revise(const Change& change, Context& ctx,
             },
             cmd::Dispatcher::PostKind::Edit);
     });
+    if (!change.job) return ctx.answerLater({.job = id});
     return Value::object({{"job", id}});
 }
 }  // namespace
@@ -485,8 +488,8 @@ void registerRevise(cmd::Registry& registry, const std::shared_ptr<InputCache>& 
         "By default check all rows and inspect ready, before, after and any error in scores. "
         "With dry_run=false render and attach every take and drawing together. A stale score, "
         "change of output kind, lost adjusted control or MIDI conflict stops the whole edit. "
-        "MIDI always keeps the player's edits. Earlier takes remain available. For large edits "
-        "or a score whose music.check says needs_job use job=true. "
+        "MIDI always keeps the player's edits. Earlier takes remain available. In a script, use "
+        "job=true for large edits or a score whose music.check says needs_job. "
         "A write counts scores still reading an earlier version "
         "of a revised item "
         "in pending_answers. No automatic updates or links are created.";

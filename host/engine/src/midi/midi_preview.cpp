@@ -335,14 +335,18 @@ Result<Value> preview(const Args& args, Context& ctx) {
                      "/include_audio", "omit include_audio or omit play and job");
     auto work = prepare(app, args);
     if (!work) return work.error();
-    if (!args.job) {
+    const auto finish = [attach = !args.play && args.includeAudio.value_or(true)](Value& report,
+                                                                                  Context& notes) {
+        if (!attach) return;
+        const fs::path path = report.find("path")->asString();
+        cmd::addInlineAudio(report, {&path, 1}, notes);
+    };
+    if (!args.job && !ctx.canAnswerLater()) {
         auto result = evaluate(*work, args);
         if (!result) return result.error();
-        if (!args.play && args.includeAudio.value_or(true)) {
-            const fs::path path = result->report.find("path")->asString();
-            cmd::addInlineAudio(result->report, {&path, 1}, ctx);
-        }
-        return deliver(app, *work, std::move(*result));
+        auto report = deliver(app, *work, std::move(*result));
+        if (report) finish(*report, ctx);
+        return report;
     }
     auto& jobs = ctx.service<cmd::JobManager>();
     auto& bus = ctx.service<cmd::Dispatcher>();
@@ -370,6 +374,7 @@ Result<Value> preview(const Args& args, Context& ctx) {
             },
             cmd::Dispatcher::PostKind::Edit);
     });
+    if (!args.job) return ctx.answerLater({.job = id, .finish = finish});
     return Value::object({{"job", id}});
 }
 }  // namespace

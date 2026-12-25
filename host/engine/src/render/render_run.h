@@ -29,11 +29,14 @@ struct RenderWritten {
 // Where a plan renders and what comes of it beside the files.
 struct RenderRun {
     EngineApp& app;
-    std::optional<RenderHost> host = {};  // a worker's own copy of what it needs of the app
+    RenderHost host;
     JobRun job = {};
     RenderWritten written = {};
     std::map<std::string, json::Value> meters = {};  // each FX's, of the last mix
 };
+
+// Whether something in the plan has a plug-in (RenderHost::of).
+bool rendersPlugins(const RenderPlan& plan);
 
 struct RenderedAudio {
     RenderSound sound;

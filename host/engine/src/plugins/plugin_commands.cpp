@@ -147,6 +147,13 @@ std::string scanInBackground(EngineApp& engine, Context& ctx) {
 
 Result<PluginList> pluginScan(const ScanArgs& a, Context& ctx) {
     EngineApp& engine = app(ctx);
+    if (a.wait.value_or(true) && ctx.canAnswerLater())
+        return ctx.answerLater(
+            {.job = scanInBackground(engine, ctx), .finish = [&engine](json::Value& out, Context&) {
+                 out = plugin_commands::listSchema(Listing::Scan)
+                           .encode(plugin_commands::pluginList(engine.plugins().known(),
+                                                               engine.plugins().scanReport()));
+             }});
     std::optional<std::string> job;
     if (!a.wait.value_or(true))
         job = scanInBackground(engine, ctx);

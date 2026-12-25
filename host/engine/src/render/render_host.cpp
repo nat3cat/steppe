@@ -11,11 +11,13 @@
 
 namespace supple::engine {
 
-Result<RenderHost> RenderHost::of(EngineApp& app) {
-    auto plugins = app.plugins().catalogue();
-    if (!plugins) return std::move(plugins).error();
+Result<RenderHost> RenderHost::of(EngineApp& app, bool plugins) {
     RenderHost host;
-    host.catalogue.assign(plugins->begin(), plugins->end());
+    if (plugins) {
+        auto known = app.plugins().catalogue();
+        if (!known) return std::move(known).error();
+        host.catalogue.assign(known->begin(), known->end());
+    }
     host.identity = app.options().identity;
     host.overrides = app.plugins().overrides();
     host.modules = app.modules();
@@ -107,12 +109,8 @@ Result<OfflineResult> renderSnapshot(const model::Session& session, OfflineSetti
                                      const LoadOverrides& overrides) {
     SUPPLE_TRY(checkRenderRange(session, settings, {}, settings.sink ? kFileFrames : kHeldFrames));
     InstancePool pool(
-        [&catalogue](const model::PluginRef& ref) -> Result<host::PluginInfo> {
-            for (const auto& plugin : catalogue)
-                if (plugin.id == ref.id) return plugin;
-            return Error(
-                "plugin.unknown", "plugin unavailable in the render snapshot: " + ref.id, {},
-                "select an installed plugin from plugin.list before queuing the render snapshot");
+        [&catalogue](const model::PluginRef& ref) {
+            return host::requirePlugin(catalogue, ref.id, "plugin.unknown");
         },
         identity);
     pool.setOverrides(overrides);

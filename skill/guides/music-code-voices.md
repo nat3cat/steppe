@@ -246,8 +246,7 @@ turn in the middle, send the following to `midi.preview` with your item ID.
 Mark either or both ends in the same beats you read from `midi.notes`.
 Keep the long notes selected even when they began much earlier. The
 renderer plays the lead-in privately, so you hear the fingers already
-pressing the keys and the room already ringing. On a long take use
-`job:true` and read the file when the job completes.
+pressing the keys and the room already ringing.
 
 ## Mapped kits, per-key tails, and stereo voices
 

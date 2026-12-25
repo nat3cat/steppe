@@ -212,9 +212,9 @@ Result<json::Value> itemConsolidate(const Args& a, cmd::Context& ctx) {
     auto& app = ctx.service<EngineApp>();
     auto groups = model::consolidationGroups(app.view(), a.items);
     if (!groups) return groups.error();
-    auto host = RenderHost::of(app);
-    if (!host) return host.error();
     const auto s = app.view();
+    auto host = RenderHost::of(app, !s.fx.empty());
+    if (!host) return host.error();
     Commit commit{a.items, bakeFingerprint(s, a.items), {}};
     for (const auto& group : *groups)
         if (group.audio) commit.media.push_back({group.items.front(), {}});

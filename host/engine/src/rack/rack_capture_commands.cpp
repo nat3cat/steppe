@@ -195,7 +195,7 @@ Result<Value> finish(Context& ctx, bool async, OfflineSettings settings,
         if (!done && done.error().code == "media.moved") return adoption.stale;
         return done;
     };
-    if (!async) {
+    if (!async && !ctx.canAnswerLater()) {
         auto written = render(settings);
         if (!written) return written.error();
         return adopt(std::move(*written));
@@ -210,8 +210,9 @@ Result<Value> finish(Context& ctx, bool async, OfflineSettings settings,
         if (changed()) return stale;
         return adopt(std::move(written));
     };
-    return Value::object(
-        {{"job", startJob(ctx, std::move(work), std::move(publish), adoption.stale)}});
+    auto job = startJob(ctx, std::move(work), std::move(publish), adoption.stale);
+    if (!async) return ctx.answerLater({.job = std::move(job)});
+    return Value::object({{"job", std::move(job)}});
 }
 
 struct LinksArgs {
@@ -506,7 +507,8 @@ void addCapture(cmd::Registry& registry) {
         const double at = a.at.value_or(what.fromBeat);
         SUPPLE_TRY(model::checkedBeat(s, at + what.beats, "/beats"));
         OfflineSettings settings;
-        auto render = rack_capture::prepare(e, s, what, std::nullopt, a.async, settings);
+        auto render = rack_capture::prepare(e, s, what, std::nullopt,
+                                            a.async || ctx.canAnswerLater(), settings);
         if (!render) return render.error();
         // The item's span on the destination, in seconds: an audio item starts on the project's
         // sample grid and lasts what the render writes.
@@ -740,7 +742,8 @@ void addRefresh(cmd::Registry& registry) {
         if (a.expectHash && *a.expectHash != reading->stateHash) return linkStale();
         const model::RackCapture& what = *reading->link;
         OfflineSettings settings;
-        auto render = rack_capture::prepare(e, s, what, reading->item, a.async, settings);
+        auto render = rack_capture::prepare(e, s, what, reading->item,
+                                            a.async || ctx.canAnswerLater(), settings);
         if (!render) return broken(std::move(render).error());
         Adoption adoption;
         adoption.label = "rack.capture.refresh";

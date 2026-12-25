@@ -10,11 +10,13 @@
 #include <functional>
 #include <set>
 
+#include "app/background_job.h"
 #include "commands/command_helpers.h"
 #include "playrate/song_clock.h"
 #include "rack/rack_capture.h"
 #include "rack/rack_listeners.h"
 #include "rack/rack_pool.h"
+#include "render/render_host.h"
 #include "supple/engine/app.h"
 #include "supple/engine/offline.h"
 #include "supple/harmony/harmony.h"
@@ -256,6 +258,60 @@ json::Value describe(const std::vector<std::vector<double>>& voices, int width,
     return out;
 }
 
+// Renders the copy and describes what its listeners heard.
+Result<json::Value> listen(const RenderHost& host, const model::Session& copy,
+                           const std::vector<std::pair<Id, const sd::PortModel*>>& probes,
+                           const std::vector<std::string>& names, double seconds, double fromBeat,
+                           const JobRun& job) {
+    InstancePool pool(
+        [&host](const model::PluginRef& ref) {
+            return host::requirePlugin(host.catalogue, ref.id, "plugin.unknown");
+        },
+        host.identity);
+    pool.setOverrides(host.overrides);
+    OfflineSettings settings;
+    settings.startSeconds = copy.timeMap->secondsAt(fromBeat);
+    settings.endSeconds = settings.startSeconds + seconds;
+    settings.projectDir = host.projectDir;
+    settings.modules = host.modules;
+    std::vector<std::pair<std::int64_t, double>> clock;  // frame -> song seconds
+    settings.songClock = &clock;
+    job.follow(settings, "Listening");
+    auto rendered = renderOffline(copy, pool, settings);
+    if (!rendered) return std::move(rendered).error();
+    const double rate = copy.project->sampleRate;
+    const double bpm = copy.timeMap->bpmAt(fromBeat);
+    // Note names follow the context track at the beat each note is heard at, in the copy
+    // (a probe adds modules, cables and notes items, never context points).
+    const PlaceAt placeAt = [&copy, &clock, start = settings.startSeconds,
+                             rate = copy.project->sampleRate](double frame) {
+        return model::songNamePlace(copy,
+                                    copy.timeMap->beatAt(songSecondsAt(clock, frame, start, rate)));
+    };
+    auto out = json::Value::object({{"seconds", seconds}, {"from_beat", fromBeat}});
+    json::Value ports = json::Value::array();
+    for (std::size_t k = 0; k < probes.size(); ++k) {
+        const rack::Instance* in = pool.racks().find(probes[k].first);
+        const auto* probe = in ? dynamic_cast<const detail::ProbeModule*>(in->host()) : nullptr;
+        if (!probe) return Error("rack.probe", "the probe did not run", "/ports", "");
+        std::vector<std::vector<double>> voices;
+        const int heard = std::clamp(probe->width, 1, detail::kProbeChannels);
+        for (int ch = 0; ch < heard; ++ch) {
+            const auto& v = probe->recorded[static_cast<std::size_t>(ch)];
+            voices.emplace_back(v.begin(), v.end());
+        }
+        ports.push_back(describe(voices, probe->width, *probes[k].second, names[k], rate, seconds,
+                                 bpm, placeAt));
+    }
+    out["ports"] = std::move(ports);
+    if (!rendered->warnings.empty()) {
+        json::Value warnings = json::Value::array();
+        for (const auto& w : rendered->warnings) warnings.push_back(w);
+        out["warnings"] = std::move(warnings);
+    }
+    return out;
+}
+
 }  // namespace
 
 void registerRackProbe(cmd::Registry& registry) {
@@ -336,51 +392,17 @@ void registerRackProbe(cmd::Registry& registry) {
         if (a.notes) SUPPLE_TRY(addNotes(t, s, *rack, *a.notes, fromBeat));
         auto copy = t.commit();
         if (!copy) return std::move(copy).error();
-        InstancePool pool([&e](const model::PluginRef& ref) { return e.plugins().find(ref.id); },
-                          e.options().identity);
-        pool.setOverrides(e.plugins().overrides());
-        auto catalog = std::make_shared<rack::Catalog>(*e.modules());
+        auto host = RenderHost::of(e, !copy->fx.empty());
+        if (!host) return std::move(host).error();
+        auto catalog = std::make_shared<rack::Catalog>(*host->modules);
         catalog->add(detail::probeModuleType());
-        OfflineSettings settings;
-        settings.startSeconds = copy->timeMap->secondsAt(fromBeat);
-        settings.endSeconds = settings.startSeconds + seconds;
-        settings.projectDir = e.projectDir();
-        settings.modules = std::move(catalog);
-        std::vector<std::pair<std::int64_t, double>> clock;  // frame -> song seconds
-        settings.songClock = &clock;
-        auto rendered = renderOffline(*copy, pool, settings);
-        if (!rendered) return std::move(rendered).error();
-        const double rate = copy->project->sampleRate;
-        const double bpm = copy->timeMap->bpmAt(fromBeat);
-        // Note names follow the context track at the beat each note is heard at, in the copy
-        // (a probe adds modules, cables and notes items, never context points).
-        const PlaceAt placeAt = [&copy, &clock, start = settings.startSeconds,
-                                 rate = copy->project->sampleRate](double frame) {
-            return model::songNamePlace(
-                *copy, copy->timeMap->beatAt(songSecondsAt(clock, frame, start, rate)));
-        };
-        auto out = json::Value::object({{"seconds", seconds}, {"from_beat", fromBeat}});
-        json::Value ports = json::Value::array();
-        for (std::size_t k = 0; k < probes.size(); ++k) {
-            const rack::Instance* in = pool.racks().find(probes[k].first);
-            const auto* probe = in ? dynamic_cast<const detail::ProbeModule*>(in->host()) : nullptr;
-            if (!probe) return Error("rack.probe", "the probe did not run", "/ports", "");
-            std::vector<std::vector<double>> voices;
-            const int heard = std::clamp(probe->width, 1, detail::kProbeChannels);
-            for (int ch = 0; ch < heard; ++ch) {
-                const auto& v = probe->recorded[static_cast<std::size_t>(ch)];
-                voices.emplace_back(v.begin(), v.end());
-            }
-            ports.push_back(describe(voices, probe->width, *probes[k].second, a.ports[k], rate,
-                                     seconds, bpm, placeAt));
-        }
-        out["ports"] = std::move(ports);
-        if (!rendered->warnings.empty()) {
-            json::Value warnings = json::Value::array();
-            for (const auto& w : rendered->warnings) warnings.push_back(w);
-            out["warnings"] = std::move(warnings);
-        }
-        return out;
+        host->modules = std::move(catalog);
+        return workedOut(
+            ctx, schema::any(),
+            [host = std::move(*host), copy = std::move(*copy), probes = std::move(probes),
+             ports = a.ports, seconds, fromBeat](const JobRun& job, Context&) {
+                return listen(host, copy, probes, ports, seconds, fromBeat, job);
+            });
     };
     registry.add(std::move(c));
 }

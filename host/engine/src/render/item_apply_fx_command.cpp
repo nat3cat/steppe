@@ -340,7 +340,7 @@ Result<json::Value> itemRenderFx(const RenderFxArgs& a, Context& ctx) {
     const model::Session s = engine.view();
     auto parts = partsOf(s, a);
     if (!parts) return std::move(parts).error();
-    auto host = RenderHost::of(engine);
+    auto host = RenderHost::of(engine, !s.fx.empty());
     if (!host) return std::move(host).error();
     RenderFxCommit commit{a, fingerprint(s, *parts, a), {}};
     for (const Part& part : *parts) commit.prints.push_back({part.item, {}});

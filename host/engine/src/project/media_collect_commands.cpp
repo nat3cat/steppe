@@ -155,9 +155,11 @@ Result<Value> collect(const Options& options, Context& ctx) {
         if (dry) return std::move(made.plan.report);
         return publish(host, bus, origin, std::move(made));
     };
-    if (options.job)
-        return Value::object(
-            {{"job", startJob(ctx, std::move(work), std::move(finish), staleError())}});
+    if (options.job || ctx.canAnswerLater()) {
+        auto job = startJob(ctx, std::move(work), std::move(finish), staleError());
+        if (!options.job) return ctx.answerLater({.job = std::move(job)});
+        return Value::object({{"job", std::move(job)}});
+    }
     auto made = work({});
     if (!made) return std::move(made).error();
     return finish(std::move(*made));

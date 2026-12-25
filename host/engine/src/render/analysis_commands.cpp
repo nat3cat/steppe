@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <memory>
+#include <utility>
+#include <vector>
 
 #include "supple/audio/audio_store.h"
 #include "supple/commands/analysis.h"
@@ -37,62 +39,117 @@ struct MaskingArgs {
     std::optional<double> startBeat, endBeat;
 };
 
-double lastBeat(const model::Session& s) { return model::lastItemBeat(s); }
-
 using Sound = std::unique_ptr<FrameSource>;
 
-Result<Sound> trackAudio(Context& ctx, std::string_view track, std::optional<double> start,
-                         std::optional<double> end, model::Tap tap) {
-    EngineApp& a = app(ctx);
-    const auto s = a.view();
-    auto id = existing<model::Track>(s, std::string(track), "/track");
+// A sound whose reading ends with the job.
+class Heard final : public FrameSource {
+  public:
+    Heard(Sound sound, JobRun job) : sound_(std::move(sound)), job_(std::move(job)) {}
+    double sampleRate() const override { return sound_->sampleRate(); }
+    std::size_t channels() const override { return sound_->channels(); }
+    std::int64_t frames() const override { return sound_->frames(); }
+    Status read(std::int64_t first, std::size_t count, float* const* out) override {
+        if (job_.cancelled()) return Error("job.cancelled", "the job was cancelled");
+        return sound_->read(first, count, out);
+    }
+
+  private:
+    Sound sound_;
+    JobRun job_;
+};
+
+// What a command analyzes, before it is there to read: a file, or a track to render.
+struct Source {
+    fs::path file;
+    std::optional<OfflineSettings> track;
+    std::string name;       // the track's
+    std::string field;      // the argument it is from
+    bool oneOfTwo = false;  // whatever is wrong with it is at that argument
+};
+
+Result<Source> trackSource(const model::Session& s, const std::string& track,
+                           std::optional<double> start, std::optional<double> end, model::Tap tap,
+                           const std::string& field) {
+    auto id = existing<model::Track>(s, track, field);
     if (!id) return std::move(id).error();
     const double first = start.value_or(0.0);
-    const double last = end.value_or(lastBeat(s));
+    const double last = end.value_or(model::lastItemBeat(s));
     if (!(last > first))
         return Error("engine.range", "analysis range is empty", "/end_beat",
                      "add an item or pass end_beat greater than start_beat");
-    OfflineSettings settings;
-    settings.applyMasterPlayrate = false;
-    settings.startSeconds = s.timeMap->secondsAt(first);
-    settings.endSeconds = s.timeMap->secondsAt(last);
-    settings.track = *id;
-    settings.tap = tap;
-    auto sound = std::make_unique<audio::AudioStore>(MediaCache::scratch());
-    settings.sink = sound.get();
-    auto render = a.renderMix(settings);
-    if (!render) return std::move(render).error();
-    for (const auto& warning : render->warnings)
-        ctx.warn("render.warning", std::string(track) + ": " + warning);
-    return Sound(std::move(sound));
+    Source out{{}, OfflineSettings{}, track, field};
+    out.track->applyMasterPlayrate = false;
+    out.track->startSeconds = s.timeMap->secondsAt(first);
+    out.track->endSeconds = s.timeMap->secondsAt(last);
+    out.track->track = *id;
+    out.track->tap = tap;
+    return out;
 }
 
-Result<Sound> source(Context& ctx, const std::string& name, std::string_view path) {
+// A track, a render or a file, as the caller names it.
+Result<Source> source(EngineApp& e, const model::Session& s, const std::string& name,
+                      const std::string& field) {
     if (name.starts_with("tr_")) {
-        auto result = trackAudio(ctx, name, {}, {}, model::Tap::PostFader);
-        if (!result) {
-            auto error = std::move(result).error();
-            error.path = path;
-            return error;
-        }
-        return result;
+        auto track = trackSource(s, name, {}, {}, model::Tap::PostFader, field);
+        if (!track) return std::move(track).error().at(field);
+        track->oneOfTwo = true;
+        return track;
     }
-    auto file = app(ctx).renderPath(name);
-    if (!file) {
-        auto error = std::move(file).error();
-        error.path = path;
-        return error;
-    }
-    auto audio = audio::openAudio(*file, MediaCache::scratch());
-    if (!audio) {
-        auto error = std::move(audio).error();
-        error.path = path;
+    auto file = e.renderPath(name);
+    if (!file) return std::move(file).error().at(field);
+    return Source{std::move(*file), {}, {}, field};
+}
+
+Result<Sound> sound(const RenderHost& host, const model::Session& s, const Source& from,
+                    const JobRun& job, Context& notes) {
+    if (!from.track) {
+        auto file = openSound(from.file, job);
+        if (file) return file;
+        auto error = std::move(file).error().at(from.field);
         if (error.hint.empty()) error.hint = "pass a render id or an audio file path";
         return error;
     }
-    return audio;
+    auto settings = *from.track;
+    job.follow(settings, "Rendering " + from.name);
+    auto made = std::make_unique<audio::AudioStore>(MediaCache::scratch());
+    settings.sink = made.get();
+    auto render = host.render(s, std::move(settings));
+    if (!render) {
+        auto error = std::move(render).error();
+        return from.oneOfTwo ? std::move(error).at(from.field) : std::move(error);
+    }
+    for (const auto& warning : render->warnings)
+        notes.warn("render.warning", from.name + ": " + warning);
+    return Sound(std::make_unique<Heard>(std::move(made), job));
+}
+
+// Answers with `report(std::vector<Sound>&)` of the sources, a Result<Res>.
+template <class Res, class Report>
+Result<Res> analyzed(Context& ctx, const schema::Schema<Res>& shape, const model::Session& s,
+                     std::vector<Source> sources, Report report) {
+    const bool renders = std::ranges::any_of(sources, [](const auto& x) { return !!x.track; });
+    auto host = RenderHost::of(app(ctx), renders && !s.fx.empty());
+    if (!host) return std::move(host).error();
+    return workedOut(
+        ctx, shape,
+        [host = std::move(*host), s, sources = std::move(sources), report = std::move(report)](
+            const JobRun& job, Context& notes) -> Result<Res> {
+            std::vector<Sound> sounds;
+            for (const auto& from : sources) {
+                auto made = sound(host, s, from, job, notes);
+                if (!made) return std::move(made).error();
+                sounds.push_back(std::move(*made));
+            }
+            return report(sounds);
+        });
 }
 }  // namespace
+
+Result<std::unique_ptr<FrameSource>> openSound(const fs::path& path, const JobRun& job) {
+    auto file = audio::openAudio(path, MediaCache::scratch());
+    if (!file) return file;
+    return Sound(std::make_unique<Heard>(std::move(*file), job));
+}
 
 Result<json::Value> analyzeAudio(FrameSource& sound, analysis::Detail detail) {
     auto report = analysis::analyze(sound);
@@ -112,6 +169,12 @@ Result<json::Value> compareAudio(FrameSource& reference, FrameSource& test) {
 }
 
 namespace {
+auto reportOf(DetailArg detail) {
+    return [detail = analysis_commands::toDetail(detail)](std::vector<Sound>& sounds) {
+        return analyzeAudio(*sounds[0], detail);
+    };
+}
+
 void addAnalyzeRender(cmd::Registry& registry) {
     Command<RenderArgs, json::Value> c("analyze.render", Kind::Query, cmd::Exposure::McpTool);
     c.summary = "Analyze a render or audio file: loudness, spectrum, envelope, stereo.";
@@ -124,9 +187,10 @@ void addAnalyzeRender(cmd::Registry& registry) {
     c.examples = {
         {"Analyze a mix", j(R"({"render":"rd_1"})"), j(R"("<any>")"), "song_with_render"}};
     c.run = [](const RenderArgs& args, Context& ctx) -> Result<json::Value> {
-        auto loaded = source(ctx, args.render, "/render");
-        if (!loaded) return std::move(loaded).error();
-        return analyzeAudio(**loaded, analysis_commands::toDetail(args.detail));
+        const auto s = app(ctx).view();
+        auto from = source(app(ctx), s, args.render, "/render");
+        if (!from) return std::move(from).error();
+        return analyzed(ctx, schema::any(), s, {std::move(*from)}, reportOf(args.detail));
     };
     registry.add(std::move(c));
 }
@@ -146,9 +210,10 @@ void addAnalyzeTrack(cmd::Registry& registry) {
                  .build();
     c.examples = {{"Analyze a track", j(R"({"track":"tr_1"})"), j(R"("<any>")"), "song_with_item"}};
     c.run = [](const TrackArgs& args, Context& ctx) -> Result<json::Value> {
-        auto loaded = trackAudio(ctx, args.track, args.startBeat, args.endBeat, args.tap);
-        if (!loaded) return std::move(loaded).error();
-        return analyzeAudio(**loaded, analysis_commands::toDetail(args.detail));
+        const auto s = app(ctx).view();
+        auto from = trackSource(s, args.track, args.startBeat, args.endBeat, args.tap, "/track");
+        if (!from) return std::move(from).error();
+        return analyzed(ctx, schema::any(), s, {std::move(*from)}, reportOf(args.detail));
     };
     registry.add(std::move(c));
 }
@@ -166,38 +231,41 @@ void addAnalyzeCompare(cmd::Registry& registry) {
     c.examples = {{"Compare a track with itself", j(R"({"reference":"tr_1","test":"tr_1"})"),
                    j(R"({"notable":[],"ltas_rms_db":0.0,"summary":"<any>"})"), "song_with_item"}};
     c.run = [](const CompareArgs& args, Context& ctx) -> Result<analysis_commands::CompareResult> {
-        auto ref = source(ctx, args.reference, "/reference");
-        if (!ref) return std::move(ref).error();
-        auto test = source(ctx, args.test, "/test");
+        const auto s = app(ctx).view();
+        auto reference = source(app(ctx), s, args.reference, "/reference");
+        if (!reference) return std::move(reference).error();
+        auto test = source(app(ctx), s, args.test, "/test");
         if (!test) return std::move(test).error();
-        auto a = analysis::analyze(**ref);
-        if (!a) return std::move(a).error();
-        auto b = analysis::analyze(**test);
-        if (!b) return std::move(b).error();
-        return analysis_commands::compare(*a, *b);
+        return analyzed(ctx, analysis_commands::compareSchema(), s,
+                        {std::move(*reference), std::move(*test)},
+                        [](std::vector<Sound>& sounds) -> Result<analysis_commands::CompareResult> {
+                            auto a = analysis::analyze(*sounds[0]);
+                            if (!a) return std::move(a).error();
+                            auto b = analysis::analyze(*sounds[1]);
+                            if (!b) return std::move(b).error();
+                            return analysis_commands::compare(*a, *b);
+                        });
     };
     registry.add(std::move(c));
 }
 
 Result<json::Value> analyzeMasking(const MaskingArgs& args, Context& ctx) {
-    auto masker =
-        trackAudio(ctx, args.maskerTrack, args.startBeat, args.endBeat, model::Tap::PostFader);
-    if (!masker) {
-        auto error = std::move(masker).error();
-        if (error.path == "/track") error.path = "/masker_track";
-        return error;
+    const auto s = app(ctx).view();
+    std::vector<Source> sources;
+    for (const auto& [track, field] : {std::pair{args.maskerTrack, "/masker_track"},
+                                       std::pair{args.maskeeTrack, "/maskee_track"}}) {
+        auto from =
+            trackSource(s, track, args.startBeat, args.endBeat, model::Tap::PostFader, field);
+        if (!from) return std::move(from).error();
+        sources.push_back(std::move(*from));
     }
-    auto maskee =
-        trackAudio(ctx, args.maskeeTrack, args.startBeat, args.endBeat, model::Tap::PostFader);
-    if (!maskee) {
-        auto error = std::move(maskee).error();
-        if (error.path == "/track") error.path = "/maskee_track";
-        return error;
-    }
-    auto report =
-        analysis::masking(analysis::SourceSignal{**masker}, analysis::SourceSignal{**maskee});
-    if (!report) return std::move(report).error();
-    return analysis::toJson(*report);
+    return analyzed(ctx, schema::any(), s, std::move(sources),
+                    [](std::vector<Sound>& sounds) -> Result<json::Value> {
+                        auto report = analysis::masking(analysis::SourceSignal{*sounds[0]},
+                                                        analysis::SourceSignal{*sounds[1]});
+                        if (!report) return std::move(report).error();
+                        return analysis::toJson(*report);
+                    });
 }
 
 void addAnalyzeMasking(cmd::Registry& registry) {
