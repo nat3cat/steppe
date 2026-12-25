@@ -274,7 +274,7 @@ void addFxSet(cmd::Registry& registry) {
     c.description =
         "isolation: in_process, dedicated (the plugin runs in a process of its own: a "
         "crash silences only it), shared_bridge (one process for all such plugins), "
-        "inherit (the project default: in_process). pins: which of the track's channels "
+        "inherit (as in Preferences: in_process unless set). pins: which of the track's channels "
         "(1-based; track.set channels adds 3-128) the plugin reads ({in: [l, r]}), writes "
         "({out: [l, r]}) and keys from ({key: [3, 4]}: a detector on 3/4, for a plugin "
         "with a sidechain input); {} restores 1/2 in and out. out past its first two "

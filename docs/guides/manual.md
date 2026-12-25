@@ -624,14 +624,14 @@ bypassed one is dimmed and struck through.
   notes replace the ones it heard or join them.
 - A mono plug-in hears both sides mixed and plays on both.
 
-**If a plug-in crashes.** The FX window shows where each one runs. **Edit > Preferences… > Third-party plug-ins run**
-chooses it, from the next time they are loaded:
+**If a plug-in crashes.** The FX window shows under each one's name where it runs. Click there to choose for that one.
+**Edit > Preferences… > Third-party plug-ins run** chooses for all the others, from the next time they are loaded:
 
 | | |
 |---|---|
 | **In the app** (default) | Fastest. A crash can close Steppe |
 | **In a shared bridge process** | All in one helper process. A crash stops those, and the song plays on |
-| **Each in its own process** | A crash stops only that one |
+| **In its own process** | A crash stops only that one. Each needs a little more time |
 
 A plug-in that fails is marked red. A failed effect lets the sound through, a failed instrument is silent. **Restart**
 tries again. If it fails during a render, the render stops, so you never get a file with something missing.

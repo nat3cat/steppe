@@ -123,6 +123,8 @@ class InstancePool {
     std::vector<Ran> ranInProcess() const;
     // Where `id`'s instance runs, or would if it were made now.
     model::Isolation effectiveIsolation(model::Id id, const model::FxInstance& fx) const;
+    // Where `fx` would run on inherit.
+    model::Isolation inheritedIsolation(const model::FxInstance& fx) const;
     // Instances on inherit made in process because no bridge was set.
     std::vector<model::Id> isolationFallbacks() const;
     // Instances that failed (bridge crash/hang, reactivation failure, or

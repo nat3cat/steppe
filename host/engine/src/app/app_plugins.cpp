@@ -35,6 +35,11 @@ model::Isolation EngineApp::effectiveIsolation(model::Id fx) const {
     return instance ? pool_->effectiveIsolation(fx, *instance) : model::Isolation::InProcess;
 }
 
+model::Isolation EngineApp::inheritedIsolation(model::Id fx) const {
+    const model::FxInstance* instance = head().fx.find(fx);
+    return instance ? pool_->inheritedIsolation(*instance) : model::Isolation::InProcess;
+}
+
 void EngineApp::restartFx(model::Id fx) { restartPlayers({&fx, 1}); }
 
 void EngineApp::restartPlayers(std::span<const model::Id> effects) {

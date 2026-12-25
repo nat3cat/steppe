@@ -185,18 +185,18 @@ void FxWindow::buildRowState(ui::Node& state, const std::string& prefix, model::
     // A disabled plug-in does not run anywhere: the badge says why instead.
     // A failed one says "failed" in red after the mode in quiet ink, and no more red than that.
     ui::Node* badge = nullptr;
-    if (mark == FxAttention::Mark::Disabled)
+    if (mark == FxAttention::Mark::Disabled) {
         badge = &state.emplace<ui::Label>(
             badgeId, "disabled after an unexpected close · audio passes through", ui::Font::Ui,
             "caption", "ink-quiet");
-    else if (mark == FxAttention::Mark::Failed)
-        badge = &state.emplace<ui::RichText>(
-            badgeId,
-            std::vector<ui::TextRun>{{runs, ui::Font::Mono, "ink-quiet"},
-                                     {" · failed", ui::Font::Mono, "meter-clip"}},
-            "caption");
-    else
-        badge = &state.emplace<ui::Label>(badgeId, runs, ui::Font::Mono, "caption", "ink-quiet");
+    } else {
+        std::vector<ui::TextRun> text{{runs, ui::Font::Mono, "ink-quiet"}};
+        if (mark == FxAttention::Mark::Failed)
+            text.push_back({" · failed", ui::Font::Mono, "meter-clip"});
+        badge = &state.emplace<RunsBadge>(badgeId, std::move(text), [this, fx, badgeId] {
+            if (const ui::Node* at = root().find(badgeId)) openIsolationMenu(fx, at->bounds());
+        });
+    }
     // Room for the longest: "shared bridge (default) · offline · failed".
     badge->layout.width =
         ui::SizeRule::fraction(mark == FxAttention::Mark::Disabled ? 1.6f : 1.15f);

@@ -105,6 +105,14 @@ model::Isolation InstancePool::effectiveIsolation(Id id, const model::FxInstance
     return resolveIsolation(fx, *info, nullptr);
 }
 
+model::Isolation InstancePool::inheritedIsolation(const model::FxInstance& fx) const {
+    const auto info = resolve_(fx.plugin);
+    if (!info) return defaultIsolation_;
+    model::FxInstance inherits = fx;
+    inherits.isolation = model::Isolation::Inherit;
+    return resolveIsolation(inherits, *info, nullptr);
+}
+
 void InstancePool::restartPlugin(std::string_view format, std::string_view id) {
     for (auto it = instances_.begin(); it != instances_.end();) {
         if (it->second.instance && it->second.instance->info().format == format &&

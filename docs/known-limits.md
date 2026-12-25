@@ -53,8 +53,6 @@ delete its line.
 
 ## Plug-ins
 
-- Where one plug-in runs can be chosen only by command (`fx.set` with
-  `isolation`). The preference covers all that don't say.
 - Third-party preset lists (CLAP preset discovery, VST3 programs) are not shown.
 - Plug-ins are not told when they render offline. One with a separate quality
   setting for exports uses the one for playing.

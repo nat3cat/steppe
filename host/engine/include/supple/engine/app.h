@@ -297,6 +297,8 @@ class EngineApp : public cmd::Host,
     Status setPluginIsolation(model::Isolation isolation);
     // Where `fx` runs, or would if its instance were made now.
     model::Isolation effectiveIsolation(model::Id fx) const;
+    // Where `fx` would run if it left that to the preference.
+    model::Isolation inheritedIsolation(model::Id fx) const;
     std::uint64_t projectGeneration() const {
         return projectGeneration_.load(std::memory_order_acquire);
     }

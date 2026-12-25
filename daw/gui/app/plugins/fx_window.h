@@ -137,6 +137,8 @@ class FxWindow {
     void openPinsMenu(model::Id fx, const ui::Rect& anchor);
     // A note-output plug-in's place on the track's MIDI bus.
     void openMidiOutputMenu(model::Id fx, const ui::Rect& anchor);
+    // Where the effect runs: as the preference says, in the app or on a bridge.
+    void openIsolationMenu(model::Id fx, const ui::Rect& anchor);
     void openChainMidiMenu(const ui::Rect& anchor);  // the track's chain_midi
     FxAttention& attention() { return attention_; }
     void select(model::Id fx);  // alone: any multi-selection ends
@@ -263,7 +265,7 @@ class FxWindow {
     FxAttention attention_{app_};
     bool presetInput_ = false;  // Save and Load chain act on the input chain
     bool chainMenuOpen_ = false, trackMenuOpen_ = false, presetMenuOpen_ = false;
-    model::Id menuFx_;           // the effect an open presets, pins or MIDI out menu is for
+    model::Id menuFx_;           // the effect an open menu of a row is for
     model::Id presetFx_;         // the effect the preset prompt saves
     std::string presetReplace_;  // a name that exists: saving it again replaces it
     // The page's nodes, while it is open.

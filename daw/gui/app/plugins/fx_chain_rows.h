@@ -9,9 +9,11 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "supple/model/ids.h"
 #include "supple/ui/list.h"
+#include "supple/ui/press.h"
 #include "supple/ui/scroll_view.h"
 #include "supple/ui/widgets.h"
 
@@ -63,6 +65,20 @@ class RowName : public ui::Label {
 
   private:
     bool modulated_ = false, on_ = true;
+};
+
+// Where a row's plug-in runs, on one line. A click offers the other places.
+class RunsBadge : public ui::RichText {
+  public:
+    RunsBadge(std::string id, std::vector<ui::TextRun> runs, std::function<void()> click);
+    void paint(ui::Canvas& c) override;
+    bool onPointer(const ui::PointerEvent& e) override;
+    bool onKey(const ui::KeyEvent& e) override;
+    void onFocus(bool focused) override;
+
+  private:
+    std::function<void()> click_;
+    ui::Press press_;
 };
 
 // The chain page; a double-click on it is `add`'s.

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "plugins/isolation_words.h"
 #include "settings/mouse_dialog.h"
 #include "shell/ui_commands.h"
 #include "shell/workspace.h"
@@ -45,18 +46,7 @@ const char* threadNote(const engine::Engine* running) {
 // Record over an item: a new take of it (ADR-0014), or laid on top as an item.
 const char* stackLabel(bool on) { return on ? "New take" : "Layer on top"; }
 
-std::string isolationLabel(model::Isolation i) {
-    switch (i) {
-        case model::Isolation::SharedBridge:
-            return "In a shared bridge process";
-        case model::Isolation::Dedicated:
-            return "Each in its own process";
-        case model::Isolation::InProcess:
-        case model::Isolation::Inherit:
-            break;
-    }
-    return "In the app";
-}
+std::string isolationLabel(model::Isolation i) { return isolationWords(i, true); }
 
 std::string monitorLabel(model::Monitor m) {
     switch (m) {

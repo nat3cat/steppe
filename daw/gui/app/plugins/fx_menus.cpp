@@ -6,6 +6,9 @@
 
 #include "plugins/fx_preset_menus.h"
 #include "plugins/fx_window.h"
+#include "plugins/isolation_words.h"
+#include "supple/host/bridge.h"
+#include "supple/model/schemas.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/root.h"
 #include "supple/views/track_layout.h"
@@ -70,6 +73,34 @@ void FxWindow::openMidiOutputMenu(model::Id fx, const ui::Rect& anchor) {
     items.push_back(choice("Merge with the MIDI it hears", merge, mode("merge")));
     menuFx_ = fx;
     root().openMenu("fx.midiout.menu", std::move(items), anchor, ui::Placement::Below,
+                    [this] { menuFx_ = {}; });
+}
+
+void FxWindow::openIsolationMenu(model::Id fx, const ui::Rect& anchor) {
+    const model::FxInstance* inst = app_.head().fx.find(fx);
+    if (!inst) return;
+    using model::Isolation;
+    const auto item = [&](std::string label, Isolation where) {
+        return choice(std::move(label), inst->isolation == where, [this, fx, where] {
+            change("fx.set", json::Value::object(
+                                 {{"fx", fx.str()},
+                                  {"isolation", model::schemaOf<Isolation>().encode(where)}}));
+        });
+    };
+    std::string preference = isolationWords(app_.inheritedIsolation(fx));
+    preference.front() = 'i';
+    std::vector<ui::MenuItem> items;
+    items.push_back(item("As in Preferences (" + preference + ")", Isolation::Inherit));
+    items.push_back(ui::MenuItem::divider());
+    items.push_back(item(isolationWords(Isolation::InProcess), Isolation::InProcess));
+    const bool bridges = !host::bridgeExecutable().empty();
+    for (const Isolation where : {Isolation::SharedBridge, Isolation::Dedicated}) {
+        items.push_back(item(isolationWords(where), where));
+        items.back().enabled = bridges;
+        if (!bridges) items.back().label += " (the bridge is not installed)";
+    }
+    menuFx_ = fx;
+    root().openMenu("fx.isolation.menu", std::move(items), anchor, ui::Placement::Below,
                     [this] { menuFx_ = {}; });
 }
 

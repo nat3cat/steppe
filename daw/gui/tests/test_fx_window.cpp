@@ -15,6 +15,7 @@
 #include "plugins/plugin_scales.h"
 #include "supple/audio/audio_file.h"
 #include "supple/gui/png.h"
+#include "supple/host/bridge.h"
 #include "supple/json/write.h"
 #include "supple/ui/list.h"
 #include "supple/ui/text_field.h"
@@ -1225,6 +1226,78 @@ TEST_CASE("the FX chain badges each effect's state, and a failed one offers a re
     CHECK(f.uiRoot().find("fx.restart." + fx.str()) == nullptr);
 }
 
+TEST_CASE("an effect's badge offers where it runs, and what that is by the preference") {
+    Fixture f(true);
+    if (!f.ok) return;
+    struct Bridge {
+        Bridge() { host::setBridgeExecutable(SUPPLE_BRIDGE_PATH); }
+        ~Bridge() { host::setBridgeExecutable({}); }
+    } bridge;
+    const model::Id track = f.addTrack("Bridged");
+    const auto fx = *model::Id::parse(
+        f.call("fx.add",
+               f.args({{"track", track.str()}, {"plugin", "com.suppleaudio.test.sine"}}))["fx"]
+            .asString());
+    REQUIRE(f.fx->open(track));
+    const std::string badge = "fx.badge." + fx.str();
+    const auto open = [&]() -> const ui::Node& {
+        REQUIRE(f.click(badge));
+        const ui::Node* menu = f.uiRoot().find("fx.isolation.menu");
+        REQUIRE(menu);
+        return *menu;
+    };
+    // The one row that is checked, once `label` was chosen.
+    const auto choose = [&](std::string_view label) {
+        const ui::Node& menu = open();
+        const auto rows = ui::menuItems(menu);
+        const auto row = std::ranges::find(rows, label, &ui::MenuItem::label);
+        REQUIRE(row != rows.end());
+        CHECK(row->enabled);
+        const auto at = ui::menuRowCentre(menu, static_cast<std::size_t>(row - rows.begin()));
+        f.uiRoot().pointer({ui::PointerEvent::Type::Move, at});
+        f.uiRoot().pointer({ui::PointerEvent::Type::Down, at, 1});
+        f.uiRoot().pointer({ui::PointerEvent::Type::Up, at, 1});
+        f.frame();
+        const auto after = ui::menuItems(open());
+        CHECK(std::ranges::count_if(after, &ui::MenuItem::checked) == 1);
+        const auto checked = std::ranges::find_if(after, &ui::MenuItem::checked)->label;
+        f.key("Escape");
+        CHECK_FALSE(f.uiRoot().popupOpen());
+        return checked;
+    };
+    const auto isolation = [&] { return f.app->head().fx.find(fx)->isolation; };
+    const auto first = ui::menuItems(open())[0];
+    CHECK(first.label == "As in Preferences (in the app)");
+    CHECK(first.checked);
+    f.key("Escape");
+    const auto steps = f.historyCount();
+    CHECK(choose("In its own process") == "In its own process");
+    CHECK(isolation() == model::Isolation::Dedicated);
+    CHECK(f.historyCount() == steps + 1);
+    CHECK(f.uiRoot().find(badge)->valueText() == "isolated");
+    CHECK(choose("In a shared bridge process") == "In a shared bridge process");
+    CHECK(isolation() == model::Isolation::SharedBridge);
+    // The preference moves what leaves it to the preference, and says where to.
+    REQUIRE(f.app->setPluginIsolation(model::Isolation::Dedicated));
+    CHECK(choose("In the app") == "In the app");
+    CHECK(f.uiRoot().find(badge)->valueText() == "in-process");
+    CHECK(choose("As in Preferences (in its own process)") ==
+          "As in Preferences (in its own process)");
+    CHECK(isolation() == model::Isolation::Inherit);
+    CHECK(f.uiRoot().find(badge)->valueText() == "isolated (default)");
+    REQUIRE(f.run("history.undo", json::Value::object()));
+    CHECK(isolation() == model::Isolation::InProcess);
+    // Without the bridge there is one place, and the others say why.
+    host::setBridgeExecutable({});
+    const auto rows = ui::menuItems(open());
+    CHECK(rows[0].label == "As in Preferences (in the app)");
+    CHECK(rows[2].enabled);
+    CHECK_FALSE(rows[3].enabled);
+    CHECK(rows[4].label == "In its own process (the bridge is not installed)");
+    CHECK_FALSE(rows[4].enabled);
+    f.snapshot("fx-isolation-menu.png");
+}
+
 TEST_CASE("a disabled plug-in is marked in the FX chain, with Enable on its row") {
     Fixture f;
     if (!f.ok) return;
@@ -1330,6 +1403,10 @@ TEST_CASE("a failed effect links to the report its bridge's death left") {
     REQUIRE(badge->runs().size() == 2);
     CHECK(badge->runs()[0].colorToken == "ink-quiet");
     CHECK(badge->runs()[1].colorToken == "meter-clip");
+    // One that fails is the one to move out of the app: its badge offers that too.
+    REQUIRE(f.click("fx.badge." + id));
+    CHECK(f.uiRoot().find("fx.isolation.menu"));
+    f.key("Escape");
     f.snapshot("fx-failed-report.png");
     CHECK(f.fx->attention().failed().at(fx).incident == "0123456789abcdef0123456789abcdef");
     REQUIRE(f.click("fx.report." + id));

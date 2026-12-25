@@ -4,6 +4,7 @@
 
 #include <SDL3/SDL_keycode.h>
 
+#include <algorithm>
 #include <cmath>
 
 #include "supple/ui/design.h"
@@ -134,6 +135,56 @@ bool EmptyInputSpace::onPointer(const ui::PointerEvent& e) {
         return true;
     }
     return false;
+}
+
+namespace {
+constexpr float kRing = 5;  // how far RunsBadge's focus ring stands off its text
+}
+
+RunsBadge::RunsBadge(std::string id, std::vector<ui::TextRun> runs, std::function<void()> click)
+    : RichText(std::move(id), std::move(runs), "caption"), click_(std::move(click)) {
+    interactive = focusable = true;
+    hint.name = "Where this plug-in runs";
+    layout.height = ui::SizeRule::fixed(20);
+}
+
+void RunsBadge::paint(ui::Canvas& c) {
+    constexpr float kArrow = 14;
+    const ui::Theme& t = c.theme();
+    const ui::Rect b = bounds();
+    const float size = t.type("caption"), end = b.right() - kArrow;
+    const bool lit = hovered() || press_.held();
+    float x = b.x;
+    for (const ui::TextRun& run : runs()) {
+        const float w = std::clamp(c.textWidth(run.text, run.font, size) + 1, 0.f, end - x);
+        const bool quiet = run.colorToken == "ink-quiet";
+        c.text({x, b.y, w, b.h}, run.text, run.font, size,
+               t.color(quiet && lit ? "ink" : run.colorToken));
+        x += w;
+    }
+    ui::drawIcon(c, ui::Icon::Down, {x + 2, b.y, kArrow - 2, b.h},
+                 t.color(lit ? "ink" : "ink-quiet"), kArrow - 2);
+    if (focused())
+        c.strokeRound({b.x - kRing, b.y, x + kArrow - b.x + 2 * kRing, b.h}, t.radius("s"),
+                      t.color("focus"), 1.4f);
+}
+
+// The ring stands off the text, which is in line with the name above it.
+void RunsBadge::onFocus(bool) {
+    const ui::Rect b = bounds();
+    invalidate({b.x - kRing, b.y, b.w + 2 * kRing, b.h});
+}
+
+bool RunsBadge::onPointer(const ui::PointerEvent& e) {
+    return press_.handle(*this, e, [this] {
+        if (auto callback = click_) callback();
+    });
+}
+
+bool RunsBadge::onKey(const ui::KeyEvent& e) {
+    if (e.key != SDLK_RETURN && e.key != SDLK_KP_ENTER) return false;
+    if (auto callback = click_) callback();
+    return true;
 }
 
 ui::Node& line(ui::Node& row, const std::string& id, float height) {
