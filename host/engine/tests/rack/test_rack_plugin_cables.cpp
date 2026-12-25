@@ -113,6 +113,19 @@ TEST_CASE("cable.add: an envelope that is there carries the cable, and one turne
     CHECK(rig.app->head().version == version);
 }
 
+TEST_CASE("cable.add: an envelope without points gets one to carry the cable with") {
+    Rig rig(kFixed);
+    rig.run("fx.param.set", R"({"fx":"fx_1","values":{"Gain":0.5}})");
+    rig.run("env.add", R"({"fx":"fx_1","param":"Gain","points":[]})");
+    const auto id = rig.app->head().envelopes.begin()->id.str();
+    CHECK(rig.patch(0.1)["envelope"] == id);
+    const auto envelopes = rig.envelopes();
+    REQUIRE(envelopes.size() == 1);
+    REQUIRE(envelopes[0].points.size() == 1);
+    CHECK(envelopes[0].points.begin()->value == doctest::Approx(0.5));
+    CHECK(spread(rig.heard()) > 0.1);
+}
+
 TEST_CASE("cable.add: a parameter that neither modulation nor an envelope moves is refused") {
     Rig stepped(kFixed), manual("com.suppleaudio.test.manual-gain");
     const auto choice =

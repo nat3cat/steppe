@@ -83,6 +83,13 @@ Result<PluginParam> modulatableParam(EngineApp& app, const model::FxInstance& fx
                  "fx.describe lists its parameters");
 }
 
+namespace {
+// Whether the plan makes a lane of it: an envelope without points plays nothing.
+bool hasPoints(const model::Session& s, Id id, const model::Envelope& env) {
+    return !env.points.empty() || !model::effectivePoints(s, id).empty();
+}
+}  // namespace
+
 bool activeEnvelopeOn(EngineApp& app, const model::Session& s, Id fxId, const model::FxInstance& fx,
                       std::uint32_t clapId) {
     auto params = app.fx().params(fx);
@@ -91,7 +98,7 @@ bool activeEnvelopeOn(EngineApp& app, const model::Session& s, Id fxId, const mo
     const json::Value* described = schema && schema->isObject() ? &*schema : nullptr;
     for (const auto& e : s.envelopes) {
         const model::Envelope& env = *e.value;
-        if (!env.active || env.target.object != fxId) continue;
+        if (!env.active || env.target.object != fxId || !hasPoints(s, e.id, env)) continue;
         auto t = detail::resolvePluginMod(*params, described, env.target.param,
                                           fx.plugin.format == "vst3");
         if (t && t->param == clapId) return true;
@@ -104,6 +111,7 @@ Result<std::optional<Id>> addCarrier(EngineApp& app, Id fxId, const FxQueries::M
     if (!target.envelope) return std::optional<Id>{};
     const model::Session s = app.view();
     const model::FxInstance& fx = *s.fx.find(fxId);
+    std::optional<Id> empty;
     for (const auto& e : s.envelopes) {
         const model::Envelope& env = *e.value;
         if (env.target.object != fxId) continue;
@@ -111,7 +119,11 @@ Result<std::optional<Id>> addCarrier(EngineApp& app, Id fxId, const FxQueries::M
             const auto other = modulatableParam(app, fx, env.target.param);
             if (!other || other->info.id != target.param) continue;
         }
-        if (env.active) return std::optional<Id>{};
+        if (env.active && hasPoints(s, e.id, env)) return std::optional<Id>{};
+        if (env.active) {
+            empty = e.id;
+            break;
+        }
         return Error("env.exists",
                      e.id.str() + " automates " + app.fx().paramName(fxId, target.canonical) +
                          " and is off, so it carries no modulation",
@@ -121,6 +133,11 @@ Result<std::optional<Id>> addCarrier(EngineApp& app, Id fxId, const FxQueries::M
         auto now = app.fx().envelopeValue(fxId, fx, target.canonical, target.param);
         if (!now) return std::move(now).error();
         value = *now;
+    }
+    if (empty) {
+        app.txn().modify<model::Envelope>(
+            *empty, [&](model::Envelope& env) { env.points = {{0.0, *value}}; });
+        return empty;
     }
     model::Envelope env;
     env.target = {fxId, target.canonical};

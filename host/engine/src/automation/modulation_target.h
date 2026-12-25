@@ -46,15 +46,15 @@ Result<PluginParam> modulatableParam(EngineApp& app, const model::FxInstance& fx
                                      const std::string& key,
                                      detail::Ambiguity ambiguity = detail::Ambiguity::First);
 
-// Whether an active envelope on `fxId` plays parameter `clapId`: the lane that carries
+// Whether an active envelope with points on `fxId` plays parameter `clapId`: the lane that carries
 // a route through the envelope.
 bool activeEnvelopeOn(EngineApp& app, const model::Session& s, model::Id fxId,
                       const model::FxInstance& fx, std::uint32_t clapId);
 
 // Gives a parameter that only its envelope can move (`target.envelope`) one that carries
 // modulation, unless an active one plays it: a single point, where the parameter stands (`value`,
-// or what the plug-in says). The new envelope, or none when it needed none. An envelope that is
-// off is refused (env.exists): the user turned it off.
+// or what the plug-in says). The envelope that got the point, a new one or one without any, or none
+// when it needed none. An envelope that is off is refused (env.exists): the user turned it off.
 Result<std::optional<model::Id>> addCarrier(EngineApp& app, model::Id fx,
                                             const FxQueries::ModTarget& target,
                                             std::optional<double> value = {});
