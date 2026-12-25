@@ -200,7 +200,7 @@ bool Engine::Impl::restartChangedKeys(const detail::Plan& plan) {
         detail::forEachStage(n, [&](const detail::Stage& st) {
             if (st.instance && st.instance->processing() && st.instance->sidechainChannels() &&
                 st.instance->followsKeyActivation() && st.instance->sidechainActive() != st.keyed) {
-                plugins_.restart(st.fx);
+                plugins_.renew(st.fx);
                 changed = true;
             }
         });

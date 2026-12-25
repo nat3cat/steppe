@@ -166,7 +166,7 @@ void EngineApp::headChanged() {
             // A stopped pool never collects old plans. Also retire removals
             // there, before a branch can introduce another plug-in at this ID.
             if (!next && engine()) continue;
-            pool_->restart(e.id);
+            pool_->renew(e.id);
             learn_->forget(e.id);
             edits_.forget(e.id);
             failures_.forget(e.id);
@@ -194,7 +194,7 @@ void EngineApp::headChanged() {
                     before && (before->patch || before->state))
                     if (const auto* in = pool_->find(e.id);
                         !in || in->processFault() == host::Instance::ProcessFault::None)
-                        pool_->restart(e.id);
+                        pool_->renew(e.id);
     (void)automation_.updateHolds(false);  // the load takes them
     // An edit that a reload since the last tick found would never play (a
     // seek's, say) is reported first: a failure of this load would take it.

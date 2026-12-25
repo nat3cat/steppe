@@ -210,8 +210,8 @@ void addPluginOverride(cmd::Registry& registry) {
         "module of it is silent), normal loads it as the project says. It holds until the "
         "app quits, is not in the project or its history, and is not saved: a project saved "
         "while it holds is byte-for-byte the one saved without. Instances of the plug-in "
-        "restart, so state that was never saved is lost and held notes end. Stock plug-ins "
-        "cannot be bridged, and bridge needs the bridge executable; both are refused with "
+        "restart with the settings they have, and held notes end. Stock plug-ins cannot be "
+        "bridged, and bridge needs the bridge executable; both are refused with "
         "plugin.override_unavailable.";
     c.tags = {"plugin"};
     c.args = schema::object<OverrideArgs>("plugin_override_args")

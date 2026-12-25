@@ -65,8 +65,9 @@ class InstancePool {
     Result<std::shared_ptr<const model::Blob>> currentState(model::Id id,
                                                             const model::FxInstance& fx) const;
     // Also destroys instances whose fx no longer exists in `session` (call it once
-    // no plan uses them), and replaced instances retired at a generation up
-    // to `liveGeneration` (the newest plan the audio side has adopted).
+    // no plan uses them), keeping their settings for undo, and replaced
+    // instances retired at a generation up to `liveGeneration` (the newest plan
+    // the audio side has adopted).
     void prune(const model::Session& session, std::uint64_t liveGeneration = UINT64_MAX);
     // Instances replaced from now on may still be used by plans before
     // `generation` (the real-time engine sets the next plan's generation).
@@ -74,9 +75,18 @@ class InstancePool {
     // The racks' module instances, which follow the same generations and
     // pruning.
     detail::RackPool& racks() { return *racks_; }
-    // The next get() for `id` creates a new instance (fx.restart); the old
-    // one lives until prune().
+    // The next get() for `id` creates a new instance from what the session has
+    // (fx.restart); the old one lives until prune().
     void restart(model::Id id);
+    // The same, but the new one takes over what the old one holds and the
+    // session doesn't know, as every instance does that replaces another.
+    void renew(model::Id id);
+    // The session has the state `hash` as a version of its own now: undoing
+    // that version must not bring it back.
+    void settingsSaved(model::Id id, const std::string& hash);
+    // How many bytes are kept of settings that only undo can ask for. The newest
+    // stay whatever their size.
+    void setKeptLimit(std::size_t bytes) { keptLimit_ = bytes; }
     // Where an fx left on inherit runs: a stock plug-in (one in the stock
     // directory) in process, any other at this default (inherit means in
     // process), in process when it is bridged and no bridge executable is set.
@@ -98,7 +108,7 @@ class InstancePool {
     void setOverrides(LoadOverrides overrides) { overrides_ = std::move(overrides); }
     const LoadOverrides& overrides() const { return overrides_; }
     // Retires the instances of one plug-in (every fx of it): the next get()
-    // makes new ones, and the old stay until prune() like a restart().
+    // makes new ones, and the old stay until prune() like a renew().
     void restartPlugin(std::string_view format, std::string_view id);
     // The plug-ins, one entry each, with an instance in this process that was
     // active at some point and has not failed: a run that ended cleanly with
@@ -221,14 +231,25 @@ class InstancePool {
     host::HostIdentity identity_;
     std::shared_ptr<host::BridgeProcess> sharedBridge_;
     std::map<model::Id, Entry> instances_;
-    struct InactiveState {
-        std::shared_ptr<const model::FxInstance> base;
+    // What a plain plug-in held when its instance went or took other settings,
+    // where the session has something else because the plug-in never said so.
+    // It belongs to the state the instance had been given: an FX that has that
+    // state again (an active take, an undo) gets this instead.
+    struct Kept {
+        model::Id fx;
+        std::string plugin, format;
+        std::string state;  // Entry::appliedState
         std::shared_ptr<const model::Blob> blob;
     };
-    std::map<model::Id, InactiveState> inactive_;
-    std::shared_ptr<const model::Blob> inactiveState(model::Id id,
-                                                     const model::FxInstance& fx) const;
-    void releaseTakeFx(model::Id id, const model::Session& session);
+    std::vector<Kept> kept_;  // the oldest first
+    std::size_t keptLimit_ = std::size_t{256} << 20;
+    std::vector<Kept>::const_iterator keptSettings(model::Id id, const model::FxInstance& fx) const;
+    // Reads an instance's own state; empty when it has none to give.
+    Result<std::shared_ptr<const model::Blob>> settings(model::Id id, const Entry& entry) const;
+    // False when the plug-in could not say what it holds.
+    bool keepSettings(model::Id id, const Entry& entry);
+    void trimKept(const model::Session& session);
+    void drop(model::Id id);
     std::vector<std::pair<std::uint64_t, std::unique_ptr<host::Instance>>> retired_;
     std::uint64_t generation_ = 0;
     std::uint64_t availabilityChanges_ = 0;

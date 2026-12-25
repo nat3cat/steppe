@@ -17,9 +17,13 @@ namespace supple::engine {
 using model::Id;
 
 namespace {
-Status restoreFx(host::Instance& instance, const model::FxInstance& fx, const model::Session& s) {
+// `held`: what the running plug-in holds, in place of the state it was given.
+Status restoreFx(host::Instance& instance, const model::FxInstance& fx, const model::Session& s,
+                 const model::Blob* held = nullptr) {
     if (fx.patch)
         SUPPLE_TRY(music_code::applyPlayerPatch(instance, fx, *fx.patch, CLAP_SUPPLE_SET_REPLACE));
+    else if (held)
+        SUPPLE_TRY(instance.loadState(held->data));
     else if (fx.state) {
         const auto blob = s.blobs.find(*fx.state);
         if (blob == s.blobs.end())
@@ -266,7 +270,10 @@ Result<FxQueries::PlainEdit> FxQueries::withPlainParams(Id id, const json::Value
     auto restored = probeFor(*info, *fx);
     if (!restored) return restored.error();
     auto& instance = *restored->use;
-    SUPPLE_TRY(restoreFx(instance, *fx, s));
+    // The state this makes replaces the running plug-in's, so it starts from what that holds: a
+    // plug-in need not have said what changed in its editor.
+    const auto held = client_.instances().currentState(id, *fx);
+    SUPPLE_TRY(restoreFx(instance, *fx, s, held ? held->get() : nullptr));
     const auto params = instance.params();
     std::map<std::uint32_t, double> pending;
     json::Value changed = json::Value::object();

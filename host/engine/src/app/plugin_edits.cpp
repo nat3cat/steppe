@@ -551,7 +551,10 @@ Status PluginEdits::capture(Id id) {
     const std::string previous = fx->state.value_or("");
     history_.txn().put<model::FxInstance>(id, std::move(next));
     pool.acknowledgeOutputState(id, hash);  // the instance holds it: no reload
-    if (!history_.commit(*step)) pool.acknowledgeOutputState(id, previous);
+    if (history_.commit(*step))
+        pool.settingsSaved(id, hash);
+    else
+        pool.acknowledgeOutputState(id, previous);
     return okStatus();
 }
 

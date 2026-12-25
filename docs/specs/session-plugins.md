@@ -44,7 +44,7 @@ without it.
   for a safety measure.
 - Every pool gets a copy of the overrides when it is made, on the main thread, so no worker reads the app's.
   Every probe follows them too. A probe is then a process, so fx of one plug-in share one.
-- Changing an override replaces the running instances. What they had not saved is lost, and held notes end.
+- Changing an override replaces the running instances. Their settings go along, and held notes end.
 
 **Trying one before adding it.** `plugin.describe` makes a temporary instance and throws it away. It follows
 the overrides, and touches no running instance and no saved state. `plugin.scan` with `wait: false` scans in a
@@ -117,6 +117,12 @@ How this becomes automation is in [automation](automation.md).
 A plug-in that marks its state as changed gets a step "Plug-in state". Before each save every running plug-in
 is asked anyway, because some never say so (samplers with files loaded in their editor). One that can't answer
 keeps the state saved before, and the save names it in `warnings` (`fx.state`).
+
+It is asked too when its instance goes or gets another state: the effect is removed, frozen or on a take that
+is no longer active, runs somewhere else, or is given a preset. The pool keeps what the project doesn't have,
+together with the state the project had for it. Whatever gives the effect that state again gets the kept one:
+undo, the active take, a new instance (`host/engine/tests/plugins/test_kept_settings.cpp`). What only undo can
+ask for is bounded at 256 MiB, and the oldest goes first. `fx.restart` is the way back to what the project has.
 
 **When it changes its parameters** (a rescan), a new plan looks them up again. One that is gone or read-only
 gets no more automation, with a warning; the envelope stays. If only values changed, a plan is needed only for

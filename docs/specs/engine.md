@@ -169,8 +169,9 @@ So an edit elsewhere in the project is not heard at all. A structural change, su
 chain, switches at the block without a crossfade.
 
 **An instance is pruned** when no session and no plan needs it any more. An effect whose plug-in was exchanged
-ends its old instance when the project changes, also while the engine is stopped. Settings that a plug-in
-hasn't reported yet are asked for before it goes. If it refuses, it stays.
+ends its old instance when the project changes, also while the engine is stopped. What a plug-in hasn't
+reported [is kept](session-plugins.md#state-it-changes-by-itself). An effect of an inactive take that can't say
+what it holds stays loaded.
 
 **A seeded soak test** (`engine-plan-soak.tests`) edits while a paced device plays in both executors. After
 each settled edit it compares a window with a fresh render, bit for bit, and it checks that plans, instances

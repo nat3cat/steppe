@@ -109,6 +109,7 @@ void InstancePool::restartPlugin(std::string_view format, std::string_view id) {
     for (auto it = instances_.begin(); it != instances_.end();) {
         if (it->second.instance && it->second.instance->info().format == format &&
             it->second.instance->info().id == id) {
+            (void)keepSettings(it->first, it->second);
             retire(std::move(it->second.instance));
             it = instances_.erase(it);
         } else
@@ -183,11 +184,15 @@ Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
     // keeping any processing instance alive until its old plan is retired.
     const bool freshForDefaults =
         !quarantined && e.instance && desired.empty() && !e.appliedState.empty();
-    if (!e.instance || e.pluginId != fx.plugin.id || e.isolation != fx.isolation || freshForState ||
-        freshForDefaults) {
+    const bool fresh = !e.instance || e.pluginId != fx.plugin.id || e.isolation != fx.isolation ||
+                       freshForState || freshForDefaults;
+    if (fresh) {
         // The plan playing now may still use the old instance: keep it alive
         // until prune() says every plan that could use it is gone.
-        if (e.instance) retire(std::move(e.instance));
+        if (e.instance) {
+            (void)keepSettings(id, e);
+            retire(std::move(e.instance));
+        }
         auto info = resolve_(fx.plugin);
         if (!info) {
             instances_.erase(id);
@@ -220,24 +225,24 @@ Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
         }
         // What the pool knew was the old instance's, except the parameter slots
         // that plans keep (modulatedParams).
-        Entry fresh;
-        fresh.instance = std::move(*made);
-        if (mainWake_) fresh.instance->setMainThreadWake(*mainWake_);
-        fresh.pluginId = fx.plugin.id;
-        fresh.isolation = fx.isolation;
-        fresh.effective = effective;
-        fresh.fallback = fallback;
-        fresh.modulated = std::move(e.modulated);
-        e = std::move(fresh);
-        if (auto state = inactiveState(id, fx)) {
-            auto restored = e.instance->loadState(state->data);
+        Entry next;
+        next.instance = std::move(*made);
+        if (mainWake_) next.instance->setMainThreadWake(*mainWake_);
+        next.pluginId = fx.plugin.id;
+        next.isolation = fx.isolation;
+        next.effective = effective;
+        next.fallback = fallback;
+        next.modulated = std::move(e.modulated);
+        e = std::move(next);
+        if (const auto kept = keptSettings(id, fx); kept != kept_.end()) {
+            auto restored = e.instance->loadState(kept->blob->data);
             if (!restored) {
                 instances_.erase(id);
                 return restored.error();
             }
             e.appliedState = desired;
+            kept_.erase(kept);
         }
-        inactive_.erase(id);
     }
     // An unchanged patch can be activated again at a new rate. The
     // plug-in would then read the WAV again, even after a file swap.
@@ -249,8 +254,12 @@ Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
     }
     if (desired != e.appliedState && !desired.empty() &&
         e.instance->processFault() == host::Instance::ProcessFault::None) {
+        if (!fresh) (void)keepSettings(id, e);
         if (fx.patch) {
             SUPPLE_TRY(applyStoredPatch(*this, id, *e.instance, fx, desired));
+        } else if (const auto kept = keptSettings(id, fx); kept != kept_.end()) {
+            SUPPLE_TRY(e.instance->loadState(kept->blob->data));
+            kept_.erase(kept);
         } else {
             auto it = session.blobs.find(*fx.state);
             if (it == session.blobs.end())
@@ -297,28 +306,26 @@ Result<host::Instance::Notifications> InstancePool::applyPatch(Id id, const mode
     return service(id);
 }
 
-std::shared_ptr<const model::Blob> InstancePool::inactiveState(Id id,
-                                                               const model::FxInstance& fx) const {
-    const auto old = inactive_.find(id);
-    if (old == inactive_.end() || fx.patch || old->second.base->plugin != fx.plugin ||
-        old->second.base->state != fx.state)
-        return {};
-    return old->second.blob;
+// --- settings the project doesn't have ------------------------------------------------------
+
+namespace {
+std::string stateKey(const model::FxInstance& fx) { return fx.state ? "blob:" + *fx.state : ""; }
+}  // namespace
+
+std::vector<InstancePool::Kept>::const_iterator InstancePool::keptSettings(
+    Id id, const model::FxInstance& fx) const {
+    if (fx.patch) return kept_.end();
+    return std::find_if(kept_.begin(), kept_.end(), [&, state = stateKey(fx)](const Kept& k) {
+        return k.fx == id && k.plugin == fx.plugin.id && k.format == fx.plugin.format &&
+               k.state == state;
+    });
 }
 
-Result<std::shared_ptr<const model::Blob>> InstancePool::currentState(
-    Id id, const model::FxInstance& fx) const {
-    if (auto state = inactiveState(id, fx)) return state;
+Result<std::shared_ptr<const model::Blob>> InstancePool::settings(Id id, const Entry& entry) const {
     const std::shared_ptr<const model::Blob> none;
-    const auto it = instances_.find(id);
-    if (fx.patch || it == instances_.end()) return none;
-    const auto& entry = it->second;
     auto* player = entry.instance.get();
-    // A still-running old plan must never win over a deliberate change to
-    // the stored sound while the next plan prepares.
     if (!player || player->failed() || entry.failure || player->info().semantic ||
-        entry.pluginId != fx.plugin.id || player->info().format != fx.plugin.format ||
-        entry.appliedState != (fx.state ? "blob:" + *fx.state : ""))
+        entry.appliedState.starts_with("patch:"))
         return none;
     auto saved = player->saveState();
     if (!saved) {
@@ -333,26 +340,55 @@ Result<std::shared_ptr<const model::Blob>> InstancePool::currentState(
     return std::make_shared<const model::Blob>(model::Blob{std::move(*saved)});
 }
 
-void InstancePool::releaseTakeFx(Id id, const Session& session) {
-    const auto it = instances_.find(id);
-    if (it == instances_.end()) return;
-    const auto& fx = session.fx.entry(id)->value;
-    // A plug-in need not signal a file or editor change before the switch.
-    // A failed save leaves this instance as the only owner of the settings.
-    // Keep it until a later attempt succeeds. Project save reports the error.
-    auto saved = currentState(id, *fx);
-    if (!saved) return;
-    if (*saved && (!fx->state || *fx->state != "sha256:" + sha256Hex((*saved)->data)))
-        inactive_[id] = {fx, std::move(*saved)};
-    instances_.erase(it);
+Result<std::shared_ptr<const model::Blob>> InstancePool::currentState(
+    Id id, const model::FxInstance& fx) const {
+    // A still-running old plan must never win over a deliberate change to
+    // the stored sound while the next plan prepares.
+    if (const auto it = instances_.find(id);
+        it != instances_.end() && !fx.patch && it->second.instance &&
+        it->second.pluginId == fx.plugin.id &&
+        it->second.instance->info().format == fx.plugin.format &&
+        it->second.appliedState == stateKey(fx))
+        return settings(id, it->second);
+    if (const auto kept = keptSettings(id, fx); kept != kept_.end()) return kept->blob;
+    return std::shared_ptr<const model::Blob>();
+}
+
+bool InstancePool::keepSettings(Id id, const Entry& entry) {
+    // A plug-in need not signal a file or editor change.
+    auto held = settings(id, entry);
+    if (!held) return false;
+    if (!*held || entry.appliedState == "blob:sha256:" + sha256Hex((*held)->data)) return true;
+    Kept kept{id, entry.pluginId, entry.instance->info().format, entry.appliedState,
+              std::move(*held)};
+    std::erase_if(kept_, [&](const Kept& k) {
+        return k.fx == id && k.plugin == kept.plugin && k.format == kept.format &&
+               k.state == kept.state;
+    });
+    kept_.push_back(std::move(kept));
+    return true;
+}
+
+void InstancePool::trimKept(const Session& session) {
+    // What the session itself asks for has no other copy. The rest is for undo.
+    constexpr std::size_t kMost = 1024;
+    std::size_t bytes = 0, count = 0;
+    for (auto it = kept_.end(); it != kept_.begin();) {
+        --it;
+        const auto* fx = session.fx.find(it->fx);
+        if (fx && keptSettings(it->fx, *fx) == it) continue;
+        bytes += it->blob->data.size();
+        if (++count > 1 && (bytes > keptLimit_ || count > kMost)) it = kept_.erase(it);
+    }
+}
+
+void InstancePool::settingsSaved(Id id, const std::string& hash) {
+    std::erase_if(kept_, [&](const Kept& k) {
+        return k.fx == id && hash == "sha256:" + sha256Hex(k.blob->data);
+    });
 }
 
 void InstancePool::pruneInactiveTakes(const Session& session) {
-    std::erase_if(inactive_, [&](const auto& p) {
-        const auto* fx = session.fx.find(p.first);
-        return !fx || !inactiveState(p.first, *fx);
-    });
-    if (instances_.empty()) return;
     // A take copy owns distinct FX. The old settings stay in the model for
     // undo or a later switch. Muting an item keeps its selected take open.
     const auto discard = [&](const auto& owners) {
@@ -362,19 +398,33 @@ void InstancePool::pruneInactiveTakes(const Session& session) {
             for (Id take : owner.takes)
                 if (take != owner.activeTake)
                     if (const auto* t = session.takes.find(take))
-                        for (Id fx : t->chain) releaseTakeFx(fx, session);
+                        for (Id fx : t->chain)
+                            // One that can't say what it holds is the only owner of it and
+                            // stays until it can. Project save reports the error.
+                            if (const auto it = instances_.find(fx);
+                                it != instances_.end() && keepSettings(fx, it->second))
+                                instances_.erase(it);
         }
     };
-    discard(session.items);
-    discard(session.clips);
+    if (!instances_.empty()) {
+        discard(session.items);
+        discard(session.clips);
+    }
+    trimKept(session);
 }
 
 void InstancePool::prune(const Session& session, std::uint64_t liveGeneration) {
-    pruneInactiveTakes(session);
     const model::FrozenObjects frozen(session);
-    for (auto it = instances_.begin(); it != instances_.end();)
-        it = session.fx.contains(it->first) && !frozen.owner(it->first) ? std::next(it)
-                                                                        : instances_.erase(it);
+    for (auto it = instances_.begin(); it != instances_.end();) {
+        if (session.fx.contains(it->first) && !frozen.owner(it->first)) {
+            ++it;
+            continue;
+        }
+        // Undo may bring the FX back.
+        (void)keepSettings(it->first, it->second);
+        it = instances_.erase(it);
+    }
+    pruneInactiveTakes(session);
     std::erase_if(retired_, [&](const auto& r) { return r.first <= liveGeneration; });
     racks_->prune(session, liveGeneration);
 }
@@ -387,7 +437,17 @@ void InstancePool::retire(std::unique_ptr<host::Instance> instance) {
 }
 
 void InstancePool::restart(Id id) {
-    inactive_.erase(id);
+    std::erase_if(kept_, [&](const Kept& k) { return k.fx == id; });
+    drop(id);
+}
+
+void InstancePool::renew(Id id) {
+    if (const auto it = instances_.find(id); it != instances_.end())
+        (void)keepSettings(id, it->second);
+    drop(id);
+}
+
+void InstancePool::drop(Id id) {
     if (auto it = instances_.find(id); it != instances_.end()) {
         if (it->second.instance) retire(std::move(it->second.instance));
         instances_.erase(it);
@@ -550,6 +610,9 @@ void InstancePool::acknowledgeOutputState(Id id, const std::string& hash) {
     if (auto it = instances_.find(id); it != instances_.end() && it->second.instance) {
         it->second.appliedState = "blob:" + hash;
         it->second.appliedFx.reset();
+        // It holds this state itself, not what an earlier instance made of it.
+        std::erase_if(
+            kept_, [&](const Kept& k) { return k.fx == id && k.state == it->second.appliedState; });
     }
 }
 
