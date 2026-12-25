@@ -172,10 +172,6 @@ namespace {
 void locateTakes(Node& n, std::int64_t pos, bool wrap, bool keepPlaying = false) SUPPLE_RT {
     for (TakeChain& tc : n.takeChains) locateTake(n, tc, pos, wrap, keepPlaying);
 }
-// A rack's plug-in stages at a locate, as a chain's: what they hold outside
-// the plug-in starts afresh unless a swap just carried it (their notes are
-// their modules', which locateRack and the module restart look after). A
-// loop wrap (wrapTo) keeps it.
 // A run starts (ADR-0096): the node's next block sends every modulated
 // slot at its first frame. Not on a handoff or an adoption, which continue
 // in place as the grid does.
@@ -192,11 +188,29 @@ void restartModulation(Node& n) SUPPLE_RT {
     for (TakeChain& tc : n.takeChains) restart(tc.chain);
 }
 
-void locateRackStages(Node& n) SUPPLE_RT {
+// The envelopes of a chain's or a rack's plug-ins at a locate: each sends its value at once.
+// `endHolds`: a start or a seek ends this executor's own write holds (ADR-0061); a stopped
+// renderer never ran the stage to see the stop. The main thread's hold (`held`) stands until it
+// lets go.
+void resendLanes(std::vector<Stage>& stages, bool endHolds) SUPPLE_RT {
+    for (Stage& st : stages)
+        for (ParamLane& ln : st.lanes) {
+            ln.curve.cursor = 0;
+            ln.lastSent = std::numeric_limits<double>::quiet_NaN();
+            if (endHolds) ln.gesture = ln.latched = false;
+        }
+}
+
+// A rack's plug-in stages at a locate, as a chain's: what they hold outside
+// the plug-in starts afresh unless a swap just carried it (their notes are
+// their modules', which locateRack and the module restart look after). A
+// loop wrap (wrapTo) keeps it.
+void locateRackStages(Node& n, bool restart) SUPPLE_RT {
     for (Stage& st : n.rackStages) {
         if (!st.preserveDryOnLocate) clearStageDelays(st);
         st.preserveDryOnLocate = false;
     }
+    resendLanes(n.rackStages, restart);
 }
 }  // namespace
 
@@ -239,7 +253,7 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, bool restartConsole) SUPPLE_
     if (restartConsole && !n.releaseHeld) n.held.fill(0);
     n.eachCurve(restart);
     n.vcas.reset();
-    locateRackStages(n);
+    locateRackStages(n, restartConsole);
     if (restartConsole) restartModulation(n);
     for (Stage& st : n.chain) {
         if (restartConsole && !n.releaseHeld) {
@@ -248,15 +262,8 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, bool restartConsole) SUPPLE_
         }
         if (!st.preserveDryOnLocate) clearStageDelays(st);
         st.preserveDryOnLocate = false;
-        for (ParamLane& ln : st.lanes) {
-            ln.curve.cursor = 0;
-            ln.lastSent = std::numeric_limits<double>::quiet_NaN();  // resend at once
-            // A start or a seek ends this executor's own write holds
-            // (ADR-0061): a stopped renderer never ran the stage to see the
-            // stop. The main thread's hold (`held`) stands until it lets go.
-            if (restartConsole) ln.gesture = ln.latched = false;
-        }
     }
+    resendLanes(n.chain, restartConsole);
     // Modulation delays, as an edge's: fresh unless a swap just carried them,
     // and the mixer targets' interpolation with them (a mixer target kept
     // across a seek played from the value before it up to the first grid
@@ -315,11 +322,8 @@ void wrapTo(Plan& p, std::int64_t pos, NodeClass cls) SUPPLE_RT {
         if (!p.rateEnabled) n.releaseHeld = true;
         n.eachCurve(restart);
         n.vcas.reset();
-        for (Stage& st : n.chain)
-            for (ParamLane& ln : st.lanes) {
-                ln.curve.cursor = 0;
-                ln.lastSent = std::numeric_limits<double>::quiet_NaN();  // the loop start's value
-            }
+        resendLanes(n.chain, false);
+        resendLanes(n.rackStages, false);
         // Modulation sends at the wrap's first frame too: the sums carried
         // over it (the rack keeps its modules, the routes their delays).
         restartModulation(n);

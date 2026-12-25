@@ -242,3 +242,57 @@ TEST_CASE("a plug-in's own edit of a parameter a cable moves is stored without t
     REQUIRE(app.transport().stop());
     app.stopEngine();
 }
+
+// A run starts with every value: the plug-in may stand where the envelope left it far away.
+TEST_CASE("a plug-in in a rack hears its envelope from a seek or a loop start off the grid" *
+          doctest::description("rt")) {
+    constexpr std::int64_t kFrom = 3217, kLoop = 24000, kFrames = 4096, kPlayed = 30 * 1024;
+    constexpr std::uint32_t kBlock = 128;
+    const auto seconds = [](std::int64_t frames) { return double(frames) / 48000; };
+    for (const bool cable : {false, true}) {
+        Rig rig(kFixed);
+        rig.run(
+            "env.add",
+            R"({"fx":"fx_1","param":"0","points":[{"beat":0,"value":0.9},{"beat":1,"value":0.2}]})");
+        if (cable) rig.patch(0.1);
+        for (const bool loop : {false, true}) {
+            // Played to the envelope's end, then from kFrom: by a seek, or as a loop goes back,
+            // which leaves the LFO where it is.
+            const std::int64_t at = loop ? kFrom + kLoop : kPlayed;
+            OfflineSettings settings;
+            settings.threads = 1;
+            settings.startSeconds = loop ? 0 : seconds(kFrom);
+            settings.endSeconds = seconds(kFrames + (loop ? at : kFrom));
+            if (loop) settings.loop = {seconds(kFrom), seconds(kFrom + kLoop)};
+            const auto offline =
+                requireValue(rig.app->renderSession(rig.app->head(), settings)).audio.channels[0];
+            const std::vector<float> expected(offline.end() - kFrames, offline.end());
+            for (const bool anticipative : {false, true}) {
+                CAPTURE(cable);
+                CAPTURE(loop);
+                CAPTURE(anticipative);
+                DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 65536});
+                REQUIRE(rig.app->startEngine(
+                    backend, {.sampleRate = 48000, .blockSize = kBlock},
+                    {.anticipative = anticipative, .workers = 0, .smoothTransport = false}));
+                auto& engine = *rig.app->engine();
+                const auto play = [&](std::int64_t frames) {
+                    for (std::int64_t done = 0; done < frames; done += kBlock) {
+                        if (anticipative) REQUIRE(engine.awaitRendered(kBlock));
+                        backend.run(1);
+                    }
+                };
+                if (loop) engine.setLoop(seconds(kFrom), seconds(kFrom + kLoop), true);
+                engine.play();
+                play(kPlayed);
+                if (!loop) engine.seek(seconds(kFrom));
+                play(kFrames + 2 * kBlock);
+                engine.stop();
+                CHECK(engine.processErrors() == 0);
+                const auto heard = backend.capture().channels[0].begin() + at;
+                CHECK(worst({heard, heard + kFrames}, expected) == 0.0);
+                rig.app->stopEngine();
+            }
+        }
+    }
+}
