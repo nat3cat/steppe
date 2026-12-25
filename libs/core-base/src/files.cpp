@@ -116,30 +116,31 @@ Result<std::string> readTextFile(const fs::path& path, std::size_t maxBytes) {
 
 std::FILE* openRegular(const fs::path& path, FileOpen how, std::error_code& error) {
     const bool create = how == FileOpen::Create || how == FileOpen::Append;
-    const char* mode = how == FileOpen::Read ? "rb" : how == FileOpen::Append ? "ab" : "r+b";
+    const bool read = how == FileOpen::Read || how == FileOpen::ReadLinked;
+    const bool follow = how == FileOpen::ReadLinked;
+    const char* mode = read ? "rb" : how == FileOpen::Append ? "ab" : "r+b";
     error.clear();
 #ifdef _WIN32
     const auto refuse = [&](DWORD code) {
         error = std::error_code(static_cast<int>(code), std::system_category());
         return nullptr;
     };
-    const DWORD access = how == FileOpen::Read     ? GENERIC_READ
+    const DWORD access = read                      ? GENERIC_READ
                          : how == FileOpen::Append ? GENERIC_WRITE
                                                    : GENERIC_READ | GENERIC_WRITE;
     const HANDLE handle =
         ::CreateFileW(path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                       nullptr, create ? CREATE_NEW : OPEN_EXISTING,
-                      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+                      FILE_ATTRIBUTE_NORMAL | (follow ? 0 : FILE_FLAG_OPEN_REPARSE_POINT), nullptr);
     if (handle == INVALID_HANDLE_VALUE) return refuse(::GetLastError());
+    const DWORD refused = FILE_ATTRIBUTE_DIRECTORY | (follow ? 0 : FILE_ATTRIBUTE_REPARSE_POINT);
     BY_HANDLE_FILE_INFORMATION info{};
     if (::GetFileType(handle) != FILE_TYPE_DISK || !::GetFileInformationByHandle(handle, &info) ||
-        (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))) {
+        (info.dwFileAttributes & refused)) {
         ::CloseHandle(handle);
         return refuse(ERROR_BAD_FILE_TYPE);
     }
-    const int flags = how == FileOpen::Read     ? _O_RDONLY
-                      : how == FileOpen::Append ? _O_WRONLY | _O_APPEND
-                                                : _O_RDWR;
+    const int flags = read ? _O_RDONLY : how == FileOpen::Append ? _O_WRONLY | _O_APPEND : _O_RDWR;
     const int fd = ::_open_osfhandle(reinterpret_cast<intptr_t>(handle), _O_BINARY | flags);
     if (fd < 0) {
         error = std::error_code(errno, std::generic_category());
@@ -159,14 +160,14 @@ std::FILE* openRegular(const fs::path& path, FileOpen how, std::error_code& erro
     // Opening a device can act on it, so what is there now is checked first;
     // what replaces it meanwhile is opened without waiting, then refused.
     struct stat info{};
-    if (!create && ::lstat(path.c_str(), &info) == 0 && !S_ISREG(info.st_mode))
+    if (!create && (follow ? ::stat(path.c_str(), &info) : ::lstat(path.c_str(), &info)) == 0 &&
+        !S_ISREG(info.st_mode))
         return refuse(EINVAL);
-    const int access = how == FileOpen::Read     ? O_RDONLY
-                       : how == FileOpen::Append ? O_WRONLY | O_APPEND
-                                                 : O_RDWR;
-    const int fd = ::open(
-        path.c_str(),
-        access | (create ? O_CREAT | O_EXCL : 0) | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0644);
+    const int access = read ? O_RDONLY : how == FileOpen::Append ? O_WRONLY | O_APPEND : O_RDWR;
+    const int fd = ::open(path.c_str(),
+                          access | (create ? O_CREAT | O_EXCL : 0) | (follow ? 0 : O_NOFOLLOW) |
+                              O_NONBLOCK | O_CLOEXEC,
+                          0644);
     if (fd < 0) return refuse(errno);
     if (::fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) ||
         ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) & ~O_NONBLOCK) != 0) {
@@ -192,46 +193,105 @@ std::string uniqueFileTag() {
     return std::to_string(process) + "-" + std::to_string(counter.fetch_add(1));
 }
 
-std::optional<std::string> fileIdentity(const fs::path& path, bool withChange) {
-    std::string out = "file";
-    const auto add = [&](auto value) { out += ":" + std::to_string(value); };
+namespace {
+class IdentityText {
+  public:
+    template <class T>
+    void add(T value) {
+        text_ += ":" + std::to_string(value);
+    }
+    std::string text() const { return text_; }
+
+  private:
+    std::string text_ = "file";
+};
 #ifdef _WIN32
-    const HANDLE file = ::CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
-                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                      nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) return std::nullopt;
+std::optional<std::string> identityOf(HANDLE file, bool withChange) {
     BY_HANDLE_FILE_INFORMATION info{};
     FILE_BASIC_INFO basic{};
-    const bool read =
-        ::GetFileInformationByHandle(file, &info) &&
-        (!withChange || ::GetFileInformationByHandleEx(file, FileBasicInfo, &basic, sizeof(basic)));
-    ::CloseHandle(file);
-    if (!read) return std::nullopt;
+    if (!::GetFileInformationByHandle(file, &info) ||
+        (withChange && !::GetFileInformationByHandleEx(file, FileBasicInfo, &basic, sizeof(basic))))
+        return std::nullopt;
     const auto combine = [](DWORD high, DWORD low) { return (std::uint64_t{high} << 32) | low; };
-    add(info.dwVolumeSerialNumber);
-    add(combine(info.nFileIndexHigh, info.nFileIndexLow));
-    add(combine(info.nFileSizeHigh, info.nFileSizeLow));
-    add(combine(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime));
-    if (withChange) add(basic.ChangeTime.QuadPart);
+    IdentityText out;
+    out.add(info.dwVolumeSerialNumber);
+    out.add(combine(info.nFileIndexHigh, info.nFileIndexLow));
+    out.add(combine(info.nFileSizeHigh, info.nFileSizeLow));
+    out.add(combine(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime));
+    if (withChange) out.add(basic.ChangeTime.QuadPart);
+    return out.text();
+}
 #else
-    struct stat info{};
-    if (::stat(path.c_str(), &info) != 0) return std::nullopt;
+std::string identityOf(const struct stat& info, bool withChange) {
 #if defined(__APPLE__)
     const auto modified = info.st_mtimespec, changed = info.st_ctimespec;
 #else
     const auto modified = info.st_mtim, changed = info.st_ctim;
 #endif
-    add(info.st_dev);
-    add(info.st_ino);
-    add(info.st_size);
-    add(modified.tv_sec);
-    add(modified.tv_nsec);
+    IdentityText out;
+    out.add(info.st_dev);
+    out.add(info.st_ino);
+    out.add(info.st_size);
+    out.add(modified.tv_sec);
+    out.add(modified.tv_nsec);
     if (withChange) {
-        add(changed.tv_sec);
-        add(changed.tv_nsec);
+        out.add(changed.tv_sec);
+        out.add(changed.tv_nsec);
     }
+    return out.text();
+}
 #endif
+}  // namespace
+
+std::optional<std::string> fileIdentity(const fs::path& path, bool withChange) {
+#ifdef _WIN32
+    const HANDLE file = ::CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                      nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return std::nullopt;
+    auto out = identityOf(file, withChange);
+    ::CloseHandle(file);
     return out;
+#else
+    struct stat info{};
+    if (::stat(path.c_str(), &info) != 0) return std::nullopt;
+    return identityOf(info, withChange);
+#endif
+}
+
+std::optional<std::string> fileIdentity(std::FILE* stream, bool withChange) {
+#ifdef _WIN32
+    const auto file = reinterpret_cast<HANDLE>(::_get_osfhandle(::_fileno(stream)));
+    if (file == INVALID_HANDLE_VALUE) return std::nullopt;
+    return identityOf(file, withChange);
+#else
+    struct stat info{};
+    if (::fstat(::fileno(stream), &info) != 0) return std::nullopt;
+    return identityOf(info, withChange);
+#endif
+}
+
+bool seekStream(std::FILE* stream, std::int64_t offset, int origin) {
+#if defined(_WIN32)
+    return ::_fseeki64(stream, offset, origin) == 0;
+#else
+    return ::fseeko(stream, static_cast<off_t>(offset), origin) == 0;
+#endif
+}
+std::int64_t streamPosition(std::FILE* stream) {
+#if defined(_WIN32)
+    return ::_ftelli64(stream);
+#else
+    return ::ftello(stream);
+#endif
+}
+std::int64_t streamSize(std::FILE* stream) {
+#if defined(_WIN32)
+    return ::_filelengthi64(::_fileno(stream));
+#else
+    struct stat info{};
+    return ::fstat(::fileno(stream), &info) == 0 ? info.st_size : -1;
+#endif
 }
 
 #ifdef _WIN32

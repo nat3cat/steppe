@@ -32,10 +32,19 @@ Result<std::vector<std::uint8_t>> readRegularFile(const std::filesystem::path& p
                                                   std::size_t maxBytes);
 
 // Create and Append make a new file and refuse a taken name.
-enum class FileOpen : std::uint8_t { Read, Update, Create, Append };
-// Opens a regular file as a binary stream, never through a link and never
-// waiting on a pipe or device. Null on failure, with the reason in `error`.
+enum class FileOpen : std::uint8_t { Read, ReadLinked, Update, Create, Append };
+// Opens a regular file as a binary stream, never through a link (but for
+// ReadLinked, which follows one) and never waiting on a pipe or device. Others
+// may rename, replace and delete it while it is open, on every platform. Null on
+// failure, with the reason in `error`.
 std::FILE* openRegular(const std::filesystem::path& path, FileOpen how, std::error_code& error);
+
+// Positions in an open stream past 2 GiB, which `long` does not hold on
+// Windows. `origin` is fseek's; -1 is an unknown position or size. The size is
+// what reached the file, without the stream's own buffer.
+bool seekStream(std::FILE* stream, std::int64_t offset, int origin);
+std::int64_t streamPosition(std::FILE* stream);
+std::int64_t streamSize(std::FILE* stream);
 
 // "<process id>-<n>", new on every call: names a temporary or staged file
 // that no other call and no other running process names.
@@ -46,6 +55,8 @@ std::string uniqueFileTag();
 // change that kept size and modification time. None when it cannot be read.
 // Not for storage: another start may name the same file differently.
 std::optional<std::string> fileIdentity(const std::filesystem::path& path, bool withChange = false);
+// The same of a file that is open, whatever its path names by now.
+std::optional<std::string> fileIdentity(std::FILE* stream, bool withChange = false);
 
 // Non-RT durable checkpoints. The stream helper flushes buffered bytes first.
 bool syncFileStream(std::FILE* stream);

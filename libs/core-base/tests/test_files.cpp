@@ -526,12 +526,20 @@ TEST_CASE("openRegular creates, appends and refuses links, folders and taken nam
 
     CHECK_FALSE(openRegular(dir, FileOpen::Read, error));
     CHECK(error);
+    CHECK_FALSE(openRegular(dir, FileOpen::ReadLinked, error));
+    CHECK(error);
     CHECK_FALSE(openRegular(dir / "missing", FileOpen::Read, error));
     CHECK(error == std::errc::no_such_file_or_directory);
     fs::create_symlink(file, link, error);
     if (!error) {
         CHECK_FALSE(openRegular(link, FileOpen::Read, error));
         CHECK(error);
+        std::FILE* linked = openRegular(link, FileOpen::ReadLinked, error);
+        REQUIRE(linked);
+        char text[4]{};
+        CHECK(std::fread(text, 1, 4, linked) == 4);
+        CHECK(std::string(text, 4) == "Xbcd");
+        CHECK(std::fclose(linked) == 0);
         CHECK(readRegularFile(link, 100)->size() == 4);
     }
     const auto folder = readRegularFile(dir, 100);
@@ -555,6 +563,21 @@ TEST_CASE("a file's identity follows links and changes with its contents") {
     CHECK(fileIdentity(a, true) == first);
     CHECK(fileIdentity(b, true) != first);
     CHECK_FALSE(fileIdentity(dir / "missing"));
+    // An open file is known by what it is, whatever has its name.
+    std::error_code error;
+    std::FILE* open = openRegular(a, FileOpen::Read, error);
+    REQUIRE(open);
+    CHECK(fileIdentity(open) == fileIdentity(a));
+    CHECK(fileIdentity(open, true) == first);
+    CHECK(streamSize(open) == 4);
+    CHECK(seekStream(open, 1, SEEK_SET));
+    CHECK(streamPosition(open) == 1);
+    const auto was = fileIdentity(a);
+    fs::rename(a, dir / "c");
+    std::ofstream(a) << "same";
+    CHECK(fileIdentity(open) == was);
+    CHECK(fileIdentity(open) != fileIdentity(a));
+    CHECK(std::fclose(open) == 0);
     std::ofstream(a) << "longer";
     CHECK(fileIdentity(a) != fileIdentity(b));
     CHECK(fileIdentity(a, true) != first);

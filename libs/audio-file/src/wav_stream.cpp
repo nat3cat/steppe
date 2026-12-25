@@ -2,12 +2,6 @@
 // Copyright (c) 2026 Supple Audio
 #include "supple/audio/wav_stream.h"
 
-#if defined(_WIN32)
-#include <io.h>
-#else
-#include <sys/stat.h>
-#endif
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -20,30 +14,6 @@
 namespace supple::audio {
 
 namespace {
-// Positions past 2 GiB, which `long` does not hold on Windows.
-bool seekTo(std::FILE* file, std::int64_t offset, int origin) {
-#if defined(_WIN32)
-    return ::_fseeki64(file, offset, origin) == 0;
-#else
-    return ::fseeko(file, static_cast<off_t>(offset), origin) == 0;
-#endif
-}
-std::int64_t positionOf(std::FILE* file) {
-#if defined(_WIN32)
-    return ::_ftelli64(file);
-#else
-    return ::ftello(file);
-#endif
-}
-// What reached the file, without the stream's buffer; -1 when unknown.
-std::int64_t sizeOf(std::FILE* file) {
-#if defined(_WIN32)
-    return ::_filelengthi64(::_fileno(file));
-#else
-    struct stat info{};
-    return ::fstat(::fileno(file), &info) == 0 ? info.st_size : -1;
-#endif
-}
 using detail::get16, detail::get32, detail::get64, detail::put16, detail::put32, detail::put64;
 
 constexpr std::int64_t kHeaderBytes = 80;
@@ -62,7 +32,7 @@ bool promotionTag(const std::uint8_t* tag, const char* before, const char* after
 }
 
 bool writeAt(std::FILE* file, std::int64_t offset, const void* bytes, std::size_t size) {
-    return seekTo(file, offset, SEEK_SET) && std::fwrite(bytes, 1, size, file) == size;
+    return seekStream(file, offset, SEEK_SET) && std::fwrite(bytes, 1, size, file) == size;
 }
 bool writeSizes(std::FILE* file, std::int64_t header, std::uint64_t data, std::uint64_t frames,
                 bool rf64) {
@@ -148,9 +118,9 @@ Status WavStreamWriter::updateHeader() {
     std::clearerr(file_);
     const auto data = frames_ * channels_ * 4;
     rf64_ = rf64_ || data + kHeaderBytes - 8 > riffLimit_;
-    const auto end = positionOf(file_);
+    const auto end = streamPosition(file_);
     if (end < 0 || !writeSizes(file_, kHeaderBytes, data, frames_, rf64_) ||
-        !seekTo(file_, end, SEEK_SET)) {
+        !seekStream(file_, end, SEEK_SET)) {
         failed_ = true;
         return Error("file.write", "cannot update recording header");
     }
@@ -160,7 +130,7 @@ Status WavStreamWriter::updateHeader() {
 
 void WavStreamWriter::reconcileWritten() {
     failed_ = true;
-    const auto bytes = sizeOf(file_);
+    const auto bytes = streamSize(file_);
     if (bytes >= kHeaderBytes)
         frames_ = static_cast<std::uint64_t>(bytes - kHeaderBytes) / (channels_ * 4);
     else if (bytes >= 0)
@@ -219,7 +189,7 @@ Result<StreamHeader> inspectStream(const std::filesystem::path& path) {
     std::array<std::uint8_t, kHeaderBytes> h{};
     const auto read = std::fread(h.data(), 1, h.size(), file);
     std::int64_t end = -1;
-    if (seekTo(file, 0, SEEK_END)) end = positionOf(file);
+    if (seekStream(file, 0, SEEK_END)) end = streamPosition(file);
     std::fclose(file);
     if (read < kLegacyHeaderBytes || end < kLegacyHeaderBytes ||
         std::memcmp(h.data() + 8, "WAVE", 4) != 0)
