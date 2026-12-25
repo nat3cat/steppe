@@ -123,7 +123,16 @@ that send to it and before the channels it feeds.
 **It is live** when it hears a device or a live track, and when it modulates something live. Then everything it feeds is live
 too. Otherwise it is rendered ahead.
 
-**Latency** comes only from plug-ins; scripts have none. For each Out it is the longest way through the patch, without the
+**Notes modules** play the MIDI of their source track (items, clips, sends into it, the device it monitors), the sends that
+go to them, and the device they name. They never hear their own rack's Note Outs through the track, so an arpeggiator can
+sit on the track it plays. A changed input ends only the notes that came through it.
+
+**Freezing the home channel locks its racks,** since their sound is in the print. Rack sends aren't in it, and the rack
+keeps running for them. Positions, labels, colours and the sends themselves can still be edited.
+
+### Latency
+
+It comes only from plug-ins; scripts have none. For each Out it is the longest way through the patch, without the
 cables that carry the previous frame. The rack counts with the longest of the Outs anyone hears, and shorter ones
 wait at their edge. `rack.get` gives the numbers, and doesn't start plug-ins to find them unless asked for
 `detail: "full"`.
@@ -139,13 +148,6 @@ the transport and its place in the song. It hears the moment its signal is from.
 - **It is a setting of the rack** (`rack.set` with `align`, **Align plugin latency** in the window), on in a new one. Without
   it every cable plays as it comes. That is how a project or a preset from before the setting opens: a delay module may
   be doing the work there.
-
-**Notes modules** play the MIDI of their source track (items, clips, sends into it, the device it monitors), the sends that
-go to them, and the device they name. They never hear their own rack's Note Outs through the track, so an arpeggiator can
-sit on the track it plays. A changed input ends only the notes that came through it.
-
-**Freezing the home channel locks its racks,** since their sound is in the print. Rack sends aren't in it, and the rack
-keeps running for them. Positions, labels, colours and the sends themselves can still be edited.
 
 ### Host modules
 
@@ -190,7 +192,7 @@ over the library's when the project is opened. A copy that can't be read or comp
 file is enough. Loading checks everything before it changes anything: each source must compile and have the id it is
 filed under. A missing type or plug-in refuses the preset; a missing knob or port is left out with a warning. What
 belongs to a project (source tracks, learned controllers, envelopes, sends) isn't in it. One with plug-ins brings its
-[alignment](#in-the-mixer) to a rack that holds nothing yet; any other rack keeps its own.
+[alignment](#latency) to a rack that holds nothing yet; any other rack keeps its own.
 
 With `io: join`, the default, the preset's Outs and Ins become the rack's own, in order. The patch is then heard in a new rack
 at once.
