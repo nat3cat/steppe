@@ -114,6 +114,34 @@ TEST_CASE("rack window: empty, then a rack's tab with its Out module on the patc
     f.golden("rack-empty.png");
 }
 
+TEST_CASE("rack window: the rack's and its tab's menu align its plug-ins' latency") {
+    Fixture f;
+    if (!f.ok) return;
+    REQUIRE(f.actions->run("ui.rack"));
+    REQUIRE(f.racks->addRack());
+    f.frame();
+    const auto aligned = [&] { return f.app->head().racks.begin()->value->align; };
+    const auto checked = [&](const char* menu) {
+        for (const auto& item : ui::menuItems(*f.r().find(menu)))
+            if (item.label == "Align plugin latency") return item.checked;
+        FAIL("no such row");
+        return false;
+    };
+    CHECK(aligned());  // a new rack is
+    REQUIRE(f.spaceMenu());
+    CHECK(checked("rack.space.menu"));
+    REQUIRE(f.pick("rack.space.menu", "Align plugin latency"));
+    CHECK_FALSE(aligned());
+    const ui::Rect tabs = f.r().find("rack.tabs")->bounds();
+    f.rightClick({tabs.x + 30, tabs.y + tabs.h / 2});
+    REQUIRE(f.r().find("rack.tab.menu"));
+    CHECK_FALSE(checked("rack.tab.menu"));
+    REQUIRE(f.pick("rack.tab.menu", "Align plugin latency"));
+    CHECK(aligned());
+    f.exec("history.undo");
+    CHECK_FALSE(aligned());
+}
+
 TEST_CASE("rack window: a rack is added also when the window cannot be made") {
     Fixture f;
     if (!f.ok) return;

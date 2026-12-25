@@ -288,6 +288,18 @@ void RackWindow::presetsMenu(model::Id module, ui::Point at) {
     root().openMenu("rack.presets.menu", std::move(items), {at.x, at.y, 1, 1});
 }
 
+ui::MenuItem RackWindow::alignItem(model::Id rack) {
+    const model::Rack* r = app_.head().racks.find(rack);
+    const bool on = r && r->align;
+    return {.label = "Align plugin latency",
+            .run =
+                [this, rack, on] {
+                    (void)exec("rack.set",
+                               json::Value::object({{"rack", rack.str()}, {"align", !on}}));
+                },
+            .checked = on};
+}
+
 void RackWindow::spaceMenu(ui::Point at, ui::Point sp) {
     std::vector<ui::MenuItem> items;
     if (!rack_) {
@@ -324,6 +336,8 @@ void RackWindow::spaceMenu(ui::Point at, ui::Point sp) {
                      .shortcut = "Shift+Home",
                      .run = [this] { space_->frame(space_->selection()); },
                      .enabled = selected > 0});
+    items.push_back(ui::MenuItem::divider());
+    items.push_back(alignItem(*rack_));
     root().openMenu("rack.space.menu", std::move(items), {at.x, at.y, 1, 1});
 }
 
@@ -378,6 +392,7 @@ void RackWindow::tabMenu(model::Id rack, ui::Point at) {
     if (!r) return;
     std::vector<ui::MenuItem> items;
     items.push_back({.label = "Rename…", .run = [this, rack] { renameRack(rack); }});
+    items.push_back(alignItem(rack));
     items.push_back(ui::MenuItem::divider());
     for (const auto& e : s.tracks) {
         if (e.value->type != model::StripType::Channel) continue;

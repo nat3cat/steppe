@@ -589,6 +589,9 @@ right.
   modulation of its own, as in every VST3, gets an envelope, and the cable moves it around the envelope's value.
 - **Macro** knobs also appear at the top of the channel's **FX** window, named after what they turn.
 
+When a plug-in in the rack has latency, the other ways through the patch wait for it, so a dry signal beside it stays in
+time. In a rack from an older project this is off: right-click its tab and choose **Align plugin latency**.
+
 A rack starts afresh at each play and seek, so it sounds the same every time. A loop doesn't restart it.
 
 **Keep what it plays.** Right-click a module with pitch and gate outputs and choose **Capture notes to track…** to get
