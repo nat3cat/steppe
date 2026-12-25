@@ -8,12 +8,13 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <limits>
 #include <system_error>
 
 #include "bytes.h"
+#include "decoder.h"
 #include "metadata.h"
 #include "quantize.h"
 
@@ -140,215 +141,166 @@ Result<AudioData> readAudio(std::span<const std::uint8_t> bytes) {
     return Error("audio.format", "unrecognised audio format", {}, "supported: WAV, FLAC, MP3");
 }
 
-Result<AudioData> readAudio(const fs::path& path) {
-    auto bytes = readFile(path, std::numeric_limits<std::size_t>::max());
-    if (!bytes) {
-        Error e = std::move(bytes).error();
-        e.code = e.code == "file.open" ? "audio.open" : "audio.read";
+namespace {
+// A run of interleaved frames, appended to planar channels (the first of them
+// that `out` has).
+void appendPlanar(std::vector<std::vector<float>>& out, const float* interleaved, std::size_t from,
+                  std::size_t to, std::size_t channels) {
+    for (std::size_t c = 0; c < out.size(); ++c)
+        for (std::size_t i = from; i < to; ++i) out[c].push_back(interleaved[i * channels + c]);
+}
+auto namedBy(const fs::path& path) {
+    return [name = pathToUtf8(path.filename())](Error e) {
+        if (e.code != "audio.open") e.message = name + ": " + e.message;
         return e;
+    };
+}
+// Frames decoded at a time.
+constexpr std::uint64_t kChunk = 16384;
+}  // namespace
+
+Result<DecodedAudio> decodeAudio(const fs::path& path, const DecodeSink& sink) {
+    g_decodes.fetch_add(1, std::memory_order_relaxed);
+    const auto named = namedBy(path);
+    auto opened = detail::Decoder::open(path);
+    if (!opened) return named(std::move(opened).error());
+    detail::Decoder& decoder = **opened;
+    DecodedAudio out;
+    out.sampleRate = decoder.rate;
+    out.channels = static_cast<int>(decoder.channels);
+    if (sink.begin)
+        SUPPLE_TRY(
+            sink.begin(out.sampleRate, out.channels, static_cast<std::int64_t>(decoder.declared)));
+    const std::uint64_t step = decoder.step() ? decoder.step() : kChunk;
+    std::vector<float> run(step * decoder.channels);
+    for (;;) {
+        if (sink.stop && sink.stop())
+            return named(Error("audio.cancelled", "the read was cancelled"));
+        const std::uint64_t got = decoder.read(step, run.data());
+        if (got == 0) break;
+        SUPPLE_TRY(sink.frames(std::span<const float>(run).first(got * decoder.channels)));
+        out.frames += static_cast<std::int64_t>(got);
     }
-    auto r = readAudio(*bytes);
-    if (!r) {
-        Error e = std::move(r).error();
-        e.message = pathToUtf8(path.filename()) + ": " + e.message;
-        return e;
-    }
-    return r;
+    if (std::ferror(decoder.file()))
+        return named(
+            Error("audio.read", "cannot read the file", {}, "check that the file is readable"));
+    out.truncated =
+        decoder.truncated || (decoder.container == Container::Wav &&
+                              static_cast<std::uint64_t>(out.frames) < decoder.declared);
+    return out;
 }
 
-namespace {
-// A file as dr_wav, dr_flac and dr_mp3 read it through their callbacks.
-struct Stream {
-    std::ifstream in;
-    static std::size_t read(void* self, void* out, std::size_t bytes) {
-        auto& s = static_cast<Stream*>(self)->in;
-        s.read(static_cast<char*>(out), static_cast<std::streamsize>(bytes));
-        return static_cast<std::size_t>(s.gcount());
-    }
-    static bool seek(void* self, int offset, int origin) {  // 0 set, 1 current, 2 end
-        auto& s = static_cast<Stream*>(self)->in;
-        s.clear();
-        s.seekg(offset, origin == 0 ? std::ios::beg : origin == 1 ? std::ios::cur : std::ios::end);
-        return !s.fail();
-    }
-    static bool tell(void* self, std::int64_t* at) {
-        auto& s = static_cast<Stream*>(self)->in;
-        s.clear();
-        const auto position = s.tellg();
-        if (position < 0) return false;
-        *at = static_cast<std::int64_t>(position);
-        return true;
-    }
-};
-template <class Origin>
-int originOf(Origin origin, Origin set, Origin current) {
-    return origin == set ? 0 : origin == current ? 1 : 2;
+Result<AudioData> readAudio(const fs::path& path) {
+    AudioData out;
+    auto decoded = decodeAudio(
+        path, {.begin =
+                   [&](double rate, int channels, std::int64_t frames) {
+                       out.sampleRate = rate;
+                       out.channels.resize(static_cast<std::size_t>(channels));
+                       for (auto& channel : out.channels)
+                           channel.reserve(static_cast<std::size_t>(frames));
+                       return okStatus();
+                   },
+               .frames =
+                   [&](std::span<const float> run) {
+                       appendPlanar(out.channels, run.data(), 0, run.size() / out.channels.size(),
+                                    out.channels.size());
+                       return okStatus();
+                   }});
+    if (!decoded) return std::move(decoded).error();
+    out.truncated = decoded->truncated;
+    return out;
 }
-}  // namespace
 
 Result<AudioData> readAudioHead(const fs::path& path, const HeadOptions& options, bool* cut) {
     if (options.firstFrame < 0)
         return Error("audio.range", "the first frame to read must not be negative", {},
                      "pass 0 for the start of the file");
     g_decodes.fetch_add(1, std::memory_order_relaxed);
-    Stream stream;
-    stream.in.open(path, std::ios::binary);
-    if (!stream.in)
-        return Error("audio.open", "cannot open " + pathToUtf8(path), {}, "check the path");
-    std::array<std::uint8_t, 16> head{};
-    Stream::read(&stream, head.data(), head.size());
-    if (!Stream::seek(&stream, 0, 0)) return Error("audio.read", "cannot read the file");
-    const Container container = detect(head);
-    const auto name = pathToUtf8(path.filename());
-    auto named = [&](Error e) {
-        e.message = name + ": " + e.message;
-        return e;
-    };
-    // One decoder behind one signature: read up to `frames` interleaved
-    // frames into `out`, returning how many it read.
-    unsigned channels = 0;
-    double rate = 0;
-    std::uint64_t declared = 0;  // the frames the header gives (0: unknown, MP3)
-    std::function<std::uint64_t(std::uint64_t, float*)> readFrames;
-    std::function<void()> close;
-    drwav wav{};
-    drflac* flac = nullptr;
-    drmp3 mp3{};
-    switch (container) {
-        case Container::Wav:
-            if (!drwav_init(
-                    &wav, &Stream::read,
-                    [](void* s, int offset, drwav_seek_origin origin) -> drwav_bool32 {
-                        return Stream::seek(s, offset,
-                                            originOf(origin, DRWAV_SEEK_SET, DRWAV_SEEK_CUR));
-                    },
-                    [](void* s, drwav_int64* at) -> drwav_bool32 {
-                        std::int64_t p = 0;
-                        if (!Stream::tell(s, &p)) return DRWAV_FALSE;
-                        *at = p;
-                        return DRWAV_TRUE;
-                    },
-                    &stream, nullptr))
-                return named(decodeError("WAV"));
-            channels = wav.channels;
-            rate = wav.sampleRate;
-            declared = wav.totalPCMFrameCount;
-            readFrames = [&](std::uint64_t n, float* out) {
-                return drwav_read_pcm_frames_f32(&wav, n, out);
-            };
-            close = [&] { drwav_uninit(&wav); };
-            break;
-        case Container::Flac:
-            flac = drflac_open(
-                &Stream::read,
-                [](void* s, int offset, drflac_seek_origin origin) -> drflac_bool32 {
-                    return Stream::seek(s, offset,
-                                        originOf(origin, DRFLAC_SEEK_SET, DRFLAC_SEEK_CUR));
-                },
-                [](void* s, drflac_int64* at) -> drflac_bool32 {
-                    std::int64_t p = 0;
-                    if (!Stream::tell(s, &p)) return DRFLAC_FALSE;
-                    *at = p;
-                    return DRFLAC_TRUE;
-                },
-                &stream, nullptr);
-            if (!flac) return named(decodeError("FLAC"));
-            channels = flac->channels;
-            rate = flac->sampleRate;
-            declared = flac->totalPCMFrameCount;
-            readFrames = [&](std::uint64_t n, float* out) {
-                return drflac_read_pcm_frames_f32(flac, n, out);
-            };
-            close = [&] { drflac_close(flac); };
-            break;
-        case Container::Mp3:
-            if (!drmp3_init(
-                    &mp3, &Stream::read,
-                    [](void* s, int offset, drmp3_seek_origin origin) -> drmp3_bool32 {
-                        return Stream::seek(s, offset,
-                                            originOf(origin, DRMP3_SEEK_SET, DRMP3_SEEK_CUR));
-                    },
-                    [](void* s, drmp3_int64* at) -> drmp3_bool32 {
-                        std::int64_t p = 0;
-                        if (!Stream::tell(s, &p)) return DRMP3_FALSE;
-                        *at = p;
-                        return DRMP3_TRUE;
-                    },
-                    nullptr, &stream, nullptr))
-                return named(decodeError("MP3"));
-            channels = mp3.channels;
-            rate = mp3.sampleRate;
-            readFrames = [&](std::uint64_t n, float* out) {
-                return drmp3_read_pcm_frames_f32(&mp3, n, out);
-            };
-            close = [&] { drmp3_uninit(&mp3); };
-            break;
-        case Container::Unknown:
-            return Error("audio.format", name + ": unrecognised audio format", {},
-                         "supported: WAV, FLAC, MP3");
-    }
-    struct Closer {
-        std::function<void()>& close;
-        ~Closer() { close(); }
-    } closer{close};
-    if (channels == 0) return named(decodeError("audio"));
+    const auto named = namedBy(path);
+    auto opened = detail::Decoder::open(path);
+    if (!opened) return named(std::move(opened).error());
+    detail::Decoder& decoder = **opened;
+    const std::size_t channels = decoder.channels;
     AudioData out;
-    out.sampleRate = rate;
-    const unsigned kept =
-        std::min(channels, static_cast<unsigned>(std::max(1, options.maxChannels)));
-    out.channels.resize(kept);
-    constexpr std::uint64_t kChunk = 16384;
-    std::vector<float> interleaved(kChunk * channels);
+    out.sampleRate = decoder.rate;
+    out.channels.resize(
+        std::min(channels, static_cast<std::size_t>(std::max(1, options.maxChannels))));
     const auto limit = static_cast<std::uint64_t>(std::max<std::int64_t>(0, options.maxFrames));
     const auto first = static_cast<std::uint64_t>(options.firstFrame);
-    // A lying header reserves no more than the limit, nor more than two
-    // frames a byte (the read stops at the file's end whatever it says).
-    std::error_code sizeError;
-    const auto bytes = fs::file_size(path, sizeError);
-    if (!sizeError) declared = std::min<std::uint64_t>(declared, 2 * bytes);  // as readAudio
-    if (declared > first)
+    if (decoder.declared > first)
         for (auto& channel : out.channels)
-            channel.reserve(static_cast<std::size_t>(std::min(declared - first, limit)));
+            channel.reserve(static_cast<std::size_t>(std::min(decoder.declared - first, limit)));
     std::uint64_t skip = first;  // frames still to drop before the window
     bool ended = false;          // the decoder has no more frames
     bool spare = false;          // frames past the window were decoded with it
-    // WAV whose frames have a fixed size moves its read cursor without
-    // reading. (drwav_seek_to_pcm_frame would trust a "fact" frame count that
-    // disagrees with the data; the cursor is bounded by both.)
-    if (container == Container::Wav && wav.translatedFormatTag != DR_WAVE_FORMAT_ADPCM &&
-        wav.translatedFormatTag != DR_WAVE_FORMAT_DVI_ADPCM) {
-        while (skip > 0 && !ended) {
-            const std::uint64_t got = drwav_read_pcm_frames(&wav, skip, nullptr);
-            skip -= got;
-            ended = got == 0;
-        }
+    if (decoder.fixedFrames && skip > 0) {
+        ended = skip > decoder.declared;
+        if (!ended && !decoder.seek(skip))
+            return named(Error("audio.read", "cannot read the file"));
+        skip = 0;
     }
-    // dr_flac's seek goes by the positions in the frame headers, but
-    // readAudio closes the gap a damaged frame leaves and may read on after
-    // one, depending on where its reads fall. A window is therefore decoded
-    // from the start in the steps readAudio takes (4096 samples, until one
-    // comes back empty), which is the only way to be sure of its frames.
-    const bool flacWindow = container == Container::Flac;
-    const std::uint64_t flacStep = std::max<std::uint64_t>(1, 4096 / channels);
+    // A FLAC window is decoded from the start in the steps readAudio takes: its
+    // own seek goes by the positions in the frame headers, but readAudio closes
+    // the gap a damaged frame leaves (Decoder::step).
+    const std::uint64_t step = decoder.step();
+    std::vector<float> run(std::max(step, kChunk) * channels);
     std::uint64_t total = 0;
     while (!ended && (skip > 0 || total < limit)) {
         if (options.stop && options.stop())
-            return Error("audio.cancelled", name + ": the read was cancelled");
-        const std::uint64_t want =
-            flacWindow ? flacStep : std::min(kChunk, skip > 0 ? skip : limit - total);
-        const std::uint64_t got = readFrames(want, interleaved.data());
-        ended = flacWindow ? got == 0 : got < want;
+            return named(Error("audio.cancelled", "the read was cancelled"));
+        const std::uint64_t want = step ? step : std::min(kChunk, skip > 0 ? skip : limit - total);
+        const std::uint64_t got = decoder.read(want, run.data());
+        ended = step ? got == 0 : got < want;
         const std::uint64_t from = std::min(skip, got);
         const std::uint64_t to = from + std::min(got - from, limit - total);
-        for (unsigned c = 0; c < kept; ++c)
-            for (std::uint64_t i = from; i < to; ++i)
-                out.channels[c].push_back(interleaved[i * channels + c]);
+        appendPlanar(out.channels, run.data(), from, to, channels);
         skip -= from;
         total += to - from;
         spare = to < got;
     }
-    if (cut) *cut = !ended && total == limit && (spare || readFrames(1, interleaved.data()) == 1);
+    if (cut) *cut = !ended && total == limit && (spare || decoder.read(1, run.data()) == 1);
     return out;
+}
+
+FrameReader::FrameReader(std::unique_ptr<detail::Decoder> decoder) : decoder_(std::move(decoder)) {}
+FrameReader::FrameReader(FrameReader&&) noexcept = default;
+FrameReader& FrameReader::operator=(FrameReader&&) noexcept = default;
+FrameReader::~FrameReader() = default;
+
+Result<FrameReader> FrameReader::open(const fs::path& path) {
+    const auto named = namedBy(path);
+    auto opened = detail::Decoder::open(path);
+    if (!opened) return named(std::move(opened).error());
+    if (!(*opened)->fixedFrames)
+        return named(Error("audio.sequential", "this format is read in order only", {},
+                           "decode it from the start"));
+    return FrameReader(std::move(*opened));
+}
+double FrameReader::sampleRate() const { return decoder_->rate; }
+int FrameReader::channels() const { return static_cast<int>(decoder_->channels); }
+std::int64_t FrameReader::frames() const { return static_cast<std::int64_t>(decoder_->declared); }
+bool FrameReader::truncated() const { return decoder_->truncated; }
+std::FILE* FrameReader::file() const { return decoder_->file(); }
+
+Status FrameReader::read(std::int64_t first, std::size_t count, float* const* out) {
+    if (first < 0 || first > frames() || count > static_cast<std::size_t>(frames() - first))
+        return Error("audio.range", "the frames to read are not all in the file");
+    if (count == 0) return okStatus();
+    if (!decoder_->seek(static_cast<std::uint64_t>(first)))
+        return Error("audio.read", "cannot read the file");
+    const std::size_t channels = decoder_->channels;
+    run_.resize(kChunk * channels);
+    for (std::size_t at = 0; at < count;) {
+        const std::size_t want = std::min<std::size_t>(kChunk, count - at);
+        if (decoder_->read(want, run_.data()) != want)
+            return Error("audio.read", "the file ended early", {},
+                         "it was changed or its disk was removed");
+        for (std::size_t c = 0; c < channels; ++c)
+            for (std::size_t i = 0; i < want; ++i) out[c][at + i] = run_[i * channels + c];
+        at += want;
+    }
+    return okStatus();
 }
 
 namespace {

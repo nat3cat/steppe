@@ -42,6 +42,24 @@ AudioData tone(std::size_t frames, double rate, unsigned channels) {
     return d;
 }
 const fs::path kData = fs::path(__FILE__).parent_path() / "data";
+
+// Lets a file grow by GiB without committing the storage. False where the file
+// system cannot; elsewhere than on Windows a file is sparse by itself.
+bool makeSparse([[maybe_unused]] const fs::path& path) {
+#if defined(_WIN32)
+    std::error_code why;
+    auto* stream = supple::openRegular(path, supple::FileOpen::Update, why);
+    if (!stream) return false;
+    DWORD bytes = 0;
+    const auto handle = reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(stream)));
+    const bool sparse =
+        DeviceIoControl(handle, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &bytes, nullptr) != 0;
+    std::fclose(stream);
+    return sparse;
+#else
+    return true;
+#endif
+}
 }  // namespace
 
 TEST_CASE("float32 WAV round trip is bit-exact") {
@@ -732,21 +750,10 @@ TEST_CASE("recording recovery uses 64-bit positions past Windows long range") {
         fs::path path;
         ~Cleanup() { fs::remove(path); }
     } cleanup{path};
-#if defined(_WIN32)
-    // Do not commit GiB of storage on the runner for a positioning test.
-    std::error_code why;
-    auto* stream = supple::openRegular(path, supple::FileOpen::Update, why);
-    REQUIRE(stream);
-    DWORD bytes = 0;
-    const auto handle = reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(stream)));
-    const bool sparse =
-        DeviceIoControl(handle, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &bytes, nullptr) != 0;
-    std::fclose(stream);
-    if (!sparse) {
+    if (!makeSparse(path)) {
         MESSAGE("filesystem cannot create a sparse test file");
         return;
     }
-#endif
     const std::int64_t payload = GENERATE((std::int64_t{1} << 31) + 8, (std::int64_t{1} << 32) + 8);
     const std::int64_t end = payload + 80;
     fs::resize_file(path, static_cast<std::uintmax_t>(end));
@@ -1152,45 +1159,61 @@ TEST_CASE("inspect counts the frames of a compressed WAV as decoding it does") {
     }
 }
 
-TEST_CASE("readAudioHead reads a window from firstFrame exactly as readAudio decodes it") {
-    const fs::path dir =
-        fs::temp_directory_path() /
-        ("supple-window-" +
-         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    fs::create_directories(dir);
-    struct Cleanup {
-        fs::path dir;
-        ~Cleanup() { fs::remove_all(dir); }
-    } cleanup{dir};
-    constexpr std::int64_t kLong = 50000;  // more than one 16384-frame chunk
-    const auto wide = tone(kLong, 48000, 3);
-    REQUIRE(writeWav(dir / "wide.wav", wide));
-    REQUIRE(writeWav(dir / "pcm24.wav", wide, {.format = SampleFormat::Pcm24}));
-    REQUIRE(writeFlac(dir / "wide.flac", wide));
-    // A FLAC with a damaged frame, which readAudio drops, closing the gap.
-    auto damaged = requireValue(supple::readFile(dir / "wide.flac"));
-    damaged[damaged.size() / 3] ^= 0x55;
-    REQUIRE(supple::writeFileAtomic(dir / "damaged.flac", damaged));
-    REQUIRE(requireValue(readAudio(dir / "damaged.flac")).frames() < wide.frames());
-    // A-law with a "fact" frame count below what the data holds, and IMA ADPCM
-    // (mono, 36-byte blocks: a 4-byte header and 64 nibbles, 65 frames).
-    std::vector<std::uint8_t> coded(36 * 600);
-    for (std::size_t i = 0; i < coded.size(); ++i)
-        coded[i] = i % 36 < 4 ? 0 : static_cast<std::uint8_t>(i * 37 + i / 36);
-    writeCodedWav(dir / "alaw.wav", 6, 1, 8, 20000, coded);
-    writeCodedWav(dir / "ima.wav", 0x11, 36, 4, 65 * 600, coded);
-    // An MP3 of several chunks: the fixture's frames repeated, without the
-    // first (417 bytes), whose LAME tag would end the decode at one copy.
-    auto once = requireValue(supple::readFile(kData / "sine440.mp3"));
-    once.erase(once.begin(), once.begin() + 417);
-    std::vector<std::uint8_t> repeated;
-    for (int i = 0; i < 5; ++i) repeated.insert(repeated.end(), once.begin(), once.end());
-    REQUIRE(supple::writeFileAtomic(dir / "repeated.mp3", repeated));
-    REQUIRE(requireValue(readAudio(dir / "repeated.mp3")).frames() > 40000);
+namespace {
+// Files of every kind the reader takes, each longer than a chunk of 16384 frames
+// but for the two fixtures.
+struct EveryKind {
+    static constexpr std::int64_t kLong = 50000;
+    fs::path dir = fs::temp_directory_path() /
+                   ("supple-kinds-" +
+                    std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::vector<fs::path> seekable, sequential;
+    EveryKind() {
+        fs::create_directories(dir);
+        const auto wide = tone(kLong, 48000, 3);
+        REQUIRE(writeWav(dir / "wide.wav", wide));
+        REQUIRE(writeWav(dir / "pcm24.wav", wide, {.format = SampleFormat::Pcm24}));
+        REQUIRE(writeWav(dir / "pcm16.wav", wide, {.format = SampleFormat::Pcm16}));
+        REQUIRE(writeFlac(dir / "wide.flac", wide));
+        // A FLAC with a damaged frame, which readAudio drops, closing the gap.
+        auto damaged = requireValue(supple::readFile(dir / "wide.flac"));
+        damaged[damaged.size() / 3] ^= 0x55;
+        REQUIRE(supple::writeFileAtomic(dir / "damaged.flac", damaged));
+        REQUIRE(requireValue(readAudio(dir / "damaged.flac")).frames() < wide.frames());
+        // A-law with a "fact" frame count below what the data holds, and IMA ADPCM
+        // (mono, 36-byte blocks: a 4-byte header and 64 nibbles, 65 frames).
+        std::vector<std::uint8_t> coded(36 * 600);
+        for (std::size_t i = 0; i < coded.size(); ++i)
+            coded[i] = i % 36 < 4 ? 0 : static_cast<std::uint8_t>(i * 37 + i / 36);
+        writeCodedWav(dir / "alaw.wav", 6, 1, 8, 20000, coded);
+        writeCodedWav(dir / "ima.wav", 0x11, 36, 4, 65 * 600, coded);
+        // An MP3 of several chunks: the fixture's frames repeated, without the
+        // first (417 bytes), whose LAME tag would end the decode at one copy.
+        auto once = requireValue(supple::readFile(kData / "sine440.mp3"));
+        once.erase(once.begin(), once.begin() + 417);
+        std::vector<std::uint8_t> repeated;
+        for (int i = 0; i < 5; ++i) repeated.insert(repeated.end(), once.begin(), once.end());
+        REQUIRE(supple::writeFileAtomic(dir / "repeated.mp3", repeated));
+        REQUIRE(requireValue(readAudio(dir / "repeated.mp3")).frames() > 40000);
+        seekable = {dir / "wide.wav", dir / "pcm24.wav", dir / "pcm16.wav", dir / "alaw.wav"};
+        sequential = {dir / "ima.wav",        dir / "wide.flac",     dir / "damaged.flac",
+                      kData / "sine440.flac", kData / "sine440.mp3", dir / "repeated.mp3"};
+    }
+    ~EveryKind() { fs::remove_all(dir); }
+    std::vector<fs::path> all() const {
+        auto files = seekable;
+        files.insert(files.end(), sequential.begin(), sequential.end());
+        return files;
+    }
+};
+}  // namespace
 
-    for (const auto& file : {dir / "wide.wav", dir / "pcm24.wav", dir / "alaw.wav", dir / "ima.wav",
-                             dir / "wide.flac", dir / "damaged.flac", kData / "sine440.flac",
-                             kData / "sine440.mp3", dir / "repeated.mp3"}) {
+TEST_CASE("readAudioHead reads a window from firstFrame exactly as readAudio decodes it") {
+    const EveryKind kinds;
+    const auto& dir = kinds.dir;
+    constexpr std::int64_t kLong = EveryKind::kLong;
+
+    for (const auto& file : kinds.all()) {
         CAPTURE(file.string());
         const auto whole = requireValue(readAudio(file));
         const auto frames = static_cast<std::int64_t>(whole.frames());
@@ -1252,4 +1275,152 @@ TEST_CASE("readAudioHead reads a window from firstFrame exactly as readAudio dec
     for (const std::int64_t first : {std::int64_t{-1}, std::numeric_limits<std::int64_t>::min()})
         CHECK(requireError(readAudioHead(dir / "wide.wav", {.firstFrame = first})).code ==
               "audio.range");
+}
+
+TEST_CASE("decodeAudio hands a whole file over as readAudio decodes its bytes") {
+    const EveryKind kinds;
+    for (const auto& file : kinds.all()) {
+        CAPTURE(file.string());
+        // From memory, as dr_libs' own whole-file decode gives it.
+        const auto whole = requireValue(readAudio(requireValue(supple::readFile(file))));
+        AudioData got;
+        std::size_t largest = 0;
+        const auto decoded = requireValue(
+            decodeAudio(file, {.begin =
+                                   [&](double rate, int channels, std::int64_t) {
+                                       got.sampleRate = rate;
+                                       got.channels.resize(static_cast<std::size_t>(channels));
+                                       return supple::okStatus();
+                                   },
+                               .frames =
+                                   [&](std::span<const float> run) {
+                                       largest = std::max(largest, run.size());
+                                       for (std::size_t i = 0; i < run.size(); ++i)
+                                           got.channels[i % got.channels.size()].push_back(run[i]);
+                                       return supple::okStatus();
+                                   }}));
+        CHECK(got.sampleRate == whole.sampleRate);
+        CHECK(got.channels == whole.channels);
+        CHECK(decoded.frames == static_cast<std::int64_t>(whole.frames()));
+        CHECK(decoded.channels == static_cast<int>(whole.channelCount()));
+        CHECK(decoded.truncated == whole.truncated);
+        CHECK(largest <= 16384 * whole.channelCount());
+        const auto path = requireValue(readAudio(file));
+        CHECK(path.channels == whole.channels);
+        CHECK(path.truncated == whole.truncated);
+    }
+    // Cut short: the audio that is there, and it says so.
+    auto cut = requireValue(supple::readFile(kinds.dir / "pcm16.wav"));
+    cut.resize(cut.size() / 2);
+    REQUIRE(supple::writeFileAtomic(kinds.dir / "cut.wav", cut));
+    const auto whole = requireValue(readAudio(cut));
+    REQUIRE(whole.truncated);
+    const auto path = requireValue(readAudio(kinds.dir / "cut.wav"));
+    CHECK(path.channels == whole.channels);
+    CHECK(path.truncated);
+    // Ended by the sink, by its error or by stop.
+    int runs = 0;
+    const auto refuse = [&](std::span<const float>) -> supple::Status {
+        if (++runs == 2) return supple::Error("test.full", "no room");
+        return supple::okStatus();
+    };
+    CHECK(requireError(decodeAudio(kinds.dir / "wide.wav", {.frames = refuse})).code ==
+          "test.full");
+    CHECK(runs == 2);
+    const auto take = [](std::span<const float>) { return supple::okStatus(); };
+    CHECK(requireError(
+              decodeAudio(kinds.dir / "wide.wav", {.frames = take, .stop = [] { return true; }}))
+              .code == "audio.cancelled");
+}
+
+TEST_CASE("FrameReader reads any frames of a file with frames of one size") {
+    const EveryKind kinds;
+    for (const auto& file : kinds.seekable) {
+        CAPTURE(file.string());
+        const auto whole = requireValue(readAudio(file));
+        auto reader = requireValue(FrameReader::open(file));
+        const auto frames = reader.frames();
+        REQUIRE(frames == static_cast<std::int64_t>(whole.frames()));
+        CHECK(reader.sampleRate() == whole.sampleRate);
+        REQUIRE(reader.channels() == static_cast<int>(whole.channelCount()));
+        CHECK(reader.truncated() == whole.truncated);
+        const auto check = [&](std::int64_t first, std::int64_t count) {
+            CAPTURE(first);
+            CAPTURE(count);
+            std::vector<std::vector<float>> got(
+                whole.channelCount(), std::vector<float>(static_cast<std::size_t>(count)));
+            std::vector<float*> into;
+            for (auto& channel : got) into.push_back(channel.data());
+            REQUIRE(reader.read(first, static_cast<std::size_t>(count), into.data()));
+            for (std::size_t c = 0; c < got.size(); ++c)
+                CHECK(std::equal(got[c].begin(), got[c].end(), whole.channels[c].begin() + first));
+        };
+        // Backwards and forwards, across chunks, up to the end exactly.
+        check(frames - 1, 1);
+        check(0, 1);
+        check(frames / 2, frames - frames / 2);
+        check(1, frames - 1);
+        check(4095, 3);
+        check(0, frames);
+        check(frames, 0);
+        std::vector<float*> none(whole.channelCount(), nullptr);
+        CHECK(reader.read(-1, 1, none.data()).error().code == "audio.range");
+        CHECK(reader.read(frames - 1, 2, none.data()).error().code == "audio.range");
+        CHECK(reader.read(frames + 1, 0, none.data()).error().code == "audio.range");
+    }
+    for (const auto& file : kinds.sequential) {
+        CAPTURE(file.string());
+        CHECK(requireError(FrameReader::open(file)).code == "audio.sequential");
+    }
+    CHECK(requireError(FrameReader::open(kinds.dir / "missing.wav")).code == "audio.open");
+
+    // It holds the file, not the name: a file renamed or deleted reads on, and
+    // one cut short is an error, not silence.
+    const auto file = kinds.dir / "wide.wav";
+    const auto whole = requireValue(readAudio(file));
+    auto reader = requireValue(FrameReader::open(file));
+    fs::rename(file, kinds.dir / "renamed.wav");
+    std::vector<std::vector<float>> got(3, std::vector<float>(100));
+    float* into[] = {got[0].data(), got[1].data(), got[2].data()};
+    REQUIRE(reader.read(20000, 100, into));
+    CHECK(std::equal(got[2].begin(), got[2].end(), whole.channels[2].begin() + 20000));
+    fs::resize_file(kinds.dir / "renamed.wav", 100000);
+    CHECK(reader.read(40000, 100, into).error().code == "audio.read");
+}
+
+TEST_CASE("a WAV written to a pipe runs to the end of its file") {
+    const fs::path dir = supple::test::uniqueTempDir("supple-audio-endless-");
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const auto file = dir / "endless.wav";
+    const auto wide = tone(20000, 48000, 2);
+    auto bytes = requireValue(encodeWav(wide, {.format = SampleFormat::Pcm16, .dither = false}));
+    for (const std::size_t at : {std::size_t{4}, std::size_t{40}})
+        for (std::size_t i = 0; i < 4; ++i) bytes[at + i] = 0xff;
+    REQUIRE(supple::writeFileAtomic(file, bytes));
+    const auto info = requireValue(inspect(file));
+    CHECK(info.frames == 20000);
+    CHECK_FALSE(info.truncated);
+    CHECK(requireValue(readAudio(file)).frames() == 20000);
+    CHECK_FALSE(requireValue(readAudio(file)).truncated);
+    CHECK(requireValue(FrameReader::open(file)).frames() == 20000);
+    // Past 4 GiB, where the size field could not have held the answer.
+    if (!makeSparse(file)) {
+        MESSAGE("filesystem cannot create a sparse test file");
+        fs::remove_all(dir);
+        return;
+    }
+    const std::int64_t frames = (std::int64_t{5} << 30) / 4;
+    fs::resize_file(file, 44 + static_cast<std::uintmax_t>(frames) * 4);
+    CHECK(requireValue(inspect(file)).frames == frames);
+    auto reader = requireValue(FrameReader::open(file));
+    REQUIRE(reader.frames() == frames);
+    std::vector<float> left(10), right(10);
+    float* into[] = {left.data(), right.data()};
+    REQUIRE(reader.read(19995, 10, into));
+    CHECK(left[4] != 0);
+    CHECK(left[5] == 0);
+    REQUIRE(reader.read(frames - 10, 10, into));
+    CHECK(right[9] == 0);
+    fs::remove_all(dir);
 }

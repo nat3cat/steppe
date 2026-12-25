@@ -78,7 +78,9 @@ Riff parseRiff(std::span<const std::uint8_t> head) {
             out.haveFmt = true;
         } else if (std::memcmp(p, "data", 4) == 0) {
             out.dataOffset = at + 8;
-            if (!out.rf64) out.dataBytes = size;
+            // All ones: the writer did not know (a pipe), and the data runs to
+            // the end of the file.
+            if (!out.rf64) out.dataBytes = size == UINT32_MAX ? UINT64_MAX : size;
             out.haveData = true;
             return out;
         }
@@ -132,7 +134,7 @@ Result<FileInfo> inspectWav(std::ifstream& in, std::span<const std::uint8_t> hea
     std::uint64_t bytes = riff.haveData ? riff.dataBytes : 0;
     if (riff.haveData) {
         const std::uint64_t present = fileBytes > riff.dataOffset ? fileBytes - riff.dataOffset : 0;
-        info.truncated = bytes > present;
+        info.truncated = bytes != UINT64_MAX && bytes > present;
         bytes = std::min(bytes, present);
     }
     const bool adpcm = riff.formatTag == kMsAdpcm || riff.formatTag == kImaAdpcm;

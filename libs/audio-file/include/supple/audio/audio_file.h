@@ -13,9 +13,11 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -91,9 +93,58 @@ struct HeadOptions {
 Result<AudioData> readAudioHead(const std::filesystem::path& path, const HeadOptions& options,
                                 bool* cut = nullptr);
 
-// Tests: how many whole-file decodes readAudio() has performed (the path
-// overload goes through the byte overload, which counts once). The media model
-// must read a file's header — inspect() — never decode it to learn metadata.
+// A whole file as readAudio decodes it, sample for sample, handed over a run of
+// frames at a time, so that neither the file nor its audio is held.
+struct DecodeSink {
+    // Before the first run: the rate, the channels and the frames to expect
+    // (0: the file does not say; a damaged one may give fewer).
+    std::function<Status(double sampleRate, int channels, std::int64_t frames)> begin;
+    std::function<Status(std::span<const float> interleaved)> frames;
+    std::function<bool()> stop;  // asked between runs; true ends it: "audio.cancelled"
+};
+struct DecodedAudio {
+    double sampleRate = 0;
+    int channels = 0;
+    std::int64_t frames = 0;  // that were handed over
+    bool truncated = false;   // as AudioData
+};
+// An error of the sink's ends it and is returned.
+Result<DecodedAudio> decodeAudio(const std::filesystem::path& path, const DecodeSink& sink);
+
+namespace detail {
+class Decoder;
+}
+// Any frames of a file whose frames all have one size (WAV with PCM, float or
+// companded samples), as readAudio decodes them, sample for sample. It holds the
+// file open, so a file renamed or deleted meanwhile reads on. One thread at a time.
+class FrameReader {
+  public:
+    // As readAudio, and "audio.sequential" for a format that has to be decoded
+    // from its start (FLAC, MP3, ADPCM WAV): decodeAudio.
+    static Result<FrameReader> open(const std::filesystem::path& path);
+    FrameReader(FrameReader&&) noexcept;
+    FrameReader& operator=(FrameReader&&) noexcept;
+    ~FrameReader();
+
+    double sampleRate() const;
+    int channels() const;
+    std::int64_t frames() const;
+    bool truncated() const;
+    std::FILE* file() const;  // to tell whether it was changed (fileIdentity)
+
+    // Frames [first, first + count) into `out`, one pointer per channel.
+    // "audio.range" outside the file; "audio.read" when it no longer has them.
+    Status read(std::int64_t first, std::size_t count, float* const* out);
+
+  private:
+    explicit FrameReader(std::unique_ptr<detail::Decoder> decoder);
+    std::unique_ptr<detail::Decoder> decoder_;
+    std::vector<float> run_;
+};
+
+// Tests: how many files have been decoded, by readAudio, readAudioHead or
+// decodeAudio. The media model must read a file's header — inspect() — never
+// decode it to learn metadata.
 std::uint64_t decodeCountForTests();
 void resetDecodeCountForTests();
 

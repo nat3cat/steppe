@@ -70,7 +70,14 @@ the sound becomes in mono.
 ## Sound files
 
 `libs/audio-file` reads WAV, RF64, FLAC and MP3 and writes WAV, not on the audio thread. `inspect` reads only the header.
-`readAudioHead` reads a part: PCM jumps there, compressed files decode up to it.
+A WAV whose data size is unknown (all ones, as a pipe leaves it) runs to the end of its file.
+
+- `readAudio` holds a file's audio. `decodeAudio` hands the same samples over a run at a time and holds neither.
+- `readAudioHead` reads one part: PCM jumps there, compressed files decode up to it.
+- `FrameReader` keeps a file open and reads any frames of it, for files whose frames have one size: PCM, float and
+  companded WAV. It reads the file it opened, whatever has that name by now.
+
+Whichever way a sample is read, it is the same.
 
 `WavStreamWriter` is for recording:
 
@@ -81,7 +88,8 @@ the sound becomes in mono.
 
 ## core-dsp
 
-Filters, oversamplers, windows, FFT and resampling. `RealFft` and `resample` allocate.
+Filters, oversamplers, windows, FFT and resampling. `RealFft` and `resample` allocate. `WindowedResampler` gives
+`resample`'s samples for any part of the output, from the part of the input that it reads.
 
 **No class here may have the name of one in the plug-in framework**, which also uses `supple::dsp`. Programs link both, the
 linker keeps one of each, and objects of one would run the code of the other. `engine-dsp-link.tests` builds them side by

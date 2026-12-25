@@ -3,6 +3,7 @@
 supple_add_library(audio-file
   SOURCES
     src/audio_file.cpp
+    src/decoder.cpp
     src/dr_impl.c
     src/flac_encode.cpp
     src/inspect.cpp
