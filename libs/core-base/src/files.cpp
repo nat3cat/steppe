@@ -91,8 +91,10 @@ Result<std::vector<std::uint8_t>> readWhole(const fs::path& path, std::size_t ma
     if (size < 0 || ::lseek(file, 0, SEEK_SET) != 0) return readError("cannot read ");
     if (static_cast<std::uint64_t>(size) > maxBytes) return tooLarge();
     std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+    // macOS refuses to read more than 2 GiB at once.
+    constexpr std::size_t kAtOnce = std::size_t{1} << 30;
     for (std::size_t at = 0; at < bytes.size();) {
-        const ssize_t got = ::read(file, bytes.data() + at, bytes.size() - at);
+        const ssize_t got = ::read(file, bytes.data() + at, std::min(bytes.size() - at, kAtOnce));
         if (got < 0 && errno == EINTR) continue;
         if (got <= 0) return readError("short read from ");
         at += static_cast<std::size_t>(got);
