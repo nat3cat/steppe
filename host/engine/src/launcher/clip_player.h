@@ -36,6 +36,10 @@ bool incomingStandsIn(const Node& n) SUPPLE_RT;
 std::int64_t outgoingEnd(const Node& n, int player, std::int64_t anchor,
                          std::int64_t start) SUPPLE_RT;
 
+// How many frames of quanta a stretched reading runs to reach the block that
+// reads it; from further behind it starts again there.
+inline constexpr std::int64_t kStretchCatchUp = 32 * kRateQuantum;
+
 void stretchSeekCycle(PlayerReader& r, const ClipPlayer& pl, std::int64_t anchor, bool unanchored,
                       std::int64_t launchCycle, const PlayrateTimeline& timeline, std::int64_t q,
                       Miss miss) SUPPLE_RT;
@@ -45,6 +49,12 @@ void stretchSeek(PlayerReader& r, const ClipPlayer& pl, std::int64_t anchor, boo
 bool stretchPrime(PlayerReader& r, const PlayrateTimeline& timeline, std::uint32_t budget,
                   Miss miss) SUPPLE_RT;
 std::int64_t warmSwitchDevice(const Plan& p, const Node& n) SUPPLE_RT;
+// `r` starts the reading that stretchSeekCycle with these arguments would, from
+// the converter one of `spares` holds primed for exactly that. False where none
+// does: `r` is left as it was.
+bool takeSpare(const LaunchSpares& spares, PlayerReader& r, const ClipPlayer& pl,
+               std::int64_t anchor, bool unanchored, std::int64_t launchCycle,
+               const PlayrateTimeline& timeline, std::int64_t q) SUPPLE_RT;
 
 // Counted for tests once they ask (stretchPrimes and its like).
 extern std::atomic<bool> gMeasureLaunch;

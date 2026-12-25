@@ -149,9 +149,16 @@ void carryLaunchReaders(Node& old, Node& n) SUPPLE_RT;
 // later starts again there (carryRateSources). `loop`: the executor's loop
 // for n's timeline, or null (no spare taken).
 void carryLaunchAcross(const Plan& p, Node& old, Node& n, const LoopRange* loop) SUPPLE_RT;
-// Control thread, after configureRateTransition on an unpublished stretch plan.
-// Predict the reading at the switch from the track's newest logged launch.
-void primeLaunchSpare(const Plan& p, Node& n, const LaunchLogEntry& playing);
+// Control thread, after configureRateTransition on an unpublished stretch plan:
+// the node's spare for the reading at the switch, predicted from the track's
+// newest launch. `relocated`: the transport has moved since that launch.
+void primeLaunchSpare(const Plan& p, Node& n, const LaunchLogEntry& playing, bool relocated);
+// Control thread, after prepareRateSources on an unpublished stretch plan that
+// starts at device frame `device`: the node's spare for `clip`, launched there,
+// or playing since before with that anchor, on or until a launch there ends it.
+enum class StartsAs { Launched, Going, Ending };
+void primeStartSpare(const Plan& p, Node& n, Id clip, std::int64_t anchor, StartsAs as,
+                     std::int64_t device);
 // The loop cycle of the node's last switch on `timeline`.
 std::int64_t switchCycle(const Node& n, const PlayrateTimeline& timeline) SUPPLE_RT;
 // Test counters enabled on the first baseline read. stretchPrimeFrame(n)

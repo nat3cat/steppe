@@ -196,28 +196,48 @@ void Engine::Impl::setSyncRate(double scale) {
     if (!tryLiveEdit(*session, dir)) control().scalarPending_ = false;
 }
 
-// The spare readers of `p`: with `changed`, one per track, primed for the clip
-// that will play at its switch, which the newest log entry predicts (from the
-// log, never from live readers). Each retry primes again for its own switch,
-// and its lead includes that cost.
+// The spare readers of `p` for a change of the trajectory: one per track, primed
+// for the clip that will play at its switch, which the newest log entry predicts
+// (from the log, never from live readers). Each retry primes again for its own
+// switch, and its lead includes that cost.
 void Engine::Impl::primeLaunchSpares(detail::Plan& p, std::uint64_t epoch, bool changed) {
+    for (auto& node : p.nodes)
+        for (auto& spare : node.launchSpares) spare.reset();
+    if (!changed) return;
     // The executor can have applied a launch since the last service, including
     // while preparing a previous attempt at this transition.
-    if (changed) launcher().readAcks();
+    launcher().readAcks();
     const auto& log = launcher().log().entries();
     std::map<model::Id, detail::Node*> pending;
-    for (auto& node : p.nodes) {
-        node.launchSpare.reset();
-        if (changed && node.launchWarm > 0 && !log.empty()) pending.emplace(node.id, &node);
-    }
+    for (auto& node : p.nodes)
+        if (node.launchWarm > 0) pending.emplace(node.id, &node);
     for (auto i = log.size(); !pending.empty() && i-- > 0;) {
         const auto& e = log[i];
         if (e.epoch < epoch) break;
         if (e.epoch != epoch) continue;
         auto it = pending.find(e.track);
         if (it == pending.end()) continue;
-        if (e.action == LaunchLogEntry::Action::Clip) detail::primeLaunchSpare(p, *it->second, e);
+        if (e.action == LaunchLogEntry::Action::Clip)
+            detail::primeLaunchSpare(p, *it->second, e, false);
         pending.erase(it);  // a stop or return masks earlier launches too
+    }
+    // The others play what they played before this epoch.
+    for (const auto& [track, node] : pending)
+        if (const LaunchLogEntry* e = launcher().playing(track);
+            e && e->action == LaunchLogEntry::Action::Clip)
+            detail::primeLaunchSpare(p, *node, *e, true);
+}
+
+// The spare readers of `p` for its start at `hand`, in the epoch it begins (a
+// play from stop, a seek, a loop change): for the tracks the callback runs, where
+// priming their clips at the first block would cost it that block. The renderer
+// has the time.
+void Engine::Impl::primeStartSpares(detail::Plan& p, const RateHand& hand) {
+    control().preparedSeekLaunches_ = launcher().made();
+    for (auto& node : p.nodes) {
+        if (node.launchWarm <= 0 || (start_.options_.anticipative && !node.live)) continue;
+        for (const auto& start : launcher().startsWith(node.id, hand.device))
+            detail::primeStartSpare(p, node, start.clip, start.anchorSample, start.as, hand.device);
     }
 }
 
@@ -352,6 +372,7 @@ Status Engine::Impl::prepareRatePlan(detail::Plan& p) {
             result = detail::prepareRateSources(p, hand.device, seek ? *seek : seed.clock.timeline,
                                                 &loop);
             p.rateOrigin = hand.device - hand.stream;
+            if (result && seek && p.rateStretch) primeStartSpares(p, hand);
         } else {
             result = prepareRateHandover(p, *previous, seed, transport.epoch, granularity, hand);
         }

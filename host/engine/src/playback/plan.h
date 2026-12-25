@@ -347,7 +347,7 @@ struct Node {
     // switch. A switch rotates them, so a converter's history stays with its
     // reading.
     std::array<PlayerReader, 3> launchReaders;
-    std::unique_ptr<LaunchSpare> launchSpare;
+    LaunchSpares launchSpares;
     std::int64_t launchWarm = 0;
     // MIDI sizing (prepareRackMidi): the most clip notes sounding at once and
     // the most clip events in a block-long window, over the players.

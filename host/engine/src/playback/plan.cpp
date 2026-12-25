@@ -231,7 +231,14 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, bool restartConsole) SUPPLE_
     // place): a loop clip then plays by its phase before its anchor
     // (render.md). The in-callback executor's seek, once a copy of this
     // that skipped it, left silent a clip the renderer played by its phase.
-    if (restartConsole) launchRelocated(n);
+    if (restartConsole) {
+        launchRelocated(n);
+        // The device's count moved with the song: its last switch is no frame of
+        // this one.
+        n.launch.switchPending = false;
+        n.launch.switchAt = INT64_MIN;
+        n.launch.switchPhase = std::numeric_limits<double>::quiet_NaN();
+    }
     if (restartConsole) {
         resetTrackMidi(n);
         n.encoder.reset();

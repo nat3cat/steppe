@@ -503,6 +503,7 @@ struct Engine::Impl {
                                std::int64_t granularity, RateHand& hand);
     std::int64_t rateFrontier(std::uint64_t epoch) const;
     void primeLaunchSpares(detail::Plan& p, std::uint64_t epoch, bool changed);
+    void primeStartSpares(detail::Plan& p, const RateHand& hand);
     // Classify a live edit once, before publishing any part of it.
     bool tryLiveEdit(const model::Session& session, const std::filesystem::path& projectDir);
     bool applyScalarRate(detail::Plan& plan, double saved);
@@ -576,6 +577,10 @@ struct Engine::Impl {
         // Main thread: a scalar playrate edit while stopped made the seek
         // transport.stop prepared stale (it holds the old rate).
         bool preparedSeekStale_ = false;
+        // The launches made by the last prepared seek (LaunchControl::made),
+        // whose clips it primed. One made since, while stopped, starts with the
+        // play: under a stretched playrate that prepares its seek again.
+        std::uint64_t preparedSeekLaunches_ = 0;
         std::optional<std::shared_ptr<const model::Session>> rateDeferredFrom_;
         // Whether a refused playrate move was pending when the deferral began:
         // the restore puts it back with rateDeferredFrom_.

@@ -805,6 +805,31 @@ const LaunchLogEntry* LaunchControl::newestHeard(model::Id track, std::int64_t p
     return nullptr;
 }
 
+const LaunchLogEntry* LaunchControl::playing(model::Id track) const {
+    std::optional<LaunchPending> unheard;
+    return newestHeard(track, playback_.playedStream(playback_.epoch()), unheard);
+}
+
+std::vector<LaunchControl::Start> LaunchControl::startsWith(model::Id track,
+                                                            std::int64_t pos) const {
+    using Action = LaunchLogEntry::Action;
+    using detail::StartsAs;
+    std::vector<Start> out;
+    StartsAs before = StartsAs::Going;
+    // While playing, a waiting launch is placed at a boundary after the seek.
+    if (!playback_.playRequested())
+        for (const LaunchPending& p : pending())
+            if (p.request.track == track) {
+                before = StartsAs::Ending;
+                if (p.request.action == Action::Clip)
+                    out.push_back({p.request.clip, pos, StartsAs::Launched});
+                break;
+            }
+    if (const LaunchLogEntry* now = playing(track); now && now->action == Action::Clip)
+        out.push_back({now->clip, now->anchorSample, before});
+    return out;
+}
+
 std::vector<TrackLaunch> LaunchControl::state() const {
     std::vector<TrackLaunch> out;
     const Plan* plan = playback_.plan();

@@ -301,17 +301,17 @@ namespace {
 // order from its start: a quantum a block skipped (no weight there) is run
 // before the next, so its history is the same however blocks fall. A reading
 // it was not warmed for (a launch from stop, a relocation, a plan that lost
-// its converter) starts all at once: from its switch's quantum (`switchQ`,
+// its converter) starts from one of `spares` where the control thread foresaw it, else
+// all at once: from its switch's quantum (`switchQ`,
 // the frame `switchAt`) when that is near, so it gives what a warm-up gives,
 // else at q; its loop cycle is the switch's either way, `switchCycle` as
 // recorded at the switch: the timeline's ring holds seconds, so a frame long
 // past reads a later one's phase there.
-const RateClipState& stretchQuantum(PlayerReader& r, const ClipPlayer& pl, std::int64_t anchor,
-                                    bool unanchored, const PlayrateTimeline& timeline,
-                                    std::int64_t q, std::int64_t switchAt, std::int64_t switchQ,
+const RateClipState& stretchQuantum(PlayerReader& r, const LaunchSpares& spares,
+                                    const ClipPlayer& pl, std::int64_t anchor, bool unanchored,
+                                    const PlayrateTimeline& timeline, std::int64_t q,
+                                    std::int64_t switchAt, std::int64_t switchQ,
                                     std::int64_t switchCycle, Miss miss) SUPPLE_RT {
-    RateClipState& st = *r.state;
-    constexpr std::int64_t kCatchUp = 32 * kRateQuantum;
     const bool keyed =
         r.player == &pl && r.anchor == anchor && r.startQuantum != INT64_MIN && q >= r.startQuantum;
     // The last quantum it has run; an unprimed reading (one carried across a
@@ -320,14 +320,20 @@ const RateClipState& stretchQuantum(PlayerReader& r, const ClipPlayer& pl, std::
     // instead of running every quantum since in one block. Only a keyed
     // reading has a start (an unkeyed one seeks whatever it ran):
     // `startQuantum` may be the INT64_MIN of none.
-    const std::int64_t ran = !keyed ? 0 : st.primed ? st.quantum : r.startQuantum - kRateQuantum;
-    if (!keyed || q < ran || q - ran > kCatchUp) {
-        const bool fromSwitch = switchQ != INT64_MIN && q >= switchQ && q - switchQ <= kCatchUp;
+    const std::int64_t ran = !keyed            ? 0
+                             : r.state->primed ? r.state->quantum
+                                               : r.startQuantum - kRateQuantum;
+    if (!keyed || q < ran || q - ran > kStretchCatchUp) {
+        const bool fromSwitch =
+            switchQ != INT64_MIN && q >= switchQ && q - switchQ <= kStretchCatchUp;
+        const std::int64_t cycle =
+            switchAt != INT64_MIN ? switchCycle : timeline.cycle(timeline.phase(q));
+        const std::int64_t from = fromSwitch ? switchQ : q;
         r.previousLive = false;  // a fresh reading
-        stretchSeekCycle(r, pl, anchor, unanchored,
-                         switchAt != INT64_MIN ? switchCycle : timeline.cycle(timeline.phase(q)),
-                         timeline, fromSwitch ? switchQ : q, miss);
+        if (!takeSpare(spares, r, pl, anchor, unanchored, cycle, timeline, from))
+            stretchSeekCycle(r, pl, anchor, unanchored, cycle, timeline, from, miss);
     }
+    RateClipState& st = *r.state;
     if (!st.primed) stretchPrime(r, timeline, UINT32_MAX, miss);
     const PlayerSource source = stretchSource(r, pl, timeline, miss);
     while (st.quantum < q) {
@@ -367,7 +373,8 @@ namespace {
 // (launchWarmLead): its input reads the lead ahead, so at its switch it reads
 // the switch's device frame, the frame the warm-up is keyed to, and takes the
 // warmed reading there (clipChainAudio); once it has, nothing is left to
-// warm.
+// warm. A launch at a play start is warm at once: the control thread primed it
+// (primeStartSpare).
 void warmLaunch(const Plan& p, Node& n, std::uint32_t frames) SUPPLE_RT {
     if (!n.launch.warm.on) return;
     const LaunchAction& a = n.launch.warm.action;
@@ -396,8 +403,12 @@ void warmLaunch(const Plan& p, Node& n, std::uint32_t frames) SUPPLE_RT {
         before ? *p.previousTimelines[n.live ? 1 : 0] : *p.timelines[n.live ? 1 : 0];
     const std::int64_t device = warmSwitchDevice(p, n);
     const std::int64_t q = quantumAt(p, device);
-    if (r.player != &pl || r.anchor != a.anchorSample || r.startQuantum != q)
-        stretchSeek(r, pl, a.anchorSample, false, timeline, q, device, p.diskMiss);
+    if (r.player != &pl || r.anchor != a.anchorSample || r.startQuantum != q) {
+        r.previousLive = false;
+        if (!takeSpare(n.launchSpares, r, pl, a.anchorSample, false,
+                       timeline.cycle(timeline.phase(device)), timeline, q))
+            stretchSeek(r, pl, a.anchorSample, false, timeline, q, device, p.diskMiss);
+    }
     r.credit += frames;
     const std::uint32_t budget = r.credit / kRateQuantum;
     r.credit %= kRateQuantum;
@@ -436,8 +447,8 @@ void playerRate(const Plan& p, const Node& n, PlayerReader& reader, const ClipPl
         prev ? oldTimeline->cycle(oldTimeline->phase(pos - n.timelineShift)) : 0;
     const auto reading = [&](PlayerReader& r, const PlayrateTimeline& tl, std::int64_t inPass,
                              std::int64_t q) SUPPLE_RT -> const RateClipState& {
-        return r.state->preserve ? stretchQuantum(r, pl, anchor, unanchored, tl, q, switchAt,
-                                                  switchQ, switchCycle, p.diskMiss)
+        return r.state->preserve ? stretchQuantum(r, n.launchSpares, pl, anchor, unanchored, tl, q,
+                                                  switchAt, switchQ, switchCycle, p.diskMiss)
                                  : playerQuantum(r, pl, anchor, unanchored, inPass, tl, q, until,
                                                  hold, p.diskMiss);
     };

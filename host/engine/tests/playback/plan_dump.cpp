@@ -504,7 +504,7 @@ void dumpNode(Dump& d, std::string_view a, const Node& n) {
                                   takeChains, players, retiring, launch, launchUndos, launchLead,
                                   modClipChain, launchReturned, skipLive, launchFadeFrames,
                                   arrangementGain, arrangementGains, launchBuf, launchReaders,
-                                  launchSpare, launchWarm, clipVoices, clipWindow, postItems,
+                                  launchSpares, launchWarm, clipVoices, clipWindow, postItems,
                                   itemShift, items, mix, silentFrom, silentTo, dropItems, cutsItems,
                                   itemTails, noteTarget, volumeDb, pan, staticGain, panSettings,
                                   panCache, type, mute, master, decodeInput, phaseInvert, mono,

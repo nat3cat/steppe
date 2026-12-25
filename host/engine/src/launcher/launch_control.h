@@ -12,6 +12,7 @@
 #include <span>
 #include <vector>
 
+#include "launcher/clip_launch.h"
 #include "launcher/launch_capture.h"
 #include "launcher/launch_log.h"
 #include "launcher/launch_place.h"
@@ -52,6 +53,20 @@ class LaunchControl {
     const LaunchCapturer& capture() const { return capture_; }
     const LaunchLog& log() const { return log_; }
     const LaunchPlacer& placer() const { return placer_; }
+
+    // The clips `track` reads from a play start or a seek to song sample `pos`:
+    // the one launched for that start, and what it plays now, which goes on with
+    // its anchor or fades out at that launch.
+    struct Start {
+        model::Id clip;
+        std::int64_t anchorSample = 0;
+        detail::StartsAs as = detail::StartsAs::Going;
+    };
+    std::vector<Start> startsWith(model::Id track, std::int64_t pos) const;
+    // What `track` plays as heard, from its newest entry; null: the arrangement.
+    const LaunchLogEntry* playing(model::Id track) const;
+    // How many launches were made: another count, another start.
+    std::uint64_t made() const { return orderNext_; }
 
     // Collects the executors' reports, and places again the launches that
     // missed their frame or whose epoch ended.

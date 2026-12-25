@@ -388,10 +388,10 @@ TEST_CASE("a launch spare is taken only against the adopting executor's own loop
                 e.clip = id("cl_2");
                 e.anchorSample = anchor;
                 e.songFrame = anchor;
-                detail::primeLaunchSpare(to, node, e);
-                REQUIRE(node.launchSpare);
-                REQUIRE(node.launchSpare->player);
-                REQUIRE(node.launchSpare->looping == looped);
+                detail::primeLaunchSpare(to, node, e, false);
+                REQUIRE(node.launchSpares[0]);
+                REQUIRE(node.launchSpares[0]->player);
+                REQUIRE(node.launchSpares[0]->looping == looped);
             };
             auto coldFrom = planOf(before);
             auto coldTo = planOf(after);
@@ -408,7 +408,7 @@ TEST_CASE("a launch spare is taken only against the adopting executor's own loop
                 arrange(from, to, true);
                 detail::Node& node = nodeOf(to);
                 detail::carryRateSources(from, to, path.cls, loop ? &*loop : nullptr);
-                const bool took = !node.launchSpare->player;
+                const bool took = !node.launchSpares[0]->player;
                 const detail::PlayerReader& r = node.launchReaders[0];
                 CHECK(r.previousLive);
                 CHECK(r.anchor == cold.anchor);
@@ -440,10 +440,11 @@ TEST_CASE("a launch spare is taken only against the adopting executor's own loop
         }
 }
 
-TEST_CASE("a loop set while a trajectory change waits for adoption takes no spare" *
+TEST_CASE("a loop set while a trajectory change waits for adoption drops the spare primed for it" *
           doctest::description("rt")) {
     // setLoop starts a new epoch. The executor must discard the pending
-    // plan, including the converter primed under its old loop.
+    // plan, including the converter primed under its old loop. The callback
+    // takes one primed for that epoch's start; the renderer primes its own.
     for (const bool loop : {false, true})
         for (const EngineOptions& options : {kInCallback, kAnticipative}) {
             INFO("loop set " << loop << ", anticipative " << options.anticipative);
@@ -468,7 +469,7 @@ TEST_CASE("a loop set while a trajectory change waits for adoption takes no spar
             }
             live.until(300032);
             CHECK(p.app->engine()->processErrors() == 0);
-            CHECK(detail::launchSparesTaken() - taken == (loop ? 0u : 1u));
+            CHECK(detail::launchSparesTaken() - taken == (loop && options.anticipative ? 0u : 1u));
             live.stop();
         }
 }

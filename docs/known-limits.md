@@ -21,9 +21,6 @@ delete its line.
 
 ## Launcher and stretch
 
-- Under a pitch-keeping playrate, a start, a seek or a new loop prepares the
-  stretchers of the launched clips in the audio callback, which can overrun a
-  small block. A launch while playing is prepared in time.
 - A launch right after a change of the master playrate can be refused with
   `launch.later`. Launch again.
 - `launch.commit` under a pitch-keeping playrate lays items whose stretch phase

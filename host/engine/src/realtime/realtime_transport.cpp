@@ -42,6 +42,7 @@ Status Engine::Impl::preparePlay() {
     const auto* prepared = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     const bool preparedSeek =
         !control().preparedSeekStale_ && prepared && prepared->rateSeekSequence != 0 &&
+        (!prepared->rateStretch || control().preparedSeekLaunches_ == launcher().made()) &&
         prepared->preparedRateBoundary.epoch ==
             shared_.xport.epoch_.load(std::memory_order_acquire) &&
         prepared->rateSeekSequence == shared_.xport.seekSeq_.load(std::memory_order_acquire);

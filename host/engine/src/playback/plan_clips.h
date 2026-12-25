@@ -103,19 +103,24 @@ struct PlayerReader : PlayerReading {
     bool previousLive = false;
     bool previousOnly = false;  // no reading of its own for the switch
 };
-// One prediction for a playing clip across a trajectory change. Adoption
-// may take the prepared converter only on an exact match. The old converter
-// then stays here for reclamation with the plan on the control thread.
+// A converter primed on the control thread for the clip a track is predicted
+// to read where a plan takes over: across a trajectory change (taken at
+// adoption), or from a play start, a seek or a loop change (taken by the first
+// block that reads it). Only an exact match may take it. The old converter then
+// stays here for reclamation with the plan on the control thread.
 struct LaunchSpare {
     std::unique_ptr<RateClipState> state;
     const ClipPlayer* player = nullptr;
     const PlayrateTimeline* timeline = nullptr;
     std::int64_t anchor = 0, startQuantum = INT64_MIN, launchCycle = 0;
+    bool unanchored = false;
     std::uint32_t primes = 0;
     // The loop its source folded by while it primed (PlayerSource).
     double loopStart = 0, loopEnd = 0;
     bool looping = false;
 };
+// What a track plays there, and at a start with a launch what that one ends.
+using LaunchSpares = std::array<std::unique_ptr<LaunchSpare>, 2>;
 
 // An audio item ready to play: which source frames land on which samples.
 struct Clip {

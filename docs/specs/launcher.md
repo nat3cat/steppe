@@ -230,14 +230,18 @@ items will.
   frames early (72 ms at 48 kHz), and the third reader is fed once every 64 frames until the switch. At the
   switch the readers rotate. What a converter is fed depends on the switch and the trajectory and never on
   when a block came, so the replay warms up alike.
-- Without a warm-up (from stop, after a seek) the reader is fed all at once. That is the most expensive block
-  of a launch: 53 feeds and up to 32 quanta to catch up, per track.
+- A play from stop, a seek and a new loop have no time for a warm-up. The main thread feeds a converter for
+  each clip the track starts with there: the one launched for the start, the one that plays on, and the one a
+  launch ends. That is done for the tracks the callback runs, before it hears of the start. The renderer feeds its
+  own in its first block, which costs 53 feeds per track. A take chain reads its clip a lead ahead, so a
+  launch there can also have up to 32 quanta to catch up.
 - Two warm-ups of one track never overlap. A later launch is placed after the first one's switch.
 - **When the rate itself changes while clips play**, both trajectories sound for a short crossfade, on the
   frame where the items cross over too. The main thread prepares a converter for each clip that will be
-  playing then. An executor takes it only if the clip, its anchor, its loop pass and the starting quantum all
-  match, and otherwise feeds its own. Both give the same samples; only the cost differs. The old timeline is
+  playing then, too. The old timeline is
   kept until the last reader has left it.
+- An executor takes a prepared converter only if the clip, its anchor, its loop pass and the starting quantum all
+  match, and otherwise feeds its own. Both give the same samples; only the cost differs.
 - Nothing is freed by an executor. Converters it is done with are swapped into the outgoing plan.
 
 **MIDI** puts each event on the first frame whose song position reaches it, and ends what is held where the

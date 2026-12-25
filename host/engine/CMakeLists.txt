@@ -372,6 +372,7 @@ set(_engine_test_sources
   tests/launcher/test_clip_player_rate_live.cpp
   tests/launcher/test_clip_player_rate_presses.cpp
   tests/launcher/test_clip_player_rate_retry.cpp
+  tests/launcher/test_clip_player_rate_start.cpp
   tests/launcher/test_clip_player_rate_stretch.cpp
   tests/launcher/test_clip_player_rate_stretch_chain.cpp
   tests/launcher/test_clip_player_rate_trajectory.cpp
