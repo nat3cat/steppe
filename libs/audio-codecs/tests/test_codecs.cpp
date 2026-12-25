@@ -136,6 +136,59 @@ TEST_CASE("Ogg Vorbis files are read like the others") {
     std::filesystem::remove_all(dir);
 }
 
+TEST_CASE("a distant place in an MP3 or Ogg file is what decoding up to it gives") {
+    const auto dir = test::uniqueTempDir("supple-seek-");
+    // Bursts of noise between quiet tones: MP3 saves up bits for them, so that its
+    // frames need those before them.
+    const auto sound = [](double rate, std::size_t channels) {
+        auto d = tone(rate, channels, 40.0);
+        std::uint32_t noise = 1;
+        for (std::size_t c = 0; c < channels; ++c)
+            for (std::size_t i = 0; i < d.frames(); ++i) {
+                noise = noise * 1664525u + 1013904223u;
+                const bool burst = i % 30000 > 28000;
+                d.channels[c][i] *= burst ? 0.5f : 0.02f;
+                if (burst) d.channels[c][i] += static_cast<float>(noise >> 8) / (1u << 25);
+            }
+        return d;
+    };
+    struct Kind {
+        const char* name;
+        std::vector<std::uint8_t> bytes;
+    };
+    std::vector<Kind> kinds;
+    const auto mp3 = [&](const char* name, double rate, std::size_t channels, bool vbr, int kbps) {
+        codecs::Mp3Options options;
+        options.vbr = vbr;
+        options.bitrateKbps = kbps;
+        kinds.push_back({name, requireValue(codecs::encodeMp3(sound(rate, channels), options))});
+    };
+    mp3("320.mp3", 48000, 2, false, 320);
+    mp3("64.mp3", 44100, 2, false, 64);
+    mp3("vbr.mp3", 44100, 2, true, 0);
+    mp3("low.mp3", 22050, 1, false, 32);
+    kinds.push_back({"sound.ogg", requireValue(codecs::encodeVorbis(sound(44100, 2)))});
+    for (const Kind& kind : kinds) {
+        CAPTURE(kind.name);
+        REQUIRE(writeFileAtomic(dir / kind.name, kind.bytes));
+        const auto whole = requireValue(audio::readAudio(dir / kind.name));
+        const auto frames = static_cast<std::int64_t>(whole.frames());
+        auto reader = requireValue(audio::SeekReader::open(dir / kind.name));
+        std::vector<std::vector<float>> got(whole.channelCount(), std::vector<float>(3000));
+        std::vector<float*> into;
+        for (auto& channel : got) into.push_back(channel.data());
+        // Far apart, so that none of them is near the one before.
+        for (int i = 0; i < 40; ++i) {
+            const std::int64_t first = (std::int64_t{i} * 17 % 40) * (frames - 3000) / 40 + i;
+            CAPTURE(first);
+            REQUIRE(reader.read(first, 3000, into.data()));
+            for (std::size_t c = 0; c < got.size(); ++c)
+                CHECK(std::equal(got[c].begin(), got[c].end(), whole.channels[c].begin() + first));
+        }
+    }
+    std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("encoders on several threads at once give the same bytes (run under tsan)") {
     const auto d = tone(44100, 2, 0.2);
     const auto mp3 = codecs::encodeMp3(d).value();

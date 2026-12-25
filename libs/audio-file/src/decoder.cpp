@@ -119,6 +119,10 @@ class WavDecoder final : public Decoder {
         wav_.bytesRemaining = (dataFrames_ - frame) * frameBytes_;
         return true;
     }
+    bool jump(std::uint64_t frame) override {
+        if (fixedFrames) return seek(frame);
+        return drwav_seek_to_pcm_frame(&wav_, frame) == DRWAV_TRUE;  // ADPCM: it decodes up to it
+    }
     std::FILE* file() const override { return input_.file.get(); }
 
   private:
@@ -214,6 +218,11 @@ class FlacDecoder final : public Decoder {
     std::uint64_t read(std::uint64_t frames, float* out) override {
         return drflac_read_pcm_frames_f32(flac_, frames, out);
     }
+    bool jump(std::uint64_t frame) override {
+        // dr_flac takes a length the file does not say for none.
+        if (frame > 0 && frame >= declared) return false;
+        return drflac_seek_to_pcm_frame(flac_, frame) == DRFLAC_TRUE;
+    }
     std::FILE* file() const override { return input_.file.get(); }
 
   private:
@@ -239,12 +248,72 @@ class Mp3Decoder final : public Decoder {
     std::uint64_t read(std::uint64_t frames, float* out) override {
         return drmp3_read_pcm_frames_f32(&mp3_, frames, out);
     }
+    // An MP3 frame can need the bits of some before it. dr_mp3 leaves out the ones it
+    // cannot decode for that, without counting them, so that its own seek may end up
+    // earlier than it says. Decoding begins well before a frame whose place in the
+    // file is known, and that one sets the count right.
+    bool jump(std::uint64_t frame) override {
+        const std::uint64_t target = frame + mp3_.delayInPCMFrames;
+        if (frame > 0) index();
+        const Place* known = placeBefore(target);
+        const Place* begin =
+            known && known->frame >= lead_ ? placeBefore(known->frame - lead_) : nullptr;
+        if (!begin) return drmp3_seek_to_pcm_frame(&mp3_, 0) == DRMP3_TRUE && skip(frame);
+        drmp3_seek_point point{begin->byte, begin->frame, 0, 0};
+        const bool there = drmp3_bind_seek_table(&mp3_, 1, &point) == DRMP3_TRUE &&
+                           drmp3_seek_to_pcm_frame(&mp3_, begin->frame) == DRMP3_TRUE;
+        (void)drmp3_bind_seek_table(&mp3_, 0, nullptr);
+        if (!there) return false;
+        while (decodedTo() < known->byte)
+            if (!skip(std::max<std::uint64_t>(1, mp3_.pcmFramesRemainingInMP3Frame))) return false;
+        if (decodedTo() != known->byte) return false;
+        mp3_.currentPCMFrame = known->frame - mp3_.pcmFramesRemainingInMP3Frame;
+        return skip(target - mp3_.currentPCMFrame);
+    }
     std::FILE* file() const override { return input_.file.get(); }
 
   private:
+    // Where an MP3 frame begins in the file, and the first PCM frame it holds.
+    struct Place {
+        std::uint64_t byte = 0, frame = 0;
+    };
+    // Finds a number of them, which reads the file twice without decoding it.
+    void index() {
+        if (indexed_) return;
+        indexed_ = true;
+        std::uint32_t count = 1024;  // half a minute apart in ten hours
+        std::vector<drmp3_seek_point> points(count);
+        if (drmp3_seek_to_pcm_frame(&mp3_, 0) != DRMP3_TRUE || !skip(1)) return;
+        const std::uint64_t length =
+            mp3_.pcmFramesConsumedInMP3Frame + mp3_.pcmFramesRemainingInMP3Frame;
+        if (drmp3_seek_to_pcm_frame(&mp3_, 0) != DRMP3_TRUE ||
+            drmp3_calculate_seek_points(&mp3_, &count, points.data()) != DRMP3_TRUE)
+            return;
+        // More than any frame reaches back.
+        lead_ = 32 * length;
+        for (const drmp3_seek_point& point : std::span(points).first(count)) {
+            // A point is the place of one MP3 frame and counts from the one after it.
+            const std::uint64_t next = point.pcmFrameIndex - point.pcmFramesToDiscard;
+            if (point.mp3FramesToDiscard == 0 || next < length) continue;
+            const Place place{point.seekPosInBytes, next - length};
+            if (places_.empty() || places_.back().byte < place.byte) places_.push_back(place);
+        }
+    }
+    const Place* placeBefore(std::uint64_t frame) const {
+        const auto after = std::ranges::upper_bound(places_, frame, {}, &Place::frame);
+        return after == places_.begin() ? nullptr : &*std::prev(after);
+    }
+    // The end of the last MP3 frame it took from the file.
+    std::uint64_t decodedTo() const { return mp3_.streamCursor - mp3_.dataSize; }
+    bool skip(std::uint64_t frames) {
+        return drmp3_read_pcm_frames_s16(&mp3_, frames, nullptr) == frames;
+    }
+
     Input input_;
     drmp3 mp3_{};
-    bool open_ = false;
+    bool open_ = false, indexed_ = false;
+    std::vector<Place> places_;  // in order
+    std::uint64_t lead_ = 0;     // PCM frames
 };
 
 // Ogg Vorbis. Every stream of a chained file must have the first one's shape.
@@ -255,20 +324,10 @@ class VorbisDecoder final : public Decoder {
         if (open_) ov_clear(&vorbis_);
     }
     bool open() {
-        ov_callbacks callbacks{
-            [](void* out, std::size_t size, std::size_t count, void* input) -> std::size_t {
-                return size ? static_cast<Input*>(input)->read(out, size * count) / size : 0;
-            },
-            [](void* input, ogg_int64_t offset, int from) {
-                return static_cast<Input*>(input)->seek(offset, from) ? 0 : -1;
-            },
-            nullptr,
-            [](void* input) { return static_cast<long>(static_cast<Input*>(input)->tell()); }};
-        // Once to learn the length, for which vorbisfile seeks. It keeps positions
-        // in a `long`, which on Windows ends at 2 GiB; a longer file does not say.
-        if (input_.size <= static_cast<std::uint64_t>(std::numeric_limits<long>::max())) {
+        // Once to learn the length, for which vorbisfile seeks.
+        if (seeks()) {
             OggVorbis_File whole{};
-            if (ov_open_callbacks(&input_, &whole, nullptr, 0, callbacks) != 0) return false;
+            if (ov_open_callbacks(&input_, &whole, nullptr, 0, kSeeking) != 0) return false;
             bool alike = true;
             for (int i = 0; i < ov_streams(&whole); ++i) {
                 const vorbis_info* info = ov_info(&whole, i);
@@ -280,15 +339,16 @@ class VorbisDecoder final : public Decoder {
                 total > 0 && static_cast<std::uint64_t>(total) / 4096 <= input_.size)
                 declared = static_cast<std::uint64_t>(total);
             ov_clear(&whole);
-            if (!alike || !input_.seek(0, SEEK_SET)) return false;
+            if (!alike) return false;
         }
         // Then to read it in order: after seeks of its own it starts a chained file
         // of short streams at a later one, and leaves out what precedes a damaged page.
-        callbacks.seek_func = nullptr;
-        callbacks.tell_func = nullptr;
-        open_ = ov_open_callbacks(&input_, &vorbis_, nullptr, 0, callbacks) == 0;
-        const vorbis_info* info = open_ ? ov_info(&vorbis_, -1) : nullptr;
-        return info && matches(*info);
+        return start(false);
+    }
+    bool jump(std::uint64_t frame) override {
+        if (frame == 0) return start(false);
+        return seeks() && frame < declared && (jumps_ || start(true)) &&
+               ov_pcm_seek(&vorbis_, static_cast<ogg_int64_t>(frame)) == 0;
     }
     std::uint64_t read(std::uint64_t frames, float* out) override {
         std::uint64_t done = 0;
@@ -318,6 +378,32 @@ class VorbisDecoder final : public Decoder {
     std::FILE* file() const override { return input_.file.get(); }
 
   private:
+    static constexpr ov_callbacks kSeeking{
+        [](void* out, std::size_t size, std::size_t count, void* input) -> std::size_t {
+            return size ? static_cast<Input*>(input)->read(out, size * count) / size : 0;
+        },
+        [](void* input, ogg_int64_t offset, int from) {
+            return static_cast<Input*>(input)->seek(offset, from) ? 0 : -1;
+        },
+        nullptr, [](void* input) { return static_cast<long>(static_cast<Input*>(input)->tell()); }};
+    // vorbisfile keeps positions in a `long`, which on Windows ends at 2 GiB. A
+    // longer file is only read in order.
+    bool seeks() const {
+        return input_.size <= static_cast<std::uint64_t>(std::numeric_limits<long>::max());
+    }
+    // From the beginning, to read it in order or to jump in it.
+    bool start(bool jumping) {
+        if (open_) ov_clear(&vorbis_);
+        vorbis_ = {};
+        ov_callbacks callbacks = kSeeking;
+        if (!jumping) callbacks.seek_func = nullptr;
+        if (!jumping) callbacks.tell_func = nullptr;
+        open_ = input_.seek(0, SEEK_SET) &&
+                ov_open_callbacks(&input_, &vorbis_, nullptr, 0, callbacks) == 0;
+        jumps_ = open_ && jumping;
+        const vorbis_info* info = open_ ? ov_info(&vorbis_, -1) : nullptr;
+        return info && matches(*info);
+    }
     // Vorbis puts the centre between left and right and the low frequencies last;
     // a WAV starts with left, right, centre, low.
     unsigned order(unsigned channel) const {
@@ -345,7 +431,7 @@ class VorbisDecoder final : public Decoder {
 
     Input input_;
     OggVorbis_File vorbis_{};
-    bool open_ = false;
+    bool open_ = false, jumps_ = false;
 };
 
 template <class Kind>

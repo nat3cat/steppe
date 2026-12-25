@@ -52,6 +52,11 @@ class Decoder {
     virtual std::uint64_t read(std::uint64_t frames, float* out) = 0;
     // The next frame to read. Only with fixedFrames, and at most `declared`.
     virtual bool seek(std::uint64_t) { return false; }
+    // The same in any format, by the format's own index. The samples from there on
+    // are those of reading in order, except in a damaged file, where the two count
+    // differently. False where that is not possible, which it always is for 0: the
+    // decoder is then at no defined frame until the next jump.
+    virtual bool jump(std::uint64_t frame) = 0;
     // The open file, to tell whether it was changed meanwhile; null for bytes.
     virtual std::FILE* file() const = 0;
     // Whether the end of its frames was an error of the disk.

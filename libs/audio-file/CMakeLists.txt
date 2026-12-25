@@ -10,6 +10,7 @@ supple_add_library(audio-file
     src/inspect.cpp
     src/metadata.cpp
     src/resample.cpp
+    src/seek_reader.cpp
     src/wav_encode.cpp
     src/wav_stream.cpp
   DEPS supple::core-base supple::core-dsp

@@ -154,6 +154,40 @@ class FrameReader {
     std::vector<float> run_;
 };
 
+// Any frames of a file of any format, for listening to it. A distant one is found
+// by the format's own index, not by decoding what lies before it. The samples are
+// readAudio's, except in a damaged file, whose frames the two may count differently.
+// It holds the file open. One thread at a time.
+class SeekReader {
+  public:
+    // Its first `maxChannels` channels.
+    static Result<SeekReader> open(const std::filesystem::path& path, int maxChannels = 64);
+    SeekReader(SeekReader&&) noexcept;
+    SeekReader& operator=(SeekReader&&) noexcept;
+    ~SeekReader();
+
+    double sampleRate() const;
+    int channels() const { return channels_; }
+
+    // Frames [first, first + count) into `out`, one pointer per channel; silence
+    // from the end of the file on, which inspect() knows. "audio.read" when the
+    // disk fails.
+    Status read(std::int64_t first, std::size_t count, float* const* out);
+
+  private:
+    SeekReader(std::unique_ptr<detail::Decoder> decoder, int channels);
+    std::int64_t heldTo() const;
+    Status decodeTo(std::int64_t end, std::int64_t from);
+
+    std::unique_ptr<detail::Decoder> decoder_;
+    int channels_;
+    // What was decoded last, interleaved: the next read may begin a little before
+    // the last one ended.
+    std::vector<float> held_;
+    std::int64_t from_ = 0;  // its first frame
+    bool ended_ = false;
+};
+
 // Tests: how many files have been decoded, by readAudio, readAudioHead or
 // decodeAudio. The media model must read a file's header — inspect() — never
 // decode it to learn metadata.

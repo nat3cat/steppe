@@ -1562,6 +1562,49 @@ TEST_CASE("FrameReader reads any frames of a file with frames of one size") {
     CHECK(reader.read(40000, 100, into).error().code == "audio.read");
 }
 
+TEST_CASE("SeekReader finds any frames of a file of any format, near and far") {
+    const EveryKind kinds;
+    for (const auto& file : kinds.all()) {
+        CAPTURE(file.string());
+        const auto whole = requireValue(readAudio(file));
+        const auto frames = static_cast<std::int64_t>(whole.frames());
+        auto reader = requireValue(SeekReader::open(file, 2));
+        CHECK(reader.sampleRate() == whole.sampleRate);
+        const auto channels = std::min<std::size_t>(2, whole.channelCount());
+        REQUIRE(reader.channels() == static_cast<int>(channels));
+        const auto check = [&](std::int64_t first, std::int64_t count) {
+            CAPTURE(first);
+            CAPTURE(count);
+            std::vector<std::vector<float>> got(
+                channels, std::vector<float>(static_cast<std::size_t>(count), 9.f));
+            std::vector<float*> into;
+            for (auto& channel : got) into.push_back(channel.data());
+            REQUIRE(reader.read(first, static_cast<std::size_t>(count), into.data()));
+            for (std::size_t c = 0; c < channels; ++c) {
+                std::int64_t wrong = -1;
+                for (std::int64_t i = 0; i < count && wrong < 0; ++i) {
+                    const std::int64_t at = first + i;
+                    const float want =
+                        at < frames ? whole.channels[c][static_cast<std::size_t>(at)] : 0.f;
+                    if (got[c][static_cast<std::size_t>(i)] != want) wrong = at;
+                }
+                CHECK(wrong == -1);  // the first frame that differs
+            }
+        };
+        check(frames / 2, 100);
+        for (std::int64_t at = 0; at < frames; at += 3000)
+            check(std::max<std::int64_t>(0, at - 200), 3300);
+        check(1, 1);
+        check(frames - 1, 10);  // silence from the end on
+        check(frames + 100000, 10);
+        check(frames * 3 / 4, 1000);
+        check(0, frames);
+        float* none[] = {nullptr, nullptr};
+        CHECK(reader.read(-1, 1, none).error().code == "audio.range");
+    }
+    CHECK(requireError(SeekReader::open(kinds.dir / "missing.wav")).code == "audio.open");
+}
+
 TEST_CASE("a WAV written to a pipe runs to the end of its file") {
     const fs::path dir = supple::test::uniqueTempDir("supple-audio-endless-");
     fs::remove_all(dir);
