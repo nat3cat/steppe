@@ -303,7 +303,12 @@ class Instance {
     // Also serves a plugin's request_flush while active (see needsAudioFlush()).
     void flushParams() SUPPLE_RT;
     bool needsAudioFlush() const;  // active, a flush was requested, nothing processed since
-    void reset() SUPPLE_RT;        // clap_plugin.reset: [audio-thread & active]
+    // Main thread, for an instance that nobody plays (otherwise it does nothing): a few
+    // milliseconds of silence with a stopped transport. Many plug-ins take what was set in their
+    // editor over only while they process. What they report then waits for takeIdleOutputs().
+    // An instance that is not active is activated, at `sampleRate` if it never was, and stays so.
+    Status settleEdits(double sampleRate);
+    void reset() SUPPLE_RT;  // clap_plugin.reset: [audio-thread & active]
     // How many times reset() was called: a host that keeps per-instance state
     // (a rack's plugin module: which notes it sent) sees the plug-in forgot it.
     std::uint32_t resets() const { return resets_.load(std::memory_order_relaxed); }
@@ -357,12 +362,12 @@ class Instance {
         std::vector<OutputEvent> events;
         std::uint64_t dropped = 0;
     };
-    // Main thread: drains CLAP flush outputs, including active-but-stopped
-    // audio-thread flushes. FIFO, at most kCapacity events; overflow drops the
+    // Main thread: drains what settleEdits() gave and CLAP flush outputs, including
+    // active-but-stopped audio-thread flushes. FIFO, at most kCapacity events; overflow drops the
     // newest event and is counted since the previous drain. Flush times are 0.
     // Note and MIDI output in a flush has no block to belong to: it is dropped
     // and counted in `dropped`. Bridged instances drain over the control channel; bridge failure is
-    // observable through failed(). VST3 has no CLAP flush outputs.
+    // observable through failed(). VST3 has outputs of settleEdits() only.
     IdleOutputs takeIdleOutputs();
 
     // --- editor (main/UI thread). X11/Win32 dimensions are pixels, Cocoa
@@ -459,6 +464,7 @@ class Instance {
     std::atomic<const void*> owner_{nullptr};
     std::atomic<std::uint32_t> resets_{0}, modulationEpoch_{0};
     std::optional<Error> restartError_;
+    IdleOutputs settled_;
     bool editorOpen_ = false;
     double editorScale_ = 1;  // the factor the open editor last received
     std::optional<EditorFrame> closedFrame_;

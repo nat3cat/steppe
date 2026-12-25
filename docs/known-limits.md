@@ -58,8 +58,6 @@ delete its line.
 - Third-party preset lists (CLAP preset discovery, VST3 programs) are not shown.
 - Plug-ins are not told when they render offline. One with a separate quality
   setting for exports uses the one for playing.
-- With no audio device running, a plug-in that applies its editor's changes only
-  while processing loses them when the editor closes.
 - A plug-in that changes its own state without telling the host is saved
   correctly but makes no undo step.
 - Bridging protects Steppe from a plug-in's crash. It is no sandbox against

@@ -13,63 +13,15 @@
 #include <chrono>
 #include <vector>
 
-#include "app_rig.h"
-#include "playback/playback_fixture.h"
+#include "plugins/edge_rig.h"
 
 using namespace supple;
 using namespace supple::engine;
 using namespace app_test;
 
 namespace {
-using Bytes = std::vector<std::uint8_t>;
-const model::Id kFx{model::Kind::Fx, 1};
 // The edge fixture's own state. It says nothing of having it.
 const Bytes kSilent{0, 0, 0, 9};
-
-// The edge fixture on a track, playing or with the engine stopped.
-struct EdgeRig : AppRig {
-    DummyBackend backend{DummyBackend::Options{.mode = DummyBackend::Mode::Manual}};
-    explicit EdgeRig(bool playing) {
-        run("track.add");
-        run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.edge"})");
-        startInCallback(*app, backend);
-        settle();
-        if (!playing) app->stopEngine();
-        REQUIRE(app->instanceOf(kFx));
-    }
-    ~EdgeRig() { app->stopEngine(); }
-    // Both executors take over the latest plan, and what it left out goes.
-    void settle() {
-        for (int i = 0; i < 4 || app->preparingAudio(); ++i) {
-            if (app->engine()) backend.run(1);
-            app->tick();
-            if (app->preparingAudio()) supple::sleepFor(std::chrono::milliseconds(1));
-        }
-    }
-    Bytes held() {
-        settle();
-        if (!app->engine()) startInCallback(*app, backend);  // it loads the project then
-        host::Instance* instance = app->instanceOf(kFx);
-        REQUIRE(instance);
-        return requireValue(instance->saveState());
-    }
-    void changeSilently(const Bytes& state) {
-        REQUIRE(app->instanceOf(kFx));
-        REQUIRE(app->instanceOf(kFx)->loadState(state));
-    }
-    // An edit of the project, as a preset is.
-    void setState(const Bytes& state) {
-        const auto step = requireValue(app->beginTransaction(kTest, "State"));
-        const auto hash = "sha256:" + sha256Hex(state);
-        app->txn().putBlob(hash, std::make_shared<const model::Blob>(model::Blob{state}));
-        app->txn().modify<model::FxInstance>(kFx, [&](auto& fx) { fx.state = hash; });
-        REQUIRE(app->commitTransaction(step));
-    }
-    Bytes stored() {
-        const auto& state = app->head().fx.find(kFx)->state;
-        return state ? app->head().blobs.at(*state)->data : Bytes{};
-    }
-};
 }  // namespace
 
 TEST_CASE("undoing the removal of an FX brings back what its plug-in never reported") {

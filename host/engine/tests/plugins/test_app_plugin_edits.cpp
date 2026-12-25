@@ -450,6 +450,31 @@ TEST_CASE("a VST3 editor closed right after a move ends its drag after that move
         }
 }
 
+TEST_CASE("a VST3 editor's edit after the engine stopped is one step with its state") {
+    Vst3App rig;
+    EngineApp& app = rig.app();
+    (void)levelLane(rig, "read");
+    Stepped blocks(app, 512, {});
+    blocks.cycles(4);
+    app.stopEngine();
+    auto* instance = app.instanceOf(*model::Id::parse("fx_1"));
+    REQUIRE(instance);
+    CHECK(instance->active());
+    app.setFixedClock(1000);
+    app.tick();
+    const auto version = app.head().version;
+    REQUIRE(instance->openEditor({nativeWindowKind(), 0x123456789abULL}, 1));
+    REQUIRE(instance->setParam(2, 0.7));  // moves Level
+    app.setFixedClock(2000);
+    app.tick();
+    CHECK(app.head().version == version + 1);
+    const auto* fx = app.head().fx.find(*model::Id::parse("fx_1"));
+    CHECK(fx->params.at(3) == doctest::Approx(0.7));
+    REQUIRE(fx->state);
+    CHECK(app.head().blobs.at(*fx->state)->data == requireValue(instance->saveState()));
+    instance->closeEditor();
+}
+
 TEST_CASE("a bypassed VST3's editor edit is the plug-in's, recorded once") {
     // A bypassed stage does not process unless asked: an editor edit asks, so
     // the edit is reported as the plug-in's gesture there too, in both

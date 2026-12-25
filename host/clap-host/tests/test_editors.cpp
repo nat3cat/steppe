@@ -69,6 +69,56 @@ TEST_CASE("native CLAP editor parents retain pointer width and clean up partial 
         CHECK_FALSE(instance.openEditor(parent, std::numeric_limits<double>::quiet_NaN()));
     }
 }
+TEST_CASE("a plug-in that nobody plays takes over what its editor set, and reports it") {
+    using Kind = OutputEvent::Kind;
+    setBridgeExecutable(BRIDGE_PATH);
+    const NativeWindow parent{nativeWindowKind(), 0x123456789abULL};
+    const auto info = editorFixture(FIXTURE_CLAP_PATH, "com.suppleaudio.test.edge");
+    for (bool isolated : {false, true}) {
+        if (isolated && nativeWindowKind() == NativeWindow::Kind::Cocoa) continue;
+        CAPTURE(isolated);
+        auto instance = requireValue(Instance::create(info, {}, isolated));
+        REQUIRE(instance->loadState(std::array<std::uint8_t, 4>{54, 0, 0, 0}));
+        instance->serviceMainThread();  // the flush that a load asks for
+        REQUIRE(instance->openEditor(parent, 1));
+        instance->serviceMainThread();
+        CHECK(instance->takeIdleOutputs().events.empty());
+        CHECK(requireValue(instance->paramValue(7)) == 0);
+        // Whoever plays it has the edit from it.
+        REQUIRE(instance->claimOwner(&parent));
+        REQUIRE(instance->settleEdits(48000));
+        CHECK(requireValue(instance->paramValue(7)) == 0);
+        instance->setOwner(nullptr);
+        REQUIRE(instance->settleEdits(48000));
+        CHECK(requireValue(instance->paramValue(7)) == 10);
+        const auto reported = instance->takeIdleOutputs();
+        REQUIRE(reported.events.size() == 4);
+        CHECK(reported.dropped == 0);
+        CHECK(reported.events[0].kind == Kind::GestureBegin);
+        CHECK(reported.events[1].value == 5);
+        CHECK(reported.events[2].value == 10);
+        CHECK(reported.events[3].kind == Kind::GestureEnd);
+        CHECK(instance->active());
+        CHECK(instance->sampleRate() == 48000);
+        CHECK_FALSE(instance->processing());
+        CHECK(instance->owner() == nullptr);
+        CHECK(instance->takeIdleOutputs().events.empty());
+        instance->closeEditor();
+    }
+    // A VST3's edits wait for its processor whether or not it is active.
+    auto instance = requireValue(
+        Instance::create(editorFixture(FIXTURE_VST3_PATH, "Test VST3 Stepped Echo"), {}));
+    REQUIRE(instance->activate(44100, 1, 64));
+    REQUIRE(instance->openEditor(parent, 1));
+    REQUIRE(instance->setParam(2, 0.25));  // the fixture's editor moves its Level (3)
+    REQUIRE(instance->settleEdits(48000));
+    const auto reported = instance->takeIdleOutputs();
+    CHECK(std::any_of(reported.events.begin(), reported.events.end(), [](const OutputEvent& e) {
+        return e.kind == Kind::ParamValue && e.paramId == 3 && e.value == doctest::Approx(0.25);
+    }));
+    CHECK(instance->sampleRate() == 44100);
+    instance->closeEditor();
+}
 TEST_CASE("a live display-scale change reaches the plug-in and keeps a logical size") {
     const auto info = editorFixture(FIXTURE_CLAP_PATH, "com.suppleaudio.test.edge");
     setBridgeExecutable(BRIDGE_PATH);

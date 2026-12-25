@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "backend.h"
+#include "bridge_notifications.h"
 #include "clap_backend.h"
 #include "clap_library.h"
 #include "editor_platform.h"
@@ -583,7 +584,64 @@ Instance::Notifications Instance::takeNotifications() {
     return notes;
 }
 
-Instance::IdleOutputs Instance::takeIdleOutputs() { return backend_->takeIdleOutputs(); }
+Status Instance::settleEdits(double sampleRate) {
+    // A gesture may take two blocks: its begin and value in one, its end in the next.
+    constexpr std::uint32_t kFrames = 256;
+    constexpr int kBlocks = 3;
+    if (failed() || processing_ || !claimOwner(this)) return okStatus();
+    struct Release {
+        Instance& instance;
+        ~Release() { instance.setOwner(nullptr); }
+    } release{*this};
+    if (!active_)
+        SUPPLE_TRY(activate(sampleRate_ > 0 ? sampleRate_ : sampleRate, 1,
+                            maxFrames_ > 0 ? maxFrames_ : 1024));
+    (void)takeProcessRequest();
+    if (!startProcessing())
+        return Error("host.process", info_.id + " did not start processing", {},
+                     "it takes over what its editor set when it plays");
+    const std::uint32_t frames = std::min(kFrames, maxFrames_);
+    const std::vector<float> silent(frames, 0.0f);
+    const std::vector<const float*> in(std::max(ports_.in, ports_.key), silent.data());
+    const std::uint32_t aux = ports_.auxChannels();
+    std::vector<float> unheard(std::size_t{frames} * (ports_.out + aux));
+    std::vector<float*> out;
+    for (std::uint32_t c = 0; c < ports_.out + aux; ++c)
+        out.push_back(unheard.data() + std::size_t{frames} * c);
+    std::vector<OutputEvent> events(IdleOutputs::kCapacity);
+    OutputEvents reports{.storage = events};
+    const Transport stopped{.playing = false};
+    ProcessBlock block;
+    block.inputs = ports_.in ? in.data() : nullptr;
+    block.inputChannels = ports_.in;
+    block.sidechain = keyActive_ ? in.data() : nullptr;
+    block.sidechainChannels = keyActive_ ? ports_.key : 0;
+    block.outputs = out.data();
+    block.outputChannels = ports_.out;
+    block.auxOutputs = out.data() + ports_.out;
+    block.auxOutputChannels = aux;
+    block.frames = frames;
+    block.transport = &stopped;
+    for (int i = 0; i < kBlocks && !failed(); ++i)
+        if (processBlock(block, &reports) == ProcessResult::Fault) quarantine(ProcessFault::Error);
+    stopProcessing();
+    IdleOutputs idle{.events = {}, .dropped = reports.dropped};
+    for (std::size_t i = 0; i < reports.count; ++i) {
+        if (events[i].midiOutput()) continue;  // nobody hears it
+        idle.events.push_back(events[i]);
+        idle.events.back().time = 0;
+    }
+    bridge::mergeIdleOutputs(settled_, idle);
+    return okStatus();
+}
+
+Instance::IdleOutputs Instance::takeIdleOutputs() {
+    auto outputs = backend_->takeIdleOutputs();
+    if (settled_.events.empty() && settled_.dropped == 0) return outputs;
+    auto all = std::exchange(settled_, {});
+    bridge::mergeIdleOutputs(all, outputs);
+    return all;
+}
 
 std::vector<std::pair<int, std::uint32_t>> Instance::watchedFds() const {
     if (faulted()) return {};

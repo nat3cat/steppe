@@ -46,6 +46,15 @@ Status EngineApp::engineStarted(Engine& engine) {
     return okStatus();
 }
 
+Result<host::Instance*> EngineApp::instanceFor(Id fx) {
+    if (auto* running = instanceOf(fx)) return running;
+    const auto* found = head().fx.find(fx);
+    if (!found || engine())
+        return Error("engine.no_instance", fx.str() + " does not run", "/fx/" + fx.str(),
+                     "engine.status says which effects failed, and why");
+    return pool_->get(fx, *found, head());
+}
+
 void EngineApp::engineStopping(CaptureEnd why) {
     captures_.engineStopping(why);
     automation_.engineStopping();
@@ -154,6 +163,7 @@ std::optional<std::uint64_t> EngineApp::nextServiceDelayMs() const {
     };
     if (const auto due = autosaveDueMs()) at(*due);
     if (const auto retry = host_.nextRetry()) at(*retry);
+    if (const auto settle = edits_.nextSettle()) at(*settle);
     if (!history_.open())
         if (const auto due = learn_->nextCommitMs()) at(*due);
     if (!history_.open())

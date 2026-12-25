@@ -436,7 +436,8 @@ set(_engine_test_sources
   tests/plugins/test_bridge_engine.cpp
   tests/plugins/test_fx_commands.cpp
   tests/plugins/test_instance_pool.cpp
-  tests/plugins/test_kept_settings.cpp
+  tests/plugins/test_editor_edits.cpp
+    tests/plugins/test_kept_settings.cpp
   tests/plugins/test_load_overrides.cpp
   tests/plugins/test_mono_plugins.cpp
   tests/plugins/test_plugin_describe.cpp

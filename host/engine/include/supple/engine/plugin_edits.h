@@ -45,6 +45,12 @@ class PluginEdits {
     // no engine runs. Reports wait while a transaction is open, and those of audio rendered ahead
     // until it is heard.
     void service();
+    // While no engine plays, a plug-in with its editor open, or one that asked for it, processes
+    // a moment of silence at a time: many take what was set in their editor over only then.
+    // service() does so when it is due; none is while an engine plays (serviceMs() time).
+    std::optional<std::uint64_t> nextSettle() const;
+    // Before the editor of `fx` closes: what was set in it is in the project.
+    void editorLeft(model::Id fx);
     // Reads the states that plug-ins said have changed, once no transaction is open.
     void captureChanged();
     // Reads every running plug-in's state (a sampler's loaded files), whether or not it said it
@@ -99,6 +105,8 @@ class PluginEdits {
     struct Address;
 
     Source source() const;
+    bool settles(model::Id fx) const;
+    void settle(model::Id fx);
     PluginOutputs take();
     void takeReports();
     void dropPending();
@@ -133,6 +141,7 @@ class PluginEdits {
     Source source_;  // of what is pending
     Losses lost_;
     std::uint64_t engineDrops_ = 0, voiceDrops_ = 0, ownDrops_ = 0;
+    std::uint64_t settledMs_ = 0;     // the last time all were
     std::vector<model::Id> changed_;  // whose states to read
     std::optional<Touched> touched_;
     std::uint64_t touches_ = 0;

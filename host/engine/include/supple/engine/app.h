@@ -436,6 +436,8 @@ class EngineApp : public cmd::Host,
                                               std::vector<RecordingWarning>* warnings = nullptr);
     // The real-time engine's instance of `fx` (tests and tools), or null.
     host::Instance* instanceOf(model::Id fx) const { return pool_->find(fx); }
+    // The same, made now while no engine runs: an editor opens without an audio device.
+    Result<host::Instance*> instanceFor(model::Id fx);
     // Playing, stopping, recording, the loop and punch ranges and the metronome.
     TransportControl& transport() { return transport_; }
     const TransportControl& transport() const { return transport_; }

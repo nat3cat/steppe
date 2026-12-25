@@ -316,14 +316,12 @@ Status PluginWindows::open(model::Id fx) {
     const model::Session& s = app_.head();
     const model::FxInstance* info = s.fx.find(fx);
     if (!info) return Error("gui.editor", "no effect " + views::objectName(s, fx));
-    host::Instance* instance = app_.instanceOf(fx);
-    if (!instance)
-        return Error("gui.editor", "the effect is not running", "",
-                     "start the engine (engine.start) to open its editor");
+    auto instance = app_.instanceFor(fx);
+    if (!instance) return std::move(instance).error();
     const auto title = editorTitle(s, fx);
     Editor editor;
     editor.fx = fx;
-    editor.instance = instance;
+    editor.instance = *instance;
     return attach(std::move(editor), title);
 }
 
@@ -398,6 +396,7 @@ void PluginWindows::drop(std::size_t index) {
     // The instance may already be gone (the engine replaced it): only close the
     // editor of the instance that is still the effect's.
     if (!e.fx || app_.instanceOf(*e.fx) == e.instance) {
+        if (e.fx) app_.pluginEdits().editorLeft(*e.fx);
         e.instance->closeEditor();
         // A bridge-owned window reports where it was as it closes.
         if (!e.window)

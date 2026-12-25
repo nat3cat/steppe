@@ -100,7 +100,10 @@ and per-note pressure are converted when MIDI 1.0 can say it, else counted as
 
 A CLAP that puts out parameter changes while nothing plays has them collected in
 `takeIdleOutputs()`: the oldest 1024 are kept, and the loss is counted. Notes
-there belong to no block and are dropped.
+there belong to no block and are dropped. A plug-in that takes its editor's
+changes over only while it processes says nothing then: `settleEdits()` gives one
+that nobody plays a few short blocks of silence on the main thread, and what it
+puts out is collected with the rest.
 
 A **VST3 editor's** edits are queued to its processor and come back with the
 next block as a gesture, as a CLAP's do. They are recorded and hold a writing

@@ -17,6 +17,7 @@ using model::Id;
 
 namespace {
 constexpr std::size_t kPending = 8192, kMovements = 128, kMovementPoints = 4096;
+constexpr std::uint64_t kSettleMs = 100;
 using Kind = host::OutputEvent::Kind;
 
 // About the parameter itself, not about one note's copy of it.
@@ -118,11 +119,43 @@ PluginEdits::Source PluginEdits::source() const {
     return {engine->planGeneration(), engine->patchSequence(), engine->meterClock().epoch};
 }
 
+// The plug-ins of ours say what their editor sets by themselves.
+bool PluginEdits::settles(Id fx) const {
+    const host::Instance* instance = client_.instances().find(fx);
+    if (!instance || instance->failed()) return false;
+    return (instance->editorOpen() && !instance->info().semantic) ||
+           (instance->sampleRate() > 0 &&
+            (instance->processRequested() || instance->needsAudioFlush()));
+}
+
+void PluginEdits::settle(Id fx) {
+    if (host_.engine() || !settles(fx)) return;
+    // One that cannot is failed, which is reported, or keeps the edit until it plays.
+    (void)client_.instances().find(fx)->settleEdits(history_.head().project->sampleRate);
+}
+
+std::optional<std::uint64_t> PluginEdits::nextSettle() const {
+    if (host_.engine()) return std::nullopt;
+    for (const auto& fx : history_.head().fx)
+        if (settles(fx.id)) return settledMs_ + kSettleMs;
+    return std::nullopt;
+}
+
+void PluginEdits::editorLeft(Id fx) {
+    if (host_.engine()) return;
+    settle(fx);
+    service();
+}
+
 PluginOutputs PluginEdits::take() {
     if (Engine* engine = host_.engine()) {
         auto taken = engine->takePluginOutputs();
         for (const Id fx : engine->takeDirtyStates()) stateChanged(fx);
         return taken;
+    }
+    if (const auto now = env_.serviceMs(); now >= settledMs_ + kSettleMs) {
+        for (const auto& fx : history_.head().fx) settle(fx.id);
+        settledMs_ = now;
     }
     PluginOutputs taken;
     taken.dropped = engineDrops_;
@@ -509,6 +542,10 @@ void PluginEdits::captureChanged() {
 
 void PluginEdits::captureAll(std::vector<schema::Warning>* failures) {
     if (history_.open()) return;
+    if (!host_.engine()) {
+        for (const auto& fx : history_.head().fx) settle(fx.id);
+        service();
+    }
     std::vector<Id> running;
     for (const auto& e : history_.head().fx) running.push_back(e.id);
     for (const Id id : running) {

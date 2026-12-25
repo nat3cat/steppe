@@ -107,6 +107,10 @@ and `PluginEdits::service()` turns them into edits.
   single notes.
 - **Lost reports are made up for by looking.** The queues are bounded. When one overflows, open gestures of the
   fx concerned end and its current values are read; missing points of automation are not invented.
+- **Without an engine a plug-in still takes over what was set.** Many do so only while they process. One
+  whose editor is open, or that asks to process, is given a few milliseconds of silence on the main thread
+  (`Instance::settleEdits()`), ten times a second at most, and once more before its editor closes and before a
+  save. An editor also opens when no audio device ever ran.
 - A plain plug-in's state is one block of bytes. Two parameters dragged together, as on an XY pad, share it, so
   the step for the first has the second's value of that moment.
 

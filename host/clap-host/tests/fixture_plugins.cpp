@@ -1211,7 +1211,9 @@ bool CLAP_ABI edgeGuiShow(const clap_plugin_t* pl) {
     if (E(pl)->config[0] == 4) return false;
     E(pl)->guiShown = true;
     if (E(pl)->config[0] >= 30) E(pl)->editorPending = 1;
-    if (E(pl)->config[0] == 9 || E(pl)->config[0] == 10 || E(pl)->config[0] >= 30) {
+    // Mode 54 asks for nothing: what its editor set waits for its process().
+    if (E(pl)->config[0] == 9 || E(pl)->config[0] == 10 ||
+        (E(pl)->config[0] >= 30 && E(pl)->config[0] != 54)) {
         const auto* params = static_cast<const clap_host_params_t*>(
             E(pl)->host->get_extension(E(pl)->host, CLAP_EXT_PARAMS));
         params->request_flush(E(pl)->host);
