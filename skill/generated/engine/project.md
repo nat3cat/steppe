@@ -1005,7 +1005,7 @@ Result:
 
 Save the project (canonical JSON) to its file or a new path.
 
-path: where to save (becomes the project's file); omit to save in place. The file keeps every branch with its unmerged steps (undoable after opening) and which branch is current; history: true also keeps undo history. warnings: running plug-ins whose current state could not be read; the file keeps the state each had before (fx.restart, then save again, or replace the plug-in); project.history_backup names the copy kept of a file whose branches could not be restored when opened. project.recording: a first save, or a save into another folder, while recording; stop first. project.autosave_folder: the autosave folder beside the file (<file>-data) could not be read; nothing was written.
+path: where to save (becomes the project's file); omit to save in place. The file keeps every branch with its unmerged steps (undoable after opening) and which branch is current; history: true also keeps undo history. warnings: running plug-ins whose current state could not be read; the file keeps the state each had before (fx.restart, then save again, or replace the plug-in); project.history_backup names the copy kept of a file whose branches could not be restored when opened. A first save and a save into another folder take the media along, which can take long. The project can be edited and played meanwhile: the file has it as it is when the copying ends, and a recording begun meanwhile ends first. A batch or a script waits, unless it asks for a job. project.recording: a first save, or a save into another folder, while recording; stop first. project.autosave_folder: the autosave folder beside the file (<file>-data) could not be read; nothing was written. project.too_large: more than can be opened again; the file before it is unchanged. project.saving: another such job still runs.
 
 Kind: `action`. Exposure: `mcp-tool`.
 
@@ -1015,6 +1015,7 @@ Kind: `action`. Exposure: `mcp-tool`.
 | --- | --- | --- | --- | --- | --- |
 | `path` | string |  |  |  |  |
 | `history` | boolean |  |  | false | Also keep undo and redo history |
+| `job` | boolean |  |  | false | Answer {job} at once and copy the media in the background: job.status has the reply, job.cancel stops it and leaves everything as it was. |
 
 ### Result
 
@@ -1031,9 +1032,11 @@ Kind: `action`. Exposure: `mcp-tool`.
       "items": {
         "type": "object"
       }
+    },
+    "job": {
+      "type": "string"
     }
   },
-  "required": ["path"],
   "additionalProperties": false
 }
 
@@ -1089,6 +1092,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `render.start_beat` | number |  | 0.0..1e+09 |  |  |
 | `render.end_beat` | number |  | ..1e+09 |  |  |
 | `render.tail_s` | number |  | 0.0..600.0 |  | Seconds rendered past the end |
+| `render.plugin_quality` | string |  |  |  | as_played (default): what plays is what is written. export: plug-ins are told that a file is rendered, and one with a quality of its own for that uses it One of: as_played, export. |
 | `render.pattern` | string or object |  |  |  | File name pattern, as {project}/{track|lower}-{region_number:02}; one for every source, or {mix, stems, regions} |
 | `render.sample_rate` | integer |  | 8000.0..384000.0 |  | Default: the project rate |
 | `render.channels` | integer or string |  |  |  | 1 (mono, (L+R)/2), 2 (stereo) or "track" (stems: mono files for 1-channel tracks) |

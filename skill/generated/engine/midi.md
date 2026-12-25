@@ -383,7 +383,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 | Field | Type | Unit | Range | Default | Description |
 | --- | --- | --- | --- | --- | --- |
 | `item` | string |  |  |  | Item or clip id, e.g. "it_1" or "cl_1". |
-| `knobs` | boolean |  |  | false | Include knobs [{knob:{key,name,min,max},base,fx}] and turn_fx when available. turn_players lists the instruments in playing order for midi.words. turn_warning explains where an unavailable plug-in prevented checking the remaining layers. Any turn whose knob is absent stays on the note but is inactive. |
+| `knobs` | boolean |  |  | false | Include knobs [{knob:{key,name,min,max},base,fx}] and turn_fx when available. turn_players lists the instruments in playing order for midi.words. turn_warning explains where an unavailable plug-in prevented checking the remaining layers, or that the instrument is in a rack, where notes have no turns. Any turn whose knob is absent stays on the note but is inactive. |
 | `poly_pressure` | boolean |  |  | false | Include poly_pressure [{pitch,beat,value,channel?}] for each key. A point affects all sounding notes on this key and channel (default 1). |
 | `sounding` | boolean |  |  | false | Add each note's sounding pitch as `sounds` (a following take's notes as they play; the first pass of a looped item, and differs_by_pass when later passes differ). `pitch` stays the written one. A clip is refused: midi.sounding_clip. |
 
@@ -613,7 +613,7 @@ Result:
 
 Read a playing instrument's words and the knobs they change on notes.
 
-Use a name from words with midi.edit op word. Each word lists signed offsets in the player's units. knobs lists the whole vocabulary's knobs. The default player is turn_fx from midi.notes with knobs:true. Choose fx for another layer. A roll without words returns empty words and knobs. If a plug-in on the note path cannot be checked, only earlier layers are available. Checks the installed voice in the music sandbox without reading its recording. Does not guess the names of existing gestures from their amounts.
+Use a name from words with midi.edit op word. Each word lists signed offsets in the player's units. knobs lists the whole vocabulary's knobs. The default player is turn_fx from midi.notes with knobs:true. Choose fx for another layer. A roll without words returns empty words and knobs. If a plug-in on the note path cannot be checked, only earlier layers are available. An instrument in a rack is refused with midi.word, since gates play it. Checks the installed voice in the music sandbox without reading its recording. Does not guess the names of existing gestures from their amounts.
 
 Kind: `query`. Exposure: `mcp-exec`.
 

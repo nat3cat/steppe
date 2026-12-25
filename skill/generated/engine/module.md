@@ -278,7 +278,7 @@ Result:
 
 Duplicate modules, with the cables between them.
 
-The copies sit dx, dy from the originals (default 0, 40 below the lowest). cables (default true): cables among the given modules are copied too. Plugin modules copy their plug-in with its state.
+The copies sit dx, dy from the originals (default 0, 40 below the lowest). cables (default true): cables among the given modules are copied too. Plugin modules copy their plug-in with its state, and a cable into a plug-in's parameter the envelope that carries it (envelopes).
 
 Kind: `edit`. Exposure: `mcp-exec`.
 

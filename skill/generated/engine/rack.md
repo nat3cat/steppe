@@ -12,7 +12,7 @@ In an argument table, a member of an object argument is listed under it as `argu
 
 Create a modular rack with an Out module.
 
-A rack is a patching space homed on a channel (track, or a new channel named after name). It starts with an Out module, replacing the channel's previous audio, MIDI or rack input: what the patch sends to Out plays on the channel, before its inserts and console stage. The channel's MIDI items play into Notes modules. Add modules with module.add and connect them with cable.add.
+A rack is a patching space homed on a channel (track, or a new channel named after name). It starts with an Out module, replacing the channel's previous audio, MIDI or rack input: what the patch sends to Out plays on the channel, before its inserts and console stage. The channel's MIDI items play into Notes modules. Add modules with module.add and connect them with cable.add. Cables wait where a plug-in with latency makes one way through the patch longer than another, so parallel paths stay in time (align, on unless false).
 
 Kind: `edit`. Exposure: `mcp-tool`.
 
@@ -22,6 +22,7 @@ Kind: `edit`. Exposure: `mcp-tool`.
 | --- | --- | --- | --- | --- | --- |
 | `track` | string |  |  |  | Matches `^tr_[0-9]+$`. |
 | `name` | string |  |  |  |  |
+| `align` | boolean |  |  |  | Keep parallel paths in time where plug-ins have latency |
 
 ### Result
 
@@ -417,7 +418,7 @@ Result:
 
 Inspect a rack graph. Trace signal paths upstream, downstream or in feedback.
 
-Brief lists modules, changed knobs, cables, output routes, latency and problems. Full adds port and knob keys and may probe cold plugins. Otherwise unknown latency is null. Graph omits layout and keys modules by alias, with id for edits. Cables are keyed by ID as [from,to,amount?]. Ends use alias.key or alias.@key for plugin parameters. Aliases are local to this snapshot. The feedback array lists previous-frame cable IDs. In any view, module traces wired paths including modulation. The default (both) walks each direction separately. Feedback selects the module's whole loop group. focus.truncated reports cables omitted by depth. Output lists follow the selection. latency_samples covers the whole rack. For measured activity see rack.probe.
+Brief lists modules, changed knobs, cables, output routes, latency and problems. Full adds port and knob keys and may probe cold plugins. Otherwise unknown latency is null. Graph omits layout and keys modules by alias, with id for edits. Cables are keyed by ID as [from,to,amount?]. Ends use alias.key or alias.@key for plugin parameters. Aliases are local to this snapshot. The feedback array lists previous-frame cable IDs. In any view, module traces wired paths including modulation. The default (both) walks each direction separately. Feedback selects the module's whole loop group. focus.truncated reports cables omitted by depth. Output lists follow the selection. latency_samples covers the whole rack. align: whether its parallel paths wait for each other (rack.set). For measured activity see rack.probe.
 
 Kind: `query`. Exposure: `mcp-tool`.
 
@@ -463,6 +464,7 @@ Result:
   "rack": "rk_1",
   "name": "Bass",
   "track": "tr_1",
+  "align": true,
   "modules": "<any>",
   "cables": [
     {
@@ -501,6 +503,7 @@ Result:
   "rack": "rk_1",
   "name": "Bass",
   "track": "tr_1",
+  "align": true,
   "focus": {
     "module": "mo_1",
     "direction": "upstream",
@@ -655,7 +658,7 @@ Result:
 
 Paste the module clipboard with its plug-in settings as one undo step.
 
-Place the clip's top-left at x/y; omitted coordinates use free space right of existing modules. No routes or automation are copied.
+Place the clip's top-left at x/y; omitted coordinates use free space right of existing modules. No routes are copied, and of the automation only the envelopes that carry a cable into a plug-in's parameter (envelopes).
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -712,7 +715,7 @@ Result:
 
 Build a modular rack patch with named modules and cables in one edit.
 
-modules: {name: {type | plugin, params?, preset?, label?, x?, y?, source?, device?}} as module.add takes them; a name is lower-case letters, digits and '_'. cables: [{from, to, amount?, color?}] or [from, to, amount?], an end "name.port" or "name.knob" (a plugin module's knob is its plug-in's: "synth.cutoff"), or an existing module's "mo_N.port" (the rack's Out from rack.add). Modules without x, y are laid out left to right by signal flow from x, y (default right of the rack's modules), as rack.arrange does. A name labels its module unless label is given: "kick" is Kick, "vco2" is VCO 2, a type's own key ("vco") none. Everything is checked as module.add and cable.add check it; one error changes nothing. Returns the ids by name.
+modules: {name: {type | plugin, params?, preset?, label?, x?, y?, source?, device?}} as module.add takes them; a name is lower-case letters, digits and '_'. cables: [{from, to, amount?, color?}] or [from, to, amount?], an end "name.port" or "name.knob" (a plugin module's knob is its plug-in's: "synth.cutoff"), or an existing module's "mo_N.port" (the rack's Out from rack.add). Modules without x, y are laid out left to right by signal flow from x, y (default right of the rack's modules), as rack.arrange does. A name labels its module unless label is given: "kick" is Kick, "vco2" is VCO 2, a type's own key ("vco") none. Everything is checked as module.add and cable.add check it; one error changes nothing. Returns the ids by name, and envelopes, those cable.add made.
 
 Kind: `edit`. Exposure: `mcp-tool`.
 
@@ -925,7 +928,7 @@ Result:
 
 Add a saved preset's modules and cables to a rack.
 
-name (rack.preset.list: a saved preset, or else a factory patch) or path (a preset file). x, y: the group's top-left (default right of the rack's modules). io: join (default) gives the preset's Out and In modules' cables to the rack's own Outs and Ins in order, so a whole patch sounds at once (extra ones are added); add makes new ones. Notes modules play the rack's channel. Your own modules the preset carries are written into the library when it lacks them (installed lists them). Every embedded source must compile and declare its sources key as ModuleInfo.id before any module is installed. Knobs and cables the module types no longer have are left out with a warning (warnings); a module type or plug-in that is not installed is an error, and the rack does not change.
+name (rack.preset.list: a saved preset, or else a factory patch) or path (a preset file). x, y: the group's top-left (default right of the rack's modules). io: join (default) gives the preset's Out and In modules' cables to the rack's own Outs and Ins in order, so a whole patch sounds at once (extra ones are added); add makes new ones. Notes modules play the rack's channel. Your own modules the preset carries are written into the library when it lacks them (installed lists them). A patch with plug-ins that fills an empty rack sets its align to the one it was saved with. Every embedded source must compile and declare its sources key as ModuleInfo.id before any module is installed. Knobs and cables the module types no longer have are left out with a warning (warnings). A cable into a plug-in's parameter that only an envelope moves brings one (envelopes); a module type or plug-in that is not installed is an error, and the rack does not change.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -1128,9 +1131,9 @@ Result:
 
 ## `rack.set@1`
 
-Rename a rack or move it to another channel.
+Rename, move or align a rack.
 
-name "" shows the home channel's name. track moves its home (its Out modules keep feeding the channels they feed; Notes modules without a source follow the new home's MIDI; its rack sends to busses and masters follow the new home's mute and solo). A frozen home's rack cannot move (track.frozen).
+name "" shows the home channel's name. track moves its home (its Out modules keep feeding the channels they feed; Notes modules without a source follow the new home's MIDI; its rack sends to busses and masters follow the new home's mute and solo). A frozen home's rack cannot move (track.frozen). align: true lets cables wait where a plug-in with latency makes one way through the patch longer than another; false plays every cable as it comes, as racks made before this setting do.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -1141,6 +1144,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `rack` | string |  |  |  | Matches `^rk_[0-9]+$`. |
 | `name` | string |  |  |  |  |
 | `track` | string |  |  |  | Matches `^tr_[0-9]+$`. |
+| `align` | boolean |  |  |  | Keep parallel paths in time where plug-ins have latency |
 
 ### Result
 

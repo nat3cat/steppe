@@ -221,7 +221,7 @@ Shape 1 of 2: **`music_check`** (object). Synchronous result. With job true the 
 | `refusal.message` | string | yes | Why. |
 | `refusal.hint` | string | yes | What to change. |
 | `refusal.line` | integer |  | Source line, when known. |
-| `needs_job` | boolean | yes | Whether a write needs job:true. |
+| `needs_job` | boolean | yes | Whether a write from a script needs job:true. |
 | `voice_costs` | array of object | yes | Most expensive voices first, at most 32. |
 | `voice_costs[].instrument` | string | yes | Voice. |
 | `voice_costs[].line` | integer | yes | Source line. |

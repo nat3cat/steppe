@@ -574,17 +574,17 @@ Kind: `query`. Exposure: `mcp-tool`.
               "content_frames": {
                 "type": "integer",
                 "minimum": 1.0,
-                "maximum": 268435456.0
+                "maximum": 17179869184.0
               },
               "tail_frames": {
                 "type": "integer",
                 "minimum": 0.0,
-                "maximum": 268435456.0
+                "maximum": 17179869184.0
               },
               "latency_frames": {
                 "type": "integer",
                 "minimum": 0.0,
-                "maximum": 268435456.0
+                "maximum": 17179869184.0
               },
               "dependency_hash": {
                 "type": "string",
@@ -1423,7 +1423,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 
 ### Errors
 
-- `freeze.restore`: saved plugins could not be restored Hint: install or repair the saved plugins before unfreezing
+- `freeze.restore`: a saved plugin or a source file is missing Hint: install or repair the plugins, or restore the file, before unfreezing
 
 ### Examples
 

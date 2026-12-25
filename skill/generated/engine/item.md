@@ -196,7 +196,7 @@ Result:
 
 Render an item through its take and track FX into a new audio take.
 
-Renders the heard take alone (other items on the track silent) through its take FX and the track's main chain, before the fader and pan, over the item's span: MIDI becomes audio through the track's instrument. The file goes to the project's media folder. mode take: a new take, heard, beside the old one (MIDI stays a take). mode replace: the new take takes the old one's place. The item's fades and gain still apply when it plays; the track FX still process the result, so bypass or move them if they should not apply twice.
+Renders the heard take alone (other items on the track silent) through its take FX and the track's main chain, before the fader and pan, over the item's span: MIDI becomes audio through the track's instrument. The file goes to the project's media folder. mode take: a new take, heard, beside the old one (MIDI stays a take). mode replace: the new take takes the old one's place. The item's fades and gain still apply when it plays; the track FX still process the result, so bypass or move them if they should not apply twice. It answers when the render is done: for long or many items item.render-fx does this in the background.
 
 Kind: `edit`. Exposure: `mcp-exec`.
 
@@ -262,7 +262,7 @@ Result:
 
 Consolidate selected audio and MIDI per track in a background job.
 
-Partitions by track and active source kind. Audio bakes active takes, item controls, warp and take FX/automation to float WAV; track processing remains live. MIDI items on a track become one item (each item's heard take, gaps empty, overlaps layered); a lone MIDI item with several MIDI takes layers them into one take; other lone MIDI stays unchanged. Select complete linked/warp bundles on matching lanes/groups. One undo step after successful job publication. No item-count cap; existing render/source sample budgets apply. job.get returns resulting items/files.
+Partitions by track and active source kind. Audio bakes active takes, item controls, warp and take FX/automation to float WAV; track processing remains live. MIDI items on a track become one item (each item's heard take, gaps empty, overlaps layered); a lone MIDI item with several MIDI takes layers them into one take; other lone MIDI stays unchanged. Select complete linked/warp bundles on matching lanes/groups. One undo step after successful job publication. job.get returns resulting items/files.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -474,7 +474,7 @@ Result:
 
 Write an item's raw audio (WAV) or its MIDI (SMF) to a file.
 
-Exports the active take over the part the item covers (trims and splits respected). Audio: the source's own samples, rate and channels, from the source position at the item's start to the one at its end (playrate, unpreserved pitch and stretch markers decide that span but are not applied; a looping item ignores markers and repeats its source as heard; outside the source is silence). No gain, fades, pan, channel mode, FX or track processing. 16/24-bit PCM WAV sources keep their format; others are 32-bit float. MIDI: what the item plays (loops unrolled, notes ending by its end) from 0, at the source PPQ, with the tempo and meter at the item's start. Relative paths resolve against the work directory; a missing extension is added; existing files are replaced, the project's media never. A clip exports as the item it would make at the start: one period, looped as an item loops.
+Exports the active take over the part the item covers (trims and splits respected). Audio: the source's own samples, rate and channels, from the source position at the item's start to the one at its end (playrate, unpreserved pitch and stretch markers decide that span but are not applied; a looping item ignores markers and repeats its source as heard; outside the source is silence). No gain, fades, pan, channel mode, FX or track processing. 16/24-bit PCM WAV sources keep their format; others are 32-bit float. MIDI: what the item plays (loops unrolled, notes ending by its end) from 0, at the source PPQ, with the tempo and meter at the item's start. Relative paths resolve against the work directory; a missing extension is added; existing files are replaced, the project's media never. A clip exports as the item it would make at the start: one period, looped as an item loops. With job:true a long file is written in the background: the answer is {job, status}, and job.get returns the rest.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -484,6 +484,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | --- | --- | --- | --- | --- | --- |
 | `item` | string |  |  |  | Item or clip id, e.g. "it_1" or "cl_1". |
 | `path` | string |  |  |  |  |
+| `job` | boolean |  |  | false |  |
 
 ### Result
 
@@ -492,6 +493,12 @@ Kind: `action`. Exposure: `mcp-exec`.
   "type": "object",
   "title": "item_export_result",
   "properties": {
+    "job": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string"
+    },
     "path": {
       "type": "string"
     },
@@ -524,7 +531,6 @@ Kind: `action`. Exposure: `mcp-exec`.
       }
     }
   },
-  "required": ["path", "format"],
   "additionalProperties": false
 }
 
@@ -537,7 +543,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `item.export_source`: the source file cannot be read Hint: restore or relink the source
 - `item.export_path`: no path, or it names the project's media Hint: choose another file
 - `item.export_extension`: the extension does not match the item's kind Hint: use .wav for audio items and .mid for MIDI items
-- `item.export_too_long`: the export exceeds the in-memory sample budget Hint: shorten the item
+- `item.export_space`: the disk has no room for the file Hint: free some disk space, or shorten the item (a long loop repeats its source)
 
 ### Examples
 
@@ -865,6 +871,59 @@ Result:
 
 ```json
 {}
+
+```
+
+## `item.render-fx@1`
+
+Render items through their take and track FX in a background job.
+
+item.apply-fx for any number of items of any length, without waiting for it: each is rendered alone, and all of them change in one undo step when the last is done. delete_fx then removes the main chains of the items' tracks, which the renders went through (with mode replace the old takes' own FX go with them). job.get returns {items: [{item, take, source, path}], warnings}.
+
+Kind: `action`. Exposure: `mcp-exec`.
+
+### Arguments
+
+| Field | Type | Unit | Range | Default | Description |
+| --- | --- | --- | --- | --- | --- |
+| `items` | array |  |  |  |  |
+| `takes` | array |  |  | [] | Takes of these items to render in place of the heard ones. |
+| `mode` | string |  |  | "take" | Matches `^(take\|replace)$`. |
+| `delete_fx` | boolean |  |  | false | Then remove the main chains of the items' tracks. |
+
+### Result
+
+```json
+{}
+
+```
+
+### Errors
+
+- `item.render_fx_stale`: the items, or what their render read, changed meanwhile Hint: render them again once the edits are done
+- `take.empty`: an item's take has no material Hint: record or import into it first
+- `take.unknown`: a take that is not one of the items' Hint: name a take of an item in items
+- `item.selection`: an item is named twice Hint: name each item once
+
+### Examples
+
+**Print the bass through its instrument and remove that** (`song_with_fx`)
+
+```json
+{
+  "items": ["it_1"],
+  "mode": "replace",
+  "delete_fx": true
+}
+
+```
+
+Result:
+
+```json
+{
+  "job": "<any>"
+}
 
 ```
 

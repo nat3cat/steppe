@@ -55,7 +55,8 @@ Kind: `action`. Exposure: `mcp-tool`.
 - `engine.unknown_render`: no such render for before Hint: a render id from this run
 - `engine.fx_failed`: a plug-in could not be loaded Hint: fx.restart it
 - `engine.media_missing`: an audio file is missing Hint: restore the file
-- `render.budget`: the range exceeds the in-memory frame budget Hint: audition fewer bars
+- `render.budget`: the range lasts longer than 99 hours at 48 kHz Hint: audition fewer bars
+- `render.space`: the disk has no room for the render Hint: audition fewer bars
 - `render.path`: the auditions folder is not writable Hint: check the renders folder
 - `audio.encode`: the encoder failed Hint: preview: false
 - `file.write`: the file cannot be written Hint: check the disk
@@ -108,6 +109,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 | `start_beat` | number |  | 0.0..1e+09 |  |  |
 | `end_beat` | number |  | ..1e+09 |  |  |
 | `tail_s` | number |  | 0.0..600.0 |  | Seconds rendered past the end |
+| `plugin_quality` | string |  |  |  | as_played (default): what plays is what is written. export: plug-ins are told that a file is rendered, and one with a quality of its own for that uses it One of: as_played, export. |
 | `pattern` | string or object |  |  |  | File name pattern, as {project}/{track|lower}-{region_number:02}; one for every source, or {mix, stems, regions} |
 | `pattern.mix` | string |  |  |  |  |
 | `pattern.stems` | string |  |  |  |  |
@@ -224,11 +226,11 @@ Kind: `query`. Exposure: `mcp-exec`.
 - `render.pattern`: the name pattern does not parse Hint: fix the token named
 - `render.path`: a destination is outside renders or unwritable Hint: change pattern
 - `render.exists`: a destination exists Hint: if_exists overwrite, number or skip
-- `render.secondary`: secondary is neither {format, bit_depth} nor "none" Hint: e.g. {"format": "flac", "bit_depth": 16}
+- `render.secondary`: secondary is neither {format, bit_depth} nor "none" Hint: a format with its bit_depth, or none
 - `render.format`: an output format is unknown Hint: render.settings
 - `render.normalize`: normalization cannot apply as set Hint: fix normalize as the path names
 - `render.masters`: masters names a non-master Hint: track.list
-- `render.budget`: the render exceeds the in-memory frame budget Hint: render a shorter range
+- `render.budget`: the render lasts longer than 99 hours at 48 kHz Hint: render a shorter range
 - `render.loop`: a loop it cannot follow Hint: drop the loop
 - `track.unknown`: a named track is not in the version Hint: track.list
 - `track.strip_type`: the mix output is not a master Hint: name a master
@@ -270,7 +272,7 @@ Result:
 
 Render the mix offline to audio files using project defaults.
 
-Arguments override project.render (then your default, then built-ins) for this call; render.settings shows what applies. Files go to the renders folder, named by pattern. job: true runs it as a job (job.get, job.cancel). Each file lists its outputs (with delivery checks when a loudness target or a ceiling is set), branch, version, start_beat, seconds, a render id (analyze.render, analyze.compare), an analysis summary, and bars and markers in file seconds; preview: MP3; include_audio: MCP audio. skipped lists files left out (skip_silent, if_exists skip). add_to_project puts each file on a new track, rendered without the master playrate, which plays it there. performance plays a launcher performance instead of the arrangement: "captured" (the capture, on the version it began on unless version is given), a captured_performance (launch.commit's), or {from: "launcher", start_beat, end_beat}. Its range replaces bounds (bounds in the call is refused). The result adds performance (the object played), range, as_heard and not_heard_because; as_heard: true refuses any other (render.not_as_heard). Refusals name the launch: /performance/launches/N. The mix answers with its file's entry at the top level (path, secondary_path, outputs, peak_dbfs, …); analyze: summary or full adds the report inline. masters renders several, a file each (the first on top, all in files); a pattern without {track} then gets -{track}.
+Arguments override the render settings (render.settings) for this call. Files go to the renders folder, named by pattern. job: true answers at once with a job. Each file lists its outputs (with checks of a loudness target or ceiling), branch, version, start_beat, seconds, a render id (for analyze.render), an analysis summary, and bars and markers in file seconds; preview: MP3; include_audio: MCP audio. skipped lists files left out. add_to_project puts each file on a new track, rendered without the master playrate. performance plays a launcher performance instead of the arrangement: "captured" (the capture, on the version it began on unless version is given), a captured_performance (launch.commit's), or {from: "launcher", start_beat, end_beat}. Its range replaces bounds. The result adds performance, range, as_heard and not_heard_because; as_heard: true refuses any other. The mix answers with its file's entry at the top level (path, secondary_path, outputs, peak_dbfs, …); analyze: summary or full adds the report inline. masters renders several, a file each (the first on top, all in files).
 
 Kind: `action`. Exposure: `mcp-tool`.
 
@@ -284,6 +286,7 @@ Kind: `action`. Exposure: `mcp-tool`.
 | `start_beat` | number |  | 0.0..1e+09 |  |  |
 | `end_beat` | number |  | ..1e+09 |  |  |
 | `tail_s` | number |  | 0.0..600.0 |  | Seconds rendered past the end |
+| `plugin_quality` | string |  |  |  | as_played (default): what plays is what is written. export: plug-ins are told that a file is rendered, and one with a quality of its own for that uses it One of: as_played, export. |
 | `pattern` | string or object |  |  |  | File name pattern, as {project}/{track|lower}-{region_number:02}; one for every source, or {mix, stems, regions} |
 | `pattern.mix` | string |  |  |  |  |
 | `pattern.stems` | string |  |  |  |  |
@@ -400,11 +403,11 @@ Kind: `action`. Exposure: `mcp-tool`.
 - `render.pattern`: the name pattern does not parse Hint: fix the token named
 - `render.path`: a destination is outside renders or unwritable Hint: change pattern
 - `render.exists`: a destination exists Hint: if_exists overwrite, number or skip
-- `render.secondary`: secondary is neither {format, bit_depth} nor "none" Hint: e.g. {"format": "flac", "bit_depth": 16}
+- `render.secondary`: secondary is neither {format, bit_depth} nor "none" Hint: a format with its bit_depth, or none
 - `render.format`: an output format is unknown Hint: render.settings
 - `render.normalize`: normalization cannot apply as set Hint: fix normalize as the path names
 - `render.masters`: masters names a non-master Hint: track.list
-- `render.budget`: the render exceeds the in-memory frame budget Hint: render a shorter range
+- `render.budget`: the render lasts longer than 99 hours at 48 kHz Hint: render a shorter range
 - `render.loop`: a loop it cannot follow Hint: drop the loop
 - `track.unknown`: a named track is not in the version Hint: track.list
 - `track.strip_type`: the mix output is not a master Hint: name a master
@@ -412,6 +415,8 @@ Kind: `action`. Exposure: `mcp-tool`.
 - `engine.tail`: tail_s is out of range Hint: 0 .. 600 s
 - `render.stale_target`: the project changed while it rendered Hint: render again
 - `engine.start_failed`: a plug-in refused to start processing Hint: fx.restart it
+- `analysis.samples`: the render holds samples that are no numbers Hint: bypass or replace the plug-in that makes them
+- `render.space`: the disk has no room for the render Hint: free some disk space, or render a shorter range
 - `job.cancelled`: the render job was cancelled Hint: render again
 - `launch.capture`: "captured" with no capture to play Hint: launch.capture {on: true}, play, then render
 - `render.performance.sample_rate`: the performance is at another rate Hint: launch.commit it and render the timeline
@@ -620,6 +625,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `settings.start_beat` | number |  | 0.0..1e+09 |  |  |
 | `settings.end_beat` | number |  | ..1e+09 |  |  |
 | `settings.tail_s` | number |  | 0.0..600.0 |  | Seconds rendered past the end |
+| `settings.plugin_quality` | string |  |  |  | as_played (default): what plays is what is written. export: plug-ins are told that a file is rendered, and one with a quality of its own for that uses it One of: as_played, export. |
 | `settings.pattern` | string or object |  |  |  | File name pattern, as {project}/{track|lower}-{region_number:02}; one for every source, or {mix, stems, regions} |
 | `settings.sample_rate` | integer |  | 8000.0..384000.0 |  | Default: the project rate |
 | `settings.channels` | integer or string |  |  |  | 1 (mono, (L+R)/2), 2 (stereo) or "track" (stems: mono files for 1-channel tracks) |
@@ -749,11 +755,11 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `render.pattern`: the name pattern does not parse Hint: fix the token named
 - `render.path`: a destination is outside renders or unwritable Hint: change pattern
 - `render.exists`: a destination exists Hint: if_exists overwrite, number or skip
-- `render.secondary`: secondary is neither {format, bit_depth} nor "none" Hint: e.g. {"format": "flac", "bit_depth": 16}
+- `render.secondary`: secondary is neither {format, bit_depth} nor "none" Hint: a format with its bit_depth, or none
 - `render.format`: an output format is unknown Hint: render.settings
 - `render.normalize`: normalization cannot apply as set Hint: fix normalize as the path names
 - `render.masters`: masters names a non-master Hint: track.list
-- `render.budget`: the render exceeds the in-memory frame budget Hint: render a shorter range
+- `render.budget`: the render lasts longer than 99 hours at 48 kHz Hint: render a shorter range
 - `render.loop`: a loop it cannot follow Hint: drop the loop
 - `track.unknown`: a named track is not in the version Hint: track.list
 - `track.strip_type`: the mix output is not a master Hint: name a master
@@ -947,11 +953,11 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `render.pattern`: the name pattern does not parse Hint: fix the token named
 - `render.path`: a destination is outside renders or unwritable Hint: change pattern
 - `render.exists`: a destination exists Hint: if_exists overwrite, number or skip
-- `render.secondary`: secondary is neither {format, bit_depth} nor "none" Hint: e.g. {"format": "flac", "bit_depth": 16}
+- `render.secondary`: secondary is neither {format, bit_depth} nor "none" Hint: a format with its bit_depth, or none
 - `render.format`: an output format is unknown Hint: render.settings
 - `render.normalize`: normalization cannot apply as set Hint: fix normalize as the path names
 - `render.masters`: masters names a non-master Hint: track.list
-- `render.budget`: the render exceeds the in-memory frame budget Hint: render a shorter range
+- `render.budget`: the render lasts longer than 99 hours at 48 kHz Hint: render a shorter range
 - `render.loop`: a loop it cannot follow Hint: drop the loop
 - `track.unknown`: a named track is not in the version Hint: track.list
 - `track.strip_type`: the mix output is not a master Hint: name a master
@@ -959,6 +965,8 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `engine.tail`: tail_s is out of range Hint: 0 .. 600 s
 - `render.stale_target`: the project changed while it rendered Hint: render again
 - `engine.start_failed`: a plug-in refused to start processing Hint: fx.restart it
+- `analysis.samples`: the render holds samples that are no numbers Hint: bypass or replace the plug-in that makes them
+- `render.space`: the disk has no room for the render Hint: free some disk space, or render a shorter range
 - `job.cancelled`: the render job was cancelled Hint: render again
 - `launch.capture`: "captured" with no capture to play Hint: launch.capture {on: true}, play, then render
 - `render.performance.sample_rate`: the performance is at another rate Hint: launch.commit it and render the timeline
@@ -992,7 +1000,7 @@ Result:
 
 Render each region (or the render matrix's tracks per region) to files.
 
-Arguments override project.render (then your default, then built-ins) for this call; render.settings shows what applies. Files go to the renders folder, named by pattern. job: true runs it as a job (job.get, job.cancel). Each file lists its outputs (with delivery checks when a loudness target or a ceiling is set), branch, version, start_beat, seconds, a render id (analyze.render, analyze.compare), an analysis summary, and bars and markers in file seconds; preview: MP3; include_audio: MCP audio. skipped lists files left out (skip_silent, if_exists skip). add_to_project puts each file on a new track, rendered without the master playrate, which plays it there.
+Arguments override the render settings (render.settings) for this call. Files go to the renders folder, named by pattern. job: true answers at once with a job. Each file lists its outputs (with checks of a loudness target or ceiling), branch, version, start_beat, seconds, a render id (for analyze.render), an analysis summary, and bars and markers in file seconds; preview: MP3; include_audio: MCP audio. skipped lists files left out. add_to_project puts each file on a new track, rendered without the master playrate.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -1006,6 +1014,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `start_beat` | number |  | 0.0..1e+09 |  |  |
 | `end_beat` | number |  | ..1e+09 |  |  |
 | `tail_s` | number |  | 0.0..600.0 |  | Seconds rendered past the end |
+| `plugin_quality` | string |  |  |  | as_played (default): what plays is what is written. export: plug-ins are told that a file is rendered, and one with a quality of its own for that uses it One of: as_played, export. |
 | `pattern` | string or object |  |  |  | File name pattern, as {project}/{track|lower}-{region_number:02}; one for every source, or {mix, stems, regions} |
 | `pattern.mix` | string |  |  |  |  |
 | `pattern.stems` | string |  |  |  |  |
@@ -1122,11 +1131,11 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `render.pattern`: the name pattern does not parse Hint: fix the token named
 - `render.path`: a destination is outside renders or unwritable Hint: change pattern
 - `render.exists`: a destination exists Hint: if_exists overwrite, number or skip
-- `render.secondary`: secondary is neither {format, bit_depth} nor "none" Hint: e.g. {"format": "flac", "bit_depth": 16}
+- `render.secondary`: secondary is neither {format, bit_depth} nor "none" Hint: a format with its bit_depth, or none
 - `render.format`: an output format is unknown Hint: render.settings
 - `render.normalize`: normalization cannot apply as set Hint: fix normalize as the path names
 - `render.masters`: masters names a non-master Hint: track.list
-- `render.budget`: the render exceeds the in-memory frame budget Hint: render a shorter range
+- `render.budget`: the render lasts longer than 99 hours at 48 kHz Hint: render a shorter range
 - `render.loop`: a loop it cannot follow Hint: drop the loop
 - `track.unknown`: a named track is not in the version Hint: track.list
 - `track.strip_type`: the mix output is not a master Hint: name a master
@@ -1135,6 +1144,8 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `region.unknown`: no such region Hint: region.list
 - `render.stale_target`: the project changed while it rendered Hint: render again
 - `engine.start_failed`: a plug-in refused to start processing Hint: fx.restart it
+- `analysis.samples`: the render holds samples that are no numbers Hint: bypass or replace the plug-in that makes them
+- `render.space`: the disk has no room for the render Hint: free some disk space, or render a shorter range
 - `job.cancelled`: the render job was cancelled Hint: render again
 
 ### Examples
@@ -1176,6 +1187,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 | `start_beat` | number |  | 0.0..1e+09 |  |  |
 | `end_beat` | number |  | ..1e+09 |  |  |
 | `tail_s` | number |  | 0.0..600.0 |  | Seconds rendered past the end |
+| `plugin_quality` | string |  |  |  | as_played (default): what plays is what is written. export: plug-ins are told that a file is rendered, and one with a quality of its own for that uses it One of: as_played, export. |
 | `pattern` | string or object |  |  |  | File name pattern, as {project}/{track|lower}-{region_number:02}; one for every source, or {mix, stems, regions} |
 | `pattern.mix` | string |  |  |  |  |
 | `pattern.stems` | string |  |  |  |  |
@@ -1288,7 +1300,7 @@ Result:
 
 Render each selected track to its own file (stems).
 
-Arguments override project.render (then your default, then built-ins) for this call; render.settings shows what applies. Files go to the renders folder, named by pattern. job: true runs it as a job (job.get, job.cancel). Each file lists its outputs (with delivery checks when a loudness target or a ceiling is set), branch, version, start_beat, seconds, a render id (analyze.render, analyze.compare), an analysis summary, and bars and markers in file seconds; preview: MP3; include_audio: MCP audio. skipped lists files left out (skip_silent, if_exists skip). add_to_project puts each file on a new track, rendered without the master playrate, which plays it there. Without tracks, skipped also omits a channel with no audio source (reason no_audio: e.g. modulate's Modulators); name it in tracks to render it. performance plays a launcher performance instead of the arrangement: "captured" (the capture, on the version it began on unless version is given), a captured_performance (launch.commit's), or {from: "launcher", start_beat, end_beat}. Its range replaces bounds (bounds in the call is refused). The result adds performance (the object played), range, as_heard and not_heard_because; as_heard: true refuses any other (render.not_as_heard). Refusals name the launch: /performance/launches/N.
+Arguments override the render settings (render.settings) for this call. Files go to the renders folder, named by pattern. job: true answers at once with a job. Each file lists its outputs (with checks of a loudness target or ceiling), branch, version, start_beat, seconds, a render id (for analyze.render), an analysis summary, and bars and markers in file seconds; preview: MP3; include_audio: MCP audio. skipped lists files left out. add_to_project puts each file on a new track, rendered without the master playrate. Without tracks, skipped also omits a channel with no audio source (reason no_audio: e.g. modulate's Modulators); name it in tracks to render it. performance plays a launcher performance instead of the arrangement: "captured" (the capture, on the version it began on unless version is given), a captured_performance (launch.commit's), or {from: "launcher", start_beat, end_beat}. Its range replaces bounds. The result adds performance, range, as_heard and not_heard_because; as_heard: true refuses any other.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -1302,6 +1314,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `start_beat` | number |  | 0.0..1e+09 |  |  |
 | `end_beat` | number |  | ..1e+09 |  |  |
 | `tail_s` | number |  | 0.0..600.0 |  | Seconds rendered past the end |
+| `plugin_quality` | string |  |  |  | as_played (default): what plays is what is written. export: plug-ins are told that a file is rendered, and one with a quality of its own for that uses it One of: as_played, export. |
 | `pattern` | string or object |  |  |  | File name pattern, as {project}/{track|lower}-{region_number:02}; one for every source, or {mix, stems, regions} |
 | `pattern.mix` | string |  |  |  |  |
 | `pattern.stems` | string |  |  |  |  |
@@ -1418,11 +1431,11 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `render.pattern`: the name pattern does not parse Hint: fix the token named
 - `render.path`: a destination is outside renders or unwritable Hint: change pattern
 - `render.exists`: a destination exists Hint: if_exists overwrite, number or skip
-- `render.secondary`: secondary is neither {format, bit_depth} nor "none" Hint: e.g. {"format": "flac", "bit_depth": 16}
+- `render.secondary`: secondary is neither {format, bit_depth} nor "none" Hint: a format with its bit_depth, or none
 - `render.format`: an output format is unknown Hint: render.settings
 - `render.normalize`: normalization cannot apply as set Hint: fix normalize as the path names
 - `render.masters`: masters names a non-master Hint: track.list
-- `render.budget`: the render exceeds the in-memory frame budget Hint: render a shorter range
+- `render.budget`: the render lasts longer than 99 hours at 48 kHz Hint: render a shorter range
 - `render.loop`: a loop it cannot follow Hint: drop the loop
 - `track.unknown`: a named track is not in the version Hint: track.list
 - `track.strip_type`: the mix output is not a master Hint: name a master
@@ -1430,6 +1443,8 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `engine.tail`: tail_s is out of range Hint: 0 .. 600 s
 - `render.stale_target`: the project changed while it rendered Hint: render again
 - `engine.start_failed`: a plug-in refused to start processing Hint: fx.restart it
+- `analysis.samples`: the render holds samples that are no numbers Hint: bypass or replace the plug-in that makes them
+- `render.space`: the disk has no room for the render Hint: free some disk space, or render a shorter range
 - `job.cancelled`: the render job was cancelled Hint: render again
 - `launch.capture`: "captured" with no capture to play Hint: launch.capture {on: true}, play, then render
 - `render.performance.sample_rate`: the performance is at another rate Hint: launch.commit it and render the timeline

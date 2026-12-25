@@ -22,7 +22,7 @@ Generated from the command registry. Read this index, then the file of the group
 | [`fx`](fx.md) | 25 | Plug-ins on tracks and takes: add, set, parameters, patches, presets. |
 | [`group`](group.md) | 7 | Track groups: members, links and targets. |
 | [`history`](history.md) | 3 | Undo, redo and the list of recent versions. |
-| [`item`](item.md) | 13 | Items on tracks: add, set, move, split, paste, consolidate, export. |
+| [`item`](item.md) | 14 | Items on tracks: add, set, move, split, paste, consolidate, export. |
 | [`job`](job.md) | 5 | Background jobs: status, wait and cancel. |
 | [`key`](key.md) | 2 | Key points of the song context: set or remove one at a beat. |
 | [`launch`](launch.md) | 7 | Launcher playback: launch scenes and clips, stop, capture, commit. |
