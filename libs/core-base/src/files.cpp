@@ -389,7 +389,7 @@ std::function<bool(const fs::path&, bool)>& durabilityHook() {
 bool durabilityAllowed(const fs::path& path, bool directory) {
     return !durabilityHook() || durabilityHook()(path, directory);
 }
-[[maybe_unused]] bool gPlainRenames = false;
+bool gPlainRenames = false;
 }  // namespace
 
 void setFileSyncHookForTesting(std::function<bool(const fs::path&)> hook) {
@@ -626,6 +626,19 @@ Status moveFileNew(const fs::path& from, const fs::path& to) {
     if (error) return writeError(what, std::strerror(error));
     return {};
 #endif
+}
+
+Status linkFile(const fs::path& file, const fs::path& to) {
+    std::error_code ec;
+    if (gPlainRenames)
+        ec = std::make_error_code(std::errc::operation_not_permitted);
+    else
+        fs::create_hard_link(file, to, ec);
+    if (!ec) return {};
+    if (ec == std::errc::file_exists) return existsError(to);
+    return Error("file.link",
+                 "cannot link " + pathToUtf8(file) + " as " + pathToUtf8(to) + ": " + ec.message(),
+                 pathToUtf8(to), "copy the file instead");
 }
 
 Status publishFile(const fs::path& temp, const fs::path& target) {

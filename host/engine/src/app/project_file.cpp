@@ -8,6 +8,7 @@
 #include <utility>
 #include "app/autosaves.h"
 #include "project/media_files.h"
+#include "project/media_stage.h"
 #include "recording/recording_files.h"
 #include "supple/audio/wav_stream.h"
 #include "supple/base/files.h"
@@ -183,11 +184,13 @@ void ProjectFile::moveJournals(const fs::path& from, const fs::path& to,
     journals = std::move(kept);
 }
 
-Status FileOnDisk::copyMedia(const fs::path& from, const fs::path& to) {
-    std::vector<fs::path> made;
-    Status copied = detail::copyFolder(from, to, &made);
-    for (const fs::path& file : made)
+Status FileOnDisk::copyMedia(MediaStage& stage) {
+    const auto files = detail::filesToCopy(stage.from(), stage.to());
+    if (!files) return files.error();
+    SUPPLE_TRY(stage.make(*files));
+    const Status placed = stage.place(*files);
+    for (const fs::path& file : stage.placed())
         if (!holds(unpublishedCopies, file)) unpublishedCopies.push_back(file);
-    return copied;
+    return placed;
 }
 }  // namespace supple::engine

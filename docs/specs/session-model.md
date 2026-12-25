@@ -399,14 +399,15 @@ Other old spellings are read where they are declared: `console9`, and the old re
 Audio is in `media_dir`, usually `media/` beside the file, and is named relative to it. A file from elsewhere is copied
 in or named where it is, as the user prefers. A missing file is reported and never stops a project from opening.
 
-- **A first save moves the files** of an unsaved project into the new folder: it copies and checks them, writes the
-  project, and only then removes the originals. A file that something still holds open stays, with a warning.
+- **A first save moves the files** of an unsaved project into the new folder. On the same disk each gets a second name
+  there; on another one it is copied, and read back to check it. Then the project is written, and only then the
+  originals go. A file that something still holds open stays, with a warning.
 - **A save into another folder copies the whole media folder**, since any version may use any of it. A different file of
   the same name there refuses the save.
 - **Both wait for a recording to end.** Saving in place does not.
 - **What a job has not finished stays behind.** The job then fails, and its command can be run again in the new folder.
-- Audio is on the disk before a project that names it is. A save that fails removes what it copied, unless the project
-  may already be there (`project.sync`).
+- Audio is on the disk before a project that names it is. A first save that fails removes what it put there, unless the
+  project may already be there (`project.sync`). One that copies leaves it for the next try.
 
 Sending a project to someone else is in [project transfer](project-transfer.md).
 
@@ -453,4 +454,4 @@ Recovering one takes its newest autosave that can be read, puts recordings back 
   a pipe or a device is refused and left alone. Someone else may have made the folder.
 
 Proven by `host/engine/tests/project/test_autosave.cpp`, `test_autosave_jobs.cpp`, `test_first_save.cpp`,
-`test_recovery.cpp` and `test_scratch_session.cpp`.
+`test_media_stage.cpp`, `test_recovery.cpp` and `test_scratch_session.cpp`.

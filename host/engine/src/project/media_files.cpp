@@ -9,8 +9,10 @@
 #include <unistd.h>
 #endif
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <memory>
 #include <new>
 #include <utility>
 
@@ -24,28 +26,6 @@ namespace fs = std::filesystem;
 Error copyError(const fs::path& from, const fs::path& to, const std::string& why) {
     return Error("media.copy", "cannot copy " + from.string() + " to " + to.string() + ": " + why,
                  {}, "check that the file is readable and the folder writable with free space");
-}
-
-// Whether two regular files hold the same bytes.
-bool sameBytes(const fs::path& a, const fs::path& b) {
-    std::error_code ea, eb;
-    const auto sa = fs::file_size(a, ea), sb = fs::file_size(b, eb);
-    if (ea || eb || sa != sb) return false;
-    auto ha = sha256File(a), hb = sha256File(b);
-    return ha && hb && *ha == *hb;
-}
-
-// Whether the empty file `out` now shares the bytes of `from` (reflink).
-bool cloneInto([[maybe_unused]] const fs::path& from, [[maybe_unused]] std::FILE* out) {
-#if defined(__linux__)
-    const int in = ::open(from.c_str(), O_RDONLY | O_CLOEXEC);
-    if (in < 0) return false;
-    const bool cloned = ::ioctl(::fileno(out), FICLONE, in) == 0;
-    ::close(in);
-    return cloned;
-#else
-    return false;
-#endif
 }
 
 // A whole copy at `to`, which must not exist: a clone or a byte copy into a
@@ -100,6 +80,39 @@ Status copyNew(const fs::path& from, const fs::path& to, bool* raced = nullptr,
 }
 
 }  // namespace
+
+bool sameBytes(const fs::path& a, const fs::path& b, const std::function<bool()>& stop) {
+    constexpr std::size_t kChunk = std::size_t(1) << 20;
+    struct Close {
+        void operator()(std::FILE* file) const { std::fclose(file); }
+    };
+    std::error_code ea, eb;
+    const auto sa = fs::file_size(a, ea), sb = fs::file_size(b, eb);
+    if (ea || eb || sa != sb) return false;
+    const std::unique_ptr<std::FILE, Close> fa(openRegular(a, FileOpen::ReadLinked, ea)),
+        fb(openRegular(b, FileOpen::ReadLinked, eb));
+    if (!fa || !fb) return false;
+    std::vector<std::uint8_t> ca(kChunk), cb(kChunk);
+    for (;;) {
+        if (stop && stop()) return false;
+        const std::size_t na = std::fread(ca.data(), 1, kChunk, fa.get());
+        const std::size_t nb = std::fread(cb.data(), 1, kChunk, fb.get());
+        if (na != nb || std::memcmp(ca.data(), cb.data(), na) != 0) return false;
+        if (na < kChunk) return !std::ferror(fa.get()) && !std::ferror(fb.get());
+    }
+}
+
+bool cloneInto([[maybe_unused]] const fs::path& from, [[maybe_unused]] std::FILE* out) {
+#if defined(__linux__)
+    const int in = ::open(from.c_str(), O_RDONLY | O_CLOEXEC);
+    if (in < 0) return false;
+    const bool cloned = ::ioctl(::fileno(out), FICLONE, in) == 0;
+    ::close(in);
+    return cloned;
+#else
+    return false;
+#endif
+}
 
 fs::path mediaFile(const model::Session& s, const model::MediaSource& source,
                    const fs::path& projectDir) {
@@ -165,13 +178,14 @@ bool hasEntryNamed(const fs::path& dir, const std::string& name) {
 bool isPendingFolder(const fs::path& folder) {
     const auto name = folder.filename();
     return name == kPendingFolder || name == ".freeze-pending" || name == ".mix-pending" ||
-           name == ".consolidate-pending";
+           name == ".consolidate-pending" || name.string().starts_with(".save-stage-");
 }
 
-Status copyFolder(const fs::path& from, const fs::path& to, std::vector<fs::path>* created) {
+Result<std::vector<fs::path>> filesToCopy(const fs::path& from, const fs::path& to) {
+    std::vector<fs::path> files;
     std::error_code ec;
-    if (!fs::is_directory(from, ec)) return {};
-    if (fs::exists(to, ec) && fs::equivalent(from, to, ec)) return {};
+    if (!fs::is_directory(from, ec)) return files;
+    if (fs::exists(to, ec) && fs::equivalent(from, to, ec)) return files;
     const auto source = fs::canonical(from, ec);
     if (ec) return copyError(from, to, ec.message());
     const auto absolute = fs::absolute(to, ec);
@@ -199,11 +213,21 @@ Status copyFolder(const fs::path& from, const fs::path& to, std::vector<fs::path
             it.disable_recursion_pending();
             continue;
         }
-        if (!it->is_regular_file(ec)) continue;
-        const fs::path rel = it->path().lexically_relative(from);
-        const fs::path target = to / rel;
+        if (it->is_regular_file(ec)) files.push_back(it->path().lexically_relative(from));
+    }
+    if (ec) return copyError(from, to, ec.message());
+    std::sort(files.begin(), files.end());
+    return files;
+}
+
+Status copyFolder(const fs::path& from, const fs::path& to, std::vector<fs::path>* created) {
+    const auto files = filesToCopy(from, to);
+    if (!files) return files.error();
+    std::error_code ec;
+    for (const auto& file : *files) {
+        const fs::path source = from / file, target = to / file;
         if (fs::exists(target, ec)) {
-            if (sameBytes(it->path(), target)) {
+            if (sameBytes(source, target)) {
                 SUPPLE_TRY(syncFile(target));
                 SUPPLE_TRY(syncParentDirectories(target));
                 continue;
@@ -212,13 +236,12 @@ Status copyFolder(const fs::path& from, const fs::path& to, std::vector<fs::path
                          {}, "save into a folder of its own, without another project's media");
         }
         fs::create_directories(target.parent_path(), ec);
-        if (ec) return copyError(it->path(), target, ec.message());
+        if (ec) return copyError(source, target, ec.message());
         bool made = false;
-        auto copied = copyNew(it->path(), target, nullptr, &made);
+        auto copied = copyNew(source, target, nullptr, &made);
         if (created && made) created->push_back(target);  // even if its directory barrier failed
         SUPPLE_TRY(std::move(copied));
     }
-    if (ec) return copyError(from, to, ec.message());
     return {};
 }
 

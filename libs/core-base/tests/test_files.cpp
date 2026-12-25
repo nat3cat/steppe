@@ -584,6 +584,29 @@ TEST_CASE("a file's identity follows links and changes with its contents") {
     fs::remove_all(dir);
 }
 
+TEST_CASE("a file gets a second name, and never one that is taken") {
+    const fs::path dir = fs::temp_directory_path() / ("supple-link-" + std::to_string(getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "a") << "one file";
+    std::ofstream(dir / "b") << "another";
+    if (const auto linked = linkFile(dir / "a", dir / "c"); linked) {
+        CHECK(fileIdentity(dir / "a") == fileIdentity(dir / "c"));
+        CHECK(linkFile(dir / "a", dir / "b").error().code == "file.exists");
+        CHECK(linkFile(dir / "missing", dir / "d").error().code == "file.link");
+        fs::remove(dir / "a");
+        CHECK(*readTextFile(dir / "c") == "one file");
+    } else {
+        CHECK(linked.error().code == "file.link");  // a disk without links
+    }
+    CHECK(*readTextFile(dir / "b") == "another");
+    setPlainRenamesForTesting(true);
+    CHECK(linkFile(dir / "b", dir / "e").error().code == "file.link");
+    setPlainRenamesForTesting(false);
+    CHECK_FALSE(fs::exists(dir / "e"));
+    fs::remove_all(dir);
+}
+
 TEST_CASE("file tags never repeat") {
     const auto first = uniqueFileTag(), second = uniqueFileTag();
     CHECK(first != second);

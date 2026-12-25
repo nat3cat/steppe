@@ -7,7 +7,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -48,6 +50,17 @@ Status copyAsNew(const std::filesystem::path& file, const std::filesystem::path&
 // that the file system takes for it.
 bool hasEntryNamed(const std::filesystem::path& dir, const std::string& name);
 
+// Whether two regular files hold the same bytes. False once `stop` says so.
+bool sameBytes(const std::filesystem::path& a, const std::filesystem::path& b,
+               const std::function<bool()>& stop = {});
+
+// Whether the empty file `out` now shares the bytes of `from`: a copy at once, on
+// the file systems that make one.
+bool cloneInto(const std::filesystem::path& from, std::FILE* out);
+
+// The files copyFolder() copies, relative to `from`.
+Result<std::vector<std::filesystem::path>> filesToCopy(const std::filesystem::path& from,
+                                                       const std::filesystem::path& to);
 // Every file under `from` to the same place under `to` (an absent `from`
 // copies nothing). A file already there with the same bytes is kept; one
 // with other bytes is an error, and nothing is overwritten. A destination

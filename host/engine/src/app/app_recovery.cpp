@@ -296,7 +296,7 @@ void EngineApp::addScratchReader(ScratchReader reader) {
     scratchSession_->addReader(std::move(reader));
 }
 
-Status EngineApp::moveScratchMedia(const fs::path& to, const std::function<Status()>& publish,
+Status EngineApp::moveScratchMedia(MediaStage& stage, const std::function<Status()>& publish,
                                    std::vector<schema::Warning>* warnings) {
     std::set<std::string> named;
     versions().forEachVersion([&](const model::Version& v) {
@@ -306,7 +306,7 @@ Status EngineApp::moveScratchMedia(const fs::path& to, const std::function<Statu
         }
     });
     std::lock_guard sidecars(hashes_->sidecars());
-    return scratchSession_->moveMedia(head().project->mediaDir, to, named, publish, warnings);
+    return scratchSession_->moveMedia(stage, named, publish, warnings);
 }
 
 namespace {

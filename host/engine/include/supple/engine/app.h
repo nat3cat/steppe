@@ -66,6 +66,7 @@ class PluginSuspects;
 struct FileOnDisk;
 struct ProjectFile;
 struct Autosaving;
+class MediaStage;
 class RecordingHashes;
 class ScratchSession;
 
@@ -603,7 +604,7 @@ class EngineApp : public cmd::Host,
     RenderRegistry renders_;
     KnownHashes knownHashes_;
     JobThreads jobs_{[this] { mainWake_.notify(); }};
-    Status moveScratchMedia(const std::filesystem::path& to, const std::function<Status()>& publish,
+    Status moveScratchMedia(MediaStage& stage, const std::function<Status()>& publish,
                             std::vector<schema::Warning>* warnings);
     // The script player finds the project's own DSP scripts from here on.
     void nameProjectScripts(const std::filesystem::path& project, const std::string& mediaDir,

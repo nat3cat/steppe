@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 #include "app/session_lock.h"
+#include "project/media_stage.h"
 #include "supple/base/result.h"
 #include "supple/engine/app_env.h"
 #include "supple/schema/schema.h"
@@ -35,13 +36,19 @@ class ScratchSession {
     void adopt(std::filesystem::path folder, detail::SessionLock lock);
 
     void addReader(ScratchReader reader);
-    // Moves the files under <folder>/<media> to `to`, for a first save. They are copied and checked
-    // first, then `publish` writes the project, and only then do the originals go; after an error
-    // before that nothing has changed. `named` holds the media paths the project uses, absolute or
-    // relative to its media folder. A file that cannot be removed is a warning, and is tried again
-    // by the next first save from here.
-    Status moveMedia(const std::filesystem::path& media, const std::filesystem::path& to,
-                     const std::set<std::string>& named, const std::function<Status()>& publish,
+    // The files under `from`, a media folder in here, that a first save moves to `to`, relative to
+    // `from`: neither what a job has not finished nor what an earlier project's first save could
+    // not remove, unless this one names it. `named` holds the media paths the project uses,
+    // absolute or relative to its media folder.
+    Result<std::vector<std::filesystem::path>> filesToMove(
+        const std::filesystem::path& from, const std::filesystem::path& to,
+        const std::set<std::string>& named) const;
+    // Moves them, for a first save: `stage` makes those it has not made yet and gives all their
+    // places, then `publish` writes the project, and only then do the originals go. After an error
+    // before that nothing has changed. A file that cannot be removed is a warning, and is tried
+    // again by the next first save from here.
+    Status moveMedia(MediaStage& stage, const std::set<std::string>& named,
+                     const std::function<Status()>& publish,
                      std::vector<schema::Warning>* warnings);
 
   private:
@@ -51,9 +58,6 @@ class ScratchSession {
         std::filesystem::file_time_type time;
         bool operator==(const Leftover&) const = default;
     };
-    Result<std::vector<std::filesystem::path>> filesToMove(
-        const std::filesystem::path& from, const std::filesystem::path& to,
-        const std::set<std::string>& named) const;
     void removeMoved(const std::filesystem::path& from, const std::filesystem::path& to,
                      const std::vector<std::filesystem::path>& files,
                      std::vector<schema::Warning>* warnings);

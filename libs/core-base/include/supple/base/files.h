@@ -130,6 +130,12 @@ class FileWriter final : public ByteSink {
 // Does not sync the directory (syncParentDirectories).
 Status moveFileNew(const std::filesystem::path& from, const std::filesystem::path& to);
 
+// Gives a file a second name in the same volume, unless something has that name
+// already: "file.exists", decided in one step. The file is there as long as one
+// of its names is. "file.link" where the volume cannot (exFAT, FAT, many network
+// shares, another volume). Not for a symlink. Does not sync the directory.
+Status linkFile(const std::filesystem::path& file, const std::filesystem::path& to);
+
 // The publication step of writeFileAtomic, for a file written by other means:
 // `temp`, complete, synced and in the target's folder, replaces `target` and the
 // directory is synced. After "file.write" the caller still has `temp` to remove.
@@ -146,8 +152,8 @@ void setDurabilityHookForTesting(std::function<bool(const std::filesystem::path&
 
 // Tests only: from now on a file takes a free name as on exFAT, FAT and many
 // network shares, which refuse both a hard link and a rename that would not
-// replace. Nothing changes on Windows, which needs neither. Not for concurrent
-// use with moves.
+// replace. On Windows, where a move needs neither, only linkFile() changes. Not
+// for concurrent use with moves.
 void setPlainRenamesForTesting(bool plain);
 
 #ifdef _WIN32

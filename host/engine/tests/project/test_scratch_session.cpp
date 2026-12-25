@@ -33,8 +33,9 @@ struct Rig {
         REQUIRE(writeFileAtomic(folder / name, text));
     }
     Status save(Status outcome = okStatus()) {
+        MediaStage stage(folder / "media", project / "media", MediaStage::Originals::Go);
         return scratch.moveMedia(
-            "media", project / "media", {},
+            stage, {},
             [&] {
                 published = true;
                 return outcome;

@@ -196,6 +196,7 @@ supple_add_library(engine
     src/project/media_collect_plan.cpp
     src/project/media_files.cpp
     src/project/media_import.cpp
+    src/project/media_stage.cpp
     src/project/new_media.cpp
     src/project/pending_folder.cpp
     src/project/preset_store.cpp
@@ -445,6 +446,7 @@ set(_engine_test_sources
   tests/project/test_edit_history.cpp
   tests/project/test_first_save.cpp
   tests/project/test_media_files.cpp
+  tests/project/test_media_stage.cpp
   tests/project/test_new_media.cpp
   tests/project/test_paste_history.cpp
   tests/project/test_project_collect.cpp

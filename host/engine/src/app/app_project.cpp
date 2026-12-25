@@ -15,6 +15,7 @@
 #include "app/scratch_session.h"
 #include "commands/param_ref.h"
 #include "project/media_files.h"
+#include "project/media_stage.h"
 #include "project/pending_folder.h"
 #include "rack/module_library.h"
 #include "rack/rack_pool.h"
@@ -207,11 +208,14 @@ Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warn
         return publishProject(path, *text);
     };
     std::vector<fs::path> copied;  // what this save put in the new media folder
+    MediaStage stage(oldMedia, media,
+                     fromScratch ? MediaStage::Originals::Go : MediaStage::Originals::Stay);
     if (fromScratch) {
-        SUPPLE_TRY(moveScratchMedia(media, publish, warnings));
+        SUPPLE_TRY(moveScratchMedia(stage, publish, warnings));
     } else {
-        if (!file_->path.empty()) SUPPLE_TRY(file_->copyMedia(oldMedia, media));
+        if (!file_->path.empty()) SUPPLE_TRY(file_->copyMedia(stage));
         SUPPLE_TRY(publish());
+        stage.keep();
         copied = std::exchange(file_->unpublishedCopies, {});
     }
     saveUsedModules(path, warnings);

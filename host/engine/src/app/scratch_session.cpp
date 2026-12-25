@@ -2,14 +2,11 @@
 // Copyright (c) 2026 Supple Audio
 #include "app/scratch_session.h"
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <thread>
 #include <utility>
 #include "app/autosaves.h"
 #include "project/media_files.h"
-#include "supple/base/files.h"
-#include "supple/base/sha256.h"
 
 namespace supple::engine {
 namespace fs = std::filesystem;
@@ -29,74 +26,6 @@ Error moveError(std::string message, const fs::path& path) {
 }
 
 bool absent(const std::error_code& ec) { return ec == std::errc::no_such_file_or_directory; }
-
-// Copies on their way into the project: in a folder of their own beside their place until all are
-// there and checked, then in place. Unless kept, everything it made is removed again.
-class StagedCopies {
-  public:
-    explicit StagedCopies(const fs::path& to) : to_(to) {}
-    ~StagedCopies() {
-        std::error_code ignored;
-        if (!kept_)
-            for (const auto& file : placed_) fs::remove(file, ignored);
-        if (!stage_.empty()) fs::remove_all(stage_, ignored);
-    }
-    StagedCopies(const StagedCopies&) = delete;
-    StagedCopies& operator=(const StagedCopies&) = delete;
-
-    Status open() {
-        static std::atomic<std::uint64_t> next{0};
-        std::error_code ec;
-        fs::create_directories(to_, ec);
-        const auto now = std::chrono::system_clock::now().time_since_epoch();
-        const auto run =
-            std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
-        while (!ec) {
-            const fs::path stage =
-                to_ / (".save-stage-" + run + "-" + std::to_string(next.fetch_add(1)));
-            if (!fs::create_directory(stage, ec)) continue;  // taken, or an error
-            stage_ = stage;
-            return okStatus();
-        }
-        return moveError(ec.message(), to_);
-    }
-
-    Status copy(const fs::path& from, const fs::path& file) {
-        const fs::path original = from / file, staged = stage_ / file;
-        std::error_code ec;
-        fs::create_directories(staged.parent_path(), ec);
-        if (!ec) fs::copy_file(original, staged, fs::copy_options::none, ec);
-#if defined(_WIN32)
-        if (!ec) fs::permissions(staged, fs::perms::owner_write, fs::perm_options::add, ec);
-#endif
-        if (ec) return moveError(ec.message(), original);
-        const auto before = sha256File(original), after = sha256File(staged);
-        if (!before || !after || *before != *after)
-            return Error("project.media_move", "staged media verification failed", file.string(),
-                         "keep source media unchanged during the save and save into a directory "
-                         "with reliable writable storage");
-        return syncFile(staged);
-    }
-
-    Status place(const fs::path& file) {
-        const fs::path target = to_ / file;
-        std::error_code ec;
-        fs::create_directories(target.parent_path(), ec);
-        if (ec) return moveError(ec.message(), target);
-        if (const auto moved = moveFileNew(stage_ / file, target); !moved)
-            return moveError(moved.error().message, target);
-        placed_.push_back(target);
-        return syncParentDirectories(target);
-    }
-
-    void keep() { kept_ = true; }
-
-  private:
-    const fs::path& to_;
-    fs::path stage_;
-    std::vector<fs::path> placed_;
-    bool kept_ = false;
-};
 
 // The folders of `file` below `root`.
 void addFolders(std::vector<fs::path>& out, const fs::path& file, const fs::path& root) {
@@ -148,25 +77,19 @@ void ScratchSession::addReader(ScratchReader reader) {
     readers_.push_back(std::move(reader));
 }
 
-Status ScratchSession::moveMedia(const fs::path& media, const fs::path& to,
-                                 const std::set<std::string>& named,
+Status ScratchSession::moveMedia(MediaStage& stage, const std::set<std::string>& named,
                                  const std::function<Status()>& publish,
                                  std::vector<schema::Warning>* warnings) {
-    const fs::path from = folder_ / media;
-    std::error_code ec;
-    if (!fs::exists(from, ec)) return ec ? Status(moveError(ec.message(), from)) : publish();
-    if (fs::equivalent(from, to, ec)) return publish();
+    const fs::path &from = stage.from(), &to = stage.to();
     const auto files = filesToMove(from, to, named);
     if (!files) return files.error();
-
-    StagedCopies copies(to);
-    SUPPLE_TRY(copies.open());
-    for (const auto& file : *files) SUPPLE_TRY(copies.copy(from, file));
-    for (const auto& file : *files) SUPPLE_TRY(copies.place(file));
+    SUPPLE_TRY(stage.make(*files));
+    SUPPLE_TRY(stage.place(*files));
     const Status saved = publish();
     // After project.sync the project may be on disk already: its audio stays, as the originals do.
-    if (saved || saved.error().code == "project.sync") copies.keep();
-    if (!saved) return saved;
+    if (saved || saved.error().code == "project.sync") stage.keep();
+    std::error_code ec;
+    if (!saved || !fs::exists(from, ec) || fs::equivalent(from, to, ec)) return saved;
 
     // Everything that reads the files lets go of them (Windows cannot remove an open file), and
     // goes on when this returns.
@@ -199,6 +122,12 @@ Result<std::vector<fs::path>> ScratchSession::filesToMove(
     };
     std::vector<fs::path> files;
     std::error_code ec;
+    if (!fs::exists(from, ec)) {
+        if (ec) return moveError(ec.message(), from);
+        return files;
+    }
+    if (fs::equivalent(from, to, ec)) return files;
+    ec.clear();  // there is no `to` yet
     for (fs::recursive_directory_iterator it(from, ec), end; !ec && it != end; it.increment(ec)) {
         const auto status = it->symlink_status(ec);
         if (ec) break;

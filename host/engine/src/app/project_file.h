@@ -13,6 +13,8 @@
 #include "supple/schema/schema.h"
 
 namespace supple::engine {
+class MediaStage;
+
 // Whether a merge may run a saved step again (ADR-0008). Every project file the engine reads,
 // opened, listed or recovered, checks its steps with this.
 Status replayableStep(const model::Invocation& step);
@@ -65,7 +67,7 @@ struct FileOnDisk {
     // fails, a retry finds these already there, yet they are still this project's copies.
     std::vector<std::filesystem::path> unpublishedCopies;
     // Gives a save into another folder its own copy of the media; the old file keeps its own.
-    Status copyMedia(const std::filesystem::path& from, const std::filesystem::path& to);
+    Status copyMedia(MediaStage& stage);
 };
 
 // With what ties the open versions to that file. Another project starts with a new one, and so does
