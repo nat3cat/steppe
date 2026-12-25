@@ -40,6 +40,8 @@ void planQueueFullForTests(Engine& e, bool full);
 // The newest prepared trajectory change's switch S, a stream frame
 // (INT64_MIN: none, or a seek).
 std::int64_t preparedSwitchForTests(const Engine& e);
+std::int64_t preparedHandForTests(const Engine& e);
+double songCountForTests(const Engine& e, std::int64_t stream);
 // The transport's epoch (a seek starts a new one).
 std::uint64_t epochForTests(const Engine& e);
 }  // namespace supple::engine

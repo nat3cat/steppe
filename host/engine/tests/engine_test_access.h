@@ -90,6 +90,22 @@ struct EngineTestAccess {
         if (!p || p->rateSwitchDevice == INT64_MIN) return INT64_MIN;
         return p->rateSwitchDevice - p->rateOrigin;
     }
+    // The stream frame where the newest prepared plan takes over (INT64_MIN:
+    // none).
+    static std::int64_t preparedHand(const Engine& e) {
+        const detail::Plan* p = e.impl_->control_.ratePreparedTail_;
+        return p ? p->handAt : INT64_MIN;
+    }
+    // The song's unwrapped count that an executor played at `stream`: from the
+    // newest plan's timeline, which keeps the past it took over. Between manual
+    // cycles, soon after that frame.
+    static double songCount(const Engine& e, std::int64_t stream) {
+        const detail::Plan* const p = e.impl_->control_.ratePreparedTail_;
+        const auto device = stream + p->rateOrigin;
+        const auto& timeline = *p->timelines[p->timelines[0]->holds(device) ? 0 : 1];
+        REQUIRE(timeline.holds(device));
+        return timeline.phase(device);
+    }
     static void afterEpochTaken(Engine& e, void (*hook)(void*), void* context) {
         e.impl_->shared_.testHooks.epochTaken = {hook, context};
     }

@@ -134,9 +134,8 @@ there, also under a playrate (from the plan the seek prepared). Only a loop chan
 resumes where the callback leaves off. There `launch.*` waits for the callback's next cycle, as `transport.play`
 does.
 
-`launch.later` therefore means that a playrate change is still on its way, so the trajectory to the boundary isn't
-known, or that the device doesn't run. The caller may try again at once. `Engine::launch()` doesn't wait: it
-answers `launch.later` for a loop change too.
+`launch.later` therefore means that the device doesn't run. The caller may try again at once. `Engine::launch()`
+doesn't wait: it answers `launch.later` for a loop change.
 
 ## The slots
 
@@ -216,8 +215,10 @@ which `launch.state` reports as `unlogged`.
 Clips read the song through the same [rate timeline](playrate.md#the-rate-timeline) as items.
 
 **Placement.** The boundary is a song position; the target stays a stream frame. The placer runs a copy of the
-timeline forward until the song reaches the boundary. A change of rate voids the launches that lie after it,
-since they were placed on the old trajectory. Launches are always placed on whole song samples, which is why a
+timeline forward until the song reaches the boundary. While a change of the playrate waits for its frame, the
+way there runs over the plan that plays and then over those prepared to take over from it. Any of them may still
+be read by an executor, so a launch keeps the longest lead among them. A change of rate voids the launches that lie
+after it, since they were placed on the old trajectory. Launches are always placed on whole song samples, which is why a
 render of the same song frame switches on the same stream frame.
 
 **Audio on a plan that doesn't keep the pitch** reads through a tape converter, which has no history: a launch

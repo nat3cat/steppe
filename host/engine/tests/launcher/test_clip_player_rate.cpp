@@ -387,44 +387,187 @@ TEST_CASE(
         }
 }
 
-TEST_CASE("a launch while a playrate change is in flight says so, and lands once it is not") {
-    // Right after a rate edit reaches the engine, and before the executors
-    // take it, placement answers launch.later with the rate's own message,
-    // not the relocation one.
+TEST_CASE("a launch while a change of the playrate waits is placed on the trajectory to come") {
+    // Between a change's preparation and the frame where the executors take it,
+    // the song's way to the boundary runs over both plans: the boundary lies
+    // before that frame, after it or around it, as the launch is pressed
+    // earlier or later. The switch is the first frame on which the song the
+    // executors then play has reached the boundary, at the first attempt.
     Project p;
     twoTracks(p);
-    p.run("transport.playrate.set", R"({"rate": 0.6, "preserve_pitch": false})");
-    const model::Session slow = p.app->head();
-    // A rate envelope changes the trajectory through a plan handover (a
-    // scalar alone is published to the running plan at once).
-    p.run("env.add", R"({"track": "tr_0", "param": "playrate", "points": [)"
-                     R"({"beat": 0, "value": 1}, {"beat": 8, "value": 0.6}]})");
-    const model::Session fast = p.app->head();
-    InstancePool pool = makePool();
-    MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
-    Engine engine(pool, media, kInCallback);
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
-    REQUIRE(engine.load(slow, p.app->projectDir()));
-    engine.play();
-    backend.run(20);
-    engine.service();
-    REQUIRE(engine.load(fast, p.app->projectDir()));
-    const std::vector<LaunchRequest> one{request("tr_1", "cl_1")};
-    auto inFlight = requireError(engine.launch(one, model::LaunchQuantize::Bar));
-    CHECK(inFlight.code == "launch.later");
-    CHECK(inFlight.message == "the master playrate is changing");
-    CHECK(inFlight.hint == "launch again in a moment");
-    // Once the executors take the new plan, it is placed.
-    auto placed = engine.launch(one, model::LaunchQuantize::Bar);
-    for (int cycle = 0; cycle < 2000 && !placed; ++cycle) {
-        CHECK(placed.error().code == "launch.later");
-        backend.run(1);
-        engine.service();
-        placed = engine.launch(one, model::LaunchQuantize::Bar);
+    const auto session = [&](const char* command, const char* args) {
+        p.run(command, args);
+        return p.app->head();
+    };
+    const char* const playrate = "transport.playrate.set";
+    const model::Session unity = p.app->head();
+    const model::Session tape = session(playrate, R"({"rate": 0.75, "preserve_pitch": false})");
+    const model::Session kept = session(playrate, R"({"rate": 0.75, "preserve_pitch": true})");
+    const model::Session keptFast = session(playrate, R"({"rate": 1.3, "preserve_pitch": true})");
+    const model::Session tapeSlow = session(playrate, R"({"rate": 0.6, "preserve_pitch": false})");
+    const model::Session curved = session("env.add", R"({"track": "tr_0", "param": "playrate",
+        "points": [{"beat": 0, "value": 1}, {"beat": 8, "value": 0.6}]})");
+    struct Case {
+        const char* what;
+        const model::Session* from;
+        std::vector<const model::Session*> changes;
+        Loop loop = {};
+        bool glide = false;  // the first change is still gliding when the next comes
+    };
+    const std::vector<Case> cases{
+        {"leaving 1.0", &unity, {&tape}},
+        {"leaving 1.0, over a loop's wrap", &unity, {&tape}, std::pair{0.0, 0.4}},
+        {"an envelope", &tapeSlow, {&curved}},
+        {"keep pitch on", &tape, {&kept}},
+        {"keep pitch off while the rate glides", &keptFast, {&kept, &tape}, {}, true},
+        {"two changes", &unity, {&curved, &kept}},
+        {"two changes, the second to tape", &unity, {&kept, &curved}},
+    };
+    constexpr std::uint32_t block = 128;
+    for (const EngineOptions& options : {kInCallback, kAnticipative}) {
+        std::int64_t before = 0, after = 0;
+        for (const Case& c : cases)
+            for (const auto quantize : {model::LaunchQuantize::None, model::LaunchQuantize::Eighth,
+                                        model::LaunchQuantize::Bar}) {
+                INFO(c.what << ", anticipative " << options.anticipative << ", quantize "
+                            << int(quantize));
+                for (std::int64_t pressed = 180; pressed < 270; pressed += 15) {
+                    INFO("pressed in cycle " << pressed);
+                    InstancePool pool = makePool();
+                    MediaCache media;
+                    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+                    Engine engine(pool, media, options);
+                    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = block}));
+                    REQUIRE(engine.load(*c.from, p.app->projectDir()));
+                    if (c.loop) engine.setLoop(c.loop->first, c.loop->second, true);
+                    engine.play();
+                    const auto run = [&](std::int64_t cycles) {
+                        if (options.anticipative)
+                            runAheadOnState(engine, backend, cycles, block);
+                        else
+                            backend.run(cycles);
+                        engine.service();
+                    };
+                    run(pressed);
+                    std::int64_t cycle = pressed, first = INT64_MIN, hand = INT64_MIN;
+                    for (const model::Session* s : c.changes) {
+                        const std::int64_t was = preparedHandForTests(engine);
+                        REQUIRE(engine.load(*s, p.app->projectDir()));
+                        if (c.glide && s == c.changes.front()) {  // the running plan's
+                            run(20);
+                            cycle += 20;
+                            continue;
+                        }
+                        // A second change is prepared once the first one's sources are
+                        // within the lead.
+                        for (int k = 0; k < 400 && preparedHandForTests(engine) == was;
+                             ++k, ++cycle)
+                            run(1);
+                        hand = preparedHandForTests(engine);
+                        REQUIRE(hand != was);
+                        if (s == c.changes.front()) first = hand;
+                    }
+                    REQUIRE(hand > cycle * block);
+                    if (!c.glide) CHECK(first > cycle * block);  // none was heard yet
+                    const std::vector<LaunchRequest> scene{request("tr_1", "cl_1"),
+                                                           request("tr_2", "cl_2")};
+                    const auto placed = engine.launch(scene, quantize);
+                    REQUIRE(placed);
+                    (placed->stream < hand ? before : after)++;
+                    for (; cycle * block <= placed->stream + 1024 && cycle < 3000; cycle += 10)
+                        run(10);
+                    CHECK(songCountForTests(engine, placed->stream) >= double(placed->songFrame));
+                    CHECK(songCountForTests(engine, placed->stream - 1) <
+                          double(placed->songFrame));
+                    const auto log = engine.launchLog();
+                    REQUIRE(log.size() == 2);
+                    for (const LaunchLogEntry& e : log) {
+                        CHECK(e.anchorSample == placed->anchorSample);
+                        CHECK(e.songFrame == placed->songFrame);
+                        CHECK(e.epoch == placed->epoch);
+                        CHECK(e.runningFrame == placed->stream);
+                    }
+                    CHECK(engine.anticipationMisses() == 0);
+                    engine.stop();
+                    CHECK(engine.processErrors() == 0);
+                }
+            }
+        CHECK(before > 0);  // the hand of the last change
+        CHECK(after > 0);
     }
-    REQUIRE(placed);
-    engine.stop();
+}
+
+TEST_CASE("a waiting launch keeps its bar where a change of Keep pitch ends the playrate's glide") {
+    // The change goes on from the rate reached to the one asked for at once,
+    // so the song comes to the bar elsewhere than the glide would have.
+    Project p;
+    twoTracks(p);
+    const auto session = [&](const char* args) {
+        p.run("transport.playrate.set", args);
+        return p.app->head();
+    };
+    const model::Session fast = session(R"({"rate": 1.6, "preserve_pitch": true})");
+    const model::Session slow = session(R"({"rate": 0.75, "preserve_pitch": true})");
+    const model::Session tape = session(R"({"rate": 0.75, "preserve_pitch": false})");
+    for (const EngineOptions& options : {kInCallback, kAnticipative}) {
+        INFO("anticipative " << options.anticipative);
+        InstancePool pool = makePool();
+        MediaCache media;
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+        Engine engine(pool, media, options);
+        REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128}));
+        REQUIRE(engine.load(fast, p.app->projectDir()));
+        engine.play();
+        const auto run = [&](std::int64_t cycles) {
+            if (options.anticipative)
+                runAheadOnState(engine, backend, cycles, 128);
+            else
+                backend.run(cycles);
+            engine.service();
+        };
+        run(200);
+        REQUIRE(engine.load(slow, p.app->projectDir()));  // the knob: a glide
+        run(20);
+        const std::vector<LaunchRequest> one{request("tr_1", "cl_1")};
+        const LaunchPlaced placed = requireValue(engine.launch(one, model::LaunchQuantize::Bar));
+        REQUIRE(engine.load(tape, p.app->projectDir()));
+        for (int k = 0; k < 200 && engine.launchLog().empty(); ++k) run(10);
+        const auto log = engine.launchLog();
+        REQUIRE(log.size() == 1);
+        CHECK(log[0].songFrame == placed.songFrame);
+        CHECK(log[0].runningFrame != placed.stream);
+        CHECK(songCountForTests(engine, log[0].runningFrame) >= double(log[0].songFrame));
+        CHECK(songCountForTests(engine, log[0].runningFrame - 1) < double(log[0].songFrame));
+        engine.stop();
+    }
+}
+
+TEST_CASE("a launch placed while a change of the playrate waits plays as its replay") {
+    // The curve keeps 1.0 over the bars before, so the change from the plan at
+    // unity plays what the render of the changed project plays there.
+    Project p;
+    twoTracks(p);
+    const model::Session unity = p.app->head();
+    p.run("transport.playrate.set", R"({"rate": 1, "preserve_pitch": false})");
+    p.run("env.add",
+          R"({"track": "tr_0", "param": "playrate", "points": [)"
+          R"({"beat": 0, "value": 1}, {"beat": 6, "value": 1}, {"beat": 12, "value": 0.6}]})");
+    const model::Session curved = p.app->head();
+    constexpr std::uint32_t block = 128;
+    for (const EngineOptions& options : {kInCallback, kAnticipative}) {
+        INFO("anticipative " << options.anticipative);
+        const std::int64_t change = 96000 / block + 40;
+        const Live live = playLive(unity, p.app->projectDir(), options, block, 48000 * 6,
+                                   {{change, {}, model::LaunchQuantize::Bar, &curved},
+                                    {change, {request("tr_1", "cl_1"), request("tr_2", "cl_2")}}});
+        REQUIRE(live.log.size() == 2);
+        CHECK(live.log[0].anchorSample == 192000);
+        CHECK(live.log[0].runningFrame > 192000);
+        const auto [worst, first] =
+            compare(live.left, live.latency, replay(p, 6.0, live.log, block), 0, 48000 * 6 - 4096);
+        INFO(live.report << describe(live.log) << "\nfirst at " << first);
+        CHECK(worst == 0.0);
+    }
 }
 
 TEST_CASE("under a master playrate a switch crossfades over 240 song samples, by song position") {

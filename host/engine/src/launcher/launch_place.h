@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <vector>
 
 #include "launcher/launch_queue.h"
 #include "playback/playback_view.h"
@@ -51,12 +52,13 @@ class LaunchPlacer {
     Result<LaunchPlaced> place(std::span<const LaunchRequest> requests,
                                model::LaunchQuantize quantize, const Clock* clock = nullptr) const;
     // Under a playrate, while playing: the first stream frame at or after
-    // `floor` whose song position, on a copy of the running rate timeline,
-    // reaches the boundary.
+    // `floor` whose song position, on copies of the rate timelines that will
+    // play until then, reaches the boundary.
     Result<LaunchPlaced> placeOnRate(const Plan& plan, std::uint64_t epoch, std::int64_t floor,
                                      model::LaunchQuantize quantize) const;
-    // Under a playrate: the device frame of `epoch`'s stream 0. Absent when the
-    // epoch was not heard yet and no seek began it.
+    // Under a playrate: the device frame of `epoch`'s stream 0, as the newest
+    // plan counts them. Absent when the epoch was not heard yet and no plan was
+    // prepared for it.
     std::optional<std::int64_t> deviceOrigin(std::uint64_t epoch) const;
     // Without a playrate: the song at `stream` of `epoch`, a frame already
     // passed or still ahead. Absent when that epoch's clock is not known.
@@ -67,6 +69,11 @@ class LaunchPlacer {
                    std::int64_t target) const;
 
   private:
+    // each(plan, until) for the plans an executor at stream frame `stream` of
+    // `epoch` or later may still run, `newest` first: `until` is the frame where
+    // the next one takes over. Each reads a launch its own lead ahead.
+    template <class F>
+    void forEachPlan(const Plan& newest, std::uint64_t epoch, std::int64_t stream, F&& each) const;
     struct Beginning {
         std::uint64_t epoch = 0;
         std::int64_t pos = 0;
@@ -78,17 +85,18 @@ class LaunchPlacer {
     // The song's running count at stream 0 of `clock`'s epoch, without a
     // playrate (it moves with the stream there).
     std::int64_t songBase(const Clock& clock) const;
-    // Where a copy of the running rate timeline starts, and the device frame of
-    // stream 0. Absent while a rate change has not reached the executors: the
-    // trajectory to the boundary is not known.
-    struct RateStart {
-        const Plan* running = nullptr;
+    // One plan's part of an epoch's trajectory: where a copy of its rate
+    // timeline starts, the device frame of stream 0, and the stream frame where
+    // the next plan takes over. `plan` null: one at unity.
+    struct Leg {
+        const Plan* plan = nullptr;
         PlayrateTimeline::Snapshot seed;
-        std::int64_t toDevice = 0;
+        std::int64_t toDevice = 0, until = INT64_MAX;
     };
-    std::optional<RateStart> rateStart(const Plan& plan, std::uint64_t epoch) const;
-    // The plan a seek prepared to begin `epoch`, `plan` or one it follows.
-    const Plan* seekPlan(const Plan& plan, std::uint64_t epoch) const;
+    // What `epoch` plays from stream frame `floor` until `newest` plays, in
+    // order: the running plan, then those prepared to take over from it, each at
+    // its own frame. Empty where that is not known.
+    std::vector<Leg> legsFrom(const Plan& newest, std::uint64_t epoch, std::int64_t floor) const;
 
     const PlaybackView& playback_;
     const LaunchQueue& queue_;

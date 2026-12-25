@@ -22,6 +22,10 @@ std::uint32_t launchesQueuedForTests(const Engine& e) {
 void lateAttemptsForTests(Engine& e, int attempts) { EngineTestAccess::lateAttempts(e, attempts); }
 void planQueueFullForTests(Engine& e, bool full) { EngineTestAccess::planQueueFull(e, full); }
 std::int64_t preparedSwitchForTests(const Engine& e) { return EngineTestAccess::preparedSwitch(e); }
+std::int64_t preparedHandForTests(const Engine& e) { return EngineTestAccess::preparedHand(e); }
+double songCountForTests(const Engine& e, std::int64_t stream) {
+    return EngineTestAccess::songCount(e, stream);
+}
 std::uint64_t epochForTests(const Engine& e) { return EngineTestAccess::epoch(e); }
 }  // namespace supple::engine
 

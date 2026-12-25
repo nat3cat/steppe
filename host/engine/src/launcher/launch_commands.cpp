@@ -242,7 +242,7 @@ std::vector<cmd::ErrorSpec> commonErrors() {
             {"launch.clip", "the running plan has no player for the clip",
              "wait for the edit to reach the engine, then launch again"},
             {"launch.queue", "too many launches are waiting", "wait for them to play"},
-            {"launch.later", "the master playrate is changing, or the device does not run",
+            {"launch.later", "it is not known yet where playback goes: the device does not run",
              "launch again in a moment"}};
 }
 
@@ -492,7 +492,7 @@ void addLaunchCapture(cmd::Registry& registry) {
                    .field("warnings", &CaptureDone::warnings)
                    .build();
     c.errors = {{"engine.stopped", "the engine is not running", "engine.start first"},
-                {"launch.later", "the master playrate is changing, or the device does not run",
+                {"launch.later", "it is not known yet where playback goes: the device does not run",
                  "end the capture again in a moment"}};
     c.examples = {{"While stopped", j(R"({"on": true})"),
                    j(R"({"on": true, "from": 0, "to": 0, "version": "<any>"})"),

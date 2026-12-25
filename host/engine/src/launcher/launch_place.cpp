@@ -165,6 +165,19 @@ std::optional<LaunchPlacer::Clock> LaunchPlacer::clock() const {
     return c;
 }
 
+template <class F>
+void LaunchPlacer::forEachPlan(const Plan& newest, std::uint64_t epoch, std::int64_t stream,
+                               F&& each) const {
+    std::int64_t until = INT64_MAX;
+    for (const Plan* p = &newest; p; p = playback_.planOf(p->rateFromGeneration)) {
+        each(*p, until);
+        if (!p->rateEnabled || p->handEpoch != epoch || p->rateSeekSequence != 0 ||
+            p->handAt <= stream)
+            return;
+        until = p->handAt;
+    }
+}
+
 std::int64_t LaunchPlacer::floorOf(const Plan& plan, const Node& n, const LaunchRequest& r,
                                    const Clock& clock) const {
     // Its executor's position plus that executor's block. (Relocating: nothing
@@ -228,10 +241,13 @@ Result<LaunchPlaced> LaunchPlacer::place(std::span<const LaunchRequest> requests
         return Error("launch.later", "the transport is relocating", "", "launch again in a moment");
     std::int64_t floor = clock->stream;
     if (clock->playing)
-        for (const LaunchRequest& r : requests)
-            for (const Node& n : plan->nodes)
-                if (n.id == r.track || feedFollows(n, r.track))
-                    floor = std::max(floor, floorOf(*plan, n, r, *clock));
+        forEachPlan(*plan, clock->epoch, clock->stream, [&](const Plan& p, std::int64_t until) {
+            for (const LaunchRequest& r : requests)
+                for (const Node& n : p.nodes)
+                    if ((n.id == r.track || feedFollows(n, r.track)) &&
+                        until > (playback_.anticipative() && !n.live ? clock->rendered : 0))
+                        floor = std::max(floor, floorOf(p, n, r, *clock));
+        });
     if (clock->playing && plan->rateEnabled)
         return placeOnRate(*plan, clock->epoch, floor, quantize);
 
@@ -254,88 +270,110 @@ Result<LaunchPlaced> LaunchPlacer::place(std::span<const LaunchRequest> requests
     return out;
 }
 
-std::optional<LaunchPlacer::RateStart> LaunchPlacer::rateStart(const Plan& plan,
-                                                               std::uint64_t epoch) const {
+std::vector<LaunchPlacer::Leg> LaunchPlacer::legsFrom(const Plan& newest, std::uint64_t epoch,
+                                                      std::int64_t floor) const {
     const auto published = playback_.rateClock();
     const bool heard = published.epoch == epoch;
-    const Plan* running = heard ? playback_.planOf(published.generation) : seekPlan(plan, epoch);
-    if (!running || !running->rateEnabled || running->requestedScalar != plan.requestedScalar ||
-        running->timelines[0]->points() != plan.timelines[0]->points())
-        return std::nullopt;
-    if (heard) return RateStart{running, published.snapshot(), published.device - published.stream};
-    // It starts its timeline there, stream 0 at the seek's device frame, and
-    // every executor seeds from it.
-    return RateStart{running, running->rateControl[playback_.anticipative() ? 1 : 0],
-                     running->rateOrigin};
-}
-
-const Plan* LaunchPlacer::seekPlan(const Plan& plan, std::uint64_t epoch) const {
-    // The plans prepared since for the same epoch follow it, each from the last.
-    const Plan* p = &plan;
-    while (p && p->handEpoch == epoch && p->rateSeekSequence == 0)
+    const std::size_t side = playback_.anticipative() ? 1 : 0;
+    const Leg running{nullptr, published.snapshot(), published.device - published.stream};
+    std::vector<Leg> out;
+    for (const Plan* p = &newest; p;) {
+        const std::int64_t until = out.empty() ? INT64_MAX : out.back().plan->handAt;
+        if (heard && p->generation == published.generation) {
+            out.push_back({p, running.seed, running.toDevice, until});
+            break;
+        }
+        if (p->handEpoch != epoch) return {};
+        // Its timeline from its hand, which every executor seeds from it.
+        out.push_back({p, p->rateControl[side], p->rateOrigin, until});
+        if (p->rateSeekSequence != 0 || p->handAt <= floor) break;
+        if (p->rateFromUnity) {  // from whichever plan runs: they all play alike
+            const Plan* unity = heard ? playback_.planOf(published.generation) : nullptr;
+            if (!unity || unity->rateEnabled) return {};
+            out.push_back({nullptr, running.seed, running.toDevice, p->handAt});
+            break;
+        }
         p = playback_.planOf(p->rateFromGeneration);
-    return p && p->handEpoch == epoch ? p : nullptr;
+        if (!p) return {};
+    }
+    std::reverse(out.begin(), out.end());
+    return out;
 }
 
 std::optional<std::int64_t> LaunchPlacer::deviceOrigin(std::uint64_t epoch) const {
+    // (Across a hand from unity the device count can jump by the loop.)
+    const Plan* plan = playback_.plan();
+    if (plan && plan->rateEnabled && plan->handEpoch == epoch) return plan->rateOrigin;
     const auto published = playback_.rateClock();
     if (published.epoch == epoch) return published.device - published.stream;
-    const Plan* plan = playback_.plan();
-    const Plan* seek = plan && plan->rateEnabled ? seekPlan(*plan, epoch) : nullptr;
-    if (!seek) return std::nullopt;
-    return seek->rateOrigin;
+    return std::nullopt;
 }
 
 Result<LaunchPlaced> LaunchPlacer::placeOnRate(const Plan& plan, std::uint64_t epoch,
                                                std::int64_t floor,
                                                model::LaunchQuantize quantize) const {
-    const auto start = rateStart(plan, epoch);
-    if (!start)
-        return Error("launch.later", "the master playrate is changing", "",
+    const std::vector<Leg> legs = legsFrom(plan, epoch, floor);
+    if (legs.empty())
+        return Error("launch.later", "where playback goes is not known yet", "",
                      "launch again in a moment");
-    // The timeline's points are absolute already, and a live plan starts at 0.
-    const PlayrateTimeline& running = *start->running->timelines[playback_.anticipative() ? 1 : 0];
-    PlayrateTimeline copy(std::size_t{kRing}, start->seed.clock.target, running.points());
-    copy.seed(start->seed);
-    for (const auto& edit : start->running->scalarHistory)
-        if (edit.device > start->seed.device) (void)copy.scalarEdits.push(edit);
-    copy.inheritControls(running);
-    const std::int64_t first = floor + start->toDevice;
-    copy.ensure(first);
-    const double songFloor = copy.position(first);
-    const LoopRange loop{static_cast<std::int64_t>(copy.loopStart()),
-                         static_cast<std::int64_t>(copy.loopEnd()), copy.looping()};
     const time::TimeMap& tm = *playback_.session()->timeMap;
     const double rate = playback_.sampleRate();
     Boundary next;
-    if (quantize == model::LaunchQuantize::None) {
-        // The next whole song sample, at or after the floor, so that the
-        // render's first-frame rule (OfflineRender::switches) switches on the
-        // same stream frame; at most 1/rate device frames after the floor.
-        next.sample = static_cast<std::int64_t>(std::ceil(songFloor));
-        next.distance = double(next.sample) - songFloor;
-        if (loop.on && songFloor < double(loop.end) && next.sample >= loop.end) {
-            next.sample = loop.start;  // wrapped first
-            next.distance = double(loop.end) - songFloor;
+    // The boundary on the unwrapped count, which runs on from plan to plan.
+    double reach = 0;
+    std::int64_t from = floor;
+    for (const Leg& leg : legs) {
+        // The timeline's points are absolute already, and a live plan starts at 0.
+        const PlayrateTimeline* const its =
+            leg.plan ? leg.plan->timelines[playback_.anticipative() ? 1 : 0].get() : nullptr;
+        PlayrateTimeline copy(std::size_t{kRing}, leg.seed.clock.target,
+                              its ? its->points() : std::vector<RatePoint>{});
+        copy.seed(leg.seed);
+        if (its) {
+            for (const auto& edit : leg.plan->scalarHistory)
+                if (edit.device > leg.seed.device) (void)copy.scalarEdits.push(edit);
+            copy.inheritControls(*its);
         }
-        next.beat = tm.beatAt(double(next.sample) / rate);
-    } else {
-        next = nextBoundary(tm, rate, songFloor, quantize, loop);
+        const std::int64_t first = from + leg.toDevice;
+        copy.ensure(first);
+        if (&leg == &legs.front()) {
+            const double songFloor = copy.position(first);
+            const LoopRange loop{static_cast<std::int64_t>(copy.loopStart()),
+                                 static_cast<std::int64_t>(copy.loopEnd()), copy.looping()};
+            if (quantize == model::LaunchQuantize::None) {
+                // The next whole song sample, at or after the floor, so that the
+                // render's first-frame rule (OfflineRender::switches) switches on
+                // the same stream frame; at most 1/rate device frames after the
+                // floor.
+                next.sample = static_cast<std::int64_t>(std::ceil(songFloor));
+                next.distance = double(next.sample) - songFloor;
+                if (loop.on && songFloor < double(loop.end) && next.sample >= loop.end) {
+                    next.sample = loop.start;  // wrapped first
+                    next.distance = double(loop.end) - songFloor;
+                }
+                next.beat = tm.beatAt(double(next.sample) / rate);
+            } else {
+                next = nextBoundary(tm, rate, songFloor, quantize, loop);
+            }
+            // Without a loop the position is the unwrapped count, so the whole
+            // sample itself, as the render compares it.
+            reach = copy.looping() ? copy.phase(first) + next.distance : double(next.sample);
+        }
+        const auto device = firstReaching(copy, first, reach, reach - copy.phase(first));
+        // At the hand the next plan plays already.
+        if (device && *device - leg.toDevice < leg.until) {
+            LaunchPlaced out;
+            out.epoch = epoch;
+            out.stream = *device - leg.toDevice;
+            out.anchorSample = next.sample;
+            out.anchorBeat = next.beat;
+            out.songFrame = std::llround(reach);
+            return out;
+        }
+        from = leg.until;
     }
-    // Without a loop the position is the unwrapped count, so the whole sample
-    // itself, as the render compares it.
-    const double reach = copy.looping() ? copy.phase(first) + next.distance : double(next.sample);
-    const auto device = firstReaching(copy, first, reach, next.distance);
-    if (!device)
-        return Error("launch.later", "the master playrate does not reach the launch boundary yet",
-                     "", "launch again in a moment");
-    LaunchPlaced out;
-    out.epoch = epoch;
-    out.stream = floor + (*device - first);
-    out.anchorSample = next.sample;
-    out.anchorBeat = next.beat;
-    out.songFrame = std::llround(reach);  // the boundary on the unwrapped count
-    return out;
+    return Error("launch.later", "the master playrate does not reach the launch boundary yet", "",
+                 "launch again in a moment");
 }
 
 std::int64_t LaunchPlacer::songBase(const Clock& clock) const {
@@ -366,18 +404,22 @@ std::optional<LaunchPlaced> LaunchPlacer::songAt(std::uint64_t epoch, std::int64
 bool LaunchPlacer::reachable(const Plan& plan, const LaunchRequest& r, std::uint64_t epoch,
                              std::int64_t target) const {
     const auto kind = launchKind(r.action);
-    for (const Node& n : plan.nodes) {
-        if (!(n.id == r.track && !n.players.empty()) && !feedFollows(n, r.track)) continue;
-        const LaunchQueue::Horizon& h =
-            queue_.horizon(playback_.anticipative() && !n.live ? Side::Renderer : Side::Callback);
-        // The end, then the epoch: an executor stores them the other way.
-        const std::int64_t end = h.end.load();
-        const std::uint64_t e = h.epoch.load();
-        if (e > epoch) return false;  // relocated already
-        if (e == epoch && end > earlyFrame(target, launchEarly(n, kind, launchedPlayer(n, r))))
-            return false;  // its early half too
-    }
-    return true;
+    bool reached = true;
+    forEachPlan(plan, epoch, playback_.playedStream(epoch), [&](const Plan& p, std::int64_t until) {
+        for (const Node& n : p.nodes) {
+            if (!(n.id == r.track && !n.players.empty()) && !feedFollows(n, r.track)) continue;
+            const LaunchQueue::Horizon& h = queue_.horizon(
+                playback_.anticipative() && !n.live ? Side::Renderer : Side::Callback);
+            // The end, then the epoch: an executor stores them the other way.
+            const std::int64_t end = h.end.load();
+            const std::uint64_t e = h.epoch.load();
+            if (e > epoch) reached = false;  // relocated already
+            if (e == epoch && end < until &&
+                end > earlyFrame(target, launchEarly(n, kind, launchedPlayer(n, r))))
+                reached = false;  // its early half too
+        }
+    });
+    return reached;
 }
 
 }  // namespace supple::engine::detail

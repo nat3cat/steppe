@@ -499,16 +499,8 @@ TEST_CASE("a warming launch placed while a trajectory change is pending waits fo
     // its first changed sample one frame later, where the crossfade starts).
     const std::int64_t S = 200000 + 9600;
     const std::int64_t warm = kLaunchWarm, smooth = 480;  // launchWarm and smoothFrames at 48 kHz
-    // Pressed as soon as placement takes it (launch.later until the
-    // executors run the new controls), which must be inside the crossfade.
-    std::int64_t pressed = -1;
-    for (std::int64_t f = S - 2048; f < S + smooth && pressed < 0; f += block) {
-        live.until(f);
-        p.app->engine()->service();
-        if (p.bus->execute({"launch.clip", j(R"({"clip": "cl_3"})"), kOrigin})) pressed = f;
-    }
-    INFO("pressed at " << pressed);
-    REQUIRE(pressed >= 0);  // before S + smoothFrames
+    live.until(S - 2048);
+    p.run("launch.clip", R"({"clip": "cl_3"})");
     live.until(260000);
     const auto log = p.app->engine()->launchLog();
     CHECK(p.app->engine()->processErrors() == 0);

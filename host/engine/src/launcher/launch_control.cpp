@@ -741,7 +741,12 @@ void LaunchControl::voidOldTrajectory(const Plan& plan) {
             controls.points.push_back(pt.value);
         }
     }
-    if (controls == rateControls_) return;
+    // The same controls end a knob's glide under way where the converters change
+    // (a transition from the rate reached).
+    const auto& clock = plan.rateControl[0].clock;
+    const bool cutsGlide =
+        plan.rateControlsChanged && controls.points.empty() && clock.from != clock.target;
+    if (controls == rateControls_ && !cutsGlide) return;
     rateControls_ = std::move(controls);
     voidFrom(plan.handAt);
 }

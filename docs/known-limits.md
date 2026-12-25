@@ -21,8 +21,6 @@ delete its line.
 
 ## Launcher and stretch
 
-- A launch right after a change of the master playrate can be refused with
-  `launch.later`. Launch again.
 - `launch.commit` under a pitch-keeping playrate lays items whose stretch phase
   differs from what you heard, and warns. Render the performance with `as_heard`
   for the exact sound. A capture during which a plug-in failed cannot promise
