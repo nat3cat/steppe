@@ -105,7 +105,10 @@ Status MediaStage::make(const std::vector<fs::path>& files, const Work& work) {
     for (const auto& file : left) {
         if (work.stop && work.stop()) return stopped();
         advance(0, file, work);
-        SUPPLE_TRY(makeOne(file, work));
+        const Status made = makeOne(file, work);
+        // One that went meanwhile, as a journal does when its take is in a saved file, is not the
+        // project's any more.
+        if (std::error_code ec; !made && fs::exists(from_ / file, ec)) return made;
     }
     return okStatus();
 }

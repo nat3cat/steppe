@@ -105,17 +105,16 @@ void EngineApp::serviceSave() {
 
 Status EngineApp::finishSave() {
     if (!saving_) return okStatus();
-    saving_->made.wait();
-    if (!saving_->cancelled->load() && !mayMove(mediaMove(saving_->path)))
+    Status saved = saving_->made.get();
+    // The jobs were stopped, for the program ends: what is left is copied here.
+    const bool writes = saved || saved.error().code == "save.stopped";
+    if (writes && !saving_->cancelled->load() && !mayMove(mediaMove(saving_->path)))
         SUPPLE_TRY(transport_.stop());
     if (!saving_) return okStatus();
     const std::unique_ptr<SaveJob> job = std::move(saving_);
     if (job->cancelled->load()) return okStatus();
     std::vector<schema::Warning> warnings;
-    Status saved = job->made.get();
-    // The jobs were stopped, for the program ends: what is left is copied here.
-    if (saved || saved.error().code == "save.stopped")
-        saved = writeProject(job->path, &warnings, job->history, job->stage.get());
+    if (writes) saved = writeProject(job->path, &warnings, job->history, job->stage.get());
     if (job->bus == commands_) {
         auto& jobs = commands_->jobs();
         if (saved)

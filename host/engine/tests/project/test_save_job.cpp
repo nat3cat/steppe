@@ -8,11 +8,13 @@
 #include <supple/engine/dummy_backend.h>
 #include <supple/test/result.h>
 
+#include <algorithm>
 #include <atomic>
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "app_test_support.h"
@@ -120,6 +122,21 @@ struct Rig {
 struct SlowDisk {
     SlowDisk() { setPlainRenamesForTesting(true); }
     ~SlowDisk() { setPlainRenamesForTesting(false); }
+};
+
+// A microphone, and a track armed for it.
+struct Microphone {
+    explicit Microphone(Rig& r)
+        : backend({.mode = DummyBackend::Mode::Manual,
+                   .input = [](float* const* in, std::uint32_t, std::uint32_t n, std::int64_t) {
+                       std::fill_n(in[0], n, 0.5f);
+                   }}) {
+        r.run("track.add", R"({"name": "Voice"})");
+        r.run("track.set", R"({"track": "tr_2", "armed": true, "record_input": [1]})");
+        REQUIRE(r.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 64, .inputs = 1},
+                                   {.anticipative = false, .workers = 0}));
+    }
+    DummyBackend backend;
 };
 
 using Names = std::vector<std::string>;
@@ -392,13 +409,8 @@ TEST_CASE("recovering an autosave waits for a save that moves the project") {
 
 TEST_CASE("a recording begun while a save copies is in the file") {
     Rig r;
-    r.run("track.add", R"({"name": "Voice"})");
-    r.run("track.set", R"({"track": "tr_2", "armed": true, "record_input": [1]})");
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual,
-                          .input = [](float* const* in, std::uint32_t, std::uint32_t n,
-                                      std::int64_t) { std::fill_n(in[0], n, 0.5f); }});
-    REQUIRE(r.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 64, .inputs = 1},
-                               {.anticipative = false, .workers = 0}));
+    Microphone microphone(r);
+    auto& backend = microphone.backend;
     const std::string job = r.beginSave(r.song);
     const int workers = r.finished + 1;
     r.run("transport.record");
@@ -434,4 +446,69 @@ TEST_CASE("a recording begun while a save copies is in the file") {
     const auto take = audio::readAudio(r.song.parent_path() / "media/rec/Voice-1.wav");
     REQUIRE(take);
     CHECK(take->frames() == 16 * 64);
+}
+
+TEST_CASE("a save that fails does not end the recording begun meanwhile") {
+    Rig r;
+    Microphone microphone(r);
+    const std::string job = r.beginSave(r.song);
+    const int workers = r.finished + 1;
+    r.run("transport.record");
+    microphone.backend.run(8);
+    REQUIRE(writeFileAtomic(r.song.parent_path() / "media/first.wav", "theirs"));
+    r.gate.open();
+    r.awaitFinished(workers);
+    r.app->tick();
+    CHECK(r.status(job) == "failed");
+    CHECK(r.app->engine()->recording());
+    microphone.backend.run(8);
+    r.run("transport.stop");
+    r.app->stopEngine();
+    const auto take = audio::readAudio(r.app->mediaDir() / "rec/Voice-1.wav");
+    REQUIRE(take);
+    CHECK(take->frames() == 16 * 64);
+}
+
+TEST_CASE("a take's journal that goes while a save copies is not missed") {
+    Rig r;
+    Microphone microphone(r);
+    REQUIRE(r.app->save(r.song));
+    r.run("transport.record");
+    microphone.backend.run(8);
+    r.run("transport.stop");
+    r.app->stopEngine();
+    const auto journal = [&] {
+        const auto files = r.filesIn(r.app->mediaDir());
+        return std::any_of(files.begin(), files.end(),
+                           [](const std::string& f) { return f.ends_with(".audio.jsonl"); });
+    };
+    REQUIRE(journal());
+    const std::string job = r.beginSave(r.other);
+    REQUIRE(r.app->save(r.song));  // the file has the take from now on
+    CHECK_FALSE(journal());
+    r.gate.open();
+    CHECK(r.wait(job)["status"] == "done");
+    CHECK(r.app->projectPath() == r.other);
+    CHECK(r.opened(r.other, 2) == "");
+}
+
+TEST_CASE("a save that copies the media itself has a file as it was written meanwhile") {
+    // As the sidecar of a take, which a worker finishes when it has the recording's hash.
+    Rig r;
+    REQUIRE(r.app->save(r.song));
+    const fs::path sidecar = r.app->mediaDir() / "a.rec.json";
+    REQUIRE(writeFileAtomic(sidecar, "begun"));
+    bool copied = false;
+    struct Hook {
+        ~Hook() { setDurabilityHookForTesting({}); }
+    } const hook;
+    setDurabilityHookForTesting([&](const fs::path& path, bool folder) {
+        if (!folder && path.extension() == ".wav" && !std::exchange(copied, true))
+            REQUIRE(writeFileAtomic(sidecar, "whole"));
+        return true;
+    });
+    REQUIRE(r.app->save(r.other));
+    REQUIRE(copied);
+    CHECK(*readTextFile(r.app->mediaDir() / "a.rec.json") == "whole");
+    CHECK(r.opened(r.other, 1) == "");
 }

@@ -166,6 +166,20 @@ TEST_CASE_FIXTURE(Rig, "what came or changed since is made again, and nothing el
     CHECK(text(to / "c.wav") == "c");
 }
 
+TEST_CASE_FIXTURE(Rig, "a file that is gone by the time it is made is left out") {
+    Originals originals = Originals::Go;
+    SUBCASE("the originals go") {}
+    SUBCASE("the originals stay") { originals = Originals::Stay; }
+    write(from / "a.wav", "a");
+    begin(originals);
+    REQUIRE(stage->make({"a.wav", "gone.jsonl"}));
+    CHECK_FALSE(stage->made({"a.wav", "gone.jsonl"}));
+    CHECK_FALSE(stage->place({"a.wav", "gone.jsonl"}));  // the project may need it after all
+    REQUIRE(stage->place({"a.wav"}));
+    stage->keep();
+    CHECK(there() == std::vector<std::string>{"a.wav"});
+}
+
 TEST_CASE_FIXTURE(Rig, "a file that has its place already") {
     write(from / "a.wav", "same");
     write(to / "a.wav", "same");

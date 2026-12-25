@@ -185,9 +185,14 @@ void ProjectFile::moveJournals(const fs::path& from, const fs::path& to,
 }
 
 Status FileOnDisk::copyMedia(MediaStage& stage) {
-    const auto files = detail::filesToCopy(stage.from(), stage.to());
+    auto files = detail::filesToCopy(stage.from(), stage.to());
+    for (int round = 0; files; ++round) {
+        SUPPLE_TRY(stage.make(*files));
+        // A worker may write a take's sidecar meanwhile, which is then made anew.
+        if (round == 3 || stage.made(*files)) break;
+        files = detail::filesToCopy(stage.from(), stage.to());
+    }
     if (!files) return files.error();
-    SUPPLE_TRY(stage.make(*files));
     const Status placed = stage.place(*files);
     for (const fs::path& file : stage.placed())
         if (!holds(unpublishedCopies, file)) unpublishedCopies.push_back(file);
