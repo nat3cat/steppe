@@ -393,10 +393,8 @@ void prepareLanes(Plan& p, const Session& s) {
                                          " cannot be automated by this plugin");
                     continue;
                 }
-                // Plain plug-ins also remember the last value after a lane
-                // goes away. A private audition must know when it cannot
-                // safely capture the current opaque state as a base.
-                p.pool->noteAutomation(st.fx, resolved->lane.clapId, env.target.param);
+                p.pool->noteAutomation(st.fx, resolved->lane.clapId, env.target.param,
+                                       *s.fx.find(st.fx));
                 resolved->lane.envelope = entry.id;
                 resolved->lane.writes = !clipOf && p.gestureHolds && model::writes(env.mode);
                 resolved->lane.latches = env.mode != model::EnvMode::Touch;
@@ -831,6 +829,8 @@ Status prepareRate(Plan& p) {
               &node.autoPanRight, &node.autoPanBoost, &node.autoMute})
             lane->timeline = timeline;
         node.vcas.timeline(timeline);
+        if (node.rack)
+            for (auto& knob : node.rack->curves) knob->curve.timeline = timeline;
         // A clip-time lane and a clip chain's take envelopes read the clip
         // position, their only clock.
         forEachStage(node, [&](Stage& st) {

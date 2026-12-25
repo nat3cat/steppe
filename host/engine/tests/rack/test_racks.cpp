@@ -237,6 +237,64 @@ TEST_CASE("racks: an envelope moves a module's knob") {
     CHECK(std::fabs(l[30000]) > 0.1);  // 0 dB after half a second
 }
 
+TEST_CASE("racks: a knob's envelope keeps to the song at any master playrate") {
+    // The knob goes from 0 to 1 through the first bar, as the rack's own bar phase does.
+    for (const bool curve : {false, true})
+        for (const bool preserve : {false, true}) {
+            CAPTURE(curve);
+            CAPTURE(preserve);
+            model::Project project;
+            project.setConsole9(false);
+            project.playrate = {curve ? 1. : 2., preserve};
+            model::EditTxn t(model::Session::create(project), 1);
+            const Id channel = addChannel(t);
+            const Id rack = t.create(model::Rack{channel, ""});
+            const Id transport = addModule(t, rack, "com.suppleaudio.rack.transport");
+            const Id knob = addModule(t, rack, "com.suppleaudio.rack.affine");
+            const Id out = addModule(t, rack, "com.suppleaudio.rack.out");
+            cable(t, transport, "bar_phase", out, "l");
+            cable(t, knob, "out_a", out, "r");
+            listen(t, out, channel);
+            model::Envelope envelope;
+            envelope.target = {knob, "bias_a"};
+            envelope.points = {{0, 0}, {4, 1}};
+            t.create(envelope);
+            if (curve) {
+                envelope.target = {kMaster, "playrate"};
+                envelope.points = {{0, 1}, {4, 2}};
+                t.create(envelope);
+            }
+            const auto s = commit(t);
+            OfflineSettings settings;
+            settings.endSeconds = 1.8;  // of the song
+            settings.blockSize = 127;
+            InstancePool offlinePool = makePool();
+            const auto offline =
+                requireValue(renderOffline(s, offlinePool, settings)).audio.channels;
+            const auto frames = static_cast<std::int64_t>(offline[0].size());
+            CHECK(frames < 72'000);
+            double most = 0;
+            for (std::size_t i = 0; i < offline[0].size(); ++i)
+                most = std::max(most, std::abs(double(offline[1][i]) - double(offline[0][i])));
+            CHECK(most < 0.02 * double(offline[0].back()));  // the knob glides for 5 ms
+            for (const auto& options : rackExecutors(0)) {
+                CAPTURE(options.anticipative);
+                auto [pool, media, backend, engine] = ManualRig(
+                    options, {.sampleRate = 48000, .blockSize = 128}, {.captureFrames = 72'000});
+                REQUIRE(engine.load(s));
+                engine.play();
+                for (std::int64_t done = 0; done < frames; done += 128) {
+                    if (options.anticipative) REQUIRE(engine.awaitRendered(done + 128));
+                    backend.run(1);
+                }
+                engine.stop();
+                for (std::size_t c = 0; c < 2; ++c)
+                    CHECK(std::equal(offline[c].begin(), offline[c].end(),
+                                     backend.capture().channels[c].begin()));
+            }
+        }
+}
+
 TEST_CASE("racks: a send reaches an In module") {
     // Channel A's rack Out feeds channel B's rack In: B's rack passes it on.
     model::Project project;
