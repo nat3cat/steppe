@@ -30,9 +30,10 @@ class SourceAudio;
 
 // How a take's audio is played back. `rate` is the rate
 // the clip reads the variant at, one frame per timeline sample:
-//  * varispeed — `pitch_mode: "resample"` or `preserve_pitch: false` — the
-//    source is resampled to `rate / speed()`, so reading it at `rate` plays
-//    it `speed()` times faster and the pitch follows the rate;
+//  * varispeed — `pitch_mode: "resample"`, `preserve_pitch: false`, or a rate
+//    so close to 1 that nobody hears what it does to the pitch — the source is
+//    resampled to `rate / speed()`, so reading it at `rate` plays it `speed()`
+//    times faster and the pitch follows the rate;
 //  * stretch — `preserve_pitch` with the `"signalsmith"` mode — the source is
 //    stretched (duration / playrate) and transposed by `pitch` semitones with
 //    the pitch preserved, deterministically.
@@ -45,8 +46,12 @@ struct MediaVariant {
     bool preservePitch = true;  // ask for a stretch (needs a stretch mode)
     std::string pitchMode = "signalsmith";
 
+    // Less than a cent. A take that followed another machine's clock is this far
+    // from 1, and a resample leaves its sound alone.
+    static constexpr double kUnheardRate = 0.0005;
     bool stretch() const {
-        return preservePitch && pitchMode == "signalsmith" && (playrate != 1.0 || pitch != 0.0);
+        return preservePitch && pitchMode == "signalsmith" &&
+               (std::abs(playrate - 1.0) > kUnheardRate || pitch != 0.0);
     }
     // Source seconds played per timeline second.
     double speed() const { return playrate * (preservePitch ? 1.0 : std::pow(2.0, pitch / 12.0)); }

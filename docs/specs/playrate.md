@@ -113,8 +113,8 @@ Analysis taps, `item.apply-fx` and `item.render-fx` ignore the master playrate.
 A take with a playrate, a pitch or `preserve_pitch` is played from a *variant* of its media: the whole file,
 converted once at the plan's sample rate (`MediaCache`), in memory or [on the disk](disk-audio.md#held-or-streamed).
 
-- Without keeping the pitch it is resampled. Otherwise it is stretched by Signalsmith Stretch, with a fixed
-  seed.
+- Without keeping the pitch it is resampled, and also at a speed within 0.05 % of 1, which changes the pitch by less than
+  a cent. Otherwise it is stretched by Signalsmith Stretch, with a fixed seed.
 - A variant is shared by everything that asks for the same media, rate and settings, and lives as long as a
   plan or a cache holds it. Media is known by its content's hash, or by the file's identity, size and time if
   it has none. A file that changed gets new buffers; plans that play keep theirs.

@@ -2277,6 +2277,23 @@ struct SuppliedTone {
 };
 }  // namespace
 
+TEST_CASE("a speed too close to 1 to be heard as pitch resamples a take that keeps its pitch") {
+    const SuppliedTone tone;
+    MediaCache cache;
+    const auto variant = [&](double playrate, double pitch, bool keeps) {
+        return requireValue(cache.get(
+            tone.file, 48000, {.playrate = playrate, .pitch = pitch, .preservePitch = keeps}));
+    };
+    for (const double playrate : {0.9996, 1.0004}) {
+        CAPTURE(playrate);
+        CHECK(bool(variant(playrate, 0, true)->channels == variant(playrate, 0, false)->channels));
+        // A transposition needs the stretcher at any speed.
+        CHECK_FALSE(
+            bool(variant(playrate, 1, true)->channels == variant(playrate, 1, false)->channels));
+    }
+    CHECK_FALSE(bool(variant(1.001, 0, true)->channels == variant(1.001, 0, false)->channels));
+}
+
 TEST_CASE("supplied media plays as its file does, without reading it") {
     const SuppliedTone tone;
     MediaCache fromFile, supplied;
