@@ -341,7 +341,7 @@ Reading is not restricted. A step may read a file the user can read, as the proj
 
 ## The project file
 
-The file is one JSON document, `supple.project/2.29`. Equal sessions give equal bytes. Fields at their default are left
+The file is one JSON document, `supple.project/2.30`. Equal sessions give equal bytes. Fields at their default are left
 out. Sound, plug-in states and text are inside; audio files are beside it.
 
 **The document is always `main`.** What else the project has is in a `branches` section at the end: the branches, and

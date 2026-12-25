@@ -444,7 +444,9 @@ void solveLatencies(Plan& p) {
         for (std::size_t ei : n.in) {
             Edge& e = p.edges[ei];
             const Node& source = p.nodes[e.from];
-            const auto before = e.stage < 0 ? 0 : n.chain[static_cast<std::size_t>(e.stage)].before;
+            const auto before = e.stage >= 0    ? n.chain[static_cast<std::size_t>(e.stage)].before
+                                : e.rackIn >= 0 ? n.rack->inLate[static_cast<std::size_t>(e.rackIn)]
+                                                : 0;
             if (!e.auxOnly) visit(e.from, edgeTapOffset(source, e), before, e.delay);
             if (e.stage < 0)
                 for (auto& link : e.auxLinks)
@@ -804,6 +806,11 @@ Status prepareRate(Plan& p) {
         forEachStage(node, [&](const Stage& stage) {
             p.rateDeviceMargin = std::max(p.rateDeviceMargin, std::abs(stage.inputLatency));
         });
+        if (node.rack)
+            for (std::size_t m = 0; m < node.rack->modules.size(); ++m)
+                p.rateDeviceMargin =
+                    std::max(p.rateDeviceMargin,
+                             node.timelineShift + node.rack->schedule->late(static_cast<int>(m)));
     }
     // Keep four seconds of additional past/future headroom even in a
     // zero-latency graph, so inserting ordinary latent FX can inherit the

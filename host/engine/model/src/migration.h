@@ -17,6 +17,7 @@
 //   2.15 autosaved_through                  2.27 the origin of a recorded input
 //                                           2.28 a music recipe's profile, no longer read
 //                                           2.29 a take's rack capture link
+//                                           2.30 a rack's align
 //
 // * migrated here.
 #pragma once
@@ -26,7 +27,7 @@
 #include "supple/schema/schema.h"
 
 namespace supple::model {
-inline constexpr int kProjectMajor = 2, kProjectMinor = 29;  // kProjectSchema's
+inline constexpr int kProjectMajor = 2, kProjectMinor = 30;  // kProjectSchema's
 
 // Before the sections are read. Malformed members are left for the reader to refuse.
 Status migrateDocument(json::Value& doc, int minor, std::vector<schema::Warning>* warnings);

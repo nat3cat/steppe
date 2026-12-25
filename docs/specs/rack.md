@@ -125,9 +125,20 @@ too. Otherwise it is rendered ahead.
 
 **Latency** comes only from plug-ins; scripts have none. For each Out it is the longest way through the patch, without the
 cables that carry the previous frame. The rack counts with the longest of the Outs anyone hears, and shorter ones
-wait at their edge. **Inside a patch nothing is aligned**, as in hardware: a dry path beside a plug-in with latency
-needs a delay module. `rack.get` gives the numbers, and doesn't start plug-ins to find them unless asked for
+wait at their edge. `rack.get` gives the numbers, and doesn't start plug-ins to find them unless asked for
 `detail: "full"`.
+
+**Parallel paths are aligned.** A cable waits until the latest signal that reaches its module, so a dry path beside a
+plug-in with latency meets it to the sample. What a module has besides its cables comes just as late: its knobs' envelopes,
+the transport and its place in the song. It hears the moment its signal is from.
+
+- **A loop is one place.** A cable into it waits, a cable inside it never does: its timing is the patch's.
+- **Notes modules wait for nothing**, since they give the rack its notes.
+- **Waiting costs memory** only where there is a wait: for an output, 128 bytes for each frame of its longest one, rounded
+  up to a power of two. An edit that leaves that size keeps what is waiting, a seek empties it.
+- **It is a setting of the rack** (`rack.set` with `align`, **Align plugin latency** in the window), on in a new one. Without
+  it every cable plays as it comes. That is how a project or a preset from before the setting opens: a delay module may
+  be doing the work there.
 
 **Notes modules** play the MIDI of their source track (items, clips, sends into it, the device it monitors), the sends that
 go to them, and the device they name. They never hear their own rack's Note Outs through the track, so an arpeggiator can
@@ -178,7 +189,8 @@ over the library's when the project is opened. A copy that can't be read or comp
 **A preset** is a group of modules and their cables, with the source of every module that isn't built in, so that one
 file is enough. Loading checks everything before it changes anything: each source must compile and have the id it is
 filed under. A missing type or plug-in refuses the preset; a missing knob or port is left out with a warning. What
-belongs to a project (source tracks, learned controllers, envelopes, sends) isn't in it.
+belongs to a project (source tracks, learned controllers, envelopes, sends) isn't in it. One with plug-ins brings its
+[alignment](#in-the-mixer) to a rack that holds nothing yet; any other rack keeps its own.
 
 With `io: join`, the default, the preset's Outs and Ins become the rack's own, in order. The patch is then heard in a new rack
 at once.

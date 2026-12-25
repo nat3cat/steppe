@@ -4181,8 +4181,8 @@ TEST_CASE("racks: transport() keeps its arithmetic at a nonzero start; gridTrans
             const auto historical = supple::engine::detail::transportAt(plan, sample);
             const auto exact =
                 supple::engine::detail::transportAtSeconds(plan, double(origin + sample) / 48000.0);
-            const auto call = rack->clock.callTransport(origin + sample);
-            const auto grid = rack->clock.transport(origin + sample);
+            const auto call = rack->clock.callTransport(origin + sample, 0);
+            const auto grid = rack->clock.transport(origin + sample, 0);
             CHECK(call.beats == historical.beat);
             CHECK(call.tempo == historical.tempo);
             CHECK(grid.beats == exact.beat);

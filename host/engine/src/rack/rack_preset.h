@@ -53,6 +53,9 @@ struct RackPreset {
     };
 
     std::string name, description;
+    // Whether its rack kept parallel paths in time (Rack::align). A file that
+    // doesn't say was made by ear without it.
+    bool align = false;
     std::vector<Module> modules;
     std::vector<Cable> cables;
     std::map<std::string, Source> sources;  // by module type

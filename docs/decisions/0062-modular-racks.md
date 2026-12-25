@@ -17,8 +17,9 @@ The contract is [rack](../specs/rack.md).
 - **An Out feeds a channel as its input, or is added to a buss or master after decoding**, linearly, since it
   was never encoded. It follows its home channel's mute and solo.
 - **A channel has one input:** audio, MIDI or a rack. A keyboard plays a rack through a MIDI send.
-- Latency of plug-ins in a rack is reported and compensated at its outputs. Parallel paths inside a patch
-  are not aligned, as in hardware.
+- Latency of plug-ins in a rack is reported and compensated, at its outputs and between parallel paths inside
+  the patch: that delay is the computer's, and nobody patched it. Loops keep their own timing. A rack can turn
+  it off, and those made before have it off, since they would sound different.
 - **Stock modules expose the signals between their stages**: notes, control voltages and what happens inside
   a circuit are cables. Oversampling is a switch, off by default. Cables carry signals one way; there is no
   circuit solver.

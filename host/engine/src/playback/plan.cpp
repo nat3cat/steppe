@@ -472,11 +472,12 @@ auto* samePlugin(Chain& from, const Stage& st) SUPPLE_RT {
 }
 
 // A locate may still be waiting for pooled module ownership: that reset stays
-// through another plan adoption by this executor. And what its Mod Outs last
-// held, by module and input: a handover holds it.
+// through another plan adoption by this executor. What waits in its cables
+// goes on, and so does what its Mod Outs last held, by module and input.
 void carryRack(RackNode& now, const RackNode& was) SUPPLE_RT {
     now.resetNotes |= was.resetNotes;
     now.resetModules |= was.resetModules;
+    now.schedule->carry(*was.schedule);
     constexpr auto kModInputs = static_cast<std::size_t>(rack::host::kModOutInputs);
     for (std::size_t k = 0; k < now.modOutIds.size(); ++k)
         for (std::size_t j = 0; j < was.modOutIds.size(); ++j)

@@ -404,9 +404,9 @@ void dumpClip(Dump& d, std::string_view a, const Clip& c) {
 
 void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
     [[maybe_unused]] const auto& [rack, modules, instances, schedule, outs, outIds, outLatencies,
-                                  ins, inIds, modOuts, modOutIds, modOutLatencies, modValues,
-                                  modHeld, modStale, notes, notesOut, plugins, curves, clock,
-                                  origin, midiEpoch, playing, started, own, stoppedAt, live,
+                                  ins, inIds, inLate, modOuts, modOutIds, modOutLatencies,
+                                  modValues, modHeld, modStale, notes, notesOut, plugins, curves,
+                                  clock, origin, midiEpoch, playing, started, own, stoppedAt, live,
                                   resetNotes, resetModules] = r;
     d.put(a, "rack", r.rack);
     d.put(a, "modules", r.modules);
@@ -415,6 +415,7 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
     d.put(a, "outs", r.outIds);
     d.put(a, "outLatencies", r.outLatencies);
     d.put(a, "ins", r.inIds);
+    d.put(a, "inLate", r.inLate);
     // Mod Outs; their values and held values are runtime state.
     d.put(a, "modOuts", r.modOutIds);
     d.put(a, "modOutLatencies", r.modOutLatencies);

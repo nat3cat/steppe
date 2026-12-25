@@ -143,7 +143,8 @@ class Modulator {
             if (home && r.value->track == *home && usable(r.id)) return use(r.id);
         for (const auto& r : s.racks)
             if (r.value->name == kModulators && usable(r.id)) return use(r.id);
-        auto made = invokeCommand("rack.add", json::Value::object({{"name", kModulators}}), ctx_);
+        auto made = invokeCommand(
+            "rack.add", json::Value::object({{"name", kModulators}, {"align", true}}), ctx_);
         if (!made) return std::move(made).error();
         rack_ = *Id::parse((*made)["rack"].asString());
         out_.channel = (*made)["track"].asString();

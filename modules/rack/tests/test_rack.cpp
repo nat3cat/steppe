@@ -25,9 +25,9 @@ struct FixedClock final : Clock {
     supple::script::Transport t;
     double rate = 48000.0;
     std::int64_t origin = 0;
-    supple::script::Transport transport(std::int64_t position) override {
+    supple::script::Transport transport(std::int64_t position, std::int64_t late) override {
         supple::script::Transport x = t;
-        if (t.playing) x.beats = t.beats + (position - origin) * t.tempo / 60.0 / rate;
+        if (t.playing) x.beats = t.beats + (position - late - origin) * t.tempo / 60.0 / rate;
         return x;
     }
 };
@@ -114,10 +114,10 @@ struct LevelCurve final : ParamCurve {
     double offset = 0;
     int calls = 0;
     bool offGrid = false;
-    double at(std::int64_t position) override {
+    double at(std::int64_t position, std::int64_t late) override {
         ++calls;
         offGrid |= position % kGrid != 0;
-        return -20.0 + offset + static_cast<double>(position) * 0.0002;
+        return -20.0 + offset + static_cast<double>(position - late) * 0.0002;
     }
 };
 }  // namespace
@@ -249,11 +249,11 @@ TEST_CASE("rack: Transport triggers once at each bar and beat, on the grid or of
     struct BarClock final : Clock {
         double rate = 48000, tempo = 120, bar = 4;
         int numerator = 4;
-        supple::script::Transport transport(std::int64_t position) override {
+        supple::script::Transport transport(std::int64_t position, std::int64_t late) override {
             supple::script::Transport t;
             t.playing = true;
             t.tempo = tempo;
-            t.beats = static_cast<double>(position) * tempo / 60.0 / rate;
+            t.beats = static_cast<double>(position - late) * tempo / 60.0 / rate;
             t.timeSigNumerator = numerator;
             t.timeSigDenominator = 4;
             t.barStart = std::floor(t.beats / bar + 1e-12) * bar;

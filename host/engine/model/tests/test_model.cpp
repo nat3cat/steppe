@@ -561,7 +561,7 @@ TEST_CASE("masters: arm, audio items and lane mute round trip") {
 
 TEST_CASE("project newer minor ignores unknown fields with load warnings") {
     auto doc = projectToJson(Session::create());
-    doc["schema"] = "supple.project/2.30";  // newer than this build's 2.29
+    doc["schema"] = "supple.project/2.31";  // newer than this build's 2.30
     doc["tracks"]["tr_0"]["future"] = true;
     std::vector<schema::Warning> warnings;
     auto parsed = projectFromJson(doc, &warnings);
@@ -1259,7 +1259,7 @@ TEST_CASE("console summing: console_encode and console_decode round trip") {
         CAPTURE(static_cast<int>(c.decode));
         const Session s = Session::create({.consoleEncode = c.encode, .consoleDecode = c.decode});
         json::Value doc = projectToJson(s);
-        CHECK(doc["schema"].asString() == "supple.project/2.29");
+        CHECK(doc["schema"].asString() == "supple.project/2.30");
         const json::Value& project = doc["project"];
         const auto member = [&](const char* name) -> std::optional<std::string> {
             const json::Value* v = project.find(name);

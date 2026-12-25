@@ -79,6 +79,7 @@ using model::Id;
 
 struct RackAdd {
     std::optional<std::string> track, name;
+    std::optional<bool> align;
 };
 
 struct RackRef {
@@ -88,6 +89,7 @@ struct RackRef {
 struct RackSet {
     std::string rack;
     std::optional<std::string> name, track;
+    std::optional<bool> align;
 };
 
 struct RackGet {
@@ -95,6 +97,10 @@ struct RackGet {
     std::optional<std::string> detail, module, direction, port;
     std::optional<int> depth;
 };
+
+schema::Schema<bool> alignArg() {
+    return schema::boolean().doc("Keep parallel paths in time where plug-ins have latency");
+}
 
 json::Value outsOf(const model::Session& s, Id rack,
                    const RackGraph::Selection* selection = nullptr) {
@@ -146,7 +152,8 @@ Result<json::Value> rackAdd(const RackAdd& a, Context& ctx) {
         strip.name = a.name.value_or("");
         track = model::addTrack(t, std::move(strip));
     }
-    const Id rack = t.create(model::Rack{track, a.track ? a.name.value_or("") : ""});
+    const Id rack =
+        t.create(model::Rack{track, a.track ? a.name.value_or("") : "", a.align.value_or(false)});
     model::RackModule out;
     out.rack = rack;
     out.type = std::string(model::kOutModule);
@@ -174,10 +181,13 @@ void addRackAdd(cmd::Registry& registry) {
         "audio, MIDI or rack input: what the "
         "patch sends to Out plays on the channel, before its inserts and console stage. "
         "The channel's MIDI items play into Notes modules. Add modules with module.add and "
-        "connect them with cable.add.";
+        "connect them with cable.add. Cables wait where a plug-in with latency makes one way "
+        "through the patch longer than another, so parallel paths stay in time (align, on "
+        "unless false).";
     c.args = schema::object<RackAdd>("rack_add_args")
                  .field("track", &RackAdd::track, idOf("tr", "Channel"))
                  .field("name", &RackAdd::name)
+                 .field("align", &RackAdd::align, alignArg())
                  .build();
     c.examples = {{"A rack on the bass channel", j(R"({"track": "tr_1"})"),
                    j(R"({"rack": "rk_1", "track": "tr_1", "out": "mo_1"})"), "song"},
@@ -185,7 +195,15 @@ void addRackAdd(cmd::Registry& registry) {
                    j(R"({"rack": "rk_1", "track": "tr_2", "out": "mo_1"})"), "song"}};
     c.errors = {{"rack.home", "a rack lives on a channel", "give a channel's id"},
                 {"rack.limit", "too many racks", "remove a rack first"}};
-    c.run = rackAdd;
+    c.run = [args = c.args](const RackAdd& a, Context& ctx) -> Result<json::Value> {
+        // A new rack is aligned. Said in what a branch replays: one saved before
+        // racks could be doesn't say, and its rack plays as it did.
+        RackAdd said = a;
+        if (!a.align) said.align = !app(ctx).history().replaying();
+        auto made = rackAdd(said, ctx);
+        if (made && !a.align && *said.align) ctx.setResolvedArgs(args.encode(said));
+        return made;
+    };
     addChecked(registry, std::move(c));
 }
 
@@ -225,22 +243,25 @@ Result<json::Value> rackSet(const RackSet& a, Context& ctx) {
     app(ctx).txn().modify<model::Rack>(*id, [&](model::Rack& r) {
         if (a.name) r.name = *a.name;
         if (track) r.track = *track;
+        if (a.align) r.align = *a.align;
     });
     return json::Value::object();
 }
 
 void addRackSet(cmd::Registry& registry) {
-    auto c = rackCommand<RackSet>("rack.set", Kind::Edit,
-                                  "Rename a rack or move it to another channel.");
+    auto c = rackCommand<RackSet>("rack.set", Kind::Edit, "Rename, move or align a rack.");
     c.description =
         "name \"\" shows the home channel's name. track moves its home (its Out modules "
         "keep feeding the channels they feed; Notes modules without a source follow the "
         "new home's MIDI; its rack sends to busses and masters follow the new home's mute "
-        "and solo). A frozen home's rack cannot move (track.frozen).";
+        "and solo). A frozen home's rack cannot move (track.frozen). align: true lets cables "
+        "wait where a plug-in with latency makes one way through the patch longer than another; "
+        "false plays every cable as it comes, as racks made before this setting do.";
     c.args = schema::object<RackSet>("rack_set_args")
                  .field("rack", &RackSet::rack, idOf("rk", "Rack"))
                  .field("name", &RackSet::name)
                  .field("track", &RackSet::track, idOf("tr", "Channel"))
+                 .field("align", &RackSet::align, alignArg())
                  .build();
     c.examples = {
         {"Name it", j(R"({"rack": "rk_1", "name": "Bells"})"), j("{}"), "song_with_rack"}};
@@ -373,7 +394,8 @@ Result<json::Value> rackGet(const RackGet& a, Context& ctx) {
     if (!id) return std::move(id).error();
     auto out = json::Value::object({{"rack", id->str()},
                                     {"name", model::rackLabel(s, *id)},
-                                    {"track", s.racks.find(*id)->track.str()}});
+                                    {"track", s.racks.find(*id)->track.str()},
+                                    {"align", s.racks.find(*id)->align}});
     const ModuleDetail detail = a.detail == "full"    ? ModuleDetail::Full
                                 : a.detail == "graph" ? ModuleDetail::Graph
                                                       : ModuleDetail::Brief;
@@ -455,7 +477,8 @@ void addRackGet(cmd::Registry& registry) {
         "In any view, module traces wired paths including modulation. The default (both) walks "
         "each direction separately. Feedback selects the module's whole loop group. "
         "focus.truncated reports cables omitted by depth. Output lists follow the selection. "
-        "latency_samples covers the whole rack. For measured activity see rack.probe.";
+        "latency_samples covers the whole rack. align: whether its parallel paths wait for each "
+        "other (rack.set). For measured activity see rack.probe.";
     c.args =
         schema::object<RackGet>("rack_get_args")
             .field("rack", &RackGet::rack, idOf("rk", "Rack"))
@@ -481,14 +504,14 @@ void addRackGet(cmd::Registry& registry) {
                 {"rack.port", "unknown port or knob", "inspect detail full"}};
     c.examples = {
         {"What the rack holds", j(R"({"rack": "rk_1"})"), j(R"({"rack": "rk_1",
-                     "name": "Bass", "track": "tr_1", "modules": "<any>",
+                     "name": "Bass", "track": "tr_1", "align": true, "modules": "<any>",
                      "cables": [{"cable": "cb_1", "from": "mo_3.out", "to": "mo_1.l",
                      "feedback": false}], "outs": "<any>", "latency_samples": 0,
                      "note_outs": [], "problems": []})"),
          "song_with_rack"},
         {"Trace the signal entering the left Out",
          j(R"({"rack":"rk_1","detail":"graph","module":"mo_1","port":"l","direction":"upstream","depth":2})"),
-         j(R"({"rack":"rk_1","name":"Bass","track":"tr_1",
+         j(R"({"rack":"rk_1","name":"Bass","track":"tr_1","align":true,
                "focus":{"module":"mo_1","direction":"upstream","truncated":false,"port":"l","depth":2},
                "feedback":[],
                "modules":{"out_1":{"id":"mo_1","type":"out"},"vca":{"id":"mo_3","type":"vca"}},

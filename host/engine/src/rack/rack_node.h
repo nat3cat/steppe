@@ -58,15 +58,15 @@ struct NotesFeed {
 struct RackCurve final : rack::ParamCurve {
     Automation curve;  // plan samples, unshifted
     const struct RackNode* rack = nullptr;
-    double at(std::int64_t position) SUPPLE_RT override;
+    double at(std::int64_t position, std::int64_t late) SUPPLE_RT override;
 };
 
 // The transport at a grid block, from the plan's time map.
 struct RackClock final : rack::Clock {
     const Plan* plan = nullptr;
     const struct RackNode* rack = nullptr;
-    script::Transport transport(std::int64_t position) SUPPLE_RT override;
-    script::Transport callTransport(std::int64_t position) SUPPLE_RT override;
+    script::Transport transport(std::int64_t position, std::int64_t late) SUPPLE_RT override;
+    script::Transport callTransport(std::int64_t position, std::int64_t late) SUPPLE_RT override;
 };
 
 struct NotesOutBinding {
@@ -88,6 +88,7 @@ struct RackNode {
     std::vector<std::int64_t> outLatencies;
     std::vector<rack::host::In*> ins;  // Node::rackIns
     std::vector<Id> inIds;
+    std::vector<std::int64_t> inLate;  // when each In plays, frames after the rack's input
     // Mod Out modules, in module id order, and their latencies. `modValues[k *
     // kModOutInputs + i]`: input i of Mod Out k at each frame of the block,
     // sized only where a modulation route reads it; `modHeld`, each one's
@@ -111,6 +112,11 @@ struct RackNode {
     std::uint64_t midiEpoch = 1;
     bool playing = false, started = false;
     std::int64_t own = 0, stoppedAt = 0;
+    // The plan sample a module that hears the rack's input `late` frames after
+    // it stands at, at a position of the schedule's.
+    std::int64_t sampleAt(std::int64_t position, std::int64_t late) const SUPPLE_RT {
+        return (playing ? position - origin : stoppedAt) - late;
+    }
     bool live = false;
     bool resetNotes = false;    // locate defers shared state changes until owned
     bool resetModules = false;  // and its modules' restart (Instance::restart)

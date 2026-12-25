@@ -340,11 +340,11 @@ void prepareFeed(const Plan& p, const Node& n, NotesFeed& feed, const Session& s
 
 void prepareRack(Plan& p, Node& n, const Session& s) {
     RackNode& r = *n.rack;
-    // Plugin modules' stages: their input is the rack's, and their automation
-    // lines up with it.
+    // Plugin modules' stages, and their automation with them, stand where
+    // their input does: at the rack's, or later in an aligned one.
     for (Stage& st : n.rackStages) {
-        st.inputLatency = n.timelineShift;
-        for (ParamLane& lane : st.lanes) lane.curve.shift(n.timelineShift);
+        st.inputLatency = n.timelineShift + st.before;
+        for (ParamLane& lane : st.lanes) lane.curve.shift(st.inputLatency);
         st.blockEvents.reserve(moduleEventRoom(st));
     }
     for (PluginBinding& b : r.plugins) b.io.init(p.block);

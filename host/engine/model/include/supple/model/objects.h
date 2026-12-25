@@ -654,6 +654,9 @@ inline constexpr std::size_t kMaxRackModOuts = 32;
 struct Rack {
     Id track = kMaster;
     std::string name;  // "": its home track's label
+    // Cables wait where one way through the rack takes longer than another
+    // (2.30). A rack from before that is off: a delay module may do it by hand.
+    bool align = false;
     bool operator==(const Rack&) const = default;
 };
 

@@ -287,6 +287,11 @@ class Loader {
 
     Result<json::Value> apply() {
         model::EditTxn& t = app_.txn();
+        // A patch with plug-ins that fills the rack brings how its paths meet:
+        // one made without alignment may hold a delay that does it by hand.
+        if (fresh_ && std::any_of(preset_.modules.begin(), preset_.modules.end(),
+                                  [](const auto& m) { return m.fx.has_value(); }))
+            t.modify<model::Rack>(load_.rack, [&](model::Rack& r) { r.align = preset_.align; });
         json::Value modules = json::Value::array(), cables = json::Value::array();
         std::vector<Id> ids;
         for (Slot& slot : slots_) {

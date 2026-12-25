@@ -454,6 +454,7 @@ set(_engine_test_sources
   tests/project/test_scripts.cpp
   tests/rack/test_module_library.cpp
   tests/rack/test_patch_edits.cpp
+  tests/rack/test_rack_alignment.cpp
   tests/rack/test_rack_capture_signal.cpp
   tests/rack/test_rack_clip.cpp
   tests/rack/test_rack_levels.cpp

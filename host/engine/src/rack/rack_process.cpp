@@ -14,9 +14,8 @@
 
 namespace supple::engine::detail {
 
-double RackCurve::at(std::int64_t position) SUPPLE_RT {
-    const std::int64_t sample = rack->playing ? position - rack->origin : rack->stoppedAt;
-    return curve.at(sample);
+double RackCurve::at(std::int64_t position, std::int64_t late) SUPPLE_RT {
+    return curve.at(rack->sampleAt(position, late));
 }
 
 namespace {
@@ -32,8 +31,8 @@ script::Transport scriptTransport(const RackNode& rack, const host::Transport& t
 }
 }  // namespace
 
-script::Transport RackClock::transport(std::int64_t position) SUPPLE_RT {
-    const std::int64_t sample = rack->playing ? position - rack->origin : rack->stoppedAt;
+script::Transport RackClock::transport(std::int64_t position, std::int64_t late) SUPPLE_RT {
+    const std::int64_t sample = rack->sampleAt(position, late);
     // Without playrate, the time of a timeline sample, computed alike whatever
     // the plan's start: an offline render from a seek and the real-time plan
     // then agree on every frame's song position to the bit.
@@ -46,9 +45,9 @@ script::Transport RackClock::transport(std::int64_t position) SUPPLE_RT {
 // transport() as modules have always read it: from the plan's start plus the
 // samples since, which can round apart in the last bit from the absolute
 // time above at a nonzero start.
-script::Transport RackClock::callTransport(std::int64_t position) SUPPLE_RT {
-    const std::int64_t sample = rack->playing ? position - rack->origin : rack->stoppedAt;
-    return scriptTransport(*rack, transportAt(*plan, sample, nullptr, rack->live));
+script::Transport RackClock::callTransport(std::int64_t position, std::int64_t late) SUPPLE_RT {
+    return scriptTransport(*rack,
+                           transportAt(*plan, rack->sampleAt(position, late), nullptr, rack->live));
 }
 
 void locateRack(Node& n, std::int64_t pos, bool restart, bool restartModules) SUPPLE_RT {

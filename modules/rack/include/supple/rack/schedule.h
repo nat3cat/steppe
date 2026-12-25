@@ -18,31 +18,35 @@
 #include <vector>
 
 #include "supple/base/rt.h"
+#include "supple/rack/alignment.h"
 #include "supple/rack/instance.h"
 
 namespace supple::rack {
 
 // The host's automation of one parameter: its value (physical units) at a
 // timeline position. Called once per grid block, positions rising except
-// after a locate.
+// after a locate. `late`: how many frames after the rack's input its module
+// hears it (Schedule::align); it stands at what the host had `late` frames
+// before `position`.
 class ParamCurve {
   public:
-    virtual double at(std::int64_t position) SUPPLE_RT = 0;
+    virtual double at(std::int64_t position, std::int64_t late) SUPPLE_RT = 0;
 
   protected:
     ~ParamCurve() = default;
 };
 
-// The host's timeline: the transport at a grid block's start.
+// The host's timeline: the transport at a grid block's start, `late` frames
+// before `position` as for ParamCurve.
 class Clock {
   public:
-    virtual script::Transport transport(std::int64_t position) SUPPLE_RT = 0;
+    virtual script::Transport transport(std::int64_t position, std::int64_t late) SUPPLE_RT = 0;
     // The transport at a call's start as a module's transport() reads it,
     // computed as it always was, so saved module source plays to the bit as
     // before (transport() may round differently in the last bit from
     // gridTransport() at the same position).
-    virtual script::Transport callTransport(std::int64_t position) SUPPLE_RT {
-        return transport(position);
+    virtual script::Transport callTransport(std::int64_t position, std::int64_t late) SUPPLE_RT {
+        return transport(position, late);
     }
 
   protected:
@@ -75,12 +79,22 @@ class Schedule {
     static std::unique_ptr<Schedule> build(Patch patch, std::string* error = nullptr);
     ~Schedule();
 
+    // Lets cables wait and modules stand later than the rack's input, as align()
+    // of this patch gives it. Main thread, before the first process().
+    void align(const Alignment& alignment);
+    // How many frames after the rack's input a module hears it.
+    std::int64_t late(int module) const { return modules_[static_cast<std::size_t>(module)].late; }
+    // Takes over what waits in the cables of the schedule this one follows, by
+    // module id and output, where the room for it is the same. Audio thread.
+    void carry(Schedule& previous) SUPPLE_RT;
+
     // `frames` frames whose first is at timeline `position`.
     void process(std::int64_t position, int frames, Clock& clock) SUPPLE_RT;
     // Back to how build() left it, on the audio thread and without
-    // allocating: feedback cables carry nothing yet, outputs are silent and
-    // the next block samples automation afresh. A locate's fresh start, with
-    // the modules' Instance::restart(); a loop wrap keeps both.
+    // allocating: feedback cables carry nothing yet, nothing waits in the
+    // others, outputs are silent and the next block samples automation afresh.
+    // A locate's fresh start, with the modules' Instance::restart(); a loop
+    // wrap keeps both.
     void restart() SUPPLE_RT;
 
     const Patch& patch() const { return patch_; }
@@ -105,6 +119,27 @@ class Schedule {
         int module = 0, output = 0;
         bool feedback = false;
         double amount = 1.0;
+        int tap = -1;  // in taps_, for a cable that waits
+    };
+    // What a source carries: channel c's frames at samples + c * kGrid.
+    struct Signal {
+        const double* samples = nullptr;
+        int channels = 0;
+    };
+    // An output as it was `delay` frames ago, for this block.
+    struct Tap {
+        std::int64_t delay = 0;
+        std::vector<double> samples;
+        int channels = 1;
+    };
+    // The past of an output some cables wait for, a ring of a power of two of
+    // frames: every channel's samples, and how many channels each frame has.
+    struct Line {
+        int output = 0;
+        std::vector<double> samples;
+        std::vector<std::uint8_t> channels;
+        std::int64_t written = 0;  // frames, since it was last empty
+        std::vector<int> taps;     // in taps_
     };
     struct InputPlan {
         std::vector<Source> sources;
@@ -129,18 +164,32 @@ class Schedule {
         std::vector<int> lastChannels;             // zeroed last block
         std::vector<std::pair<int, ParamCurve*>> automation;
         std::vector<char> passed;  // bypass: inputs already passed through
+        std::int64_t late = 0;
+        std::size_t moment = 0;  // in moments_: of its `late`
+        std::vector<Line> lines;
     };
     void beginBlock(ModulePlan& m, std::int64_t grid, int frames, bool sampleAutomation) SUPPLE_RT;
     void run(ModulePlan& m, int f0, int n, const HostContext& ctx) SUPPLE_RT;
     // Parameters' views of all `n` frames, after a feedback group's frame by frame run.
     void bindWholeBlock(ModulePlan& m, int n) SUPPLE_RT;
+    Signal signal(const Source& s) const SUPPLE_RT;
     double value(const Source& s, int c, int f) const SUPPLE_RT;
-    int sourceChannels(const Source& s) const SUPPLE_RT;
+    // Keeps `n` frames of a module's outputs, which start `phase` frames into a
+    // grid interval, and gives the taps theirs.
+    void wait(ModulePlan& m, int phase, int n) SUPPLE_RT;
 
     Patch patch_;
     std::vector<ModulePlan> modules_;
     std::vector<Step> steps_;
     std::vector<bool> feedback_;
+    std::vector<Tap> taps_;
+    // The timeline as the modules stand in it, by how late they are: the
+    // rack's input first.
+    struct Moment {
+        std::int64_t late = 0;
+        HostContext context;
+    };
+    std::vector<Moment> moments_{Moment{}};
     // A feedback cable's source at the last frame of the previous block.
     std::vector<std::array<double, kChannels>> carry_;
     std::vector<int> carryChannels_;

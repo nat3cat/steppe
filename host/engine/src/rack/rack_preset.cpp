@@ -36,6 +36,7 @@ class PresetReader {
         SUPPLE_TRY(text(doc, "name", "", p.name));
         if (p.name.empty()) return invalid("/name", "it has no name");
         SUPPLE_TRY(text(doc, "description", "", p.description));
+        SUPPLE_TRY(flag(doc, "align", "", p.align));
         const auto* modules = doc.find("modules");
         if (!modules || !modules->isArray() || modules->asArray().empty())
             return invalid("/modules", "it has no modules");
@@ -189,6 +190,7 @@ Result<RackPreset> RackPreset::read(const std::filesystem::path& file) {
 json::Value RackPreset::toJson() const {
     auto doc = json::Value::object({{"schema", std::string(kSchema)}, {"name", name}});
     if (!description.empty()) doc["description"] = description;
+    if (align) doc["align"] = true;
     auto& ms = doc["modules"] = json::Value::array();
     for (const Module& m : modules) {
         auto o = json::Value::object({{"type", m.type}, {"x", m.x}, {"y", m.y}});
@@ -219,6 +221,7 @@ json::Value RackPreset::toJson() const {
 Result<RackPreset> rackPresetOf(EngineApp& app, const model::Session& s, const std::vector<Id>& ids,
                                 std::vector<schema::Warning>& unread) {
     RackPreset p;
+    if (!ids.empty()) p.align = s.racks.find(s.modules.find(ids.front())->rack)->align;
     double left = model::kMaxRackCoordinate, top = model::kMaxRackCoordinate;
     for (Id id : ids) {
         left = std::min(left, s.modules.find(id)->x);
