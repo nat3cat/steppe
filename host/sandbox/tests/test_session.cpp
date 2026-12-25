@@ -125,7 +125,7 @@ TEST_CASE("plugins: catalogue, lookup by id, case-insensitive id and path") {
     TempDir dir("plugins");
     auto s = openSession(dir);
     auto list = requireValue(s->plugins());
-    CHECK(list.size() == 29);
+    CHECK(list.size() == 32);
     CHECK(s->findPlugin(kGain).value().name == "Test Gain");
     CHECK(s->findPlugin("COM.SUPPLEAUDIO.TEST.SINE").value().id == kSine);
     auto bad = s->findPlugin("com.suppleaudio.test.gian");

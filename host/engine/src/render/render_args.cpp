@@ -21,8 +21,7 @@ schema::Schema<RenderSelectors> selectorSchema() {
         .field("branch", &RenderSelectors::branch,
                schema::string().doc("Render this branch's head (default: the current one)"))
         .field("version", &RenderSelectors::version,
-               schema::integer().min(0).doc("Render the session as of this version "
-                                            "(history.list); the render queue pins its renders"))
+               schema::integer().min(0).doc("Render this version (history.list)"))
         .field("name", &RenderSelectors::name,
                schema::string().doc("A file name instead of the pattern, for this call"))
         .field("operation", &RenderSelectors::operation,

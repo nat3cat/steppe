@@ -162,8 +162,7 @@ Schema<Metadata> metadataSchema() {
                schema::boolean().doc("WAV: a BWF bext chunk (v2) with time reference and "
                                      "loudness"))
         .field("markers", &Metadata::markers,
-               schema::boolean().doc("WAV cue points / AIFF markers for the markers and regions "
-                                     "in the file's range"))
+               schema::boolean().doc("WAV cue points or AIFF markers for markers and regions"))
         .build();
 }
 
@@ -302,9 +301,8 @@ Schema<Settings> settingsSchema() {
             .field("plugin_quality", &Settings::pluginQuality,
                    schema::enumeration<PluginQuality>(
                        {{PluginQuality::AsPlayed, "as_played"}, {PluginQuality::Export, "export"}})
-                       .doc("as_played (default): what plays is what is written. export: "
-                            "plug-ins are told that a file is rendered, and one with a quality "
-                            "of its own for that uses it"))
+                       .doc("export: plug-ins that have a quality for files use it "
+                            "(default: as_played)"))
             .field("pattern", &Settings::pattern, patternSchema())
             .field("sample_rate", &Settings::sampleRate,
                    schema::integer().range(8000, 384000).doc("Default: the project rate"))

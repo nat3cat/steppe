@@ -209,7 +209,7 @@ TEST_CASE("VST3 scan retains search path precedence and suppresses repeated bund
     }
     const std::array<fs::path, 3> paths{first.parent_path(), second.parent_path(), first};
     auto found = requireValue(scan(paths));
-    REQUIRE(found.size() == 24);  // two bundles of ten classes
+    REQUIRE(found.size() == 28);  // two bundles of fourteen classes
     CHECK(found.front().path == first);
     CHECK(found.back().path == second);
 }
