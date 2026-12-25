@@ -41,6 +41,9 @@ class StatusNote {
 
     explicit StatusNote(const engine::EngineApp& app) : app_(app) {}
     std::function<Time()> clock = [] { return std::chrono::steady_clock::now(); };  // tests' own
+    // What runs in the background and how far it is ("Exporting… 42%"), shown
+    // while there is nothing newer to say. Empty: nothing runs.
+    std::function<std::string()> underway = [] { return std::string(); };
 
     void set(const std::string& text);
     const std::string& text() const { return text_; }  // as last set, until it goes
@@ -64,7 +67,8 @@ class StatusNote {
 class StatusLine : public ui::Label {
   public:
     StatusLine(const std::string& initial, AppActions& actions, views::ArrangeView& arrange);
-    void show(const std::string& summary, const std::string& note);
+    // `cancellable`: something runs that the Cancel button would end.
+    void show(const std::string& summary, const std::string& note, bool cancellable = false);
     void arrange(const ui::Canvas& c, const ui::Rect& b) override;
     void paint(ui::Canvas& c) override;
 
@@ -72,6 +76,7 @@ class StatusLine : public ui::Label {
     ui::Rect content_;
     std::string message_;
     std::size_t summarySize_ = std::string::npos;
+    bool cancellable_ = false;
 };
 
 }  // namespace supple::gui

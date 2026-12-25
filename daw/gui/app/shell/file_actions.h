@@ -54,9 +54,9 @@ class FileActions {
     // Several: a new track each. One undo step; an error is shown and returned.
     Status import(const std::vector<std::filesystem::path>& files);
     // The item menu's Export…: the system's save dialog (WAV or MIDI), named
-    // after the heard take, in the project's folder (else mediaHome()), then
-    // item.export.
-    void exportItem(model::Id item);
+    // after the heard take, in the project's folder (else mediaHome()); `write`
+    // gets the answer.
+    void exportItem(model::Id item, std::function<void(const std::filesystem::path&)> write);
 
     // --- the system's dialogs, which answer on the UI thread ---
     // An answer belongs to the project open when it was asked: when another

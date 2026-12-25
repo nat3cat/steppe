@@ -188,27 +188,13 @@ void ItemMenu::addRenders() {
          {std::tuple{"Render with FX, replacing the audio", "replace", false},
           {"Render with FX, deleting FX", "replace", true},
           {"Render with FX as a new take", "take", false}}) {
-        ui::MenuItem& m = row(label, [&g = g_, render, id = id_, take, heard,
-                                      modeName = std::string(mode), drop = dropFx] {
-            const model::Session& now = g.view_.session();
-            std::vector<EditStep> steps;
-            if (take != heard && std::ranges::count(render, id))
-                steps.push_back({"take.activate",
-                                 json::Value::object({{"item", id.str()}, {"take", take.str()}})});
-            std::vector<model::Id> tracks;
-            for (model::Id each : render) {
-                steps.push_back({"item.apply-fx",
-                                 json::Value::object({{"item", each.str()}, {"mode", modeName}})});
-                if (const model::Item* it = itemOf(now, each);
-                    it && !std::ranges::count(tracks, it->track))
-                    tracks.push_back(it->track);
-            }
-            for (model::Id each : tracks)
-                if (const model::Track* t = drop ? now.tracks.find(each) : nullptr)
-                    for (model::Id fx : t->chain)
-                        steps.push_back({"fx.remove", json::Value::object({{"fx", fx.str()}})});
-            run(g, render.size() == 1 ? "Render item" : "Render items", steps);
-        });
+        // A take whose lane was clicked is rendered in place of the heard one.
+        const bool other = take != heard && std::ranges::count(render, id_);
+        ui::MenuItem& m =
+            row(label, [&g = g_, render, take = other ? std::optional(take) : std::nullopt,
+                        modeName = std::string(mode), drop = dropFx] {
+                if (g.onRenderFx) g.onRenderFx(render, take, modeName, drop);
+            });
         m.icon = ui::Icon::Export;
         m.enabled = !render.empty();
     }

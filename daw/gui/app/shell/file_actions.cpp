@@ -153,7 +153,8 @@ void FileActions::chooseInstrument(std::string suggested, std::function<void(std
         });
 }
 
-void FileActions::exportItem(model::Id item) {
+void FileActions::exportItem(model::Id item,
+                             std::function<void(const std::filesystem::path&)> write) {
     const model::Session& s = app_.head();
     const model::Item* it = s.items.find(item);
     const model::Take* take = model::activeTake(s, it);
@@ -169,14 +170,7 @@ void FileActions::exportItem(model::Id item) {
     ask({Request::Kind::Save,
          {midi ? kMidiFiles : NativeDialogs::Filter{"WAV audio", "wav"}},
          folder / (name + (midi ? ".mid" : ".wav"))},
-        [this, item](const auto& paths) {
-            auto args =
-                json::Value::object({{"item", item.str()}, {"path", paths.front().string()}});
-            const auto r = commands_.run("item.export", std::move(args), "Export");
-            if (!r) return;
-            const std::filesystem::path written = r->find("path")->asString();
-            commands_.notices().say("Exported " + written.filename().string());
-        });
+        [write = std::move(write)](const auto& paths) { write(paths.front()); });
 }
 
 // --- saving

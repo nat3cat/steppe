@@ -552,3 +552,42 @@ TEST_CASE("audio slice menu workflow detects missing hits then commits its pure 
     CHECK(f.app->head().items.size() == count + 3);
     CHECK(f.steps() == steps + 2);
 }
+
+TEST_CASE("item jobs run side by side, say how far they are and are cancelled together") {
+    Fixture f;
+    if (!f.ok) return;
+    const model::Id audio = f.itemOnRow(0), midi = f.itemOnRow(1, true);
+    std::vector<std::string> said;
+    f.notices.onSay = f.notices.onError = [&](const auto& text) { said.push_back(text); };
+    gui::AudioEdit edits(*f.commands);
+    CHECK(edits.underway().empty());
+    edits.exportItem(audio, f.dir / "sound");
+    edits.exportItem(midi, f.dir / "notes");
+    edits.renderFx({audio}, {}, "take", false);
+    CHECK(said == std::vector<std::string>{"Exporting…", "Exporting…", "Rendering with FX…"});
+    said.clear();
+    f.finish(edits);
+    std::sort(said.begin(), said.end());
+    REQUIRE(said.size() == 3);
+    CHECK(said[0] == "Exported notes.mid");
+    CHECK(said[1] == "Exported sound.wav");
+    CHECK(said[2].starts_with("Rendered with FX"));
+    CHECK(std::filesystem::exists(f.dir / "sound.wav"));
+    CHECK(f.item(audio).takes.size() == 2);
+    // A job that fails or is cancelled says so and leaves the song alone.
+    said.clear();
+    edits.renderFx({audio}, {}, "replace", false);
+    const auto job = f.dispatcher->jobs().list()["jobs"].asArray().back()["job"].asString();
+    REQUIRE(f.dispatcher->jobs().progress(job, 0.42, "Rendering items"));
+    CHECK(edits.underway().starts_with("Rendering with FX… "));
+    CHECK(edits.underway().ends_with("%"));
+    edits.cancel();
+    f.finish(edits);
+    CHECK(said.back() == "Render cancelled");
+    CHECK(f.item(audio).takes.size() == 2);
+    said.clear();
+    edits.exportItem(audio, f.dir / "sound.mid");
+    CHECK(edits.underway().empty());
+    REQUIRE(said.size() == 1);
+    CHECK(said[0].starts_with("Export: "));
+}

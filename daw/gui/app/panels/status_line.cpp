@@ -74,7 +74,10 @@ std::string StatusNote::current(const ui::Hint& hint, const AppActions& actions)
         if (!name.empty()) return keys.empty() ? name : name + " (" + keys + ")";
     }
     if (app_.preparingAudio()) return "Preparing audio…";
-    return app_.preparationError().empty() ? text_ : app_.preparationError();
+    if (!app_.preparationError().empty()) return app_.preparationError();
+    // The note that says it began gives way to how far it is.
+    const std::string running = underway();
+    return text_.empty() || running.starts_with(text_) ? running : text_;
 }
 
 std::optional<StatusNote::Time> StatusNote::expiry() const {
@@ -96,6 +99,8 @@ StatusLine::StatusLine(const std::string& initial, AppActions& actions, views::A
         key.icon = symbol;
         key.quiet = true;
     };
+    addKey("ui.item.cancel", "Cancel", ui::Icon::Close,
+           [&actions] { actions.invoke("ui.item.cancel"); });
     for (const auto& [id, caption] :
          {std::pair{"ui.inspector", "Inspector"}, std::pair{"ui.browser", "Browser"},
           std::pair{"ui.history", "History"}})
@@ -106,7 +111,11 @@ StatusLine::StatusLine(const std::string& initial, AppActions& actions, views::A
            [&arrange] { arrange.zoomStep(true); });
 }
 
-void StatusLine::show(const std::string& summary, const std::string& note) {
+void StatusLine::show(const std::string& summary, const std::string& note, bool cancellable) {
+    if (cancellable_ != cancellable) {
+        cancellable_ = cancellable;
+        relayout();
+    }
     if (message_ != note) {
         message_ = note;
         invalidate();
@@ -123,7 +132,8 @@ void StatusLine::arrange(const ui::Canvas& c, const ui::Rect& b) {
         const bool zoom = key.icon == ui::Icon::ZoomIn || key.icon == ui::Icon::ZoomOut;
         key.iconOnly = zoom || b.w < 925;
         const float w = key.iconOnly ? 28 : std::ceil(key.measure(c, {b.w, b.h}).w);
-        key.visible = right - w > b.x + 170;
+        const bool wanted = cancellable_ || &key != children().front().get();
+        key.visible = wanted && right - w > b.x + 170;
         if (key.visible) {
             right -= w;
             key.arrange(c, {right, b.y + 3, w, b.h - 6});

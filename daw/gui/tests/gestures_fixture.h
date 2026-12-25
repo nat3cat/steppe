@@ -5,7 +5,9 @@
 #pragma once
 #include <doctest/doctest.h>
 
+#include <chrono>
 #include <filesystem>
+#include <thread>
 
 #include "arrange/audio_edit.h"
 #include "generated_media.h"
@@ -89,6 +91,15 @@ struct Fixture : gui::test::OffscreenWindow, gui::test::TestEngine, gui::test::U
     void sync() {
         view->show(app->head());
         root->frame(false);
+    }
+    // Until every job of `edits` has ended and is published.
+    void finish(gui::AudioEdit& edits) {
+        while (!edits.underway().empty()) {
+            dispatcher->flushJobEvents();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        edits.poll();
+        sync();
     }
     const model::Item& item(model::Id id) { return *app->head().items.find(id); }
     // The first item on a row whose active take is audio (or MIDI).

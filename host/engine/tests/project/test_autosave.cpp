@@ -634,6 +634,7 @@ TEST_CASE("every edit command a saved branch may replay has been audited") {
         "group.members.set", "group.remove", "group.set", "item.add", "item.apply-fx",
         "item.consolidate.commit", "item.duplicate", "item.explode-takes", "item.heal",
         "item.mix-to-track.commit", "item.move", "item.paste", "item.paste.commit", "item.remove",
+        "item.render-fx.commit",  // attaches the files its action made (checked by hash)
         "item.set", "item.split", "key.remove", "key.set",
         // its recorded performance: no engine
         "launch.commit", "marker.add", "marker.remove", "marker.set", "midi.edit", "midi.write",

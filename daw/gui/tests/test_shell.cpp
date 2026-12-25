@@ -176,6 +176,36 @@ TEST_CASE("the status line's note goes after a while and with its project") {
     a.root->setContent(std::make_unique<ui::Node>("detached"));
 }
 
+TEST_CASE("the status line shows what runs in the background and offers to cancel it") {
+    App a;
+    REQUIRE(a.ok);
+    AppShell rig(a);
+    gui::Shell& shell = rig.shell;
+    a.root->setContent(shell.build(*a.root, *a.actions));
+    std::string running;
+    shell.note.underway = [&] { return running; };
+    auto status = [&] {
+        shell.sync();
+        a.root->frame(false);
+        return a.root->find("status")->valueText();
+    };
+    const auto offered = [&] { return a.root->find("status.ui.item.cancel")->visible; };
+    status();
+    CHECK_FALSE(offered());
+    // The note that says it began gives way to how far it is; another one stays its time.
+    shell.setStatus("Exporting…");
+    running = "Exporting… 42%";
+    CHECK(status().ends_with("Exporting… 42%"));
+    CHECK(offered());
+    shell.setStatus("Item moved");
+    CHECK(status().ends_with("Item moved"));
+    shell.setStatus("");
+    CHECK(status().ends_with("Exporting… 42%"));
+    running.clear();
+    CHECK(status().find("Exporting") == std::string::npos);
+    CHECK_FALSE(offered());
+}
+
 TEST_CASE("the TCP's input menu lists the device's ports and picks one") {
     App a;
     if (!a.ok) return;

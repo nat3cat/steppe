@@ -56,6 +56,10 @@ class ItemGestures {
     Runner run;
     std::function<void(const std::vector<model::Id>&, const std::string&, double)> onAudioEdit;
     std::function<void(const std::vector<model::Id>&)> onConsolidate;
+    // The item menu's Render with FX: `take` in place of its item's heard one.
+    std::function<void(const std::vector<model::Id>& items, std::optional<model::Id> take,
+                       const std::string& mode, bool deleteFx)>
+        onRenderFx;
     // The item menu's Export…: the app asks where, then runs item.export.
     std::function<void(model::Id item)> onExport;
     // The item menu's Mix to new track (item.mix-to-track on the selection)

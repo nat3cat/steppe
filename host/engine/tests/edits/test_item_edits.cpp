@@ -516,6 +516,70 @@ TEST_CASE("item.export writes the raw source span a trimmed, split or looping it
     CHECK(f.call("item.export", json::writeCompact(media)).error().code == "item.export_path");
 }
 
+TEST_CASE("item.export of a file that is decoded from its start writes the same samples") {
+    Fixture f;
+    // The tone as a FLAC on an item of its own, and what the WAV's item exports of the same span.
+    const auto tone = audio::readAudio(f.dir / "media" / "tone.wav").value();
+    REQUIRE(audio::writeFlac(f.dir / "tone.flac", tone, {.dither = false}));
+    const auto pcm = audio::readAudio(f.dir / "tone.flac").value();
+    f.run(
+        "item.add",
+        json::writeCompact(json::Value::object(
+            {{"track", "tr_1"}, {"position", 8}, {"audio_file", (f.dir / "tone.flac").string()}})));
+    const auto exported = [&](bool job) {
+        auto args = json::Value::object(
+            {{"item", "it_2"}, {"path", (f.dir / "part.wav").string()}, {"job", job}});
+        json::Value made = f.run("item.export", json::writeCompact(args));
+        if (job) {
+            CHECK_FALSE(made.find("path"));
+            made = f.finish(made);
+        }
+        CHECK(made["sample_format"].asString() == "float32");
+        auto audio = audio::readAudio(made["path"].asString()).value();
+        CHECK(made["frames"].asInt() == static_cast<std::int64_t>(audio.frames()));
+        return audio;
+    };
+    const auto check = [&](const audio::AudioData& got, std::int64_t first, bool loop) {
+        const auto frames = static_cast<std::int64_t>(pcm.frames());
+        for (std::size_t c = 0; c < 2; ++c)
+            for (std::size_t i = 0; i < got.frames(); ++i) {
+                std::int64_t at = first + static_cast<std::int64_t>(i);
+                if (loop) at = (at % frames + frames) % frames;
+                const float want =
+                    at >= 0 && at < frames ? pcm.channels[c][static_cast<std::size_t>(at)] : 0.f;
+                REQUIRE(got.channels[c][i] == want);
+            }
+    };
+    const auto shape = [&](double offset, double length, bool loop) {
+        f.run("take.set", json::writeCompact(
+                              json::Value::object({{"take", "tk_2"}, {"start_offset", offset}})));
+        f.run("item.set", json::writeCompact(json::Value::object(
+                              {{"item", "it_2"}, {"length", length}, {"loop", loop}})));
+    };
+    shape(0.5, 1, false);  // the middle, without a job and with one
+    const auto part = exported(false);
+    REQUIRE(part.frames() == 24000);
+    check(part, 24000, false);
+    CHECK(exported(true).channels == part.channels);
+    shape(1.75, 2, false);  // past its end
+    check(exported(false), 84000, false);
+    shape(-0.25, 1, false);  // before its start
+    check(exported(false), -12000, false);
+    shape(-0.25, 9, true);  // round and round
+    check(exported(false), -12000, true);
+}
+
+TEST_CASE("item.export refuses a file the disk has no room for before it writes") {
+    Fixture f;
+    f.run("item.set", R"({"item":"it_1","length":1000000000,"loop":true})");
+    auto args = json::Value::object({{"item", "it_1"}, {"path", (f.dir / "years.wav").string()}});
+    const auto refused = requireError(f.call("item.export", json::writeCompact(args)));
+    CHECK(refused.code == "item.export_space");
+    CHECK(refused.path == "/args/path");
+    CHECK_FALSE(refused.hint.empty());
+    CHECK_FALSE(std::filesystem::exists(f.dir / "years.wav"));
+}
+
 TEST_CASE("item.export writes a trimmed MIDI item as a Standard MIDI File from zero") {
     Fixture f;
     f.run("item.add", R"({"track":"tr_1","bar":3,"notation":"voice x; 1: C2:q D2:q E2:q F2:q"})");
@@ -695,6 +759,107 @@ TEST_CASE("item.apply-fx prints a modulated take FX exactly as it plays") {
     CHECK(bool(after.audio.channels == before.audio.channels));
 }
 
+namespace {
+// The job `job`'s status once it finished, its events flushed.
+json::Value settled(Fixture& f, const json::Value& job) {
+    {
+        std::unique_lock lock(f.mutex);
+        f.done.wait(lock, [&] { return f.finished; });
+    }
+    f.bus->flushJobEvents();
+    return requireValue(f.bus->jobs().status(job.find("job")->asString()));
+}
+// Two items on tr_1 that a gain of the track's plays through, and one more there.
+void throughGain(Fixture& f) {
+    f.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
+    f.run("fx.param.set", R"({"fx":"fx_1","values":{"gain":0.25}})");
+    f.run("item.set", R"({"item":"it_1","length":1,"gain_db":-6})");
+    f.run("item.duplicate", R"({"item":"it_1","to":2})");
+    f.run("item.duplicate", R"({"item":"it_1","to":4})");
+}
+audio::AudioData soundOf(const Fixture& f, const std::string& item) {
+    const auto& s = f.app->head();
+    const model::Item& it = *s.items.find(*model::Id::parse(item));
+    const model::MediaSource& media = *s.media.find(*s.takes.find(*it.activeTake)->source);
+    return audio::readAudio(f.dir / media.path).value();
+}
+}  // namespace
+
+TEST_CASE("item.render-fx renders items in the background as item.apply-fx does one") {
+    Fixture alone;
+    throughGain(alone);
+    for (const char* item : {"it_1", "it_2"})
+        alone.run("item.apply-fx",
+                  json::writeCompact(json::Value::object({{"item", item}, {"mode", "replace"}})));
+    Fixture f;
+    throughGain(f);
+    const auto before = model::serializeProject(f.app->head());
+    const auto version = f.app->head().version;
+    const auto job =
+        f.run("item.render-fx", R"({"items":["it_1","it_2"],"mode":"replace","delete_fx":true})");
+    CHECK(model::serializeProject(f.app->head()) == before);
+    const auto result = f.finish(job);
+    CHECK_FALSE(result.find("warnings"));
+    REQUIRE(result.find("items")->size() == 2);
+    const auto& s = f.app->head();
+    CHECK(s.fx.size() == 0);
+    CHECK(s.takes.size() == 3);
+    for (const char* item : {"it_1", "it_2"}) {
+        INFO(item);
+        CHECK(soundOf(f, item).channels == soundOf(alone, item).channels);
+        CHECK(s.items.find(*model::Id::parse(item))->gainDb == -6);
+    }
+    REQUIRE(f.app->history().undo());  // one step
+    CHECK(f.app->head().version == version);
+    CHECK(f.app->head().fx.size() == 1);
+}
+
+TEST_CASE("item.render-fx renders the take it is asked for and puts the new one beside it") {
+    Fixture f;
+    throughGain(f);
+    const auto other = f.run("take.add", R"({"item":"it_1","from":"tk_1"})")["id"].asString();
+    f.run("take.activate",
+          json::writeCompact(json::Value::object({{"item", "it_1"}, {"take", other}})));
+    f.finish(f.run("item.render-fx", R"({"items":["it_1"],"takes":["tk_1"]})"));
+    const auto& item = *f.app->head().items.find(*model::Id::parse("it_1"));
+    CHECK(item.takes.size() == 3);
+    CHECK(item.activeTake == item.takes.back());
+    CHECK(f.app->head().fx.size() == 1);
+}
+
+TEST_CASE("item.render-fx goes on past edits its render does not hear, and no others") {
+    for (const bool heard : {false, true}) {
+        INFO("heard " << heard);
+        Fixture f;
+        throughGain(f);
+        const auto job = f.run("item.render-fx", R"({"items":["it_1","it_2"]})");
+        if (heard)
+            f.run("fx.param.set", R"({"fx":"fx_1","values":{"gain":0.5}})");
+        else
+            f.run("item.set", R"({"item":"it_3","position":6,"mute":true})");
+        const auto takes = f.app->head().takes.size();
+        const auto status = settled(f, job);
+        INFO(json::writeCompact(status));
+        CHECK((status.find("status")->asString() == "done") != heard);
+        CHECK(f.app->head().takes.size() == takes + (heard ? 0 : 2));
+        if (heard)
+            CHECK(json::writeCompact(status).find("item.render_fx_stale") != std::string::npos);
+    }
+}
+
+TEST_CASE("item.render-fx refuses what it cannot render before it starts") {
+    Fixture f;
+    throughGain(f);
+    const auto code = [&](const char* args) {
+        return requireError(f.call("item.render-fx", args)).code;
+    };
+    CHECK(code(R"({"items":["it_1","it_1"]})") == "item.selection");
+    CHECK(code(R"({"items":["it_9"]})") == "item.unknown");
+    CHECK(code(R"({"items":["it_1"],"takes":["tk_2"]})") == "take.unknown");
+    f.run("item.set", R"({"item":"it_2","locked":true})");
+    CHECK(code(R"({"items":["it_1","it_2"]})") == "item.locked");
+}
+
 TEST_CASE("item.consolidate prints modulated take FX exactly as they play") {
     // Two items whose takes' gains a route moves (the duplicate copies it):
     // the track sounds the same before and after, the routes going with the
@@ -755,15 +920,6 @@ std::string sourced(Fixture& f, const char* source, const char* from = nullptr) 
     auto made = requireValue(f.bus->execute({"modulate", std::move(args), origin}));
     f.run("track.add", R"({"name":"Elsewhere"})");
     return made.find("module")->asString();
-}
-// The job `job`'s status once it finished, its events flushed.
-json::Value settled(Fixture& f, const json::Value& job) {
-    {
-        std::unique_lock lock(f.mutex);
-        f.done.wait(lock, [&] { return f.finished; });
-    }
-    f.bus->flushJobEvents();
-    return requireValue(f.bus->jobs().status(job.find("job")->asString()));
 }
 // A consolidate of it_1 and its copy it_2, with `edit` made while it renders.
 json::Value consolidated(Fixture& f, const std::function<void()>& edit) {

@@ -399,12 +399,16 @@ void Application::joinArrange() {
         // Without an engine there is nothing to move but the shown playhead.
         (void)commands.tryRun("transport.seek", json::Value::object({{"seconds", seconds}}));
     };
+    shell.note.underway = [this] { return audioEdit.underway(); };
     g.onAudioEdit = [this](const auto& items, const auto& operation, double grid) {
         audioEdit.run(items, operation, grid);
     };
     g.onConsolidate = [this](const auto& items) { audioEdit.consolidate(items); };
     g.onMixToTrack = [this](const auto& items) { audioEdit.mixToTrack(items); };
-    g.onExport = [this](model::Id item) { files.exportItem(item); };
+    g.onRenderFx = [this](const auto& items, auto take, const auto& mode, bool deleteFx) {
+        audioEdit.renderFx(items, take, mode, deleteFx);
+    };
+    g.onExport = [this](model::Id item) { exportItem(item); };
     g.onOpenMidi = [this, refused](model::Id item) { refused(midi.open(item.str()), "MIDI"); };
     g.onToggleMidiEditor = [this] { actions.invoke("ui.midi.toggle"); };
     g.onTakeFx = [this, refused](model::Id take) { refused(fx.openTake(take), "Take FX"); };

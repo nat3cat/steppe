@@ -148,6 +148,10 @@ Status Application::newMidiItem() {
     return {};
 }
 
+void Application::exportItem(model::Id item) {
+    files.exportItem(item, [this, item](const auto& to) { audioEdit.exportItem(item, to); });
+}
+
 // The launcher's clipboard into the selected cell.
 Status Application::pasteClips() {
     const auto& cell = arrange().selectedCell();
@@ -220,8 +224,27 @@ void Application::addItemActions() {
                   [this] { gestures().onBake(selection.items()); });
     actions.addUi("ui.item.export", "Item: export the selected item’s audio or MIDI…", [this] {
         if (selection.items().empty()) return notices.error("Export: select an item");
-        files.exportItem(selection.items().front());
+        exportItem(selection.items().front());
     });
+    struct Print {
+        const char *id, *name, *mode;
+        bool deleteFx;
+    };
+    for (const Print& print :
+         {Print{"item.apply-fx:take", "Item: render with FX as a new take", "take", false},
+          Print{"item.apply-fx:replace", "Item: render with FX, replacing the audio", "replace",
+                false},
+          Print{"item.apply-fx:delete-fx", "Item: render with FX, deleting FX", "replace", true}}) {
+        actions.addUi(print.id, print.name, [this, print] {
+            audioEdit.renderFx(selection.items(), {}, print.mode, print.deleteFx);
+        });
+        actions.setEnabled(print.id,
+                           [](const actions::Context& c) { return !c.selectedItems.empty(); });
+    }
+    actions.addUi("ui.item.cancel", "Item: cancel what runs in the background",
+                  [this] { audioEdit.cancel(); });
+    actions.setEnabled("ui.item.cancel",
+                       [this](const actions::Context&) { return !audioEdit.underway().empty(); });
     actions.addUi("ui.item.mix-to-track", "Item: mix to new track",
                   [this] { audioEdit.mixToTrack(selection.items()); });
     actions.setEnabled("ui.item.mix-to-track",

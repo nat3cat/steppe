@@ -29,19 +29,35 @@ const model::MediaSource* heardAudio(const model::Session& s, const model::Item&
     return take && take->source ? s.media.find(*take->source) : nullptr;
 }
 
+json::Value idList(const std::vector<model::Id>& ids) {
+    json::Value out = json::Value::array();
+    for (model::Id id : ids) out.push_back(id.str());
+    return out;
+}
+
+// What a render warned of, the first of it in full.
+std::string renderNote(const json::Value& result) {
+    const json::Value* warnings = result.find("warnings");
+    std::string first;
+    std::size_t more = 0;
+    if (warnings && warnings->isArray())
+        for (const json::Value& w : warnings->asArray())
+            if (textAt(w, "code").starts_with("render.")) {
+                if (first.empty())
+                    first = textAt(w, "message");
+                else
+                    ++more;
+            }
+    return more ? first + " (and " + std::to_string(more) + " more)" : first;
+}
+
+const char* const kDetecting = "Detecting audio hits…";
 const char* const kChanged = "The items changed while their hits were found: run the edit again";
 
 }  // namespace
 
-bool AudioEdit::idle() const {
-    if (!pending_ && !background_) return true;
-    commands_.notices().error("An audio edit is already running");
-    return false;
-}
-
 void AudioEdit::run(const std::vector<model::Id>& items, const std::string& operation,
                     double grid) {
-    if (!idle()) return;
     engine::EngineApp& app = commands_.app();
     const model::Session s = app.head();
     json::Value ids = json::Value::array(), takes = json::Value::array();
@@ -73,64 +89,115 @@ void AudioEdit::run(const std::vector<model::Id>& items, const std::string& oper
     const auto job =
         commands_.run("take.hits.detect", json::Value::object({{"takes", std::move(takes)}}));
     if (!job) return;
-    pending_ = Pending{textAt(*job, "job"), operation == "detect" ? json::Value() : std::move(args),
-                       s, app.projectGeneration(), app.versions().branch()};
-    commands_.notices().say("Detecting audio hits…");
+    pending_.push_back({textAt(*job, "job"),
+                        operation == "detect" ? json::Value() : std::move(args), s,
+                        app.projectGeneration(), app.versions().branch()});
+    commands_.notices().say(kDetecting);
 }
 
 void AudioEdit::consolidate(const std::vector<model::Id>& items) {
     start({"", "item.consolidate", "Consolidate", "Consolidating items…", "Items consolidated",
            "Consolidation cancelled"},
-          items);
+          json::Value::object({{"items", idList(items)}}));
 }
 
 void AudioEdit::mixToTrack(const std::vector<model::Id>& items) {
     if (items.empty()) return commands_.notices().error("Mix to new track: select items first");
     start({"", "item.mix-to-track", "Mix to new track", "Mixing items to a new track…",
            "Items mixed to a new muted track", "Mix cancelled"},
-          items);
+          json::Value::object({{"items", idList(items)}}));
 }
 
-void AudioEdit::start(Background background, const std::vector<model::Id>& items) {
-    if (!idle()) return;
-    json::Value ids = json::Value::array();
-    for (model::Id id : items) ids.push_back(id.str());
-    const auto job = commands_.run(
-        background.command, json::Value::object({{"items", std::move(ids)}}), background.name);
+void AudioEdit::renderFx(const std::vector<model::Id>& items, std::optional<model::Id> take,
+                         const std::string& mode, bool deleteFx) {
+    if (items.empty()) return commands_.notices().error("Render with FX: select items first");
+    auto args =
+        json::Value::object({{"items", idList(items)}, {"mode", mode}, {"delete_fx", deleteFx}});
+    if (take) args["takes"] = idList({*take});
+    start({"", "item.render-fx", "Render with FX", "Rendering with FX…", "Rendered with FX",
+           "Render cancelled"},
+          std::move(args));
+}
+
+void AudioEdit::exportItem(model::Id item, const std::filesystem::path& to) {
+    start({"", "item.export", "Export", "Exporting…", "Exported", "Export cancelled"},
+          json::Value::object({{"item", item.str()}, {"path", to.string()}, {"job", true}}));
+}
+
+void AudioEdit::start(Background background, json::Value args) {
+    const auto job = commands_.run(background.command, std::move(args), background.name);
     if (!job) return;
     background.job = textAt(*job, "job");
     commands_.notices().say(background.running);
-    background_ = std::move(background);
+    background_.push_back(std::move(background));
 }
 
 void AudioEdit::poll() {
-    if (background_) pollBackground();
-    if (pending_) pollHits();
+    // Each that has ended leaves its list first: what is said or run for it may
+    // start another.
+    const auto take = [this](auto& list, auto end) {
+        for (std::size_t i = 0; i < list.size();) {
+            const auto job = commands_.dispatcher().jobs().status(list[i].job);
+            if (job && textAt(*job, "status") == "running") {
+                ++i;
+                continue;
+            }
+            const auto one = std::move(list[i]);
+            list.erase(list.begin() + static_cast<std::ptrdiff_t>(i));
+            (this->*end)(one, job);
+        }
+    };
+    take(background_, &AudioEdit::ended);
+    take(pending_, &AudioEdit::detected);
 }
 
-void AudioEdit::pollBackground() {
-    const auto job = commands_.dispatcher().jobs().status(background_->job);
-    if (job && textAt(*job, "status") == "running") return;
-    const Background ended = *std::exchange(background_, std::nullopt);
+std::string AudioEdit::underway() const {
+    std::string out;
+    const auto add = [&](const std::string& id, const std::string& what) {
+        const auto job = commands_.dispatcher().jobs().status(id);
+        if (!job || textAt(*job, "status") != "running") return;
+        const json::Value* progress = job->find("progress");
+        const json::Value* fraction = progress ? progress->find("fraction") : nullptr;
+        out += (out.empty() ? "" : "  ") + what;
+        if (fraction && fraction->isNumber())
+            out += " " + std::to_string(static_cast<int>(fraction->asDouble() * 100)) + "%";
+    };
+    for (const Background& each : background_) add(each.job, each.running);
+    for (const Pending& each : pending_) add(each.job, kDetecting);
+    return out;
+}
+
+void AudioEdit::cancel() {
+    const auto stop = [this](const std::string& job) {
+        (void)commands_.tryRun("job.cancel", json::Value::object({{"job", job}}));
+    };
+    for (const Background& each : background_) stop(each.job);
+    for (const Pending& each : pending_) stop(each.job);
+}
+
+void AudioEdit::ended(const Background& background, const Result<json::Value>& job) {
     const Notices& notices = commands_.notices();
-    if (!job) return notices.error(job.error(), ended.name);
+    if (!job) return notices.error(job.error(), background.name);
     const model::Session& s = commands_.app().head();
     if (textAt(*job, "status") == "done") {
-        // A route the job could not copy.
         const json::Value* result = job->find("result");
-        const std::string note = result ? views::modulationNote(s, *result) : std::string();
-        notices.say(note.empty() ? ended.done : ended.done + ". " + note);
+        std::string said = background.done;
+        if (!result) return notices.say(said);
+        if (const std::string path = textAt(*result, "path"); !path.empty())
+            said += " " + std::filesystem::path(path).filename().string();
+        // A route the job could not copy, then what its render found.
+        for (const std::string& note : {views::modulationNote(s, *result), renderNote(*result)})
+            if (!note.empty()) said += ". " + note;
+        notices.say(said);
     } else if (auto error = jobError(*job)) {
-        notices.error(views::modulationRefusal(ended.command, std::move(*error)), ended.name);
+        notices.error(views::modulationRefusal(background.command, std::move(*error)),
+                      background.name);
     } else {
-        notices.say(ended.cancelled);
+        notices.say(background.cancelled);
     }
 }
 
-void AudioEdit::pollHits() {
-    const auto job = commands_.dispatcher().jobs().status(pending_->job);
-    if (job && textAt(*job, "status") == "running") return;
-    const Pending pending = *std::exchange(pending_, std::nullopt);
+void AudioEdit::detected(const Pending& pending, const Result<json::Value>& job) {
     const Notices& notices = commands_.notices();
     if (!job) return notices.error(job.error(), "Audio hits");
     if (const auto error = jobError(*job)) return notices.error(*error, "Audio hits");

@@ -209,6 +209,7 @@ class Application {
     void addNavigationActions();
     void addScreensetActions();
     Status newMidiItem();
+    void exportItem(model::Id item);
     Status pasteClips();
     void jumpToMark(bool forward);
     double playheadBeat();

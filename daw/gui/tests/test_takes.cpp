@@ -1096,6 +1096,15 @@ TEST_CASE("takes: Ctrl-drag takes one out to another track; explode spreads the 
     for (std::size_t k = 0; k < 3; ++k) CHECK(along[k]->takes[0] == takes[k]);
 }
 
+namespace {
+void renderThrough(Fixture& f, gui::AudioEdit& edits) {
+    f.view->gestures().onRenderFx = [&edits](const auto& items, auto take, const auto& mode,
+                                             bool deleteFx) {
+        edits.renderFx(items, take, mode, deleteFx);
+    };
+}
+}  // namespace
+
 TEST_CASE("takes: explode onto new tracks; render an item with FX as a new take") {
     Fixture f;
     if (!f.ok) return;
@@ -1110,7 +1119,11 @@ TEST_CASE("takes: explode onto new tracks; render an item with FX as a new take"
     REQUIRE(f.item(audio).takes.size() == 1);
     const ui::Rect ra = f.rectOf(audio);
     rightClick(f, onItem(f, audio, ra.y + ra.h / 2));
+    gui::AudioEdit edits(*f.commands);
+    renderThrough(f, edits);
     pick(f, "Render with FX as a new take");
+    CHECK(f.item(audio).takes.size() == 1);  // it goes on in the background
+    f.finish(edits);
     REQUIRE(f.item(audio).takes.size() == 2);
     const model::Take& made = *f.app->head().takes.find(*f.item(audio).activeTake);
     CHECK(made.name.ends_with("(FX)"));
@@ -1136,7 +1149,13 @@ TEST_CASE("the renders act on every selected item; deleting FX empties their tra
     const auto steps = f.steps();
     const ui::Rect r = f.rectOf(audio);
     rightClick(f, onItem(f, audio, r.y + r.h / 2));
+    gui::AudioEdit edits(*f.commands);
+    renderThrough(f, edits);
+    std::string said;
+    f.notices.onSay = f.notices.onError = [&](const auto& text) { said = text; };
     pick(f, "Render with FX, deleting FX");
+    f.finish(edits);
+    CHECK(said.starts_with("Rendered with FX"));
     CHECK(f.steps() == steps + 1);
     for (model::Id id : {audio, midi}) {
         const model::Take& tk = *f.app->head().takes.find(*f.item(id).activeTake);

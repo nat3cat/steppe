@@ -137,25 +137,6 @@ void addTracks(AppActions& a) {
          })});
 }
 
-// Each selected item rendered through its effects, which then go: the takes'
-// chains with the render, the tracks' once every item went through them.
-Status renderAndDropFx(AppActions& a) {
-    const model::Session s = a.app().head();
-    std::vector<model::Id> tracks;
-    for (const model::Id& id : a.selection().items()) {
-        const model::Item* item = s.items.find(id);
-        if (!item) continue;
-        SUPPLE_TRY(a.commands().tryRun("item.apply-fx",
-                                       Value::object({{"item", id.str()}, {"mode", "replace"}})));
-        if (std::ranges::find(tracks, item->track) == tracks.end()) tracks.push_back(item->track);
-    }
-    for (const model::Id& id : tracks)
-        if (const model::Track* track = s.tracks.find(id))
-            for (const model::Id& fx : track->chain)
-                SUPPLE_TRY(a.commands().tryRun("fx.remove", Value::object({{"fx", fx.str()}})));
-    return {};
-}
-
 Status removeHeardTakes(AppActions& a) {
     const model::Session s = a.app().head();
     for (const model::Id& id : a.selection().items())
@@ -175,10 +156,7 @@ void addItems(AppActions& a) {
           Each{"item.explode-takes:tracks", "Item: explode takes onto new tracks",
                "item.explode-takes", "tracks"},
           Each{"item.explode-takes:serial", "Item: explode takes in sequence", "item.explode-takes",
-               "serial"},
-          Each{"item.apply-fx:take", "Item: render with FX as a new take", "item.apply-fx", "take"},
-          Each{"item.apply-fx:replace", "Item: render with FX, replacing the audio",
-               "item.apply-fx", "replace"}}) {
+               "serial"}}) {
         Value args = Value::object({{"item", "$each.item"}});
         if (each.mode) args["mode"] = each.mode;
         a.registry().add(bound(each.id, each.name, each.command, std::move(args)));
@@ -190,13 +168,6 @@ void addItems(AppActions& a) {
             return a.commands().tryTransact(label, [&] { return edit(a); });
         });
     };
-    a.registry().add(
-        {.id = "item.apply-fx:delete-fx",
-         .name = "Item: render with FX, deleting FX",
-         .description =
-             "Render each selected item through its FX in place, then delete the FX the renders "
-             "went through (the takes' and the tracks' chains), one undo step.",
-         .builtin = overItems("Render items", renderAndDropFx)});
     a.registry().add(
         {.id = "take.remove:active",
          .name = "Item: delete the heard take",

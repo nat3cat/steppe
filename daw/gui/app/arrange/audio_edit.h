@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The item edits that take a while: finding an audio item's hits and
-// quantizing or slicing at them, consolidating items, and mixing them to a new
-// track. One runs at a time; what it does shows in the status line.
+// quantizing or slicing at them, consolidating items, mixing them to a new track,
+// rendering them with their FX and exporting them. Each is a job of its own: the
+// status line says how far they are.
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
@@ -24,7 +26,14 @@ class AudioEdit {
     void run(const std::vector<model::Id>& items, const std::string& operation, double grid);
     void consolidate(const std::vector<model::Id>& items);
     void mixToTrack(const std::vector<model::Id>& items);  // the result lands muted
-    void poll();                                           // each pass of the app
+    // `take`: in place of the heard one of its item. `mode`: take or replace.
+    void renderFx(const std::vector<model::Id>& items, std::optional<model::Id> take,
+                  const std::string& mode, bool deleteFx);
+    void exportItem(model::Id item, const std::filesystem::path& to);
+    void poll();  // each pass of the app
+    // What is under way, for the status line: "Exporting… 42%". Empty: nothing.
+    std::string underway() const;
+    void cancel();  // all of it
 
   private:
     struct Background {  // a job and what is said as it runs and ends
@@ -37,14 +46,13 @@ class AudioEdit {
         std::uint64_t generation;
         std::string branch;
     };
-    bool idle() const;  // says so when it is not
-    void start(Background background, const std::vector<model::Id>& items);
-    void pollBackground();
-    void pollHits();
+    void start(Background background, json::Value args);
+    void ended(const Background& background, const Result<json::Value>& job);
+    void detected(const Pending& pending, const Result<json::Value>& job);
     bool unchanged(const Pending& pending) const;
     UiCommands& commands_;
-    std::optional<Pending> pending_;
-    std::optional<Background> background_;
+    std::vector<Pending> pending_;
+    std::vector<Background> background_;
 };
 
 }  // namespace supple::gui
