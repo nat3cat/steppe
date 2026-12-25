@@ -6,6 +6,7 @@
 // with silence between them. Never an edit: the solo lives in the render's copy
 // of the session.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <set>
 
@@ -15,7 +16,9 @@
 #include "render/render_metadata.h"
 #include "render/render_plan.h"
 #include "render/render_run.h"
+#include "supple/audio/audio_store.h"
 #include "supple/cmd/inline_audio.h"
+#include "supple/engine/media_cache.h"
 
 namespace supple::engine {
 namespace {
@@ -121,7 +124,7 @@ Status applySolo(model::Session& s, const std::vector<std::string>& ids, bool st
 
 // One side of an audition, rendered to float audio at the chain rate.
 struct AuditionSide {
-    audio::AudioData audio;
+    RenderSound sound;
     std::optional<model::Session> session;  // absent for a render file
     double startSeconds = 0;
     double startBeat = 0, endBeat = 0;
@@ -194,7 +197,7 @@ Result<AuditionSide> renderAuditionSide(EngineApp& app, const AuditionArgs& a,
     auto rendered = renderTask(RenderRun{app}, *planned, task);
     if (!rendered) return std::move(rendered).error();
     AuditionSide side;
-    side.audio = std::move(rendered->audio);
+    side.sound = std::move(rendered->sound);
     side.startSeconds = task.settings.startSeconds;
     side.startBeat = range->first;
     side.endBeat = range->second;
@@ -212,20 +215,21 @@ Result<AuditionSide> renderFileSide(EngineApp& app, const std::string& id, doubl
         error.path = "/before/render";
         return error;
     }
-    auto read = audio::readAudio(*path);
-    if (!read) return std::move(read).error().at("/before/render");
-    AuditionSide side;
-    side.audio = std::move(*read);
-    if (side.audio.channels.empty() || !side.audio.frames())
+    auto file = audio::openAudio(*path, MediaCache::scratch());
+    if (!file) return std::move(file).error().at("/before/render");
+    FrameSource& from = **file;
+    if (!from.channels() || !from.frames())
         return Error("render.empty", "render " + id + " holds no audio", "/before/render",
                      "render the before side again");
-    if (side.audio.sampleRate != rate) {
-        auto converted = audio::resample(side.audio, rate);
-        if (!converted) return std::move(converted).error().at("/before/render");
-        side.audio = std::move(*converted);
-    }
-    if (side.audio.channels.size() == 1) side.audio.channels.push_back(side.audio.channels[0]);
-    side.audio.channels.resize(2);
+    AuditionSide side;
+    FrameSink& to = side.sound.sink();
+    SUPPLE_TRY(to.begin(from.sampleRate(), 2, from.frames()));
+    SUPPLE_TRY(forEachRun(from, [&](float* const* in, std::size_t count) {
+        const std::array<const float*, 2> both{in[0], in[from.channels() > 1 ? 1 : 0]};
+        return to.write(both.data(), count);
+    }));
+    if (auto converted = side.sound.resample(rate); !converted)
+        return std::move(converted).error().at("/before/render");
     return side;
 }
 
@@ -255,44 +259,29 @@ Result<Before> renderBefore(EngineApp& app, const AuditionArgs& a, const std::st
         return error;
     }
     out.side = std::move(*side);
-    if (out.side.audio.sampleRate != rate) {
-        auto converted = audio::resample(out.side.audio, rate);
-        if (!converted) return std::move(converted).error();
-        out.side.audio = std::move(*converted);
-    }
+    SUPPLE_TRY(out.side.sound.resample(rate));
     return out;
 }
 
-// A, silence, then B.
-audio::AudioData stitch(const audio::AudioData& a, std::size_t gap, const audio::AudioData& b) {
-    audio::AudioData out;
-    out.sampleRate = b.sampleRate;
-    for (std::size_t ch = 0; ch < b.channels.size(); ++ch) {
-        const auto& from = a.channels[std::min(ch, a.channels.size() - 1)];
-        auto& channel = out.channels.emplace_back(from);
-        channel.resize(channel.size() + gap, 0.0f);
-        channel.insert(channel.end(), b.channels[ch].begin(), b.channels[ch].end());
+// A, silence, then B, all on two channels.
+Result<RenderSound> stitch(FrameSource& a, std::int64_t gap, FrameSource& b) {
+    RenderSound out;
+    FrameSink& to = out.sink();
+    SUPPLE_TRY(to.begin(b.sampleRate(), 2, a.frames() + gap + b.frames()));
+    const auto put = [&](float* const* in, std::size_t count) { return to.write(in, count); };
+    SUPPLE_TRY(forEachRun(a, put));
+    for (FrameBlock silence(2); gap > 0;) {
+        const auto count = std::min(gap, static_cast<std::int64_t>(silence.frames()));
+        SUPPLE_TRY(to.write(silence.data(), static_cast<std::size_t>(count)));
+        gap -= count;
     }
+    SUPPLE_TRY(forEachRun(b, put));
     return out;
 }
 
-Status writeAudition(const audio::AudioData& data, const RenderFile& file) {
-    const audio::AudioData* source = &data;
-    audio::AudioData converted;
-    if (static_cast<double>(file.encoding.sampleRate) != data.sampleRate) {
-        auto resampled = audio::resample(data, file.encoding.sampleRate);
-        if (!resampled) return std::move(resampled).error();
-        converted = std::move(*resampled);
-        source = &converted;
-    }
-    auto bytes = encodeRender(*source, file.encoding, audio::FileMetadata{});
-    if (!bytes) return std::move(bytes).error();
-    return writeRenderFile(file.path, *bytes);  // planRender checked it is inside renders
-}
-
-json::Value auditionAnalysis(const audio::AudioData& data, AuditionAnalyze detail) {
-    auto report = analyzeAudio(
-        data, detail == AuditionAnalyze::Full ? analysis::Detail::Full : analysis::Detail::Summary);
+json::Value auditionAnalysis(FrameSource& sound, AuditionAnalyze detail) {
+    auto report = analyzeAudio(sound, detail == AuditionAnalyze::Full ? analysis::Detail::Full
+                                                                      : analysis::Detail::Summary);
     return report ? std::move(*report) : json::Value();
 }
 
@@ -304,14 +293,14 @@ json::Value span(double from, double to) {
 }
 
 // Where the two sides are in the file, what each holds, and how they differ.
-void addComparison(json::Value& result, const AuditionArgs& a, const Before& before,
-                   const AuditionSide& b, std::size_t gap) {
-    const double rate = b.audio.sampleRate;
-    const double aEnd = static_cast<double>(before.side.audio.frames()) / rate;
-    const double bStart = static_cast<double>(before.side.audio.frames() + gap) / rate;
+void addComparison(json::Value& result, const AuditionArgs& a, Before& before, AuditionSide& b,
+                   std::int64_t gap) {
+    const double rate = b.sound.sampleRate();
+    const double aEnd = static_cast<double>(before.side.sound.frames()) / rate;
+    const double bStart = static_cast<double>(before.side.sound.frames() + gap) / rate;
     result["a_range_s"] = span(0, aEnd);
     result["silence_s"] = span(aEnd, bStart);
-    result["b_range_s"] = span(bStart, bStart + b.audio.seconds());
+    result["b_range_s"] = span(bStart, bStart + b.sound.seconds());
     auto aSide = json::Value::object({{"source", before.source}, {"range_s", result["a_range_s"]}});
     auto bSide = json::Value::object(
         {{"source",
@@ -319,11 +308,11 @@ void addComparison(json::Value& result, const AuditionArgs& a, const Before& bef
          {"range_s", result["b_range_s"]}});
     if (before.side.session)
         addTimeMap(aSide, *before.side.session, before.side.startSeconds, aEnd);
-    addTimeMap(bSide, *b.session, b.startSeconds, b.audio.seconds(), bStart);
+    addTimeMap(bSide, *b.session, b.startSeconds, b.sound.seconds(), bStart);
     if (a.analyze != AuditionAnalyze::None) {
-        aSide["analysis"] = auditionAnalysis(before.side.audio, a.analyze);
-        bSide["analysis"] = auditionAnalysis(b.audio, a.analyze);
-        if (auto comparison = compareAudio(before.side.audio, b.audio))
+        aSide["analysis"] = auditionAnalysis(before.side.sound, a.analyze);
+        bSide["analysis"] = auditionAnalysis(b.sound, a.analyze);
+        if (auto comparison = compareAudio(before.side.sound, b.sound))
             result["comparison"] = std::move(*comparison);
     }
     result["a"] = std::move(aSide);
@@ -363,19 +352,26 @@ Result<json::Value> renderAudition(const AuditionArgs& a, Context& ctx) {
     std::vector<std::string> missing;
     auto b = renderAuditionSide(app, a, a.branch, a.version, true, name, missing);
     if (!b) return std::move(b).error();
-    const double rate = b->audio.sampleRate;
+    const double rate = b->sound.sampleRate();
     std::optional<Before> before;
-    std::size_t gap = 0;
+    std::int64_t gap = 0;
     if (a.before) {
         auto side = renderBefore(app, a, name + "-a", rate, missing);
         if (!side) return std::move(side).error();
         before = std::move(*side);
-        gap = static_cast<std::size_t>(std::llround(a.gapS * rate));
+        gap = std::llround(a.gapS * rate);
     }
-    const audio::AudioData stitched =
-        before ? stitch(before->side.audio, gap, b->audio) : audio::AudioData{};
-    const audio::AudioData& heard = before ? stitched : b->audio;
-    SUPPLE_TRY(writeAudition(heard, b->file));
+    std::optional<RenderSound> stitched;
+    if (before) {
+        auto both = stitch(before->side.sound, gap, b->sound);
+        if (!both) return std::move(both).error();
+        stitched = std::move(*both);
+    }
+    RenderSound& heard = stitched ? *stitched : b->sound;
+    const double seconds = heard.seconds();
+    SUPPLE_TRY(heard.resample(b->file.encoding.sampleRate));
+    // planRender checked it is inside renders.
+    SUPPLE_TRY(writeRenderFile(b->file.path, heard, b->file.encoding, {}));
     app.renders().publish(id, b->file.path);
 
     auto result =
@@ -383,7 +379,7 @@ Result<json::Value> renderAudition(const AuditionArgs& a, Context& ctx) {
                              {"path", b->file.path.string()},
                              {"format", std::string(rs::formatName(b->file.encoding.format))},
                              {"sample_rate", b->file.encoding.sampleRate},
-                             {"seconds", round4(heard.seconds())},
+                             {"seconds", round4(seconds)},
                              {"branch", a.branch.value_or(app.versions().branch())},
                              {"version", static_cast<std::int64_t>(b->session->version)},
                              {"range", rangeJson(a, *b)}});
@@ -397,9 +393,9 @@ Result<json::Value> renderAudition(const AuditionArgs& a, Context& ctx) {
         addComparison(result, a, *before, *b, gap);
         warnings.insert(warnings.end(), before->side.warnings.begin(), before->side.warnings.end());
     } else {
-        addTimeMap(result, *b->session, b->startSeconds, b->audio.seconds());
+        addTimeMap(result, *b->session, b->startSeconds, b->sound.seconds());
         if (a.analyze != AuditionAnalyze::None)
-            result["analysis"] = auditionAnalysis(b->audio, a.analyze);
+            result["analysis"] = auditionAnalysis(b->sound, a.analyze);
     }
     if (!warnings.empty()) {
         json::Value list = json::Value::array();
@@ -437,7 +433,8 @@ void registerRenderAuditionCommand(cmd::Registry& registry) {
         {"engine.unknown_render", "no such render for before", "a render id from this run"},
         {"engine.fx_failed", "a plug-in could not be loaded", "fx.restart it"},
         {"engine.media_missing", "an audio file is missing", "restore the file"},
-        {"render.budget", "the range exceeds the in-memory frame budget", "audition fewer bars"},
+        {"render.budget", "the range lasts longer than 99 hours at 48 kHz", "audition fewer bars"},
+        {"render.space", "the disk has no room for the render", "audition fewer bars"},
         {"render.path", "the auditions folder is not writable", "check the renders folder"},
         {"audio.encode", "the encoder failed", "preview: false"},
         {"file.write", "the file cannot be written", "check the disk"},

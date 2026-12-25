@@ -9,7 +9,9 @@
 #include "render/analysis_commands.h"
 #include "render/render_plan.h"
 #include "render/render_run.h"
+#include "supple/audio/audio_store.h"
 #include "supple/cmd/inline_audio.h"
+#include "supple/engine/media_cache.h"
 
 namespace supple::engine {
 namespace {
@@ -195,11 +197,11 @@ Result<json::Value> renderAb(const AbArgs& a, Context& ctx) {
         paths.push_back(planned->tasks.at(0).outputs.front().path);
         results.push_back(*result->find("files")->at(0).find("render"));
     }
-    auto left = audio::readAudio(paths[0]);
+    auto left = audio::openAudio(paths[0], MediaCache::scratch());
     if (!left) return std::move(left).error();
-    auto right = audio::readAudio(paths[1]);
+    auto right = audio::openAudio(paths[1], MediaCache::scratch());
     if (!right) return std::move(right).error();
-    auto comparison = compareAudio(std::move(*left), std::move(*right));
+    auto comparison = compareAudio(**left, **right);
     if (!comparison) return std::move(comparison).error();
     return json::Value::object({{"a", results[0]}, {"b", results[1]}, {"comparison", *comparison}});
 }
@@ -275,7 +277,7 @@ std::vector<cmd::ErrorSpec> renderErrors(std::string_view which) {
         {"render.normalize", "normalization cannot apply as set",
          "fix normalize as the path names"},
         {"render.masters", "masters names a non-master", "track.list"},
-        {"render.budget", "the render exceeds the in-memory frame budget",
+        {"render.budget", "the render lasts longer than 99 hours at 48 kHz",
          "render a shorter range"},
         {"render.loop", "a loop it cannot follow", "drop the loop"},
         {"track.unknown", "a named track is not in the version", "track.list"},
@@ -290,6 +292,10 @@ std::vector<cmd::ErrorSpec> renderErrors(std::string_view which) {
             {"render.stale_target", "the project changed while it rendered", "render again"});
         out.push_back(
             {"engine.start_failed", "a plug-in refused to start processing", "fx.restart it"});
+        out.push_back({"analysis.samples", "the render holds samples that are no numbers",
+                       "bypass or replace the plug-in that makes them"});
+        out.push_back({"render.space", "the disk has no room for the render",
+                       "free some disk space, or render a shorter range"});
         out.push_back({"job.cancelled", "the render job was cancelled", "render again"});
     }
     if (which == "render.regions") return out;

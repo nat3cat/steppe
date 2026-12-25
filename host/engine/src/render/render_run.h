@@ -36,7 +36,7 @@ struct RenderRun {
 };
 
 struct RenderedAudio {
-    audio::AudioData audio;
+    RenderSound sound;
     std::uint32_t outputLatency = 0;
     std::vector<std::string> warnings;
     std::map<std::string, json::Value> meters;
@@ -46,7 +46,6 @@ struct RenderedAudio {
 Result<RenderedAudio> renderTask(const RenderRun& run, const RenderPlan& plan,
                                  const RenderTask& task, std::size_t index = 0,
                                  std::size_t count = 1);
-Status writeRenderFile(const std::filesystem::path& path, std::span<const std::uint8_t> bytes);
 
 // Every task: {files, skipped?}.
 Result<json::Value> runRender(RenderRun& run, const RenderPlan& plan);

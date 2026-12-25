@@ -129,7 +129,9 @@ void AudioFiles::prune(std::uint64_t incoming) {
         const Entry entry{found.path(), fs::last_write_time(found.path(), gone),
                           fs::file_size(found.path(), gone)};
         if (gone) continue;
-        if (entry.path.filename().string().starts_with(kUnfinished)) {
+        const std::string name = entry.path.filename().string();
+        if (name.starts_with(".scratch-")) continue;  // it goes with who holds it open
+        if (name.starts_with(kUnfinished)) {
             // Left by a process that died while it wrote.
             if (now - entry.time > std::chrono::hours(24)) fs::remove(entry.path, gone);
             continue;

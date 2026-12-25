@@ -10,12 +10,15 @@
 #include <tuple>
 
 #include "commands/command_helpers.h"
+#include "disk/disk_room.h"
 #include "rack/rack_pool.h"
 #include "render/render_host.h"
 #include "render/render_names.h"
+#include "supple/audio/audio_store.h"
 #include "supple/base/files.h"
 #include "supple/base/paths.h"
 #include "supple/engine/app.h"
+#include "supple/engine/media_cache.h"
 
 namespace supple::engine {
 namespace {
@@ -206,6 +209,7 @@ class RenderPlanner {
         if (out.tasks.empty() && out.skipped.size() == 0)
             return Error("render.empty", "render selection produced no files", {},
                          "select at least one region or matrix cell");
+        if (!dry) SUPPLE_TRY(checkRoom());
         return std::move(out);
     }
 
@@ -386,10 +390,50 @@ class RenderPlanner {
         auto name = expandRenderName(pattern, names);
         if (!name) return std::move(name).error();
         if (e.metadata) SUPPLE_TRY(setTags(task, names));
+        SUPPLE_TRY(checkSizes(task));
         auto placed = place(task, *name);
         if (!placed) return std::move(placed).error();
         if (*placed) out.tasks.push_back(std::move(task));
         return {};
+    }
+
+    // AIFF counts its bytes in 32 bits. Said before the hours it takes to find out.
+    Status checkSizes(const RenderTask& task) const {
+        for (std::size_t i = 0; i < encodings.size(); ++i) {
+            const RenderEncoding& output = encodings[i];
+            if (output.format == rs::Format::Aiff &&
+                fileSeconds(task) * output.sampleRate * task.channels * (output.bitDepth / 8) >
+                    static_cast<double>(UINT32_MAX))
+                return Error("audio.encode", "the render is longer than the 4 GiB an AIFF can hold",
+                             "/outputs/" + std::to_string(i),
+                             "choose WAV or FLAC, or render a shorter range");
+        }
+        return {};
+    }
+
+    // The disks hold the files, and the longest sound while it is worked on, at the
+    // least. How small a compressed file gets is not known before.
+    Status checkRoom() const {
+        double files = 0, longest = 0;
+        for (const RenderTask& task : out.tasks) {
+            const double seconds = fileSeconds(task);
+            longest = std::max(longest, seconds * s.project->sampleRate * 2);
+            for (const RenderFile& file : task.outputs)
+                if (file.encoding.format == rs::Format::Wav ||
+                    file.encoding.format == rs::Format::Aiff)
+                    files += seconds * file.encoding.sampleRate * task.channels *
+                             (file.encoding.bitDepth / 8);
+        }
+        const auto fits = [](const fs::path& folder, double bytes) -> Status {
+            const auto lacks = shortOfRoom(folder, bytes);
+            if (!lacks) return {};
+            return Error("render.space", "the render " + *lacks, "/outputs",
+                         "free some disk space, render a shorter range or choose a compressed "
+                         "format");
+        };
+        SUPPLE_TRY(fits(root, files));
+        if (longest <= static_cast<double>(audio::AudioStore::kHeld)) return {};
+        return fits(MediaCache::scratchFolder(), longest * sizeof(float));
     }
 
     // What renders: the strip, its tap, and the seconds of it.
@@ -407,7 +451,7 @@ class RenderPlanner {
         // A file that joins the project plays under the master playrate there.
         o.applyMasterPlayrate = !*e.addToProject;
         if (in.performance) applyPerformance(*in.performance, o);
-        SUPPLE_TRY(checkRenderRange(s, o, *e.sampleRate));
+        SUPPLE_TRY(checkRenderRange(s, o, *e.sampleRate, kFileFrames));
         const model::Track* strip = task.track ? s.tracks.find(*task.track) : nullptr;
         const bool ownMaster = strip && strip->type == model::StripType::Master;
         if (ownMaster) {

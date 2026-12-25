@@ -862,15 +862,30 @@ TEST_CASE("each render.* command declares every code its sources answer") {
     std::vector<std::string> undeclared;
     // The renders: the render sources, source preparation, the offline pass,
     // the file and audio writers, and the JSON parser (the render default).
-    const auto renderCodes = codesIn(
-        {"host/engine/src/render/render_commands.cpp",
-         "host/engine/src/render/render_performance.cpp", "host/engine/src/render/render_chain.cpp",
-         "host/engine/src/playback/offline.cpp", "host/engine/src/project/media_cache.cpp",
-         "host/engine/src/render/render_view.cpp", "host/engine/src/plugins/instance_pool.cpp",
-         "host/engine/src/playrate/stretch.cpp", "libs/core-base/src/files.cpp",
-         "libs/audio-file/src/audio_file.cpp", "libs/audio-file/src/flac_encode.cpp",
-         "libs/audio-file/src/metadata.cpp", "libs/audio-codecs/src/mp3.cpp",
-         "libs/audio-codecs/src/vorbis.cpp", "libs/core-json/src/parse.cpp"});
+    const auto renderCodes = codesIn({"host/engine/src/render/render_commands.cpp",
+                                      "host/engine/src/render/render_performance.cpp",
+                                      "host/engine/src/render/render_chain.cpp",
+                                      "host/engine/src/render/render_run.cpp",
+                                      "host/engine/src/render/render_plan.cpp",
+                                      "host/engine/src/render/render_host.cpp",
+                                      "host/engine/src/render/render_metadata.cpp",
+                                      "host/engine/src/playback/offline.cpp",
+                                      "host/engine/src/project/media_cache.cpp",
+                                      "host/engine/src/render/render_view.cpp",
+                                      "host/engine/src/plugins/instance_pool.cpp",
+                                      "host/engine/src/playrate/stretch.cpp",
+                                      "libs/core-base/src/files.cpp",
+                                      "libs/audio-file/src/audio_file.cpp",
+                                      "libs/audio-file/src/audio_store.cpp",
+                                      "libs/audio-file/src/decoder.cpp",
+                                      "libs/audio-file/src/resample.cpp",
+                                      "libs/audio-file/src/wav_encode.cpp",
+                                      "libs/audio-file/src/flac_encode.cpp",
+                                      "libs/core-analysis/src/measure.cpp",
+                                      "libs/audio-file/src/metadata.cpp",
+                                      "libs/audio-codecs/src/mp3.cpp",
+                                      "libs/audio-codecs/src/vorbis.cpp",
+                                      "libs/core-json/src/parse.cpp"});
     // Answered in those files by other commands only.
     const std::set<std::string> others = {
         "render.queue_empty",
@@ -878,8 +893,7 @@ TEST_CASE("each render.* command declares every code its sources answer") {
         "render.preset_name",
         "render.preset_unknown",  // render.preset.* (presetTarget, the default's load)
         "freeze.tail_limit",
-        "freeze.tail_changed",
-        "freeze.tail_pending",  // track.freeze
+        "freeze.tail_changed",  // track.freeze
         "file.exists",          // files.cpp's create-exclusive, which no render.* uses
         "base64.invalid",       // files.cpp's base64 decoder, likewise
         "file.not_regular",     // files.cpp's readRegularFile, only for recovery
@@ -887,6 +901,11 @@ TEST_CASE("each render.* command declares every code its sources answer") {
         "fx.state",             // InstancePool::currentState, only for capturing live edits
         "engine.media_supply",  // MediaCache::supply, only the private music.preview cache
         "audio.sequential",     // FrameReader, whose caller then decodes the file instead
+        // A render has one or two channels at a rate that is measured, and a report of
+        // one without sound is left out.
+        "analysis.empty",
+        "analysis.layout",
+        "analysis.sample_rate",
     };
     // What one render answers and another does not (render.md).
     const auto performance = [](const std::string& c) {  // not render.regions
@@ -896,7 +915,8 @@ TEST_CASE("each render.* command declares every code its sources answer") {
                    .count(c);
     };
     const std::set<std::string> runOnly = {"render.stale_target", "engine.start_failed",
-                                           "job.cancelled"};  // not the dry run
+                                           "job.cancelled", "render.space",
+                                           "analysis.samples"};  // not the dry run
     for (const char* name : {"render.mix", "render.stems", "render.regions", "render.dry-run"}) {
         const std::string_view which(name);
         for (const auto& [c, file] : renderCodes) {

@@ -3,12 +3,12 @@
 #pragma once
 
 #include "supple/analysis/analysis.h"
-#include "supple/audio/audio_file.h"
+#include "supple/base/frames.h"
 #include "supple/cmd/bus.h"
 
 namespace supple::engine {
-Result<json::Value> analyzeAudio(const audio::AudioData& data, analysis::Detail detail);
+Result<json::Value> analyzeAudio(FrameSource& sound, analysis::Detail detail);
 // {notable, ltas_rms_db, summary}: how the second differs from the first.
-Result<json::Value> compareAudio(audio::AudioData reference, audio::AudioData test);
+Result<json::Value> compareAudio(FrameSource& reference, FrameSource& test);
 void registerEngineAnalysisCommands(cmd::Registry& registry);
 }  // namespace supple::engine

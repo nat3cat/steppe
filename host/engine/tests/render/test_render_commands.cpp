@@ -15,6 +15,7 @@
 #include "render/render_chain.h"
 #include "render/render_names.h"
 #include "render/render_run.h"
+#include "supple/audio/audio_store.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -399,9 +400,15 @@ TEST_CASE("true peak limiting keeps distant audio at the normalization gain") {
         original.channels[0][i] = static_cast<float>(
             0.05 * std::sin(2.0 * M_PI * 440.0 * static_cast<double>(i) / 48000.0));
     original.channels[0][48000] = 1.0f;
-    auto unlimited = original, limited = original;
-    REQUIRE(normalizeRenderAudio(unlimited, "lufs_i", -20));
-    REQUIRE(normalizeRenderAudio(limited, "lufs_i", -20, -1));
+    const auto normalized = [&](std::optional<double> ceiling) {
+        audio::HeldAudio held(original);
+        RenderSound sound;
+        REQUIRE(copyFrames(held, sound.sink()));
+        REQUIRE(sound.normalize(rs::NormalizeMode::LufsI, -20, false));
+        if (ceiling) REQUIRE(sound.limitTruePeak(*ceiling));
+        return requireValue(audio::readAll(sound));
+    };
+    const auto unlimited = normalized({}), limited = normalized(-1);
     const std::size_t late = 10000;
     CHECK(std::fabs(static_cast<double>(limited.channels[0][late])) >=
           0.8 * std::fabs(static_cast<double>(unlimited.channels[0][late])));
@@ -457,4 +464,32 @@ TEST_CASE_FIXTURE(AppRig,
     run("cable.add", R"({"from": ")" + id + R"(.out", "to": "mo_1.l"})");
     CHECK(skippedReasons(run("render.stems", R"({"end_beat": 4, "if_exists": "overwrite"})"))
               .empty());
+}
+
+TEST_CASE_FIXTURE(AppRig, "a render that no file or disk can hold is refused before it starts") {
+    setupFixture(*app, d, "song_with_item");
+    const auto refused = [&](const char* command, const char* args) {
+        return requireError(d.execute({command, j(args), kTest}));
+    };
+    // An AIFF counts its bytes in 32 bits; the same range fits a WAV.
+    for (const char* command : {"render.mix", "render.dry-run"}) {
+        const auto aiff = refused(command, R"({"end_beat":40000,"outputs":[{"format":"wav"},
+            {"format":"aiff","bit_depth":24}]})");
+        CHECK(aiff.code == "audio.encode");
+        CHECK(aiff.path == "/args/outputs/1");
+    }
+    REQUIRE(d.execute({"render.dry-run", j(R"({"end_beat":40000})"), kTest}));
+    // Hundreds of stems of 44 hours at 96 kHz: tens of terabytes.
+    REQUIRE(d.execute({"track.add", j(R"({"name":"One"})"), kTest}));
+    for (int i = 0; i < 300; ++i)
+        REQUIRE(d.execute({"track.duplicate", j(R"({"tracks":["tr_1"]})"), kTest}));
+    const char* stems = R"({"end_beat":316000,"sample_rate":96000,"pattern":"{counter}"})";
+    const auto space = refused("render.stems", stems);
+    CHECK(space.code == "render.space");
+    CHECK(space.path == "/args/outputs");
+    CHECK_FALSE(space.hint.empty());
+    REQUIRE(d.execute({"render.dry-run",
+                       j(R"({"operation":"stems","end_beat":316000,"sample_rate":96000,
+                             "pattern":"{counter}"})"),
+                       kTest}));
 }

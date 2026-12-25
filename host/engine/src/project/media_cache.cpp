@@ -30,7 +30,7 @@ namespace {
 // What is held is counted in vectors and played by their index; what is read
 // from the disk has a slot in memory for every page.
 constexpr double kMostHeldFrames = static_cast<double>(std::int64_t{1} << 28);
-constexpr double kMostStreamedFrames = static_cast<double>(std::int64_t{1} << 34);
+constexpr double kMostStreamedFrames = static_cast<double>(model::kMaxMediaFrames);
 
 Result<std::string> mediaIdentity(const std::filesystem::path& path, std::string_view hash) {
     if (!hash.empty()) return "hash:" + std::string(hash);
@@ -193,6 +193,17 @@ Result<OpenedFile> openMedia(const std::filesystem::path& path, const std::strin
     return std::move(files->front());
 }
 }  // namespace
+
+std::filesystem::path MediaCache::scratchFolder() {
+    auto folder = defaults().folder;
+    if (folder.empty()) folder = detail::AudioFiles::userFolder();
+    if (std::error_code ec; folder.empty()) folder = std::filesystem::temp_directory_path(ec);
+    return folder;
+}
+
+audio::AudioStore MediaCache::scratch() {
+    return audio::AudioStore(scratchFolder(), defaults().streamAbove);
+}
 
 MediaCacheOptions& MediaCache::defaults() {
     static MediaCacheOptions options;

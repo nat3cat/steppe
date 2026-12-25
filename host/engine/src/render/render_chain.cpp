@@ -11,33 +11,115 @@
 #include <sstream>
 
 #include "supple/analysis/analysis.h"
+#include "supple/audio/audio_store.h"
+#include "supple/base/files.h"
 #include "supple/codecs/codecs.h"
 #include "supple/dsp/dsp.h"
+#include "supple/engine/media_cache.h"
 
 namespace supple::engine {
 namespace {
 
-Result<analysis::Report> loudnessOf(const audio::AudioData& data) {
-    auto pointers = data.pointers();
-    const auto layout = pointers.size() == 1 ? analysis::Layout::Mono : analysis::Layout::Stereo;
-    analysis::Options options;
-    options.spectral = false;
-    options.harmonic = false;
-    options.envelope = false;
-    options.stereo = false;
-    return analysis::analyze({std::span<const float* const>(pointers.data(), pointers.size()),
-                              static_cast<std::int64_t>(data.frames()), data.sampleRate, layout},
-                             options);
+Result<analysis::LoudnessReport> loudnessOf(FrameSource& sound) {
+    analysis::LoudnessSink meter;
+    SUPPLE_TRY(copyFrames(sound, meter));
+    return meter.report();
 }
 
-Status finite(const audio::AudioData& data) {
-    for (const auto& channel : data.channels)
-        for (float sample : channel)
-            if (!std::isfinite(sample))
-                return Error(
-                    "render.normalize", "source audio contains non-finite samples", "/normalize",
-                    "bypass or replace the FX producing non-finite audio before normalizing");
-    return okStatus();
+// A step that is worked out from the one before it as it is read.
+class Derived final : public FrameSource {
+  public:
+    using Read = std::function<Status(std::int64_t first, std::size_t count, float* const* out)>;
+    Derived(FrameSource& from, std::size_t channels, std::int64_t frames, Read read)
+        : from_(from), channels_(channels), frames_(frames), read_(std::move(read)) {}
+    double sampleRate() const override { return from_.sampleRate(); }
+    std::size_t channels() const override { return channels_; }
+    std::int64_t frames() const override { return frames_; }
+    Status read(std::int64_t first, std::size_t count, float* const* out) override {
+        return read_(first, count, out);
+    }
+
+  private:
+    FrameSource& from_;
+    std::size_t channels_;
+    std::int64_t frames_;
+    Read read_;
+};
+
+Error notFinite() {
+    return Error("render.normalize", "source audio contains non-finite samples", "/normalize",
+                 "bypass or replace the FX producing non-finite audio before normalizing");
+}
+
+// Every frame's gain, one run after another: what keeps the sound and what lies
+// between its samples below `ceiling`, rising and falling without a step.
+Status limit(FrameSource& sound, double ceiling, FrameSink& to) {
+    const double rate = sound.sampleRate();
+    const std::int64_t frames = sound.frames();
+    const std::size_t channels = sound.channels();
+    const double attack = std::max(1.0, rate * 0.005), attackStep = 1.0 / attack;
+    const double releaseStep = 1.0 / std::max(1.0, rate * 0.05);
+    // A peak further ahead than this has no say: from no gain at all the envelope
+    // is back at 1 by then.
+    const std::int64_t ahead = static_cast<std::int64_t>(std::ceil(attack)) + 8;
+    const int factor = rate <= 48000 ? 4 : rate <= 96000 ? 2 : 1;
+    const std::int64_t delay = factor > 1 ? 16 : 0;  // the upsampler's
+    std::vector<dsp::PolyphaseUpsampler> between(channels);
+    for (auto& upsampler : between)
+        if (factor > 1) upsampler.prepare(factor);
+    std::array<double, 4> phases{};
+
+    SUPPLE_TRY(to.begin(rate, channels, frames));
+    constexpr std::int64_t kRun = FrameBlock::kRun;
+    FrameBlock in(channels), out(channels, static_cast<std::size_t>(kRun + ahead + delay));
+    std::vector<double> peaks, gain;   // from frame `done` on
+    std::int64_t heard = 0, done = 0;  // `heard` goes on past the end, in silence
+    double envelope = 1.0;
+    while (done < frames) {
+        const std::int64_t count = std::min(kRun, frames + delay - heard);
+        const auto real =
+            static_cast<std::size_t>(std::clamp<std::int64_t>(frames - heard, 0, count));
+        if (real) SUPPLE_TRY(sound.read(heard, real, in.data()));
+        peaks.resize(static_cast<std::size_t>(std::min(frames, heard + count) - done), 0.0);
+        const auto peak = [&](std::int64_t frame, double value) {
+            double& loudest = peaks[static_cast<std::size_t>(frame - done)];
+            loudest = std::max(loudest, std::abs(value));
+        };
+        for (std::size_t c = 0; c < channels; ++c)
+            for (std::int64_t i = 0; i < count; ++i) {
+                const std::int64_t frame = heard + i;
+                const float sample = frame < frames ? in.channel(c)[i] : 0.0f;
+                if (!std::isfinite(sample)) return notFinite();
+                if (frame < frames) peak(frame, static_cast<double>(sample));
+                if (factor == 1) continue;
+                between[c].process(
+                    sample, std::span<double>(phases).first(static_cast<std::size_t>(factor)));
+                if (frame >= delay && frame - delay < frames)
+                    for (int phase = 0; phase < factor; ++phase)
+                        peak(frame - delay, phases[static_cast<std::size_t>(phase)]);
+            }
+        heard += count;
+        const std::int64_t known = std::min(frames, heard - delay);
+        const std::int64_t ready = known == frames ? frames : known - ahead;
+        if (ready <= done) continue;
+        gain.resize(static_cast<std::size_t>(known - done));
+        for (std::size_t i = 0; i < gain.size(); ++i)
+            gain[i] = peaks[i] > ceiling ? ceiling / peaks[i] : 1.0;
+        for (std::size_t i = gain.size(); i-- > 1;)
+            gain[i - 1] = std::min(gain[i - 1], gain[i] + attackStep);
+        const auto now = static_cast<std::size_t>(ready - done);
+        SUPPLE_TRY(sound.read(done, now, out.data()));
+        for (std::size_t i = 0; i < now; ++i) {
+            envelope = std::min(gain[i], envelope + releaseStep);
+            for (std::size_t c = 0; c < channels; ++c)
+                out.channel(c)[i] =
+                    static_cast<float>(static_cast<double>(out.channel(c)[i]) * envelope);
+        }
+        SUPPLE_TRY(to.write(out.data(), now));
+        peaks.erase(peaks.begin(), peaks.begin() + static_cast<std::ptrdiff_t>(now));
+        done = ready;
+    }
+    return {};
 }
 
 std::string dbText(double value) {
@@ -47,66 +129,218 @@ std::string dbText(double value) {
     return buf;
 }
 
-std::optional<rs::NormalizeMode> modeNamed(std::string_view mode) {
-    static constexpr std::array<std::pair<std::string_view, rs::NormalizeMode>, 7> kModes{{
-        {"none", rs::NormalizeMode::None},
-        {"lufs_i", rs::NormalizeMode::LufsI},
-        {"lufs_s", rs::NormalizeMode::LufsS},
-        {"lufs_m", rs::NormalizeMode::LufsM},
-        {"peak", rs::NormalizeMode::Peak},
-        {"true_peak", rs::NormalizeMode::TruePeak},
-        {"rms", rs::NormalizeMode::Rms},
-    }};
-    for (const auto& [name, value] : kModes)
-        if (name == mode) return value;
-    return std::nullopt;
-}
 }  // namespace
 
 std::string RenderEncoding::extension() const { return std::string(rs::extension(format)); }
 
-void foldSeamlessLoop(audio::AudioData& data, std::size_t rangeFrames) {
-    if (rangeFrames == 0) return;
-    for (auto& channel : data.channels) {
-        for (std::size_t i = rangeFrames; i < channel.size(); ++i)
-            channel[i % rangeFrames] += channel[i];
-        channel.resize(rangeFrames, 0.0f);
+FrameSink& RenderSound::sink() {
+    auto store = std::make_unique<audio::AudioStore>(MediaCache::scratch());
+    audio::AudioStore& to = *store;
+    keep(std::move(store));
+    return to;
+}
+
+void RenderSound::keep(std::unique_ptr<FrameSource> made) {
+    steps_.clear();
+    steps_.push_back(std::move(made));
+}
+
+Status RenderSound::read(std::int64_t first, std::size_t count, float* const* out) {
+    if (watch_) SUPPLE_TRY(watch_(count));
+    return now().read(first, count, out);
+}
+
+void RenderSound::foldLoop(std::int64_t rangeFrames) {
+    FrameSource& from = now();
+    if (rangeFrames <= 0 || rangeFrames >= from.frames()) return;
+    auto wrapped = std::make_shared<FrameBlock>(from.channels());
+    steps_.push_back(std::make_unique<Derived>(
+        from, from.channels(), rangeFrames,
+        [&from, rangeFrames, wrapped](std::int64_t first, std::size_t count,
+                                      float* const* out) mutable -> Status {
+            SUPPLE_TRY(from.read(first, count, out));
+            if (wrapped->frames() < count)
+                wrapped = std::make_shared<FrameBlock>(from.channels(), count);
+            for (std::int64_t at = first + rangeFrames; at < from.frames(); at += rangeFrames) {
+                const auto n = static_cast<std::size_t>(
+                    std::min(static_cast<std::int64_t>(count), from.frames() - at));
+                SUPPLE_TRY(from.read(at, n, wrapped->data()));
+                for (std::size_t c = 0; c < from.channels(); ++c)
+                    for (std::size_t i = 0; i < n; ++i) out[c][i] += wrapped->channel(c)[i];
+            }
+            return {};
+        }));
+}
+
+Result<RenderSound> RenderSound::resampled(double sampleRate) {
+    RenderSound made(watch_);
+    SUPPLE_TRY(audio::resample(*this, sampleRate, made.sink()));
+    return made;
+}
+
+Status RenderSound::resample(double sampleRate) {
+    if (sampleRate == this->sampleRate()) return {};
+    auto made = resampled(sampleRate);
+    if (!made) return std::move(made).error();
+    *this = std::move(*made);
+    return {};
+}
+
+void RenderSound::foldMono() {
+    FrameSource& from = now();
+    if (from.channels() != 2) return;
+    auto right = std::make_shared<std::vector<float>>();
+    steps_.push_back(std::make_unique<Derived>(
+        from, 1, from.frames(),
+        [&from, right](std::int64_t first, std::size_t count, float* const* out) -> Status {
+            right->resize(std::max(right->size(), count));
+            const std::array<float*, 2> both{out[0], right->data()};
+            SUPPLE_TRY(from.read(first, count, both.data()));
+            for (std::size_t i = 0; i < count; ++i)
+                out[0][i] = static_cast<float>(
+                    0.5 * (static_cast<double>(out[0][i]) + static_cast<double>((*right)[i])));
+            return {};
+        }));
+}
+
+void RenderSound::amplify(double gain) {
+    FrameSource& from = now();
+    steps_.push_back(std::make_unique<Derived>(
+        from, from.channels(), from.frames(),
+        [&from, gain](std::int64_t first, std::size_t count, float* const* out) -> Status {
+            SUPPLE_TRY(from.read(first, count, out));
+            for (std::size_t c = 0; c < from.channels(); ++c)
+                for (std::size_t i = 0; i < count; ++i)
+                    out[c][i] = static_cast<float>(static_cast<double>(out[c][i]) * gain);
+            return {};
+        }));
+}
+
+Status RenderSound::normalize(rs::NormalizeMode mode, double target, bool onlyReduce,
+                              std::optional<double> shared) {
+    double peak = 0;
+    SUPPLE_TRY(forEachRun(*this, [&](float* const* in, std::size_t count) -> Status {
+        for (std::size_t c = 0; c < channels(); ++c)
+            for (std::size_t i = 0; i < count; ++i) {
+                if (!std::isfinite(in[c][i])) return notFinite();
+                peak = std::max(peak, std::abs(static_cast<double>(in[c][i])));
+            }
+        return {};
+    }));
+    if (!shared) {
+        auto measured = measureLevel(*this, mode);
+        if (!measured) return std::move(measured).error();
+        auto gain = normalizationGain(*measured, target, onlyReduce);
+        if (!gain) return std::move(gain).error();
+        shared = *gain;
     }
+    if (*shared == 1.0) return {};
+    // A finite double gain can still overflow the float samples.
+    const double loudest = peak * *shared;
+    if (!std::isfinite(loudest) || loudest > static_cast<double>(std::numeric_limits<float>::max()))
+        return Error("render.normalize", "normalization would produce non-finite samples",
+                     "/normalize/target",
+                     "reduce the target to keep samples finite; bypass any FX "
+                     "producing non-finite audio");
+    amplify(*shared);
+    return {};
 }
 
-void foldMono(audio::AudioData& data) {
-    if (data.channelCount() != 2) return;
-    for (std::size_t n = 0; n < data.frames(); ++n)
-        data.channels[0][n] = static_cast<float>(0.5 * (static_cast<double>(data.channels[0][n]) +
-                                                        static_cast<double>(data.channels[1][n])));
-    data.channels.resize(1);
+Status RenderSound::limitTruePeak(double ceilingDb) {
+    const double ceiling = std::pow(10.0, ceilingDb / 20.0);
+    if (!(ceiling > 0 && ceiling <= 1))
+        return Error("render.normalize", "true peak limit must be at or below 0 dBTP",
+                     "/limit_true_peak_db",
+                     "provide a finite limit_true_peak_db at or below 0 whose linear ceiling "
+                     "remains greater than zero");
+    auto limited = std::make_unique<audio::AudioStore>(MediaCache::scratch());
+    SUPPLE_TRY(limit(*this, ceiling, *limited));
+    keep(std::move(limited));
+    // The final check catches intersample peaks introduced by gain changes.
+    auto post = loudnessOf(*this);
+    if (!post) return std::move(post).error();
+    if (post->truePeak > ceilingDb) amplify(std::pow(10.0, (ceilingDb - post->truePeak) / 20.0));
+    return {};
 }
 
-Result<double> measureLevel(const audio::AudioData& data, rs::NormalizeMode mode) {
+Result<std::int64_t> RenderSound::trimSilence(bool start, bool end, double thresholdDb) {
+    const std::int64_t frames = this->frames();
+    if (frames == 0 || (!start && !end)) return 0;
+    const double threshold = std::pow(10.0, thresholdDb / 20.0);
+    constexpr std::int64_t kRun = FrameBlock::kRun;
+    FrameBlock block(channels());
+    const auto loud = [&](std::int64_t i) {
+        for (std::size_t c = 0; c < block.channels(); ++c)
+            if (std::abs(static_cast<double>(block.channel(c)[i])) >= threshold) return true;
+        return false;
+    };
+    std::int64_t first = 0, last = frames;  // [first, last)
+    for (bool found = !start; !found && first + 1 < frames;) {
+        const std::int64_t count = std::min(kRun, frames - 1 - first);
+        SUPPLE_TRY(read(first, static_cast<std::size_t>(count), block.data()));
+        std::int64_t i = 0;
+        while (i < count && !loud(i)) ++i;
+        found = i < count;
+        first += i;
+    }
+    for (bool found = !end; !found && last > first + 1;) {
+        const std::int64_t count = std::min(kRun, last - first - 1);
+        SUPPLE_TRY(read(last - count, static_cast<std::size_t>(count), block.data()));
+        std::int64_t i = count;
+        while (i > 0 && !loud(i - 1)) --i;
+        found = i > 0;
+        last -= count - i;
+    }
+    if (first == 0 && last == frames) return 0;
+    FrameSource& from = now();
+    steps_.push_back(std::make_unique<Derived>(
+        from, from.channels(), last - first,
+        [&from, first](std::int64_t at, std::size_t count, float* const* out) {
+            return from.read(first + at, count, out);
+        }));
+    return first;
+}
+
+Result<double> samplePeak(FrameSource& sound) {
+    float peak = 0;
+    SUPPLE_TRY(forEachRun(sound, [&](float* const* in, std::size_t count) -> Status {
+        for (std::size_t c = 0; c < sound.channels(); ++c)
+            for (std::size_t i = 0; i < count; ++i) peak = std::max(peak, std::fabs(in[c][i]));
+        return {};
+    }));
+    return static_cast<double>(peak);
+}
+
+Result<double> measureLevel(FrameSource& sound, rs::NormalizeMode mode) {
+    constexpr double kSilent = -std::numeric_limits<double>::infinity();
     if (mode == rs::NormalizeMode::Rms) {
+        // Channel by channel, each in the order of its frames.
         double sum = 0;
-        for (const auto& channel : data.channels)
-            for (float sample : channel)
-                sum += static_cast<double>(sample) * static_cast<double>(sample);
-        const double count = static_cast<double>(data.frames() * data.channelCount());
-        return sum > 0 && count > 0 ? 10.0 * std::log10(sum / count)
-                                    : -std::numeric_limits<double>::infinity();
+        for (std::size_t c = 0; c < sound.channels(); ++c)
+            SUPPLE_TRY(forEachRun(sound, [&](float* const* in, std::size_t count) -> Status {
+                for (std::size_t i = 0; i < count; ++i)
+                    sum += static_cast<double>(in[c][i]) * static_cast<double>(in[c][i]);
+                return {};
+            }));
+        const double count =
+            static_cast<double>(sound.frames()) * static_cast<double>(sound.channels());
+        return sum > 0 && count > 0 ? 10.0 * std::log10(sum / count) : kSilent;
     }
-    auto report = loudnessOf(data);
-    if (!report) return std::move(report).error();
+    auto loudness = loudnessOf(sound);
+    if (!loudness) return std::move(loudness).error();
     switch (mode) {
         case rs::NormalizeMode::LufsI:
-            return report->loudness->integrated;
+            return loudness->integrated;
         case rs::NormalizeMode::LufsS:
-            return report->loudness->maxShortTerm;
+            return loudness->maxShortTerm;
         case rs::NormalizeMode::LufsM:
-            return report->loudness->maxMomentary;
+            return loudness->maxMomentary;
         case rs::NormalizeMode::Peak:
-            return report->loudness->samplePeak;
+            return loudness->samplePeak;
         case rs::NormalizeMode::TruePeak:
-            return report->loudness->truePeak;
+            return loudness->truePeak;
         default:
-            return -std::numeric_limits<double>::infinity();
+            return kSilent;
     }
 }
 
@@ -120,121 +354,8 @@ Result<double> normalizationGain(double measured, double target, bool onlyReduce
     return gain;
 }
 
-Status applyGain(audio::AudioData& data, double gain) {
-    if (gain == 1.0) return okStatus();
-    // Check the complete result before mutating any channel. A finite
-    // double gain can still overflow the float buffers used by encoders.
-    for (const auto& channel : data.channels)
-        for (float sample : channel) {
-            const double scaled = static_cast<double>(sample) * gain;
-            if (!std::isfinite(scaled) ||
-                std::abs(scaled) > static_cast<double>(std::numeric_limits<float>::max()))
-                return Error("render.normalize", "normalization would produce non-finite samples",
-                             "/normalize/target",
-                             "reduce the target to keep samples finite; bypass any FX "
-                             "producing non-finite audio");
-        }
-    for (auto& channel : data.channels)
-        for (float& sample : channel)
-            sample = static_cast<float>(static_cast<double>(sample) * gain);
-    return okStatus();
-}
-
-Status limitTruePeak(audio::AudioData& data, double ceilingDb) {
-    const double ceiling = std::pow(10.0, ceilingDb / 20.0);
-    if (!(ceiling > 0 && ceiling <= 1))
-        return Error("render.normalize", "true peak limit must be at or below 0 dBTP",
-                     "/limit_true_peak_db",
-                     "provide a finite limit_true_peak_db at or below 0 whose linear ceiling "
-                     "remains greater than zero");
-    SUPPLE_TRY(finite(data));
-    const std::size_t frames = data.frames();
-    std::vector<double> peaks(frames, 0.0);
-    const int factor = data.sampleRate <= 48000 ? 4 : data.sampleRate <= 96000 ? 2 : 1;
-    for (const auto& channel : data.channels) {
-        dsp::PolyphaseUpsampler upsampler;
-        if (factor > 1) upsampler.prepare(factor);
-        std::array<double, 4> phases{};
-        for (std::size_t i = 0; i < frames + (factor > 1 ? 16 : 0); ++i) {
-            const float sample = i < frames ? channel[i] : 0.0f;
-            if (i < frames) peaks[i] = std::max(peaks[i], std::abs(static_cast<double>(sample)));
-            if (factor > 1) {
-                upsampler.process(sample, std::span<double>(phases.data(), factor));
-                if (i >= 16 && i - 16 < frames)
-                    for (int phase = 0; phase < factor; ++phase)
-                        peaks[i - 16] = std::max(peaks[i - 16],
-                                                 std::abs(phases[static_cast<std::size_t>(phase)]));
-            }
-        }
-    }
-    std::vector<double> gain(frames, 1.0);
-    for (std::size_t i = 0; i < frames; ++i)
-        if (peaks[i] > ceiling) gain[i] = ceiling / peaks[i];
-    const double attackStep = 1.0 / std::max(1.0, data.sampleRate * 0.005);
-    for (std::size_t i = frames; i-- > 1;)
-        gain[i - 1] = std::min(gain[i - 1], gain[i] + attackStep);
-    const double releaseStep = 1.0 / std::max(1.0, data.sampleRate * 0.05);
-    double envelope = 1.0;
-    for (std::size_t i = 0; i < frames; ++i) {
-        envelope = std::min(gain[i], envelope + releaseStep);
-        for (auto& channel : data.channels)
-            channel[i] = static_cast<float>(static_cast<double>(channel[i]) * envelope);
-    }
-    // The final check catches intersample peaks introduced by gain changes.
-    auto post = loudnessOf(data);
-    if (!post) return std::move(post).error();
-    if (post->loudness->truePeak > ceilingDb) {
-        const double finalTrim = std::pow(10.0, (ceilingDb - post->loudness->truePeak) / 20.0);
-        for (auto& channel : data.channels)
-            for (float& sample : channel)
-                sample = static_cast<float>(static_cast<double>(sample) * finalTrim);
-    }
-    return okStatus();
-}
-
-std::size_t trimSilence(audio::AudioData& data, bool start, bool end, double thresholdDb) {
-    const std::size_t frames = data.frames();
-    if (frames == 0 || (!start && !end)) return 0;
-    const double threshold = std::pow(10.0, thresholdDb / 20.0);
-    auto loud = [&](std::size_t i) {
-        for (const auto& channel : data.channels)
-            if (std::abs(static_cast<double>(channel[i])) >= threshold) return true;
-        return false;
-    };
-    std::size_t first = 0, last = frames;  // [first, last)
-    if (start)
-        while (first + 1 < frames && !loud(first)) ++first;
-    if (end)
-        while (last > first + 1 && !loud(last - 1)) --last;
-    if (first == 0 && last == frames) return 0;
-    for (auto& channel : data.channels) {
-        channel.erase(channel.begin() + static_cast<std::ptrdiff_t>(last), channel.end());
-        channel.erase(channel.begin(), channel.begin() + static_cast<std::ptrdiff_t>(first));
-    }
-    return first;
-}
-
-Status normalizeRenderAudio(audio::AudioData& data, std::string_view mode, double target,
-                            std::optional<double> limitTruePeakDb) {
-    const auto parsed = modeNamed(mode);
-    if (!parsed)
-        return Error("render.normalize", "unsupported normalization mode", "/normalize",
-                     "use none, lufs_i, lufs_s, lufs_m, peak, true_peak or rms as normalize.mode");
-    if (*parsed != rs::NormalizeMode::None) {
-        SUPPLE_TRY(finite(data));
-        auto measured = measureLevel(data, *parsed);
-        if (!measured) return std::move(measured).error();
-        auto gain = normalizationGain(*measured, target, false);
-        if (!gain) return std::move(gain).error();
-        SUPPLE_TRY(applyGain(data, *gain));
-    }
-    if (limitTruePeakDb) SUPPLE_TRY(limitTruePeak(data, *limitTruePeakDb));
-    return okStatus();
-}
-
-Result<std::vector<std::uint8_t>> encodeRender(const audio::AudioData& data,
-                                               const RenderEncoding& e,
-                                               const audio::FileMetadata& metadata) {
+Status encodeRender(FrameSource& sound, const RenderEncoding& e,
+                    const audio::FileMetadata& metadata, ByteSink& to) {
     const bool dither = e.dither != rs::Dither::None;
     const bool shaped = e.dither == rs::Dither::Shaped;
     switch (e.format) {
@@ -245,7 +366,7 @@ Result<std::vector<std::uint8_t>> encodeRender(const audio::AudioData& data,
                                             : audio::SampleFormat::Float32;
             wav.dither = dither;
             wav.ditherSeed = e.ditherSeed;
-            return audio::encodeWav(data, wav, {shaped, metadata});
+            return audio::encodeWav(sound, to, wav, {shaped, metadata});
         }
         case rs::Format::Aiff: {
             audio::AiffOptions aiff;
@@ -255,7 +376,7 @@ Result<std::vector<std::uint8_t>> encodeRender(const audio::AudioData& data,
             aiff.ditherSeed = e.ditherSeed;
             aiff.metadata.tags = metadata.tags;
             aiff.metadata.cues = metadata.cues;
-            return audio::encodeAiff(data, aiff);
+            return audio::encodeAiff(sound, to, aiff);
         }
         case rs::Format::Flac: {
             audio::FlacOptions flac;
@@ -265,7 +386,7 @@ Result<std::vector<std::uint8_t>> encodeRender(const audio::AudioData& data,
             audio::EncodeExtras extras;
             extras.shaped = shaped;
             extras.metadata.tags = metadata.tags;
-            return audio::encodeFlac(data, flac, extras);
+            return audio::encodeFlac(sound, to, flac, extras);
         }
         case rs::Format::Mp3: {
             codecs::Mp3Options mp3;
@@ -273,7 +394,7 @@ Result<std::vector<std::uint8_t>> encodeRender(const audio::AudioData& data,
             mp3.bitrateKbps = e.mp3Bitrate;
             mp3.vbrQuality = e.mp3VbrQuality;
             mp3.tags = metadata.tags;
-            return codecs::encodeMp3(data, mp3);
+            return codecs::encodeMp3(sound, to, mp3);
         }
         case rs::Format::Vorbis: {
             codecs::VorbisOptions vorbis;
@@ -281,29 +402,53 @@ Result<std::vector<std::uint8_t>> encodeRender(const audio::AudioData& data,
             // The stream serial comes from the seed, so encodes repeat exactly.
             vorbis.serial = static_cast<std::uint32_t>(e.ditherSeed ^ (e.ditherSeed >> 32));
             vorbis.tags = metadata.tags;
-            return codecs::encodeVorbis(data, vorbis);
+            return codecs::encodeVorbis(sound, to, vorbis);
         }
     }
     return Error("render.format", "unknown output format", "/outputs",
                  "use wav, aiff, flac, mp3 or vorbis");
 }
 
-Result<audio::AudioData> decodeRender(std::span<const std::uint8_t> bytes, rs::Format) {
-    return audio::readAudio(bytes);
+Status writeRenderFile(const std::filesystem::path& path, FrameSource& sound,
+                       const RenderEncoding& encoding, const audio::FileMetadata& metadata) {
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    if (ec)
+        return Error("render.path", "cannot create " + path.parent_path().string(), "/pattern",
+                     "check that the renders folder is writable");
+    auto file = FileWriter::create(path);
+    if (!file) return std::move(file).error();
+    SUPPLE_TRY(encodeRender(sound, encoding, metadata, *file));
+    return file->finish();
 }
 
-Result<RenderMeasurement> measureRender(const audio::AudioData& data) {
-    auto report = loudnessOf(data);
-    if (!report) return std::move(report).error();
-    RenderMeasurement m;
-    m.integrated = report->loudness->integrated;
-    m.lra = report->loudness->lra;
-    m.maxShortTerm = report->loudness->maxShortTerm;
-    m.maxMomentary = report->loudness->maxMomentary;
-    m.truePeak = report->loudness->truePeak;
-    m.samplePeak = report->loudness->samplePeak;
-    m.seconds = data.seconds();
-    return m;
+namespace {
+RenderMeasurement measurement(const analysis::LoudnessReport& loudness, double seconds) {
+    return {.integrated = loudness.integrated,
+            .lra = loudness.lra,
+            .maxShortTerm = loudness.maxShortTerm,
+            .maxMomentary = loudness.maxMomentary,
+            .truePeak = loudness.truePeak,
+            .samplePeak = loudness.samplePeak,
+            .seconds = seconds};
+}
+}  // namespace
+
+Result<RenderMeasurement> measureRender(FrameSource& sound) {
+    auto loudness = loudnessOf(sound);
+    if (!loudness) return std::move(loudness).error();
+    return measurement(*loudness, sound.seconds());
+}
+
+Result<RenderMeasurement> measureFile(const std::filesystem::path& path,
+                                      const std::function<bool()>& cancelled) {
+    analysis::LoudnessSink meter;
+    auto decoded = audio::decodeTo(meter, path, cancelled);
+    if (!decoded) return std::move(decoded).error();
+    if (decoded->truncated)
+        return Error("audio.read", path.string() + " ends before the audio it declares", {},
+                     "check the disk, then render again");
+    return measurement(meter.report(), static_cast<double>(decoded->frames) / decoded->sampleRate);
 }
 
 json::Value renderChecks(const RenderMeasurement& m, const RenderCheckSpec& spec) {

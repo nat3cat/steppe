@@ -929,7 +929,7 @@ TEST_CASE(
     h.run("transport.playrate.set", R"({"rate":0.25})");
     const auto files = h.files();
     const auto command =
-        requireError(h.execute("render.mix", R"({"name":"too-long","end_beat":3600})"));
+        requireError(h.execute("render.mix", R"({"name":"too-long","end_beat":200000})"));
     CHECK(command.code == "render.budget");
     CHECK_FALSE(command.path.empty());
     CHECK_FALSE(command.hint.empty());

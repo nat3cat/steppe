@@ -22,7 +22,6 @@
 
 #include "commands/param_ref.h"
 #include "engine_fixture.h"
-#include "render/render_chain.h"
 #include "render/render_names.h"
 
 using namespace supple;
@@ -2257,7 +2256,7 @@ TEST_CASE_FIXTURE(Commands,
              {"autoitem.duplicate", R"({"item":"ai_1","position":1e300})"},
              {"render.mix", R"({"end_beat":1e300})"},
              {"render.dry-run", R"({"end_beat":1e300})"},
-             {"render.mix", R"({"end_beat":20000,"sample_rate":384000})"},
+             {"render.mix", R"({"end_beat":2000000,"sample_rate":384000})"},
              {"project.set", R"({"render":{"sample_rate":1e300}})"},
              {"project.set", R"({"render":{"tail_ms":1e300}})"}}) {
         const auto before = model::serializeProject(app->head());
@@ -2428,35 +2427,7 @@ TEST_CASE_FIXTURE(Commands, "MIDI selections apply each original note once") {
     CHECK(notes.find("notes")->size() == 1);
 }
 
-TEST_CASE_FIXTURE(Commands,
-                  "normalization rejects nonfinite derived gain and samples before mutation") {
-    for (double target : {1e308, 800.0}) {
-        audio::AudioData data;
-        data.sampleRate = 48000;
-        data.channels.assign(2, std::vector<float>(4800, 0.25f));
-        const auto before = data.channels;
-        auto status = normalizeRenderAudio(data, "peak", target);
-        CHECK_FALSE(status);
-        if (!status) {
-            CHECK(status.error().code == "render.normalize");
-            CHECK_FALSE(status.error().hint.empty());
-        }
-        CHECK(bool(data.channels == before));
-    }
-    for (float sample :
-         {std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
-        audio::AudioData data;
-        data.sampleRate = 48000;
-        data.channels.assign(2, std::vector<float>(4800, 0.25f));
-        data.channels[1][100] = sample;
-        auto status = normalizeRenderAudio(data, "peak", -1);
-        REQUIRE_FALSE(status);
-        CHECK(status.error().code == "render.normalize");
-        CHECK(status.error().path == "/normalize");
-        CHECK_FALSE(status.error().hint.empty());
-        CHECK(data.channels[0][0] == 0.25f);
-        CHECK(data.channels[1][0] == 0.25f);
-    }
+TEST_CASE_FIXTURE(Commands, "normalization refuses a target outside the settings' range") {
     run(bus, "track.add", "{}");
     run(bus, "fx.add", R"({"track":"tr_1","plugin":"Test Sine"})");
     run(bus, "item.add", R"({"track":"tr_1","notation":"1: C4:w"})");

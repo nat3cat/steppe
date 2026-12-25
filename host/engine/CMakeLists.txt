@@ -69,6 +69,7 @@ supple_add_library(engine
     src/devices/portaudio_native.cpp
     src/disk/audio_files.cpp
     src/disk/disk_reader.cpp
+    src/disk/disk_room.cpp
     src/disk/page_sources.cpp
     src/disk/source_audio.cpp
     src/items/audio_args.cpp
@@ -493,6 +494,7 @@ set(_engine_test_sources
   tests/render/test_render.cpp
   tests/render/test_render_audition.cpp
   tests/render/test_render_commands.cpp
+  tests/render/test_render_chain.cpp
   tests/render/test_render_performance.cpp
   tests/render/test_render_registry.cpp
   tests/realtime/test_workers.cpp)

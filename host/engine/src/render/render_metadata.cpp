@@ -47,7 +47,7 @@ std::vector<audio::CuePoint> cuesIn(const RenderTask& task, int sampleRate, doub
 }
 
 Result<audio::Bext> broadcastHeader(const RenderTask& task, const rs::Metadata& settings,
-                                    const RenderEncoding& encoding, const audio::AudioData& data,
+                                    const RenderEncoding& encoding, FrameSource& sound,
                                     double startSeconds) {
     audio::Bext bext;
     bext.description = task.tags.title;
@@ -56,7 +56,7 @@ Result<audio::Bext> broadcastHeader(const RenderTask& task, const rs::Metadata& 
     if (settings.date && settings.date->size() == 10) bext.date = *settings.date;
     bext.timeReference =
         static_cast<std::uint64_t>(std::llround(std::max(0.0, startSeconds) * encoding.sampleRate));
-    auto measured = measureRender(data);
+    auto measured = measureRender(sound);
     if (!measured) return std::move(measured).error();
     bext.loudness = measured->integrated;
     bext.loudnessRange = measured->lra;
@@ -65,7 +65,7 @@ Result<audio::Bext> broadcastHeader(const RenderTask& task, const rs::Metadata& 
     bext.maxShortTerm = measured->maxShortTerm;
     bext.codingHistory = "A=PCM,F=" + std::to_string(encoding.sampleRate) +
                          ",W=" + std::to_string(encoding.bitDepth) +
-                         ",M=" + (data.channelCount() == 1 ? "mono" : "stereo") +
+                         ",M=" + (sound.channels() == 1 ? "mono" : "stereo") +
                          ",T=" + std::string(product::kName) + "\r\n";
     return bext;
 }
@@ -74,8 +74,8 @@ Result<audio::Bext> broadcastHeader(const RenderTask& task, const rs::Metadata& 
 double round4(double value) { return std::round(value * 1e4) / 1e4; }
 
 Result<audio::FileMetadata> renderFileMetadata(const RenderPlan& p, const RenderTask& task,
-                                               const RenderEncoding& encoding,
-                                               const audio::AudioData& data, double startSeconds) {
+                                               const RenderEncoding& encoding, FrameSource& sound,
+                                               double startSeconds) {
     audio::FileMetadata m;
     m.tags = task.tags;
     m.tags.software = std::string(product::kName);
@@ -85,9 +85,9 @@ Result<audio::FileMetadata> renderFileMetadata(const RenderPlan& p, const Render
     const auto& settings = *p.settings.metadata;
     const bool wav = encoding.format == rs::Format::Wav;
     if (settings.markers.value_or(false) && (wav || encoding.format == rs::Format::Aiff))
-        m.cues = cuesIn(task, encoding.sampleRate, data.seconds(), startSeconds);
+        m.cues = cuesIn(task, encoding.sampleRate, sound.seconds(), startSeconds);
     if (settings.bwf.value_or(false) && wav) {
-        auto bext = broadcastHeader(task, settings, encoding, data, startSeconds);
+        auto bext = broadcastHeader(task, settings, encoding, sound, startSeconds);
         if (!bext) return std::move(bext).error();
         m.bext = std::move(*bext);
     }

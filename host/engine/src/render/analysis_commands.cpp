@@ -4,15 +4,17 @@
 #include "commands/command_helpers.h"
 
 #include <algorithm>
+#include <memory>
 
+#include "supple/audio/audio_store.h"
 #include "supple/commands/analysis.h"
 #include "supple/engine/app.h"
+#include "supple/engine/media_cache.h"
 #include "supple/model/schemas.h"
 
 namespace supple::engine {
 namespace {
 using analysis_commands::DetailArg;
-using analysis_commands::Loaded;
 using cmd::Command;
 using cmd::Context;
 using cmd::Kind;
@@ -37,8 +39,10 @@ struct MaskingArgs {
 
 double lastBeat(const model::Session& s) { return model::lastItemBeat(s); }
 
-Result<Loaded> trackAudio(Context& ctx, std::string_view track, std::optional<double> start,
-                          std::optional<double> end, model::Tap tap) {
+using Sound = std::unique_ptr<FrameSource>;
+
+Result<Sound> trackAudio(Context& ctx, std::string_view track, std::optional<double> start,
+                         std::optional<double> end, model::Tap tap) {
     EngineApp& a = app(ctx);
     const auto s = a.view();
     auto id = existing<model::Track>(s, std::string(track), "/track");
@@ -54,16 +58,16 @@ Result<Loaded> trackAudio(Context& ctx, std::string_view track, std::optional<do
     settings.endSeconds = s.timeMap->secondsAt(last);
     settings.track = *id;
     settings.tap = tap;
+    auto sound = std::make_unique<audio::AudioStore>(MediaCache::scratch());
+    settings.sink = sound.get();
     auto render = a.renderMix(settings);
     if (!render) return std::move(render).error();
     for (const auto& warning : render->warnings)
         ctx.warn("render.warning", std::string(track) + ": " + warning);
-    Loaded loaded;
-    loaded.data = std::move(render->audio);
-    return loaded;
+    return Sound(std::move(sound));
 }
 
-Result<Loaded> source(Context& ctx, const std::string& name, std::string_view path) {
+Result<Sound> source(Context& ctx, const std::string& name, std::string_view path) {
     if (name.starts_with("tr_")) {
         auto result = trackAudio(ctx, name, {}, {}, model::Tap::PostFader);
         if (!result) {
@@ -79,37 +83,27 @@ Result<Loaded> source(Context& ctx, const std::string& name, std::string_view pa
         error.path = path;
         return error;
     }
-    auto audio = audio::readAudio(*file);
+    auto audio = audio::openAudio(*file, MediaCache::scratch());
     if (!audio) {
         auto error = std::move(audio).error();
         error.path = path;
         if (error.hint.empty()) error.hint = "pass a render id or an audio file path";
         return error;
     }
-    Loaded loaded;
-    loaded.data = std::move(*audio);
-    return loaded;
+    return audio;
 }
-
-Result<analysis::Report> measure(Loaded& audio) { return analysis_commands::analyze(audio); }
 }  // namespace
 
-Result<json::Value> analyzeAudio(const audio::AudioData& data, analysis::Detail detail) {
-    std::vector<const float*> channels;
-    auto signal = analysis_commands::signalOf(data, channels);
-    if (!signal) return std::move(signal).error();
-    auto result = analysis::analyze(*signal);
-    if (!result) return std::move(result).error();
-    return analysis_commands::reportJson(*result, detail);
+Result<json::Value> analyzeAudio(FrameSource& sound, analysis::Detail detail) {
+    auto report = analysis::analyze(sound);
+    if (!report) return std::move(report).error();
+    return analysis_commands::reportJson(*report, detail);
 }
 
-Result<json::Value> compareAudio(audio::AudioData reference, audio::AudioData test) {
-    Loaded a, b;
-    a.data = std::move(reference);
-    b.data = std::move(test);
-    auto before = analysis_commands::analyze(a);
+Result<json::Value> compareAudio(FrameSource& reference, FrameSource& test) {
+    auto before = analysis::analyze(reference);
     if (!before) return std::move(before).error();
-    auto after = analysis_commands::analyze(b);
+    auto after = analysis::analyze(test);
     if (!after) return std::move(after).error();
     const auto result = analysis_commands::compare(*before, *after);
     return json::Value::object({{"notable", result.notable},
@@ -132,9 +126,7 @@ void addAnalyzeRender(cmd::Registry& registry) {
     c.run = [](const RenderArgs& args, Context& ctx) -> Result<json::Value> {
         auto loaded = source(ctx, args.render, "/render");
         if (!loaded) return std::move(loaded).error();
-        auto report = measure(*loaded);
-        if (!report) return std::move(report).error();
-        return analysis_commands::reportJson(*report, analysis_commands::toDetail(args.detail));
+        return analyzeAudio(**loaded, analysis_commands::toDetail(args.detail));
     };
     registry.add(std::move(c));
 }
@@ -156,9 +148,7 @@ void addAnalyzeTrack(cmd::Registry& registry) {
     c.run = [](const TrackArgs& args, Context& ctx) -> Result<json::Value> {
         auto loaded = trackAudio(ctx, args.track, args.startBeat, args.endBeat, args.tap);
         if (!loaded) return std::move(loaded).error();
-        auto report = measure(*loaded);
-        if (!report) return std::move(report).error();
-        return analysis_commands::reportJson(*report, analysis_commands::toDetail(args.detail));
+        return analyzeAudio(**loaded, analysis_commands::toDetail(args.detail));
     };
     registry.add(std::move(c));
 }
@@ -180,9 +170,9 @@ void addAnalyzeCompare(cmd::Registry& registry) {
         if (!ref) return std::move(ref).error();
         auto test = source(ctx, args.test, "/test");
         if (!test) return std::move(test).error();
-        auto a = measure(*ref);
+        auto a = analysis::analyze(**ref);
         if (!a) return std::move(a).error();
-        auto b = measure(*test);
+        auto b = analysis::analyze(**test);
         if (!b) return std::move(b).error();
         return analysis_commands::compare(*a, *b);
     };
@@ -204,11 +194,8 @@ Result<json::Value> analyzeMasking(const MaskingArgs& args, Context& ctx) {
         if (error.path == "/track") error.path = "/maskee_track";
         return error;
     }
-    auto maskerSignal = masker->signal();
-    if (!maskerSignal) return std::move(maskerSignal).error();
-    auto maskeeSignal = maskee->signal();
-    if (!maskeeSignal) return std::move(maskeeSignal).error();
-    auto report = analysis::masking(*maskerSignal, *maskeeSignal);
+    auto report =
+        analysis::masking(analysis::SourceSignal{**masker}, analysis::SourceSignal{**maskee});
     if (!report) return std::move(report).error();
     return analysis::toJson(*report);
 }

@@ -12,8 +12,8 @@ double round4(double value);
 // The tags, cover, cues and broadcast header one output carries. `startSeconds` is the file's first
 // sample on the timeline.
 Result<audio::FileMetadata> renderFileMetadata(const RenderPlan& plan, const RenderTask& task,
-                                               const RenderEncoding& encoding,
-                                               const audio::AudioData& data, double startSeconds);
+                                               const RenderEncoding& encoding, FrameSource& sound,
+                                               double startSeconds);
 
 // `bars: [{bar, time_s, meter?}]` (meter on the first and wherever it changes)
 // and `markers: [{id, name, bar, beat, time_s}]`, in seconds from the file's

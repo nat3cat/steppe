@@ -116,6 +116,11 @@ constexpr Row kRender[] = {
     {"render.budget", "",
      "The range is too long to render at once. Render a shorter range, or at a lower sample "
      "rate."},
+    {"render.space", "",
+     "There is not enough disk space for this render. Free some space, or render a shorter "
+     "range."},
+    {"analysis.samples", "",
+     "A plug-in makes sound that is not finite. Bypass or replace it, and render again."},
     {"render.source", "", "Choose a branch or a version, not both."},
     {"render.masters", "", "A chosen master is not a master."},
     {"render.stale_target", "",

@@ -18,6 +18,7 @@
 #include "engine_fixture.h"
 #include "render/render_chain.h"
 #include "supple/audio/audio_file.h"
+#include "supple/audio/audio_store.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
 #include "supple/engine/app.h"
@@ -362,7 +363,8 @@ TEST_CASE("AIFF and Ogg Vorbis files are imported and heard like a WAV") {
                             requireValue(audio::encodeAiff(tone, {.dither = false}))));
     RenderEncoding ogg;
     ogg.format = rs::Format::Vorbis;
-    REQUIRE(writeFileAtomic(root / "tone.ogg", requireValue(encodeRender(tone, ogg, {}))));
+    audio::HeldAudio held(tone);
+    REQUIRE(writeRenderFile(root / "tone.ogg", held, ogg, {}));
     for (const auto& [name, format, close] :
          {std::tuple{"tone.aiff", "aiff", 1e-6}, std::tuple{"tone.ogg", "vorbis", 0.02}}) {
         CAPTURE(name);

@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Supple Audio
 #include "render/render_run.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 
 #include "render/analysis_commands.h"
@@ -20,41 +22,6 @@ std::optional<json::Value> RenderWritten::result() const {
     return out;
 }
 
-Result<RenderedAudio> renderTask(const RenderRun& run, const RenderPlan& p, const RenderTask& task,
-                                 std::size_t index, std::size_t count) {
-    OfflineSettings settings = task.settings;
-    run.job.follow(settings, "Rendering");
-    settings.progressBase = static_cast<double>(index) / static_cast<double>(count);
-    settings.progressScale = 0.8 / static_cast<double>(count);
-    auto offline = run.host ? run.host->render(task.session, settings)
-                            : run.app.renderSession(task.session, settings);
-    if (!offline) return std::move(offline).error();
-    RenderedAudio r{std::move(offline->audio), offline->outputLatency, std::move(offline->warnings),
-                    std::move(offline->meters)};
-    if (*p.settings.seamlessLoop) {
-        const auto tail = time::samplesAt(task.settings.tailSeconds, r.audio.sampleRate);
-        const auto frames = static_cast<std::int64_t>(r.audio.frames());
-        if (frames > tail) foldSeamlessLoop(r.audio, static_cast<std::size_t>(frames - tail));
-    }
-    const double rate = static_cast<double>(*p.settings.sampleRate);
-    if (rate != r.audio.sampleRate) {
-        auto converted = audio::resample(r.audio, rate);
-        if (!converted) return std::move(converted).error();
-        r.audio = std::move(*converted);
-    }
-    if (task.channels == 1) foldMono(r.audio);
-    return r;
-}
-
-Status writeRenderFile(const fs::path& path, std::span<const std::uint8_t> bytes) {
-    std::error_code ec;
-    fs::create_directories(path.parent_path(), ec);
-    if (ec)
-        return Error("render.path", "cannot create " + path.parent_path().string(), "/pattern",
-                     "check that the renders folder is writable");
-    return writeFileAtomic(path, bytes);
-}
-
 namespace {
 
 Error cancelledError() {
@@ -63,18 +30,68 @@ Error cancelledError() {
                  "cannot resume");
 }
 
-double samplePeakDb(const audio::AudioData& data) {
-    float peak = 0;
-    for (const auto& channel : data.channels)
-        for (float sample : channel) peak = std::max(peak, std::fabs(sample));
-    return peak > 0 ? 20.0 * std::log10(static_cast<double>(peak)) : -1000.0;
+// About how often the steps after the offline pass read a task's sound.
+double passesOver(const RenderPlan& p, const RenderTask& task) {
+    const rs::Settings& e = p.settings;
+    double passes = 1 + 2.0 * static_cast<double>(task.outputs.size());
+    if (e.normalize->mode != rs::NormalizeMode::None) passes += 2;
+    if (e.limitTruePeakDb) passes += 3;
+    if (p.operation != rs::Source::Mix || p.analyze) passes += 7;
+    return passes;
 }
 
-Result<double> gainFor(const audio::AudioData& data, const rs::Normalize& normalize) {
-    auto measured = measureLevel(data, normalize.mode);
-    if (!measured) return std::move(measured).error();
-    return normalizationGain(*measured, *normalize.target, *normalize.onlyReduce);
+// Stops a sound's readers with the job, and tells it how far they are: from
+// `base` over `scale` as `passes` readings of the whole pass by.
+RenderSound::Watch watchOf(const JobRun& job, double base, double scale, double frames) {
+    return [job, base, scale, frames, read = 0.0,
+            told = std::chrono::steady_clock::now()](std::size_t count) mutable -> Status {
+        if (job.cancelled()) return cancelledError();
+        read += static_cast<double>(count);
+        const auto now = std::chrono::steady_clock::now();
+        if (now - told < std::chrono::milliseconds(500)) return {};
+        told = now;
+        job.progress(base + scale * std::min(1.0, read / frames), "Finishing");
+        return {};
+    };
 }
+
+double samplePeakDb(double peak) { return peak > 0 ? 20.0 * std::log10(peak) : -1000.0; }
+
+}  // namespace
+
+Result<RenderedAudio> renderTask(const RenderRun& run, const RenderPlan& p, const RenderTask& task,
+                                 std::size_t index, std::size_t count) {
+    OfflineSettings settings = task.settings;
+    run.job.follow(settings, "Rendering");
+    const double share = 1.0 / static_cast<double>(count);
+    settings.progressBase = static_cast<double>(index) * share;
+    settings.progressScale = 0.8 * share;
+    const double rate = static_cast<double>(*p.settings.sampleRate);
+    RenderedAudio r{
+        RenderSound(watchOf(run.job, settings.progressBase + settings.progressScale, 0.2 * share,
+                            passesOver(p, task) *
+                                ((settings.endSeconds - settings.startSeconds) / task.playrate() +
+                                 settings.tailSeconds) *
+                                rate)),
+        0,
+        {},
+        {}};
+    settings.sink = &r.sound.sink();
+    auto offline = run.host ? run.host->render(task.session, settings)
+                            : run.app.renderSession(task.session, settings);
+    if (!offline) return std::move(offline).error();
+    r.outputLatency = offline->outputLatency;
+    r.warnings = std::move(offline->warnings);
+    r.meters = std::move(offline->meters);
+    if (*p.settings.seamlessLoop)
+        r.sound.foldLoop(r.sound.frames() -
+                         time::samplesAt(task.settings.tailSeconds, r.sound.sampleRate()));
+    SUPPLE_TRY(r.sound.resample(rate));
+    if (task.channels == 1) r.sound.foldMono();
+    return r;
+}
+
+namespace {
 
 // One plan's tasks.
 class PlanRunner {
@@ -95,7 +112,10 @@ class PlanRunner {
         if (p.masterGain) {
             auto master = renderTask(run, p, *p.masterGain, 0, count);
             if (!master) return std::move(master).error();
-            auto gain = gainFor(master->audio, *e.normalize);
+            auto measured = measureLevel(master->sound, e.normalize->mode);
+            if (!measured) return std::move(measured).error();
+            auto gain =
+                normalizationGain(*measured, *e.normalize->target, *e.normalize->onlyReduce);
             if (!gain) return std::move(gain).error();
             sharedGain = *gain;
         }
@@ -115,76 +135,63 @@ class PlanRunner {
 
   private:
     Status finish(const RenderTask& task, RenderedAudio& rendered) {
-        audio::AudioData& data = rendered.audio;
-        if (p.operation == rs::Source::Stems && *e.stems->skipSilent &&
-            samplePeakDb(data) < -90.0) {
-            json::Value skip = json::Value::object();
-            if (task.track) skip["track"] = task.track->str();
-            skip["path"] = task.outputs.front().path.string();
-            skip["reason"] = "silent";
-            skipped.push_back(std::move(skip));
-            return {};
+        RenderSound& sound = rendered.sound;
+        if (p.operation == rs::Source::Stems && *e.stems->skipSilent) {
+            const auto peak = samplePeak(sound);
+            if (!peak) return peak.error();
+            if (samplePeakDb(*peak) < -90.0) {
+                json::Value skip = json::Value::object();
+                if (task.track) skip["track"] = task.track->str();
+                skip["path"] = task.outputs.front().path.string();
+                skip["reason"] = "silent";
+                skipped.push_back(std::move(skip));
+                return {};
+            }
         }
-        SUPPLE_TRY(normalize(data));
-        if (e.limitTruePeakDb) SUPPLE_TRY(limitTruePeak(data, *e.limitTruePeakDb));
-        const std::size_t trimmed =
-            trimSilence(data, *e.trim->start, *e.trim->end, *e.trim->thresholdDb);
+        if (e.normalize->mode != rs::NormalizeMode::None)
+            SUPPLE_TRY(sound.normalize(e.normalize->mode, *e.normalize->target,
+                                       *e.normalize->onlyReduce, sharedGain));
+        if (e.limitTruePeakDb) SUPPLE_TRY(sound.limitTruePeak(*e.limitTruePeakDb));
+        const auto trimmed = sound.trimSilence(*e.trim->start, *e.trim->end, *e.trim->thresholdDb);
+        if (!trimmed) return trimmed.error();
         if (run.job.cancelled()) return cancelledError();
-        const double startSeconds = task.settings.startSeconds + static_cast<double>(trimmed) /
-                                                                     data.sampleRate *
+        const double startSeconds = task.settings.startSeconds + static_cast<double>(*trimmed) /
+                                                                     sound.sampleRate() *
                                                                      task.playrate();
         json::Value outputs = json::Value::array();
         for (const RenderFile& file : task.outputs) {
-            auto written = write(task, file, data, startSeconds);
+            auto written = write(task, file, sound, startSeconds);
             if (!written) return std::move(written).error();
             outputs.push_back(std::move(*written));
         }
-        json::Value entry = describe(task, rendered, startSeconds, std::move(outputs));
+        auto entry = describe(task, rendered, startSeconds, std::move(outputs));
+        if (!entry) return std::move(entry).error();
         if (p.operation == rs::Source::Mix) run.meters = std::move(rendered.meters);
-        run.written.files.push_back(entry);
+        run.written.files.push_back(*entry);
         run.written.unfinished = json::Value::array();
-        files.push_back(std::move(entry));
+        files.push_back(std::move(*entry));
         return {};
     }
 
-    Status normalize(audio::AudioData& data) const {
-        if (e.normalize->mode == rs::NormalizeMode::None) return {};
-        for (const auto& channel : data.channels)
-            for (float sample : channel)
-                if (!std::isfinite(sample))
-                    return Error("render.normalize", "source audio contains non-finite samples",
-                                 "/normalize",
-                                 "bypass or replace the FX producing non-finite audio before "
-                                 "normalizing");
-        auto gain = sharedGain ? Result<double>(*sharedGain) : gainFor(data, *e.normalize);
-        if (!gain) return std::move(gain).error();
-        return applyGain(data, *gain);
-    }
-
-    // Encodes and writes one output, then measures the bytes it wrote where a
+    // Encodes and writes one output, then measures the file it wrote where a
     // target, a ceiling or a report asks for it.
-    Result<json::Value> write(const RenderTask& task, const RenderFile& file,
-                              const audio::AudioData& data, double startSeconds) {
-        const audio::AudioData* source = &data;
-        audio::AudioData converted;
-        if (static_cast<double>(file.encoding.sampleRate) != data.sampleRate) {
-            auto resampled = audio::resample(data, file.encoding.sampleRate);
-            if (!resampled) return std::move(resampled).error();
-            converted = std::move(*resampled);
-            source = &converted;
+    Result<json::Value> write(const RenderTask& task, const RenderFile& file, RenderSound& sound,
+                              double startSeconds) {
+        const double rate = file.encoding.sampleRate;
+        if (rate != sound.sampleRate()) {
+            auto converted = sound.resampled(rate);
+            if (!converted) return std::move(converted).error();
+            return write(task, file, *converted, startSeconds);
         }
-        auto metadata = renderFileMetadata(p, task, file.encoding, *source, startSeconds);
+        auto metadata = renderFileMetadata(p, task, file.encoding, sound, startSeconds);
         if (!metadata) return std::move(metadata).error();
-        auto bytes = encodeRender(*source, file.encoding, *metadata);
-        if (!bytes) return std::move(bytes).error();
-        SUPPLE_TRY(writeRenderFile(file.path, *bytes));
+        SUPPLE_TRY(writeRenderFile(file.path, sound, file.encoding, *metadata));
         run.written.unfinished.push_back(file.path.string());
         json::Value out = outputJson(file);
         const bool checked = checks.loudnessMode || checks.ceiling;
         if (!checked && !*e.report) return out;
-        auto decoded = decodeRender(*bytes, file.encoding.format);
-        if (!decoded) return std::move(decoded).error();
-        auto measured = measureRender(*decoded);
+        auto measured = measureFile(file.path, [&] { return run.job.cancelled(); });
+        if (run.job.cancelled()) return cancelledError();
         if (!measured) return std::move(measured).error();
         const json::Value result = renderChecks(*measured, checks);
         if (checked) out["checks"] = result;
@@ -199,9 +206,9 @@ class PlanRunner {
         return out;
     }
 
-    json::Value describe(const RenderTask& task, const RenderedAudio& rendered, double startSeconds,
-                         json::Value outputs) const {
-        const audio::AudioData& data = rendered.audio;
+    Result<json::Value> describe(const RenderTask& task, RenderedAudio& rendered,
+                                 double startSeconds, json::Value outputs) const {
+        RenderSound& sound = rendered.sound;
         json::Value entry = json::Value::object();
         entry["path"] = task.outputs.front().path.string();
         if (task.outputs.size() > 1) entry["secondary_path"] = task.outputs[1].path.string();
@@ -210,11 +217,15 @@ class PlanRunner {
         entry["version"] = static_cast<std::int64_t>(p.version);
         entry["render"] = run.app.renders().remember(task.outputs.front().path);
         entry["start_beat"] = task.session.timeMap->beatAt(startSeconds);
-        entry["seconds"] = data.seconds();
-        addTimeMap(entry, task.session, startSeconds, data.seconds(), 0,
+        entry["seconds"] = sound.seconds();
+        addTimeMap(entry, task.session, startSeconds, sound.seconds(), 0,
                    task.settings.applyMasterPlayrate);
         entry["output_latency"] = static_cast<std::int64_t>(rendered.outputLatency);
-        if (p.operation == rs::Source::Mix) entry["peak_dbfs"] = samplePeakDb(data);
+        if (p.operation == rs::Source::Mix) {
+            const auto peak = samplePeak(sound);
+            if (!peak) return peak.error();
+            entry["peak_dbfs"] = samplePeakDb(*peak);
+        }
         if (!rendered.warnings.empty()) {
             json::Value warnings = json::Value::array();
             for (const auto& warning : rendered.warnings) warnings.push_back(warning);
@@ -222,8 +233,9 @@ class PlanRunner {
         }
         if (p.operation != rs::Source::Mix || p.analyze) {
             auto report =
-                analyzeAudio(data, p.analyze == RenderAnalyze::Full ? analysis::Detail::Full
-                                                                    : analysis::Detail::Summary);
+                analyzeAudio(sound, p.analyze == RenderAnalyze::Full ? analysis::Detail::Full
+                                                                     : analysis::Detail::Summary);
+            if (run.job.cancelled()) return cancelledError();
             if (report) entry["analysis"] = std::move(*report);
         }
         return entry;

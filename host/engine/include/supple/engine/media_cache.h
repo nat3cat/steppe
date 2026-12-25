@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "supple/audio/audio_file.h"
+#include "supple/audio/audio_store.h"
 #include "supple/base/result.h"
 #include "supple/model/session.h"
 
@@ -118,6 +119,10 @@ class MediaCache {
                                                             double rate,
                                                             const MediaVariant& variant = {},
                                                             std::string_view contentHash = {});
+    // Room for audio that is made before it is read, such as a render on its way
+    // to its files: held, or on the disk once it is longer than what is held here.
+    static audio::AudioStore scratch();
+    static std::filesystem::path scratchFolder();
     std::size_t size() const { return entries_.size(); }
     // Bound worker-owned reusable variants; outstanding plan leases and
     // supplied audio remain valid.
