@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <cstring>
 #include <memory>
+#include <utility>
 
 namespace supple {
 
@@ -181,6 +182,35 @@ std::FILE* openRegular(const fs::path& path, FileOpen how, std::error_code& erro
     }
 #endif
     return stream;
+}
+
+std::FILE* openScratch(const fs::path& folder, std::error_code& error) {
+    const fs::path path = folder / (".scratch-" + uniqueFileTag());
+#ifdef _WIN32
+    error.clear();
+    const HANDLE handle =
+        ::CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                      FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        error = std::error_code(static_cast<int>(::GetLastError()), std::system_category());
+        return nullptr;
+    }
+    const int fd = ::_open_osfhandle(reinterpret_cast<intptr_t>(handle), _O_BINARY | _O_RDWR);
+    std::FILE* stream = fd < 0 ? nullptr : ::_fdopen(fd, "r+b");
+    if (!stream) {
+        error = std::error_code(errno, std::generic_category());
+        if (fd < 0)
+            ::CloseHandle(handle);
+        else
+            ::_close(fd);
+    }
+    return stream;
+#else
+    std::FILE* stream = openRegular(path, FileOpen::Create, error);
+    // The open file lives on without its name.
+    if (stream) ::unlink(path.c_str());
+    return stream;
+#endif
 }
 
 std::string uniqueFileTag() {
@@ -602,42 +632,85 @@ Status publishFile(const fs::path& temp, const fs::path& target) {
     return syncPublished(target);
 }
 
-namespace {
-Status writeFile(const fs::path& path, std::span<const std::uint8_t> bytes, bool replace) {
+Status ByteBuffer::write(std::span<const std::uint8_t> run) {
+    bytes.insert(bytes.end(), run.begin(), run.end());
+    return {};
+}
+Status ByteBuffer::patch(std::uint64_t at, std::span<const std::uint8_t> run) {
+    std::copy(run.begin(), run.end(), bytes.begin() + static_cast<std::ptrdiff_t>(at));
+    return {};
+}
+
+Result<FileWriter> FileWriter::create(const fs::path& path) {
     std::error_code ec;
     fs::create_directories(path.has_parent_path() ? path.parent_path() : fs::path("."), ec);
-    fs::path temp = path;
-    temp += "." + uniqueFileTag() + ".tmp";
-    std::FILE* file = openRegular(temp, FileOpen::Create, ec);
-    if (!file)
-        return Error("file.write", "cannot create " + pathToUtf8(temp) + ": " + ec.message(), {},
+    FileWriter writer;
+    writer.path_ = path;
+    writer.temp_ = path;
+    writer.temp_ += "." + uniqueFileTag() + ".tmp";
+    writer.file_ = openRegular(writer.temp_, FileOpen::Create, ec);
+    if (!writer.file_)
+        return Error("file.write",
+                     "cannot create " + pathToUtf8(writer.temp_) + ": " + ec.message(), {},
                      "check that the directory exists and is writable");
+    return writer;
+}
+FileWriter::FileWriter(FileWriter&& other) noexcept
+    : path_(std::move(other.path_)),
+      temp_(std::move(other.temp_)),
+      file_(std::exchange(other.file_, nullptr)) {}
+FileWriter::~FileWriter() {
+    if (!file_) return;
+    std::fclose(file_);
+    std::error_code ec;
+    fs::remove(temp_, ec);
+}
+
+Status FileWriter::write(std::span<const std::uint8_t> bytes) {
+    errno = 0;
+    if (bytes.empty() || std::fwrite(bytes.data(), 1, bytes.size(), file_) == bytes.size())
+        return {};
+    return writeError("cannot write " + pathToUtf8(temp_), std::strerror(errno ? errno : EIO));
+}
+Status FileWriter::patch(std::uint64_t at, std::span<const std::uint8_t> bytes) {
+    errno = 0;
+    if (!seekStream(file_, static_cast<std::int64_t>(at), SEEK_SET))
+        return writeError("cannot write " + pathToUtf8(temp_), std::strerror(errno ? errno : EIO));
+    SUPPLE_TRY(write(bytes));
+    if (seekStream(file_, 0, SEEK_END)) return {};
+    return writeError("cannot write " + pathToUtf8(temp_), std::strerror(errno ? errno : EIO));
+}
+Status FileWriter::finish() { return finish(true); }
+Status FileWriter::finish(bool replace) {
     std::string failed;
     errno = 0;
-    if (!bytes.empty() && std::fwrite(bytes.data(), 1, bytes.size(), file) != bytes.size())
-        failed = "cannot write ";
-    else if (!syncAllowed(path) || !syncFileStream(file))
-        failed = "cannot sync ";
+    if (!syncAllowed(path_) || !syncFileStream(file_)) failed = "cannot sync ";
     const int reason = errno ? errno : EIO;
-    if (std::fclose(file) != 0 && failed.empty()) failed = "cannot close ";
+    if (std::fclose(std::exchange(file_, nullptr)) != 0 && failed.empty()) failed = "cannot close ";
     Status done = okStatus();
     if (!failed.empty())
-        done = writeError(failed + pathToUtf8(temp), std::strerror(reason));
+        done = writeError(failed + pathToUtf8(temp_), std::strerror(reason));
     else if (replace)
-        done = publishFile(temp, path);
-    else if (done = moveFileNew(temp, path); done)
-        done = syncPublished(path);
-    if (!done) fs::remove(temp, ec);
+        done = publishFile(temp_, path_);
+    else if (done = moveFileNew(temp_, path_); done)
+        done = syncPublished(path_);
+    std::error_code ec;
+    if (!done) fs::remove(temp_, ec);
     return done;
 }
-}  // namespace
 
 Status writeFileAtomic(const fs::path& path, std::span<const std::uint8_t> bytes) {
-    return writeFile(path, bytes, true);
+    auto file = FileWriter::create(path);
+    if (!file) return std::move(file).error();
+    SUPPLE_TRY(file->write(bytes));
+    return file->finish();
 }
 
 Status writeFileNew(const fs::path& path, std::span<const std::uint8_t> bytes) {
-    return writeFile(path, bytes, false);
+    auto file = FileWriter::create(path);
+    if (!file) return std::move(file).error();
+    SUPPLE_TRY(file->write(bytes));
+    return file->finish(false);
 }
 
 Status writeFileAtomic(const fs::path& path, std::string_view text) {

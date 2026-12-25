@@ -39,6 +39,10 @@ enum class FileOpen : std::uint8_t { Read, ReadLinked, Update, Create, Append };
 // failure, with the reason in `error`.
 std::FILE* openRegular(const std::filesystem::path& path, FileOpen how, std::error_code& error);
 
+// A new file in `folder` to write and read back, which no one else opens and
+// which is gone when the stream closes, however the process ends. Null as above.
+std::FILE* openScratch(const std::filesystem::path& folder, std::error_code& error);
+
 // Positions in an open stream past 2 GiB, which `long` does not hold on
 // Windows. `origin` is fseek's; -1 is an unknown position or size. The size is
 // what reached the file, without the stream's own buffer.
@@ -82,6 +86,43 @@ Status writeFileAtomic(const std::filesystem::path& path, std::string_view text)
 // As writeFileAtomic, but never replaces: "file.exists" when `path` is taken,
 // at any moment up to the publication; nothing is written then.
 Status writeFileNew(const std::filesystem::path& path, std::span<const std::uint8_t> bytes);
+
+// Bytes written in order, and a few of them once more when their value is known
+// (the sizes in a header).
+class ByteSink {
+  public:
+    virtual ~ByteSink() = default;
+    virtual Status write(std::span<const std::uint8_t> bytes) = 0;
+    // Over bytes that were written; what is written next still goes to the end.
+    virtual Status patch(std::uint64_t at, std::span<const std::uint8_t> bytes) = 0;
+};
+class ByteBuffer final : public ByteSink {
+  public:
+    std::vector<std::uint8_t> bytes;
+    Status write(std::span<const std::uint8_t> run) override;
+    Status patch(std::uint64_t at, std::span<const std::uint8_t> run) override;
+};
+
+// writeFileAtomic for a file whose bytes come a run at a time: nothing has the
+// name before finish(), and nothing is left without it.
+class FileWriter final : public ByteSink {
+  public:
+    static Result<FileWriter> create(const std::filesystem::path& path);
+    FileWriter(FileWriter&& other) noexcept;
+    FileWriter& operator=(FileWriter&&) = delete;
+    ~FileWriter() override;
+    Status write(std::span<const std::uint8_t> bytes) override;
+    Status patch(std::uint64_t at, std::span<const std::uint8_t> bytes) override;
+    // Synced, and in place of what had the name. Errors as writeFileAtomic's.
+    Status finish();
+
+  private:
+    FileWriter() = default;
+    friend Status writeFileNew(const std::filesystem::path&, std::span<const std::uint8_t>);
+    Status finish(bool replace);
+    std::filesystem::path path_, temp_;
+    std::FILE* file_ = nullptr;
+};
 
 // Gives a finished file its name, in the same volume, unless something has
 // that name already: "file.exists", decided in one step wherever the system can.

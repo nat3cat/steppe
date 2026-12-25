@@ -589,3 +589,72 @@ TEST_CASE("file tags never repeat") {
     CHECK(first != second);
     CHECK(first.starts_with(std::to_string(getpid()) + "-"));
 }
+
+TEST_CASE("a file written a run at a time appears whole or not at all") {
+    const fs::path dir = fs::temp_directory_path() / ("supple-runs-" + std::to_string(getpid()));
+    fs::remove_all(dir);
+    const fs::path file = dir / "new" / "a.bin";
+    const auto bytes = [](std::string_view text) {
+        return std::span(reinterpret_cast<const std::uint8_t*>(text.data()), text.size());
+    };
+    {
+        auto writer = FileWriter::create(file);
+        REQUIRE(writer);
+        REQUIRE(writer->write(bytes("size")));
+        REQUIRE(writer->write(bytes("body")));
+        REQUIRE(writer->patch(1, bytes("IZ")));
+        REQUIRE(writer->write(bytes("end")));
+        CHECK_FALSE(fs::exists(file));
+        FileWriter moved = std::move(*writer);
+        REQUIRE(moved.finish());
+    }
+    CHECK(*readTextFile(file) == "sIZebodyend");
+    {
+        auto writer = FileWriter::create(file);
+        REQUIRE(writer);
+        REQUIRE(writer->write(bytes("given up")));
+    }
+    CHECK(*readTextFile(file) == "sIZebodyend");
+    // A failed sync leaves neither the file nor its beginnings.
+    setFileSyncHookForTesting([](const fs::path&) { return false; });
+    auto refused = FileWriter::create(file);
+    REQUIRE(refused);
+    REQUIRE(refused->write(bytes("lost")));
+    CHECK(refused->finish().error().code == "file.write");
+    setFileSyncHookForTesting({});
+    CHECK(*readTextFile(file) == "sIZebodyend");
+    std::error_code error;
+    CHECK(listFolder(dir / "new", error).size() == 1);
+    ByteBuffer buffer;
+    REQUIRE(buffer.write(bytes("abc")));
+    REQUIRE(buffer.patch(0, bytes("X")));
+    REQUIRE(buffer.write(bytes("d")));
+    CHECK(std::string(buffer.bytes.begin(), buffer.bytes.end()) == "Xbcd");
+    // A file where a folder has to be.
+    CHECK(FileWriter::create(file / "b.bin").error().code == "file.write");
+    fs::remove_all(dir);
+}
+
+TEST_CASE("a scratch file is read back, and nothing of it stays") {
+    const fs::path dir = fs::temp_directory_path() / ("supple-scratch-" + std::to_string(getpid()));
+    fs::remove_all(dir);
+    std::error_code error;
+    CHECK_FALSE(openScratch(dir / "missing", error));
+    CHECK(error);
+    fs::create_directories(dir);
+    std::FILE* scratch = openScratch(dir, error);
+    REQUIRE(scratch);
+    CHECK_FALSE(error);
+    CHECK(std::fwrite("abcd", 1, 4, scratch) == 4);
+    REQUIRE(seekStream(scratch, 1, SEEK_SET));
+    char text[2]{};
+    CHECK(std::fread(text, 1, 2, scratch) == 2);
+    CHECK(std::string(text, 2) == "bc");
+#ifndef _WIN32
+    // Not even a process that is killed leaves it.
+    CHECK(listFolder(dir, error).empty());
+#endif
+    CHECK(std::fclose(scratch) == 0);
+    CHECK(listFolder(dir, error).empty());
+    fs::remove_all(dir);
+}
