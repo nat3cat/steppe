@@ -425,3 +425,10 @@ TEST_CASE("peaks rebuild replaced files and retry after a missing file appears")
     CHECK(service.get("sha256:beef", lost)->frames() == 12000);
     std::filesystem::remove_all(dir);
 }
+
+TEST_CASE("a file that claims an impossible length gets the peaks of what it holds") {
+    peaks::Pyramid::Builder builder(48000, 8, (std::int64_t{1} << 36) - 1);
+    const std::vector<float> run(8 * 1000, 0.5f);
+    builder.add(run, 8);
+    CHECK(builder.finish().frames() == 1000);
+}

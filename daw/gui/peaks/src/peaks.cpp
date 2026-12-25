@@ -106,12 +106,14 @@ std::string cacheName(const std::string& hash, const std::filesystem::path& medi
 Pyramid::Builder::Builder(double sampleRate, std::size_t channels, std::int64_t frames) {
     pyramid_.sampleRate_ = sampleRate;
     pyramid_.channels_ = static_cast<int>(channels);
+    // A damaged file may claim any length. Beyond this, some 90 minutes, the levels grow.
+    const auto expected =
+        static_cast<std::size_t>(std::clamp(frames, std::int64_t{0}, std::int64_t{1} << 28));
     for (std::size_t l = 0; l < kSamplesPerBucket.size(); ++l) {
         open_[l].resize(channels);
         Level& level = pyramid_.levels_.emplace_back();
         level.samplesPerBucket = kSamplesPerBucket[l];
-        level.buckets.reserve((static_cast<std::size_t>(frames) / level.samplesPerBucket + 1) *
-                              channels);
+        level.buckets.reserve((expected / level.samplesPerBucket + 1) * channels);
     }
 }
 
