@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -12,6 +13,9 @@ namespace supple::model {
 // Main-thread dependency closure, independent of revisions and mixer controls.
 std::string freezeDependencyHash(const Session&, Id track);
 std::vector<Id> freezeFxIds(const Session&, Id track);
+// What a print of the track is made from: its chains, items, takes, sources and
+// take FX, and the envelopes, automation items and modulations on them.
+std::set<Id> freezeObjects(const Session&, Id track);
 // Includes input/take FX, pooled sources, envelopes and automation items.
 std::optional<Id> frozenOwner(const Session&, Id object);
 // The frozen channel whose racks hold `object` (a module, cable, plugin

@@ -463,6 +463,8 @@ struct Take {
     std::optional<RackCapture> rackCapture;  // 2.29: never with `music`
 };
 
+// The longest audio a project plays, prints or renders: 99 hours at 48 kHz.
+inline constexpr std::int64_t kMaxMediaFrames = std::int64_t{1} << 34;
 struct MediaSource {
     std::string path;    // relative to the project's media_dir when inside it
     std::string hash;    // "sha256:<hex>" of the file bytes; empty in older projects

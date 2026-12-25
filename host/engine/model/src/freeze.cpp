@@ -194,9 +194,13 @@ std::string freezeDependencyHash(const Session& s, Id track) {
     return dependencyHash(s, track, {});
 }
 
+std::set<Id> freezeObjects(const Session& s, Id track) {
+    return objectsOf(printObjects(s, {&track, 1}));
+}
+
 std::vector<Id> freezeFxIds(const Session& s, Id track) {
     std::vector<Id> out;
-    for (Id id : objectsOf(printObjects(s, {&track, 1})))
+    for (Id id : freezeObjects(s, track))
         if (id.kind == Kind::Fx) out.push_back(id);
     return out;
 }
@@ -269,8 +273,8 @@ Status checkFrozenState(const Session& s, const FrozenObjects& frozen) {
         const auto& f = *e.value->freeze;
         const auto* media = s.media.find(f.source);
         if (!media || f.contentFrames <= 0 || f.tailFrames < 0 || f.latencyFrames < 0 ||
-            f.contentFrames > (1LL << 28) || f.tailFrames > (1LL << 28) - f.contentFrames ||
-            f.latencyFrames > (1LL << 28) || media->frames != f.contentFrames + f.tailFrames ||
+            f.contentFrames > kMaxMediaFrames || f.tailFrames > kMaxMediaFrames - f.contentFrames ||
+            f.latencyFrames > kMaxMediaFrames || media->frames != f.contentFrames + f.tailFrames ||
             media->channels != std::max(2, e.value->channels) ||
             media->sampleRate != s.project->sampleRate || media->format != "wav" ||
             media->hash.empty())

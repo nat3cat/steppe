@@ -9,17 +9,17 @@ using namespace supple;
 using namespace supple::model;
 
 namespace {
-Session frozenSession() {
+Session frozenSession(std::int64_t frames = 96000, std::int64_t tail = 48000) {
     EditTxn edit(Session::create(), 1);
     Track track;
     track.parent = kMaster;
     const auto id = edit.create(track);
     edit.modify<Track>(kMaster, [&](auto& master) { master.children.push_back(id); });
     const auto media = edit.create(
-        MediaSource{"freeze.wav", "sha256:" + std::string(64, '1'), "wav", 48000, 2, 96000});
+        MediaSource{"freeze.wav", "sha256:" + std::string(64, '1'), "wav", 48000, 2, frames});
     auto before = requireValue(edit.commit());
     EditTxn freeze(before, 2);
-    TrackFreeze cache{media, 48000, 48000, 37, freezeDependencyHash(before, id)};
+    TrackFreeze cache{media, frames - tail, tail, 37, freezeDependencyHash(before, id)};
     freeze.modify<Track>(id, [&](auto& t) { t.freeze = cache; });
     return requireValue(freeze.commit());
 }
@@ -42,6 +42,16 @@ TEST_CASE("freeze model: canonical round trip and older files") {
     invalid = projectToJson(s);
     invalid["tracks"]["tr_1"]["freeze"]["source"] = "md_99";
     CHECK_FALSE(projectFromJson(invalid));
+}
+TEST_CASE("freeze model: a print lasts as long as a file may") {
+    const auto s = frozenSession(kMaxMediaFrames);
+    const auto text = serializeProject(s);
+    const auto loaded = requireValue(parseProject(text));
+    CHECK(serializeProject(loaded) == text);
+    CHECK(loaded.tracks.find(Id{Kind::Track, 1})->freeze->contentFrames == kMaxMediaFrames - 48000);
+    auto longer = projectToJson(s);
+    longer["tracks"]["tr_1"]["freeze"]["content_frames"] = kMaxMediaFrames;
+    CHECK_FALSE(projectFromJson(longer));
 }
 TEST_CASE("freeze model: mix controls stay live and timing and sound stay locked") {
     auto s = frozenSession();

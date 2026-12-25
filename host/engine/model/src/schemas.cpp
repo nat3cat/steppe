@@ -495,9 +495,11 @@ const Schema<MeterObj>& schemaOf<MeterObj>() {
 Schema<TrackFreeze> trackFreezeSchema() {
     return schema::object<TrackFreeze>("track_freeze")
         .field("source", &TrackFreeze::source, idSchema())
-        .field("content_frames", &TrackFreeze::contentFrames, schema::integer().range(1, 1LL << 28))
-        .field("tail_frames", &TrackFreeze::tailFrames, schema::integer().range(0, 1LL << 28))
-        .field("latency_frames", &TrackFreeze::latencyFrames, schema::integer().range(0, 1LL << 28))
+        .field("content_frames", &TrackFreeze::contentFrames,
+               schema::integer().range(1, kMaxMediaFrames))
+        .field("tail_frames", &TrackFreeze::tailFrames, schema::integer().range(0, kMaxMediaFrames))
+        .field("latency_frames", &TrackFreeze::latencyFrames,
+               schema::integer().range(0, kMaxMediaFrames))
         .field("dependency_hash", &TrackFreeze::dependencyHash,
                str().pattern("^sha256:[0-9a-f]{64}$", "a SHA-256 dependency hash"))
         .build();
