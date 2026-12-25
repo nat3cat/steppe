@@ -9,7 +9,7 @@ delete its line.
   off rendering ahead and stops on reverse playback, and takes drift by however
   far the clock is from 1.
 - Of all outputs only a master's can be recorded (`record.mode` `output`).
-- A crash can lose up to the last 5 s of a take.
+- A power cut can lose the last 5 s of a take.
 - Changing the loop while recording doesn't change how the takes are cut. They
   follow the loop as it was at the start.
 - Plug-ins see stereo at most on their main ports. A wider plug-in, or an effect
@@ -22,9 +22,9 @@ delete its line.
 
 ## Launcher and stretch
 
-- A stretched clip launched without warning (a relaunch, a new loop, a switch
-  just before the bar) prepares its stretcher in the audio callback, which can
-  overrun a small block.
+- Under a pitch-keeping playrate, a start, a seek or a new loop prepares the
+  stretchers of the launched clips in the audio callback, which can overrun a
+  small block. A launch while playing is prepared in time.
 - A launch right after a change of the master playrate can be refused with
   `launch.later`. Launch again.
 - `launch.commit` under a pitch-keeping playrate lays items whose stretch phase

@@ -11,8 +11,9 @@
   the rate glides. Everything else about the playrate goes through a prepared plan.
 - **The rate that was asked for and the rate that is heard are two values.** The second follows after the
   audio already rendered.
-- Stretchers are prepared off the audio thread before they are needed. A launched clip whose start nobody
-  could predict prepares its own in the callback, a little in each block.
+- Stretchers are prepared before they are needed: an item's off the audio thread, a launched clip's a little
+  in each block before its switch. A clip that already plays at a start or a seek prepares its own there, all
+  at once.
 - Recording needs a rate of 1: a take's place in the file is its place in the song.
 - At exactly 1 without an envelope the ordinary path runs, bit for bit.
 
