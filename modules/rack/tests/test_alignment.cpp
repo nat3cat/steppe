@@ -6,6 +6,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -76,23 +77,25 @@ struct Mix final : HostModule {
     }
 };
 
-// Everything that reaches it, frame by frame.
+// Everything that reaches it, frame by frame, as long as there is room.
 struct Ear final : HostModule {
     struct Frame {
         int voices = 0;
-        std::vector<double> heard;
+        std::array<double, kChannels> heard{};
         double knob = 0, beat = 0;
         bool operator==(const Frame&) const = default;
     };
-    void process(const HostContext& ctx) override {
+    Ear() { frames.reserve(8192); }
+    void process(const HostContext& ctx) SUPPLE_RT override {
         const auto& in = ctx.instance->inputMember(0);
-        for (int f = 0; f < ctx.frames; ++f) {
+        for (int f = 0; f < ctx.frames && frames.size() < frames.capacity(); ++f) {
             Frame frame;
             frame.voices = in.channels();
-            for (int c = 0; c < in.channels(); ++c) frame.heard.push_back(in[c][f]);
+            for (int c = 0; c < in.channels(); ++c)
+                frame.heard[static_cast<std::size_t>(c)] = in[c][f];
             frame.knob = ctx.instance->paramMember(0).at(f, 0);
             frame.beat = ctx.transport.beats + f;
-            frames.push_back(std::move(frame));
+            frames.push_back(frame);
         }
     }
     std::vector<Frame> frames;
