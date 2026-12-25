@@ -5,6 +5,7 @@
 #include <functional>
 #include <string_view>
 #include "app/app_library.h"
+#include "app/autosaves.h"
 #include "app/left_sessions.h"
 #include "app/midi_learn.h"
 #include "app/plan_media.h"

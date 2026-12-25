@@ -46,6 +46,7 @@ Status EngineApp::replaceProject(model::VersionStore store, FileOnDisk file,
     // and nothing stops it.
     if (engine())
         if (auto stopped = transport_.stop(); !stopped) return std::move(stopped).error();
+    finishAutosave();
     projectGeneration_.fetch_add(1, std::memory_order_acq_rel);
     // A control still moving belongs to the old project's effects.
     learn_->clear();
@@ -164,10 +165,13 @@ fs::path EngineApp::resolve(const fs::path& path) const {
 Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warnings,
                        bool history) {
     const fs::path path = resolve(where);
+    // The file counts the autosaves beside it as its own, and what comes after a save must be
+    // numbered above them.
+    finishAutosave();
     if (!history_.open()) learn_->commit(true);  // a control just moved: its values in the file
     edits_.captureAll(warnings);
     SUPPLE_TRY(model::checkInvariants(head()));
-    SUPPLE_TRY(file_->checkpointJournals());
+    SUPPLE_TRY(checkpointJournals(file_->journals));
     // The file holds the work of every autosave already beside it, and of those this project
     // numbered before them.
     auto beside = highestAutosave(path);
@@ -249,7 +253,7 @@ Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warn
         file_->moveJournals(oldMedia, media, [&](const fs::path& moved) {
             return fromScratch || holds(copied, moved);
         });
-    file_->dropSavedJournals();
+    file_->forgetJournals(retireJournals(file_->journals));
     if (fromScratch) {
         scratchSession_->release();   // its media moved; its autosaves are older than the file
         if (engine()) headChanged();  // plays the media from where they are now

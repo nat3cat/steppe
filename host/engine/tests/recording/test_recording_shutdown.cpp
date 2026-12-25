@@ -1178,7 +1178,7 @@ TEST_CASE("audio placement journals retire only owned durable save and autosave 
     CHECK(side.frames == 192);
     if (mode == 3) {
         app.setFixedClock(1'060'000);
-        app.tick();
+        tickAndAutosave(app);
         CHECK(fs::exists(app.autosaveDir() / "autosave-1.json"));
         CHECK_FALSE(fs::exists(journal));
     } else {

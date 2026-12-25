@@ -978,6 +978,42 @@ TEST_CASE("a merged and deleted branch leaves nothing behind in the file") {
     CHECK(text == serializeProject(*vs.head()));
 }
 
+TEST_CASE("a snapshot writes the same file, and what it holds is not leased") {
+    const auto undone = [] {  // the id of "Two" stays given out
+        VersionStore vs(Session::create());
+        run(vs, {inv("track.add", R"({"name": "One"})")});
+        run(vs, {inv("track.add", R"({"name": "Two"})")});
+        REQUIRE(vs.undo());
+        return vs;
+    };
+    const auto merged = [] {
+        VersionStore vs = diverged();
+        REQUIRE(vs.merge("agent/claude/bass", "main", apply, schemas).conflicts.empty());
+        REQUIRE(vs.switchBranch("agent/claude/bass"));
+        run(vs, {inv("track.set", R"({"track": "tr_2", "mute": true})")});
+        return vs;
+    };
+    for (const VersionStore& vs : {undone(), diverged(), merged()})
+        for (const bool history : {false, true})
+            CHECK(serializeProjectFile(vs.snapshot(history), history, 7) ==
+                  serializeProjectFile(vs, history, 7));
+
+    // Which steps the budget joins must not depend on whether a file is being written.
+    const auto edited = [](bool writing) {
+        Project project;
+        project.historyBudgetBytes = 1;
+        VersionStore vs(Session::create(project));
+        REQUIRE(vs.createBranch("other", "main"));
+        std::vector<VersionStore> written;
+        for (const char* name : {"A", "B", "C"}) {
+            run(vs, {{"track.add", json::Value::object({{"name", name}})}});
+            if (writing) written.push_back(vs.snapshot(false));
+        }
+        return serializeProjectFile(vs, true);
+    };
+    CHECK(edited(true) == edited(false));
+}
+
 TEST_CASE("history: true keeps undo and redo; the default keeps neither on main") {
     VersionStore vs(Session::create());
     run(vs, {inv("track.add", R"({"name": "One"})")});

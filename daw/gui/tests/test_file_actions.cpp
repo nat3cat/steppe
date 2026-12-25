@@ -1111,6 +1111,7 @@ TEST_CASE("file actions: unsaved work a run left behind is offered, never opened
         REQUIRE(d.execute({"track.add", json::parse(R"({"name":"Vocal"})").value(), {}}));
         earlier->setFixedClock(1'060'000);
         earlier->tick();
+        earlier->finishAutosave();
         REQUIRE(std::filesystem::exists(o.scratchDir / "autosave-1.json"));
     }  // gone without discarding its project, as after a crash
     REQUIRE(a.app->recoverableSessionCount() == 1);
@@ -1175,6 +1176,7 @@ TEST_CASE("file actions: opening a saved project offers its newer autosave, neve
     a.exec("track.add", R"({"name":"Late idea"})");
     a.app->setFixedClock(1'061'000);
     a.app->tick();
+    a.app->finishAutosave();
     REQUIRE(!a.app->newerAutosave(file).empty());
     gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
     files.openPath(file);  // as after a crash: the file as saved
@@ -1221,6 +1223,7 @@ TEST_CASE("file actions: saving first still opens the autosave that was offered"
     a.exec("project.set", R"({"name":"Autosaved work"})");
     a.app->setFixedClock(1'061'000);
     a.app->tick();
+    a.app->finishAutosave();
     const auto autosave = a.app->newerAutosave(file);
     REQUIRE_FALSE(autosave.empty());
     std::filesystem::last_write_time(
@@ -1320,6 +1323,7 @@ TEST_CASE("file actions: Save before Open autosave works after a first save") {
     a.exec("project.set", R"({"name":"Autosaved"})");
     a.app->setFixedClock(1'061'000);
     a.app->tick();
+    a.app->finishAutosave();
     const auto offered = a.app->newerAutosave(file);
     REQUIRE_FALSE(offered.empty());
     std::filesystem::last_write_time(offered, old + std::chrono::hours(1));

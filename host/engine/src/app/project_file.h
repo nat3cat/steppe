@@ -17,6 +17,14 @@ namespace supple::engine {
 // opened, listed or recovered, checks its steps with this.
 Status replayableStep(const model::Invocation& step);
 
+// Audio/MIDI journals (ADR-0014) of committed takes. Any thread.
+// Puts the audio they describe on the disk, before a file names it.
+Status checkpointJournals(const std::vector<std::filesystem::path>& journals);
+// A file holds their takes: removes them and returns those that are gone. One stays while its
+// recording's own metadata is not whole.
+std::vector<std::filesystem::path> retireJournals(
+    const std::vector<std::filesystem::path>& journals);
+
 // The open project's file as it is on the disk, and what this run still owes it. None of it depends
 // on the versions that are open: recovering an autosave over the project keeps it whole.
 struct FileOnDisk {
@@ -65,13 +73,10 @@ struct FileOnDisk {
 struct ProjectFile : FileOnDisk {
     model::VersionStore::Heads heads;  // the versions it holds
 
-    // Audio/MIDI journals (ADR-0014) of takes committed in this project and not yet in a saved file
-    // or autosave: not leftovers; deleted once one is.
+    // Journals of takes committed in this project and not yet in a saved file or autosave: not
+    // leftovers; deleted once one is.
     std::vector<std::filesystem::path> journals;
-    // Puts the audio they describe on the disk, before a file names it.
-    Status checkpointJournals() const;
-    // A file holds their takes. A journal stays while its recording's own metadata is not whole.
-    void dropSavedJournals();
+    void forgetJournals(const std::vector<std::filesystem::path>& gone);
 
     // The media folder moved with a save: a journal in `from` is now in `to` when `came` says that
     // file is this save's, and is no longer this project's otherwise.

@@ -19,9 +19,6 @@ delete its line.
 - A MIDI port slower than the audio device delays all audio, up to 1 s.
 - On Windows, two identical MIDI devices cannot be told apart.
 - There is no PipeWire or ALSA backend; Linux uses JACK, which PipeWire provides.
-- The autosave, once a minute while there are changes, is written on the
-  interface's thread. A big project can hold the interface for a moment. The
-  sound goes on.
 
 ## Launcher and stretch
 

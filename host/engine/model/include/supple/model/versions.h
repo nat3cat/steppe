@@ -125,6 +125,9 @@ class VersionStore {
     // each head, but every branch's steps since it left main stay exact and
     // undoable. Leases are not saved.
     SavedHistory saved(bool fullHistory) const;
+    // All that saved(fullHistory) reads, for another thread to write. Its sessions are copies: one
+    // shared with this store would count as leased here, and change what enforceBudget() joins.
+    VersionStore snapshot(bool fullHistory) const;
     // What a project file's content follows: every branch's head and the
     // current branch. Equal when nothing a save keeps has changed (an undo
     // back to the saved head included); media metadata completions, which

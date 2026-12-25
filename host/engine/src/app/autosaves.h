@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <optional>
 #include <span>
 #include <string>
@@ -37,6 +39,26 @@ bool isNewer(const std::filesystem::path& autosave, const SavedFile& than);
 // `through`, newest first.
 std::vector<std::filesystem::path> autosavesAfter(const std::filesystem::path& project,
                                                   std::optional<std::uint64_t> through);
+
+// The next autosave of a project, as the project was when it was due.
+struct NextAutosave {
+    std::filesystem::path folder;
+    std::uint64_t above = 0;  // it is numbered above this, and above every one in the folder
+    model::VersionStore project;
+    std::vector<std::filesystem::path> journals;  // of takes in it (ProjectFile::journals)
+    std::size_t maxBytes = 0;                     // projectText()'s
+};
+struct WrittenAutosave {
+    Status written;
+    std::vector<std::filesystem::path> retired;  // journals that went, since it holds their takes
+};
+// Writes it, on any thread, and removes all but the newest five of the folder.
+WrittenAutosave writeAutosave(NextAutosave next);
+// One that a worker writes.
+struct Autosaving {
+    model::VersionStore::Heads heads;  // what it holds
+    std::future<WrittenAutosave> written;
+};
 
 // An autosave and what it holds.
 struct ReadAutosave {

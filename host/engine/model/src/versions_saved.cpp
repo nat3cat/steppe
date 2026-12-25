@@ -112,6 +112,19 @@ SavedHistory VersionStore::saved(bool fullHistory) const {
     return out;
 }
 
+VersionStore VersionStore::snapshot(bool fullHistory) const {
+    // Of main alone, nothing behind the head is saved.
+    if (!fullHistory && branches_.size() == 1) return VersionStore(*head("main"));
+    VersionStore out;
+    out.versions_ = versions_;
+    for (auto& [id, v] : out.versions_) v.session = std::make_shared<const Session>(*v.session);
+    out.branches_ = branches_;
+    for (auto& [name, b] : out.branches_) b.view.reset();
+    out.current_ = current_;
+    out.next_ = next_;
+    return out;
+}
+
 Result<VersionStore> VersionStore::restore(SavedHistory saved) {
     auto bad = [](std::string message, std::string path) {
         return Error("history.saved", std::move(message), std::move(path),

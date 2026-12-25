@@ -87,7 +87,8 @@ void setupFixture(EngineApp& app, cmd::Dispatcher& d, std::string_view fixture) 
                                             std::pair{"track.add", R"({"name": "Vocal"})"}})
             REQUIRE(commands.execute({command, j(args), kSetup}));
         earlier->setFixedClock(earlier->serviceClockMs() + 60'000);
-        earlier->tick();  // autosaves it
+        earlier->tick();
+        earlier->finishAutosave();
         setupFixture(*earlier, commands, "recording_take_file");
         return;
     }

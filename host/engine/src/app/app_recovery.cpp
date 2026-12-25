@@ -101,7 +101,9 @@ fs::path EngineApp::projectDir() const {
 void EngineApp::clearScratch() {
     // Once saved, the recordings moved beside the file or, if that failed, are still here and must
     // stay.
-    if (file_->path.empty()) scratchSession_->discard();
+    if (!file_->path.empty()) return;
+    finishAutosave();  // it would make the folder again
+    scratchSession_->discard();
 }
 
 std::vector<RecoverableSession> EngineApp::recoverableSessions(
@@ -118,6 +120,7 @@ Status EngineApp::deleteSession(const std::string& session) {
 }
 
 Result<SessionRecovery> EngineApp::recoverAutosave(const std::string& name) {
+    finishAutosave();  // it removes the oldest, and may be the newest
     const auto candidates = autosaveCandidates(*file_, name);
     if (!candidates) return candidates.error();
     const fs::path folder = autosaveDir();
@@ -258,6 +261,7 @@ Result<ProjectPlugins> EngineApp::recoverPlugins(const std::string& session,
         candidates = autosavesIn(folder);
         out.source = "session";
     } else {
+        finishAutosave();
         auto listed = autosaveCandidates(*file_, autosaveFile);
         if (!listed) return std::move(listed).error();
         folder = autosaveDir();

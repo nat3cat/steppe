@@ -92,7 +92,7 @@ void EngineApp::tick() {
     failures_.check(*pool_);  // reaches subscribers without a client asking
     host_.followDevice();
     edits_.captureChanged();
-    if (const auto due = autosaveDueMs(); due && *due <= serviceClockMs()) autosave();
+    serviceAutosave();
     if (commands_) commands_->flushJobEvents();
     // What the tick emitted (fx.failed, engine.restarting, …) reaches scripts
     // now, not after some later command.

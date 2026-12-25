@@ -756,7 +756,7 @@ TEST_CASE("recovery is checked before it opens: project.plugins reads the autosa
     REQUIRE(f.app->save(song));
     f.call("fx.add", R"({"track": ")" + track + R"(", "plugin": ")" + kGain + R"("})");
     f.app->setFixedClock(1'060'000);
-    f.app->tick();
+    tickAndAutosave(*f.app);
     REQUIRE(fs::exists(f.root.path / "song.json-data" / "autosave-1.json"));
     REQUIRE(f.app->open(song));
     const std::string recoverOnly = R"({"autosave": true})";
@@ -828,7 +828,7 @@ TEST_CASE("a left-behind unsaved project is checked before project.recover {sess
             earlier.call("track.add", R"({"name": "Vocal"})")["track"].asString();
         earlier.call("fx.add", R"({"track": ")" + track + R"(", "plugin": ")" + kGain + R"("})");
         earlier.app->setFixedClock(1'060'000);
-        earlier.app->tick();
+        tickAndAutosave(*earlier.app);
         REQUIRE(fs::exists(earlier.root.path / "unsaved" / left / "autosave-1.json"));
     }
     earlier.die();

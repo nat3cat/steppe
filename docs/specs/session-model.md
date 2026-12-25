@@ -428,6 +428,9 @@ other. Replacing one that is interrupted leaves the old one, which the next use 
 - **Once a minute, if something changed**, the project is written to `autosave-<n>.json`, and the newest five stay. For a
   saved project they are in `<file>-data/`, for an unsaved one in its own folder. A failure is reported and tried again
   a minute later.
+- **A worker writes it**, from the project as it was when it was due. Whatever moves, reads or gives up the autosaves
+  waits for it first: a save, another project, a recovery and the end of the program. So the autosave of a project that
+  was discarded never comes back, and none is newer than the save after it.
 - **Newer is a question of numbers.** A saved file records the highest autosave it includes (`autosaved_through`), and
   every autosave is numbered above all others. A save that cannot read the folder fails, because it would record a
   number that is too low. Only files without the field go by time.
@@ -449,5 +452,5 @@ Recovering one takes its newest autosave that can be read, puts recordings back 
 - **Only ordinary files inside the folder are opened**, with links followed to where they end. A path that leads out,
   a pipe or a device is refused and left alone. Someone else may have made the folder.
 
-Proven by `host/engine/tests/project/test_autosave.cpp`, `test_first_save.cpp`, `test_recovery.cpp` and
-`test_scratch_session.cpp`.
+Proven by `host/engine/tests/project/test_autosave.cpp`, `test_autosave_jobs.cpp`, `test_first_save.cpp`,
+`test_recovery.cpp` and `test_scratch_session.cpp`.

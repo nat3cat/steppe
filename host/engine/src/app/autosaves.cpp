@@ -10,6 +10,9 @@
 
 namespace supple::engine {
 namespace fs = std::filesystem;
+namespace {
+constexpr std::size_t kAutosaveKeep = 5;
+}
 
 std::optional<std::uint64_t> autosaveIndex(std::string_view name) {
     constexpr std::string_view prefix = "autosave-", suffix = ".json";
@@ -58,6 +61,35 @@ Result<std::uint64_t> highestAutosave(const fs::path& project) {
                      "make the folder readable (or move it aside), then save again; or save "
                      "to another file");
     return highest;
+}
+
+WrittenAutosave writeAutosave(NextAutosave next) {
+    WrittenAutosave out;
+    std::vector<fs::path> kept = autosavesIn(next.folder);
+    // Numbered above every one the project file holds too, even when those are gone: a number says
+    // which is newer.
+    const std::uint64_t last = std::max(
+        kept.empty() ? 0 : autosaveIndex(kept.front().filename().string()).value_or(0), next.above);
+    const fs::path file = next.folder / ("autosave-" + std::to_string(last + 1) + ".json");
+    out.written = [&]() -> Status {
+        if (last >= model::kAutosaveNumberMax)
+            return Error("autosave.index", "autosave numbering is exhausted", next.folder.string(),
+                         "move the highest numbered autosave to a backup name, or save the project "
+                         "under a new name to number afresh");
+        SUPPLE_TRY(checkpointJournals(next.journals));
+        auto text =
+            projectText([&] { return model::serializeProjectFile(next.project); }, next.maxBytes);
+        if (!text) return std::move(text).error();
+        return writeFileAtomic(file, *text);
+    }();
+    if (!out.written) return out;
+    out.retired = retireJournals(next.journals);
+    kept.insert(kept.begin(), file);
+    for (; kept.size() > kAutosaveKeep; kept.pop_back()) {
+        std::error_code ignored;
+        fs::remove(kept.back(), ignored);
+    }
+    return out;
 }
 
 bool isNewer(const fs::path& autosave, const SavedFile& than) {

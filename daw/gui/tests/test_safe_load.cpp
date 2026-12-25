@@ -711,6 +711,7 @@ TEST_CASE(
     r.a.exec("project.set", R"({"name":"After the save"})");
     r.a.app->setFixedClock(1'061'000);
     r.a.app->tick();
+    r.a.app->finishAutosave();
     REQUIRE_FALSE(r.a.app->newerAutosave(r.file).empty());
     r.files->openPath(r.file);
     r.a.root->frame(false);
@@ -747,6 +748,7 @@ TEST_CASE(
         r.a.exec("project.set", R"({"name":"Even later"})");
         r.a.app->setFixedClock(1'125'000);
         r.a.app->tick();
+        r.a.app->finishAutosave();
         r.pick("safeload.disable");
         r.pump();
         // The edit made while the question was open asks the discard decision
@@ -914,6 +916,7 @@ TEST_CASE("safe-load: two suspects on a recovery path are asked one after the ot
     r.a.exec("project.set", R"({"name":"After the save"})");
     r.a.app->setFixedClock(1'061'000);
     r.a.app->tick();
+    r.a.app->finishAutosave();
     r.files->openPath(r.file);
     r.a.root->frame(false);
     REQUIRE(r.a.root->find("file.recover.autosave.open"));
@@ -964,6 +967,7 @@ TEST_CASE("safe-load: recovering an earlier run's session asks first") {
         REQUIRE(d.execute({"project.set", json::parse(R"({"name":"Sketch"})").value(), {}}));
         earlier->setFixedClock(1'060'000);
         earlier->tick();
+        earlier->finishAutosave();
     }
     REQUIRE(r.a.app->recoverableSessionCount() == 1);
     REQUIRE(r.a.actions->run("ui.file.recover"));

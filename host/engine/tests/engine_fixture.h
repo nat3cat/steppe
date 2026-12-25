@@ -47,6 +47,12 @@ inline std::unique_ptr<supple::engine::EngineApp> createApp(supple::engine::AppO
     return std::move(*created);
 }
 
+// tick(), and the autosave it may have started is written.
+inline void tickAndAutosave(supple::engine::EngineApp& app) {
+    app.tick();
+    app.finishAutosave();
+}
+
 // temp_directory_path() / (prefix + process id): emptied of anything an earlier
 // process with the same id left, created when `create` is set, and removed when
 // this goes. One name per process, so a test that needs two at once gives each

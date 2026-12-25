@@ -1,24 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// EngineApp's autosaves, and running plug-ins' states.
+// EngineApp's autosaves (docs/specs/session-model.md#autosaves-and-unsaved-projects).
 #include <algorithm>
+#include <chrono>
+#include <future>
+#include <memory>
+#include <utility>
 #include "app/autosaves.h"
 #include "app/project_file.h"
 #include "app/scratch_session.h"
-#include "supple/base/files.h"
-#include "supple/base/sha256.h"
 #include "supple/engine/app.h"
-#include "supple/model/freeze.h"
-#include "supple/model/project_file.h"
 
 namespace supple::engine {
 
 namespace fs = std::filesystem;
-using model::Id;
 
 namespace {
 constexpr std::uint64_t kAutosaveIntervalMs = 60'000;
-constexpr std::size_t kAutosaveKeep = 5;
 }  // namespace
 
 fs::path EngineApp::autosaveDir() const {
@@ -33,46 +31,44 @@ fs::path EngineApp::newerAutosave(const fs::path& project) const {
 }
 
 std::optional<std::uint64_t> EngineApp::autosaveDueMs() const {
-    if (autosaveDir().empty() || versions().heads() == written_.heads) return std::nullopt;
+    if (autosaving_ || autosaveDir().empty() || versions().heads() == written_.heads)
+        return std::nullopt;
     return written_.ms + kAutosaveIntervalMs;
 }
 
-void EngineApp::autosave() {
-    const Status written = writeAutosave();
-    written_.ms = serviceClockMs();  // after a failure too: the next try waits an interval
-    if (!written) {
-        emit("engine.error", json::Value(written.error().toString()));
-        return;
-    }
-    written_.heads = versions().heads();
+void EngineApp::serviceAutosave() {
+    if (autosaving_ &&
+        autosaving_->written.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+        finishAutosave();
+    if (const auto due = autosaveDueMs(); due && *due <= serviceClockMs()) startAutosave();
 }
 
-Status EngineApp::writeAutosave() {
+void EngineApp::startAutosave() {
     if (file_->path.empty()) scratchSession_->hold();
-    const fs::path dir = autosaveDir();
-    std::vector<fs::path> kept = autosavesIn(dir);
-    // Numbered above every autosave here and every one the project file holds, even when those
-    // are gone: a number says which is newer.
-    const std::uint64_t last =
-        std::max(kept.empty() ? 0 : autosaveIndex(kept.front().filename().string()).value_or(0),
-                 file_->path.empty() ? 0 : file_->through.value_or(0));
-    if (last >= model::kAutosaveNumberMax)
-        return Error("autosave.index", "autosave numbering is exhausted", dir.string(),
-                     "move the highest numbered autosave to a backup name, or save the project "
-                     "under a new name to number afresh");
-    SUPPLE_TRY(file_->checkpointJournals());
-    const fs::path file = dir / ("autosave-" + std::to_string(last + 1) + ".json");
-    auto text = projectText([&] { return model::serializeProjectFile(versions()); },
-                            options_.maxProjectBytes);
-    if (!text) return std::move(text).error();
-    SUPPLE_TRY(writeFileAtomic(file, *text));
-    file_->dropSavedJournals();
-    kept.insert(kept.begin(), file);
-    for (; kept.size() > kAutosaveKeep; kept.pop_back()) {
-        std::error_code ignored;
-        fs::remove(kept.back(), ignored);
-    }
-    return okStatus();
+    auto next = std::make_shared<NextAutosave>(NextAutosave{
+        .folder = autosaveDir(),
+        .above = file_->path.empty() ? 0 : file_->through.value_or(0),
+        .project = versions().snapshot(false),
+        .journals = file_->journals,
+        .maxBytes = options_.maxProjectBytes,
+    });
+    auto write = std::make_shared<std::packaged_task<WrittenAutosave()>>(
+        [next = std::move(next)] { return writeAutosave(std::move(*next)); });
+    autosaving_ = std::make_unique<Autosaving>(Autosaving{versions().heads(), write->get_future()});
+    // It goes on when the jobs are asked to stop: what it holds may be all that a crash leaves.
+    startJob([write = std::move(write)](StopToken) { (*write)(); });
+}
+
+void EngineApp::finishAutosave() {
+    if (!autosaving_) return;
+    const WrittenAutosave made = autosaving_->written.get();
+    file_->forgetJournals(made.retired);
+    written_.ms = serviceClockMs();  // after a failure too: the next try waits an interval
+    if (made.written)
+        written_.heads = std::move(autosaving_->heads);
+    else
+        emit("engine.error", json::Value(made.written.error().toString()));
+    autosaving_.reset();
 }
 
 }  // namespace supple::engine

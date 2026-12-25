@@ -133,7 +133,7 @@ fs::path audioJournalWave(const fs::path& journal) {
 }
 }  // namespace
 
-Status ProjectFile::checkpointJournals() const {
+Status checkpointJournals(const std::vector<fs::path>& journals) {
     for (const auto& journal : journals) {
         if (!detail::isAudioJournal(journal)) continue;
         const auto wav = audioJournalWave(journal);
@@ -145,8 +145,8 @@ Status ProjectFile::checkpointJournals() const {
     return okStatus();
 }
 
-void ProjectFile::dropSavedJournals() {
-    std::vector<fs::path> kept;
+std::vector<fs::path> retireJournals(const std::vector<fs::path>& journals) {
+    std::vector<fs::path> gone;
     for (const fs::path& journal : journals) {
         if (detail::isAudioJournal(journal)) {
             const auto wav = audioJournalWave(journal);
@@ -154,17 +154,20 @@ void ProjectFile::dropSavedJournals() {
             // Metadata failure leaves the journal, including across retry.
             if (!side || !side->frames) {
                 const auto inspected = audio::inspectWavStream(wav);
-                if (!inspected || inspected->fileFrames != 0) {
-                    kept.push_back(journal);
-                    continue;
-                }
+                if (!inspected || inspected->fileFrames != 0) continue;
             }
         }
         std::error_code ec;
         fs::remove(journal, ec);
-        if (ec) kept.push_back(journal);
+        if (!ec) gone.push_back(journal);
     }
-    journals = std::move(kept);
+    return gone;
+}
+
+void ProjectFile::forgetJournals(const std::vector<fs::path>& gone) {
+    std::erase_if(journals, [&](const fs::path& journal) {
+        return std::find(gone.begin(), gone.end(), journal) != gone.end();
+    });
 }
 
 void ProjectFile::moveJournals(const fs::path& from, const fs::path& to,

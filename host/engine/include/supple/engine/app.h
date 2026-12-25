@@ -65,6 +65,7 @@ struct Placement;
 class PluginSuspects;
 struct FileOnDisk;
 struct ProjectFile;
+struct Autosaving;
 class RecordingHashes;
 class ScratchSession;
 
@@ -480,6 +481,10 @@ class EngineApp : public cmd::Host,
         model::Id object, const std::string& param,
         const std::function<std::optional<double>(double current, double step)>& next);
 
+    // Waits for the autosave being written, if there is one, and notes what it holds. An error is
+    // emitted as engine.error. tick() does it when one is done; whatever moves, reads or gives up
+    // the project's autosaves does it first.
+    void finishAutosave();
     // Where autosaves go: next to the project file (<file>-data), or an unsaved project's own
     // folder (empty without one).
     std::filesystem::path autosaveDir() const;
@@ -532,10 +537,8 @@ class EngineApp : public cmd::Host,
     void engineStopped(Result<std::vector<RecordedTake>> takes) override;
     double projectRate() const override { return view().project->sampleRate; }
     std::optional<std::string> keptCaptureWarning() override { return captures_.keptWarning(); }
-    // Writes one autosave (rotating: the newest 5 stay) and marks the head
-    // saved. Errors are emitted as engine.error.
-    void autosave();
-    Status writeAutosave();
+    void serviceAutosave();  // finishes the one that is done, and starts the next that is due
+    void startAutosave();    // of the project as it is now, on a worker
 
     // `file` is the new project's, or none yet. `prepare` runs once the new
     // project is in place, before the engine starts on it (a template's media
@@ -640,7 +643,9 @@ class EngineApp : public cmd::Host,
         std::uint64_t ms = 0;
     };
     Written written_;
-    // When the next autosave is due: none while there is nothing new to keep, or nowhere to.
+    std::unique_ptr<Autosaving> autosaving_;  // null while none is being written
+    // When the next autosave is due: none while there is nothing new to keep, nowhere to, or one is
+    // being written.
     std::optional<std::uint64_t> autosaveDueMs() const;
     // Where recovery may read and repair recordings: an unsaved project's
     // session folder; empty for a saved project (its file names its media).

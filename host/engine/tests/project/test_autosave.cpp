@@ -53,7 +53,7 @@ TEST_CASE("autosave numbering preserves other files and cannot overflow") {
         app.txn().setProject(project);
         REQUIRE(app.commitTransaction(transaction));
         app.setFixedClock(1'060'000);
-        app.tick();
+        tickAndAutosave(app);
     };
     SUBCASE("only numbered autosaves participate in discovery and rotation") {
         const std::vector<std::string> backups{"autosave-1-backup.json", "autosave-2.json.json",
@@ -269,11 +269,11 @@ TEST_CASE("a saved project is main's head and brings back its branches and curre
 TEST_CASE("an edit on another branch counts as a change to autosave") {
     Project p;
     REQUIRE(p.app->save("song.json"));
-    p.app->tick();
+    tickAndAutosave(*p.app);
     p.diverge();
     REQUIRE(p.app->history().switchBranch("main"));
     p.app->setFixedClock(1'060'000);  // an autosave keeps the branches too
-    p.app->tick();
+    tickAndAutosave(*p.app);
     const auto autosave = p.app->autosaveDir() / "autosave-1.json";
     REQUIRE(fs::exists(autosave));
     auto opened = requireValue(model::parseProjectFile(*readTextFile(autosave)));
@@ -287,7 +287,7 @@ TEST_CASE("an edit on another branch counts as a change to autosave") {
     REQUIRE(p.app->history().switchBranch("main"));
     CHECK(p.app->versions().headVersion("main") == mainHead);
     p.app->setFixedClock(1'120'000);
-    p.app->tick();
+    tickAndAutosave(*p.app);
     REQUIRE(fs::exists(p.app->autosaveDir() / "autosave-2.json"));
 }
 
@@ -336,7 +336,7 @@ TEST_CASE(
     REQUIRE(p.app->open("song.json"));
     p.rename("Edited");
     p.app->setFixedClock(1'060'000);
-    p.app->tick();
+    tickAndAutosave(*p.app);
     REQUIRE(p.app->open("song.json"));  // as after a crash
     REQUIRE(p.app->recoverAutosave());
     CHECK(p.app->head().project->name == "Edited");
@@ -755,12 +755,12 @@ TEST_CASE("an unsaved project autosaves into its own folder, which the first sav
     const fs::path own = u.folder("20261114-090000-1");
     CHECK(fs::exists(own / "session.lock"));  // held from the start
     CHECK(app->autosaveDir() == own);
-    app->tick();
+    tickAndAutosave(*app);
     CHECK_FALSE(fs::exists(own / "autosave-1.json"));  // nothing changed yet
     rename(*app, "Sketch");
     CHECK(app->nextServiceDelayMs() == 60'000);
     app->setFixedClock(1'060'000);
-    app->tick();
+    tickAndAutosave(*app);
     REQUIRE(fs::exists(own / "autosave-1.json"));
     auto opened = requireValue(model::parseProjectFile(*readTextFile(own / "autosave-1.json")));
     CHECK(opened.store.head()->project->name == "Sketch");
@@ -784,7 +784,7 @@ TEST_CASE("an unsaved project a run left behind is listed, recovered and deleted
         rename(*earlier, "Sketch");
         REQUIRE(d.execute({"track.add", json::parse(R"({"name": "Vocal"})").value(), kUnit}));
         earlier->setFixedClock(1'060'000);
-        earlier->tick();
+        tickAndAutosave(*earlier);
         REQUIRE(fs::exists(u.folder(left) / "autosave-1.json"));
         // Then a take is recorded and never committed: rec/Vocal-1.wav.
         app_test::setupFixture(*earlier, d, "recording_take_file");
@@ -835,7 +835,7 @@ TEST_CASE("an unsaved project a run left behind is listed, recovered and deleted
     CHECK(other->recoverableSessions().empty());
     rename(*app, "Sketch 2");
     app->setFixedClock(1'120'000);
-    app->tick();
+    tickAndAutosave(*app);
     CHECK(fs::exists(u.folder(left) / "autosave-2.json"));
 
     app->clearScratch();  // discarded after all
@@ -914,7 +914,7 @@ TEST_CASE("a recovered autosave's saved steps are checked like an opened file's"
         REQUIRE(d.execute({"track.add", json::parse(R"({"name": "Bass"})").value(), kUnit}));
         REQUIRE(earlier->history().switchBranch("main"));
         earlier->setFixedClock(1'060'000);
-        earlier->tick();
+        tickAndAutosave(*earlier);
         REQUIRE(fs::exists(u.folder(left) / "autosave-1.json"));
     }
     const fs::path autosave = u.folder(left) / "autosave-1.json";
@@ -1016,7 +1016,7 @@ TEST_CASE("a saved project's newer autosave is opened only when asked, keeping t
 
     p.rename("Edited after the save");
     p.app->setFixedClock(1'060'000);
-    p.app->tick();
+    tickAndAutosave(*p.app);
     REQUIRE(std::any_of(fs::directory_iterator(p.root / "song.json-data"), fs::directory_iterator(),
                         [](const fs::directory_entry& e) {
                             return e.path().filename().string().starts_with("autosave-");
@@ -1071,7 +1071,7 @@ TEST_CASE("a saved project's recovered autosave keeps what it could not restore 
     REQUIRE(p.app->save("song.json"));
     p.rename("After the save");
     p.app->setFixedClock(1'060'000);
-    p.app->tick();
+    tickAndAutosave(*p.app);
     const fs::path data = p.root / "song.json-data";
     REQUIRE(fs::exists(data / "autosave-1.json"));
     // Its branch step became one no file may replay: main alone comes back.
@@ -1100,7 +1100,7 @@ TEST_CASE("a saved project's recovered autosave keeps what it could not restore 
     SUBCASE("another autosave recovered before the save") {
         p.rename("Later");
         p.app->setFixedClock(1'120'000);
-        p.app->tick();
+        tickAndAutosave(*p.app);
         CHECK(run("project.recover", R"({"autosave": true})")["autosave"].asString() ==
               "autosave-3.json");
     }
@@ -1131,7 +1131,7 @@ std::string leaveRejectedBranches(const Unsaved& u, const std::string& left) {
         REQUIRE(d.execute({"track.add", json::Value::object(), kUnit}));
         REQUIRE(earlier->history().switchBranch("main"));
         earlier->setFixedClock(1'060'000);
-        earlier->tick();
+        tickAndAutosave(*earlier);
     }
     const fs::path file = u.folder(left) / "autosave-1.json";
     auto doc = json::parse(*readTextFile(file)).value();
@@ -1170,7 +1170,7 @@ TEST_CASE("a recovered unsaved session keeps what it writes inside its own folde
         earlier->txn().setProject(project);
         REQUIRE(earlier->commitTransaction(t));
         earlier->setFixedClock(1'060'000);
-        earlier->tick();
+        tickAndAutosave(*earlier);
     }
     auto app = u.run("20261114-100000-1");
     cmd::Dispatcher d(registry, *app);
@@ -1243,7 +1243,7 @@ TEST_CASE("an autosave written after a save is newer than the file whatever the 
     fs::last_write_time(file, fs::last_write_time(file) + std::chrono::seconds(30));
     p.rename("Edited after the save");
     p.app->setFixedClock(1'060'000);
-    p.app->tick();
+    tickAndAutosave(*p.app);
     REQUIRE(fs::exists(p.root / "song.json-data" / "autosave-1.json"));
     REQUIRE(p.app->open("song.json"));
     auto info = requireValue(d.execute({"project.get", json::Value::object(), kUnit}));
@@ -1265,10 +1265,10 @@ TEST_CASE("the newest autosave is the highest numbered, whatever the file clock"
     fs::last_write_time(file, fs::last_write_time(file) + std::chrono::hours(2));
     p.rename("First autosave");
     p.app->setFixedClock(1'060'000);
-    p.app->tick();
+    tickAndAutosave(*p.app);
     p.rename("Second autosave");
     p.app->setFixedClock(1'120'000);
-    p.app->tick();
+    tickAndAutosave(*p.app);
     REQUIRE(fs::exists(p.root / "song.json-data" / "autosave-2.json"));
     // As a clock set back between them leaves them: both after the file,
     // the older edits dated later.
@@ -1304,7 +1304,7 @@ TEST_CASE("a save holds what the autosaves before it hold: none of them is offer
     fs::last_write_time(file, fs::last_write_time(file) + std::chrono::hours(2));
     p.rename("Autosaved");
     p.app->setFixedClock(1'060'000);
-    p.app->tick();
+    tickAndAutosave(*p.app);
     REQUIRE(fs::exists(p.root / "song.json-data" / "autosave-1.json"));
     fs::last_write_time(p.root / "song.json-data" / "autosave-1.json",
                         fs::last_write_time(file) + std::chrono::hours(1));
@@ -1324,7 +1324,7 @@ TEST_CASE("a save holds what the autosaves before it hold: none of them is offer
     // The next autosave numbers on past what the file holds, and is offered.
     p.rename("Autosaved after");
     p.app->setFixedClock(1'200'000);
-    p.app->tick();
+    tickAndAutosave(*p.app);
     REQUIRE(p.app->open("song.json"));
     CHECK(p.app->newerAutosave(p.app->projectPath()).filename() == "autosave-2.json");
 }
@@ -1347,7 +1347,7 @@ TEST_CASE("a file saved before autosave numbers were kept in it still goes by fi
     REQUIRE(p.app->open("song.json"));
     p.rename("Older");
     p.app->setFixedClock(1'060'000);
-    p.app->tick();
+    tickAndAutosave(*p.app);
     REQUIRE(fs::exists(data / "autosave-1.json"));
     fs::last_write_time(data / "autosave-1.json", saved - std::chrono::seconds(10));
     REQUIRE(p.app->open("song.json"));
@@ -1365,7 +1365,7 @@ TEST_CASE("a saved project's autosave recovery whose preservation copy fails cha
     REQUIRE(p.app->save("song.json"));
     p.rename("After the save");
     p.app->setFixedClock(1'060'000);
-    p.app->tick();
+    tickAndAutosave(*p.app);
     const fs::path data = p.root / "song.json-data";
     REQUIRE(writeFileAtomic(data / "autosave-9.json", "garbage"));  // newer, unreadable
     REQUIRE(p.app->open("song.json"));
@@ -1442,7 +1442,7 @@ TEST_CASE("recovery never reads or repairs recordings through a link out of the 
         cmd::Dispatcher d(registry, *earlier);
         REQUIRE(d.execute({"track.add", json::Value::object(), kUnit}));
         earlier->setFixedClock(1'060'000);
-        earlier->tick();
+        tickAndAutosave(*earlier);
     }
     leaveRecording(outside / "rec" / "take.wav");
     fs::remove_all(u.folder(left) / "media");
@@ -1490,7 +1490,7 @@ TEST_CASE("recovery keeps a media folder that resolves inside the session, whate
         earlier->txn().setProject(project);
         REQUIRE(earlier->commitTransaction(t));
         earlier->setFixedClock(1'060'000);
-        earlier->tick();
+        tickAndAutosave(*earlier);
     }
     fs::create_directories(u.folder(left) / "intermediate");
     leaveRecording(u.folder(left) / "audio" / "rec" / "take.wav");
@@ -1514,7 +1514,7 @@ TEST_CASE("a named autosave must be newer than the file as the project was opene
     const fs::path data = p.root / "song.json-data";
     p.rename("Autosaved");
     p.app->setFixedClock(1'060'000);
-    p.app->tick();
+    tickAndAutosave(*p.app);
     REQUIRE(fs::exists(data / "autosave-1.json"));
     auto args = json::parse(R"({"autosave": true, "autosave_file": "autosave-1.json"})").value();
 
@@ -1550,7 +1550,7 @@ TEST_CASE("recovery opens no file through a link out of the session") {
         cmd::Dispatcher d(registry, *earlier);
         REQUIRE(d.execute({"track.add", json::Value::object(), kUnit}));
         earlier->setFixedClock(1'060'000);
-        earlier->tick();
+        tickAndAutosave(*earlier);
     }
     leaveRecording(wav);
     fs::create_directories(elsewhere.parent_path());
@@ -1586,7 +1586,7 @@ TEST_CASE("recovery reads no autosave and opens no lock through a link out of th
         cmd::Dispatcher d(registry, *earlier);
         REQUIRE(d.execute({"track.add", json::Value::object(), kUnit}));
         earlier->setFixedClock(1'060'000);
-        earlier->tick();
+        tickAndAutosave(*earlier);
     }
     auto app = u.run("20261114-100000-1");
     rename(*app, "Current work");
@@ -1644,7 +1644,7 @@ TEST_CASE("an autosave offered after a first save or a save as survives saving f
     REQUIRE(saved);
     p.rename("Autosaved");
     p.app->setFixedClock(1'060'000);
-    p.app->tick();
+    tickAndAutosave(*p.app);
     const fs::path offered = p.app->newerAutosave(file);
     REQUIRE_FALSE(offered.empty());
     fs::last_write_time(offered, t0 + std::chrono::hours(1));
@@ -1670,7 +1670,7 @@ TEST_CASE(
         cmd::Dispatcher d(registry, *earlier);
         REQUIRE(d.execute({"track.add", json::parse(R"({"name": "Keys"})").value(), kUnit}));
         earlier->setFixedClock(1'060'000);
-        earlier->tick();
+        tickAndAutosave(*earlier);
     }
     // One note at 1 s, half a second long, on tr_1; the last line torn.
     const std::string header =
@@ -1733,7 +1733,7 @@ TEST_CASE("recovery waits on no named pipe in a session a crash left behind") {
         cmd::Dispatcher d(registry, *earlier);
         REQUIRE(d.execute({"track.add", json::Value::object(), kUnit}));
         earlier->setFixedClock(1'060'000);
-        earlier->tick();
+        tickAndAutosave(*earlier);
     }
     REQUIRE(fs::exists(folder / "autosave-1.json"));
     auto app = u.run("20261114-100000-1");
@@ -1792,7 +1792,7 @@ TEST_CASE("a MIDI journal's 8-bit data puts nothing back, replaces nothing, save
             cmd::Dispatcher d(registry, *earlier);
             REQUIRE(d.execute({"track.add", *json::parse(R"({"name":"Keys"})"), kUnit}));
             earlier->setFixedClock(1'060'000);
-            earlier->tick();
+            tickAndAutosave(*earlier);
         }
         REQUIRE(writeFileAtomic(
             u.folder("earlier") / "media/rec/Keys-1.midi.jsonl",
@@ -2058,7 +2058,7 @@ TEST_CASE("a save that moves or copies the media retires the journal where the t
             cmd::Dispatcher d(registry, *earlier);
             REQUIRE(d.execute({"track.add", *json::parse(R"({"name":"Keys"})"), kUnit}));
             earlier->setFixedClock(1'060'000);
-            earlier->tick();
+            tickAndAutosave(*earlier);
         }
         const fs::path old = u.folder("earlier") / "media/rec/Keys-1.midi.jsonl";
         REQUIRE(writeFileAtomic(old, journalHeader() + body));
@@ -2127,7 +2127,7 @@ TEST_CASE("replacing an unsaved project without saving discards its journals wit
         cmd::Dispatcher d(registry, *earlier);
         REQUIRE(d.execute({"track.add", *json::parse(R"({"name":"Keys"})"), kUnit}));
         earlier->setFixedClock(1'060'000);
-        earlier->tick();
+        tickAndAutosave(*earlier);
     }
     const fs::path journal = u.folder("earlier") / "media/rec/Keys-1.midi.jsonl";
     REQUIRE(writeFileAtomic(journal, journalHeader() + "[0,144,60,100]\n[24000,128,60,0]\n"
@@ -2165,7 +2165,7 @@ TEST_CASE("a save that cannot read the autosave folder publishes nothing") {
     const auto saved = requireValue(readTextFile(file));
     p.rename("Autosaved");
     p.app->setFixedClock(1'060'000);
-    p.app->tick();
+    tickAndAutosave(*p.app);
     const auto dir = p.app->autosaveDir();
     REQUIRE(fs::exists(dir / "autosave-1.json"));
     struct Restore {
@@ -2229,7 +2229,7 @@ TEST_CASE("a project too large to be opened again is not written over the file b
     CHECK_FALSE(fs::exists(root.path / "template" / "project.json"));
     // Nor as an autosave, which a recovery could not open.
     app->setFixedClock(1'060'000);
-    app->tick();
+    tickAndAutosave(*app);
     CHECK(app->newerAutosave(file).empty());
     bool said = false;
     for (const auto& [topic, value] : app->takeEvents())
@@ -2277,7 +2277,7 @@ TEST_CASE("autosave numbers stay within what a project file can hold") {
         CHECK_FALSE(hasWarning(warnings, "project.autosaved_through"));
         p.rename("Edited");
         p.app->setFixedClock(1'060'000);
-        p.app->tick();
+        tickAndAutosave(*p.app);
         bool reported = false;
         for (const auto& [topic, value] : p.app->takeEvents())
             if (topic == "engine.error" && value.isString() &&
@@ -2468,7 +2468,7 @@ TEST_CASE_FIXTURE(app_test::AppRig,
     CHECK_FALSE(app->nextServiceDelayMs());
     // 60 s with no change: nothing is written.
     app->setFixedClock(1'060'000);
-    app->tick();
+    tickAndAutosave(*app);
     CHECK_FALSE(fs::exists(app->autosaveDir()));
 
     CHECK_FALSE(app->nextServiceDelayMs());
@@ -2480,7 +2480,7 @@ TEST_CASE_FIXTURE(app_test::AppRig,
         else
             CHECK(app->nextServiceDelayMs() == 60'000);
         app->setFixedClock(1'120'000 + static_cast<std::uint64_t>(i) * 60'000);
-        app->tick();
+        tickAndAutosave(*app);
     }
     std::vector<std::string> names;
     for (const auto& entry : fs::directory_iterator(app->autosaveDir()))
