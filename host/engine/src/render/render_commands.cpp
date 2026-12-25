@@ -112,13 +112,11 @@ void addRender(cmd::Registry& registry, const std::string& name) {
     c.description =
         "Arguments override the render settings (render.settings) for this call. Files go to the "
         "renders folder, named by pattern. job: true answers at once with a job. Each file lists "
-        "its outputs (with delivery "
-        "checks when a loudness target or a ceiling is set), branch, version, start_beat, "
-        "seconds, a render id (analyze.render, analyze.compare), an analysis summary, and "
+        "its outputs (with checks of a loudness target or ceiling), branch, version, start_beat, "
+        "seconds, a render id (for analyze.render), an analysis summary, and "
         "bars and markers in file seconds; preview: MP3; include_audio: MCP audio. "
-        "skipped lists files left out (skip_silent, if_exists skip). add_to_project puts "
-        "each file on a new track, rendered without the master playrate, which plays it "
-        "there.";
+        "skipped lists files left out. add_to_project puts "
+        "each file on a new track, rendered without the master playrate.";
     if (which == "render.stems")
         c.description +=
             " Without tracks, skipped also omits a channel with no audio source "
@@ -128,15 +126,14 @@ void addRender(cmd::Registry& registry, const std::string& name) {
             " performance plays a launcher performance instead of the arrangement: "
             "\"captured\" (the capture, on the version it began on unless version is "
             "given), a captured_performance (launch.commit's), or {from: \"launcher\", "
-            "start_beat, end_beat}. Its range replaces bounds. The result adds performance (the "
-            "object played), range, as_heard and not_heard_because; as_heard: true refuses any "
-            "other. Refusals name the launch: /performance/launches/N.";
+            "start_beat, end_beat}. Its range replaces bounds. The result adds performance, "
+            "range, as_heard and not_heard_because; as_heard: true refuses any "
+            "other.";
     if (which == "render.mix")
         c.description +=
             " The mix answers with its file's entry at the top level (path, secondary_path, "
             "outputs, peak_dbfs, …); analyze: summary or full adds the report inline. "
-            "masters renders several, a file each (the first on top, all in files); "
-            "a pattern without {track} then gets -{track}.";
+            "masters renders several, a file each (the first on top, all in files).";
     if (which == "render.dry-run")
         c.description =
             "Each file: path (where if_exists sends it), exists (its destination is already "
@@ -300,7 +297,7 @@ std::vector<cmd::ErrorSpec> renderErrors(std::string_view which) {
         {"render.path", "a destination is outside renders or unwritable", "change pattern"},
         {"render.exists", "a destination exists", "if_exists overwrite, number or skip"},
         {"render.secondary", "secondary is neither {format, bit_depth} nor \"none\"",
-         "e.g. {\"format\": \"flac\", \"bit_depth\": 16}"},
+         "a format with its bit_depth, or none"},
         {"render.format", "an output format is unknown", "render.settings"},
         {"render.normalize", "normalization cannot apply as set",
          "fix normalize as the path names"},
