@@ -87,6 +87,8 @@ std::atomic<Frames> g_bufferSizeRequest{0};
 std::atomic<int> g_connections{0};
 std::atomic<bool> g_failCapture{false};
 std::atomic<float> g_inputValue{0.0f};
+// The device's capture ports, and the one that has the input value (1-based; 0: all).
+std::atomic<int> g_capturePorts{2}, g_inputPort{0};
 // The audio ports' latency ranges' maxima (playback: our outputs to the
 // device; capture: the device to our inputs).
 std::atomic<Frames> g_playbackLatency{512}, g_captureLatency{0};
@@ -118,8 +120,12 @@ void run(Client* c) {
             g_appliedPeriod = n;
             if (c->bufferSize) c->bufferSize(n, c->bufferSizeArg);
         }
-        for (Port* p : c->ports)
-            if (!p->output && !p->midi) std::fill_n(p->buffer.begin(), n, g_inputValue.load());
+        for (int input = 0; Port* p : c->ports) {
+            if (p->output || p->midi) continue;
+            const int only = g_inputPort.load();
+            std::fill_n(p->buffer.begin(), n,
+                        only == 0 || only == ++input ? g_inputValue.load() : 0.0f);
+        }
         {
             // Queued MIDI goes to the next cycle, on the port it was queued for.
             std::lock_guard lock(g_midiMutex);
@@ -390,11 +396,15 @@ const char** jack_get_ports(Client*, const char*, const char* type, unsigned lon
         return out;
     }
     if ((flags & 0x6) == 0x6) {
-        static const char* kCapture[] = {"system:capture_1", "system:capture_2"};
-        auto** out = static_cast<const char**>(std::malloc(3 * sizeof(const char*)));
-        out[0] = kCapture[0];
-        out[1] = kCapture[1];
-        out[2] = nullptr;
+        static const std::vector<std::string> kCapture = [] {
+            std::vector<std::string> names;
+            for (int i = 1; i <= 256; ++i) names.push_back("system:capture_" + std::to_string(i));
+            return names;
+        }();
+        const auto count = std::min(kCapture.size(), std::size_t(g_capturePorts.load()));
+        auto** out = static_cast<const char**>(std::malloc((count + 1) * sizeof(const char*)));
+        for (std::size_t i = 0; i < count; ++i) out[i] = kCapture[i].c_str();
+        out[count] = nullptr;
         return out;
     }
     if ((flags & 0x5) != 0x5) return nullptr;
@@ -456,6 +466,8 @@ void fakejack_stall(int stalled) {
 }
 void fakejack_fail_open(int fail) { g_failOpen = fail != 0; }
 void fakejack_set_input(float value) { g_inputValue = value; }
+void fakejack_capture_ports(int count) { g_capturePorts = count; }
+void fakejack_input_port(int port) { g_inputPort = port; }
 // The device's latencies change (a connection, PipeWire settling): the
 // server tells the client that the graph changed, as after a connection.
 void fakejack_set_latency(Frames playback, Frames capture) {

@@ -237,7 +237,7 @@ TEST_CASE("audio device: settings become engine.start arguments") {
     // Defaults: WASAPI, its default devices, the output's own rate.
     CHECK(args(s) == canon(R"({"backend":"portaudio","block":256,"host_api":"Windows WASAPI",)"
                            R"("inputs":1,"rate":48000.0})"));
-    // Named devices; every input channel (up to 32) and output (up to 64); a
+    // Named devices; every input channel and output (up to 64 each); a
     // chosen rate wins.
     s.outputDevice = "Interface";
     s.inputDevice = "Interface";
@@ -246,6 +246,14 @@ TEST_CASE("audio device: settings become engine.start arguments") {
     CHECK(args(s) == canon(R"({"backend":"portaudio","block":64,"host_api":"Windows WASAPI",)"
                            R"("output_device":"Interface","input_device":"Interface","inputs":8,)"
                            R"("outputs":10,"rate":44100.0})"));
+    // A console's 48 inputs are all asked for, and as many as the engine takes of a larger one.
+    for (const auto& [has, asks] : {std::pair{48u, 48}, std::pair{128u, 64}}) {
+        const std::vector<engine::AudioDevice> console{
+            {"ALSA", "Console", has, 2, 48000, true, true}};
+        gui::AudioDeviceSettings all;
+        all.backend = "portaudio";
+        CHECK(json::integer(gui::engineStartArgs(all, console), "inputs") == asks);
+    }
     // Playback only opens no input.
     s.record = false;
     s.rate = 0;
@@ -327,6 +335,7 @@ TEST_CASE("audio device: Refresh stops the engine, lists the devices again and s
     CHECK(f.node("audio.refresh")->valueText() == "Refresh");
     // A device plugged in since: Refresh stops the engine, lists, starts.
     present.push_back({"Windows WASAPI", "USB Mic", 2, 0, 48000, false, false});
+    present.push_back({"Windows WASAPI", "Console", 128, 0, 48000, false, false});
     calls.clear();
     REQUIRE(f.root->click("audio.refresh"));
     f.root->frame(false);
@@ -338,12 +347,12 @@ TEST_CASE("audio device: Refresh stops the engine, lists the devices again and s
     CHECK(errors.empty());
     REQUIRE(audio.isOpen());
     REQUIRE(f.root->click("audio.input.set"));
-    bool listed = false;
     ui::Node* inputs = f.root->find("audio.input.menu");
     REQUIRE(inputs);
-    for (const ui::MenuItem& item : ui::menuItems(*inputs))
-        listed = listed || item.label.find("USB Mic") != std::string::npos;
-    CHECK(listed);
+    std::vector<std::string> labels;
+    for (const ui::MenuItem& item : ui::menuItems(*inputs)) labels.push_back(item.label);
+    CHECK(std::ranges::count(labels, "USB Mic (2 in)") == 1);
+    CHECK(std::ranges::count(labels, "Console (128 in, 1-64 used)") == 1);
     f.root->closePopups();
     audio.open();
     f.root->frame(false);

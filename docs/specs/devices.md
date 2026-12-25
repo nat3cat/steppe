@@ -51,7 +51,8 @@ the project is open all the same, and a warning says why nothing plays.
   set wins. `force_graph` forces both for the whole graph while we run. Plain JACK ignores all three.
 - **The rate counts from the first cycle on.** Before that pipewire-jack may report a default, and it reports changes that
   aren't any while the client joins. Up to a second is waited for that cycle.
-- An output is registered for each physical playback port, 2 to 64, unless a number is asked for.
+- An output is registered for each physical playback port, 2 to 64, unless a number is asked for, and an input for each
+  capture port, up to 64.
 
 ### PortAudio
 
@@ -59,6 +60,7 @@ Core Audio on macOS, WASAPI and ASIO on Windows. The wrapper also builds on Linu
 tested there (`host/engine/tests/devices/test_portaudio.cpp`); the library isn't.
 
 - **Devices are chosen by host API and name,** never by number, since numbers change. Two of the same name are refused.
+- **The interface opens every channel** a device has, up to 64 each way, and its lists say so where there are more.
 - **Rates:** Core Audio switches the device when a rate is asked for, and converts what it can't run. WASAPI's shared mode
   always converts. ASIO runs what the driver runs.
 - The callback stays on the driver's thread. How the helpers beside it are scheduled is in

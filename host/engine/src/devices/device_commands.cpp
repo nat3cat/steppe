@@ -109,7 +109,8 @@ void addEngineStart(cmd::Registry& registry) {
     c.description =
         "Use backend jack (Linux default), portaudio (native macOS/Windows) or dummy (paced, "
         "no device, default elsewhere). For portaudio use exact host_api, input_device and "
-        "output_device names from engine.devices. inputs defaults to 0. outputs defaults to "
+        "output_device names from engine.devices. inputs defaults to 0 (JACK opens up to 64). "
+        "outputs defaults to "
         "JACK's physical playback port count (2-64), otherwise 2. Route masters with "
         "track.set hw_output. PortAudio opens up to 16 MIDI ports each way (engine.inputs). "
         "block requests 256 frames by default. Check period for the actual size. rate "
@@ -136,8 +137,10 @@ void addEngineStart(cmd::Registry& registry) {
                  .field("input_device", &EngineStartArgs::inputDevice)
                  .field("output_device", &EngineStartArgs::outputDevice)
                  .field("rate", &EngineStartArgs::rate, schema::number().range(1, 768000))
-                 .field("inputs", &EngineStartArgs::inputs, schema::integer().range(0, 64))
-                 .field("outputs", &EngineStartArgs::outputs, schema::integer().range(2, 64))
+                 .field("inputs", &EngineStartArgs::inputs,
+                        schema::integer().range(0, model::kMaxDeviceInputs))
+                 .field("outputs", &EngineStartArgs::outputs,
+                        schema::integer().range(2, model::kMaxDeviceOutputs))
                  .field("block", &EngineStartArgs::block, schema::integer().range(16, 4096))
                  .field("anticipative", &EngineStartArgs::anticipative)
                  .field("force_graph", &EngineStartArgs::forceGraph)

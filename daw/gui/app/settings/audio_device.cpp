@@ -27,6 +27,12 @@ std::string frames(unsigned block, double rate) {
     return text;
 }
 
+// " (8 in)": a device's channels; where it has more than the engine opens, how many it uses.
+std::string channelNote(std::uint32_t has, int most, const char* direction) {
+    const std::string note = " (" + std::to_string(has) + " " + direction;
+    return note + (has > std::uint32_t(most) ? ", 1-" + std::to_string(most) + " used)" : ")");
+}
+
 ui::Label& note(ui::Node& form, const std::string& id, const std::string& text) {
     auto& label = form.emplace<ui::Label>(id, text, ui::Font::Ui, "small", "ink-quiet");
     label.layout.width = ui::SizeRule::fraction();
@@ -261,7 +267,7 @@ AudioDeviceDialog::Choices AudioDeviceDialog::outputs() {
     output("System default", "");
     for (const auto& d : devices_)
         if (d.hostApi == host() && d.outputs > 0)
-            output(d.name + " (" + std::to_string(d.outputs) + " out)", d.name);
+            output(d.name + channelNote(d.outputs, model::kMaxDeviceOutputs, "out"), d.name);
     return out;
 }
 
@@ -283,7 +289,7 @@ AudioDeviceDialog::Choices AudioDeviceDialog::inputs() {
     input("System default", "");
     for (const auto& d : devices_)
         if (d.hostApi == host() && d.inputs > 0)
-            input(d.name + " (" + std::to_string(d.inputs) + " in)", d.name);
+            input(d.name + channelNote(d.inputs, model::kMaxDeviceInputs, "in"), d.name);
     return out;
 }
 

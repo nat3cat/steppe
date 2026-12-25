@@ -575,7 +575,7 @@ void Engine::Impl::RenderLoop::publishChunks(std::uint32_t n, bool ok) {
     detail::ChunkRing& output = p.rateOutput ? *p.rateOutput : *e_.start_.ring_;
     detail::Chunk& c = *output.slot();
     fill(c, p.nodes[p.mainMaster].post, n, ok);
-    std::array<float*, 64> channels{};
+    std::array<float*, model::kMaxDeviceOutputs> channels{};
     const std::uint32_t width = std::min<std::uint32_t>(c.width(), 64);
     for (std::uint32_t ch = 0; ch < width; ++ch) channels[ch] = c.channel(ch);
     if (ok)

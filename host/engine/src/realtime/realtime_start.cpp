@@ -99,8 +99,8 @@ void Engine::Impl::prepareCallback(Backend& backend, const BackendConfig& config
     start_.hardwareMidi_ = std::make_unique<detail::HardwareMidiRuntime>();
     start_.midiSource_ = &backend;
     start_.deviceRate_.store(config.sampleRate, std::memory_order_relaxed);
-    start_.deviceInputs_ = std::min<std::uint32_t>(config.inputs, 64);
-    start_.deviceOutputs_ = std::min<std::uint32_t>(config.outputs, 64);
+    start_.deviceInputs_ = std::min<std::uint32_t>(config.inputs, model::kMaxDeviceInputs);
+    start_.deviceOutputs_ = std::min<std::uint32_t>(config.outputs, model::kMaxDeviceOutputs);
     // Kept across plan swaps; slots for a plan's strips are assigned in load().
     shared_.outputs.meters_ = std::make_shared<MeterBank>();
     if (start_.mainWake_) shared_.outputs.meters_->setMainThreadWake(*start_.mainWake_);

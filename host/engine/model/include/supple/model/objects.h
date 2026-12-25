@@ -161,7 +161,9 @@ bool validTrackColor(std::string_view color);
 // A strip's channels at most: the main pair and up to 126 auxiliary
 // channels (a multi-out instrument's outputs), as REAPER.
 inline constexpr int kMaxTrackChannels = 128;
-// Device output channels a master can play to.
+// A device's channels at most: the inputs a track can record, and the outputs a
+// master can play to.
+inline constexpr int kMaxDeviceInputs = 64;
 inline constexpr int kMaxDeviceOutputs = 64;
 
 // Whole-chain pre-fader render, with original objects retained.

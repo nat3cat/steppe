@@ -10,6 +10,7 @@
 #include "midi/midi_output.h"
 #include "supple/base/rt.h"
 #include "supple/engine/portaudio.h"
+#include "supple/model/objects.h"
 
 namespace supple::engine {
 namespace {
@@ -249,8 +250,8 @@ struct PortAudioBackend::Impl {
         for (std::uint32_t c = 2; c < config.outputs; ++c) std::fill_n(out[c], frames, 0.0f);
         midi.begin(frames);
         if (queues) queues->collect(source->now(), config.sampleRate, frames);
-        std::array<const float*, 64> inputs{};
-        std::array<float*, 64> outputs{};
+        std::array<const float*, model::kMaxDeviceInputs> inputs{};
+        std::array<float*, model::kMaxDeviceOutputs> outputs{};
         for (std::uint32_t offset = 0; offset < frames;) {
             const auto count = std::min(config.blockSize, frames - offset);
             for (std::uint32_t c = 0; c < config.inputs; ++c)
@@ -322,11 +323,13 @@ Status PortAudioBackend::start(const BackendConfig& config, Callback callback) {
                      "stop the engine before starting another stream");
     if (!self.api) return unsupported();
     if (!std::isfinite(config.sampleRate) || config.sampleRate < 1 || config.sampleRate > 768000 ||
-        !config.blockSize || config.blockSize > 65536 || config.inputs > 64 || config.outputs < 2 ||
-        config.outputs > 64 || !callback || !std::isfinite(self.options.stopTimeoutSeconds) ||
-        self.options.stopTimeoutSeconds <= 0)
+        !config.blockSize || config.blockSize > 65536 || config.inputs > model::kMaxDeviceInputs ||
+        config.outputs < 2 || config.outputs > model::kMaxDeviceOutputs || !callback ||
+        !std::isfinite(self.options.stopTimeoutSeconds) || self.options.stopTimeoutSeconds <= 0)
         return Error("backend.config", "invalid rate, block, channels or stop timeout", "/backend",
-                     "use 1..768000 Hz, a positive block, 0..64 inputs and 2..64 outputs");
+                     "use 1..768000 Hz, a positive block, 0.." +
+                         std::to_string(model::kMaxDeviceInputs) + " inputs and 2.." +
+                         std::to_string(model::kMaxDeviceOutputs) + " outputs");
     midi().open();
     const PaError error = self.api->initialize();
     if (error != paNoError) return failure(*self.api, error, "/backend");

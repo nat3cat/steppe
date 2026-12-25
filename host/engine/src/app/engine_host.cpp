@@ -41,10 +41,10 @@ Result<Device> openDevice(const AppOptions& app, std::string_view kind, std::uin
         };
         // One input per physical capture port, so any device input can feed a track, and one
         // output per physical playback port, so any master can play to any of them (ADR-0056).
-        config.inputs = ports(JackBackend::captureNames(o), 32, config.inputs);
-        config.outputs = device.outputs > 0
-                             ? device.outputs
-                             : ports(JackBackend::playbackNames(o), 64, config.outputs);
+        config.inputs = ports(JackBackend::captureNames(o), model::kMaxDeviceInputs, config.inputs);
+        config.outputs = device.outputs > 0 ? device.outputs
+                                            : ports(JackBackend::playbackNames(o),
+                                                    model::kMaxDeviceOutputs, config.outputs);
         return Device{std::make_unique<JackBackend>(o), config};
 #else
         return Error("backend.unsupported", "the JACK backend is unavailable on this platform",

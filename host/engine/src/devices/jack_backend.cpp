@@ -4,6 +4,7 @@
 #include "supple/base/main_thread_wake.h"
 #include "supple/engine/bench_probe.h"
 #include "supple/engine/jack.h"
+#include "supple/model/objects.h"
 
 #include <dlfcn.h>
 #include <pthread.h>
@@ -210,7 +211,6 @@ Result<std::vector<std::string>> audioPortNames(const JackOptions& options, unsi
 }  // namespace
 
 struct JackBackend::Impl {
-    static constexpr std::uint32_t kMaxPorts = 64;
     static constexpr std::size_t kMaxMidiPorts = BackendMidi::kMaxPorts;
     enum State : int { kRunning, kStopping, kStopped };
 
@@ -226,7 +226,8 @@ struct JackBackend::Impl {
     JackClient* client = nullptr;
     detail::JackPlacement placement;
 
-    std::array<JackPort*, kMaxPorts> inPorts{}, outPorts{};
+    std::array<JackPort*, model::kMaxDeviceInputs> inPorts{};
+    std::array<JackPort*, model::kMaxDeviceOutputs> outPorts{};
     std::vector<std::string> inputNames, outputNames;  // what each is connected to
 
     // One of our ports for each device's, by BackendMidi index. The process callback serves them
@@ -260,7 +261,7 @@ struct JackBackend::Impl {
 
     int process(Frames n) SUPPLE_RT {
         BenchProbe::Timer timer(benchProbe, true, n);
-        std::array<float*, kMaxPorts> out;
+        std::array<float*, model::kMaxDeviceOutputs> out;
         for (std::uint32_t c = 0; c < config.outputs; ++c)
             out[c] = static_cast<float*>(api->portGetBuffer(outPorts[c], n));
         const auto open = midi.begin(n);
@@ -303,14 +304,14 @@ struct JackBackend::Impl {
     }
 
     // A period, in blocks of the size the engine asked for.
-    void run(const std::array<float*, kMaxPorts>& out, Frames n) SUPPLE_RT {
+    void run(const std::array<float*, model::kMaxDeviceOutputs>& out, Frames n) SUPPLE_RT {
         // The engine writes stereo; the device's other ports stay silent.
         for (std::uint32_t c = 2; c < config.outputs; ++c) std::fill_n(out[c], n, 0.0f);
-        std::array<const float*, kMaxPorts> in;
+        std::array<const float*, model::kMaxDeviceInputs> in;
         for (std::uint32_t c = 0; c < config.inputs; ++c)
             in[c] = static_cast<const float*>(api->portGetBuffer(inPorts[c], n));
-        std::array<float*, kMaxPorts> blockOut;
-        std::array<const float*, kMaxPorts> blockIn;
+        std::array<float*, model::kMaxDeviceOutputs> blockOut;
+        std::array<const float*, model::kMaxDeviceInputs> blockIn;
         for (Frames at = 0; at < n;) {
             const Frames frames = std::min<Frames>(config.blockSize, n - at);
             for (std::uint32_t c = 0; c < config.outputs; ++c) blockOut[c] = out[c] + at;
@@ -577,11 +578,12 @@ Status JackBackend::start(const BackendConfig& config, Callback callback) {
         options_.requestRate > 768000)
         return Error("backend.config", "invalid requested graph rate", "/rate",
                      "use a finite rate from 1 to 768000 Hz, or 0 for the graph's own rate");
-    if (config.blockSize == 0 || config.outputs == 0 || config.outputs > Impl::kMaxPorts ||
-        config.inputs > Impl::kMaxPorts)
+    if (config.blockSize == 0 || config.outputs == 0 || config.outputs > model::kMaxDeviceOutputs ||
+        config.inputs > model::kMaxDeviceInputs)
         return Error("backend.config",
                      "the JACK backend needs a block size, 1 to " +
-                         std::to_string(Impl::kMaxPorts) + " outputs and at most as many inputs",
+                         std::to_string(model::kMaxDeviceOutputs) + " outputs and at most " +
+                         std::to_string(model::kMaxDeviceInputs) + " inputs",
                      {},
                      "provide a positive block_size and an output/input channel count within the "
                      "backend port limit");

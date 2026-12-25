@@ -7,11 +7,14 @@
 #include <cstdint>
 #include <utility>
 
+#include "supple/model/objects.h"
+
 namespace supple::gui {
 namespace {
 
-constexpr std::uint32_t kMaxInputs = 32;  // as many as JACK opens
-constexpr std::uint32_t kMaxOutputs = 64;
+// As many as the engine opens.
+constexpr std::uint32_t kMaxInputs = model::kMaxDeviceInputs;
+constexpr std::uint32_t kMaxOutputs = model::kMaxDeviceOutputs;
 
 Error audioError(const std::string& field, const std::string& message, const std::string& hint) {
     return Error("preferences.audio", message, "/audio/" + field, hint);

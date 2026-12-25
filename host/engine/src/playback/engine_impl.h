@@ -289,7 +289,8 @@ struct Engine::Impl {
     void smoothCut() SUPPLE_RT;
     void smoothDrop() SUPPLE_RT;
     // `out` advanced by `by` frames, every device channel.
-    std::array<float*, 64> advanced(float* const* out, std::uint32_t by) const SUPPLE_RT;
+    std::array<float*, model::kMaxDeviceOutputs> advanced(float* const* out,
+                                                          std::uint32_t by) const SUPPLE_RT;
     bool wantNow() const SUPPLE_RT { return callback().xport_.want && !callback().countHold_; }
     // Adopts the plans the renderer handed over that are due; the frames until
     // the next one's turn (at most `k`).

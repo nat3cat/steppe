@@ -299,6 +299,46 @@ TEST_CASE("an LLM plays the song in real time over the bus (a stand-in libjack)"
     fake.reset();
 }
 
+TEST_CASE("every input of a large console feeds a track") {
+    FakeJack& fake = fakeJack();
+    fake.reset(1024);
+    fake.capturePorts(48);
+    Root root;
+    EngineRegistry registry;
+    AppOptions o;
+    o.workdir = root.path;
+    o.jackLibrary = FakeJack::kPath;
+    auto app = createApp(o, model::Project::linear());
+    cmd::Dispatcher d(registry, *app);
+    auto call = [&](std::string command, std::string_view args) {
+        return requireValue(d.execute({std::move(command), j(args), kTest}));
+    };
+    call("track.add", R"({"name": "Talkback"})");
+    call("track.set", R"({"track": "tr_1", "armed": true, "record_input": [48], "monitor": "on"})");
+    call("engine.start", R"({"backend": "jack"})");
+    CHECK(call("engine.inputs", "{}")["audio"].asArray().size() == 48);
+
+    // Only what the console sends on 48 is heard on the track.
+    const auto peak = [&](int port) {
+        fake.inputPort(port);
+        fake.setInput(0.5f);
+        const auto from = fake.cycles();
+        while (fake.cycles() < from + 200)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return fake.outputPeak("");
+    };
+    CHECK(peak(47) < 1e-4f);
+    CHECK(peak(48) > 0.1f);
+    call("engine.stop", "{}");
+
+    // From a device with more, the engine opens as many as it takes.
+    fake.capturePorts(100);
+    call("engine.start", R"({"backend": "jack"})");
+    CHECK(call("engine.inputs", "{}")["audio"].asArray().size() == model::kMaxDeviceInputs);
+    call("engine.stop", "{}");
+    fake.reset();
+}
+
 TEST_CASE("the tick restarts the engine after a device change, then gives up and reports") {
     FakeJack& fake = fakeJack();
     fake.reset(1024);

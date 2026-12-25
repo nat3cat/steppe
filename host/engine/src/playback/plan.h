@@ -464,6 +464,7 @@ struct Plan {
     // callback's transport de-click never shapes them (realtime.cpp,
     // device_smoothing.h).
     std::uint64_t monitoredOutputs = 0;
+    static_assert(model::kMaxDeviceOutputs <= 64);
     std::vector<Edge> edges;
     std::vector<ModEdge> modEdges;  // modulation routes, in route id order
     // Telemetry: each bound target's last offset, written by the executor that

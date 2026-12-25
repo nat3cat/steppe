@@ -296,7 +296,7 @@ void Engine::Impl::cycleTransport(const float* const* in, float* const* out,
         callback().countPos_ += k;
         callback().countLeft_ -= k;
         if (k < frames) {
-            std::array<const float*, 64> inAt{};
+            std::array<const float*, model::kMaxDeviceInputs> inAt{};
             for (std::uint32_t c = 0; c < start_.deviceInputs_ && c < inAt.size(); ++c)
                 inAt[c] = in && in[c] ? in[c] + k : nullptr;
             const auto outAt = advanced(out, k);
@@ -363,7 +363,7 @@ void Engine::Impl::callbackCycle(const float* const* in, float* const* out, std:
     detail::Plan* plan = nextPlan(frames, first);
     if (first > 0) {  // a queued plan takes over inside this cycle
         callbackCycle(in, out, first, midiBase);
-        std::array<const float*, 64> input{};
+        std::array<const float*, model::kMaxDeviceInputs> input{};
         for (std::uint32_t c = 0; c < start_.deviceInputs_ && c < input.size(); ++c)
             input[c] = in && in[c] ? in[c] + first : nullptr;
         const auto rest = advanced(out, first);
@@ -491,7 +491,7 @@ bool Engine::Impl::playBlocks(ExecutorState& cx, const float* const* in, float* 
                               std::uint32_t frames, std::uint32_t midiBase) SUPPLE_RT {
     detail::Plan& plan = *cx.plan_;
     LoopRange& loop = callback().loopC_;
-    std::array<const float*, 64> inAt{};
+    std::array<const float*, model::kMaxDeviceInputs> inAt{};
     // The frames it has played in rtEpoch_. It is the only writer here, so a
     // plain local then one store.
     const std::int64_t played = shared_.played.rtStream_.load(std::memory_order_relaxed);
@@ -643,8 +643,9 @@ void Engine::Impl::smoothDrop() SUPPLE_RT {
                                start_.deviceRate_.load(std::memory_order_relaxed));
 }
 
-std::array<float*, 64> Engine::Impl::advanced(float* const* out, std::uint32_t by) const SUPPLE_RT {
-    std::array<float*, 64> at{};
+std::array<float*, model::kMaxDeviceOutputs> Engine::Impl::advanced(
+    float* const* out, std::uint32_t by) const SUPPLE_RT {
+    std::array<float*, model::kMaxDeviceOutputs> at{};
     for (std::uint32_t c = 0; c < start_.deviceOutputs_; ++c) at[c] = out[c] + by;
     return at;
 }
@@ -800,7 +801,7 @@ void Engine::Impl::anticipativeCycle(const float* const* in, float* const* out,
                     .left = callback().rtEpoch_,
                     .heard = playedStream(callback().rtEpoch_)});
     }
-    std::array<const float*, 64> inAt{};
+    std::array<const float*, model::kMaxDeviceInputs> inAt{};
     for (std::uint32_t done = 0; done < frames;) {
         std::uint32_t k = takeHandoffs(frames - done);
         for (std::uint32_t c = 0; c < start_.deviceInputs_; ++c)
