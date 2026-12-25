@@ -9,6 +9,7 @@
 #include "app/scratch_session.h"
 #include "app_test_support.h"
 #include "supple/base/files.h"
+#include "supple/test/result.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -106,8 +107,24 @@ TEST_CASE_FIXTURE(Rig, "a first save that cannot write the project changes nothi
         CHECK(text(project / "media/loop.wav") == "theirs");
         CHECK(copies() == 1);
     }
+    SUBCASE("a media file of the same length is there already") {
+        fs::create_directories(project / "media");
+        REQUIRE(writeFileAtomic(project / "media/loop.wav", "2.0"));
+        CHECK(requireError(save()).code == "project.media_exists");
+        CHECK(text(project / "media/loop.wav") == "2.0");
+        CHECK(copies() == 1);
+    }
     CHECK(text(folder / "media/rec/Vocal-1.wav") == "one");
     CHECK(text(folder / "media/loop.wav") == "two");
+}
+
+TEST_CASE_FIXTURE(Rig, "a first save goes on where one that crashed had placed the media") {
+    fs::create_directories(project / "media/rec");
+    REQUIRE(writeFileAtomic(project / "media/rec/Vocal-1.wav", "one"));
+    REQUIRE(save());
+    CHECK(text(project / "media/rec/Vocal-1.wav") == "one");
+    CHECK(text(project / "media/loop.wav") == "two");
+    CHECK_FALSE(fs::exists(folder / "media"));
 }
 
 TEST_CASE_FIXTURE(Rig, "a project that may be on disk keeps its media, and so does the folder") {

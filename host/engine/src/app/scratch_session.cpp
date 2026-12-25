@@ -148,7 +148,11 @@ Result<std::vector<fs::path>> ScratchSession::filesToMove(
     for (const auto& file : files) {
         const auto status = fs::symlink_status(to / file, ec);
         if (ec && !absent(ec)) return moveError(ec.message(), to / file);
-        if (fs::exists(status))
+        // Said at once where no reading is needed. One of the same size may be this project's own,
+        // from a save that crashed: MediaStage compares them.
+        if (fs::exists(status) &&
+            !(fs::is_regular_file(status) &&
+              fs::file_size(to / file, ec) == fs::file_size(from / file, ec) && !ec))
             return Error("project.media_exists", (to / file).string() + " already exists", {},
                          "save into another folder; scratch media is unchanged");
         ec.clear();

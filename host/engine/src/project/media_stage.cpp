@@ -33,6 +33,17 @@ bool taken(const fs::path& path) {
     std::error_code ec;
     return fs::exists(fs::symlink_status(path, ec));
 }
+
+// Whether `place` is a file with the bytes of `original` that stays when that one goes.
+bool isCopy(const fs::path& original, const fs::path& place, const std::function<bool()>& stop) {
+    std::error_code ec;
+    // A link in the way may lead to the original itself.
+    if (!fs::is_regular_file(fs::symlink_status(place, ec)) ||
+        fs::equivalent(original.parent_path(), place.parent_path(), ec) || ec)
+        return false;
+    return fileIdentity(original) == fileIdentity(place) ||
+           detail::sameBytes(original, place, stop);
+}
 }  // namespace
 
 MediaStage::MediaStage(fs::path from, fs::path to, Originals originals)
@@ -130,12 +141,12 @@ Status MediaStage::makeOne(const fs::path& file, const Work& work) {
     const auto size = fs::file_size(original, ec);
     if (ec) return failed(ec.message(), file);
     if (taken(place)) {
-        if (originals_ == Originals::Go)
+        const auto from = fileIdentity(original, true), there = fileIdentity(place, true);
+        const bool same = from && there && isCopy(original, place, work.stop);
+        if (work.stop && work.stop()) return stopped();
+        if (!same && originals_ == Originals::Go)
             return Error("project.media_exists", place.string() + " already exists", {},
                          "save into another folder; scratch media is unchanged");
-        const auto from = fileIdentity(original, true), there = fileIdentity(place, true);
-        const bool same = from && there && detail::sameBytes(original, place, work.stop);
-        if (work.stop && work.stop()) return stopped();
         if (!same)
             return Error("media.conflict", place.string() + " already exists with other contents",
                          {}, "save into a folder of its own, without another project's media");

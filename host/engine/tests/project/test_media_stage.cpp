@@ -184,12 +184,34 @@ TEST_CASE_FIXTURE(Rig, "a file that has its place already") {
     write(from / "a.wav", "same");
     write(to / "a.wav", "same");
     const Files files{"a.wav"};
-    SUBCASE("is refused when the originals go: it is another project's") {
+    SUBCASE("is refused with other bytes when the originals go: it is another project's") {
+        write(to / "a.wav", "also");
+        begin(Originals::Go);
+        CHECK(requireError(stage->make(files)).code == "project.media_exists");
+        CHECK(text(to / "a.wav") == "also");
+    }
+    SUBCASE("is refused when it is only a way to the original, which goes") {
+        std::error_code ec;
+        fs::remove_all(to);
+        SUBCASE("itself") {
+            fs::create_directories(to);
+            fs::create_symlink(from / "a.wav", to / "a.wav", ec);
+        }
+        SUBCASE("its folder") { fs::create_directory_symlink(from, to, ec); }
+        if (ec) return;  // Windows lets only some users make one
         begin(Originals::Go);
         CHECK(requireError(stage->make(files)).code == "project.media_exists");
     }
     SUBCASE("is used when it has the same bytes") {
-        begin(Originals::Stay);
+        Originals originals = Originals::Stay;
+        SUBCASE("while the originals stay") {}
+        SUBCASE("when they go") { originals = Originals::Go; }
+        SUBCASE("when they go, as a second name of the original") {
+            originals = Originals::Go;
+            fs::remove(to / "a.wav");
+            if (!linkFile(from / "a.wav", to / "a.wav")) return;
+        }
+        begin(originals);
         const auto before = fileIdentity(to / "a.wav");
         REQUIRE(stage->make(files));
         SUBCASE("as long as it has them") {
@@ -219,6 +241,7 @@ TEST_CASE_FIXTURE(Rig, "a file that has its place already") {
     }
     stage.reset();
     CHECK(fs::exists(to / "a.wav"));
+    CHECK(fs::exists(from / "a.wav"));
     CHECK_FALSE(fs::exists(to / ".pending"));
 }
 

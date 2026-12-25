@@ -418,6 +418,8 @@ in or named where it is, as the user prefers. A missing file is reported and nev
   folder.
 - Audio is on the disk before a project that names it is. A first save that fails removes what it put there, unless the
   project may already be there (`project.sync`). One that copies leaves it for the next try.
+- **A crash before the project was written** leaves the media in their places without it. The next save into that folder
+  uses each file that has the same bytes. Any other file of the name refuses the save, as it may be another project's.
 
 Sending a project to someone else is in [project transfer](project-transfer.md).
 

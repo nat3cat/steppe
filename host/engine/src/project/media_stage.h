@@ -45,10 +45,10 @@ class MediaStage {
         std::function<void(double fraction, const std::filesystem::path& file)> progress;
     };
     // Makes each of `files`, checked and on the disk, unless it was made before and its original
-    // has not changed since. A file that has its place already is used if the originals stay and
-    // it has the same bytes ("media.conflict" when not), and otherwise refused
-    // ("project.media_exists"). One whose original is gone is left out. "save.stopped" when `stop`
-    // says so.
+    // has not changed since. A file that has its place already is used if it has the same bytes:
+    // a save that crashed before the project was written leaves such. Another is refused:
+    // "project.media_exists" where the originals go, else "media.conflict". One whose original is
+    // gone is left out. "save.stopped" when `stop` says so.
     Status make(const std::vector<std::filesystem::path>& files, const Work& work = {});
     // Whether make() would find nothing to do.
     bool made(const std::vector<std::filesystem::path>& files) const;
