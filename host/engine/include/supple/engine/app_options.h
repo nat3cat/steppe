@@ -57,6 +57,7 @@ struct AppOptions {
     std::shared_ptr<RuntimeProtectionOps> runtimeProtectionOps;  // null: Linux operations
     std::function<void()> jobStartedHook;   // worker-entry barrier for deterministic tests
     std::function<void()> jobFinishedHook;  // worker completion notification for tests
+    std::size_t maxProjectBytes = 0;  // tests: the largest project file saved (0: any that opens)
     // Tests: how many bytes a recording's hash worker reads at a time (0: 64 KiB), and a call
     // from that worker between two chunks, with nothing locked, so a test can save mid-read.
     std::size_t hashChunkBytes = 0;

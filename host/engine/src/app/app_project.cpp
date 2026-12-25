@@ -196,7 +196,11 @@ Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warn
         // the disk here, before the project that uses it.
         std::error_code ec;
         if (fs::is_directory(media, ec)) SUPPLE_TRY(syncParentDirectories(media / "any"));
-        return publishProject(path, model::serializeProjectFile(versions(), history, through));
+        auto text =
+            projectText([&] { return model::serializeProjectFile(versions(), history, through); },
+                        options_.maxProjectBytes);
+        if (!text) return std::move(text).error();
+        return publishProject(path, *text);
     };
     std::vector<fs::path> copied;  // what this save put in the new media folder
     if (fromScratch) {
@@ -288,7 +292,7 @@ Result<ProjectPlugins> EngineApp::projectPlugins(const fs::path& where, bool asT
     const fs::path path = resolve(where);
     std::error_code ec;
     const fs::path file = asTemplate && fs::is_directory(path, ec) ? path / "project.json" : path;
-    auto text = readTextFile(file, std::size_t(1) << 30);
+    auto text = readTextFile(file, model::kMaxProjectBytes);
     if (!text) return std::move(text).error();
     ProjectPlugins out;
     out.path = file.string();
@@ -317,7 +321,7 @@ void EngineApp::settleCleanSuspects() {
 Status EngineApp::open(const fs::path& where, std::vector<schema::Warning>* warnings,
                        std::string_view expectHash) {
     const fs::path path = resolve(where);
-    auto text = readTextFile(path, std::size_t(1) << 30);
+    auto text = readTextFile(path, model::kMaxProjectBytes);
     if (!text) return std::move(text).error();
     if (!expectHash.empty() && "sha256:" + sha256Hex(*text) != expectHash)
         return Error("project.changed",
@@ -366,14 +370,17 @@ Status EngineApp::writeTemplate(const fs::path& folder, std::vector<schema::Warn
     txn.setProject(std::move(project));
     auto copy = txn.commit();
     if (!copy) return std::move(copy).error();
-    return writeFileAtomic(folder / "project.json", model::serializeProject(*copy));
+    auto text =
+        projectText([&] { return model::serializeProject(*copy); }, options_.maxProjectBytes);
+    if (!text) return std::move(text).error();
+    return writeFileAtomic(folder / "project.json", *text);
 }
 
 Status EngineApp::openTemplate(const fs::path& where, std::vector<schema::Warning>* warnings) {
     const fs::path path = resolve(where);
     std::error_code ec;
     const bool folder = fs::is_directory(path, ec);
-    auto text = readTextFile(folder ? path / "project.json" : path, std::size_t(1) << 30);
+    auto text = readTextFile(folder ? path / "project.json" : path, model::kMaxProjectBytes);
     if (!text) return std::move(text).error();
     auto s = model::parseProject(*text, warnings);
     if (!s) return std::move(s).error();

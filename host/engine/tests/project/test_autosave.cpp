@@ -2199,6 +2199,49 @@ TEST_CASE("a save that cannot read the autosave folder publishes nothing") {
     CHECK_FALSE(p.app->recoverAutosave());
 }
 
+TEST_CASE("a project too large to be opened again is not written over the file before it") {
+    ProcessTempDir root{"supple-too-large-"};
+    const auto textOf = [](const fs::path& file) { return requireValue(readTextFile(file)); };
+    const fs::path file = root.path / "song.json";
+    {
+        auto app = createApp({.workdir = root.path});
+        REQUIRE(app->save(file));
+    }
+    const std::string before = textOf(file);
+    auto app = createApp({.workdir = root.path, .maxProjectBytes = before.size() + 100});
+    app->setFixedClock(1'000'000);
+    REQUIRE(app->open(file));
+    const auto rename = [&](const std::string& name) {
+        const auto edit =
+            requireValue(app->beginTransaction({cmd::Origin::Type::Test, "unit", ""}, "Rename"));
+        auto project = app->txn().project();
+        project.name = name;
+        app->txn().setProject(project);
+        REQUIRE(app->commitTransaction(edit));
+    };
+    rename(std::string(200, 'x'));
+    const auto refused = app->save(file);
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error().code == "project.too_large");
+    CHECK(textOf(file) == before);
+    CHECK(app->projectUnsaved());
+    CHECK(app->writeTemplate(root.path / "template").error().code == "project.too_large");
+    CHECK_FALSE(fs::exists(root.path / "template" / "project.json"));
+    // Nor as an autosave, which a recovery could not open.
+    app->setFixedClock(1'060'000);
+    app->tick();
+    CHECK(app->newerAutosave(file).empty());
+    bool said = false;
+    for (const auto& [topic, value] : app->takeEvents())
+        said |= topic == "engine.error" &&
+                value.asString().find("project.too_large") != std::string::npos;
+    CHECK(said);
+
+    rename("short");
+    REQUIRE(app->save(file));
+    CHECK(textOf(file) != before);
+}
+
 TEST_CASE("autosave numbers stay within what a project file can hold") {
     // autosave-9223372036854775808.json is no autosave's name: its number does not fit the count
     // the file keeps.

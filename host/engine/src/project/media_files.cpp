@@ -11,6 +11,7 @@
 
 #include <cerrno>
 #include <cstring>
+#include <new>
 #include <utility>
 
 #include "supple/base/files.h"
@@ -268,7 +269,12 @@ Result<std::string> readRecoveryText(const fs::path& root, const fs::path& file,
                                      std::size_t limit) {
     auto bytes = readRecoveryFile(root, file, limit);
     if (!bytes) return std::move(bytes).error();
-    return std::string(bytes->begin(), bytes->end());
+    try {
+        return std::string(bytes->begin(), bytes->end());
+    } catch (const std::bad_alloc&) {
+        return Error("project.memory", file.string() + " does not fit in memory", {},
+                     "close other programs, then retry");
+    }
 }
 
 }  // namespace supple::engine::detail

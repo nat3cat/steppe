@@ -62,7 +62,10 @@ Status EngineApp::writeAutosave() {
                      "under a new name to number afresh");
     SUPPLE_TRY(file_->checkpointJournals());
     const fs::path file = dir / ("autosave-" + std::to_string(last + 1) + ".json");
-    SUPPLE_TRY(writeFileAtomic(file, model::serializeProjectFile(versions())));
+    auto text = projectText([&] { return model::serializeProjectFile(versions()); },
+                            options_.maxProjectBytes);
+    if (!text) return std::move(text).error();
+    SUPPLE_TRY(writeFileAtomic(file, *text));
     file_->dropSavedJournals();
     kept.insert(kept.begin(), file);
     for (; kept.size() > kAutosaveKeep; kept.pop_back()) {

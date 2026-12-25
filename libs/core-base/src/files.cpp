@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <cstring>
 #include <memory>
+#include <new>
 #include <utility>
 
 namespace supple {
@@ -99,20 +100,33 @@ Result<std::vector<std::uint8_t>> readWhole(const fs::path& path, std::size_t ma
 #endif
     return bytes;
 }
+
+// What `read` returns, or an error where the memory for it is refused.
+template <class Read>
+auto whereItFits(const fs::path& path, Read read) -> decltype(read()) {
+    try {
+        return read();
+    } catch (const std::bad_alloc&) {
+        return Error("file.too_large", pathToUtf8(path) + " does not fit in memory", {},
+                     "close other programs, then retry");
+    }
+}
 }  // namespace
 
 Result<std::vector<std::uint8_t>> readFile(const fs::path& path, std::size_t maxBytes) {
-    return readWhole(path, maxBytes, false);
+    return whereItFits(path, [&] { return readWhole(path, maxBytes, false); });
 }
 
 Result<std::vector<std::uint8_t>> readRegularFile(const fs::path& path, std::size_t maxBytes) {
-    return readWhole(path, maxBytes, true);
+    return whereItFits(path, [&] { return readWhole(path, maxBytes, true); });
 }
 
 Result<std::string> readTextFile(const fs::path& path, std::size_t maxBytes) {
-    auto bytes = readFile(path, maxBytes);
-    if (!bytes) return std::move(bytes).error();
-    return std::string(bytes->begin(), bytes->end());
+    return whereItFits(path, [&]() -> Result<std::string> {
+        auto bytes = readWhole(path, maxBytes, false);
+        if (!bytes) return std::move(bytes).error();
+        return std::string(bytes->begin(), bytes->end());
+    });
 }
 
 std::FILE* openRegular(const fs::path& path, FileOpen how, std::error_code& error) {

@@ -89,7 +89,7 @@ Result<std::vector<ProjectFile::Keep>> keepForFirstSave(
         if (std::any_of(already.begin(), already.end(), [&](const ProjectFile::Keep& keep) {
                 if (keep.kind != autosave.kind) return false;
                 const auto text = detail::readRecoveryText(keep.copy.parent_path(), keep.copy,
-                                                           std::size_t(1) << 30);
+                                                           model::kMaxProjectBytes);
                 return text && *text == autosave.bytes;
             }))
             continue;

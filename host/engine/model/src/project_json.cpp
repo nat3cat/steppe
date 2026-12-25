@@ -3,6 +3,7 @@
 // The project file's document: every section of a session as JSON, and back.
 #include <algorithm>
 #include <map>
+#include <new>
 #include <set>
 
 #include "migration.h"
@@ -438,9 +439,13 @@ Result<Session> detail::ProjectReader::decode(std::vector<schema::Warning>* warn
 }
 
 Result<Session> parseProject(std::string_view text, std::vector<schema::Warning>* warnings) {
-    auto doc = json::parse(text);
-    if (!doc) return std::move(doc).error();
-    return detail::ProjectReader(std::move(*doc)).decode(warnings);
+    try {
+        auto doc = json::parse(text, {.maxBytes = kMaxProjectBytes});
+        if (!doc) return std::move(doc).error();
+        return detail::ProjectReader(std::move(*doc)).decode(warnings);
+    } catch (const std::bad_alloc&) {
+        return detail::outOfMemory();
+    }
 }
 
 }  // namespace supple::model

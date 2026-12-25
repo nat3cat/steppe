@@ -19,7 +19,8 @@
 
 namespace supple {
 
-// Error codes: "file.open" (missing/unreadable), "file.read", "file.too_large".
+// Error codes: "file.open" (missing/unreadable), "file.read", "file.too_large"
+// (also when there is no memory for it).
 Result<std::vector<std::uint8_t>> readFile(const std::filesystem::path& path,
                                            std::size_t maxBytes = std::size_t(1) << 30);
 Result<std::string> readTextFile(const std::filesystem::path& path,

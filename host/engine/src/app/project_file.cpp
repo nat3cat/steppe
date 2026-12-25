@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "app/project_file.h"
 #include <algorithm>
+#include <new>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -28,6 +29,24 @@ bool sameFile(const fs::path& a, const fs::path& b) {
 bool holds(const std::vector<fs::path>& files, const fs::path& file) {
     return std::any_of(files.begin(), files.end(),
                        [&](const fs::path& f) { return sameFile(f, file); });
+}
+
+Result<std::string> projectText(const std::function<std::string()>& serialize, std::size_t most) {
+    if (most == 0) most = model::kMaxProjectBytes;
+    try {
+        std::string text = serialize();
+        if (text.size() <= most) return text;
+        return Error("project.too_large",
+                     "the project file would be " + std::to_string(text.size() >> 20) +
+                         " MiB, more than can be opened again (" + std::to_string(most >> 20) +
+                         " MiB)",
+                     {},
+                     "save without history, or let the plug-ins that hold samples in their state "
+                     "load them from files");
+    } catch (const std::bad_alloc&) {
+        return Error("project.memory", "there is no memory to write the project", {},
+                     "close other programs, then save again");
+    }
 }
 
 Status publishProject(const fs::path& path, const std::string& text) {
@@ -57,7 +76,7 @@ Status FileOnDisk::keepUnreadBranches(const fs::path& saving,
     if (branchesUnread.empty() || !fs::exists(saving, ec) ||
         !fs::equivalent(saving, branchesUnread, ec))
         return okStatus();
-    auto bytes = readFile(saving, std::size_t(1) << 30);
+    auto bytes = readFile(saving, model::kMaxProjectBytes);
     auto copy = bytes ? writeCopy(saving.parent_path(),
                                   saving.filename().string() + ".pre-branches", ".bak", *bytes)
                       : Result<fs::path>(bytes.error());
@@ -80,7 +99,7 @@ Status FileOnDisk::publishKeeps(const fs::path& saving, std::vector<schema::Warn
     while (!keeps.empty()) {
         const Keep& keep = keeps.front();
         auto bytes =
-            detail::readRecoveryFile(keep.copy.parent_path(), keep.copy, std::size_t(1) << 30);
+            detail::readRecoveryFile(keep.copy.parent_path(), keep.copy, model::kMaxProjectBytes);
         auto backup = bytes ? writeCopy(saving.parent_path(),
                                         saving.filename().string() + keep.kind, ".bak", *bytes)
                             : Result<fs::path>(bytes.error());

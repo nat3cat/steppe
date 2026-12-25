@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -82,6 +83,11 @@ struct ProjectFile : FileOnDisk {
 // case-insensitive file system. A path where no file is names no other's.
 bool sameFile(const std::filesystem::path& a, const std::filesystem::path& b);
 bool holds(const std::vector<std::filesystem::path>& files, const std::filesystem::path& file);
+
+// A project file's text, made by `serialize`. "project.too_large" for one that could not be opened
+// again: nothing may be written over the file before it then. `most` 0: model::kMaxProjectBytes.
+// "project.memory" when there is no room to make it.
+Result<std::string> projectText(const std::function<std::string()>& serialize, std::size_t most);
 
 // Writes a project file: whole, or as it was, and on the disk when this succeeds. "project.sync"
 // when it is written but may not survive a power loss.

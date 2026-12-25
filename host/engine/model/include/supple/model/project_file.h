@@ -7,6 +7,7 @@
 // which it differs from main's head.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -30,6 +31,11 @@ int objectDepth(std::string_view section);
 // The largest autosave number, and so the largest `autosaved_through`: a JSON
 // integer is signed 64-bit. autosave-<n> with n above it is not an autosave.
 inline constexpr std::uint64_t kAutosaveNumberMax = 9'223'372'036'854'775'807ULL;
+
+// The largest project file that is written, and so the largest that is read. It keeps a file that
+// is no project from filling the memory. Plug-in states and the history are inside a project, and
+// the history's budget alone may be 1 GiB.
+inline constexpr std::size_t kMaxProjectBytes = std::size_t{8} << 30;
 
 // `history`: keep every retained version, base and redo step (undo survives
 // reopening); otherwise what VersionStore::saved(false) keeps. A store with
@@ -59,12 +65,13 @@ struct OpenedProject {
 using InvocationCheck = std::function<Status(const Invocation&)>;
 // Main's document must load (its errors are the project's); a damaged or
 // stale branches section, or one with a step `check` refuses, only sets
-// branchesDropped.
+// branchesDropped. A text of more than `maxBytes` is refused (tests lower it).
 Result<OpenedProject> projectFileFromJson(const json::Value& doc,
                                           std::vector<schema::Warning>* warnings = nullptr,
                                           const InvocationCheck& check = {});
 Result<OpenedProject> parseProjectFile(std::string_view text,
                                        std::vector<schema::Warning>* warnings = nullptr,
-                                       const InvocationCheck& check = {});
+                                       const InvocationCheck& check = {},
+                                       std::size_t maxBytes = kMaxProjectBytes);
 
 }  // namespace supple::model

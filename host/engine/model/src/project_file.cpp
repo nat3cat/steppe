@@ -652,14 +652,13 @@ Result<OpenedProject> projectFileFromJson(const json::Value& input,
 
 Result<OpenedProject> parseProjectFile(std::string_view text,
                                        std::vector<schema::Warning>* warnings,
-                                       const InvocationCheck& check) {
+                                       const InvocationCheck& check, std::size_t maxBytes) {
     try {
-        auto doc = json::parse(text);
+        auto doc = json::parse(text, {.maxBytes = maxBytes});
         if (!doc) return std::move(doc).error();
         return readProjectFile(std::move(*doc), warnings, check);
     } catch (const std::bad_alloc&) {
-        return Error("project.memory", "the project does not fit in memory", {},
-                     "close other programs, or open it on a machine with more memory");
+        return detail::outOfMemory();
     }
 }
 

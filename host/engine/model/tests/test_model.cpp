@@ -332,6 +332,21 @@ TEST_CASE("project file: canonical, defaults omitted, byte-identical round trip"
     CHECK(json::writeCompact(*notes) == "[[0,480,1,36,110,0],[960,480,10,38,90,64]]");
 }
 
+TEST_CASE("a project opens whatever its size, up to the largest that is saved") {
+    const std::string text = serializeProject(richSession());
+    // Larger than the JSON reader takes from anyone else.
+    std::string large = text;
+    large.append(json::ParseOptions{}.maxBytes, ' ');
+    CHECK(parseProject(large));
+    CHECK(parseProjectFile(large));
+    large = {};
+
+    CHECK(parseProjectFile(text, nullptr, {}, text.size()));
+    const auto refused = parseProjectFile(text, nullptr, {}, text.size() - 1);
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error().code == "json.parse.too_large");
+}
+
 TEST_CASE("project file errors carry paths") {
     std::string text = serializeProject(richSession());
     auto bad = parseProject(

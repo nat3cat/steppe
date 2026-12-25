@@ -85,7 +85,7 @@ std::optional<ReadAutosave> firstReadable(
     const fs::path& folder, const std::vector<fs::path>& files,
     const std::function<void(const fs::path&, const Error&, const std::string*)>& unreadable) {
     for (const fs::path& file : files) {
-        auto text = detail::readRecoveryText(folder, file, std::size_t(1) << 30);
+        auto text = detail::readRecoveryText(folder, file, model::kMaxProjectBytes);
         if (!text) {
             if (unreadable) unreadable(file, text.error(), nullptr);
             continue;

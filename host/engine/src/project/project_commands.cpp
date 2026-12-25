@@ -136,7 +136,8 @@ void addProjectSave(cmd::Registry& registry) {
         "the copy kept of a file whose branches could not be restored when opened. "
         "project.recording: a first save, or a save into another folder, while recording; "
         "stop first. project.autosave_folder: the autosave folder beside the file "
-        "(<file>-data) could not be read; nothing was written.";
+        "(<file>-data) could not be read; nothing was written. project.too_large: more than can "
+        "be opened again; the file before it is unchanged.";
     c.tags = {"project"};
     c.args = schema::object<SaveArgs>("save_args")
                  .field("path", &SaveArgs::path)

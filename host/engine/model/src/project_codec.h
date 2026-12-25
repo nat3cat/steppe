@@ -24,4 +24,10 @@ struct ProjectReader {
                            Session* raw = nullptr);
 };
 
+// What reading or writing a project gives instead of std::bad_alloc.
+inline Error outOfMemory() {
+    return Error("project.memory", "the project does not fit in memory", {},
+                 "close other programs, or open it on a machine with more memory");
+}
+
 }  // namespace supple::model::detail
