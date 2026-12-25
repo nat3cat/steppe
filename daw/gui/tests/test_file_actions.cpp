@@ -22,6 +22,7 @@
 #include "supple/base/files.h"
 #include "supple/base/paths.h"
 #include "supple/engine/app.h"
+#include "supple/engine/importable.h"
 #include "supple/json/parse.h"
 #include "supple/json/write.h"
 #include "supple/model/project_file.h"
@@ -1126,6 +1127,28 @@ TEST_CASE("file actions: Save with undo history keeps main's undo steps in the f
     CHECK(*(at + 2) == "ui.file.save_cancel");
     CHECK(*(at + 3) == "ui.music.instruments");
     CHECK(*(at + 4) == "ui.music.open_instrument");
+}
+
+TEST_CASE("file actions: the import dialog offers every type that can be imported") {
+    App a;
+    if (!a.ok) return;
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
+    std::vector<gui::NativeDialogs::Filter> filters;
+    a.dialogs.onShow = [&](const auto& request, auto) { filters = request.filters; };
+    REQUIRE(a.actions->run("ui.file.import"));
+    REQUIRE(filters.size() == 3);  // all of them, audio, MIDI
+    const auto offers = [](const gui::NativeDialogs::Filter& filter, std::string_view extension) {
+        return (";" + std::string(filter.extensions) + ";")
+                   .find(";" + std::string(extension) + ";") != std::string::npos;
+    };
+    for (const engine::ImportType& type : engine::importTypes()) {
+        CAPTURE(type.extension);
+        CHECK(offers(filters[0], type.extension));
+        CHECK(offers(filters[1], type.extension) == !type.midi);
+        CHECK(offers(filters[2], type.extension) == type.midi);
+    }
+    for (const char* extension : {"aiff", "aif", "ogg", "flac"})
+        CHECK(offers(filters[1], extension));
 }
 
 TEST_CASE("file actions: project templates save, start a new project and delete") {

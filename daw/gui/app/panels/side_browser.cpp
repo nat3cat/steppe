@@ -18,6 +18,7 @@
 #include "plugins/fx_window.h"
 #include "plugins/plugin_browser.h"
 #include "supple/base/paths.h"
+#include "supple/engine/importable.h"
 #include "supple/json/get.h"
 #include "supple/ui/canvas.h"
 #include "supple/ui/text_field.h"
@@ -37,29 +38,6 @@ struct Kind {
 };
 constexpr std::array<Kind, 4> kKinds{
     {{"plugins", "Plug-ins"}, {"chains", "Chains"}, {"files", "Files"}, {"media", "Media"}}};
-
-// What File > Import takes, by extension, and what the row calls it.
-struct FileType {
-    const char* extension;
-    const char* name;
-};
-constexpr std::array<FileType, 9> kFileTypes{{{".wav", "WAV"},
-                                              {".aif", "AIFF"},
-                                              {".aiff", "AIFF"},
-                                              {".aifc", "AIFF"},
-                                              {".flac", "FLAC"},
-                                              {".mp3", "MP3"},
-                                              {".ogg", "Ogg"},
-                                              {".mid", "MIDI"},
-                                              {".midi", "MIDI"}}};
-
-const char* fileTypeName(const fs::path& file) {
-    std::string ext = file.extension().string();
-    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    for (const FileType& type : kFileTypes)
-        if (ext == type.extension) return type.name;
-    return nullptr;
-}
 
 // By name without regard to case.
 bool before(const BrowserItem& a, const BrowserItem& b) {
@@ -95,15 +73,14 @@ std::vector<BrowserItem> listFolder(const fs::path& folder, std::error_code& fai
         std::error_code type;
         if (it->is_directory(type) && !type) {
             out.push_back(folderItem(path, name));
-        } else if (const char* kind = fileTypeName(path);
+        } else if (const auto* kind = engine::importType(path);
                    kind && it->is_regular_file(type) && !type) {
-            // A MIDI file has no instrument here to play it.
-            const bool midi = std::string_view(kind) == "MIDI";
             out.push_back({.name = name,
-                           .detail = kind,
+                           .detail = std::string(kind->name),
                            .path = path,
-                           .icon = midi ? ui::Icon::Midi : ui::Icon::Audio,
-                           .playable = !midi});
+                           .icon = kind->midi ? ui::Icon::Midi : ui::Icon::Audio,
+                           // A MIDI file has no instrument here to play it.
+                           .playable = !kind->midi});
         }
     }
     std::sort(out.begin(), out.end(), [](const BrowserItem& a, const BrowserItem& b) {
@@ -426,7 +403,7 @@ void SideBrowser::loadChain(const BrowserItem& chain, const std::vector<model::I
 
 // --- Files
 
-bool SideBrowser::importable(const fs::path& file) { return fileTypeName(file) != nullptr; }
+bool SideBrowser::importable(const fs::path& file) { return engine::importType(file) != nullptr; }
 
 std::vector<fs::path> SideBrowser::roots() const {
     if (files.roots) return files.roots();

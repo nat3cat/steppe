@@ -65,7 +65,8 @@ the rest.
 - **Import** and a drop are the same: one file goes onto the selected track, each of
   several onto a track of its own, at the playhead that is shown, in one undo step. Only
   a drop says where. Files are read in the background. A long one is in the status line
-  until its item appears, and can be cancelled there.
+  until its item appears, and can be cancelled there. What can be imported is one list
+  (`engine::importTypes`), which the dialog and the browser show.
 - A save that could not keep everything, such as a plug-in's state it could not read,
   lists it.
 - **Templates** of projects and tracks are kept by name. A name in use is asked about

@@ -7,6 +7,7 @@
 #include "shell/question.h"
 #include "shell/safe_load.h"
 #include "supple/base/paths.h"
+#include "supple/engine/importable.h"
 #include "supple/gui/process.h"
 #include "supple/json/get.h"
 #include "supple/model/active_take.h"
@@ -21,6 +22,13 @@ using Request = NativeDialogs::Request;
 const NativeDialogs::Filter kProjects{"Projects", "json"};
 const NativeDialogs::Filter kInstruments{"Instruments", "instrument"};
 const NativeDialogs::Filter kMidiFiles{"MIDI files", "mid;midi"};
+
+std::string importExtensions(bool audio, bool midi) {
+    std::string out;
+    for (const engine::ImportType& type : engine::importTypes())
+        if (type.midi ? midi : audio) out += (out.empty() ? "" : ";") + std::string(type.extension);
+    return out;
+}
 
 }  // namespace
 
@@ -81,7 +89,9 @@ FileActions::FileActions(ui::Root& root, AppActions& actions, NativeDialogs& dia
                         [this](const actions::Context&) { return app_.saving().has_value(); });
     actions_.addUi("ui.file.import", "File: import…", [this] {
         ask({Request::Kind::OpenSeveral,
-             {{"Audio and MIDI", "wav;flac;mp3;mid;midi"}, {"Audio", "wav;flac;mp3"}, kMidiFiles}},
+             {{"Audio and MIDI", importExtensions(true, true)},
+              {"Audio", importExtensions(true, false)},
+              {kMidiFiles.name, importExtensions(false, true)}}},
             [this](const auto& paths) { import(paths); });
     });
 }
