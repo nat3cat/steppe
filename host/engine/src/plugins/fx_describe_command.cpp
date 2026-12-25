@@ -7,6 +7,7 @@
 
 #include "commands/command_helpers.h"
 #include "plugins/plugin_inspect.h"
+#include "supple/engine/plugin_layout.h"
 #include "supple/model/schemas.h"
 
 namespace supple::engine {
@@ -26,7 +27,8 @@ struct FxDescription {
     std::optional<json::Value> problems;
     std::optional<std::vector<std::string>> log;  // the live instance's newest messages
     std::optional<std::int64_t> paramsTotal;
-    std::optional<std::int64_t> sidechainChannels;  // a key input (ADR-0020)
+    std::optional<std::int64_t> inputChannels, outputChannels;  // of the main ports, past a pair
+    std::optional<std::int64_t> sidechainChannels;              // a key input (ADR-0020)
     std::optional<std::int64_t> latencySamples;     // the instance's reported latency
     std::optional<bool> outputsNotes;               // note output ports (ADR-0068)
     std::optional<json::Value> noteNames;           // CLAP_EXT_NOTE_NAME (live MIDI note map)
@@ -125,8 +127,12 @@ class Describer {
         return {};
     }
     void ports() {
-        if (const auto key = app_.fx().sidechainChannels(fx_); key && *key > 0)
-            out_.sidechainChannels = *key;
+        if (const auto ports = app_.fx().ports(id_, fx_)) {
+            const auto main = mainChannels(*ports, 0, 0);
+            if (main.in > 2) out_.inputChannels = static_cast<std::int64_t>(main.in);
+            if (main.out > 2) out_.outputChannels = static_cast<std::int64_t>(main.out);
+            if (ports->key > 0) out_.sidechainChannels = ports->key;
+        }
         if (const auto latency = app_.fx().latencySamples(id_, fx_)) out_.latencySamples = *latency;
         if (const auto notes = app_.fx().outputsNotes(id_, fx_); notes && *notes)
             out_.outputsNotes = true;
@@ -201,6 +207,11 @@ void registerFxDescribeCommand(cmd::Registry& registry) {
                    schema::arrayOf(schema::string())
                        .doc("The newest " + std::to_string(kDescribedLogLines) +
                             " messages the live instance logged, oldest first"))
+            .field("input_channels", &FxDescription::inputChannels,
+                   schema::integer().doc("The width of a main input wider than a pair (surround): "
+                                         "fx.set pins.in names a track channel for each"))
+            .field("output_channels", &FxDescription::outputChannels,
+                   schema::integer().doc("The same of its main output and pins.out"))
             .field("sidechain_channels", &FxDescription::sidechainChannels,
                    schema::integer().doc("The plug-in's key input: route.add {fx} feeds it"))
             .field("latency_samples", &FxDescription::latencySamples,

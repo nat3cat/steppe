@@ -131,7 +131,7 @@ TEST_CASE("host Unicode conversion bounds and validates plugin text") {
 
 TEST_CASE("VST3 fixture scans, processes, and restores state") {
     auto found = requireValue(scan(std::span<const std::filesystem::path>(&kVst3Fixture, 1)));
-    REQUIRE(found.size() == 14);
+    REQUIRE(found.size() == 16);
     CHECK(found[0].format == "vst3");
     CHECK(found[0].id.rfind("vst3:", 0) == 0);
     CHECK(found[0].version == "2.0");
@@ -423,7 +423,7 @@ TEST_CASE("a VST3 reset ends the notes the host delivered") {
 
 TEST_CASE("scan finds the fixtures with their capabilities") {
     auto list = requireValue(scan(std::span<const std::filesystem::path>(&kFixture, 1)));
-    REQUIRE(list.size() == 32);
+    REQUIRE(list.size() == 35);
     const auto gain = find("com.suppleaudio.test.gain");
     CHECK_FALSE(gain.instrument);
     CHECK(gain.semantic);

@@ -38,7 +38,23 @@ struct Stage {
     std::vector<host::Event> blockEvents;  // capacity = all events for this target
     std::vector<host::OutputEvent> outStorage;
     host::OutputEvents outEvents;
+    // Without an output it only listens: what it hears goes on, kept here for as long as its
+    // latency.
+    bool listens = false;
+    std::vector<float> late[2];
+    std::size_t lateAt = 0;
 };
+
+// A listening stage's output for the block: its input, delayed.
+void passOn(Stage& st, const float* const* in, std::uint32_t n) SUPPLE_RT {
+    for (std::uint32_t i = 0; i < n; ++i) {
+        for (std::size_t c = 0; c < 2; ++c) {
+            st.out[c][i] = in[c][i];
+            if (!st.late[c].empty()) std::swap(st.out[c][i], st.late[c][st.lateAt]);
+        }
+        if (!st.late[0].empty() && ++st.lateAt == st.late[0].size()) st.lateAt = 0;
+    }
+}
 
 struct Job {
     const RenderSettings* settings = nullptr;
@@ -138,8 +154,8 @@ void renderLoop(Job& j) SUPPLE_RT {
             host::ProcessBlock b;
             b.inputs = st.instance->audioInputChannels() ? chainIn : nullptr;
             b.inputChannels = st.instance->audioInputChannels() ? 2 : 0;
-            b.outputs = st.out;
-            b.outputChannels = 2;
+            b.outputs = st.listens ? nullptr : st.out;
+            b.outputChannels = st.listens ? 0 : 2;
             if (key && &st == &j.stages.front()) {
                 b.sidechain = j.keyPtr;
                 b.sidechainChannels = 2;
@@ -154,6 +170,7 @@ void renderLoop(Job& j) SUPPLE_RT {
                 j.rendered = pos;
                 return;
             }
+            if (st.listens) passOn(st, chainIn, n);
             // Meters as they stand at the musical end; the tail leaves them.
             if (pos < musicalEnd)
                 for (std::size_t e = 0; e < st.outEvents.count; ++e) {
@@ -209,15 +226,12 @@ Result<RenderResult> render(std::span<host::Instance* const> chain, const Render
         (settings.denominator & (settings.denominator - 1)))
         return Error("render.transport", "tempo or time signature out of range", {},
                      "use tempo 1 .. 999 and a valid time signature");
-    // Mono or stereo main ports (a mono one meets the stereo chain in the
-    // host, ADR-0020).
+    // The chain is stereo: a mono port meets it in the host, and a wider one gives and takes its
+    // first two channels (ADR-0020).
     const auto validateLayout = [](const host::Instance& in, std::size_t i) -> Status {
-        if (in.audioOutputChannels() < 1 || in.audioOutputChannels() > 2)
-            return Error("render.layout", in.info().name + " does not have a mono or stereo output",
-                         {}, "the sandbox renders stereo chains");
-        if (in.audioInputChannels() > 2)
-            return Error("render.layout", in.info().name + " has more than two main input channels",
-                         {}, "choose a plug-in with a mono or stereo input");
+        if (in.audioOutputChannels() == 0 && in.audioInputChannels() == 0)
+            return Error("render.layout", in.info().name + " has no main audio ports", {},
+                         "there is nothing of it to hear: render the plug-in it plays or controls");
         if (i > 0 && in.audioInputChannels() == 0)
             return Error("render.layout",
                          in.info().name + " cannot follow another plugin (no audio input)", {},
@@ -360,6 +374,9 @@ Result<RenderResult> render(std::span<host::Instance* const> chain, const Render
         st.right.assign(block, 0.0f);
         st.out[0] = st.left.data();
         st.out[1] = st.right.data();
+        st.listens = chain[i]->audioOutputChannels() == 0;
+        if (st.listens)
+            for (auto& channel : st.late) channel.assign(chain[i]->latency(), 0.0f);
         st.blockEvents.reserve(perTarget[i] + 1);
         st.outStorage.resize(512);
         st.outEvents.storage = st.outStorage;

@@ -66,6 +66,79 @@ TEST_CASE("a multi-out instrument's auxiliary outputs reach the block, in proces
     }
 }
 
+TEST_CASE("a main port wider than a pair: its other channels are auxiliary, in process and bridged") {
+    // The fixture's tremolo starts at 0.75; channels past the pair come out at half that.
+    setBridgeExecutable(BRIDGE_PATH);
+    for (bool isolated : {false, true}) {
+        CAPTURE(isolated);
+        auto made = create(find("com.suppleaudio.test.surround"), isolated);
+        Instance& p = *made;
+        CHECK(p.audioInputChannels() == 6);
+        CHECK(p.audioOutputChannels() == 2);
+        CHECK(p.ports().outPastPair == 4);
+        REQUIRE(p.auxOutputPorts().size() == 2);
+        CHECK(p.auxOutputPorts()[0].name == "Out 3/4");
+        CHECK(p.auxOutputPorts()[1].name == "Out 5/6");
+        CHECK(p.auxOutputChannels() == 4);
+        activateAndStart(p);
+        std::vector<std::vector<float>> in(6), out(6, std::vector<float>(1, -1.0f));
+        std::vector<const float*> from;
+        std::vector<float*> to;
+        for (std::size_t c = 0; c < 6; ++c) {
+            in[c] = {static_cast<float>(c + 1)};
+            from.push_back(in[c].data());
+            to.push_back(out[c].data());
+        }
+        from[4] = nullptr;  // a channel nothing is connected to
+        ProcessBlock b;
+        b.inputs = from.data();
+        b.inputChannels = 6;
+        b.outputs = to.data();
+        b.outputChannels = 2;
+        b.auxOutputs = to.data() + 2;
+        b.auxOutputChannels = 4;
+        b.frames = 1;
+        REQUIRE(p.process(b));
+        CHECK(out[0][0] == 0.75f);
+        CHECK(out[1][0] == 1.5f);
+        CHECK(out[2][0] == 1.125f);
+        CHECK(out[3][0] == 1.5f);
+        CHECK(out[4][0] == 0.0f);
+        CHECK(out[5][0] == 2.25f);
+        // Whoever gives the pair alone still runs it: the rest is silent, and goes to scratch.
+        Buffers buf(16);
+        REQUIRE(p.process(buf.block(16)));
+        stopAndDeactivate(p);
+    }
+}
+
+TEST_CASE("a plug-in without an output, or without any audio, runs, in process and bridged") {
+    setBridgeExecutable(BRIDGE_PATH);
+    for (const char* id : {"com.suppleaudio.test.meter", "com.suppleaudio.test.remote"})
+        for (bool isolated : {false, true}) {
+            CAPTURE(id);
+            CAPTURE(isolated);
+            const bool meter = std::string_view(id).ends_with("meter");
+            auto made = create(find(id), isolated);
+            Instance& p = *made;
+            CHECK(p.audioInputChannels() == (meter ? 2 : 0));
+            CHECK(p.audioOutputChannels() == 0);
+            activateAndStart(p);
+            const std::vector<float> left(16, 0.25f), right(16, 0.5f);
+            const float* in[2] = {left.data(), right.data()};
+            ProcessBlock b;
+            if (meter) b.inputs = in;
+            if (meter) b.inputChannels = 2;
+            b.frames = 16;
+            REQUIRE(p.process(b));
+            REQUIRE(p.process(b));
+            stopAndDeactivate(p);
+            CHECK(*p.paramValue(0) == (meter ? 0.25 : 0.0));
+            CHECK(*p.paramValue(1) == (meter ? 0.5 : 0.0));
+            CHECK(*p.paramValue(2) == 2.0);
+        }
+}
+
 TEST_CASE("a mono main port meets a stereo block: the mean in, both sides out") {
     // The fixtures' tremolo starts at 0.75 (frame 0). Left 1, right 0.5:
     // a mono input hears 0.75; a stereo one, mono-sum, 0.75 * 1 + 0.25 * 0.5.

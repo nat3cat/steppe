@@ -590,10 +590,10 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
         for (host::Event& e : st.blockEvents) e.time *= os;
     }
     host::ProcessBlock b;
-    b.inputs = st.instrument || st.midiOnly ? nullptr : in;
-    b.inputChannels = st.instrument || st.midiOnly ? 0 : 2;
-    b.outputs = st.midiOnly ? nullptr : out;
-    b.outputChannels = st.midiOnly ? 0 : 2;
+    b.inputs = st.hears ? in : nullptr;
+    b.inputChannels = st.hears ? 2 : 0;
+    b.outputs = st.dryThrough ? nullptr : out;
+    b.outputChannels = st.dryThrough ? 0 : 2;
     if (st.keyed) {
         b.sidechain = key;
         b.sidechainChannels = st.keyChannels;
@@ -633,7 +633,7 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     const bool valid =
         result == Result::Late || (ok && allFinite(b.outputs, b.outputChannels, b.frames) &&
                                    allFinite(b.auxOutputs, b.auxOutputChannels, b.frames));
-    if (valid && os > 1 && !st.midiOnly) {
+    if (valid && os > 1 && !st.dryThrough) {
         st.osPad.process(st.osOut[0].data(), st.osOut[1].data(), n * os);
         for (int c = 0; c < 2; ++c)
             if (downsample(st.osFilters[static_cast<std::size_t>(c)], st.osOut[c].data(),
@@ -664,8 +664,9 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     // effect mixes wet and dry, all wet its output alone (valid as it is).
     // Two loud signals can sum past float's range: those samples are zeroed.
     st.dry.process(sum.l.data(), sum.r.data(), n);
-    if (st.midiOnly) {  // its audio is what came in, compensated
+    if (st.dryThrough) {  // its audio is what came in, compensated: there is nothing to fade
         st.appliedWet = target;
+        st.wetRampLeft = 0;
         return StageRun::Ran;
     }
     if (st.wetRampLeft == 0 && !st.instrument && target == 1.0f) {
@@ -735,7 +736,7 @@ bool runPinned(Plan& p, Node& node, Stage& st, std::uint32_t n, const host::Tran
     // block whose output is not taken passes each channel through, delayed,
     // once.
     delayChannels(0);
-    if (st.bypass || run != StageRun::Ran) return true;
+    if (st.bypass || st.dryThrough || run != StageRun::Ran) return true;
     std::copy_n(st.pinBuf.l.begin(), n, node.channel(st.outPin[0]));
     if (st.outPin[1] >= 0) std::copy_n(st.pinBuf.r.begin(), n, node.channel(st.outPin[1]));
     writeAuxOutputs(node, st, n);

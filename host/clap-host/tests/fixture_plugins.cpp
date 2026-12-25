@@ -24,9 +24,10 @@
 //     params.flush has been called. Byte 0 = 49: stereo delay, bytes 1..3 =
 //     latency in frames. Byte 0 = 50: an underflow probe, out = (in · 2^-100) · 2^100, exact for
 //     |in| >= 2^-26 and zero below it when process() runs with FTZ/DAZ (ADR-0012).
-//   com.suppleaudio.test.mono-tremolo, mono-split, mono-sum, quad-out  — the
-//     tremolo on mono in/out, mono in/stereo out, stereo in/mono out and a
-//     four-channel output (ADR-0020; see kMonoLayouts).
+//   com.suppleaudio.test.mono-tremolo, mono-split, mono-sum, quad-out, surround,
+//     meter, remote  — the tremolo on other port widths: mono in/out, mono
+//     in/stereo out, stereo in/mono out, a four-channel output, six channels
+//     both ways, no output, and no audio at all (ADR-0020; see kLayouts).
 #include <clap/clap.h>
 
 #include "shared_page.h"
@@ -2297,6 +2298,7 @@ struct Tremolo {
     clap_plugin_t plugin{};
     const clap_host_t* host = nullptr;
     uint64_t frames = 0;
+    std::array<std::atomic<double>, 3> heard{};  // see kLayouts
 };
 Tremolo* Tr(const clap_plugin_t* p) { return static_cast<Tremolo*>(p->plugin_data); }
 uint32_t CLAP_ABI tremoloPortCount(const clap_plugin_t*, bool) { return 1; }
@@ -2321,31 +2323,40 @@ clap_process_status CLAP_ABI tremoloProcess(const clap_plugin_t* pl, const clap_
     return CLAP_PROCESS_CONTINUE;
 }
 
-// --- mono layouts -------------------------------------------------------------------
+// --- layouts ------------------------------------------------------------------------
 // The tremolo on other main-port widths: mono in and out (mono-tremolo), mono
 // in and stereo out (mono-split: left the tremolo, right half of it), stereo in
-// and mono out (mono-sum: 0.75 left + 0.25 right, then the tremolo), and a
-// four-channel output no host stage serves (quad-out: the input on every
-// channel). Asymmetric on purpose, so a swapped or dropped channel shows.
-struct MonoLayout {
+// and mono out (mono-sum: 0.75 left + 0.25 right, then the tremolo), a
+// four-channel output (quad-out: that sum on every channel) and six channels
+// each way (surround: each its own input's, those past the pair at half the
+// level). A meter takes stereo and puts nothing out; it says that it has a
+// latency, so that whoever passes the audio on must delay it. A remote has no
+// audio ports at all. Asymmetric on purpose, so a swapped or dropped channel
+// shows. Those without an output say through read-only parameters what they
+// heard: the peaks of both sides, and how many blocks.
+struct PortLayout {
     const char* id;
     const char* name;
     uint32_t ins, outs;
+    uint32_t latency = 0;
 };
-constexpr MonoLayout kMonoLayouts[] = {
+constexpr PortLayout kLayouts[] = {
     {"com.suppleaudio.test.mono-tremolo", "Mono Tremolo", 1, 1},
     {"com.suppleaudio.test.mono-split", "Mono Split Tremolo", 1, 2},
     {"com.suppleaudio.test.mono-sum", "Mono Sum Tremolo", 2, 1},
     {"com.suppleaudio.test.quad-out", "Quad Out", 2, 4},
+    {"com.suppleaudio.test.surround", "Surround", 6, 6},
+    {"com.suppleaudio.test.meter", "Meter", 2, 0, 100},
+    {"com.suppleaudio.test.remote", "Remote", 0, 0},
 };
-const clap_plugin_descriptor_t* monoDescriptor(std::size_t i) {
+const clap_plugin_descriptor_t* layoutDescriptor(std::size_t i) {
     static const char* features[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, nullptr};
     static const auto descriptors = [] {
-        std::array<clap_plugin_descriptor_t, std::size(kMonoLayouts)> value{};
+        std::array<clap_plugin_descriptor_t, std::size(kLayouts)> value{};
         for (std::size_t k = 0; k < value.size(); ++k)
             value[k] = {CLAP_VERSION_INIT,
-                        kMonoLayouts[k].id,
-                        kMonoLayouts[k].name,
+                        kLayouts[k].id,
+                        kLayouts[k].name,
                         "Supple Audio",
                         "",
                         "",
@@ -2357,15 +2368,18 @@ const clap_plugin_descriptor_t* monoDescriptor(std::size_t i) {
     }();
     return &descriptors[i];
 }
-const MonoLayout& monoLayoutOf(const clap_plugin_t* p) {
-    for (const MonoLayout& layout : kMonoLayouts)
+const PortLayout& layoutOf(const clap_plugin_t* p) {
+    for (const PortLayout& layout : kLayouts)
         if (!std::strcmp(p->desc->id, layout.id)) return layout;
-    return kMonoLayouts[0];
+    return kLayouts[0];
 }
-bool CLAP_ABI monoPortGet(const clap_plugin_t* p, uint32_t index, bool isInput,
-                          clap_audio_port_info_t* info) {
-    if (index != 0) return false;
-    const MonoLayout& layout = monoLayoutOf(p);
+uint32_t CLAP_ABI layoutPortCount(const clap_plugin_t* p, bool isInput) {
+    return (isInput ? layoutOf(p).ins : layoutOf(p).outs) ? 1 : 0;
+}
+bool CLAP_ABI layoutPortGet(const clap_plugin_t* p, uint32_t index, bool isInput,
+                            clap_audio_port_info_t* info) {
+    if (index >= layoutPortCount(p, isInput)) return false;
+    const PortLayout& layout = layoutOf(p);
     std::memset(info, 0, sizeof(*info));
     std::snprintf(info->name, sizeof(info->name), "%s", isInput ? "In" : "Out");
     info->flags = CLAP_AUDIO_PORT_IS_MAIN;
@@ -2376,33 +2390,79 @@ bool CLAP_ABI monoPortGet(const clap_plugin_t* p, uint32_t index, bool isInput,
     info->in_place_pair = CLAP_INVALID_ID;
     return true;
 }
-const clap_plugin_audio_ports_t kMonoPorts = {tremoloPortCount, monoPortGet};
-const void* CLAP_ABI monoExt(const clap_plugin_t*, const char* id) {
-    return !std::strcmp(id, CLAP_EXT_AUDIO_PORTS) ? &kMonoPorts : nullptr;
+const clap_plugin_audio_ports_t kLayoutPorts = {layoutPortCount, layoutPortGet};
+uint32_t CLAP_ABI heardCount(const clap_plugin_t*) { return 3; }
+bool CLAP_ABI heardInfo(const clap_plugin_t*, uint32_t index, clap_param_info_t* info) {
+    if (index >= 3) return false;
+    std::memset(info, 0, sizeof(*info));
+    info->id = index;
+    info->flags = CLAP_PARAM_IS_READONLY;
+    std::snprintf(info->name, sizeof(info->name), "%s",
+                  index == 0   ? "Left"
+                  : index == 1 ? "Right"
+                               : "Blocks");
+    info->max_value = 1e9;
+    return true;
 }
-clap_process_status CLAP_ABI monoProcess(const clap_plugin_t* pl, const clap_process_t* pr) {
+bool CLAP_ABI heardValue(const clap_plugin_t* p, clap_id id, double* out) {
+    if (id >= 3) return false;
+    *out = Tr(p)->heard[id].load();
+    return true;
+}
+bool CLAP_ABI heardText(const clap_plugin_t*, clap_id, double value, char* text, uint32_t size) {
+    std::snprintf(text, size, "%g", value);
+    return true;
+}
+const clap_plugin_params_t kHeardParams = {
+    heardCount,
+    heardInfo,
+    heardValue,
+    heardText,
+    [](const clap_plugin_t*, clap_id, const char*, double*) { return false; },
+    [](const clap_plugin_t*, const clap_input_events_t*, const clap_output_events_t*) {}};
+const clap_plugin_latency_t kLayoutLatency = {
+    [](const clap_plugin_t* p) { return layoutOf(p).latency; }};
+const void* CLAP_ABI layoutExt(const clap_plugin_t* p, const char* id) {
+    if (!std::strcmp(id, CLAP_EXT_AUDIO_PORTS)) return &kLayoutPorts;
+    if (!std::strcmp(id, CLAP_EXT_LATENCY)) return &kLayoutLatency;
+    return !std::strcmp(id, CLAP_EXT_PARAMS) && layoutOf(p).outs == 0 ? &kHeardParams : nullptr;
+}
+clap_process_status CLAP_ABI layoutProcess(const clap_plugin_t* pl, const clap_process_t* pr) {
     Tremolo* t = Tr(pl);
-    const MonoLayout& layout = monoLayoutOf(pl);
-    if (pr->audio_inputs_count != 1 || pr->audio_outputs_count != 1 ||
-        pr->audio_inputs[0].channel_count != layout.ins ||
-        pr->audio_outputs[0].channel_count != layout.outs)
+    const PortLayout& layout = layoutOf(pl);
+    if (pr->audio_inputs_count != layoutPortCount(pl, true) ||
+        pr->audio_outputs_count != layoutPortCount(pl, false) ||
+        (layout.ins && pr->audio_inputs[0].channel_count != layout.ins) ||
+        (layout.outs && pr->audio_outputs[0].channel_count != layout.outs))
         return CLAP_PROCESS_ERROR;
+    float* const* in = layout.ins ? pr->audio_inputs[0].data32 : nullptr;
+    if (!layout.outs) {
+        for (uint32_t c = 0; c < layout.ins; ++c)
+            for (uint32_t i = 0; i < pr->frames_count; ++i)
+                t->heard[c] = std::max(t->heard[c].load(), std::fabs(double(in[c][i])));
+        t->heard[2] = t->heard[2] + 1;
+        return CLAP_PROCESS_CONTINUE;
+    }
     float* const* out = pr->audio_outputs[0].data32;
-    float* const* in = pr->audio_inputs[0].data32;
     for (uint32_t i = 0; i < pr->frames_count; ++i, ++t->frames) {
         const double gain = 0.75 + 0.25 * std::sin(2.0 * M_PI * double(t->frames) / 9600.0);
+        if (layout.ins == layout.outs) {
+            for (uint32_t c = 0; c < layout.outs; ++c)
+                out[c][i] = static_cast<float>(double(in[c][i]) * gain * (c < 2 ? 1.0 : 0.5));
+            continue;
+        }
         const double x =
             layout.ins == 1 ? double(in[0][i]) : 0.75 * double(in[0][i]) + 0.25 * double(in[1][i]);
         const auto y = static_cast<float>(x * gain);
         out[0][i] = y;
         if (layout.outs == 2) out[1][i] = y * 0.5f;
-        for (uint32_t c = 2; c < layout.outs; ++c) out[c][i] = y;
+        for (uint32_t c = 1; layout.outs > 2 && c < layout.outs; ++c) out[c][i] = y;
     }
     return CLAP_PROCESS_CONTINUE;
 }
 
 uint32_t CLAP_ABI factoryCount(const clap_plugin_factory_t*) {
-    return 28 + static_cast<uint32_t>(std::size(kMonoLayouts));
+    return 28 + static_cast<uint32_t>(std::size(kLayouts));
 }
 const clap_plugin_descriptor_t* CLAP_ABI factoryDesc(const clap_plugin_factory_t*, uint32_t i) {
     return i == 0                                        ? gainDescriptor()
@@ -2429,19 +2489,19 @@ const clap_plugin_descriptor_t* CLAP_ABI factoryDesc(const clap_plugin_factory_t
            : i == 21                                     ? namingGainDescriptor(true)
            : i == 22                                     ? namingGainDescriptor(false)
            : i == 23                                     ? tremoloDescriptor()
-           : i >= 24 && i < 24 + std::size(kMonoLayouts) ? monoDescriptor(i - 24)
-           : i == 24 + std::size(kMonoLayouts)           ? voiceSineDescriptor()
-           : i == 25 + std::size(kMonoLayouts)           ? memoryDescriptor()
-           : i == 26 + std::size(kMonoLayouts)           ? qualityDescriptor()
-           : i == 27 + std::size(kMonoLayouts)           ? hardwareDescriptor()
+           : i >= 24 && i < 24 + std::size(kLayouts) ? layoutDescriptor(i - 24)
+           : i == 24 + std::size(kLayouts)           ? voiceSineDescriptor()
+           : i == 25 + std::size(kLayouts)           ? memoryDescriptor()
+           : i == 26 + std::size(kLayouts)           ? qualityDescriptor()
+           : i == 27 + std::size(kLayouts)           ? hardwareDescriptor()
                                                          : nullptr;
 }
 const clap_plugin_t* CLAP_ABI factoryCreate(const clap_plugin_factory_t*, const clap_host_t* host,
                                             const char* id) {
-    for (std::size_t k = 0; k < std::size(kMonoLayouts); ++k)
-        if (!std::strcmp(id, kMonoLayouts[k].id)) {
+    for (std::size_t k = 0; k < std::size(kLayouts); ++k)
+        if (!std::strcmp(id, kLayouts[k].id)) {
             const clap_plugin_t* plugin =
-                make<Tremolo>(host, monoDescriptor(k), tremoloActivate, monoProcess, monoExt);
+                make<Tremolo>(host, layoutDescriptor(k), tremoloActivate, layoutProcess, layoutExt);
             const_cast<clap_plugin_t*>(plugin)->reset = tremoloReset;
             return plugin;
         }

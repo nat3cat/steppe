@@ -58,7 +58,8 @@ class Vst3Backend final : public Backend {
 
   private:
     Vst3Backend(Signals& signals, PluginLog& log);
-    void readPorts();  // the bus widths as they stand
+    void offerLayout();
+    Status readPorts();  // the bus widths as they stand
     struct State;
     std::unique_ptr<State> state_;
 };

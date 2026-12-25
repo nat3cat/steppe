@@ -12,8 +12,10 @@
   bass must not stop its compressor from hearing the kick.
 - **An instrument's further outputs get channels of their own** when it is added, and the routing matrix
   shows them by name. Effects stay as they are until someone pins them.
-- **Mono plug-ins meet the pair in the host**: half the sum in, the same signal out on both sides. A
-  plug-in with a layout nobody can connect passes audio through with a warning; it never stops the plan.
+- **Every plug-in runs, whatever its main ports.** A mono one meets the pair in the host: half the sum in,
+  the same signal out on both sides. Of a wider one the first two channels are the pair, the others count
+  as auxiliary, and a warning says how many are not connected. The audio passes a plug-in without an
+  output, delayed by its latency.
 
 ## Alternatives
 

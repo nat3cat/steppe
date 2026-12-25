@@ -71,11 +71,14 @@ struct ParamInfo {
     std::uint32_t flags;  // CLAP_PARAM_IS_*; VST3 flags map to the same bits
 };
 
-// The ports a plug-in has settled on.
+// The ports a plug-in has settled on. A main output wider than a strip's pair keeps the pair, and
+// its other channels are auxiliary outputs like those of further ports (ADR-0020).
 struct PluginPorts {
-    std::uint32_t in = 0, out = 0;   // channels of the main ports
+    std::uint32_t in = 0;            // channels of the main input
+    std::uint32_t out = 0;           // of the main output, two at most
+    std::uint32_t outPastPair = 0;   // of the main output past those: the first of `aux`
     std::uint32_t key = 0;           // of the sidechain input; 0: it has none
-    std::vector<AudioPortInfo> aux;  // the outputs past the main one, in order
+    std::vector<AudioPortInfo> aux;  // the outputs past the main pair, in order
     bool acceptsNotes = false, outputsNotes = false;
 
     std::uint32_t auxChannels() const {
@@ -85,8 +88,8 @@ struct PluginPorts {
     }
     // Whether the same buffers serve both.
     bool sameAudio(const PluginPorts& other) const {
-        return in == other.in && out == other.out && key == other.key &&
-               auxChannels() == other.auxChannels();
+        return in == other.in && out == other.out && outPastPair == other.outPastPair &&
+               key == other.key && auxChannels() == other.auxChannels();
     }
 };
 
@@ -170,7 +173,9 @@ class Instance {
     const PluginPorts& ports() const { return ports_; }
     // The main ports' widths. A mono main port meets a stereo block in
     // process(): its input is the mean of the block's first two channels, its
-    // output is copied to the block's second channel.
+    // output is copied to the block's second channel. An input channel the block
+    // does not have is silent. A main output past two channels continues in the
+    // auxiliary outputs (PluginPorts).
     std::uint32_t audioInputChannels() const { return ports_.in; }
     std::uint32_t audioOutputChannels() const { return ports_.out; }
     // Any thread, also during a restart: it never changes.
@@ -182,8 +187,8 @@ class Instance {
     // The sidechain (key) input: a CLAP plug-in's first non-main input port, a
     // VST3's first auxiliary input bus; 0 when it has none.
     std::uint32_t sidechainChannels() const { return ports_.key; }
-    // The output ports past the main one (a multi-out instrument's), in
-    // order; their channels are ProcessBlock::auxOutputs.
+    // The output ports past the main pair (a multi-out instrument's, a surround
+    // plug-in's), in order; their channels are ProcessBlock::auxOutputs.
     const std::vector<AudioPortInfo>& auxOutputPorts() const { return ports_.aux; }
     std::uint32_t auxOutputChannels() const { return ports_.auxChannels(); }
     // Whether a key is connected; set before activate(). CLAP plug-ins see an

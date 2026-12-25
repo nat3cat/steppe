@@ -116,10 +116,10 @@ class RouteMatrix {
             const model::FxInstance& plugin = *s_.fx.find(fx);
             const auto& pins = plugin.pins.out;
             if (pins.size() <= 2) continue;
-            const auto ports = app_.fx().auxOutputs(plugin);
+            const auto ports = app_.fx().ports(fx, plugin);
             if (!ports) continue;
             std::size_t pin = 2;
-            for (const host::AudioPortInfo& port : *ports)
+            for (const host::AudioPortInfo& port : ports->aux)
                 for (std::uint32_t ch = 0; ch < port.channels && pin < pins.size(); ++ch, ++pin) {
                     const int channel = pins[pin];
                     if (channel < 3 || channel > t.channels || port.name.empty()) continue;

@@ -108,16 +108,15 @@ Result<model::FxChain> chainOf(const model::Session& s, const FxAddArgs& a) {
     return model::FxChain{*take, false};
 }
 
-// The output pins of a multi-out instrument (ADR-0020): its main pair on 1/2, each auxiliary
-// output on a new channel after the track's own as far as the track can grow, 0 past that. Empty
+// The output pins of a multi-out instrument (ADR-0020): its main pair on 1/2, each further
+// output channel on a new one after the track's own as far as the track can grow, 0 past that. Empty
 // when it has no auxiliary output or none fits.
 std::vector<int> auxiliaryPins(EngineApp& app, const model::FxInstance& fx, int channels) {
-    const auto ports = app.fx().auxOutputs(fx);
+    const auto ports = app.fx().ports({}, fx);
     if (!ports) return {};
     std::vector<int> out{1, 2};
-    for (const host::AudioPortInfo& port : *ports)
-        for (std::uint32_t ch = 0; ch < port.channels; ++ch)
-            out.push_back(channels < model::kMaxTrackChannels ? ++channels : 0);
+    for (std::uint32_t ch = 0; ch < ports->auxChannels(); ++ch)
+        out.push_back(channels < model::kMaxTrackChannels ? ++channels : 0);
     return out.size() > 2 && out[2] > 0 ? out : std::vector<int>{};
 }
 

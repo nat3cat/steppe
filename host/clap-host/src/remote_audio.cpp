@@ -476,7 +476,7 @@ Instance::ProcessResult RemoteInstance::process(const ProcessBlock& b,
     auto* outAudio = reinterpret_cast<float*>(base + layout_.outAudio);
     for (std::uint32_t c = 0; c < layout_.inChannels; ++c) {
         float* dst = inAudio + static_cast<std::size_t>(c) * layout_.maxFrames;
-        if (b.inputs && c < b.inputChannels)
+        if (b.inputs && c < b.inputChannels && b.inputs[c])
             std::copy_n(b.inputs[c], frames, dst);
         else
             std::fill_n(dst, frames, 0.0f);

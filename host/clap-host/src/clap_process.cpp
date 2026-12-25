@@ -139,7 +139,7 @@ void ClapBackend::connectPorts(const ProcessBlock& block) SUPPLE_RT {
         float** channels = in_.channelsOf(p);
         std::uint64_t silent = 0;
         for (std::uint32_t c = 0; c < in_.channels[p]; ++c) {
-            const bool have = from && c < given;
+            const bool have = from && c < given && from[c];
             channels[c] = have ? const_cast<float*>(from[c]) : in_.spareOf(p, c);
             if (!have) silent |= std::uint64_t{1} << (c & 63);
         }
@@ -148,16 +148,19 @@ void ClapBackend::connectPorts(const ProcessBlock& block) SUPPLE_RT {
         in_.buffers[p].channel_count = in_.channels[p];
         in_.buffers[p].constant_mask = silent;
     }
-    std::uint32_t aux = 0;  // the ports past the main one share the block's list (ADR-0020)
+    // The channels past the main pair, then the other ports', share the block's list (ADR-0020).
+    std::uint32_t mainAux = 0, portAux = ports_.outPastPair;
     for (std::size_t p = 0; p < out_.channels.size(); ++p) {
         const bool main = static_cast<int>(p) == out_.main;
         float** channels = out_.channelsOf(p);
         for (std::uint32_t c = 0; c < out_.channels[p]; ++c) {
             float* to = nullptr;
-            if (main && c < block.outputChannels) to = block.outputs[c];
-            if (!main && block.auxOutputs && aux < block.auxOutputChannels)
-                to = block.auxOutputs[aux];
-            if (!main) ++aux;
+            if (main && c < 2) {
+                if (c < block.outputChannels) to = block.outputs[c];
+            } else {
+                const std::uint32_t aux = (main ? mainAux : portAux)++;
+                if (block.auxOutputs && aux < block.auxOutputChannels) to = block.auxOutputs[aux];
+            }
             channels[c] = to ? to : out_.spareOf(p, c);
         }
         out_.buffers[p] = {};

@@ -123,6 +123,8 @@ Stage makeStage(Plan& p, const Session& s, InstancePool& pool, Id fxId) {
 void pinStage(Plan& p, const Node& n, const model::PinMap& pins, Stage& st) {
     const std::string fx = st.fx.str();
     const int channels = 2 + n.auxCount;
+    st.inPins = pins.in.size();
+    st.outPins = pins.out.size();
     auto valid = [&](const std::vector<int>& list, const char* what) {
         for (int c : list)
             if (c < 1 || c > channels) {

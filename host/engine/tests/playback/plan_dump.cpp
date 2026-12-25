@@ -222,14 +222,14 @@ void dumpEvents(Dump& d, std::string_view a, const std::vector<TimedEvent>& even
 }
 
 void dumpStage(Dump& d, std::string_view a, const Stage& st) {
-    [[maybe_unused]] const auto& [rackMidiBase, busPart, busMerge, busLive, midiOnly, busBase,
+    [[maybe_unused]] const auto& [rackMidiBase, busPart, busMerge, busLive, dryThrough, hears, busBase,
                                   busHeld, busControllers, instance, fx, lanes, laneModRoutes,
                                   laneSlot, mods, modRoutes, modEvents, modHeard, modEpoch,
                                   modRunStart, bypass, instrument, autoBypassOnSilence, sleeping,
                                   processed, faultCleared, badInput, inputLatency, rateLive, wet,
                                   appliedWet, rampFromWet, rampToWet, wetRampLeft,
                                   preserveDryOnLocate, latency, dry, out, keyed, keyChannels, key,
-                                  inPin, outPin, keyPins, pinned, chanDelay, pinBuf, auxOutPin,
+                                  inPin, outPin, inPins, outPins, keyPins, pinned, chanDelay, pinBuf, auxOutPin,
                                   auxOut, auxOutPtr, auxWritten, blockEvents, voices, pendingVoices,
                                   noteSources, noteSourceIndex, turns, sourceIds, nextNoteId,
                                   ownNoteIds, releases, voiceDropped, modDeferred, outStorage,
@@ -242,7 +242,8 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
     d.put(a, "ownNoteIds", st.ownNoteIds);
     d.put(a, "busPart", st.busPart);
     d.put(a, "busMerge", st.busMerge);
-    d.put(a, "midiOnly", st.midiOnly);
+    d.put(a, "dryThrough", st.dryThrough);
+    d.put(a, "hears", st.hears);
     d.put(a, "busBase", st.busBase);
     d.size(a, "busHeld", st.busHeld);
     d.put(a, "lanes", static_cast<std::uint64_t>(st.lanes.size()));
@@ -291,6 +292,7 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
     d.size(a, "key", st.key.l);
     d.put(a, "inPin", st.inPin);
     d.put(a, "outPin", st.outPin);
+    d.put(a, "pins", std::array{st.inPins, st.outPins});
     d.put(a, "keyPins", st.keyPins);
     d.put(a, "pinned", st.pinned);
     std::vector<std::int64_t> chanDelays;

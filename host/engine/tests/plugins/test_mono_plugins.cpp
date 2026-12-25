@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Mono plug-ins (ADR-0020): a mono main port meets the engine's stereo pair in
-// the host, alike in process and bridged, offline and in both executors; a
-// layout the engine cannot host costs only its own stage.
+// Plug-ins whose main ports are no pair (ADR-0020): a mono one meets the engine's stereo pair in
+// the host, a wider one plays its first two channels and one without an output only hears, alike
+// in process and bridged, offline and in both executors.
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 
@@ -207,30 +207,96 @@ TEST_CASE("mono plug-ins: take FX and a rack's plug-in module" * doctest::descri
     }
 }
 
-TEST_CASE("a plug-in whose layout the engine cannot host passes audio through; the rest plays" *
+TEST_CASE("a plug-in wider than the pair plays its first two channels, bridged too" *
           doctest::description("rt")) {
-    // Quad Out's four-channel main output: its stage is a pass-through, with a
-    // warning, and the session renders and plays as without it.
+    // After a split, whose two sides differ: what the wide one plays is what its narrow
+    // counterpart does with the pair.
     host::setBridgeExecutable(BRIDGE_PATH);
+    struct Pair {
+        const char *wide, *narrow, *missing;
+    };
+    for (const Pair& x : {Pair{"com.suppleaudio.test.quad-out", "com.suppleaudio.test.mono-sum",
+                               "uses 2 of 4 output channels"},
+                          Pair{"com.suppleaudio.test.surround", "com.suppleaudio.test.tremolo",
+                               "uses 2 of 6 channels"}})
+        for (auto isolation : {model::Isolation::InProcess, model::Isolation::SharedBridge}) {
+            CAPTURE(x.wide);
+            CAPTURE(isolation);
+            const model::Session base = synthSession(-3.0, "com.suppleaudio.test.mono-split");
+            auto narrowPool = makePool();
+            const auto narrow =
+                requireValue(renderOffline(isolatedAs(withChain(base, {x.narrow}), isolation),
+                                           narrowPool, {.startSeconds = 0, .endSeconds = 2.0}));
+            CHECK(narrow.warnings.empty());
+            CHECK(peak(narrow.audio.channels[0]) > 0.05f);
+            const model::Session s = isolatedAs(withChain(base, {x.wide}), isolation);
+            auto pool = makePool();
+            const auto wide =
+                requireValue(renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 2.0}));
+            REQUIRE(wide.warnings.size() == 1);
+            CHECK(wide.warnings[0].find("engine.layout") != std::string::npos);
+            CHECK(wide.warnings[0].find(x.missing) != std::string::npos);
+            CHECK(wide.audio.channels[0] == narrow.audio.channels[0]);
+            CHECK(wide.audio.channels[1] == narrow.audio.channels[1]);
+            for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 2}})
+                playsAsOffline(s, wide, options, makePool());
+        }
+}
+
+TEST_CASE("a plug-in without an output hears the track, and the audio passes it, delayed" *
+          doctest::description("rt")) {
+    // The meter reports a latency: its track stays in time with the other one only when what
+    // passes it is held back as long.
+    host::setBridgeExecutable(BRIDGE_PATH);
+    const model::Session base = synthSession(-3.0, "com.suppleaudio.test.mono-split", 2);
     auto plainPool = makePool();
-    auto plain = requireValue(
-        renderOffline(synthSession(-3.0), plainPool, {.startSeconds = 0, .endSeconds = 2.0}));
-    for (auto isolation : {model::Isolation::InProcess, model::Isolation::SharedBridge}) {
-        CAPTURE(isolation);
-        const model::Session s =
-            isolatedAs(synthSession(-3.0, "com.suppleaudio.test.quad-out"), isolation);
-        auto pool = makePool();
-        auto offline = requireValue(renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 2.0}));
-        bool warned = false;
-        for (const auto& w : offline.warnings)
-            warned |= w.find("engine.layout") != std::string::npos &&
-                      w.find("Quad Out") != std::string::npos &&
-                      w.find("passes audio through") != std::string::npos;
-        CHECK(warned);
-        CHECK(pool.failedErrors().empty());  // not a failure: nothing to restart
-        CHECK(offline.audio.channels[0] == plain.audio.channels[0]);
-        CHECK(offline.audio.channels[1] == plain.audio.channels[1]);
-        for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 2}})
-            playsAsOffline(s, offline, options, makePool());
-    }
+    const auto plain =
+        requireValue(renderOffline(base, plainPool, {.startSeconds = 0, .endSeconds = 2.0}));
+    for (const char* id : {"com.suppleaudio.test.meter", "com.suppleaudio.test.remote"})
+        for (auto isolation : {model::Isolation::InProcess, model::Isolation::SharedBridge}) {
+            CAPTURE(id);
+            CAPTURE(isolation);
+            const model::Session s = isolatedAs(withChain(base, {id}), isolation);
+            const Id fx = s.tracks.find(s.tracks.find(kMaster)->children.front())->chain.back();
+            auto pool = makePool();
+            const auto offline =
+                requireValue(renderOffline(s, pool, {.startSeconds = 0, .endSeconds = 2.0}));
+            CHECK(offline.warnings.empty());
+            CHECK(offline.audio.channels[0] == plain.audio.channels[0]);
+            CHECK(offline.audio.channels[1] == plain.audio.channels[1]);
+            auto* in = pool.find(fx);
+            REQUIRE(in);
+            const bool meter = std::string_view(id).ends_with("meter");
+            const double left = *in->paramValue(0), right = *in->paramValue(1);
+            CHECK(left == doctest::Approx(2 * right));  // as the split leaves the two sides
+            CHECK((left > 0.05) == meter);
+            CHECK(*in->paramValue(2) > 0);  // the blocks it was given
+            for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 2}})
+                playsAsOffline(s, offline, options, makePool());
+        }
+}
+
+TEST_CASE("a plug-in without an output stops when it is bypassed" * doctest::description("rt")) {
+    const model::Session s = synthSession(-3.0, "com.suppleaudio.test.meter");
+    const Id fx = s.tracks.find(s.tracks.find(kMaster)->children.front())->chain.back();
+    model::EditTxn t(s, s.version + 1);
+    t.modify<model::FxInstance>(fx, [](model::FxInstance& x) { x.bypass = true; });
+    const model::Session bypassed = t.commit().value();
+    auto pool = makePool();
+    MediaCache media;
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+    Engine engine(pool, media, kInCallback);
+    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 96}));
+    REQUIRE(engine.load(s));
+    engine.play();
+    backend.run(50);
+    auto* in = pool.find(fx);
+    REQUIRE(in);
+    CHECK(*in->paramValue(2) > 0);
+    REQUIRE(engine.load(bypassed));
+    backend.run(50);  // the change is taken
+    const double blocks = *in->paramValue(2);
+    backend.run(50);
+    CHECK(*in->paramValue(2) == blocks);
+    engine.stop();
 }

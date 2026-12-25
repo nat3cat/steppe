@@ -16,6 +16,7 @@
 #include "project/media_files.h"
 #include "rack/rack_latency.h"
 #include "supple/clap/semantic_params.h"
+#include "supple/engine/plugin_layout.h"
 
 namespace supple::engine::detail {
 
@@ -129,25 +130,16 @@ std::int64_t layoutChain(std::vector<Stage>& chain, bool allowParallel, std::siz
     return total;
 }
 
-// Whether a stage hosts the plug-in's main ports (ADR-0020): mono or stereo
-// on each side (an instrument has no input), or no audio at all for a
-// notes-only plug-in. Any other layout costs only its stage, never the plan:
-// the stage passes audio through, warned, as if the plug-in were missing.
-bool refuseLayout(Plan& p, Stage& st) {
-    host::Instance& in = *st.instance;
-    const std::uint32_t ins = in.audioInputChannels(), outs = in.audioOutputChannels();
-    const bool notesOnly = ins == 0 && outs == 0 && (in.acceptsNotes() || in.outputsNotes());
-    if (notesOnly || (outs >= 1 && outs <= 2 && ins <= 2)) return false;
-    p.warnings.push_back(st.fx.str() + ": engine.layout: " + in.info().name + " has " +
-                         std::to_string(ins) + " main input and " + std::to_string(outs) +
-                         " main output channels, and only mono or stereo main ports are "
-                         "hosted; it passes audio through; choose a mono or stereo layout "
-                         "of the plug-in, or replace it");
-    if (in.active() && !in.processing()) in.deactivate();
-    st.instance = nullptr;
-    st.midiOnly = false;
-    st.latency = 0;
-    return true;
+// Says which channels of a plug-in's main ports nothing is connected to (ADR-0020). Only a track's
+// chain has pins to connect them with.
+void warnOfUnnamedChannels(Plan& p, const Stage& st, bool hasPins) {
+    const auto missing =
+        mainChannels(st.instance->ports(), st.inPins, st.outPins).shortfall();
+    if (missing.empty()) return;
+    p.warnings.push_back(st.fx.str() + ": engine.layout: " + st.instance->info().name + " uses " +
+                         missing + "; " +
+                         (hasPins ? "track.set channels and fx.set pins connect the others"
+                                  : "only an effect of a track's own chain can use more"));
 }
 
 // The resamplers' round trip (an instrument's output only its downward half)
@@ -170,16 +162,11 @@ void prepareOversampling(Stage& st, std::size_t block) {
 }
 
 // A stage's plug-in: activated at the plan's rate and block.
-Status prepareInstance(Plan& p, Stage& st) {
+Status prepareInstance(Plan& p, Stage& st, bool hasPins) {
     host::Instance& in = *st.instance;
     p.pool->service(st.fx);
-    if (refuseLayout(p, st)) return {};
-    // A plug-in without audio, only notes (an arpeggiator; ADR-0068):
-    // it runs for the MIDI bus, the audio passes it, delayed by its
-    // latency. Oversampling has nothing to resample.
-    st.midiOnly = in.audioInputChannels() == 0 && in.audioOutputChannels() == 0 &&
-                  (in.acceptsNotes() || in.outputsNotes());
-    if (st.midiOnly) st.os = 1;
+    // Without an output there is nothing for oversampling to resample.
+    if (in.audioOutputChannels() == 0) st.os = 1;
     const auto os = static_cast<std::uint32_t>(st.os);
     const bool keyChanged = in.sidechainActive() != (st.keyed && in.sidechainChannels());
     // Failed as the pool recorded it, or quarantined by an executor
@@ -200,9 +187,12 @@ Status prepareInstance(Plan& p, Stage& st) {
         if (auto activated = in.activate(p.rate * os, 1, p.block * os); !activated && !failed())
             return activated;
     }
-    if (refuseLayout(p, st)) return {};  // the widths a plug-in settled on
+    // The ports as the plug-in settled on them.
+    st.hears = in.audioInputChannels() > 0;
+    st.dryThrough = in.audioOutputChannels() == 0;
+    st.instrument = !st.hears && !st.dryThrough;
     st.keyChannels = std::min<std::uint32_t>(in.sidechainChannels(), 2);
-    st.instrument = in.audioInputChannels() == 0 && !st.midiOnly;
+    warnOfUnnamedChannels(p, st, hasPins);
     // One reading for the latency used and the latency remembered.
     const bool faulted = failed();
     if (faulted) {
@@ -218,8 +208,8 @@ Status prepareInstance(Plan& p, Stage& st) {
 }
 
 // One stage: its plug-in prepared, buffers sized.
-Status prepareStage(Plan& p, Stage& st) {
-    if (st.instance) SUPPLE_TRY(prepareInstance(p, st));
+Status prepareStage(Plan& p, Stage& st, bool hasPins = false) {
+    if (st.instance) SUPPLE_TRY(prepareInstance(p, st, hasPins));
     if (const auto* failure = p.pool->failure(st.fx))
         p.warnings.push_back(st.fx.str() + ": " + failure->code + ": " + failure->message +
                              "; audio passes through unprocessed; fx.restart starts it again");
@@ -268,7 +258,7 @@ Status prepareTakeChains(Plan& p, Node& n) {
 Status prepareChain(Plan& p, Node& n) {
     int stageIndex = 0;
     for (Stage& st : n.chain) {
-        SUPPLE_TRY(prepareStage(p, st));
+        SUPPLE_TRY(prepareStage(p, st, true));
         if (n.noteTarget < 0 && st.instance && st.instance->acceptsNotes())
             n.noteTarget = stageIndex;
         if (n.midiBusOn && st.instance && st.instance->outputsNotes()) {

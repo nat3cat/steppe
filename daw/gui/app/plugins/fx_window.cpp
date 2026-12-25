@@ -355,7 +355,7 @@ void FxWindow::projectReplaced() {
     projectGeneration_ = app_.projectGeneration();
     followed_ = app_.head().fx;
     latency_.clear();
-    notes_.clear();
+    ports_.clear();
     selected_ = anchor_ = presetFx_ = {};
     picked_.clear();
     take_.reset();

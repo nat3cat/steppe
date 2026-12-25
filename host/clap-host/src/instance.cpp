@@ -264,6 +264,7 @@ Status Instance::activate(double sampleRate, std::uint32_t minFrames, std::uint3
     const PluginPorts& settled = backend_->ports();
     ports_.in = settled.in;
     ports_.out = settled.out;
+    ports_.outPastPair = settled.outPastPair;
     ports_.key = settled.key;
     ports_.aux = settled.aux;
     keyActive_ = keyActive_ && ports_.key > 0;

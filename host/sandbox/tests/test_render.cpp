@@ -241,6 +241,38 @@ TEST_CASE("a chain renders with FTZ and DAZ, as in a session" * doctest::descrip
 }
 #endif
 
+TEST_CASE("a wide plug-in renders its first two channels, a meter passes on what it hears") {
+    audio::AudioData in;
+    in.sampleRate = 48000;
+    in.channels.assign(2, std::vector<float>(1000));
+    for (std::size_t i = 0; i < 1000; ++i) {
+        in.channels[0][i] = static_cast<float>(i + 1) / 1000.0f;
+        in.channels[1][i] = -in.channels[0][i] / 2;
+    }
+    RenderRequest req;
+    req.input = &in;
+    RenderSettings s;
+    s.blockSize = 64;  // shorter than the meter's latency of 100
+    s.tailLimitSeconds = 0.0;
+    auto meter = make("com.suppleaudio.test.meter");
+    auto wide = make("com.suppleaudio.test.surround");
+    host::Instance* alone[] = {wide.get()};
+    const auto plain = requireValue(render(alone, s, req));
+    // The tremolo starts at 0.75, and each channel plays its own input.
+    CHECK(plain.audio.channels[0][0] == in.channels[0][0] * 0.75f);
+    CHECK(plain.audio.channels[1][0] == in.channels[1][0] * 0.75f);
+    host::Instance* metered[] = {wide.get(), meter.get()};
+    const auto r = requireValue(render(metered, s, req));
+    CHECK(r.latency == 100);
+    CHECK(r.audio.channels == plain.audio.channels);
+    const auto heard = *std::ranges::max_element(plain.audio.channels[0]);
+    CHECK(*meter->paramValue(0) == static_cast<double>(heard));
+    // One without any main port has nothing to render.
+    auto remote = make("com.suppleaudio.test.remote");
+    host::Instance* silent[] = {remote.get()};
+    CHECK(render(silent, s, req).error().code == "render.layout");
+}
+
 TEST_CASE("layout and settings validation") {
     auto sine = make("com.suppleaudio.test.sine");
     auto gain = make("com.suppleaudio.test.gain");

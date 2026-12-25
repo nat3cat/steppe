@@ -73,14 +73,19 @@ host asks once more for memory of that size.
 
 - A mono main port meets a stereo block: its input is the mean of the two
   channels, its output is copied to both.
+- A wider main output (surround) keeps its first two channels as the pair, and the
+  others come first in `auxOutputs`. A main input channel the caller gives nothing
+  for is silent.
+- A plug-in may have no main output (a meter, a sender) or no audio at all. It is
+  called like any other, and the audio is the caller's to pass on.
 - The **key** (sidechain) is the first input past the main one. It is active only
   while something feeds it, set before activation, because many compressors
   listen to an active silent key instead of their own input.
-- Outputs past the main one go to `auxOutputs`, in order. What the caller gives no
+- Outputs past the main one follow in `auxOutputs`, in order. What the caller gives no
   room for goes to scratch.
-- A VST3 may have 128 buses each way with 64 channels each. In a bridge the main
-  ports and the key are limited to 16 channels, and 128 auxiliary channels come
-  back. Anything larger is refused with `host.layout`.
+- A VST3 may have 128 buses each way. Main ports and the key may have 64 channels, and
+  anything larger is refused with `host.layout`. From a bridge 128 auxiliary channels
+  come back.
 
 ### Notes and events
 

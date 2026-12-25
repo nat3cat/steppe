@@ -32,6 +32,16 @@ Result<json::Value> parsed(const Result<std::string>& text) {
     return json::parse(*text);
 }
 
+// What a bridge's own instance would have refused, asked of the bridge's word for it.
+Status checkLayout(const PluginPorts& ports) {
+    if (ports.in <= kMaxChannels && ports.out <= kMaxChannels && ports.key <= kMaxChannels)
+        return okStatus();
+    return Error("host.layout",
+                 "a port has more than " + std::to_string(kMaxChannels) + " channels", {},
+                 "select a layout with at most " + std::to_string(kMaxChannels) +
+                     " channels per port");
+}
+
 }  // namespace
 
 // --- lifetime -------------------------------------------------------------------------------
@@ -51,9 +61,7 @@ Result<std::unique_ptr<RemoteInstance>> RemoteInstance::create(
     self->semantic_ = created->semantic;
     self->hasEditor_ = created->editor;
     const PluginPorts& ports = self->ports_;
-    if (ports.in > kMaxChannels || ports.out > kMaxChannels || ports.key > kMaxChannels)
-        return Error("host.layout", "bridge layout exceeds 16 channels", {},
-                     "select a layout with at most 16 main and key channels");
+    SUPPLE_TRY(checkLayout(ports));
     self->process_->members_.push_back(self.get());
     self->process_->queueRefresh(self.get());
     return self;
@@ -113,9 +121,7 @@ Status RemoteInstance::activate(const Activation& how) {
 }
 
 Result<PluginPorts> RemoteInstance::activateOnce(const Activation& how) {
-    if (ports_.in > kMaxChannels || ports_.out > kMaxChannels || ports_.key > kMaxChannels)
-        return Error("host.layout", "bridge layout exceeds 16 channels", {},
-                     "use a plug-in with at most 16 channels a port");
+    SUPPLE_TRY(checkLayout(ports_));
     unmap();
     if (failed()) return Error("host.bridge_failed", failure(), {}, "fx.restart re-creates it");
     layout_ = Layout(how.maxFrames, ports_.in, ports_.out, ports_.key,

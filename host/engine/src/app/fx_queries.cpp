@@ -188,10 +188,11 @@ Result<std::vector<host::NoteNameInfo>> FxQueries::noteNames(Id id, const model:
     return (*in)->noteNames();
 }
 
-Result<std::vector<host::AudioPortInfo>> FxQueries::auxOutputs(const model::FxInstance& fx) {
+Result<host::PluginPorts> FxQueries::ports(Id id, const model::FxInstance& fx) {
+    if (const auto* live = client_.instances().find(id)) return live->ports();
     auto in = probe(fx);
     if (!in) return std::move(in).error();
-    return (*in)->auxOutputPorts();
+    return (*in)->ports();
 }
 
 Result<json::Value> FxQueries::mergedPatch(const model::FxInstance& fx, const json::Value& patch,

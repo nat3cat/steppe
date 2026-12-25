@@ -1462,6 +1462,23 @@ TEST_CASE("the FX chain's pins choose a plugin's channels on a strip with aux ch
     CHECK(gui::FxWindow::pinsText({{3, 4}, {1, 2}, {3, 4}}) == "3/4 → 1/2 · key 3/4");
 }
 
+TEST_CASE("a plug-in wider than what its strip connects says so in its row") {
+    Fixture f(true);
+    if (!f.ok) return;
+    const model::Id track = f.addTrack("Film");
+    for (const char* plugin : {"com.suppleaudio.test.surround", "com.suppleaudio.test.meter"})
+        REQUIRE(f.run("fx.add", f.args({{"track", track.str()}, {"plugin", plugin}})));
+    REQUIRE(f.fx->open(track));
+    f.frame();
+    const auto chain = f.app->head().tracks.find(track)->chain;
+    const auto badge = [&](model::Id fx) {
+        return f.uiRoot().find("fx.badge." + fx.str())->valueText();
+    };
+    CHECK(badge(chain[0]).ends_with(" · 2 of 6 channels"));
+    // The meter has all it can use, and no output is nothing to warn of.
+    CHECK(badge(chain[1]).find(" of ") == std::string::npos);
+}
+
 TEST_CASE("the FX chain's MIDI out chooses replace or merge for a plug-in that sends notes") {
     Fixture f(true);
     if (!f.ok) return;

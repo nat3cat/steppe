@@ -171,51 +171,56 @@ Result<std::unique_ptr<Vst3Backend>> Vst3Backend::create(const PluginInfo& info,
                 s.keyBus = b;
         }
     }
-    self->readPorts();
+    // A plug-in that starts out as surround is asked for stereo now, so that its ports are known
+    // before it plays: what a track gets for them, and which of them a command names.
+    if ((!s.inBusChannels.empty() && s.inBusChannels[0] > 2) ||
+        (!s.outBusChannels.empty() && s.outBusChannels[0] > 2))
+        self->offerLayout();
+    SUPPLE_TRY(self->readPorts());
     self->ports_.acceptsNotes = s.component->getBusCount(vst::kEvent, vst::kInput) > 0;
     self->ports_.outputsNotes = s.component->getBusCount(vst::kEvent, vst::kOutput) > 0;
     s.readParameters();
     return self;
 }
 
-void Vst3Backend::readPorts() {
+Status Vst3Backend::readPorts() {
     const auto& s = *state_;
+    for (const auto* channels : {&s.inBusChannels, &s.outBusChannels})
+        if (std::ranges::any_of(*channels, [](auto n) { return n > 64; }))
+            return Error("host.layout", "negotiated VST3 audio bus exceeds 64 channels");
     ports_.in = s.inBusChannels.empty() ? 0 : s.inBusChannels[0];
-    ports_.out = s.outBusChannels.empty() ? 0 : s.outBusChannels[0];
     ports_.key = s.keyBus < 0 ? 0 : s.inBusChannels[static_cast<std::size_t>(s.keyBus)];
-    ports_.aux.clear();
+    std::vector<AudioPortInfo> others;
     for (std::size_t b = 1; b < s.outBusChannels.size(); ++b)
-        ports_.aux.push_back({s.outBusNames[b], s.outBusChannels[b]});
+        others.push_back({s.outBusNames[b], s.outBusChannels[b]});
+    if (s.outBusChannels.empty())
+        setOutputs(0, {}, {});
+    else
+        setOutputs(s.outBusChannels[0], s.outBusNames[0], std::move(others));
+    return okStatus();
 }
 
-Status Vst3Backend::activate(const Activation& how) {
-    const std::uint32_t maxFrames = how.maxFrames;
-    if (maxFrames > static_cast<std::uint32_t>(std::numeric_limits<Steinberg::int32>::max()))
-        return Error("host.activate", "maximum block size exceeds the VST3 limit");
+// Offers one arrangement per bus, the main ones stereo or as narrow as they are and the auxiliary
+// ones as the plug-in has them (a partial list is refused, and the plug-in then puts out silence),
+// and reads what it settled on: it may adapt a layout it refuses, or keep its own.
+void Vst3Backend::offerLayout() {
     auto& s = *state_;
-    // One arrangement per bus: the main buses stereo or mono, auxiliary buses
-    // as the plugin has them (a partial list is refused, and the plugin then
-    // outputs silence). Main and auxiliary outputs are activated below;
-    // the key input is activated only while connected.
-    auto arrangements = [&](vst::BusDirection dir, const std::vector<std::uint32_t>& channels,
-                            std::uint32_t main) {
+    const auto arrangements = [&](vst::BusDirection dir,
+                                  const std::vector<std::uint32_t>& channels) {
         std::vector<vst::SpeakerArrangement> out;
         for (std::size_t b = 0; b < channels.size(); ++b) {
-            vst::SpeakerArrangement a =
-                channels[b] >= 2 ? vst::SpeakerArr::kStereo : vst::SpeakerArr::kMono;
-            if (b == 0)
-                a = main == 2 ? vst::SpeakerArr::kStereo : vst::SpeakerArr::kMono;
-            else
-                s.processor->getBusArrangement(dir, static_cast<Steinberg::int32>(b), a);
+            vst::SpeakerArrangement a = channels[b] >= 2   ? vst::SpeakerArr::kStereo
+                                        : channels[b] == 1 ? vst::SpeakerArr::kMono
+                                                           : vst::SpeakerArr::kEmpty;
+            if (b > 0) s.processor->getBusArrangement(dir, static_cast<Steinberg::int32>(b), a);
             out.push_back(a);
         }
         return out;
     };
-    auto ins = arrangements(vst::kInput, s.inBusChannels, ports_.in);
-    auto outs = arrangements(vst::kOutput, s.outBusChannels, ports_.out);
+    auto ins = arrangements(vst::kInput, s.inBusChannels);
+    auto outs = arrangements(vst::kOutput, s.outBusChannels);
     s.processor->setBusArrangements(ins.data(), static_cast<Steinberg::int32>(ins.size()),
                                     outs.data(), static_cast<Steinberg::int32>(outs.size()));
-    // What the plugin settled on (it may adapt a refused layout).
     for (auto [dir, channels] :
          {std::pair{vst::kInput, &s.inBusChannels}, std::pair{vst::kOutput, &s.outBusChannels}})
         for (std::size_t b = 0; b < channels->size(); ++b) {
@@ -224,37 +229,45 @@ Status Vst3Backend::activate(const Activation& how) {
                 kResultOk)
                 (*channels)[b] = static_cast<std::uint32_t>(vst::SpeakerArr::getChannelCount(a));
         }
-    for (const auto* channels : {&s.inBusChannels, &s.outBusChannels})
-        if (std::any_of(channels->begin(), channels->end(), [](auto n) { return n > 64; }))
-            return Error("host.layout", "negotiated VST3 audio bus exceeds 64 channels");
+}
+
+Status Vst3Backend::activate(const Activation& how) {
+    const std::uint32_t maxFrames = how.maxFrames;
+    if (maxFrames > static_cast<std::uint32_t>(std::numeric_limits<Steinberg::int32>::max()))
+        return Error("host.activate", "maximum block size exceeds the VST3 limit");
+    auto& s = *state_;
+    offerLayout();
+    // The ports are the plug-in's own as it settled on them, not as they were offered: one that
+    // adapted the layout is served its own width. Every output bus is activated below, since a
+    // multi-out instrument's outputs reach the track (ADR-0020), and the key only while something
+    // is connected to it.
+    SUPPLE_TRY(readPorts());
     if (ports_.in) s.component->activateBus(vst::kAudio, vst::kInput, 0, true);
     if (ports_.out) s.component->activateBus(vst::kAudio, vst::kOutput, 0, true);
-    // Every auxiliary output bus: a multi-out instrument's outputs reach the
-    // track (ADR-0020).
     for (std::size_t b = 1; b < s.outBusChannels.size(); ++b)
         if (s.outBusChannels[b])
             s.component->activateBus(vst::kAudio, vst::kOutput, static_cast<Steinberg::int32>(b),
                                      true);
-    // The main buses are reported (and declared to the plug-in) as the plug-in
-    // settled on them, not as they were offered: a plug-in that adapted the
-    // layout is served its own width, and the engine's stereo check refuses a
-    // plan whose main bus is not what the host's buffers provide, instead of
-    // handing it a layout it did not ask for.
-    readPorts();
     s.mainIn.assign(std::max<std::uint32_t>(ports_.in, 1), nullptr);
-    s.mainOut.assign(std::max<std::uint32_t>(ports_.out, 1), nullptr);
+    s.mainOut.assign(std::max<std::uint32_t>(ports_.out + ports_.outPastPair, 1), nullptr);
     s.padIn.assign(maxFrames, 0.0f);
     s.padOut.assign(maxFrames, 0.0f);
     s.inBuses.assign(s.inBusChannels.size(), {});
     s.outBuses.assign(s.outBusChannels.size(), {});
     s.auxStorage.clear();
     s.auxPointers.clear();
-    std::size_t auxChannels = 0, auxOutChannels = 0;
+    std::size_t auxChannels = 0;
     for (std::size_t b = 1; b < s.inBusChannels.size(); ++b) auxChannels += s.inBusChannels[b];
-    for (std::size_t b = 1; b < s.outBusChannels.size(); ++b) auxOutChannels += s.outBusChannels[b];
     s.auxPointers.reserve(auxChannels);
-    s.outAuxPointers.assign(auxOutChannels, nullptr);
+    s.outAuxPointers.assign(ports_.auxChannels(), nullptr);
     s.outAuxScratch.clear();
+    const auto scratch = [&](std::uint32_t channels) {
+        for (std::uint32_t c = 0; c < channels; ++c) {
+            s.auxStorage.emplace_back(maxFrames, 0.0f);
+            s.outAuxScratch.push_back(s.auxStorage.back().data());
+        }
+    };
+    scratch(ports_.outPastPair);  // the main bus's own come first
     for (std::size_t b = 1; b < s.inBusChannels.size(); ++b) {
         s.inBuses[b].numChannels = static_cast<Steinberg::int32>(s.inBusChannels[b]);
         s.inBuses[b].channelBuffers32 = s.auxPointers.data() + s.auxPointers.size();
@@ -266,10 +279,7 @@ Status Vst3Backend::activate(const Activation& how) {
     for (std::size_t b = 1; b < s.outBusChannels.size(); ++b) {
         s.outBuses[b].numChannels = static_cast<Steinberg::int32>(s.outBusChannels[b]);
         s.outBuses[b].channelBuffers32 = s.outAuxPointers.data() + s.outAuxScratch.size();
-        for (std::uint32_t c = 0; c < s.outBusChannels[b]; ++c) {
-            s.auxStorage.emplace_back(maxFrames, 0.0f);
-            s.outAuxScratch.push_back(s.auxStorage.back().data());
-        }
+        scratch(s.outBusChannels[b]);
     }
     s.silentIn.assign(s.inBuses.size(), nullptr);
     for (std::size_t b = 1; b < s.inBuses.size(); ++b)

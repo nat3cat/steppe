@@ -21,12 +21,13 @@ namespace supple::host::bridge {
 // Raised with any change to a message, to the shared memory or to what either means. A bridge
 // runs only with the host it was built with; Subscribe, which every version starts with and
 // which never changes, tells the two apart.
-inline constexpr std::uint32_t kVersion = 35;
+inline constexpr std::uint32_t kVersion = 36;
 
-inline constexpr std::uint32_t kMaxChannels = 16;  // of the main input, main output and key
+inline constexpr std::uint32_t kMaxChannels = 64;  // of the main input, main output and key
 // A plug-in's further auxiliary output channels go to scratch in the bridge.
 inline constexpr std::uint32_t kMaxAuxChannels = 128;
-inline constexpr std::uint32_t kMaxAuxPorts = 128;
+// 127 ports past the main one, and a main output's own channels past its pair, two to a port.
+inline constexpr std::uint32_t kMaxAuxPorts = 158;
 inline constexpr std::uint32_t kMaxParamClears = 4096;
 inline constexpr std::uint32_t kMaxEditorFrame = 1u << 20;  // a side of a window
 
@@ -69,7 +70,7 @@ enum class Op : std::uint32_t {
 inline auto fields(Wire, HostIdentity& h) { return std::tie(h.name, h.vendor, h.url, h.version); }
 inline auto fields(Wire, AudioPortInfo& p) { return std::tie(p.name, p.channels); }
 inline auto fields(Wire, PluginPorts& p) {
-    return std::tie(p.in, p.out, p.key, p.aux, p.acceptsNotes, p.outputsNotes);
+    return std::tie(p.in, p.out, p.outPastPair, p.key, p.aux, p.acceptsNotes, p.outputsNotes);
 }
 inline bool acceptable(Wire, const PluginPorts& p) { return p.aux.size() <= kMaxAuxPorts; }
 inline auto fields(Wire, ParamInfo& p) {

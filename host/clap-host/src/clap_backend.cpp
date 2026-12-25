@@ -170,16 +170,20 @@ Status ClapBackend::readPorts() {
         }
         if (count == 0) continue;
         side.main = std::max(side.main, 0);
-        (input ? ports_.in : ports_.out) = side.channels[static_cast<std::size_t>(side.main)];
+        const auto main = static_cast<std::size_t>(side.main);
+        std::vector<AudioPortInfo> others;
         for (std::size_t i = 0; i < count; ++i) {
-            if (static_cast<int>(i) == side.main) continue;
-            if (!input) {
-                ports_.aux.push_back({names[i], side.channels[i]});
-            } else if (key_ < 0 && side.channels[i] > 0) {
+            if (i == main) continue;
+            others.push_back({names[i], side.channels[i]});
+            if (input && key_ < 0 && side.channels[i] > 0) {
                 key_ = static_cast<int>(i);
                 ports_.key = side.channels[i];
             }
         }
+        if (input)
+            ports_.in = side.channels[main];
+        else
+            setOutputs(side.channels[main], names[main], std::move(others));
     }
     return okStatus();
 }

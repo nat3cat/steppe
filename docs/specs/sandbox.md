@@ -41,7 +41,8 @@ chain:
 
 1. Every instance is activated at the session's rate and block size. Its ports
    are checked again after that, because activation may change them
-   (`render.layout`).
+   (`render.layout`). The chain is stereo: a wider plug-in gives and takes its
+   first two channels, and one without an output (a meter) passes on what it hears.
 2. Blocks are processed one after another. Notes and parameter changes land on
    their sample. The transport runs, and the floating-point mode is the engine's.
 3. After the music the tail follows, until every plug-in's reported tail has

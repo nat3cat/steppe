@@ -51,6 +51,9 @@ const FUID kPresetsId(0x1100010F, 0x22000202, 0x33000303, 0x44000404);
 // Its gain says what process mode it was given; the second says it only runs in real time.
 const FUID kQualityId(0x11000110, 0x22000202, 0x33000303, 0x44000404);
 const FUID kLiveOnlyId(0x11000111, 0x22000202, 0x33000303, 0x44000404);
+// Main buses that are not a pair: six channels both ways, and no output at all.
+const FUID kSurroundId(0x11000112, 0x22000202, 0x33000303, 0x44000404);
+const FUID kMeterId(0x11000113, 0x22000202, 0x33000303, 0x44000404);
 constexpr double kTau = 6.28318530717958647692;
 
 // The host must call the edit controller on the thread that initialized the
@@ -208,7 +211,9 @@ class Fixture final : public SingleComponentEffect {
     // kParamTitlesChanged), 0.75 marks its project changed through
     // IComponentHandler2, 1 asks to be reloaded. A state it is given is announced
     // like a preset. Quality: half its input while played, all of it for a file, and an
-    // error when a block's process mode is not the one of the setup.
+    // error when a block's process mode is not the one of the setup. Surround: a gain on
+    // 5.1 buses that refuses any other layout; channel c comes out at gain / (c + 1). Meter:
+    // no output bus; the peak of its left input is its gain from then on.
     enum Kind {
         Gain,
         Sine,
@@ -222,17 +227,20 @@ class Fixture final : public SingleComponentEffect {
         SteppedEcho,
         Bare,
         Presets,
-        Quality
+        Quality,
+        Surround,
+        Meter
     };
     explicit Fixture(Kind kind, bool controller = false)
         : controller_(controller), kind_(kind), value_(kind == Delay ? 0.0 : 0.5) {}
     tresult PLUGIN_API initialize(FUnknown* context) override {
         if (SingleComponentEffect::initialize(context) != kResultOk) return kResultFalse;
         owner_ = std::this_thread::get_id();
-        if (kind_ != Sine && kind_ != MultiOut) addAudioInput(STR16("Input"), SpeakerArr::kStereo);
+        const auto main = kind_ == Surround ? SpeakerArr::k51 : SpeakerArr::kStereo;
+        if (kind_ != Sine && kind_ != MultiOut) addAudioInput(STR16("Input"), main);
         if (kind_ == Sidechain)
             addAudioInput(STR16("Sidechain"), SpeakerArr::kStereo, BusTypes::kAux, 0);
-        addAudioOutput(STR16("Output"), SpeakerArr::kStereo);
+        if (kind_ != Meter) addAudioOutput(STR16("Output"), main);
         if (kind_ == MultiOut)
             addAudioOutput(STR16("Kick"), SpeakerArr::kStereo, BusTypes::kAux, 0);
         if (kind_ == Sine || kind_ == NoteEcho) addEventInput(STR16("Notes"));
@@ -313,6 +321,7 @@ class Fixture final : public SingleComponentEffect {
     tresult PLUGIN_API setBusArrangements(SpeakerArrangement* inputs, int32 numIns,
                                           SpeakerArrangement* outputs, int32 numOuts) override {
         if (kind_ == Sidechain && (numIns != 2 || numOuts != 1)) return kResultFalse;
+        if (kind_ == Surround && inputs[0] != SpeakerArr::k51) return kResultFalse;
         if (kind_ == Adapter) {
             for (auto* list : {&audioInputs, &audioOutputs})
                 for (auto& bus : *list)
@@ -421,6 +430,21 @@ class Fixture final : public SingleComponentEffect {
             }
             for (int32 c = 0; c < data.outputs[0].numChannels; ++c)
                 std::fill_n(data.outputs[0].channelBuffers32[c], data.numSamples, 0.0f);
+            return kResultOk;
+        }
+        if (kind_ == Surround) {
+            for (int32 c = 0; c < data.outputs[0].numChannels; ++c)
+                for (int32 i = 0; i < data.numSamples; ++i)
+                    data.outputs[0].channelBuffers32[c][i] =
+                        data.inputs[0].channelBuffers32[c][i] *
+                        static_cast<float>(value_.load() / (c + 1));
+            return data.outputs[0].numChannels == 6 ? kResultOk : kInternalError;
+        }
+        if (kind_ == Meter) {
+            if (data.numOutputs != 0) return kInternalError;
+            for (int32 i = 0; i < data.numSamples; ++i)
+                value_ = std::max(value_.load(),
+                                  static_cast<double>(data.inputs[0].channelBuffers32[0][i]));
             return kResultOk;
         }
         if (kind_ == MultiOut) {
@@ -610,6 +634,8 @@ const Class kClasses[] = {
     {kPresetsId, "Test VST3 Presets", Fixture::Presets},
     {kQualityId, "Test VST3 Quality", Fixture::Quality},
     {kLiveOnlyId, "Test VST3 Live Only", Fixture::Quality, false, true},
+    {kSurroundId, "Test VST3 Surround", Fixture::Surround},
+    {kMeterId, "Test VST3 Meter", Fixture::Meter},
 };
 
 class Factory final

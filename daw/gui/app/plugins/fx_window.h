@@ -196,12 +196,8 @@ class FxWindow {
     // the row is part of a multi-selection, else the row's alone.
     std::vector<model::Id> targets(model::Id fx) const;
     std::string latencyOf(model::Id fx);
-    struct Notes {
-        std::string plugin;
-        host::Instance* live = nullptr;
-        bool out = false, in = false;  // the plug-in sends notes, takes them
-    };
-    const Notes& notesOf(model::Id fx);
+    // What it plays and hears, from the running plug-in or else from a probe, asked once.
+    const host::PluginPorts& portsOf(model::Id fx);
     bool disabledFx(model::Id fx) const;  // its plug-in is one this run has disabled
     // --- edits; a refusal goes to the status line
     bool run(const char* command, json::Value args);
@@ -261,7 +257,11 @@ class FxWindow {
         std::string text;
     };
     std::map<model::Id, Latency> latency_;
-    std::map<model::Id, Notes> notes_;  // by plug-in and live instance
+    struct ProbedPorts {
+        std::string plugin;
+        host::PluginPorts ports;
+    };
+    std::map<model::Id, ProbedPorts> ports_;
     FxAttention attention_{app_};
     bool presetInput_ = false;  // Save and Load chain act on the input chain
     bool chainMenuOpen_ = false, trackMenuOpen_ = false, presetMenuOpen_ = false;

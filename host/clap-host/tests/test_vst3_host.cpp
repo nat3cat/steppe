@@ -68,6 +68,55 @@ TEST_CASE("a VST3 instrument's auxiliary output buses are active and reach the b
     }
 }
 
+TEST_CASE("a VST3 that insists on surround runs with six channels; one without outputs hears") {
+    setBridgeExecutable(BRIDGE_PATH);
+    for (bool isolated : {false, true}) {
+        CAPTURE(isolated);
+        auto surround = create(findVst3("Test VST3 Surround"), isolated);
+        // Before it is activated too: a track's channels for it are made then.
+        CHECK(surround->audioInputChannels() == 6);
+        CHECK(surround->audioOutputChannels() == 2);
+        REQUIRE(surround->auxOutputPorts().size() == 2);
+        CHECK(surround->auxOutputPorts()[1].name == "Output 5/6");
+        activateAndStart(*surround);
+        const float one = 1.0f;
+        const float* in[6] = {&one, &one, &one, nullptr, &one, &one};
+        float out[6] = {};
+        float* to[6] = {&out[0], &out[1], &out[2], &out[3], &out[4], &out[5]};
+        ProcessBlock b;
+        b.inputs = in;
+        b.inputChannels = 6;
+        b.outputs = to;
+        b.outputChannels = 2;
+        b.auxOutputs = to + 2;
+        b.auxOutputChannels = 4;
+        b.frames = 1;
+        REQUIRE(surround->process(b));
+        for (int c = 0; c < 6; ++c)
+            CHECK(static_cast<double>(out[c]) == doctest::Approx(c == 3 ? 0.0 : 0.5 / (c + 1)));
+        stopAndDeactivate(*surround);
+
+        auto meter = create(findVst3("Test VST3 Meter"), isolated);
+        CHECK(meter->audioInputChannels() == 2);
+        CHECK(meter->audioOutputChannels() == 0);
+        activateAndStart(*meter);
+        const float loud = 0.75f;
+        const float* heard[2] = {&loud, &loud};
+        ProcessBlock m;
+        m.inputs = heard;
+        m.inputChannels = 2;
+        m.frames = 1;
+        REQUIRE(meter->process(m));
+        stopAndDeactivate(*meter);
+        double level = 0;
+        const auto state = requireValue(meter->saveState());
+        REQUIRE(state.size() >= sizeof level);
+        // The state holds the component's part twice; the value is its last eight bytes.
+        std::memcpy(&level, state.data() + state.size() - sizeof level, sizeof level);
+        CHECK(level == 0.75);
+    }
+}
+
 TEST_CASE("VST3 fixture notes, latency, and bridge") {
     const auto sine = findVst3("Test VST3 Sine");
     CHECK(sine.instrument);
@@ -209,7 +258,7 @@ TEST_CASE("VST3 scan retains search path precedence and suppresses repeated bund
     }
     const std::array<fs::path, 3> paths{first.parent_path(), second.parent_path(), first};
     auto found = requireValue(scan(paths));
-    REQUIRE(found.size() == 28);  // two bundles of fourteen classes
+    REQUIRE(found.size() == 32);  // two bundles of fourteen classes
     CHECK(found.front().path == first);
     CHECK(found.back().path == second);
 }

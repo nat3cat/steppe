@@ -353,8 +353,9 @@ Instance::ProcessResult Vst3Backend::process(const ProcessBlock& block,
     // host's channel array.
     if (!s.inBuses.empty()) {
         const std::uint32_t have = std::min(block.inputChannels, ports_.in);
-        for (std::uint32_t c = 0; c < have; ++c) s.mainIn[c] = const_cast<float*>(block.inputs[c]);
-        for (std::uint32_t c = have; c < ports_.in; ++c) s.mainIn[c] = s.padIn.data();
+        for (std::uint32_t c = 0; c < ports_.in; ++c)
+            s.mainIn[c] = c < have && block.inputs[c] ? const_cast<float*>(block.inputs[c])
+                                                      : s.padIn.data();
         s.inBuses[0].numChannels = static_cast<Steinberg::int32>(ports_.in);
         s.inBuses[0].channelBuffers32 = s.mainIn.data();
         s.inBuses[0].silenceFlags = 0;
@@ -366,14 +367,16 @@ Instance::ProcessResult Vst3Backend::process(const ProcessBlock& block,
             clearOutput(block.outputs[c]);
         }
         for (std::uint32_t c = have; c < ports_.out; ++c) s.mainOut[c] = s.padOut.data();
-        s.outBuses[0].numChannels = static_cast<Steinberg::int32>(ports_.out);
+        s.outBuses[0].numChannels = static_cast<Steinberg::int32>(ports_.out + ports_.outPastPair);
         s.outBuses[0].channelBuffers32 = s.mainOut.data();
     }
-    // Auxiliary outputs: the block's, then scratch (ADR-0020).
+    // Auxiliary outputs: the block's, then scratch (ADR-0020). The main bus's own channels past
+    // its pair are the first of them.
     for (std::size_t c = 0; c < s.outAuxPointers.size(); ++c) {
         const bool given = block.auxOutputs && c < block.auxOutputChannels;
         s.outAuxPointers[c] = given ? block.auxOutputs[c] : s.outAuxScratch[c];
         if (given) clearOutput(block.auxOutputs[c]);
+        if (c < ports_.outPastPair) s.mainOut[ports_.out + c] = s.outAuxPointers[c];
     }
     for (std::size_t b = 1; b < s.inBuses.size(); ++b) {  // silent auxiliary inputs
         s.inBuses[b].channelBuffers32 = s.silentIn[b];

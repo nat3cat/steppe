@@ -468,7 +468,7 @@ TEST_CASE("bridge rejects main layouts beyond its channel limit") {
     PluginLog log;
     auto remote = requireValue(RemoteInstance::create(
         find("com.suppleaudio.test.gain"), {}, requireValue(createBridgeProcess()), signals, log));
-    BridgeTestAccess::setPorts(*remote, {.in = 17, .out = 2});
+    BridgeTestAccess::setPorts(*remote, {.in = bridge::kMaxChannels + 1, .out = 2});
     const auto activated = remote->activate({48000, 1, 64, false});
     REQUIRE_FALSE(activated);
     CHECK(activated.error().code == "host.layout");

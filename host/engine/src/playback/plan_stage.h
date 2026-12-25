@@ -25,7 +25,10 @@ struct Stage {
     // on the bus this block (running, not bypassed: else the bus passes).
     int busPart = -1;
     bool busMerge = false, busLive = false;
-    bool midiOnly = false;  // no audio ports: it runs for its notes, audio passes
+    // It puts no audio out: it runs for its notes or for what it shows of its input (a meter, a
+    // sender), and the audio passes it, delayed by its latency.
+    bool dryThrough = false;
+    bool hears = false;  // it has a main input
     std::int32_t busBase = 0;
     std::vector<BusVoice> busHeld;
     // For each of its first 8 output ports, the channels (a bit each) its MIDI
@@ -78,6 +81,7 @@ struct Stage {
     // channels, delay the channels they do not write by their latency
     // (chanDelay, one per track channel).
     int inPin[2] = {0, 1}, outPin[2] = {0, 1};
+    std::size_t inPins = 0, outPins = 0;  // how many the model has (mainChannels)
     std::vector<int> keyPins;
     bool pinned = false;
     std::vector<MonoDelay> chanDelay;

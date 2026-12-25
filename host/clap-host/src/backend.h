@@ -10,7 +10,9 @@
 // capability it lacks is left at the default here; the Instance asks before it uses one.
 #pragma once
 
+#include <algorithm>
 #include <atomic>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
@@ -131,6 +133,21 @@ class Backend {
   protected:
     static Error unsupported() {
         return Error("host.unsupported", "the plug-in does not offer this");
+    }
+    // Sets the output ports: the main one of `channels`, called `name`, then `others`. What the
+    // main one has past a strip's pair comes before those, in pairs as a strip counts them.
+    void setOutputs(std::uint32_t channels, const std::string& name,
+                    std::vector<AudioPortInfo> others) {
+        ports_.out = std::min(channels, 2u);
+        ports_.outPastPair = channels - ports_.out;
+        ports_.aux.clear();
+        for (std::uint32_t c = 3; c <= channels; c += 2) {
+            const bool pair = c < channels;
+            ports_.aux.push_back({(name.empty() ? "Main" : name) + " " + std::to_string(c) +
+                                      (pair ? "/" + std::to_string(c + 1) : ""),
+                                  pair ? 2u : 1u});
+        }
+        std::ranges::move(others, std::back_inserter(ports_.aux));
     }
     Signals& signals_;
     PluginLog& log_;
