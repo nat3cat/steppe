@@ -72,15 +72,20 @@ Result<std::string> sourcePreparationKey(const model::Session& session,
                                          const std::filesystem::path& directory, double rate);
 // The in-memory budget for prepared source audio, in samples (all channels).
 inline constexpr double kPreparedSampleBudget = static_cast<double>(std::int64_t{1} << 28);
-// What preparation holds resident, in samples: each source decoded once and
-// each variant of it once. `arrangement` counts the items' active takes and
+// What preparation holds resident, in samples: each playback variant once. A
+// source that plays as it is counts as its own variant, and one that is
+// converted is let go afterwards. A warped item counts its rendered span and
+// the plain variant it was rendered from, which the cache may keep.
+// `arrangement` counts the items' active takes and
 // their warp peers; `clips` what the clips' active takes add after them
 // (the arrangement first, then the clips in launch order). `clips` is what
 // they would all add; `clipsSkipped` are those that do not fit, in order,
 // each skipped clip adding nothing (so a later, smaller one may still fit).
+// `converting` is the largest decoded source a conversion holds beside its
+// result: sources are prepared one at a time, so there is room for one.
 // clip.memory refuses an edit that skips any.
 struct ResidentSamples {
-    double arrangement = 0, clips = 0;
+    double arrangement = 0, clips = 0, converting = 0;
     std::vector<model::Id> clipsSkipped;
 };
 // The clips in launch order: scene order, then the track tree's display

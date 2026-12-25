@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <set>
 #include <thread>
 
 #include <supple/base/files.h>
@@ -2153,6 +2154,62 @@ TEST_CASE("through-master stems retain the solo playback sidechain taps") {
         CHECK(peak(stem.audio.channels[0]) > .01);
         CHECK(bool(stem.audio.channels == reference.audio.channels));
     }
+}
+
+TEST_CASE("the prepared-audio estimate is what preparation holds") {
+    const auto dir = std::filesystem::temp_directory_path() /
+                     ("supple-engine-estimate-" + std::to_string(supple::test::processId()));
+    std::filesystem::remove_all(dir);
+    const auto write = [&](const char* name, double rate, std::size_t channels, float level) {
+        audio::AudioData tone;
+        tone.sampleRate = rate;
+        tone.channels.assign(channels, std::vector<float>(static_cast<std::size_t>(rate)));
+        for (auto& channel : tone.channels)
+            for (std::size_t i = 0; i < channel.size(); ++i)
+                channel[i] =
+                    level * static_cast<float>(std::sin(2 * 3.141592653589793 * 440 * i / rate));
+        REQUIRE(audio::writeWav(dir / name, tone));
+        return dir / name;
+    };
+    const auto plain = write("plain.wav", 48000, 2, .25f);
+    const auto slow = write("slow.wav", 44100, 1, .5f);
+    model::EditTxn t(model::Session::create(), 1);
+    const Id track = addTrack(t, "Takes");
+    const auto place = [&](Id media, double at, double playrate) {
+        model::Take take;
+        take.source = media;
+        take.playrate = playrate;
+        const Id tk = t.create(take);
+        model::Item item;
+        item.track = track;
+        item.position = at;
+        item.length = 1;
+        item.takes = {tk};
+        item.activeTake = tk;
+        t.create(item);
+    };
+    const Id stereo = t.create(model::MediaSource{plain.string(), "", "wav", 48000, 2, 48000});
+    const Id mono = t.create(model::MediaSource{slow.string(), "", "wav", 44100, 1, 44100});
+    place(stereo, 0, 1);   // plays as it is
+    place(stereo, 2, 1);   // and is held once however often it plays
+    place(stereo, 4, .5);  // stretched: its source is held by the plain one
+    place(mono, 6, 1);     // resampled: its source is let go
+    const auto session = commit(t);
+    MediaCache cache;
+    const auto prepared = requireValue(cache.prepareSources(session, {}, 48000));
+    std::set<const audio::AudioData*> held;
+    double samples = 0;
+    for (const auto& [id, take] : prepared->takes) {
+        REQUIRE(take.data);
+        if (held.insert(take.data.get()).second)
+            samples += double(take.data->frames() * take.data->channelCount());
+    }
+    CHECK(held.size() == 3);
+    const auto estimate = residentSamples(session, {}, 48000);
+    CHECK(estimate.arrangement == samples);
+    // Room for the largest source beside what it is converted into.
+    CHECK(estimate.converting == 2 * 48000);
+    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("media cache releases originals used only to build playback variants") {

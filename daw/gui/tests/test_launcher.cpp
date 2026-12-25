@@ -901,7 +901,7 @@ TEST_CASE("launcher: the pane dims what a press would be refused for, as the eng
 
 TEST_CASE("launcher: a clip whose audio did not fit dims alone; its scene still launches") {
     // As in test_clip_launcher.cpp's "clip audio is prepared after the
-    // arrangement…": three mono sources made 2^26 frames long in the saved
+    // arrangement…": three mono sources made 2^27 frames long in the saved
     // file (the estimate reads the model) and two fill the budget. In launch
     // order (scene, then track) cl_3, cl_1, cl_2, cl_4: cl_2's source is
     // skipped (launch.memory); cl_4 shares cl_1's and still fits, so Verse
@@ -924,7 +924,7 @@ TEST_CASE("launcher: a clip whose audio did not fit dims alone; its scene still 
         text << in.rdbuf();
     }
     auto doc = json::parse(text.str()).value();
-    for (auto& m : doc["sources"]["media"].asObject()) m.value["frames"] = 1 << 26;
+    for (auto& m : doc["sources"]["media"].asObject()) m.value["frames"] = 1 << 27;
     {
         std::ofstream out(path, std::ios::trunc);
         out << json::writeCanonical(doc);

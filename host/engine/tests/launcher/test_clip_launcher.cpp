@@ -617,9 +617,10 @@ TEST_CASE("session.describe lists the scenes with their clips") {
 }
 
 TEST_CASE("clip.memory refuses clip audio that would not fit beside the arrangement") {
-    // Two sources of 2^26 frames each (hand-edited lengths: the estimate
-    // reads the model, not the file) fill the 2^28-sample budget, decoded
-    // and resampled once each. A third, real file does not fit.
+    // Two mono sources of 2^27 frames each (hand-edited lengths: the estimate
+    // reads the model, not the file) fill the 2^28-sample budget: at the
+    // project's rate each plays as it was decoded, and is held once. A third,
+    // real file does not fit.
     Launcher l;
     auto args = j(R"({"track": "tr_1", "bar": 3})");
     args["audio_file"] = l.wav("a.wav").string();
@@ -631,7 +632,7 @@ TEST_CASE("clip.memory refuses clip audio that would not fit beside the arrangem
     auto save = json::Value::object({{"path", path.string()}});
     l.runArgs("project.save", save);
     auto doc = json::parse(*readTextFile(path)).value();
-    for (auto& m : doc["sources"]["media"].asObject()) m.value["frames"] = 1 << 26;
+    for (auto& m : doc["sources"]["media"].asObject()) m.value["frames"] = 1 << 27;
     REQUIRE(writeFileAtomic(path, std::string_view(json::writeCanonical(doc))));
     l.runArgs("project.open", save);
     const auto resident = residentSamples(l.head(), l.app->projectDir(), 48000);
@@ -1252,8 +1253,8 @@ TEST_CASE("a content edit on a branch's clip merges with the clip's id remapped"
 }
 
 TEST_CASE("clip audio is prepared after the arrangement, in launch order, as far as it fits") {
-    // Three mono sources of 2^26 frames (hand-edited, as above): each costs
-    // 2^27 decoded and resampled, so two fill the budget. Launch order is
+    // Three mono sources of 2^27 frames (hand-edited, as above), each held
+    // once, so two fill the budget. Launch order is
     // scene, then track display order: cl_3, cl_1, cl_2, cl_4. cl_2's source
     // does not fit and is skipped; cl_4 shares cl_1's source and costs
     // nothing, so it still fits after the skip.
@@ -1274,7 +1275,7 @@ TEST_CASE("clip audio is prepared after the arrangement, in launch order, as far
     auto save = json::Value::object({{"path", path.string()}});
     l.runArgs("project.save", save);
     auto doc = json::parse(*readTextFile(path)).value();
-    for (auto& m : doc["sources"]["media"].asObject()) m.value["frames"] = 1 << 26;
+    for (auto& m : doc["sources"]["media"].asObject()) m.value["frames"] = 1 << 27;
     REQUIRE(writeFileAtomic(path, std::string_view(json::writeCanonical(doc))));
     l.runArgs("project.open", save);
     const auto order = clipsInLaunchOrder(l.head());

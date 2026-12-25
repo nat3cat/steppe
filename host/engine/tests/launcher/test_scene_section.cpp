@@ -560,9 +560,9 @@ TEST_CASE("scene.capture refuses a capture that would take the project past the 
 }
 
 TEST_CASE("scene.capture refuses when a clip's audio would not fit beside the arrangement's") {
-    // The estimate reads the model, so hand-edited lengths (2^26 frames each) make
+    // The estimate reads the model, so hand-edited lengths (2^27 frames each) make
     // the arrangement's audio and one clip's fill the 2^28-sample budget exactly,
-    // each decoded and resampled once. A capture copies an item's takes, which add
+    // each held once. A capture copies an item's takes, which add
     // nothing of their own; what it checks is the whole session, so new audio on
     // the timeline that pushes a clip out of the budget is refused at the capture.
     Song l;
@@ -576,7 +576,7 @@ TEST_CASE("scene.capture refuses when a clip's audio would not fit beside the ar
     auto save = json::Value::object({{"path", path.string()}});
     l.runArgs("project.save", save);
     auto doc = json::parse(*readTextFile(path)).value();
-    for (auto& m : doc["sources"]["media"].asObject()) m.value["frames"] = 1 << 26;
+    for (auto& m : doc["sources"]["media"].asObject()) m.value["frames"] = 1 << 27;
     REQUIRE(writeFileAtomic(path, std::string_view(json::writeCanonical(doc))));
     l.runArgs("project.open", save);
     auto resident = residentSamples(l.head(), l.app->projectDir(), 48000);

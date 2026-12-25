@@ -120,9 +120,10 @@ converted once at the plan's sample rate (`MediaCache::get`).
   plan or a cache holds it. Media is known by its content's hash, or by the file's identity, size and time if
   it has none. A file that changed gets new buffers; plans that play keep theirs.
 - Preparing is deterministic, so offline and real time read the same buffer.
-- All decoded and converted audio of a project together may hold 2^28 sample values. What is shared counts
-  once. Beyond that, preparation is refused with `media.budget`, and launcher clips are
-  [left out](launcher.md#what-a-track-plays) first.
+- All prepared audio of a project together may hold 2^28 sample values, with room beside it for the largest
+  source while that is converted. Each variant counts once, however often it plays; media that needs no
+  conversion is its own variant. Beyond that, preparation is refused with `media.budget`, and launcher clips
+  are [left out](launcher.md#what-a-track-plays) first.
 
 ## Warp
 

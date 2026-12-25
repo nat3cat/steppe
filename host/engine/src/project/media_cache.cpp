@@ -263,44 +263,53 @@ ResidentSamples residentSamples(const model::Session& s, const std::filesystem::
         if (const auto* t = s.takes.find(id))
             needed.insert(t->warpPeers.begin(), t->warpPeers.end());
     ResidentSamples out;
-    std::set<std::string> decoded, variants;
+    std::set<std::string> variants;
+    struct Price {
+        double kept = 0;        // what this take adds to what is held
+        double converting = 0;  // its decoded source, if a conversion replaces it
+        std::vector<std::string> variants;
+    };
     // One take's share. A warped, unlooped item's audio is rendered for its
-    // span; anything else is a variant of the whole source.
-    // One take's share; `commit` false only prices it (a clip that may not fit).
-    auto add = [&](const model::Take& take, const model::MediaSource& md, const model::Item* item,
-                   double& total, bool commit = true) {
-        double share = 0;
-        const MediaVariant variant = variantOf(take);
+    // span, from the plain variant the cache may still hold; anything else
+    // plays a variant of the whole source. Audio that needs no conversion is
+    // its own variant.
+    const auto price = [&](const model::Take& take, const model::MediaSource& md,
+                           const model::Item* item) {
+        Price p;
+        const double source = static_cast<double>(md.frames) * md.channels;
         const auto identity =
             md.hash.empty() ? detail::mediaFile(s, md, dir).generic_string() : md.hash;
-        const bool newSource = !decoded.contains(identity);
-        if (newSource) share += static_cast<double>(md.frames) * md.channels;
-        std::string variantKey;
+        const auto hold = [&](const MediaVariant& variant) {
+            const bool stretch = variant.stretch();
+            const double speed = variant.speed();
+            auto key = identity + (stretch ? "|s" : "|r") + json::formatDouble(variant.playrate) +
+                       "|" +
+                       json::formatDouble(stretch || !variant.preservePitch ? variant.pitch : 0.);
+            if (variants.contains(key)) return;
+            p.kept += source * rate / md.sampleRate / speed;
+            if (stretch || md.sampleRate != rate / speed) p.converting = source;
+            p.variants.push_back(std::move(key));
+        };
         if (item && model::activeWarp(take) && !item->loop) {
             const auto span = model::itemSpan(s, *item);
-            share += std::ceil((span.endSec - span.startSec) * rate) * md.channels;
+            p.kept += std::ceil((span.endSec - span.startSec) * rate) * md.channels;
+            hold({});
         } else {
-            const bool stretch = variant.stretch();
-            variantKey = identity + (stretch ? "|s" : "|r") + json::formatDouble(variant.playrate) +
-                         "|" +
-                         json::formatDouble(stretch || !variant.preservePitch ? variant.pitch : 0.);
-            if (!variants.contains(variantKey))
-                share += static_cast<double>(md.frames) * rate / md.sampleRate / variant.speed() *
-                         md.channels;
+            hold(variantOf(take));
         }
-        if (commit) {
-            if (newSource) decoded.insert(identity);
-            if (!variantKey.empty()) variants.insert(variantKey);
-            total += share;
-        }
-        return share;
+        return p;
+    };
+    const auto keep = [&](const Price& p, double& total) {
+        total += p.kept;
+        out.converting = std::max(out.converting, p.converting);
+        variants.insert(p.variants.begin(), p.variants.end());
     };
     for (auto id : needed) {
         const auto* take = s.takes.find(id);
         const auto* md = take && take->source ? s.media.find(*take->source) : nullptr;
         const auto* item = ownerOf(s, owners, id);
         if (!md || !item || md->sampleRate <= 0) continue;
-        add(*take, *md, item, out.arrangement);
+        keep(price(*take, *md, item), out.arrangement);
     }
     // Clips in launch order: each that fits is counted (and shares what it
     // holds with the later ones); each that does not is skipped.
@@ -310,12 +319,13 @@ ResidentSamples residentSamples(const model::Session& s, const std::filesystem::
         const auto* take = model::activeTake(s, &clip);
         const auto* md = take && take->source ? s.media.find(*take->source) : nullptr;
         if (!md || md->sampleRate <= 0) continue;
-        const double share = add(*take, *md, nullptr, fitted, false);
-        out.clips += share;
-        if (out.arrangement + fitted + share > kPreparedSampleBudget)
+        const Price p = price(*take, *md, nullptr);
+        out.clips += p.kept;
+        if (out.arrangement + fitted + p.kept + std::max(out.converting, p.converting) >
+            kPreparedSampleBudget)
             out.clipsSkipped.push_back(id);
         else
-            add(*take, *md, nullptr, fitted);
+            keep(p, fitted);
     }
     return out;
 }
@@ -343,7 +353,8 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     for (auto id : std::vector<model::Id>(needed.begin(), needed.end()))
         if (const auto* t = s.takes.find(id))
             needed.insert(t->warpPeers.begin(), t->warpPeers.end());
-    const double estimate = residentSamples(s, dir, rate).arrangement;
+    const ResidentSamples resident = residentSamples(s, dir, rate);
+    const double estimate = resident.arrangement + resident.converting;
     if (!(estimate >= 0 && estimate <= kPreparedSampleBudget))
         return Error("media.budget", "prepared sources exceed the in-memory sample budget", {},
                      "use shorter source files, fewer channels or a faster playback rate");
@@ -424,7 +435,6 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     // Clips after the arrangement, in launch order, as far as the budget goes
     // (ADR-0097). A clip's take is never warped (clip.add refuses one), so it
     // is a variant of the whole source.
-    const ResidentSamples resident = residentSamples(s, dir, rate);
     out->clipsSkipped = resident.clipsSkipped;
     for (const model::Id id : clipsInLaunchOrder(s)) {
         if (std::find(out->clipsSkipped.begin(), out->clipsSkipped.end(), id) !=
