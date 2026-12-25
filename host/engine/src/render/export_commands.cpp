@@ -80,13 +80,12 @@ Result<ExportResult> exportAudio(const EngineApp& app, const model::Session& s,
     auto path = target(app, s, file, false);
     if (!path) return path.error();
     const fs::path source = detail::mediaFile(s, *md, app.projectDir());
-    auto info = audio::inspect(source);
-    auto data = audio::readAudio(source);
-    if (!info || !data) {
-        Error e = info ? data.error() : info.error();
+    const auto unreadable = [&](const Error& e) {
         return Error("item.export_source", e.message, "/item",
                      "restore or relink the source file " + source.string());
-    }
+    };
+    auto info = audio::inspect(source);
+    if (!info) return unreadable(info.error());
     // The source span the item reads, in source seconds: a warp map's
     // positions at the item's ends (a looping item plays unwarped), else the
     // take's offset and the source time its rate (and an unpreserved pitch)
@@ -102,19 +101,29 @@ Result<ExportResult> exportAudio(const EngineApp& app, const model::Session& s,
         const MediaVariant variant = variantOf(take);
         to = from + length * variant.speed();
     }
-    const double rate = data->sampleRate;
+    const double rate = info->sampleRate;
     const std::int64_t first = time::samplesAt(from, rate);
     const std::int64_t frames = time::samplesAt(to, rate) - first;
-    const auto channels = static_cast<std::int64_t>(data->channelCount());
-    const auto available = static_cast<std::int64_t>(data->frames());
+    const auto channels = static_cast<std::int64_t>(info->channels);
     if (frames <= 0 || channels == 0)
         return Error("item.export_empty", "the item covers no source audio", "/item",
                      "lengthen the item or move its source offset onto the audio");
     if (frames > kMaxSamples / channels)
         return Error("item.export_too_long", "the export exceeds the in-memory sample budget",
                      "/item", "shorten the item (a long loop repeats its source in the file)");
-    // Outside the source: silence, as the item plays it; a looping item
-    // wraps around the source instead.
+    // A looping item wraps around the whole source; any other needs no more of it
+    // than it covers.
+    const std::int64_t begin = it.loop ? 0 : std::max<std::int64_t>(0, first);
+    auto data = it.loop
+                    ? audio::readAudio(source)
+                    : audio::readAudioHead(
+                          source, {.maxFrames = std::max<std::int64_t>(0, first + frames - begin),
+                                   .maxChannels = info->channels,
+                                   .stop = {},
+                                   .firstFrame = begin});
+    if (!data) return unreadable(data.error());
+    const auto available = static_cast<std::int64_t>(data->frames());
+    // Outside the source: silence, as the item plays it.
     audio::AudioData out;
     out.sampleRate = rate;
     out.channels.assign(static_cast<std::size_t>(channels),
@@ -123,7 +132,7 @@ Result<ExportResult> exportAudio(const EngineApp& app, const model::Session& s,
         const auto& in = data->channels[c];
         auto& o = out.channels[c];
         for (std::int64_t i = 0; i < frames; ++i) {
-            std::int64_t f = first + i;
+            std::int64_t f = first + i - begin;
             if (it.loop && available > 0) f = ((f % available) + available) % available;
             if (f >= 0 && f < available)
                 o[static_cast<std::size_t>(i)] = in[static_cast<std::size_t>(f)];

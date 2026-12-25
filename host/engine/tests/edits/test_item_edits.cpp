@@ -498,6 +498,15 @@ TEST_CASE("item.export writes the raw source span a trimmed, split or looping it
     CHECK(std::equal(left.channels[0].begin(), left.channels[0].end(), tone.channels[0].begin()));
     CHECK(std::equal(right.channels[0].begin(), right.channels[0].end(),
                      tone.channels[0].begin() + 48000));
+    // Wider than its source at both ends: silence around it.
+    f.run("item.remove", R"({"item":"it_2"})");
+    f.run("take.set", R"({"take":"tk_1","start_offset":-0.25})");
+    f.run("item.set", R"({"item":"it_1","length":6})");
+    auto wide = exported("it_1", "wide.wav");
+    REQUIRE(wide.frames() == 3 * 48000);
+    for (std::size_t i = 0; i < wide.frames(); ++i)
+        REQUIRE(wide.channels[1][i] ==
+                (i >= 12000 && i - 12000 < tone.frames() ? tone.channels[1][i - 12000] : 0.f));
     // An audio item does not become a MIDI file, nor overwrite the project's media.
     CHECK(f.call("item.export", R"({"item":"it_1","path":"x.mid"})").error().code ==
           "item.export_extension");
