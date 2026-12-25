@@ -251,9 +251,9 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
         d.put(la, "clap", lane.clapId);
         d.put(la, "described", lane.spec != nullptr);
         dumpAutomation(d, at(la, "curve"), lane.curve);
-        // Routes it carries; the held sum is runtime state.
-        if (lane.modCount) {
-            d.put(la, "modRoutes", std::array{lane.modFirst, lane.modCount});
+        // Routes or rack cables it carries; the held sum is runtime state.
+        if (lane.modCount) d.put(la, "modRoutes", std::array{lane.modFirst, lane.modCount});
+        if (lane.modRange > 0) {
             d.put(la, "modRange", lane.modRange);
             d.put(la, "range", std::array{lane.lo, lane.hi});
             d.put(la, "telemetry", lane.telemetry);
@@ -474,6 +474,9 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
             d.put(at(ba, "mod", static_cast<std::size_t>(m)), "target",
                   std::array<double, 4>{double(mod.slot), double(mod.param), mod.scale,
                                         mod.perNote ? 1.0 : 0.0});
+            if (mod.envelope)
+                d.put(at(ba, "mod", static_cast<std::size_t>(m)), "lane",
+                      mod.cable.str() + "=" + std::to_string(mod.lane));
         }
     }
     for (std::size_t i = 0; i < r.curves.size(); ++i)
@@ -778,23 +781,24 @@ void dumpHardwareSlot(Dump& d, std::string_view a, const MixSlots::HardwareValue
 std::string dumpPlan(const Plan& p) {
     [[maybe_unused]] const auto& [sourceNotes, pool, buffers, sessionVersion, generation, nodes,
                                   mainMaster, outputs, monitoredOutputs, edges, modEdges,
-                                  modOffsets, modOffsetOf, nodeIndex, consoleEncode, consoleDecode,
-                                  masterPlayrate, rateEnvelope, rateEnabled, rateStretch, syncRate,
-                                  timelines, previousTimelines, rateControl, preparedRateBoundary,
-                                  rateHandDevice, rateSeekSequence, rateEpochSeekSequence,
-                                  rateFromGeneration, rateFromUnity, ratePrepared, rateOrigin,
-                                  rateDeviceMargin, rateBackendLatency, rateSourceAhead,
-                                  rateSourceBehind, rateSwitchDevice, rateSafeDevice, rateHorizon,
-                                  rateCrossHorizon, rateControlsChanged, scalarPublication,
-                                  scalarHistory, requestedScalar, rate, smoothFrames, mix,
-                                  startSeconds, outputLatency, block, timeMap, warnings,
-                                  clipPlayers, follow, gestureHolds, projectDir, preparedSources,
-                                  media, streams, diskMiss, instances, graph, anyLive, heldLive,
-                                  rendererNodes, liveNodes, rendererGraph, liveGraph,
-                                  rendererInstances, liveInstances, modules, rendererModules,
-                                  liveModules, rendererMeterNodes, liveMeterNodes, meterNodes,
-                                  frontier, rateOutput, frontierRings, recordTaps, recordRings,
-                                  handAt, handEpoch, handContinuable, liveCarried, split, deviceIn,
+                                  modOffsets, modOffsetOf, cableOffsetOf, nodeIndex, consoleEncode,
+                                  consoleDecode, masterPlayrate, rateEnvelope, rateEnabled,
+                                  rateStretch, syncRate, timelines, previousTimelines, rateControl,
+                                  preparedRateBoundary, rateHandDevice, rateSeekSequence,
+                                  rateEpochSeekSequence, rateFromGeneration, rateFromUnity,
+                                  ratePrepared, rateOrigin, rateDeviceMargin, rateBackendLatency,
+                                  rateSourceAhead, rateSourceBehind, rateSwitchDevice,
+                                  rateSafeDevice, rateHorizon, rateCrossHorizon,
+                                  rateControlsChanged, scalarPublication, scalarHistory,
+                                  requestedScalar, rate, smoothFrames, mix, startSeconds,
+                                  outputLatency, block, timeMap, warnings, clipPlayers, follow,
+                                  gestureHolds, projectDir, preparedSources, media, streams,
+                                  diskMiss, instances, graph, anyLive, heldLive, rendererNodes,
+                                  liveNodes, rendererGraph, liveGraph, rendererInstances,
+                                  liveInstances, modules, rendererModules, liveModules,
+                                  rendererMeterNodes, liveMeterNodes, meterNodes, frontier,
+                                  rateOutput, frontierRings, recordTaps, recordRings, handAt,
+                                  handEpoch, handContinuable, liveCarried, split, deviceIn,
                                   deviceInChannels, deviceRecording, hardwareMidi,
                                   midiInputsSettings, midiOutputsSettings, hardwareLead,
                                   hardwareLeadBase, deviceMidi, deviceMidiOffset, processedInputs,
@@ -854,6 +858,7 @@ std::string dumpPlan(const Plan& p) {
     for (std::size_t i = 0; i < p.modEdges.size(); ++i)
         dumpModEdge(d, "m" + std::to_string(i), p.modEdges[i]);
     d.put(a, "modOffsetOf", p.modOffsetOf);  // the values are telemetry, not the plan
+    for (const auto& [cable, slot] : p.cableOffsetOf) d.put(a, "offset " + cable.str(), slot);
     std::vector<std::string> index;
     for (const Plan::NodeKey& k : p.nodeIndex)
         index.push_back(k.id.str() + "=" + std::to_string(k.node));

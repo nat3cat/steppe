@@ -89,7 +89,9 @@ void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t or
     // the last sum holds (as modulateStage's Mod Outs do).
     const auto valueAt = [&](ParamLane& ln, std::int64_t sample, std::uint32_t frame) {
         const double base = ln.clapAt(sample);
-        if (!p || !ln.modCount) return base;
+        // A rack's stage: the sum of the cables into the parameter (PluginModule::moveLanes).
+        if (!p) return ln.modRange > 0 ? std::clamp(base + ln.modSum, ln.lo, ln.hi) : base;
+        if (!ln.modCount) return base;
         double sum = 0.0;
         bool held = false;
         for (std::uint32_t k = 0; k < ln.modCount; ++k) {

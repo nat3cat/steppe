@@ -1019,13 +1019,6 @@ TEST_CASE(
     REQUIRE(f.pick("rack.cable.menu", "Remove cable"));
     CHECK_FALSE(f.app->head().cables.find(*made));
     CHECK(space.scene().module(id)->mods.empty());
-    // A VST3 plug-in says it takes no modulation.
-    model::FxInstance vst3 = *f.app->head().fx.find(fx);
-    vst3.plugin.format = "vst3";
-    const gui::racks::PluginParams none = gui::racks::pluginParams(*f.app, vst3);
-    CHECK(none.note == "VST3 plug-ins take no modulation.");
-    CHECK(std::none_of(none.params.begin(), none.params.end(),
-                       [](const gui::racks::PluginParam& q) { return q.modulatable; }));
 }
 
 TEST_CASE("rack window: a plug-in without semantic keys is modulated by its parameter ids") {
@@ -1082,6 +1075,39 @@ TEST_CASE("rack window: a plug-in without semantic keys is modulated by its para
     const auto shown = gui::RackDevice(*f.app, *model::Id::parse(p.rack), hooks).shown();
     REQUIRE(shown.size() == 1);
     CHECK(shown[0].name == "Test Raw Gain Gain");
+}
+
+TEST_CASE("rack window: a parameter without modulation of its own takes a cable, and an envelope") {
+    Fixture f(ui::Theme::dark(), {FIXTURE_CLAP_PATH});
+    if (!f.ok) return;
+    Patch p(f);
+    const auto fixed =
+        *model::Id::parse(f.addPlugin(p.rack, "com.suppleaudio.test.fixed-gain", 840, 300));
+    f.open();
+    gui::RackSpace& space = *f.racks->space();
+    space.frameAll();
+    f.frame();
+    const model::Id fx = *f.app->head().modules.find(fixed)->fx;
+    // As every parameter of a VST3: the continuous ones are listed, the stepped Latency is not.
+    model::FxInstance vst3 = *f.app->head().fx.find(fx);
+    vst3.plugin.format = "vst3";
+    for (const auto& plugin : {*f.app->head().fx.find(fx), vst3}) {
+        const auto params = gui::racks::pluginParams(*f.app, plugin);
+        CHECK(params.note.empty());
+        REQUIRE(params.params.size() == 2);
+        CHECK(params.params[0].modulatable);
+        CHECK_FALSE(params.params[1].modulatable);
+    }
+    f.drag(*space.jackAt(*model::Id::parse(p.osc), "out", true), *space.bodyAt(fixed));
+    REQUIRE(f.r().find("rack.params"));
+    CHECK(f.r().find("rack.params")->valueText() == "Gain");
+    const auto version = f.app->head().version;
+    f.r().key(SDLK_RETURN);
+    f.frame();
+    CHECK(f.app->head().version == version + 1);
+    CHECK(std::any_of(f.app->head().envelopes.begin(), f.app->head().envelopes.end(),
+                      [&](const auto& e) { return e.value->target.object == fx; }));
+    CHECK(space.scene().module(fixed)->mods == std::vector<std::string>{"0"});
 }
 
 TEST_CASE("rack window: a knob learned in the window turns on screen when its controller moves") {

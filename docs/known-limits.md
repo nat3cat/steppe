@@ -52,8 +52,8 @@ delete its line.
 
 ## Racks and modulation
 
-- Cables reach the parameters of CLAP plug-ins only, 32 per plug-in. A parameter
-  the plug-in cannot modulate per note follows the first voice.
+- Up to 32 cables reach one plug-in's parameters. A parameter the plug-in cannot
+  modulate per note, as in every VST3, follows the first voice.
 - The piano roll offers no words for a voice inside a rack.
 - Parallel paths inside a rack are not aligned for latency.
 

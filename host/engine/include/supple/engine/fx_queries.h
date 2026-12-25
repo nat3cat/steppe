@@ -72,13 +72,24 @@ class FxQueries {
         std::map<std::string, const model::FxInstance*> restoredFor = {};
         std::map<const model::FxInstance*, Error> failures = {};
     };
-    // Whether a cable can drive the parameter `key` of the FX. `canonical`, when given, receives
-    // the reference a new cable stores. With
+    // Where a cable into a plug-in ends.
+    struct ModTarget {
+        std::string canonical;    // the reference a new cable stores
+        std::uint32_t param = 0;  // its CLAP id
+        // Only the parameter's envelope moves it (every VST3 parameter): an active one must
+        // carry the cable.
+        bool envelope = false;
+    };
+    // Whether a cable can drive the parameter `key` of the FX, and which one it is. With
     // `validation` the FX comes from a session being opened, and an ambiguous name binds as the
     // plan binds it.
     Status validateMod(model::Id id, const model::FxInstance& fx, const std::string& key,
                        const std::string& path, std::shared_ptr<const model::Blob> blob = {},
-                       ModValidation* validation = nullptr, std::string* canonical = nullptr);
+                       ModValidation* validation = nullptr, ModTarget* target = nullptr);
+    // Where a parameter stands, in its envelope's unit: physical for a semantic key, the plug-in's
+    // plain value otherwise. The running instance says it, else a probe with the FX's settings.
+    Result<double> envelopeValue(model::Id id, const model::FxInstance& fx, const std::string& key,
+                                 std::uint32_t param);
 
   private:
     struct Probe {

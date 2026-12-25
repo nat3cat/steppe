@@ -585,8 +585,8 @@ right.
 - **In** receives sends from tracks, which makes the rack an effect.
 - **Notes** plays its channel's MIDI, or another's, or a keyboard. Each note is a voice of its cables.
 - **Transport** is the song's clock.
-- **Plugin…** puts any CLAP or VST3 in the rack. Drop a cable on it and pick a parameter. VST3 parameters can't take
-  cables.
+- **Plugin…** puts any CLAP or VST3 in the rack. Drop a cable on it and pick a parameter. A parameter that takes no
+  modulation of its own, as in every VST3, gets an envelope, and the cable moves it around the envelope's value.
 - **Macro** knobs also appear at the top of the channel's **FX** window, named after what they turn.
 
 A rack starts afresh at each play and seek, so it sounds the same every time. A loop doesn't restart it.

@@ -134,7 +134,8 @@ void addPresetLoad(cmd::Registry& registry) {
         "when it lacks them (installed lists them). Every embedded source must compile "
         "and declare its sources key as ModuleInfo.id before any module is installed. "
         "Knobs and cables the module types no "
-        "longer have are left out with a warning (warnings); a module type or plug-in that "
+        "longer have are left out with a warning (warnings). A cable into a plug-in's parameter "
+        "that only an envelope moves brings one (envelopes); a module type or plug-in that "
         "is not installed is an error, and the rack does not change.";
     c.args =
         schema::object<LoadArgs>("rack_preset_load_args")

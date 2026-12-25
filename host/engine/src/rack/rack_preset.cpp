@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "automation/modulation_target.h"
 #include "plugins/fx_presets.h"
 #include "project/preset_store.h"
 #include "rack/module_catalog.h"
@@ -152,6 +153,11 @@ class PresetReader {
                 return invalid(at + "/amount", "amount is not a number");
             c.amount = v->asDouble();
         }
+        if (const auto* v = in.find("base")) {
+            if (!v->isNumber() || !std::isfinite(v->asDouble()))
+                return invalid(at + "/base", "base is not a number");
+            c.base = v->asDouble();
+        }
         SUPPLE_TRY(text(in, "color", at, c.color));
         return c;
     }
@@ -199,6 +205,7 @@ json::Value RackPreset::toJson() const {
         auto o = json::Value::object({{"from", endJson(c.from)}, {"to", endJson(c.to)}});
         if (c.amount) o["amount"] = *c.amount;
         if (!c.color.empty()) o["color"] = c.color;
+        if (c.base) o["base"] = *c.base;
         cs.push_back(std::move(o));
     }
     if (!sources.empty()) {
@@ -253,7 +260,10 @@ Result<RackPreset> rackPresetOf(EngineApp& app, const model::Session& s, const s
         p.cables.push_back({{from->second, cable.from.key},
                             {to->second, cable.to.key, cable.to.object.kind == model::Kind::Fx},
                             cable.amount,
-                            cable.color});
+                            cable.color,
+                            {}});
+        if (const auto* carrier = carrierOf(app, s, cable))
+            p.cables.back().base = carrier->points.front().value;
     }
     return p;
 }

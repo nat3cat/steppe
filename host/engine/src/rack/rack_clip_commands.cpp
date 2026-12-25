@@ -5,6 +5,7 @@
 #include <map>
 #include <set>
 
+#include "automation/modulation_target.h"
 #include "commands/command_helpers.h"
 #include "plugins/fx_presets.h"
 #include "rack/plugin_cables.h"
@@ -62,8 +63,13 @@ Result<json::Value> moduleCopy(const CopyArgs& a, cmd::Context& ctx) {
         m.module.y -= top;
     }
     for (const auto& e : s.cables)
-        if (selected.contains(e.value->from.object) && selected.contains(e.value->to.object))
+        if (selected.contains(e.value->from.object) && selected.contains(e.value->to.object)) {
             clip->cables.push_back(*e.value);
+            if (const auto* carrier = carrierOf(app, s, *e.value);
+                carrier && std::find(clip->carriers.begin(), clip->carriers.end(), *carrier) ==
+                               clip->carriers.end())
+                clip->carriers.push_back(*carrier);
+        }
     auto result = json::Value::object({{"modules", static_cast<int>(clip->modules.size())},
                                        {"cables", static_cast<int>(clip->cables.size())}});
     app.setRackClipboard(std::move(clip));
@@ -163,6 +169,14 @@ Result<json::Value> rackPaste(const PasteArgs& a, cmd::Context& ctx) {
         ids[original.original] = id;
         result["modules"].asArray().push_back(id.str());
     }
+    const auto envelope = [&](Id id) {
+        if (!result.find("envelopes")) result["envelopes"] = json::Value::array();
+        result["envelopes"].push_back(id.str());
+    };
+    for (auto carrier : clip->carriers) {
+        carrier.target.object = ids.at(carrier.target.object);
+        envelope(t.create(std::move(carrier)));
+    }
     const auto preview = t.preview();
     for (auto cb : clip->cables) {
         cb.from.object = ids.at(cb.from.object);
@@ -173,8 +187,13 @@ Result<json::Value> rackPaste(const PasteArgs& a, cmd::Context& ctx) {
                 return Error("rack.port", "pasted cable's plug-in is missing", "/cables/to",
                              "copy the plug-in module with its modulation cables");
             // Stored canonical, as a new cable is.
+            FxQueries::ModTarget target;
             SUPPLE_TRY(app.fx().validateMod(cb.to.object, *pastedFx, cb.to.key, "/cables/to", {},
-                                            nullptr, &cb.to.key));
+                                            nullptr, &target));
+            cb.to.key = target.canonical;
+            auto carrier = addCarrier(app, cb.to.object, target);
+            if (!carrier) return std::move(carrier).error().at("/cables/to");
+            if (*carrier) envelope(**carrier);
         }
         result["cables"].asArray().push_back(t.create(std::move(cb)).str());
     }
@@ -187,7 +206,8 @@ void addRackPaste(cmd::Registry& registry) {
         "Paste the module clipboard with its plug-in settings as one undo step.");
     c.description =
         "Place the clip's top-left at x/y; omitted coordinates use free space "
-        "right of existing modules. No routes or automation are copied.";
+        "right of existing modules. No routes are copied, and of the automation only the "
+        "envelopes that carry a cable into a plug-in's parameter (envelopes).";
     auto coordinate = schema::number().range(-model::kMaxRackCoordinate, model::kMaxRackCoordinate);
     c.args = schema::object<PasteArgs>("rack_paste_args")
                  .field("rack", &PasteArgs::rack, idSchema("rk"))

@@ -21,13 +21,13 @@ struct PluginParam {
     std::string name;   // as the plug-in shows it
     std::string group;  // a semantic parameter's group ("" for none)
     std::uint32_t id = 0;
-    bool modulatable = false;  // takes CLAP modulation (never for a VST3 plug-in)
+    bool modulatable = false;  // a cable can move it: directly, or through its envelope
 };
 
 struct PluginParams {
     std::vector<PluginParam> params;  // the plug-in's visible parameters, in its order
-    // Why nothing can be modulated: a VST3 plug-in, none modulatable, or the
-    // plug-in could not be asked. "" when some can.
+    // Why nothing can be modulated: no parameter takes it, or the plug-in
+    // could not be asked. "" when some can.
     std::string note;
     // The parameter a cable's key names: a semantic key, an id, or a name
     // (case-insensitive), as the engine resolves it. Null: none.

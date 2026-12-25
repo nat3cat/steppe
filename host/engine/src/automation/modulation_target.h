@@ -51,6 +51,18 @@ Result<PluginParam> modulatableParam(EngineApp& app, const model::FxInstance& fx
 bool activeEnvelopeOn(EngineApp& app, const model::Session& s, model::Id fxId,
                       const model::FxInstance& fx, std::uint32_t clapId);
 
+// Gives a parameter that only its envelope can move (`target.envelope`) one that carries
+// modulation, unless an active one plays it: a single point, where the parameter stands (`value`,
+// or what the plug-in says). The new envelope, or none when it needed none. An envelope that is
+// off is refused (env.exists): the user turned it off.
+Result<std::optional<model::Id>> addCarrier(EngineApp& app, model::Id fx,
+                                            const FxQueries::ModTarget& target,
+                                            std::optional<double> value = {});
+// The active envelope that carries a cable into a plug-in's parameter; null when the parameter
+// takes modulation itself, or nothing plays it.
+const model::Envelope* carrierOf(EngineApp& app, const model::Session& s,
+                                 const model::Cable& cable);
+
 // What adding or changing a route can answer; `add` includes the route limit.
 std::vector<cmd::ErrorSpec> routeErrors(bool add);
 

@@ -211,10 +211,11 @@ TEST_CASE_FIXTURE(
     CHECK(latency.code == "modulation.target");
     // A choice is refused as such, its hint not the envelope a route through
     // it would want: adding one changes nothing.
-    CHECK(latency.message == "Latency is stepped (or a list), so a route cannot move it");
+    CHECK(latency.message == "Latency is stepped (or a list), so modulation cannot move it");
     CHECK(latency.hint ==
-          "automate it with envelope points instead (env.add {fx, param, points}); routes take "
-          "continuous parameters, which fx.describe marks modulatable or modulatable_by_envelope");
+          "automate it with envelope points instead (env.add {fx, param, points}); modulation "
+          "takes continuous parameters, which fx.describe marks modulatable or "
+          "modulatable_by_envelope");
     const auto choice =
         refusal("modulate", R"({"target": {"fx": "fx_2", "param": "1"}, "source": "lfo"})");
     CHECK(choice.code == "modulation.target");
@@ -226,7 +227,7 @@ TEST_CASE_FIXTURE(
         R"({"source": {"module": "mo_2", "input": "in_1"}, "target": {"fx": "fx_2", "param": "nope"}, "depth": 0.1})");
     CHECK(unknown.code == "modulation.target");
     CHECK(unknown.hint ==
-          "through an active envelope (modulate adds one): 0; fx.describe marks them "
+          "through an active envelope (modulate and cable.add add one): 0; fx.describe marks them "
           "(modulatable_by_envelope) and lists their ranges");
     // With an envelope it is taken, and listed as playable until the
     // envelope is turned off.

@@ -379,9 +379,9 @@ bool PluginEdits::held(Id id, const Address& at, const Movement& movement) const
 }
 
 // What modulation adds to the value the plug-in reports, as a fraction of the range (of the
-// normalized one for a VST3). A route that reaches the parameter through its envelope (a VST3's,
-// or one that cannot be modulated) makes the envelope send its value plus the modulation, so the
-// plug-in reports the sum, and a movement starts from it (ADR-0096).
+// normalized one for a VST3). A route or a rack cable that reaches the parameter through its
+// envelope (a VST3's, or one that cannot be modulated) makes the envelope send its value plus the
+// modulation, so the plug-in reports the sum, and a movement starts from it (ADR-0096).
 double PluginEdits::modulationOn(Id id, const model::FxInstance& fx, const Address& at) const {
     const Engine* engine = host_.engine();
     if (!engine || (fx.plugin.format != "vst3" && (at.info.flags & CLAP_PARAM_IS_MODULATABLE)))
@@ -391,6 +391,11 @@ double PluginEdits::modulationOn(Id id, const model::FxInstance& fx, const Addre
         if (route.value->target.object != id || !at.named(route.value->target.param)) continue;
         // The target's sum, the same on each of its routes.
         if (const auto offset = offsets.find(route.id); offset != offsets.end())
+            return offset->second;
+    }
+    for (const auto& cable : history_.head().cables) {
+        if (cable.value->to.object != id || !at.named(cable.value->to.key)) continue;
+        if (const auto offset = offsets.find(cable.id); offset != offsets.end())
             return offset->second;
     }
     return 0.0;

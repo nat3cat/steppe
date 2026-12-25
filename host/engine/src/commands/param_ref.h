@@ -70,15 +70,13 @@ struct PluginModTarget {
     // The canonical reference (param_ref.h): what the model stores.
     std::string canonical;
 };
-// Main-thread resolution shared by command validation and plan preparation.
-// `allowEnvelope`: a modulation route may take an automatable parameter
-// through its envelope; a rack cable into a plugin module may not.
+// Main-thread resolution shared by command validation and plan preparation,
+// for modulation routes and for rack cables into a plugin module.
 // `ambiguity`: a command refuses an ambiguous name; the plan binds a stored
 // one to its first match. `plugin` names the plug-in in messages.
 Result<PluginModTarget> resolvePluginMod(std::span<const host::ParamInfo> params,
                                          const json::Value* schema, const std::string& key,
-                                         bool vst3 = false, bool allowEnvelope = false,
-                                         Ambiguity ambiguity = Ambiguity::Refuse,
+                                         bool vst3 = false, Ambiguity ambiguity = Ambiguity::Refuse,
                                          std::string_view plugin = "the plug-in");
 
 }  // namespace supple::engine::detail

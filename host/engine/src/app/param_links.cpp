@@ -100,7 +100,7 @@ void warnReferences(const model::Session& s, PluginLibrary& plugins, FxQueries& 
             resolve(e.value->target, "/modulations/" + e.id.str() + "/target/param", false);
 }
 
-// Cables into a parameter that takes no modulation. The probes go before the open creates the real
+// Cables into a parameter that nothing can move. The probes go before the open creates the real
 // instances.
 void warnCables(const model::Session& s, PluginLibrary& plugins, FxQueries& fxQueries,
                 std::vector<schema::Warning>& warnings) {

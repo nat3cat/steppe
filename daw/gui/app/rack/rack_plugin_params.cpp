@@ -47,8 +47,7 @@ PluginParams pluginParams(engine::EngineApp& app, const model::FxInstance& fx) {
     const bool vst3 = fx.plugin.format == "vst3";
     auto list = app.fx().params(fx);
     if (!list) {
-        out.note = vst3 ? "VST3 plug-ins take no modulation."
-                        : "The plug-in could not be asked: " + list.error().message;
+        out.note = "The plug-in could not be asked: " + list.error().message;
         return out;
     }
     // A semantic plug-in's keys and groups, by CLAP id.
@@ -68,8 +67,10 @@ PluginParams pluginParams(engine::EngineApp& app, const model::FxInstance& fx) {
         PluginParam p;
         p.id = info.id;
         p.name = info.name;
-        p.modulatable = !vst3 && (info.flags & CLAP_PARAM_IS_MODULATABLE) &&
-                        !(info.flags & CLAP_PARAM_IS_READONLY);
+        const bool writable = !(info.flags & (CLAP_PARAM_IS_READONLY | CLAP_PARAM_IS_BYPASS));
+        const bool continuous = !(info.flags & (CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM));
+        p.modulatable = writable && ((!vst3 && (info.flags & CLAP_PARAM_IS_MODULATABLE)) ||
+                                     (continuous && (info.flags & CLAP_PARAM_IS_AUTOMATABLE)));
         if (const auto s = semantic.find(info.id); s != semantic.end()) {
             p.key = s->second.first;
             p.group = s->second.second;
@@ -80,10 +81,7 @@ PluginParams pluginParams(engine::EngineApp& app, const model::FxInstance& fx) {
         any = any || p.modulatable;
         out.params.push_back(std::move(p));
     }
-    if (vst3)
-        out.note = "VST3 plug-ins take no modulation.";
-    else if (!any)
-        out.note = "None of its parameters take modulation.";
+    if (!any) out.note = "None of its parameters take modulation.";
     return out;
 }
 

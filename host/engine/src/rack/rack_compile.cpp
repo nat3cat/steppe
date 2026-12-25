@@ -245,7 +245,7 @@ void RackCompiler::addPluginCable(Id id, const model::Cable& c, int from) {
     if (!output) return;
     const bool vst3 = plugin->info().format == "vst3";
     const auto target = resolvePluginMod(plugin->params(), semanticSchema(*plugin), c.to.key, vst3,
-                                         false, Ambiguity::First, plugin->info().name);
+                                         Ambiguity::First, plugin->info().name);
     if (!target)
         return warn(id, c.to.str() + ": " + target.error().message + "; the cable is not heard");
     if (b.modCount >= kPluginMods)
@@ -254,11 +254,14 @@ void RackCompiler::addPluginCable(Id id, const model::Cable& c, int from) {
     const int slot = b.modCount++;
     const auto& params = plugin->params();
     const bool perNote =
-        !vst3 && std::any_of(params.begin(), params.end(), [&](const host::ParamInfo& info) {
+        !target->envelope &&
+        std::any_of(params.begin(), params.end(), [&](const host::ParamInfo& info) {
             return info.id == target->param &&
                    (info.flags & CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID) != 0;
         });
-    b.mods[static_cast<std::size_t>(slot)] = {slot, target->param, target->scale, perNote};
+    // Its lane is there once the plan is prepared (bindModulation).
+    b.mods[static_cast<std::size_t>(slot)] = {slot,    target->param,    target->scale,
+                                              perNote, target->envelope, id};
     rack::Patch::Cable cable;
     cable.from = from;
     cable.output = *output;

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 
 #include "playback/plan_process.h"
 
@@ -51,10 +52,12 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
         writeAudio(ctx);
         return;
     }
-    if (b.stage.instance != heard_ || b.stage.instance->resets() != heardResets_) startOver(b);
+    const bool fresh = b.stage.instance != heard_ || b.stage.instance->resets() != heardResets_;
+    if (fresh) startOver(b);
     if (b.onGrid) adoptAddressing(b);
     playGates(b);
     if (b.onGrid) sendModulation(b);
+    if (b.onGrid || fresh) moveLanes(b);
     if (!run(b)) {
         failed = true;
         forget();
@@ -255,7 +258,7 @@ ModAmounts PluginModule::wanted(const Block& b, bool perNote, int frame, int c) 
     ModAmounts amounts;
     for (int k = 0; k < binding->modCount; ++k) {
         const PluginMod& m = binding->mods[static_cast<std::size_t>(k)];
-        if ((perVoice_ && m.perNote) == perNote)
+        if (!m.envelope && (perVoice_ && m.perNote) == perNote)
             amounts.add(m.param, b.ctx.instance->paramMember(m.slot).at(frame, c) * m.scale);
     }
     return amounts;
@@ -275,6 +278,26 @@ void PluginModule::sendModulation(const Block& b) SUPPLE_RT {
                      events.push_back(e);
                      return true;
                  });
+}
+
+// What the cables add to the envelopes that carry them, for the lanes to send (automateStage). A
+// plug-in new to the module hears its first value with the amount in it, on the grid or not.
+void PluginModule::moveLanes(const Block& b) SUPPLE_RT {
+    const auto mods = std::span(binding->mods).first(static_cast<std::size_t>(binding->modCount));
+    auto& lanes = b.stage.lanes;
+    for (const PluginMod& m : mods)
+        if (m.lane >= 0) lanes[static_cast<std::size_t>(m.lane)].modSum = 0.0;
+    for (const PluginMod& m : mods)
+        if (m.lane >= 0)
+            lanes[static_cast<std::size_t>(m.lane)].modSum +=
+                b.ctx.instance->paramMember(m.slot).at(0, 0) * m.scale;
+    for (const PluginMod& m : mods)
+        if (m.lane >= 0) {
+            const ParamLane& lane = lanes[static_cast<std::size_t>(m.lane)];
+            if (lane.modRange > 0)
+                plan->modOffsets[static_cast<std::size_t>(lane.telemetry)].store(
+                    lane.modSum / lane.modRange, std::memory_order_relaxed);
+        }
 }
 
 bool PluginModule::run(const Block& b) SUPPLE_RT {

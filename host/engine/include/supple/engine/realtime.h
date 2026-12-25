@@ -370,7 +370,8 @@ class Engine {
     std::uint64_t modulationDeferred() const;
     // Telemetry, main thread: each bound modulation route's target's last
     // offset in the newest plan (a plug-in's as a fraction of its CLAP range,
-    // a mixer target's in dB or percent). An inert route, or one no plan binds
+    // a mixer target's in dB or percent), and that of each rack cable into a
+    // parameter its envelope carries. An inert route, or one no plan binds
     // yet, is absent.
     std::map<model::Id, double> modulationOffsets() const;
 

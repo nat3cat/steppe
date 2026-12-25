@@ -16,6 +16,9 @@ struct RackClip {
     std::vector<Module> modules;
     std::vector<json::Value> effects;
     std::vector<model::Cable> cables;
+    // The envelopes that carry cables into plug-ins' parameters (addCarrier): part of those
+    // cables, unlike other automation.
+    std::vector<model::Envelope> carriers;
 };
 
 }  // namespace supple::engine

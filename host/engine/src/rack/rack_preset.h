@@ -43,6 +43,9 @@ struct RackPreset {
         End from, to;
         std::optional<double> amount;
         std::string color;
+        // Where a parameter that only its envelope moves stands without the cable, in the
+        // envelope's unit: the plug-in's saved state holds the value the cable gave it.
+        std::optional<double> base;
     };
     // The source of a module of the user's, with its name in the library.
     struct Source {

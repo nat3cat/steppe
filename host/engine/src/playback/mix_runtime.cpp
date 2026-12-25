@@ -303,10 +303,14 @@ std::map<model::Id, double> Engine::Impl::modulationOffsets() const {
     std::map<model::Id, double> out;
     const auto* p = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     if (!p || !p->modOffsets) return out;
+    const auto add = [&](model::Id id, int slot) {
+        if (slot >= 0)
+            out.emplace(
+                id, p->modOffsets[static_cast<std::size_t>(slot)].load(std::memory_order_relaxed));
+    };
     for (std::size_t i = 0; i < p->modEdges.size() && i < p->modOffsetOf.size(); ++i)
-        if (const int slot = p->modOffsetOf[i]; slot >= 0)
-            out.emplace(p->modEdges[i].route, p->modOffsets[static_cast<std::size_t>(slot)].load(
-                                                  std::memory_order_relaxed));
+        add(p->modEdges[i].route, p->modOffsetOf[i]);
+    for (const auto& [cable, slot] : p->cableOffsetOf) add(cable, slot);
     return out;
 }
 

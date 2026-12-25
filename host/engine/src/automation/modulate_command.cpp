@@ -7,7 +7,6 @@
 #include "automation/modulation_target.h"
 #include "commands/command_helpers.h"
 #include "supple/model/signal_paths.h"
-#include "supple/params/params.h"
 
 namespace supple::engine {
 namespace {
@@ -58,38 +57,6 @@ schema::Schema<ModulateSource> modulateSourceSchema() {
         json::Value::object({{"oneOf", std::move(either)}}));
 }
 
-// A parameter's current value in its envelope's unit: physical for a semantic key, the plain CLAP
-// value otherwise. A running instance says it (a VST3's normalized value converted); without one,
-// the model: the patch's value for a semantic key, else the saved value, else the parameter's
-// default.
-Result<double> envelopeValueNow(EngineApp& app, Id fxId, const model::FxInstance& fx,
-                                const std::string& key, const host::ParamInfo& info) {
-    std::optional<double> clap;
-    if (host::Instance* in = app.instances().find(fxId)) {
-        auto value = in->paramValue(info.id);
-        if (!value) return std::move(value).error();
-        clap = *value;
-        if (in->paramsNormalized()) {
-            auto plain = in->plainParam(info.id, *clap);
-            if (!plain) return std::move(plain).error();
-            clap = *plain;
-        }
-    }
-    std::unique_ptr<params::DescribedParam> semantic;
-    if (auto schema = app.fx().schema(fx); schema && schema->isObject())
-        if (const auto* ps = schema->find("params"); ps && ps->isObject())
-            if (const auto* entry = ps->find(key))
-                if (auto d = params::fromDescription(key, *entry); d) semantic = std::move(*d);
-    if (!clap && semantic && fx.patch)
-        if (const auto* ps = fx.patch->find("params"); ps && ps->isObject())
-            if (const auto* v = ps->find(key); v && v->isNumber()) return v->asDouble();
-    if (!clap) {
-        const auto saved = fx.params.find(info.id);
-        clap = saved != fx.params.end() ? saved->second : info.def;
-    }
-    return semantic ? params::fromClap(semantic->spec, *clap) : *clap;
-}
-
 class Modulator {
   public:
     Modulator(const ModulateArgs& args, Context& ctx)
@@ -130,17 +97,9 @@ class Modulator {
         const model::FxInstance* fx = id ? s.fx.find(*id) : nullptr;
         if (!fx) return {};  // modulation.add refuses what is wrong with the target
         auto found = modulatableParam(app_, *fx, args_.target.param, detail::Ambiguity::Refuse);
-        if (!found || !found->envelope || activeEnvelopeOn(app_, s, *id, *fx, found->info.id))
-            return {};
-        auto now = envelopeValueNow(app_, *id, *fx, args_.target.param, found->info);
-        if (!now) return std::move(now).error().at("/target");
-        auto points = json::Value::array();
-        points.push_back(json::Value::object({{"bar", 1.0}, {"value", *now}}));
-        SUPPLE_TRY(invokeCommand("env.add",
-                                 json::Value::object({{"fx", *args_.target.fx},
-                                                      {"param", args_.target.param},
-                                                      {"points", std::move(points)}}),
-                                 ctx_, "/target"));
+        if (!found || !found->envelope) return {};
+        auto carrier = addCarrier(app_, *id, {found->canonical, found->info.id, true});
+        if (!carrier) return std::move(carrier).error().at("/target");
         return {};
     }
 

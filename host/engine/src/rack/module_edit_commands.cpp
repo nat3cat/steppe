@@ -8,7 +8,9 @@
 #include <map>
 #include <optional>
 #include <random>
+#include <set>
 
+#include "automation/modulation_target.h"
 #include "commands/command_helpers.h"
 #include "plugins/fx_presets.h"
 #include "rack/module_catalog.h"
@@ -476,6 +478,8 @@ Result<json::Value> moduleDuplicate(const ModuleDuplicate& a, Context& ctx) {
         copies[id] = t.create(m);
         made.push_back(copies[id].str());
     }
+    json::Value envelopes = json::Value::array();
+    std::set<const model::Envelope*> carried;
     if (a.cables.value_or(true))
         for (const auto& cb : s.cables) {
             auto from = copies.find(cb.value->from.object);
@@ -484,9 +488,18 @@ Result<json::Value> moduleDuplicate(const ModuleDuplicate& a, Context& ctx) {
             model::Cable copy = *cb.value;
             copy.from.object = from->second;
             copy.to.object = to->second;
+            // What carries it into its plug-in's parameter is part of the cable.
+            if (const auto* carrier = carrierOf(e, s, *cb.value);
+                carrier && carried.insert(carrier).second) {
+                model::Envelope envelope = *carrier;
+                envelope.target.object = to->second;
+                envelopes.push_back(t.create(std::move(envelope)).str());
+            }
             cables.push_back(t.create(copy).str());
         }
-    return json::Value::object({{"modules", std::move(made)}, {"cables", std::move(cables)}});
+    auto out = json::Value::object({{"modules", std::move(made)}, {"cables", std::move(cables)}});
+    if (envelopes.size() > 0) out["envelopes"] = std::move(envelopes);
+    return out;
 }
 
 void addModuleDuplicate(cmd::Registry& registry) {
@@ -495,7 +508,8 @@ void addModuleDuplicate(cmd::Registry& registry) {
     c.description =
         "The copies sit dx, dy from the originals (default 0, 40 below the lowest). "
         "cables (default true): cables among the given modules are copied too. Plugin "
-        "modules copy their plug-in with its state.";
+        "modules copy their plug-in with its state, and a cable into a plug-in's parameter the "
+        "envelope that carries it (envelopes).";
     c.args = schema::object<ModuleDuplicate>("module_duplicate_args")
                  .field("modules", &ModuleDuplicate::modules, schema::arrayOf(idOf("mo", "Module")))
                  .field("dx", &ModuleDuplicate::dx, rackCoordinate())

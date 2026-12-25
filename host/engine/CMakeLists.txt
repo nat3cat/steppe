@@ -461,6 +461,7 @@ set(_engine_test_sources
   tests/rack/test_rack_links.cpp
   tests/rack/test_rack_patches.cpp
   tests/rack/test_rack_patches_play.cpp
+  tests/rack/test_rack_plugin_cables.cpp
   tests/rack/test_rack_recipes.cpp
   tests/rack/test_rack_voices.cpp
   tests/rack/test_racks.cpp

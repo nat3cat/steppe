@@ -3,6 +3,7 @@
 // The cables of a rack (rack.md#editing).
 #include <optional>
 
+#include "automation/modulation_target.h"
 #include "commands/command_helpers.h"
 #include "rack/module_catalog.h"
 #include "rack/module_params.h"
@@ -72,13 +73,15 @@ Result<json::Value> cableAdd(const CableAdd& a, Context& ctx) {
     cable.from = *from;
     cable.to = *to;
     if (a.color) cable.color = *a.color;
+    FxQueries::ModTarget plugin;
     if (to->object.kind == model::Kind::Fx) {
         const auto owner = model::moduleOfFx(s, to->object);
         if (!owner)
             return Error("rack.port", to->object.str() + " is not a plugin module's", "/to",
                          "cables reach the plug-ins of plugin modules");
         SUPPLE_TRY(e.fx().validateMod(to->object, *s.fx.find(to->object), to->key, "/to", {},
-                                      nullptr, &cable.to.key));
+                                      nullptr, &plugin));
+        cable.to.key = plugin.canonical;
         cable.amount = a.amount.value_or(kPluginCableAmount);
     } else {
         auto toId = existing<model::RackModule>(s, to->object.str(), "/to");
@@ -105,18 +108,27 @@ Result<json::Value> cableAdd(const CableAdd& a, Context& ctx) {
             return Error("cable.exists", cb.id.str() + " joins them already", "/to",
                          "change it with cable.set {cable: \"" + cb.id.str() + "\"}");
     if (cable.to.object.kind == model::Kind::Fx)
-        SUPPLE_TRY(detail::checkPluginCables(
-            cable.to.object.str(), detail::cablesInto(s, cable.to.object) + 1, "/to"));
+        SUPPLE_TRY(detail::checkPluginCables(cable.to.object.str(),
+                                             detail::cablesInto(s, cable.to.object) + 1, "/to"));
     std::size_t inRack = 0;
     const auto rack = model::rackOfEnd(s, cable.from);
     for (const auto& cb : s.cables) inRack += model::rackOfEnd(s, cb.value->from) == rack;
     if (inRack >= model::kMaxRackCables)
         return Error("rack.limit", "a rack holds at most 4096 cables", "/from",
                      "remove cables first");
+    std::optional<Id> carrier;
+    if (plugin.envelope) {
+        auto made = addCarrier(e, to->object, plugin);
+        if (!made) return std::move(made).error().at("/to");
+        carrier = *made;
+    }
     const Id id = e.txn().create(cable);
     const auto preview = e.txn().preview();
     const RackGraph graph(preview, *rack);
-    return json::Value::object({{"cable", id.str()}, {"feedback", graph.edges.at(id).feedback}});
+    auto out =
+        json::Value::object({{"cable", id.str()}, {"feedback", graph.edges.at(id).feedback}});
+    if (carrier) out["envelope"] = carrier->str();
+    return out;
 }
 
 void addCableAdd(cmd::Registry& registry) {
@@ -126,8 +138,11 @@ void addCableAdd(cmd::Registry& registry) {
         "from: \"mo_N.<output>\"; to: \"mo_N.<input>\" or \"mo_N.<knob>\" (a modulation "
         "cable: amount is the knob's movement at a signal of 1, in octaves for a frequency, "
         "the knob's unit otherwise; default an octave or half the range), or a plugin "
-        "module's plug-in parameter \"fx_N.<key>\" (CLAP modulation, amount a fraction "
-        "of its range, default 0.5; it must be modulatable). A numeric CLAP id is also "
+        "module's plug-in parameter \"fx_N.<key>\" (amount a fraction "
+        "of its range, default 0.5; fx.describe marks the parameters that take it). One "
+        "marked modulatable_by_envelope, as all of a VST3's are, moves around its envelope's "
+        "value; without an envelope it gets one with a point where it stands (envelope). "
+        "A numeric CLAP id is also "
         "accepted (fx_3.12), with no leading zeros except 0; a numeric semantic key takes "
         "precedence. Several cables "
         "into one input sum; a mono cable reaches every voice of a poly module. feedback: "
@@ -143,11 +158,15 @@ void addCableAdd(cmd::Registry& registry) {
          j(R"({"cable": "cb_2", "feedback": false})"), "song_with_rack"},
         {"Modulate a knob", j(R"({"from": "mo_2.modwheel", "to": "mo_3.level", "amount": 12})"),
          j(R"({"cable": "cb_2", "feedback": false})"), "song_with_rack"}};
-    c.errors = {{"rack.port", "no such output, input or knob", "rack.get detail full"},
-                {"rack.limit", "the rack or the plug-in takes no more cables",
-                 "remove a cable, or sum sources in a mixer module first"},
-                {"cable.exists", "the two ends are joined already", "cable.set"},
-                {"cable.rack", "the ends are in different racks", "use In and Out modules"}};
+    c.errors = {
+        {"rack.port", "no such output, input or knob", "rack.get detail full"},
+        {"rack.limit", "the rack or the plug-in takes no more cables",
+         "remove a cable, or sum sources in a mixer module first"},
+        {"rack.modulation", "the plug-in's parameter cannot be modulated",
+         "fx.describe marks the ones that can"},
+        {"env.exists", "the envelope that would carry the cable is off", "turn it on with env.set"},
+        {"cable.exists", "the two ends are joined already", "cable.set"},
+        {"cable.rack", "the ends are in different racks", "use In and Out modules"}};
     c.run = cableAdd;
     addChecked(registry, std::move(c));
 }

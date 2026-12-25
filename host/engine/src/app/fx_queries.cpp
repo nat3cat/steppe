@@ -11,6 +11,7 @@
 #include "supple/clap/semantic_params.h"
 #include "supple/dsp/oversampler.h"
 #include "supple/model/freeze.h"
+#include "supple/params/params.h"
 
 namespace supple::engine {
 using model::Id;
@@ -380,7 +381,7 @@ Result<host::Instance*> FxQueries::validationProbe(const model::FxInstance& fx,
 
 Status FxQueries::validateMod(Id id, const model::FxInstance& fx, const std::string& key,
                               const std::string& path, std::shared_ptr<const model::Blob> blob,
-                              ModValidation* validation, std::string* canonical) {
+                              ModValidation* validation, ModTarget* target) {
     std::unique_ptr<host::Instance> own;
     host::Instance* use = nullptr;
     if (validation) {
@@ -403,11 +404,38 @@ Status FxQueries::validateMod(Id id, const model::FxInstance& fx, const std::str
         schema = std::move(*described);
     }
     // A stored cable binds an ambiguous name as the plan does; a new one must name one parameter.
-    auto target = detail::resolvePluginMod(
-        use->params(), &schema, key, use->info().format == "vst3", false,
+    auto found = detail::resolvePluginMod(
+        use->params(), &schema, key, use->info().format == "vst3",
         validation ? detail::Ambiguity::First : detail::Ambiguity::Refuse, use->info().name);
-    if (!target) return std::move(target).error().at(path);
-    if (canonical) *canonical = target->canonical;
+    if (!found) return std::move(found).error().at(path);
+    if (target) *target = {found->canonical, found->param, found->envelope};
     return okStatus();
+}
+
+Result<double> FxQueries::envelopeValue(Id id, const model::FxInstance& fx, const std::string& key,
+                                        std::uint32_t param) {
+    std::unique_ptr<params::DescribedParam> semantic;
+    if (auto described = schema(fx); described && described->isObject())
+        if (const auto* all = described->find("params"); all && all->isObject())
+            if (const auto* entry = all->find(key))
+                if (auto d = params::fromDescription(key, *entry); d) semantic = std::move(*d);
+    host::Instance* in = client_.instances().find(id);
+    Probe probe;
+    if (!in) {
+        if (semantic && fx.patch)
+            if (const auto* values = fx.patch->find("params"); values && values->isObject())
+                if (const auto* v = values->find(key); v && v->isNumber()) return v->asDouble();
+        auto info = library_.find(fx.plugin.id);
+        if (!info) return std::move(info).error();
+        auto made = probeFor(*info, fx);
+        if (!made) return std::move(made).error();
+        probe = std::move(*made);
+        in = probe.use;
+        SUPPLE_TRY(restoreForCheck(*in, fx, client_.view(), {}));
+    }
+    auto value = in->paramValue(param);
+    if (value && in->paramsNormalized()) value = in->plainParam(param, *value);
+    if (!value) return std::move(value).error();
+    return semantic ? params::fromClap(semantic->spec, *value) : *value;
 }
 }  // namespace supple::engine

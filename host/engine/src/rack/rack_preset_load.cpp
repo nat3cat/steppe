@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <map>
 
+#include "automation/modulation_target.h"
 #include "plugins/fx_presets.h"
 #include "rack/module_catalog.h"
 #include "rack/module_library.h"
@@ -46,6 +47,10 @@ class Loader {
     }
 
   private:
+    // A cable of the preset, and which parameter of its plug-in it reaches.
+    struct PlannedCable : RackPreset::Cable {
+        FxQueries::ModTarget target;
+    };
     // A module of the preset: one of the rack's own (joined), or a new one.
     struct Slot {
         std::shared_ptr<const rack::ModuleType> type;
@@ -217,7 +222,7 @@ class Loader {
         FxQueries::ModValidation validation{s_, {}};
         std::map<std::size_t, std::size_t> intoPlugin;  // by module: its plug-in's cables
         for (std::size_t k = 0; k < preset_.cables.size(); ++k) {
-            RackPreset::Cable cable = preset_.cables[k];
+            PlannedCable cable{preset_.cables[k], {}};
             const std::string at = "/cables/" + std::to_string(k);
             Status fits = checkCable(cable, at, validation);
             if (fits && joinedAlready(cable)) continue;
@@ -243,7 +248,7 @@ class Loader {
     }
 
     // Also settles the amount: a modulation cable has one, a signal's none.
-    Status checkCable(RackPreset::Cable& cable, const std::string& at,
+    Status checkCable(PlannedCable& cable, const std::string& at,
                       FxQueries::ModValidation& validation) {
         const Slot &from = slots_[cable.from.module], &to = slots_[cable.to.module];
         if (from.type->output(cable.from.port) < 0)
@@ -253,7 +258,7 @@ class Loader {
                 return Error("rack.port", "module " + std::to_string(cable.to.module) +
                                               " is not a plugin module");
             SUPPLE_TRY(app_.fx().validateMod({}, to.plugin->fx, cable.to.port, at + "/to/port",
-                                             to.plugin->blob, &validation));
+                                             to.plugin->blob, &validation, &cable.target));
             cable.amount = cable.amount.value_or(kPluginCableAmount);
         } else if (to.type->input(cable.to.port) >= 0) {
             cable.amount.reset();
@@ -280,7 +285,7 @@ class Loader {
                });
     }
 
-    json::Value apply() {
+    Result<json::Value> apply() {
         model::EditTxn& t = app_.txn();
         json::Value modules = json::Value::array(), cables = json::Value::array();
         std::vector<Id> ids;
@@ -294,16 +299,21 @@ class Loader {
             ids.push_back(t.create(slot.module));
             modules.push_back(ids.back().str());
         }
-        for (const RackPreset::Cable& c : cables_) {
+        json::Value envelopes = json::Value::array();
+        for (const PlannedCable& c : cables_) {
             model::Cable cable;
             cable.from = {ids[c.from.module], c.from.port};
             cable.to = {c.to.plugin ? *slots_[c.to.module].module.fx : ids[c.to.module], c.to.port};
             cable.amount = c.amount;
             cable.color = c.color;
             cables.push_back(t.create(cable).str());
+            auto carrier = addCarrier(app_, cable.to.object, c.target, c.base);
+            if (!carrier) return std::move(carrier).error();
+            if (*carrier) envelopes.push_back((*carrier)->str());
         }
         auto out =
             json::Value::object({{"modules", std::move(modules)}, {"cables", std::move(cables)}});
+        if (envelopes.size() > 0) out["envelopes"] = std::move(envelopes);
         if (!installed_.asArray().empty()) out["installed"] = std::move(installed_);
         if (!warnings_.asArray().empty()) out["warnings"] = std::move(warnings_);
         return out;
@@ -313,11 +323,11 @@ class Loader {
     const RackPresetLoad& load_;
     const RackPreset& preset_;
     const model::Session s_;
-    std::vector<Slot> slots_;                // as preset_.modules
-    std::vector<RackPreset::Cable> cables_;  // the ones to make
-    std::vector<Id> ownOuts_, ownIns_;       // the rack's, in order
-    std::size_t held_ = 0, added_ = 0;       // modules in the rack, and new
-    std::size_t outs_ = 0, ins_ = 0;         // the preset's
+    std::vector<Slot> slots_;           // as preset_.modules
+    std::vector<PlannedCable> cables_;  // the ones to make
+    std::vector<Id> ownOuts_, ownIns_;  // the rack's, in order
+    std::size_t held_ = 0, added_ = 0;  // modules in the rack, and new
+    std::size_t outs_ = 0, ins_ = 0;    // the preset's
     bool fresh_ = false;
     json::Value installed_ = json::Value::array(), warnings_ = json::Value::array();
 };

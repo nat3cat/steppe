@@ -37,6 +37,12 @@ struct PluginMod {
     // CLAP_PARAM_IS_MODULATABLE_PER_NOTE_ID: per voice, each voice's amount
     // (music-racks.md#play-a-voice-note-by-note); otherwise the first voice's, for the plug-in.
     bool perNote = false;
+    // A parameter without modulation of its own (every VST3's): its envelope's lane, by its index
+    // in Stage::lanes, sends its value with the first voice's amount added. -1 while no active
+    // envelope plays it: the cable is not heard.
+    bool envelope = false;
+    model::Id cable{};
+    int lane = -1;
 };
 
 class PluginModule;
@@ -159,6 +165,7 @@ class PluginModule final : public rack::HostModule {
     void sendVoice(Voice& v, int c, int frame, const Block& b) SUPPLE_RT;
     ModAmounts wanted(const Block& b, bool perNote, int frame, int c) const SUPPLE_RT;
     void sendModulation(const Block& b) SUPPLE_RT;
+    void moveLanes(const Block& b) SUPPLE_RT;
     bool run(const Block& b) SUPPLE_RT;
     void settle(const Stage& stage) SUPPLE_RT;
     void forget() SUPPLE_RT;

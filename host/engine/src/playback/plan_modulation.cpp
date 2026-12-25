@@ -7,6 +7,7 @@
 #include <charconv>
 #include <map>
 #include <memory>
+#include <span>
 
 #include "commands/param_ref.h"
 #include "playback/plan_internal.h"
@@ -16,6 +17,24 @@
 namespace supple::engine::detail {
 
 namespace {
+
+// The lane of `st` that plays `param`, ready to add modulation to its curve's value within the
+// parameter's range; null when no active envelope plays it. `range`: PluginModTarget::scale.
+ParamLane* carryingLane(Stage& st, const host::ParamInfo& param, double range) {
+    ParamLane* lane = nullptr;
+    for (ParamLane& ln : st.lanes)
+        if (ln.clapId == param.id) lane = &ln;
+    if (!lane) return nullptr;
+    const bool vst3 = st.instance->info().format == "vst3";
+    lane->modRange = range;
+    lane->lo = vst3 ? 0.0 : param.min;
+    lane->hi = vst3 ? 1.0 : param.max;
+    return lane;
+}
+
+std::string noCarrier(const host::ParamInfo& param) {
+    return param.name + " is not modulatable and has no active envelope to carry it";
+}
 
 class ModulationBinder {
   public:
@@ -44,6 +63,8 @@ class ModulationBinder {
         findOwed();
         layParams();
         layLanes();
+        for (Node& n : p_.nodes)
+            if (n.rack) bindRackCables(n);
         layTelemetry();
     }
 
@@ -77,11 +98,13 @@ class ModulationBinder {
     void findOwed();
     void layParams();
     void layLanes();
+    void bindRackCables(Node& node);
     void layTelemetry();
 
     Plan& p_;
     std::map<host::Instance*, json::Value>& schemas_;
     std::vector<Bound> params_, lanes_;
+    std::vector<std::pair<Id, ParamLane*>> cables_;  // rack cables, each with its lane
     std::vector<Stage*> stages_, laneStages_;
 };
 
@@ -121,7 +144,7 @@ bool ModulationBinder::bindPlugin(ModEdge& me, std::uint32_t route) {
     const auto params = in.params();
     const bool vst3 = in.info().format == "vst3";
     auto target = resolvePluginMod(params, schema.isObject() ? &schema : nullptr, me.target.param,
-                                   vst3, true, Ambiguity::First, in.info().name);
+                                   vst3, Ambiguity::First, in.info().name);
     if (!target) return inert(me, target.error().message);
     const auto info = std::find_if(params.begin(), params.end(),
                                    [&](const auto& pi) { return pi.id == target->param; });
@@ -138,19 +161,11 @@ bool ModulationBinder::bindPlugin(ModEdge& me, std::uint32_t route) {
     }
     // Through its envelope: the lane that plays the parameter adds the
     // routes' sum. With no active envelope there is none.
-    std::size_t lane = st->lanes.size();
-    for (std::size_t k = 0; k < st->lanes.size(); ++k)
-        if (st->lanes[k].clapId == target->param) lane = k;
-    if (lane == st->lanes.size())
-        return inert(me, info->name +
-                             " is not modulatable and has no active envelope to carry it (env.add, "
-                             "or modulate, which adds one)");
-    ParamLane& ln = st->lanes[lane];
-    ln.modRange = target->scale;
-    ln.lo = vst3 ? 0.0 : info->min;
-    ln.hi = vst3 ? 1.0 : info->max;
+    const ParamLane* lane = carryingLane(*st, *info, target->scale);
+    if (!lane) return inert(me, noCarrier(*info) + " (env.add, or modulate, which adds one)");
     me.viaLane = true;
-    lanes_.push_back({st, target->param, target->scale, route, lane});
+    lanes_.push_back({st, target->param, target->scale, route,
+                      static_cast<std::size_t>(lane - st->lanes.data())});
     reach(laneStages_, st);
     return true;
 }
@@ -280,8 +295,37 @@ void ModulationBinder::layTelemetry() {
         for (ModParam& m : st->mods) m.telemetry = slot(st->modRoutes, m.first, m.count);
     for (Node& n : p_.nodes)
         for (Node::MixMod& mm : n.mixMods) mm.telemetry = slot(mm.routes, 0, mm.routes.size());
+    p_.cableOffsetOf.clear();
+    for (const auto& [cable, lane] : cables_) {
+        if (lane->telemetry < 0) lane->telemetry = slots++;
+        p_.cableOffsetOf.emplace_back(cable, lane->telemetry);
+    }
     p_.modOffsets =
         std::make_unique<std::atomic<double>[]>(static_cast<std::size_t>(std::max(slots, 1)));
+}
+
+// Rack cables into the parameters of plugin modules' plug-ins, where only an envelope moves them:
+// the lane that plays each (PluginModule::moveLanes).
+void ModulationBinder::bindRackCables(Node& node) {
+    for (PluginBinding& b : node.rack->plugins) {
+        if (b.stage < 0) continue;
+        Stage& st = node.rackStages[static_cast<std::size_t>(b.stage)];
+        if (!st.instance) continue;
+        const auto params = st.instance->params();
+        for (PluginMod& m : std::span(b.mods).first(static_cast<std::size_t>(b.modCount))) {
+            const auto info = std::find_if(params.begin(), params.end(),
+                                           [&](const auto& pi) { return pi.id == m.param; });
+            if (!m.envelope || info == params.end()) continue;
+            ParamLane* lane = carryingLane(st, *info, m.scale);
+            if (!lane) {
+                p_.warnings.push_back(m.cable.str() + ": " + noCarrier(*info) +
+                                      " (env.add); the cable is not heard");
+                continue;
+            }
+            m.lane = static_cast<int>(lane - st.lanes.data());
+            cables_.emplace_back(m.cable, lane);
+        }
+    }
 }
 
 }  // namespace

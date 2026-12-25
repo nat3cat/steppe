@@ -474,6 +474,9 @@ struct Plan {
     std::unique_ptr<std::atomic<double>[]> modOffsets;
     static_assert(std::atomic<double>::is_always_lock_free, "the executors store offsets");
     std::vector<int> modOffsetOf;
+    // The rack cables that reach a plug-in's parameter through its envelope, each with that
+    // parameter's slot.
+    std::vector<std::pair<Id, int>> cableOffsetOf;
     // Every node by id, sorted (indexForCarry): an adoption finds a node's
     // counterpart in log n steps, whichever earlier plan it carries from.
     // Node ids are unique within a plan (asserted in debug builds).

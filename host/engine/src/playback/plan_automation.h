@@ -177,13 +177,16 @@ struct ParamLane {
     // its own gesture, in that block or the next, is the host's value
     // repeated (dropEchoes), whatever the value.
     std::uint64_t sentBlock = 0;
-    // Modulation through the envelope: its routes are
-    // Stage::laneModRoutes[modFirst.. modFirst + modCount); their sum, depth x
-    // signal x modRange, is added to the curve's value and the result clamped
-    // to [lo, hi], the parameter's range in the lane's domain.
+    // Modulation through the envelope: the sum of its routes,
+    // Stage::laneModRoutes[modFirst.. modFirst + modCount), each depth x
+    // signal x modRange, or on a rack's stage of the cables into the
+    // parameter. It is added to the curve's value and the result clamped to
+    // [lo, hi], the parameter's range in the lane's domain. `modRange` is 0
+    // where nothing modulates.
     std::uint32_t modFirst = 0, modCount = 0;
     double modRange = 0, lo = 0, hi = 0;
-    double modSum = 0;   // the last sum, held while a source rack's modules are elsewhere
+    double modSum = 0;   // the last sum: on a rack's stage until the next grid
+                         // point, else while a source rack's modules are elsewhere
     int telemetry = -1;  // its Plan::modOffsets slot
     // Write holds (ADR-0061). `writes`: its envelope is in a writing mode on
     // a real-time plan (`latches`: not touch). From the plug-in's own gesture

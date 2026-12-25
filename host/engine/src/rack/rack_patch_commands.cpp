@@ -195,8 +195,10 @@ class PatchBuilder {
         if (!modules) return modules;
         auto cables = addCables();
         if (!cables) return cables;
-        return json::Value::object(
-            {{"modules", std::move(*modules)}, {"cables", std::move(*cables)}});
+        auto out =
+            json::Value::object({{"modules", std::move(*modules)}, {"cables", std::move(*cables)}});
+        if (envelopes_.size() > 0) out["envelopes"] = std::move(envelopes_);
+        return out;
     }
 
   private:
@@ -372,6 +374,7 @@ class PatchBuilder {
                                        "/cables/" + std::to_string(cables.size()));
             if (!added) return added;
             cables.push_back((*added)["cable"].asString());
+            if (const auto* envelope = added->find("envelope")) envelopes_.push_back(*envelope);
         }
         return cables;
     }
@@ -382,6 +385,7 @@ class PatchBuilder {
     const model::Session s_;
     std::vector<Module> modules_;
     std::vector<Wire> wires_;
+    json::Value envelopes_ = json::Value::array();  // made to carry cables (cable.add)
 };
 
 void addRackPatch(cmd::Registry& registry) {
@@ -402,7 +406,8 @@ void addRackPatch(cmd::Registry& registry) {
         "to right by signal flow from x, y (default right of the rack's modules), as "
         "rack.arrange does. A name labels its module unless label is given: \"kick\" is "
         "Kick, \"vco2\" is VCO 2, a type's own key (\"vco\") none. Everything is checked as "
-        "module.add and cable.add check it; one error changes nothing. Returns the ids by name.";
+        "module.add and cable.add check it; one error changes nothing. Returns the ids by name, "
+        "and envelopes, those cable.add made.";
     c.args = schema::object<PatchArgs>("rack_patch_args")
                  .field("rack", &PatchArgs::rack, idOf("rk", "Rack"))
                  .field("modules", &PatchArgs::modules)
