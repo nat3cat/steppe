@@ -106,8 +106,7 @@ While the transport is stopped, a movement doesn't glide. Playing starts at the 
 ### Offline
 
 A render's range is a range of the song. Its length follows from the clock, and its tail is in device seconds.
-Analysis taps and `item.apply-fx` ignore the master playrate. A render that would exceed 2^28 frames is
-refused with `render.budget` before anything is decoded.
+Analysis taps, `item.apply-fx` and `item.render-fx` ignore the master playrate.
 
 ## Stretch
 

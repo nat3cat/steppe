@@ -39,9 +39,14 @@ it has while playing.
 
 A job that ends early keeps the files it finished and lists them.
 
+**A render has no length of its own.** The pass hands its sound over a run of frames at a time, so what a file takes in
+memory doesn't grow with it. Only what a file can hold ends it: 2^34 frames (99 hours at 48 kHz, `render.budget`), and
+4 GiB for an AIFF (`audio.encode`). What the disk has no room for is refused before anything is rendered
+(`render.space`).
+
 ## From the pass to a file
 
-Each file goes through these steps, in this order:
+Each file goes through these steps, in this order (`RenderSound`):
 
 1. the range and its tail, at the project's rate;
 2. for a seamless loop, the tail added onto the start;
@@ -50,6 +55,12 @@ Each file goes through these steps, in this order:
 5. the true-peak limit;
 6. trimming silence;
 7. for each output: its own rate, dither, encoding, metadata.
+
+Each step reads the one before it a run at a time, and works out what it is asked for. One that needs the whole sound
+first, such as a gain from its loudness, reads it once more. The sound itself, the limiter's result and a sound with
+another rate are kept in an [`AudioStore`](core-analysis.md#sound-files), which goes to the disk when it is long. The
+result is, bit for bit, what the same steps give over a sound in memory
+(`host/engine/tests/render/test_render_chain.cpp`).
 
 - **Settings come from** the arguments, then the project, then the user's default, then the built-in one. An
   object is taken whole, never merged. Arguments aren't saved. Settings that contradict each other are refused
@@ -164,8 +175,8 @@ stay live.
 Freeze keeps a performance, not a plug-in's state. A plug-in with random content, or one that reads files of
 its own, can sound different when it runs again.
 
-**New media** made by freezing, consolidating, mixing down or applying effects is written, synced and hashed
-in the media folder's `.pending` folder, and the edit only renames it. The main thread never waits for a long
+**New media** made by freezing, consolidating, mixing down or applying effects is written while it is rendered, synced
+and hashed in the media folder's `.pending` folder, and the edit only renames it. The main thread never waits for a long
 file. A job that is cancelled, and a script that is rolled back, remove theirs.
 
 Each job has a folder of its own in there, with a lock it holds while files wait. Opening a project removes the folders

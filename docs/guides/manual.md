@@ -301,6 +301,9 @@ Items that overlap crossfade by themselves. Drag the two corners to change it.
 - **Render with FX…** prints the effects into the item, as a new take, in place of the old one, or deleting the
   effects afterwards.
 
+What takes a while goes on in the background while you work. The status line says how far it is, and **Cancel** beside it
+stops it.
+
 **Item** in the menu bar has the rest: **Export…** saves the raw audio or a MIDI file, **Timebase…** decides
 whether an item follows beats or the clock when the tempo changes, and **Delete take** and **Keep only the
 selected take** tidy up.

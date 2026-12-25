@@ -81,6 +81,7 @@ A WAV whose data size is unknown (all ones, as a pipe leaves it) runs to the end
   file. `WavEncoder` is one whose length is known only at the end. Those that take `AudioData` are the same.
 - `AudioStore` keeps audio that is made before it is read: a short sound in memory, a longer one in a scratch file
   that the system deletes with the program.
+- `openAudio` gives any file as a `FrameSource`. One that has to be decoded from its start goes into an `AudioStore` first.
 
 Whichever way a sample is read, it is the same.
 

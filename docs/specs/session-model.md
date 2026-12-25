@@ -222,7 +222,7 @@ Items can be printed, joined, quantized and written to a file. What the results 
 | --- | --- | --- |
 | `item.consolidate` | one item per track, from the first start to the last end; for audio a print of the takes with their FX, envelopes, warp, fades and gain | the track's own FX, fader and sends, which go on acting on it |
 | `item.mix-to-track` | a new muted track with one file, the sum a buss of those channels would hear | sends, busses, mutes and solos; the originals stay |
-| `item.apply-fx` | a print of a take through FX | the rest of the track |
+| `item.apply-fx`, `item.render-fx` | a print of a take through FX; the second of many, in the background | the rest of the track |
 | `item.export` | a file of what the item covers: the source's own samples, or the notes as they are played | gain, fades, pitch, FX; warp and rate only decide the span |
 | `item.heal` | the item that a split or a slice cut apart | it renders nothing |
 

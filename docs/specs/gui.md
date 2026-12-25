@@ -276,6 +276,8 @@ how many scenes, the version, and then one of these, the first that applies:
   interface's words. Its code, path and hint go to the log. When a step of an edit is
   refused, the whole edit is rolled back and said once. `Notices` and `UiCommands` do
   this; `daw/gui/tests/test_ui_commands.cpp` holds it.
+- **What runs in the background** says how far it is while there is nothing newer to say,
+  and has a Cancel button (`AudioEdit::underway`). Several may run at once.
 - **A recording that failed** is said first, then each warning of what it committed,
   once, whoever ended it (`recordingNote`). "the status line shows a recording's
   warnings, whoever stopped it" and "recording writer errors stay visible while healthy
