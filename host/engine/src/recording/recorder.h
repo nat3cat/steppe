@@ -173,7 +173,9 @@ class Recorder {
     std::mutex punchMutex_;
     RecordedPunch punch_;
     const RecordedLoop loop_;  // as recording started
-    LoopRange playing_;        // audio thread
+    // Audio thread: the loop from here on, and the one the latest capture() played in, whose end
+    // the next may find itself behind.
+    LoopRange playing_, played_;
     bool driftTolerant_ = false;
     // Timeline segment transitions, drained into `segments_` on the writer
     // thread (then read by finish() after joining it).

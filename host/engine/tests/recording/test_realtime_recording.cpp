@@ -569,6 +569,42 @@ TEST_CASE("a loop moved or switched off while recording: each run says which loo
     }
 }
 
+TEST_CASE("a loop moved just as it goes round while recording: that pass is still of the old one" *
+          doctest::description("rt")) {
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+        INFO("anticipative " << options.anticipative);
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 256, .inputs = 2});
+        const model::Session s = synthSession(0.0);
+        REQUIRE(engine.load(s));
+        Id track;
+        for (const auto& e : s.tracks)
+            if (e.value->type == model::StripType::Channel) track = e.id;
+        const auto dir = std::filesystem::temp_directory_path() /
+                         ("supple-rec-loop-edge-" + std::to_string(supple::test::processId()));
+        std::filesystem::remove_all(dir);
+        constexpr std::int64_t kPass = 96 * 256;
+        const auto seconds = [](std::int64_t frames) { return double(frames) / 48000; };
+        engine.setLoop(0.0, seconds(kPass), true);
+        REQUIRE(engine.startRecording({{track, {0}, dir / "take.wav", {}}}));
+        engine.play();
+        runFrames(engine, backend, options, kPass, 256);  // the whole of the first pass
+        engine.setLoop(seconds(kPass / 2), seconds(kPass * 3 / 2), true);
+        runFrames(engine, backend, options, kPass * 2, 256);
+        const auto takes = requireValue(engine.stopRecording());
+        engine.stop();
+        const RecordedLoop none, first{0, kPass}, second{kPass / 2, kPass * 3 / 2};
+        std::vector<std::pair<std::int64_t, RecordedLoop>> runs;
+        for (const auto& run : takes[0].segments) {
+            REQUIRE(run.loop);
+            runs.emplace_back(run.timeline, *run.loop);
+        }
+        CHECK(runs == std::vector<std::pair<std::int64_t, RecordedLoop>>{
+                          {0, none}, {0, first}, {kPass / 2, second}});
+        std::filesystem::remove_all(dir);
+    }
+}
+
 TEST_CASE("MIDI recording: events land on the timeline where they were heard, per loop pass" *
           doctest::description("rt")) {
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {

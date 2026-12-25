@@ -204,11 +204,11 @@ void Recorder::capture(const float* const* in, std::uint32_t inChannels, std::ui
         // The positions of a wrap are whole samples only where the song's
         // clock is on one, and step by the chase's speed while following.
         const std::int64_t slack = driftTolerant_ ? static_cast<std::int64_t>(frames) : 1;
-        const bool wrapped = playing_.active() && std::abs(expected_ - playing_.end) <= slack &&
-                             std::abs(pos - playing_.start) <= slack;
+        const bool wrapped = played_.active() && std::abs(expected_ - played_.end) <= slack &&
+                             std::abs(pos - played_.start) <= slack;
         if (!segmentRing_.push(
                 {captured_, pos,
-                 wrapped ? RecordedLoop{playing_.start, playing_.end} : RecordedLoop{}})) {
+                 wrapped ? RecordedLoop{played_.start, played_.end} : RecordedLoop{}})) {
             runsFull_.store(true, std::memory_order_release);
             segmentOverflowPending_.store(true, std::memory_order_release);
             if (mainWake_) mainWake_->notify();
@@ -216,6 +216,7 @@ void Recorder::capture(const float* const* in, std::uint32_t inChannels, std::ui
         }
     }
     expected_ = pos + frames;
+    played_ = playing_;
     static constexpr int kPair[2] = {0, 1};
     for (auto& t : tracks_) {
         const ProcessedInput* own = nullptr;
