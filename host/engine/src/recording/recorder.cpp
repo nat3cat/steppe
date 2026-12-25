@@ -200,10 +200,10 @@ void Recorder::capture(const float* const* in, std::uint32_t inChannels, std::ui
         start_.store(pos - latency_, std::memory_order_relaxed);
         started_.store(true, std::memory_order_release);
     } else if (pos != expected_ &&  // a loop wrap: a new run on the timeline
-               !(driftTolerant_ && std::abs(pos - expected_) < static_cast<std::int64_t>(frames))) {
+               !(following_ && std::abs(pos - expected_) < static_cast<std::int64_t>(frames))) {
         // The positions of a wrap are whole samples only where the song's
         // clock is on one, and step by the chase's speed while following.
-        const std::int64_t slack = driftTolerant_ ? static_cast<std::int64_t>(frames) : 1;
+        const std::int64_t slack = following_ ? static_cast<std::int64_t>(frames) : 1;
         const bool wrapped = played_.active() && std::abs(expected_ - played_.end) <= slack &&
                              std::abs(pos - played_.start) <= slack;
         if (!segmentRing_.push(
@@ -217,6 +217,9 @@ void Recorder::capture(const float* const* in, std::uint32_t inChannels, std::ui
     }
     expected_ = pos + frames;
     played_ = playing_;
+    followed_ = followed_ || following_;
+    if (followed_ && captured_ >= nextAnchor_ && anchorRing_.push({captured_, pos}))
+        nextAnchor_ = captured_ + static_cast<std::int64_t>(rate_ / 10);
     static constexpr int kPair[2] = {0, 1};
     for (auto& t : tracks_) {
         const ProcessedInput* own = nullptr;
@@ -292,13 +295,14 @@ void Recorder::captureMidi(std::span<const MidiInputEvent> events, std::uint32_t
 void Recorder::writeJournals(bool sync) {
     if (!started_.load(std::memory_order_acquire)) return;
     const auto captured = published_.load(std::memory_order_acquire);
-    drainSegments();
+    drainRuns();
     const auto punch = getPunch();
     const std::int64_t start = start_.load(std::memory_order_relaxed);
     const auto write = [&](auto& t, std::span<const MidiEvent> events, std::uint64_t frames) {
-        t.journal.append({t.target, rate_, start, latency_, loop_, startPunch_},
-                         {segments_, events, captured, static_cast<std::int64_t>(frames), punch},
-                         sync);
+        t.journal.append(
+            {t.target, rate_, start, latency_, loop_, startPunch_},
+            {segments_, anchors_, events, captured, static_cast<std::int64_t>(frames), punch},
+            sync);
     };
     for (auto& t : tracks_) {
         // Never publish progress whose complete audio bytes have not reached the OS.
@@ -348,7 +352,10 @@ void Recorder::drainMidi() {
     for (auto& t : midiTracks_) drainInto(t->drained, t->ring);
 }
 
-void Recorder::drainSegments() { drainInto(segments_, segmentRing_); }
+void Recorder::drainRuns() {
+    drainInto(segments_, segmentRing_);
+    drainInto(anchors_, anchorRing_);
+}
 
 void Recorder::lose(std::uint32_t frames) SUPPLE_RT {
     if (runsFull_.load(std::memory_order_relaxed)) return;
@@ -448,7 +455,7 @@ void Recorder::writerLoop() {
         writeSidecars();
         for (auto& t : tracks_) drain(*t, scratch);
         drainMidi();  // the MIDI rings too (bounded: a long performance must not overflow)
-        drainSegments();
+        drainRuns();
         const auto at = now();
         const bool due = at >= checkpoint;
         if (due) {
@@ -465,7 +472,7 @@ void Recorder::writerLoop() {
     writeSidecars();
     drainMidi();
     for (auto& t : tracks_) drain(*t, scratch);  // what arrived before the stop
-    drainSegments();
+    drainRuns();
     for (auto& t : tracks_) padTo(*t, captured_);  // a final dropped tail has no next timestamp
     updateHeaders();
     // Whatever kept a MIDI journal from being created may be gone. It would hold the whole take,
@@ -477,15 +484,11 @@ void Recorder::writerLoop() {
     if (started_.load(std::memory_order_acquire)) {
         const auto start = start_.load(std::memory_order_relaxed);
         for (auto& t : tracks_) {
-            RecordingInfo info{t->target.track, start,    rate_, {{0, start, RecordedLoop{}}},
-                               loop_.start,     loop_.end};
-            info.segments.reserve(segments_.size() + 1);
-            for (const RecordedSegment& sg : segments_) {
-                const auto frame = sg.fileFrame + latency_;
-                if (frame < static_cast<std::int64_t>(t->writer.frames()))
-                    info.segments.push_back({frame, sg.timeline, sg.loop});
-            }
+            RecordingInfo info{t->target.track, start, rate_, {}, loop_.start, loop_.end};
             info.frames = static_cast<std::int64_t>(t->writer.frames());
+            auto runs = fileRuns(start, latency_, *info.frames, rate_, segments_, anchors_);
+            info.segments = std::move(runs.segments);
+            info.anchors = std::move(runs.anchors);
             info.punch = getPunch();
             rememberError(*t, writeSidecar(t->target.file, info), true);
         }
@@ -496,17 +499,11 @@ std::vector<RecordedTake> Recorder::finish() {
     stop_.store(true, std::memory_order_release);
     if (writer_.joinable()) writer_.join();
     drainMidi();
-    drainSegments();
+    drainRuns();
     std::vector<RecordedTake> out;
     const std::int64_t start =
         started_.load(std::memory_order_acquire) ? start_.load(std::memory_order_relaxed) : 0;
     const bool runsFull = runsFull_.load(std::memory_order_acquire);
-    // A run captured at output position P from file frame F was heard a
-    // round trip earlier: its first frame on the timeline is F + latency.
-    std::vector<RecordedSegment> segments = {{0, start, RecordedLoop{}}};
-    segments.reserve(segments_.size() + 1);
-    for (const RecordedSegment& sg : segments_)
-        segments.push_back({sg.fileFrame + latency_, sg.timeline, sg.loop});
     const auto punch = getPunch();
     // MIDI (ADR-0068): placed by the rule a journal's recovery uses too.
     for (auto& t : midiTracks_) {
@@ -517,6 +514,7 @@ std::vector<RecordedTake> Recorder::finish() {
         c.latency = latency_;
         c.midi = *t->target.midi;
         c.runs = segments_;
+        c.anchors = anchors_;
         c.captured = captured_;
         c.loop = loop_;
         c.events = t->drained;
@@ -540,8 +538,11 @@ std::vector<RecordedTake> Recorder::finish() {
         r.startSample = start;
         r.sampleRate = rate_;
         r.frames = static_cast<std::int64_t>(t->writer.frames());
-        for (const RecordedSegment& sg : segments)
-            if (sg.fileFrame < r.frames) r.segments.push_back(sg);
+        // A run captured at output position P from file frame F was heard a
+        // round trip earlier: its first frame on the timeline is F + latency.
+        auto runs = fileRuns(start, latency_, r.frames, rate_, segments_, anchors_);
+        r.segments = std::move(runs.segments);
+        r.anchors = std::move(runs.anchors);
         r.loop = loop_;
         r.overflowFrames = t->overflow.load();
         if (!t->firstError) {

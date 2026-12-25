@@ -26,6 +26,7 @@
 #include "supple/engine/app.h"
 #include "supple/json/json.h"
 #include "supple/json/parse.h"
+#include "supple/model/audio_warp.h"
 #include "supple/model/comp.h"
 #include "supple/model/project_file.h"
 #include "supple/model/schemas.h"
@@ -316,6 +317,89 @@ TEST_CASE("the decision is stored: a replay does not read the setting") {
             commit(f, "");
             CHECK(f.app->head().items.size() == 2);
         }
+    }
+}
+
+TEST_CASE("a pass recorded at another speed is heard where it was played, in every piece") {
+    // Half a second of file played from 0.5 s on, at a steady speed or at one that changes: the
+    // song's frames against the file's.
+    struct Case {
+        std::vector<RecordedAnchor> anchors;
+        std::size_t markers;
+    };
+    const auto c = GENERATE(Case{{{0, 24000}, {23999, 28799}}, 0},
+                            Case{{{0, 24000}, {12000, 38400}, {23999, 47999}}, 3});
+    StackFixture f;
+    RecordedTake r = f.pass("chased.wav", 0.5, 0.5);
+    r.segments.front().loop = RecordedLoop{};
+    r.anchors = c.anchors;
+    const model::Session before = f.app->head();
+    const auto done = requireValue(f.app->commitTakes({r}));
+    CHECK(done[0].stacked);
+    CHECK(StackFixture::warned(done[0], "comp.crossfade_skipped") == (c.markers > 0));
+    const auto map = engine::detail::songMap(r.segments, r.anchors, 0, kRate);
+    const double heardTo = map.songAt(24000) / kRate;
+    const auto check = [&](const model::Session& s) {
+        std::vector<model::Id> pieces;
+        for (const auto& e : s.items) pieces.push_back(e.id);
+        REQUIRE(pieces.size() == 3);  // before the pass, the pass, after it
+        for (const model::Id id : pieces) {
+            const model::Item& item = *s.items.find(id);
+            REQUIRE(item.takes.size() == 2);
+            const model::Take& take = *s.takes.find(item.takes[1]);
+            CHECK(take.stretchMarkers.size() == c.markers);
+            CHECK(model::activeWarp(take) == (c.markers > 0));
+            const auto span = model::itemSpan(s, item);
+            const bool heard = item.activeTake == item.takes[1];
+            CHECK(heard == (span.startSec > 0.4 && span.endSec < heardTo + 0.1));
+            if (heard) {  // with half a crossfade, if its pieces can have one
+                const double fade = c.markers ? 0 : 0.005;
+                CHECK(std::abs(span.startSec - (0.5 - fade)) < 0.0001);
+                CHECK(std::abs(span.endSec - (heardTo + fade)) < 0.0001);
+            }
+            for (const double frame : {0., 6000., 12000., 18000., 24000.}) {
+                CAPTURE(frame);
+                CHECK(std::abs(span.startSec + model::audioItemAt(take, frame / kRate) -
+                               map.songAt(frame) / kRate) < 0.0001);
+            }
+        }
+    };
+    check(f.app->head());
+    // As the history has it, on another branch.
+    const auto* version = f.app->versions().version(f.app->head().version);
+    REQUIRE(version);
+    const auto invocations = version->txn.invocations;
+    check(requireValue(
+              f.app->history().replay(f.registry, before, invocations, f.app->head().version + 1))
+              .session);
+}
+
+TEST_CASE("passes of a loop at another speed cover it, though their files are shorter") {
+    StackFixture f;
+    f.app->setStackRecordedTakes(false);
+    // The loop is a second long; at 1.25 a pass of it takes 38400 frames. Two whole ones and half
+    // of a third.
+    const RecordedLoop loop{0, 48000};
+    RecordedTake r = f.pass("chased-loop.wav", 0, 2.0);
+    r.loop = loop;
+    r.segments = {{0, 0, RecordedLoop{}}, {38400, 0, loop}, {76800, 0, loop}};
+    for (std::int64_t at = 0; at < 96000; at += 4800) {
+        const std::int64_t into = at % 38400;
+        if (into || at == 0) r.anchors.push_back({at, into * 5 / 4});
+    }
+    const auto done = requireValue(f.app->commitTakes({r}));
+    REQUIRE(done.size() == 1);
+    CHECK(done[0].seconds == doctest::Approx(1));
+    const auto s = f.app->head();
+    const model::Item& item = *s.items.find(*model::Id::parse(done[0].item));
+    REQUIRE(item.takes.size() == 3);
+    CHECK(item.activeTake == item.takes[1]);  // the newest whole one
+    for (std::size_t k = 0; k < 3; ++k) {
+        const model::Take& take = *s.takes.find(item.takes[k]);
+        CHECK(take.playrate == doctest::Approx(0.8));
+        CHECK(take.preservePitch);
+        CHECK(take.startOffset == doctest::Approx(0.8 * double(k)));
+        CHECK(take.stretchMarkers.empty());
     }
 }
 

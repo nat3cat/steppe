@@ -51,8 +51,8 @@ speed can change, audio goes through the stretcher even at 1.0, because switchin
 longer equals unsynced playback bit for bit. MIDI clock without *follow tempo* and LTC output alone leave the audio as
 it is.
 
-**Recording goes on.** A take drifts from the song by as much as the speed differs from 1
-([recording](recording.md#from-the-callback-to-the-disk)).
+**Recording goes on.** The recording notes where the song is, and the take plays at the speed that puts it there again at
+the project's own tempo ([recording](recording.md#placing-a-take)).
 
 **Settings** (`sync.get`, `sync.set`) are the computer's. What can't be met, a port that isn't there or a channel the
 device lacks, is a warning, and the setting is kept for when it can. The frame rate and the time of the first beat

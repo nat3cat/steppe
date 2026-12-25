@@ -44,6 +44,17 @@ std::optional<RecordedLoop> parseLoop(const json::Value& start, const json::Valu
     return loop;
 }
 
+// [frame, timeline], further on in the recording than the last.
+bool readAnchor(const json::Value& row, std::vector<RecordedAnchor>& anchors) {
+    if (!row.isArray() || row.size() != 2 || !row.at(0).isInt() || !row.at(1).isInt() ||
+        row.at(0).asInt() < 0 || row.at(0).asInt() > kRecordingClockLimit ||
+        std::abs(row.at(1).asDouble()) > static_cast<double>(kRecordingClockLimit) ||
+        (!anchors.empty() && row.at(0).asInt() <= anchors.back().fileFrame))
+        return false;
+    anchors.push_back({row.at(0).asInt(), row.at(1).asInt()});
+    return true;
+}
+
 // Files older than the runs' loops name only the loop at the start: a run from its start on is a
 // pass of it. Whether another came from a seek or from a loop moved meanwhile, they don't say.
 void nameLoops(std::vector<RecordedSegment>& runs, RecordedLoop loop) {
@@ -83,11 +94,22 @@ std::filesystem::path sidecarPath(const std::filesystem::path& wav) {
     return p;
 }
 
+RecordingInfo recordingInfo(const RecordedTake& take) {
+    RecordingInfo info{take.track,    take.startSample, take.sampleRate,
+                       take.segments, take.loop.start,  take.loop.end};
+    info.hash = take.hash;
+    info.frames = take.frames;
+    info.punch = take.punch;
+    info.anchors = take.anchors;
+    return info;
+}
+
 Status writeSidecar(const std::filesystem::path& wav, const RecordingInfo& info) {
     json::Value v = json::Value::object();
     const bool loops =
-        info.segments.size() > 1 && std::any_of(info.segments.begin(), info.segments.end(),
-                                                [](const auto& run) { return run.loop; });
+        !info.anchors.empty() ||
+        (info.segments.size() > 1 && std::any_of(info.segments.begin(), info.segments.end(),
+                                                 [](const auto& run) { return run.loop; }));
     v["schema"] = loops         ? "supple.recording/1.3"
                   : info.punch  ? "supple.recording/1.2"
                   : info.frames ? "supple.recording/1.1"
@@ -116,6 +138,16 @@ Status writeSidecar(const std::filesystem::path& wav, const RecordingInfo& info)
         loop.push_back(static_cast<long long>(info.loopStart));
         loop.push_back(static_cast<long long>(info.loopEnd));
         v["loop"] = std::move(loop);
+    }
+    if (!info.anchors.empty()) {
+        json::Value anchors = json::Value::array();
+        for (const RecordedAnchor& a : info.anchors) {
+            json::Value row = json::Value::array();
+            row.push_back(static_cast<long long>(a.fileFrame));
+            row.push_back(static_cast<long long>(a.timeline));
+            anchors.push_back(std::move(row));
+        }
+        v["anchors"] = std::move(anchors);
     }
     return writeFileAtomic(sidecarPath(wav), json::writeCanonical(v) + "\n");
 }
@@ -189,6 +221,13 @@ Result<RecordingInfo> readSidecar(const std::filesystem::path& wav,
             return invalid("/segments/0",
                            "the first run must begin at file frame 0 and start_sample");
     }
+    if (const auto* anchors = v->find("anchors"); anchors && version >= 3) {
+        if (!anchors->isArray()) return invalid("/anchors", "expected [file frame, song frame]s");
+        for (std::size_t i = 0; i < anchors->size(); ++i)
+            if (!readAnchor(anchors->at(i), info.anchors))
+                return invalid("/anchors/" + std::to_string(i),
+                               "expected increasing nonnegative file frames");
+    }
     return info;
 }
 
@@ -212,11 +251,13 @@ RecordedTake placeMidi(const MidiCapture& c) {
     r.startSample += c.latency - clock;
     if (midi.routed)
         r.frames += clock - (midi.ports ? std::min(c.latency, midi.shift) : midi.shift);
-    if (r.frames > 0) r.segments.push_back({0, r.startSample, RecordedLoop{}});
-    for (const RecordedSegment& run : c.runs) {
-        const auto boundary = run.fileFrame + clock;
-        if (boundary < r.frames) r.segments.push_back({boundary, run.timeline, run.loop});
-    }
+    auto runs = fileRuns(r.startSample, clock, r.frames, c.rate, c.runs, c.anchors);
+    r.segments = std::move(runs.segments);
+    r.anchors = std::move(runs.anchors);
+    std::vector<SongMap> maps;
+    for (std::size_t k = 0; k < r.segments.size(); ++k)
+        maps.push_back(songMap(r.segments, r.anchors, k, c.rate));
+    if (maps.empty()) maps.emplace_back(RecordedAnchor{0, r.startSample});
     r.loop = c.loop;
     r.overflowFrames = c.overflow;
     auto append = [&](const CapturedMidiEvent& ev) {
@@ -230,10 +271,8 @@ RecordedTake placeMidi(const MidiCapture& c) {
             k = it == r.segments.begin() ? 0
                                          : static_cast<std::size_t>(it - r.segments.begin() - 1);
         }
-        const RecordedSegment sg =
-            r.segments.empty() ? RecordedSegment{0, r.startSample} : r.segments[k];
         RecordedMidiEvent e;
-        e.timeline = sg.timeline + (ev.at - sg.fileFrame);
+        e.timeline = std::llround(maps[k].songAt(static_cast<double>(ev.at)));
         e.run = static_cast<std::uint32_t>(k);
         std::copy_n(ev.bytes, 3, e.bytes);
         e.route = ev.route;
@@ -281,7 +320,7 @@ RecordedTake placeMidi(const MidiCapture& c) {
 
 namespace {
 constexpr std::string_view kJournalSuffix = ".midi.jsonl";
-// 1.0, 1.1 with the punch, and 1.2 with each run's loop.
+// 1.0, 1.1 with the punch, and 1.2 with each run's loop and the anchors.
 constexpr std::array<std::string_view, 3> kJournalSchemas = {
     "supple.midi-recording/1.0", "supple.midi-recording/1.1", "supple.midi-recording/1.2"};
 constexpr std::array<std::string_view, 3> kAudioJournalSchemas = {
@@ -317,7 +356,7 @@ Error journalError(const std::filesystem::path& file, std::string path, std::str
 struct JournalFormat {
     bool audio = false;
     bool punch = false;  // the header and progress lines carry it
-    bool loops = false;  // the runs' lines carry theirs
+    bool loops = false;  // the runs' lines carry theirs, and there may be anchors
 };
 
 // The first line. The error is what `file` lacks.
@@ -425,6 +464,10 @@ bool readRun(const json::Value& line, const JournalFormat& format, MidiCapture& 
     return true;
 }
 
+bool readAnchorLine(const json::Value& line, const JournalFormat& format, MidiCapture& c) {
+    return format.loops && readAnchor(*line.find("at"), c.anchors);
+}
+
 // How far capture got. It only ever grows.
 bool readProgress(const json::Value& v, const JournalFormat& format, MidiCapture& c) {
     const auto &captured = *v.find("captured"), *frames = v.find("frames");
@@ -445,6 +488,7 @@ bool readLine(const json::Value& v, const JournalFormat& format, MidiCapture& c)
     if (v.isArray()) return !format.audio && readEvent(v, c);
     if (!v.isObject()) return false;
     if (v.find("run")) return readRun(v, format, c);
+    if (v.find("at")) return readAnchorLine(v, format, c);
     return v.find("captured") && readProgress(v, format, c);
 }
 
@@ -501,11 +545,9 @@ Result<RecordingInfo> readAudioJournal(const std::filesystem::path& wav,
     RecordingInfo info{c.track, c.start, c.rate, {}, c.loop.start, c.loop.end};
     info.frames = c.audioFrames;
     info.punch = c.punch;
-    if (c.audioFrames > 0) info.segments.push_back({0, c.start, RecordedLoop{}});
-    for (const auto& run : c.runs) {
-        const auto frame = run.fileFrame + c.latency;
-        if (frame < c.audioFrames) info.segments.push_back({frame, run.timeline, run.loop});
-    }
+    auto runs = fileRuns(c.start, c.latency, c.audioFrames, c.rate, c.runs, c.anchors);
+    info.segments = std::move(runs.segments);
+    info.anchors = std::move(runs.anchors);
     return info;
 }
 
@@ -575,6 +617,10 @@ std::string RecordingJournal::lines(const Take& take, const Progress& now) {
         const auto loop = run.loop.value_or(RecordedLoop{});
         out += journalLine(json::Value::object(
             {{"run", pair(run.fileFrame, run.timeline)}, {"loop", pair(loop.start, loop.end)}}));
+    }
+    for (; anchors_ < now.anchors.size(); ++anchors_) {
+        const auto& a = now.anchors[anchors_];
+        out += journalLine(json::Value::object({{"at", pair(a.fileFrame, a.timeline)}}));
     }
     for (; events_ < now.events.size(); ++events_) {
         const auto& e = now.events[events_];

@@ -23,6 +23,7 @@
 #include "supple/base/files.h"
 #include "supple/engine/app.h"
 #include "supple/json/parse.h"
+#include "supple/model/audio_warp.h"
 #include "supple/sync/ltc.h"
 #include "supple/sync/midi_clock.h"
 #include "supple/sync/mtc.h"
@@ -48,6 +49,7 @@ struct Rig {
     std::unique_ptr<DummyBackend> backend;
     std::function<void(std::int64_t from, std::uint32_t n, sync::EventBuffer& out)> midi;
     std::function<void(std::int64_t from, std::span<float> out)> audio;
+    std::function<void(std::int64_t from, std::vector<MidiInputEvent>& out)> notes;  // on "Desk"
     std::vector<sync::MidiEvent> storage = std::vector<sync::MidiEvent>(4096);
     sync::EventBuffer events{storage};
     // How many of a period's MIDI output events another writer takes first, on "Clock Out".
@@ -93,6 +95,9 @@ struct Rig {
                 std::copy_n(e.bytes.begin(), e.size, s.bytes.begin());
                 out.push_back(s);
             }
+        };
+        o.midi = [this](std::vector<MidiInputEvent>& out, std::uint32_t, std::int64_t from) {
+            if (notes) notes(from, out);
         };
         o.input = [this](float* const* in, std::uint32_t channels, std::uint32_t n,
                          std::int64_t from) {
@@ -575,6 +580,160 @@ TEST_CASE("sync: offline renders ignore it and recording while slaved works") {
             rig.app->head().takes.find(e.value->takes.front())->source->kind == model::Kind::Media)
             item = e.value.get();
     REQUIRE(item);
+}
+
+namespace {
+// Somebody who plays on what they hear: at every half second of the song an impulse in the input
+// and a note on "Desk".
+struct Performer {
+    Rig& rig;
+    std::int64_t latency;  // from what is processed to what is heard
+    std::vector<std::pair<std::int64_t, double>> processed;  // device frame, song seconds
+
+    explicit Performer(Rig& r) : rig(r), latency(r.app->engine()->outputLatency()) {
+        REQUIRE(latency >= kBlock);  // what is heard now was processed in an earlier cycle
+        rig.audio = [this](std::int64_t from, std::span<float> out) {
+            const double now = rig.transport().seconds;
+            if (processed.empty() || processed.back().first != from)
+                processed.emplace_back(from, now);
+            for (std::size_t i = 0; i < out.size(); ++i)
+                if (plays(from + static_cast<std::int64_t>(i))) out[i] = 0.9f;
+        };
+        rig.notes = [this](std::int64_t from, std::vector<MidiInputEvent>& out) {
+            for (std::uint32_t i = 0; i < kBlock; ++i)
+                if (plays(from + i)) out.push_back({i, 0, 3, {0x90, 60, 100}});
+        };
+    }
+    double heard(std::int64_t frame) const {
+        const double then = double(frame - latency);
+        for (std::size_t i = processed.size(); i-- > 1;) {
+            const auto [a, x] = processed[i - 1];
+            const auto [b, y] = processed[i];
+            if (double(a) <= then) return x + (y - x) * (then - double(a)) / double(b - a);
+        }
+        return -1;
+    }
+    bool plays(std::int64_t frame) const {
+        const double now = heard(frame), next = heard(frame + 1);
+        return now > 0.25 && std::ceil(now * 2) != std::ceil(next * 2);
+    }
+};
+
+// The furthest of `seconds` from a half second.
+double furthest(const std::vector<double>& seconds) {
+    double worst = 0;
+    for (const double at : seconds) worst = std::max(worst, std::abs(at - std::round(at * 2) / 2));
+    return worst;
+}
+// Where in the song an item plays the impulses its take was recorded with.
+std::vector<double> playedAt(Rig& rig, model::Id id) {
+    const auto s = rig.app->head();
+    const model::Item& item = *s.items.find(id);
+    const model::Take& take = *s.takes.find(item.takes.front());
+    const auto file =
+        requireValue(audio::readAudio(rig.app->mediaDir() / s.media.find(*take.source)->path));
+    std::vector<double> out;
+    for (auto at = click(file.channels[0], 0); at >= 0; at = click(file.channels[0], at + 1))
+        out.push_back(model::itemSpan(s, item).startSec +
+                      model::audioItemAt(take, double(at) / kRate));
+    return out;
+}
+}  // namespace
+
+TEST_CASE("sync: what is recorded while following lies where it was played") {
+    // The master's tempo as the recording starts and after four seconds, over a project at 120, and
+    // whether the transport had settled on it before.
+    struct Case {
+        double bpm, later;
+        bool settled;
+    };
+    const auto c = GENERATE(Case{120, 120, true}, Case{120.03, 120.03, true}, Case{123, 123, true},
+                            Case{123, 118, false});
+    CAPTURE(c.bpm);
+    CAPTURE(c.later);
+    Rig rig(false);
+    rig.latency(4);  // 256 frames
+    rig.run("track.add", R"({"name": "Guitar"})");
+    rig.run("track.set", R"({"track": "tr_1", "armed": true, "record_input": [1]})");
+    rig.run("track.add", R"({"name": "Keys"})");
+    rig.run("track.set", R"({"track": "tr_2", "armed": true, "record_midi": "Desk"})");
+    rig.run("sync.set", R"({"source": "midi_clock", "midi_input": "Clock In"})");
+    ClockMaster master;
+    master.bpm = c.bpm;
+    master.startFrame = rig.device + 2400;
+    rig.midi = std::ref(master);
+    if (c.settled) rig.seconds(20);
+    rig.run("transport.record", "{}");
+    Performer player(rig);
+    rig.seconds(4);
+    master.fromBeat = master.beatAt(rig.device);
+    master.startFrame = rig.device;
+    master.bpm = c.later;
+    rig.seconds(6);
+    auto stopped = rig.run("transport.stop", "{}");
+    REQUIRE(stopped["recorded"].size() == 2);
+
+    const auto s = rig.app->head();
+    std::vector<double> guitar;
+    for (const auto& e : s.items) {
+        const model::Item& item = *e.value;
+        REQUIRE(item.takes.size() == 1);
+        const model::Take& take = *s.takes.find(item.takes.front());
+        std::vector<double> played;
+        if (take.source->kind == model::Kind::Midi) {
+            const double start = model::itemSpan(s, item).startBeat;
+            const auto& notes = s.midi.find(*take.source)->sequence;
+            for (const auto& n : notes.notes)
+                played.push_back(s.timeMap->secondsAt(start + double(n.start) / notes.ppq));
+            CHECK(furthest(played) < 0.0005);
+        } else {
+            played = guitar = playedAt(rig, e.id);
+            CHECK(furthest(played) < 0.001);
+            const bool moves = c.bpm != c.later;
+            CHECK(take.stretchMarkers.empty() == !moves);
+            CHECK((take.playrate == 1) == (c.bpm == 120));
+            if (!moves) CHECK(take.playrate == doctest::Approx(120 / c.bpm).epsilon(1e-4));
+        }
+        CHECK(played.size() >= 19);
+    }
+    // The same in what a render plays, whose stretcher may put an impulse half a millisecond off.
+    const auto mix = requireValue(audio::readAudio(
+        rig.run("render.mix", R"({"name": "take", "end_beat": 64})")["path"].asString()));
+    std::vector<double> loudest;
+    for (const double at : guitar) {
+        const auto& ch = mix.channels[0];
+        const auto from = ch.begin() + std::llround((at - 0.05) * kRate);
+        const auto peak = std::max_element(
+            from, from + 4800, [](float x, float y) { return std::abs(x) < std::abs(y); });
+        CHECK(std::abs(*peak) > 0.3f);
+        loudest.push_back(double(peak - ch.begin()) / kRate);
+    }
+    CHECK(furthest(loudest) < 0.0015);
+}
+
+TEST_CASE("sync: a recording that begins to follow on the way stays where it was played") {
+    Rig rig(false);
+    rig.latency(4);
+    rig.run("track.add", R"({"name": "Guitar"})");
+    rig.run("track.set", R"({"track": "tr_1", "armed": true, "record_input": [1]})");
+    rig.run("transport.record", "{}");
+    Performer player(rig);
+    rig.seconds(3);
+    rig.run("sync.set", R"({"source": "midi_clock", "midi_input": "Clock In"})");
+    REQUIRE(rig.transport().playing);
+    ClockMaster master;
+    master.bpm = 123;
+    master.startFrame = rig.device;
+    master.fromBeat = rig.beat();
+    rig.midi = std::ref(master);
+    rig.seconds(5);
+    auto stopped = rig.run("transport.stop", "{}");
+    REQUIRE(stopped["recorded"].size() == 1);
+    CHECK(stopped["recorded"].at(0).find("takes")->size() == 1);
+    CHECK(rig.app->head().items.size() == 1);
+    const auto played = playedAt(rig, *model::Id::parse("it_1"));
+    CHECK(played.size() >= 15);
+    CHECK(furthest(played) < 0.001);
 }
 
 TEST_CASE("ltc output: labelled with the audio leaving the device, through a loop wrap") {

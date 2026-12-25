@@ -24,12 +24,10 @@ Status recordingBounds(const model::Session& s, const detail::RecordingInfo& sid
     if (!std::isfinite(side.sampleRate) || side.sampleRate < 8000 || side.sampleRate > 384000 ||
         (fileRate > 0 && side.sampleRate != fileRate) || frames > INT64_MAX)
         return invalid("/sample_rate");
-    auto run = [&](std::int64_t start, std::uint64_t count, const std::string& path) -> Status {
-        const long double end = static_cast<long double>(start) + static_cast<long double>(count);
+    auto run = [&](long double start, long double end, const std::string& path) -> Status {
         if (std::abs(end) > model::kSampleLimit ||
-            !model::checkedSamples(
-                static_cast<long double>(start) / static_cast<long double>(side.sampleRate),
-                side.sampleRate, path))
+            !model::checkedSamples(start / static_cast<long double>(side.sampleRate),
+                                   side.sampleRate, path))
             return invalid(path);
         // A negative start is valid latency preroll; only its positive end enters the session.
         if (end > 0 && !model::checkedSeconds(
@@ -38,7 +36,10 @@ Status recordingBounds(const model::Session& s, const detail::RecordingInfo& sid
             return invalid(path);
         return {};
     };
-    if (side.segments.empty()) return run(side.startSample, frames, "/start_sample");
+    if (side.segments.empty()) {
+        const auto start = static_cast<long double>(side.startSample);
+        return run(start, start + static_cast<long double>(frames), "/start_sample");
+    }
     if (!model::checkedSeconds(s, static_cast<double>(side.loopStart) / side.sampleRate, "/loop/0",
                                side.sampleRate) ||
         !model::checkedSeconds(s, static_cast<double>(side.loopEnd) / side.sampleRate, "/loop/1",
@@ -56,7 +57,11 @@ Status recordingBounds(const model::Session& s, const detail::RecordingInfo& sid
             i + 1 < side.segments.size()
                 ? std::min(frames, static_cast<std::uint64_t>(side.segments[i + 1].fileFrame))
                 : frames;
-        if (from < to) SUPPLE_TRY(run(seg.timeline, to - from, "/segments/" + std::to_string(i)));
+        if (from >= to) continue;
+        const auto map = detail::songMap(side.segments, side.anchors, i, side.sampleRate);
+        SUPPLE_TRY(run(static_cast<long double>(map.songAt(static_cast<double>(from))),
+                       static_cast<long double>(map.songAt(static_cast<double>(to))),
+                       "/segments/" + std::to_string(i)));
     }
     return {};
 }
@@ -80,9 +85,7 @@ RecordingCheck checkRecording(const model::Session& s, const fs::path& rec, cons
             return out;
         }
         RecordedTake take = detail::placeMidi(*capture);
-        out.side = detail::RecordingInfo{take.track,    take.startSample, take.sampleRate,
-                                         take.segments, take.loop.start,  take.loop.end};
-        out.side->punch = take.punch;
+        out.side = detail::recordingInfo(take);
         if (take.midi.empty() || take.frames <= 0) return out;  // nothing was played
         if (auto valid = recordingBounds(s, *out.side, static_cast<std::uint64_t>(take.frames));
             !valid) {

@@ -1921,11 +1921,11 @@ TEST_CASE("record.commit refuses clocks and runs no recording can have") {
         std::string key, value;
     };
     auto commit = [&](const Field& bad) {
-        std::map<std::string, std::string> f = {{"start_sample", "0"},    {"frames", "48000"},
-                                                {"loop_start", "0"},      {"loop_end", "0"},
-                                                {"overflow_frames", "0"}, {"sample_rate", "48000"},
-                                                {"file_frame", "0"},      {"segment_timeline", "0"},
-                                                {"timeline", "0"},        {"run", "0"}};
+        std::map<std::string, std::string> f = {
+            {"start_sample", "0"},    {"frames", "48000"},       {"loop_start", "0"},
+            {"loop_end", "0"},        {"overflow_frames", "0"},  {"sample_rate", "48000"},
+            {"file_frame", "0"},      {"segment_timeline", "0"}, {"anchor_frame", "9600"},
+            {"anchor_timeline", "0"}, {"timeline", "0"},         {"run", "0"}};
         f[bad.key] = bad.value;
         auto args = requireValue(json::parse(
             R"({"takes":[{"track":"tr_1","file":"","hash":"","start_sample":)" + f["start_sample"] +
@@ -1933,7 +1933,9 @@ TEST_CASE("record.commit refuses clocks and runs no recording can have") {
             R"(,"midi":true,"loop_start":)" + f["loop_start"] + R"(,"loop_end":)" + f["loop_end"] +
             R"(,"overflow_frames":)" + f["overflow_frames"] + R"(,"segments":[{"file_frame":)" +
             f["file_frame"] + R"(,"timeline":)" + f["segment_timeline"] +
-            R"(}],"events":[{"timeline":)" + f["timeline"] + R"(,"run":)" + f["run"] +
+            R"(}],"anchors":[{"file_frame":4800,"timeline":0},{"file_frame":)" + f["anchor_frame"] +
+            R"(,"timeline":)" + f["anchor_timeline"] + R"(}],"events":[{"timeline":)" +
+            f["timeline"] + R"(,"run":)" + f["run"] +
             R"(,"voice":-1,"bytes":[144,60,100]}]}],"punch":{"enabled":false,"start":0,"end":0}})"));
         return d.execute({"record.commit", args, kUnit});
     };
@@ -1950,6 +1952,8 @@ TEST_CASE("record.commit refuses clocks and runs no recording can have") {
         {{"sample_rate", "0"}, "/args/takes/0/sample_rate"},
         {{"file_frame", huge}, "/args/takes/0/segments/0/file_frame"},
         {{"segment_timeline", hugeBack}, "/args/takes/0/segments/0/timeline"},
+        {{"anchor_frame", "-1"}, "/args/takes/0/anchors/1/file_frame"},
+        {{"anchor_timeline", huge}, "/args/takes/0/anchors/1/timeline"},
         {{"timeline", huge}, "/args/takes/0/events/0/timeline"},
         {{"timeline", hugeBack}, "/args/takes/0/events/0/timeline"},
         {{"run", "4294967296"}, "/args/takes/0/events/0/run"},  // 2^32 was run 0
@@ -1966,6 +1970,10 @@ TEST_CASE("record.commit refuses clocks and runs no recording can have") {
         CHECK(field.hint.starts_with("valid range: "));
         CHECK(p.app->head().midi.empty());
     }
+    const auto unsorted = requireError(commit({"anchor_frame", "4800"}));
+    CHECK(unsorted.code == "record.anchors");
+    CHECK(unsorted.path == "/args/takes/0/anchors/1/file_frame");
+    CHECK_FALSE(unsorted.hint.empty());
     auto good = commit({"timeline", "281474976710656"});  // 2^48 itself: the bound holds
     REQUIRE(good);
     CHECK(p.app->head().midi.size() == 1);

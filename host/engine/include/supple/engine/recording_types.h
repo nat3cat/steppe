@@ -76,6 +76,15 @@ struct RecordedSegment {
     std::optional<RecordedLoop> loop = {};
 };
 
+// Where in the song a frame of a recording was heard. A recording has some while
+// the transport follows another machine: the song then moves at that machine's
+// speed and not one frame per frame. Between two of one run it moves straight.
+struct RecordedAnchor {
+    std::int64_t fileFrame = 0;
+    std::int64_t timeline = 0;
+    bool operator==(const RecordedAnchor&) const = default;
+};
+
 // A writer-thread failure, consumed by the model before recording stops.
 struct RecordingError {
     model::Id track;
@@ -102,12 +111,13 @@ struct RecordedTake {
     // The runs, in file order; the first is {0, startSample}. More than one:
     // loop passes, or runs split by seeks, as each says.
     std::vector<RecordedSegment> segments;
-    RecordedLoop loop;                 // the one in effect as the recording started
-    std::uint64_t overflowFrames = 0;  // input lost because the disk fell behind
-    std::string error;                 // first file/sidecar error of this target, if any
-    std::optional<Error> failure;      // structured first error, including stop/close failures
-    std::vector<Error> warnings;       // e.g. recording.loop_runs_full; retained passes are usable
-    double sampleRate = 0;             // of the file and of startSample (the engine's rate)
+    std::vector<RecordedAnchor> anchors;  // in file order; none: one frame per frame
+    RecordedLoop loop;                    // the one in effect as the recording started
+    std::uint64_t overflowFrames = 0;     // input lost because the disk fell behind
+    std::string error;                    // first file/sidecar error of this target, if any
+    std::optional<Error> failure;         // structured first error, including stop/close failures
+    std::vector<Error> warnings;  // e.g. recording.loop_runs_full; retained passes are usable
+    double sampleRate = 0;        // of the file and of startSample (the engine's rate)
     // MIDI: no file; `frames` is the length recorded, `segments` the runs, the
     // events in time order.
     std::optional<RecordedPunch> punch = {};  // authoritative when present

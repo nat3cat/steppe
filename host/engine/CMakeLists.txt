@@ -252,6 +252,7 @@ supple_add_library(engine
     src/recording/record_commands.cpp
     src/recording/recorder.cpp
     src/recording/recording_files.cpp
+    src/recording/song_map.cpp
     src/render/analysis_commands.cpp
     src/render/consolidate_commands.cpp
     src/render/export_commands.cpp
@@ -496,6 +497,7 @@ set(_engine_test_sources
   tests/recording/test_recording_commit.cpp
   tests/recording/test_recording_shutdown.cpp
   tests/recording/test_recording_takes.cpp
+  tests/recording/test_song_map.cpp
   tests/recording/test_take_comp.cpp
   tests/recording/test_take_stack.cpp
   tests/render/test_audition.cpp

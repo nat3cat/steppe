@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "recording/song_map.h"
 #include "supple/base/rt.h"
 #include "supple/engine/realtime.h"
 #include "supple/json/json.h"
@@ -36,7 +37,10 @@ struct RecordingInfo {
     std::string hash = {};                    // optional; finalized by the background recording job
     std::optional<std::int64_t> frames = {};  // trusted placement prefix, sidecar 1.1
     std::optional<RecordedPunch> punch = {};  // sidecar 1.2; old files default disabled
+    std::vector<RecordedAnchor> anchors = {};  // sidecar 1.3
 };
+// A take's, with its length and punch.
+RecordingInfo recordingInfo(const RecordedTake& take);
 
 // A MIDI message as captured: `at` counts captured frames, as an audio
 // file's frames do; the runs place it on the timeline.
@@ -55,9 +59,10 @@ struct MidiCapture {
     std::int64_t start = 0;    // timeline sample of captured frame 0, less the device round trip
     std::int64_t latency = 0;  // the device round trip
     RecordTarget::Midi midi;   // ports: only whether there are any
-    std::vector<RecordedSegment> runs;  // after the first: {captured frame, timeline, loop}
-    std::int64_t captured = 0;          // frames captured
-    RecordedLoop loop;                  // as recording started
+    std::vector<RecordedSegment> runs;    // after the first: {captured frame, timeline, loop}
+    std::vector<RecordedAnchor> anchors;  // {captured frame, timeline}
+    std::int64_t captured = 0;            // frames captured
+    RecordedLoop loop;                    // as recording started
     std::vector<CapturedMidiEvent> events;
     std::uint64_t overflow = 0;
     bool runsFull = false;
@@ -108,6 +113,7 @@ class RecordingJournal {
     };
     struct Progress {  // each from the start of the take
         std::span<const RecordedSegment> runs;
+        std::span<const RecordedAnchor> anchors;
         std::span<const CapturedMidiEvent> events;
         std::int64_t captured = 0;
         std::int64_t frames = 0;  // audio: whole frames in the file
@@ -135,7 +141,7 @@ class RecordingJournal {
     bool created_ = false, header_ = false;
     Status status_ = okStatus();
     // What the file holds.
-    std::size_t runs_ = 0, events_ = 0;
+    std::size_t runs_ = 0, anchors_ = 0, events_ = 0;
     std::int64_t captured_ = -1, frames_ = -1;
     std::optional<RecordedPunch> punch_;
 };

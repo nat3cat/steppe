@@ -476,6 +476,7 @@ void sameTake(const RecordedTake& a, const RecordedTake& b) {
         CHECK(a.segments[i].fileFrame == b.segments[i].fileFrame);
         CHECK(a.segments[i].timeline == b.segments[i].timeline);
     }
+    CHECK(a.anchors == b.anchors);
     REQUIRE(a.midi.size() == b.midi.size());
     for (std::size_t i = 0; i < a.midi.size(); ++i) {
         CHECK(a.midi[i].timeline == b.midi[i].timeline);
@@ -545,6 +546,79 @@ TEST_CASE("a MIDI take's journal places what stopping would commit, written off 
     auto after = requireValue(detail::readMidiJournal(target.file, dir));
     sameTake(detail::placeMidi(after), stopped);
     fs::remove_all(dir);
+}
+
+TEST_CASE("what followed another machine is placed alike by a stop, its journals and its sidecar") {
+    ProcessTempDir root{"supple-journal-anchors-"};
+    const model::Id track{model::Kind::Track, 1};
+    RecordTarget audio{track, {0}, root.path / "take.wav", {}};
+    RecordTarget midi;
+    midi.track = track;
+    midi.midi = RecordTarget::Midi{1, 0, 0, false, 0};
+    midi.file = root.path / "take.midi.jsonl";
+    constexpr std::int64_t kLatency = 100, kSeek = 96000;
+    // Faster than the song's own speed for a second, slower for another, then elsewhere.
+    const auto song = [](std::int64_t frame) {
+        const auto f = double(frame);
+        return frame >= kSeek   ? 400000 + (f - kSeek) * 0.99
+               : frame >= 48000 ? 49200 + (f - 48000) * 0.99
+                                : f * 1.025;
+    };
+    detail::Recorder recorder({audio, midi}, 48000, kLatency);
+    REQUIRE(recorder.open());
+    const std::array<float, 480> samples{};
+    const float* in[]{samples.data()};
+    std::vector<double> played;
+    for (std::int64_t at = 0; at < 120000; at += 480) {
+        recorder.setFollowing(true);
+        recorder.capture(in, 1, 480, std::llround(song(at)));
+        if (at % 9600 == 4800) {
+            const MidiInputEvent note{7, 0, 3, {0x90, 60, 100}};
+            recorder.captureMidi({&note, 1}, 0, 480);
+            played.push_back(song(at + 7 - kLatency));
+        }
+    }
+    const auto crashed = journalWith(midi.file, played.size());
+    REQUIRE(crashed);
+    RecordingErrorTestAccess::passes(recorder);
+    const auto prefix = requireValue(detail::readAudioJournal(audio.file, root.path));
+    const auto takes = recorder.finish();
+    REQUIRE(takes.size() == 2);
+    const RecordedTake& notes = takes[0];
+    const RecordedTake& sound = takes[1];
+    sameTake(detail::placeMidi(*crashed), notes);
+    REQUIRE(notes.midi.size() == played.size());
+    for (std::size_t i = 0; i < played.size(); ++i)
+        CHECK(std::abs(double(notes.midi[i].timeline) - played[i]) <= 13);  // 0.25 ms and a half
+    // One run up to the seek, though the song never went one frame per frame, and three anchors
+    // in it: its two speeds are straight. The run after the seek starts at one of its own.
+    CHECK(sound.segments.size() == 2);
+    CHECK(sound.anchors.size() == 4);
+    const auto same = [&](const detail::RecordingInfo& info) {
+        CHECK(info.anchors == sound.anchors);
+        CHECK(info.frames == sound.frames);
+        REQUIRE(info.segments.size() == sound.segments.size());
+        CHECK(info.segments[1].fileFrame == sound.segments[1].fileFrame);
+        CHECK(info.segments[1].timeline == sound.segments[1].timeline);
+    };
+    same(prefix);
+    same(requireValue(detail::readAudioJournal(audio.file, root.path)));
+    same(requireValue(detail::readSidecar(audio.file, root.path)));
+    // What recovery or the hash job writes over it says the same.
+    REQUIRE(detail::writeSidecar(audio.file, detail::recordingInfo(sound)));
+    same(requireValue(detail::readSidecar(audio.file, root.path)));
+
+    // A damaged anchor ends what a journal can be believed about, and a sidecar altogether.
+    const auto text = requireValue(readTextFile(midi.file));
+    REQUIRE(writeFileAtomic(midi.file, text + "{\"at\":[5,5]}\n{\"captured\":900000}\n"));
+    bool torn = false;
+    sameTake(detail::placeMidi(requireValue(detail::readMidiJournal(midi.file, root.path, &torn))),
+             notes);
+    CHECK(torn);
+    auto backwards = detail::recordingInfo(sound);
+    std::swap(backwards.anchors[0], backwards.anchors[1]);
+    REQUIRE(detail::writeSidecar(audio.file, backwards));
+    CHECK(requireError(detail::readSidecar(audio.file, root.path)).path == "/anchors/1");
 }
 
 TEST_CASE("a MIDI journal's torn or damaged tail is left out") {

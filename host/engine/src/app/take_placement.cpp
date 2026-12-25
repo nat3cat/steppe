@@ -9,8 +9,10 @@
 #include <utility>
 #include "app/recording_check.h"
 #include "music/music_midi.h"
+#include "recording/song_map.h"
 #include "supple/audio/wav_stream.h"
 #include "supple/model/active_take.h"
+#include "supple/model/audio_warp.h"
 #include "supple/model/comp.h"
 #include "supple/model/freeze.h"
 #include "supple/model/groups.h"
@@ -35,10 +37,11 @@ struct Stretch {
     std::int64_t from, to;  // of the timeline
 };
 struct Run {
-    std::int64_t from, to, t0;  // file frames [from, to) heard from timeline t0
+    std::int64_t from, to;      // file frames
     std::size_t index;          // into the segments (a MIDI event's run)
     RecordedLoop began, ended;  // the loops whose wraps made its two ends, if any
-    std::int64_t end() const { return t0 + (to - from); }
+    detail::SongMap map;
+    std::int64_t start, end;  // of the timeline
 };
 struct Pass {
     std::size_t run;             // into the runs
@@ -425,7 +428,7 @@ Result<RecordedInfo> overdubMidi(model::EditTxn& t, const model::Session& s, con
     for (const Pass& pass : passes)
         for (const Stretch& heard : pass.heard)
             appendRecorded(seq, r, runs[pass.run].index, std::max(from, heard.from),
-                           std::min(to, heard.to), runs[pass.run].end(), tick);
+                           std::min(to, heard.to), runs[pass.run].end, tick);
     seq.canonicalize();
     model::MidiSource src;
     src.sequence = std::move(seq);
@@ -545,7 +548,7 @@ RecordedInfo addItem(model::EditTxn& t, const model::Session& s, const RecordedT
 }
 
 // The runs on the timeline: one per loop pass and per seek, or one.
-std::vector<Run> runsOf(const RecordedTake& r) {
+std::vector<Run> runsOf(const RecordedTake& r, double rate) {
     std::vector<RecordedSegment> segs = r.segments;
     if (segs.empty()) segs.push_back({0, r.startSample});
     std::vector<Run> runs;
@@ -553,10 +556,12 @@ std::vector<Run> runsOf(const RecordedTake& r) {
         const RecordedSegment* next = k + 1 < segs.size() ? &segs[k + 1] : nullptr;
         const std::int64_t to = next ? std::min(r.frames, next->fileFrame) : r.frames;
         if (to <= segs[k].fileFrame) continue;
-        Run run{segs[k].fileFrame, to, segs[k].timeline, k, {}, {}};
+        Run run{segs[k].fileFrame, to, k, {}, {}, detail::songMap(segs, r.anchors, k, rate), 0, 0};
+        run.start = std::llround(run.map.songAt(static_cast<double>(run.from)));
+        run.end = std::llround(run.map.songAt(static_cast<double>(run.to)));
         if (segs[k].loop) run.began = *segs[k].loop;
         if (next && next->loop) run.ended = *next->loop;
-        runs.push_back(run);
+        runs.push_back(std::move(run));
     }
     return runs;
 }
@@ -618,7 +623,7 @@ std::vector<ItemPlan> itemsOf(const RecordedTake& r, const std::vector<Run>& run
         ItemPlan ip{range.from, range.to, {}};
         if (!clip(ip)) return;
         for (std::size_t k = 0; k < runs.size(); ++k) {
-            const std::int64_t from = runs[k].t0, to = runs[k].end();
+            const std::int64_t from = runs[k].start, to = runs[k].end;
             if (to > ip.start && from < ip.end)
                 ip.takes.push_back({k,
                                     from <= ip.start + rounded && to >= ip.end - rounded,
@@ -644,7 +649,7 @@ std::vector<ItemPlan> itemsOf(const RecordedTake& r, const std::vector<Run>& run
     }
     if (!names && !loops.empty()) return items;
     for (std::size_t k = 0; k < runs.size(); ++k) {
-        Stretch played{runs[k].t0, runs[k].end()};
+        Stretch played{runs[k].start, runs[k].end};
         if (runs[k].ended.active()) played.to = std::min(played.to, runs[k].ended.end);
         // The way into the loop the recording started with is no pass of it.
         if (k == 0 && r.loop.active() && runs[k].ended == r.loop)
@@ -704,15 +709,62 @@ std::string passName(std::string name, const ItemPlan& ip, std::size_t pass) {
     return ip.takes.size() > 1 ? name + " pass " + std::to_string(pass + 1) : std::move(name);
 }
 
+// How a run's file is read: from `frame` at the song's `song` on, at a speed, along `points` if the
+// song's own speed changed too much for one.
+struct Reading {
+    double frame = 0, song = 0, speed = 1;
+    std::vector<RecordedAnchor> points;
+};
+
+// Kept as it is where that puts every frame within a millisecond of where it was played.
+Reading readingOf(const Run& run, double rate) {
+    const auto from = static_cast<double>(run.from), to = static_cast<double>(run.to);
+    std::vector<RecordedAnchor> line{{run.from, run.start}};
+    for (const RecordedAnchor& p : run.map.points())
+        if (p.fileFrame > run.from && p.fileFrame < run.to) line.push_back(p);
+    line.push_back({run.to, run.end});
+    // How far the song was behind and ahead of a straight reading.
+    const auto missed = [&](const Reading& reading) {
+        double behind = 0, ahead = 0;
+        for (const RecordedAnchor& p : line) {
+            const double off = static_cast<double>(p.timeline) - reading.song -
+                               (static_cast<double>(p.fileFrame) - reading.frame) / reading.speed;
+            behind = std::min(behind, off);
+            ahead = std::max(ahead, off);
+        }
+        return std::pair{behind, ahead};
+    };
+    Reading out{from, static_cast<double>(run.start), 1, {}};
+    if (const auto [behind, ahead] = missed(out); std::max(-behind, ahead) <= rate * 0.001)
+        return out;
+    out.speed = (to - from) / static_cast<double>(run.end - run.start);
+    const auto [behind, ahead] = missed(out);
+    if (ahead - behind <= rate * 0.004)
+        out.song += (behind + ahead) / 2;  // as far off on both sides
+    else
+        out.points = detail::thinned(line, rate * 0.0005);
+    return out;
+}
+
 MakeTake audioTakes(const model::Session& s, const RecordedTake& r, const std::vector<Run>& runs,
                     const ItemPlan& ip, double rate, Id source) {
-    return [&, rate, source](std::size_t k, const model::Item* piece) {
-        const Run& run = runs[ip.takes[k].run];
-        const std::int64_t start = piece ? itemSamples(s, *piece, rate).first : ip.start;
+    std::vector<Reading> readings;
+    for (const Pass& pass : ip.takes) readings.push_back(readingOf(runs[pass.run], rate));
+    return [&, rate, source, readings = std::move(readings)](std::size_t k,
+                                                             const model::Item* piece) {
+        const Reading& reading = readings[k];
+        const auto start =
+            static_cast<double>(piece ? itemSamples(s, *piece, rate).first : ip.start);
         model::Take take;
         take.source = source;
+        take.playrate = reading.speed;
         take.startOffset =
-            static_cast<double>(run.from + (start - run.t0)) / rate;  // < 0: silence first
+            (reading.frame + (start - reading.song) * reading.speed) / rate;  // < 0: silence first
+        for (const RecordedAnchor& p : reading.points)
+            take.stretchMarkers.push_back({static_cast<double>(p.fileFrame) / rate,
+                                           (static_cast<double>(p.timeline) - start) / rate, 0});
+        if (!model::validateWarpMap(take)) take.stretchMarkers.clear();
+        if (!take.stretchMarkers.empty()) take.startOffset = model::audioSourceAt(take, 0);
         take.name = passName(r.file.stem().string(), ip, k);
         return take;
     };
@@ -741,7 +793,7 @@ MakeTake midiTakes(model::EditTxn& t, const model::Session& s, const RecordedTak
         seq.ppq = s.project->ppq;
         seq.length = tick(end);
         for (const Stretch& heard : pass.heard)
-            appendRecorded(seq, r, run.index, heard.from, heard.to, run.end(), tick);
+            appendRecorded(seq, r, run.index, heard.from, heard.to, run.end, tick);
         seq.canonicalize();
         played.push_back(std::move(seq));
     }
@@ -778,8 +830,8 @@ std::vector<Place> placesOf(const model::Session& s, const RecordedTake& r,
         Place place{std::move(ip), {}, {}, {}};
         const ItemPlan& plan = place.plan;
         if (overdub) {
-            const std::int64_t at =
-                names ? std::max(runs[plan.takes.front().run].t0, plan.start) : runs.front().t0;
+            const std::int64_t at = names ? std::max(runs[plan.takes.front().run].start, plan.start)
+                                          : runs.front().start;
             place.into = overdubTarget(s, r.track, at, rate, place.kept);
             if (place.into && !names) {
                 // An older step layered every run, whatever the loop and the punch cut.
@@ -824,7 +876,7 @@ Result<PlacedTakes> placeTakes(model::EditTxn& t, const model::Session& s,
             out.infos.push_back(notPlaced(s, r));
             continue;
         }
-        const std::vector<Run> runs = runsOf(r);
+        const std::vector<Run> runs = runsOf(r, rate);
         std::vector<ItemPlan> items = itemsOf(r, runs, how.punch, rate);
         if (items.empty() || (r.isMidi && r.midi.empty())) continue;
         // midi_overdub keeps its own rule: it merges into the item under it. The other modes make
@@ -871,10 +923,8 @@ Result<PlacedTakes> placeTakes(model::EditTxn& t, const model::Session& s,
 
 Status passBounds(const model::Session& s, const RecordedTake& r) {
     if (r.frames <= 0) return okStatus();
-    detail::RecordingInfo side{
-        r.track,    r.startSample, r.sampleRate == 0 ? s.project->sampleRate : r.sampleRate,
-        r.segments, r.loop.start,  r.loop.end};
-    side.punch = r.punch;
+    auto side = detail::recordingInfo(r);
+    if (side.sampleRate == 0) side.sampleRate = s.project->sampleRate;
     return recordingBounds(s, side, static_cast<std::uint64_t>(r.frames));
 }
 }  // namespace supple::engine

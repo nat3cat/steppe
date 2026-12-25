@@ -476,6 +476,7 @@ Result<std::vector<RecordedInfo>> EngineApp::recover(const std::vector<std::stri
             t.startSample = side->startSample;
             t.sampleRate = side->sampleRate;
             t.segments = side->segments;  // loop passes, when the recording ended normally
+            t.anchors = side->anchors;
             t.loop = {side->loopStart, side->loopEnd};
         }
         takes.push_back(std::move(t));
@@ -503,11 +504,7 @@ Result<std::vector<RecordedInfo>> EngineApp::recover(const std::vector<std::stri
         std::error_code ec;
         if (fs::is_regular_file(fs::symlink_status(journal, ec))) t.journal = journal;
         // Keep trusted placement after the next save retires the journal.
-        detail::RecordingInfo side{t.track,    t.startSample, t.sampleRate,
-                                   t.segments, t.loop.start,  t.loop.end};
-        side.frames = t.frames;
-        side.punch = t.punch;
-        auto metadata = detail::writeSidecar(t.file, side);
+        auto metadata = detail::writeSidecar(t.file, detail::recordingInfo(t));
         if (!metadata) {
             warn(metadata.error(), t.file.lexically_relative(mediaDir()), t.track.str());
             it = takes.erase(it);

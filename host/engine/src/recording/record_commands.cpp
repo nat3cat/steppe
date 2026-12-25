@@ -15,6 +15,9 @@ struct RecSegmentArg {
     std::int64_t fileFrame = 0, timeline = 0;
     std::optional<std::int64_t> loopStart, loopEnd;  // absent in older histories
 };
+struct RecAnchorArg {
+    std::int64_t fileFrame = 0, timeline = 0;
+};
 struct RecMidiArg {
     std::int64_t timeline = 0, run = 0;
     std::vector<std::int64_t> bytes;
@@ -26,6 +29,7 @@ struct RecTakeArg {
     std::string hash;
     std::int64_t startSample = 0, frames = 0;
     std::vector<RecSegmentArg> segments;
+    std::optional<std::vector<RecAnchorArg>> anchors;
     std::int64_t loopStart = 0, loopEnd = 0;
     std::int64_t overflowFrames = 0;
     double sampleRate = 0;
@@ -67,6 +71,10 @@ schema::Schema<RecordCommitArgs> recordCommitSchema() {
                               length.doc("The loop whose wrap began the run; 0 to 0 for none"))
                        .field("loop_end", &RecSegmentArg::loopEnd, length)
                        .build();
+    auto anchor = schema::object<RecAnchorArg>("record_commit_anchor")
+                      .field("file_frame", &RecAnchorArg::fileFrame, length)
+                      .field("timeline", &RecAnchorArg::timeline, clock)
+                      .build();
     auto event =
         schema::object<RecMidiArg>("record_commit_event")
             .field("timeline", &RecMidiArg::timeline, clock)
@@ -83,6 +91,9 @@ schema::Schema<RecordCommitArgs> recordCommitSchema() {
                     .field("start_sample", &RecTakeArg::startSample, clock)
                     .field("frames", &RecTakeArg::frames, length)
                     .field("segments", &RecTakeArg::segments, schema::arrayOf(segment))
+                    .field("anchors", &RecTakeArg::anchors,
+                           schema::arrayOf(anchor).doc(
+                               "Where the song was, if it didn't move one frame per frame"))
                     .field("loop_start", &RecTakeArg::loopStart, length)
                     .field("loop_end", &RecTakeArg::loopEnd, length)
                     .field("overflow_frames", &RecTakeArg::overflowFrames, length)
@@ -146,6 +157,15 @@ Result<json::Value> recordCommit(const RecordCommitArgs& a, Context& ctx) {
             }
             r.segments.push_back(run);
         }
+        if (t.anchors)
+            for (std::size_t k = 0; k < t.anchors->size(); ++k) {
+                const RecAnchorArg& g = (*t.anchors)[k];
+                if (k && g.fileFrame <= r.anchors.back().fileFrame)
+                    return Error("record.anchors", "the anchors of a recording don't rise",
+                                 at + "/anchors/" + std::to_string(k) + "/file_frame",
+                                 "list them in file order, each frame once");
+                r.anchors.push_back({g.fileFrame, g.timeline});
+            }
         auto loop = loopOf(t.loopStart, t.loopEnd, at);
         if (!loop) return std::move(loop).error();
         r.loop = *loop;
@@ -290,6 +310,10 @@ json::Value recordCommitArgs(const std::vector<RecordedTake>& takes, const Trans
                 run.loopEnd = g.loop->end;
             }
             t.segments.push_back(run);
+        }
+        if (!r.anchors.empty()) {
+            t.anchors.emplace();
+            for (const auto& g : r.anchors) t.anchors->push_back({g.fileFrame, g.timeline});
         }
         t.loopStart = r.loop.start;
         t.loopEnd = r.loop.end;

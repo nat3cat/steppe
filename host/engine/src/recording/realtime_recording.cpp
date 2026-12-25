@@ -124,7 +124,6 @@ Status Engine::Impl::startRecording(std::vector<RecordTarget> targets, RecordedP
     auto rec = std::make_unique<detail::Recorder>(std::move(targets), start_.config_.sampleRate,
                                                   latency, readLoop(), punch);
     rec->setMainThreadWake(start_.mainWake_);
-    rec->setDriftTolerant(slaved && slaved->syncRate);
     SUPPLE_TRY(rec->open());
     control().recorderOwned_ = std::move(rec);
     shared_.recording.recorder_.store(control().recorderOwned_.get(), std::memory_order_release);

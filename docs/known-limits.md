@@ -5,9 +5,11 @@ delete its line.
 
 ## Recording and playback
 
-- Recording needs the master playrate at 1. Following an external clock turns
-  off rendering ahead and stops on reverse playback, and takes drift by however
-  far the clock is from 1.
+- Recording needs the master playrate at 1.
+- Following an external clock turns off rendering ahead and stops on reverse
+  playback. Takes recorded while following another tempo are stretched to the
+  project's, each file on its own, so microphones recorded together lose their
+  phase.
 - Of all outputs only a master's can be recorded (`record.mode` `output`).
 - A power cut can lose the last 5 s of a take.
 - Plug-ins see stereo at most on their main ports. A wider plug-in, or an effect

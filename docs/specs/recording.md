@@ -10,6 +10,7 @@ after a crash, and how the project keeps its audio files. Why it works this way 
 | what each armed track records, and under which name | `host/engine/src/app/record_targets.cpp` |
 | the rings and the writer thread | `host/engine/src/recording/recorder.cpp` |
 | sidecars, journals, placing a MIDI take | `host/engine/src/recording/recording_files.cpp` |
+| where in the song each frame was heard | `host/engine/src/recording/song_map.cpp` |
 | starting and stopping in the engine | `host/engine/src/recording/realtime_recording.cpp` |
 | takes into items | `host/engine/src/app/take_placement.cpp`, `app_recording.cpp`, `host/engine/src/recording/record_commands.cpp` |
 | hashes, once the takes are in | `host/engine/src/app/recording_hashes.cpp` |
@@ -66,7 +67,9 @@ the journal. Creating the files is the writer's work too, and `open()` waits for
 - **If the ring of runs is full,** recording stops taking input, keeps what it has, and reports
   `recording.loop_runs_full` at once.
 - **While the transport follows another machine** it doesn't move one frame per frame. A position within a block of the
-  expected one continues the run; only a larger jump starts a new one ([sync](sync.md#following)).
+  expected one continues the run; only a larger jump starts a new one ([sync](sync.md#following)). Ten times a second the
+  callback notes an *anchor*, the song's position at a captured frame. Of them the take keeps those without which the
+  lines between the others would miss one by more than 0.25 ms.
 
 A speed other than 1 would put a take in the wrong place, so recording is refused while the playrate, or what still
 sounds of it, isn't 1 (`record.playrate`).
@@ -76,7 +79,7 @@ sounds of it, isn't 1 (`record.playrate`).
 | file | holds | schema |
 | --- | --- | --- |
 | `<name>.wav` | float samples; header rewritten every 5 s | WAV, or RF64 above 4 GiB |
-| `<name>.rec.json` | track, start, rate, runs, loop, punch, trusted frames, hash | `supple.recording/1.3` |
+| `<name>.rec.json` | track, start, rate, runs, loop, anchors, punch, trusted frames, hash | `supple.recording/1.3` |
 | `<name>.audio.jsonl` | the audio take's journal | `supple.audio-recording/1.2` |
 | `<name>.midi.jsonl` | the MIDI take's journal, and all of it there is until the project is saved | `supple.midi-recording/1.2` |
 
@@ -87,11 +90,11 @@ that begins where the header's loop does is a pass of it, and any other is a run
 limit of a RIFF header the file becomes RF64 in place, with the sizes written before the marker. A crash between the two
 leaves a form that `repairWavStream` recognizes. Repair sets both sizes to the whole frames that are there.
 
-**A journal is JSON Lines:** a header with everything known at the start, then one line per event, run or progress
-(`captured`, and for audio `frames`), and per change of the punch. Clocks count captured frames, not song positions, so
-nothing has to be corrected later. Readers stop at the first line that is torn or that the writer can't have written: a
-message that isn't a channel message, or a clock beyond 2^48 frames. That bound keeps the sums of placement inside 64
-bits.
+**A journal is JSON Lines:** a header with everything known at the start, then one line per event, run, anchor or
+progress (`captured`, and for audio `frames`), and per change of the punch. Clocks count captured frames, not song
+positions, so nothing has to be corrected later. Readers stop at the first line that is torn or that the writer can't
+have written: a message that isn't a channel message, or a clock beyond 2^48 frames. That bound keeps the sums of
+placement inside 64 bits.
 
 ## Placing a take
 
@@ -105,6 +108,10 @@ starts). A take starts that much before the position its first frame came in at,
 - **Of two loops that overlap the later one has the common part.** Two items over one another would both sound.
 - A `record.commit` whose runs don't name their loops is placed as takes of the first loop alone, as when it was made.
   Later steps count on the ids it gave.
+- **A take recorded while following** goes through its anchors, so that it lies on the project's tempo where it lay on
+  the master's. MIDI events move there. Audio stays as it is if that puts all of a run within 1 ms, else it gets one
+  speed if that is within 2 ms, else that speed and stretch markers. It keeps its pitch, as what was heard did
+  ([stretch](playrate.md#stretch)).
 - **Punch** cuts the items, never the file. The range at the *stop* counts. The writer notes each change in the journal,
   so that recovery uses it too, and not whatever the transport says later.
 - **MIDI** notes are paired from their ons and offs. A note held at the end of a run ends there. Notes sent from other

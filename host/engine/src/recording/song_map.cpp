@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include "recording/song_map.h"
+
+#include <algorithm>
+#include <cmath>
+#include <iterator>
+#include <limits>
+
+namespace supple::engine::detail {
+
+namespace {
+// How far the kept anchors may lead from the dropped ones, in seconds.
+constexpr double kAnchorTolerance = 0.00025;
+// The positions are whole frames, so a speed shows only over some distance.
+constexpr double kSpeedSeconds = 0.02;
+// No transport moves faster or slower than this, but a damaged file may say so.
+constexpr double kMostSpeed = 16;
+
+double speedBetween(const RecordedAnchor& a, const RecordedAnchor& b) {
+    return static_cast<double>(b.timeline - a.timeline) /
+           static_cast<double>(b.fileFrame - a.fileFrame);
+}
+
+// The anchors [first, last) that belong to run `k`: from its first frame to the next run's.
+std::span<const RecordedAnchor> anchorsOf(std::span<const RecordedSegment> segments,
+                                          std::span<const RecordedAnchor> anchors, std::size_t k) {
+    const auto from = [&](std::int64_t frame) {
+        return std::lower_bound(
+            anchors.begin(), anchors.end(), frame,
+            [](const RecordedAnchor& a, std::int64_t f) { return a.fileFrame < f; });
+    };
+    const auto first = k ? from(segments[k].fileFrame) : anchors.begin();
+    const auto last = k + 1 < segments.size() ? from(segments[k + 1].fileFrame) : anchors.end();
+    return {first, std::max(first, last)};
+}
+}  // namespace
+
+std::vector<RecordedAnchor> thinned(std::span<const RecordedAnchor> points, double tolerance) {
+    if (points.size() < 3) return {points.begin(), points.end()};
+    std::vector<RecordedAnchor> kept{points.front()};
+    // The speeds at which a line from the last kept point passes close enough
+    // to every point since.
+    constexpr double kAny = std::numeric_limits<double>::infinity();
+    double slowest = -kAny, fastest = kAny;
+    for (std::size_t i = 1; i < points.size(); ++i) {
+        const double speed = speedBetween(kept.back(), points[i]);
+        if (speed < slowest || speed > fastest) {
+            kept.push_back(points[i - 1]);
+            slowest = -kAny;
+            fastest = kAny;
+        }
+        const RecordedAnchor& from = kept.back();
+        const double around = tolerance / static_cast<double>(points[i].fileFrame - from.fileFrame);
+        slowest = std::max(slowest, speedBetween(from, points[i]) - around);
+        fastest = std::min(fastest, speedBetween(from, points[i]) + around);
+    }
+    kept.push_back(points.back());
+    return kept;
+}
+
+FileRuns fileRuns(std::int64_t start, std::int64_t shift, std::int64_t frames, double rate,
+                  std::span<const RecordedSegment> runs, std::span<const RecordedAnchor> anchors) {
+    FileRuns out;
+    if (frames <= 0) return out;
+    out.segments.reserve(runs.size() + 1);
+    out.segments.push_back({0, start, RecordedLoop{}});
+    for (const RecordedSegment& run : runs)
+        if (run.fileFrame + shift < frames)
+            out.segments.push_back({run.fileFrame + shift, run.timeline, run.loop});
+    if (anchors.empty()) return out;
+    std::vector<RecordedAnchor> all;
+    all.reserve(anchors.size() + 1);
+    const auto add = [&](std::int64_t captured, std::int64_t timeline) {
+        const std::int64_t frame = captured + shift;
+        if (frame >= 0 && frame < frames && (all.empty() || frame > all.back().fileFrame))
+            all.push_back({frame, timeline});
+    };
+    add(0, start + shift);  // capture began a round trip into the file
+    for (const RecordedAnchor& a : anchors) add(a.fileFrame, a.timeline);
+    for (std::size_t k = 0; k < out.segments.size() && !all.empty(); ++k) {
+        const auto own = anchorsOf(out.segments, all, k);
+        const RecordedSegment& run = out.segments[k];
+        // A later run's start is a point of its own line.
+        std::vector<RecordedAnchor> line;
+        if (k) line.push_back({run.fileFrame, run.timeline});
+        for (const RecordedAnchor& a : own)
+            if (line.empty() || a.fileFrame > line.back().fileFrame) line.push_back(a);
+        const auto kept = thinned(line, rate * kAnchorTolerance);
+        out.anchors.insert(out.anchors.end(), kept.begin() + (k ? 1 : 0), kept.end());
+    }
+    return out;
+}
+
+SongMap::SongMap(std::span<const RecordedAnchor> points, double rate) {
+    for (const RecordedAnchor& p : points) {
+        if (!points_.empty()) {
+            const RecordedAnchor& last = points_.back();
+            if (p.fileFrame <= last.fileFrame || p.timeline <= last.timeline) continue;
+            const double speed = speedBetween(last, p);
+            if (speed > kMostSpeed || speed < 1 / kMostSpeed) continue;
+        }
+        points_.push_back(p);
+    }
+    if (points_.empty()) points_.emplace_back();
+    const auto enough = static_cast<std::int64_t>(rate * kSpeedSeconds);
+    for (const RecordedAnchor& p : points_)
+        if (p.fileFrame - points_.front().fileFrame > enough) {
+            before_ = speedBetween(points_.front(), p);
+            break;
+        }
+    for (auto p = points_.rbegin(); p != points_.rend(); ++p)
+        if (points_.back().fileFrame - p->fileFrame > enough) {
+            after_ = speedBetween(*p, points_.back());
+            break;
+        }
+}
+
+double SongMap::songAt(double fileFrame) const {
+    const auto next = std::upper_bound(
+        points_.begin(), points_.end(), fileFrame,
+        [](double f, const RecordedAnchor& p) { return f < static_cast<double>(p.fileFrame); });
+    const RecordedAnchor& from = next == points_.begin() ? *next : *std::prev(next);
+    const double speed = next == points_.begin() ? before_
+                         : next == points_.end() ? after_
+                                                 : speedBetween(from, *next);
+    return static_cast<double>(from.timeline) +
+           (fileFrame - static_cast<double>(from.fileFrame)) * speed;
+}
+
+SongMap songMap(std::span<const RecordedSegment> segments, std::span<const RecordedAnchor> anchors,
+                std::size_t k, double rate) {
+    const RecordedAnchor start = segments.empty()
+                                     ? RecordedAnchor{}
+                                     : RecordedAnchor{segments[k].fileFrame, segments[k].timeline};
+    if (anchors.empty()) return SongMap(start);
+    const auto own = anchorsOf(segments, anchors, k);
+    std::vector<RecordedAnchor> points;
+    points.reserve(own.size() + 2);
+    // The first run's start is only assumed: what comes in then was heard a round trip earlier,
+    // and how far the song got since depends on its speed.
+    if (k || own.empty()) points.push_back(start);
+    points.insert(points.end(), own.begin(), own.end());
+    if (k + 1 < segments.size())
+        // Up to a wrap it went to the loop's end, and as far beyond it as the next run starts late.
+        if (const auto& next = segments[k + 1]; next.loop && next.loop->active())
+            points.push_back({next.fileFrame, next.loop->end + (next.timeline - next.loop->start)});
+    return {points, rate};
+}
+
+}  // namespace supple::engine::detail

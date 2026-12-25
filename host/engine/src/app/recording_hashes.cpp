@@ -101,11 +101,8 @@ void RecordingHashes::finish(Job job) {
     app_.startJob([this, job = std::move(job), file](StopToken stop) mutable {
         if (stop.stop_requested()) return;
         const RecordedTake& take = job.take;
-        detail::RecordingInfo side{take.track,    take.startSample, take.sampleRate,
-                                   take.segments, take.loop.start,  take.loop.end,
-                                   job.hash};
-        side.frames = take.frames;
-        side.punch = take.punch;
+        auto side = detail::recordingInfo(take);
+        side.hash = job.hash;
         Status written;
         {
             std::lock_guard lock(sidecars_);

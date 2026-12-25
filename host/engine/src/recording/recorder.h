@@ -78,11 +78,6 @@ class Recorder {
              LoopRange loop = {}, RecordedPunch punch = {});
     Status setPunch(RecordedPunch punch);  // model thread; writer snapshots off RT
     ~Recorder();
-    // While slaved the timeline moves at the chase rate, not one frame per
-    // frame: a position within a block of the expected one is the same run
-    // (the take drifts by the chase rate's distance from 1); only a larger
-    // jump (a locate, a loop wrap) starts a new one. Before capture.
-    void setDriftTolerant(bool on) { driftTolerant_ = on; }
     // Creates the files (WAVs, and the MIDI targets' journals at their
     // `file`) and starts the writer thread.
     Status open();
@@ -91,6 +86,12 @@ class Recorder {
     // Audio thread, before capture(): the loop it plays from here on. A run
     // that begins at a wrap says which loop's.
     void setLoop(LoopRange loop) SUPPLE_RT { playing_ = loop; }
+    // Audio thread, before capture(): whether the transport follows another
+    // machine. The timeline then moves at the chase rate, not one frame per
+    // frame: a position within a block of the expected one is the same run,
+    // and anchors say where it is; only a larger jump (a locate, a loop wrap)
+    // starts a new one.
+    void setFollowing(bool on) SUPPLE_RT { following_ = on; }
     // Audio thread: `pos` is the timeline sample of this callback's output.
     // A track listed in `processed` records that signal, its first `latency`
     // frames dropped so the file lines up with what was played.
@@ -149,7 +150,7 @@ class Recorder {
     // What was captured since the last call into the journals; `sync`: to the
     // disk too.
     void writeJournals(bool sync);
-    void drainSegments();
+    void drainRuns();
     void drain(Track& t, std::vector<float>& scratch);
     void padTo(Track& t, std::int64_t frame);
     void writeSidecars();
@@ -176,11 +177,16 @@ class Recorder {
     // Audio thread: the loop from here on, and the one the latest capture() played in, whose end
     // the next may find itself behind.
     LoopRange playing_, played_;
-    bool driftTolerant_ = false;
     // Timeline segment transitions, drained into `segments_` on the writer
     // thread (then read by finish() after joining it).
     SpscRing<RecordedSegment, 4096> segmentRing_;
     std::vector<RecordedSegment> segments_;  // after the first run
+    // Where the timeline is at a captured frame, ten times a second from when
+    // it first follows. A full ring leaves some out.
+    SpscRing<RecordedAnchor, 4096> anchorRing_;
+    std::vector<RecordedAnchor> anchors_;        // as segments_
+    bool following_ = false, followed_ = false;  // audio thread, as nextAnchor_
+    std::int64_t nextAnchor_ = 0;
     std::atomic<bool> runsFull_{false};
     std::atomic<bool> segmentOverflowPending_{false};
     std::atomic<bool> stop_{false};
