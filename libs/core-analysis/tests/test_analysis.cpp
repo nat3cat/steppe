@@ -638,7 +638,8 @@ TEST_CASE("loudness heard as sound is written, however long it turns out to be")
     const std::vector<const float*> channel{samples.data()};
     Options options;
     options.spectral = options.harmonic = options.envelope = options.stereo = false;
-    const auto held = *requireValue(analyze({channel, 5600000, 8000, Layout::Mono}, options)).loudness;
+    const auto held =
+        *requireValue(analyze({channel, 5600000, 8000, Layout::Mono}, options)).loudness;
     LoudnessSink sink;
     REQUIRE(sink.begin(8000, 1, 0));
     for (std::size_t at = 0, run = 1; at < samples.size(); at += run, run = run * 7 % 30011) {
@@ -666,12 +667,12 @@ TEST_CASE("every rate a project can have is analysed") {
         INFO(rate);
         std::vector<float> samples(static_cast<std::size_t>(2 * rate));
         for (std::size_t i = 0; i < samples.size(); ++i)
-            samples[i] = static_cast<float>(
-                0.25 * std::sin(2 * kPi * 440 * static_cast<double>(i) / rate) +
-                0.125 * std::sin(2 * kPi * 880 * static_cast<double>(i) / rate));
+            samples[i] =
+                static_cast<float>(0.25 * std::sin(2 * kPi * 440 * static_cast<double>(i) / rate) +
+                                   0.125 * std::sin(2 * kPi * 880 * static_cast<double>(i) / rate));
         const std::vector<const float*> both{samples.data(), samples.data()};
-        const auto report = requireValue(analyze(
-            {both, static_cast<std::int64_t>(samples.size()), rate, Layout::Stereo}));
+        const auto report = requireValue(
+            analyze({both, static_cast<std::int64_t>(samples.size()), rate, Layout::Stereo}));
         // The K-weighting curve bends a little where the rate is low.
         CHECK(std::abs(report.loudness->integrated + 11.66) < 0.25);
         CHECK(report.harmonic->pitched);

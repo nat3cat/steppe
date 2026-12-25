@@ -24,8 +24,8 @@ Result<MaskingReport> masking(const SourceSignal& masker, const SourceSignal& ma
         return Error("analysis.sample_rate", "masker and maskee must share a sample rate", {},
                      "resample one of them");
     FiniteSource maskerSource(masker.source), maskeeSource(maskee.source);
-    Samples maskerMono(maskerSource, downmix(masker.layout)),
-        maskeeMono(maskeeSource, downmix(maskee.layout));
+    Samples maskerMono(maskerSource, downmix(*masker.layout)),
+        maskeeMono(maskeeSource, downmix(*maskee.layout));
     Stft st(masker.source.sampleRate());
     // Zwicker critical-band edges (Hz): 24 Bark bands.
     constexpr double kBark[25] = {20,   100,  200,  300,  400,  510,   630,  770,  920,

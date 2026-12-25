@@ -31,7 +31,7 @@ inline constexpr std::array<double, kBandCount + 1> kBandEdges = {20,   60,   25
 std::size_t channelsOf(Layout layout);
 // The channels match the layout, and the rate is one we measure at.
 Status validate(double sampleRate, std::size_t channels, std::optional<Layout> layout);
-Status validate(const FrameSource& s, Layout layout);
+Status validate(const FrameSource& s, std::optional<Layout> layout);
 Status validate(const Signal& s);
 
 Status finite(const float* const* in, std::size_t channels, std::size_t count);

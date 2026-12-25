@@ -140,8 +140,10 @@ class LoudnessSink final : public FrameSink {
 
 Result<Report> analyze(const Signal& signal, const Options& options = {});
 // The same of sound of any length, read as often as the measurements need and
-// never held. An error of the source's ends it and is returned.
-Result<Report> analyze(FrameSource& source, Layout layout, const Options& options = {});
+// never held. An error of the source's ends it and is returned. Without a
+// layout: layoutOf its channels.
+Result<Report> analyze(FrameSource& source, std::optional<Layout> layout = {},
+                       const Options& options = {});
 // "schema": "supple.analysis-report/1.0"; values rounded.
 json::Value toJson(const Report& report, Detail detail = Detail::Summary);
 std::string summarize(const Report& report);  // one paragraph, ≤ 80 words
@@ -196,7 +198,7 @@ struct MaskingReport {
 Result<MaskingReport> masking(const Signal& masker, const Signal& maskee);
 struct SourceSignal {
     FrameSource& source;
-    Layout layout = Layout::Stereo;
+    std::optional<Layout> layout = layoutOf(source.channels());
 };
 Result<MaskingReport> masking(const SourceSignal& masker, const SourceSignal& maskee);
 json::Value toJson(const MaskingReport& m);

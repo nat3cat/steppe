@@ -36,29 +36,15 @@ inline Result<analysis::Signal> signalOf(const audio::AudioData& data,
                                          std::vector<const float*>& ptr) {
     ptr.clear();
     for (const auto& c : data.channels) ptr.push_back(c.data());
-    analysis::Layout layout = analysis::Layout::Stereo;
-    switch (ptr.size()) {
-        case 1:
-            layout = analysis::Layout::Mono;
-            break;
-        case 2:
-            layout = analysis::Layout::Stereo;
-            break;
-        case 5:
-            layout = analysis::Layout::Surround50;
-            break;
-        case 6:
-            layout = analysis::Layout::Surround51;
-            break;
-        default:
-            return Error("analysis.layout",
-                         std::to_string(ptr.size()) + "-channel audio has no analysis layout", {},
-                         "analyze mono, stereo, 5.0 or 5.1 audio (or render a stereo mix)");
-    }
+    const auto layout = analysis::layoutOf(ptr.size());
+    if (!layout)
+        return Error("analysis.layout",
+                     std::to_string(ptr.size()) + "-channel audio has no analysis layout", {},
+                     "analyze mono, stereo, 5.0 or 5.1 audio (or render a stereo mix)");
     return analysis::Signal{
         std::span<const float* const>(ptr.data(), ptr.size()),
         data.channels.empty() ? 0 : static_cast<std::int64_t>(data.channels[0].size()),
-        data.sampleRate, layout};
+        data.sampleRate, *layout};
 }
 
 struct Loaded {
@@ -67,14 +53,6 @@ struct Loaded {
     std::optional<double> noteOff;
     Result<analysis::Signal> signal() { return signalOf(data, ptr); }
 };
-
-inline Result<analysis::Report> analyze(Loaded& l) {
-    analysis::Options options;
-    options.noteOffSeconds = l.noteOff;
-    auto signal = l.signal();
-    if (!signal) return std::move(signal).error();
-    return analysis::analyze(*signal, options);
-}
 
 inline json::Value reportJson(const analysis::Report& report, analysis::Detail detail) {
     json::Value value = analysis::toJson(report, detail);

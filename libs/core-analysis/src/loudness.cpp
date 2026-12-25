@@ -53,7 +53,8 @@ void LoudnessMeter::prepare(double sampleRate, Layout layout, Mode mode, double 
     window3_ = hop_ * 30;
     factor_ = sampleRate <= 48000 ? 4 : (sampleRate <= 96000 ? 2 : 1);
     ring_.resize(static_cast<std::size_t>(window3_));
-    const auto capacity = mode == Mode::Histogram ? kBins : windows(maxSeconds > 0 ? maxSeconds : 600);
+    const auto capacity =
+        mode == Mode::Histogram ? kBins : windows(maxSeconds > 0 ? maxSeconds : 600);
     for (Series* series : {&blocks_, &shortTerms_}) {
         if (mode != mode_) *series = Series{};
         series->energies.resize(capacity);

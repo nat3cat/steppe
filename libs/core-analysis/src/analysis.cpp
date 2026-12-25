@@ -22,8 +22,10 @@ Status validate(const Options& o, double rate) {
 }
 }  // namespace
 
-Result<Report> analyze(FrameSource& given, Layout layout, const Options& o) {
-    if (auto shape = validate(given, layout); !shape) return std::move(shape).error();
+Result<Report> analyze(FrameSource& given, std::optional<Layout> givenLayout, const Options& o) {
+    if (!givenLayout) givenLayout = layoutOf(given.channels());
+    if (auto shape = validate(given, givenLayout); !shape) return std::move(shape).error();
+    const Layout layout = *givenLayout;
     const double rate = given.sampleRate();
     if (auto options = validate(o, rate); !options) return std::move(options).error();
     FiniteSource source(given);

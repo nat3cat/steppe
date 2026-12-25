@@ -41,7 +41,7 @@ Status validate(double sampleRate, std::size_t channels, std::optional<Layout> l
     return {};
 }
 
-Status validate(const FrameSource& s, Layout layout) {
+Status validate(const FrameSource& s, std::optional<Layout> layout) {
     if (s.channels() == 0 || s.frames() <= 0)
         return Error("analysis.empty", "the signal has no audio", {},
                      "render at least a few milliseconds");
