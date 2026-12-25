@@ -350,7 +350,7 @@ Result<ItemPasteResult> paste(const ItemPasteArgs& a, Context& ctx, bool receipt
         auto recorded = a;
         for (const auto& [id, use] : clipboard->bindings)
             recorded.bindings.push_back({id.str(), use});
-        app.history().record("item.paste.commit", pasteSchema(true).encode(recorded));
+        app.history().record(std::string(model::kPasteStep), pasteSchema(true).encode(recorded));
     }
     return out;
 }
@@ -378,7 +378,7 @@ void registerItemPaste(cmd::Registry& registry) {
     c.run = [](const ItemPasteArgs& a, Context& ctx) { return paste(a, ctx, false); };
     addChecked(registry, std::move(c), {.copies = "items"});
 
-    Command<ItemPasteArgs, ItemPasteResult> logged("item.paste.commit", Kind::Edit,
+    Command<ItemPasteArgs, ItemPasteResult> logged(std::string(model::kPasteStep), Kind::Edit,
                                                    cmd::Exposure::Internal);
     logged.summary = "Replay a paste from the original clipboard version.";
     logged.args = pasteSchema(true);

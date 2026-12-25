@@ -42,7 +42,25 @@ SavedHistory VersionStore::saved(bool fullHistory) const {
     for (const auto id : reached(versions_)) out.versions.emplace(id, versions_.at(id));
     for (auto& [id, v] : out.versions)
         v.txn.coalesceKey.clear();  // nothing folds into a saved step
-    if (fullHistory) return out;
+    // What a merge will read is saved even if no branch leads there (an undone step that was
+    // copied from): then by itself, as a state without a past.
+    const auto read = stillRead(fullHistory);
+    const auto addRead = [&] {
+        for (const std::uint64_t id : read) {
+            const auto [at, alone] = out.versions.try_emplace(id);
+            if (!alone) continue;
+            const Version& v = versions_.at(id);
+            at->second.id = id;
+            at->second.session = v.session;
+            at->second.txn.label = v.txn.label;
+            at->second.txn.origin = v.txn.origin;
+            at->second.timeMs = v.timeMs;
+        }
+    };
+    if (fullHistory) {
+        addRead();
+        return out;
+    }
 
     // Each branch's steps since it left main stay exact and undoable: they
     // are its proposal. Its base moves up to that fork when it was below it
@@ -80,6 +98,8 @@ SavedHistory VersionStore::saved(bool fullHistory) const {
     }
     const auto reachable = reached(out.versions);
     std::erase_if(out.versions, [&](const auto& e) { return !reachable.contains(e.first); });
+    addRead();
+    keep.insert(read.begin(), read.end());
 
     std::set<std::uint64_t> protectedIds = keep;
     for (const auto& sb : out.branches) protectedIds.insert(sb.base);

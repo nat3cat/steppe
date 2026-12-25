@@ -301,6 +301,30 @@ std::set<std::uint64_t> VersionStore::ancestors(std::uint64_t start) const {
     return reachableFrom(versions_, {start});
 }
 
+std::set<std::uint64_t> VersionStore::stillRead(bool undo) const {
+    std::set<std::uint64_t> read;
+    const auto addThose = [&](const Version& step) {
+        for (const Invocation& call : step.txn.invocations) {
+            if (call.command != kPasteStep) continue;
+            const json::Value* named = call.args.find("version");
+            if (!named || !named->isInt()) continue;
+            const auto id = static_cast<std::uint64_t>(named->asInt());
+            if (versions_.contains(id)) read.insert(id);
+        }
+    };
+    const std::uint64_t main = branches_.at("main").head;
+    for (const auto& [name, b] : branches_) {
+        if (name == "main") continue;
+        // A branch of a branch may have unmerged steps from before its own base.
+        const std::uint64_t fork = forkPoint(b.head, main);
+        const std::uint64_t last = undo ? std::min(fork, b.base) : fork;
+        for (const Version* v = version(b.head); v && v->id > last; v = previous(*v)) addThose(*v);
+        if (undo)
+            for (const std::uint64_t id : b.redo) addThose(versions_.at(id));
+    }
+    return read;
+}
+
 bool VersionStore::descends(std::uint64_t from, std::uint64_t ancestor) const {
     // First parents only: along them a lineage keeps its IDs, while a merge's
     // source parent has IDs of its own (parents are older, smaller IDs).

@@ -18,8 +18,9 @@
 - **Replaying a file's steps cannot do more than edit.** A saved step must be a known edit with valid
   arguments; it writes only inside the project's folder, records nothing live, and installs nothing in
   the user's libraries. Someone else may have made the file.
-- **A paste that names a branch's clipboard keeps its own ids**, and is refused in a replay when the
-  version it copied from is gone.
+- **A paste that names a branch's clipboard keeps its own ids.** The version it copied from is kept, in
+  the project file too, as long as an unmerged branch has that step. A replay without that version is
+  refused.
 
 ## Why
 

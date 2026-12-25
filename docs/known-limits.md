@@ -41,8 +41,9 @@ delete its line.
 - Pan automation does nothing in dual pan mode.
 - A take's `pitch` envelope, which only a file can bring, is not played.
 - Projects saved before pan laws could be chosen play louder. Nothing corrects it.
-- Merging a branch that pasted items needs the clipboard it pasted from. If
-  Steppe says it is gone, undo the paste on the branch and copy again.
+- Merging `main` into a branch is refused if items were pasted on `main` since
+  the branch left it and the project was opened again since then. Merge the
+  branch into `main` instead.
 - The undo history of the main branch is saved only when a save asks for it.
 - `project.media.collect` without `job` holds up everything else until the files
   are copied. The interface collects instruments, not recordings.

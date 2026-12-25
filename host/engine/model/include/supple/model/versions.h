@@ -20,6 +20,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "supple/json/json.h"
@@ -31,6 +32,10 @@ struct Invocation {
     std::string command;
     json::Value args;
 };
+
+// A step that pastes items as they were in the version its `version` argument names. A merge that
+// replays the step reads them there again.
+inline constexpr std::string_view kPasteStep = "item.paste.commit";
 
 struct TxnRecord {
     std::string label;
@@ -123,7 +128,7 @@ class VersionStore {
     // The store as a project file keeps it. `fullHistory` keeps every version
     // still retained, the bases and the redo steps; otherwise undo stops at
     // each head, but every branch's steps since it left main stay exact and
-    // undoable. Leases are not saved.
+    // undoable, and so does what they copied from. Leases are not saved.
     SavedHistory saved(bool fullHistory) const;
     // All that saved(fullHistory) reads, for another thread to write. Its sessions are copies: one
     // shared with this store would count as leased here, and change what enforceBudget() joins.
@@ -222,6 +227,11 @@ class VersionStore {
     const Branch* lookup(std::string_view name) const;
     // The version before `v` on its own line (its first parent), or null.
     const Version* previous(const Version& v) const;
+    // What the pastes on the branches copied from, for a merge into main to read there again; often
+    // nothing else leads to such a version. It is that of every step main does not have. With
+    // `undo` it is also that of the steps in redo and of merged ones, for a merge undone and made
+    // again.
+    std::set<std::uint64_t> stillRead(bool undo) const;
     bool descends(std::uint64_t from, std::uint64_t ancestor) const;  // by first parents
     std::uint64_t forkPoint(std::uint64_t a, std::uint64_t b) const;
 

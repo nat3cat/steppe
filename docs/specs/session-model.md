@@ -306,8 +306,8 @@ who made it.
 - A finished hash of a media file is written into the versions that name it. That is not an edit.
 
 **History has a budget** (`history_budget_bytes`). Beyond it the oldest steps are joined into "earlier history".
-Heads, points where branches part, redo steps, and versions that a render or a clipboard holds stay exact, even if the
-budget is passed. Shared data is counted once.
+Heads, points where branches part, redo steps, versions that a render or a clipboard holds, and those that a branch
+pasted from stay exact, even if the budget is passed. Shared data is counted once.
 
 ## Branches
 
@@ -363,8 +363,9 @@ cannot lose it by saving.
 
 **What a file keeps of the history:**
 
-- By default it keeps every branch's head and its steps since it left `main`, so that it can still be merged and
-  undone. `main`'s own history is dropped, unless the save asks for it (`history: true`).
+- By default it keeps every branch's head and its steps since it left `main`, with the versions they pasted from, so
+  that it can still be merged and undone. `main`'s own history is dropped, unless the save asks for it
+  (`history: true`).
 - If the section is damaged, or `main` was changed by another program (its hash is stored), `main` opens alone with a
   `project.history` warning. The first save over that file keeps a copy of it (`<file>.pre-branches.bak`).
 - Every saved step is checked before anything opens, as above.

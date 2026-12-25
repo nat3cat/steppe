@@ -1014,6 +1014,137 @@ TEST_CASE("a snapshot writes the same file, and what it holds is not leased") {
     CHECK(edited(true) == edited(false));
 }
 
+namespace {
+
+// The toy commands, with a paste: a track of the name that tr_1 had in the version it copied from.
+Replayer pasting(const VersionStore& vs) {
+    return [&vs](const Session& base, const std::vector<Invocation>& invocations,
+                 std::uint64_t version) -> Result<Replayed> {
+        std::vector<Invocation> plain;
+        for (const Invocation& i : invocations) {
+            if (i.command != kPasteStep) {
+                plain.push_back(i);
+                continue;
+            }
+            const Version* from =
+                vs.version(static_cast<std::uint64_t>(i.args.find("version")->asInt()));
+            if (!from) return Error("history.version", "the version is gone");
+            const Track* copied = from->session->tracks.find(*Id::parse("tr_1"));
+            plain.push_back({"track.add", json::Value::object({{"name", copied->name}})});
+        }
+        return apply(base, plain, version);
+    };
+}
+
+std::uint64_t paste(VersionStore& vs, std::uint64_t from) {
+    const std::vector<Invocation> step{
+        {std::string(kPasteStep),
+         json::Value::object({{"version", static_cast<std::int64_t>(from)}})}};
+    auto made = requireValue(pasting(vs)(*vs.head(), step, vs.nextVersion()));
+    return requireValue(vs.commit(std::move(made.session), {"paste", "test", step, {}},
+                                  std::move(made.changes), std::move(made.created)));
+}
+
+bool pasted(const VersionStore& vs) {
+    const auto& tracks = vs.head("main")->tracks;
+    return std::any_of(tracks.begin(), tracks.end(),
+                       [](const auto& e) { return e.value->name == "Copied"; });
+}
+
+// Merges "idea" into main, which has moved on: the branch's steps run again.
+void replay(VersionStore& vs) {
+    const auto merged = vs.merge("idea", "main", pasting(vs), schemas);
+    REQUIRE_MESSAGE(merged.conflicts.empty(), merged.conflicts.front().message);
+    CHECK_FALSE(merged.fastForward);
+    CHECK(pasted(vs));
+}
+
+}  // namespace
+
+TEST_CASE("a file keeps the version a branch pasted from until the paste is merged") {
+    VersionStore vs(Session::create());
+    run(vs, {inv("track.add", R"({"name": "Copied"})")});
+    std::uint64_t copied = 0;
+    SUBCASE("it is behind main's head") {
+        copied = vs.headVersion("main");
+        run(vs, {inv("track.set", R"({"track": "tr_1", "name": "Changed"})")});
+        REQUIRE(vs.createBranch("idea", "main"));
+    }
+    SUBCASE("main reached it after the branch left") {
+        REQUIRE(vs.createBranch("idea", "main"));
+        copied = run(vs, {inv("track.set", R"({"track": "tr_1", "mute": true})")});
+        run(vs, {inv("track.set", R"({"track": "tr_1", "name": "Changed"})")});
+    }
+    SUBCASE("main undid it and went another way") {
+        REQUIRE(vs.createBranch("idea", "main"));
+        copied = run(vs, {inv("track.set", R"({"track": "tr_1", "mute": true})")});
+        const auto clipboard = vs.pin(copied);
+        REQUIRE(vs.undo());
+        run(vs, {inv("track.set", R"({"track": "tr_1", "name": "Changed"})")});
+    }
+    REQUIRE(vs.switchBranch("idea"));
+    paste(vs, copied);
+    REQUIRE(vs.switchBranch("main"));
+    run(vs, {inv("track.add", R"({"name": "Later"})")});
+    REQUIRE_FALSE(pasted(vs));
+
+    for (const bool history : {false, true}) {
+        CAPTURE(history);
+        VersionStore back = reopen(vs, history);
+        REQUIRE(back.version(copied));
+        CHECK(back.version(copied)->session->tracks.find(*Id::parse("tr_1"))->name == "Copied");
+        CHECK(back.canUndo() == history);  // it brings no undo on main back
+        CHECK(serializeProjectFile(back, history) == serializeProjectFile(vs, history));
+        // It is there however often the project is saved before the merge, and not after it.
+        VersionStore again = reopen(back);
+        replay(again);
+        CHECK_FALSE(reopen(again).version(copied));
+    }
+    replay(vs);
+    REQUIRE(vs.undo());
+    replay(vs);
+    CHECK_FALSE(reopen(vs).version(copied));
+}
+
+TEST_CASE("what a branch pasted from outlives its clipboard, and no more than that") {
+    Project project;
+    project.historyBudgetBytes = 1;
+    VersionStore vs(Session::create(project));
+    run(vs, {inv("track.add", R"({"name": "Copied"})")});
+    REQUIRE(vs.createBranch("idea", "main"));
+    const auto rename = [&](const char* name) {
+        return run(vs, {{"track.set", json::Value::object({{"track", "tr_1"}, {"name", name}})}});
+    };
+    run(vs, {inv("track.set", R"({"track": "tr_1", "mute": true})")});
+    const auto copied = vs.headVersion("main");
+    auto clipboard = vs.pin(copied);
+    rename("Changed");
+    REQUIRE(vs.switchBranch("idea"));
+    paste(vs, copied);
+    clipboard.reset();
+    REQUIRE(vs.switchBranch("main"));
+    const auto other = rename("Again");
+    rename("And again");
+    CHECK_FALSE(vs.version(other));  // the budget joins what nothing needs
+    REQUIRE(vs.version(copied));
+    SUBCASE("the branch is deleted") { REQUIRE(vs.deleteBranch("idea")); }
+    SUBCASE("the branch is merged, which can be undone, and then deleted") {
+        replay(vs);
+        REQUIRE(vs.version(copied));
+        REQUIRE(vs.deleteBranch("idea"));
+    }
+    SUBCASE("the paste is undone, and something else done instead") {
+        REQUIRE(vs.switchBranch("idea"));
+        REQUIRE(vs.undo());
+        vs.enforceBudget();
+        REQUIRE(vs.version(copied));              // it can be redone
+        CHECK_FALSE(reopen(vs).version(copied));  // not from a file, which has no redo
+        rename("Instead");
+    }
+    rename("At last");
+    CHECK_FALSE(vs.version(copied));
+}
+
 TEST_CASE("history: true keeps undo and redo; the default keeps neither on main") {
     VersionStore vs(Session::create());
     run(vs, {inv("track.add", R"({"name": "One"})")});

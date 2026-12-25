@@ -14,7 +14,8 @@
 namespace supple::model {
 
 void VersionStore::collectUnused() {
-    std::vector<std::uint64_t> pending;
+    const auto read = stillRead(true);
+    std::vector<std::uint64_t> pending(read.begin(), read.end());
     for (const auto& [name, branch] : branches_) {
         pending.push_back(branch.head);
         pending.push_back(branch.base);
@@ -36,7 +37,7 @@ void VersionStore::collectUnused() {
     });
     // Only a leased unreachable tail can become garbage without a graph edit.
     // Reachability from branch refs ignores leases for this check.
-    pending.clear();
+    pending.assign(read.begin(), read.end());
     for (const auto& [name, branch] : branches_) {
         pending.push_back(branch.head);
         pending.push_back(branch.base);
@@ -275,7 +276,7 @@ void VersionStore::enforceBudget() {
     for (auto& [id, leases] : metadataLeases_)
         std::erase_if(leases, [](const auto& lease) { return lease.expired(); });
     std::erase_if(metadataLeases_, [](const auto& entry) { return entry.second.empty(); });
-    std::set<std::uint64_t> protectedIds;
+    std::set<std::uint64_t> protectedIds = stillRead(true);
     for (const auto& [name, b] : branches_) {
         protectedIds.insert(b.head);
         protectedIds.insert(b.base);
@@ -287,7 +288,7 @@ void VersionStore::enforceBudget() {
     for (const auto& [id, v] : versions_)
         if (leased(v)) protectedIds.insert(id);
     // Oldest first, independently across branch lineages. Forks, merge nodes,
-    // redo steps and leases remain exact.
+    // redo steps, leases and what a merge will read remain exact.
     squashSteps(
         versions_, protectedIds, leased, [&] { return size.bytes > budget; },
         [&](std::uint64_t id) { size.drop(id); }, [&](const Version& v) { account(v); });

@@ -96,9 +96,9 @@ struct PasteRig : AppRig {
         CHECK_FALSE(merged["up_to_date"].asBool());
         return merged;
     }
-    void reopen() {
+    void reopen(bool history = true) {
         const auto path = (root.path / "song" / "song.json").string();
-        run("project.save", Value::object({{"path", path}, {"history", true}}));
+        run("project.save", Value::object({{"path", path}, {"history", history}}));
         CHECK_FALSE(run("project.open", Value::object({{"path", path}})).find("warnings"));
     }
     Value get(const std::string& item) { return run("music.get", ref(item)); }
@@ -238,6 +238,42 @@ TEST_CASE_FIXTURE(PasteRig, "paste history: a merge pastes the item the branch c
     isFirst();
     switchBranch("duet");
     CHECK(heard(copy) == before[0]);
+}
+
+TEST_CASE_FIXTURE(PasteRig, "paste history: a branch still merges when main left what it copied") {
+    bool undone = false;
+    SUBCASE("main went on") {}
+    SUBCASE("main undid it") { undone = true; }
+    const auto track = addTrack("Band");
+    const auto lead = write(track, phrase(false, .125));
+    createBranch();
+    switchBranch("main");
+    play(lead, phrase(false, .25));
+    const auto copied = app->head().version;
+    const auto before = heard(lead);
+    if (undone) run("history.undo");
+    switchBranch("duet");
+    const auto copy = paste(copied, lead, track, 40);
+    REQUIRE(heard(copy) == before);
+    switchBranch("main");
+    play(lead, phrase(false, .5));
+    // Saved as the interface saves, day after day.
+    reopen(false);
+    reopen(false);
+    CHECK_FALSE(app->versions().canUndo());
+
+    const auto pasted = mapped(replayMerge(), copy);
+    CHECK(heard(pasted) == before);
+    CHECK(item(pasted).position == doctest::Approx(40));
+    CHECK(level(lead) == .5);
+    // An undone merge can be made again. The item gets a new number then.
+    run("history.undo");
+    const auto again = mapped(replayMerge(), copy);
+    CHECK(heard(again) == before);
+    // Once merged, nothing needs what main left.
+    reopen(false);
+    CHECK_FALSE(app->versions().version(copied));
+    CHECK(heard(again) == before);
 }
 
 TEST_CASE_FIXTURE(PasteRig, "paste history: merged copies of an answer keep the branch's lead") {
