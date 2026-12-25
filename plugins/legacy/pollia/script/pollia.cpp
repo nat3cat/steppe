@@ -461,6 +461,9 @@ struct Pollia : Effect {
     SharedArray<float, 96> histLeft, histRight, histTurn, histSpin, histEnv;
 
     void prepare() {
+        restoreShared();  // the display goes on where it was
+        head = headShown.get();
+        rows = rowsShown.get();
         sr = sampleRate();
         const double uc = sqrt(tan(pi * 10.0 / sr) * tan(pi * min(20000.0, 0.45 * sr) / sr));
         for (int c = 0; c < 2; ++c) {

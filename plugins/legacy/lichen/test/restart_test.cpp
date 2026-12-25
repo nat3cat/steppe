@@ -14,16 +14,38 @@ namespace {
 namespace S = supple::script;
 namespace D = supple::script::detail;
 
+// What restoreShared() gives a start after `before`: its Shared members.
+struct Shown final : D::SharedStore {
+    const S::restart_test::Lichen& before;
+    S::restart_test::Lichen& after;
+    Shown(const S::restart_test::Lichen& from, S::restart_test::Lichen& to)
+        : before(from), after(to) {}
+    void restore() override {
+        const auto copy = [&](auto... members) { ((after.*members = before.*members), ...); };
+        using L = S::restart_test::Lichen;
+        copy(&L::histShort, &L::histMomentary, &L::histPeak, &L::scopeL, &L::scopeR);
+        copy(&L::specNowM, &L::specNowS, &L::specAllM, &L::spreadShown);
+        for (auto member : {&L::scopeHead, &L::historyHead, &L::historyCount, &L::stateShown})
+            (after.*member).set((before.*member).get());
+        for (auto member : {&L::specValid, &L::specAllValid, &L::toneValid})
+            (after.*member).set((before.*member).get());
+    }
+};
+
 struct Fixture {
     D::Instance instance;
     S::restart_test::Lichen script;
     double left[256] = {}, right[256] = {}, spare = 0.0;
     int position = 0;
 
-    Fixture() {
+    explicit Fixture(const Fixture* before = nullptr) {
         D::CurrentScope current(&instance);
         D::Instance::bind(script, &instance);
+        std::unique_ptr<Shown> shown;
+        if (before) shown = std::make_unique<Shown>(before->script, script);
+        instance.shared = shown.get();
         script.prepare();
+        instance.shared = nullptr;
     }
 
     void feed(int frames, bool playing, bool sound, int blockSize = 256, double amplitude = 0.25,
@@ -155,6 +177,35 @@ TEST(the_window_keeps_the_last_minute_and_accumulating_keeps_the_play) {
     CHECK(D::ParamBinding::reported(whole->script.integrated) > -20.0);
     CHECK(D::ParamBinding::reported(whole->script.truePeak) > -20.0);
     CHECK(D::ParamBinding::reported(whole->script.measured) == 66000.0);
+}
+
+// A new sample rate or block size, or a restart of the plug-in by its host.
+TEST(the_loudness_graph_goes_on_over_a_start_and_the_readings_begin_anew) {
+    auto before = std::make_unique<Fixture>();
+    before->feed(4 * 48000, true, true);
+    CHECK(before->script.historyCount.get() == 40);
+    auto after = std::make_unique<Fixture>(before.get());
+    CHECK(after->script.historyCount.get() == 40);
+    CHECK(after->script.historyHead.get() == before->script.historyHead.get());
+    CHECK(after->script.histShort[39] == before->script.histShort[39]);
+    CHECK(after->script.histShort[39] > -20.0f);
+    CHECK(after->script.histShort[40] == -120.0f);
+    after->checkSilentPlay();
+    CHECK(!after->script.specValid.get());
+    CHECK(!after->script.specAllValid.get());
+    CHECK(!after->script.toneValid.get());
+    CHECK(after->script.stateShown.get() == 0);
+
+    // It is drawn on from there, and what is measured is a new instance's.
+    auto fresh = std::make_unique<Fixture>();
+    for (Fixture* f : {after.get(), fresh.get()}) f->feed(48000, true, true, 256, 0.1);
+    CHECK(after->script.historyCount.get() == 50);
+    CHECK(after->script.histPeak[39] == before->script.histPeak[39]);
+    CHECK(after->script.histPeak[49] == fresh->script.histPeak[9]);
+    CHECK(after->script.momentaryNow == fresh->script.momentaryNow);
+    CHECK(after->script.peakTrue == fresh->script.peakTrue);
+    CHECK(D::ParamBinding::reported(after->script.integrated) ==
+          D::ParamBinding::reported(fresh->script.integrated));
 }
 
 TEST(expired_loud_peaks_do_not_disable_quiet_true_peak_interpolation) {

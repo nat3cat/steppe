@@ -77,8 +77,6 @@ delete its line.
   Drumlin kit has a [session reader](specs/session-readers.md).
 - [Cirrus](specs/cirrus.md) and the Yarrow session reader have no
   linear-phase mode.
-- The displays of the Lichen and Pollia session readers start empty when
-  the audio restarts.
 
 ## Music code and scripts
 

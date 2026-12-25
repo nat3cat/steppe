@@ -414,6 +414,17 @@ struct Lichen : Effect {
     Shared<bool> specValid, specAllValid, toneValid;
 
     void prepare() {
+        restoreShared();  // the loudness graph goes on where it was; the readings start anew
+        scopeAt = scopeHead.get();
+        historyAt = historyHead.get();
+        historyFilled = historyCount.get();
+        if (historyFilled == 0) {
+            histShort.fill(-120.0f);
+            histMomentary.fill(-120.0f);
+            histPeak.fill(-120.0f);
+        }
+        specValid.set(false);
+        stateShown.set(0);
         rate = sampleRate();
         designTruePeak(fir);
         // The transform: about a third of a second (16384 at 44.1 and 48 kHz),
@@ -481,9 +492,6 @@ struct Lichen : Effect {
         secondLength = max(1, roundToInt(rate));
         accumulating = accumulate.on();
         restartAll();
-        histShort.fill(-120.0f);
-        histMomentary.fill(-120.0f);
-        histPeak.fill(-120.0f);
     }
 
     double pointHz(int i) const { return 20.0 * pow(1000.0, i / (kPoints - 1.0)); }

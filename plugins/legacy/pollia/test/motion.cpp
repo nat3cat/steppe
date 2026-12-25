@@ -89,6 +89,69 @@ TEST(keep_below_tracks_slow_glides_on_both_channels_across_blocks) {
     }
 }
 
+namespace {
+// What restoreShared() gives a start after `before`: its Shared members.
+struct Shown final : supple::script::detail::SharedStore {
+    const Pollia& before;
+    Pollia& after;
+    Shown(const Pollia& from, Pollia& to) : before(from), after(to) {}
+    void restore() override {
+        for (auto member : {&Pollia::histLeft, &Pollia::histRight, &Pollia::histTurn,
+                            &Pollia::histSpin, &Pollia::histEnv})
+            after.*member = before.*member;
+        for (auto member : {&Pollia::headShown, &Pollia::rowsShown})
+            (after.*member).set((before.*member).get());
+    }
+};
+}  // namespace
+
+// A new sample rate or block size, or a restart of the plug-in by its host.
+TEST(the_history_goes_on_over_a_start_and_the_sound_begins_anew) {
+    namespace D = supple::script::detail;
+    D::Instance instance;
+    const D::CurrentScope current(&instance);
+    std::array<std::array<double, 512>, 2> audio;
+    double* samples[] = {audio[0].data(), audio[1].data()};
+    double spare = 0.0;
+    const auto play = [&](Pollia& p, int blocks) {
+        Block block;
+        block.channels = 2;
+        block.frames = 512;
+        block.data_ = samples;
+        block.spare_ = &spare;
+        double sum = 0.0;
+        for (int k = 0; k < blocks; ++k) {
+            for (int i = 0; i < 512; ++i) audio[0][i] = audio[1][i] = i % 64 < 32 ? 0.25 : -0.25;
+            p.process(block);
+            for (int i = 0; i < 512; ++i) sum += (i + 1) * audio[0][i] - audio[1][i];
+        }
+        return sum;
+    };
+    const auto start = [&](Pollia& p, const Pollia* before) {
+        D::Instance::bind(p, &instance);
+        if (before) {
+            Shown shown(*before, p);
+            instance.shared = &shown;
+            p.prepare();
+        } else {
+            p.prepare();
+        }
+        instance.shared = nullptr;
+        p.update();
+    };
+    Pollia before, after, fresh;
+    start(before, nullptr);
+    play(before, 40);  // ten rows of 2000 frames
+    CHECK(before.rowsShown.get() == 10);
+    start(after, &before);
+    start(fresh, nullptr);
+    CHECK(play(after, 40) == play(fresh, 40));
+    CHECK(after.rowsShown.get() == 20);
+    CHECK(after.headShown.get() == 20);
+    CHECK(after.histLeft[10] == before.histLeft[10]);
+    CHECK(after.histLeft[20] == fresh.histLeft[10]);
+}
+
 TEST(keep_below_preserves_the_cumulative_cutoff_tolerance) {
     using Binding = supple::script::detail::ParamBinding;
     Pollia p;
