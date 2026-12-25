@@ -93,9 +93,7 @@ Result<Job> takeHitsDetect(const Detect& a, Context& ctx) {
             const auto before = FileStamp::of(path);
             auto hash = sha256File(path, cancelled);
             if (!hash) return hash.error();
-            auto audio = audio::readAudio(path);
-            if (!audio) return audio.error();
-            auto hits = detectTransients(*audio, sensitivity, cancelled);
+            auto hits = detectFileTransients(path, sensitivity, cancelled);
             if (!hits) return hits.error();
             if (!before || FileStamp::of(path) != before)
                 return Error("audio.changed", "source changed during detection", {},

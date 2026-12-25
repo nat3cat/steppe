@@ -213,6 +213,43 @@ TEST_CASE("transient detection handles silence antiphase drums and repeatability
     REQUIRE(first->size() == 3);
     for (std::size_t i = 0; i < 3; ++i) CHECK(std::abs((*first)[i] - (.1 + double(i) * .3)) < .006);
 }
+TEST_CASE("a file's hits are those of its audio, whatever its length and format") {
+    const ProcessTempDir temporary("supple-hits-", true);
+    const auto& dir = temporary.path;
+    // Around a window (1024 frames), a step (256) and a run of the decoder.
+    for (const std::size_t frames : {1, 255, 257, 1023, 1025, 4095, 4097, 90001}) {
+        audio::AudioData input;
+        input.sampleRate = 48000;
+        input.channels.assign(2, std::vector<float>(frames));
+        for (std::size_t i = 0; i < frames; ++i) {
+            const double since = double(i % 9000);
+            input.channels[0][i] =
+                static_cast<float>(.7 * std::exp(-since / 700) * std::cos(since * .05));
+            input.channels[1][i] = static_cast<float>(.1 * std::sin(double(i) * .02));
+        }
+        const auto wav = dir / (std::to_string(frames) + ".wav");
+        const auto flac = dir / (std::to_string(frames) + ".flac");
+        REQUIRE(audio::writeWav(wav, input));
+        REQUIRE(audio::writeFlac(flac, input));
+        for (const auto& path : {wav, flac})
+            for (double sensitivity : {0., .5, 1.}) {
+                INFO(path.filename().string() << " at " << sensitivity);
+                const auto held = requireValue(audio::readAudio(path));
+                CHECK(requireValue(detectFileTransients(path, sensitivity)) ==
+                      requireValue(detectTransients(held, sensitivity)));
+            }
+        if (frames != 90001) continue;
+        const auto hits = requireValue(detectFileTransients(wav, .5));
+        REQUIRE(hits.size() == 11);  // the last begins on the last frame
+        for (std::size_t i = 0; i < hits.size(); ++i)
+            CHECK(std::abs(hits[i] - double(i) * 9000 / 48000) < .006);
+    }
+    int asked = 0;
+    const auto stopped =
+        detectFileTransients(dir / "90001.wav", .5, [&asked] { return ++asked == 3; });
+    REQUIRE_FALSE(stopped);
+    CHECK(stopped.error().code == "job.cancelled");
+}
 TEST_CASE("warp prepared source snapshots retain old buffers and both executors equal offline") {
     WarpHost h;
     h.run("take.stretch.add", R"({"take":"tk_1","source_pos":0.6,"item_pos":0.5})");
