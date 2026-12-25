@@ -912,6 +912,30 @@ TEST_CASE("the metronome clicks every beat in the live output, accented on the b
         }
 }
 
+TEST_CASE("a pause just as a loop goes round resumes at the loop's start" *
+          doctest::description("rt")) {
+    for (const bool monitored : {false, true}) {
+        for (const EngineOptions& options : kBothExecutors) {
+            CAPTURE(monitored);
+            CAPTURE(options.anticipative);
+            CAPTURE(options.workers);
+            auto [pool, media, backend, engine] =
+                ManualRig(options, {.sampleRate = 48000, .blockSize = 256, .inputs = 2});
+            REQUIRE(engine.load(monitored ? frontierSession() : synthSession()));
+            constexpr std::int64_t kEnd = 32 * 256;
+            engine.setLoop(0.0, double(kEnd) / 48000, true);
+            engine.play();
+            runFrames(engine, backend, options, kEnd, 256);
+            CHECK(engine.transport().sample == 0);
+            engine.pause();
+            backend.run(2);
+            engine.play();
+            runFrames(engine, backend, options, 3 * 256, 256);
+            CHECK(engine.transport().sample == 3 * 256);
+        }
+    }
+}
+
 TEST_CASE("a loop shorter than a render block still lets the renderer get its lead" *
           doctest::description("rt")) {
     // No chunk crosses a loop wrap, so with a 300-frame loop every chunk

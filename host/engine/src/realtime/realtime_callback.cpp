@@ -735,10 +735,14 @@ Engine::Impl::Pulled Engine::Impl::pullAhead(float* const* out, std::uint32_t fr
         }
         done += take;
         callback().rtOffset_ += take;
-        const auto pos = c->start + callback().rtOffset_;
+        const auto end = c->start + callback().rtOffset_;
+        // Behind a loop's last frame comes its first: who pauses there resumes there. A rate
+        // plan's positions run on through its loop.
+        const auto pos =
+            lx.plan_ && lx.plan_->rateEnabled ? end : callback().loopC_.next(end - take, end);
         const auto stream = c->stream + callback().rtOffset_;
         const double timeline =
-            c->timeline.empty() ? double(pos) : c->timeline[callback().rtOffset_];
+            c->timeline.empty() || pos != end ? double(pos) : c->timeline[callback().rtOffset_];
         double rate = c->rates.empty() ? 1. : c->rates[callback().rtOffset_ - 1];
         if (c->stream == 0) callback().rateEpochStart_ = double(c->start);
         if (lx.plan_ && lx.plan_->rateEnabled) {
