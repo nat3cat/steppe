@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "supple/audio/audio_file.h"
+#include "supple/base/frames.h"
 #include "supple/engine/known_hashes.h"
 #include "supple/model/session.h"
 
@@ -32,8 +33,11 @@ class NewMedia {
   public:
     explicit NewMedia(const EngineApp& app);
 
-    // Any thread. Audio as a float WAV, to be called "<name>.wav", or
-    // "<name>-2.wav"… where that is taken. Refuses a non-finite sample.
+    // Any thread. The audio that `make` writes, of any length, as a float WAV, to
+    // be called "<name>.wav", or "<name>-2.wav"… where that is taken. Refuses a
+    // non-finite sample.
+    Status add(const std::string& name, const std::function<Status(FrameSink&)>& make,
+               const std::function<bool()>& cancelled = {});
     Status add(const audio::AudioData& audio, const std::string& name);
     // Any thread. A file whose name says what is in it (it holds a hash): one
     // already there under source.path is the same file, and is used as it is.

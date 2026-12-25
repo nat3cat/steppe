@@ -7,9 +7,11 @@
 #include "app/background_job.h"
 #include "commands/command_helpers.h"
 #include "plugins/fx_presets.h"
+#include "project/media_files.h"
 #include "project/new_media.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
+#include "supple/model/active_take.h"
 #include "supple/model/freeze.h"
 #include "supple/model/schemas.h"
 
@@ -61,6 +63,8 @@ struct Work {
     OfflineSettings settings;
     std::set<Id> takes;  // the track's
     std::int64_t shift = 0;
+    std::uint64_t scheduled = 0;  // the head whose schedule is the print's
+    int checks = 0;
     NewMedia media;
     InputFiles inputs;
 };
@@ -71,7 +75,8 @@ Result<Work> prepare(EngineApp& app, Id track) {
     if (app.engine() && app.engine()->recording())
         return Error("freeze.recording", "stop recording before freezing", "/track",
                      "use transport.stop");
-    Work work{{}, {}, {}, {}, 0, NewMedia(app), {}};
+    Work work{.media = NewMedia(app)};
+    work.scheduled = s.version;
     work.commit.track = track;
     work.commit.expected = model::freezeDependencyHash(s, track);
     work.settings.freezeTrack = track;
@@ -112,47 +117,43 @@ Result<Work> render(const RenderHost& host, Work work, const JobRun& run) {
                                    [&run] { return run.cancelled(); });
     if (!inputs) return inputs.error();
     work.inputs = std::move(*inputs);
-    auto rendered = host.render(work.snapshot, work.settings);
-    while (!rendered && rendered.error().code == "freeze.tail_pending" &&
-           work.settings.freezeTailLimitSeconds < 600.) {
-        work.settings.freezeTailLimitSeconds =
-            std::min(600., work.settings.freezeTailLimitSeconds * 2.);
-        rendered = host.render(work.snapshot, work.settings);
-    }
-    if (!rendered) return rendered.error();
-    if (!rendered->warnings.empty())
-        return Error("freeze.render", rendered->warnings.front(), "/track",
-                     "resolve render warnings before freezing");
-    SUPPLE_TRY(work.media.add(rendered->audio,
-                              model::trackLabel(work.snapshot, work.commit.track) + " frozen"));
     auto& c = work.commit;
+    auto rendered = host.render(work.snapshot, work.settings, work.media,
+                                model::trackLabel(work.snapshot, c.track) + " frozen");
+    if (!rendered) return rendered.error();
+    // What another track lacks is not in this print.
+    if (const auto lack =
+            warningAbout(rendered->warnings, model::freezeObjects(work.snapshot, c.track)))
+        return Error("freeze.render", *lack, "/track", "resolve render warnings before freezing");
     c.freeze.source = Id{model::Kind::Media, 0};  // assigned atomically by commit
     c.freeze.tailFrames = rendered->freezeTailFrames;
-    c.freeze.contentFrames =
-        static_cast<std::int64_t>(rendered->audio.frames()) - c.freeze.tailFrames;
+    c.freeze.contentFrames = rendered->frames - c.freeze.tailFrames;
     c.freeze.latencyFrames = rendered->freezeLatency;
     c.freeze.dependencyHash = model::freezeDependencyHash(work.snapshot, c.track);
     work.shift = rendered->freezeShift;
     return work;
 }
 
-Result<json::Value> publish(EngineApp& app, cmd::Dispatcher& dispatcher, Work& work,
-                            const cmd::Origin& origin) {
-    const auto head = app.view();
-    if (!head.tracks.contains(work.commit.track) || head.tracks.find(work.commit.track)->freeze ||
-        model::freezeDependencyHash(head, work.commit.track) != work.commit.expected)
-        return stale();
-    SUPPLE_TRY(model::validateFreezeInput(head, work.commit.track));
-    if (!work.inputs.unchanged())
-        return Error("freeze.stale_target", "input media changed during rendering", "/track",
-                     "reimport the changed audio and retry track.freeze");
-    // Downstream latency can change this target's transport/automation grid even
-    // without changing its own objects. Compare the prepared scheduling quantities.
-    auto settings = work.settings;
+// Whether the track still stands where it was printed in the schedule of `head`:
+// latency behind it moves its transport and automation grid without changing its
+// own objects.
+Status checkSchedule(const RenderHost& host, const model::Session& head, const Work& work,
+                     const JobRun& run) {
+    OfflineSettings settings = work.settings;
+    run.follow(settings, "Freezing track");
     settings.freezeProbe = true;
     settings.freezeTail = false;
-    settings.cancelFlag.reset();
-    settings.progress = {};
+    auto probe = host.render(head, settings);
+    if (!probe) return std::move(probe).error();
+    if (probe->freezeShift != work.shift ||
+        probe->freezeLatency != work.commit.freeze.latencyFrames)
+        return Error("freeze.stale_target", "the track's latency schedule changed during rendering",
+                     "/track", "retry track.freeze after latency or routing changes");
+    return {};
+}
+
+// `head` with the settings the print was made with.
+Result<model::Session> withPrintedStates(const model::Session& head, const Work& work) {
     model::EditTxn prepared(head, head.version);
     for (const auto& state : work.commit.states) {
         prepared.put<model::FxInstance>(state.fx, state.value);
@@ -161,19 +162,62 @@ Result<json::Value> publish(EngineApp& app, cmd::Dispatcher& dispatcher, Work& w
             if (blob != work.snapshot.blobs.end()) prepared.putBlob(blob->first, blob->second);
         }
     }
-    auto preparedHead = prepared.commit();
-    if (!preparedHead) return preparedHead.error();
-    auto probe = app.renderSession(*preparedHead, settings);
-    if (!probe) return probe.error();
-    if (probe->freezeShift != work.shift ||
-        probe->freezeLatency != work.commit.freeze.latencyFrames)
-        return Error("freeze.stale_target", "the track's latency schedule changed during rendering",
-                     "/track", "retry track.freeze after latency or routing changes");
+    return prepared.commit();
+}
+
+Status checkStillTrue(EngineApp& app, const Work& work) {
+    const auto head = app.view();
+    const auto* track = head.tracks.find(work.commit.track);
+    if (!track || track->freeze ||
+        model::freezeDependencyHash(head, work.commit.track) != work.commit.expected)
+        return stale();
+    SUPPLE_TRY(model::validateFreezeInput(head, work.commit.track));
+    if (!work.inputs.unchanged())
+        return Error("freeze.stale_target", "input media changed during rendering", "/track",
+                     "reimport the changed audio and retry track.freeze");
+    return {};
+}
+
+Result<json::Value> attach(EngineApp& app, cmd::Dispatcher& dispatcher, Work& work,
+                           const cmd::Origin& origin) {
     return work.media.attach(app, [&](std::vector<model::MediaSource> made) {
         work.commit.media = std::move(made.front());
         return dispatcher.execute(
             {"track.freeze.commit", commitSchema().encode(work.commit), origin});
     });
+}
+
+// Attaches the print once the schedule it was made in is the head's. After other
+// edits that is found out on a worker, since it starts every plug-in; someone who
+// goes on editing gets the last of those checks here, so that the job ends.
+Result<std::optional<json::Value>> publish(const Job& job, const RenderHost& host, Work work,
+                                           const cmd::Origin& origin) {
+    SUPPLE_TRY(checkStillTrue(job.app, work));
+    const std::uint64_t version = job.app.view().version;
+    if (version != work.scheduled) {
+        auto head = withPrintedStates(job.app.view(), work);
+        if (!head) return std::move(head).error();
+        if (work.checks < 3) {
+            ++work.checks;
+            runJob(
+                job,
+                [host, version, head = std::move(*head),
+                 work = std::move(work)](const JobRun& run) mutable -> Result<Work> {
+                    SUPPLE_TRY(checkSchedule(host, head, work, run));
+                    work.scheduled = version;
+                    return std::move(work);
+                },
+                [job, host, origin](Work checked) {
+                    return publish(job, host, std::move(checked), origin);
+                },
+                stale());
+            return std::optional<json::Value>{};
+        }
+        SUPPLE_TRY(checkSchedule(host, *head, work, {}));
+    }
+    auto done = attach(job.app, job.dispatcher, work, origin);
+    if (!done) return std::move(done).error();
+    return std::optional(std::move(*done));
 }
 Result<json::Value> trackFreezeCommit(const Commit& a, cmd::Context& ctx) {
     auto& app = ctx.service<EngineApp>();
@@ -257,22 +301,23 @@ Result<json::Value> trackFreeze(const Args& a, cmd::Context& ctx) {
     }
     auto host = RenderHost::of(app);
     if (!host) return host.error();
-    auto& dispatcher = ctx.service<cmd::Dispatcher>();
     if (!a.job) {
         auto made = render(*host, std::move(*work), {});
         if (!made) return made.error();
-        return publish(app, dispatcher, *made, ctx.origin());
+        SUPPLE_TRY(checkStillTrue(app, *made));
+        return attach(app, ctx.service<cmd::Dispatcher>(), *made, ctx.origin());
     }
-    const auto job = startJob(
-        ctx,
-        [host = std::move(*host), work = std::move(*work)](const JobRun& run) mutable {
+    const Job job = Job::create(ctx);
+    runJob(
+        job,
+        [host = *host, work = std::move(*work)](const JobRun& run) mutable {
             return render(host, std::move(work), run);
         },
-        [&app, &dispatcher, origin = ctx.origin()](Work made) {
-            return publish(app, dispatcher, made, origin);
+        [job, host = *host, origin = ctx.origin()](Work made) {
+            return publish(job, host, std::move(made), origin);
         },
         stale());
-    return json::Value::object({{"job", job}, {"status", "running"}});
+    return json::Value::object({{"job", job.id}, {"status", "running"}});
 }
 
 void addTrackFreeze(cmd::Registry& registry) {
@@ -312,15 +357,28 @@ Result<json::Value> trackUnfreeze(const Args& a, cmd::Context& ctx) {
     restored.modify<model::Track>(a.track, [](auto& track) { track.freeze.reset(); });
     auto snapshot = restored.commit();
     if (!snapshot) return snapshot.error();
+    for (const auto& entry : s.items) {
+        const model::Take* take = model::activeTake(s, entry.value.get());
+        if (entry.value->track != a.track || !take || !take->source) continue;
+        const auto* source = s.media.find(*take->source);
+        std::error_code ec;
+        if (const auto file =
+                source ? detail::mediaFile(s, *source, app.projectDir()) : std::filesystem::path();
+            source && !std::filesystem::exists(file, ec))
+            return Error("freeze.restore", file.string() + " is missing", "/track",
+                         "restore the file before unfreezing");
+    }
+    // The channel alone: what other channels lack does not keep it frozen.
     OfflineSettings settings;
     settings.endSeconds = 1. / s.project->sampleRate;
-    settings.freezeTrack = a.track;
+    settings.track = settings.freezeTrack = a.track;
     settings.tap = model::Tap::PreFader;
     settings.freezeProbe = true;
     auto probe = app.renderSession(*snapshot, settings);
     if (!probe) return probe.error();
-    if (!probe->warnings.empty())
-        return Error("freeze.restore", probe->warnings.front(), "/track",
+    const auto fx = model::freezeFxIds(s, a.track);
+    if (const auto lack = warningAbout(probe->warnings, {fx.begin(), fx.end()}))
+        return Error("freeze.restore", *lack, "/track",
                      "install or repair the saved plugins before unfreezing");
     app.txn().modify<model::Track>(a.track, [](auto& track) { track.freeze.reset(); });
     return result(a.track, false);
@@ -329,8 +387,8 @@ Result<json::Value> trackUnfreeze(const Args& a, cmd::Context& ctx) {
 void addTrackUnfreeze(cmd::Registry& registry) {
     cmd::Command<Args, json::Value> c("track.unfreeze", cmd::Kind::Edit);
     c.summary = "Restore a frozen channel's original items and plugin state.";
-    c.errors = {{"freeze.restore", "saved plugins could not be restored",
-                 "install or repair the saved plugins before unfreezing"}};
+    c.errors = {{"freeze.restore", "a saved plugin or a source file is missing",
+                 "install or repair the plugins, or restore the file, before unfreezing"}};
     c.args = schema::object<Args>("track_unfreeze_args")
                  .field("track", &Args::track, model::idSchema())
                  .build();

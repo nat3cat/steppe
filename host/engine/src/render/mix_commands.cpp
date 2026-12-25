@@ -236,12 +236,11 @@ Result<json::Value> itemMixToTrack(const Args& a, cmd::Context& ctx) {
                  name = mixName(s, *plan),
                  media = NewMedia(app)](const JobRun& run) mutable -> Result<NewMedia> {
         run.follow(settings, "Mixing items");
-        auto audio = host.render(snapshot, settings);
-        if (!audio) return audio.error();
-        if (!audio->warnings.empty())
-            return Error("item.mix_render", audio->warnings.front(), "/items",
+        auto rendered = host.render(snapshot, settings, media, name);
+        if (!rendered) return rendered.error();
+        if (!rendered->warnings.empty())
+            return Error("item.mix_render", rendered->warnings.front(), "/items",
                          "repair missing media or plug-ins on the source channels, then retry");
-        SUPPLE_TRY(media.add(audio->audio, name));
         return std::move(media);
     };
     auto publish = [&app, &dispatcher = ctx.service<cmd::Dispatcher>(), origin = ctx.origin(),

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "project/new_media.h"
 #include "supple/engine/app.h"
 #include "supple/model/numeric.h"
 
@@ -29,8 +30,36 @@ Result<OfflineResult> RenderHost::render(const model::Session& session,
     return renderSnapshot(session, std::move(settings), catalogue, identity, overrides);
 }
 
+Result<OfflineResult> RenderHost::render(const model::Session& session, OfflineSettings settings,
+                                         NewMedia& to, const std::string& name) const {
+    OfflineResult out;
+    SUPPLE_TRY(to.add(
+        name,
+        [&](FrameSink& sink) -> Status {
+            settings.sink = &sink;
+            auto rendered = render(session, settings);
+            if (!rendered) return std::move(rendered).error();
+            out = std::move(*rendered);
+            return {};
+        },
+        [&] {
+            return settings.stopToken.stop_requested() ||
+                   (settings.cancelFlag && settings.cancelFlag->load(std::memory_order_relaxed));
+        }));
+    return out;
+}
+
+std::optional<std::string> warningAbout(const std::vector<std::string>& warnings,
+                                        const std::set<model::Id>& ids) {
+    for (const std::string& warning : warnings) {
+        const auto id = model::Id::parse(warning.substr(0, warning.find_first_of(": ")));
+        if (!id || ids.contains(*id)) return warning;
+    }
+    return std::nullopt;
+}
+
 Status checkRenderRange(const model::Session& s, const OfflineSettings& settings,
-                        std::optional<std::int64_t> sampleRate) {
+                        std::optional<std::int64_t> sampleRate, std::int64_t atMost) {
     SUPPLE_TRY(model::checkedSeconds(s, settings.startSeconds, "/start_beat"));
     SUPPLE_TRY(model::checkedSeconds(s, settings.endSeconds, "/end_beat"));
     if (!std::isfinite(settings.tailSeconds) || settings.tailSeconds < 0 ||
@@ -61,11 +90,13 @@ Status checkRenderRange(const model::Session& s, const OfflineSettings& settings
     if (!(settings.endSeconds > settings.startSeconds) || !(duration > 0))
         return Error("render.empty", "the end must come after the start", "/end_beat",
                      "set end_beat later than start_beat");
-    // Match the engine's existing in-memory output/variant capacity, including resampling.
     const long double frames =
         std::ceil(duration * static_cast<long double>(std::max(rate, s.project->sampleRate)));
-    if (!std::isfinite(frames) || frames > (std::int64_t{1} << 28) - 8192)
-        return Error("render.budget", "render exceeds the in-memory frame budget", "/end_beat",
+    if (!std::isfinite(frames) || frames > static_cast<long double>(atMost))
+        return Error("render.budget",
+                     atMost == kHeldFrames ? "render exceeds the in-memory frame budget"
+                                           : "render exceeds the longest file it can write",
+                     "/end_beat",
                      "render a shorter range, increase master playrate or use a lower sample rate");
     return {};
 }
@@ -74,7 +105,7 @@ Result<OfflineResult> renderSnapshot(const model::Session& session, OfflineSetti
                                      const std::vector<host::PluginInfo>& catalogue,
                                      const host::HostIdentity& identity,
                                      const LoadOverrides& overrides) {
-    SUPPLE_TRY(checkRenderRange(session, settings));
+    SUPPLE_TRY(checkRenderRange(session, settings, {}, settings.sink ? kFileFrames : kHeldFrames));
     InstancePool pool(
         [&catalogue](const model::PluginRef& ref) -> Result<host::PluginInfo> {
             for (const auto& plugin : catalogue)

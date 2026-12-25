@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
+#include <algorithm>
 #include <set>
 
 #include "app/background_job.h"
@@ -123,6 +124,9 @@ Result<Made> render(const RenderHost& host, const model::Session& s,
     auto inputs = InputFiles::read(s, playedTakes(s, groups), host.projectDir,
                                    [&run] { return run.cancelled(); });
     if (!inputs) return inputs.error();
+    std::size_t part = 0;
+    const auto parts = static_cast<std::size_t>(
+        std::ranges::count_if(groups, [](const auto& group) { return group.audio; }));
     for (const auto& group : groups) {
         if (!group.audio) continue;
         auto snapshot = captureView(s, group);
@@ -134,13 +138,13 @@ Result<Made> render(const RenderHost& host, const model::Session& s,
         settings.startSeconds = group.start;
         settings.endSeconds = group.end;
         settings.threads = 1;
-        run.follow(settings, "Consolidating items");
-        auto audio = host.render(*snapshot, settings);
-        if (!audio) return audio.error();
-        if (!audio->warnings.empty())
-            return Error("item.consolidate_render", audio->warnings.front(), "/items",
+        run.follow(settings, "Consolidating items", part++, parts);
+        auto rendered = host.render(*snapshot, settings, media,
+                                    model::trackLabel(s, group.track) + " consolidated");
+        if (!rendered) return rendered.error();
+        if (!rendered->warnings.empty())
+            return Error("item.consolidate_render", rendered->warnings.front(), "/items",
                          "repair missing media/plugins or unsupported source modes, then retry");
-        SUPPLE_TRY(media.add(audio->audio, model::trackLabel(s, group.track) + " consolidated"));
     }
     if (!inputs->unchanged()) return stale();
     return Made{std::move(media), std::move(*inputs)};
@@ -255,8 +259,8 @@ void registerConsolidateCommands(cmd::Registry& registry) {
         "on a track become one item (each item's heard take, gaps empty, overlaps layered); a "
         "lone MIDI item with several MIDI takes layers them into one take; other lone MIDI "
         "stays unchanged. Select complete linked/warp bundles on "
-        "matching lanes/groups. One undo step after successful job publication. No item-count "
-        "cap; existing render/source sample budgets apply. job.get returns resulting items/files.";
+        "matching lanes/groups. One undo step after successful job publication. "
+        "job.get returns resulting items/files.";
     command.args = argsSchema();
     command.errors = {
         {"item.consolidate_stale",

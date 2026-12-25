@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -15,6 +16,7 @@
 
 namespace supple::engine {
 class EngineApp;
+class NewMedia;
 
 // What such a render needs of the app, copied on the model thread.
 struct RenderHost {
@@ -27,17 +29,29 @@ struct RenderHost {
     static Result<RenderHost> of(EngineApp& app);
     // renderSnapshot(), with the modules and the media of this project.
     Result<OfflineResult> render(const model::Session& session, OfflineSettings settings) const;
+    // The same into a new file of the project's, whatever its length.
+    Result<OfflineResult> render(const model::Session& session, OfflineSettings settings,
+                                 NewMedia& to, const std::string& name) const;
 };
+
+// The first of a render's warnings that is about one of `ids`, or about nothing
+// it names: an object's warning starts with its id.
+std::optional<std::string> warningAbout(const std::vector<std::string>& warnings,
+                                        const std::set<model::Id>& ids);
 
 // Renders with plug-in instances of its own, after checkRenderRange().
 Result<OfflineResult> renderSnapshot(const model::Session& session, OfflineSettings settings,
                                      const std::vector<host::PluginInfo>& catalogue,
                                      const host::HostIdentity& identity,
                                      const LoadOverrides& overrides);
-// Whether the range is one the engine can hold; `sampleRate` is the file's,
-// by default the project's render rate.
+// The longest render that is held, and the longest that goes to a sink.
+inline constexpr std::int64_t kHeldFrames = (std::int64_t{1} << 28) - 8192;
+inline constexpr std::int64_t kFileFrames = model::kMaxMediaFrames - 8192;
+// Whether the range lasts no more than `atMost` frames; `sampleRate` is the
+// file's, by default the project's render rate.
 Status checkRenderRange(const model::Session& session, const OfflineSettings& settings,
-                        std::optional<std::int64_t> sampleRate = {});
+                        std::optional<std::int64_t> sampleRate = {},
+                        std::int64_t atMost = kHeldFrames);
 
 // The project and branch a job was started for. checkRenderTarget() tells
 // whether they are still the current ones: "render.stale_target".

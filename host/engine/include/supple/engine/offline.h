@@ -28,6 +28,7 @@
 #include "supple/base/stop.h"
 
 #include "supple/audio/audio_file.h"
+#include "supple/base/frames.h"
 #include "supple/base/result.h"
 #include "supple/engine/instance_pool.h"
 #include "supple/engine/launch.h"
@@ -61,6 +62,10 @@ struct OfflineSettings {
     // (or <projectDir> itself when the file is found there).
     std::filesystem::path projectDir;
     MediaCache* media = nullptr;  // null: a cache for this render only
+    // Where the audio goes, block by block, on the render's thread; begun on the
+    // caller's. Null: OfflineResult::audio, for ranges that are short by nature
+    // (at most 2^28 frames, "engine.too_long").
+    FrameSink* sink = nullptr;
     // The module types racks use; null: the pool's (the built-in ones unless
     // it was given others).
     std::shared_ptr<const rack::Catalog> modules;
@@ -74,9 +79,11 @@ struct OfflineSettings {
     bool auditionNotes = false;
     // Internal freeze capture: full graph schedule, pre-fader main + auxiliaries.
     std::optional<model::Id> freezeTrack;
-    bool freezeProbe = false;            // prepare and return scheduling metadata only
-    double freezeTailLimitSeconds = 2.;  // bounded attempt; caller retries up to 600 s
-    bool freezeTail = false;             // reported tail plus a sample-counted silence window
+    // Prepares the plug-ins, reads no audio, and gives the scheduling alone.
+    bool freezeProbe = false;
+    // Instead of tailSeconds: until the tail its plug-ins report is over and a
+    // second of silence has followed, within 600 s.
+    bool freezeTail = false;
     // Render through the master with this track as the exclusive solo source.
     std::optional<model::Id> throughMaster;
     model::Tap tap = model::Tap::PostFader;
@@ -122,7 +129,8 @@ struct OfflineSettings {
 
 struct OfflineResult {
     std::int64_t freezeLatency = 0, freezeShift = 0, freezeTailFrames = 0;
-    audio::AudioData audio;             // master output, stereo, at the project rate
+    audio::AudioData audio;             // at the project rate; none when it went to a sink
+    std::int64_t frames = 0;            // of the audio, wherever it went
     std::uint32_t outputLatency = 0;    // the compensated master latency (samples)
     std::vector<std::string> warnings;  // e.g. missing plugins rendered as pass-through
     std::vector<std::string> log;       // plugin log lines

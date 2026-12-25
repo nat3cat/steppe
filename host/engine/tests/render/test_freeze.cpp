@@ -164,12 +164,17 @@ TEST_CASE("freeze: job permits unrelated edits and rejects changed sound") {
             released = true;
             cv.notify_all();
         }
-        {
-            std::unique_lock lock(mutex);
-            cv.wait(lock, [&] { return finished; });
-        }
-        f.bus->flushJobEvents();
-        auto state = requireValue(f.bus->jobs().status(job.find("job")->asString()));
+        // After the edit its place in the schedule is checked on a worker too.
+        json::Value state;
+        do {
+            {
+                std::unique_lock lock(mutex);
+                cv.wait(lock, [&] { return finished; });
+                finished = false;
+            }
+            f.bus->flushJobEvents();
+            state = requireValue(f.bus->jobs().status(job.find("job")->asString()));
+        } while (state["status"].asString() == "running");
         CHECK(state["status"].asString() == (stale ? "failed" : "done"));
         if (stale) CHECK(state["error"]["code"].asString() == "freeze.stale_target");
         CHECK(f.app->head().tracks.find(track)->freeze.has_value() == !stale);
@@ -452,6 +457,35 @@ TEST_CASE("freeze: reopen plays without plugins and failed unfreeze keeps the ca
         requireError(bus.execute({"track.unfreeze", *json::parse(R"({"track":"tr_1"})"), origin}));
     CHECK(unfreeze.code == "freeze.restore");
     REQUIRE(missing->head().tracks.find(track)->freeze);
+}
+
+TEST_CASE("freeze: what another channel lacks keeps none from freezing or thawing") {
+    Fixture f;
+    f.run("track.add", R"({"name":"Lacking"})");
+    f.run("fx.add", R"({"track":"tr_2","plugin":"com.suppleaudio.test.gain"})");
+    REQUIRE(f.app->save(f.dir / "song.project"));
+    AppOptions options;
+    options.workdir = f.dir / "reopen";
+    options.pluginPath = {f.dir / "missing-plugin-folder"};
+    auto missing = requireValue(EngineApp::create(options));
+    REQUIRE(missing->open(f.dir / "song.project"));
+    cmd::Dispatcher bus(f.registry, *missing);
+    const auto call = [&](const char* command) {
+        return bus.execute({command, *json::parse(R"({"track":"tr_1"})"), origin});
+    };
+    REQUIRE(call("track.freeze"));
+    REQUIRE(missing->head().tracks.find(track)->freeze);
+    // What it plays from when it is thawed has to be there.
+    const auto source = missing->mediaDir() / missing->head().media.begin()->value->path;
+    REQUIRE(std::filesystem::exists(source));
+    std::filesystem::rename(source, f.dir / "away.wav");
+    const auto refused = requireError(call("track.unfreeze"));
+    CHECK(refused.code == "freeze.restore");
+    CHECK(refused.message.find(source.filename().string()) != std::string::npos);
+    CHECK(missing->head().tracks.find(track)->freeze);
+    std::filesystem::rename(f.dir / "away.wav", source);
+    REQUIRE(call("track.unfreeze"));
+    CHECK_FALSE(missing->head().tracks.find(track)->freeze);
 }
 
 TEST_CASE("freeze: branches switch between independently frozen performances") {

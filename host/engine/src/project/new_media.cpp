@@ -7,6 +7,7 @@
 
 #include "project/media_files.h"
 #include "project/pending_folder.h"
+#include "supple/audio/audio_store.h"
 #include "supple/base/files.h"
 #include "supple/base/paths.h"
 #include "supple/base/sha256.h"
@@ -85,24 +86,58 @@ NewMedia::NewMedia(const EngineApp& app) : files_(std::make_shared<Files>(app.me
     files_->relative = !app.projectDir().empty();
 }
 
-Status NewMedia::add(const audio::AudioData& audio, const std::string& name) {
-    for (const auto& channel : audio.channels)
-        for (const float sample : channel)
-            if (!std::isfinite(sample))
+namespace {
+// A project's float WAV, checked and described as it is written.
+class FloatWav final : public FrameSink {
+  public:
+    explicit FloatWav(ByteSink& to) : wav_(to) {}
+    Status begin(double sampleRate, std::size_t channels, std::int64_t atMost) override {
+        source.format = "wav";
+        source.sampleRate = sampleRate;
+        source.channels = static_cast<int>(channels);
+        return wav_.begin(sampleRate, channels, atMost);
+    }
+    Status write(const float* const* in, std::size_t count) override {
+        for (int c = 0; c < source.channels; ++c)
+            if (!std::all_of(in[c], in[c] + count, [](float v) { return std::isfinite(v); }))
                 return Error("render.nonfinite", "the render has a sample that is not a number", {},
                              "repair or replace the plug-in or audio source that makes it");
-    auto file = files_->write([&](const fs::path& to) { return audio::writeWav(to, audio); });
+        source.frames += static_cast<std::int64_t>(count);
+        return wav_.write(in, count);
+    }
+    Status finish() { return wav_.finish(); }
+    model::MediaSource source;
+
+  private:
+    audio::WavEncoder wav_;
+};
+}  // namespace
+
+Status NewMedia::add(const std::string& name, const std::function<Status(FrameSink&)>& make,
+                     const std::function<bool()>& cancelled) {
+    model::MediaSource source;
+    auto file = files_->write([&](const fs::path& to) -> Status {
+        auto writer = FileWriter::create(to);
+        if (!writer) return std::move(writer).error();
+        FloatWav wav(*writer);
+        SUPPLE_TRY(make(wav));
+        SUPPLE_TRY(wav.finish());
+        source = std::move(wav.source);
+        return writer->finish();
+    });
     if (!file) return std::move(file).error();
-    auto hash = sha256File(file->pending);
+    auto hash = sha256File(file->pending, cancelled);
     if (!hash) return std::move(hash).error();
+    source.hash = std::move(*hash);
     file->name = paths::portableName(name, detail::kNameInFile);
-    file->source.hash = std::move(*hash);
-    file->source.format = "wav";
-    file->source.sampleRate = audio.sampleRate;
-    file->source.channels = static_cast<int>(audio.channelCount());
-    file->source.frames = static_cast<std::int64_t>(audio.frames());
+    file->source = std::move(source);
     files_->files.push_back(std::move(*file));
     return {};
+}
+
+Status NewMedia::add(const audio::AudioData& audio, const std::string& name) {
+    audio::HeldAudio held(audio);
+    return add(name, [&](FrameSink& to) { return copyFrames(held, to); });
 }
 
 Status NewMedia::addNamed(std::span<const std::uint8_t> bytes, model::MediaSource source) {

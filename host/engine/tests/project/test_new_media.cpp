@@ -67,6 +67,47 @@ TEST_CASE("new media takes the first free number and describes its files") {
     CHECK(requireError(checkedMedia(*f.app, sources[0])).code == "media.missing");
 }
 
+TEST_CASE("new media that is made a run at a time is the file it would be at once") {
+    Rig f;
+    auto audio = sound(0.1f, 40000);
+    audio.channels.resize(5, audio.channels[0]);
+    audio.channels[3][39999] = -0.5f;
+    NewMedia media(*f.app);
+    const auto make = [&](FrameSink& to) -> Status {
+        SUPPLE_TRY(to.begin(48000, 5, 100000));  // it may end sooner
+        std::vector<const float*> in;
+        for (const auto& channel : audio.channels) in.push_back(channel.data());
+        for (std::size_t at = 0, run = 1; at < 40000; at += run) {
+            run = std::min<std::size_t>(run * 3, 40000 - at);
+            SUPPLE_TRY(to.write(in.data(), run));
+            for (const float*& channel : in) channel += run;
+        }
+        return {};
+    };
+    REQUIRE(media.add("runs", make));
+    REQUIRE(media.add(audio, "whole"));
+    const auto sources =
+        requireValue(media.attach(*f.app, [](Sources made) -> Result<Sources> { return made; }));
+    REQUIRE(sources.size() == 2);
+    CHECK(sources[0].frames == 40000);
+    CHECK(sources[0].channels == 5);
+    CHECK(sources[0].sampleRate == 48000);
+    CHECK(sources[0].hash == sources[1].hash);
+
+    // One that fails on the way, or holds what is no number, leaves nothing.
+    {
+        NewMedia other(*f.app);
+        const auto failing = [&](FrameSink& to) -> Status {
+            SUPPLE_TRY(make(to));
+            return Error("test.stop", "stopped", {}, "go on");
+        };
+        CHECK(requireError(other.add("failed", failing)).code == "test.stop");
+        audio.channels[4][20000] = std::numeric_limits<float>::quiet_NaN();
+        CHECK(requireError(other.add("nan", make)).code == "render.nonfinite");
+    }
+    CHECK(f.files() == Names{"runs.wav", "whole.wav"});
+}
+
 TEST_CASE("new media named after something with a very long name gets a file") {
     Rig f;
     NewMedia media(*f.app);
