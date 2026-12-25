@@ -341,12 +341,12 @@ void registerDspPreview(cmd::Registry& registry, Access app, cmd::Exposure expos
             .field("patch", &PreviewArgs::patch)
             .field("signal", &PreviewArgs::signal, signalSchema())
             .field("audio_file", &PreviewArgs::audioFile,
-                   schema::string().minLength(1).doc(
-                       "the absolute path of a WAV, FLAC or MP3 (10 minutes at most) the file "
-                       "signal plays through an effect"))
+                   schema::string().minLength(1).doc("the absolute path of a WAV, AIFF, FLAC, MP3 "
+                                                     "or Ogg (10 minutes at most) the file "
+                                                     "signal plays through an effect"))
             .field("sidechain_file", &PreviewArgs::sidechainFile,
-                   schema::string().minLength(1).doc(
-                       "absolute path to a WAV, FLAC or MP3 for the key input, up to 10 minutes"))
+                   schema::string().minLength(1).doc("absolute path to a WAV, AIFF, FLAC, MP3 or "
+                                                     "Ogg for the key input, up to 10 minutes"))
             .field("level_db", &PreviewArgs::levelDb,
                    schema::number().range(-60, 0).unit(units::Unit::dB))
             .defaultValue(-12.0)
@@ -379,7 +379,7 @@ void registerDspPreview(cmd::Registry& registry, Access app, cmd::Exposure expos
                 {"dsp.file",
                  "the file signal without audio_file, or a file that is not absolute, is over 10 "
                  "minutes or holds no audio",
-                 "choose a WAV, FLAC or MP3 for the indicated input"},
+                 "choose a WAV, AIFF, FLAC, MP3 or Ogg for the indicated input"},
                 {"dsp.sidechain", "a key file without a key input or a signal to play",
                  "choose a plugin with a key input and play a signal of positive duration"},
                 {"dsp.pointer", "a missing position, unknown key or too many steps",

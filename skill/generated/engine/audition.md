@@ -86,7 +86,7 @@ Result:
 
 Play an audio file once on outputs 1/2, outside the project.
 
-A WAV, FLAC or MP3 file plays from its start, once, on the device's outputs 1 and 2 (mono on both; a wider file's first two channels), whether the transport is stopped or playing. It does not pass the project's tracks, masters or meters, and renders and recordings never contain it. The file's start, up to 28,800,000 frames at the higher of its rate and the device's (ten minutes at 48 kHz, 2.5 at 192 kHz), is read and resampled to the device's rate before it sounds (decoding: true meanwhile; truncated: true when the file is longer). path: absolute, or a name in the project's media folder. A second call replaces what plays; it ends at the file's end, with audition.stop, when the engine stops or another project is opened. Not an undo step, not saved.
+A WAV, AIFF, FLAC, MP3 or Ogg file plays from its start, once, on the device's outputs 1 and 2 (mono on both; a wider file's first two channels), whether the transport is stopped or playing. It does not pass the project's tracks, masters or meters, and renders and recordings never contain it. The file's start, up to 28,800,000 frames at the higher of its rate and the device's (ten minutes at 48 kHz, 2.5 at 192 kHz), is read and resampled to the device's rate before it sounds (decoding: true meanwhile; truncated: true when the file is longer). path: absolute, or a name in the project's media folder. A second call replaces what plays; it ends at the file's end, with audition.stop, when the engine stops or another project is opened. Not an undo step, not saved.
 
 Kind: `action`. Exposure: `mcp-exec`.
 
@@ -134,7 +134,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 ### Errors
 
 - `engine.stopped`: the engine is not running Hint: engine.start first
-- `audition.file`: the file is missing, unreadable or not WAV, FLAC or MP3 Hint: give a WAV, FLAC or MP3 file: an absolute path, or a name in the project's media folder
+- `audition.file`: the file is missing, unreadable or not WAV, AIFF, FLAC, MP3 or Ogg Hint: give a WAV, AIFF, FLAC, MP3 or Ogg file: an absolute path, or a name in the project's media folder
 
 ### Examples
 

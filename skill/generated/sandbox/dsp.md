@@ -719,8 +719,8 @@ Kind: `action`. Exposure: `mcp-tool`.
 | `script` | string |  |  |  |  |
 | `patch` | value |  |  |  |  |
 | `signal` | string |  |  |  | One of: sine, sweep, impulse, noise, silence, notes, note, file. |
-| `audio_file` | string |  |  |  | the absolute path of a WAV, FLAC or MP3 (10 minutes at most) the file signal plays through an effect |
-| `sidechain_file` | string |  |  |  | absolute path to a WAV, FLAC or MP3 for the key input, up to 10 minutes |
+| `audio_file` | string |  |  |  | the absolute path of a WAV, AIFF, FLAC, MP3 or Ogg (10 minutes at most) the file signal plays through an effect |
+| `sidechain_file` | string |  |  |  | absolute path to a WAV, AIFF, FLAC, MP3 or Ogg for the key input, up to 10 minutes |
 | `level_db` | number or string | dB | -60.0..0.0 | -12.0 | Quantity strings are range-checked by the server. |
 | `frequency_hz` | number or string | Hz | 10.0..20000.0 | 1000.0 | Quantity strings are range-checked by the server. |
 | `seconds` | number |  | 0.0..10.0 | 1.0 |  |
@@ -793,7 +793,7 @@ Kind: `action`. Exposure: `mcp-tool`.
 - `dsp.id_taken`: another script in the library has the script's id Hint: give each script its own Info.id
 - `dsp.not_listed`: the script compiles but no plugin has its id Hint: put the script player on the plugin path
 - `dsp.signal`: a signal the plugin cannot play Hint: an effect plays audio signals, an instrument notes
-- `dsp.file`: the file signal without audio_file, or a file that is not absolute, is over 10 minutes or holds no audio Hint: choose a WAV, FLAC or MP3 for the indicated input
+- `dsp.file`: the file signal without audio_file, or a file that is not absolute, is over 10 minutes or holds no audio Hint: choose a WAV, AIFF, FLAC, MP3 or Ogg for the indicated input
 - `dsp.sidechain`: a key file without a key input or a signal to play Hint: choose a plugin with a key input and play a signal of positive duration
 - `dsp.pointer`: a missing position, unknown key or too many steps Hint: give a key name or mouse coordinates and a drag's end, in at most 64 steps
 - `dsp.no_picture`: the plugin cannot draw its editor without a window Hint: scripts can, through the script player; other plugins need the editor-picture extension
@@ -877,7 +877,7 @@ Kind: `action`. Exposure: `mcp-tool`.
 | `script` | string |  |  |  |  |
 | `patch` | value |  |  |  |  |
 | `signals` | array |  |  |  | default: effects five, or file with audio_file; instruments three, or notes and silence with custom notes |
-| `audio_file` | string |  |  |  | the absolute path of a WAV, FLAC or MP3 (10 minutes at most) the file signal plays through an effect |
+| `audio_file` | string |  |  |  | the absolute path of a WAV, AIFF, FLAC, MP3 or Ogg (10 minutes at most) the file signal plays through an effect |
 | `automation` | array |  |  |  | discrete physical-value changes on every signal |
 | `automation[].param` | string |  |  |  | semantic patch key |
 | `automation[].at_s` | number |  | 0.0.. |  |  |
@@ -888,7 +888,7 @@ Kind: `action`. Exposure: `mcp-tool`.
 | `sidechain.frequency_hz` | number or string | Hz | 10.0..20000.0 | 100.0 | Quantity strings are range-checked by the server. |
 | `sidechain.start_s` | number |  | 0.0.. |  | default: 0.25 * seconds |
 | `sidechain.length_s` | number |  |  |  | default: 0.5 * seconds |
-| `sidechain_file` | string |  |  |  | absolute path to a WAV, FLAC or MP3 key (up to 10 minutes) |
+| `sidechain_file` | string |  |  |  | absolute path to a WAV, AIFF, FLAC, MP3 or Ogg key (up to 10 minutes) |
 | `notes` | array |  |  |  | instrument sequence replacing the notes stimulus |
 | `notes[].key` | integer |  | 0.0..127.0 |  |  |
 | `notes[].velocity` | number |  | ..1.0 | 0.8 |  |
@@ -1105,7 +1105,7 @@ Kind: `action`. Exposure: `mcp-tool`.
 - `dsp.sidechain`: no key input, multiple keys or invalid key timing Hint: use one key on a plugin with a sidechain, within seconds if timed
 - `dsp.notes`: invalid custom sequence or signal selection Hint: use an instrument, notes or notes and silence, and spans within seconds
 - `dsp.frequency`: a sine at or above half the sample rate Hint: lower frequency_hz or raise sample_rate
-- `dsp.file`: the file signal without audio_file, or a file that is not absolute, is over 10 minutes or holds no audio Hint: give an absolute path to a WAV, FLAC or MP3 with audio
+- `dsp.file`: the file signal without audio_file, or a file that is not absolute, is over 10 minutes or holds no audio Hint: give an absolute path to a WAV, AIFF, FLAC, MP3 or Ogg with audio
 
 ### Examples
 

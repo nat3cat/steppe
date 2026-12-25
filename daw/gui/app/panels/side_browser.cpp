@@ -43,8 +43,15 @@ struct FileType {
     const char* extension;
     const char* name;
 };
-constexpr std::array<FileType, 5> kFileTypes{
-    {{".wav", "WAV"}, {".flac", "FLAC"}, {".mp3", "MP3"}, {".mid", "MIDI"}, {".midi", "MIDI"}}};
+constexpr std::array<FileType, 9> kFileTypes{{{".wav", "WAV"},
+                                              {".aif", "AIFF"},
+                                              {".aiff", "AIFF"},
+                                              {".aifc", "AIFF"},
+                                              {".flac", "FLAC"},
+                                              {".mp3", "MP3"},
+                                              {".ogg", "Ogg"},
+                                              {".mid", "MIDI"},
+                                              {".midi", "MIDI"}}};
 
 const char* fileTypeName(const fs::path& file) {
     std::string ext = file.extension().string();

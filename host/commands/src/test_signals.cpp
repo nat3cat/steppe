@@ -59,7 +59,7 @@ Status checkPlayable(Signal s, bool instrument, const std::string& plugin, bool 
                                 : "use sine, sweep, impulse, noise, silence or file");
     if (s == Signal::File && !fileGiven)
         return Error("dsp.file", "the file signal plays audio_file, which is not given",
-                     "/audio_file", "give audio_file a WAV, FLAC or MP3 to play");
+                     "/audio_file", "give audio_file a WAV, AIFF, FLAC, MP3 or Ogg to play");
     return {};
 }
 
@@ -144,7 +144,7 @@ Result<audio::AudioData> fileSignal(const std::string& path, double rate,
     if (!audio) return std::move(audio).error().at(arg);
     if (audio->channels.empty() || audio->frames() == 0)
         return Error("dsp.file", field + " holds no audio", arg,
-                     "give a WAV, FLAC or MP3 with at least one frame");
+                     "give a WAV, AIFF, FLAC, MP3 or Ogg with at least one frame");
     if (audio->truncated) log.push_back(field + " is truncated; playing what is there");
     if (audio->channels.size() > 2) {
         log.push_back(field + " has " + std::to_string(audio->channels.size()) +

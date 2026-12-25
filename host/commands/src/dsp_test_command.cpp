@@ -92,51 +92,52 @@ void registerDspTest(cmd::Registry& registry, Access app, const std::string& exa
                     .field("start_s", &Note::startS, schema::number().min(0))
                     .field("length_s", &Note::lengthS, schema::number().exclusiveMin(0))
                     .build();
-    c.args = schema::object<TestArgs>("dsp_test_args")
-                 .field("plugin", &TestArgs::plugin, schema::string().minLength(1))
-                 .field("script", &TestArgs::script, schema::string().minLength(1))
-                 .field("patch", &TestArgs::patch)
-                 .field("signals", &TestArgs::signals,
-                        schema::arrayOf(signalSchema())
-                            .doc("default: effects five, or file with audio_file; instruments "
-                                 "three, or notes and silence with custom notes"))
-                 .field("audio_file", &TestArgs::audioFile,
-                        schema::string().minLength(1).doc(
-                            "the absolute path of a WAV, FLAC or MP3 (10 minutes at most) the file "
-                            "signal plays through an effect"))
-                 .field("automation", &TestArgs::automation,
-                        schema::arrayOf(automationEvent)
-                            .minItems(1)
-                            .maxItems(1024)
-                            .doc("discrete physical-value changes on every signal"))
-                 .field("sidechain", &TestArgs::sidechain,
-                        sidechainArgs.doc("timed generated key input"))
-                 .field("sidechain_file", &TestArgs::sidechainFile,
-                        schema::string().minLength(1).doc(
-                            "absolute path to a WAV, FLAC or MP3 key (up to 10 minutes)"))
-                 .field("notes", &TestArgs::notes,
-                        schema::arrayOf(note).minItems(1).maxItems(1024).doc(
-                            "instrument sequence replacing the notes stimulus"))
-                 .field("level_db", &TestArgs::levelDb,
-                        schema::number().range(-60, 0).unit(units::Unit::dB))
-                 .defaultValue(-12.0)
-                 .field("frequency_hz", &TestArgs::frequencyHz,
-                        schema::number().range(10, 20000).unit(units::Unit::Hz))
-                 .defaultValue(1000.0)
-                 .field("seconds", &TestArgs::seconds, schema::number().range(0.1, 10))
-                 .defaultValue(1.0)
-                 .field("sample_rate", &TestArgs::sampleRate,
-                        schema::number()
-                            .range(8000, 384000)
-                            .unit(units::Unit::Hz)
-                            .doc("default: the session's or project's rate"))
-                 .field("save", &TestArgs::save)
-                 .defaultValue(false)
-                 .field("trace_points", &TestArgs::tracePoints,
-                        schema::integerOf<int>().range(1, 4096).doc(
-                            "intervals the signal's traces are kept in"))
-                 .defaultValue(100)
-                 .build();
+    c.args =
+        schema::object<TestArgs>("dsp_test_args")
+            .field("plugin", &TestArgs::plugin, schema::string().minLength(1))
+            .field("script", &TestArgs::script, schema::string().minLength(1))
+            .field("patch", &TestArgs::patch)
+            .field("signals", &TestArgs::signals,
+                   schema::arrayOf(signalSchema())
+                       .doc("default: effects five, or file with audio_file; instruments "
+                            "three, or notes and silence with custom notes"))
+            .field("audio_file", &TestArgs::audioFile,
+                   schema::string().minLength(1).doc("the absolute path of a WAV, AIFF, FLAC, MP3 "
+                                                     "or Ogg (10 minutes at most) the file "
+                                                     "signal plays through an effect"))
+            .field("automation", &TestArgs::automation,
+                   schema::arrayOf(automationEvent)
+                       .minItems(1)
+                       .maxItems(1024)
+                       .doc("discrete physical-value changes on every signal"))
+            .field("sidechain", &TestArgs::sidechain,
+                   sidechainArgs.doc("timed generated key input"))
+            .field("sidechain_file", &TestArgs::sidechainFile,
+                   schema::string().minLength(1).doc(
+                       "absolute path to a WAV, AIFF, FLAC, MP3 or Ogg key (up to 10 minutes)"))
+            .field("notes", &TestArgs::notes,
+                   schema::arrayOf(note).minItems(1).maxItems(1024).doc(
+                       "instrument sequence replacing the notes stimulus"))
+            .field("level_db", &TestArgs::levelDb,
+                   schema::number().range(-60, 0).unit(units::Unit::dB))
+            .defaultValue(-12.0)
+            .field("frequency_hz", &TestArgs::frequencyHz,
+                   schema::number().range(10, 20000).unit(units::Unit::Hz))
+            .defaultValue(1000.0)
+            .field("seconds", &TestArgs::seconds, schema::number().range(0.1, 10))
+            .defaultValue(1.0)
+            .field("sample_rate", &TestArgs::sampleRate,
+                   schema::number()
+                       .range(8000, 384000)
+                       .unit(units::Unit::Hz)
+                       .doc("default: the session's or project's rate"))
+            .field("save", &TestArgs::save)
+            .defaultValue(false)
+            .field("trace_points", &TestArgs::tracePoints,
+                   schema::integerOf<int>().range(1, 4096).doc(
+                       "intervals the signal's traces are kept in"))
+            .defaultValue(100)
+            .build();
     auto point = schema::object<ResponsePoint>("dsp_response_point")
                      .field("hz", &ResponsePoint::hz)
                      .field("db", &ResponsePoint::db)
@@ -231,7 +232,7 @@ void registerDspTest(cmd::Registry& registry, Access app, const std::string& exa
                 {"dsp.file",
                  "the file signal without audio_file, or a file that is not absolute, is over 10 "
                  "minutes or holds no audio",
-                 "give an absolute path to a WAV, FLAC or MP3 with audio"}};
+                 "give an absolute path to a WAV, AIFF, FLAC, MP3 or Ogg with audio"}};
     if (!exampleEffect.empty()) {
         auto args =
             json::Value::object({{"plugin", exampleEffect}, {"signals", json::Value::array()}});

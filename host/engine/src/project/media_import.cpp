@@ -21,10 +21,14 @@ const char* formatName(audio::Container container) {
     switch (container) {
         case audio::Container::Wav:
             return "wav";
+        case audio::Container::Aiff:
+            return "aiff";
         case audio::Container::Flac:
             return "flac";
         case audio::Container::Mp3:
             return "mp3";
+        case audio::Container::Vorbis:
+            return "vorbis";
         case audio::Container::Unknown:
             return "";
     }

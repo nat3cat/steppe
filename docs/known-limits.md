@@ -44,7 +44,6 @@ delete its line.
 - Pan automation does nothing in dual pan mode.
 - A take's `pitch` envelope, which only a file can bring, is not played.
 - Projects saved before pan laws could be chosen play louder. Nothing corrects it.
-- AIFF and Ogg Vorbis can be rendered but not imported.
 - A recording may be of any length, but what is made from it is put together in
   memory: a render ends at 93 minutes (at 48 kHz), a frozen track and an exported
   audio item at 46 minutes of stereo.

@@ -100,7 +100,7 @@ Result<AuditionInfo> AuditionPlayer::play(const fs::path& file) {
     auto inspected = audio::inspect(file);
     if (!inspected)
         return Error("audition.file", file.string() + ": " + inspected.error().message, "/path",
-                     "give a WAV, FLAC or MP3 file: an absolute path, or a name in the "
+                     "give a WAV, AIFF, FLAC, MP3 or Ogg file: an absolute path, or a name in the "
                      "project's media folder");
     stop();
     rate_ = engine_->config().sampleRate;

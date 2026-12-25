@@ -5,15 +5,18 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <tuple>
 #include <utility>
 
 #include "../../../../tests/file_platform.h"
 #include "../../../../tests/wav_stream_test_support.h"
 #include "../../src/project/media_files.h"
 #include "engine_fixture.h"
+#include "render/render_chain.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
@@ -337,4 +340,51 @@ TEST_CASE("import and save reopen accept a recording promoted to RF64") {
     auto bytes = requireValue(readFile(copy));
     CHECK(std::string(reinterpret_cast<const char*>(bytes.data()), 4) == "RF64");
     CHECK(sha256File(wave).value() == sha256File(copy).value());
+}
+
+TEST_CASE("AIFF and Ogg Vorbis files are imported and heard like a WAV") {
+    using namespace supple;
+    const auto root =
+        fs::temp_directory_path() / ("supple-import-kinds-" + std::to_string(test::processId()));
+    fs::remove_all(root);
+    struct Cleanup {
+        fs::path path;
+        ~Cleanup() { fs::remove_all(path); }
+    } cleanup{root};
+    fs::create_directories(root);
+    audio::AudioData tone;
+    tone.sampleRate = 48000;
+    tone.channels.assign(2, std::vector<float>(48000));
+    for (std::size_t i = 0; i < tone.frames(); ++i)
+        tone.channels[0][i] = tone.channels[1][i] =
+            static_cast<float>(0.25 * std::sin(0.05 * static_cast<double>(i)));
+    REQUIRE(writeFileAtomic(root / "tone.aiff",
+                            requireValue(audio::encodeAiff(tone, {.dither = false}))));
+    RenderEncoding ogg;
+    ogg.format = rs::Format::Vorbis;
+    REQUIRE(writeFileAtomic(root / "tone.ogg", requireValue(encodeRender(tone, ogg, {}))));
+    for (const auto& [name, format, close] :
+         {std::tuple{"tone.aiff", "aiff", 1e-6}, std::tuple{"tone.ogg", "vorbis", 0.02}}) {
+        CAPTURE(name);
+        auto created = createApp({.workdir = root / format});
+        auto& app = *created;
+        EngineRegistry registry;
+        cmd::Dispatcher dispatcher(registry, app);
+        const cmd::Origin origin{cmd::Origin::Type::Test, "import", ""};
+        REQUIRE(dispatcher.execute({"track.add", *json::parse(R"({"name":"Audio"})"), origin}));
+        auto args = *json::parse(R"({"track":"tr_1","position":0})");
+        args["audio_file"] = (root / name).string();
+        REQUIRE(dispatcher.execute({"item.add", args, origin}));
+        const auto& source = *app.head().media.begin()->value;
+        CHECK(source.format == format);
+        CHECK(source.frames == 48000);
+        CHECK(source.channels == 2);
+        const auto heard = requireValue(app.renderMix({.endSeconds = 1.0})).audio;
+        REQUIRE(heard.frames() == 48000);
+        double worst = 0;
+        for (std::size_t i = 4800; i < 43200; ++i)
+            worst = std::max(worst, std::abs(static_cast<double>(heard.channels[0][i]) -
+                                             static_cast<double>(tone.channels[0][i])));
+        CHECK(worst < close);
+    }
 }

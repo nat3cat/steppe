@@ -51,7 +51,7 @@ Kind: `query`. Exposure: `mcp-tool`.
 ### Errors
 
 - `sandbox.unknown_render`: no such render Hint: session.get lists the renders
-- `audio.*`: the file cannot be read Hint: WAV, FLAC or MP3
+- `audio.*`: the file cannot be read Hint: WAV, AIFF, FLAC, MP3 or Ogg
 
 ### Examples
 

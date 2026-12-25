@@ -69,13 +69,18 @@ the sound becomes in mono.
 
 ## Sound files
 
-`libs/audio-file` reads WAV, RF64, FLAC and MP3 and writes WAV, not on the audio thread. `inspect` reads only the header.
+`libs/audio-file` reads WAV, RF64, AIFF, FLAC, MP3 and Ogg Vorbis and writes WAV, AIFF and FLAC, not on the audio
+thread. `inspect` reads only the header.
 A WAV whose data size is unknown (all ones, as a pipe leaves it) runs to the end of its file.
 
 - `readAudio` holds a file's audio. `decodeAudio` hands the same samples over a run at a time and holds neither.
 - `readAudioHead` reads one part: PCM jumps there, compressed files decode up to it.
 - `FrameReader` keeps a file open and reads any frames of it, for files whose frames have one size: PCM, float and
-  companded WAV. It reads the file it opened, whatever has that name by now.
+  companded WAV and AIFF. It reads the file it opened, whatever has that name by now.
+- The encoders take a `FrameSource` and write to a `ByteSink`, a run at a time, and hold neither the audio nor the
+  file. `WavEncoder` is one whose length is known only at the end. Those that take `AudioData` are the same.
+- `AudioStore` keeps audio that is made before it is read: a short sound in memory, a longer one in a scratch file
+  that the system deletes with the program.
 
 Whichever way a sample is read, it is the same.
 

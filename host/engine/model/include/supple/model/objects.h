@@ -466,7 +466,7 @@ struct Take {
 struct MediaSource {
     std::string path;    // relative to the project's media_dir when inside it
     std::string hash;    // "sha256:<hex>" of the file bytes; empty in older projects
-    std::string format;  // "wav", "flac", "mp3"
+    std::string format;  // "wav", "aiff", "flac", "mp3", "vorbis"
     double sampleRate = 0.0;
     int channels = 0;
     std::int64_t frames = 0;

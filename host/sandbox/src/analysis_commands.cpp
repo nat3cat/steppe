@@ -32,7 +32,7 @@ Result<Loaded> load(Session& s, const std::string& ref, std::string_view path) {
     if (!a) {
         Error e = std::move(a).error();
         e.path = std::string(path);
-        if (e.hint.empty()) e.hint = "a render id (rd_1) or a WAV/FLAC/MP3 path";
+        if (e.hint.empty()) e.hint = "a render id (rd_1) or a WAV, AIFF, FLAC, MP3 or Ogg path";
         return e;
     }
     l.data = std::move(*a);
@@ -172,7 +172,7 @@ void registerAnalysisCommands(cmd::Registry& registry) {
                        .field("summary", &AnalyzeResult::summary)
                        .build();
         c.errors = {{"sandbox.unknown_render", "no such render", "session.get lists the renders"},
-                    {"audio.*", "the file cannot be read", "WAV, FLAC or MP3"}};
+                    {"audio.*", "the file cannot be read", "WAV, AIFF, FLAC, MP3 or Ogg"}};
         c.examples = {{"Analyze the last render", obj(R"({"source": "rd_1"})"),
                        obj(R"({"report": "<any>", "summary": "<any>"})"), "synth_and_render"}};
         c.run = [](const AnalyzeArgs& a, Context& ctx) -> Result<AnalyzeResult> {

@@ -58,7 +58,7 @@ Result<Target> targetOf(const Session& s, const json::Value& target) {
     if (!reference) return out;
     if (!reference->isString())
         return Error("optimize.target", "reference is a render id or a path", "/target/reference",
-                     "use a render id (rd_1) or a WAV/FLAC/MP3 path string");
+                     "use a render id (rd_1) or a WAV, AIFF, FLAC, MP3 or Ogg path string");
     out.reference = reference->asString();
     if (isRenderRef(reference->asString())) {
         auto r = s.findRender(reference->asString());
