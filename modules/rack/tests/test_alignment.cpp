@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // Parallel paths through modules with latency (docs/specs/rack.md#latency):
 // what align() works out, and that a schedule plays it to the bit, whatever
-// the host's block.
+// the host's block and through an edit.
 #include <doctest/doctest.h>
 
 #include <algorithm>
@@ -312,4 +312,29 @@ TEST_CASE("rack: a restart empties the waiting cables, the next schedule keeps t
     rig.play(1000, 64, 3000);
     CHECK_FALSE(silent(3000, 3100));  // the late module was not restarted
     CHECK(silent(3100, 4000));
+}
+
+TEST_CASE("rack: a loop goes on through an edit as if there had been none" *
+          doctest::description("rt")) {
+    const auto play = [](int edit, int block) {
+        Rig rig;
+        // What it has heard so far, slowly forgotten.
+        const int source = rig.wave(), sum = rig.mix(), ear = rig.ear();
+        rig.modules[static_cast<std::size_t>(sum)]->setParam(0, 0.99);
+        rig.cable(source, sum);
+        rig.cable(sum, sum, 1);
+        rig.cable(sum, ear);
+        rig.schedule = rig.scheduled();
+        rig.play(edit, block);
+        rig.ear();
+        auto next = rig.scheduled();
+        next->carry(*rig.schedule);
+        rig.schedule = std::move(next);
+        rig.play(2000 - edit, block, edit);
+        return rig.heard(ear);
+    };
+    const auto expected = play(0, 64);  // before the first frame
+    CHECK((play(1000, 64) == expected));
+    CHECK((play(1000, 37) == expected));
+    CHECK((play(1024, 512) == expected));
 }

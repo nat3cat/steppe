@@ -965,8 +965,9 @@ TEST_CASE("racks: a song-following module seeks off the grid as offline" *
 }
 
 // A loop going round keeps the history: modules and feedback samples run
-// on, as one continuous offline render does.
-TEST_CASE("racks: a loop wrap keeps a feedback rack's history" * doctest::description("rt")) {
+// on, as one continuous offline render does. So does an edit elsewhere.
+TEST_CASE("racks: a loop wrap and an edit keep a feedback rack's history" *
+          doctest::description("rt")) {
     for (const bool anticipative : {false, true}) {
         INFO("anticipative " << anticipative);
         model::Project project;
@@ -997,7 +998,9 @@ TEST_CASE("racks: a loop wrap keeps a feedback rack's history" * doctest::descri
         REQUIRE(engine.load(scene));
         engine.setLoop(0, 0.016, true);
         engine.play();
-        runCycles(engine, backend, anticipative, 48, 128);
+        runCycles(engine, backend, anticipative, 20, 128);
+        REQUIRE(engine.load(engine_fixture::recompiled(scene)));
+        runCycles(engine, backend, anticipative, 28, 128);
         engine.stop();
         CHECK(engine.processErrors() == 0);
         CHECK(worstFrom(backend.capture().channels[0], 0, reference.audio.channels[0]) == 0.0);

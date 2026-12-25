@@ -84,8 +84,9 @@ class Schedule {
     void align(const Alignment& alignment);
     // How many frames after the rack's input a module hears it.
     std::int64_t late(int module) const { return modules_[static_cast<std::size_t>(module)].late; }
-    // Takes over what waits in the cables of the schedule this one follows, by
-    // module id and output, where the room for it is the same. Audio thread.
+    // Takes over what the cables of the schedule this one follows still hold, by
+    // module id and output: the last frame for those that close a loop, and for
+    // those that wait their past, where the room for it is the same. Audio thread.
     void carry(Schedule& previous) SUPPLE_RT;
 
     // `frames` frames whose first is at timeline `position`.
@@ -174,6 +175,9 @@ class Schedule {
     void bindWholeBlock(ModulePlan& m, int n) SUPPLE_RT;
     Signal signal(const Source& s) const SUPPLE_RT;
     double value(const Source& s, int c, int f) const SUPPLE_RT;
+    // What a cable that closes a loop has at the next block's first frame: the
+    // last of the `frames` its output just played.
+    void keep(std::size_t cable, const ModulePlan& from, std::size_t output, int frames) SUPPLE_RT;
     // Keeps `n` frames of a module's outputs, which start `phase` frames into a
     // grid interval, and gives the taps theirs.
     void wait(ModulePlan& m, int phase, int n) SUPPLE_RT;

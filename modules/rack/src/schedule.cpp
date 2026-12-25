@@ -228,21 +228,43 @@ void Schedule::align(const Alignment& alignment) {
 }
 
 void Schedule::carry(Schedule& previous) SUPPLE_RT {
-    const auto& before = previous.patch_.modules;
-    std::size_t k = 0;  // both patches are in id order
+    const auto before = [&](std::size_t module) SUPPLE_RT -> ModulePlan* {
+        const auto& known = previous.patch_.modules;  // in id order
+        const auto id = patch_.modules[module].id;
+        const auto at = std::lower_bound(known.begin(), known.end(), id,
+                                         [](const auto& m, auto want) { return m.id < want; });
+        return at == known.end() || at->id != id
+                   ? nullptr
+                   : &previous.modules_[static_cast<std::size_t>(at - known.begin())];
+    };
     for (std::size_t m = 0; m < modules_.size(); ++m) {
         if (modules_[m].lines.empty()) continue;
-        while (k < before.size() && before[k].id < patch_.modules[m].id) ++k;
-        if (k == before.size()) return;
-        if (before[k].id != patch_.modules[m].id) continue;
+        ModulePlan* const was = before(m);
+        if (!was) continue;
         for (Line& line : modules_[m].lines)
-            for (Line& old : previous.modules_[k].lines)
+            for (Line& old : was->lines)
                 if (old.output == line.output && old.channels.size() == line.channels.size()) {
                     std::swap(line.samples, old.samples);
                     std::swap(line.channels, old.channels);
                     line.written = old.written;
                 }
     }
+    if (previous.lastFrames_ == 0) return;
+    for (std::size_t k = 0; k < feedback_.size(); ++k) {
+        if (!feedback_[k]) continue;
+        const ModulePlan* const was = before(static_cast<std::size_t>(patch_.cables[k].from));
+        const auto output = static_cast<std::size_t>(patch_.cables[k].output);
+        if (was && output < was->outputs.size()) keep(k, *was, output, previous.lastFrames_);
+    }
+}
+
+void Schedule::keep(std::size_t cable, const ModulePlan& from, std::size_t output,
+                    int frames) SUPPLE_RT {
+    const int channels = from.channels[output];
+    carryChannels_[cable] = channels;
+    for (int c = 0; c < channels; ++c)
+        carry_[cable][static_cast<std::size_t>(c)] =
+            from.outputs[output][static_cast<std::size_t>(c * kGrid + frames - 1)];
 }
 
 void Schedule::wait(ModulePlan& m, int phase, int n) SUPPLE_RT {
@@ -520,17 +542,10 @@ void Schedule::process(std::int64_t position, int frames, Clock& clock) SUPPLE_R
             }
             for (int mi : step.modules) wait(modules_[static_cast<std::size_t>(mi)], phase, n);
         }
-        for (std::size_t k = 0; k < feedback_.size(); ++k) {
-            if (!feedback_[k]) continue;
-            const Patch::Cable& c = patch_.cables[k];
-            const ModulePlan& src = modules_[static_cast<std::size_t>(c.from)];
-            const int ch = src.channels[static_cast<std::size_t>(c.output)];
-            carryChannels_[k] = ch;
-            for (int ci = 0; ci < ch; ++ci)
-                carry_[k][static_cast<std::size_t>(ci)] =
-                    src.outputs[static_cast<std::size_t>(c.output)]
-                               [static_cast<std::size_t>(ci * kGrid + n - 1)];
-        }
+        for (std::size_t k = 0; k < feedback_.size(); ++k)
+            if (feedback_[k])
+                keep(k, modules_[static_cast<std::size_t>(patch_.cables[k].from)],
+                     static_cast<std::size_t>(patch_.cables[k].output), n);
         for (ModulePlan& m : modules_) {
             if (!m.instance) continue;
             for (std::size_t o = 0; o < m.outputs.size(); ++o)
