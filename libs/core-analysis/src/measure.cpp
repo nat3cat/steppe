@@ -27,52 +27,81 @@ Stats stats(const std::vector<double>& v) {
     return s;
 }
 
-Status validate(const Signal& s) {
-    if (s.channels.empty() || s.frames <= 0)
+Status validate(const FrameSource& s, Layout layout) {
+    if (s.channels() == 0 || s.frames() <= 0)
         return Error("analysis.empty", "the signal has no audio", {},
                      "render at least a few milliseconds");
-    if (!(s.sampleRate >= 22050.0 && s.sampleRate <= 192000.0))
+    if (!(s.sampleRate() >= 22050.0 && s.sampleRate() <= 192000.0))
         return Error("analysis.sample_rate", "sample rate must be 22.05..192 kHz", {},
                      "resample first (audio::resample)");
-    const std::size_t expected = s.layout == Layout::Mono         ? 1
-                                 : s.layout == Layout::Stereo     ? 2
-                                 : s.layout == Layout::Surround50 ? 5
-                                                                  : 6;
-    if (s.channels.size() != expected)
+    const std::size_t expected = layout == Layout::Mono         ? 1
+                                 : layout == Layout::Stereo     ? 2
+                                 : layout == Layout::Surround50 ? 5
+                                                                : 6;
+    if (s.channels() != expected)
         return Error("analysis.layout", "channel count does not match layout", "/channels",
                      "supply channels in the declared layout order");
-    for (const float* channel : s.channels) {
-        if (!channel) return Error("analysis.samples", "channel data is null", "/channels");
-        for (std::int64_t i = 0; i < s.frames; ++i)
-            if (!std::isfinite(channel[i]))
-                return Error("analysis.samples", "audio contains nonfinite samples", "/channels",
-                             "supply finite audio samples");
-    }
     return {};
 }
 
-std::vector<double> downmix(const Signal& s) {
-    const auto n = static_cast<std::size_t>(s.frames);
-    if (s.layout == Layout::Mono) return {s.channels[0], s.channels[0] + n};
-    std::vector<double> m(n);
-    if (s.layout == Layout::Stereo) {
-        for (std::size_t i = 0; i < n; ++i)
-            m[i] = 0.5 *
-                   (static_cast<double>(s.channels[0][i]) + static_cast<double>(s.channels[1][i]));
-        return m;
-    }
-    // BS.1770 weights in layout order. Omit LFE in 5.1.
-    constexpr double w50[5] = {1, 1, 1, 1.41, 1.41};
-    constexpr double w51[6] = {1, 1, 1, 0, 1.41, 1.41};
-    const double* weights = s.layout == Layout::Surround50 ? w50 : w51;
-    double sum = 0.0;
-    for (std::size_t c = 0; c < s.channels.size(); ++c) {
-        for (std::size_t i = 0; i < n; ++i)
-            m[i] += weights[c] * static_cast<double>(s.channels[c][i]);
-        sum += weights[c];
-    }
-    for (double& v : m) v /= sum;
-    return m;
+Status validate(const Signal& s) {
+    if (auto shape = validate(SignalSource(s), s.layout); !shape) return shape;
+    for (const float* channel : s.channels)
+        if (!channel) return Error("analysis.samples", "channel data is null", "/channels");
+    return {};
+}
+
+Status FiniteSource::read(std::int64_t first, std::size_t count, float* const* out) {
+    if (auto got = from_.read(first, count, out); !got) return got;
+    for (std::size_t c = 0; c < from_.channels(); ++c)
+        if (!std::all_of(out[c], out[c] + count, [](float v) { return std::isfinite(v); }))
+            return Error("analysis.samples", "audio contains nonfinite samples", "/channels",
+                         "supply finite audio samples");
+    return {};
+}
+
+Mix downmix(Layout layout) {
+    if (layout == Layout::Mono)
+        return [](const float* const* in, std::size_t n, double* m) { std::copy_n(in[0], n, m); };
+    if (layout == Layout::Stereo)
+        return [](const float* const* in, std::size_t n, double* m) {
+            for (std::size_t i = 0; i < n; ++i)
+                m[i] = 0.5 * (static_cast<double>(in[0][i]) + static_cast<double>(in[1][i]));
+        };
+    return [layout](const float* const* in, std::size_t n, double* m) {
+        // BS.1770 weights in layout order. Omit LFE in 5.1.
+        constexpr std::array<double, 5> w50 = {1, 1, 1, 1.41, 1.41};
+        constexpr std::array<double, 6> w51 = {1, 1, 1, 0, 1.41, 1.41};
+        const auto weights = layout == Layout::Surround50 ? std::span<const double>(w50)
+                                                          : std::span<const double>(w51);
+        std::fill_n(m, n, 0.0);
+        double sum = 0.0;
+        for (std::size_t c = 0; c < weights.size(); ++c) {
+            for (std::size_t i = 0; i < n; ++i) m[i] += weights[c] * static_cast<double>(in[c][i]);
+            sum += weights[c];
+        }
+        for (std::size_t i = 0; i < n; ++i) m[i] /= sum;
+    };
+}
+
+Samples::Samples(FrameSource& source, Mix mix)
+    : source_(source), mix_(std::move(mix)), window_(1) {}
+
+const double* Samples::at(std::int64_t first, std::size_t count) {
+    if (!status_) return nullptr;
+    const auto wanted = static_cast<std::int64_t>(count);
+    if (first >= first_ && first + wanted <= first_ + held_)
+        return window_.data() + (first - first_);
+    const auto load = static_cast<std::size_t>(std::min(std::max(wanted, kWindow), size() - first));
+    if (!block_ || block_->frames() < load) block_.emplace(source_.channels(), load);
+    held_ = 0;
+    status_ = source_.read(first, load, block_->data());
+    if (!status_) return nullptr;
+    window_.resize(std::max<std::size_t>(load, 1));
+    mix_(block_->data(), load, window_.data());
+    first_ = first;
+    held_ = static_cast<std::int64_t>(load);
+    return window_.data();
 }
 
 double rms(const double* x, std::size_t n) {

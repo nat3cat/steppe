@@ -40,14 +40,15 @@ void measureRelease(EnvelopeReport& r, const std::vector<double>& env, std::size
 
 // Where notes start, in seconds: peaks of the positive flux of
 // log(1 + 100 M) over frames of about 21 ms.
-std::vector<double> onsetsOf(const std::vector<double>& x, double fs) {
+std::vector<double> onsetsOf(Samples& x, double fs) {
     std::vector<double> onsets;
     Stft st(fs, 0.0213);
     const double magNorm = 4.0 / static_cast<double>(st.n);  // full-scale sine peak → 1
     std::vector<double> odf, energy;
     std::vector<double> prev(st.power.size());  // the first frame rises from silence
-    for (std::size_t t = 0; t < st.count(x.size()); ++t) {
+    for (std::int64_t t = 0; t < st.count(x.size()); ++t) {
         const auto p = st.frame(x, t);
+        if (p.empty()) return onsets;
         energy.push_back(std::accumulate(p.begin(), p.end(), 0.0));
         double fl = 0.0;
         for (std::size_t k = 1; k < p.size(); ++k) {
@@ -84,13 +85,17 @@ std::vector<double> onsetsOf(const std::vector<double>& x, double fs) {
 
 }  // namespace
 
-EnvelopeReport envelopeOf(const std::vector<double>& x, double fs, std::optional<double> noteOff) {
+EnvelopeReport envelopeOf(Samples& x, double fs, std::optional<double> noteOff) {
     EnvelopeReport r;
-    const auto win = static_cast<std::size_t>(std::lround(0.005 * fs));
-    const auto hop = static_cast<std::size_t>(std::max(1L, std::lround(0.001 * fs)));
+    const std::int64_t win = std::lround(0.005 * fs), size = x.size();
+    const std::int64_t hop = std::max(1L, std::lround(0.001 * fs));
     std::vector<double> env;
-    for (std::size_t s = 0; s < x.size(); s += hop)
-        env.push_back(rms(x.data() + s, std::min(win, x.size() - s)));
+    for (std::int64_t s = 0; s < size; s += hop) {
+        const auto there = static_cast<std::size_t>(std::min(win, size - s));
+        const double* samples = x.at(s, there);
+        if (!samples) return r;
+        env.push_back(rms(samples, there));
+    }
     if (env.empty()) return r;
     const double hopMs = 1000.0 * static_cast<double>(hop) / fs;
     const auto maxIt = std::max_element(env.begin(), env.end());
@@ -106,14 +111,23 @@ EnvelopeReport envelopeOf(const std::vector<double>& x, double fs, std::optional
             r.decay20Ms = static_cast<double>(i - peakIdx) * hopMs;
             break;
         }
-    if (noteOff && *noteOff < static_cast<double>(x.size()) / fs)
+    if (noteOff && *noteOff < static_cast<double>(size) / fs)
         measureRelease(r, env, static_cast<std::size_t>(*noteOff * 1000.0 / hopMs), i90, hopMs);
-    double samplePeak = 0.0;
-    for (double v : x) samplePeak = std::max(samplePeak, std::fabs(v));
-    const double total = rms(x.data(), x.size());
+    double samplePeak = 0.0, energy = 0.0;
+    for (std::int64_t s = 0; s < size;) {
+        const auto there = std::min<std::int64_t>(FrameBlock::kRun, size - s);
+        const double* samples = x.at(s, static_cast<std::size_t>(there));
+        if (!samples) return r;
+        for (std::int64_t i = 0; i < there; ++i) {
+            samplePeak = std::max(samplePeak, std::fabs(samples[i]));
+            energy += samples[i] * samples[i];
+        }
+        s += there;
+    }
+    const double total = std::sqrt(energy / static_cast<double>(size));
     r.crestDb = total > 0.0 ? 20.0 * std::log10(samplePeak / total) : 0.0;
     r.onsetTimes = onsetsOf(x, fs);
-    const double seconds = static_cast<double>(x.size()) / fs;
+    const double seconds = static_cast<double>(size) / fs;
     r.onsetsPerSecond = static_cast<double>(r.onsetTimes.size()) / seconds;
     return r;
 }

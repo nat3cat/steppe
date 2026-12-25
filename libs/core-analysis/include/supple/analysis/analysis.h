@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "supple/analysis/loudness.h"
+#include "supple/base/frames.h"
 #include "supple/base/result.h"
 #include "supple/json/json.h"
 
@@ -118,6 +119,9 @@ struct Report {
 };
 
 Result<Report> analyze(const Signal& signal, const Options& options = {});
+// The same of sound of any length, read as often as the measurements need and
+// never held. An error of the source's ends it and is returned.
+Result<Report> analyze(FrameSource& source, Layout layout, const Options& options = {});
 // "schema": "supple.analysis-report/1.0"; values rounded.
 json::Value toJson(const Report& report, Detail detail = Detail::Summary);
 std::string summarize(const Report& report);  // one paragraph, ≤ 80 words
@@ -170,6 +174,11 @@ struct MaskingReport {
     std::vector<int> worst;  // indices of the three worst bands
 };
 Result<MaskingReport> masking(const Signal& masker, const Signal& maskee);
+struct SourceSignal {
+    FrameSource& source;
+    Layout layout = Layout::Stereo;
+};
+Result<MaskingReport> masking(const SourceSignal& masker, const SourceSignal& maskee);
 json::Value toJson(const MaskingReport& m);
 
 }  // namespace supple::analysis

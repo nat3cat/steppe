@@ -175,14 +175,13 @@ class HarmonicProbe {
 };
 
 struct Voiced {
-    std::size_t start = 0;
+    std::int64_t start = 0;
     double f0 = 0.0, period = 0.0;
 };
 
 // The levels of the harmonics over the fundamental, and how far they stand
 // from its multiples, over at most 64 evenly spaced frames.
-void measureHarmonics(HarmonicReport& r, const std::vector<double>& x, double fs,
-                      const std::vector<Voiced>& voiced) {
+void measureHarmonics(HarmonicReport& r, Samples& x, double fs, const std::vector<Voiced>& voiced) {
     std::array<std::vector<double>, kHarmonics> levels;
     std::vector<double> inharmonic;
     HarmonicProbe probe;
@@ -190,8 +189,10 @@ void measureHarmonics(HarmonicReport& r, const std::vector<double>& x, double fs
     for (std::size_t slot = 0; slot < count; ++slot) {
         const Voiced& at = voiced[count == 1 ? 0 : slot * (voiced.size() - 1) / (count - 1)];
         const auto length = std::max<std::size_t>(2048, static_cast<std::size_t>(4.0 * at.period));
-        if (at.start + length > x.size()) continue;
-        const auto tone = probe.measure(x.data() + at.start, length, at.f0, fs);
+        if (at.start + static_cast<std::int64_t>(length) > x.size()) continue;
+        const double* samples = x.at(at.start, length);
+        if (!samples) return;
+        const auto tone = probe.measure(samples, length, at.f0, fs);
         if (tone.amplitude[0] <= 0.0) continue;
         double weights = 0.0, sum = 0.0;
         for (std::size_t k = 0; k < kHarmonics; ++k) {
@@ -211,23 +212,23 @@ void measureHarmonics(HarmonicReport& r, const std::vector<double>& x, double fs
 
 }  // namespace
 
-HarmonicReport harmonicOf(const std::vector<double>& x, double fs, std::pair<double, double> range,
-                          int maxFrames) {
+HarmonicReport harmonicOf(Samples& x, double fs, std::pair<double, double> range, int maxFrames) {
     HarmonicReport r;
     PitchFinder finder(fs, range);
-    const auto hop = static_cast<std::size_t>(std::lround(0.01 * fs));
+    const auto window = static_cast<std::int64_t>(finder.window);
+    const std::int64_t hop = std::lround(0.01 * fs);
     // A budget subsamples whole hops on the same 10 ms grid.
-    std::size_t stride = hop;
-    if (maxFrames > 0 && x.size() > finder.window) {
-        const auto budget = static_cast<std::size_t>(maxFrames);
-        const std::size_t frames = (x.size() - finder.window) / hop + 1;
-        stride = hop * std::max<std::size_t>(1, (frames + budget - 1) / budget);
+    std::int64_t stride = hop;
+    if (maxFrames > 0 && x.size() > window) {
+        const std::int64_t frames = (x.size() - window) / hop + 1;
+        stride = hop * std::max<std::int64_t>(1, (frames + maxFrames - 1) / maxFrames);
     }
     std::vector<Voiced> voiced;
     std::vector<double> f0s, hnr;
     std::size_t sounding = 0;
-    for (std::size_t start = 0; start + finder.window <= x.size(); start += stride) {
-        const double* frame = x.data() + start;
+    for (std::int64_t start = 0; start + window <= x.size(); start += stride) {
+        const double* frame = x.at(start, finder.window);
+        if (!frame) return r;
         r.f0Track.push_back(0.0);
         const double level = rms(frame, finder.window);
         if (level < kSilence) continue;

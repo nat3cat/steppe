@@ -16,13 +16,14 @@ std::string_view bandName(int band) {
 
 double thirdOctaveCentre(int band) { return 1000.0 * std::pow(2.0, (band - 17) / 3.0); }
 
-SpectralReport spectralOf(Stft& st, std::span<const double> x, std::span<double> midPower) {
+SpectralReport spectralOf(Stft& st, Samples& x, std::span<double> midPower) {
     SpectralReport r;
     std::vector<double> centroid, rolloff, flatness, flux;
     std::vector<double> ltas(st.power.size()), mag(st.power.size()), prevNorm(st.power.size());
     std::size_t active = 0;
-    for (std::size_t t = 0; t < st.count(x.size()); ++t) {
+    for (std::int64_t t = 0; t < st.count(x.size()); ++t) {
         const auto p = st.frame(x, t);
+        if (p.empty()) return r;
         // Stereo width includes quiet frames, even though the spectral
         // descriptors below are gated.
         for (std::size_t k = 0; k < midPower.size(); ++k) midPower[k] += p[k];
@@ -39,8 +40,8 @@ SpectralReport spectralOf(Stft& st, std::span<const double> x, std::span<double>
             fl += d * d;
             prevNorm[k] = unit;
         }
-        const std::size_t start = t * st.hop;
-        if (rms(x.data() + start, std::min(st.n, x.size() - start)) < kSilence) continue;
+        const auto [start, there] = st.place(x.size(), t);
+        if (rms(x.at(start, there), there) < kSilence) continue;
         ++active;
         double sm = 0.0, sfm = 0.0, total = 0.0;
         for (std::size_t k = 1; k < p.size(); ++k) {

@@ -13,11 +13,20 @@ namespace supple::analysis {
 Result<MaskingReport> masking(const Signal& masker, const Signal& maskee) {
     if (auto ok = validate(masker); !ok) return std::move(ok).error();
     if (auto ok = validate(maskee); !ok) return std::move(ok).error();
-    if (masker.sampleRate != maskee.sampleRate)
+    SignalSource a(masker), b(maskee);
+    return masking(SourceSignal{a, masker.layout}, SourceSignal{b, maskee.layout});
+}
+
+Result<MaskingReport> masking(const SourceSignal& masker, const SourceSignal& maskee) {
+    if (auto ok = validate(masker.source, masker.layout); !ok) return std::move(ok).error();
+    if (auto ok = validate(maskee.source, maskee.layout); !ok) return std::move(ok).error();
+    if (masker.source.sampleRate() != maskee.source.sampleRate())
         return Error("analysis.sample_rate", "masker and maskee must share a sample rate", {},
                      "resample one of them");
-    const auto maskerMono = downmix(masker), maskeeMono = downmix(maskee);
-    Stft st(masker.sampleRate);
+    FiniteSource maskerSource(masker.source), maskeeSource(maskee.source);
+    Samples maskerMono(maskerSource, downmix(masker.layout)),
+        maskeeMono(maskeeSource, downmix(maskee.layout));
+    Stft st(masker.source.sampleRate());
     // Zwicker critical-band edges (Hz): 24 Bark bands.
     constexpr double kBark[25] = {20,   100,  200,  300,  400,  510,   630,  770,  920,
                                   1080, 1270, 1480, 1720, 2000, 2320,  2700, 3150, 3700,
@@ -31,9 +40,9 @@ Result<MaskingReport> masking(const Signal& masker, const Signal& maskee) {
         while (k < st.spec.size() && k * df < kBark[i]) ++k;
         edge[i] = k;
     }
-    auto bands = [&](std::span<const double> samples, std::size_t frame) {
-        st.transform(samples, frame);
+    auto bands = [&](Samples& samples, std::int64_t frame) {
         std::array<double, 24> p{};
+        if (!st.transform(samples, frame)) return p;
         for (std::size_t j = 0; j < p.size(); ++j)
             for (std::size_t bin = edge[j]; bin < edge[j + 1]; ++bin)
                 p[j] += std::norm(st.spec[bin]) * st.norm;
@@ -46,8 +55,10 @@ Result<MaskingReport> masking(const Signal& masker, const Signal& maskee) {
         const double t = dz + 0.474;
         return 15.81 + 7.5 * t - 17.5 * std::sqrt(1.0 + t * t);
     };
-    for (std::size_t t = 0; t < st.count(std::max(maskerMono.size(), maskeeMono.size())); ++t) {
+    for (std::int64_t t = 0; t < st.count(std::max(maskerMono.size(), maskeeMono.size())); ++t) {
         const auto a = bands(maskerMono, t), b = bands(maskeeMono, t);
+        for (const Samples* read : {&maskerMono, &maskeeMono})
+            if (!read->status()) return read->status().error();
         for (std::size_t j = 0; j < activeCount.size(); ++j) {
             const double pe = b[j];
             const double le = 10.0 * std::log10(std::max(pe / 0.5, 1e-30));

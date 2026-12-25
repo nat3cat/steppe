@@ -574,6 +574,61 @@ TEST_CASE("offline analysis and masking reject null channels and nonfinite audio
     }
 }
 
+namespace {
+// A held sound that is given out a run at a time, until it fails.
+struct Runs final : FrameSource {
+    explicit Runs(const Signal& held) : s(held) {}
+    double sampleRate() const override { return s.sampleRate; }
+    std::size_t channels() const override { return s.channels.size(); }
+    std::int64_t frames() const override { return s.frames; }
+    Status read(std::int64_t first, std::size_t count, float* const* out) override {
+        longest = std::max(longest, count);
+        if (++reads == failAt) return Error("test.disk", "gone");
+        for (std::size_t c = 0; c < s.channels.size(); ++c)
+            std::copy_n(s.channels[c] + first, count, out[c]);
+        return {};
+    }
+    const Signal s;
+    std::size_t longest = 0;
+    int reads = 0, failAt = 0;
+};
+}  // namespace
+
+TEST_CASE("sound that is read measures as the same sound held, a window at a time") {
+    auto audio = make(8.0, [](double t, std::size_t) {
+        const double v = 0.4 * std::exp(-4 * std::fmod(t, 0.5)) * std::sin(2 * kPi * 220 * t);
+        return std::pair{v, 0.7 * v + 0.1 * std::sin(2 * kPi * 331 * t)};
+    });
+    auto other = make(5.0, [](double t, std::size_t) {
+        const double v = 0.3 * std::sin(2 * kPi * 240 * t);
+        return std::pair{v, -v};
+    });
+    const auto held = requireValue(analyze(audio.signal()));
+    Runs runs(audio.signal()), second(other.signal());
+    const auto read = requireValue(analyze(runs, Layout::Stereo));
+    CHECK(flatten(read) == flatten(held));
+    CHECK(read.loudness->shortTerm == held.loudness->shortTerm);
+    CHECK(read.harmonic->f0Track == held.harmonic->f0Track);
+    CHECK(read.envelope->onsetTimes == held.envelope->onsetTimes);
+    CHECK(json::writeCompact(
+              toJson(requireValue(masking(SourceSignal{runs}, SourceSignal{second})))) ==
+          json::writeCompact(toJson(requireValue(masking(audio.signal(), other.signal())))));
+    // Two seconds at most of a sound that lasts eight.
+    CHECK(runs.longest <= 96000);
+    // A source that fails, at whatever measurement, ends the analysis with its error.
+    const int reads = runs.reads;
+    REQUIRE(reads > 20);
+    for (int at = 1; at < reads / 2; at += 7) {
+        Runs broken(audio.signal());
+        broken.failAt = at;
+        const auto failed = analyze(broken, Layout::Stereo);
+        if (broken.reads < at) break;  // it needed no more than that
+        INFO("read " << at);
+        CHECK(requireError(failed).code == "test.disk");
+        CHECK(broken.reads == at);
+    }
+}
+
 TEST_CASE("offline true peak includes the final interpolation filter response") {
     Options options;
     options.spectral = options.harmonic = options.envelope = options.stereo = false;

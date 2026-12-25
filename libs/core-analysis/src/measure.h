@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 //
-// What the measurements share (internal): the checks and downmix of a signal,
-// statistics, and the one short-time transform.
+// What the measurements share (internal): the checks of a signal, its downmix as
+// it is read, statistics, and the one short-time transform.
 #pragma once
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
+#include <cstdint>
+#include <functional>
+#include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "supple/analysis/analysis.h"
@@ -25,10 +29,63 @@ inline constexpr std::array<double, kBandCount + 1> kBandEdges = {20,   60,   25
                                                                   2000, 4000, 6000, 20000};
 
 // The channels match the layout, and the rate is one we measure at.
+Status validate(const FrameSource& s, Layout layout);
 Status validate(const Signal& s);
+
+// A held signal as a source.
+class SignalSource final : public FrameSource {
+  public:
+    explicit SignalSource(const Signal& s) : s_(s) {}
+    double sampleRate() const override { return s_.sampleRate; }
+    std::size_t channels() const override { return s_.channels.size(); }
+    std::int64_t frames() const override { return s_.frames; }
+    Status read(std::int64_t first, std::size_t count, float* const* out) override {
+        for (std::size_t c = 0; c < s_.channels.size(); ++c)
+            std::copy_n(s_.channels[c] + first, count, out[c]);
+        return {};
+    }
+
+  private:
+    const Signal& s_;
+};
+// Refuses a sample that is no number.
+class FiniteSource final : public FrameSource {
+  public:
+    explicit FiniteSource(FrameSource& from) : from_(from) {}
+    double sampleRate() const override { return from_.sampleRate(); }
+    std::size_t channels() const override { return from_.channels(); }
+    std::int64_t frames() const override { return from_.frames(); }
+    Status read(std::int64_t first, std::size_t count, float* const* out) override;
+
+  private:
+    FrameSource& from_;
+};
+
+// One value for each frame, worked out from its channels.
+using Mix = std::function<void(const float* const* in, std::size_t count, double* out)>;
 // The mean of a stereo signal; of a surround one, weighted as BS.1770 weighs
 // its channels, without the LFE.
-std::vector<double> downmix(const Signal& s);
+Mix downmix(Layout layout);
+
+// A signal's mix as if it were held, though only a window of it is.
+class Samples {
+  public:
+    Samples(FrameSource& source, Mix mix);
+    std::int64_t size() const { return source_.frames(); }
+    // Frames [first, first + count), which lie within size(), until the next
+    // call. Null once the source has failed.
+    const double* at(std::int64_t first, std::size_t count);
+    const Status& status() const { return status_; }
+
+  private:
+    static constexpr std::int64_t kWindow = 65536;
+    FrameSource& source_;
+    Mix mix_;
+    std::optional<FrameBlock> block_;
+    std::vector<double> window_;
+    std::int64_t first_ = 0, held_ = 0;
+    Status status_;
+};
 
 double percentile(std::vector<double> v, double p);  // NaN when empty
 Stats stats(const std::vector<double>& v);
@@ -75,27 +132,38 @@ struct Stft {
     }
 
     // One final zero-padded frame if the last complete window ends early.
-    std::size_t count(std::size_t samples) const {
-        return samples <= n ? 1 : 1 + (samples - n + hop - 1) / hop;
+    std::int64_t count(std::int64_t samples) const {
+        const auto size = static_cast<std::int64_t>(n), step = static_cast<std::int64_t>(hop);
+        return samples <= size ? 1 : 1 + (samples - size + step - 1) / step;
+    }
+    // Where frame t starts and how much of it there is.
+    std::pair<std::int64_t, std::size_t> place(std::int64_t samples, std::int64_t t) const {
+        const std::int64_t start = std::min(t * static_cast<std::int64_t>(hop), samples);
+        return {start,
+                static_cast<std::size_t>(std::min(static_cast<std::int64_t>(n), samples - start))};
     }
 
-    void transform(std::span<const double> x, std::size_t t) {
-        const std::size_t start = std::min(t * hop, x.size());
-        const std::size_t avail = std::min(n, x.size() - start);
-        for (std::size_t i = 0; i < n; ++i) input[i] = i < avail ? x[start + i] * window[i] : 0.0;
+    // False once the samples cannot be read.
+    bool transform(Samples& x, std::int64_t t) {
+        const auto [start, avail] = place(x.size(), t);
+        const double* in = x.at(start, avail);
+        if (!in) return false;
+        for (std::size_t i = 0; i < n; ++i) input[i] = i < avail ? in[i] * window[i] : 0.0;
         fft.forward(input, spec);
+        return true;
     }
 
-    std::span<const double> frame(std::span<const double> x, std::size_t t) {
-        transform(x, t);
+    // Empty once the samples cannot be read.
+    std::span<const double> frame(Samples& x, std::int64_t t) {
+        if (!transform(x, t)) return {};
         for (std::size_t k = 0; k < power.size(); ++k) power[k] = std::norm(spec[k]) * norm;
         power.front() *= 0.5;
         power.back() *= 0.5;
         return power;
     }
 
-    void accumulate(std::span<const double> x, std::span<double> sum) {
-        for (std::size_t t = 0; t < count(x.size()); ++t) {
+    void accumulate(Samples& x, std::span<double> sum) {
+        for (std::int64_t t = 0; t < count(x.size()); ++t) {
             const auto p = frame(x, t);
             for (std::size_t k = 0; k < p.size(); ++k) sum[k] += p[k];
         }
@@ -118,15 +186,15 @@ struct Stft {
     }
 };
 
-LoudnessReport loudnessOf(const Signal& s);
+Result<LoudnessReport> loudnessOf(FrameSource& s, Layout layout);
+// These stop where the samples cannot be read, and Samples::status() says why.
 // Adds each frame's power to `midPower` too, when it is not empty.
-SpectralReport spectralOf(Stft& st, std::span<const double> x, std::span<double> midPower);
-HarmonicReport harmonicOf(const std::vector<double>& x, double fs, std::pair<double, double> range,
-                          int maxFrames);
-EnvelopeReport envelopeOf(const std::vector<double>& x, double fs, std::optional<double> noteOff);
-// `mono` is the downmix and `midPower` its accumulated spectrum. `loudness` is
-// the signal's when it was measured.
-StereoReport stereoOf(const Signal& s, bool monoLoss, const LoudnessReport* loudness, Stft& st,
-                      std::vector<double> mono, const std::vector<double>& midPower);
+SpectralReport spectralOf(Stft& st, Samples& x, std::span<double> midPower);
+HarmonicReport harmonicOf(Samples& x, double fs, std::pair<double, double> range, int maxFrames);
+EnvelopeReport envelopeOf(Samples& x, double fs, std::optional<double> noteOff);
+// `midPower` is the downmix's accumulated spectrum. `loudness` is the signal's
+// when it was measured.
+Result<StereoReport> stereoOf(FrameSource& s, bool monoLoss, const LoudnessReport* loudness,
+                              Stft& st, const std::vector<double>& midPower);
 
 }  // namespace supple::analysis

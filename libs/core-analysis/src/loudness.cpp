@@ -212,21 +212,20 @@ double LoudnessMeter::truePeak() const { return peak_ > 0 ? 20 * std::log10(peak
 double LoudnessMeter::samplePeak() const {
     return samplePeak_ > 0 ? 20 * std::log10(samplePeak_) : negInf;
 }
-LoudnessReport loudnessOf(const Signal& s) {
+Result<LoudnessReport> loudnessOf(FrameSource& s, Layout layout) {
     LoudnessMeter meter;
-    meter.prepare(s.sampleRate, s.layout, LoudnessMeter::Mode::Exact,
-                  static_cast<double>(s.frames) / s.sampleRate + 1.0);
-    const int hop = static_cast<int>(std::llround(s.sampleRate * 0.1));
-    std::vector<const float*> ptr(s.channels.begin(), s.channels.end());
+    meter.prepare(s.sampleRate(), layout, LoudnessMeter::Mode::Exact, s.seconds() + 1.0);
     LoudnessReport r;
-    for (std::int64_t pos = 0; pos < s.frames; pos += hop) {
-        const int n = static_cast<int>(std::min<std::int64_t>(hop, s.frames - pos));
-        std::vector<const float*> at(ptr.size());
-        for (std::size_t c = 0; c < ptr.size(); ++c) at[c] = ptr[c] + pos;
-        meter.process(at, n);
-        r.momentary.push_back(meter.momentary());
-        r.shortTerm.push_back(meter.shortTerm());
-    }
+    auto measured = forEachRun(
+        s,
+        [&](float* const* in, std::size_t count) -> Status {
+            meter.process({in, s.channels()}, static_cast<int>(count));
+            r.momentary.push_back(meter.momentary());
+            r.shortTerm.push_back(meter.shortTerm());
+            return {};
+        },
+        static_cast<std::size_t>(std::llround(s.sampleRate() * 0.1)));
+    if (!measured) return std::move(measured).error();
     r.integrated = meter.integrated();
     r.lra = meter.loudnessRange();
     r.maxMomentary = meter.maxMomentary();
@@ -234,8 +233,8 @@ LoudnessReport loudnessOf(const Signal& s) {
     // Drain the 32-tap true-peak interpolator after capturing loudness, so
     // the final samples' peaks are included without extending the program.
     const std::array<float, 32> silence{};
-    std::fill(ptr.begin(), ptr.end(), silence.data());
-    meter.process(ptr, static_cast<int>(silence.size()));
+    const std::vector<const float*> tail(s.channels(), silence.data());
+    meter.process(tail, static_cast<int>(silence.size()));
     r.truePeak = meter.truePeak();
     r.samplePeak = meter.samplePeak();
     r.plr = r.truePeak - r.integrated;
