@@ -152,13 +152,20 @@ Status captureLiveState(EngineApp& app, Id id, model::FxInstance& fx,
         if (!parsed) return std::move(parsed).error();
         fx.patch = std::move(*parsed);
         fx.state.reset();
+        if (stored && stored->plugin.id == fx.plugin.id)
+            app.instances().putOwnValues(id, *stored, *fx.patch);
         return {};
     }
     auto state = app.instances().currentState(id, fx);
     if (!state) return std::move(state).error();
     if (!*state) return {};
     blob = std::move(*state);
+    // Automation is not a setting: what it moves goes back to where it was. A plug-in that a second
+    // instance cannot do that with is taken as it is now.
+    if (const auto own = app.instances().displacedValues(id); !own.empty())
+        if (auto settled = app.fx().stateWith(fx.plugin, *blob, own)) blob = std::move(*settled);
     fx.state = stateHash(blob->data);
+    fx.params = app.instances().ownParams(id, fx);
     fx.patch.reset();
     return {};
 }

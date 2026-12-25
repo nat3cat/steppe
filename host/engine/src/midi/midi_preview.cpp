@@ -122,12 +122,6 @@ Status captureChain(EngineApp& app, const model::Session& song, model::EditTxn& 
     for (auto id : chain) {
         const auto& original = *song.fx.find(id);
         if (original.offline || original.bypass) continue;
-        // An opaque plug-in cannot give us just its unautomated
-        // parameters. Prefer the project's own state over a snapshot
-        // contaminated by the last value an envelope sent.
-        if (const auto* live = app.instanceOf(id);
-            live && !live->info().semantic && !app.instances().automatedKeys(id).empty())
-            continue;
         auto effect = original;
         std::shared_ptr<const model::Blob> blob;
         SUPPLE_TRY(captureLiveState(app, id, effect, blob));

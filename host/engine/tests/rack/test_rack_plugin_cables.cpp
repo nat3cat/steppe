@@ -256,6 +256,44 @@ TEST_CASE("a plug-in's own edit of a parameter a cable moves is stored without t
     app.stopEngine();
 }
 
+// Undone, the cable takes its envelope along, and the plug-in is where it was.
+TEST_CASE("a cable that is undone or removed leaves the plug-in at its own value" *
+          doctest::description("rt")) {
+    for (const char* plugin : {kModulatable, kFixed, kVst3})
+        for (const bool undo : {false, true}) {
+            CAPTURE(std::string(plugin));
+            CAPTURE(undo);
+            Rig rig(plugin);
+            const float still = rig.heard().back();
+            DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 96000});
+            auto& app = *rig.app;
+            REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = 128},
+                                    {.anticipative = false, .workers = 0}));
+            const auto cycles = [&](int n) {
+                for (int i = 0; i < n; ++i) {
+                    backend.run(1);
+                    app.tick();
+                }
+            };
+            REQUIRE(app.transport().play());
+            const auto made = rig.patch(0.4, plugin == kVst3 ? "fx_1.1" : "fx_1.0");
+            cycles(100);
+            const auto heard = backend.capture().channels[0].begin();
+            CHECK(spread({heard + 6400, heard + 12800}) > 0.1);
+            if (undo) {
+                rig.run("history.undo");
+            } else {
+                rig.run("cable.remove", R"({"cable":")" + made.find("cable")->asString() + "\"}");
+                for (const auto& e : rig.envelopes()) CHECK(e.active);  // it stays, and plays
+            }
+            cycles(100);
+            const std::vector<float> after(heard + 19200, heard + 25600);
+            CHECK(spread(after) == 0.0);
+            CHECK(after.back() == still);
+            app.stopEngine();
+        }
+}
+
 // A run starts with every value: the plug-in may stand where the envelope left it far away.
 TEST_CASE("a plug-in in a rack hears its envelope from a seek or a loop start off the grid" *
           doctest::description("rt")) {

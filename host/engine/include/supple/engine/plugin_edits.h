@@ -111,6 +111,7 @@ class PluginEdits {
         std::string held;                    // the hash of its state; empty: not known
         std::optional<std::string> project;  // the state the project had for it
         std::uint64_t epoch = 0;             // of what the engine played
+        std::uint64_t returns = 0;           // InstancePool::returns()
     };
     struct Address;
 

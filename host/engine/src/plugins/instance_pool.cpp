@@ -3,6 +3,7 @@
 #include "supple/engine/instance_pool.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "music/music_material.h"
 #include "rack/rack_pool.h"
@@ -12,6 +13,7 @@
 #include "supple/host/app_paths.h"
 #include "supple/host/bridge.h"
 #include "supple/model/freeze.h"
+#include "supple/params/params.h"
 
 namespace supple::engine {
 
@@ -250,6 +252,9 @@ Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
                 return restored.error();
             }
             e.appliedState = desired;
+            e.automated = kept->automated;
+            e.own = kept->own;
+            markDisplaced(e);
             kept_.erase(kept);
         }
     }
@@ -268,6 +273,9 @@ Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
             SUPPLE_TRY(applyStoredPatch(*this, id, *e.instance, fx, desired));
         } else if (const auto kept = keptSettings(id, fx); kept != kept_.end()) {
             SUPPLE_TRY(e.instance->loadState(kept->blob->data));
+            e.automated = kept->automated;
+            e.own = kept->own;
+            markDisplaced(e);
             kept_.erase(kept);
         } else {
             auto it = session.blobs.find(*fx.state);
@@ -277,6 +285,9 @@ Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
                              "load a project/preset containing the missing FX state blob or "
                              "capture its state again");
             SUPPLE_TRY(e.instance->loadState(it->second->data));
+            e.own.clear();
+            e.displaced.clear();
+            for (const auto& [param, key] : e.automated) readOwnValue(e, fx, param);
         }
         e.appliedState = desired;
     }
@@ -368,8 +379,13 @@ bool InstancePool::keepSettings(Id id, const Entry& entry) {
     auto held = settings(id, entry);
     if (!held) return false;
     if (!*held || entry.appliedState == "blob:sha256:" + sha256Hex((*held)->data)) return true;
-    Kept kept{id, entry.pluginId, entry.instance->info().format, entry.appliedState,
-              std::move(*held)};
+    Kept kept{id,
+              entry.pluginId,
+              entry.instance->info().format,
+              entry.appliedState,
+              std::move(*held),
+              entry.automated,
+              entry.own};
     std::erase_if(kept_, [&](const Kept& k) {
         return k.fx == id && k.plugin == kept.plugin && k.format == kept.format &&
                k.state == kept.state;
@@ -632,6 +648,7 @@ void InstancePool::acknowledgeOutputState(Id id, const std::string& hash) {
     if (auto it = instances_.find(id); it != instances_.end() && it->second.instance) {
         it->second.appliedState = "blob:" + hash;
         it->second.appliedFx.reset();
+        markDisplaced(it->second);
         // It holds this state itself, not what an earlier instance made of it.
         std::erase_if(
             kept_, [&](const Kept& k) { return k.fx == id && k.state == it->second.appliedState; });
@@ -673,19 +690,197 @@ bool InstancePool::modulationDisabled(Id id) const {
     return it != instances_.end() && (it->second.latencyHit || it->second.modulationOff);
 }
 
-void InstancePool::noteAutomation(Id id, std::uint32_t param, const std::string& key) {
+// --- what automation moves -------------------------------------------------------------------
+
+namespace {
+// The description of a semantic plug-in's parameter; none if it isn't there.
+std::unique_ptr<params::DescribedParam> describedParam(host::Instance& in, std::uint32_t param) {
+    const auto schema = in.semanticSchema();
+    const json::Value* all = schema && schema->isObject() ? schema->find("params") : nullptr;
+    if (all && all->isObject())
+        for (const auto& entry : all->asObject())
+            if (auto d = params::fromDescription(entry.key, entry.value);
+                d && (*d)->spec.id == param)
+                return std::move(*d);
+    return nullptr;
+}
+
+double patchValue(const params::ParamSpec& spec, const std::optional<json::Value>& patch) {
+    if (patch && patch->isObject())
+        if (const auto* values = patch->find("params"); values && values->isObject())
+            if (const auto* v = values->find(std::string(spec.key)))
+                if (const auto physical = params::fromJson(spec, *v)) return *physical;
+    return spec.def;
+}
+}  // namespace
+
+// Before an envelope moves it, a plug-in stands at its own value, unless its state was read while
+// one did. The project then has the value beside the state (PluginEdits::capture).
+void InstancePool::readOwnValue(Entry& e, const model::FxInstance& fx, std::uint32_t param) {
+    if (e.instance->info().semantic) return;
+    const auto stands = e.instance->paramValue(param);
+    const auto known = fx.params.find(param);
+    if (known == fx.params.end()) {
+        if (stands) e.own[param] = *stands;
+        return;
+    }
+    e.own[param] = known->second;
+    if (!stands || *stands != known->second) e.displaced.insert(param);
+}
+
+// The project takes the plug-in's state as it is now. What a VST3's controller says does not
+// follow automation, so there any automated parameter may be elsewhere.
+bool InstancePool::mayStandElsewhere(const Entry& e, std::uint32_t param, double value) {
+    const auto stands = e.instance->paramValue(param);
+    return e.instance->paramsNormalized() || !stands || *stands != value;
+}
+
+void InstancePool::markDisplaced(Entry& e) {
+    e.displaced.clear();
+    for (const auto& [param, value] : e.own)
+        if (mayStandElsewhere(e, param, value)) e.displaced.insert(param);
+}
+
+std::map<std::uint32_t, double> InstancePool::displacedValues(Id id) const {
+    std::map<std::uint32_t, double> out;
+    if (const auto it = instances_.find(id); it != instances_.end() && it->second.instance)
+        for (const auto& [param, value] : it->second.own)
+            if (mayStandElsewhere(it->second, param, value)) out.emplace(param, value);
+    return out;
+}
+
+void InstancePool::noteAutomation(Id id, std::uint32_t param, const std::string& key,
+                                  const model::FxInstance& fx) {
+    const auto it = instances_.find(id);
+    if (it == instances_.end() || !it->second.instance) return;
+    Entry& e = it->second;
+    if (!e.automated.contains(param) && !e.own.contains(param)) readOwnValue(e, fx, param);
+    e.automated.insert_or_assign(param, key);
+}
+
+void InstancePool::noteOwnValue(Id id, std::uint32_t param, double value) {
     if (auto it = instances_.find(id); it != instances_.end())
-        it->second.automated.insert_or_assign(param, key);
+        if (const auto own = it->second.own.find(param); own != it->second.own.end())
+            own->second = value;
 }
 
 void InstancePool::noteManualValue(Id id, std::uint32_t param) {
-    if (auto it = instances_.find(id); it != instances_.end()) it->second.automated.erase(param);
+    if (auto it = instances_.find(id); it != instances_.end()) {
+        it->second.automated.erase(param);
+        it->second.own.erase(param);
+        it->second.displaced.erase(param);
+    }
 }
 
 const std::map<std::uint32_t, std::string>& InstancePool::automatedKeys(Id id) const {
     static const std::map<std::uint32_t, std::string> empty;
     const auto found = instances_.find(id);
     return found == instances_.end() ? empty : found->second.automated;
+}
+
+std::optional<double> InstancePool::ownValue(Id id, const model::FxInstance& fx,
+                                             std::uint32_t param) const {
+    const auto it = instances_.find(id);
+    if (it == instances_.end() || !it->second.instance) return std::nullopt;
+    const Entry& e = it->second;
+    if (const auto own = e.own.find(param); own != e.own.end()) return own->second;
+    if (!e.instance->info().semantic || !e.automated.contains(param)) return std::nullopt;
+    const auto described = describedParam(*e.instance, param);
+    if (!described) return std::nullopt;
+    return params::toClap(described->spec, patchValue(described->spec, fx.patch));
+}
+
+void InstancePool::putOwnValues(Id id, const model::FxInstance& fx, json::Value& patch) const {
+    const auto it = instances_.find(id);
+    if (it == instances_.end() || !it->second.instance || !patch.isObject()) return;
+    const auto* values = patch.find("params");
+    if (!values || !values->isObject()) return;
+    std::map<std::string, json::Value> own;
+    for (const auto& [param, key] : it->second.automated)
+        if (const auto described = describedParam(*it->second.instance, param);
+            described && values->find(described->key))
+            own[described->key] =
+                params::toJson(described->spec, patchValue(described->spec, fx.patch));
+    for (auto& [key, value] : own) patch["params"][key] = std::move(value);
+}
+
+std::map<std::uint32_t, double> InstancePool::ownParams(Id id, const model::FxInstance& fx) const {
+    auto out = fx.params;
+    const auto it = instances_.find(id);
+    if (it == instances_.end() || !it->second.instance || it->second.pluginId != fx.plugin.id)
+        return out;
+    const Entry& e = it->second;
+    for (auto& [param, value] : out)
+        if (const auto stands = e.instance->paramValue(param)) value = *stands;
+    for (const auto& [param, value] : e.own) out[param] = value;
+    return out;
+}
+
+void InstancePool::giveBack(Entry& e, const model::FxInstance& fx, std::uint32_t param) {
+    const auto own = e.own.find(param);
+    const bool displaced = e.displaced.erase(param) != 0;
+    std::optional<double> value;
+    if (own != e.own.end()) value = own->second;
+    // One whose automation the plug-in stopped means something else to it by now.
+    const bool stopped = std::find(e.clearedAutomation.begin(), e.clearedAutomation.end(), param) !=
+                         e.clearedAutomation.end();
+    const auto params = e.instance->params();
+    const auto info =
+        std::find_if(params.begin(), params.end(), [&](const auto& p) { return p.id == param; });
+    if (stopped || info == params.end() || (info->flags & CLAP_PARAM_IS_READONLY)) {
+        if (own != e.own.end()) e.own.erase(own);
+        return;
+    }
+    if (e.instance->info().semantic)
+        if (const auto described = describedParam(*e.instance, param))
+            value = params::toClap(described->spec, patchValue(described->spec, fx.patch));
+    if (!value || !e.instance->setParam(param, *value)) return;
+    ++e.returns;
+    e.returning = 2;
+    e.returnedDisplaced |= displaced;
+}
+
+void InstancePool::returnAutomated(const Session& s) {
+    if (std::none_of(instances_.begin(), instances_.end(),
+                     [](const auto& entry) { return !entry.second.automated.empty(); }))
+        return;
+    std::set<std::pair<Id, std::string_view>> moved;
+    for (const auto& entry : s.envelopes) {
+        const auto& env = *entry.value;
+        if (env.target.object.kind == model::Kind::Fx && env.active &&
+            (!env.points.empty() || !model::effectivePoints(s, entry.id).empty()))
+            moved.emplace(env.target.object, env.target.param);
+    }
+    for (auto& [id, e] : instances_) {
+        const auto* fx = s.fx.find(id);
+        if (!fx || !e.instance || e.instance->failed() || e.failure) continue;
+        for (auto it = e.automated.begin(); it != e.automated.end();) {
+            if (moved.contains({id, it->second})) {
+                ++it;
+                continue;
+            }
+            const std::uint32_t param = it->first;
+            it = e.automated.erase(it);
+            giveBack(e, *fx, param);
+        }
+    }
+}
+
+std::uint64_t InstancePool::returns(Id id) const {
+    const auto it = instances_.find(id);
+    return it == instances_.end() ? 0 : it->second.returns;
+}
+
+// The plug-in has taken what was queued for it when the block after the request to process is
+// over, so a service later.
+bool InstancePool::takeReturned(Id id) {
+    const auto it = instances_.find(id);
+    if (it == instances_.end() || !it->second.returning || !it->second.instance ||
+        it->second.instance->processRequested() || --it->second.returning)
+        return false;
+    Entry& e = it->second;
+    std::erase_if(e.own, [&](const auto& own) { return !e.automated.contains(own.first); });
+    return std::exchange(e.returnedDisplaced, false);
 }
 
 bool InstancePool::anyAutomationCleared() const {

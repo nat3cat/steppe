@@ -57,6 +57,21 @@ Status processOneFrame(host::Instance& instance, const char* what) {
     return processed ? okStatus() : Status(refused("failed"));
 }
 
+// What a private instance has for a state once it took `values`: it does as it plays a frame. No
+// device is opened.
+Result<std::shared_ptr<const model::Blob>> stateAfter(host::Instance& instance,
+                                                      const std::map<std::uint32_t, double>& values,
+                                                      double sampleRate) {
+    for (const auto& [param, value] : values) SUPPLE_TRY(instance.setParam(param, value));
+    SUPPLE_TRY(instance.activate(sampleRate, 1, 1));
+    const Status processed = processOneFrame(instance, "state");
+    instance.deactivate();
+    SUPPLE_TRY(processed);
+    auto state = instance.saveState();
+    if (!state) return std::move(state).error();
+    return std::make_shared<const model::Blob>(model::Blob{std::move(*state)});
+}
+
 // The FX's own state and parameters on `probe`, which must then be checked at once.
 Status restoreForCheck(host::Instance& probe, const model::FxInstance& fx, model::Session session,
                        const std::shared_ptr<const model::Blob>& blob) {
@@ -315,19 +330,23 @@ Result<FxQueries::PlainEdit> FxQueries::withPlainParams(Id id, const json::Value
         pending[found->id] = value;
         changed[entry.key] = value;
     }
-    for (const auto& [param, value] : pending) SUPPLE_TRY(instance.setParam(param, value));
-    // Consumed on this private instance before its state is saved. No device is opened.
-    SUPPLE_TRY(instance.activate(s.project->sampleRate, 1, 1));
-    const Status processed = processOneFrame(instance, "state");
-    instance.deactivate();
-    SUPPLE_TRY(processed);
-    auto state = instance.saveState();
-    if (!state) return state.error();
-    PlainEdit out{*fx, nullptr, std::move(changed)};
-    out.fx.state = "sha256:" + sha256Hex(*state);
-    out.state = std::make_shared<const model::Blob>(model::Blob{std::move(*state)});
+    auto state = stateAfter(instance, pending, s.project->sampleRate);
+    if (!state) return std::move(state).error();
+    PlainEdit out{*fx, std::move(*state), std::move(changed)};
+    out.fx.state = "sha256:" + sha256Hex(out.state->data);
     for (const auto& [param, value] : pending) out.fx.params[param] = value;
     return out;
+}
+
+Result<std::shared_ptr<const model::Blob>> FxQueries::stateWith(
+    const model::PluginRef& plugin, const model::Blob& held,
+    const std::map<std::uint32_t, double>& values) {
+    auto info = library_.find(plugin.id);
+    if (!info) return std::move(info).error();
+    auto made = library_.make(*info);
+    if (!made) return std::move(made).error();
+    SUPPLE_TRY((*made)->loadState(held.data));
+    return stateAfter(**made, values, client_.view().project->sampleRate);
 }
 
 // --- modulation targets --------------------------------------------------------------------
@@ -440,8 +459,9 @@ Result<double> FxQueries::envelopeValue(Id id, const model::FxInstance& fx, cons
         in = probe.use;
         SUPPLE_TRY(restoreForCheck(*in, fx, client_.view(), {}));
     }
-    auto value = in->paramValue(param);
-    if (value && in->paramsNormalized()) value = in->plainParam(param, *value);
+    // An envelope just removed may still have the plug-in elsewhere.
+    const auto own = client_.instances().ownValue(id, fx, param);
+    auto value = own ? Result(*own) : in->paramValue(param);
     if (!value) return std::move(value).error();
     return semantic ? params::fromClap(semantic->spec, *value) : *value;
 }

@@ -242,6 +242,8 @@ class Fixture final : public SingleComponentEffect {
             parameters.addParameter(STR16("Edit"), nullptr, 0, 0, ParameterInfo::kCanAutomate, 2);
             parameters.addParameter(STR16("Level"), nullptr, 0, 0.5, ParameterInfo::kCanAutomate,
                                     3);
+            // The one parameter whose plain value is not its normalized one. It does nothing.
+            parameters.addParameter(new RangeParameter(STR16("Drive"), 4, STR16("dB"), -24, 24, 6));
             return kResultOk;
         }
         if (kind_ == Presets)

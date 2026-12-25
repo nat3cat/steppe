@@ -163,6 +163,7 @@ bool PluginEdits::moves(Id fx, const Visit& visit) const {
     // A cable with an amount goes to a parameter, any other to an input.
     const auto into = [&](const auto& e) { return e.value->amount && e.value->to.object == fx; };
     const model::Session& s = history_.head();
+    if (client_.instances().returns(fx) != visit.returns) return true;
     if (std::any_of(s.modulations.begin(), s.modulations.end(), on) ||
         std::any_of(s.cables.begin(), s.cables.end(), into))
         return true;
@@ -180,7 +181,8 @@ bool PluginEdits::reporting(Id fx) const {
 void PluginEdits::remember(Id fx, Visit& visit) {
     const model::FxInstance& now = *history_.head().fx.find(fx);
     const auto held = client_.instances().currentState(fx, now);
-    visit = {held && *held ? "sha256:" + sha256Hex((*held)->data) : "", now.state, 0};
+    visit = {held && *held ? "sha256:" + sha256Hex((*held)->data) : "", now.state, 0,
+             client_.instances().returns(fx)};
     if (const Engine* engine = host_.engine()) visit.epoch = engine->meterClock().epoch;
 }
 
@@ -566,6 +568,8 @@ Status PluginEdits::commit(const Param& param, const Movement& movement, bool to
         auto saved = instance->saveState();
         if (!saved) return std::move(saved).error();
         next.state = "sha256:" + sha256Hex(*saved);
+        next.params = pool.ownParams(id, next);
+        next.params[number] = *value;
         state = std::make_shared<const model::Blob>(model::Blob{std::move(*saved)});
     }
 
@@ -599,12 +603,16 @@ Status PluginEdits::commit(const Param& param, const Movement& movement, bool to
         else
             pool.acknowledgeOutputState(param.first, as.state.value_or(""));
     };
+    const auto own = pool.ownValue(id, *fx, number);
+    pool.noteOwnValue(id, number, *value);
     holds(next);
     auto committed = history_.commit(*step);
-    if (!committed)
+    if (!committed) {
+        if (own) pool.noteOwnValue(id, number, *own);
         holds(*fx);
-    else if (state)
+    } else if (state) {
         remember(param.first, *next.state);
+    }
     return committed;
 }
 
@@ -622,6 +630,7 @@ void PluginEdits::captureChanged() {
 void PluginEdits::captureAll(std::vector<schema::Warning>* failures) {
     if (history_.open()) return;
     if (!host_.engine()) {
+        client_.instances().returnAutomated(history_.head());
         for (const auto& fx : history_.head().fx) settle(fx.id);
         service();
     }
@@ -664,6 +673,7 @@ Status PluginEdits::capture(Id id) {
     history_.txn().putBlob(hash, std::move(*current));
     model::FxInstance next = *fx;
     next.state = hash;
+    next.params = pool.ownParams(id, *fx);
     const std::string previous = fx->state.value_or("");
     history_.txn().put<model::FxInstance>(id, std::move(next));
     pool.acknowledgeOutputState(id, hash);  // the instance holds it: no reload

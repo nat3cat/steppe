@@ -142,9 +142,11 @@ an fx with envelopes, because a plan holds no values of its own
 ([ADR-0060](../decisions/0060-live-edits.md)). A plug-in can also ask that automation of a parameter
 stops: it does until the next rescan or load.
 
-**A key once automated keeps the last value an envelope sent**, also after the envelope is deleted, until
-someone moves it. Capturing an instrument for music code and previewing MIDI therefore take such keys from the
-project and not from the plug-in.
+**A parameter is back at its own value once nothing automates it**: its envelope or the cable into it was deleted,
+switched off or undone. A plug-in itself keeps the last value it was sent, so the pool remembers the own one: what the
+project has, or what a hand moved it to meanwhile. Copies, presets, prints and MIDI previews take that value too, and a
+state saved while an envelope moved the parameter is read again when the envelope goes
+(`host/engine/tests/plugins/test_own_values.cpp`).
 
 ## Patches and presets
 
