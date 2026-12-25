@@ -21,8 +21,8 @@ namespace supple::engine::detail {
 // `trusted` to be the same (its hash names it), when only its shape is compared.
 class FilePages final : public PageSource {
   public:
-    // Opens it, to say what it holds; "audio.sequential" for a format that
-    // cannot be read from the middle.
+    // Looks at what it holds, and leaves it closed until the first read();
+    // "audio.sequential" for a format that cannot be read from the middle.
     static Result<std::unique_ptr<FilePages>> open(std::filesystem::path path, bool trusted);
 
     double sampleRate() const { return sampleRate_; }
@@ -30,6 +30,7 @@ class FilePages final : public PageSource {
     std::int64_t frames() const { return frames_; }
     bool truncated() const { return truncated_; }
     const std::string& identity() const { return identity_; }
+    bool holdsFile() const { return file_.has_value(); }
 
     Status read(std::int64_t first, std::size_t count, float* const* out) override;
     void close() override { file_.reset(); }

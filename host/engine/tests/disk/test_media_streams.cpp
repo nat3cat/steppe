@@ -245,6 +245,29 @@ TEST_CASE("a file that changed while it plays fails, and is opened anew") {
     CHECK(shorter.error().code == "engine.media_changed");
 }
 
+TEST_CASE("a file that was opened and not read yet is not held open") {
+    // Any number of them may wait: the reader limits only those it reads.
+    const SlowDisk disk("supple-media-unread-");
+    const fs::path file = disk.folder.path / "a.wav";
+    const auto sound = noise(.1, 1, 1);
+    REQUIRE(audio::writeWav(file, sound, {.format = audio::SampleFormat::Float32}));
+    const auto pages = requireValue(engine::detail::FilePages::open(file, false));
+    CHECK_FALSE(pages->holdsFile());
+    CHECK(pages->frames() == static_cast<std::int64_t>(sound.frames()));
+    float sample = 0;
+    float* const out[] = {&sample};
+    REQUIRE(pages->read(100, 1, out));
+    CHECK(sample == sound.channels[0][100]);
+    CHECK(pages->holdsFile());
+
+    // It has to be the file it was, also before the first read.
+    const auto changed = requireValue(engine::detail::FilePages::open(file, false));
+    fs::last_write_time(file, fs::last_write_time(file) + std::chrono::hours(1));
+    const auto read = changed->read(100, 1, out);
+    REQUIRE_FALSE(read);
+    CHECK(read.error().code == "engine.media_changed");
+}
+
 TEST_CASE("a file that moved with its folder plays on") {
     const SlowDisk disk("supple-media-moved-");
     const fs::path from = disk.folder.path / "from", to = disk.folder.path / "to";

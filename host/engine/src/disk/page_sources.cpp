@@ -23,8 +23,7 @@ Result<std::unique_ptr<FilePages>> FilePages::open(fs::path path, bool trusted) 
     pages->channels_ = static_cast<std::size_t>(file->channels());
     pages->frames_ = file->frames();
     pages->truncated_ = file->truncated();
-    pages->file_ = std::move(*file);
-    return pages;
+    return pages;  // closed: only the files being read count towards the reader's open ones
 }
 
 Status FilePages::reopen() {
