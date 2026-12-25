@@ -24,6 +24,7 @@ float unq15(std::int16_t v) { return static_cast<float>(v) / 32767.0f; }
 
 constexpr char kMagic[4] = {'S', 'P', 'P', 'K'};
 constexpr std::uint32_t kFormat = 2;
+constexpr std::size_t kMostChannels = 64;  // of a file with more, the first
 
 template <class T>
 void put(std::vector<std::uint8_t>& out, T v) {
@@ -102,77 +103,85 @@ std::string cacheName(const std::string& hash, const std::filesystem::path& medi
 
 }  // namespace
 
-Pyramid Pyramid::build(const audio::AudioData& audio) {
-    Pyramid p;
-    p.channels_ = static_cast<int>(audio.channelCount());
-    p.sampleRate_ = audio.sampleRate;
-    p.frames_ = static_cast<std::int64_t>(audio.frames());
-    const auto channels = static_cast<std::size_t>(p.channels_);
-    const std::size_t frames = audio.frames();
-
-    // The finest level from the samples; RMS kept as mean squares until the
-    // level is final so coarser levels combine exactly.
-    Level fine;
-    fine.samplesPerBucket = kSamplesPerBucket[0];
-    fine.count = (frames + fine.samplesPerBucket - 1) / fine.samplesPerBucket;
-    fine.buckets.resize(fine.count * channels);
-    std::vector<double> meanSquares(fine.count * channels);
-    for (std::size_t c = 0; c < channels; ++c) {
-        const float* x = audio.channels[c].data();
-        for (std::size_t b = 0; b < fine.count; ++b) {
-            const std::size_t from = b * fine.samplesPerBucket;
-            const std::size_t to = std::min(frames, from + fine.samplesPerBucket);
-            float lo = x[from], hi = x[from];
-            double sq = 0;
-            for (std::size_t i = from; i < to; ++i) {
-                lo = std::min(lo, x[i]);
-                hi = std::max(hi, x[i]);
-                sq += static_cast<double>(x[i]) * static_cast<double>(x[i]);
-            }
-            meanSquares[b * channels + c] = sq / static_cast<double>(to - from);
-            fine.buckets[b * channels + c] = {q15(lo), q15(hi), 0};
-        }
-    }
-    auto finish = [&](Level& level, const std::vector<double>& ms) {
-        for (std::size_t i = 0; i < level.buckets.size(); ++i)
-            level.buckets[i].rms = q15(static_cast<float>(std::sqrt(ms[i])));
-    };
-    finish(fine, meanSquares);
-    std::vector<double> prevSquares = std::move(meanSquares);
-    p.levels_.push_back(std::move(fine));
-
-    // Coarser levels: each bucket combines four of the level below.
-    for (std::size_t l = 1; l < kSamplesPerBucket.size(); ++l) {
-        const Level& below = p.levels_.back();
-        Level level;
+Pyramid::Builder::Builder(double sampleRate, std::size_t channels, std::int64_t frames) {
+    pyramid_.sampleRate_ = sampleRate;
+    pyramid_.channels_ = static_cast<int>(channels);
+    for (std::size_t l = 0; l < kSamplesPerBucket.size(); ++l) {
+        open_[l].resize(channels);
+        Level& level = pyramid_.levels_.emplace_back();
         level.samplesPerBucket = kSamplesPerBucket[l];
-        const std::size_t factor = kSamplesPerBucket[l] / kSamplesPerBucket[l - 1];
-        level.count = (below.count + factor - 1) / factor;
-        level.buckets.resize(level.count * channels);
-        std::vector<double> squares(level.count * channels);
-        for (std::size_t b = 0; b < level.count; ++b)
-            for (std::size_t c = 0; c < channels; ++c) {
-                const std::size_t from = b * factor, to = std::min(below.count, from + factor);
-                Bucket out = below.buckets[from * channels + c];
-                double sq = 0;
-                std::size_t samples = 0;
-                for (std::size_t i = from; i < to; ++i) {
-                    const Bucket& in = below.buckets[i * channels + c];
-                    out.min = std::min(out.min, in.min);
-                    out.max = std::max(out.max, in.max);
-                    const auto weight = std::min<std::size_t>(below.samplesPerBucket,
-                                                              frames - i * below.samplesPerBucket);
-                    sq += prevSquares[i * channels + c] * static_cast<double>(weight);
-                    samples += weight;
-                }
-                squares[b * channels + c] = sq / static_cast<double>(samples);
-                level.buckets[b * channels + c] = out;
-            }
-        finish(level, squares);
-        prevSquares = std::move(squares);
-        p.levels_.push_back(std::move(level));
+        level.buckets.reserve((static_cast<std::size_t>(frames) / level.samplesPerBucket + 1) *
+                              channels);
     }
-    return p;
+}
+
+void Pyramid::Builder::add(std::span<const float> interleaved, std::size_t stride) {
+    const std::size_t channels = open_[0].size(), frames = interleaved.size() / stride;
+    pyramid_.frames_ += static_cast<std::int64_t>(frames);
+    if (channels == 0) return;
+    for (std::size_t at = 0; at < frames;) {
+        const std::size_t run = std::min(frames - at, kSamplesPerBucket[0] - open_[0][0].samples);
+        for (std::size_t c = 0; c < channels; ++c) {
+            Open& bucket = open_[0][c];
+            const float* x = interleaved.data() + at * stride + c;
+            if (bucket.samples == 0) bucket.low = bucket.high = *x;
+            for (std::size_t i = 0; i < run; ++i, x += stride) {
+                bucket.low = std::min(bucket.low, *x);
+                bucket.high = std::max(bucket.high, *x);
+                bucket.squares += static_cast<double>(*x) * static_cast<double>(*x);
+            }
+            bucket.samples += run;
+            if (bucket.samples == kSamplesPerBucket[0]) close(0, c);
+        }
+        at += run;
+    }
+}
+
+// Ends a bucket and adds it to the one above, by its mean square, so that the
+// RMS of every level is that of its samples.
+void Pyramid::Builder::close(std::size_t level, std::size_t channel) {
+    Open& bucket = open_[level][channel];
+    const double mean = bucket.squares / static_cast<double>(bucket.samples);
+    Bucket out = level == 0 ? Bucket{q15(bucket.low), q15(bucket.high), 0} : bucket.range;
+    out.rms = q15(static_cast<float>(std::sqrt(mean)));
+    pyramid_.levels_[level].buckets.push_back(out);
+    const std::size_t samples = bucket.samples;
+    bucket = {};
+    if (level + 1 == kSamplesPerBucket.size()) return;
+    Open& above = open_[level + 1][channel];
+    if (above.parts == 0) above.range = out;
+    above.range.min = std::min(above.range.min, out.min);
+    above.range.max = std::max(above.range.max, out.max);
+    above.squares += mean * static_cast<double>(samples);
+    above.samples += samples;
+    if (++above.parts == kSamplesPerBucket[level + 1] / kSamplesPerBucket[level])
+        close(level + 1, channel);
+}
+
+Pyramid Pyramid::Builder::finish() {
+    for (std::size_t l = 0; l < kSamplesPerBucket.size(); ++l) {
+        for (std::size_t c = 0; c < open_[l].size(); ++c)
+            if (open_[l][c].samples > 0) close(l, c);
+        if (!open_[l].empty())
+            pyramid_.levels_[l].count = pyramid_.levels_[l].buckets.size() / open_[l].size();
+    }
+    return std::move(pyramid_);
+}
+
+Pyramid Pyramid::build(const audio::AudioData& audio) {
+    const std::size_t channels = audio.channelCount(), frames = audio.frames();
+    Builder builder(audio.sampleRate, channels, static_cast<std::int64_t>(frames));
+    constexpr std::size_t kRun = 4096;
+    std::vector<float> run;
+    for (std::size_t at = 0; at < frames; at += kRun) {
+        const std::size_t count = std::min(kRun, frames - at);
+        run.resize(count * channels);
+        for (std::size_t c = 0; c < channels; ++c)
+            for (std::size_t i = 0; i < count; ++i)
+                run[i * channels + c] = audio.channels[c][at + i];
+        builder.add(run, channels);
+    }
+    return builder.finish();
 }
 
 const Level& Pyramid::pick(double samplesPerColumn) const {
@@ -232,8 +241,8 @@ Result<Pyramid> Pyramid::deserialize(std::span<const std::uint8_t> in) {
     std::uint32_t format = 0, channels = 0, levels = 0;
     Pyramid p;
     if (!get(in, format) || format != kFormat || !get(in, channels) || channels == 0 ||
-        channels > 64 || !get(in, p.sampleRate_) || !get(in, p.frames_) || !get(in, levels) ||
-        levels != kSamplesPerBucket.size())
+        channels > kMostChannels || !get(in, p.sampleRate_) || !get(in, p.frames_) ||
+        !get(in, levels) || levels != kSamplesPerBucket.size())
         return bad();
     if (!std::isfinite(p.sampleRate_) || p.sampleRate_ <= 0 || p.frames_ < 0) return bad();
     p.channels_ = static_cast<int>(channels);
@@ -424,18 +433,27 @@ void PeakService::run(supple::StopToken stop) {
         }
         bool stopped = false;
         if (!pyramid) {
-            // A chunk at a time, so a hold (holdUnder) can stop the read and
-            // close the file between two chunks; whole-file reads for the
-            // formats only readAudio knows (none of them a recording).
-            audio::HeadOptions read;
-            read.stop = [&] {
+            // A run at a time: a long file is never held, and a hold (holdUnder)
+            // can stop the read and close the file between two runs.
+            std::optional<Pyramid::Builder> builder;
+            std::size_t width = 0;
+            audio::DecodeSink sink;
+            sink.begin = [&](double rate, int channels, std::int64_t frames) {
+                width = static_cast<std::size_t>(channels);
+                builder.emplace(rate, std::min<std::size_t>(width, kMostChannels), frames);
+                return okStatus();
+            };
+            sink.frames = [&](std::span<const float> run) {
+                builder->add(run, width);
+                return okStatus();
+            };
+            sink.stop = [&] {
                 if (readHook) readHook(media);
                 std::lock_guard lock(mutex_);
                 stopped = stop.stop_requested() || heldLocked(where);
                 return stopped;
             };
-            auto audio = audio::readAudioHead(media, read);
-            if (!audio && audio.error().code == "audio.format") audio = audio::readAudio(media);
+            const auto audio = audio::decodeAudio(media, sink);
             if (!audio && stopped) {
                 std::lock_guard lock(mutex_);
                 pending_.erase(key);
@@ -445,7 +463,7 @@ void PeakService::run(supple::StopToken stop) {
             if (!audio) {
                 error = audio.error();
             } else {
-                auto built = std::make_shared<const Pyramid>(Pyramid::build(*audio));
+                auto built = std::make_shared<const Pyramid>(builder->finish());
                 std::error_code ec;
                 std::filesystem::create_directories(cacheDir_, ec);
                 (void)writeFileAtomic(

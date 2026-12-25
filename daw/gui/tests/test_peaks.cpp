@@ -77,6 +77,40 @@ TEST_CASE("a pyramid has every level with exact min, max and RMS") {
     CHECK(viaFine.rms == doctest::Approx(static_cast<double>(viaCoarse.rms)).epsilon(0.001));
 }
 
+TEST_CASE("a pyramid is the same whatever runs its audio comes in") {
+    // Three channels a frame, of which two count; the end falls inside a bucket.
+    const auto audio = tone(70001);
+    std::vector<float> wide;
+    for (std::size_t i = 0; i < audio.frames(); ++i)
+        wide.insert(wide.end(), {audio.channels[0][i], audio.channels[1][i], 1.f});
+    peaks::Pyramid::Builder builder(audio.sampleRate, 2);
+    for (std::size_t at = 0, run = 1; at < audio.frames(); at += run, run = run * 7 % 997 + 1) {
+        run = std::min(run, audio.frames() - at);
+        builder.add(std::span(wide).subspan(at * 3, run * 3), 3);
+    }
+    const auto p = builder.finish();
+    CHECK(p.serialize() == peaks::Pyramid::build(audio).serialize());
+    // Each bucket of each level is that of its own samples.
+    for (const auto& level : p.levels())
+        for (std::size_t b = 0; b < level.count; ++b) {
+            const std::size_t from = b * level.samplesPerBucket;
+            const std::size_t to =
+                std::min<std::size_t>(audio.frames(), from + level.samplesPerBucket);
+            double squares = 0;
+            float low = 1, high = -1;
+            for (std::size_t i = from; i < to; ++i) {
+                const float x = audio.channels[0][i];
+                low = std::min(low, x);
+                high = std::max(high, x);
+                squares += double(x) * double(x);
+            }
+            const auto& bucket = level.buckets[b * 2];
+            REQUIRE(bucket.min == std::lround(low * 32767.f));
+            REQUIRE(bucket.max == std::lround(high * 32767.f));
+            REQUIRE(std::abs(bucket.rms - 32767 * std::sqrt(squares / double(to - from))) <= 1);
+        }
+}
+
 TEST_CASE("pick chooses the coarsest level with at least one bucket per column") {
     const auto p = peaks::Pyramid::build(tone(50000));
     CHECK(p.pick(10).samplesPerBucket == 64);  // zoomed past the finest level

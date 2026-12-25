@@ -47,6 +47,7 @@ struct Span {
 
 class Pyramid {
   public:
+    class Builder;
     static Pyramid build(const audio::AudioData& audio);
     static Result<Pyramid> deserialize(std::span<const std::uint8_t> bytes);
     std::vector<std::uint8_t> serialize() const;
@@ -66,6 +67,30 @@ class Pyramid {
     double sampleRate_ = 0;
     std::int64_t frames_ = 0;
     std::vector<Level> levels_;
+};
+
+// Makes one from audio that comes a run at a time, so that a long file is never
+// held.
+class Pyramid::Builder {
+  public:
+    // `frames`: how many to expect, 0 if that is not known.
+    Builder(double sampleRate, std::size_t channels, std::int64_t frames = 0);
+    // The next frames, each `stride` samples wide; those past the channels are
+    // left out.
+    void add(std::span<const float> interleaved, std::size_t stride);
+    Pyramid finish();
+
+  private:
+    // The bucket a channel of a level is in.
+    struct Open {
+        float low = 0, high = 0;  // of the samples (the finest level)
+        Bucket range;             // of the buckets below (the others)
+        double squares = 0;       // of its samples
+        std::size_t samples = 0, parts = 0;
+    };
+    void close(std::size_t level, std::size_t channel);
+    Pyramid pyramid_;
+    std::array<std::vector<Open>, kSamplesPerBucket.size()> open_;
 };
 
 // $XDG_CACHE_HOME/<slug>/peaks, else ~/.cache/<slug>/peaks.
