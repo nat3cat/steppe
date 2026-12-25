@@ -1092,7 +1092,7 @@ Kind: `edit`. Exposure: `mcp-exec`.
 | `render.start_beat` | number |  | 0.0..1e+09 |  |  |
 | `render.end_beat` | number |  | ..1e+09 |  |  |
 | `render.tail_s` | number |  | 0.0..600.0 |  | Seconds rendered past the end |
-| `render.plugin_quality` | string |  |  |  | as_played (default): what plays is what is written. export: plug-ins are told that a file is rendered, and one with a quality of its own for that uses it One of: as_played, export. |
+| `render.plugin_quality` | string |  |  |  | export: plug-ins that have a quality for files use it (default: as_played) One of: as_played, export. |
 | `render.pattern` | string or object |  |  |  | File name pattern, as {project}/{track|lower}-{region_number:02}; one for every source, or {mix, stems, regions} |
 | `render.sample_rate` | integer |  | 8000.0..384000.0 |  | Default: the project rate |
 | `render.channels` | integer or string |  |  |  | 1 (mono, (L+R)/2), 2 (stereo) or "track" (stems: mono files for 1-channel tracks) |

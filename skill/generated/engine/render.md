@@ -109,7 +109,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 | `start_beat` | number |  | 0.0..1e+09 |  |  |
 | `end_beat` | number |  | ..1e+09 |  |  |
 | `tail_s` | number |  | 0.0..600.0 |  | Seconds rendered past the end |
-| `plugin_quality` | string |  |  |  | as_played (default): what plays is what is written. export: plug-ins are told that a file is rendered, and one with a quality of its own for that uses it One of: as_played, export. |
+| `plugin_quality` | string |  |  |  | export: plug-ins that have a quality for files use it (default: as_played) One of: as_played, export. |
 | `pattern` | string or object |  |  |  | File name pattern, as {project}/{track|lower}-{region_number:02}; one for every source, or {mix, stems, regions} |
 | `pattern.mix` | string |  |  |  |  |
 | `pattern.stems` | string |  |  |  |  |
@@ -154,12 +154,12 @@ Kind: `query`. Exposure: `mcp-exec`.
 | `metadata.isrc` | string |  |  |  | a 12-character ISRC like USRC17607839 |
 | `metadata.cover` | string |  |  |  | A PNG or JPEG of at most 10 MiB, relative to the project folder |
 | `metadata.bwf` | boolean |  |  |  | WAV: a BWF bext chunk (v2) with time reference and loudness |
-| `metadata.markers` | boolean |  |  |  | WAV cue points / AIFF markers for the markers and regions in the file's range |
+| `metadata.markers` | boolean |  |  |  | WAV cue points or AIFF markers for markers and regions |
 | `report` | boolean |  |  |  | Write <file>.loudness.txt beside each file |
 | `add_to_project` | boolean |  |  |  |  |
 | `master` | string |  |  |  | Mix: one master for this call (default: the settings' masters, else tr_0) |
 | `branch` | string |  |  |  | Render this branch's head (default: the current one) |
-| `version` | integer |  | 0.0.. |  | Render the session as of this version (history.list); the render queue pins its renders |
+| `version` | integer |  | 0.0.. |  | Render this version (history.list) |
 | `name` | string |  |  |  | A file name instead of the pattern, for this call |
 | `operation` | string |  |  |  | Dry run and render.settings: mix, stems or regions (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
 | `regions` | array |  |  |  | Regions: region ids (default: all, with the render matrix) |
@@ -286,7 +286,7 @@ Kind: `action`. Exposure: `mcp-tool`.
 | `start_beat` | number |  | 0.0..1e+09 |  |  |
 | `end_beat` | number |  | ..1e+09 |  |  |
 | `tail_s` | number |  | 0.0..600.0 |  | Seconds rendered past the end |
-| `plugin_quality` | string |  |  |  | as_played (default): what plays is what is written. export: plug-ins are told that a file is rendered, and one with a quality of its own for that uses it One of: as_played, export. |
+| `plugin_quality` | string |  |  |  | export: plug-ins that have a quality for files use it (default: as_played) One of: as_played, export. |
 | `pattern` | string or object |  |  |  | File name pattern, as {project}/{track|lower}-{region_number:02}; one for every source, or {mix, stems, regions} |
 | `pattern.mix` | string |  |  |  |  |
 | `pattern.stems` | string |  |  |  |  |
@@ -331,12 +331,12 @@ Kind: `action`. Exposure: `mcp-tool`.
 | `metadata.isrc` | string |  |  |  | a 12-character ISRC like USRC17607839 |
 | `metadata.cover` | string |  |  |  | A PNG or JPEG of at most 10 MiB, relative to the project folder |
 | `metadata.bwf` | boolean |  |  |  | WAV: a BWF bext chunk (v2) with time reference and loudness |
-| `metadata.markers` | boolean |  |  |  | WAV cue points / AIFF markers for the markers and regions in the file's range |
+| `metadata.markers` | boolean |  |  |  | WAV cue points or AIFF markers for markers and regions |
 | `report` | boolean |  |  |  | Write <file>.loudness.txt beside each file |
 | `add_to_project` | boolean |  |  |  |  |
 | `master` | string |  |  |  | Mix: one master for this call (default: the settings' masters, else tr_0) |
 | `branch` | string |  |  |  | Render this branch's head (default: the current one) |
-| `version` | integer |  | 0.0.. |  | Render the session as of this version (history.list); the render queue pins its renders |
+| `version` | integer |  | 0.0.. |  | Render this version (history.list) |
 | `name` | string |  |  |  | A file name instead of the pattern, for this call |
 | `operation` | string |  |  |  | Dry run and render.settings: mix, stems or regions (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
 | `regions` | array |  |  |  | Regions: region ids (default: all, with the render matrix) |
@@ -625,7 +625,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `settings.start_beat` | number |  | 0.0..1e+09 |  |  |
 | `settings.end_beat` | number |  | ..1e+09 |  |  |
 | `settings.tail_s` | number |  | 0.0..600.0 |  | Seconds rendered past the end |
-| `settings.plugin_quality` | string |  |  |  | as_played (default): what plays is what is written. export: plug-ins are told that a file is rendered, and one with a quality of its own for that uses it One of: as_played, export. |
+| `settings.plugin_quality` | string |  |  |  | export: plug-ins that have a quality for files use it (default: as_played) One of: as_played, export. |
 | `settings.pattern` | string or object |  |  |  | File name pattern, as {project}/{track|lower}-{region_number:02}; one for every source, or {mix, stems, regions} |
 | `settings.sample_rate` | integer |  | 8000.0..384000.0 |  | Default: the project rate |
 | `settings.channels` | integer or string |  |  |  | 1 (mono, (L+R)/2), 2 (stereo) or "track" (stems: mono files for 1-channel tracks) |
@@ -1014,7 +1014,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `start_beat` | number |  | 0.0..1e+09 |  |  |
 | `end_beat` | number |  | ..1e+09 |  |  |
 | `tail_s` | number |  | 0.0..600.0 |  | Seconds rendered past the end |
-| `plugin_quality` | string |  |  |  | as_played (default): what plays is what is written. export: plug-ins are told that a file is rendered, and one with a quality of its own for that uses it One of: as_played, export. |
+| `plugin_quality` | string |  |  |  | export: plug-ins that have a quality for files use it (default: as_played) One of: as_played, export. |
 | `pattern` | string or object |  |  |  | File name pattern, as {project}/{track|lower}-{region_number:02}; one for every source, or {mix, stems, regions} |
 | `pattern.mix` | string |  |  |  |  |
 | `pattern.stems` | string |  |  |  |  |
@@ -1059,12 +1059,12 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `metadata.isrc` | string |  |  |  | a 12-character ISRC like USRC17607839 |
 | `metadata.cover` | string |  |  |  | A PNG or JPEG of at most 10 MiB, relative to the project folder |
 | `metadata.bwf` | boolean |  |  |  | WAV: a BWF bext chunk (v2) with time reference and loudness |
-| `metadata.markers` | boolean |  |  |  | WAV cue points / AIFF markers for the markers and regions in the file's range |
+| `metadata.markers` | boolean |  |  |  | WAV cue points or AIFF markers for markers and regions |
 | `report` | boolean |  |  |  | Write <file>.loudness.txt beside each file |
 | `add_to_project` | boolean |  |  |  |  |
 | `master` | string |  |  |  | Mix: one master for this call (default: the settings' masters, else tr_0) |
 | `branch` | string |  |  |  | Render this branch's head (default: the current one) |
-| `version` | integer |  | 0.0.. |  | Render the session as of this version (history.list); the render queue pins its renders |
+| `version` | integer |  | 0.0.. |  | Render this version (history.list) |
 | `name` | string |  |  |  | A file name instead of the pattern, for this call |
 | `operation` | string |  |  |  | Dry run and render.settings: mix, stems or regions (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
 | `regions` | array |  |  |  | Regions: region ids (default: all, with the render matrix) |
@@ -1187,7 +1187,7 @@ Kind: `query`. Exposure: `mcp-exec`.
 | `start_beat` | number |  | 0.0..1e+09 |  |  |
 | `end_beat` | number |  | ..1e+09 |  |  |
 | `tail_s` | number |  | 0.0..600.0 |  | Seconds rendered past the end |
-| `plugin_quality` | string |  |  |  | as_played (default): what plays is what is written. export: plug-ins are told that a file is rendered, and one with a quality of its own for that uses it One of: as_played, export. |
+| `plugin_quality` | string |  |  |  | export: plug-ins that have a quality for files use it (default: as_played) One of: as_played, export. |
 | `pattern` | string or object |  |  |  | File name pattern, as {project}/{track|lower}-{region_number:02}; one for every source, or {mix, stems, regions} |
 | `pattern.mix` | string |  |  |  |  |
 | `pattern.stems` | string |  |  |  |  |
@@ -1232,12 +1232,12 @@ Kind: `query`. Exposure: `mcp-exec`.
 | `metadata.isrc` | string |  |  |  | a 12-character ISRC like USRC17607839 |
 | `metadata.cover` | string |  |  |  | A PNG or JPEG of at most 10 MiB, relative to the project folder |
 | `metadata.bwf` | boolean |  |  |  | WAV: a BWF bext chunk (v2) with time reference and loudness |
-| `metadata.markers` | boolean |  |  |  | WAV cue points / AIFF markers for the markers and regions in the file's range |
+| `metadata.markers` | boolean |  |  |  | WAV cue points or AIFF markers for markers and regions |
 | `report` | boolean |  |  |  | Write <file>.loudness.txt beside each file |
 | `add_to_project` | boolean |  |  |  |  |
 | `master` | string |  |  |  | Mix: one master for this call (default: the settings' masters, else tr_0) |
 | `branch` | string |  |  |  | Render this branch's head (default: the current one) |
-| `version` | integer |  | 0.0.. |  | Render the session as of this version (history.list); the render queue pins its renders |
+| `version` | integer |  | 0.0.. |  | Render this version (history.list) |
 | `name` | string |  |  |  | A file name instead of the pattern, for this call |
 | `operation` | string |  |  |  | Dry run and render.settings: mix, stems or regions (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
 | `regions` | array |  |  |  | Regions: region ids (default: all, with the render matrix) |
@@ -1314,7 +1314,7 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `start_beat` | number |  | 0.0..1e+09 |  |  |
 | `end_beat` | number |  | ..1e+09 |  |  |
 | `tail_s` | number |  | 0.0..600.0 |  | Seconds rendered past the end |
-| `plugin_quality` | string |  |  |  | as_played (default): what plays is what is written. export: plug-ins are told that a file is rendered, and one with a quality of its own for that uses it One of: as_played, export. |
+| `plugin_quality` | string |  |  |  | export: plug-ins that have a quality for files use it (default: as_played) One of: as_played, export. |
 | `pattern` | string or object |  |  |  | File name pattern, as {project}/{track|lower}-{region_number:02}; one for every source, or {mix, stems, regions} |
 | `pattern.mix` | string |  |  |  |  |
 | `pattern.stems` | string |  |  |  |  |
@@ -1359,12 +1359,12 @@ Kind: `action`. Exposure: `mcp-exec`.
 | `metadata.isrc` | string |  |  |  | a 12-character ISRC like USRC17607839 |
 | `metadata.cover` | string |  |  |  | A PNG or JPEG of at most 10 MiB, relative to the project folder |
 | `metadata.bwf` | boolean |  |  |  | WAV: a BWF bext chunk (v2) with time reference and loudness |
-| `metadata.markers` | boolean |  |  |  | WAV cue points / AIFF markers for the markers and regions in the file's range |
+| `metadata.markers` | boolean |  |  |  | WAV cue points or AIFF markers for markers and regions |
 | `report` | boolean |  |  |  | Write <file>.loudness.txt beside each file |
 | `add_to_project` | boolean |  |  |  |  |
 | `master` | string |  |  |  | Mix: one master for this call (default: the settings' masters, else tr_0) |
 | `branch` | string |  |  |  | Render this branch's head (default: the current one) |
-| `version` | integer |  | 0.0.. |  | Render the session as of this version (history.list); the render queue pins its renders |
+| `version` | integer |  | 0.0.. |  | Render this version (history.list) |
 | `name` | string |  |  |  | A file name instead of the pattern, for this call |
 | `operation` | string |  |  |  | Dry run and render.settings: mix, stems or regions (default: tracks or regions given, else the settings' source) One of: mix, stems, regions. |
 | `regions` | array |  |  |  | Regions: region ids (default: all, with the render matrix) |
