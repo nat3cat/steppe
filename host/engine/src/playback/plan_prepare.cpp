@@ -617,9 +617,9 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
                 return Error("freeze.media_missing", "frozen source is missing", "/track",
                              "restore the frozen media or use track.unfreeze");
             const auto path = mediaFile(s, *source, p.projectDir);
-            auto data = p.media->get(path, p.rate, {}, source->hash);
+            auto data = p.media->open(path, p.rate, {}, source->hash);
             if (!data) return data.error();
-            if ((*data)->truncated || (*data)->channelCount() != std::size_t(2 + n.auxCount))
+            if ((*data)->truncated() || (*data)->channels() != std::size_t(2 + n.auxCount))
                 return Error("freeze.media_missing",
                              "frozen media is truncated or has wrong channels", "/track",
                              "restore the frozen media or use track.unfreeze");
@@ -688,18 +688,6 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
         }
     }
     return okStatus();
-}
-
-// Clips past the memory budget: named once.
-void warnSkippedClips(Plan& p) {
-    if (p.preparedSources && !p.preparedSources->clipsSkipped.empty()) {
-        std::string names;
-        for (const Id id : p.preparedSources->clipsSkipped)
-            names += (names.empty() ? "" : ", ") + id.str();
-        p.warnings.push_back("launch.memory: " + names +
-                             " do not fit in the audio memory budget beside the arrangement and "
-                             "cannot be launched; use shorter audio or fewer distinct files");
-    }
 }
 
 // The node graph for the worker pool: a node waits for its edges' sources.
@@ -851,7 +839,7 @@ Status prepareRate(Plan& p) {
         // lead, and a launch may prime its switch from launchWarm ahead.
         for (auto& clip : node.clips) {
             clip.rateState =
-                std::make_unique<RateClipState>(clip.data->channelCount(), p.rate, preserve);
+                std::make_unique<RateClipState>(clip.data->channels(), p.rate, preserve);
             if (auto& reader = clip.rateState->stretch)
                 p.rateHorizon = std::max<std::int64_t>(p.rateHorizon, reader->lookahead());
         }
@@ -933,7 +921,6 @@ Status prepare(Plan& p, const Session& s) {
     const SessionIndex index(s);
     SUPPLE_TRY(prepareItemAudio(p, s, index));
     prepareEvents(p, s, index);
-    warnSkippedClips(p);
     prepareNoteSources(p, s);
     SUPPLE_TRY(prepareRackMidi(p));
     for (Node& node : p.nodes) {
@@ -952,6 +939,7 @@ Status prepare(Plan& p, const Session& s) {
     buildGraphs(p, restartingNow);
     if (p.rateEnabled) SUPPLE_TRY(prepareRate(p));
     fillStageSlots(p);
+    prepareStreams(p);
     return okStatus();
 }
 

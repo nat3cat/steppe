@@ -277,8 +277,6 @@ void addLaunchClip(cmd::Registry& registry) {
     c.result = launchDoneSchema();
     c.errors = commonErrors();
     c.errors.push_back({"track.frozen", "the clip's track is frozen", "track.unfreeze first"});
-    c.errors.push_back({"launch.memory", "the clip's audio did not fit the budget",
-                        "use shorter audio or fewer files in clips"});
     c.examples = {{"While stopped", j(R"({"clip": "cl_1"})"),
                    j(R"({"action": "clip", "tracks": [{"track": "tr_1", "clip": "cl_1"}],
                             "beat": 0, "seconds": 0, "started": true})"),
@@ -294,14 +292,11 @@ Result<LaunchDone> launchScene(const SceneArg& a, Context& ctx) {
     if (!scene) return std::move(scene).error();
     auto engine = runningEngine(app);
     if (!engine) return std::move(engine).error();
-    const SceneLaunch selection = sceneLaunchRequests(s, *scene, (*engine)->clipsSkipped());
-    for (const SceneLaunch::Left& left : selection.left)
-        ctx.warn(
-            left.code,
-            std::string_view(left.code) == "track.frozen"
-                ? left.track.str() + " is frozen; its clip " + left.clip.str() + " was not launched"
-                : left.clip.str() + "'s audio did not fit the prepared-audio budget",
-            "/scene");
+    const SceneLaunch selection = sceneLaunchRequests(s, *scene);
+    for (const SceneLaunch::Frozen& left : selection.frozen)
+        ctx.warn("track.frozen",
+                 left.track.str() + " is frozen; its clip " + left.clip.str() + " was not launched",
+                 "/scene");
     const auto& requests = selection.requests;
     if (requests.empty()) return sceneHasNoClip(*scene);
     auto done = launchNow(app, Action::Clip, requests, quantizeOf(s, nullptr), "/scene");
@@ -317,8 +312,7 @@ void addLaunchScene(cmd::Registry& registry) {
         std::string(kWhen) +
         " All the scene's tracks switch at the same boundary, the project's launch_quantize. "
         "Tracks with no clip in the scene keep playing what they play. A frozen track is "
-        "skipped with a track.frozen warning and a clip past the memory budget with a "
-        "launch.memory warning. Clips whose follow is not none follow live, with "
+        "skipped with a track.frozen warning. Clips whose follow is not none follow live, with "
         "launch.follow_budget for each one the follow budget holds back.";
     c.tags = {"clip launcher", "transport", "scene"};
     c.args = schema::object<SceneArg>("launch_scene_args")

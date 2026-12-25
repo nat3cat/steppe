@@ -693,14 +693,22 @@ bool NodeBlock::runChain() SUPPLE_RT {
 // A frozen track's print in place of its chain, and a clip still fading out
 // after the freeze.
 void NodeBlock::playPrint() SUPPLE_RT {
-    const auto origin = time::samplesAt(p.startSeconds, p.rate);
-    for (std::uint32_t i = 0; i < n; ++i) {
-        const auto frame = origin + pos + i - node.timelineShift - node.latChain;
-        for (std::size_t c = 0; c < node.frozenAudio->channels.size(); ++c)
-            node.channel(static_cast<int>(c))[i] =
-                transport.playing && frame >= 0 && std::uint64_t(frame) < node.frozenAudio->frames()
-                    ? node.frozenAudio->channels[c][static_cast<std::size_t>(frame)]
-                    : 0.f;
+    const SourceAudio& print = *node.frozenAudio;
+    const std::int64_t first =
+        time::samplesAt(p.startSeconds, p.rate) + pos - node.timelineShift - node.latChain;
+    for (std::size_t c = 0; c < print.channels(); ++c) {
+        float* const out = node.channel(static_cast<int>(c));
+        std::fill_n(out, n, 0.f);
+        if (!transport.playing) continue;
+        const std::int64_t end = std::min(first + n, print.frames());
+        for (std::int64_t frame = std::max<std::int64_t>(first, 0); frame < end;) {
+            const auto run = print.run(c, frame, p.diskMiss);
+            const std::int64_t to = std::min(end, run.to);
+            if (run.data)
+                std::copy(run.data + (frame - run.from), run.data + (to - run.from),
+                          out + (frame - first));
+            frame = to;
+        }
     }
     if (transport.playing) retiringIntoPrint(p, node, pos, n);  // after a freeze
 }
@@ -775,6 +783,7 @@ bool processNode(Plan& p, std::size_t index, std::int64_t pos, std::uint32_t n,
 
 bool processBlock(Plan& p, std::int64_t pos, std::uint32_t n, bool playing,
                   const LoopRange* loop) SUPPLE_RT {
+    const ReadSection reading(p.streams.reader.get());
     prepareRateWindow(p, pos, n, NodeClass::All, loop);
     syncMix(p, NodeClass::All);
     host::Transport transport = transportAt(p, pos, loop);
@@ -809,6 +818,7 @@ void runNode(void* ctx, std::uint32_t task) SUPPLE_RT {
 bool processCallbackBlock(LiveWorkers* workers, Plan& p, std::int64_t pos, std::uint32_t n,
                           bool playing, bool split, const void* self,
                           const LoopRange* loop) SUPPLE_RT {
+    const ReadSection reading(p.streams.reader.get());
     prepareRateWindow(p, pos, n, split ? NodeClass::Live : NodeClass::All, loop);
     syncMix(p, split ? NodeClass::Live : NodeClass::All);
     host::Transport transport = transportAt(p, pos, loop, split);
@@ -824,6 +834,7 @@ bool processCallbackBlock(LiveWorkers* workers, Plan& p, std::int64_t pos, std::
 
 bool processRendererBlock(Workers* workers, Plan& p, std::int64_t pos, std::uint32_t n,
                           const void* self, const LoopRange* loop, bool playing) {
+    const ReadSection reading(p.streams.reader.get());
     prepareRateWindow(p, pos, n, NodeClass::Rendered, loop);
     syncMix(p, NodeClass::Rendered);
     host::Transport transport = transportAt(p, pos, loop);
@@ -841,6 +852,7 @@ bool processRendererBlock(Workers* workers, Plan& p, std::int64_t pos, std::uint
 
 bool processBlockOn(Workers& workers, Plan& p, std::int64_t pos, std::uint32_t n,
                     const LoopRange* loop) {
+    const ReadSection reading(p.streams.reader.get());
     prepareRateWindow(p, pos, n, NodeClass::All, loop);
     syncMix(p, NodeClass::All);
     const host::Transport transport = transportAt(p, pos, loop);

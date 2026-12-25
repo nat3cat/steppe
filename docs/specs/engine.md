@@ -154,7 +154,7 @@ What is heard is what a compiled plan would have played from the same block. `te
 
 A new plan is compiled beside the running one, which goes on playing.
 
-**Taken from the old one while compiling:** plug-in instances, decoded audio, and the memory of plans that
+**Taken from the old one while compiling:** plug-in instances, audio held or read from the disk, and the memory of plans that
 nobody runs any more. Recycled buffers are cleared, so their history can't be heard. An instance stays as long
 as the effect's plug-in and isolation are the same.
 

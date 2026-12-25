@@ -35,6 +35,7 @@ mention it. Numbers are never used again. `tools/docs-check` fails if a page is 
 - [0060](0060-live-edits.md) Which edits reach a running plan without a new one
 - [0107](0107-executors.md) One set of rules for every thread that plays
 - [0162](0162-engine-behind-its-header.md) The engine is one-shot, behind its header, and made of classes by subject
+- [0163](0163-audio-from-the-disk.md) Long audio plays from the disk, and time waits for it
 
 ## Recording, tempo and other machines
 

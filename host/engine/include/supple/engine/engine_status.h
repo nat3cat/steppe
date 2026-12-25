@@ -62,6 +62,7 @@ struct DeviceReadout {
     std::int64_t processErrors = 0;
     std::int64_t bridgeLate = 0;  // callback cycles a bridged plug-in made late
     std::int64_t anticipationMisses = 0;
+    std::int64_t diskMisses = 0;
     bool restartNeeded = false;
     DeadlineReport deadline;  // the callback against its deadline; zero while stopped
 };

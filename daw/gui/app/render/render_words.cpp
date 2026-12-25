@@ -79,7 +79,6 @@ constexpr Row kRender[] = {
     {"track.unknown", "", "{track} is not in this version.", When::Performance},
     {"track.unknown", "", "A track to render is not in this version."},
     {"track.frozen", "", "{track} is frozen in this version."},
-    {"launch.memory", "", "{clip} is over the memory budget."},
     {"clip.* cl.*", "*/clip", "{clip} is not in this version."},
     {"render.not_as_heard", "", "It would not render as heard."},
     // Nothing to render: one code, several causes.
@@ -137,7 +136,7 @@ constexpr Row kRender[] = {
     // The render itself: what it reads, plays and writes.
     {"engine.media_missing", "", "A file the render plays is missing."},
     {"engine.media_changed", "", "A file the render plays changed on disk."},
-    {"engine.media_too_long", "", "A file the render plays is too long to load."},
+    {"engine.media_too_long", "", "A file the render plays is slowed down too far."},
     {"file.read audio.open audio.read audio.decode", "", "A file the render plays cannot be read."},
     {"file.too_large", "", "A file the render reads is too large to load."},
     {"engine.blob_missing", "", "A piece of the project's data is missing."},
@@ -151,11 +150,14 @@ constexpr Row kRender[] = {
      "The file could not be written. Check that the renders folder is on a drive with space and "
      "can be written to."},
     {"audio.format", "", "This output format or bit depth is not supported."},
-    {"media.budget", "",
-     "The audio the render plays is over the memory budget. Use shorter files or fewer "
-     "channels."},
+    {"media.cache", "",
+     "The audio the render plays has to be converted first, and there is no room for that. Free "
+     "some disk space."},
+    {"media.memory", "",
+     "There is not enough memory for the audio the render plays. Close other programs and render "
+     "again."},
     {"warp.peers", "", "A warped take the render plays is missing a linked take."},
-    {"warp.budget", "", "A warped take the render plays is over the memory budget."},
+    {"warp.budget", "", "Too many warped takes the render plays are linked together."},
     {"warp.rate", "", "A warped take the render plays has a stretch rate out of range."},
     {"engine.stretch", "", "A file the render plays cannot be stretched."},
     {"engine.block_size", "", "The render's block size is out of range."},

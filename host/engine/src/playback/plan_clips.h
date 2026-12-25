@@ -13,13 +13,13 @@
 #include <utility>
 #include <vector>
 
+#include "disk/source_audio.h"
 #include "launcher/follow_tables.h"
 #include "playback/plan_automation.h"
 #include "playback/plan_notes.h"
 #include "playback/plan_signal.h"
 #include "playback/plan_stage.h"
 #include "playrate/playrate_timeline.h"
-#include "supple/audio/audio_file.h"
 #include "supple/base/rt.h"
 #include "supple/model/fade_shape.h"
 #include "supple/model/session.h"
@@ -122,7 +122,7 @@ struct Clip {
     Id item, take;
     ItemLevel level;
     std::unique_ptr<RateClipState> rateState;
-    std::shared_ptr<const audio::AudioData> data;
+    std::shared_ptr<const SourceAudio> data;
     std::int64_t start = 0, length = 0;  // samples on the track's timeline (PDC-shifted)
     std::int64_t deviceShift = 0;
     std::int64_t offset = 0;  // source frame at the item start

@@ -9,6 +9,7 @@
 #include "../../../../tests/file_platform.h"
 #include "app/command_fixtures.h"
 #include "app/plan_media.h"
+#include "disk/source_audio.h"
 #include "engine_fixture.h"
 #include "items/transients.h"
 #include "playrate/stretch.h"
@@ -368,10 +369,10 @@ TEST_CASE("audio bundles retain shared preparation through stem selection and co
     const auto s = h.app->head();
     const auto& t = *s.takes.find({model::Kind::Take, 1});
     REQUIRE(t.warpPeers.size() == 2);
-    MediaCache cache;
+    MediaCache cache{MediaCacheOptions{}};  // held, to compare the samples
     auto prepared = requireValue(cache.prepareSources(s, h.app->projectDir(), 48000));
-    CHECK(bool(prepared->takes.at({model::Kind::Take, 1}).data->channels ==
-               prepared->takes.at({model::Kind::Take, 2}).data->channels));
+    CHECK(bool(prepared->takes.at({model::Kind::Take, 1}).data->held()->channels ==
+               prepared->takes.at({model::Kind::Take, 2}).data->held()->channels));
     h.run("take.stretch.move", R"({"take":"tk_1","index":1,"item_pos":0.26})");
     CHECK(h.app->head().takes.find({model::Kind::Take, 2})->stretchMarkers[1].itemPos == .26);
     const auto before = model::serializeProject(h.app->head());
@@ -761,5 +762,9 @@ TEST_CASE("warped buffers cover separately rounded fractional item boundaries") 
     const auto& data = sources->takes.at({model::Kind::Take, 1}).data;
     REQUIRE(data);
     REQUIRE(data->frames() == 11);
-    CHECK(std::abs(data->channels[0][10]) > .1f);
+    std::vector<std::vector<float>> last(data->channels(), std::vector<float>(1));
+    std::vector<float*> to;
+    for (auto& channel : last) to.push_back(channel.data());
+    REQUIRE(data->read(10, 1, to.data()));
+    CHECK(std::abs(last[0][0]) > .1f);
 }

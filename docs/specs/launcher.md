@@ -34,8 +34,6 @@ freeze.
 - An audio clip can have the fades of an item. They shape every pass.
 - A clip of a frozen track can be edited but not launched. Removing a track or a scene removes its clips, with
   `clip.removed`.
-- **Clips never cost the arrangement its memory.** Clips that don't fit behind it are left out, named in a warning, and
-  an edit that would push one out is refused (`clip.memory`).
 
 Commands that edit content (`midi.*`, `take.*`, `item.export`) take a clip in place of an item. Those that edit the
 timeline refuse one with `item.kind` and name the clip's command. Clips do not warp.
@@ -105,9 +103,8 @@ relaunch of the same clip. Envelopes on it count from the start of each pass.
 **A rack's Notes module follows the track it listens to**, clip by clip: it switches with the same launch, on
 the frame of its own node.
 
-**Memory.** Clips are prepared after the arrangement, in scene order, within one budget (2^28 sample values,
-shared sources counted once). A clip that doesn't fit is skipped and named by the warning `launch.memory`, and
-launching it is refused.
+**The start of every clip is in memory**, whatever its length, so a launch never waits for
+[the disk](disk-audio.md#asking-in-time).
 
 ## Where a launch switches
 

@@ -389,7 +389,8 @@ void dumpClip(Dump& d, std::string_view a, const Clip& c) {
     d.put(a, "take", c.take);
     d.put(a, "rateState", c.rateState != nullptr);
     d.put(a, "data",
-          c.data ? std::array<std::uint64_t, 2>{c.data->channels.size(), c.data->frames()}
+          c.data ? std::array<std::uint64_t, 2>{c.data->channels(),
+                                                static_cast<std::uint64_t>(c.data->frames())}
                  : std::array<std::uint64_t, 2>{});
     d.put(a, "start", c.start);
     d.put(a, "length", c.length);
@@ -788,12 +789,12 @@ std::string dumpPlan(const Plan& p) {
                                   scalarHistory, requestedScalar, rate, smoothFrames, mix,
                                   startSeconds, outputLatency, block, timeMap, warnings,
                                   clipPlayers, follow, gestureHolds, projectDir, preparedSources,
-                                  media, instances, graph, anyLive, heldLive, rendererNodes,
-                                  liveNodes, rendererGraph, liveGraph, rendererInstances,
-                                  liveInstances, modules, rendererModules, liveModules,
-                                  rendererMeterNodes, liveMeterNodes, meterNodes, frontier,
-                                  rateOutput, frontierRings, recordTaps, recordRings, handAt,
-                                  handEpoch, handContinuable, liveCarried, split, deviceIn,
+                                  media, streams, diskMiss, instances, graph, anyLive, heldLive,
+                                  rendererNodes, liveNodes, rendererGraph, liveGraph,
+                                  rendererInstances, liveInstances, modules, rendererModules,
+                                  liveModules, rendererMeterNodes, liveMeterNodes, meterNodes,
+                                  frontier, rateOutput, frontierRings, recordTaps, recordRings,
+                                  handAt, handEpoch, handContinuable, liveCarried, split, deviceIn,
                                   deviceInChannels, deviceRecording, hardwareMidi,
                                   midiInputsSettings, midiOutputsSettings, hardwareLead,
                                   hardwareLeadBase, deviceMidi, deviceMidiOffset, processedInputs,

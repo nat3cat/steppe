@@ -42,7 +42,6 @@ struct RenderPerformance {
 };
 // Resolves the source and checks each launch against `s`, the version
 // rendered at `rate`, the render's sample rate: no plan, no decoding.
-// launch.memory is the one refusal left to the render (it needs the plan).
 Result<RenderPerformance> resolvePerformance(EngineApp& app, const PerformanceRequest& request,
                                              const model::Session& s, double rate);
 

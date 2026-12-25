@@ -37,12 +37,13 @@ std::int64_t outgoingEnd(const Node& n, int player, std::int64_t anchor,
                          std::int64_t start) SUPPLE_RT;
 
 void stretchSeekCycle(PlayerReader& r, const ClipPlayer& pl, std::int64_t anchor, bool unanchored,
-                      std::int64_t launchCycle, const PlayrateTimeline& timeline,
-                      std::int64_t q) SUPPLE_RT;
+                      std::int64_t launchCycle, const PlayrateTimeline& timeline, std::int64_t q,
+                      Miss miss) SUPPLE_RT;
 void stretchSeek(PlayerReader& r, const ClipPlayer& pl, std::int64_t anchor, bool unanchored,
-                 const PlayrateTimeline& timeline, std::int64_t q, std::int64_t switchAt) SUPPLE_RT;
-bool stretchPrime(PlayerReader& r, const PlayrateTimeline& timeline,
-                  std::uint32_t budget) SUPPLE_RT;
+                 const PlayrateTimeline& timeline, std::int64_t q, std::int64_t switchAt,
+                 Miss miss) SUPPLE_RT;
+bool stretchPrime(PlayerReader& r, const PlayrateTimeline& timeline, std::uint32_t budget,
+                  Miss miss) SUPPLE_RT;
 std::int64_t warmSwitchDevice(const Plan& p, const Node& n) SUPPLE_RT;
 
 // Counted for tests once they ask (stretchPrimes and its like).

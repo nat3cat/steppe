@@ -95,12 +95,6 @@ Result<Id> ownerOfTake(const model::Session& s, Id take, const std::string& path
                  "use a take from take.list");
 }
 
-// A clip whose audio changed must still fit beside the arrangement.
-Status checkOwnerMemory(EngineApp& app, Id owner, const std::string& path) {
-    if (owner.kind != model::Kind::Clip) return {};
-    return checkClipMemory(app, app.view(), path);
-}
-
 // A track that may hold an item with `takes` (ADR-0056: channels, or masters for audio).
 Result<Id> itemTrack(const model::Session& s, const std::string& text, const std::string& path,
                      const std::vector<Id>& takes) {
@@ -169,7 +163,6 @@ Result<IdResult> takeAdd(const TakeAddArgs& a, Context& ctx) {
         takes.push_back(fresh);
         if (!active) active = fresh;
     });
-    SUPPLE_TRY(checkOwnerMemory(app(ctx), *item, "/from"));
     return IdResult{fresh.str()};
 }
 
@@ -216,7 +209,6 @@ Result<Empty> takeActivate(const TakeActivateArgs& a, Context& ctx) {
     }
     modifyOwnerTakes(app(ctx).txn(), *item,
                      [&](std::vector<Id>&, std::optional<Id>& active) { active = *take; });
-    SUPPLE_TRY(checkOwnerMemory(app(ctx), *item, a.take ? "/take" : "/index"));
     return Empty{};
 }
 
@@ -320,8 +312,6 @@ Result<Empty> takeSet(const TakeSetArgs& a, Context& ctx) {
         for (const auto& n : context->notes)
             ctx.warn(n.code, n.message, n.code == "take.follow_reset" ? "/follow" : "/context");
     if (validWarp) SUPPLE_TRY(model::validateWarpMap(*app(ctx).view().takes.find(*id), "/take"));
-    if (const auto owner = model::takeOwner(app(ctx).view(), *id))
-        SUPPLE_TRY(checkOwnerMemory(app(ctx), *owner, "/take"));
     return Empty{};
 }
 

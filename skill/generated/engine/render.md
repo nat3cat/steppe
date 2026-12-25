@@ -196,13 +196,14 @@ Kind: `query`. Exposure: `mcp-exec`.
 - `engine.process_error`: a plug-in failed Hint: fx.restart it
 - `engine.media_missing`: an audio file is missing Hint: restore the file
 - `engine.media_changed`: an item's audio file changed Hint: restore the file
-- `engine.media_too_long`: an audio file is too long Hint: trim it
+- `engine.media_too_long`: audio plays too slowly to prepare Hint: use a playrate closer to 1
 - `engine.blob_missing`: a plug-in state blob is missing Hint: re-save
 - `engine.patch_unpatchable`: a rack patch cannot be compiled Hint: fix the patch
 - `engine.stretch`: a source cannot be stretched Hint: see the message
-- `media.budget`: sources exceed the sample budget Hint: use shorter sources
+- `media.cache`: converted audio cannot be written Hint: free some disk space
+- `media.memory`: no memory for the audio being rendered Hint: close other programs
 - `warp.peers`: a warp peer is missing Hint: detach the bundle
-- `warp.budget`: a warp bundle exceeds its budget Hint: shorten its items
+- `warp.budget`: a warp bundle has too many channels Hint: warp fewer items together
 - `warp.rate`: a warp segment's rate is out of range Hint: rates 0.01 .. 100
 - `json.parse.*`: the render default is not JSON Hint: fix or delete it
 - `plugin.unknown`: a plug-in is not available Hint: plugin.list
@@ -371,13 +372,14 @@ Kind: `action`. Exposure: `mcp-tool`.
 - `engine.process_error`: a plug-in failed Hint: fx.restart it
 - `engine.media_missing`: an audio file is missing Hint: restore the file
 - `engine.media_changed`: an item's audio file changed Hint: restore the file
-- `engine.media_too_long`: an audio file is too long Hint: trim it
+- `engine.media_too_long`: audio plays too slowly to prepare Hint: use a playrate closer to 1
 - `engine.blob_missing`: a plug-in state blob is missing Hint: re-save
 - `engine.patch_unpatchable`: a rack patch cannot be compiled Hint: fix the patch
 - `engine.stretch`: a source cannot be stretched Hint: see the message
-- `media.budget`: sources exceed the sample budget Hint: use shorter sources
+- `media.cache`: converted audio cannot be written Hint: free some disk space
+- `media.memory`: no memory for the audio being rendered Hint: close other programs
 - `warp.peers`: a warp peer is missing Hint: detach the bundle
-- `warp.budget`: a warp bundle exceeds its budget Hint: shorten its items
+- `warp.budget`: a warp bundle has too many channels Hint: warp fewer items together
 - `warp.rate`: a warp segment's rate is out of range Hint: rates 0.01 .. 100
 - `json.parse.*`: the render default is not JSON Hint: fix or delete it
 - `plugin.unknown`: a plug-in is not available Hint: plugin.list
@@ -420,7 +422,6 @@ Kind: `action`. Exposure: `mcp-tool`.
 - `clip.unknown`: a launch's clip is not in the version Hint: render a version that has it
 - `track.frozen`: a launch's track is frozen Hint: track.unfreeze it
 - `render.not_as_heard`: as_heard: true for one not as heard Hint: act on the first reason, or leave as_heard out
-- `launch.memory`: a launch's clip is past the memory budget Hint: launch.commit it and render the timeline
 
 ### Examples
 
@@ -720,13 +721,14 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `engine.process_error`: a plug-in failed Hint: fx.restart it
 - `engine.media_missing`: an audio file is missing Hint: restore the file
 - `engine.media_changed`: an item's audio file changed Hint: restore the file
-- `engine.media_too_long`: an audio file is too long Hint: trim it
+- `engine.media_too_long`: audio plays too slowly to prepare Hint: use a playrate closer to 1
 - `engine.blob_missing`: a plug-in state blob is missing Hint: re-save
 - `engine.patch_unpatchable`: a rack patch cannot be compiled Hint: fix the patch
 - `engine.stretch`: a source cannot be stretched Hint: see the message
-- `media.budget`: sources exceed the sample budget Hint: use shorter sources
+- `media.cache`: converted audio cannot be written Hint: free some disk space
+- `media.memory`: no memory for the audio being rendered Hint: close other programs
 - `warp.peers`: a warp peer is missing Hint: detach the bundle
-- `warp.budget`: a warp bundle exceeds its budget Hint: shorten its items
+- `warp.budget`: a warp bundle has too many channels Hint: warp fewer items together
 - `warp.rate`: a warp segment's rate is out of range Hint: rates 0.01 .. 100
 - `json.parse.*`: the render default is not JSON Hint: fix or delete it
 - `plugin.unknown`: a plug-in is not available Hint: plugin.list
@@ -917,13 +919,14 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `engine.process_error`: a plug-in failed Hint: fx.restart it
 - `engine.media_missing`: an audio file is missing Hint: restore the file
 - `engine.media_changed`: an item's audio file changed Hint: restore the file
-- `engine.media_too_long`: an audio file is too long Hint: trim it
+- `engine.media_too_long`: audio plays too slowly to prepare Hint: use a playrate closer to 1
 - `engine.blob_missing`: a plug-in state blob is missing Hint: re-save
 - `engine.patch_unpatchable`: a rack patch cannot be compiled Hint: fix the patch
 - `engine.stretch`: a source cannot be stretched Hint: see the message
-- `media.budget`: sources exceed the sample budget Hint: use shorter sources
+- `media.cache`: converted audio cannot be written Hint: free some disk space
+- `media.memory`: no memory for the audio being rendered Hint: close other programs
 - `warp.peers`: a warp peer is missing Hint: detach the bundle
-- `warp.budget`: a warp bundle exceeds its budget Hint: shorten its items
+- `warp.budget`: a warp bundle has too many channels Hint: warp fewer items together
 - `warp.rate`: a warp segment's rate is out of range Hint: rates 0.01 .. 100
 - `json.parse.*`: the render default is not JSON Hint: fix or delete it
 - `plugin.unknown`: a plug-in is not available Hint: plugin.list
@@ -966,7 +969,6 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `clip.unknown`: a launch's clip is not in the version Hint: render a version that has it
 - `track.frozen`: a launch's track is frozen Hint: track.unfreeze it
 - `render.not_as_heard`: as_heard: true for one not as heard Hint: act on the first reason, or leave as_heard out
-- `launch.memory`: a launch's clip is past the memory budget Hint: launch.commit it and render the timeline
 
 ### Examples
 
@@ -1092,13 +1094,14 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `engine.process_error`: a plug-in failed Hint: fx.restart it
 - `engine.media_missing`: an audio file is missing Hint: restore the file
 - `engine.media_changed`: an item's audio file changed Hint: restore the file
-- `engine.media_too_long`: an audio file is too long Hint: trim it
+- `engine.media_too_long`: audio plays too slowly to prepare Hint: use a playrate closer to 1
 - `engine.blob_missing`: a plug-in state blob is missing Hint: re-save
 - `engine.patch_unpatchable`: a rack patch cannot be compiled Hint: fix the patch
 - `engine.stretch`: a source cannot be stretched Hint: see the message
-- `media.budget`: sources exceed the sample budget Hint: use shorter sources
+- `media.cache`: converted audio cannot be written Hint: free some disk space
+- `media.memory`: no memory for the audio being rendered Hint: close other programs
 - `warp.peers`: a warp peer is missing Hint: detach the bundle
-- `warp.budget`: a warp bundle exceeds its budget Hint: shorten its items
+- `warp.budget`: a warp bundle has too many channels Hint: warp fewer items together
 - `warp.rate`: a warp segment's rate is out of range Hint: rates 0.01 .. 100
 - `json.parse.*`: the render default is not JSON Hint: fix or delete it
 - `plugin.unknown`: a plug-in is not available Hint: plugin.list
@@ -1387,13 +1390,14 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `engine.process_error`: a plug-in failed Hint: fx.restart it
 - `engine.media_missing`: an audio file is missing Hint: restore the file
 - `engine.media_changed`: an item's audio file changed Hint: restore the file
-- `engine.media_too_long`: an audio file is too long Hint: trim it
+- `engine.media_too_long`: audio plays too slowly to prepare Hint: use a playrate closer to 1
 - `engine.blob_missing`: a plug-in state blob is missing Hint: re-save
 - `engine.patch_unpatchable`: a rack patch cannot be compiled Hint: fix the patch
 - `engine.stretch`: a source cannot be stretched Hint: see the message
-- `media.budget`: sources exceed the sample budget Hint: use shorter sources
+- `media.cache`: converted audio cannot be written Hint: free some disk space
+- `media.memory`: no memory for the audio being rendered Hint: close other programs
 - `warp.peers`: a warp peer is missing Hint: detach the bundle
-- `warp.budget`: a warp bundle exceeds its budget Hint: shorten its items
+- `warp.budget`: a warp bundle has too many channels Hint: warp fewer items together
 - `warp.rate`: a warp segment's rate is out of range Hint: rates 0.01 .. 100
 - `json.parse.*`: the render default is not JSON Hint: fix or delete it
 - `plugin.unknown`: a plug-in is not available Hint: plugin.list
@@ -1436,7 +1440,6 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `clip.unknown`: a launch's clip is not in the version Hint: render a version that has it
 - `track.frozen`: a launch's track is frozen Hint: track.unfreeze it
 - `render.not_as_heard`: as_heard: true for one not as heard Hint: act on the first reason, or leave as_heard out
-- `launch.memory`: a launch's clip is past the memory budget Hint: launch.commit it and render the timeline
 
 ### Examples
 

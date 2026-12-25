@@ -25,6 +25,7 @@ Status Engine::load(const model::Session& session, const std::filesystem::path& 
     return impl_->load(session, projectDir);
 }
 std::optional<Error> Engine::takeUnplayedEdit() { return impl_->takeUnplayedEdit(); }
+std::optional<Error> Engine::takeDiskError() { return impl_->takeDiskError(); }
 const std::shared_ptr<const model::Session>& Engine::latestSession() const {
     return impl_->latestSession();
 }
@@ -82,6 +83,7 @@ std::int64_t Engine::renderedAhead() const { return impl_->renderedAhead(); }
 bool Engine::awaitPlan() { return impl_->awaitPlan(); }
 bool Engine::awaitPlan(double timeoutSeconds) { return impl_->awaitPlan(timeoutSeconds); }
 std::uint64_t Engine::anticipationMisses() const { return impl_->anticipationMisses(); }
+std::uint64_t Engine::diskMisses() const { return impl_->diskMisses(); }
 std::uint64_t Engine::bridgeLateCycles() const { return impl_->bridgeLateCycles(); }
 Engine::BridgeOverruns Engine::bridgeOverruns() const { return impl_->bridgeOverruns(); }
 DeadlineReport Engine::deadlines() const { return impl_->deadlines(); }
@@ -136,7 +138,6 @@ std::vector<TrackLaunch> Engine::launchState() const { return impl_->launcher().
 std::optional<ClipFollowed> Engine::clipFollowed(model::Id track, model::Id clip) const {
     return impl_->launcher().followed(track, clip);
 }
-std::vector<model::Id> Engine::clipsSkipped() const { return impl_->launcher().clipsSkipped(); }
 Status Engine::captureLaunches(bool on, std::optional<model::LaunchQuantize> quantize) {
     return impl_->launcher().capture().set(on, quantize);
 }

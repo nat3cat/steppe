@@ -341,6 +341,7 @@ void Engine::Impl::stop() {
         wakeRenderer();
         notifyMain();
         control().renderer_.join();
+        unfollowDisk();
 #if SUPPLE_ENGINE_OWNER_CHECKS
         owners_.renderer.store(std::thread::id{}, std::memory_order_relaxed);
 #endif

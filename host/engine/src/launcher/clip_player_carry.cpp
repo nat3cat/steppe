@@ -123,9 +123,9 @@ void carryAcross(const Plan& p, const Node& old, Node& n, PlayerReader& from, Pl
         // It switches after the change: its warm-up starts again on the
         // new trajectory, primed as far as it had come.
         if (stretched && from.state->preserve && from.startQuantum != INT64_MIN) {
-            stretchSeek(to, *pl, from.anchor, false, timeline, quantumAt(p, warmSwitch),
-                        warmSwitch);
-            stretchPrime(to, timeline, from.primes);
+            stretchSeek(to, *pl, from.anchor, false, timeline, quantumAt(p, warmSwitch), warmSwitch,
+                        p.diskMiss);
+            stretchPrime(to, timeline, from.primes, p.diskMiss);
             to.credit = from.credit;
         }
         return;
@@ -153,7 +153,7 @@ void carryAcross(const Plan& p, const Node& old, Node& n, PlayerReader& from, Pl
         if (!takeSpare(n, to, *pl, to.previous->anchor, to.previous->unanchored, cycle, timeline,
                        quantumAt(p, S), spare))
             stretchSeekCycle(to, *pl, to.previous->anchor, to.previous->unanchored, cycle, timeline,
-                             quantumAt(p, S));
+                             quantumAt(p, S), p.diskMiss);
         to.previousLive = true;
     } else {
         to.player = pl;
@@ -224,8 +224,7 @@ void primeLaunchSpare(const Plan& p, Node& n, const LaunchLogEntry& playing) {
     if (index < 0) return;
     const ClipPlayer& pl = n.players[static_cast<std::size_t>(index)];
     // Only what playerRate reads at all.
-    if (pl.midi || pl.muted || !pl.audio.data || pl.audio.data->channels.empty() ||
-        pl.periodFrames <= 0)
+    if (pl.midi || pl.muted || !pl.audio.data || pl.audio.data->empty() || pl.periodFrames <= 0)
         return;
     const PlayrateTimeline& timeline = *p.timelines[n.live ? 1 : 0];
     const std::int64_t q = quantumAt(p, p.rateSwitchDevice);
@@ -243,11 +242,12 @@ void primeLaunchSpare(const Plan& p, Node& n, const LaunchLogEntry& playing) {
         return;
     // FTZ/DAZ, as processNode primes it at its first use (ADR-0012).
     dsp::DenormalGuard denormals;
+    const ReadSection reading(p.streams.reader.get());
     // Unanchored only after a relocation (a new epoch) or a cold start; its
     // loop cycle the switch's, on the unwrapped count (LaunchLogEntry::songFrame).
     stretchSeekCycle(r, pl, playing.anchorSample, false, timeline.cycle(double(playing.songFrame)),
-                     timeline, q);
-    if (!stretchPrime(r, timeline, UINT32_MAX) || r.state->failed) return;
+                     timeline, q, Miss::Wait);
+    if (!stretchPrime(r, timeline, UINT32_MAX, Miss::Wait) || r.state->failed) return;
     n.launchSpare = std::make_unique<LaunchSpare>();
     LaunchSpare& s = *n.launchSpare;
     s.state = std::move(r.state);

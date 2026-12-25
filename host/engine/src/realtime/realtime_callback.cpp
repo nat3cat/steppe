@@ -462,6 +462,8 @@ void Engine::Impl::runStopped(ExecutorState& cx, float* const* out, std::uint32_
     // sampler loads what its editor picked: it does so only in process()),
     // nothing plays.
     detail::Plan& plan = *cx.plan_;
+    // What plays from here is asked for, so that a start finds it.
+    (void)detail::streamsReady(plan, cx.pos_, frames, NodeClass::All, &callback().loopC_);
     const auto patchSequence = shared_.handoff.patchSeq_.load(std::memory_order_acquire);
     if (detail::processCallbackBlock(
             shared_.handoff.liveWorkersReady_.load(std::memory_order_acquire), plan, cx.pos_,
@@ -492,13 +494,22 @@ bool Engine::Impl::playBlocks(ExecutorState& cx, const float* const* in, float* 
     std::array<const float*, 64> inAt{};
     // The frames it has played in rtEpoch_. It is the only writer here, so a
     // plain local then one store.
-    std::int64_t stream = shared_.played.rtStream_.load(std::memory_order_relaxed);
+    const std::int64_t played = shared_.played.rtStream_.load(std::memory_order_relaxed);
+    std::int64_t stream = played;
     bool ok = true;
     for (std::uint32_t done = 0; done < frames;) {
         std::uint32_t k = detail::rateUntil(plan, cx.pos_, frames - done, loop,
                                             NodeClass::All);  // split at a loop wrap
         k = shared_.launch.switchesAt(plan, NodeClass::All, callback().rtEpoch_, stream, k,
                                       Side::Callback);  // and at a launch
+        if (!detail::streamsReady(plan, cx.pos_, k, NodeClass::All, &loop)) {
+            // The disk has not brought what plays here: silence, and time holds.
+            const std::uint32_t rest = frames - done;
+            silence(out, done, rest);
+            smoothDevice(&plan, out, done, rest, 0);
+            if (stream > 0) countDiskHold(rest);
+            break;
+        }
         for (std::uint32_t c = 0; c < start_.deviceInputs_ && c < inAt.size(); ++c)
             inAt[c] = in && in[c] ? in[c] + done : nullptr;
         const float* const* ins = in ? inAt.data() : nullptr;
@@ -528,8 +539,24 @@ bool Engine::Impl::playBlocks(ExecutorState& cx, const float* const* in, float* 
     if (!ok) shared_.counters.processErrors_.fetch_add(1);
     releaseQuarantined(cx);
     if (!ok) return false;
-    publishPlayed(plan, cx.pos_, stream, false);
+    // (Held at an epoch's start, there is nothing to say of it yet.)
+    if (stream != played || frames == 0) publishPlayed(plan, cx.pos_, stream, false);
     return true;
+}
+
+void Engine::Impl::countMiss() SUPPLE_RT {
+    // A renderer that waited for the disk renders a pre-roll's worth again before
+    // the gap ends: all of that gap is the disk's.
+    if (shared_.rendered.rendererDiskHeld_.load(std::memory_order_acquire))
+        callback().diskGap_ = true;
+    auto& counters = shared_.counters;
+    (callback().diskGap_ ? counters.diskMisses_ : counters.misses_)
+        .fetch_add(1, std::memory_order_relaxed);
+}
+
+void Engine::Impl::countDiskHold(std::uint32_t frames) SUPPLE_RT {
+    shared_.counters.diskMisses_.fetch_add(1, std::memory_order_relaxed);
+    if (detail::Recorder* recorder = shared_.recording.recorder_.load()) recorder->lose(frames);
 }
 
 void Engine::Impl::record(const detail::Plan& plan, const float* const* in, std::uint32_t midiAt,
@@ -650,8 +677,7 @@ Engine::Impl::Pulled Engine::Impl::pullAhead(float* const* out, std::uint32_t fr
         silence(out, 0, frames);
         if (reprime) {
             callback().rtReprime_ = std::max<std::int64_t>(0, callback().rtReprime_ - frames);
-            if (callback().xport_.want)  // the play request with this cycle's epoch
-                shared_.counters.misses_.fetch_add(1, std::memory_order_relaxed);
+            if (callback().xport_.want) countMiss();  // the play request with this cycle's epoch
         }
         return {kNothingPlayed, 0, 0, false};
     }
@@ -709,9 +735,11 @@ Engine::Impl::Pulled Engine::Impl::pullAhead(float* const* out, std::uint32_t fr
     if (done < frames) {
         silence(out, done, frames - done);
         if (callback().rtPrimed_ && callback().xport_.want) {
-            shared_.counters.misses_.fetch_add(1, std::memory_order_relaxed);
+            countMiss();
             callback().rtReprime_ = prerollFrames(frames);  // re-prime before playing on
         }
+    } else {
+        callback().diskGap_ = false;
     }
     return {first, done, firstStream, false};
 }
@@ -903,6 +931,14 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
         k = detail::rateUntil(p, lx.pos_, k, callback().loopC_, NodeClass::Live);
         k = shared_.launch.switchesAt(p, NodeClass::Live, callback().rtEpoch_, lx.stream_, k,
                                       Side::Callback);
+        if (!detail::streamsReady(p, lx.pos_, k, NodeClass::Live, &callback().loopC_)) {
+            // The disk has not brought what the live tracks play here: time holds,
+            // as before a start, and the monitored input is heard.
+            playing = false;
+            if (lx.stream_ > 0) countDiskHold(k);
+        }
+    } else if (!wantNow()) {  // what plays from here is asked for: a start finds it
+        (void)detail::streamsReady(p, lx.pos_, k, NodeClass::Live, &callback().loopC_);
     }
     const std::uint32_t heard = pullFrontier(p, k, playing);
     giveDeviceInput(p, in, offset);
@@ -995,7 +1031,9 @@ std::uint32_t Engine::Impl::pullFrontier(detail::Plan& p, std::uint32_t k,
         else if (!callback().rtPrimed_)
             playing = false;
         if (callback().rtPrimed_ && found < k)
-            shared_.counters.misses_.fetch_add(1, std::memory_order_relaxed);
+            countMiss();
+        else
+            callback().diskGap_ = false;
     }
     return heard;
 }

@@ -18,7 +18,8 @@ The contracts are [launcher](../specs/launcher.md) and [session model](../specs/
   was stretched while playing, that is not exact, and the user is told.
 - **Scenes and sections convert into each other**, in whole bars. What has no equivalent is refused, not
   approximated.
-- Clips are kept in memory after the arrangement; those that do not fit are named and cannot be launched.
+- The start of every clip is kept in memory, so a launch does not wait for the disk
+  ([ADR-0163](0163-audio-from-the-disk.md)).
 - Exports play the arrangement unless asked for a performance.
 
 ## Why

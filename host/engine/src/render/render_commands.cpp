@@ -240,13 +240,15 @@ std::vector<cmd::ErrorSpec> renderErrors(std::string_view which) {
         {"engine.process_error", "a plug-in failed", "fx.restart it"},
         {"engine.media_missing", "an audio file is missing", "restore the file"},
         {"engine.media_changed", "an item's audio file changed", "restore the file"},
-        {"engine.media_too_long", "an audio file is too long", "trim it"},
+        {"engine.media_too_long", "audio plays too slowly to prepare",
+         "use a playrate closer to 1"},
         {"engine.blob_missing", "a plug-in state blob is missing", "re-save"},
         {"engine.patch_unpatchable", "a rack patch cannot be compiled", "fix the patch"},
         {"engine.stretch", "a source cannot be stretched", "see the message"},
-        {"media.budget", "sources exceed the sample budget", "use shorter sources"},
+        {"media.cache", "converted audio cannot be written", "free some disk space"},
+        {"media.memory", "no memory for the audio being rendered", "close other programs"},
         {"warp.peers", "a warp peer is missing", "detach the bundle"},
-        {"warp.budget", "a warp bundle exceeds its budget", "shorten its items"},
+        {"warp.budget", "a warp bundle has too many channels", "warp fewer items together"},
         {"warp.rate", "a warp segment's rate is out of range", "rates 0.01 .. 100"},
         {"json.parse.*", "the render default is not JSON", "fix or delete it"},
         {"plugin.unknown", "a plug-in is not available", "plugin.list"},
@@ -309,9 +311,6 @@ std::vector<cmd::ErrorSpec> renderErrors(std::string_view which) {
          "act on the first reason, or leave as_heard out"},
     };
     out.insert(out.end(), performance.begin(), performance.end());
-    if (!dry)
-        out.push_back({"launch.memory", "a launch's clip is past the memory budget",
-                       "launch.commit it and render the timeline"});
     return out;
 }
 

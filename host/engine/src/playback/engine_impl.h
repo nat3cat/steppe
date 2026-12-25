@@ -90,6 +90,9 @@ struct Engine::Impl {
     std::optional<Error> takeUnplayedEdit() {
         return std::exchange(control().unplayedEdit_, std::nullopt);
     }
+    std::optional<Error> takeDiskError() {
+        return std::exchange(control().diskError_, std::nullopt);
+    }
     const std::shared_ptr<const model::Session>& latestSession() const { return control().latest_; }
     bool setWriteHolds(std::vector<model::EnvTarget> holds, bool apply = true);
     const std::vector<model::EnvTarget>& writeHolds() const { return control().writeHolds_; }
@@ -152,6 +155,7 @@ struct Engine::Impl {
     bool awaitPlan() { return awaitPlan(awaitSeconds()); }
     bool awaitPlan(double timeoutSeconds);
     std::uint64_t anticipationMisses() const { return shared_.counters.misses_.load(); }
+    std::uint64_t diskMisses() const { return shared_.counters.diskMisses_.load(); }
     std::uint64_t bridgeLateCycles() const { return shared_.counters.bridgeLate_.load(); }
     BridgeOverruns bridgeOverruns() const {
         return {shared_.counters.overrunLateWait_.load(),
@@ -254,6 +258,10 @@ struct Engine::Impl {
                          std::uint32_t midiBase) SUPPLE_RT;
     void record(const detail::Plan& plan, const float* const* in, std::uint32_t midiAt,
                 std::uint32_t k, std::int64_t pos, bool live) SUPPLE_RT;
+    // A part of a cycle without the audio it should play: counted by its cause.
+    void countMiss() SUPPLE_RT;
+    // `frames` the callback's own nodes held for the disk.
+    void countDiskHold(std::uint32_t frames) SUPPLE_RT;
     double playedRate(const detail::Plan& plan, std::int64_t pos, bool live) const SUPPLE_RT;
     void publishPlayed(detail::Plan& plan, std::int64_t pos, std::int64_t stream,
                        bool live) SUPPLE_RT;
@@ -437,6 +445,11 @@ struct Engine::Impl {
     // ...then the engine's newest, which the executors take.
     void publishPlan(std::unique_ptr<detail::Plan> plan, const model::Session& session,
                      std::optional<double> recoverySeek);
+    // What it plays from the disk: waits for what it will play first, while the
+    // plan before it plays on, and has the renderer woken by each page.
+    void prepareDisk(detail::Plan& plan);
+    void unfollowDisk();
+    void noteDiskFailure();
     void giveMeterSlots(detail::Plan& plan);
     // The oldest plan generation an executor may still be using.
     std::uint64_t oldestInUse() const;
@@ -558,6 +571,12 @@ struct Engine::Impl {
         // the restore puts it back with rateDeferredFrom_.
         bool rateDeferredScalarPending_ = false;
         std::optional<Error> unplayedEdit_;  // takeUnplayedEdit()
+        // The reader that wakes the renderer (prepareDisk), and a stream of the
+        // newest plan that could not be read: said once, until none has failed.
+        std::shared_ptr<detail::DiskReader> diskReader_;
+        std::uint64_t diskListener_ = 0;
+        std::optional<Error> diskError_;  // takeDiskError()
+        bool diskFailed_ = false;
         // The session the newest published plan was compiled from: what the
         // prune keeps, whatever latest_ names.
         std::shared_ptr<const model::Session> compiled_;
@@ -682,6 +701,9 @@ struct Engine::Impl {
             // Holding so (awaitRendered: as full), and the holds given up
             // because the callback had played all it had rendered.
             std::atomic<bool> rendererAgainHeld_{false};
+            // It waits for the disk: what the callback lacks meanwhile is the
+            // disk's (countMiss).
+            std::atomic<bool> rendererDiskHeld_{false};
             // Event word when the renderer decided to wait for space or for
             // a launch placed again. A wake can invalidate either decision
             // before the renderer has had time to disarm its callback wake.
@@ -746,7 +768,8 @@ struct Engine::Impl {
         // Counters: the executors and the callback count, the main thread reads.
         struct Counters {
             std::atomic<std::uint64_t> processErrors_{0};
-            std::atomic<std::uint64_t> misses_{0};
+            std::atomic<std::uint64_t> misses_{0};      // rendered too late...
+            std::atomic<std::uint64_t> diskMisses_{0};  // ...or read too late
             std::atomic<std::uint64_t> bridgeLate_{0};
             std::atomic<std::uint64_t> overrunLateWait_{0}, overrunSlowBridge_{0},
                 overrunNotWaiting_{0};
@@ -879,6 +902,9 @@ struct Engine::Impl {
         // worth again (bounded: the renderer may wait for what it has to be
         // played); 0: not re-priming. A new epoch and start() clear it.
         std::int64_t rtReprime_ = 0;
+        // Audio thread: the disk caused the gap it is in, until it plays a whole
+        // part of a cycle again.
+        bool diskGap_ = false;
         // The transport de-click's state (device_smoothing.h): made with the
         // engine, reset by start() before the backend runs.
         std::unique_ptr<detail::DeviceSmoother> smoother_;

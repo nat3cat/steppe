@@ -29,7 +29,8 @@ plug-in whose output depends on its block size. `host/engine/tests/realtime/test
 
 **The audio path never waits and never touches what it doesn't own.** Its entry points are `SUPPLE_RT` and the
 tests run them under RealtimeSanitizer. Two system calls are sanctioned: waking a sleeping thread, and the
-bounded wait for a bridged plug-in on a live track.
+bounded wait for a bridged plug-in on a live track. Offline renders run the same functions and may also wait for
+[the disk](../decisions/0163-audio-from-the-disk.md).
 
 ## Executors
 
@@ -100,7 +101,8 @@ notes and moves the cursors, and nothing else.
 own cycle and the device's period, or until a ring is full. Meanwhile the callback plays silence and time
 stands still, so a start never begins with a gap. If the renderer falls behind later, the callback plays
 silence, counts an anticipation miss for every cycle, and waits until as much is ready again, for a limited
-time: on a full ring, waiting longer would be a deadlock.
+time: on a full ring, waiting longer would be a deadlock. If [the disk](disk-audio.md#when-the-disk-is-late) is
+what it waits for, the miss is counted there.
 
 **Stopping the engine.** The backend promises one last callback of zero frames. In it, on the audio thread,
 the engine stops its live plug-ins; the renderer stops its own as it ends. After both have been joined,
@@ -210,7 +212,7 @@ platforms, only between the executors on each.
 
 ## Taking over a plan
 
-`RtHandoff` passes the newest plan; one that nobody took is replaced. Every executor adopts through the same
+The newest plan is passed by one pointer (`latestPlan_`); one that nobody took is replaced. Every executor adopts through the same
 function, in this order:
 
 1. carry the old plan's running state into the nodes it will run: ramps, held notes, delays, converters,

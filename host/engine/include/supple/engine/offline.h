@@ -98,8 +98,7 @@ struct OfflineSettings {
     // (a captured_performance's `frame`, render.md), not stream frames:
     // under a master playrate each becomes the first stream frame whose song
     // position reaches it, as live placement finds a boundary. At unity the
-    // two are the same. Set by a render of a performance, which also refuses
-    // a clip past the memory budget (launch.memory at the launch's path).
+    // two are the same. Set by a render of a performance.
     bool launchesInSong = false;
     // Internal (rack.probe, rack.capture): when set, the render appends one row,
     // (running frame, song seconds), at the start of every block it processes, in running-frame

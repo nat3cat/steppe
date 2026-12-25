@@ -7,7 +7,7 @@
 namespace supple::engine {
 using model::Id;
 
-std::map<Id, SceneLaunch> sceneLaunches(const model::Session& s, const std::vector<Id>& skipped) {
+std::map<Id, SceneLaunch> sceneLaunches(const model::Session& s) {
     std::map<Id, std::vector<Id>> byTrack;  // each track's clips, in the session's order
     for (const auto& e : s.clips) byTrack[e.value->track].push_back(e.id);
     std::map<Id, SceneLaunch> out;
@@ -19,9 +19,7 @@ std::map<Id, SceneLaunch> sceneLaunches(const model::Session& s, const std::vect
             const Id scene = s.clips.find(clip)->scene;
             SceneLaunch& selection = out[scene];
             if (frozen)
-                selection.left.push_back({"track.frozen", track, clip});
-            else if (std::find(skipped.begin(), skipped.end(), clip) != skipped.end())
-                selection.left.push_back({"launch.memory", track, clip});
+                selection.frozen.push_back({track, clip});
             else
                 selection.requests.push_back({track, LaunchLogEntry::Action::Clip, clip, scene});
         }
@@ -29,8 +27,8 @@ std::map<Id, SceneLaunch> sceneLaunches(const model::Session& s, const std::vect
     return out;
 }
 
-SceneLaunch sceneLaunchRequests(const model::Session& s, Id scene, const std::vector<Id>& skipped) {
-    auto all = sceneLaunches(s, skipped);
+SceneLaunch sceneLaunchRequests(const model::Session& s, Id scene) {
+    auto all = sceneLaunches(s);
     const auto found = all.find(scene);
     return found == all.end() ? SceneLaunch{} : std::move(found->second);
 }

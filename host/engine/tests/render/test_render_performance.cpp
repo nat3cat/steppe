@@ -886,16 +886,17 @@ TEST_CASE("each render.* command declares every code its sources answer") {
         "audio.range",          // negative firstFrame in readAudioHead, never the full-file reader
         "fx.state",             // InstancePool::currentState, only for capturing live edits
         "engine.media_supply",  // MediaCache::supply, only the private music.preview cache
+        "audio.sequential",     // FrameReader, whose caller then decodes the file instead
     };
     // What one render answers and another does not (render.md).
     const auto performance = [](const std::string& c) {  // not render.regions
         return c.rfind("render.performance.", 0) == 0 ||
                std::set<std::string>{"launch.capture", "clip.unknown", "track.frozen",
-                                     "render.not_as_heard", "launch.memory"}
+                                     "render.not_as_heard"}
                    .count(c);
     };
     const std::set<std::string> runOnly = {"render.stale_target", "engine.start_failed",
-                                           "job.cancelled", "launch.memory"};  // not the dry run
+                                           "job.cancelled"};  // not the dry run
     for (const char* name : {"render.mix", "render.stems", "render.regions", "render.dry-run"}) {
         const std::string_view which(name);
         for (const auto& [c, file] : renderCodes) {

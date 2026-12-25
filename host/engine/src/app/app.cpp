@@ -54,6 +54,8 @@ EngineApp::EngineApp(AppOptions options) : options_(std::move(options)) {
         audition_.releaseFile();
         return [this] { planMedia_->resume(); };
     });
+    scratchSession_->addReader(
+        [this](const fs::path& from, const fs::path& to) { return media_.letGo(from, to); });
     learn_ = std::make_unique<MidiLearn>(*this);
 }
 

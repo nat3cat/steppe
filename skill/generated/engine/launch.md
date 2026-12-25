@@ -254,7 +254,6 @@ Kind: `action`. Exposure: `mcp-exec`.
 - `launch.queue`: too many launches are waiting Hint: wait for them to play
 - `launch.later`: the master playrate is changing, or the device does not run Hint: launch again in a moment
 - `track.frozen`: the clip's track is frozen Hint: track.unfreeze first
-- `launch.memory`: the clip's audio did not fit the budget Hint: use shorter audio or fewer files in clips
 
 ### Examples
 
@@ -474,7 +473,7 @@ Result:
 
 Play every clip of a scene together at one boundary.
 
-It applies at the next quantize boundary (the clip's quantize, else the project's launch_quantize) at or after the earliest moment every track can still take it: about one device block ahead for a track the audio callback runs, about the render-ahead (0.2 s) for one the renderer runs. beat and seconds give that song position. While the transport is stopped it applies at the play position when playing starts. All the scene's tracks switch at the same boundary, the project's launch_quantize. Tracks with no clip in the scene keep playing what they play. A frozen track is skipped with a track.frozen warning and a clip past the memory budget with a launch.memory warning. Clips whose follow is not none follow live, with launch.follow_budget for each one the follow budget holds back.
+It applies at the next quantize boundary (the clip's quantize, else the project's launch_quantize) at or after the earliest moment every track can still take it: about one device block ahead for a track the audio callback runs, about the render-ahead (0.2 s) for one the renderer runs. beat and seconds give that song position. While the transport is stopped it applies at the play position when playing starts. All the scene's tracks switch at the same boundary, the project's launch_quantize. Tracks with no clip in the scene keep playing what they play. A frozen track is skipped with a track.frozen warning. Clips whose follow is not none follow live, with launch.follow_budget for each one the follow budget holds back.
 
 Kind: `action`. Exposure: `mcp-exec`.
 

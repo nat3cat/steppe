@@ -112,7 +112,7 @@ refused with `render.budget` before anything is decoded.
 ## Stretch
 
 A take with a playrate, a pitch or `preserve_pitch` is played from a *variant* of its media: the whole file,
-converted once at the plan's sample rate (`MediaCache::get`).
+converted once at the plan's sample rate (`MediaCache`), in memory or [on the disk](disk-audio.md#held-or-streamed).
 
 - Without keeping the pitch it is resampled. Otherwise it is stretched by Signalsmith Stretch, with a fixed
   seed.
@@ -120,10 +120,8 @@ converted once at the plan's sample rate (`MediaCache::get`).
   plan or a cache holds it. Media is known by its content's hash, or by the file's identity, size and time if
   it has none. A file that changed gets new buffers; plans that play keep theirs.
 - Preparing is deterministic, so offline and real time read the same buffer.
-- All prepared audio of a project together may hold 2^28 sample values, with room beside it for the largest
-  source while that is converted. Each variant counts once, however often it plays; media that needs no
-  conversion is its own variant. Beyond that, preparation is refused with `media.budget`, and launcher clips
-  are [left out](launcher.md#what-a-track-plays) first.
+- A take that would last more than 2^34 frames is refused with `media.budget` by the edit, or with
+  `engine.media_too_long` when it is prepared.
 
 ## Warp
 

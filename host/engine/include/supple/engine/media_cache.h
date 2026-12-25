@@ -22,6 +22,10 @@
 #include "supple/model/session.h"
 
 namespace supple::engine {
+namespace detail {
+class DiskReader;
+class SourceAudio;
+}  // namespace detail
 
 // How a take's audio is played back. `rate` is the rate
 // the clip reads the variant at, one frame per timeline sample:
@@ -49,12 +53,9 @@ struct MediaVariant {
 // The variant a take plays.
 MediaVariant variantOf(const model::Take& take);
 
-// Immutable decoded audio and playback variants (model/decode thread only).
-// Sources with a known hash share their content; otherwise every get checks
-// dev/inode/size/nanosecond-mtime before using cached data. Decoded originals
-// are weakly indexed; only a plan or passthrough variant keeps them alive.
+// What one take plays (model/decode thread only).
 struct PreparedSource {
-    std::shared_ptr<const audio::AudioData> data;
+    std::shared_ptr<const detail::SourceAudio> data;
     bool itemLocal = false;
     std::optional<Error> error;
 };
@@ -64,39 +65,38 @@ struct PreparedSources {
     double sampleRate = 0;
     model::Session session;  // immutable provenance for source-dependent edits
     std::map<model::Id, PreparedSource> takes;
-    // Clips whose audio did not fit beside the arrangement's in the budget, in
-    // launch order: not prepared, not launchable.
-    std::vector<model::Id> clipsSkipped;
 };
 Result<std::string> sourcePreparationKey(const model::Session& session,
                                          const std::filesystem::path& directory, double rate);
-// The in-memory budget for prepared source audio, in samples (all channels).
-inline constexpr double kPreparedSampleBudget = static_cast<double>(std::int64_t{1} << 28);
-// What preparation holds resident, in samples: each playback variant once. A
-// source that plays as it is counts as its own variant, and one that is
-// converted is let go afterwards. A warped item counts its rendered span and
-// the plain variant it was rendered from, which the cache may keep.
-// `arrangement` counts the items' active takes and
-// their warp peers; `clips` what the clips' active takes add after them
-// (the arrangement first, then the clips in launch order). `clips` is what
-// they would all add; `clipsSkipped` are those that do not fit, in order,
-// each skipped clip adding nothing (so a later, smaller one may still fit).
-// `converting` is the largest decoded source a conversion holds beside its
-// result: sources are prepared one at a time, so there is room for one.
-// clip.memory refuses an edit that skips any.
-struct ResidentSamples {
-    double arrangement = 0, clips = 0, converting = 0;
-    std::vector<model::Id> clipsSkipped;
-};
 // The clips in launch order: scene order, then the track tree's display
 // order (the masters, each followed depth-first by its children), then id.
 std::vector<model::Id> clipsInLaunchOrder(const model::Session& session);
-ResidentSamples residentSamples(const model::Session& session,
-                                const std::filesystem::path& directory, double rate);
+
+// Which audio is held in memory and which is read from the disk while it plays
+// (docs/specs/disk-audio.md). Sizes are samples, all channels together.
+struct MediaCacheOptions {
+    // Longer audio is read from the disk.
+    std::int64_t streamAbove = std::int64_t{1} << 24;
+    // So is the longest of the rest, while the rest would take more than this.
+    std::int64_t holdAtMost = std::int64_t{1} << 28;
+    // Where converted audio is kept; empty: the user's cache folder.
+    std::filesystem::path folder;
+    // What reads the disk; null: the process's own, which lives as long as
+    // something plays from it.
+    std::shared_ptr<detail::DiskReader> reader;
+};
+
+// Decoded audio and playback variants (model/decode thread only). Sources with a
+// known hash share their content; otherwise every use checks
+// dev/inode/size/nanosecond-mtime before using cached data. Decoded originals
+// are weakly indexed; only a plan or passthrough variant keeps them alive.
 class MediaCache {
   public:
+    MediaCache() : MediaCache(defaults()) {}
+    explicit MediaCache(MediaCacheOptions options) : options_(std::move(options)) {}
+
     // Gives a private cache decoded audio that has no file yet (a take rendered
-    // for a preview): every get() whose contentHash is `hash` builds from `data`
+    // for a preview): every use whose contentHash is `hash` builds from `data`
     // instead of reading its path, and the cache holds `data` until it is
     // destroyed (trimVariants keeps it). Only before the cache is first used,
     // and never on the app's live cache. The caller vouches that `data` is what
@@ -113,13 +113,19 @@ class MediaCache {
                                                         double rate = 0,
                                                         const MediaVariant& variant = {},
                                                         std::string_view contentHash = {});
+    // The same samples to play, held or read from the disk by the file's length.
+    Result<std::shared_ptr<const detail::SourceAudio>> open(const std::filesystem::path& path,
+                                                            double rate,
+                                                            const MediaVariant& variant = {},
+                                                            std::string_view contentHash = {});
     std::size_t size() const { return entries_.size(); }
     // Bound worker-owned reusable variants; outstanding plan leases and
     // supplied audio remain valid.
     void trimVariants(std::size_t samples = std::size_t{1} << 26);
-    // `cancelled` is asked around every source and within each warp, not within
-    // a decode, resample or stretch. Once it says so the result is
-    // "job.cancelled" and sources() is unchanged, never a partial set.
+    // `cancelled` is asked around every source and within each conversion of audio
+    // that is not held, not within a decode, resample or stretch of what is.
+    // Once it says so the result is "job.cancelled" and sources() is unchanged,
+    // never a partial set.
     Result<std::shared_ptr<const PreparedSources>> prepareSources(
         const model::Session& session, const std::filesystem::path& directory, double rate,
         const std::function<bool()>& cancelled = {});
@@ -127,12 +133,44 @@ class MediaCache {
         prepared_ = std::move(sources);
     }
     const std::shared_ptr<const PreparedSources>& sources() const { return prepared_; }
+    // Closes every file that plays from the disk, in this cache and any other, so
+    // that those under `from` can move to `to`. They are read from there once the
+    // returned function is called.
+    std::function<void()> letGo(const std::filesystem::path& from,
+                                const std::filesystem::path& to) const;
 
   private:
     friend struct MediaCacheTestAccess;
+    using Audio = std::shared_ptr<const detail::SourceAudio>;
+    struct File {
+        std::filesystem::path path;
+        std::string hash;
+    };
+    class Bundle;
+
+    static MediaCacheOptions& defaults();
+    std::shared_ptr<detail::DiskReader> reader() const;
+    // The key of a variant, by its content; an entry found under what the file was
+    // known by before it had a hash moves to it.
+    Result<std::string> keyOf(const File& file, double rate, const MediaVariant& variant);
+    Audio live(const std::string& key);
+    Result<Audio> open(const File& file, double rate, const MediaVariant& variant,
+                       const std::function<bool()>& cancelled);
+    // What is live already, else held.
+    Result<Audio> hold(const File& file, double rate, const MediaVariant& variant);
+    Result<Audio> stream(const File& file, double rate, const MediaVariant& variant,
+                         const std::function<bool()>& cancelled);
+    // Held, or streamed where `streamed` asks for it and the cache folder allows.
+    Result<Audio> source(const File& file, double rate, const MediaVariant& variant, bool streamed,
+                         double samples, const std::function<bool()>& cancelled);
+    Result<std::vector<Audio>> warp(const Bundle& bundle, double rate, bool streamed,
+                                    const std::function<bool()>& cancelled);
+
+    MediaCacheOptions options_;
     std::map<std::string, std::shared_ptr<const audio::AudioData>> supplied_;  // by identity
     std::map<std::string, std::weak_ptr<const audio::AudioData>> decoded_;
     std::map<std::string, std::shared_ptr<const audio::AudioData>> entries_;
+    std::map<std::string, std::weak_ptr<const detail::SourceAudio>> live_;  // what plans play
     std::shared_ptr<const PreparedSources> prepared_;
 };
 

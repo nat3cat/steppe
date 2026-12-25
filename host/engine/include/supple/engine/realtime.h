@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // The real-time engine (spec: docs/specs/realtime.md): plays a
 // session through an audio backend. The main thread compiles a session
-// version into a plan and hands it to the audio thread (RtHandoff); the audio
+// version into a plan and passes it to the audio thread by one pointer. That
 // thread adopts it at the next cycle, starts processing new plugin instances
 // and stops removed ones; retired plans and unused instances are freed on the
 // main thread (service()). Transport commands travel on a wait-free queue.
@@ -161,6 +161,9 @@ class Engine {
     // it up), it never played: the engine goes back to the session it plays,
     // and this returns that failure, once. Main thread.
     std::optional<Error> takeUnplayedEdit();
+    // Why audio of the newest plan that plays from the disk could not be read,
+    // once: from then on it is silent. Main thread.
+    std::optional<Error> takeDiskError();
     // The session the engine plays or, while an edit is deferred, will play.
     const std::shared_ptr<const model::Session>& latestSession() const;
     // Automation writing: the volume/pan targets a write pass holds at their
@@ -283,6 +286,9 @@ class Engine {
     // Audio cycles that found no rendered audio while playing (after the
     // pre-roll of a start or seek).
     std::uint64_t anticipationMisses() const;
+    // Audio cycles that were silent while playing because the disk had not
+    // brought the audio in time.
+    std::uint64_t diskMisses() const;
     // Callback cycles in which a bridged plug-in did not answer by the
     // cycle's bridge deadline: each ran past its period.
     std::uint64_t bridgeLateCycles() const;
@@ -378,12 +384,10 @@ class Engine {
     Result<LaunchPlaced> launch(std::span<const LaunchRequest> requests,
                                 model::LaunchQuantize quantize);
     // Main thread: why launch() would refuse `request` for its clip or
-    // track (launch.memory, launch.clip), without placing
-    // anything; nullopt when its checks pass or no plan is published. A
-    // function of the latest published plan; launch() runs the same checks
-    // first. The caller builds the request from the session it reads (the
-    // commands', not the engine's: an edit can be on its way). Transport-
-    // state refusals (launch.later, launch.queue) are not reported.
+    // track (launch.clip), without placing anything; nullopt when its checks pass or no plan is
+    // published. A function of the latest published plan; launch() runs the same checks first. The
+    // caller builds the request from the session it reads (the commands', not the engine's: an edit
+    // can be on its way). Transport- state refusals (launch.later, launch.queue) are not reported.
     std::optional<Error> launchRefusal(const LaunchRequest& request) const;
     // Main thread: the launches applied since the engine started, in order
     // of epoch and running frame (service() collects them), and the pending
@@ -395,9 +399,6 @@ class Engine {
     // follows by, and whether the follow budget forced that; unset when the
     // plan has no such player.
     std::optional<ClipFollowed> clipFollowed(model::Id track, model::Id clip) const;
-    // Main thread: the clips the running plan left out of the memory
-    // budget (they cannot be launched; launch.memory).
-    std::vector<model::Id> clipsSkipped() const;
     // Main thread: starts a capture at the heard position (stopped: the
     // play position, where playing starts), or ends the running one. With
     // no quantize, or None, or stopped, it ends at the heard position;

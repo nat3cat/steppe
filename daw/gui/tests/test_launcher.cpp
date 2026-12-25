@@ -899,54 +899,6 @@ TEST_CASE("launcher: the pane dims what a press would be refused for, as the eng
     CHECK(header.stats.refused == 0);
 }
 
-TEST_CASE("launcher: a clip whose audio did not fit dims alone; its scene still launches") {
-    // As in test_clip_launcher.cpp's "clip audio is prepared after the
-    // arrangement…": three mono sources made 2^27 frames long in the saved
-    // file (the estimate reads the model) and two fill the budget. In launch
-    // order (scene, then track) cl_3, cl_1, cl_2, cl_4: cl_2's source is
-    // skipped (launch.memory); cl_4 shares cl_1's and still fits, so Verse
-    // launches it and its ▶ stays bright.
-    LauncherFixture f;
-    f.exec("track.add", R"({"type":"channel","name":"Drums"})");     // tr_1
-    f.exec("track.add", R"({"type":"channel","name":"Pad"})");       // tr_2
-    f.exec("scene.add", R"({"name":"Intro"})");                      // sc_1
-    f.exec("scene.add", R"({"name":"Verse"})");                      // sc_2
-    addAudioClip(f, "tr_2", "sc_1", writeTone(f, "a.wav", 0.25f));   // cl_1
-    addAudioClip(f, "tr_1", "sc_2", writeTone(f, "b.wav", 0.5f));    // cl_2
-    addAudioClip(f, "tr_1", "sc_1", writeTone(f, "c.wav", 0.125f));  // cl_3
-    f.exec("clip.duplicate", R"({"clip":"cl_1","scene":"sc_2"})");   // cl_4
-    const auto path = f.dir / ("memory." + std::string(product::kSlug));
-    auto save = json::Value::object({{"path", path.string()}});
-    f.exec("project.save", *json::write(save));
-    std::stringstream text;
-    {
-        std::ifstream in(path);
-        text << in.rdbuf();
-    }
-    auto doc = json::parse(text.str()).value();
-    for (auto& m : doc["sources"]["media"].asObject()) m.value["frames"] = 1 << 27;
-    {
-        std::ofstream out(path, std::ios::trunc);
-        out << json::writeCanonical(doc);
-    }
-    f.exec("project.open", *json::write(save));
-    f.exec("engine.start", R"({"backend":"dummy"})");
-    const model::Id skipped = *model::Id::parse("cl_2");
-    CHECK(agreeWithEngine(f, "cl_2 skipped") == std::set<model::Id>{skipped});
-    CHECK(f.view->launchRefusals().clips.at(skipped) == "launch.memory");
-    views::LauncherPane& pane = f.view->launcherPane();
-    views::LauncherHeader& header = f.view->launcherHeader();
-    CHECK(header.stats.refused == 0);
-    // Its ▶ asks and is refused, naming why; Verse's ▶ launches the rest.
-    f.click(centre(views::LauncherPane::playZone(pane.cellRect(f.row("tr_1"), 1))));
-    REQUIRE(f.errors.size() == 1);
-    CHECK(f.errors.back().code == "launch.memory");
-    const ui::Rect verse = header.sceneRect(1);
-    f.click({verse.x + 8, verse.y + verse.h / 2});
-    CHECK(f.errors.size() == 1);
-    f.exec("engine.stop", "{}");
-}
-
 TEST_CASE("launcher: every refusal code dims its clip as a muted one; the set comes from the app") {
     // The views do not see the engine: whatever the app sets is drawn, each
     // code the same way (no text, no mark of its own).
@@ -956,7 +908,7 @@ TEST_CASE("launcher: every refusal code dims its clip as a muted one; the set co
     const auto id = [](const char* text) { return *Id::parse(text); };
     views::LaunchRefusals refusals;
     refusals.clips = {
-        {id("cl_1"), "launch.memory"}, {id("cl_2"), "track.frozen"}, {id("cl_3"), "launch.clip"}};
+        {id("cl_1"), "launch.clip"}, {id("cl_2"), "track.frozen"}, {id("cl_3"), "launch.clip"}};
     refusals.scenes = {{id("sc_2"), "launch.clip"}};
     f.view->setLaunchRefusals(refusals);
     f.root->damageAll();

@@ -18,25 +18,21 @@ namespace supple::engine {
 std::vector<model::Id> tracksInDisplayOrder(const model::Session& s);
 
 // launch.scene's selection: the scene's clips in track display
-// order, each track's in the session's order, leaving out frozen tracks'
-// clips (track.frozen) and those in `skipped`, whose audio did not fit the
-// prepared-audio budget (launch.memory).
+// order, each track's in the session's order, leaving out the clips of frozen
+// tracks.
 struct SceneLaunch {
-    struct Left {
-        const char* code;  // track.frozen or launch.memory
+    struct Frozen {
         model::Id track, clip;
     };
     std::vector<LaunchRequest> requests;
-    std::vector<Left> left;
+    std::vector<Frozen> frozen;
 };
 // Every scene's selection at once, by scene (a scene with no clip has no
 // entry): the one place the choice is made, for launch.scene
 // and for launchRefusals().
-std::map<model::Id, SceneLaunch> sceneLaunches(const model::Session& s,
-                                               const std::vector<model::Id>& skipped);
+std::map<model::Id, SceneLaunch> sceneLaunches(const model::Session& s);
 // One scene's selection, from sceneLaunches.
-SceneLaunch sceneLaunchRequests(const model::Session& s, model::Id scene,
-                                const std::vector<model::Id>& skipped);
+SceneLaunch sceneLaunchRequests(const model::Session& s, model::Id scene);
 // launch.scene's error when its selection is empty.
 Error sceneHasNoClip(model::Id scene);
 // launch.clip's refusal of a frozen track's clip (and launchRefusals').

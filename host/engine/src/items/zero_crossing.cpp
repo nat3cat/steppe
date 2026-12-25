@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "disk/source_audio.h"
 #include "supple/engine/app.h"
 #include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
@@ -53,21 +54,21 @@ bool stillCurrent(const PreparedSources& prepared, const model::Session& s, cons
 // The take's audio by song frame, after its channel mode.
 class HeardAudio {
   public:
-    HeardAudio(const audio::AudioData& audio, const model::Take& take, bool loop,
+    HeardAudio(const detail::SourceAudio& audio, const model::Take& take, bool loop,
                std::int64_t offset)
         : audio_(audio),
+          reading_(audio.stream() ? audio.stream()->reader().get() : nullptr),
           mode_(take.channelMode),
           loop_(loop),
           offset_(offset),
-          frames_(static_cast<std::int64_t>(audio.frames())) {}
+          frames_(audio.frames()) {}
 
     float at(std::int64_t frame, std::size_t channel) const {
         auto place = offset_ + frame;
         if (loop_) place = ((place % frames_) + frames_) % frames_;
         if (place < 0 || place >= frames_) return 0.f;
-        const auto n = static_cast<std::size_t>(place);
-        const float l = audio_.channels[0][n];
-        const float r = audio_.channels[audio_.channelCount() > 1 ? 1 : 0][n];
+        const float l = audio_.sample(0, place, detail::Miss::Wait);
+        const float r = audio_.channels() > 1 ? audio_.sample(1, place, detail::Miss::Wait) : l;
         switch (mode_) {
             case model::ChannelMode::Normal:
                 return channel == 0 ? l : r;
@@ -95,7 +96,8 @@ class HeardAudio {
     }
 
   private:
-    const audio::AudioData& audio_;
+    const detail::SourceAudio& audio_;
+    detail::ReadSection reading_;
     model::ChannelMode mode_;
     bool loop_;
     std::int64_t offset_, frames_;
@@ -135,7 +137,7 @@ Result<double> priorZeroCrossing(EngineApp& app, const model::Session& s, const 
                      "relink or repair the audio source, then retry after source "
                      "preparation");
     if (!source.data || !(prepared->sampleRate > 0)) return pending;
-    if (source.data->channels.empty() || source.data->frames() == 0) return cursor;
+    if (source.data->empty()) return cursor;
 
     const double rate = prepared->sampleRate;
     const MediaVariant variant = variantOf(*take);

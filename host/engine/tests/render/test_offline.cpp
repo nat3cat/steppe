@@ -20,6 +20,7 @@
 #include <supple/base/sha256.h>
 #include <supple/engine/offline.h>
 
+#include "disk/disk_audio.h"
 #include "playback/plan.h"
 #include "playrate/stretch.h"
 
@@ -27,16 +28,6 @@ using namespace supple;
 using namespace supple::engine;
 using model::Id;
 using model::kMaster;
-
-namespace supple::engine {
-struct MediaCacheTestAccess {
-    static std::weak_ptr<const audio::AudioData> decoded(const MediaCache& cache) {
-        REQUIRE(cache.decoded_.size() == 1);
-        return cache.decoded_.begin()->second;
-    }
-    static std::size_t decodedEntries(const MediaCache& cache) { return cache.decoded_.size(); }
-};
-}  // namespace supple::engine
 
 namespace {
 constexpr const char* kSine = "com.suppleaudio.test.sine";
@@ -568,7 +559,7 @@ TEST_CASE("audio items: position, take offset, fade, channel mode, offline media
     auto s = commit(t);
 
     auto pool = makePool();
-    MediaCache media;
+    MediaCache media{MediaCacheOptions{}};  // what it holds is counted
     auto r = requireValue(renderOffline(
         s, pool, {.startSeconds = 0, .endSeconds = 1.0, .projectDir = dir, .media = &media}));
     CHECK(r.warnings.empty());
@@ -641,12 +632,15 @@ TEST_CASE("take playrate: varispeed resamples, the stretch keeps the pitch") {
         tone.channels[1][i] = static_cast<float>(s);
     }
     REQUIRE(audio::writeWav(dir / "media" / "tone.wav", tone));
-    audio::AudioData longTone = tone;  // 4 s, for the variant size guard
-    longTone.channels.assign(2, std::vector<float>(4 * 48000));
+    audio::AudioData longTone = tone;  // 4 s, for a variant too long to hold
+    for (auto& channel : longTone.channels) {
+        const std::vector<float> second = channel;
+        for (int k = 1; k < 4; ++k) channel.insert(channel.end(), second.begin(), second.end());
+    }
     REQUIRE(audio::writeWav(dir / "media" / "long.wav", longTone));
 
     auto pool = makePool();
-    MediaCache media;
+    MediaCache media{MediaCacheOptions{}};  // what it holds is counted
     // An item of `beats` (0.5 s each at 120 BPM) starting at 0.5 s.
     auto build = [&](const char* file, double playrate, bool preservePitch, double pitch,
                      const char* mode, double beats, std::uint64_t rev = 1) {
@@ -730,13 +724,12 @@ TEST_CASE("take playrate: varispeed resamples, the stretch keeps the pitch") {
         auto b = renderTake(build("tone.wav", 0.5, true, 0.0, "signalsmith", 2.0), 2.0, &fresh);
         CHECK(a.audio.channels == b.audio.channels);
     }
-    // A variant that would need an unreasonable amount of memory is refused,
-    // not allocated (4 s at 1/100 speed and two octaves down).
+    // A variant far longer than memory holds (4 s at 1/100 speed and four
+    // octaves down last an hour and three quarters) plays from the file.
     {
         auto r = renderTake(build("long.wav", 0.01, false, -48.0, "resample", 1.0), 1.5);
-        REQUIRE(r.warnings.size() == 1);
-        CHECK(r.warnings[0].find("memory") != std::string::npos);
-        CHECK(peak(r.audio.channels[0]) == 0.0);
+        CHECK(r.warnings.empty());
+        CHECK(peak(r.audio.channels[0]) > 0.1);
     }
     std::filesystem::remove_all(dir);
 }
@@ -2045,7 +2038,7 @@ TEST_CASE("media identities share hashed content and detect inode and nanosecond
     REQUIRE(audio::writeWav(file, tone));
     const auto hashA = "sha256:" + sha256File(file).value();
     REQUIRE(writeFileAtomic(alias, readFile(file).value()));
-    MediaCache cache;
+    MediaCache cache{MediaCacheOptions{}};  // changed files are compared
     auto old = cache.get(file, 48000, {}, hashA);
     auto copy = cache.get(alias, 48000, {}, hashA);
     auto unHashed = cache.get(file, 48000);
@@ -2154,62 +2147,6 @@ TEST_CASE("through-master stems retain the solo playback sidechain taps") {
         CHECK(peak(stem.audio.channels[0]) > .01);
         CHECK(bool(stem.audio.channels == reference.audio.channels));
     }
-}
-
-TEST_CASE("the prepared-audio estimate is what preparation holds") {
-    const auto dir = std::filesystem::temp_directory_path() /
-                     ("supple-engine-estimate-" + std::to_string(supple::test::processId()));
-    std::filesystem::remove_all(dir);
-    const auto write = [&](const char* name, double rate, std::size_t channels, float level) {
-        audio::AudioData tone;
-        tone.sampleRate = rate;
-        tone.channels.assign(channels, std::vector<float>(static_cast<std::size_t>(rate)));
-        for (auto& channel : tone.channels)
-            for (std::size_t i = 0; i < channel.size(); ++i)
-                channel[i] =
-                    level * static_cast<float>(std::sin(2 * 3.141592653589793 * 440 * i / rate));
-        REQUIRE(audio::writeWav(dir / name, tone));
-        return dir / name;
-    };
-    const auto plain = write("plain.wav", 48000, 2, .25f);
-    const auto slow = write("slow.wav", 44100, 1, .5f);
-    model::EditTxn t(model::Session::create(), 1);
-    const Id track = addTrack(t, "Takes");
-    const auto place = [&](Id media, double at, double playrate) {
-        model::Take take;
-        take.source = media;
-        take.playrate = playrate;
-        const Id tk = t.create(take);
-        model::Item item;
-        item.track = track;
-        item.position = at;
-        item.length = 1;
-        item.takes = {tk};
-        item.activeTake = tk;
-        t.create(item);
-    };
-    const Id stereo = t.create(model::MediaSource{plain.string(), "", "wav", 48000, 2, 48000});
-    const Id mono = t.create(model::MediaSource{slow.string(), "", "wav", 44100, 1, 44100});
-    place(stereo, 0, 1);   // plays as it is
-    place(stereo, 2, 1);   // and is held once however often it plays
-    place(stereo, 4, .5);  // stretched: its source is held by the plain one
-    place(mono, 6, 1);     // resampled: its source is let go
-    const auto session = commit(t);
-    MediaCache cache;
-    const auto prepared = requireValue(cache.prepareSources(session, {}, 48000));
-    std::set<const audio::AudioData*> held;
-    double samples = 0;
-    for (const auto& [id, take] : prepared->takes) {
-        REQUIRE(take.data);
-        if (held.insert(take.data.get()).second)
-            samples += double(take.data->frames() * take.data->channelCount());
-    }
-    CHECK(held.size() == 3);
-    const auto estimate = residentSamples(session, {}, 48000);
-    CHECK(estimate.arrangement == samples);
-    // Room for the largest source beside what it is converted into.
-    CHECK(estimate.converting == 2 * 48000);
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("media cache releases originals used only to build playback variants") {
@@ -2451,7 +2388,7 @@ TEST_CASE("cancelled source preparation keeps no partial set") {
     const SuppliedTone tone;
     const auto session = tone.session(tone.absent, false);
     const auto prepare = [&](const model::Session& s, int allowed) {
-        MediaCache cache;
+        MediaCache cache{MediaCacheOptions{}};  // held: a warp in chunks, from memory
         REQUIRE(cache.supply(tone.hash, tone.shared()));
         int asked = 0;
         const auto result =

@@ -29,7 +29,7 @@ LaunchRefusals launchRefusals(const model::Session& s, const Engine* engine) {
             out.clips.emplace(c.id, std::move(*refused));
     if (!engine) return out;
     // A request's refusal does not depend on the scene it is launched with: it is the clip's.
-    const auto selections = sceneLaunches(s, engine->clipsSkipped());
+    const auto selections = sceneLaunches(s);
     for (const auto& scene : s.scenes) {
         const auto refuse = [&](Error error) {
             error.path = "/args/scene";

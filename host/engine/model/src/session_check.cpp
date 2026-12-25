@@ -736,8 +736,8 @@ Status validateNumbers(const Session& s) {
                                                   static_cast<long double>(s.project->sampleRate) /
                                                   static_cast<long double>(md->sampleRate) /
                                                   static_cast<long double>(speed);
-                if (!std::isfinite(variantFrames) || variantFrames > (std::int64_t{1} << 28))
-                    return Error("media.budget", "take variant exceeds the in-memory frame budget",
+                if (!std::isfinite(variantFrames) || variantFrames > (std::int64_t{1} << 34))
+                    return Error("media.budget", "the take would last more than 2^34 frames",
                                  tp + "/playrate", "increase playrate or use a shorter source");
             } else if (const auto* src = s.midi.find(*take->source)) {
                 const auto& seq = src->sequence;

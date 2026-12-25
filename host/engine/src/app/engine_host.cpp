@@ -90,6 +90,7 @@ DeviceReadout readDevice(const Engine& engine, const Backend& backend, const Bac
     r.xruns = static_cast<std::int64_t>(b.xruns) + r.bridgeLate;
     r.processErrors = static_cast<std::int64_t>(engine.processErrors());
     r.anticipationMisses = static_cast<std::int64_t>(engine.anticipationMisses());
+    r.diskMisses = static_cast<std::int64_t>(engine.diskMisses());
     r.restartNeeded = b.restartNeeded;
     r.deadline = engine.deadlines();
     return r;

@@ -167,6 +167,10 @@ TEST_CASE("transport: the engine readout is in words and warns only of what happ
     st.anticipationMisses = 2;
     CHECK(gui::engineReadout(st).problems ==
           "3 dropouts \xc2\xb7 2 render gaps \xc2\xb7 1 processing error");
+    st.anticipationMisses = 0;
+    st.diskMisses = 1;
+    CHECK(gui::engineReadout(st).problems ==
+          "3 dropouts \xc2\xb7 1 disk gap \xc2\xb7 1 processing error");
 
     // The bar reads the same and hands it on (the top bar shows it, not the
     // transport bar); its buttons and readouts share a centre line.

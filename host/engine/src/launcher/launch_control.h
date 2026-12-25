@@ -41,8 +41,6 @@ class LaunchControl {
     std::vector<TrackLaunch> state() const;
     // What `clip`'s player on `track` follows; absent when the plan lacks it.
     std::optional<ClipFollowed> followed(model::Id track, model::Id clip) const;
-    // The clips whose audio did not fit the prepared-audio budget.
-    std::vector<model::Id> clipsSkipped() const;
 
     // Whether the log misses a launch that was heard; or may, as a lost ack is
     // not judged yet; or whether one was lost that is not.

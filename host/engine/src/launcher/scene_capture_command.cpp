@@ -172,16 +172,13 @@ Result<SceneCaptureResult> sceneCapture(const SceneCaptureArgs& a, Context& ctx)
     const Id sceneId = t.create(std::move(scene));
     SceneCaptureResult r;
     r.scene = sceneId.str();
-    bool audio = false;
     for (Id item : section.items()) {
         auto clip = captureItem(ctx, s, item, section.length(), a.pooled);
         if (!clip) return std::move(clip).error();
         clip->scene = sceneId;
-        audio |= clip->kind == model::ClipKind::Audio;
         const std::string track = clip->track.str();
         r.clips.push_back({t.create(std::move(*clip)).str(), item.str(), track});
     }
-    if (audio) SUPPLE_TRY(checkClipMemory(app, t.preview(), "/region"));
     if (!section.skipped().empty())
         ctx.warn("scene.capture.skipped",
                  "items on a master are not captured (clips live on channels): " +

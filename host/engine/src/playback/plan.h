@@ -24,6 +24,7 @@
 #include "playback/plan_notes.h"
 #include "playback/plan_signal.h"
 #include "playback/plan_stage.h"
+#include "playback/plan_streams.h"
 #include "playback/strip.h"
 #include "playback/workers.h"
 #include "playrate/playrate_timeline.h"
@@ -236,7 +237,7 @@ struct Node {
     std::vector<Stereo> rackOuts, rackIns;
     std::vector<Stage> rackStages;  // its plugin modules' plug-ins
     std::optional<model::TrackFreeze> freeze;
-    std::shared_ptr<const audio::AudioData> frozenAudio;
+    std::shared_ptr<const SourceAudio> frozenAudio;
     // Auxiliary channels 3..: summed from routes, read and written by plug-in
     // pins, read by routes after the chain; never faded, panned or sent to the
     // parent.
@@ -558,6 +559,11 @@ struct Plan {
     std::filesystem::path projectDir;
     std::shared_ptr<const PreparedSources> preparedSources;
     MediaCache* media = nullptr;
+    // Audio read from the disk while it plays, and what a page of it that is not
+    // in memory does: silence for the executors, which ask for it first, a wait
+    // for a render that is not real time.
+    PlanStreams streams;
+    Miss diskMiss = Miss::Wait;
     std::vector<host::Instance*> instances;  // every instance the plan processes, sorted
     std::unique_ptr<TaskGraph> graph;        // node dependencies, for processBlockOn
     bool anyLive = false;                    // some node monitors input

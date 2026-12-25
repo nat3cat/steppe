@@ -413,7 +413,8 @@ void Engine::Impl::leaveEpoch(ExecutorState& x, const TransportSnapshot& t,
         callback().rtEpoch_ = t.epoch;
         callback().rtOffset_ = 0;
         callback().rtPrimed_ = false;
-        callback().rtReprime_ = 0;   // its pre-roll is no miss
+        callback().rtReprime_ = 0;  // its pre-roll is no miss
+        callback().diskGap_ = false;
         callback().loopC_ = t.loop;  // the renderer takes the loop with the epoch too
         shared_.played.rtEpochSeen_.store(callback().rtEpoch_, std::memory_order_release);
         wakeRenderer();

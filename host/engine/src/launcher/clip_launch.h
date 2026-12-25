@@ -167,8 +167,8 @@ struct ClipChainInput {
     std::int64_t anchorSample = 0;
     double anchorBeat = 0;
     bool unanchored = false;
-    // Going out on the playrate path: the song sample from which its audio
-    // reads nothing, the switch's crossfade end.
+    // Going out: the switch's crossfade end, from which its audio is not heard
+    // (clipChainAudio).
     std::int64_t until = INT64_MAX;
     // Going out: the switch's song sample, from which a periodItems clip
     // reads on in the pass it was in, not wrapping mid-fade (playerFrame).

@@ -122,8 +122,7 @@ lists why, always in this order:
 | `from_launcher` | the source is what the launcher plays now |
 
 A caller that asks for `as_heard: true` is refused with `render.not_as_heard` instead. `render.dry-run`
-answers the same question without rendering. It can't see one thing, a clip that doesn't fit into memory,
-because that needs the compile. `launch_unsettled` may go away when the transport has settled; all other facts
+answers the same question without rendering. `launch_unsettled` may go away when the transport has settled; all other facts
 are fixed when the capture ends.
 
 `host/engine/tests/render/test_render_performance.cpp` holds renders of captures against what was played.

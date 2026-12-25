@@ -122,6 +122,7 @@ void Engine::Impl::service(const BackendStatus* device) {
                                           "modulated at once (modulation.events)");
         recoverRate();
         compileDeferredEdit();
+        noteDiskFailure();
     }
     const bool reload = servicePlugins();
     if (control().backend_) reloadIfNeeded(reload);

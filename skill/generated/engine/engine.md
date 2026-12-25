@@ -210,6 +210,7 @@ The result schema is 16 KB, so this lists its top-level fields. Every nested fie
 | `restart_needed` | boolean | yes |  |
 | `anticipative` | boolean | yes |  |
 | `anticipation_misses` | integer | yes |  |
+| `disk_misses` | integer | yes | Callback cycles without sound because the disk had not brought the audio in time |
 | `live_helpers` | integer | yes |  |
 | `scheduling` | object | yes |  |
 | `cpu_placement` | object | yes |  |
@@ -313,6 +314,7 @@ Result:
   "restart_needed": false,
   "anticipative": true,
   "anticipation_misses": 0,
+  "disk_misses": 0,
   "live_helpers": "<any>",
   "scheduling": {
     "callback": {
@@ -417,6 +419,7 @@ The result schema is 16 KB, so this lists its top-level fields. Every nested fie
 | `restart_needed` | boolean | yes |  |
 | `anticipative` | boolean | yes |  |
 | `anticipation_misses` | integer | yes |  |
+| `disk_misses` | integer | yes | Callback cycles without sound because the disk had not brought the audio in time |
 | `live_helpers` | integer | yes |  |
 | `scheduling` | object | yes |  |
 | `cpu_placement` | object | yes |  |
@@ -507,6 +510,7 @@ Result:
   "restart_needed": false,
   "anticipative": false,
   "anticipation_misses": 0,
+  "disk_misses": 0,
   "live_helpers": 0,
   "scheduling": {
     "callback": {

@@ -67,6 +67,10 @@ supple_add_library(engine
     src/devices/dummy_backend.cpp
     src/devices/portaudio_backend.cpp
     src/devices/portaudio_native.cpp
+    src/disk/audio_files.cpp
+    src/disk/disk_reader.cpp
+    src/disk/page_sources.cpp
+    src/disk/source_audio.cpp
     src/items/audio_args.cpp
     src/items/audio_quantize_command.cpp
     src/items/comp_commands.cpp
@@ -164,6 +168,7 @@ supple_add_library(engine
     src/playback/plan_prepare.cpp
     src/playback/plan_process.cpp
     src/playback/plan_stage.cpp
+    src/playback/plan_streams.cpp
     src/playback/plan_takes.cpp
     src/playback/playback_view.cpp
     src/playback/workers.cpp
@@ -336,6 +341,10 @@ set(_engine_test_sources
   tests/devices/test_device_transitions.cpp
   tests/devices/test_signal_safety.cpp
   tests/devices/test_sync.cpp
+  tests/disk/test_audio_files.cpp
+  tests/disk/test_disk_playback.cpp
+  tests/disk/test_disk_reader.cpp
+  tests/disk/test_media_streams.cpp
   tests/edits/test_audio_warp.cpp
   tests/edits/test_context_commands.cpp
   tests/edits/test_groups.cpp
@@ -508,6 +517,7 @@ supple_add_tests(engine SOURCES ${_engine_test_sources} DEPS supple::product-inf
 # Helpers with no test case of their own (a SPLIT entry for them would match nothing).
 target_sources(engine.tests PRIVATE
   tests/app/command_fixtures.cpp
+  tests/disk/disk_audio.cpp
   ${PROJECT_SOURCE_DIR}/host/clap-host/tests/shared_page.cpp
   tests/playback/native_cpus.cpp
   tests/playback/native_files.cpp
@@ -539,6 +549,18 @@ foreach(_long clip_player_rate clip_player_rate_chain clip_player_rate_fades cli
         launch_capture_stretch launch_sequence launch_sequence_live launch_sequence_repeat
         module_library realtime_playrate)
   set_tests_properties(engine.tests.test_${_long} PROPERTIES TIMEOUT 1200 LABELS "engine;rt;gcc-skip")
+endforeach()
+# Again with every source of audio read from the disk, a few hundred frames at a
+# time (tests/disk/disk_audio.cpp): what these expect holds however audio is played,
+# and no page may be missing when it is.
+foreach(_audio audio_warp clip_player clip_player_fade_out clip_player_live clip_player_rate
+        clip_player_rate_stretch device_transitions freeze launch_unheard_f6 offline playrate
+        realtime_mix realtime_plans take_comp)
+  add_test(NAME engine.disk-audio.${_audio}
+    COMMAND engine.tests "-sf=*/test_${_audio}.cpp,*\\test_${_audio}.cpp")
+  set_tests_properties(engine.disk-audio.${_audio} PROPERTIES LABELS "engine;rt;gcc-skip" TIMEOUT 1200
+    ENVIRONMENT "SUPPLE_TEST_DISK_AUDIO=1;RTSAN_OPTIONS=halt_on_error=1;UBSAN_OPTIONS=print_stacktrace=1"
+    FAIL_REGULAR_EXPRESSION "test cases: +0 [|];disk-audio: a gap;disk-audio: 0 pages")
 endforeach()
 # Only Linux builds locally: this catches a POSIX-only header or call, or the
 # JACK fixtures, outside a conditional in the portable list before native CI.

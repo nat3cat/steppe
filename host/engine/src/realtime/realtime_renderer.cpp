@@ -412,6 +412,8 @@ void Engine::Impl::RenderLoop::runStopped() {
     // requests the next block from inside process().
     const auto now = Clock::now();
     if (now < stoppedRenderDeadline(idleNext_, idleLast_, blockRequested())) return;
+    // What plays from here is asked for, so that a start finds it.
+    (void)detail::streamsReady(*rx_.plan_, rx_.pos_, block_, NodeClass::Rendered, &rx_.loop_);
     const auto patchSequence = e_.shared_.handoff.patchSeq_.load(std::memory_order_acquire);
     if (!detail::processRendererBlock(e_.start_.workers_.get(), *rx_.plan_, rx_.pos_, block_,
                                       &rx_.processing_, &rx_.loop_, false)) {
@@ -501,6 +503,12 @@ void Engine::Impl::RenderLoop::render() {
     // No chunk crosses a loop wrap, or a launch.
     std::uint32_t n = detail::rateUntil(p, rx_.pos_, frames, rx_.loop_, NodeClass::Rendered);
     n = e_.shared_.launch.switchesAt(p, NodeClass::Rendered, seen_, rx_.stream_, n, Side::Renderer);
+    auto& diskHeld = e_.shared_.rendered.rendererDiskHeld_;
+    if (!detail::streamsReady(p, rx_.pos_, n, NodeClass::Rendered, &rx_.loop_)) {
+        // The next page the disk brings wakes it (prepareDisk).
+        diskHeld.store(true, std::memory_order_release);
+        return await(e_.rendererSafetyTimeout());
+    }
     const auto patchSequence = e_.shared_.handoff.patchSeq_.load(std::memory_order_acquire);
     const bool ok = [&] {
         BenchProbe::Timer timer(e_.start_.options_.benchProbe, false, n);
@@ -522,6 +530,7 @@ void Engine::Impl::RenderLoop::render() {
     rx_.pos_ = advance(p, rx_.loop_, rx_.pos_, n, NodeClass::Rendered);
     rx_.stream_ += n;
     e_.shared_.rendered.renderedStream_.store(rx_.stream_, std::memory_order_release);
+    diskHeld.store(false, std::memory_order_release);
 }
 
 void Engine::Impl::RenderLoop::fill(detail::Chunk& c, const detail::Stereo& from, std::uint32_t n,

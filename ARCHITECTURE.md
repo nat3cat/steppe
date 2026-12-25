@@ -84,6 +84,7 @@ screen; [building](docs/guides/building.md) says how to run them, and what the s
 | `plugins` | effects on chains, presets, and the pool of running instances |
 | `playback` | the plan: compiling it, running a block of it, carrying state into the next; offline rendering |
 | `playrate` | the master playrate and time-stretching |
+| `disk` | long audio read while it plays: pages, the threads that read them, converted files |
 | `realtime` | the running engine: callback, renderer, helper threads, transport |
 | `devices` | the audio backends, and hearing a file outside the project |
 | `sync` | following and sending MIDI clock and timecode |
@@ -155,6 +156,7 @@ the callback only copies the result. Arm it or monitor it, and it moves into the
 | `audio-render` | everything that nobody plays live, up to a fraction of a second ahead | the rendered part of the plan |
 | `audio-bg-…` | help the renderer, and offline renders | nothing |
 | `audio-recorder` | writes recordings | the files being recorded |
+| `disk-reader` | read long audio before it is played ([audio from the disk](docs/specs/disk-audio.md)) | the media files being played |
 | MIDI threads (macOS, Windows) | carry messages between devices and the callback | their queue |
 | `main-wake` | wakes the model thread for an audio thread, which may not do so itself | nothing |
 | jobs | renders, analysis, waveforms, hashing, scores | their snapshot and unfinished files |

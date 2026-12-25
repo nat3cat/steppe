@@ -175,7 +175,7 @@ void addEngineStart(cmd::Registry& registry) {
                  "preparing_audio": false, "preparation_error": "",
                  "prepared_version": "<any>", "preparation_version": 0,
                  "cycles": "<any>", "process_errors": 0, "restart_needed": false,
-                 "anticipative": true, "anticipation_misses": 0, "live_helpers": "<any>",
+                 "anticipative": true, "anticipation_misses": 0, "disk_misses": 0, "live_helpers": "<any>",
                  "scheduling": {"callback": {"policy": "normal", "priority": 0},
                                 "live": "<any>",
                                 "renderer": {"policy": "normal", "priority": 0},

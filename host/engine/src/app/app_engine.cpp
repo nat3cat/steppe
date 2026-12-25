@@ -74,6 +74,8 @@ void EngineApp::tick() {
     host_.service();
     if (engine()) {
         noteUnplayedEdit();
+        if (const auto unread = engine()->takeDiskError())
+            emit("engine.error", cmd::encodeError(*unread));
         transport_.service();
         sync_.service();  // what the sync master did, to the transport
         if (!history_.open() && automation_.updateHolds()) headChanged();  // a touch hold ended

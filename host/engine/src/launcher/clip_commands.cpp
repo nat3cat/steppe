@@ -273,8 +273,6 @@ class ClipAdder {
         SUPPLE_TRY(applyContext());
         const Id id = txn_.create(clip_);
         const model::Session after = txn_.preview();
-        if (clip_.kind == model::ClipKind::Audio)
-            SUPPLE_TRY(checkClipMemory(app_, after, args_.item ? "/item" : "/audio_file"));
         result_.clip = id.str();
         result_.takes = idStrings(clip_.takes);
         if (const model::Take* take = model::activeTake(after, &clip_); take && take->source)
@@ -466,7 +464,6 @@ void addClipAdd(cmd::Registry& registry) {
                  "midi_file or item"},
                 {"clip.mixed", "the item holds MIDI and audio takes", "copy one kind"},
                 {"clip.unsupported", "a warped take", "reset its warp first"},
-                {"clip.memory", "the clips' audio would not fit", "use shorter audio"},
                 {"clip.limit", "the project has 16384 clips", "remove clips first"},
                 {"clip.context_args", "context and context_at together",
                  "give one: the text, or a place to read"},
@@ -677,7 +674,6 @@ Result<IdResult> clipDuplicate(const ClipDuplicateArgs& a, Context& ctx) {
     for (std::size_t k = 0; k < original.takes.size(); ++k)
         if (original.activeTake == original.takes[k]) copy.activeTake = copy.takes[k];
     const Id fresh = t.create(std::move(copy));
-    SUPPLE_TRY(checkClipMemory(app, t.preview(), "/clip"));
     return IdResult{fresh.str()};
 }
 

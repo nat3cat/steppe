@@ -87,7 +87,6 @@ Kind: `edit`. Exposure: `mcp-exec`.
 - `clip.source`: more than one source Hint: give one of notation, audio_file, midi_file or item
 - `clip.mixed`: the item holds MIDI and audio takes Hint: copy one kind
 - `clip.unsupported`: a warped take Hint: reset its warp first
-- `clip.memory`: the clips' audio would not fit Hint: use shorter audio
 - `clip.limit`: the project has 16384 clips Hint: remove clips first
 - `clip.context_args`: context and context_at together Hint: give one: the text, or a place to read
 - `clip.context_syntax`: the context text does not read Hint: write a lead sheet in clip bars: 1: key D minor {Dm}:w

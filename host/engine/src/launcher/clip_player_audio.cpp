@@ -74,7 +74,7 @@ namespace {
 // clip play there by its phase. `raw`: without the clip's gain and pan (a
 // clip chain's input; they apply after the chain).
 void playerFrame(const ClipPlayer& pl, std::int64_t anchor, bool unanchored, std::int64_t t,
-                 double weight, Stereo& into, std::uint32_t i, bool raw = false,
+                 double weight, Stereo& into, std::uint32_t i, Miss miss, bool raw = false,
                  std::int64_t hold = INT64_MAX) SUPPLE_RT {
     const Clip& c = pl.audio;
     if (!c.data || pl.muted || pl.periodFrames <= 0 || weight == 0.0) return;
@@ -85,13 +85,10 @@ void playerFrame(const ClipPlayer& pl, std::int64_t anchor, bool unanchored, std
                                    ? q - held * pl.periodFrames
                                    : (q % pl.periodFrames + pl.periodFrames) % pl.periodFrames;
     const std::int64_t content = pl.loopOn ? pl.loopStartFrames + phase % pl.loopFrames : phase;
-    const auto& ch = c.data->channels;
-    const auto frames = static_cast<std::int64_t>(c.data->frames());
     const std::int64_t f = c.offset + content;
-    if (ch.empty() || f < 0 || f >= frames) return;
-    const auto fi = static_cast<std::size_t>(f);
-    const std::size_t right = ch.size() > 1 ? 1 : 0;
-    float l = ch[0][fi], r = ch[right][fi];
+    if (c.data->empty() || f < 0 || f >= c.data->frames()) return;
+    float l = c.data->sample(0, f, miss);
+    float r = c.data->channels() > 1 ? c.data->sample(1, f, miss) : l;
     // Its own fades by the phase; a clip chain's apply after it.
     if (!raw && clipFades(pl)) weight *= clipFade(pl, double(phase));
     applyChannelMode(c.mode, l, r);
@@ -112,6 +109,7 @@ struct PlayerSource {
     const PlayrateTimeline& timeline;
     std::int64_t anchor, pass;
     bool unanchored;
+    Miss miss;
     // A periodItems clip's period read alone (others outside it are silent,
     // as outside its committed item); INT64_MIN: every period.
     std::int64_t period = INT64_MIN;
@@ -133,11 +131,10 @@ struct PlayerSource {
         if (s >= until) return 0;
         const std::int64_t phase = q - k * pl.periodFrames;
         const std::int64_t content = pl.loopOn ? pl.loopStartFrames + phase % pl.loopFrames : phase;
-        const auto& ch = pl.audio.data->channels;
-        const auto& data = ch[channel > 0 && ch.size() > 1 ? 1 : 0];
+        const SourceAudio& audio = *pl.audio.data;
         const std::int64_t frame = pl.audio.offset + content;
-        if (frame < 0 || frame >= static_cast<std::int64_t>(data.size())) return 0;
-        return data[static_cast<std::size_t>(frame)];
+        if (frame < 0 || frame >= audio.frames()) return 0;
+        return audio.sample(channel > 0 && audio.channels() > 1 ? 1 : 0, frame, miss);
     }
     // Which period song frame `q` from the anchor falls in.
     std::int64_t periodOf(std::int64_t q) const SUPPLE_RT { return passOf(pl, q); }
@@ -155,7 +152,7 @@ struct PlayerSource {
 const RateClipState& playerQuantum(PlayerReader& r, const ClipPlayer& pl, std::int64_t anchor,
                                    bool unanchored, std::int64_t pass,
                                    const PlayrateTimeline& timeline, std::int64_t q,
-                                   std::int64_t until, std::int64_t hold) SUPPLE_RT {
+                                   std::int64_t until, std::int64_t hold, Miss miss) SUPPLE_RT {
     RateClipState& st = *r.state;
     if (st.quantum == q && r.player == &pl && r.anchor == anchor && r.unanchored == unanchored &&
         r.pass == pass && r.until == until && r.hold == hold)
@@ -166,7 +163,7 @@ const RateClipState& playerQuantum(PlayerReader& r, const ClipPlayer& pl, std::i
     r.pass = pass;
     r.until = until;
     r.hold = hold;
-    PlayerSource source{pl, timeline, anchor, pass, unanchored};
+    PlayerSource source{pl, timeline, anchor, pass, unanchored, miss};
     source.until = until;
     source.hold = hold;
     source.held = heldPass(pl, anchor, hold);
@@ -212,8 +209,8 @@ const RateClipState& playerQuantum(PlayerReader& r, const ClipPlayer& pl, std::i
 // the switch's (`launchCycle`), or anywhere when it began unanchored. A pure
 // function of the frame, so its reads do not depend on when they happen.
 PlayerSource stretchSource(const PlayerReader& r, const ClipPlayer& pl,
-                           const PlayrateTimeline& timeline) SUPPLE_RT {
-    return PlayerSource{pl, timeline, r.anchor, r.launchCycle, r.unanchored};
+                           const PlayrateTimeline& timeline, Miss miss) SUPPLE_RT {
+    return PlayerSource{pl, timeline, r.anchor, r.launchCycle, r.unanchored, miss};
 }
 
 }  // namespace
@@ -225,8 +222,8 @@ PlayerSource stretchSource(const PlayerReader& r, const ClipPlayer& pl,
 // `switchAt`: the device frame of the switch, whose loop cycle it keeps.
 // `launchCycle`: the loop cycle it keeps (the switch frame's).
 void stretchSeekCycle(PlayerReader& r, const ClipPlayer& pl, std::int64_t anchor, bool unanchored,
-                      std::int64_t launchCycle, const PlayrateTimeline& timeline,
-                      std::int64_t q) SUPPLE_RT {
+                      std::int64_t launchCycle, const PlayrateTimeline& timeline, std::int64_t q,
+                      Miss miss) SUPPLE_RT {
     RateClipState& st = *r.state;
     r.player = &pl;
     r.anchor = anchor;
@@ -237,7 +234,7 @@ void stretchSeekCycle(PlayerReader& r, const ClipPlayer& pl, std::int64_t anchor
     r.credit = 0;
     st.primed = false;
     st.quantum = INT64_MIN;
-    const PlayerSource source = stretchSource(r, pl, timeline);
+    const PlayerSource source = stretchSource(r, pl, timeline, miss);
     const int latency = st.stretch->lookahead();
     const int quanta = (latency + kRateQuantum - 1) / kRateQuantum;
     const int extra = quanta * kRateQuantum - latency;
@@ -246,11 +243,11 @@ void stretchSeekCycle(PlayerReader& r, const ClipPlayer& pl, std::int64_t anchor
 
 // A fresh reading: it no longer plays the previous plan's.
 void stretchSeek(PlayerReader& r, const ClipPlayer& pl, std::int64_t anchor, bool unanchored,
-                 const PlayrateTimeline& timeline, std::int64_t q,
-                 std::int64_t switchAt) SUPPLE_RT {
+                 const PlayrateTimeline& timeline, std::int64_t q, std::int64_t switchAt,
+                 Miss miss) SUPPLE_RT {
     r.previousLive = false;
     stretchSeekCycle(r, pl, anchor, unanchored, timeline.cycle(timeline.phase(switchAt)), timeline,
-                     q);
+                     q, miss);
 }
 
 // Tests take a baseline before measuring a block. Keep shared counter
@@ -271,12 +268,12 @@ std::atomic<std::uint64_t> gLaunchSparesTaken{0};
 
 // Up to `budget` more of its primes; true once it is ready, its output
 // running from its start quantum.
-bool stretchPrime(PlayerReader& r, const PlayrateTimeline& timeline,
-                  std::uint32_t budget) SUPPLE_RT {
+bool stretchPrime(PlayerReader& r, const PlayrateTimeline& timeline, std::uint32_t budget,
+                  Miss miss) SUPPLE_RT {
     RateClipState& st = *r.state;
     const int latency = st.stretch->lookahead();
     const auto quanta = static_cast<std::uint32_t>((latency + kRateQuantum - 1) / kRateQuantum);
-    const PlayerSource source = stretchSource(r, *r.player, timeline);
+    const PlayerSource source = stretchSource(r, *r.player, timeline, miss);
     while (r.primes < quanta && budget-- > 0) {
         ++r.primes;
         if (gMeasureLaunch.load(std::memory_order_relaxed)) {
@@ -312,7 +309,7 @@ namespace {
 const RateClipState& stretchQuantum(PlayerReader& r, const ClipPlayer& pl, std::int64_t anchor,
                                     bool unanchored, const PlayrateTimeline& timeline,
                                     std::int64_t q, std::int64_t switchAt, std::int64_t switchQ,
-                                    std::int64_t switchCycle) SUPPLE_RT {
+                                    std::int64_t switchCycle, Miss miss) SUPPLE_RT {
     RateClipState& st = *r.state;
     constexpr std::int64_t kCatchUp = 32 * kRateQuantum;
     const bool keyed =
@@ -329,10 +326,10 @@ const RateClipState& stretchQuantum(PlayerReader& r, const ClipPlayer& pl, std::
         r.previousLive = false;  // a fresh reading
         stretchSeekCycle(r, pl, anchor, unanchored,
                          switchAt != INT64_MIN ? switchCycle : timeline.cycle(timeline.phase(q)),
-                         timeline, fromSwitch ? switchQ : q);
+                         timeline, fromSwitch ? switchQ : q, miss);
     }
-    if (!st.primed) stretchPrime(r, timeline, UINT32_MAX);
-    const PlayerSource source = stretchSource(r, pl, timeline);
+    if (!st.primed) stretchPrime(r, timeline, UINT32_MAX, miss);
+    const PlayerSource source = stretchSource(r, pl, timeline, miss);
     while (st.quantum < q) {
         const std::int64_t next = st.quantum + kRateQuantum;
         assert(next + kRateQuantum + st.stretch->lookahead() < timeline.frontier());
@@ -400,11 +397,11 @@ void warmLaunch(const Plan& p, Node& n, std::uint32_t frames) SUPPLE_RT {
     const std::int64_t device = warmSwitchDevice(p, n);
     const std::int64_t q = quantumAt(p, device);
     if (r.player != &pl || r.anchor != a.anchorSample || r.startQuantum != q)
-        stretchSeek(r, pl, a.anchorSample, false, timeline, q, device);
+        stretchSeek(r, pl, a.anchorSample, false, timeline, q, device, p.diskMiss);
     r.credit += frames;
     const std::uint32_t budget = r.credit / kRateQuantum;
     r.credit %= kRateQuantum;
-    stretchPrime(r, timeline, budget);
+    stretchPrime(r, timeline, budget, p.diskMiss);
 }
 
 // playerFrame for a block on a playrate plan: frame i reads the song
@@ -417,8 +414,7 @@ void playerRate(const Plan& p, const Node& n, PlayerReader& reader, const ClipPl
                 std::int64_t until = INT64_MAX, std::int64_t hold = INT64_MAX,
                 std::int64_t switchAt = INT64_MIN, std::int64_t switchCycle = 0) SUPPLE_RT {
     const Clip& c = pl.audio;
-    if (!c.data || c.data->channels.empty() || pl.muted || pl.periodFrames <= 0 || !reader.state)
-        return;
+    if (!c.data || c.data->empty() || pl.muted || pl.periodFrames <= 0 || !reader.state) return;
     const PlayrateTimeline& timeline = *p.timelines[n.live ? 1 : 0];
     // The output's loop pass: a later one read ahead plays before the anchor.
     const std::int64_t pass = timeline.cycle(timeline.phase(pos - n.timelineShift));
@@ -440,10 +436,10 @@ void playerRate(const Plan& p, const Node& n, PlayerReader& reader, const ClipPl
         prev ? oldTimeline->cycle(oldTimeline->phase(pos - n.timelineShift)) : 0;
     const auto reading = [&](PlayerReader& r, const PlayrateTimeline& tl, std::int64_t inPass,
                              std::int64_t q) SUPPLE_RT -> const RateClipState& {
-        return r.state->preserve
-                   ? stretchQuantum(r, pl, anchor, unanchored, tl, q, switchAt, switchQ,
-                                    switchCycle)
-                   : playerQuantum(r, pl, anchor, unanchored, inPass, tl, q, until, hold);
+        return r.state->preserve ? stretchQuantum(r, pl, anchor, unanchored, tl, q, switchAt,
+                                                  switchQ, switchCycle, p.diskMiss)
+                                 : playerQuantum(r, pl, anchor, unanchored, inPass, tl, q, until,
+                                                 hold, p.diskMiss);
     };
     for (std::uint32_t i = 0; i < frames; ++i) {
         double w = weight(i);
@@ -552,7 +548,8 @@ void launchAudio(Plan& p, Node& n, Stereo& into, std::int64_t pos, std::uint32_t
                        switchCycle(n, *p.timelines[n.live ? 1 : 0]));
         else
             for (std::uint32_t i = 0; i < frames; ++i)
-                playerFrame(pl, anchor, unanchored, song0 + i, weight(i), into, i, false, hold);
+                playerFrame(pl, anchor, unanchored, song0 + i, weight(i), into, i, p.diskMiss,
+                            false, hold);
     };
     // (A player with a take chain plays through it: processTake.)
     if (L.kind == LaunchState::Kind::Clip && L.player >= 0) {
@@ -602,7 +599,7 @@ void retiringIntoPrint(const Plan& p, Node& n, std::int64_t pos, std::uint32_t f
         n.sum.r[i] = static_cast<float>(double(n.sum.r[i]) * x);
         // Where the clip was heard: through the chain the print replaces.
         playerFrame(pl, L.fadeAnchorSample, L.fadeUnanchored, song0 + i - n.latChain, 1.0 - x,
-                    n.sum, i);
+                    n.sum, i, p.diskMiss);
     }
 }
 
@@ -629,11 +626,15 @@ void clipChainAudio(const Plan& p, const Node& n, TakeChain& tc, const ClipChain
             [](std::uint32_t) { return 1.0; }, into, true, in.until, in.hold);
         return;
     }
+    // Going out, nothing it reads later is heard: the chain, `lead` samples late,
+    // may still look that far past the end.
+    const std::int64_t end = in.until == INT64_MAX ? INT64_MAX : in.until + lead;
     for (std::uint32_t i = 0; i < frames; ++i) {
         std::int64_t t = 0;
         const bool folded = foldInput(loop, pos, lead, i, t);
+        if (t - n.timelineShift >= end) continue;
         playerFrame(pl, in.anchorSample, in.unanchored || folded, t - n.timelineShift, 1.0, into, i,
-                    true, in.hold);
+                    p.diskMiss, true, in.hold);
     }
 }
 

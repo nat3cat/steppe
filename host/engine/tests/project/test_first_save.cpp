@@ -23,6 +23,8 @@
 
 #include "../../../../tests/file_platform.h"
 #include "app_rig.h"
+#include "disk/source_audio.h"
+#include "supple/engine/media_cache.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -279,6 +281,38 @@ TEST_CASE("a first save that cannot remove a scratch file says so and points at 
     REQUIRE(app->head().media.size() == 1);
     CHECK(app->head().media.begin()->value->path == "rec/Vocal-1.wav");
     CHECK(app->mediaDir() == root.path / "song" / "media");
+}
+
+TEST_CASE("audio that plays from the disk plays on from where a first save moved it") {
+    Root root;
+    AppOptions o;
+    o.workdir = root.path / "work";
+    o.scratchDir = root.path / "unsaved-playing";
+    o.pluginPath = {kFixture};
+    auto app = createApp(o, model::Project::linear());
+    const fs::path file = app->mediaDir() / "long.wav";
+    audio::AudioData sound;
+    sound.sampleRate = 48000;
+    sound.channels.assign(1, std::vector<float>(200000, .25f));
+    REQUIRE(audio::writeWav(file, sound));
+    engine::detail::DiskOptions disk;
+    disk.pageFrames = 1024;
+    MediaCache media({.streamAbove = 0,
+                      .reader = std::make_shared<engine::detail::DiskReader>(std::move(disk))});
+    app->addScratchReader(
+        [&](const fs::path& from, const fs::path& to) { return media.letGo(from, to); });
+    const auto audio = requireValue(media.open(file, 0));
+    REQUIRE(audio->stream());
+    float sample = 0;
+    float* const out[] = {&sample};
+    REQUIRE(audio->read(0, 1, out));
+    std::vector<schema::Warning> warnings;
+    REQUIRE(app->save(root.path / "song" / "song.json", &warnings));
+    CHECK(warnings.empty());
+    CHECK_FALSE(fs::exists(file));
+    CHECK(openFilesNamed("long.wav").empty());
+    REQUIRE(audio->read(150000, 1, out));
+    CHECK(sample == .25f);
 }
 
 // A reader outside the engine (the GUI's waveform worker) that has a scratch file open is asked

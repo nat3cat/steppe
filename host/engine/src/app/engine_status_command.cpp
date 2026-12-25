@@ -199,6 +199,9 @@ schema::Schema<EngineStatus> engineStatusSchema() {
         .field("restart_needed", &EngineStatus::restartNeeded)
         .field("anticipative", &EngineStatus::anticipative)
         .field("anticipation_misses", &EngineStatus::anticipationMisses)
+        .field("disk_misses", &EngineStatus::diskMisses,
+               schema::integer().doc("Callback cycles without sound because the disk had not "
+                                     "brought the audio in time"))
         .field("live_helpers", &EngineStatus::liveHelpers)
         .field("scheduling", &EngineStatus::scheduling, engineSchedulingSchema())
         .field("cpu_placement", &EngineStatus::cpuPlacement, cpuPlacementSchema())
@@ -279,7 +282,7 @@ void registerEngineStatusCommand(cmd::Registry& registry) {
                  "preparing_audio": false, "preparation_error": "",
                  "prepared_version": 0, "preparation_version": 0,
                  "cycles": 0, "process_errors": 0, "restart_needed": false,
-                 "anticipative": false, "anticipation_misses": 0, "live_helpers": 0,
+                 "anticipative": false, "anticipation_misses": 0, "disk_misses": 0, "live_helpers": 0,
                  "scheduling": {"callback": {"policy": "none", "priority": 0},
                                 "live": {"policy": "none", "priority": 0},
                                 "renderer": {"policy": "none", "priority": 0},

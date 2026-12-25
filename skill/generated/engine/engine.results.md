@@ -74,6 +74,7 @@ Back to [`engine.start@1`](engine.md#enginestart1).
 | `restart_needed` | boolean | yes |  |
 | `anticipative` | boolean | yes |  |
 | `anticipation_misses` | integer | yes |  |
+| `disk_misses` | integer | yes | Callback cycles without sound because the disk had not brought the audio in time |
 | `live_helpers` | integer | yes |  |
 | `scheduling` | object | yes |  |
 | `scheduling.callback` | object | yes |  |
@@ -232,6 +233,7 @@ Back to [`engine.status@1`](engine.md#enginestatus1).
 | `restart_needed` | boolean | yes |  |
 | `anticipative` | boolean | yes |  |
 | `anticipation_misses` | integer | yes |  |
+| `disk_misses` | integer | yes | Callback cycles without sound because the disk had not brought the audio in time |
 | `live_helpers` | integer | yes |  |
 | `scheduling` | object | yes |  |
 | `scheduling.callback` | object | yes |  |

@@ -559,44 +559,6 @@ TEST_CASE("scene.capture refuses a capture that would take the project past the 
     CHECK(r["clips"].asArray().size() == 1);
 }
 
-TEST_CASE("scene.capture refuses when a clip's audio would not fit beside the arrangement's") {
-    // The estimate reads the model, so hand-edited lengths (2^27 frames each) make
-    // the arrangement's audio and one clip's fill the 2^28-sample budget exactly,
-    // each held once. A capture copies an item's takes, which add
-    // nothing of their own; what it checks is the whole session, so new audio on
-    // the timeline that pushes a clip out of the budget is refused at the capture.
-    Song l;
-    auto args = j(R"({"track": "tr_2", "bar": 3})");
-    args["audio_file"] = l.wav("a.wav", 1.0).string();
-    l.runArgs("item.add", args);
-    args = j(R"({"track": "tr_2", "scene": "sc_1"})");
-    args["audio_file"] = l.wav("b.wav", 1.0, .5f).string();
-    l.runArgs("clip.add", args);
-    const auto path = l.root / ("full." + std::string(supple::product::kSlug));
-    auto save = json::Value::object({{"path", path.string()}});
-    l.runArgs("project.save", save);
-    auto doc = json::parse(*readTextFile(path)).value();
-    for (auto& m : doc["sources"]["media"].asObject()) m.value["frames"] = 1 << 27;
-    REQUIRE(writeFileAtomic(path, std::string_view(json::writeCanonical(doc))));
-    l.runArgs("project.open", save);
-    auto resident = residentSamples(l.head(), l.app->projectDir(), 48000);
-    REQUIRE(resident.arrangement == double(1 << 27));
-    REQUIRE(resident.clips == double(1 << 27));
-    REQUIRE(resident.clipsSkipped.empty());
-    // A second file on the timeline, a real second long: the clip no longer fits.
-    args = j(R"({"track": "tr_1", "bar": 3})");
-    args["audio_file"] = l.wav("c.wav", 1.0, .125f).string();
-    l.runArgs("item.add", args);
-    resident = residentSamples(l.head(), l.app->projectDir(), 48000);
-    REQUIRE_FALSE(resident.clipsSkipped.empty());
-    l.run("region.add", R"({"start": 8, "end": 12})");
-    const Error refused = l.fails("scene.capture", R"({"region": "rg_1"})");
-    CHECK(refused.code == "clip.memory");
-    CHECK(refused.path == "/args/region");
-    CHECK(refused.message.find("268435456") != std::string::npos);
-    CHECK(l.head().scenes.size() == 2);
-}
-
 // --- the round trip -----------------------------------------------------------------
 
 TEST_CASE("a scene laid on the timeline and captured again comes back as the same clips") {

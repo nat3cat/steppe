@@ -37,23 +37,37 @@ namespace {
 
 // playClip's frames [from, to) of the block at `pos`, the clip at t + shift.
 void playSpan(Clip& c, Stereo& into, std::int64_t pos, std::int64_t from, std::int64_t to,
-              std::int64_t shift, std::int64_t frames) SUPPLE_RT {
+              std::int64_t shift, std::int64_t frames, Miss miss) SUPPLE_RT {
     from = std::max(from, c.start - shift);
     to = std::min(to, c.start + c.length - shift);
-    const auto& ch = c.data->channels;
-    const std::size_t right = ch.size() > 1 ? 1 : 0;
-    for (std::int64_t t = from; t < to; ++t) {
-        const std::int64_t k = t + shift - c.start;  // sample within the item
-        std::int64_t f = c.offset + k;
+    const std::size_t right = c.data->channels() > 1 ? 1 : 0;
+    for (std::int64_t t = from; t < to;) {
+        std::int64_t f = c.offset + (t + shift - c.start);
         if (c.loop) f = ((f % frames) + frames) % frames;
-        if (f < 0 || f >= frames) continue;
-        const auto fi = static_cast<std::size_t>(f);
-        float l = ch[0][fi], r = ch[right][fi];
-        applyChannelMode(c.mode, l, r);
-        const double fade = c.level.fadeAt(double(k), double(c.length));
-        const auto i = static_cast<std::size_t>(t - pos);
-        into.l[i] += static_cast<float>(static_cast<double>(l) * c.level.gainL * fade);
-        into.r[i] += static_cast<float>(static_cast<double>(r) * c.level.gainR * fade);
+        if (f < 0) {  // before its audio begins
+            t = std::min(to, t - f);
+            continue;
+        }
+        if (f >= frames) return;
+        // As far as its samples lie together in memory.
+        const auto left = c.data->run(0, f, miss);
+        const auto other = right ? c.data->run(right, f, miss) : left;
+        const std::int64_t end = std::min(to, t + (left.to - f));
+        if (!left.data || !other.data) {
+            t = end;
+            continue;
+        }
+        const float* const ls = left.data + (f - left.from);
+        const float* const rs = other.data + (f - other.from);
+        for (std::int64_t n = 0; t < end; ++t, ++n) {
+            const std::int64_t k = t + shift - c.start;  // sample within the item
+            float l = ls[n], r = rs[n];
+            applyChannelMode(c.mode, l, r);
+            const double fade = c.level.fadeAt(double(k), double(c.length));
+            const auto i = static_cast<std::size_t>(t - pos);
+            into.l[i] += static_cast<float>(static_cast<double>(l) * c.level.gainL * fade);
+            into.r[i] += static_cast<float>(static_cast<double>(r) * c.level.gainR * fade);
+        }
     }
 }
 
@@ -70,12 +84,11 @@ void playClip(Plan& p, Clip& c, Stereo& into, std::int64_t pos, std::uint32_t n,
     // runs its latency ahead); from `wrapAt` on, at t + shift - wrapBy (that
     // input has wrapped to the loop start: processTake). Each side runs only
     // over the frames inside the item.
-    const auto& ch = c.data->channels;
-    const auto frames = static_cast<std::int64_t>(c.data->frames());
-    if (ch.empty() || frames == 0) return;
+    if (c.data->empty()) return;
+    const std::int64_t frames = c.data->frames();
     const std::int64_t split = std::clamp<std::int64_t>(wrapAt, pos, pos + n);
-    playSpan(c, into, pos, pos, split, shift, frames);
-    playSpan(c, into, pos, split, pos + n, shift - wrapBy, frames);
+    playSpan(c, into, pos, pos, split, shift, frames, p.diskMiss);
+    playSpan(c, into, pos, split, pos + n, shift - wrapBy, frames, p.diskMiss);
 }
 
 namespace {

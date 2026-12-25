@@ -302,6 +302,7 @@ EngineReadout engineReadout(const engine::DeviceReadout& st) {
     };
     problem(st.xruns, "dropout", "dropouts");                     // the device ran dry
     problem(st.anticipationMisses, "render gap", "render gaps");  // nothing rendered in time
+    problem(st.diskMisses, "disk gap", "disk gaps");              // nothing read in time
     problem(st.processErrors, "processing error", "processing errors");
     return out;
 }

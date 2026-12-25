@@ -436,7 +436,7 @@ before you decide where they go.
 
 A track plays either its clip or the arrangement, whose items are dimmed meanwhile. A clip starts on the next bar,
 or as **Quantize** in its menu says. A playing clip is green, a waiting one has a dashed outline. A clip that can't
-start now is dimmed: its track is frozen, its audio is still being prepared, or there was no memory left for it.
+start now is dimmed: its track is frozen, or its audio is still being prepared.
 
 The inspector has a clip's length, gain, fades, launch quantize and **Mode**: loop, or play once. A MIDI clip's length is
 in beats and follows the tempo; audio plays at its own speed. **Take FX…** in the clip's menu gives it effects, or an

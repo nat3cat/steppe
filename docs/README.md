@@ -22,6 +22,7 @@ One file per part. Past about 450 lines, cut one in two by subject.
 |---|---|---|
 | [engine](specs/engine.md) | session to plan, buffers, latency compensation, editing a running plan, determinism | `host/engine` |
 | [realtime](specs/realtime.md) | threads and executors, transport, monitoring, CPU and scheduling | `host/engine` |
+| [disk-audio](specs/disk-audio.md) | audio held in memory or read while it plays, converted audio, late and failing disks | `host/engine` |
 | [automation](specs/automation.md) | envelopes, writing with a hand on the fader, modulation | `host/engine` |
 | [launcher](specs/launcher.md) | clips, scenes, follow, capture and commit | `host/engine` |
 | [playrate](specs/playrate.md) | master playrate, stretch, warp | `host/engine` |

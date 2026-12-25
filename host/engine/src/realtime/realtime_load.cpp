@@ -175,6 +175,7 @@ Result<std::unique_ptr<detail::Plan>> Engine::Impl::buildPlan(
     auto built = std::make_unique<detail::Plan>(std::move(*compiled));
     built->projectDir = projectDir;
     built->media = &media_;
+    built->diskMiss = detail::Miss::Silence;  // its executors never wait
     built->rateBackendLatency = control().device_.outputLatency;
     built->rateEnabled |= shared_.rate.rateScheduling_.load(std::memory_order_acquire);
     if (keepStretch && built->rateEnabled && built->masterPlayrate.preservePitch &&
@@ -324,6 +325,7 @@ void Engine::Impl::publishPlan(std::unique_ptr<detail::Plan> plan, const model::
     }
     // The playing clips this plan lacks fade out from copies (ADR-0097).
     if (!control().plans_.empty()) detail::addRetiring(*plan, *control().plans_.back());
+    prepareDisk(*plan);
     control().latest_ = std::make_shared<const model::Session>(session);
     control().compiled_ = control().latest_;
     control().rateDeferredFrom_.reset();  // the deferred edit compiled with this one
@@ -369,6 +371,43 @@ void Engine::Impl::publishPlan(std::unique_ptr<detail::Plan> plan, const model::
     control().plans_.push_back(std::move(plan));
     collectPlans();
     plugins_.setGeneration(control().publishedGen_ + 1);  // later replacements: after this plan
+}
+
+void Engine::Impl::prepareDisk(detail::Plan& plan) {
+    detail::prepareStreams(plan);
+    if (!plan.streams.reader) return;
+    if (start_.options_.anticipative && plan.streams.reader != control().diskReader_) {
+        unfollowDisk();
+        control().diskReader_ = plan.streams.reader;
+        control().diskListener_ = control().diskReader_->onPage([this] { wakeRenderer(); });
+    }
+    // Longer than a disk takes to answer; one that takes longer holds playback
+    // up after it.
+    constexpr std::chrono::milliseconds kMost{500};
+    const auto most =
+        shared_.xport.wantPlaying_.load(std::memory_order_acquire) ? kMost : kMost * 0;
+    if (plan.rateEnabled) {
+        // From its hand on, whose clock and loop are prepared (prepareRate).
+        detail::awaitStreams(plan, plan.rateHandDevice, plan.block, nullptr, most);
+        return;
+    }
+    // From where it is heard to where the renderer may take it over.
+    const TransportState now = transport();
+    const std::int64_t ahead = start_.options_.anticipative ? start_.aheadFrames_ : 0;
+    detail::awaitStreams(plan, now.sample, static_cast<std::uint32_t>(ahead) + 2 * plan.block,
+                         &now.loop, most);
+}
+
+void Engine::Impl::unfollowDisk() {
+    if (control().diskReader_) control().diskReader_->removeOnPage(control().diskListener_);
+    control().diskReader_.reset();
+}
+
+void Engine::Impl::noteDiskFailure() {
+    const detail::DiskStream* failed =
+        control().plans_.empty() ? nullptr : detail::failedStream(*control().plans_.back());
+    if (failed && !control().diskFailed_) control().diskError_ = failed->failure();
+    control().diskFailed_ = failed != nullptr;
 }
 
 void Engine::Impl::giveMeterSlots(detail::Plan& p) {

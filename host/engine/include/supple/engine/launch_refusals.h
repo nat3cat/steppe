@@ -12,10 +12,9 @@ namespace supple::engine {
 class Engine;
 
 // Every clip and scene that would be refused, with the error launch.clip or launch.scene gives.
-// A clip: track.frozen (engine or not), launch.memory or launch.clip. A scene: it holds no clip to
-// launch (those of frozen tracks and without memory left out), or the first clip of it the engine
-// refuses. What depends on the transport (engine.stopped, launch.later, launch.queue) is not
-// reported.
+// A clip: track.frozen (engine or not) or launch.clip. A scene: it holds no clip to launch (those
+// of frozen tracks left out), or the first clip of it the engine refuses. What depends on the
+// transport (engine.stopped, launch.later, launch.queue) is not reported.
 struct LaunchRefusals {
     std::map<model::Id, Error> clips, scenes;
 };

@@ -19,7 +19,28 @@ namespace supple::engine {
 Result<audio::AudioData> stretchAudio(const audio::AudioData& in, double playrate,
                                       double pitchSemitones);
 
+// Audio too long to hold, read and written a run at a time. `read` gives silence
+// outside [0, frames).
+struct FrameInput {
+    double sampleRate = 0;
+    std::size_t channels = 0;
+    std::int64_t frames = 0;
+    std::function<Status(std::int64_t first, std::size_t count, float* const* out)> read;
+};
+// Takes the next frames, one pointer per channel.
+using FrameOutput = std::function<Status(const float* const* channels, std::size_t count)>;
+
+// How many frames stretchAudio gives.
+std::int64_t stretchedFrames(std::int64_t frames, double playrate);
+// The same for a source stretchAudio cannot take, of any length. Its samples are
+// its own: the two place their blocks differently.
+Status stretchLong(const FrameInput& in, double playrate, double pitchSemitones,
+                   const FrameOutput& out, const std::function<bool()>& cancelled = {});
+
 // Offline preparation only. All bundle channels share one synthesis state.
+Status warpFrames(const FrameInput& in, const model::Take& mapping, std::int64_t frames,
+                  const FrameOutput& out, const std::function<bool()>& cancelled = {});
+// The same with both held.
 Result<audio::AudioData> warpAudio(const audio::AudioData& in, const model::Take& mapping,
                                    std::size_t frames, const std::function<bool()>& cancelled = {});
 

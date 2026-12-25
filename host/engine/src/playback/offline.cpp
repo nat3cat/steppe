@@ -191,7 +191,6 @@ class OfflineRender {
     Session sources(const Session& view) const;
     Status prepare(const Session& view);
     Status selectOutput();
-    Status launchesPlayable() const;
     // The render's length in stream frames, and where in it the launches and the
     // cue fall.
     Status placeInTime();
@@ -262,7 +261,7 @@ class OfflineRender {
     std::int64_t minimumTail_ = 0, quietFrames_ = 0;
     std::int64_t renderedFrames_ = 0;
     bool settled_ = false, invalidTail_ = false;
-    std::optional<Error> preparationError_;
+    std::optional<Error> preparationError_, sourceError_;
     bool startFailed_ = false, failed_ = false, cancelled_ = false;
 };
 
@@ -410,30 +409,11 @@ Status OfflineRender::prepare(const Session& view) {
     return okStatus();
 }
 
-Status OfflineRender::launchesPlayable() const {
-    // A performance's clip whose audio the plan could not prepare
-    // (render.md): the one refusal a dry run cannot see, by the launch's index.
-    if (!opt_.launchesInSong || !plan_.preparedSources) return okStatus();
-    const auto& skipped = plan_.preparedSources->clipsSkipped;
-    for (std::size_t i = 0; i < opt_.launches.size(); ++i) {
-        const LaunchLogEntry& e = opt_.launches[i];
-        if (e.action == LaunchLogEntry::Action::Clip &&
-            std::find(skipped.begin(), skipped.end(), e.clip) != skipped.end())
-            return Error("launch.memory",
-                         e.clip.str() + "'s audio did not fit the prepared-audio budget",
-                         "/performance/launches/" + std::to_string(i) + "/clip",
-                         "launch.commit the performance and render the timeline, or use "
-                         "shorter audio or fewer distinct files in clips");
-    }
-    return okStatus();
-}
-
 Status OfflineRender::selectOutput() {
     output_ = findNode(plan_, opt_.master);
     if (!output_ || !output_->master)
         return Error("track.strip_type", "mix output must be a master", "/master",
                      "choose a master id from track.list");
-    SUPPLE_TRY(launchesPlayable());
     const auto track = opt_.freezeTrack ? opt_.freezeTrack : opt_.track;
     bool chain = true;  // its own latency counts: the tap follows its chain
     if (track) {
@@ -764,12 +744,18 @@ void OfflineRender::render(detail::Workers& workers) {
         n = loop_.until(song, n);
         if (next != switches.end())
             n = static_cast<std::uint32_t>(std::min<std::int64_t>(n, next->at - pos));
+        // Asked for now, it is there when it is played; what is not, is waited for.
+        (void)detail::streamsReady(plan_, song, n, NodeClass::All, looped);
         failed_ = !(workers.helpers() ? processBlockOn(workers, plan_, song, n, looped)
                                       : processBlock(plan_, song, n, true, looped));
         // A failed plug-in's output went silent (ADR-0013).
         if (failed_ || std::any_of(watched_.begin(), watched_.end(),
                                    [](const Watched& w) { return w.lost(); }))
             break;
+        if (const DiskStream* unread = failedStream(plan_)) {
+            sourceError_ = unread->failure();
+            break;
+        }
         if (opt_.songClock)
             appendSongClock(*opt_.songClock, plan_, pos, song, opt_.blockClockOnly ? 1 : n);
         capture(pos, n);
@@ -801,6 +787,7 @@ Status OfflineRender::outcome(const std::vector<std::string>& log) {
     // Cancelled between blocks, or stopped while a bridged call waited: the
     // job's outcome, whatever the abandoned bridges' instances say.
     if (cancelled_ || watch_->abandoned() || RenderWatch::requested(opt_)) return renderCancelled();
+    if (sourceError_) return *sourceError_;
     // Failed starting, processing or stopping: the render's audio is not
     // what the session plays.
     if (!lost.empty()) {

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <utility>
 
@@ -47,18 +48,14 @@ TrackLaunch::Followed followedBy(const ClipPlayer& player) {
 
 // --- Launching ---
 
+// For all the clips of a launch together. Longer than a disk takes to answer: one
+// that takes longer holds the launch up.
+constexpr std::chrono::milliseconds kEntryWait{250};
+
 std::optional<Error> LaunchControl::refused(const Plan& plan, const LaunchRequest& r) const {
     // The scene (r.scene) is not read: launchRefusals() answers a
     // scene from its clips' refusals, asked without it.
     const bool clip = r.action == LaunchLogEntry::Action::Clip;
-    const auto& prepared = plan.preparedSources;
-    if (clip && prepared &&
-        std::find(prepared->clipsSkipped.begin(), prepared->clipsSkipped.end(), r.clip) !=
-            prepared->clipsSkipped.end())
-        return Error("launch.memory",
-                     r.clip.str() + "'s audio did not fit the prepared-audio budget", "",
-                     "use shorter audio or fewer distinct files in clips, or remove some "
-                     "arrangement audio");
     const Node* n = findNode(plan, r.track);
     if (!n || n->players.empty())
         return Error("launch.clip", r.track.str() + " has no clips to play", "",
@@ -86,6 +83,19 @@ Result<LaunchPlaced> LaunchControl::queue(std::span<const LaunchRequest> request
                      "start the engine with a project first");
     for (const LaunchRequest& r : requests)
         if (auto refusal = refused(*plan, r)) return std::move(*refusal);
+    // A clip's start is kept in memory; right after the edit that brought it, it
+    // may still be on its way.
+    if (!into) {
+        const auto until = std::chrono::steady_clock::now() + kEntryWait;
+        for (const LaunchRequest& r : requests)
+            if (r.action == LaunchLogEntry::Action::Clip) {
+                const Node& node = *findNode(*plan, r.track);
+                const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    until - std::chrono::steady_clock::now());
+                awaitEntry(*plan, node, playerOf(node, r.clip),
+                           std::max(left, std::chrono::milliseconds{0}));
+            }
+    }
 
     // Prefer the frame worked out when this relocation began. If a later
     // relocation superseded it, there is no deadline to charge as missed.
@@ -852,12 +862,6 @@ std::optional<ClipFollowed> LaunchControl::followed(model::Id track, model::Id c
     if (k < 0) return std::nullopt;
     const ClipPlayer& pl = n->players[static_cast<std::size_t>(k)];
     return ClipFollowed{followedBy(pl), pl.followBudget};
-}
-
-std::vector<model::Id> LaunchControl::clipsSkipped() const {
-    const Plan* plan = playback_.plan();
-    if (!plan || !plan->preparedSources) return {};
-    return plan->preparedSources->clipsSkipped;
 }
 
 }  // namespace supple::engine::detail

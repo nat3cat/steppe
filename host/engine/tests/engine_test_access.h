@@ -276,6 +276,10 @@ struct EngineTestAccess {
     static bool rendererWaitsForRoom(const Engine& e) {
         return e.impl_->shared_.rendered.rendererWakeAt_.load() != INT64_MAX;
     }
+    // The renderer waits for the disk.
+    static bool rendererWaitsForDisk(const Engine& e) {
+        return e.impl_->shared_.rendered.rendererDiskHeld_.load();
+    }
     static std::size_t pooledRings(const Engine& e) { return e.impl_->control_.ringPool_.size(); }
     static std::uint64_t callbackGeneration(const Engine& e) {
         return e.impl_->shared_.handoff.callbackGen_.load();
