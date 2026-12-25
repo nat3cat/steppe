@@ -224,3 +224,45 @@ TEST_CASE("what a rack's cable does to a plug-in is nobody's edit") {
     CHECK(rig.app->head().version == version);
     rig.app->stopEngine();
 }
+
+TEST_CASE("an edit made in the editor of a rack's plug-in is heard at any block size") {
+    // The rack runs its modules 32 frames at a time: the fixture begins its gesture in one of these
+    // runs, ends it in the next and says nothing in the others.
+    for (const std::uint32_t block : {32u, 128u, 1024u}) {
+        CAPTURE(block);
+        AppRig rig;
+        DummyBackend backend{DummyBackend::Options{.mode = DummyBackend::Mode::Manual}};
+        rig.run("rack.add");
+        rig.run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.edge"})");
+        setEdgeMode(*rig.app, kFx, kPolls);
+        REQUIRE(rig.app->startEngine(backend, {.sampleRate = 48000, .blockSize = block},
+                                     {.anticipative = false, .workers = 0}));
+        const auto turn = [&] {
+            for (int i = 0; i < 4; ++i) {
+                backend.run(1);
+                rig.app->tick();
+            }
+        };
+        turn();
+        host::Instance* instance = rig.app->instanceOf(kFx);
+        REQUIRE(instance);
+        const auto version = rig.app->head().version;
+        REQUIRE(instance->openEditor(kParent, 1));
+        // The gesture's start, two values and its end, once each and where they were.
+        backend.run((64 + block - 1) / block);
+        std::vector<std::uint32_t> times;
+        for (const auto& output : rig.app->engine()->takePluginOutputs().events)
+            times.push_back(output.event.time);
+        CHECK(times == (block == 32 ? std::vector<std::uint32_t>{0, 0, 0, 0}
+                                    : std::vector<std::uint32_t>{0, 0, 32, 32}));
+        backend.run(2);
+        CHECK(rig.app->engine()->takePluginOutputs().events.empty());
+        instance->closeEditor();
+        REQUIRE(instance->openEditor(kParent, 1));
+        turn();
+        CHECK(level(*rig.app) == 10);
+        CHECK(rig.app->head().version == version + 1);
+        instance->closeEditor();
+        rig.app->stopEngine();
+    }
+}

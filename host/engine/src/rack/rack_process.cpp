@@ -317,6 +317,8 @@ void sendOut(const Plan& p, const Node& n, Edge& e, std::int64_t pos,
 bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
                  const host::Transport& transport, const void* self) SUPPLE_RT {
     RackNode& r = *n.rack;
+    // Read once the block is over: also of a plug-in that does not run in this one.
+    for (Stage& stage : n.rackStages) stage.outEvents.clear();
     r.modStale = self && std::any_of(r.instances.begin(), r.instances.end(),
                                      [&](const auto* in) { return in->owner() != self; });
     if (r.modStale) {

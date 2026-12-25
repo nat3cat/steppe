@@ -14,9 +14,9 @@
 namespace supple::engine::detail {
 
 // A plugin module's stage (plugin_module.cpp): its automation for `n` frames
-// at `pos`, then the plug-in in place on `io`.
-bool runModuleStage(Plan& p, Stage& st, Stereo& io, std::uint32_t n,
-                    const host::Transport& transport, std::int64_t pos, const void* self,
+// from `offset` in the block at `block`, then the plug-in in place on `io`.
+bool runModuleStage(Plan& p, Stage& st, Stereo& io, std::uint32_t offset, std::uint32_t n,
+                    const host::Transport& transport, std::int64_t block, const void* self,
                     std::vector<host::Event>* sortScratch = nullptr) SUPPLE_RT;
 // An edge's signal summed into `into` through its compensation delay.
 void addEdge(Plan& p, Edge& e, Stereo& into, std::int64_t pos, std::uint32_t n) SUPPLE_RT;

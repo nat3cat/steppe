@@ -737,9 +737,10 @@ bool runPinned(Plan& p, Node& node, Stage& st, std::uint32_t n, const host::Tran
     return true;
 }
 
-bool runModuleStage(Plan& p, Stage& st, Stereo& io, std::uint32_t n,
-                    const host::Transport& transport, std::int64_t pos, const void* self,
+bool runModuleStage(Plan& p, Stage& st, Stereo& io, std::uint32_t offset, std::uint32_t n,
+                    const host::Transport& transport, std::int64_t block, const void* self,
                     std::vector<host::Event>* sortScratch) SUPPLE_RT {
+    const std::int64_t pos = block + offset;
     // A compensated bypass delivers no events. Keep automation unsent, like
     // PluginModule's gate/modulation history, until the plug-in is available.
     if (!stageUnavailable(st, self)) {
@@ -748,11 +749,27 @@ bool runModuleStage(Plan& p, Stage& st, Stereo& io, std::uint32_t n,
         // Notes from the patch, then automation at each frame.
         sortEventsByTime(st.blockEvents, sortScratch);
     }
-    st.outEvents.clear();
     st.sourceIds.clear();
     st.releases = 0;
     st.processed = false;
-    return runStage(p, st, io, n, transport, pos, self) != StageRun::Failed;
+    // What the main thread takes of its reports is read once the block is over, so this part's go
+    // behind those of the parts before it. The run sees its own alone.
+    const host::OutputEvents before = st.outEvents;
+    st.outEvents.storage = before.storage.subspan(before.count);
+    const bool ran = runStage(p, st, io, n, transport, pos, self) != StageRun::Failed;
+    host::OutputEvents& out = st.outEvents;
+    std::size_t kept = before.count;
+    for (host::OutputEvent e : out.storage.first(out.count)) {
+        if (e.kind == host::OutputEvent::Kind::NoteEnd || e.midiOutput()) continue;
+        e.time += offset;
+        before.storage[kept++] = e;
+    }
+    out.storage = before.storage;
+    out.count = kept;
+    out.dropped += before.dropped;
+    out.unsupported += before.unsupported;
+    out.lost = out.lost || before.lost;
+    return ran;
 }
 
 }  // namespace supple::engine::detail

@@ -301,8 +301,9 @@ void PluginModule::moveLanes(const Block& b) SUPPLE_RT {
 }
 
 bool PluginModule::run(const Block& b) SUPPLE_RT {
-    return runModuleStage(*plan, b.stage, binding->io, static_cast<std::uint32_t>(b.ctx.frames),
-                          *transport, pos + b.ctx.offset, self, &node->midiSortScratch);
+    return runModuleStage(*plan, b.stage, binding->io, static_cast<std::uint32_t>(b.ctx.offset),
+                          static_cast<std::uint32_t>(b.ctx.frames), *transport, pos, self,
+                          &node->midiSortScratch);
 }
 
 // What came of the block's events. A late block's reach the plug-in with its
