@@ -42,7 +42,8 @@ can't look, so a watching thread kills the render's own bridges, and the wait en
 that, the answer is `job.cancelled`. A bridged plug-in gets 60 s for a block here instead of the short limit
 it has while playing.
 
-A job that ends early keeps the files it finished and lists them.
+A job that ends early keeps the files it finished and lists them. One that ends on another branch than it began on
+does too, but fails with `render.stale_target`: nobody should take its file for what is open now.
 
 **A render has no length of its own.** The pass hands its sound over a run of frames at a time, so what a file takes in
 memory doesn't grow with it. Only what a file can hold ends it: 2^34 frames (99 hours at 48 kHz, `render.budget`), and

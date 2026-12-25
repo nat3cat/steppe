@@ -146,7 +146,7 @@ Result<Res> analyzed(Context& ctx, const schema::Schema<Res>& shape, const model
 }  // namespace
 
 Result<std::unique_ptr<FrameSource>> openSound(const fs::path& path, const JobRun& job) {
-    auto file = audio::openAudio(path, MediaCache::scratch());
+    auto file = audio::openAudio(path, MediaCache::scratch(), [&job] { return job.cancelled(); });
     if (!file) return file;
     return Sound(std::make_unique<Heard>(std::move(*file), job));
 }

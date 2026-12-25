@@ -253,6 +253,11 @@ TEST_CASE_FIXTURE(AppRig, "project replacement joins jobs and drops stale render
     d.flushJobEvents();
     CHECK_FALSE(published);
     auto status = requireValue(d.jobs().status(branchJob));
+    // Failed, for whoever waits for it, with the file it wrote.
+    CHECK(*status.find("status") == "failed");
+    const auto* error = status.find("error");
+    CHECK((error && *error->find("code") == "render.stale_target"));
+    CHECK((error && error->find("message")->asString().ends_with("retained.wav")));
     CHECK(*status.find("result")->find("status") == "render.stale_target");
     CHECK(*status.find("result")->find("path") == "retained.wav");
     app->stopEngine();

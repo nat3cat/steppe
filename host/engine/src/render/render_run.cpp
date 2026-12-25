@@ -368,16 +368,19 @@ void completeRenderJob(EngineApp& app, cmd::Dispatcher& dispatcher, cmd::JobMana
                     [&app, &jobs, id = std::move(id), target = std::move(target),
                      result = std::move(result), publish = std::move(publish)]() mutable -> Status {
                         if (auto valid = checkRenderTarget(app, target); !valid) {
-                            result["status"] = valid.error().code;
-                            result["error"] =
-                                json::Value::object({{"code", valid.error().code},
-                                                     {"message", valid.error().message},
-                                                     {"path", valid.error().path},
-                                                     {"hint", valid.error().hint}});
+                            Error stale = std::move(valid).error();
+                            // For a caller who has the error and not the job.
+                            if (const auto* file = result.find("path"); file && file->isString())
+                                stale.message += "; the render is " + file->asString();
+                            result["status"] = stale.code;
+                            result["error"] = json::Value::object({{"code", stale.code},
+                                                                   {"message", stale.message},
+                                                                   {"path", stale.path},
+                                                                   {"hint", stale.hint}});
                             app.emit("render.stale_target", result);
                             // Project replacement may already have cancelled the job.
                             if (jobs.cancelled(id)) return jobs.cancel(id, std::move(result));
-                            return jobs.complete(id, std::move(result));
+                            return jobs.fail(id, std::move(stale), std::move(result));
                         }
                         if (jobs.cancelled(id)) return {};
                         return jobs.completeWith(id, std::move(result), publish);

@@ -68,8 +68,8 @@ struct RenderJob {
 };
 Result<std::string> startRenderJob(cmd::Context& ctx, RenderJob job);
 
-// Final publication, on the model thread. A stale job keeps its files in the
-// result, with status and error render.stale_target, and publishes nothing.
+// Final publication, on the model thread. A stale job fails with
+// render.stale_target, keeps its files in the result and publishes nothing.
 void completeRenderJob(EngineApp& app, cmd::Dispatcher& dispatcher, cmd::JobManager& jobs,
                        std::string id, RenderTarget target, json::Value result,
                        std::function<void()> publish);

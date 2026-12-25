@@ -13,6 +13,7 @@
 #include <optional>
 
 #include "app_rig.h"
+#include "render/analysis_commands.h"
 #include "render/render_chain.h"
 #include "render/render_names.h"
 #include "render/render_run.h"
@@ -134,6 +135,19 @@ TEST_CASE("render job cancellation is observable before worker renders") {
     CHECK(d.jobs().status(id)->find("status")->asString() == "cancelled");
 }
 
+TEST_CASE("a cancelled job stops while it decodes a file to analyse") {
+    Root root;
+    const fs::path file = root.path / "long.flac";
+    REQUIRE(audio::writeFlac(
+        file, {.sampleRate = 48000, .channels = {std::vector<float>(100'000, 0.25f)}}));
+    cmd::JobManager jobs;
+    const auto id = jobs.create();
+    const JobRun run(jobs, id, {});
+    CHECK(requireValue(openSound(file, run))->frames() == 100'000);
+    REQUIRE(jobs.cancel(id));
+    CHECK(requireError(openSound(file, run)).code == "audio.cancelled");
+}
+
 TEST_CASE("the project stays in use while a caller waits for a render or an analysis") {
     Root root;
     std::atomic<bool> go{false};
@@ -182,6 +196,40 @@ TEST_CASE("the project stays in use while a caller waits for a render or an anal
         CHECK(alike(later, requireValue(d.execute(work[i]))));
         if (work[i].command.starts_with("render.")) CHECK(later.find("inline_audio")->size() == 1);
     }
+}
+
+TEST_CASE("a caller who waits for a render hears when it is of a branch that was left") {
+    Root root;
+    std::atomic<bool> go{false};
+    AppOptions options;
+    options.workdir = root.path;
+    options.pluginPath = {kFixture};
+    options.jobStartedHook = [&] { go.wait(false); };
+    auto app = createApp(std::move(options));
+    EngineRegistry registry;
+    cmd::Dispatcher d(registry, *app);
+    setupFixture(*app, d, "song_with_item");
+    REQUIRE(d.execute({"branch.create", j(R"({"name":"other","switch":false})"), kTest}));
+    std::optional<Result<json::Value>> answer;
+    d.execute({"render.mix", j(R"({"end_beat":2,"name":"mix","add_to_project":true})"), kTest},
+              [&](Result<json::Value> r) { answer = std::move(r); });
+    REQUIRE(d.execute({"branch.switch", j(R"({"name":"other"})"), kTest}));
+    const auto tracks = app->head().tracks.size();
+    go.store(true);
+    go.notify_all();
+    while (d.nextAnswerDue()) {
+        d.jobs().waitForChange(0.01);
+        d.flushJobEvents();
+    }
+    REQUIRE(answer);
+    const Error error = requireError(*answer);
+    CHECK(error.code == "render.stale_target");
+    // It is kept, and the error says where.
+    const std::string before = "; the render is ";
+    const auto at = error.message.find(before);
+    REQUIRE(at != std::string::npos);
+    CHECK(fs::exists(root.path / error.message.substr(at + before.size())));
+    CHECK(app->head().tracks.size() == tracks);
 }
 
 TEST_CASE_FIXTURE(AppRig,
