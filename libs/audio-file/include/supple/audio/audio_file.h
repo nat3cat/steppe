@@ -79,6 +79,8 @@ struct FileInfo {
 Result<FileInfo> inspect(const std::filesystem::path& path);
 
 Result<AudioData> resample(const AudioData& data, double targetRate);
+// The same, a run at a time, for a sound of any length.
+Status resample(FrameSource& source, double targetRate, FrameSink& to);
 
 Result<AudioData> readAudio(const std::filesystem::path& path);
 Result<AudioData> readAudio(std::span<const std::uint8_t> bytes);
@@ -199,6 +201,7 @@ struct FileMetadata {
 };
 
 enum class SampleFormat { Pcm16, Pcm24, Float32 };
+inline constexpr std::uint32_t kMaxWavChannels = 128;  // that are written
 struct WavOptions {
     SampleFormat format = SampleFormat::Float32;
     bool dither = true;            // TPDF dither for PCM formats

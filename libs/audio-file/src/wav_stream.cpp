@@ -9,6 +9,7 @@
 #include <limits>
 
 #include "bytes.h"
+#include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
 
 namespace supple::audio {
@@ -60,8 +61,8 @@ WavStreamWriter::~WavStreamWriter() { (void)close(); }
 Status WavStreamWriter::open(const std::filesystem::path& path, double sampleRate,
                              std::uint32_t channels) {
     if (file_) return Error("audio.stream", "the writer is already open");
-    if (channels == 0 || channels > 64 || !std::isfinite(sampleRate) || sampleRate < 1 ||
-        sampleRate > 768000)
+    if (channels == 0 || channels > kMaxWavChannels || !std::isfinite(sampleRate) ||
+        sampleRate < 1 || sampleRate > 768000)
         return Error("audio.stream", "bad channel count or rate");
     std::error_code why;
     file_ = openRegular(path, FileOpen::Create, why);
@@ -215,7 +216,7 @@ Result<StreamHeader> inspectStream(const std::filesystem::path& path) {
     auto& info = out.info;
     info.channels = get16(f + 10);
     info.sampleRate = get32(f + 12);
-    if (info.channels == 0 || info.channels > 64 || info.sampleRate < 1 ||
+    if (info.channels == 0 || info.channels > kMaxWavChannels || info.sampleRate < 1 ||
         info.sampleRate > 768000 || get16(f + 20) != info.channels * 4 ||
         get32(f + 16) != static_cast<std::uint32_t>(info.sampleRate) * info.channels * 4)
         return invalid();

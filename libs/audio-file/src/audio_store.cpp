@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <optional>
+#include <span>
 #include <system_error>
 #include <utility>
 
@@ -143,6 +145,58 @@ Status AudioStore::read(std::int64_t first, std::size_t count, float* const* out
 
 Status AudioStore::append(FrameSource& more) {
     return forEachRun(more, [&](float* const* in, std::size_t count) { return write(in, count); });
+}
+
+Result<DecodedAudio> decodeTo(FrameSink& to, const std::filesystem::path& path,
+                              std::function<bool()> stop) {
+    std::optional<FrameBlock> run;
+    return decodeAudio(path,
+                       {.begin = [&](double rate, int channels, std::int64_t frames) -> Status {
+                            run.emplace(static_cast<std::size_t>(channels));
+                            return to.begin(rate, run->channels(), frames);
+                        },
+                        .frames = [&](std::span<const float> interleaved) -> Status {
+                            const std::size_t channels = run->channels();
+                            while (!interleaved.empty()) {
+                                const std::size_t count =
+                                    std::min(FrameBlock::kRun, interleaved.size() / channels);
+                                for (std::size_t c = 0; c < channels; ++c)
+                                    for (std::size_t i = 0; i < count; ++i)
+                                        run->channel(c)[i] = interleaved[i * channels + c];
+                                if (auto put = to.write(run->data(), count); !put) return put;
+                                interleaved = interleaved.subspan(count * channels);
+                            }
+                            return {};
+                        },
+                        .stop = std::move(stop)});
+}
+
+namespace {
+class FileSource final : public FrameSource {
+  public:
+    explicit FileSource(FrameReader file) : file_(std::move(file)) {}
+    double sampleRate() const override { return file_.sampleRate(); }
+    std::size_t channels() const override { return static_cast<std::size_t>(file_.channels()); }
+    std::int64_t frames() const override { return file_.frames(); }
+    Status read(std::int64_t first, std::size_t count, float* const* out) override {
+        return file_.read(first, count, out);
+    }
+
+  private:
+    FrameReader file_;
+};
+}  // namespace
+
+Result<std::unique_ptr<FrameSource>> openAudio(const std::filesystem::path& path, AudioStore room,
+                                               std::function<bool()> stop) {
+    if (auto file = FrameReader::open(path))
+        return std::unique_ptr<FrameSource>(std::make_unique<FileSource>(std::move(*file)));
+    else if (file.error().code != "audio.sequential")
+        return std::move(file).error();
+    auto held = std::make_unique<AudioStore>(std::move(room));
+    if (auto decoded = decodeTo(*held, path, std::move(stop)); !decoded)
+        return std::move(decoded).error();
+    return std::unique_ptr<FrameSource>(std::move(held));
 }
 
 Result<AudioData> readAll(FrameSource& source) {

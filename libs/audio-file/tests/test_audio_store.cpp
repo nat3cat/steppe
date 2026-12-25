@@ -91,3 +91,77 @@ TEST_CASE("a store that cannot reach its folder says so") {
     CHECK_FALSE(error.hint.empty());
     fs::remove_all(dir);
 }
+
+TEST_CASE("sound that is read is resampled as the same sound held") {
+    const auto dir = supple::test::uniqueTempDir("supple-store-");
+    for (const std::size_t frames : {1u, 40u, 16384u, 16385u, 60000u}) {
+        AudioData audio;
+        audio.sampleRate = 44100;
+        audio.channels.assign(3, std::vector<float>(frames));
+        for (std::size_t c = 0; c < 3; ++c)
+            for (std::size_t i = 0; i < frames; ++i)
+                audio.channels[c][i] =
+                    static_cast<float>((i * i * 31 + c * 7) % 1000) / 1000 - 0.5f;
+        for (const double rate : {48000.0, 44100.0, 8000.0, 192000.0, 44101.5}) {
+            CAPTURE(frames);
+            CAPTURE(rate);
+            const auto whole = requireValue(resample(audio, rate));
+            HeldAudio held(audio);
+            AudioStore store(dir, 1000);
+            REQUIRE(resample(held, rate, store));
+            CHECK(store.sampleRate() == rate);
+            CHECK(bool(requireValue(readAll(store)).channels == whole.channels));
+        }
+    }
+    AudioStore store(dir);
+    CHECK_FALSE(resample(store, 44100, store));  // it has no channels
+    fs::remove_all(dir);
+}
+
+TEST_CASE("a file is a source, read where it is or decoded into a store") {
+    const auto dir = supple::test::uniqueTempDir("supple-store-");
+    fs::create_directories(dir);
+    AudioData audio;
+    audio.sampleRate = 48000;
+    audio.channels.assign(2, std::vector<float>(50000));
+    for (std::size_t i = 0; i < 50000; ++i) {
+        audio.channels[0][i] = static_cast<float>(i % 512) / 512;
+        audio.channels[1][i] = -audio.channels[0][i];
+    }
+    HeldAudio held(audio);
+    REQUIRE(writeWav(dir / "a.wav", held));
+    REQUIRE(writeFlac(dir / "a.flac", audio));
+    for (const char* name : {"a.wav", "a.flac"}) {
+        CAPTURE(name);
+        const auto whole = requireValue(readAudio(dir / name));
+        auto file = requireValue(openAudio(dir / name, AudioStore(dir / "scratch", 1000)));
+        CHECK(file->sampleRate() == 48000);
+        CHECK(bool(requireValue(readAll(*file)).channels == whole.channels));
+        AudioData sunk;
+        AudioDataSink sink(sunk);
+        CHECK(requireValue(decodeTo(sink, dir / name)).frames == 50000);
+        CHECK(bool(sunk.channels == whole.channels));
+        CHECK(requireError(decodeTo(sink, dir / name, [] { return true; })).code ==
+              "audio.cancelled");
+    }
+    CHECK(requireError(openAudio(dir / "none.wav", AudioStore(dir))).code == "audio.open");
+    fs::remove_all(dir);
+}
+
+TEST_CASE("a WAV holds as many channels as a track has") {
+    const auto dir = supple::test::uniqueTempDir("supple-store-");
+    fs::create_directories(dir);
+    const auto audio = ramp(300, 128);
+    REQUIRE(writeWav(dir / "wide.wav", audio, {.dither = false}));
+    CHECK(requireValue(inspect(dir / "wide.wav")).channels == 128);
+    auto file = requireValue(FrameReader::open(dir / "wide.wav"));
+    REQUIRE(file.channels() == 128);
+    AudioData read;
+    read.channels.assign(128, std::vector<float>(300));
+    std::vector<float*> out;
+    for (auto& channel : read.channels) out.push_back(channel.data());
+    REQUIRE(file.read(0, 300, out.data()));
+    CHECK(bool(read.channels == audio.channels));
+    CHECK_FALSE(writeWav(dir / "wider.wav", ramp(3, 129)));
+    fs::remove_all(dir);
+}

@@ -75,4 +75,12 @@ Status forEachRun(FrameSource& source, Use use, std::size_t run = FrameBlock::kR
     return {};
 }
 
+// All of a source into a sink.
+inline Status copyFrames(FrameSource& from, FrameSink& to) {
+    if (auto begun = to.begin(from.sampleRate(), from.channels(), from.frames()); !begun)
+        return begun;
+    return forEachRun(from,
+                      [&](float* const* in, std::size_t count) { return to.write(in, count); });
+}
+
 }  // namespace supple

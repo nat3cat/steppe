@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <system_error>
 #include <vector>
@@ -80,6 +81,15 @@ class AudioStore final : public FrameSource, public FrameSink {
     std::int64_t at_ = -1;  // the frame the stream stands before; -1: unknown
     std::vector<float> run_;
 };
+
+// A whole file into a sink, as readAudio decodes it.
+Result<DecodedAudio> decodeTo(FrameSink& to, const std::filesystem::path& path,
+                              std::function<bool()> stop = {});
+
+// A file as a source, as readAudio decodes it: read where it is, or, where the
+// format has to be decoded from its start, decoded into `room` first.
+Result<std::unique_ptr<FrameSource>> openAudio(const std::filesystem::path& path, AudioStore room,
+                                               std::function<bool()> stop = {});
 
 // All of a source, held.
 Result<AudioData> readAll(FrameSource& source);

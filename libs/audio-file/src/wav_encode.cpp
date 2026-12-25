@@ -75,8 +75,9 @@ Bytes header(std::uint64_t frames, std::uint32_t channels, std::uint32_t rate, S
 }
 
 Status checkEncodable(double sampleRate, std::size_t channels) {
-    if (channels == 0 || channels > 64)
-        return Error("audio.encode", "WAV needs 1..64 channels", {},
+    if (channels == 0 || channels > kMaxWavChannels)
+        return Error("audio.encode",
+                     "WAV needs 1.." + std::to_string(kMaxWavChannels) + " channels", {},
                      "got " + std::to_string(channels));
     if (!std::isfinite(sampleRate) || sampleRate < 1 || sampleRate > 768000)
         return Error("audio.encode", "invalid sample rate", {}, "use 1 .. 768000 Hz");
@@ -95,7 +96,7 @@ Status asWritten(Status status) {
 
 Result<Bytes> wavHeader(std::uint64_t frames, std::uint32_t channels, std::uint32_t sampleRate,
                         SampleFormat format) {
-    if (channels == 0 || channels > 64 || sampleRate == 0 || sampleRate > 768000)
+    if (channels == 0 || channels > kMaxWavChannels || sampleRate == 0 || sampleRate > 768000)
         return Error("audio.encode", "invalid WAV channel count or sample rate");
     const std::uint64_t frameBytes = std::uint64_t{channels} * bytesPerSample(format);
     if (frames > (UINT64_MAX - 80) / frameBytes)
@@ -158,9 +159,7 @@ Status WavEncoder::finish() {
 Status encodeWav(FrameSource& source, ByteSink& to, const WavOptions& options,
                  const EncodeExtras& extras) {
     WavEncoder encoder(to, options, extras);
-    SUPPLE_TRY(encoder.begin(source.sampleRate(), source.channels(), source.frames()));
-    SUPPLE_TRY(forEachRun(
-        source, [&](float* const* in, std::size_t count) { return encoder.write(in, count); }));
+    SUPPLE_TRY(copyFrames(source, encoder));
     return encoder.finish();
 }
 
