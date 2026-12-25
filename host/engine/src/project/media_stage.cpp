@@ -3,11 +3,8 @@
 #include "project/media_stage.h"
 
 #include <algorithm>
-#include <cerrno>
 #include <cstdio>
-#include <memory>
 #include <set>
-#include <span>
 #include <utility>
 
 #include "project/media_files.h"
@@ -17,16 +14,6 @@
 namespace supple::engine {
 namespace fs = std::filesystem;
 namespace {
-constexpr std::size_t kChunkBytes = std::size_t(1) << 20;
-// Copied bytes go to the disk in steps of this size. Without that a slow disk would have most of
-// them to write at the end, when the progress says that all is done and nothing stops it.
-constexpr std::size_t kSyncBytes = 64 * kChunkBytes;
-
-struct Close {
-    void operator()(std::FILE* file) const { std::fclose(file); }
-};
-using Stream = std::unique_ptr<std::FILE, Close>;
-
 Error stopped() { return {"save.stopped", "the save was stopped before the project was written"}; }
 
 bool taken(const fs::path& path) {
@@ -185,36 +172,23 @@ Status MediaStage::makeOne(const fs::path& file, const Work& work) {
 
 Status MediaStage::copy(const fs::path& file, const fs::path& to, const Work& work) {
     std::error_code ec;
-    Stream out(openRegular(to, FileOpen::Create, ec));
+    std::FILE* const out = openRegular(to, FileOpen::Create, ec);
     if (!out) return failed(ec.message(), file);
-    out.reset();
+    std::fclose(out);
     if (cloneFile(from_ / file, to)) {
         const auto size = fs::file_size(to, ec);
         advance(ec ? 0 : size, file, work);
         return syncFile(to);
     }
-    const Stream in(openRegular(from_ / file, FileOpen::ReadLinked, ec));
-    if (in) out.reset(openRegular(to, FileOpen::Update, ec));
-    if (!in || !out) return failed(ec.message(), file);
-    std::vector<std::uint8_t> chunk(kChunkBytes);
     Sha256 read;
-    std::size_t unsynced = 0;
-    for (std::size_t n = 0; (n = std::fread(chunk.data(), 1, chunk.size(), in.get())) > 0;) {
-        if (work.stop && work.stop()) return stopped();
-        if (originals_ == Originals::Go) read.update(std::span(chunk).first(n));
-        if (std::fwrite(chunk.data(), 1, n, out.get()) != n)
-            return failed(std::generic_category().message(errno), file);
-        if (unsynced += n; unsynced >= kSyncBytes) {
-            if (!syncFileStream(out.get()))
-                return failed(std::generic_category().message(errno), file);
-            unsynced = 0;
-        }
-        advance(n, file, work);
-    }
-    if (std::ferror(in.get())) return failed("it could not be read to its end", file);
-    if (std::fclose(out.release()) != 0)
-        return failed(std::generic_category().message(errno), file);
-    SUPPLE_TRY(syncFile(to));
+    const auto copied = detail::copyBytes(
+        from_ / file, &to, originals_ == Originals::Go ? &read : nullptr, [&](std::uint64_t bytes) {
+            if (work.stop && work.stop()) return false;
+            advance(bytes, file, work);
+            return true;
+        });
+    if (work.stop && work.stop()) return stopped();
+    if (!copied) return failed(copied.error().message, file);
     if (originals_ == Originals::Stay) return okStatus();
     // Soon it is the only one: what the disk gives back must be what was read.
     const auto written = sha256File(to, work.stop);

@@ -409,36 +409,16 @@ Status ItemGestures::shapePoints(model::PointShape shape) {
     return setPoints(edits, "Envelope point shape");
 }
 
-const char* importArg(const std::filesystem::path& file) {
-    std::string ext = file.extension().string();
-    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return ext == ".mid" || ext == ".midi" ? "midi_file" : "audio_file";
-}
-
-Status ItemGestures::drop(const std::vector<std::filesystem::path>& files, ui::Point at) {
-    if (files.empty() || !run) return {};
+void ItemGestures::drop(const std::vector<std::filesystem::path>& files, ui::Point at,
+                        ImportEnded ended) {
+    if (files.empty() || !onImport) return;
     const double position =
         view_.lanesRect().contains(at) ? std::max(0.0, snap(beatAtX(at.x), false)) : 0.0;
-    const auto row = view_.rowAt(at.y);
-    std::vector<EditStep> steps;
-    for (std::size_t i = 0; i < files.size(); ++i) {
-        std::string track;
-        if (i == 0 && row &&
-            holdsItem(view_.session(), view_.trackLayout().rows()[*row], nullptr)) {
-            track = view_.trackLayout().rows()[*row].track.str();
-        } else {
-            auto add = json::Value::object({{"name", files[i].stem().string()}});
-            steps.push_back({"track.add", std::move(add)});
-            track =
-                "$step" + std::to_string(steps.size() - 1) + ".track";  // the runner substitutes it
-        }
-        auto item = json::Value::object({{"track", track}, {"position", position}});
-        item[importArg(files[i])] = files[i].string();
-        steps.push_back({"item.add", std::move(item)});
-    }
-    auto r = run(files.size() == 1 ? "Drop file" : "Drop files", steps);
-    if (!r) return std::move(r).error();
-    return {};
+    std::optional<model::Id> track;
+    if (const auto row = view_.rowAt(at.y);
+        row && holdsItem(view_.session(), view_.trackLayout().rows()[*row], nullptr))
+        track = view_.trackLayout().rows()[*row].track;
+    onImport(files, track, position, std::move(ended));
 }
 
 }  // namespace supple::views

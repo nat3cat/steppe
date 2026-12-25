@@ -40,10 +40,6 @@ struct EditStep {
     json::Value args;
 };
 
-// The item.add argument an imported or dropped file goes to: midi_file for a
-// .mid/.midi file (any case), else audio_file.
-const char* importArg(const std::filesystem::path& file);
-
 class ItemGestures {
   public:
     // Runs the steps as one transaction (one undo step) labelled `label`; the
@@ -121,9 +117,16 @@ class ItemGestures {
     };
     DragInfo dragInfo() const;
     void installOverlay(ui::Root& root);  // the ghost / selection layer
-    // Files dropped at a window point: one transaction (an item per file, on
-    // the channel under the point, further files on new tracks below).
-    Status drop(const std::vector<std::filesystem::path>& files, ui::Point at);
+    // Files dropped at a window point: an item per file, the first on the channel under
+    // the point, further files on new tracks below. `ended` as for onImport.
+    using ImportEnded = std::function<void(const Status&)>;
+    void drop(const std::vector<std::filesystem::path>& files, ui::Point at,
+              ImportEnded ended = {});
+    // Makes the items once the files are read, as one undo step; without a track the
+    // first file gets a new one too. `ended`, if any, hears how it went.
+    std::function<void(const std::vector<std::filesystem::path>& files,
+                       std::optional<model::Id> track, double beat, ImportEnded ended)>
+        onImport;
 
     // The snap grid at the current zoom, in beats (1/16 .. 32).
     double gridBeats() const;

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "app_rig.h"
+#include "arrange/audio_edit.h"
 #include "arrange/launch_capture.h"
 #include "shell/file_actions.h"
 #include "supple/audio/audio_file.h"
@@ -1005,12 +1006,21 @@ TEST_CASE(
             writeFileAtomic(a.dir / name, std::span<const std::uint8_t>(*audio::encodeWav(tone))));
     const std::string track = a.app->head().tracks.begin()[1].id.str();  // the channel Ctrl+T added
     a.selection.selectTracks(ids({track}));
-    REQUIRE(files.import({a.dir / "a.wav"}));
+    gui::AudioEdit edits(a.actions->commands());
+    files.startImport = [&](const auto& paths, auto onto, double beat, auto ended) {
+        edits.import(paths, onto, beat, std::move(ended));
+    };
+    const auto import = [&](const std::vector<std::filesystem::path>& paths) {
+        files.import(paths);
+        while (!edits.underway().empty()) a.dispatcher->flushJobEvents();
+        edits.poll();
+    };
+    import({a.dir / "a.wav"});
     std::size_t onTrack = 0;
     for (const auto& e : a.app->head().items) onTrack += e.value->track.str() == track;
     CHECK(onTrack == 1);
     const std::size_t tracks = a.tracks();
-    REQUIRE(files.import({a.dir / "b.wav", a.dir / "c.wav"}));
+    import({a.dir / "b.wav", a.dir / "c.wav"});
     CHECK(a.tracks() == tracks + 2);
     a.key("Ctrl+Z");
     CHECK(a.tracks() == tracks);  // both imports undone together

@@ -5,7 +5,7 @@
 // panel's content; Chains lists the saved FX chain presets; Files lists a
 // folder's audio and MIDI files; Media lists the audio the project already
 // holds. What is chosen goes on the selected tracks, or where it is dragged,
-// through commands that exist (`fx.add`, `fx.chain.load`, `item.add`). An audio
+// through commands that exist (`fx.add`, `fx.chain.load`, `item.import`). An audio
 // file of the last two is heard first with Play (`audition.play`).
 #pragma once
 
@@ -40,13 +40,15 @@ class SideBrowser {
                 FxWindow& fx, BrowserDrag& drag);
     // What the Files page does with a file; set before build(). The app
     // gives File > Import's own path and the arrange view's file drop.
+    // The file arrives once it is read; `ended` then hears so, or why it did not.
     struct FileHooks {
+        using Ended = std::function<void(const Status&)>;
         // Add: onto the selected track or a new one, at the playhead.
-        std::function<Status(const std::filesystem::path&)> add;
+        std::function<void(const std::filesystem::path&, Ended ended)> add;
         // A drag: where it may land (the part of the window to outline),
         // and the drop at the release point.
         BrowserDrag::Place where;
-        std::function<Status(const std::filesystem::path&, ui::Point)> drop;
+        std::function<void(const std::filesystem::path&, ui::Point, Ended ended)> drop;
         // The file system's roots, for a test. Unset: the drives on
         // Windows, and none elsewhere (one root, nothing to choose).
         std::function<std::vector<std::filesystem::path>()> roots;

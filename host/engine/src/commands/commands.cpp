@@ -59,6 +59,7 @@ void registerTempoCommands(cmd::Registry& registry);
 void registerTrackCommands(cmd::Registry& registry);
 void registerTrackSetCommand(cmd::Registry& registry);
 void registerItemCommands(cmd::Registry& registry);
+void registerItemImport(cmd::Registry& registry);
 void registerItemPaste(cmd::Registry& registry);
 void registerMidiTextCommands(cmd::Registry& registry);
 void registerFxCommands(cmd::Registry& registry);
@@ -108,7 +109,7 @@ void registerEngineGroups(cmd::Registry& registry) {
     registry.describeGroup("group", "Track groups: members, links and targets.");
     registry.describeGroup("history", "Undo, redo and the list of recent versions.");
     registry.describeGroup("item",
-                           "Items on tracks: add, set, move, split, paste, consolidate, export.");
+                           "Items on tracks: add, import, set, move, split, paste, export.");
     registry.describeGroup("key", "Key points of the song context: set or remove one at a beat.");
     registry.describeGroup("launch",
                            "Launcher playback: launch scenes and clips, stop, capture, commit.");
@@ -210,6 +211,7 @@ void registerEngineCommands(cmd::Registry& registry) {
     registerTrackCommands(registry);
     registerTrackSetCommand(registry);
     registerItemCommands(registry);
+    registerItemImport(registry);
     registerItemPaste(registry);
     registerMidiTextCommands(registry);
     registerFxCommands(registry);

@@ -11,7 +11,6 @@
 #include "supple/json/get.h"
 #include "supple/model/active_take.h"
 #include "supple/rpc/protocol.h"
-#include "supple/views/item_gestures.h"
 #include "supple/views/object_name.h"
 
 namespace supple::gui {
@@ -83,7 +82,7 @@ FileActions::FileActions(ui::Root& root, AppActions& actions, NativeDialogs& dia
     actions_.addUi("ui.file.import", "File: import…", [this] {
         ask({Request::Kind::OpenSeveral,
              {{"Audio and MIDI", "wav;flac;mp3;mid;midi"}, {"Audio", "wav;flac;mp3"}, kMidiFiles}},
-            [this](const auto& paths) { (void)import(paths); });
+            [this](const auto& paths) { import(paths); });
     });
 }
 
@@ -308,29 +307,10 @@ void FileActions::replaced(bool clean) {
     recovery.withdraw();
 }
 
-Status FileActions::import(const std::vector<std::filesystem::path>& files) {
-    // One file: onto the selected track (or a new one) at the playhead. Several:
-    // a new track each, all at the playhead — one undo step.
-    const actions::Context ctx = actions_.context();
-    const Status imported = commands_.tryTransact("Import", [&]() -> Status {
-        for (std::size_t i = 0; i < files.size(); ++i) {
-            std::string track;
-            if (files.size() == 1 && !selection_.tracks().empty()) {
-                track = selection_.tracks().front().str();
-            } else {
-                auto add = json::Value::object({{"name", files[i].stem().string()}});
-                auto t = commands_.tryRun("track.add", std::move(add));
-                if (!t) return std::move(t).error();
-                track = (*t)["track"].asString();
-            }
-            auto item = json::Value::object({{"track", track}, {"position", ctx.playheadBeats}});
-            item[views::importArg(files[i])] = files[i].string();
-            SUPPLE_TRY(commands_.tryRun("item.add", std::move(item)));
-        }
-        return {};
-    });
-    if (!imported) commands_.notices().error(imported.error(), "Import");
-    return imported;
+void FileActions::import(const std::vector<std::filesystem::path>& files, Ended ended) {
+    std::optional<model::Id> track;
+    if (files.size() == 1 && !selection_.tracks().empty()) track = selection_.tracks().front();
+    if (startImport) startImport(files, track, actions_.context().playheadBeats, std::move(ended));
 }
 
 // --- the questions before a project is replaced

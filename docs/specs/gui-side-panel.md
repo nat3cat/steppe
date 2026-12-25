@@ -73,7 +73,7 @@ window](gui-editors.md#fx-window) in another place.
   drag began on, also when the list changes under it. Folders are not dragged.
 - **Files** go in by the same way as a file dropped from outside the app. The list
   begins in the project's folder, or at home, and shows folders, then what can be
-  imported. Hidden files are left out.
+  imported. Hidden files are left out. The page says when a file is in, or why not.
 - **Media** is what the project holds. It is read again only when a source or the media
   folder changes, and whether a file is missing is looked up only then or when the page
   comes into view: never on each pass. Adding one makes no copy.

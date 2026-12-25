@@ -298,23 +298,28 @@ void SideBrowser::buildMedia(ui::Node& pane) {
                             .plays = true});
 }
 
-// What the Files and Media pages do with a row. `item.add` knows the bytes and
+// What the Files and Media pages do with a row. `item.import` knows the bytes and
 // uses the source the project has: for one of its own nothing is copied.
 void SideBrowser::addAudioFiles(BrowserPage& page, BrowserPage::Texts texts) {
-    auto place = [this, &page](const BrowserItem& file, const std::function<Status()>& add) {
+    auto place = [this, &page](const BrowserItem& file,
+                               const std::function<void(FileHooks::Ended)>& add) {
         stopPlay();  // it is added: no longer only heard
-        const Status added = add();
-        page.setStatus(added ? "Added " + file.name : refusal(added.error()));
+        page.setStatus("Adding " + file.name + "…");
+        add([this, &page, name = file.name](const Status& added) {
+            page.setStatus(added ? "Added " + name : refusal(added.error()));
+            root_.damageAll();
+        });
     };
     page.onAdd = [this, place](const BrowserItem& file) {
         if (file.folder)
             openFolder(file.path);
         else if (files.add)
-            place(file, [&] { return files.add(file.path); });
+            place(file, [&](auto ended) { files.add(file.path, std::move(ended)); });
     };
     page.onDrag = [this, place](const BrowserItem& file, ui::DragPhase phase, ui::Point at) {
         drag_.toPlace(file.name, phase, at, files.where, [&](ui::Point released) {
-            if (files.drop) place(file, [&] { return files.drop(file.path, released); });
+            if (files.drop)
+                place(file, [&](auto ended) { files.drop(file.path, released, std::move(ended)); });
         });
     };
     page.onPlay = [this, &page] { playing_ ? stopPlay() : play(page); };

@@ -55,16 +55,82 @@ std::optional<model::Id> unhashedSourceFor(const model::Session& s, const fs::pa
     return std::nullopt;
 }
 
+// Whether a file imported now is copied into the media folder.
+bool copiesImports(const EngineApp& app) {
+    return app.copyImportedMedia() && !app.projectDir().empty();
+}
+
 }  // namespace
+
+MediaImport::MediaImport(const EngineApp& app)
+    : session_(app.view()),
+      projectDir_(app.projectDir()),
+      mediaDir_(app.mediaDir()),
+      copying_(copiesImports(app)),
+      copies_(app) {}
+
+Status MediaImport::add(const fs::path& file, const std::function<bool(double)>& step) {
+    const auto before = FileStamp::of(file);
+    auto info = audio::inspect(file);
+    if (!info) return std::move(info).error();
+    const bool unhashed = unhashedSourceFor(session_, file, *info, projectDir_).has_value();
+    // One the project may have already is read first, and copied only if it is another.
+    const bool readFirst =
+        !copying_ || unhashed ||
+        std::any_of(session_.media.begin(), session_.media.end(), [&](const auto& entry) {
+            const model::MediaSource& md = *entry.value;
+            return md.sampleRate == info->sampleRate && md.channels == info->channels &&
+                   md.frames == info->frames;
+        });
+    const double bytes =
+        before ? static_cast<double>(before->size) * (copying_ && readFirst ? 2 : 1) : 0;
+    std::uint64_t done = 0;
+    const auto run = [&](std::uint64_t count) {
+        done += count;
+        return step(bytes > 0 ? std::min(1.0, static_cast<double>(done) / bytes) : 1.0);
+    };
+    std::string hash;
+    if (readFirst) {
+        Sha256 content;
+        SUPPLE_TRY(detail::copyBytes(file, nullptr, &content, run));
+        hash = "sha256:" + sha256Hex(content.finish());
+    }
+    const bool there =
+        readFirst && (unhashed || model::mediaSourceWithHash(session_, hash).has_value());
+    if (copying_ && !there) {
+        auto copied = copies_.addImport(file, std::move(hash), run);
+        if (!copied) return std::move(copied).error();
+        hash = std::move(*copied);
+    }
+    if (!before || FileStamp::of(file) != before)
+        return Error("media.changed", file.string() + " changed while it was read", {},
+                     "import it again when it is finished");
+    files_.push_back({file, *before, *info, std::move(hash)});
+    return {};
+}
+
+bool MediaImport::current(const EngineApp& app) const {
+    return copiesImports(app) == copying_ && app.mediaDir() == mediaDir_;
+}
+
+Status MediaImport::remember(EngineApp& app) const {
+    for (const File& file : files_) {
+        if (FileStamp::of(file.path) != file.stamp)
+            return Error("media.changed", file.path.string() + " changed while it was imported", {},
+                         "import it again when it is finished");
+        app.knownHashes().remember(file.path, file.stamp, file.hash, file.info);
+    }
+    return {};
+}
 
 Result<AudioImport> importAudioFile(EngineApp& app, model::EditTxn& t, const model::Session& s,
                                     const std::string& file) {
     const fs::path path = app.resolve(file);
     // The header is enough for the model, and adding one file to many items must
     // not decode it many times.
-    auto info = audio::inspect(path);
+    auto info = app.knownHashes().inspect(path);
     if (!info) return std::move(info).error();
-    auto hash = sha256File(path);
+    auto hash = app.knownHashes().of(path);
     if (!hash) return std::move(hash).error();
     AudioImport out;
     if (info->sampleRate > 0) out.seconds = static_cast<double>(info->frames) / info->sampleRate;
@@ -80,10 +146,10 @@ Result<AudioImport> importAudioFile(EngineApp& app, model::EditTxn& t, const mod
     }
     model::MediaSource md;
     md.path = fs::absolute(path).string();
-    if (app.copyImportedMedia() && !app.projectDir().empty()) {
+    if (copiesImports(app)) {
         // A replay finds the same bytes under the same name and reuses them.
         bool created = false;
-        auto name = detail::copyIntoFolder(path, app.mediaDir(), &created);
+        auto name = detail::copyIntoFolder(path, app.mediaDir(), &created, &app.knownHashes());
         if (!name) return std::move(name).error();
         if (created) app.history().noteCreated(app.mediaDir() / *name);
         md.path = *name;

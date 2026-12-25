@@ -3,10 +3,16 @@
 // Files a command brings into the project as sources (item.add, clip.add).
 #pragma once
 
+#include <filesystem>
+#include <functional>
 #include <string>
+#include <type_traits>
 #include <vector>
 
+#include "project/new_media.h"
+#include "supple/audio/audio_file.h"
 #include "supple/base/result.h"
+#include "supple/engine/known_hashes.h"
 #include "supple/model/session.h"
 
 namespace supple::engine {
@@ -22,6 +28,42 @@ struct AudioImport {
 };
 Result<AudioImport> importAudioFile(EngineApp& app, model::EditTxn& t, const model::Session& s,
                                     const std::string& path);
+
+// What importAudioFile() needs of long files, done before it by a worker: they
+// are read, and copied where the app copies imports. Commands that then name them
+// inside attach() neither read nor copy anything on the model thread.
+class MediaImport {
+  public:
+    explicit MediaImport(const EngineApp& app);
+    // Any thread. `step` hears how far this file is, 0 to 1, and stops it by
+    // returning false. "media.changed" for a file that is still written to.
+    Status add(const std::filesystem::path& file, const std::function<bool(double)>& step);
+
+    // Model thread. Whether imports still go where they did: a save may have moved
+    // the media folder, and then the files have to be added again.
+    bool current(const EngineApp& app) const;
+    // Runs `edit`. What it did not use, or all if it fails, leaves no file behind.
+    template <class Edit>
+    auto attach(EngineApp& app, Edit edit) -> std::invoke_result_t<Edit> {
+        SUPPLE_TRY(remember(app));
+        return copies_.attach(app, [&](const std::vector<model::MediaSource>&) { return edit(); });
+    }
+
+  private:
+    struct File {
+        std::filesystem::path path;
+        FileStamp stamp;
+        audio::FileInfo info;
+        std::string hash;
+    };
+    Status remember(EngineApp& app) const;
+
+    model::Session session_;
+    std::filesystem::path projectDir_, mediaDir_;
+    bool copying_;
+    std::vector<File> files_;
+    NewMedia copies_;
+};
 
 // A Standard MIDI File as a MIDI source, its notes in beats; `beats` is the
 // file's length (its own end, else its last event's). `atBeat` is where the

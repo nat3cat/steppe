@@ -79,6 +79,7 @@ supple_add_library(engine
     src/items/comp_run.cpp
     src/items/heal_commands.cpp
     src/items/item_commands.cpp
+    src/items/item_import_command.cpp
     src/items/item_paste.cpp
     src/items/take_bake_command.cpp
     src/items/take_commands.cpp
@@ -191,6 +192,7 @@ supple_add_library(engine
     src/plugins/plugin_inspect.cpp
     src/plugins/plugin_output_queue.cpp
     src/project/branch_commands.cpp
+    src/project/importable.cpp
     src/project/known_hashes.cpp
     src/project/media_cache.cpp
     src/project/media_collect_commands.cpp
@@ -451,6 +453,7 @@ set(_engine_test_sources
   tests/project/test_autosave_jobs.cpp
   tests/project/test_edit_history.cpp
   tests/project/test_first_save.cpp
+  tests/project/test_item_import.cpp
   tests/project/test_media_files.cpp
   tests/project/test_media_stage.cpp
   tests/project/test_new_media.cpp

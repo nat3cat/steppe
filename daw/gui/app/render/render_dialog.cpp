@@ -617,23 +617,16 @@ void RenderDialog::openResultMenu(std::size_t index, const ui::Rect& anchor) {
 }
 
 void RenderDialog::addResult(const json::Value& file) {
-    const std::string path = json::text(file, "path");
-    const Status added = commands_.tryTransact("Add render to project", [&]() -> Status {
-        auto track = commands_.tryRun(
-            "track.add",
-            json::Value::object({{"name", std::filesystem::path(path).stem().string()}}));
-        if (!track) return std::move(track).error();
-        SUPPLE_TRY(commands_.tryRun(
-            "item.add", json::Value::object({{"track", (*track)["track"]},
-                                             {"position", json::number(file, "start_beat")},
-                                             {"audio_file", path}})));
-        return {};
-    });
-    if (added)
-        actionDone("added to the project");
-    else
-        showRefusal(words(added.error(), "The render could not be added to the project.",
-                          RenderAction::AddToProject));
+    if (!onImport) return;
+    onImport(
+        {json::text(file, "path")}, {}, json::number(file, "start_beat"),
+        [this](const Status& added) {
+            if (added)
+                actionDone("added to the project");
+            else
+                showRefusal(words(added.error(), "The render could not be added to the project.",
+                                  RenderAction::AddToProject));
+        });
 }
 
 void RenderDialog::branchFrom(std::int64_t version) {

@@ -132,6 +132,11 @@ class RenderDialog {
     std::function<void()> onChooseFolder;
     // The Cover row's Choose…: the app picks an image and calls setCover.
     std::function<void()> onChooseCover;
+    // A result's Add to project: the file as an item on a new track (AudioEdit::import).
+    std::function<void(const std::vector<std::filesystem::path>& files,
+                       std::optional<model::Id> track, double beat,
+                       std::function<void(const Status&)> ended)>
+        onImport;
     void showFolder();  // the renders folder, as the dialog shows it
     const std::string& folderText() const { return folderText_; }
 

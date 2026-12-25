@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 
 #include "project/media_files.h"
 #include "project/pending_folder.h"
@@ -21,8 +22,9 @@ struct NewMedia::Files {
     struct File {
         fs::path pending;    // written, not yet in place; empty: it was there
         fs::path published;  // in place, and ours to remove
-        std::string name;    // without its extension, unless it is `fixed`
+        std::string name;    // one that is taken is numbered, unless it is `fixed`
         bool fixed = false;
+        bool import = false;  // only its bytes count: not needed where these are already
         FileStamp stamp;
         model::MediaSource source;
     };
@@ -31,6 +33,8 @@ struct NewMedia::Files {
     PendingFolder waiting;
     bool relative = false;  // the project is saved: sources are relative to its media folder
     std::vector<File> files;
+    // Files in the media folder that a worker read and did not use, with their hashes.
+    std::vector<std::tuple<fs::path, FileStamp, std::string>> seen;
     bool kept = false;
 
     void drop() {
@@ -55,6 +59,33 @@ struct NewMedia::Files {
                          "check the project's media folder");
         file.stamp = *stamp;
         return file;
+    }
+
+    // A copy of `from`, and the hash of what was copied.
+    Result<File> copy(const fs::path& from, std::string& hash,
+                      const std::function<bool(std::uint64_t)>& step) {
+        return write([&](const fs::path& to) -> Status {
+            std::error_code ec;
+            std::FILE* const empty = openRegular(to, FileOpen::Create, ec);
+            if (!empty)
+                return Error("media.copy", "cannot copy to " + to.string() + ": " + ec.message(),
+                             {}, "check that the project's media folder is writable");
+            std::fclose(empty);
+            const bool cloned = cloneFile(from, to);
+            Sha256 bytes;
+            // Of a clone only the hash is missing.
+            if (auto done = cloned ? detail::copyBytes(to, nullptr, &bytes, step)
+                                   : detail::copyBytes(from, &to, &bytes, step);
+                !done)
+                return done.error().code == "file.cancelled"
+                           ? done.error()
+                           : Error("media.copy",
+                                   "cannot copy " + from.string() + ": " + done.error().message, {},
+                                   "check that the file is readable and the project's folder "
+                                   "writable with free space");
+            hash = "sha256:" + sha256Hex(bytes.finish());
+            return cloned ? syncFile(to) : okStatus();
+        });
     }
 
     // The file that is there already under source.path with source.hash. Whoever
@@ -129,7 +160,7 @@ Status NewMedia::add(const std::string& name, const std::function<Status(FrameSi
     auto hash = sha256File(file->pending, cancelled);
     if (!hash) return std::move(hash).error();
     source.hash = std::move(*hash);
-    file->name = paths::portableName(name, detail::kNameInFile);
+    file->name = paths::portableName(name, detail::kNameInFile) + ".wav";
     file->source = std::move(source);
     files_->files.push_back(std::move(*file));
     return {};
@@ -164,24 +195,74 @@ Status NewMedia::addCopy(const fs::path& from, model::MediaSource source,
         files_->addExact(std::move(**there), std::move(source));
         return {};
     }
-    auto file = files_->write([&](const fs::path& to) { return detail::copyAsNew(from, to); });
+    std::string hash;
+    auto file = files_->copy(from, hash, [&](std::uint64_t) { return !cancelled || !cancelled(); });
     if (!file) return std::move(file).error();
-    const auto hash = sha256File(file->pending, cancelled);
-    const bool same = hash && *hash == source.hash;
+    const bool same = hash == source.hash;
     files_->addExact(std::move(*file), std::move(source));  // removed with the others
-    if (!hash) return hash.error();
     if (!same)
         return Error("media.changed", from.string() + " no longer has the bytes it had", {},
                      "run the command again");
     return {};
 }
 
+Result<std::string> NewMedia::addImport(const fs::path& from, std::string hash,
+                                        const std::function<bool(std::uint64_t)>& step) {
+    const auto read = [&step](const fs::path& file) -> Result<std::string> {
+        Sha256 bytes;
+        SUPPLE_TRY(detail::copyBytes(file, nullptr, &bytes, step));
+        return "sha256:" + sha256Hex(bytes.finish());
+    };
+    std::error_code ec;
+    const auto size = fs::file_size(from, ec);
+    // Those that have its name already, up to the first free one.
+    for (int n = 1; !ec; ++n) {
+        const fs::path there = files_->mediaDir / detail::numberedName(from, n);
+        const auto stamp = FileStamp::of(there);
+        if (!stamp) break;
+        if (stamp->size != size) continue;
+        if (hash.empty()) {
+            auto own = read(from);
+            if (!own) return own;
+            hash = std::move(*own);
+        }
+        auto other = sha256File(there, [&step] { return !step(0); });
+        if (!other) return other;
+        if (*other == hash) {
+            Files::File found;
+            found.stamp = *stamp;
+            found.import = true;
+            model::MediaSource source;
+            source.path = there.filename().string();
+            source.hash = hash;
+            files_->addExact(std::move(found), std::move(source));
+            return hash;
+        }
+        files_->seen.emplace_back(there, *stamp, std::move(*other));
+    }
+    std::string copied;
+    auto file = files_->copy(from, copied, step);
+    if (!file) return std::move(file).error();
+    file->name = from.filename().string();
+    file->import = true;
+    file->source.hash = copied;
+    files_->files.push_back(std::move(*file));
+    return copied;
+}
+
 Result<std::vector<model::MediaSource>> NewMedia::publish(EngineApp& app) {
     if (app.mediaDir() != files_->mediaDir)
         return Error("media.moved", "the project was saved elsewhere meanwhile", {},
                      "run the command again");
+    for (auto& [file, stamp, hash] : files_->seen)
+        app.knownHashes().remember(file, stamp, std::move(hash));
+    files_->seen.clear();
     std::vector<model::MediaSource> sources;
+    std::set<std::string> imported;
     for (Files::File& file : files_->files) {
+        if (file.import && (!imported.insert(file.source.hash).second ||
+                            model::mediaSourceWithHash(app.view(), file.source.hash)))
+            continue;
         fs::path target = files_->mediaDir / file.name;
         const auto changed = [&] {
             return Error("media.changed", target.string() + " was changed or removed meanwhile", {},
@@ -193,9 +274,7 @@ Result<std::vector<model::MediaSource>> NewMedia::publish(EngineApp& app) {
             app.knownHashes().remember(target, file.stamp, file.source.hash);
         }
         for (int n = 1; !file.pending.empty(); ++n) {
-            const std::string name = file.fixed ? file.name
-                                     : n == 1   ? file.name + ".wav"
-                                                : file.name + "-" + std::to_string(n) + ".wav";
+            const std::string name = detail::numberedName(file.name, file.fixed ? 1 : n);
             target = files_->mediaDir / name;
             auto moved = moveFileNew(file.pending, target);
             if (moved) {
@@ -212,8 +291,16 @@ Result<std::vector<model::MediaSource>> NewMedia::publish(EngineApp& app) {
                     !detail::hasEntryNamed(files_->mediaDir, name))
                     return changed();
                 break;
+            } else if (file.import) {
+                // The first that has the same bytes will do, as for detail::copyIntoFolder.
+                const auto there = FileStamp::of(target);
+                const auto hash = there && there->size == file.stamp.size
+                                      ? app.knownHashes().of(target)
+                                      : Result<std::string>(std::string());
+                if (hash && *hash == file.source.hash) break;
             }
         }
+        if (file.import) continue;
         file.source.path = files_->relative ? target.filename().string() : target.string();
         sources.push_back(file.source);
     }

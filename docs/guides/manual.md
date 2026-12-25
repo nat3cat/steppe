@@ -142,7 +142,8 @@ A project is a JSON file, with its audio in the `media` folder beside it. Move t
 main's own undo history only when you save with **File > Save with undo history**.
 
 **File > Import…** (`Ctrl+I`) brings in WAV, AIFF, FLAC, MP3, Ogg Vorbis and MIDI at the playhead: one file onto
-the selected track, several onto new ones. MIDI plays at the project's tempo and needs an instrument on its track.
+the selected track, several onto new ones. A long file takes a moment to appear; the status line says how far it is,
+and you can go on working. MIDI plays at the project's tempo and needs an instrument on its track.
 
 **File > Save template…** keeps the current project as a starting point, and **Load template…** begins a new one
 from it.

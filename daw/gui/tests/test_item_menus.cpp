@@ -553,6 +553,48 @@ TEST_CASE("audio slice menu workflow detects missing hits then commits its pure 
     CHECK(f.steps() == steps + 2);
 }
 
+TEST_CASE("imported files are one undo step, and whoever asked hears how it went") {
+    Fixture f;
+    if (!f.ok) return;
+    audio::AudioData tone;
+    tone.channels.assign(2, std::vector<float>(24000, 0.2f));
+    for (const char* name : {"x.aiff", "y.wav"}) REQUIRE(audio::writeWav(f.dir / name, tone));
+    std::vector<std::string> said;
+    f.notices.onSay = f.notices.onError = [&](const auto& text) { said.push_back(text); };
+    gui::AudioEdit edits(*f.commands);
+    const model::Id track = f.view->trackLayout().rows()[0].track;
+    const auto items = f.app->head().items.size(), tracks = f.app->head().tracks.size();
+    const auto steps = f.steps();
+    edits.import({f.dir / "x.aiff", f.dir / "y.wav"}, track, 2);
+    CHECK(edits.underway().starts_with("Importing 2 files…"));
+    f.finish(edits);
+    CHECK(said == std::vector<std::string>{"Imported 2 files"});
+    CHECK(f.app->head().items.size() == items + 2);
+    CHECK(f.app->head().tracks.size() == tracks + 1);
+    CHECK(f.steps() == steps + 1);
+
+    said.clear();
+    edits.import({f.dir / "gone.wav"}, {}, 0);
+    f.finish(edits);
+    REQUIRE(said.size() == 1);
+    CHECK(said[0].starts_with("Import: "));
+
+    // One who waits for the answer says it, not the status line.
+    said.clear();
+    std::vector<std::string> heard;
+    const auto hear = [&](const Status& s) { heard.push_back(s ? "ok" : s.error().code); };
+    edits.import({f.dir / "y.wav"}, {}, 0, hear);
+    f.finish(edits);
+    edits.import({f.dir / "gone.wav"}, {}, 0, hear);
+    f.finish(edits);
+    edits.import({f.dir / "y.wav"}, model::Id{model::Kind::Track, 999}, 0, hear);
+    edits.import({f.dir / "y.wav"}, {}, 0, hear);
+    edits.cancel();
+    f.finish(edits);
+    CHECK(heard == std::vector<std::string>{"ok", "audio.open", "track.unknown", "job.cancelled"});
+    CHECK(said.empty());
+}
+
 TEST_CASE("item jobs run side by side, say how far they are and are cancelled together") {
     Fixture f;
     if (!f.ok) return;

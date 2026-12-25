@@ -273,7 +273,10 @@ TEST_CASE_FIXTURE(AppRig,
     // Whoever sees the job done sees its files in the project.
     const auto& files = *done.find("result")->find("files");
     REQUIRE(files.size() >= 1);
-    for (const auto& f : files.asArray()) CHECK(itemsWithFile(f.find("path")->asString()) == 1);
+    for (const auto& f : files.asArray()) {
+        CHECK(itemsWithFile(f.find("path")->asString()) == 1);
+        CHECK(app->knownHashes().known(f.find("path")->asString()));  // the job read it
+    }
 
     // A batch that waits for the job does not take the import into its own
     // undo step: the import follows as its own step once the batch closes.

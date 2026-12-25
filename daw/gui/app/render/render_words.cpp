@@ -57,6 +57,8 @@ constexpr Row kAddToProject[] = {
     {"file.read file.too_large audio.open audio.read audio.decode audio.format json.parse*", "",
      "The rendered file cannot be read: it may have been moved, deleted or damaged."},
     {kFileWrite, "", "The rendered file could not be copied into the project's media folder."},
+    {"media.copy media.write", "",
+     "The rendered file could not be copied into the project's media folder."},
 };
 
 // Paths here are without the "/args" the bus puts before an argument's.

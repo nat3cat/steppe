@@ -124,6 +124,21 @@ void AudioEdit::exportItem(model::Id item, const std::filesystem::path& to) {
           json::Value::object({{"item", item.str()}, {"path", to.string()}, {"job", true}}));
 }
 
+void AudioEdit::import(const std::vector<std::filesystem::path>& files,
+                       std::optional<model::Id> track, double beat, Ended ended) {
+    if (files.empty()) return;
+    auto args = json::Value::object({{"files", json::Value::array()}, {"position", beat}});
+    for (const auto& file : files) args["files"].push_back(file.string());
+    if (track) args["track"] = track->str();
+    const std::string what = files.size() == 1 ? files.front().filename().string()
+                                               : std::to_string(files.size()) + " files";
+    // Not said to have begun: a short file is there at once, and for a long one underway() does.
+    const auto job = commands_.tryRun("item.import", std::move(args));
+    if (!job) return ended ? ended(job.error()) : commands_.notices().error(job.error(), "Import");
+    background_.push_back({textAt(*job, "job"), "item.import", "Import", "Importing " + what + "…",
+                           "Imported " + what, "Import cancelled", std::move(ended)});
+}
+
 void AudioEdit::start(Background background, json::Value args) {
     const auto job = commands_.run(background.command, std::move(args), background.name);
     if (!job) return;
@@ -177,6 +192,12 @@ void AudioEdit::cancel() {
 
 void AudioEdit::ended(const Background& background, const Result<json::Value>& job) {
     const Notices& notices = commands_.notices();
+    if (background.ended) {
+        if (!job) return background.ended(job.error());
+        if (textAt(*job, "status") == "done") return background.ended(okStatus());
+        return background.ended(
+            jobError(*job).value_or(Error("job.cancelled", background.cancelled)));
+    }
     if (!job) return notices.error(job.error(), background.name);
     const model::Session& s = commands_.app().head();
     if (textAt(*job, "status") == "done") {

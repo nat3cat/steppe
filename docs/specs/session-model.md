@@ -400,6 +400,10 @@ Other old spellings are read where they are declared: `console9`, and the old re
 Audio is in `media_dir`, usually `media/` beside the file, and is named relative to it. A file from elsewhere is copied
 in or named where it is, as the user prefers. A missing file is reported and never stops a project from opening.
 
+- **Long files come in as a job** (`item.import`), which is how the interface imports. A worker hashes each file and
+  copies it in the same pass, or clones it where the disk can. The items then appear together, as one undo step. A
+  file that is still written to is refused (`media.changed`). `item.add` does the same at once, and holds up everything
+  else for as long as it reads.
 - **A first save moves the files** of an unsaved project into the new folder. On the same disk each gets a second name
   there; on another one it is copied, and read back to check it. Then the project is written, and only then the
   originals go. A file that something still holds open stays, with a warning.
@@ -467,4 +471,5 @@ Recovering one takes its newest autosave that can be read, puts recordings back 
   a pipe or a device is refused and left alone. Someone else may have made the folder.
 
 Proven by `host/engine/tests/project/test_autosave.cpp`, `test_autosave_jobs.cpp`, `test_first_save.cpp`,
-`test_media_stage.cpp`, `test_save_job.cpp`, `test_recovery.cpp` and `test_scratch_session.cpp`.
+`test_item_import.cpp`, `test_media_stage.cpp`, `test_save_job.cpp`, `test_recovery.cpp` and
+`test_scratch_session.cpp`.

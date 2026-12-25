@@ -239,27 +239,26 @@ TEST_CASE("arrange gestures: marquee, click to seek, take badge, double-click MI
     f.click({rt.right() - 16, rt.y + 8});
     CHECK(*f.item(*twoTakes).activeTake != before);
     CHECK(f.steps() == s0 + 1);
-    // Files dropped: the first on the channel under the point, the next on a new track.
-    audio::AudioData tone;
-    tone.channels.assign(2, std::vector<float>(24000, 0.2f));
-    for (const char* name : {"x.wav", "y.wav"})
-        REQUIRE(
-            writeFileAtomic(f.dir / name, std::span<const std::uint8_t>(*audio::encodeWav(tone))));
-    const std::size_t items = f.app->head().items.size(), tracks = f.app->head().tracks.size();
-    s0 = f.steps();
-    REQUIRE(g.drop({f.dir / "x.wav", f.dir / "y.wav"}, {lanes.x + 300, r1.y + r1.h / 2}));
-    CHECK(f.app->head().items.size() == items + 2);
-    CHECK(f.app->head().tracks.size() == tracks + 1);
-    CHECK(f.steps() == s0 + 1);  // one undo step
-    // A MIDI file (any case of .mid) becomes a MIDI item on a new track.
-    midi::Sequence notes;
-    notes.notes.push_back({0, 960, 0, 60, 100, 0});
-    notes.length = 960;
-    REQUIRE(writeFileAtomic(f.dir / "z.MID", *midi::writeSmf(notes, {}, {})));
-    const std::size_t sequences = f.app->head().midi.size();
-    REQUIRE(g.drop({f.dir / "z.MID"}, {lanes.x + 300, 4000}));
-    CHECK(f.app->head().items.size() == items + 3);
-    CHECK(f.app->head().midi.size() == sequences + 1);
+    // Files dropped: the first on the channel under the point, at the grid line there.
+    std::optional<model::Id> onto;
+    double beat = -1;
+    std::size_t files = 0;
+    g.onImport = [&](const auto& paths, auto track, double at, auto ended) {
+        files = paths.size();
+        onto = track;
+        beat = at;
+        if (ended) ended(okStatus());
+    };
+    g.drop({f.dir / "x.wav", f.dir / "y.wav"}, {lanes.x + 300, r1.y + r1.h / 2});
+    CHECK(files == 2);
+    CHECK(onto == f.view->trackLayout().rows()[1].track);
+    CHECK(beat == doctest::Approx(g.snappedBeatAt(lanes.x + 300, false)));
+    // Below the tracks it gets a new one. Who asked hears how it went.
+    bool heard = false;
+    g.drop({f.dir / "z.MID"}, {lanes.x + 300, 4000}, [&](const Status& s) { heard = s.ok(); });
+    CHECK_FALSE(onto);
+    CHECK(files == 1);
+    CHECK(heard);
 }
 
 TEST_CASE("arrange gestures: the mouse map rebinds modifiers per context") {

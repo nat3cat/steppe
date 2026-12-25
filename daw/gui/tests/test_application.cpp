@@ -291,8 +291,8 @@ TEST_CASE("with audio stopped, an import lands at the playhead that shows, as a 
     const auto file = a.scratch.path / "tone.wav";
     REQUIRE(audio::writeWav(file, tone));
     a->arrange().setPlayhead(2);  // beat 4 at 120 BPM
-    REQUIRE(a->files.import({file}));
-    a.frame();
+    a->files.import({file});
+    while (!a->audioEdit.underway().empty()) a.frame();
     const auto items = itemIds(a);
     REQUIRE(items.size() == 1);
     CHECK(a->app->head().items.find(*model::Id::parse(items[0]))->position == doctest::Approx(4));

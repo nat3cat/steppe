@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // Audio files a command makes for the project: freezes, mixes, printed
-// effects, captures.
+// effects, captures, copies of imports.
 #pragma once
 
 #include <cstdint>
@@ -48,10 +48,16 @@ class NewMedia {
     // there already with both is used as it is.
     Status addCopy(const std::filesystem::path& from, model::MediaSource source,
                    const std::function<bool()>& cancelled = {});
+    // Any thread. A copy of `from` under the name detail::copyIntoFolder would give
+    // it, and its hash; a file there that is the same is used instead. `hash`: of
+    // `from`, if it is known already. attach() leaves the copy out where the project
+    // has a source with these bytes by then. `step` as for detail::copyBytes.
+    Result<std::string> addImport(const std::filesystem::path& from, std::string hash,
+                                  const std::function<bool(std::uint64_t bytes)>& step);
 
     // Model thread. Puts the files into the media folder and runs `edit` with
-    // their sources, in the order they were added. When it succeeds the files
-    // stay, unless the batch or script the edit is part of rolls back.
+    // their sources, in the order they were added; addImport's have none. When it
+    // succeeds the files stay, unless the batch or script the edit is part of rolls back.
     // "media.moved" when the media folder is no longer the one they were made for,
     // "media.changed" when a file that was to be used as it is went meanwhile, or
     // when another file has a name that must be exact.

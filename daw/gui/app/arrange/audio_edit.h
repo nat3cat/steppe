@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// The item edits that take a while: finding an audio item's hits and
-// quantizing or slicing at them, consolidating items, mixing them to a new track,
-// rendering them with their FX and exporting them. Each is a job of its own: the
-// status line says how far they are.
+// The item edits that take a while: importing files, finding an audio item's hits
+// and quantizing or slicing at them, consolidating items, mixing them to a new
+// track, rendering them with their FX and exporting them. Each is a job of its own:
+// the status line says how far they are.
 #pragma once
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -30,6 +31,11 @@ class AudioEdit {
     void renderFx(const std::vector<model::Id>& items, std::optional<model::Id> take,
                   const std::string& mode, bool deleteFx);
     void exportItem(model::Id item, const std::filesystem::path& to);
+    // The first of `files` onto `track`, every other one onto a new track, at `beat`.
+    // `ended` hears how it went, once; without it the status line says so.
+    using Ended = std::function<void(const Status&)>;
+    void import(const std::vector<std::filesystem::path>& files, std::optional<model::Id> track,
+                double beat, Ended ended = {});
     void poll();  // each pass of the app
     // What is under way, for the status line: "Exporting… 42%". Empty: nothing.
     std::string underway() const;
@@ -38,6 +44,7 @@ class AudioEdit {
   private:
     struct Background {  // a job and what is said as it runs and ends
         std::string job, command, name, running, done, cancelled;
+        Ended ended{};
     };
     struct Pending {  // the edit that waits for its items' hits
         std::string job;

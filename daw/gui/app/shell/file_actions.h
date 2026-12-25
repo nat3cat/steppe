@@ -59,8 +59,13 @@ class FileActions {
     // The save under way, for the status line: "Saving Song.json… 42%". Empty without one.
     std::string progress() const;
     // One file: onto the selected track (or a new one) at the playhead.
-    // Several: a new track each. One undo step; an error is shown and returned.
-    Status import(const std::vector<std::filesystem::path>& files);
+    // Several: a new track each. One undo step, once a worker has read them. `ended`
+    // as for AudioEdit::import, which is what the app sets startImport to.
+    using Ended = std::function<void(const Status&)>;
+    void import(const std::vector<std::filesystem::path>& files, Ended ended = {});
+    std::function<void(const std::vector<std::filesystem::path>& files,
+                       std::optional<model::Id> track, double beat, Ended ended)>
+        startImport;
     // The item menu's Export…: the system's save dialog (WAV or MIDI), named
     // after the heard take, in the project's folder (else mediaHome()); `write`
     // gets the answer.

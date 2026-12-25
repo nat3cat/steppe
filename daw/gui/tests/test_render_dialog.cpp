@@ -510,13 +510,13 @@ TEST_CASE("the render dialog: every refusal reads in the dialog's words") {
         CHECK(declared.count(code) == 1);
     }
     // Add to the project: a rendered file that is gone, or that cannot be
-    // copied into the project's media, says so (item.add's own codes are not
+    // copied into the project's media, says so (item.import's own codes are not
     // the render's, so only these are worded).
     for (const char* code : {"audio.open", "audio.read", "audio.decode", "audio.format",
-                             "file.read", "file.write", "file.open"}) {
+                             "file.read", "file.write", "file.open", "media.copy", "media.write"}) {
         INFO(code);
         const std::string words =
-            wordsFor(Error(code, text, "/args/audio_file", hint), Action::AddToProject);
+            wordsFor(Error(code, text, "/files/0", hint), Action::AddToProject);
         CHECK(words.find("rendered file") != std::string::npos);
         CHECK(words.find("the render plays") == std::string::npos);
         CHECK(words.find("renders folder") == std::string::npos);

@@ -599,19 +599,19 @@ TEST_CASE("the side panel's browser lists a folder's files; a file is added or d
     std::vector<std::filesystem::path> added;
     std::vector<std::pair<std::filesystem::path, ui::Point>> dropped;
     bool refuse = false;
-    browser.files.add = [&](const std::filesystem::path& file) -> Status {
-        if (refuse) return Error("test.refused", "that file cannot be read");
+    browser.files.add = [&](const std::filesystem::path& file, auto ended) {
+        if (refuse) return ended(Error("test.refused", "that file cannot be read"));
         added.push_back(file);
-        return {};
+        ended(okStatus());
     };
     // The test's arrangement: anything left of x = 100.
     browser.files.where = [](ui::Point p) -> std::optional<ui::Rect> {
         if (p.x >= 100) return std::nullopt;
         return ui::Rect{0, 0, 100, 400};
     };
-    browser.files.drop = [&](const std::filesystem::path& file, ui::Point at) -> Status {
+    browser.files.drop = [&](const std::filesystem::path& file, ui::Point at, auto ended) {
         dropped.emplace_back(file, at);
-        return {};
+        ended(okStatus());
     };
     gui::SidePanel side(*f.root);
     side.addTab("browser", "Browser", ui::Icon::Browser, browser.build(),
@@ -870,19 +870,19 @@ TEST_CASE("the side panel's browser lists the project's media; one is added or d
     std::vector<std::pair<std::filesystem::path, ui::Point>> dropped;
     bool refuse = false;
     // As the app's hook: the file goes on a track through item.add.
-    browser.files.add = [&](const std::filesystem::path& file) -> Status {
-        if (refuse) return Error("test.refused", "that file cannot be read");
+    browser.files.add = [&](const std::filesystem::path& file, auto ended) {
+        if (refuse) return ended(Error("test.refused", "that file cannot be read"));
         added.push_back(file);
         (void)import(file, 64.0 * static_cast<double>(added.size()));
-        return {};
+        ended(okStatus());
     };
     browser.files.where = [](ui::Point p) -> std::optional<ui::Rect> {
         if (p.x >= 100) return std::nullopt;
         return ui::Rect{0, 0, 100, 400};
     };
-    browser.files.drop = [&](const std::filesystem::path& file, ui::Point at) -> Status {
+    browser.files.drop = [&](const std::filesystem::path& file, ui::Point at, auto ended) {
         dropped.emplace_back(file, at);
-        return {};
+        ended(okStatus());
     };
     gui::SidePanel side(*f.root);
     side.addTab("browser", "Browser", ui::Icon::Browser, browser.build(),
@@ -1085,10 +1085,10 @@ TEST_CASE("the side panel's browser finds a project's own copy of its media") {
     gui::BrowserDrag drag(*f.root);
     gui::SideBrowser browser(*f.root, *f.commands, f.selection, *f.fx, drag);
     std::vector<std::filesystem::path> added;
-    browser.files.add = [&](const std::filesystem::path& file) -> Status {
+    browser.files.add = [&](const std::filesystem::path& file, auto ended) {
         added.push_back(file);
         import(file, 32);
-        return {};
+        ended(okStatus());
     };
     gui::SidePanel side(*f.root);
     side.addTab("browser", "Browser", ui::Icon::Browser, browser.build(),
@@ -1239,9 +1239,9 @@ TEST_CASE("the side panel's browser plays the chosen audio file until something 
     gui::BrowserDrag drag(*f.root);
     gui::SideBrowser browser(*f.root, *f.commands, f.selection, *f.fx, drag);
     std::vector<std::filesystem::path> added;
-    browser.files.add = [&](const std::filesystem::path& file) -> Status {
+    browser.files.add = [&](const std::filesystem::path& file, auto ended) {
         added.push_back(file);
-        return {};
+        ended(okStatus());
     };
     gui::SidePanel side(*f.root);
     side.addTab("browser", "Browser", ui::Icon::Browser, browser.build(),

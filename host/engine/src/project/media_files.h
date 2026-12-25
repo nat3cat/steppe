@@ -15,6 +15,13 @@
 #include "supple/base/result.h"
 #include "supple/model/session.h"
 
+namespace supple {
+class Sha256;
+}  // namespace supple
+namespace supple::engine {
+class KnownHashes;
+}  // namespace supple::engine
+
 namespace supple::engine::detail {
 
 // Where a command's unfinished files wait, inside the media folder.
@@ -33,17 +40,24 @@ inline constexpr std::size_t kNameInFile = 100;
 std::filesystem::path mediaFile(const model::Session& s, const model::MediaSource& source,
                                 const std::filesystem::path& projectDir);
 
-// Copies `file` into `dir` under its own name and returns the name used. A
-// file of that name with the same bytes is reused; one with other bytes
-// leaves it alone and the copy gets "-2", "-3"… before the extension. The
-// copy is a clone where the filesystem supports one, and appears whole.
-// `created` (optional) is set when a new file was written.
-Result<std::string> copyIntoFolder(const std::filesystem::path& file,
-                                   const std::filesystem::path& dir, bool* created = nullptr);
+// The `n`th name for a copy of a file: its own, then "loop-2.wav", "loop-3.wav"…
+std::string numberedName(const std::filesystem::path& file, int n);
 
-// A copy of `file` as the new file `to`: whole and on the disk, or not there.
-// Never replaces anything ("media.copy").
-Status copyAsNew(const std::filesystem::path& file, const std::filesystem::path& to);
+// Copies `file` into `dir` under the first numberedName() that is free or has
+// the same bytes, which is then used, and returns that name. The copy is a
+// clone where the filesystem supports one, and appears whole. `created`
+// (optional) is set when a new file was written. Two files whose hashes are in
+// `hashes` (optional) are told apart by these, without reading them.
+Result<std::string> copyIntoFolder(const std::filesystem::path& file,
+                                   const std::filesystem::path& dir, bool* created = nullptr,
+                                   const KnownHashes* hashes = nullptr);
+
+// Reads `from` to its end, into `hash` if given, and writes it to the empty
+// file `to` if given, which is on the disk when this returns. For a long file:
+// `step` hears how many bytes each run had, and stops the rest by returning
+// false ("file.cancelled").
+Status copyBytes(const std::filesystem::path& from, const std::filesystem::path* to, Sha256* hash,
+                 const std::function<bool(std::uint64_t bytes)>& step);
 
 // Whether `dir` has an entry spelled exactly `name`, not one in another case
 // that the file system takes for it.

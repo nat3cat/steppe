@@ -170,6 +170,9 @@ class PlanRunner {
         auto entry = describe(task, rendered, startSeconds, std::move(outputs));
         if (!entry) return std::move(entry).error();
         if (p.operation == rs::Source::Mix) run.meters = std::move(rendered.meters);
+        if (run.imports)
+            SUPPLE_TRY(run.imports->add(task.outputs.front().path,
+                                        [&](double) { return !run.job.cancelled(); }));
         run.written.files.push_back(*entry);
         run.written.unfinished = json::Value::array();
         files.push_back(std::move(*entry));
@@ -256,29 +259,36 @@ class PlanRunner {
 // The rendered files as items on a new track each, at their start: one undo
 // step, posted to the model thread right after the render.
 void postAddToProject(EngineApp& app, RenderTarget target, cmd::Dispatcher& dispatcher,
-                      const cmd::Origin& origin, const json::Value& result) {
+                      const cmd::Origin& origin, const json::Value& result,
+                      std::shared_ptr<MediaImport> imports) {
     std::vector<std::pair<std::string, double>> add;  // path, start beat
     for (const json::Value& file : result.find("files")->asArray())
         add.emplace_back(file.find("path")->asString(), file.find("start_beat")->asDouble());
     if (add.empty()) return;
     dispatcher.post(
         "render.add_to_project",
-        [&app, target = std::move(target), &dispatcher, origin, add]() -> Status {
+        [&app, target = std::move(target), &dispatcher, origin, add,
+         imports = std::move(imports)]() -> Status {
             SUPPLE_TRY(checkRenderTarget(app, target));
-            auto done =
-                dispatcher.transact("Add renders to project", origin, [&]() -> Result<json::Value> {
-                    for (const auto& [path, start] : add) {
-                        auto track =
-                            json::Value::object({{"name", fs::path(path).stem().string()}});
-                        auto t = dispatcher.execute({"track.add", std::move(track), origin});
-                        if (!t) return t;
-                        auto item = json::Value::object(
-                            {{"track", (*t)["track"]}, {"position", start}, {"audio_file", path}});
-                        if (auto i = dispatcher.execute({"item.add", std::move(item), origin}); !i)
-                            return i;
-                    }
-                    return json::Value::object();
-                });
+            const auto place = [&] {
+                return dispatcher.transact(
+                    "Add renders to project", origin, [&]() -> Result<json::Value> {
+                        for (const auto& [path, start] : add) {
+                            auto track =
+                                json::Value::object({{"name", fs::path(path).stem().string()}});
+                            auto t = dispatcher.execute({"track.add", std::move(track), origin});
+                            if (!t) return t;
+                            auto item = json::Value::object({{"track", (*t)["track"]},
+                                                             {"position", start},
+                                                             {"audio_file", path}});
+                            if (auto i = dispatcher.execute({"item.add", std::move(item), origin});
+                                !i)
+                                return i;
+                        }
+                        return json::Value::object();
+                    });
+            };
+            auto done = imports->current(app) ? imports->attach(app, place) : place();
             if (!done) return std::move(done).error();
             return {};
         },
@@ -288,9 +298,14 @@ void postAddToProject(EngineApp& app, RenderTarget target, cmd::Dispatcher& disp
 // What a finished plan leaves in the app (model thread).
 void keep(EngineApp& app, cmd::Dispatcher& dispatcher, const cmd::Origin& origin,
           const RenderTarget& target, const RenderPlan& plan, const json::Value& result,
-          std::map<std::string, json::Value> meters) {
+          std::map<std::string, json::Value> meters, std::shared_ptr<MediaImport> imports) {
     if (plan.operation == rs::Source::Mix) app.renders().setMeters(std::move(meters));
-    if (*plan.settings.addToProject) postAddToProject(app, target, dispatcher, origin, result);
+    if (imports) postAddToProject(app, target, dispatcher, origin, result, std::move(imports));
+}
+
+// Where the files of a plan that joins them to the project are read beforehand.
+std::shared_ptr<MediaImport> importsOf(const EngineApp& app, const RenderPlan& plan) {
+    return *plan.settings.addToProject ? std::make_shared<MediaImport>(app) : nullptr;
 }
 }  // namespace
 
@@ -302,12 +317,12 @@ Result<json::Value> renderNow(cmd::Context& ctx, const RenderPlan& plan) {
     auto& app = ctx.service<EngineApp>();
     auto host = RenderHost::of(app, rendersPlugins(plan));
     if (!host) return std::move(host).error();
-    RenderRun run{app, std::move(*host)};
+    RenderRun run{.app = app, .host = std::move(*host), .imports = importsOf(app, plan)};
     const auto target = renderTarget(app);
     auto result = runRender(run, plan);
     if (result)
         keep(app, ctx.service<cmd::Dispatcher>(), ctx.origin(), target, plan, *result,
-             std::move(run.meters));
+             std::move(run.meters), std::move(run.imports));
     return result;
 }
 
@@ -323,8 +338,10 @@ Result<std::string> startRenderJob(cmd::Context& ctx, RenderJob job) {
         RenderHost host;
         std::vector<json::Value> results;
         std::vector<std::map<std::string, json::Value>> meters;
+        std::vector<std::shared_ptr<MediaImport>> imports;  // of each plan
     };
-    auto work = std::make_shared<Work>(Work{std::move(job), std::move(*host), {}, {}});
+    auto work = std::make_shared<Work>(Work{std::move(job), std::move(*host), {}, {}, {}});
+    for (const RenderPlan& plan : work->job.plans) work->imports.push_back(importsOf(app, plan));
     app.startJob([&app, &jobs, &dispatcher, id, work, origin = ctx.origin(),
                   target = renderTarget(app)](StopToken stop) {
         const auto finished = [&](std::size_t count) {
@@ -337,6 +354,7 @@ Result<std::string> startRenderJob(cmd::Context& ctx, RenderJob job) {
         };
         RenderRun run{app, std::move(work->host), JobRun(jobs, id, stop)};
         for (const RenderPlan& plan : work->job.plans) {
+            run.imports = work->imports[work->results.size()];
             auto result =
                 run.job.cancelled() ? Result<json::Value>(cancelledError()) : runRender(run, plan);
             if (!result) {  // the job keeps the files it wrote
@@ -354,7 +372,8 @@ Result<std::string> startRenderJob(cmd::Context& ctx, RenderJob job) {
                           [&app, &dispatcher, work, origin, target] {
                               for (std::size_t i = 0; i < work->results.size(); ++i)
                                   keep(app, dispatcher, origin, target, work->job.plans[i],
-                                       work->results[i], std::move(work->meters[i]));
+                                       work->results[i], std::move(work->meters[i]),
+                                       std::move(work->imports[i]));
                               if (work->job.finished) work->job.finished(work->results.size());
                           });
     });

@@ -6,11 +6,13 @@
 
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "app/background_job.h"
+#include "project/media_import.h"
 #include "render/render_host.h"
 #include "render/render_plan.h"
 #include "supple/cmd/bus.h"
@@ -33,6 +35,8 @@ struct RenderRun {
     JobRun job = {};
     RenderWritten written = {};
     std::map<std::string, json::Value> meters = {};  // each FX's, of the last mix
+    // Gets the files of a plan that adds them to the project.
+    std::shared_ptr<MediaImport> imports = {};
 };
 
 // Whether something in the plan has a plug-in (RenderHost::of).

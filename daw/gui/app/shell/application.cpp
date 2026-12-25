@@ -370,11 +370,19 @@ void Application::joinWindows() {
     // and its Add is File > Import's own path.
     browserDrag.addTracks([this](ui::Point p) { return mixer.trackTargetAt(p); });
     browserDrag.addTracks([this](ui::Point p) { return shell.trackTargetAt(p); });
-    browser.files.add = [this](const fs::path& file) { return files.import({file}); };
-    browser.files.where = [this](ui::Point p) { return shell.fileTargetAt(p); };
-    browser.files.drop = [this](const fs::path& file, ui::Point at) {
-        return gestures().drop({file}, at);
+    browser.files.add = [this](const fs::path& file, auto ended) {
+        files.import({file}, std::move(ended));
     };
+    browser.files.where = [this](ui::Point p) { return shell.fileTargetAt(p); };
+    browser.files.drop = [this](const fs::path& file, ui::Point at, auto ended) {
+        gestures().drop({file}, at, std::move(ended));
+    };
+    const auto import = [this](const auto& paths, auto track, double beat, auto ended) {
+        audioEdit.import(paths, track, beat, std::move(ended));
+    };
+    files.startImport = import;
+    gestures().onImport = import;
+    render.onImport = import;
 
     // The unsaved-work question finalizes and counts the launcher's take.
     files.unsaved.setCapture(&shell.capture());
@@ -667,8 +675,8 @@ bool Application::windowEvent(const SDL_Event& event) {
             if (paths.empty() || music.dropInstrument(paths)) return true;
             if (!arrange().visibleInTree())
                 notices.error("Open Arrange to drop audio or MIDI files.");
-            else if (auto r = gestures().drop(paths, dropAt_); !r)
-                notices.error(r.error(), "Drop");
+            else
+                gestures().drop(paths, dropAt_);
             return true;
         }
         default:
