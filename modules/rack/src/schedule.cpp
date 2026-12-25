@@ -526,9 +526,9 @@ void Schedule::process(std::int64_t position, int frames, Clock& clock) SUPPLE_R
             phase == 0 || lastFrames_ == 0 || (done == 0 && position != expected_);
         for (ModulePlan& m : modules_) beginBlock(m, pos - phase, n, sampleAutomation);
         for (const Step& step : steps_) {
-            const auto play = [&](int module, int frame, int frames) SUPPLE_RT {
+            const auto play = [&](int module, int first, int count) SUPPLE_RT {
                 ModulePlan& m = modules_[static_cast<std::size_t>(module)];
-                run(m, frame, frames, moments_[m.moment].context);
+                run(m, first, count, moments_[m.moment].context);
             };
             if (!step.group) {
                 play(step.modules.front(), 0, n);
