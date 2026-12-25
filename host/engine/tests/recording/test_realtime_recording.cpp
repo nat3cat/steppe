@@ -520,6 +520,47 @@ TEST_CASE("loop recording: one contiguous file, a run per pass, placed on the ti
     }
 }
 
+TEST_CASE("a loop moved or switched off while recording: each run says which loop began it" *
+          doctest::description("rt")) {
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
+        INFO("anticipative " << options.anticipative);
+        auto [pool, media, backend, engine] =
+            ManualRig(options, {.sampleRate = 48000, .blockSize = 256, .inputs = 2});
+        const model::Session s = synthSession(0.0);
+        REQUIRE(engine.load(s));
+        Id track;
+        for (const auto& e : s.tracks)
+            if (e.value->type == model::StripType::Channel) track = e.id;
+        const auto dir = std::filesystem::temp_directory_path() /
+                         ("supple-rec-loop-moved-" + std::to_string(supple::test::processId()));
+        std::filesystem::remove_all(dir);
+        engine.setLoop(0.0, 0.5, true);
+        REQUIRE(engine.startRecording({{track, {0}, dir / "take.wav", {}}}));
+        engine.play();
+        runFrames(engine, backend, options, 36000, 256);  // half way through the second pass
+        engine.setLoop(0.5, 1.0, true);                   // on to the next bar
+        runFrames(engine, backend, options, 24000 + 24000 + 8000, 256);
+        engine.setLoop(0.5, 1.0, false);  // and out of it
+        runFrames(engine, backend, options, 24000 + 8000, 256);
+        engine.seek(0.25);
+        runFrames(engine, backend, options, 8000, 256);
+        const auto takes = requireValue(engine.stopRecording());
+        engine.stop();
+        const RecordedTake& t = takes[0];
+        const RecordedLoop none, first{0, 24000}, second{24000, 48000};
+        CHECK(t.loop == first);  // the one it started with
+        REQUIRE(t.segments.size() >= 4);
+        std::vector<std::pair<std::int64_t, RecordedLoop>> runs;
+        for (const auto& run : t.segments) {
+            REQUIRE(run.loop);
+            runs.emplace_back(run.timeline, *run.loop);
+        }
+        CHECK(runs == std::vector<std::pair<std::int64_t, RecordedLoop>>{
+                          {0, none}, {0, first}, {24000, second}, {12000, none}});
+        std::filesystem::remove_all(dir);
+    }
+}
+
 TEST_CASE("MIDI recording: events land on the timeline where they were heard, per loop pass" *
           doctest::description("rt")) {
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {

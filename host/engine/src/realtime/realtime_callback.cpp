@@ -564,6 +564,7 @@ void Engine::Impl::record(const detail::Plan& plan, const float* const* in, std:
     detail::Recorder* recorder = shared_.recording.recorder_.load();
     if (!recorder) return;
     const auto timeline = static_cast<std::int64_t>(std::llround(plan.rateSample(pos, live)));
+    recorder->setLoop(callback().loopC_);
     recorder->capture(in, start_.deviceInputs_, k, timeline, plan.processedInputs);
     recorder->captureMidi(plan.deviceMidi, midiAt, k);
     captureRoutedMidi(*recorder, plan, k);
@@ -891,6 +892,7 @@ std::uint32_t Engine::Impl::playRendered(const float* const* in, float* const* o
         const std::span<const detail::ProcessedInput> processed =
             plan ? std::span<const detail::ProcessedInput>(plan->processedInputs)
                  : std::span<const detail::ProcessedInput>();
+        r->setLoop(callback().loopC_);
         r->capture(in, start_.deviceInputs_, played.frames, timeline, processed);
         r->captureMidi(callback().deviceMidi_, midiAt, played.frames);
         r->lose(k - played.frames);

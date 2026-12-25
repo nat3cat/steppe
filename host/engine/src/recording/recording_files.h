@@ -55,9 +55,9 @@ struct MidiCapture {
     std::int64_t start = 0;    // timeline sample of captured frame 0, less the device round trip
     std::int64_t latency = 0;  // the device round trip
     RecordTarget::Midi midi;   // ports: only whether there are any
-    std::vector<RecordedSegment> runs;  // after the first: {captured frame, timeline}
+    std::vector<RecordedSegment> runs;  // after the first: {captured frame, timeline, loop}
     std::int64_t captured = 0;          // frames captured
-    LoopRange loop;                     // inactive: runs split by seeks
+    RecordedLoop loop;                  // as recording started
     std::vector<CapturedMidiEvent> events;
     std::uint64_t overflow = 0;
     bool runsFull = false;
@@ -103,7 +103,7 @@ class RecordingJournal {
         const RecordTarget& target;
         double rate = 0;
         std::int64_t start = 0, latency = 0;
-        LoopRange loop;
+        RecordedLoop loop;
         RecordedPunch punch;
     };
     struct Progress {  // each from the start of the take

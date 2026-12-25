@@ -252,7 +252,8 @@ and after, with a short crossfade. The older takes are still there: see [Takes](
 top instead, choose **Edit > Preferences… > Record over an item > Layer on top**. A recording that starts before
 the item, or over a locked or looped one, always makes an item of its own.
 
-**In a loop**, each pass is a take. **Punch in and out** records only within the punch range on the ruler.
+**In a loop**, each pass is a take. You can move the loop or switch it off while recording: each place gets an
+item with its own passes. **Punch in and out** records only within the punch range on the ruler.
 
 **A keyboard into a rack.** Select the keyboard on a channel of its own, and send that channel's MIDI to the
 rack's Notes module in the [MIDI routing](#midi). Arm this channel to record the notes, the rack's channel to

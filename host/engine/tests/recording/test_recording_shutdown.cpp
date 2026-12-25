@@ -1044,8 +1044,8 @@ TEST_CASE("audio recording publishes an append-only placement journal on its wri
     REQUIRE(takes.size() == 1);
     const auto journal = root / "take.audio.jsonl";
     auto text = requireValue(readTextFile(journal));
-    CHECK(text.find("supple.audio-recording/1.1") != std::string::npos);
-    CHECK(text.find("\"run\":[64,1000]") != std::string::npos);
+    CHECK(text.find("supple.audio-recording/1.2") != std::string::npos);
+    CHECK(text.find(R"({"run":[64,1000],"loop":[1000,1064]})") != std::string::npos);
     CHECK(text.find("\"frames\":256") != std::string::npos);
 }
 
@@ -1059,6 +1059,8 @@ TEST_CASE("audio journal placement matches stop for loops seeks and rendered clo
     } cleanup{root};
     const bool looping = GENERATE(false, true);
     const int mode = GENERATE(0, 1, 2, 3);
+    CAPTURE(looping);
+    CAPTURE(mode);
     RecordTarget target{model::Id{model::Kind::Track, 1}, {0}, root / "take.wav", {}};
     target.output = mode == 2;
     target.rackInput = mode == 3;
@@ -1069,8 +1071,10 @@ TEST_CASE("audio journal placement matches stop for loops seeks and rendered clo
     std::array<float, 64> samples{};
     const float* input[]{samples.data()};
     detail::ProcessedInput processed{target.track, {samples.data(), samples.data()}, 16};
-    for (int i = 0; i != 4; ++i) {
-        const auto pos = looping ? 1000 : (i < 2 ? 1000 + 64 * i : 2000 + 64 * (i - 2));
+    for (int i = 0; i != 6; ++i) {
+        // Two passes of [1000, 1064), then two of [1064, 1128); or a seek.
+        if (looping && i == 2) recorder.setLoop({1064, 1128, true});
+        const auto pos = looping ? (i < 2 ? 1000 : 1064) : (i < 2 ? 1000 + 64 * i : 2000 + 64 * i);
         recorder.capture(
             input, 1, 64, pos,
             mode ? std::span(&processed, 1) : std::span<const detail::ProcessedInput>{});
@@ -1086,14 +1090,88 @@ TEST_CASE("audio journal placement matches stop for loops seeks and rendered clo
     CHECK(after.startSample == takes[0].startSample);
     CHECK(after.loopStart == takes[0].loop.start);
     CHECK(after.loopEnd == takes[0].loop.end);
-    REQUIRE(after.segments.size() == takes[0].segments.size());
-    for (std::size_t i = 0; i < after.segments.size(); ++i) {
-        CHECK(after.segments[i].fileFrame == takes[0].segments[i].fileFrame);
-        CHECK(after.segments[i].timeline == takes[0].segments[i].timeline);
-    }
     CHECK(takes[0].journal == detail::audioJournalPath(target.file));
     const auto side = requireValue(detail::readSidecar(target.file, root));
     CHECK(side.frames == after.frames);
+    for (const auto& kept : {after.segments, side.segments}) {
+        REQUIRE(kept.size() == takes[0].segments.size());
+        for (std::size_t i = 0; i < kept.size(); ++i) {
+            CHECK(kept[i].fileFrame == takes[0].segments[i].fileFrame);
+            CHECK(kept[i].timeline == takes[0].segments[i].timeline);
+            REQUIRE(kept[i].loop);
+            CHECK(kept[i].loop == takes[0].segments[i].loop);
+        }
+    }
+    std::vector<RecordedLoop> loops;
+    for (const auto& run : takes[0].segments) loops.push_back(*run.loop);
+    const RecordedLoop none, first{1000, 1064}, second{1064, 1128};
+    if (looping)  // the pass on which the loop moved went on into the next one
+        CHECK(loops == std::vector{none, first, second, second, second});
+    else
+        CHECK(loops == std::vector{none, none});
+}
+
+TEST_CASE("recordings from before the runs named their loops still read, as passes of their one") {
+    const fs::path root =
+        fs::temp_directory_path() / ("supple-old-runs-" + std::to_string(test::processId()));
+    fs::remove_all(root);
+    struct Cleanup {
+        fs::path path;
+        ~Cleanup() { fs::remove_all(path); }
+    } cleanup{root};
+    fs::create_directories(root);
+    // Two passes of [1000, 1064), then one from where the loop was moved to: only the first two
+    // can be told apart from a seek.
+    const RecordedLoop none, loop{1000, 1064};
+    const std::vector<RecordedLoop> want{none, loop, none};
+    const auto loopsOf = [](const std::vector<RecordedSegment>& runs) {
+        std::vector<RecordedLoop> out;
+        for (const auto& run : runs) out.push_back(run.loop.value_or(RecordedLoop{-1, -1}));
+        return out;
+    };
+    const std::string runs = "{\"run\":[64,1000]}\n{\"run\":[128,2000]}\n";
+    const std::string punch = R"("punch":{"enabled":false,"start":0,"end":0},)";
+    for (const std::string version : {"1.0", "1.1"}) {
+        CAPTURE(version);
+        const std::string common =
+            version + "\"," + (version == "1.1" ? punch : "") +
+            R"("track":"tr_1","sample_rate":48000,"start_sample":1000,"latency":0,"loop":[1000,1064],)";
+        const auto wav = root / "take.wav";
+        REQUIRE(writeFileAtomic(detail::audioJournalPath(wav),
+                                R"({"schema":"supple.audio-recording/)" + common +
+                                    "\"channels\":1}\n" + runs +
+                                    "{\"captured\":256,\"frames\":256}\n"));
+        const auto audio = requireValue(detail::readAudioJournal(wav, root));
+        CHECK(loopsOf(audio.segments) == want);
+        CHECK(audio.loopStart == 1000);
+        const auto midi = root / "take.midi.jsonl";
+        REQUIRE(writeFileAtomic(midi, R"({"schema":"supple.midi-recording/)" + common +
+                                          R"("device":true,"routed":false,"shift":0})"
+                                          "\n" +
+                                          runs + "{\"captured\":256}\n"));
+        const auto placed = detail::placeMidi(requireValue(detail::readMidiJournal(midi, root)));
+        CHECK(loopsOf(placed.segments) == want);
+    }
+    for (const std::string version : {"1.0", "1.1", "1.2"}) {
+        CAPTURE(version);
+        const auto wav = root / "side.wav";
+        REQUIRE(writeFileAtomic(
+            detail::sidecarPath(wav),
+            R"({"schema":"supple.recording/)" + version + "\"," + (version == "1.2" ? punch : "") +
+                R"("frames":192,"track":"tr_1","sample_rate":48000,"start_sample":1000,)"
+                R"("segments":[[0,1000],[64,1000],[128,2000]],"loop":[1000,1064]})"));
+        CHECK(loopsOf(requireValue(detail::readSidecar(wav, root)).segments) == want);
+    }
+    // A run that names no loop, or half of one, isn't what this version writes.
+    detail::RecordingInfo info{model::Id{model::Kind::Track, 1}, 0, 48000,
+                               {{0, 0, none}, {64, 0, loop}},    0, 0};
+    REQUIRE(detail::writeSidecar(root / "side.wav", info));
+    const auto text = requireValue(readTextFile(detail::sidecarPath(root / "side.wav")));
+    CHECK(text.find("supple.recording/1.3") != std::string::npos);
+    auto damaged = *json::parse(text);
+    damaged["segments"] = *json::parse("[[0,0,0,0],[64,0,1064,1000]]");
+    REQUIRE(writeFileAtomic(detail::sidecarPath(root / "side.wav"), json::writeCanonical(damaged)));
+    CHECK(requireError(detail::readSidecar(root / "side.wav", root)).path == "/segments/1");
 }
 
 TEST_CASE("an audio journal creation failure wakes the model and isolates the failed target") {

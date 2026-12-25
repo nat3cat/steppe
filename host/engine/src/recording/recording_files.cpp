@@ -3,6 +3,7 @@
 #include "recording/recording_files.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <tuple>
@@ -31,6 +32,25 @@ std::optional<RecordedPunch> parsePunch(const json::Value* value) {
         (enabled->asBool() && end->asInt() <= start->asInt()))
         return {};
     return RecordedPunch{enabled->asBool(), start->asInt(), end->asInt()};
+}
+// [0, 0], or a range from the timeline's start on; absent when it is neither.
+std::optional<RecordedLoop> parseLoop(const json::Value& start, const json::Value& end) {
+    const auto bounded = [](const json::Value& v) {
+        return v.isInt() && v.asInt() >= 0 && v.asInt() <= kRecordingClockLimit;
+    };
+    if (!bounded(start) || !bounded(end)) return {};
+    const RecordedLoop loop{start.asInt(), end.asInt()};
+    if (!loop.active() && loop != RecordedLoop{}) return {};
+    return loop;
+}
+
+// Files older than the runs' loops name only the loop at the start: a run from its start on is a
+// pass of it. Whether another came from a seek or from a loop moved meanwhile, they don't say.
+void nameLoops(std::vector<RecordedSegment>& runs, RecordedLoop loop) {
+    for (auto& run : runs) {
+        const bool pass = &run != &runs.front() && loop.active() && run.timeline == loop.start;
+        run.loop = pass ? loop : RecordedLoop{};
+    }
 }
 }  // namespace
 
@@ -65,10 +85,14 @@ std::filesystem::path sidecarPath(const std::filesystem::path& wav) {
 
 Status writeSidecar(const std::filesystem::path& wav, const RecordingInfo& info) {
     json::Value v = json::Value::object();
-    v["schema"] = info.punch    ? "supple.recording/1.2"
+    const bool loops =
+        info.segments.size() > 1 && std::any_of(info.segments.begin(), info.segments.end(),
+                                                [](const auto& run) { return run.loop; });
+    v["schema"] = loops         ? "supple.recording/1.3"
+                  : info.punch  ? "supple.recording/1.2"
                   : info.frames ? "supple.recording/1.1"
                                 : "supple.recording/1.0";
-    if (info.punch) v["punch"] = punchJson(*info.punch);
+    if (info.punch || loops) v["punch"] = punchJson(info.punch.value_or(RecordedPunch{}));
     if (info.frames) v["frames"] = static_cast<long long>(*info.frames);
     v["track"] = info.track.str();
     v["start_sample"] = static_cast<long long>(info.startSample);
@@ -80,6 +104,11 @@ Status writeSidecar(const std::filesystem::path& wav, const RecordingInfo& info)
             json::Value row = json::Value::array();
             row.push_back(static_cast<long long>(sg.fileFrame));
             row.push_back(static_cast<long long>(sg.timeline));
+            if (loops) {
+                const auto loop = sg.loop.value_or(RecordedLoop{});
+                row.push_back(static_cast<long long>(loop.start));
+                row.push_back(static_cast<long long>(loop.end));
+            }
             segs.push_back(std::move(row));
         }
         v["segments"] = std::move(segs);
@@ -102,11 +131,14 @@ Result<RecordingInfo> readSidecar(const std::filesystem::path& wav,
                      "restore a valid recording sidecar or skip this file");
     };
     const auto* schema = v->find("schema");
-    if (!v->isObject() || !schema || !schema->isString() ||
-        (schema->asString() != "supple.recording/1.0" &&
-         schema->asString() != "supple.recording/1.1" &&
-         schema->asString() != "supple.recording/1.2"))
-        return invalid("/schema", "unsupported recording schema/version");
+    constexpr std::array<std::string_view, 4> kVersions = {
+        "supple.recording/1.0", "supple.recording/1.1", "supple.recording/1.2",
+        "supple.recording/1.3"};
+    const auto known = v->isObject() && schema && schema->isString()
+                           ? std::find(kVersions.begin(), kVersions.end(), schema->asString())
+                           : kVersions.end();
+    if (known == kVersions.end()) return invalid("/schema", "unsupported recording schema/version");
+    const auto version = known - kVersions.begin();
     const auto* track = v->find("track");
     const auto* start = v->find("start_sample");
     const auto* rate = v->find("sample_rate");
@@ -116,12 +148,11 @@ Result<RecordingInfo> readSidecar(const std::filesystem::path& wav,
     if (!rate || !rate->isNumber() || !std::isfinite(rate->asDouble()) || rate->asDouble() <= 0)
         return invalid("/sample_rate", "expected a positive finite rate");
     RecordingInfo info{*id, start->asInt(), rate->asDouble(), {}, 0, 0};
-    if (schema->asString() == "supple.recording/1.2") {
+    if (version >= 2) {
         info.punch = parsePunch(v->find("punch"));
         if (!info.punch) return invalid("/punch", "expected a bounded punch range");
     }
-    if (schema->asString() == "supple.recording/1.1" ||
-        (schema->asString() == "supple.recording/1.2" && v->find("frames"))) {
+    if (version == 1 || (version >= 2 && v->find("frames"))) {
         const auto* frames = v->find("frames");
         if (!frames || !frames->isInt() || frames->asInt() < 0 ||
             frames->asInt() > kRecordingClockLimit)
@@ -139,14 +170,20 @@ Result<RecordingInfo> readSidecar(const std::filesystem::path& wav,
         const bool noLoop = info.loopStart == 0 && info.loopEnd == 0;  // runs split by seeks
         if (!noLoop && (info.loopStart < 0 || info.loopEnd <= info.loopStart))
             return invalid("/loop", "expected [0, 0] or a nonnegative, increasing loop range");
+        const bool loops = version >= 3;
         for (std::size_t i = 0; i < segs->size(); ++i) {
             const auto& row = segs->at(i);
-            if (!row.isArray() || row.size() != 2 || !row.at(0).isInt() || !row.at(1).isInt() ||
-                row.at(0).asInt() < 0 || (i && row.at(0).asInt() <= info.segments.back().fileFrame))
-                return invalid("/segments/" + std::to_string(i),
-                               "expected increasing nonnegative file frames");
-            info.segments.push_back({row.at(0).asInt(), row.at(1).asInt()});
+            const std::string at = "/segments/" + std::to_string(i);
+            if (!row.isArray() || row.size() != (loops ? 4u : 2u) || !row.at(0).isInt() ||
+                !row.at(1).isInt() || row.at(0).asInt() < 0 ||
+                (i && row.at(0).asInt() <= info.segments.back().fileFrame))
+                return invalid(at, "expected increasing nonnegative file frames");
+            RecordedSegment run{row.at(0).asInt(), row.at(1).asInt()};
+            if (loops && !(run.loop = parseLoop(row.at(2), row.at(3))))
+                return invalid(at, "expected [0, 0] or an increasing range as the run's loop");
+            info.segments.push_back(run);
         }
+        if (!loops) nameLoops(info.segments, {info.loopStart, info.loopEnd});
         if (info.segments.front().fileFrame != 0 ||
             info.segments.front().timeline != info.startSample)
             return invalid("/segments/0",
@@ -175,12 +212,12 @@ RecordedTake placeMidi(const MidiCapture& c) {
     r.startSample += c.latency - clock;
     if (midi.routed)
         r.frames += clock - (midi.ports ? std::min(c.latency, midi.shift) : midi.shift);
-    if (r.frames > 0) r.segments.push_back({0, r.startSample});
+    if (r.frames > 0) r.segments.push_back({0, r.startSample, RecordedLoop{}});
     for (const RecordedSegment& run : c.runs) {
         const auto boundary = run.fileFrame + clock;
-        if (boundary < r.frames) r.segments.push_back({boundary, run.timeline});
+        if (boundary < r.frames) r.segments.push_back({boundary, run.timeline, run.loop});
     }
-    if (c.loop.active()) r.loop = {c.loop.start, c.loop.end};
+    r.loop = c.loop;
     r.overflowFrames = c.overflow;
     auto append = [&](const CapturedMidiEvent& ev) {
         // ev.at counts captured frames like an audio file's frames; the
@@ -244,7 +281,11 @@ RecordedTake placeMidi(const MidiCapture& c) {
 
 namespace {
 constexpr std::string_view kJournalSuffix = ".midi.jsonl";
-constexpr std::string_view kJournalSchema = "supple.midi-recording/1.1";
+// 1.0, 1.1 with the punch, and 1.2 with each run's loop.
+constexpr std::array<std::string_view, 3> kJournalSchemas = {
+    "supple.midi-recording/1.0", "supple.midi-recording/1.1", "supple.midi-recording/1.2"};
+constexpr std::array<std::string_view, 3> kAudioJournalSchemas = {
+    "supple.audio-recording/1.0", "supple.audio-recording/1.1", "supple.audio-recording/1.2"};
 constexpr std::int64_t kJournalClockLimit = kRecordingClockLimit;
 bool clock(const json::Value& v, std::int64_t low = -kJournalClockLimit) {
     return v.isInt() && v.asInt() >= low && v.asInt() <= kJournalClockLimit;
@@ -268,8 +309,6 @@ bool isAudioJournal(const std::filesystem::path& file) {
 }
 
 namespace {
-constexpr std::string_view kAudioJournalSchema = "supple.audio-recording/1.1";
-
 Error journalError(const std::filesystem::path& file, std::string path, std::string message) {
     return Error("record.journal", file.string() + ": " + message, std::move(path),
                  "skip this file; it is not a readable recording journal");
@@ -277,7 +316,8 @@ Error journalError(const std::filesystem::path& file, std::string path, std::str
 
 struct JournalFormat {
     bool audio = false;
-    bool punch = false;  // 1.1: the header and progress lines carry the punch
+    bool punch = false;  // the header and progress lines carry it
+    bool loops = false;  // the runs' lines carry theirs
 };
 
 // The first line. The error is what `file` lacks.
@@ -285,10 +325,12 @@ Status readHeader(const std::filesystem::path& file, const json::Value& v, Journ
                   MidiCapture& c) {
     const auto* schema = v.isObject() ? v.find("schema") : nullptr;
     const std::string name = schema && schema->isString() ? schema->asString() : std::string();
-    format.punch = name == (format.audio ? kAudioJournalSchema : kJournalSchema);
-    if (!format.punch &&
-        name != (format.audio ? "supple.audio-recording/1.0" : "supple.midi-recording/1.0"))
+    const auto& versions = format.audio ? kAudioJournalSchemas : kJournalSchemas;
+    const auto version = std::find(versions.begin(), versions.end(), name) - versions.begin();
+    if (version == std::ssize(versions))
         return journalError(file, "/0/schema", "unsupported recording journal schema/version");
+    format.punch = version >= 1;
+    format.loops = version >= 2;
     const auto* track = v.find("track");
     const auto id = track && track->isString() ? model::Id::parse(track->asString()) : std::nullopt;
     if (!id || id->kind != model::Kind::Track)
@@ -320,13 +362,12 @@ Status readHeader(const std::filesystem::path& file, const json::Value& v, Journ
         return journalError(file, "/0",
                             "expected sample_rate, start_sample, latency, shift, device, "
                             "routed and loop, within the range a recording can have");
-    const auto from = loop->at(0).asInt(), to = loop->at(1).asInt();
-    if (to <= from && (from != 0 || to != 0))
-        return journalError(file, "/0/loop", "expected [0, 0] or an increasing loop range");
+    const auto range = parseLoop(loop->at(0), loop->at(1));
+    if (!range) return journalError(file, "/0/loop", "expected [0, 0] or an increasing loop range");
     c.track = *id;
     c.rate = rate->asDouble();
     c.midi.ports = device ? 1 : 0;
-    c.loop = {from, to, to > from};
+    c.loop = *range;
     if (format.audio) {
         const auto* channels = v.find("channels");
         if (!channels || !channels->isInt() || channels->asInt() < 1 || channels->asInt() > 64)
@@ -368,11 +409,19 @@ bool readEvent(const json::Value& v, MidiCapture& c) {
     return true;
 }
 
-bool readRun(const json::Value& run, MidiCapture& c) {
+bool readRun(const json::Value& line, const JournalFormat& format, MidiCapture& c) {
+    const auto& run = *line.find("run");
     if (!run.isArray() || run.size() != 2 || !clock(run.at(0), 0) || !clock(run.at(1)) ||
         (!c.runs.empty() && run.at(0).asInt() < c.runs.back().fileFrame))
         return false;
-    c.runs.push_back({run.at(0).asInt(), run.at(1).asInt()});
+    RecordedSegment read{run.at(0).asInt(), run.at(1).asInt()};
+    if (format.loops) {
+        const auto* loop = line.find("loop");
+        if (!loop || !loop->isArray() || loop->size() != 2 ||
+            !(read.loop = parseLoop(loop->at(0), loop->at(1))))
+            return false;
+    }
+    c.runs.push_back(read);
     return true;
 }
 
@@ -395,7 +444,7 @@ bool readProgress(const json::Value& v, const JournalFormat& format, MidiCapture
 bool readLine(const json::Value& v, const JournalFormat& format, MidiCapture& c) {
     if (v.isArray()) return !format.audio && readEvent(v, c);
     if (!v.isObject()) return false;
-    if (const auto* run = v.find("run")) return readRun(*run, c);
+    if (v.find("run")) return readRun(v, format, c);
     return v.find("captured") && readProgress(v, format, c);
 }
 
@@ -428,6 +477,12 @@ Result<MidiCapture> readJournal(const std::filesystem::path& file,
         whole = v && readLine(*v, format, c);
     }
     if (torn) *torn = !whole || at < text->size();
+    if (!format.loops) {
+        std::vector<RecordedSegment> runs = {{0, c.start + c.latency}};
+        runs.insert(runs.end(), c.runs.begin(), c.runs.end());
+        nameLoops(runs, c.loop);
+        c.runs.assign(runs.begin() + 1, runs.end());
+    }
     std::stable_sort(c.events.begin(), c.events.end(),
                      [](const auto& a, const auto& b) { return a.at < b.at; });
     return c;
@@ -446,10 +501,10 @@ Result<RecordingInfo> readAudioJournal(const std::filesystem::path& wav,
     RecordingInfo info{c.track, c.start, c.rate, {}, c.loop.start, c.loop.end};
     info.frames = c.audioFrames;
     info.punch = c.punch;
-    if (c.audioFrames > 0) info.segments.push_back({0, c.start});
+    if (c.audioFrames > 0) info.segments.push_back({0, c.start, RecordedLoop{}});
     for (const auto& run : c.runs) {
         const auto frame = run.fileFrame + c.latency;
-        if (frame < c.audioFrames) info.segments.push_back({frame, run.timeline});
+        if (frame < c.audioFrames) info.segments.push_back({frame, run.timeline, run.loop});
     }
     return info;
 }
@@ -498,7 +553,7 @@ std::string RecordingJournal::lines(const Take& take, const Progress& now) {
     std::string out;
     if (!header_) {
         auto h = json::Value::object(
-            {{"schema", std::string(audio ? kAudioJournalSchema : kJournalSchema)},
+            {{"schema", std::string((audio ? kAudioJournalSchemas : kJournalSchemas).back())},
              {"punch", punchJson(take.punch)},
              {"track", target.track.str()},
              {"sample_rate", take.rate},
@@ -515,9 +570,12 @@ std::string RecordingJournal::lines(const Take& take, const Progress& now) {
         out += journalLine(h);
         header_ = true;
     }
-    for (; runs_ < now.runs.size(); ++runs_)
+    for (; runs_ < now.runs.size(); ++runs_) {
+        const auto& run = now.runs[runs_];
+        const auto loop = run.loop.value_or(RecordedLoop{});
         out += journalLine(json::Value::object(
-            {{"run", pair(now.runs[runs_].fileFrame, now.runs[runs_].timeline)}}));
+            {{"run", pair(run.fileFrame, run.timeline)}, {"loop", pair(loop.start, loop.end)}}));
+    }
     for (; events_ < now.events.size(); ++events_) {
         const auto& e = now.events[events_];
         json::Value row = json::Value::array();

@@ -1930,13 +1930,14 @@ TEST_CASE("record.commit refuses a punch or a loop no recording can have") {
     struct Args {
         std::string punch = R"({"enabled":true,"start":0,"end":1})";
         std::string loopStart = "0", loopEnd = "0";
+        std::string runLoop = {};
     };
     auto commit = [&](const Args& a) {
         auto args = requireValue(json::parse(
             std::string(R"({"takes":[{"track":"tr_1","file":"","hash":"","start_sample":0,)") +
             R"("frames":48000,"sample_rate":48000,"midi":true,"loop_start":)" + a.loopStart +
             R"(,"loop_end":)" + a.loopEnd +
-            R"(,"overflow_frames":0,"segments":[{"file_frame":0,"timeline":0}],)" +
+            R"(,"overflow_frames":0,"segments":[{"file_frame":0,"timeline":0)" + a.runLoop + "}]," +
             R"("events":[{"timeline":0,"run":0,"voice":-1,"bytes":[144,60,100]},)" +
             R"({"timeline":24000,"run":0,"voice":-1,"bytes":[128,60,0]}]}],"punch":)" + a.punch +
             "}"));
@@ -1954,6 +1955,10 @@ TEST_CASE("record.commit refuses a punch or a loop no recording can have") {
         {{R"({"enabled":true,"start":0,"end":1})", "24000", "24000"},
          "record.loop",
          "/args/takes/0/loop_end"},
+        {{R"({"enabled":true,"start":0,"end":1})", "0", "0",
+          R"(,"loop_start":48000,"loop_end":24000)"},
+         "record.loop",
+         "/args/takes/0/segments/0/loop_end"},
     };
     for (const auto& [args, code, path] : cases) {
         INFO(args.punch << " loop " << args.loopStart << ".." << args.loopEnd);

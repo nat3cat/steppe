@@ -892,6 +892,198 @@ TEST_CASE("stacking is one undo step that comes back byte for byte, and survives
     CHECK(heardIndices(f) == std::vector<std::int64_t>{0, 1, 0});
 }
 
+// --- a loop that moves while recording --------------------------------------------------------
+
+namespace {
+std::int64_t at(double seconds) { return static_cast<std::int64_t>(seconds * kRate); }
+
+struct PlayedRun {
+    double from = 0, seconds = 0;     // of the timeline
+    double loopFrom = 0, loopTo = 0;  // the loop whose wrap began it; 0 to 0: none
+};
+// The runs, one after the other in the file, as the recorder names them.
+void playRuns(RecordedTake& r, const std::vector<PlayedRun>& runs, RecordedLoop startLoop = {}) {
+    r.segments.clear();
+    r.frames = 0;
+    for (const PlayedRun& run : runs) {
+        r.segments.push_back(
+            {r.frames, at(run.from), RecordedLoop{at(run.loopFrom), at(run.loopTo)}});
+        r.frames += at(run.seconds);
+    }
+    r.startSample = r.segments.front().timeline;
+    r.loop = startLoop;
+}
+double secondsOf(const std::vector<PlayedRun>& runs) {
+    double sum = 0;
+    for (const auto& run : runs) sum += run.seconds;
+    return sum;
+}
+
+// Three passes of [4, 5) s, the loop moved to [5, 6) during the third, and two passes of that.
+const std::vector<PlayedRun> kMovedOn = {
+    {4, 1}, {4, 1, 4, 5}, {4, 2, 4, 5}, {5, 1, 5, 6}, {5, 0.5, 5, 6}};
+
+struct LaidItem {
+    double from, to;            // seconds
+    std::vector<double> takes;  // where each take reads the file at the item's start, in seconds
+    std::size_t active;
+    bool operator==(const LaidItem&) const = default;
+};
+std::ostream& operator<<(std::ostream& out, const LaidItem& item) {
+    out << "[" << item.from << ", " << item.to << ") {";
+    for (const double t : item.takes) out << " " << t;
+    return out << " } " << item.active;
+}
+std::vector<LaidItem> laidItems(const model::Session& s, const std::vector<model::Id>& items) {
+    std::vector<LaidItem> out;
+    for (const auto id : items) {
+        const model::Item& it = *s.items.find(id);
+        const auto span = model::itemSpan(s, it);
+        LaidItem laid{
+            std::round(span.startSec * 1000) / 1000, std::round(span.endSec * 1000) / 1000, {}, 0};
+        for (const auto take : it.takes) {
+            if (take == *it.activeTake) laid.active = laid.takes.size();
+            laid.takes.push_back(std::round(s.takes.find(take)->startOffset * 1000) / 1000);
+        }
+        out.push_back(std::move(laid));
+    }
+    return out;
+}
+}  // namespace
+
+TEST_CASE("a loop moved while recording: each range is an item with its own passes") {
+    StackFixture f;
+    RecordedTake r = f.pass("moved.wav", 4, secondsOf(kMovedOn));
+    playRuns(r, kMovedOn, {at(4), at(5)});
+    const model::Session before = f.app->head();
+    const auto done = requireValue(f.app->commitTakes({r}));
+    auto items = f.pieces();
+    REQUIRE(items.size() == 3);
+    items.erase(items.begin());  // the fixture's own
+    // The pass on which the loop moved belongs to both, and the last whole pass is heard.
+    const std::vector<LaidItem> want{{4, 5, {0, 1, 2}, 2}, {5, 6, {3, 4, 5}, 1}};
+    CHECK(laidItems(f.app->head(), items) == want);
+    CHECK(done.size() == 2);
+
+    // The step comes back, by redo and by replaying it on the version it was made on.
+    const model::Session after = f.app->head();
+    const auto invocations = f.app->versions().version(after.version)->txn.invocations;
+    f.run("history.undo");
+    CHECK(objectsOf(f.app->head()) == objectsOf(before));
+    f.run("history.redo");
+    CHECK(objectsOf(f.app->head()) == objectsOf(after));
+    const auto replayed =
+        requireValue(f.app->history().replay(f.registry, before, invocations, after.version + 1));
+    CHECK(objectsOf(replayed.session) == objectsOf(after));
+}
+
+TEST_CASE("a loop left behind while recording: what was played on is an item after the passes") {
+    StackFixture f;
+    RecordedTake r = f.pass("left.wav", 4, 4.5);
+    SUBCASE("switched off during the second pass") {
+        playRuns(r, {{4, 1}, {4, 3.5, 4, 5}}, {at(4), at(5)});
+        requireValue(f.app->commitTakes({r}));
+        auto items = f.pieces();
+        items.erase(items.begin());
+        CHECK(laidItems(f.app->head(), items) ==
+              std::vector<LaidItem>{{4, 5, {0, 1}, 1}, {5, 7.5, {2}, 0}});
+    }
+    SUBCASE("the next one lies further on") {
+        playRuns(r, {{4, 1}, {4, 3, 4, 5}, {6, 0.5, 6, 7}}, {at(4), at(5)});
+        requireValue(f.app->commitTakes({r}));
+        auto items = f.pieces();
+        items.erase(items.begin());
+        CHECK(laidItems(f.app->head(), items) ==
+              std::vector<LaidItem>{{4, 5, {0, 1}, 1}, {5, 6, {2}, 0}, {6, 7, {3, 4}, 0}});
+    }
+    SUBCASE("set during a first run without one: what came before it stays") {
+        playRuns(r, {{4, 3}, {6, 1, 6, 7}, {6, 0.5, 6, 7}});
+        requireValue(f.app->commitTakes({r}));
+        auto items = f.pieces();
+        items.erase(items.begin());
+        CHECK(laidItems(f.app->head(), items) ==
+              std::vector<LaidItem>{{4, 6, {0}, 0}, {6, 7, {2, 3, 4}, 1}});
+    }
+    SUBCASE("a seek away from it: a run of its own") {
+        playRuns(r, {{4, 1}, {4, 0.5, 4, 5}, {8, 1}}, {at(4), at(5)});
+        requireValue(f.app->commitTakes({r}));
+        auto items = f.pieces();
+        items.erase(items.begin());
+        CHECK(laidItems(f.app->head(), items) ==
+              std::vector<LaidItem>{{4, 5, {0, 1}, 0}, {8, 9, {1.5}, 0}});
+    }
+}
+
+TEST_CASE("two loops over one another make items side by side: nothing sounds twice") {
+    StackFixture f;
+    RecordedTake r = f.pass("over.wav", 4, 8);
+    const auto lay = [&](const std::vector<PlayedRun>& runs, RecordedLoop first) {
+        playRuns(r, runs, first);
+        requireValue(f.app->commitTakes({r}));
+        auto items = f.pieces();
+        items.erase(items.begin());
+        return laidItems(f.app->head(), items);
+    };
+    SUBCASE("moved by half its length") {
+        // The common part has the passes of both, and plays the newest whole one of the later.
+        CHECK(lay({{4, 2}, {4, 3, 4, 6}, {5, 2, 5, 7}}, {at(4), at(6)}) ==
+              std::vector<LaidItem>{{4, 5, {0, 2}, 1}, {5, 7, {1, 3, 5}, 2}});
+    }
+    SUBCASE("made shorter") {
+        CHECK(lay({{4, 3}, {4, 1, 4, 7}, {4, 1, 4, 5}}, {at(4), at(7)}) ==
+              std::vector<LaidItem>{{4, 5, {0, 3, 4}, 2}, {5, 7, {1}, 0}});
+    }
+    SUBCASE("made longer, and the first one never again") {
+        CHECK(lay({{4, 1}, {4, 2, 4, 5}, {4, 1, 4, 6}}, {at(4), at(5)}) ==
+              std::vector<LaidItem>{{4, 6, {0, 1, 3}, 1}});
+    }
+}
+
+TEST_CASE("an unchanged loop, and a step from before runs named theirs, are laid as they were") {
+    StackFixture f;
+    // From 3.5 s into the loop [4, 5): the way in stays in the file.
+    const std::vector<PlayedRun> runs{{3.5, 1.5}, {4, 1, 4, 5}, {4, 0.5, 4, 5}};
+    const std::vector<LaidItem> want{{4, 5, {0.5, 1.5, 2.5}, 1}};
+    RecordedTake r = f.pass("plain.wav", 3.5, secondsOf(runs));
+    playRuns(r, runs, {at(4), at(5)});
+    SUBCASE("unchanged") {}
+    SUBCASE("an older step") {
+        for (auto& run : r.segments) run.loop.reset();
+    }
+    requireValue(f.app->commitTakes({r}));
+    auto items = f.pieces();
+    items.erase(items.begin());
+    CHECK(laidItems(f.app->head(), items) == want);
+    // An older step whose loop had moved keeps placing what it placed: ids of later steps count
+    // on it.
+    playRuns(r, kMovedOn, {at(4), at(5)});
+    for (auto& run : r.segments) run.loop.reset();
+    f.run("history.undo");
+    requireValue(f.app->commitTakes({r}));
+    CHECK(f.pieces().size() == 2);
+}
+
+TEST_CASE("passes of two loops over one item are its takes together, each heard where it was") {
+    StackFixture f(8.0);  // it_1 is [0, 8) s
+    RecordedTake r = f.pass("both.wav", 2, 4.5);
+    SUBCASE("a loop moved on, then switched off") {
+        // [2, 3) twice, on through [3, 5) with the loop off.
+        playRuns(r, {{2, 1}, {2, 3, 2, 3}}, {at(2), at(3)});
+        const auto done = requireValue(f.app->commitTakes({r}));
+        CHECK(done.size() == 1);
+        CHECK(done[0].takes.size() == 2);
+        // The last pass went on: one stretch, without a seam where the loop ended.
+        CHECK(heardIndices(f) == std::vector<std::int64_t>{0, 2, 0});
+    }
+    SUBCASE("a seek while recording") {
+        playRuns(r, {{2, 1}, {5, 1}});
+        const auto done = requireValue(f.app->commitTakes({r}));
+        CHECK(done.size() == 1);
+        CHECK(heardIndices(f) == std::vector<std::int64_t>{0, 1, 0, 2, 0});
+    }
+    for (const auto id : f.pieces()) CHECK(f.app->head().items.find(id)->takes.size() == 3);
+}
+
 // --- MIDI -----------------------------------------------------------------------------------
 
 namespace {
@@ -1116,6 +1308,37 @@ TEST_CASE("an overdub past the route limit says why in its record.warning event"
     REQUIRE_FALSE(done[0].warnings.empty());
     CHECK(done[0].warnings.front().reason == model::RouteWarningReason::Limit);
     CHECK(f.app->head().modulations.size() == model::kMaxModulations);
+}
+
+TEST_CASE("midi_overdub under a loop that moves: each pass goes into the item under it") {
+    MidiFixture f;  // it_1 is bar 1, [0, 2) s
+    f.run("item.add", R"({"track":"tr_1","bar":2,"notation":"voice v; 1: C3:w"})");
+    f.run("track.set", R"({"track":"tr_1","record_mode":"midi_overdub"})");
+    // Two passes over bar 1, the loop moved on to bar 2 on the second, one more there, and out.
+    RecordedTake r = f.played(0, 0);
+    playRuns(r, {{0, 2}, {0, 4, 0, 2}, {2, 3, 2, 4}}, {0, at(2)});
+    r.midi.clear();
+    const auto note = [&](std::uint32_t run, double on, std::uint8_t key) {
+        r.midi.push_back({at(on), run, {0x90, key, 100}});
+        r.midi.push_back({at(on + 0.25), run, {0x80, key, 0}});
+    };
+    note(0, 0.5, 60);
+    note(1, 1.0, 62);
+    note(1, 2.5, 64);
+    note(2, 3.0, 65);
+    note(2, 4.5, 67);
+    const auto done = requireValue(f.app->commitTakes({r}));
+    CHECK(done.size() == 3);
+    const auto played = [&](unsigned item) {
+        const model::Item& it = *f.app->head().items.find(model::Id{model::Kind::Item, item});
+        std::vector<int> keys;
+        for (const auto& n : f.notes(*it.activeTake).notes) keys.push_back(n.pitch);
+        std::sort(keys.begin(), keys.end());
+        return std::pair{it.takes.size(), keys};
+    };
+    CHECK(played(1) == std::pair{std::size_t{2}, std::vector<int>{60, 60, 62}});
+    CHECK(played(2) == std::pair{std::size_t{2}, std::vector<int>{48, 64, 65}});
+    CHECK(played(3) == std::pair{std::size_t{1}, std::vector<int>{67}});  // no item under it
 }
 
 TEST_CASE("midi_overdub keeps its own rule: a take with the played notes added") {

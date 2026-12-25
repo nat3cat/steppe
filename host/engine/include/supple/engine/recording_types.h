@@ -59,11 +59,21 @@ struct RecordedMidiEvent {
     int voice = -1;
 };
 
+// A loop's range in recording frames; [0, 0] is none.
+struct RecordedLoop {
+    std::int64_t start = 0, end = 0;
+    bool active() const { return end > start; }
+    bool operator==(const RecordedLoop&) const = default;
+};
+
 // A contiguous run of a recording on the timeline: a loop wrap starts a new
 // one. Frames from `fileFrame` on were heard at `timeline` on.
 struct RecordedSegment {
     std::int64_t fileFrame = 0;
     std::int64_t timeline = 0;
+    // The loop whose wrap began the run, inactive when none did (the first run,
+    // one after a seek). Absent in steps of the history that don't say.
+    std::optional<RecordedLoop> loop = {};
 };
 
 // A writer-thread failure, consumed by the model before recording stops.
@@ -90,12 +100,9 @@ struct RecordedTake {
     std::int64_t startSample = 0;   // timeline sample of the file's first frame (may be < 0)
     std::int64_t frames = 0;
     // The runs, in file order; the first is {0, startSample}. More than one:
-    // loop passes (`loop` is the loop they were recorded in), or runs split
-    // by seeks while no loop was active (`loop` is then [0, 0]).
+    // loop passes, or runs split by seeks, as each says.
     std::vector<RecordedSegment> segments;
-    struct {
-        std::int64_t start = 0, end = 0;
-    } loop;
+    RecordedLoop loop;                 // the one in effect as the recording started
     std::uint64_t overflowFrames = 0;  // input lost because the disk fell behind
     std::string error;                 // first file/sidecar error of this target, if any
     std::optional<Error> failure;      // structured first error, including stop/close failures

@@ -13,6 +13,7 @@ namespace {
 
 struct RecSegmentArg {
     std::int64_t fileFrame = 0, timeline = 0;
+    std::optional<std::int64_t> loopStart, loopEnd;  // absent in older histories
 };
 struct RecMidiArg {
     std::int64_t timeline = 0, run = 0;
@@ -62,6 +63,9 @@ schema::Schema<RecordCommitArgs> recordCommitSchema() {
     auto segment = schema::object<RecSegmentArg>("record_commit_segment")
                        .field("file_frame", &RecSegmentArg::fileFrame, length)
                        .field("timeline", &RecSegmentArg::timeline, clock)
+                       .field("loop_start", &RecSegmentArg::loopStart,
+                              length.doc("The loop whose wrap began the run; 0 to 0 for none"))
+                       .field("loop_end", &RecSegmentArg::loopEnd, length)
                        .build();
     auto event =
         schema::object<RecMidiArg>("record_commit_event")
@@ -122,12 +126,29 @@ Result<json::Value> recordCommit(const RecordCommitArgs& a, Context& ctx) {
         r.hash = t.hash;
         r.startSample = t.startSample;
         r.frames = t.frames;
-        for (const auto& g : t.segments) r.segments.push_back({g.fileFrame, g.timeline});
-        // As a journal's header: a loop ends after it starts, or is
-        // [0, 0] (none).
-        if (t.loopEnd <= t.loopStart && (t.loopStart != 0 || t.loopEnd != 0))
-            return Error("record.loop", "the recorded loop ends before it starts", at + "/loop_end",
+        // As a journal's: a loop ends after it starts, or is [0, 0] (none).
+        const auto loopOf = [](std::int64_t from, std::int64_t to,
+                               const std::string& where) -> Result<RecordedLoop> {
+            const RecordedLoop loop{from, to};
+            if (loop.active() || loop == RecordedLoop{}) return loop;
+            return Error("record.loop", "the recorded loop ends before it starts",
+                         where + "/loop_end",
                          "give loop_end after loop_start, or both 0 for no loop");
+        };
+        for (std::size_t k = 0; k < t.segments.size(); ++k) {
+            const RecSegmentArg& g = t.segments[k];
+            RecordedSegment run{g.fileFrame, g.timeline};
+            if (g.loopStart || g.loopEnd) {
+                auto loop = loopOf(g.loopStart.value_or(0), g.loopEnd.value_or(0),
+                                   at + "/segments/" + std::to_string(k));
+                if (!loop) return std::move(loop).error();
+                run.loop = *loop;
+            }
+            r.segments.push_back(run);
+        }
+        auto loop = loopOf(t.loopStart, t.loopEnd, at);
+        if (!loop) return std::move(loop).error();
+        r.loop = *loop;
         // The punch, in this take's frames, within the same bound
         // as its clocks: placement converts and clips with it.
         const double limit = static_cast<double>(detail::kRecordingClockLimit);
@@ -138,8 +159,6 @@ Result<json::Value> recordCommit(const RecordCommitArgs& a, Context& ctx) {
                              std::string("the punch ") + name + " is beyond any recording's length",
                              std::string("/punch/") + name,
                              "give a punch within the recording's range, in seconds");
-        r.loop.start = t.loopStart;
-        r.loop.end = t.loopEnd;
         r.overflowFrames = static_cast<std::uint64_t>(t.overflowFrames);
         r.sampleRate = t.sampleRate;
         r.isMidi = t.midi;
@@ -264,7 +283,14 @@ json::Value recordCommitArgs(const std::vector<RecordedTake>& takes, const Trans
         t.hash = r.hash;
         t.startSample = r.startSample;
         t.frames = r.frames;
-        for (const auto& g : r.segments) t.segments.push_back({g.fileFrame, g.timeline});
+        for (const auto& g : r.segments) {
+            RecSegmentArg run{g.fileFrame, g.timeline, {}, {}};
+            if (g.loop) {
+                run.loopStart = g.loop->start;
+                run.loopEnd = g.loop->end;
+            }
+            t.segments.push_back(run);
+        }
         t.loopStart = r.loop.start;
         t.loopEnd = r.loop.end;
         t.overflowFrames = static_cast<std::int64_t>(r.overflowFrames);

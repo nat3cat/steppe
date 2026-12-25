@@ -66,7 +66,8 @@ Recorder::Recorder(std::vector<RecordTarget> targets, double rate, std::int64_t 
       latency_(latency),
       startPunch_(punch),
       punch_(punch),
-      loop_(loop.active() ? loop : LoopRange{}) {
+      loop_(loop.active() ? RecordedLoop{loop.start, loop.end} : RecordedLoop{}),
+      playing_(loop) {
     for (RecordTarget& t : targets) {
         if (t.midi) {
             auto track = std::make_unique<MidiTrack>();
@@ -200,7 +201,14 @@ void Recorder::capture(const float* const* in, std::uint32_t inChannels, std::ui
         started_.store(true, std::memory_order_release);
     } else if (pos != expected_ &&  // a loop wrap: a new run on the timeline
                !(driftTolerant_ && std::abs(pos - expected_) < static_cast<std::int64_t>(frames))) {
-        if (!segmentRing_.push({captured_, pos})) {
+        // The positions of a wrap are whole samples only where the song's
+        // clock is on one, and step by the chase's speed while following.
+        const std::int64_t slack = driftTolerant_ ? static_cast<std::int64_t>(frames) : 1;
+        const bool wrapped = playing_.active() && std::abs(expected_ - playing_.end) <= slack &&
+                             std::abs(pos - playing_.start) <= slack;
+        if (!segmentRing_.push(
+                {captured_, pos,
+                 wrapped ? RecordedLoop{playing_.start, playing_.end} : RecordedLoop{}})) {
             runsFull_.store(true, std::memory_order_release);
             segmentOverflowPending_.store(true, std::memory_order_release);
             if (mainWake_) mainWake_->notify();
@@ -468,12 +476,13 @@ void Recorder::writerLoop() {
     if (started_.load(std::memory_order_acquire)) {
         const auto start = start_.load(std::memory_order_relaxed);
         for (auto& t : tracks_) {
-            RecordingInfo info{t->target.track, start, rate_, {{0, start}}, loop_.start, loop_.end};
+            RecordingInfo info{t->target.track, start,    rate_, {{0, start, RecordedLoop{}}},
+                               loop_.start,     loop_.end};
             info.segments.reserve(segments_.size() + 1);
             for (const RecordedSegment& sg : segments_) {
                 const auto frame = sg.fileFrame + latency_;
                 if (frame < static_cast<std::int64_t>(t->writer.frames()))
-                    info.segments.push_back({frame, sg.timeline});
+                    info.segments.push_back({frame, sg.timeline, sg.loop});
             }
             info.frames = static_cast<std::int64_t>(t->writer.frames());
             info.punch = getPunch();
@@ -493,10 +502,10 @@ std::vector<RecordedTake> Recorder::finish() {
     const bool runsFull = runsFull_.load(std::memory_order_acquire);
     // A run captured at output position P from file frame F was heard a
     // round trip earlier: its first frame on the timeline is F + latency.
-    std::vector<RecordedSegment> segments = {{0, start}};
+    std::vector<RecordedSegment> segments = {{0, start, RecordedLoop{}}};
     segments.reserve(segments_.size() + 1);
     for (const RecordedSegment& sg : segments_)
-        segments.push_back({sg.fileFrame + latency_, sg.timeline});
+        segments.push_back({sg.fileFrame + latency_, sg.timeline, sg.loop});
     const auto punch = getPunch();
     // MIDI (ADR-0068): placed by the rule a journal's recovery uses too.
     for (auto& t : midiTracks_) {
@@ -532,7 +541,7 @@ std::vector<RecordedTake> Recorder::finish() {
         r.frames = static_cast<std::int64_t>(t->writer.frames());
         for (const RecordedSegment& sg : segments)
             if (sg.fileFrame < r.frames) r.segments.push_back(sg);
-        r.loop = {loop_.start, loop_.end};
+        r.loop = loop_;
         r.overflowFrames = t->overflow.load();
         if (!t->firstError) {
             r.failure = t->firstError.error();

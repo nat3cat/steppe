@@ -54,7 +54,8 @@ are one. Each file is still created exclusively.
 ## From the callback to the disk
 
 Each audio track has a ring of ten seconds, each MIDI track one of 4096 messages, and all share a ring of 4096 *runs*.
-A run starts where the timeline doesn't go on from the last frame: at a loop wrap or a seek.
+A run starts where the timeline doesn't go on from the last frame: at a loop wrap or a seek. It carries the loop whose
+wrap began it, so that a loop can move while recording.
 
 Every 20 ms the writer thread empties the rings, writes audio, and then appends to the journals. The order matters: a
 journal never claims frames the system doesn't have. Every 5 s, and at stop, it syncs audio and header first, then
@@ -75,11 +76,12 @@ sounds of it, isn't 1 (`record.playrate`).
 | file | holds | schema |
 | --- | --- | --- |
 | `<name>.wav` | float samples; header rewritten every 5 s | WAV, or RF64 above 4 GiB |
-| `<name>.rec.json` | track, start, rate, runs, loop, punch, trusted frames, hash | `supple.recording/1.2` |
-| `<name>.audio.jsonl` | the audio take's journal | `supple.audio-recording/1.1` |
-| `<name>.midi.jsonl` | the MIDI take's journal, and all of it there is until the project is saved | `supple.midi-recording/1.1` |
+| `<name>.rec.json` | track, start, rate, runs, loop, punch, trusted frames, hash | `supple.recording/1.3` |
+| `<name>.audio.jsonl` | the audio take's journal | `supple.audio-recording/1.2` |
+| `<name>.midi.jsonl` | the MIDI take's journal, and all of it there is until the project is saved | `supple.midi-recording/1.2` |
 
-Older versions of all four are read. Without a punch in them it counts as off.
+Older versions of all four are read. Without a punch in them it counts as off. Where the runs don't name their loops, one
+that begins where the header's loop does is a pass of it, and any other is a run of its own.
 
 **The WAV reserves room to grow.** Its header has an unused 28-byte chunk where RF64 keeps its 64-bit sizes. Past the
 limit of a RIFF header the file becomes RF64 in place, with the sizes written before the marker. A crash between the two
@@ -96,20 +98,26 @@ bits.
 What was heard at a position arrives one round trip later (output, plug-in and input latency, fixed when recording
 starts). A take starts that much before the position its first frame came in at, and each later run too.
 
-- **Loop:** the runs are the passes. They become takes of one item, the newest heard. The loop is the one in effect
-  at the start, and changing it while recording doesn't change how the take is cut. Runs made by seeks aren't passes.
+- **Loop:** each range that was looped becomes an item, with every run over it as a take, the newest whole one heard. So
+  a loop that moves while recording leaves an item for each place, and the pass on which it moved belongs to both. What a
+  run played outside of them, past a loop that was moved or switched off or after a seek, is an item of its own. Only the
+  way into the loop that the recording started with stays in the file.
+- **Of two loops that overlap the later one has the common part.** Two items over one another would both sound.
+- A `record.commit` whose runs don't name their loops is placed as takes of the first loop alone, as when it was made.
+  Later steps count on the ids it gave.
 - **Punch** cuts the items, never the file. The range at the *stop* counts. The writer notes each change in the journal,
   so that recovery uses it too, and not whatever the transport says later.
 - **MIDI** notes are paired from their ons and offs. A note held at the end of a run ends there. Notes sent from other
   tracks keep their route and voice, so equal pitches from two sources stay two notes.
-- **`midi_overdub`** merges into the MIDI item under the pass, as a new take. If that item's take
+- **`midi_overdub`** merges into the MIDI item under the pass, as one new take for all passes over that item. If its take
   [follows the harmony](launcher.md#following-the-harmony), the notes become items of their own (`record.follow_kept`).
 
 ## Recording over an item
 
-With `stack_takes` on, which is the default, a pass that starts inside an item becomes a take of that item.
-`record.set` turns it off, for as long as the engine runs; the interface keeps its preference and sets it at start. The
-choice is stored in each `record.commit`, so undo, redo and merging repeat what was done, whatever the setting is then.
+With `stack_takes` on, which is the default, a pass that starts inside an item becomes a take of that item, whichever
+loop it belongs to. `record.set` turns it off, for as long as the engine runs; the interface keeps its preference and
+sets it at start. The choice is stored in each `record.commit`, so undo, redo and merging repeat what was done, whatever
+the setting is then.
 
 **The target** is the item under the first frame heard, the lowest id if several overlap. These get an item of their
 own instead, with a `record.stack_skipped` warning that names the obstacle: a pass that starts before the item, and one

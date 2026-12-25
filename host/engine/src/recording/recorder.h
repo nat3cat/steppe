@@ -72,8 +72,8 @@ struct RoutedMidiEvent {
 
 class Recorder {
   public:
-    // `loop`: the one in effect as recording starts. Takes are cut into its
-    // passes, and the journals' headers name it.
+    // `loop`: the one in effect as recording starts, which the journals'
+    // headers name.
     Recorder(std::vector<RecordTarget> targets, double rate, std::int64_t latency,
              LoopRange loop = {}, RecordedPunch punch = {});
     Status setPunch(RecordedPunch punch);  // model thread; writer snapshots off RT
@@ -88,6 +88,9 @@ class Recorder {
     Status open();
     void setMainThreadWake(MainThreadWake* wake) { mainWake_ = wake; }
     std::vector<RecordingError> takeErrors();  // model thread, immutable published errors
+    // Audio thread, before capture(): the loop it plays from here on. A run
+    // that begins at a wrap says which loop's.
+    void setLoop(LoopRange loop) SUPPLE_RT { playing_ = loop; }
     // Audio thread: `pos` is the timeline sample of this callback's output.
     // A track listed in `processed` records that signal, its first `latency`
     // frames dropped so the file lines up with what was played.
@@ -169,12 +172,13 @@ class Recorder {
     const RecordedPunch startPunch_;
     std::mutex punchMutex_;
     RecordedPunch punch_;
-    const LoopRange loop_;  // [0, 0) when inactive: runs split by a seek carry no loop
+    const RecordedLoop loop_;  // as recording started
+    LoopRange playing_;        // audio thread
     bool driftTolerant_ = false;
     // Timeline segment transitions, drained into `segments_` on the writer
     // thread (then read by finish() after joining it).
     SpscRing<RecordedSegment, 4096> segmentRing_;
-    std::vector<RecordedSegment> segments_;
+    std::vector<RecordedSegment> segments_;  // after the first run
     std::atomic<bool> runsFull_{false};
     std::atomic<bool> segmentOverflowPending_{false};
     std::atomic<bool> stop_{false};

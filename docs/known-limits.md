@@ -10,8 +10,6 @@ delete its line.
   far the clock is from 1.
 - Of all outputs only a master's can be recorded (`record.mode` `output`).
 - A power cut can lose the last 5 s of a take.
-- Changing the loop while recording doesn't change how the takes are cut. They
-  follow the loop as it was at the start.
 - Plug-ins see stereo at most on their main ports. A wider plug-in, or an effect
   with no main output, passes audio through; only `engine.status` says so.
 - An unmonitored output is smoothed when playback cuts. A channel that carries
