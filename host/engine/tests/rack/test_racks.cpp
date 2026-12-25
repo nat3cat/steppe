@@ -968,8 +968,12 @@ TEST_CASE("racks: a song-following module seeks off the grid as offline" *
 // on, as one continuous offline render does. So does an edit elsewhere.
 TEST_CASE("racks: a loop wrap and an edit keep a feedback rack's history" *
           doctest::description("rt")) {
-    for (const bool anticipative : {false, true}) {
-        INFO("anticipative " << anticipative);
+    for (const int kind : {0, 1, 2, 3}) {
+        const bool anticipative = kind % 2 != 0;
+        // The loop comes in on an input of its own, which nothing else makes as wide as it is.
+        const bool ownInput = kind >= 2;
+        CAPTURE(anticipative);
+        CAPTURE(ownInput);
         model::Project project;
         project.setConsole9(false);
         project.seed = 12345;
@@ -982,8 +986,15 @@ TEST_CASE("racks: a loop wrap and an edit keep a feedback rack's history" *
         const Id vca =
             addModule(t, rack, "com.suppleaudio.rack.vca", json::parse(R"({"level": -6})").value());
         const Id out = addModule(t, rack, "com.suppleaudio.rack.out");
-        cable(t, lfo, "out", vca, "in");
-        cable(t, vca, "out", vca, "in", 0.5);
+        if (ownInput) {
+            const Id sum = addModule(t, rack, "com.suppleaudio.rack.algebra");
+            cable(t, lfo, "out", sum, "a");
+            cable(t, sum, "sum", vca, "in");
+            cable(t, vca, "out", sum, "b");
+        } else {
+            cable(t, lfo, "out", vca, "in");
+            cable(t, vca, "out", vca, "in", 0.5);
+        }
         cable(t, vca, "out", out, "l");
         listen(t, out, channel);
         const auto scene = commit(t);

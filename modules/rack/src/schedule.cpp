@@ -252,9 +252,13 @@ void Schedule::carry(Schedule& previous) SUPPLE_RT {
     if (previous.lastFrames_ == 0) return;
     for (std::size_t k = 0; k < feedback_.size(); ++k) {
         if (!feedback_[k]) continue;
-        const ModulePlan* const was = before(static_cast<std::size_t>(patch_.cables[k].from));
+        const auto from = static_cast<std::size_t>(patch_.cables[k].from);
+        const ModulePlan* const was = before(from);
         const auto output = static_cast<std::size_t>(patch_.cables[k].output);
-        if (was && output < was->outputs.size()) keep(k, *was, output, previous.lastFrames_);
+        if (!was || output >= was->outputs.size()) continue;
+        keep(k, *was, output, previous.lastFrames_);
+        // What the cable feeds is as wide in the first frame, which comes before `from` has run.
+        modules_[from].channels[output] = was->channels[output];
     }
 }
 
