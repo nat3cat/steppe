@@ -13,7 +13,13 @@ namespace supple::analysis {
 namespace {
 constexpr double negInf = -std::numeric_limits<double>::infinity();
 constexpr double offset = -0.691;
-int channels(Layout layout) {
+// How many loudness windows begin in so long.
+std::size_t windows(double seconds) {
+    return static_cast<std::size_t>(std::ceil(seconds * 10)) + 40;
+}
+}  // namespace
+
+std::size_t channelsOf(Layout layout) {
     switch (layout) {
         case Layout::Mono:
             return 1;
@@ -26,7 +32,12 @@ int channels(Layout layout) {
     }
     return 0;
 }
-}  // namespace
+std::optional<Layout> layoutOf(std::size_t channels) {
+    for (const Layout layout :
+         {Layout::Mono, Layout::Stereo, Layout::Surround50, Layout::Surround51})
+        if (channelsOf(layout) == channels) return layout;
+    return std::nullopt;
+}
 
 double LoudnessMeter::loudness(double energy) {
     return energy > 0 ? offset + 10 * std::log10(energy) : negInf;
@@ -36,16 +47,13 @@ int LoudnessMeter::bin(double lu) {
         std::clamp(std::floor((lu + 120) * 100 + 0.5), 0.0, static_cast<double>(kBins - 1)));
 }
 void LoudnessMeter::prepare(double sampleRate, Layout layout, Mode mode, double maxSeconds) {
-    channels_ = channels(layout);
+    channels_ = static_cast<int>(channelsOf(layout));
     hop_ = static_cast<int>(std::llround(sampleRate * 0.1));
     window400_ = hop_ * 4;
     window3_ = hop_ * 30;
     factor_ = sampleRate <= 48000 ? 4 : (sampleRate <= 96000 ? 2 : 1);
     ring_.resize(static_cast<std::size_t>(window3_));
-    const auto capacity =
-        mode == Mode::Histogram
-            ? kBins
-            : static_cast<std::size_t>(std::ceil((maxSeconds > 0 ? maxSeconds : 600) * 10)) + 40;
+    const auto capacity = mode == Mode::Histogram ? kBins : windows(maxSeconds > 0 ? maxSeconds : 600);
     for (Series* series : {&blocks_, &shortTerms_}) {
         if (mode != mode_) *series = Series{};
         series->energies.resize(capacity);
@@ -61,6 +69,11 @@ void LoudnessMeter::prepare(double sampleRate, Layout layout, Mode mode, double 
         oversamplers_[static_cast<std::size_t>(c)].prepare(factor_);
     }
     reset();
+}
+void LoudnessMeter::reserve(double maxSeconds) {
+    if (mode_ != Mode::Exact) return;
+    for (Series* series : {&blocks_, &shortTerms_})
+        series->energies.resize(std::max(series->energies.size(), windows(maxSeconds)));
 }
 void LoudnessMeter::reset() SUPPLE_RT {
     for (auto& f : shelf_) f.reset();
@@ -212,33 +225,67 @@ double LoudnessMeter::truePeak() const { return peak_ > 0 ? 20 * std::log10(peak
 double LoudnessMeter::samplePeak() const {
     return samplePeak_ > 0 ? 20 * std::log10(samplePeak_) : negInf;
 }
-Result<LoudnessReport> loudnessOf(FrameSource& s, Layout layout) {
-    LoudnessMeter meter;
-    meter.prepare(s.sampleRate(), layout, LoudnessMeter::Mode::Exact, s.seconds() + 1.0);
-    LoudnessReport r;
-    auto measured = forEachRun(
-        s,
-        [&](float* const* in, std::size_t count) -> Status {
-            meter.process({in, s.channels()}, static_cast<int>(count));
-            r.momentary.push_back(meter.momentary());
-            r.shortTerm.push_back(meter.shortTerm());
-            return {};
-        },
-        static_cast<std::size_t>(std::llround(s.sampleRate() * 0.1)));
-    if (!measured) return std::move(measured).error();
-    r.integrated = meter.integrated();
-    r.lra = meter.loudnessRange();
-    r.maxMomentary = meter.maxMomentary();
-    r.maxShortTerm = meter.maxShortTerm();
+
+Status LoudnessSink::begin(double sampleRate, std::size_t channels, std::int64_t atMost) {
+    if (!layout_) layout_ = layoutOf(channels);
+    if (auto shape = validate(sampleRate, channels, layout_); !shape) return shape;
+    report_ = {};
+    channels_ = channels;
+    sampleRate_ = sampleRate;
+    hop_ = std::llround(sampleRate * 0.1);
+    frames_ = 0;
+    room_ = std::max<std::int64_t>(atMost, 600 * std::llround(sampleRate));
+    meter_.prepare(sampleRate, *layout_, LoudnessMeter::Mode::Exact,
+                   static_cast<double>(room_) / sampleRate + 1.0);
+    return {};
+}
+
+Status LoudnessSink::write(const float* const* in, std::size_t count) {
+    if (auto numbers = finite(in, channels_, count); !numbers) return numbers;
+    const std::int64_t end = frames_ + static_cast<std::int64_t>(count);
+    if (end > room_) {
+        room_ = std::max(end, 2 * room_);
+        meter_.reserve(static_cast<double>(room_) / sampleRate_ + 1.0);
+    }
+    std::vector<const float*> at(in, in + channels_);
+    while (frames_ < end) {
+        const std::int64_t run = std::min(hop_ - frames_ % hop_, end - frames_);
+        meter_.process(at, static_cast<int>(run));
+        for (const float*& channel : at) channel += run;
+        frames_ += run;
+        if (frames_ % hop_ == 0) {
+            report_.momentary.push_back(meter_.momentary());
+            report_.shortTerm.push_back(meter_.shortTerm());
+        }
+    }
+    return {};
+}
+
+LoudnessReport LoudnessSink::report() {
+    LoudnessReport r = std::move(report_);
+    if (hop_ && frames_ % hop_) {
+        r.momentary.push_back(meter_.momentary());
+        r.shortTerm.push_back(meter_.shortTerm());
+    }
+    r.integrated = meter_.integrated();
+    r.lra = meter_.loudnessRange();
+    r.maxMomentary = meter_.maxMomentary();
+    r.maxShortTerm = meter_.maxShortTerm();
     // Drain the 32-tap true-peak interpolator after capturing loudness, so
     // the final samples' peaks are included without extending the program.
     const std::array<float, 32> silence{};
-    const std::vector<const float*> tail(s.channels(), silence.data());
-    meter.process(tail, static_cast<int>(silence.size()));
-    r.truePeak = meter.truePeak();
-    r.samplePeak = meter.samplePeak();
+    const std::vector<const float*> tail(channels_, silence.data());
+    meter_.process(tail, static_cast<int>(silence.size()));
+    r.truePeak = meter_.truePeak();
+    r.samplePeak = meter_.samplePeak();
     r.plr = r.truePeak - r.integrated;
     return r;
+}
+
+Result<LoudnessReport> loudnessOf(FrameSource& s, Layout layout) {
+    LoudnessSink meter(layout);
+    if (auto heard = copyFrames(s, meter); !heard) return std::move(heard).error();
+    return meter.report();
 }
 
 }  // namespace supple::analysis

@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -20,10 +21,16 @@ struct Signal {
     Layout layout = Layout::Stereo;
 };
 
+// The layout audio of so many channels is taken to have (WAV order), if any.
+std::optional<Layout> layoutOf(std::size_t channels);
+
 class LoudnessMeter {
   public:
     enum class Mode { Exact, Histogram };
     void prepare(double sampleRate, Layout layout, Mode mode, double maxSeconds = 0);
+    // Exact keeps every window of so many seconds (from prepare's reset); what it
+    // has measured stays. Allocates.
+    void reserve(double maxSeconds);
     void reset() SUPPLE_RT;
     void process(std::span<const float* const> channels, int frames) SUPPLE_RT;
     double momentary() const { return momentary_; }

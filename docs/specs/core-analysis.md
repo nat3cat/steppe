@@ -3,7 +3,7 @@
 `libs/core-analysis` (`supple::analysis`), with DSP from `libs/core-dsp` and files from `libs/audio-file`, MIT. It lets an agent
 hear: a few numbers and words that describe a sound, always the same for the same sound.
 
-Input is mono, stereo, 5.0 or 5.1 (L R C LFE Ls Rs) from 22.05 to 192 kHz. Except for loudness and stereo, it is mixed to mono
+Input is mono, stereo, 5.0 or 5.1 (L R C LFE Ls Rs) from 8 to 384 kHz. Except for loudness and stereo, it is mixed to mono
 first. Frames below −70 dBFS don't count. What can't be measured is left out, never guessed.
 
 **Reports are deterministic.** They are rounded (levels to 0.1, frequencies and times to three digits, ratios to three

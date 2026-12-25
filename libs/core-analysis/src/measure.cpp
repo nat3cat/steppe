@@ -27,21 +27,25 @@ Stats stats(const std::vector<double>& v) {
     return s;
 }
 
+Status validate(double sampleRate, std::size_t channels, std::optional<Layout> layout) {
+    if (!(sampleRate >= 8000.0 && sampleRate <= 384000.0))
+        return Error("analysis.sample_rate", "sample rate must be 8..384 kHz", {},
+                     "resample first (audio::resample)");
+    if (!layout)
+        return Error("analysis.layout",
+                     std::to_string(channels) + "-channel audio has no analysis layout", {},
+                     "analyze mono, stereo, 5.0 or 5.1 audio (or render a stereo mix)");
+    if (channels != channelsOf(*layout))
+        return Error("analysis.layout", "channel count does not match layout", "/channels",
+                     "supply channels in the declared layout order");
+    return {};
+}
+
 Status validate(const FrameSource& s, Layout layout) {
     if (s.channels() == 0 || s.frames() <= 0)
         return Error("analysis.empty", "the signal has no audio", {},
                      "render at least a few milliseconds");
-    if (!(s.sampleRate() >= 22050.0 && s.sampleRate() <= 192000.0))
-        return Error("analysis.sample_rate", "sample rate must be 22.05..192 kHz", {},
-                     "resample first (audio::resample)");
-    const std::size_t expected = layout == Layout::Mono         ? 1
-                                 : layout == Layout::Stereo     ? 2
-                                 : layout == Layout::Surround50 ? 5
-                                                                : 6;
-    if (s.channels() != expected)
-        return Error("analysis.layout", "channel count does not match layout", "/channels",
-                     "supply channels in the declared layout order");
-    return {};
+    return validate(s.sampleRate(), s.channels(), layout);
 }
 
 Status validate(const Signal& s) {
@@ -51,13 +55,17 @@ Status validate(const Signal& s) {
     return {};
 }
 
-Status FiniteSource::read(std::int64_t first, std::size_t count, float* const* out) {
-    if (auto got = from_.read(first, count, out); !got) return got;
-    for (std::size_t c = 0; c < from_.channels(); ++c)
-        if (!std::all_of(out[c], out[c] + count, [](float v) { return std::isfinite(v); }))
+Status finite(const float* const* in, std::size_t channels, std::size_t count) {
+    for (std::size_t c = 0; c < channels; ++c)
+        if (!std::all_of(in[c], in[c] + count, [](float v) { return std::isfinite(v); }))
             return Error("analysis.samples", "audio contains nonfinite samples", "/channels",
                          "supply finite audio samples");
     return {};
+}
+
+Status FiniteSource::read(std::int64_t first, std::size_t count, float* const* out) {
+    if (auto got = from_.read(first, count, out); !got) return got;
+    return finite(out, from_.channels(), count);
 }
 
 Mix downmix(Layout layout) {

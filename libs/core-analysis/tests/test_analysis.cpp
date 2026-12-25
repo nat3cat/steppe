@@ -629,6 +629,61 @@ TEST_CASE("sound that is read measures as the same sound held, a window at a tim
     }
 }
 
+TEST_CASE("loudness heard as sound is written, however long it turns out to be") {
+    // Quiet for longer than the sink first makes room for, then loud.
+    std::vector<float> samples(700 * 8000);
+    for (std::size_t i = 0; i < samples.size(); ++i)
+        samples[i] = (i < 650 * 8000 ? 0.01f : 0.5f) *
+                     static_cast<float>(std::sin(2 * kPi * 0.11 * static_cast<double>(i)));
+    const std::vector<const float*> channel{samples.data()};
+    Options options;
+    options.spectral = options.harmonic = options.envelope = options.stereo = false;
+    const auto held = *requireValue(analyze({channel, 5600000, 8000, Layout::Mono}, options)).loudness;
+    LoudnessSink sink;
+    REQUIRE(sink.begin(8000, 1, 0));
+    for (std::size_t at = 0, run = 1; at < samples.size(); at += run, run = run * 7 % 30011) {
+        const float* in = samples.data() + at;
+        run = std::min(run, samples.size() - at);
+        REQUIRE(sink.write(&in, run));
+    }
+    const auto heard = sink.report();
+    CHECK(heard.integrated == held.integrated);
+    CHECK(heard.lra == held.lra);
+    CHECK(heard.truePeak == held.truePeak);
+    CHECK(heard.momentary == held.momentary);
+    CHECK(heard.shortTerm == held.shortTerm);
+    CHECK(held.momentary.size() == 7000);
+
+    const float bad = std::numeric_limits<float>::infinity();
+    const float* in = &bad;
+    CHECK(requireError(sink.write(&in, 1)).code == "analysis.samples");
+    CHECK(requireError(LoudnessSink().begin(48000, 3, 0)).code == "analysis.layout");
+    CHECK(requireError(LoudnessSink().begin(4000, 1, 0)).code == "analysis.sample_rate");
+}
+
+TEST_CASE("every rate a project can have is analysed") {
+    for (const double rate : {8000., 11025., 16000., 48000., 192000., 384000.}) {
+        INFO(rate);
+        std::vector<float> samples(static_cast<std::size_t>(2 * rate));
+        for (std::size_t i = 0; i < samples.size(); ++i)
+            samples[i] = static_cast<float>(
+                0.25 * std::sin(2 * kPi * 440 * static_cast<double>(i) / rate) +
+                0.125 * std::sin(2 * kPi * 880 * static_cast<double>(i) / rate));
+        const std::vector<const float*> both{samples.data(), samples.data()};
+        const auto report = requireValue(analyze(
+            {both, static_cast<std::int64_t>(samples.size()), rate, Layout::Stereo}));
+        // The K-weighting curve bends a little where the rate is low.
+        CHECK(std::abs(report.loudness->integrated + 11.66) < 0.25);
+        CHECK(report.harmonic->pitched);
+        CHECK(report.harmonic->f0Hz == doctest::Approx(440).epsilon(0.002));
+        CHECK(report.spectral->centroidHz.median == doctest::Approx(1760.0 / 3).epsilon(0.01));
+        for (const auto& [key, value] : flatten(report)) {
+            INFO(key);
+            CHECK_FALSE(std::isnan(value));
+        }
+    }
+}
+
 TEST_CASE("offline true peak includes the final interpolation filter response") {
     Options options;
     options.spectral = options.harmonic = options.envelope = options.stereo = false;

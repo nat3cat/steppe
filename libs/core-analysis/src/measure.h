@@ -28,9 +28,13 @@ inline const double kSilence = std::pow(10.0, -70.0 / 20.0);
 inline constexpr std::array<double, kBandCount + 1> kBandEdges = {20,   60,   250,  500,
                                                                   2000, 4000, 6000, 20000};
 
+std::size_t channelsOf(Layout layout);
 // The channels match the layout, and the rate is one we measure at.
+Status validate(double sampleRate, std::size_t channels, std::optional<Layout> layout);
 Status validate(const FrameSource& s, Layout layout);
 Status validate(const Signal& s);
+
+Status finite(const float* const* in, std::size_t channels, std::size_t count);
 
 // A held signal as a source.
 class SignalSource final : public FrameSource {

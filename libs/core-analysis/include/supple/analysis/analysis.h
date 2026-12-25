@@ -118,6 +118,26 @@ struct Report {
     std::optional<StereoReport> stereo;
 };
 
+// The loudness of sound that is heard once, as it is written, whatever its
+// length and whether or not that is known.
+class LoudnessSink final : public FrameSink {
+  public:
+    // Without a layout: layoutOf the channels it is given.
+    explicit LoudnessSink(std::optional<Layout> layout = {}) : layout_(layout) {}
+    Status begin(double sampleRate, std::size_t channels, std::int64_t atMost) override;
+    Status write(const float* const* in, std::size_t count) override;
+    // Once, after the last frame.
+    LoudnessReport report();
+
+  private:
+    std::optional<Layout> layout_;
+    LoudnessMeter meter_;
+    LoudnessReport report_;
+    std::size_t channels_ = 0;
+    std::int64_t hop_ = 0, frames_ = 0, room_ = 0;
+    double sampleRate_ = 0;
+};
+
 Result<Report> analyze(const Signal& signal, const Options& options = {});
 // The same of sound of any length, read as often as the measurements need and
 // never held. An error of the source's ends it and is returned.
