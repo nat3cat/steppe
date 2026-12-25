@@ -760,7 +760,7 @@ void compileLiveRegion(Plan& p, const Session& s, const std::vector<model::Id>* 
                        const SyncOverrides* sync) {
     // What monitoring reaches (a node's own device input, MIDI or notes, and
     // what that feeds through edges and modulation), keepLive aside: for
-    // monitoredOutputs below. `n.live` is the node's own reason when called.
+    // monitoredOutputs and the cuts below. `n.live` is the node's own reason when called.
     std::vector<char> reached(p.nodes.size(), 0);
     const auto reach = [&](const Node& n) {
         bool r = n.live;
@@ -828,6 +828,15 @@ void compileLiveRegion(Plan& p, const Session& s, const std::vector<model::Id>* 
             monitored(o.left);
             monitored(o.right);
         }
+    // Playback in them fades at a cut where it joins what monitoring reaches.
+    for (Edge& e : p.edges)
+        e.cutsHere = !e.midi && e.stage < 0 && !reached[e.from] && reached[e.to];
+    for (std::size_t i = 0; i < p.nodes.size(); ++i) {
+        Node& n = p.nodes[i];
+        n.cutsItems = reached[i] && !n.rack;
+        p.recordsPlayback = p.recordsPlayback || n.recordRack;
+    }
+    p.recordsPlayback = p.recordsPlayback || !p.recordTaps.empty();
     // External sync runs the whole graph in the callback, as monitoring
     // does for what it reaches, so transport and rate changes are heard after
     // the device's latency rather than the render-ahead.

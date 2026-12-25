@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "playback/buffer_pool.h"
+#include "playback/cut_window.h"
 #include "playback/mix_slots.h"
 #include "playback/plan_automation.h"
 #include "playback/plan_clips.h"
@@ -120,6 +121,11 @@ struct Edge {
     Stereo encoded;
     Delay delay;
     bool preserveDelayOnLocate = false;
+    // An audio edge from what no monitored input reaches into what one does
+    // (compileLiveRegion): a transport cut fades what plays here, where it can
+    // still be told from the input.
+    bool cutsHere = false;
+    std::array<CutTail, 2> tails{};
     // Channel pairs that touch a strip's auxiliary channels (0-based channels:
     // 0/1 the main pair): linear, at the route's level, mute and polarity (its
     // envelopes act on the main pair). A source's auxiliary channel is read
@@ -130,6 +136,7 @@ struct Edge {
         int from = 0, to = 0;
         MonoDelay delay;
         bool preserveDelayOnLocate = false;
+        CutTail tail;  // where the edge cuts here
     };
     std::vector<AuxLink> auxLinks;
     bool auxOnly = false;
@@ -359,6 +366,10 @@ struct Node {
     std::int64_t silentFrom = 0, silentTo = 0;
     bool dropItems = false;  // lane_mute, or recording with its items silent everywhere
     bool hasItems() const SUPPLE_RT { return !clips.empty() || !takeChains.empty(); }
+    // Monitored input reaches it: a transport cut fades its own items and
+    // launched clips before they join (Edge::cutsHere).
+    bool cutsItems = false;
+    std::array<CutTail, 2> itemTails{};
     int noteTarget = -1;  // chain index receiving note events
     double volumeDb = 0.0, pan = 0.0;
     double staticGain = 1;
@@ -461,8 +472,8 @@ struct Plan {
     // The device channels (bit c: 0-based channel c, below 64) of the taps
     // whose master a monitored path reaches (compileLiveRegion: what makes
     // nodes live, without sync, the masters' promotion or keepLive). The
-    // callback's transport de-click never shapes them (realtime.cpp,
-    // device_smoothing.h).
+    // callback's transport de-click never shapes them (device_smoothing.h);
+    // the playback in them fades where it joins (Edge::cutsHere).
     std::uint64_t monitoredOutputs = 0;
     static_assert(model::kMaxDeviceOutputs <= 64);
     std::vector<Edge> edges;
@@ -618,6 +629,15 @@ struct Plan {
     const float* const* deviceIn = nullptr;
     std::uint32_t deviceInChannels = 0;
     bool deviceRecording = false;  // a take is being recorded (auto monitoring hears the input)
+    // How playback that joins monitored input fades in the part the callback
+    // is about to process: what the renderer handed over (frontier edges),
+    // and what the callback plays itself. Null: nothing fades (offline,
+    // always).
+    const CutWindow* cutAhead = nullptr;
+    const CutWindow* cut = nullptr;
+    // A take records what plays (a master, or a rack's Out): it equals the
+    // render, so nothing fades while it does.
+    bool recordsPlayback = false;
     // The callback's device MIDI (frames within the cycle) and where the part
     // of the cycle being processed starts.
     std::vector<std::shared_ptr<HardwareRoute>> hardwareMidi;

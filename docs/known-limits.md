@@ -12,8 +12,9 @@ delete its line.
 - A power cut can lose the last 5 s of a take.
 - Plug-ins see stereo at most on their main ports. A wider plug-in, or an effect
   with no main output, passes audio through; only `engine.status` says so.
-- An unmonitored output is smoothed when playback cuts. A channel that carries
-  live input as well can click.
+- On an output that carries live input as well, an instrument on the monitored
+  track, and the tail of an effect the input runs through, still click when
+  playback stops or seeks.
 - A MIDI port slower than the audio device delays all audio, up to 1 s.
 - On Windows, two identical MIDI devices cannot be told apart.
 - There is no PipeWire or ALSA backend; Linux uses JACK, which PipeWire provides.

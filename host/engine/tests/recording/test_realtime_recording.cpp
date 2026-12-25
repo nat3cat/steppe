@@ -346,6 +346,14 @@ TEST_CASE("recording a master: its take is render.mix of that master, in every e
         std::filesystem::remove_all(dir);
         RecordTarget main{kMaster, {}, dir / "main.wav", {}, true};
         RecordTarget cue{mix.cue, {}, dir / "cue.wav", {}, true};
+        // It has played and stopped before: what the device then hears fade in
+        // is not in the takes.
+        engine.play();
+        runCycles(engine, backend, run.options, 64, 128);
+        engine.pause();
+        engine.seek(0);
+        REQUIRE(engine.awaitTransport());
+        backend.run(16);
         REQUIRE(engine.startRecording({main, cue}));
         engine.play();
         const std::int64_t cycles = (48000 * 2 + 4096) / 128;

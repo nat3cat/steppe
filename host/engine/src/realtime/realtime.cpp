@@ -28,6 +28,7 @@ Engine::Impl::Impl(InstancePool& plugins, MediaCache& media, EngineOptions optio
     : plugins_(plugins), media_(media), start_{.options_ = options} {
     shared_.counters.deadlines_ = std::make_unique<detail::DeadlineStats>();
     callback().smoother_ = std::make_unique<detail::DeviceSmoother>();  // its curve, off RT
+    callback().ownFade_ = std::make_unique<detail::CutFade>(1);
     start_.options_.renderBlock = std::clamp<std::uint32_t>(start_.options_.renderBlock, 64, 8192);
     start_.options_.renderAheadMs = std::clamp(start_.options_.renderAheadMs, 10.0, 2000.0);
     for (ExecutorState& x : exec_) x.processing_.reserve(kMaxInstances);

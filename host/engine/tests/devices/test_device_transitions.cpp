@@ -4,9 +4,9 @@
 // playback stops, pauses, seeks, or starves and resumes, what the device hears
 // of the played program moves over a short raised cosine (about 3 ms) instead
 // of jumping. A fresh onset in the program and an ordinary loop wrap are
-// heard as they are, and an output channel carrying live (monitored) content
-// is never ramped, even with playback mixed into it. The audition is added
-// after the ramp, so it is never attenuated.
+// heard as they are. In an output channel that carries live (monitored) input
+// as well, the playback ramps and the input is never touched. The audition is
+// added after the ramp, so it is never attenuated.
 //
 // The program here is DC: a level that holds while playback runs, so every
 // step in the output is a transition's, and what a ramp is made of (the
@@ -66,6 +66,8 @@ fs::path dcFile(const fs::path& dir, std::int64_t flip) {
 struct Layout {
     bool monitor = false;   // a track monitoring device inputs 1/2, armed, to outputs 1/2
     bool separate = false;  // playback through a second master on outputs 3/4
+    bool own = false;       // the item is on the monitoring track itself
+    bool empty = false;     // no item
     std::int64_t at = 0;    // the item's first frame
 };
 
@@ -92,18 +94,20 @@ model::Session dcSession(const fs::path& file, Layout layout = {}) {
         return id;
     };
     const Id play = add("Play", master);
-    model::Take take;
-    take.source = t.create(model::MediaSource{file.string(), "", "wav", 48000, 2, kFile});
-    const Id tk = t.create(take);
-    model::Item item;
-    item.track = play;
-    item.position = double(layout.at) / double(kBeat);
-    item.length = double(kFile - layout.at) / double(kBeat);
-    item.takes = {tk};
-    item.activeTake = tk;
-    t.create(item);
+    const Id mic = layout.monitor ? add("Mic", kMaster) : play;
+    if (!layout.empty) {
+        model::Take take;
+        take.source = t.create(model::MediaSource{file.string(), "", "wav", 48000, 2, kFile});
+        const Id tk = t.create(take);
+        model::Item item;
+        item.track = layout.own ? mic : play;
+        item.position = double(layout.at) / double(kBeat);
+        item.length = double(kFile - layout.at) / double(kBeat);
+        item.takes = {tk};
+        item.activeTake = tk;
+        t.create(item);
+    }
     if (layout.monitor) {
-        const Id mic = add("Mic", kMaster);
         model::Route r;
         r.from.hwChannels = std::vector<int>{1, 2};
         r.to.track = mic;
@@ -127,13 +131,17 @@ struct Rig {
     Engine engine;
     bool anticipative, playing = false;
 
-    Rig(const EngineOptions& options, const model::Session& session)
+    using Mic = float (*)(std::int64_t frame, std::uint32_t channel);
+    Rig(
+        const EngineOptions& options, const model::Session& session,
+        Mic mic = [](std::int64_t, std::uint32_t c) { return kMic[c]; })
         : backend({.mode = DummyBackend::Mode::Manual,
                    .captureFrames = kCapture,
                    .input =
-                       [](float* const* in, std::uint32_t channels, std::uint32_t n, std::int64_t) {
+                       [mic](float* const* in, std::uint32_t channels, std::uint32_t n,
+                             std::int64_t from) {
                            for (std::uint32_t c = 0; c < channels && c < 2; ++c)
-                               std::fill(in[c], in[c] + n, kMic[c]);
+                               for (std::uint32_t i = 0; i < n; ++i) in[c][i] = mic(from + i, c);
                        }}),
           engine(pool, media, options),
           anticipative(options.anticipative) {
@@ -215,7 +223,7 @@ void checkCut(const std::vector<float>& x, std::int64_t mark, double level) {
 TEST_CASE("a monitor route removed at a cut leaves no held input on the new output" *
           doctest::description("rt")) {
     supple::engine::detail::DeviceSmoother smoother;
-    smoother.reset(true);
+    smoother.reset(true, kBlock);
     std::array<float, kBlock> signal{};
     float* out[] = {signal.data()};
     signal.fill(.75f);
@@ -328,6 +336,44 @@ TEST_CASE("a starved renderer's gap fades out and back in, from what it rendered
     }
 }
 
+TEST_CASE("a gap the renderer leaves fades out of the channel an input is heard on" *
+          doctest::description("rt")) {
+    // As above, with the input monitored on the same outputs. What the
+    // monitoring track itself plays comes from the callback: it has no gap,
+    // and nothing of it fades.
+    constexpr std::int64_t kHeld = 4096, kStarved = 40;  // frames, cycles
+    engine_fixture::ProcessTempDir dir("supple-transitions-", true);
+    const fs::path file = dcFile(dir.path, kFile);
+    for (const bool own : {false, true}) {
+        INFO("own " << own);
+        Rig rig(smoothing(EngineOptions{.workers = 0}, true),
+                dcSession(file, {.monitor = true, .own = own}));
+        REQUIRE(rig.engine.awaitPlan());
+        rig.run(4800);  // stopped: the input is heard
+        const std::int64_t start = rig.frame();
+        rig.engine.holdRendererFrom(kHeld);
+        rig.play();
+        REQUIRE(rig.engine.awaitRendered(kHeld));
+        rig.backend.run(kHeld / kBlock + kStarved);
+        CHECK(rig.engine.anticipationMisses() > 0);
+        rig.engine.holdRendererFrom(std::numeric_limits<std::int64_t>::max());
+        rig.run(9600);
+        const auto x = rig.out(0);
+        const std::int64_t from = start + kHeld / 2;  // steady, past the start
+        const float input = x[start - 1], mixed = x[from];
+        const double level = std::fabs(double(mixed) - double(input));
+        REQUIRE(level > 0.1);
+        CHECK(x.back() == mixed);
+        if (own) {
+            CHECK(std::all_of(x.begin() + from, x.end(), [&](float s) { return s == mixed; }));
+            continue;
+        }
+        CHECK(std::find(x.begin() + from, x.end(), input) != x.end());  // the gap is heard
+        CHECK(largestStep(x, from) <= kSmoothStep * level);
+        CHECK(between(x, from, double(input), double(mixed)) > 2 * kBlock);  // out and in
+    }
+}
+
 TEST_CASE("ordinary play, a fresh onset and a loop wrap are heard unramped" *
           doctest::description("rt")) {
     // The item starts at 0.25 s and the loop is [0, 1 s): each pass starts
@@ -357,53 +403,102 @@ TEST_CASE("ordinary play, a fresh onset and a loop wrap are heard unramped" *
 
 TEST_CASE("live monitoring is heard unchanged beside playback that stops and seeks" *
           doctest::description("rt")) {
-    // Inputs 1/2, monitored, on outputs 1/2; playback on the same pair or on
-    // 3/4. A pair carrying live content is never ramped, so with playback in
-    // it every frame is the input's or the input's plus playback's; on its
-    // own pair the input is heard constant throughout.
+    // Inputs 1/2, monitored, on outputs 1/2; playback on 3/4, on the same
+    // pair from a track of its own, or from the monitoring track itself. On
+    // its own pair the input is heard constant throughout. With playback in
+    // it, what is heard besides the input ramps, and never leaves the range
+    // between the input and the mix.
+    engine_fixture::ProcessTempDir dir("supple-transitions-", true);
+    const fs::path file = dcFile(dir.path, kFile);
+    struct Where {
+        const char* name;
+        bool separate, own;
+    };
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+        for (const bool smooth : {true, false}) {
+            INFO("anticipative " << options.anticipative << ", smooth " << smooth);
+            std::array<float, 2> alone{};  // the input as heard with playback elsewhere
+            for (const Where& where : {Where{"on 3/4", true, false}, Where{"on 1/2", false, false},
+                                       Where{"on the track", false, true}}) {
+                INFO(where.name);
+                Rig rig(smoothing(options, smooth),
+                        dcSession(file,
+                                  {.monitor = true, .separate = where.separate, .own = where.own}));
+                REQUIRE(rig.engine.awaitPlan());
+                rig.run(4800);  // stopped: the input is heard
+                const std::int64_t settled = rig.frame() - kBlock;
+                rig.play();
+                rig.run(9600);
+                const std::int64_t sought = rig.frame();
+                rig.engine.seek(2.0);
+                rig.run(9600);
+                const std::int64_t mark = rig.frame();
+                rig.pause();
+                rig.run(4800);
+                for (std::size_t c = 0; c < 2; ++c) {
+                    INFO("output " << c + 1);
+                    const auto x = rig.out(c);
+                    const float input = x[settled], mixed = x[mark - 1];
+                    CHECK(input != 0);
+                    CHECK(x.back() == input);
+                    if (where.separate) {
+                        alone[c] = input;
+                        CHECK(std::all_of(x.begin() + settled, x.end(),
+                                          [&](float s) { return s == input; }));
+                        continue;
+                    }
+                    CHECK(input == alone[c]);
+                    CHECK(mixed != input);
+                    const double level = std::fabs(double(mixed) - double(input));
+                    if (!smooth) {
+                        checkCut(x, mark, level);
+                        CHECK(std::all_of(x.begin() + settled, x.end(),
+                                          [&](float s) { return s == input || s == mixed; }));
+                        continue;
+                    }
+                    CHECK(largestStep(x, sought) <= kSmoothStep * level);
+                    const std::int64_t ramp = between(x, mark, double(input), double(mixed));
+                    CHECK(ramp > kBlock);
+                    CHECK(ramp <= kRampMost);
+                    const auto [low, high] = std::minmax_element(x.begin() + settled, x.end());
+                    CHECK(double(*low) >= double(std::min(input, mixed)) - 1e-6);
+                    CHECK(double(*high) <= double(std::max(input, mixed)) + 1e-6);
+                }
+                if (where.separate && smooth) {
+                    const auto x = rig.out(2);
+                    CHECK(x[mark - 1] > 0.1);
+                    CHECK(x.back() == 0);
+                    CHECK(largestStep(x, mark) <= kSmoothStep * double(x[mark - 1]));
+                }
+            }
+        }
+}
+
+TEST_CASE("cuts leave monitored input alone where nothing plays" * doctest::description("rt")) {
+    // Bit for bit what an engine without the ramp plays, with an input that
+    // is not a constant: a ramp of any part of it would show.
     engine_fixture::ProcessTempDir dir("supple-transitions-", true);
     const fs::path file = dcFile(dir.path, kFile);
     for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}}) {
         INFO("anticipative " << options.anticipative);
-        std::array<float, 2> alone{};  // the input as heard with playback elsewhere
-        for (const bool separate : {true, false}) {
-            INFO("separate " << separate);
-            Rig rig(smoothing(options, true),
-                    dcSession(file, {.monitor = true, .separate = separate}));
+        std::array<std::vector<float>, 2> heard;
+        for (const bool smooth : {true, false}) {
+            Rig rig(smoothing(options, smooth), dcSession(file, {.monitor = true, .empty = true}),
+                    [](std::int64_t frame, std::uint32_t c) {
+                        return float(std::sin(double(frame) * (0.05 + 0.02 * c)) * 0.25);
+                    });
             REQUIRE(rig.engine.awaitPlan());
-            rig.run(4800);  // stopped: the input is heard
-            const std::int64_t settled = rig.frame() - kBlock;
+            rig.run(4800);
             rig.play();
             rig.run(9600);
             rig.engine.seek(2.0);
             rig.run(9600);
-            const std::int64_t mark = rig.frame();
             rig.pause();
             rig.run(4800);
-            for (std::size_t c = 0; c < 2; ++c) {
-                INFO("output " << c + 1);
-                const auto x = rig.out(c);
-                const float input = x[settled], mixed = x[mark - 1];
-                CHECK(input != 0);
-                CHECK(x.back() == input);
-                if (separate) {
-                    alone[c] = input;
-                    CHECK(std::all_of(x.begin() + settled, x.end(),
-                                      [&](float s) { return s == input; }));
-                    continue;
-                }
-                CHECK(input == alone[c]);
-                CHECK(mixed != input);
-                CHECK(std::all_of(x.begin() + settled, x.end(),
-                                  [&](float s) { return s == input || s == mixed; }));
-            }
-            if (separate) {
-                const auto x = rig.out(2);
-                CHECK(x[mark - 1] > 0.1);
-                CHECK(x.back() == 0);
-                CHECK(largestStep(x, mark) <= kSmoothStep * double(x[mark - 1]));
-            }
+            heard[smooth ? 1 : 0] = rig.out(0);
         }
+        CHECK(peak(heard[0], 4800) > 0.1);
+        CHECK(heard[0] == heard[1]);
     }
 }
 
@@ -413,8 +508,8 @@ TEST_CASE("live monitoring is heard while a seek or pause waits for the renderer
     // thread, so how many callbacks find a seek or pause not yet placed is a
     // race (a few, or none). Here each stays unplaced, as the callback sees
     // it, for kUnplaced cycles. Meanwhile the live nodes play on as stopped:
-    // the input is heard alone and unchanged on its pair, no playback of
-    // either epoch is (on its own pair it fades out), and the position holds.
+    // the input is heard unchanged, the playback of the epoch left fades out
+    // and none of the new one is heard, and the position holds.
     constexpr std::int64_t kUnplaced = 16;  // cycles: 1024 frames, past a ramp
     engine_fixture::ProcessTempDir dir("supple-transitions-", true);
     const fs::path file = dcFile(dir.path, kFile);
@@ -459,7 +554,8 @@ TEST_CASE("live monitoring is heard while a seek or pause waits for the renderer
             CHECK(input != 0);
             CHECK(x.back() == input);
             for (const std::int64_t from : spans)
-                CHECK(std::all_of(x.begin() + from, x.begin() + from + kUnplaced * kBlock,
+                CHECK(std::all_of(x.begin() + from + (separate ? 0 : kRampMost),
+                                  x.begin() + from + kUnplaced * kBlock,
                                   [&](float s) { return s == input; }));
             if (separate) {
                 CHECK(
@@ -467,8 +563,8 @@ TEST_CASE("live monitoring is heard while a seek or pause waits for the renderer
                 continue;
             }
             CHECK(mixed != input);
-            CHECK(std::all_of(x.begin() + settled, x.end(),
-                              [&](float s) { return s == input || s == mixed; }));
+            CHECK(largestStep(x, spans[0]) <=
+                  kSmoothStep * std::fabs(double(mixed) - double(input)));
         }
         if (separate) {
             const auto x = rig.out(2);

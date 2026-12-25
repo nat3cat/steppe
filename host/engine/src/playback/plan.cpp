@@ -517,11 +517,13 @@ void carryInEdges(Plan& to, Node& n, Plan& from, Node& old) SUPPLE_RT {
         if (oi == kNoEdge) continue;
         Edge& previous = from.edges[oi];
         if (carryDelay(edge.delay, previous.delay)) edge.preserveDelayOnLocate = true;
+        edge.tails = previous.tails;
         for (auto& link : edge.auxLinks)
             for (auto& oldLink : previous.auxLinks)
                 if (link.from == oldLink.from && link.to == oldLink.to &&
                     carryDelay(link.delay, oldLink.delay)) {
                     link.preserveDelayOnLocate = true;
+                    link.tail = oldLink.tail;
                     break;
                 }
     }
@@ -721,6 +723,7 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         if (n.rack && old.rack) carryRack(*n.rack, *old.rack);
         carryModulation(to, n, from, old);
         carryInEdges(to, n, from, old);
+        n.itemTails = old.itemTails;
         carryStrip(to, n, from, old);
         carryHeldNotes(n, old);
         // A rack's plug-in stages have no voices: their notes are their

@@ -73,9 +73,9 @@ struct EngineOptions {
     // The callback's transport de-click (realtime.md): where a stop, a
     // pause, a seek or a gap cuts what the device's playback channels play,
     // the last sample delivered decays to silence over about 3 ms and the
-    // first program audio after it rises from silence; channels a monitored
-    // path reaches are left alone. Off: the device gets the program as is
-    // (tests comparing raw captures across such cuts).
+    // first program audio after it rises from silence; monitored input is
+    // left alone, and playback in its channels fades before it joins. Off: the device gets the
+    // program as is (tests comparing raw captures across such cuts).
     bool smoothTransport = true;
     // Use the backend's hybrid CPU policy where available. Off keeps the
     // system's CPU placement and the usual audio thread priorities.

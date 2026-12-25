@@ -127,8 +127,12 @@ channel the device doesn't have is skipped, with a warning.
 
 **Cuts don't click.** Where program audio stops or jumps (a stop, a seek, a gap), each output channel fades
 from its last sample to silence in 3 ms, and what comes next fades in. A loop's wrap and a new plan are not
-cuts. Channels that carry monitored input are never shaped, because whoever plays into them would hear it.
-Tests that compare a device's output across a cut turn this off (`EngineOptions::smoothTransport`).
+cuts. The input someone plays is never shaped, because they would hear it. So on a channel that carries
+monitored input as well, playback fades where it joins the input: every edge into a strip that input reaches,
+and that strip's own items and clips. An effect after that point hears the fade. An instrument on the
+monitored track plays the song and the player at once, so it is cut hard. While a master or a rack's Out is
+being recorded, this playback doesn't fade, so that the take equals the render. Tests that compare a device's
+output across a cut turn all of it off (`EngineOptions::smoothTransport`).
 
 **Monitoring** goes on through a stop, a pause, a seek and a start. While the renderer still places the new
 position, the live part runs its nodes as on a stopped transport. Input is delayed only by the plug-ins on its

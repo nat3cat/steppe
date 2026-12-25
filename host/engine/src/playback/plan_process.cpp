@@ -78,6 +78,21 @@ void addEdge(Plan& p, Edge& e, Stereo& into, std::int64_t pos, std::uint32_t n) 
     const float* inR = tap.r.data();
     float* outL = into.l.data();
     float* outR = into.r.data();
+    if (e.cutsHere) {
+        CutTail& tailL = e.tails[0];
+        CutTail& tailR = e.tails[1];
+        if (const CutWindow* cut = p.split && e.frontier ? p.cutAhead : p.cut)
+            e.delay.stream(inL, inR, n, [&](std::uint32_t i, float l, float r) SUPPLE_RT {
+                outL[i] += tailL.at(*cut, i, l);
+                outR[i] += tailR.at(*cut, i, r);
+            });
+        else
+            e.delay.stream(inL, inR, n, [&](std::uint32_t i, float l, float r) SUPPLE_RT {
+                outL[i] += tailL.last = l;
+                outR[i] += tailR.last = r;
+            });
+        return;
+    }
     if (e.stage < 0) {
         e.delay.stream(inL, inR, n, [outL, outR](std::uint32_t i, float l, float r) SUPPLE_RT {
             outL[i] += l;
@@ -348,6 +363,7 @@ class NodeBlock {
     void sumAuxLinks() SUPPLE_RT;
     void playItems() SUPPLE_RT;
     void silencePunch() SUPPLE_RT;
+    void cutItems() SUPPLE_RT;
     void trackMidi() SUPPLE_RT;
     void timelineMidi() SUPPLE_RT;
     void deviceMidi() SUPPLE_RT;
@@ -467,7 +483,13 @@ void NodeBlock::sumAuxLinks() SUPPLE_RT {
             link.delay.process(e.auxTmp.data(), n);
             float* to = node.channel(link.to);
             const auto gain = static_cast<float>(g);
-            for (std::uint32_t i = 0; i < n; ++i) to[i] += e.auxTmp[i] * gain;
+            if (e.cutsHere && p.cut)
+                for (std::uint32_t i = 0; i < n; ++i)
+                    to[i] += link.tail.at(*p.cut, i, e.auxTmp[i] * gain);
+            else {
+                for (std::uint32_t i = 0; i < n; ++i) to[i] += e.auxTmp[i] * gain;
+                link.tail.last = e.auxTmp[n - 1] * gain;
+            }
         }
     }
 }
@@ -523,6 +545,26 @@ void NodeBlock::silencePunch() SUPPLE_RT {
         if (at >= double(node.silentFrom) && at < double(node.silentTo))
             node.items.l[i] = node.items.r[i] = 0.0f;
     }
+}
+
+// Where monitored input is heard with them, the items fade at a cut on their
+// own: a master's in their buffer, a channel's as what they added to the sum.
+void NodeBlock::cutItems() SUPPLE_RT {
+    if (!node.cutsItems || (node.postItems && !postItems)) return;
+    const auto fade = [&](std::vector<float>& x, const std::vector<float>* under, CutTail& tail)
+                          SUPPLE_RT {
+                              const auto below = [under](std::uint32_t i) SUPPLE_RT {
+                                  return under ? (*under)[i] : 0.0f;
+                              };
+                              if (p.cut)
+                                  for (std::uint32_t i = 0; i < n; ++i)
+                                      x[i] = below(i) + tail.at(*p.cut, i, x[i] - below(i));
+                              else
+                                  tail.last = x[n - 1] - below(n - 1);
+                          };
+    Stereo& into = postItems ? node.items : node.sum;
+    fade(into.l, postItems ? nullptr : &node.preFx.l, node.itemTails[0]);
+    fade(into.r, postItems ? nullptr : &node.preFx.r, node.itemTails[1]);
 }
 
 // This block's events in the track's MIDI stream and on its bus. Notes still
@@ -741,6 +783,7 @@ bool NodeBlock::run() SUPPLE_RT {
     for (TakeChain& tc : node.takeChains)
         if (!processTake(p, node, tc, pos, n, transport, self, loop)) return false;
     silencePunch();
+    cutItems();
     trackMidi();
     for (Stage& st : node.chain) automate(st);
     if (!runChain()) return false;

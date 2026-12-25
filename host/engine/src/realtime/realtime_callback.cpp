@@ -464,6 +464,7 @@ void Engine::Impl::runStopped(ExecutorState& cx, float* const* out, std::uint32_
     detail::Plan& plan = *cx.plan_;
     // What plays from here is asked for, so that a start finds it.
     (void)detail::streamsReady(plan, cx.pos_, frames, NodeClass::All, &callback().loopC_);
+    const detail::CutWindow* cut = prepareCut(plan, frames, 0, 0);  // no program plays
     const auto patchSequence = shared_.handoff.patchSeq_.load(std::memory_order_acquire);
     if (detail::processCallbackBlock(
             shared_.handoff.liveWorkersReady_.load(std::memory_order_acquire), plan, cx.pos_,
@@ -473,7 +474,7 @@ void Engine::Impl::runStopped(ExecutorState& cx, float* const* out, std::uint32_
         publishPluginOutputs(plan, Side::Callback,
                              {callback().rtEpoch_, cx.pos_, stream, patchSequence});
         writeDevice(plan, out, 0, frames);
-        smoothDevice(&plan, out, 0, frames, 0);  // no program plays
+        smoothDevice(&plan, out, 0, frames, 0, cut);
         // Monitored input is heard as it is produced: there is no play position
         // ahead of it to wait for.
         if (shared_.outputs.meters_)
@@ -506,7 +507,7 @@ bool Engine::Impl::playBlocks(ExecutorState& cx, const float* const* in, float* 
             // The disk has not brought what plays here: silence, and time holds.
             const std::uint32_t rest = frames - done;
             silence(out, done, rest);
-            smoothDevice(&plan, out, done, rest, 0);
+            smoothDevice(&plan, out, done, rest, 0, prepareCut(plan, rest, 0, 0));
             if (stream > 0) countDiskHold(rest);
             break;
         }
@@ -515,6 +516,7 @@ bool Engine::Impl::playBlocks(ExecutorState& cx, const float* const* in, float* 
         const float* const* ins = in ? inAt.data() : nullptr;
         plan.deviceIn = ins;  // monitored input for this part of the cycle
         plan.deviceMidiOffset = midiBase + done;
+        const detail::CutWindow* cut = prepareCut(plan, k, k, k);
         const auto patchSequence = shared_.handoff.patchSeq_.load(std::memory_order_acquire);
         ok = detail::processCallbackBlock(
             shared_.handoff.liveWorkersReady_.load(std::memory_order_acquire), plan, cx.pos_, k,
@@ -524,7 +526,7 @@ bool Engine::Impl::playBlocks(ExecutorState& cx, const float* const* in, float* 
         publishPluginOutputs(plan, Side::Callback,
                              {callback().rtEpoch_, cx.pos_, stream, patchSequence});
         writeDevice(plan, out, done, k);
-        smoothDevice(&plan, out, done, k, k);  // before the clicks
+        smoothDevice(&plan, out, done, k, k, cut);  // before the clicks
         metronome_.play(plan, false, out, done, cx.pos_, k);
         record(plan, ins, midiBase + done, k, cx.pos_, false);
         // No anticipation here, so the callback renders and plays in step; its
@@ -630,18 +632,39 @@ void Engine::Impl::writeDevice(const detail::Plan& p, float* const* out, std::ui
     detail::writeOutputs(p, out, start_.deviceOutputs_, offset, k);
 }
 
-void Engine::Impl::smoothDevice(const detail::Plan* p, float* const* out, std::uint32_t offset,
-                                std::uint32_t k, std::uint32_t valid) SUPPLE_RT {
-    callback().smoother_->apply(out, start_.deviceOutputs_, offset, k, valid,
-                                p ? p->monitoredOutputs : 0,
-                                start_.deviceRate_.load(std::memory_order_relaxed));
+const detail::CutWindow* Engine::Impl::prepareCut(detail::Plan& p, std::uint32_t k,
+                                                  std::uint32_t valid,
+                                                  std::uint32_t own) SUPPLE_RT {
+    const double rate = start_.deviceRate_.load(std::memory_order_relaxed);
+    const detail::CutWindow* ahead = callback().smoother_->window(k, valid, rate);
+    const detail::CutWindow* mine = ahead ? &callback().ownFade_->window(k, own, rate) : nullptr;
+    // What is recorded of it equals the render.
+    const bool hold = own > 0 && p.recordsPlayback && p.deviceRecording;
+    p.cutAhead = ahead && ahead->fades && !hold ? ahead : nullptr;
+    p.cut = mine && mine->fades && !hold ? mine : nullptr;
+    return ahead;
 }
 
-void Engine::Impl::smoothCut() SUPPLE_RT { callback().smoother_->cut(); }
+void Engine::Impl::smoothDevice(const detail::Plan* p, float* const* out, std::uint32_t offset,
+                                std::uint32_t k, std::uint32_t valid,
+                                const detail::CutWindow* cut) SUPPLE_RT {
+    const std::uint64_t monitored = p ? p->monitoredOutputs : 0;
+    if (cut)
+        callback().smoother_->apply(out, start_.deviceOutputs_, offset, k, monitored, *cut);
+    else
+        callback().smoother_->apply(out, start_.deviceOutputs_, offset, k, valid, monitored,
+                                    start_.deviceRate_.load(std::memory_order_relaxed));
+}
+
+void Engine::Impl::smoothCut() SUPPLE_RT {
+    callback().smoother_->cut();
+    callback().ownFade_->cut();
+}
 
 void Engine::Impl::smoothDrop() SUPPLE_RT {
-    callback().smoother_->drop(start_.deviceOutputs_,
-                               start_.deviceRate_.load(std::memory_order_relaxed));
+    const double rate = start_.deviceRate_.load(std::memory_order_relaxed);
+    callback().smoother_->drop(rate);
+    callback().ownFade_->drop(rate);
 }
 
 std::array<float*, model::kMaxDeviceOutputs> Engine::Impl::advanced(
@@ -814,8 +837,10 @@ void Engine::Impl::anticipativeCycle(const float* const* in, float* const* out,
         } else if (callback().countHold_) {  // counting in: the rendered audio waits
             silence(outAt.data(), 0, k);
             smoothDevice(lx.plan_, outAt.data(), 0, k, 0);
+            callback().ownFade_->idle();
         } else {
             k = playRendered(ins, outAt.data(), k, midiBase + done);
+            callback().ownFade_->idle();
         }
         done += k;
     }
@@ -919,7 +944,7 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
     const bool placing = !lx.ready_ && !placeLive(p);
     if (placing && lx.entered_) {
         silence(out, 0, k);
-        smoothDevice(&p, out, 0, k, 0);
+        smoothDevice(&p, out, 0, k, 0, prepareCut(p, k, 0, 0));
         return k;
     }
     const void* self = &lx.processing_;
@@ -945,6 +970,9 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
     }
     const std::uint32_t heard = pullFrontier(p, k, playing);
     giveDeviceInput(p, in, offset);
+    // Program audio where the transport plays: from the renderer, what the
+    // frontier delivered; from the live nodes, always.
+    const detail::CutWindow* cut = prepareCut(p, k, playing ? heard : 0, playing ? k : 0);
     const auto patchSequence = shared_.handoff.patchSeq_.load(std::memory_order_acquire);
     const bool ok = detail::processCallbackBlock(
         shared_.handoff.liveWorkersReady_.load(std::memory_order_acquire), p, lx.pos_, k, playing,
@@ -965,9 +993,7 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
                    k, false);
     if (ok) {
         writeDevice(p, out, 0, k);
-        // Program audio where the transport plays and the frontier delivered;
-        // the live nodes themselves are never cut (monitoredOutputs).
-        smoothDevice(&p, out, 0, k, playing ? heard : 0);
+        smoothDevice(&p, out, 0, k, playing ? heard : 0, cut);
     } else {
         silence(out, 0, k);
         smoothDrop();

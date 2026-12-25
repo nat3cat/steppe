@@ -104,7 +104,10 @@ void Engine::Impl::prepareCallback(Backend& backend, const BackendConfig& config
     // Kept across plan swaps; slots for a plan's strips are assigned in load().
     shared_.outputs.meters_ = std::make_shared<MeterBank>();
     if (start_.mainWake_) shared_.outputs.meters_->setMainThreadWake(*start_.mainWake_);
-    callback().smoother_->reset(start_.options_.smoothTransport);
+    const std::uint32_t fadeMost =
+        std::max({kPeriodRoom, config.blockSize, start_.options_.renderBlock});
+    callback().smoother_->reset(start_.options_.smoothTransport, fadeMost);
+    callback().ownFade_->reset(start_.options_.smoothTransport, fadeMost);
     callback().xport_ = transportSnapshot();
     if (!start_.options_.anticipative) return;
     callback().rtEpoch_ = callback().xport_.epoch;

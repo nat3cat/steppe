@@ -62,6 +62,8 @@ class LiveWorkers;
 class Recorder;
 class HardwareMidiRuntime;
 class DeadlineStats;
+struct CutWindow;
+class CutFade;
 class DeviceSmoother;
 }  // namespace detail
 
@@ -282,10 +284,17 @@ struct Engine::Impl {
     // device_smoothing.h), on the device outputs an executor has just
     // written, before the clicks, LTC, the count-in and audition: `k` frames
     // from `offset`, of which the first `valid` are program audio the
-    // transport plays; `p`'s monitored channels are left alone. A new epoch
-    // cuts (smoothCut); a device silenced outright drops (smoothDrop).
+    // transport plays; `p`'s monitored channels are left alone: before the
+    // plan runs, prepareCut gives it the fade of what plays in them. `valid`
+    // is what the renderer handed over, `own` what the callback's nodes play.
+    // Returned: the part's window for smoothDevice, or null (a part without
+    // nodes, or longer than a window). A new epoch cuts (smoothCut); a device
+    // silenced outright drops (smoothDrop).
+    const detail::CutWindow* prepareCut(detail::Plan& p, std::uint32_t k, std::uint32_t valid,
+                                        std::uint32_t own) SUPPLE_RT;
     void smoothDevice(const detail::Plan* p, float* const* out, std::uint32_t offset,
-                      std::uint32_t k, std::uint32_t valid) SUPPLE_RT;
+                      std::uint32_t k, std::uint32_t valid,
+                      const detail::CutWindow* cut = nullptr) SUPPLE_RT;
     void smoothCut() SUPPLE_RT;
     void smoothDrop() SUPPLE_RT;
     // `out` advanced by `by` frames, every device channel.
@@ -909,6 +918,9 @@ struct Engine::Impl {
         // The transport de-click's state (device_smoothing.h): made with the
         // engine, reset by start() before the backend runs.
         std::unique_ptr<detail::DeviceSmoother> smoother_;
+        // The same clock for what the callback's own nodes play into monitored
+        // channels: a gap the renderer leaves is none of theirs.
+        std::unique_ptr<detail::CutFade> ownFade_;
         std::uint64_t clickSeekSeen_ = 0;
         double rateEpochStart_ = 0;  // callback-only, unity trajectory before activation
         LoopRange loopC_;            // audio thread: the loop it plays
