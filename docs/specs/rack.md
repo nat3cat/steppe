@@ -37,7 +37,7 @@ an output to an input or a knob of the same rack, or to a parameter of a plug-in
 - **An amount belongs to a cable into a knob** and to no other: how far a value of 1 moves the knob, in the knob's
   unit, or in octaves for a frequency.
 - No two cables join the same two ends. A cable from a module into itself is feedback, and allowed.
-- Limits: 64 racks; in each, 512 modules, 4096 cables, and 32 each of Out, In and Mod Out.
+- Limits: 1024 racks; in each, 512 modules, 4096 cables, and 32 each of Out, In and Mod Out.
 
 **Removing the home channel** removes its racks, except one that another channel hears. That one moves there, with the
 name it showed, and its Notes modules play the new home's MIDI. The command's warnings say which racks went and which

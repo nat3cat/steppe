@@ -632,7 +632,7 @@ struct AutomationItem {
 
 // --- modular racks (rack.md#in-the-project) ----------------------------------------------
 
-inline constexpr std::size_t kMaxRacks = 64;
+inline constexpr std::size_t kMaxRacks = 1024;
 inline constexpr std::size_t kMaxRackModules = 512, kMaxRackCables = 4096;
 inline constexpr std::size_t kMaxRackOuts = 32, kMaxRackIns = 32;
 inline constexpr double kMaxRackCoordinate = 1e6;

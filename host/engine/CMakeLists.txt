@@ -456,6 +456,7 @@ set(_engine_test_sources
   tests/rack/test_rack_capture_signal.cpp
   tests/rack/test_rack_clip.cpp
   tests/rack/test_rack_levels.cpp
+  tests/rack/test_rack_limits.cpp
   tests/rack/test_rack_links.cpp
   tests/rack/test_rack_patches.cpp
   tests/rack/test_rack_patches_play.cpp

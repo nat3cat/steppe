@@ -126,7 +126,8 @@ Result<json::Value> rackAdd(const RackAdd& a, Context& ctx) {
     EngineApp& e = app(ctx);
     const model::Session s = e.view();
     if (s.racks.size() >= model::kMaxRacks)
-        return Error("rack.limit", "a project holds at most 64 racks", "",
+        return Error("rack.limit",
+                     "a project holds at most " + std::to_string(model::kMaxRacks) + " racks", "",
                      "remove a rack (rack.remove) first");
     model::EditTxn& t = e.txn();
     Id track;
