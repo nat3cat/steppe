@@ -109,7 +109,7 @@ std::string bakeFingerprint(const model::Session& s, const std::vector<Id>& item
         if (!group.audio) continue;
         auto view = captureView(s, group);
         if (!view) return out + ";" + view.error().code;
-        out += ";" + upstreamFingerprint(*view, group.track);
+        out += ";" + printFingerprint(std::move(*view), group.track);
     }
     return out;
 }

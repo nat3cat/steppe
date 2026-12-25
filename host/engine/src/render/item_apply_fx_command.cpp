@@ -237,7 +237,7 @@ std::string fingerprint(const model::Session& s, const std::vector<Part>& parts,
         for (const auto& e : view->items)
             if (e.value->track == track && e.id != part.item) items.erase(e.id);
         view->items = items.build();
-        out += ";" + upstreamFingerprint(*view, track);
+        out += ";" + printFingerprint(std::move(*view), track);
     }
     return out;
 }

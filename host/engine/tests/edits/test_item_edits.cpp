@@ -835,8 +835,15 @@ TEST_CASE("item.render-fx goes on past edits its render does not hear, and no ot
         const auto job = f.run("item.render-fx", R"({"items":["it_1","it_2"]})");
         if (heard)
             f.run("fx.param.set", R"({"fx":"fx_1","values":{"gain":0.5}})");
-        else
+        else {
             f.run("item.set", R"({"item":"it_3","position":6,"mute":true})");
+            // The print is taken before the fader.
+            f.run(
+                "track.set",
+                R"({"track":"tr_1","volume_db":-3,"pan":0.5,"mute":true,"name":"Keys","color":"red"})");
+            f.run("env.add",
+                  R"({"track":"tr_1","param":"volume","points":[{"beat":0,"value":0}]})");
+        }
         const auto takes = f.app->head().takes.size();
         const auto status = settled(f, job);
         INFO(json::writeCompact(status));
@@ -939,7 +946,10 @@ TEST_CASE("item.consolidate is stale when the route's source changed during it")
         Fixture f;
         const std::string lfo = sourced(f, "lfo");
         const auto status = consolidated(f, [&] {
-            if (!edited) return;
+            if (!edited) {  // behind what is printed
+                f.run("track.set", R"({"track":"tr_1","volume_db":-3,"name":"Keys"})");
+                return;
+            }
             auto set =
                 json::Value::object({{"module", lfo}, {"params", *json::parse(R"({"rate": 3})")}});
             REQUIRE(f.bus->execute({"module.set", std::move(set), origin}));

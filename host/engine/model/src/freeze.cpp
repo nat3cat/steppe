@@ -144,29 +144,9 @@ std::string dependencyHash(const Session& s, Id track, const std::set<Id>& leave
     value["seed"] = toJson(*s.project)["seed"];
     const auto* t = s.tracks.find(track);
     if (t) {
-        Track sound = *t;
-        sound.name.clear();
-        sound.color.clear();
-        sound.notes.clear();
-        sound.parent.reset();
+        Track sound = printedTrack(*t);
         sound.children.clear();
-        sound.parentSend = {};
-        sound.volumeDb = sound.pan = 0;
-        // Pan acts after the frozen pre-fader print, including its modes/law.
-        const Track defaults;
-        sound.panMode = defaults.panMode;
-        sound.width = defaults.width;
-        sound.panLeft = defaults.panLeft;
-        sound.panRight = defaults.panRight;
-        sound.panLaw.reset();
-        sound.mute = false;
-        sound.solo = Solo::Off;
-        sound.locked = sound.hiddenTcp = sound.hiddenMixer = false;
-        sound.folderCompact = 0;
-        sound.learn.clear();  // controllers move the fader, never the print
         sound.freeze.reset();
-        // Inactive record configuration never reaches the offline signal.
-        sound.record = {};
         value["track"] = soundJson(sound, numbers);
     }
     auto objects = json::Value::array();
@@ -189,6 +169,30 @@ std::string dependencyHash(const Session& s, Id track, const std::set<Id>& leave
     return "sha256:" + sha256Hex(json::writeCompact(value));
 }
 }  // namespace
+
+Track printedTrack(Track track) {
+    track.name.clear();
+    track.color.clear();
+    track.notes.clear();
+    track.parent.reset();
+    track.parentSend = {};
+    track.volumeDb = track.pan = 0;
+    // Pan acts after the print, including its modes/law.
+    const Track defaults;
+    track.panMode = defaults.panMode;
+    track.width = defaults.width;
+    track.panLeft = defaults.panLeft;
+    track.panRight = defaults.panRight;
+    track.panLaw.reset();
+    track.mute = false;
+    track.solo = Solo::Off;
+    track.locked = track.hiddenTcp = track.hiddenMixer = false;
+    track.folderCompact = 0;
+    track.learn.clear();  // controllers move the fader, never the print
+    // Inactive record configuration never reaches the offline signal.
+    track.record = {};
+    return track;
+}
 
 std::string freezeDependencyHash(const Session& s, Id track) {
     return dependencyHash(s, track, {});

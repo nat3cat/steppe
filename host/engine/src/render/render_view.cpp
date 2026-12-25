@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "supple/base/sha256.h"
+#include "supple/model/freeze.h"
 #include "supple/model/schemas.h"
 #include "supple/model/versions.h"
 
@@ -266,6 +267,25 @@ std::string upstreamFingerprint(const Session& source, Id target, const Session*
     appendPeers(source.media);
     value["objects"] = std::move(objects);
     return "sha256:" + sha256Hex(json::writeCompact(value));
+}
+
+std::string printFingerprint(Session session, Id target) {
+    if (const auto* entry = session.tracks.entry(target)) {
+        model::IdMap<model::Track>::Builder tracks(session.tracks);
+        tracks.put(target, entry->rev,
+                   std::make_shared<model::Track>(model::printedTrack(*entry->value)));
+        session.tracks = tracks.build();
+    }
+    // No envelope or modulation of a strip acts before its fader.
+    const auto leaveOut = [&]<class T>(model::IdMap<T>& map) {
+        typename model::IdMap<T>::Builder kept(map);
+        for (const auto& e : map)
+            if (e.value->target.object == target) kept.erase(e.id);
+        map = kept.build();
+    };
+    leaveOut(session.envelopes);
+    leaveOut(session.modulations);
+    return upstreamFingerprint(session, target);
 }
 
 }  // namespace supple::engine

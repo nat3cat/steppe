@@ -31,5 +31,8 @@ model::Session upstreamSession(const model::Session& source, model::Id target,
 // read. A background bake compares it at its start and at its commit.
 std::string upstreamFingerprint(const model::Session& session, model::Id track,
                                 const model::Session* original = nullptr);
+// The same for a print of `track`, taken before its fader: what acts behind that, or is only
+// looked at, may change meanwhile (model::printedTrack).
+std::string printFingerprint(model::Session session, model::Id track);
 
 }  // namespace supple::engine

@@ -10,6 +10,9 @@
 #include "supple/model/session.h"
 
 namespace supple::model {
+// The track without what acts behind its pre-fader print (fader, pan, mute, where it goes) and what
+// is only looked at or set up: a print stays good when any of that changes.
+Track printedTrack(Track track);
 // Main-thread dependency closure, independent of revisions and mixer controls.
 std::string freezeDependencyHash(const Session&, Id track);
 std::vector<Id> freezeFxIds(const Session&, Id track);
