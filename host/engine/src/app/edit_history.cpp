@@ -245,7 +245,7 @@ model::MergeOutcome EditHistory::merge(const cmd::Registry& registry, std::strin
     if (!outcome.conflicts.empty())  // files, then the folders made for them, deepest first
         for (auto it = created.rbegin(); it != created.rend(); ++it) fs::remove(*it, ec);
     if (outcome.conflicts.empty() && !outcome.upToDate && current)
-        client_.headMoved(HeadMove::Edit);
+        client_.headMoved(HeadMove::Merge);
     return outcome;
 }
 }  // namespace supple::engine

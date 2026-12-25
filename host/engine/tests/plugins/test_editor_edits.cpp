@@ -195,3 +195,32 @@ TEST_CASE("what automation did to a plug-in while its editor was open is nobody'
     CHECK(rig.leaves(edited));
     CHECK(rig.stored() == edited);
 }
+
+TEST_CASE("what a rack's cable does to a plug-in is nobody's edit") {
+    // An LFO moves a parameter that takes no modulation, also while the transport is stopped.
+    AppRig rig;
+    DummyBackend backend{DummyBackend::Options{.mode = DummyBackend::Mode::Manual}};
+    rig.run("rack.add");
+    rig.run("module.add", R"({"rack":"rk_1","plugin":"com.suppleaudio.test.fixed-gain"})");
+    rig.run("module.add", R"({"rack":"rk_1","type":"lfo","params":{"rate":7}})");
+    rig.run("cable.add", R"({"from":"mo_2.out_l","to":"mo_1.l"})");
+    rig.run("cable.add", R"({"from":"mo_3.out","to":"fx_1.0","amount":0.3})");
+    startInCallback(*rig.app, backend);
+    const auto turn = [&] {
+        for (int i = 0; i < 20; ++i) {
+            backend.run(1);
+            rig.app->tick();
+        }
+    };
+    turn();
+    const auto held = [&] { return requireValue(rig.app->instanceOf(kFx)->saveState()); };
+    const Bytes before = held();
+    const auto version = rig.app->head().version;
+    rig.app->pluginEdits().editorEntered(kFx);
+    backend.run(20);  // no tick, which would end the visit: there is no window
+    CHECK(held() != before);
+    rig.app->pluginEdits().editorLeft(kFx);
+    turn();
+    CHECK(rig.app->head().version == version);
+    rig.app->stopEngine();
+}

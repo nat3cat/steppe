@@ -257,6 +257,7 @@ Result<PresetLoadResult> fxPresetLoad(const PresetArgs& a, cmd::Context& ctx) {
         return Error("fx.preset_invalid", mine->path.string() + ": " + loaded.error().message,
                      "/name", "the plugin refused this preset; save it again or delete it");
     const std::string hash = detail::stateHash(*bytes);
+    if (fx->state == hash) app.instances().loadAgain(id);
     app.txn().putBlob(hash, std::make_shared<const model::Blob>(model::Blob{std::move(*bytes)}));
     app.txn().modify<model::FxInstance>(id, [&](model::FxInstance& f) {
         f.state = hash;
@@ -319,7 +320,6 @@ Result<PathResult> fxPresetSave(const PresetSaveArgs& a, cmd::Context& ctx) {
     // The running plugin's settings when there is one, else the model's.
     model::FxInstance now = *fx;
     now.patch.reset();
-    now.state.reset();
     std::shared_ptr<const model::Blob> blob;
     SUPPLE_TRY(detail::captureLiveState(app, id, now, blob));
     if (blob) {

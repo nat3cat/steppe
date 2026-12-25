@@ -160,8 +160,12 @@ bool PluginEdits::moves(Id fx, const Visit& visit) const {
     const Engine* engine = host_.engine();
     if (!engine) return false;
     const auto on = [&](const auto& e) { return e.value->target.object == fx; };
+    // A cable with an amount goes to a parameter, any other to an input.
+    const auto into = [&](const auto& e) { return e.value->amount && e.value->to.object == fx; };
     const model::Session& s = history_.head();
-    if (std::any_of(s.modulations.begin(), s.modulations.end(), on)) return true;
+    if (std::any_of(s.modulations.begin(), s.modulations.end(), on) ||
+        std::any_of(s.cables.begin(), s.cables.end(), into))
+        return true;
     return (engine->transport().playing || engine->meterClock().epoch != visit.epoch) &&
            std::any_of(s.envelopes.begin(), s.envelopes.end(), on);
 }

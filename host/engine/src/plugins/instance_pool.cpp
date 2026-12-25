@@ -391,6 +391,19 @@ void InstancePool::trimKept(const Session& session) {
     }
 }
 
+void InstancePool::forgetKept(Id id, const model::FxInstance& fx) {
+    if (const auto kept = keptSettings(id, fx); kept != kept_.end()) kept_.erase(kept);
+}
+
+void InstancePool::loadAgain(Id id) {
+    const auto it = instances_.find(id);
+    if (it == instances_.end()) return;
+    const auto held = settings(id, it->second);
+    if (!held || !*held) return;
+    it->second.appliedState = "blob:sha256:" + sha256Hex((*held)->data);
+    it->second.appliedFx.reset();
+}
+
 void InstancePool::settingsSaved(Id id, const std::string& hash) {
     std::erase_if(kept_, [&](const Kept& k) {
         return k.fx == id && hash == "sha256:" + sha256Hex(k.blob->data);

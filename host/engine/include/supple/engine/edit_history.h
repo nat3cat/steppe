@@ -17,7 +17,8 @@
 namespace supple::engine {
 // How the head became another version.
 enum class HeadMove {
-    Edit,     // a transaction or a merge added to it
+    Edit,     // a transaction added to it
+    Merge,    // a merge did
     Jump,     // undo, redo or another branch
     Project,  // another project
 };

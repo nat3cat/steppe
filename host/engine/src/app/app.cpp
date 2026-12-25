@@ -282,6 +282,14 @@ Status EngineApp::headAllowed(const model::Session& next) const {
 
 void EngineApp::headMoved(HeadMove move) {
     if (move == HeadMove::Jump) automation_.restartPass();
+    // What an edit gives an effect is what it gets, whatever a plug-in made of the same state once.
+    if (move == HeadMove::Edit && !observedFx_.sameStorage(head().fx))
+        for (const auto& e : head().fx) {
+            const auto* was = observedFx_.find(e.id);
+            if (!was || was->state != e.value->state || was->plugin.id != e.value->plugin.id ||
+                was->plugin.format != e.value->plugin.format)
+                pool_->forgetKept(e.id, *e.value);
+        }
     emit("session.changed",
          json::Value::object({{"version", head().version}, {"branch", versions().branch()}}));
     headChanged();

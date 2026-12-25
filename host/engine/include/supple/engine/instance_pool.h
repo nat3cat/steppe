@@ -81,6 +81,11 @@ class InstancePool {
     // The same, but the new one takes over what the old one holds and the
     // session doesn't know, as every instance does that replaces another.
     void renew(model::Id id);
+    // An edit gives `fx` the state it has, which is therefore not what a plug-in made of it before.
+    void forgetKept(model::Id id, const model::FxInstance& fx);
+    // The next get() gives `id` the state the session has, although it had that one before: the
+    // plug-in may have changed without a word.
+    void loadAgain(model::Id id);
     // The session has the state `hash` as a version of its own now: undoing
     // that version must not bring it back.
     void settingsSaved(model::Id id, const std::string& hash);

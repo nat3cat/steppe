@@ -123,17 +123,18 @@ loaded in their editor), so what a plug-in holds is compared too, each time some
 or closes it. A difference is the same step, and undo and redo reach the plug-in whose editor is open, with or
 without an audio device. It is no step
 
-- while automation that has played since, or a modulation, moves the effect: that is nobody's edit,
+- while automation that has played since, a modulation or a rack's cable moves the effect: that is nobody's edit,
 - when the plug-in answers something else each time it is asked.
 
 Before each save every running plug-in is asked as well, so nothing of this is missing in the file. One that
 can't answer keeps the state saved before, and the save names it in `warnings` (`fx.state`).
 
-It is asked too when its instance goes or gets another state: the effect is removed, frozen or on a take that
-is no longer active, runs somewhere else, or is given a preset. The pool keeps what the project doesn't have,
-together with the state the project had for it. Whatever gives the effect that state again gets the kept one:
-undo, the active take, a new instance (`host/engine/tests/plugins/test_kept_settings.cpp`). What only undo can
-ask for is bounded at 256 MiB, and the oldest goes first. `fx.restart` is the way back to what the project has.
+It is asked too when its instance goes or gets another state: the effect is removed, frozen or on a take that is no
+longer active, runs somewhere else, or is given a preset. The pool keeps what the project doesn't have, together with
+the state the project had for it. Undo, redo, the active take and a new instance bring back the kept one with that
+state (`host/engine/tests/plugins/test_kept_settings.cpp`). An edit that gives the effect a state, as a preset does,
+means that state, and what was kept with it goes. What only undo can ask for is bounded at 256 MiB, and the oldest
+goes first. `fx.restart` is the way back to what the project has.
 
 **When it changes its parameters** (a rescan), a new plan looks them up again. One that is gone or read-only
 gets no more automation, with a warning; the envelope stays. If only values changed, a plan is needed only for

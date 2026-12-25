@@ -117,6 +117,78 @@ TEST_CASE("a parameter set in the project starts from what the plug-in holds") {
     CHECK(rig.held() == Bytes{30, 4, 0, 9});
 }
 
+TEST_CASE("a preset is saved from what the plug-in plays, not from what it began with") {
+    for (const bool playing : {true, false}) {
+        CAPTURE(playing);
+        EdgeRig rig(playing);
+        rig.setState({30, 1, 0, 0});
+        CHECK(rig.held() == Bytes{30, 1, 0, 0});
+        if (!playing) rig.app->stopEngine();
+        SUBCASE("and the project has") {}
+        SUBCASE("without a word to the project") { rig.changeSilently({30, 1, 0, 9}); }
+        const Bytes plays = requireValue(rig.app->instanceOf(kFx)->saveState());
+        rig.run("fx.preset.save", R"({"fx":"fx_1","name":"Mine"})");
+        rig.setState({0, 0, 0, 1});
+        rig.run("fx.preset.load", R"({"fx":"fx_1","name":"Mine"})");
+        CHECK(rig.held() == plays);
+        CHECK(rig.stored() == plays);
+    }
+}
+
+TEST_CASE("a preset gives an FX its own settings, whatever became of them before") {
+    for (const bool playing : {true, false}) {
+        CAPTURE(playing);
+        EdgeRig rig(playing);
+        const Bytes a{0, 1, 0, 0}, b{0, 2, 0, 0};
+        const auto load = [&](const char* name) {
+            rig.run("fx.preset.load",
+                    json::Value::object({{"fx", "fx_1"}, {"name", json::Value(name)}}));
+        };
+        const auto save = [&](const Bytes& state, const char* name) {
+            rig.setState(state);
+            rig.held();
+            rig.run("fx.preset.save",
+                    json::Value::object({{"fx", "fx_1"}, {"name", json::Value(name)}}));
+        };
+        save(b, "B");
+        save(a, "A");
+        if (!playing) rig.app->stopEngine();
+        rig.changeSilently({0, 1, 0, 9});
+        SUBCASE("after another") {
+            load("B");
+            CHECK(rig.held() == b);
+            load("A");
+            CHECK(rig.held() == a);
+            rig.run("history.undo");
+            CHECK(rig.held() == b);
+        }
+        SUBCASE("once more") {
+            load("A");
+            CHECK(rig.held() == a);
+        }
+    }
+}
+
+TEST_CASE("a new FX begins as its plug-in does, not as one of the same id on another branch") {
+    EdgeRig rig(true);
+    const model::Id second{model::Kind::Fx, 2};
+    const char* add = R"({"track":"tr_1","plugin":"com.suppleaudio.test.edge"})";
+    const auto held = [&] {
+        rig.settle();
+        REQUIRE(rig.app->instanceOf(second));
+        return requireValue(rig.app->instanceOf(second)->saveState());
+    };
+    rig.run("branch.create", R"({"name":"other"})");
+    rig.run("branch.switch", R"({"name":"main"})");
+    CHECK(rig.run("fx.add", add)["fx"] == "fx_2");
+    held();
+    REQUIRE(rig.app->instanceOf(second)->loadState(kSilent));
+    rig.run("branch.switch", R"({"name":"other"})");
+    rig.settle();
+    CHECK(rig.run("fx.add", add)["fx"] == "fx_2");
+    CHECK(held() == Bytes{0, 0, 0, 0});
+}
+
 TEST_CASE("the pool keeps settings for undo within its bound, the oldest go first") {
     InstancePool pool(engine_fixture::fixturePlugin);
     model::EditTxn edit(model::Session::create(), 1);
