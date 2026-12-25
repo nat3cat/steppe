@@ -316,7 +316,7 @@ void Shell::sync(bool event) {
     const bool moved = showProject();
     arrange_->showSelection();  // the mixer selects too
     line_->show(countsText(app_.head()), note.current(root_->hint(), *actions_),
-                !note.underway().empty());
+                note.underway().cancel);
     // Live values on the modulated controls and lanes; nothing is redrawn
     // while they hold still.
     arrange_->setModulationOffsets(liveModulation_.read(commands_));

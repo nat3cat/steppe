@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -48,8 +49,15 @@ class FileActions {
     void openPath(const std::filesystem::path& path);
     // The project named at start could not be opened, and why.
     void showOpenFailed(const std::filesystem::path& path, const Error& error);
-    // In projectFolderPath(); `history` keeps main's undo history too.
-    void saveAs(const std::filesystem::path& path, bool history = false);
+    // In projectFolderPath(); `history` keeps main's undo history too. Into another
+    // folder it is a job: the project goes on while a worker copies its media.
+    // `then` runs once the project is saved, and not at all if that fails.
+    void saveAs(const std::filesystem::path& path, bool history = false,
+                std::function<void()> then = {});
+    // Each pass: ends a save whose job is over.
+    void poll();
+    // The save under way, for the status line: "Saving Song.json… 42%". Empty without one.
+    std::string progress() const;
     // One file: onto the selected track (or a new one) at the playhead.
     // Several: a new track each. One undo step; an error is shown and returned.
     Status import(const std::vector<std::filesystem::path>& files);
@@ -89,8 +97,8 @@ class FileActions {
     void checkPlugins(const std::string& what, json::Value args,
                       std::function<bool(const json::Value&)> then);
     void setSafeLoad(SafeLoad* safeLoad) { safeLoad_ = safeLoad; }
-    // Another project is open now; `saved`: as it is on disk.
-    void replaced(bool saved);
+    // Another project is open now; `clean`: there is nothing in it to lose yet.
+    void replaced(bool clean);
     // A save's (or template's) warnings, if it has any, in a popup: a plug-in
     // whose state could not be read keeps its earlier state.
     void showSaveWarnings(const std::string& what, const json::Value& result);
@@ -105,12 +113,23 @@ class FileActions {
     // Whether the decision still covers what would be lost; asks again if not.
     bool confirmed(const DiscardRequest& request);
     void saveThen(const std::shared_ptr<DiscardRequest>& request);
+    void cancelSave();
+    // While a save is under way there is no other to begin: says so.
+    bool refuseSecondSave() const;
     void chooseProjectFile(std::function<void(const std::filesystem::path&)> save);
     std::filesystem::path dialogStart() const;  // the project's file, else mediaHome()
     // In place, or where the user chooses for a project without a file.
     void saveProject(bool history);
-    // project.save, whose warnings are shown; false when refused.
+    // project.save in the project's own file; false when refused. Warnings are shown.
     bool save(json::Value args = json::Value::object());
+
+    // A save the interface waits for: its own, or somebody else's that an answer
+    // to a question is to wait for.
+    struct Waiting {
+        std::string job;
+        std::function<void()> then;
+    };
+    std::optional<Waiting> waiting_;
 
     ui::Root& root_;
     AppActions& actions_;

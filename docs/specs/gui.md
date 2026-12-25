@@ -267,6 +267,7 @@ how many scenes, the version, and then one of these, the first that applies:
    go to start (Home, W)". Names and keys only, never instructions.
 2. "Preparing audio…", or why that failed.
 3. The last note: what an edit did, or why it was refused.
+4. The save that goes on in the background, "Saving Song.json… 42%".
 
 - A note that arrives while the pointer rests on a control is shown at once, and stays
   until the pointer moves to another.

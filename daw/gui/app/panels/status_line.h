@@ -42,15 +42,19 @@ class StatusNote {
     explicit StatusNote(const engine::EngineApp& app) : app_(app) {}
     std::function<Time()> clock = [] { return std::chrono::steady_clock::now(); };  // tests' own
     // What runs in the background and how far it is ("Exporting… 42%"), shown
-    // while there is nothing newer to say. Empty: nothing runs.
-    std::function<std::string()> underway = [] { return std::string(); };
+    // while there is nothing newer to say, with the action that ends it.
+    struct Work {
+        std::string text, cancel;  // empty: nothing runs
+    };
+    std::function<Work()> underway = [] { return Work{}; };
 
     void set(const std::string& text);
     const std::string& text() const { return text_; }  // as last set, until it goes
     // The one to show now, asked on every pass. A control named under the
     // pointer (`hint`, with its action's keys) is said in the note's place
     // until the pointer leaves it or a newer note arrives (a press's error is
-    // not hidden); so is audio that is being prepared.
+    // not hidden); so is audio that is being prepared. Without any of these it
+    // is what goes on in the background.
     std::string current(const ui::Hint& hint, const AppActions& actions);
     // The pass that lets the note go.
     std::optional<Time> expiry() const;
@@ -67,8 +71,8 @@ class StatusNote {
 class StatusLine : public ui::Label {
   public:
     StatusLine(const std::string& initial, AppActions& actions, views::ArrangeView& arrange);
-    // `cancellable`: something runs that the Cancel button would end.
-    void show(const std::string& summary, const std::string& note, bool cancellable = false);
+    // `cancel`: the action behind the Cancel button; without one there is no button.
+    void show(const std::string& summary, const std::string& note, const std::string& cancel = {});
     void arrange(const ui::Canvas& c, const ui::Rect& b) override;
     void paint(ui::Canvas& c) override;
 
@@ -76,7 +80,7 @@ class StatusLine : public ui::Label {
     ui::Rect content_;
     std::string message_;
     std::size_t summarySize_ = std::string::npos;
-    bool cancellable_ = false;
+    std::string cancel_;
 };
 
 }  // namespace supple::gui

@@ -76,7 +76,7 @@ std::string StatusNote::current(const ui::Hint& hint, const AppActions& actions)
     if (app_.preparingAudio()) return "Preparing audio…";
     if (!app_.preparationError().empty()) return app_.preparationError();
     // The note that says it began gives way to how far it is.
-    const std::string running = underway();
+    const std::string running = underway().text;
     return text_.empty() || running.starts_with(text_) ? running : text_;
 }
 
@@ -99,8 +99,8 @@ StatusLine::StatusLine(const std::string& initial, AppActions& actions, views::A
         key.icon = symbol;
         key.quiet = true;
     };
-    addKey("ui.item.cancel", "Cancel", ui::Icon::Close,
-           [&actions] { actions.invoke("ui.item.cancel"); });
+    addKey("cancel", "Cancel", ui::Icon::Close, [this, &actions] { actions.invoke(cancel_); });
+    children().front()->hint = {};  // its action comes with what runs
     for (const auto& [id, caption] :
          {std::pair{"ui.inspector", "Inspector"}, std::pair{"ui.browser", "Browser"},
           std::pair{"ui.history", "History"}})
@@ -111,9 +111,11 @@ StatusLine::StatusLine(const std::string& initial, AppActions& actions, views::A
            [&arrange] { arrange.zoomStep(true); });
 }
 
-void StatusLine::show(const std::string& summary, const std::string& note, bool cancellable) {
-    if (cancellable_ != cancellable) {
-        cancellable_ = cancellable;
+void StatusLine::show(const std::string& summary, const std::string& note,
+                      const std::string& cancel) {
+    if (cancel_ != cancel) {
+        cancel_ = cancel;
+        children().front()->hint.action = cancel;
         relayout();
     }
     if (message_ != note) {
@@ -132,7 +134,7 @@ void StatusLine::arrange(const ui::Canvas& c, const ui::Rect& b) {
         const bool zoom = key.icon == ui::Icon::ZoomIn || key.icon == ui::Icon::ZoomOut;
         key.iconOnly = zoom || b.w < 925;
         const float w = key.iconOnly ? 28 : std::ceil(key.measure(c, {b.w, b.h}).w);
-        const bool wanted = cancellable_ || &key != children().front().get();
+        const bool wanted = !cancel_.empty() || &key != children().front().get();
         key.visible = wanted && right - w > b.x + 170;
         if (key.visible) {
             right -= w;

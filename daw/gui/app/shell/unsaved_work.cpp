@@ -7,25 +7,26 @@
 namespace supple::gui {
 
 UnsavedWork::UnsavedWork(UiCommands& commands) : commands_(commands), app_(commands.app()) {
-    markSaved();
+    markNew();
 }
 
-void UnsavedWork::markSaved() {
-    savedHeads_ = app_.versions().heads();
-    savedGeneration_ = app_.projectGeneration();
+void UnsavedWork::markNew() {
+    newHeads_ = app_.versions().heads();
+    newGeneration_ = app_.projectGeneration();
 }
 
 bool UnsavedWork::dirty() const {
     // Any branch counts: the file keeps them all (an agent may be editing
     // one the user is not looking at).
-    return app_.projectGeneration() != savedGeneration_ || app_.versions().heads() != savedHeads_;
+    if (!app_.projectPath().empty()) return app_.projectUnsaved();
+    return app_.projectGeneration() != newGeneration_ || app_.versions().heads() != newHeads_;
 }
 
 bool UnsavedWork::recording() const { return app_.engine() && app_.engine()->recording(); }
 
 bool UnsavedWork::idle() const {
-    return !recording() && !dirty() && !(capture_ && (capture_->lit() || capture_->kept())) &&
-           state().draft.empty();
+    return !recording() && !dirty() && !app_.saving() &&
+           !(capture_ && (capture_->lit() || capture_->kept())) && state().draft.empty();
 }
 
 bool UnsavedWork::finish() {
@@ -62,7 +63,10 @@ std::string UnsavedWork::describe(const State& state) const {
         text += sentence;
     };
     const bool unsaved = dirty();
-    if (unsaved) say("The project has unsaved changes.");
+    if (const auto saving = app_.saving())
+        say("The project is still being saved as " + saving->path.filename().string() + ".");
+    else if (unsaved)
+        say("The project has unsaved changes.");
     // A take whose commit was refused: what is lost, and that Cancel keeps it.
     if (capture_) say(capture_->lostLine(unsaved));
     // Music code lives in its editor, not the project: no save here keeps it.

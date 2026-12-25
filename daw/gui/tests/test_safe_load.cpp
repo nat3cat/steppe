@@ -825,6 +825,7 @@ TEST_CASE(
     r.files->unsaved.setCapture(&capture);
     REQUIRE(r.a.dispatcher->execute(
         {"engine.start", json::parse(R"({"backend":"dummy"})").value(), {}}));
+    REQUIRE(r.a.app->save(r.a.dir / "now" / "now.json"));
     REQUIRE_FALSE(r.files->unsaved.dirty());
     r.ask();
     REQUIRE(r.a.root->find("safeload"));

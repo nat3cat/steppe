@@ -6,6 +6,7 @@
 
 #include <doctest/doctest.h>
 
+#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -43,6 +44,12 @@ struct App : gui::test::OffscreenWindow, gui::test::TestEngine {
     std::unique_ptr<gui::AppActions> actions;
     std::unique_ptr<gui::Chrome> chrome;
     bool ok = false;
+    // The engine's workers begin once this is false: a test may act while one runs.
+    std::atomic<bool> holdJobs{false};
+    void releaseJobs() {
+        holdJobs.store(false);
+        holdJobs.notify_all();
+    }
 
     // `scratch`: the unsaved project's folder, relative to `dir` (as the
     // GUI's unsaved/<run>); empty keeps the engine's default.
@@ -58,6 +65,7 @@ struct App : gui::test::OffscreenWindow, gui::test::TestEngine {
         engine::AppOptions options;
         options.workdir = dir;
         if (!scratch.empty()) options.scratchDir = dir / scratch;
+        options.jobStartedHook = [this] { holdJobs.wait(true); };
         startEngine(std::move(options), gui::test::Attach::Yes,
                     [this](cmd::Registry& r) { gui::registerGuiCommands(r, selection); });
         root = std::make_unique<ui::Root>(*window, fonts, ui::Theme::dark());
@@ -87,6 +95,7 @@ struct App : gui::test::OffscreenWindow, gui::test::TestEngine {
         root->frame(false);
     }
     ~App() {
+        releaseJobs();
         chrome.reset();
         actions.reset();
         root.reset();

@@ -238,6 +238,26 @@ TEST_CASE("a project's UI file brings back its selection, panels and screensets"
     CHECK(a->screensets.names() == std::vector<std::string>{"Mix"});
 }
 
+TEST_CASE("a save in the background keeps the layout, also when another project follows it") {
+    WholeApp a;
+    if (!a) return;
+    addItem(a);
+    const auto project = a.scratch.path / "song" / "song.json";
+    a->selection.selectItems(ids({"it_1"}));
+    a->files.saveAs(project, false, [&] { a->actions.run("ui.file.new"); });
+    REQUIRE(a->app->finishSave());
+    a.frame();
+    CHECK(a.note() == "Saved song.json");
+    CHECK(a->app->projectPath() == project);
+    a.frame();  // what follows a save is a pass of its own
+    CHECK(a->app->projectPath().empty());
+    CHECK(a->app->head().items.size() == 0);
+    // The layout that is beside the project is its own, not the new one's.
+    a.restart(project);
+    REQUIRE(a);
+    CHECK(texts(a->selection.items()) == std::vector<std::string>{"it_1"});
+}
+
 TEST_CASE("a template or a recovery leaves the UI file of the project it replaces as it was") {
     WholeApp a;
     if (!a) return;

@@ -10,6 +10,7 @@
 #include "supple/gui/process.h"
 #include "supple/json/get.h"
 #include "supple/model/active_take.h"
+#include "supple/rpc/protocol.h"
 #include "supple/views/item_gestures.h"
 #include "supple/views/object_name.h"
 
@@ -70,11 +71,15 @@ FileActions::FileActions(ui::Root& root, AppActions& actions, NativeDialogs& dia
     });
     actions_.addUi("ui.file.recover", "File: recover unsaved work…", [this] { recovery.open(); });
     actions_.addUi("ui.file.save", "File: save", [this] { saveProject(false); });
-    actions_.addUi("ui.file.save_as", "File: save as…",
-                   [this] { chooseProjectFile([this](const auto& path) { saveAs(path); }); });
+    actions_.addUi("ui.file.save_as", "File: save as…", [this] {
+        if (!refuseSecondSave()) chooseProjectFile([this](const auto& path) { saveAs(path); });
+    });
     // Main's undo and redo steps kept in the file too (ADR-0008).
     actions_.addUi("ui.file.save_history", "File: save with undo history",
                    [this] { saveProject(true); });
+    actions_.addUi("ui.file.save_cancel", "File: cancel save", [this] { cancelSave(); });
+    actions_.setEnabled("ui.file.save_cancel",
+                        [this](const actions::Context&) { return app_.saving().has_value(); });
     actions_.addUi("ui.file.import", "File: import…", [this] {
         ask({Request::Kind::OpenSeveral,
              {{"Audio and MIDI", "wav;flac;mp3;mid;midi"}, {"Audio", "wav;flac;mp3"}, kMidiFiles}},
@@ -178,20 +183,31 @@ void FileActions::exportItem(model::Id item,
 bool FileActions::save(json::Value args) {
     const auto saved = commands_.run("project.save", std::move(args), "Save");
     if (!saved) return false;
-    unsaved.markSaved();
     showSaveWarnings("Save", *saved);
     return true;
 }
 
+bool FileActions::refuseSecondSave() const {
+    const auto saving = app_.saving();
+    if (saving)
+        commands_.notices().error("Save: the project is still being saved as " +
+                                  saving->path.filename().string() + ".");
+    return saving.has_value();
+}
+
 void FileActions::saveProject(bool history) {
-    if (app_.projectPath().empty())
-        return chooseProjectFile([this, history](const auto& path) { saveAs(path, history); });
+    if (app_.projectPath().empty()) {
+        if (!refuseSecondSave())
+            chooseProjectFile([this, history](const auto& path) { saveAs(path, history); });
+        return;
+    }
     auto args = json::Value::object();
     if (history) args["history"] = true;
     (void)save(std::move(args));
 }
 
-void FileActions::saveAs(const std::filesystem::path& path, bool history) {
+void FileActions::saveAs(const std::filesystem::path& path, bool history,
+                         std::function<void()> then) {
     const std::filesystem::path p = projectFolderPath(path, app_.projectPath());
     std::error_code ec;
     if (std::filesystem::exists(p, ec) && p != app_.projectPath()) {
@@ -201,7 +217,53 @@ void FileActions::saveAs(const std::filesystem::path& path, bool history) {
     }
     auto args = json::Value::object({{"path", p.string()}});
     if (history) args["history"] = true;
-    (void)save(std::move(args));
+    if (p == app_.projectPath()) {
+        if (save(std::move(args)) && then) then();
+        return;
+    }
+    args["job"] = true;
+    if (const auto started = commands_.run("project.save", std::move(args), "Save"))
+        waiting_ = Waiting{json::text(*started, "job"), std::move(then)};
+}
+
+void FileActions::cancelSave() {
+    if (const auto saving = app_.saving())
+        (void)commands_.run("job.cancel", json::Value::object({{"job", saving->job}}), "Save");
+}
+
+std::string FileActions::progress() const {
+    const auto saving = app_.saving();
+    if (!saving) return {};
+    const std::string name = saving->path.filename().string();
+    const auto job = commands_.dispatcher().jobs().status(saving->job);
+    const json::Value* at = job ? job->find("progress") : nullptr;
+    const double fraction = at ? json::number(*at, "fraction") : 0.0;
+    if (fraction >= 1.0 && app_.engine() && app_.engine()->recording())
+        return name + " is saved when the recording ends";
+    return "Saving " + name + "… " + std::to_string(static_cast<int>(100.0 * fraction)) + "%";
+}
+
+void FileActions::poll() {
+    if (!waiting_) return;
+    const auto job = commands_.dispatcher().jobs().status(waiting_->job);
+    const std::string status = job ? json::text(*job, "status") : std::string();
+    if (status == "running") return;
+    const Waiting ended = *std::exchange(waiting_, std::nullopt);
+    const Notices& notices = commands_.notices();
+    if (status == "done") {
+        const json::Value* result = job->find("result");
+        const std::filesystem::path file = result ? json::text(*result, "path") : std::string();
+        notices.say("Saved " + file.filename().string());
+        if (result) showSaveWarnings("Save", *result);
+        if (ended.then)
+            post_(ended.then);  // it may replace the project, which a pass's end must not
+    } else if (status == "failed") {
+        const json::Value* error = job->find("error");
+        notices.error(error ? rpc::errorFromJson(*error) : Error("project.save", "it failed"),
+                      "Save");
+    } else {
+        notices.say("Save cancelled");
+    }
 }
 
 void FileActions::showSaveWarnings(const std::string& what, const json::Value& result) {
@@ -240,9 +302,9 @@ void FileActions::showOpenFailed(const std::filesystem::path& path, const Error&
                 path.string() + "\n" + error.message + "\nA new project is open instead.");
 }
 
-void FileActions::replaced(bool saved) {
+void FileActions::replaced(bool clean) {
     selection_.follow(app_.projectGeneration());
-    if (saved) unsaved.markSaved();
+    if (clean) unsaved.markNew();
     recovery.withdraw();
 }
 
@@ -321,22 +383,28 @@ bool FileActions::confirmed(const DiscardRequest& request) {
 
 void FileActions::saveThen(const std::shared_ptr<DiscardRequest>& request) {
     if (!confirmed(*request)) return;
-    if (!app_.projectPath().empty()) {
-        if (save() && confirmed(*request)) request->then();
+    const auto saved = [this, request] {
+        if (confirmed(*request)) request->then();
+    };
+    if (const auto saving = app_.saving()) {  // it writes the project as it is when it ends
+        waiting_ = Waiting{saving->job, saved};
         return;
     }
-    // Save as first; continue after the dialog answers.
-    chooseProjectFile([this, request](const auto& path) {
-        if (!confirmed(*request)) return;
-        saveAs(path);
-        if (!unsaved.dirty() && confirmed(*request)) request->then();
+    if (!app_.projectPath().empty()) {
+        if (save()) saved();
+        return;
+    }
+    // Save as first; continue after the dialog answers and the save is over.
+    chooseProjectFile([this, request, saved](const auto& path) {
+        if (confirmed(*request)) saveAs(path, false, saved);
     });
 }
 
 void FileActions::showDiscard(const std::string& what, std::function<void()> then) {
     const auto request =
         std::make_shared<DiscardRequest>(DiscardRequest{what, std::move(then), unsaved.state()});
-    const bool dirty = unsaved.dirty();
+    if (waiting_) waiting_->then = nullptr;  // this question's answer counts, not an earlier one's
+    const bool dirty = unsaved.dirty() || app_.saving();
     const std::string& draft = request->state.draft;
     using Answer = Question::Answer;
     std::vector<Answer> answers;
@@ -352,7 +420,9 @@ void FileActions::showDiscard(const std::string& what, std::function<void()> the
                        .label = dirty ? "Don't save" : what.substr(0, what.find_first_of(" ?")),
                        .run =
                            [this, request] {
-                               if (confirmed(*request)) request->then();
+                               if (!confirmed(*request)) return;
+                               cancelSave();
+                               request->then();
                            },
                        .kind = Answer::Kind::Destructive});
     answers.push_back({.id = "file.confirm.cancel",

@@ -173,6 +173,16 @@ TEST_CASE("the status line's note goes after a while and with its project") {
     // One said once the new project is open (a load's own note) stays.
     shell.setStatus("opened");
     CHECK(status().find("opened") != std::string::npos);
+    // What goes on in the background is said when there is no note, for as long as it does.
+    std::string saving = "Saving Song.json… 42%";
+    shell.note.underway = [&] { return gui::StatusNote::Work{saving, {}}; };
+    CHECK(status().find("opened") != std::string::npos);
+    now += gui::StatusNote::kLife;
+    CHECK(status().find(saving) != std::string::npos);
+    now += 2 * gui::StatusNote::kLife;
+    CHECK(status().find(saving) != std::string::npos);
+    saving.clear();
+    CHECK(status().find("Saving") == std::string::npos);
     a.root->setContent(std::make_unique<ui::Node>("detached"));
 }
 
@@ -182,21 +192,33 @@ TEST_CASE("the status line shows what runs in the background and offers to cance
     AppShell rig(a);
     gui::Shell& shell = rig.shell;
     a.root->setContent(shell.build(*a.root, *a.actions));
-    std::string running;
-    shell.note.underway = [&] { return running; };
+    std::string running, action, cancelled;
+    for (const char* id : {"test.export", "test.save"})
+        a.actions->addUi(id, id, [&cancelled, id] { cancelled = id; });
+    shell.note.underway = [&] {
+        return running.empty() ? gui::StatusNote::Work{} : gui::StatusNote::Work{running, action};
+    };
     auto status = [&] {
         shell.sync();
         a.root->frame(false);
         return a.root->find("status")->valueText();
     };
-    const auto offered = [&] { return a.root->find("status.ui.item.cancel")->visible; };
+    const auto offered = [&] { return a.root->find("status.cancel")->visible; };
     status();
     CHECK_FALSE(offered());
     // The note that says it began gives way to how far it is; another one stays its time.
     shell.setStatus("Exporting…");
     running = "Exporting… 42%";
+    action = "test.export";
     CHECK(status().ends_with("Exporting… 42%"));
     CHECK(offered());
+    // Cancel ends what is shown.
+    REQUIRE(a.root->click("status.cancel"));
+    CHECK(cancelled == "test.export");
+    action = "test.save";
+    status();
+    REQUIRE(a.root->click("status.cancel"));
+    CHECK(cancelled == "test.save");
     shell.setStatus("Item moved");
     CHECK(status().ends_with("Item moved"));
     shell.setStatus("");

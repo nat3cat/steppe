@@ -171,7 +171,7 @@ Result<std::unique_ptr<Application>> Application::create(Options options) {
     out->notOpened_ = std::move(notOpened);
     if (out->options.generate > 0) {
         SUPPLE_TRY(generateSession(out->dispatcher, out->app->mediaDir(), out->options.generate));
-        out->files.unsaved.markSaved();  // nobody's work: leaving it asks nothing
+        out->files.unsaved.markNew();  // nobody's work: leaving it asks nothing
     }
     if (out->options.serve) SUPPLE_TRY(out->serve());
     return out;
@@ -399,7 +399,13 @@ void Application::joinArrange() {
         // Without an engine there is nothing to move but the shown playhead.
         (void)commands.tryRun("transport.seek", json::Value::object({{"seconds", seconds}}));
     };
-    shell.note.underway = [this] { return audioEdit.underway(); };
+    shell.note.underway = [this]() -> StatusNote::Work {
+        if (std::string saving = files.progress(); !saving.empty())
+            return {std::move(saving), "ui.file.save_cancel"};
+        if (std::string editing = audioEdit.underway(); !editing.empty())
+            return {std::move(editing), "ui.item.cancel"};
+        return {};
+    };
     g.onAudioEdit = [this](const auto& items, const auto& operation, double grid) {
         audioEdit.run(items, operation, grid);
     };
@@ -625,6 +631,7 @@ void Application::joinLoop() {
     loop.add({[this](const Pass&) { fx.tick(); }, [this] { return fx.nextDeadline(); }});
     loop.add({[this](const Pass&) { render.tick(); }, [this] { return render.nextDeadline(); }});
     loop.add({[this](const Pass&) { audioEdit.poll(); }});
+    loop.add({[this](const Pass&) { files.poll(); }});
     loop.add({[this](const Pass&) {  // the dialogs that show the engine or the session
         if (preferencesDialog.isOpen()) preferencesDialog.refresh();
         audioDevice.tick();

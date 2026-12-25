@@ -22,6 +22,7 @@
 #include "supple/base/paths.h"
 #include "supple/engine/app.h"
 #include "supple/json/parse.h"
+#include "supple/json/write.h"
 #include "supple/model/project_file.h"
 #include "supple/ui/controls.h"
 #include "supple/ui/list.h"
@@ -34,6 +35,18 @@ using gui::test::App;
 using gui::test::AppShell;
 using gui::test::ids;
 using gui::test::Paths;
+
+// A first save and a save elsewhere copy on a worker: this ends the one under way.
+static void endSave(App& a, gui::FileActions& files) {
+    a.releaseJobs();
+    REQUIRE(a.app->finishSave());
+    files.poll();
+}
+
+static void saveAs(App& a, gui::FileActions& files, const std::filesystem::path& path) {
+    files.saveAs(path);
+    endSave(a, files);
+}
 
 TEST_CASE("file dialogs: completions belong to their project and discard revision") {
     App a;
@@ -158,7 +171,7 @@ TEST_CASE("file actions: stale discard buttons cannot affect a replacement proje
     // Reused version/branch values must not disguise the new project.
     REQUIRE(a.app->head().version == version);
     const auto generation = a.app->projectGeneration();
-    files.saveAs(a.dir / "replacement");
+    saveAs(a, files, a.dir / "replacement");
     const auto path = a.app->projectPath();
     REQUIRE_FALSE(path.empty());
     REQUIRE(writeFileAtomic(path, "external contents"));
@@ -219,8 +232,10 @@ TEST_CASE("file actions: a late recording renews the discard decision before sav
         auto task = std::move(posted.back());
         posted.clear();
         task();
+        endSave(a, files);
+        for (const auto& next : std::exchange(posted, {})) next();  // what waited for the save
     };
-    if (!saveAsCompletion) files.saveAs(a.dir / "recorded");
+    if (!saveAsCompletion) saveAs(a, files, a.dir / "recorded");
     a.exec("track.set", R"({"track":"tr_1","name":"Changed"})", origin);
     bool quit = false;
     files.registerQuit([&] { quit = true; });
@@ -284,7 +299,7 @@ TEST_CASE("file actions: changed versions and branches renew the discard decisio
     SUBCASE("an edit followed by a save still changes the decision") {
         REQUIRE(a.dispatcher->execute(
             {"track.add", json::parse(R"({"name":"Late edit"})").value(), {}}));
-        files.saveAs(a.dir / "saved");
+        saveAs(a, files, a.dir / "saved");
         REQUIRE_FALSE(files.unsaved.dirty());
     }
     SUBCASE("a branch switch can leave the head version unchanged") {
@@ -346,7 +361,7 @@ TEST_CASE(
         return lock;
     }();
     if (locked) a.exec("item.set", R"({"item":")" + item + R"(","locked":true})");
-    files.saveAs(a.dir / "capture");
+    saveAs(a, files, a.dir / "capture");
     REQUIRE_FALSE(files.unsaved.dirty());
     a.startManualPlayback();
     REQUIRE(capture.set(true));
@@ -422,7 +437,7 @@ TEST_CASE("file actions: a take whose commit was undone is not counted by Quit")
     bool quit = false;
     files.registerQuit([&] { quit = true; });
     addCaptureClip(a);
-    files.saveAs(a.dir / "declined");
+    saveAs(a, files, a.dir / "declined");
     a.startManualPlayback();
     REQUIRE(capture.set(true));
     hearCapture(a, capture);
@@ -438,7 +453,7 @@ TEST_CASE("file actions: a take whose commit was undone is not counted by Quit")
     a.exec("history.undo", "{}");
     REQUIRE(a.app->captures().current()->commit == engine::CaptureCommit::Undone);
     // Saved as undone: only the declined take could make Quit ask.
-    files.saveAs(a.dir / "declined");
+    saveAs(a, files, a.dir / "declined");
     REQUIRE(a.app->captures().current()->commit == engine::CaptureCommit::Undone);
     REQUIRE_FALSE(files.unsaved.dirty());
     const std::uint64_t undone = a.app->head().version;
@@ -471,7 +486,7 @@ TEST_CASE("file dialogs: Open asks again for a capture begun or refused while th
         return refuse;
     }();
     if (refusedMeanwhile) a.exec("item.set", R"({"item":")" + item + R"(","locked":true})");
-    files.saveAs(a.dir / "open-capture");
+    saveAs(a, files, a.dir / "open-capture");
     REQUIRE_FALSE(files.unsaved.dirty());
     a.startManualPlayback();
     // Open's question found nothing to ask: the native dialog opens.
@@ -581,7 +596,7 @@ TEST_CASE("file actions: an unwritten music draft is asked about, also in a clea
         CHECK(a.app->projectGeneration() != generation);
     }
     SUBCASE("with project changes, Save says it saves only those") {
-        files.saveAs(a.dir / "drafted");
+        saveAs(a, files, a.dir / "drafted");
         a.key("Ctrl+T");
         REQUIRE(files.unsaved.dirty());
         REQUIRE(a.actions->run("ui.quit"));
@@ -659,6 +674,7 @@ TEST_CASE("file actions: a music draft revised while a question is open is asked
         CHECK(a.app->projectPath().empty());
         click("file.confirm.save");
         dialogAnswer(Paths{a.dir / "drafted"});
+        endSave(a, files);
         CHECK(continued == 1);
         CHECK_FALSE(a.app->projectPath().empty());
     }
@@ -682,6 +698,181 @@ TEST_CASE("file actions: a music draft revised while a question is open is asked
         dialogAnswer(Paths{a.dir / "other.json"});
         CHECK(continued == 1);
     }
+}
+
+TEST_CASE("file actions: leaving while the project is still being saved waits, or gives it up") {
+    App a;
+    REQUIRE(a.ok);
+    std::string said, error;
+    a.notices.onSay = [&](const auto& text) { said = text; };
+    a.notices.onError = [&](const auto& text) { error = text; };
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
+    bool quit = false;
+    files.registerQuit([&] { quit = true; });
+    const auto file = a.dir / "song" / "song.json";
+    const auto answer = [&](const char* button) {
+        a.root->frame(false);
+        REQUIRE(a.root->click(button));
+    };
+    a.key("Ctrl+T");
+    const std::size_t tracks = a.tracks();
+    CHECK(files.progress().empty());
+    a.holdJobs = true;
+    files.saveAs(a.dir / "song");
+    CHECK(files.progress() == "Saving song.json… 0%");
+    files.poll();
+    CHECK(files.unsaved.dirty());
+    REQUIRE(a.actions->run("ui.quit"));
+    CHECK_FALSE(quit);
+    a.root->frame(false);
+    REQUIRE(a.root->find("file.confirm.text"));
+    CHECK(a.root->find("file.confirm.text")->valueText() ==
+          "The project is still being saved as song.json.");
+    SUBCASE("Save waits for it") {
+        answer("file.confirm.save");
+        files.poll();
+        CHECK_FALSE(quit);
+        endSave(a, files);
+        CHECK(quit);
+        CHECK(a.app->projectPath() == file);
+        CHECK_FALSE(files.unsaved.dirty());
+        CHECK(said == "Saved song.json");
+        CHECK(files.progress().empty());
+    }
+    SUBCASE("Don't save cancels it") {
+        answer("file.confirm.discard");
+        CHECK(quit);
+        endSave(a, files);
+        CHECK_FALSE(std::filesystem::exists(file));
+        CHECK(a.app->projectPath().empty());
+        CHECK(files.unsaved.dirty());
+        CHECK(said == "Save cancelled");
+    }
+    SUBCASE("Cancel stays, and the save goes on") {
+        answer("file.confirm.cancel");
+        endSave(a, files);
+        CHECK_FALSE(quit);
+        CHECK(a.app->projectPath() == file);
+    }
+    SUBCASE("Cancel takes an earlier Save back") {
+        answer("file.confirm.save");
+        REQUIRE(a.actions->run("ui.quit"));
+        answer("file.confirm.cancel");
+        endSave(a, files);
+        CHECK_FALSE(quit);
+        CHECK(a.app->projectPath() == file);
+    }
+    SUBCASE("a save that fails keeps the project open") {
+        REQUIRE(writeFileAtomic(a.dir / "song", "a file where the folder is to be"));
+        answer("file.confirm.save");
+        a.releaseJobs();
+        CHECK_FALSE(a.app->finishSave());
+        files.poll();
+        CHECK_FALSE(quit);
+        CHECK(error.starts_with("Save: "));
+        CHECK(files.unsaved.dirty());
+        CHECK(a.tracks() == tracks);
+    }
+    SUBCASE("what was done meanwhile is saved, and whether to leave it is asked again") {
+        answer("file.confirm.save");
+        a.key("Ctrl+T");
+        endSave(a, files);
+        CHECK_FALSE(quit);
+        CHECK_FALSE(files.unsaved.dirty());
+        CHECK(json::parse(requireValue(readTextFile(file))).value()["tracks"].size() ==
+              a.app->head().tracks.size());
+        answer("file.confirm.discard");
+        CHECK(quit);
+    }
+    SUBCASE("a new project gives way to the save") {
+        answer("file.confirm.cancel");
+        REQUIRE(a.actions->run("ui.file.new"));
+        answer("file.confirm.save");
+        const auto generation = a.app->projectGeneration();
+        endSave(a, files);
+        CHECK(a.app->projectGeneration() != generation);
+        CHECK(a.app->projectPath().empty());
+        CHECK(std::filesystem::exists(file));
+    }
+}
+
+TEST_CASE("file actions: Save As in the background leaves the project's own file in use") {
+    App a;
+    REQUIRE(a.ok);
+    std::string error;
+    a.notices.onError = [&](const auto& text) { error = text; };
+    int dialogs = 0;
+    a.dialogs.onShow = [&](const auto&, auto) { ++dialogs; };
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
+    bool quit = false;
+    files.registerQuit([&] { quit = true; });
+    const auto cancelGreyed = [&] {
+        const auto* action = a.actions->registry().find("ui.file.save_cancel");
+        REQUIRE(action);
+        return !action->enabled(a.actions->context());
+    };
+    saveAs(a, files, a.dir / "first");
+    const auto first = a.dir / "first" / "first.json", second = a.dir / "second" / "second.json";
+    CHECK(cancelGreyed());
+    a.holdJobs = true;
+    files.saveAs(a.dir / "second");
+    CHECK_FALSE(cancelGreyed());
+    SUBCASE("Save writes it meanwhile") {
+        a.key("Ctrl+T");
+        REQUIRE(a.actions->run("ui.file.save"));
+        CHECK(json::parse(requireValue(readTextFile(first))).value()["tracks"].size() ==
+              a.app->head().tracks.size());
+        CHECK(a.app->projectPath() == first);
+        endSave(a, files);
+        CHECK(a.app->projectPath() == second);
+    }
+    SUBCASE("a second one is refused before it asks where") {
+        REQUIRE(a.actions->run("ui.file.save_as"));
+        CHECK(dialogs == 0);
+        CHECK(error.find("still being saved as second.json") != std::string::npos);
+        endSave(a, files);
+    }
+    SUBCASE("it can be cancelled") {
+        REQUIRE(a.actions->run("ui.file.save_cancel"));
+        CHECK(cancelGreyed());
+        endSave(a, files);
+        CHECK(a.app->projectPath() == first);
+        CHECK_FALSE(std::filesystem::exists(second.parent_path()));
+    }
+    SUBCASE("Quit asks about it, though nothing else is unsaved") {
+        CHECK_FALSE(files.unsaved.dirty());
+        REQUIRE(a.actions->run("ui.quit"));
+        CHECK_FALSE(quit);
+        a.root->frame(false);
+        REQUIRE(a.root->click("file.confirm.save"));
+        SUBCASE("done") {
+            endSave(a, files);
+            CHECK(quit);
+            CHECK(std::filesystem::exists(second));
+        }
+        SUBCASE("failed: it stays") {
+            REQUIRE(writeFileAtomic(second.parent_path(), "a file where the folder is to be"));
+            a.releaseJobs();
+            CHECK_FALSE(a.app->finishSave());
+            files.poll();
+            CHECK_FALSE(quit);
+            CHECK(a.app->projectPath() == first);
+        }
+    }
+}
+
+TEST_CASE("file actions: a save by somebody else leaves nothing unsaved, until it is undone") {
+    App a;
+    REQUIRE(a.ok);
+    gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
+    a.key("Ctrl+T");
+    REQUIRE(files.unsaved.dirty());
+    const auto path = json::Value::object({{"path", (a.dir / "agent.json").string()}});
+    a.exec("project.save", json::writeCompact(path));
+    CHECK_FALSE(files.unsaved.dirty());
+    // Back to the version that was nobody's work: the file has the other one.
+    a.key("Ctrl+Z");
+    CHECK(files.unsaved.dirty());
 }
 
 TEST_CASE("file actions: registered Quit shares the popup and prompt policy") {
@@ -720,7 +911,7 @@ TEST_CASE("file actions: recording is finalized before discard decisions") {
     a.exec("track.add", R"({"name":"Recorded"})", origin);
     a.exec("track.set", R"({"track":"tr_1","armed":true,"record_input":[1,2]})", origin);
     gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
-    files.saveAs(a.dir / "recorded");
+    saveAs(a, files, a.dir / "recorded");
     REQUIRE_FALSE(files.unsaved.dirty());
     a.exec("transport.record", "{}", origin);
     backend.run(2);  // deterministic input, no device or wall-clock deadline
@@ -794,7 +985,7 @@ TEST_CASE(
     CHECK_FALSE(files.unsaved.dirty());
     a.key("Ctrl+T");
     CHECK(files.unsaved.dirty());
-    files.saveAs(a.dir / "song");  // the extension is added, in a folder of its own
+    saveAs(a, files, a.dir / "song");  // the extension is added, in a folder of its own
     CHECK(std::filesystem::exists(a.dir / "song" / "song.json"));
     CHECK_FALSE(files.unsaved.dirty());
     // An edit on another branch is unsaved too, though main is as saved: the
@@ -803,7 +994,7 @@ TEST_CASE(
     a.exec("track.add", R"({"name": "Idea"})");
     a.exec("branch.switch", R"({"name": "main"})");
     CHECK(files.unsaved.dirty());
-    files.saveAs(a.dir / "song");
+    saveAs(a, files, a.dir / "song");
     CHECK_FALSE(files.unsaved.dirty());
 
     // Import: one file onto the selected track; several onto new tracks, one undo step.
@@ -872,17 +1063,17 @@ TEST_CASE("save as gives each project a folder of its own") {
     App a;
     if (!a.ok) return;
     gui::FileActions files(*a.root, *a.actions, a.dialogs, a.post);
-    files.saveAs(a.dir / "Song");
+    saveAs(a, files, a.dir / "Song");
     REQUIRE(a.app->projectPath() == a.dir / "Song" / "Song.json");
     // A new name chosen from inside it goes beside it, not inside.
     CHECK(gui::projectFolderPath(a.dir / "Song" / "Mix", a.app->projectPath()) ==
           a.dir / "Mix" / "Mix.json");
-    files.saveAs(a.dir / "Song" / "Mix.json");
+    saveAs(a, files, a.dir / "Song" / "Mix.json");
     CHECK(a.app->projectPath() == a.dir / "Mix" / "Mix.json");
     // Saving as onto another existing project is refused.
     std::string error;
     a.notices.onError = [&](const std::string& message) { error = message; };
-    files.saveAs(a.dir / "Song");
+    saveAs(a, files, a.dir / "Song");
     CHECK(error.find("already exists") != std::string::npos);
     CHECK(a.app->projectPath() == a.dir / "Mix" / "Mix.json");
 }
@@ -894,7 +1085,7 @@ TEST_CASE("file actions: Save with undo history keeps main's undo steps in the f
     std::string error;
     a.notices.onError = [&](const std::string& message) { error = message; };
     // A project with a file: an edit, then File > Save with undo history.
-    files.saveAs(a.dir / "Kept" / "Kept.json");
+    saveAs(a, files, a.dir / "Kept" / "Kept.json");
     const auto path = a.app->projectPath();
     REQUIRE_FALSE(path.empty());
     const std::size_t tracks = a.tracks();
@@ -920,10 +1111,11 @@ TEST_CASE("file actions: Save with undo history keeps main's undo steps in the f
     const auto& file = defaults.menus.front();
     const auto at = std::find(file.items.begin(), file.items.end(), "ui.file.save_as");
     REQUIRE(at != file.items.end());
-    REQUIRE(file.items.end() - at > 3);
+    REQUIRE(file.items.end() - at > 4);
     CHECK(*(at + 1) == "ui.file.save_history");
-    CHECK(*(at + 2) == "ui.music.instruments");
-    CHECK(*(at + 3) == "ui.music.open_instrument");
+    CHECK(*(at + 2) == "ui.file.save_cancel");
+    CHECK(*(at + 3) == "ui.music.instruments");
+    CHECK(*(at + 4) == "ui.music.open_instrument");
 }
 
 TEST_CASE("file actions: project templates save, start a new project and delete") {
@@ -952,7 +1144,7 @@ TEST_CASE("file actions: project templates save, start a new project and delete"
     CHECK(status->text() == "\"Band\" exists. Save again to replace it.");
     REQUIRE(a.root->click("file.template.commit"));
     CHECK_FALSE(a.root->popupOpen());
-    files.saveAs(a.dir / "other");  // keeps the template untouched
+    saveAs(a, files, a.dir / "other");  // keeps the template untouched
     REQUIRE(a.actions->run("ui.file.template.save"));
     a.root->frame(false);
     a.root->text("Spare");

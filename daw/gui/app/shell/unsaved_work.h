@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // What the open project would lose if another took its place
-// (docs/specs/gui-dialogs.md#leaving-a-project): changes since it was saved, a
-// recording, the launcher's take and music code not written as a take.
+// (docs/specs/gui-dialogs.md#leaving-a-project): changes since it was saved, a save
+// under way, a recording, the launcher's take and music code not written as a take.
 // FileActions asks about it before a project goes.
 #pragma once
 
@@ -31,9 +31,11 @@ class UnsavedWork {
     // must outlive this.
     void setMusicDraft(std::function<std::string()> token) { musicDraft_ = std::move(token); }
 
-    // Changes to the project since the last save, open or new.
+    // The project has changes that its file does not have, whoever made or saved
+    // them. One without a file has them once it differs from what was marked.
     bool dirty() const;
-    void markSaved();
+    // The open project is new, and as it is now nobody's work.
+    void markNew();
     // Nothing to lose and nothing under way.
     bool idle() const;
     // Ends a recording through Stop and the launcher's capture through its
@@ -65,8 +67,8 @@ class UnsavedWork {
     engine::EngineApp& app_;
     CaptureControl* capture_ = nullptr;
     std::function<std::string()> musicDraft_;
-    model::VersionStore::Heads savedHeads_;  // the branch heads when last saved
-    std::uint64_t savedGeneration_ = 0;
+    model::VersionStore::Heads newHeads_;  // the branch heads when it was marked
+    std::uint64_t newGeneration_ = 0;
 };
 
 }  // namespace supple::gui

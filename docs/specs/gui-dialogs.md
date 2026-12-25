@@ -44,6 +44,10 @@ the rest.
 - Quit is held back by an open popup only when something would be lost.
 - An offscreen or counted run asks nothing, but still ends its recording and capture.
 - Open is the only action with a file dialog in between, so it asks again after it.
+- **A save that is still under way** ([Files](#files)) is asked about too. Save waits for
+  it and then goes on, if nobody worked on in the meantime; when it fails, the project
+  stays. Don't save cancels it. The answer to a later question takes the place of an
+  earlier one.
 
 `daw/gui/tests/test_file_actions.cpp` holds all of this.
 
@@ -54,6 +58,10 @@ the rest.
   existing project is refused ("save as gives each project a folder of its own").
 - Open and Save as begin in the project's folder, else in the app's media folder in
   Documents. Any other can be chosen.
+- **A first save and Save as go on in the background**
+  ([session model](session-model.md#media)). The status line says how far they are, File >
+  Cancel save stops them, and until they are over the project stays as unsaved as it was.
+  Save in the project's own file is immediate, also meanwhile.
 - **Import** and a drop are the same: one file goes onto the selected track, each of
   several onto a track of its own, at the playhead that is shown, in one undo step. Only
   a drop says where.
