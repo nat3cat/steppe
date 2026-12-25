@@ -247,7 +247,8 @@ void addMidiNotes(cmd::Registry& registry) {
                        "Include knobs [{knob:{key,name,min,max},base,fx}] and turn_fx when "
                        "available. turn_players lists the instruments in playing order for "
                        "midi.words. turn_warning explains where an unavailable plug-in "
-                       "prevented checking the remaining layers. "
+                       "prevented checking the remaining layers, or that the instrument "
+                       "is in a rack, where notes have no turns. "
                        "Any turn whose knob is absent stays on the note but is inactive."))
             .defaultValue(false)
             .field("poly_pressure", &NotesArgs::polyPressure,
@@ -284,7 +285,8 @@ void addMidiWords(cmd::Registry& registry) {
         "in the player's units. knobs lists the whole vocabulary's knobs. "
         "The default player is turn_fx from midi.notes with knobs:true. Choose fx for "
         "another layer. A roll without words returns empty words and knobs. If a plug-in "
-        "on the note path cannot be checked, only earlier layers are available. "
+        "on the note path cannot be checked, only earlier layers are available. An "
+        "instrument in a rack is refused with midi.word, since gates play it. "
         "Checks the installed voice in the music sandbox without reading its recording. "
         "Does not guess the names of existing gestures from their amounts.";
     c.tags = {"midi", "music"};

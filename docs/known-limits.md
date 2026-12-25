@@ -54,7 +54,8 @@ delete its line.
 
 - Up to 32 cables reach one plug-in's parameters. A parameter the plug-in cannot
   modulate per note, as in every VST3, follows the first voice.
-- The piano roll offers no words for a voice inside a rack.
+- A voice inside a rack has no words on the piano roll, since gates play it. Put
+  it on the track to use them; **Try a word…** says so.
 - Parallel paths inside a rack are not aligned for latency.
 
 ## Plug-ins

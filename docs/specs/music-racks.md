@@ -33,7 +33,8 @@ module is one undo step while the installed script stays.
 - The reply gives the module, its player `fx` and the ends of the cables for its ports and knobs.
 - The player is read and revised like one on a track ([playing instruments](music-code.md#reading-and-revising-a-playing-instrument)).
   A cable into a knob is a connection that a revision must keep. Turns on notes are not checked, since gates play the
-  module.
+  module. For the same reason a word is refused on a track whose only voice is in a rack (`midi.word`), and
+  `midi.notes` gives the reason as `turn_warning`.
 
 ## Play a voice note by note
 

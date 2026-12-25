@@ -1089,6 +1089,39 @@ TEST_CASE("word popup: an older knob with the same key is not an unchanged propo
     CHECK_FALSE(f.root->find("midi.words.apply")->enabled);
 }
 
+TEST_CASE("word popup: a voice in a rack is offered with the reason it has no words") {
+    if (!std::filesystem::exists(kTurnPlayer)) return;
+    Fixture f({kTurnPlayer});
+    if (!f.ok) return;
+    REQUIRE(f.editor->open(f.item));
+    f.frame();
+    const auto offered = [&] {
+        const auto rows = f.lanesMenu();
+        return std::find(rows.begin(), rows.end(), "Try a word…") != rows.end();
+    };
+    f.exec("rack.add", R"({"track":"tr_1"})");
+    f.exec("module.add", R"({"rack":"rk_1","type":"notes"})");
+    f.frame();
+    CHECK_FALSE(offered());
+    f.exec("music.instrument",
+           json::writeCompact(json::Value::object({{"source", kWordVoice + kWordSong},
+                                                   {"target", "rack"},
+                                                   {"rack", "rk_1"},
+                                                   {"instrument", "Carriage"}})));
+    f.frame();
+    REQUIRE(offered());
+    std::string notice;
+    f.notices.onError = [&](const std::string& text) { notice = text; };
+    const auto version = f.app->head().version;
+    f.editor->state().selected = {0};
+    f.pickLane("Try a word…");
+    f.frame();
+    CHECK_FALSE(f.root->find("midi.words"));
+    CHECK(notice.find("Carriage is in a rack") != std::string::npos);
+    CHECK(f.app->head().version == version);
+    f.notices.onError = {};
+}
+
 TEST_CASE("word popup: selection is required and the frozen track keeps its explanation") {
     if (!std::filesystem::exists(kTurnPlayer)) return;
     Hearing f;

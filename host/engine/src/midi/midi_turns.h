@@ -31,6 +31,7 @@ struct TurnPlayer {
 
 // The take has priority. The first stage with a note port is the direct
 // target. If a stage's ports are unknown only the earlier layers are known.
+// `blocked` says why a layer is missing, also when the only voice is in a rack.
 struct TurnPath {
     std::vector<TurnPlayer> layers;
     std::optional<Error> blocked;

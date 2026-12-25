@@ -427,4 +427,79 @@ TEST_CASE_FIXTURE(WordRig,
     CHECK(words(owner)["words"].size() == 0);
 }
 
+TEST_CASE_FIXTURE(WordRig, "midi words: a voice in a rack says why it offers none") {
+    if (!fs::exists(kPlayer)) return;
+    // tr_1 holds the phrase, and what plays it depends on the case.
+    run("track.add", Value::object({{"name", "Keys"}}));
+    run("track.add", Value::object({{"name", "Modular"}}));
+    const auto item =
+        run("item.add", R"({"track":"tr_1","bar":1,"notation":"1: C4:h E4:h"})")["item"];
+    const auto rack = [&](const char* track) {
+        run("rack.add", Value::object({{"track", track}}));
+        run("music.instrument",
+            Value::object(
+                {{"source", kPane}, {"target", "rack"}, {"rack", "rk_1"}, {"instrument", "Pane"}}));
+    };
+    const auto notes = [&](Value extra = Value::object()) {
+        auto args = Value::object({{"rack", "rk_1"}, {"type", "notes"}});
+        for (const auto& [key, value] : extra.asObject()) args[key] = value;
+        return run("module.add", args)["module"];
+    };
+    auto names = ask(item);
+    names["knobs"] = true;
+    const auto warned = [&] {
+        const auto read = run("midi.notes", names);
+        CHECK_FALSE(read.find("turn_players"));
+        return read.find("turn_warning") != nullptr;
+    };
+
+    SUBCASE("the rack of the phrase's own track") {
+        rack("tr_1");
+        CHECK_FALSE(warned());  // nothing in the rack hears notes
+        const auto module = notes();
+        const auto text = run("midi.notes", names)["turn_warning"].asString();
+        CHECK(text.find("Pane is in a rack") != std::string::npos);
+        CHECK(text.find("Put it on the track") != std::string::npos);
+        CHECK(refusal("midi.words", ask(item)).message == text);
+        refuses(item, "midi.word");
+        run("module.set", Value::object({{"module", module}, {"source", "none"}}));
+        CHECK_FALSE(warned());
+        CHECK(words(item)["words"].size() == 0);
+    }
+    SUBCASE("a rack elsewhere that names the track") {
+        rack("tr_2");
+        notes();
+        CHECK_FALSE(warned());
+        notes(Value::object({{"source", "tr_1"}}));
+        CHECK(warned());
+    }
+    SUBCASE("a MIDI send into the rack") {
+        rack("tr_2");
+        const auto module = notes(Value::object({{"source", "none"}}));
+        CHECK_FALSE(warned());
+        run("route.add",
+            Value::object({{"from", "tr_1"}, {"to", module}, {"midi", Value::object()}}));
+        CHECK(warned());
+    }
+    SUBCASE("a voice on the track comes first") {
+        rack("tr_1");
+        notes();
+        REQUIRE(warned());
+        const auto plugin = (*app->head().fx.begin()).value->plugin.id;
+        run("fx.add", Value::object({{"track", "tr_1"}, {"plugin", plugin}}));
+        const auto read = run("midi.notes", names);
+        CHECK(read.find("turn_players"));
+        CHECK_FALSE(read.find("turn_warning"));
+        CHECK(words(item)["words"].size() == 2);
+    }
+    // An ordinary plug-in in a rack has no words to miss.
+    SUBCASE("an ordinary instrument in the rack") {
+        run("rack.add", Value::object({{"track", "tr_1"}}));
+        run("module.add",
+            Value::object({{"rack", "rk_1"}, {"plugin", "com.suppleaudio.test.sine"}}));
+        notes();
+        CHECK_FALSE(warned());
+    }
+}
+
 }  // namespace

@@ -28,10 +28,36 @@ TurnParams turnParams(const json::Value& schema, std::span<const host::ParamInfo
     return result;
 }
 
-TurnPath turnPlayers(EngineApp& app, const model::Session& s, model::Id owner, model::Id take) {
+namespace {
+// A generated instrument in a rack that the track's notes play. A cable
+// carries pitch and gate but not the note, so a turn cannot reach its voice.
+const model::FxInstance* rackVoice(const model::Session& s, model::Id track) {
+    std::set<model::Id> racks;
+    const auto follow = [&](model::Id module) { racks.insert(s.modules.find(module)->rack); };
+    for (const auto& entry : s.modules) {
+        const auto& m = *entry.value;
+        if (m.type == model::kNotesModule && !m.sourceOff &&
+            m.source.value_or(s.racks.find(m.rack)->track) == track)
+            follow(entry.id);
+    }
+    for (const auto& entry : s.routes) {
+        const auto& r = *entry.value;
+        if (!r.midi || r.mute || r.from.track != track) continue;
+        if (r.to.module) follow(*r.to.module);
+        if (r.to.track)
+            for (auto module : model::midiFollowers(s, *r.to.track, track)) follow(module);
+    }
+    for (const auto& entry : s.modules) {
+        const auto& m = *entry.value;
+        if (!m.fx || !racks.contains(m.rack)) continue;
+        const auto* fx = s.fx.find(*m.fx);
+        if (isMusicInstrument(fx->plugin)) return fx;
+    }
+    return nullptr;
+}
+
+TurnPath chainPlayers(EngineApp& app, const model::Session& s, model::Id track, model::Id take) {
     TurnPath result;
-    const auto track =
-        owner.kind == model::Kind::Clip ? s.clips.find(owner)->track : s.items.find(owner)->track;
     const auto& tc = s.takes.find(take)->chain;
     const auto& chain = s.tracks.find(track)->chain;
     // Ordinary piano rolls never need to load a plug-in for this query.
@@ -84,6 +110,21 @@ TurnPath turnPlayers(EngineApp& app, const model::Session& s, model::Id owner, m
             if (!bus) return result;
         }
     }
+    return result;
+}
+}  // namespace
+
+TurnPath turnPlayers(EngineApp& app, const model::Session& s, model::Id owner, model::Id take) {
+    const auto track =
+        owner.kind == model::Kind::Clip ? s.clips.find(owner)->track : s.items.find(owner)->track;
+    auto result = chainPlayers(app, s, track, take);
+    if (!result.layers.empty() || result.blocked) return result;
+    if (const auto* voice = rackVoice(s, track))
+        result.blocked =
+            Error("midi.word",
+                  voice->plugin.name +
+                      " is in a rack, where gates play it. Put it on the track to use its words",
+                  "", "fx.add {track, plugin} adds it to the track");
     return result;
 }
 
