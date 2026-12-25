@@ -1122,11 +1122,12 @@ TEST_CASE("file actions: Save with undo history keeps main's undo steps in the f
     const auto& file = defaults.menus.front();
     const auto at = std::find(file.items.begin(), file.items.end(), "ui.file.save_as");
     REQUIRE(at != file.items.end());
-    REQUIRE(file.items.end() - at > 4);
+    REQUIRE(file.items.end() - at > 5);
     CHECK(*(at + 1) == "ui.file.save_history");
     CHECK(*(at + 2) == "ui.file.save_cancel");
     CHECK(*(at + 3) == "ui.music.instruments");
     CHECK(*(at + 4) == "ui.music.open_instrument");
+    CHECK(*(at + 5) == "ui.file.collect_media");
 }
 
 TEST_CASE("file actions: the import dialog offers every type that can be imported") {

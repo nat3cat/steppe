@@ -24,7 +24,7 @@
 namespace supple::gui {
 namespace {
 
-using State = RenderJob::Progress::State;
+using State = CommandJob::Progress::State;
 
 constexpr const char* kBusy = "A render is already running: wait for it to finish.";
 
@@ -539,7 +539,7 @@ void RenderDialog::mixJob() {
 }
 
 void RenderDialog::pollJob() {
-    const RenderJob::Progress progress = job_.poll();
+    const CommandJob::Progress progress = job_.poll();
     const Notices& notices = commands_.notices();
     if (progress.state == State::Running) {
         if (!progress.fraction) return;

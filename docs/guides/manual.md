@@ -136,7 +136,9 @@ helps at very small buffers and costs power.
 
 ## Projects
 
-A project is a JSON file, with its audio in the `media` folder beside it. Move them together.
+A project is a JSON file, with its audio in the `media` folder beside it. Move them together. If recordings lie
+somewhere else, because **Copy imported audio** is off in the preferences, choose **File > Collect recordings…**
+first: it says what it will copy into the folder, and which files are missing.
 
 **Every step can be undone** (`Ctrl+Z`), whoever made it. The file keeps all branches with their steps, but
 main's own undo history only when you save with **File > Save with undo history**.
@@ -506,7 +508,8 @@ the sound and leaves the notes, effects and routing alone. Keep the names of con
 
 **A project with its instruments.** Someone who opens your song also needs its instruments. Choose **File > Project
 instruments… > Collect for sharing**, tick what to send, and send the whole project folder. They open the project and
-choose **Bring into this studio**. Recordings you did not tick may still be in the media folder.
+choose **Bring into this studio**. Recordings you did not tick may still be in the media folder. **File > Collect
+recordings…** brings in those of the tracks that lie outside it.
 
 ### Start from a recording
 

@@ -245,7 +245,6 @@ add_library(gui-app STATIC
   app/rack/rack_tabs.cpp
   app/rack/rack_window.cpp
   app/render/render_dialog.cpp
-  app/render/render_job.cpp
   app/render/render_matrix.cpp
   app/render/render_nodes.cpp
   app/render/render_page.cpp
@@ -269,6 +268,8 @@ add_library(gui-app STATIC
   app/shell/base_actions.cpp
   app/shell/bench.cpp
   app/shell/chrome.cpp
+  app/shell/collect_media.cpp
+  app/shell/command_job.cpp
   app/shell/edit_runner.cpp
   app/shell/file_actions.cpp
   app/shell/frame_loop.cpp
@@ -371,6 +372,7 @@ if(SUPPLE_BUILD_TESTS)
     tests/test_audio_device.cpp
     tests/test_browser.cpp
     tests/test_clip_laying.cpp
+    tests/test_collect_media.cpp
     tests/test_crash_viewer.cpp
     tests/test_docks.cpp
     tests/test_event_list.cpp

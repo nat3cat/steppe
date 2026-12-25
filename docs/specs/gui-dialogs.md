@@ -67,6 +67,10 @@ the rest.
   a drop says where. Files are read in the background. A long one is in the status line
   until its item appears, and can be cancelled there. What can be imported is one list
   (`engine::importTypes`), which the dialog and the browser show.
+- **Collect recordings** checks first ([project transfer](project-transfer.md)), then asks:
+  how many files, how large and where to, and by name what stays behind and why. If
+  something changed since, it checks and asks once more. A project without a file is saved
+  first. The check and the copy are jobs in the status line.
 - A save that could not keep everything, such as a plug-in's state it could not read,
   lists it.
 - **Templates** of projects and tracks are kept by name. A name in use is asked about

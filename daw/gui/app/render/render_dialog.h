@@ -19,11 +19,11 @@
 #include <string_view>
 #include <vector>
 
-#include "render/render_job.h"
 #include "render/render_performance.h"
 #include "render/render_settings.h"
 #include "render/render_words.h"
 #include "settings/preferences.h"
+#include "shell/command_job.h"
 #include "shell/native_dialogs.h"
 #include "shell/ui_commands.h"
 #include "supple/engine/app.h"
@@ -219,7 +219,7 @@ class RenderDialog {
     ui::Root& root_;
     RenderSettings settings_;
     RenderPerformance performance_{app_};
-    RenderJob job_{commands_};
+    CommandJob job_{commands_};
     bool mixing_ = false;  // the job is File → Mix
 
     // The one-off choices.

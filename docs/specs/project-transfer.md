@@ -12,7 +12,8 @@ bring what may travel into the project's folder.
 They are separate because the second changes the song and the first must be safe
 to run at any time. Generated instruments alone travel with
 [`music.collect` and `music.bring`](music-code.md#taking-a-project-to-another-studio),
-which `project.collect` runs as its first part.
+which `project.collect` runs as its first part. The interface has both of the parts that
+copy: File > Project instruments… and File > Collect recordings….
 
 Code: `host/engine/src/project/project_collect.cpp` and
 `host/engine/src/project/media_collect_commands.cpp`. Tests:

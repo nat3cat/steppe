@@ -341,7 +341,7 @@ TEST_CASE("a saved layout gains defaults added since, in their place, but not on
     REQUIRE(layout->menus.size() >= 2);
     CHECK(layout->menus[1].items ==
           std::vector<std::string>{"ui.file.save_as", "ui.file.save_cancel", "ui.music.instruments",
-                                   "ui.music.open_instrument", "ui.quit"});
+                                   "ui.music.open_instrument", "ui.file.collect_media", "ui.quit"});
     // Saving records every default as known.
     const json::Value saved = layout->toJson();
     REQUIRE(saved.find("known"));

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-#include "render/render_job.h"
+#include "shell/command_job.h"
 
 #include <utility>
 
@@ -8,7 +8,7 @@
 
 namespace supple::gui {
 
-Result<std::optional<json::Value>> RenderJob::start(const std::string& command, json::Value args) {
+Result<std::optional<json::Value>> CommandJob::start(const std::string& command, json::Value args) {
     args["job"] = true;
     auto reply = commands_.tryRun(command, std::move(args));
     if (!reply) return std::move(reply).error();
@@ -17,7 +17,7 @@ Result<std::optional<json::Value>> RenderJob::start(const std::string& command, 
     return std::optional(std::move(*reply));
 }
 
-RenderJob::Progress RenderJob::poll() {
+CommandJob::Progress CommandJob::poll() {
     using State = Progress::State;
     auto job = commands_.tryRun("job.get", json::Value::object({{"job", id_}}));
     if (!job) {
@@ -39,7 +39,7 @@ RenderJob::Progress RenderJob::poll() {
         const json::Value* found = job->find("error");
         const json::Value& e = found ? *found : none;
         return {.state = State::Failed,
-                .error = Error(json::text(e, "code", "render.failed"), json::text(e, "message"),
+                .error = Error(json::text(e, "code", "job.failed"), json::text(e, "message"),
                                json::text(e, "path"), json::text(e, "hint"))};
     }
     Progress out{.state = status == "cancelled" ? State::Cancelled : State::Done};

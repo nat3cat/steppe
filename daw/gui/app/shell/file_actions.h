@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "shell/app_actions.h"
+#include "shell/collect_media.h"
 #include "shell/native_dialogs.h"
 #include "shell/recovery.h"
 #include "shell/templates.h"
@@ -43,6 +44,7 @@ class FileActions {
     UnsavedWork unsaved;
     Recovery recovery;
     Templates templates;
+    CollectMedia collect;
 
     // Menu/shortcut and native window-close requests share the registered action.
     void registerQuit(std::function<void()> quit, bool prompt = true);
@@ -122,6 +124,8 @@ class FileActions {
     // While a save is under way there is no other to begin: says so.
     bool refuseSecondSave() const;
     void chooseProjectFile(std::function<void(const std::filesystem::path&)> save);
+    // Gives a project without a file one, then runs `then`.
+    void saveFirst(std::function<void()> then);
     std::filesystem::path dialogStart() const;  // the project's file, else mediaHome()
     // In place, or where the user chooses for a project without a file.
     void saveProject(bool history);

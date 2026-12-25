@@ -3,13 +3,13 @@
 #include "shell/recovery.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <ctime>
 #include <memory>
 #include <utility>
 #include <vector>
 
 #include "shell/file_actions.h"
+#include "shell/quantities.h"
 #include "shell/question.h"
 #include "supple/gui/process.h"
 #include "supple/json/get.h"
@@ -29,20 +29,6 @@ std::string localStamp(std::int64_t unixMs) {
     char text[32] = {};
     std::strftime(text, sizeof text, "%Y-%m-%d %H:%M", &tm);
     return text;
-}
-
-std::string diskSize(std::int64_t bytes) {
-    char text[32] = {};
-    if (bytes >= 1'000'000)
-        std::snprintf(text, sizeof text, "%.1f MB", static_cast<double>(bytes) / 1e6);
-    else
-        std::snprintf(text, sizeof text, "%lld kB",
-                      static_cast<long long>(std::max<std::int64_t>(1, (bytes + 999) / 1000)));
-    return text;
-}
-
-std::string counted(std::size_t n, const char* one, const char* many) {
-    return std::to_string(n) + " " + (n == 1 ? one : many);
 }
 
 std::string recordingsBack(std::size_t n) {

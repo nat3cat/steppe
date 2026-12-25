@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// A render that runs as a job of the bus: started, then polled until it ends.
+// A command that runs as a job of the bus: started, then polled until it ends.
 #pragma once
 
 #include <optional>
@@ -12,7 +12,7 @@
 
 namespace supple::gui {
 
-class RenderJob {
+class CommandJob {
   public:
     struct Progress {
         enum class State { Running, Done, Cancelled, Failed } state = State::Running;
@@ -21,7 +21,7 @@ class RenderJob {
         std::optional<Error> error;                  // failed, or the job is gone
     };
 
-    explicit RenderJob(UiCommands& commands) : commands_(commands) {}
+    explicit CommandJob(UiCommands& commands) : commands_(commands) {}
 
     bool running() const { return !id_.empty(); }
     const std::string& id() const { return id_; }

@@ -410,6 +410,8 @@ void Application::joinArrange() {
     shell.note.underway = [this]() -> StatusNote::Work {
         if (std::string saving = files.progress(); !saving.empty())
             return {std::move(saving), "ui.file.save_cancel"};
+        if (std::string collecting = files.collect.underway(); !collecting.empty())
+            return {std::move(collecting), "ui.file.collect_cancel"};
         if (std::string editing = audioEdit.underway(); !editing.empty())
             return {std::move(editing), "ui.item.cancel"};
         return {};

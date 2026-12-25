@@ -60,6 +60,8 @@ FileActions::FileActions(ui::Root& root, AppActions& actions, NativeDialogs& dia
     : unsaved(actions.commands()),
       recovery(root, actions.commands(), *this),
       templates(root, actions, *this),
+      collect(root, actions.commands(),
+              [this](std::function<void()> then) { saveFirst(std::move(then)); }),
       root_(root),
       actions_(actions),
       commands_(actions.commands()),
@@ -87,6 +89,14 @@ FileActions::FileActions(ui::Root& root, AppActions& actions, NativeDialogs& dia
     actions_.addUi("ui.file.save_cancel", "File: cancel save", [this] { cancelSave(); });
     actions_.setEnabled("ui.file.save_cancel",
                         [this](const actions::Context&) { return app_.saving().has_value(); });
+    actions_.addUi("ui.file.collect_media", "File: collect recordings…",
+                   [this] { collect.open(); });
+    actions_.setEnabled("ui.file.collect_media",
+                        [this](const actions::Context&) { return !collect.running(); });
+    actions_.addUi("ui.file.collect_cancel", "File: cancel collecting",
+                   [this] { collect.cancel(); });
+    actions_.setEnabled("ui.file.collect_cancel",
+                        [this](const actions::Context&) { return collect.running(); });
     actions_.addUi("ui.file.import", "File: import…", [this] {
         ask({Request::Kind::OpenSeveral,
              {{"Audio and MIDI", importExtensions(true, true)},
@@ -235,6 +245,12 @@ void FileActions::saveAs(const std::filesystem::path& path, bool history,
         waiting_ = Waiting{json::text(*started, "job"), std::move(then)};
 }
 
+void FileActions::saveFirst(std::function<void()> then) {
+    if (!refuseSecondSave())
+        chooseProjectFile(
+            [this, then = std::move(then)](const auto& path) { saveAs(path, false, then); });
+}
+
 void FileActions::cancelSave() {
     if (const auto saving = app_.saving())
         (void)commands_.run("job.cancel", json::Value::object({{"job", saving->job}}), "Save");
@@ -253,6 +269,7 @@ std::string FileActions::progress() const {
 }
 
 void FileActions::poll() {
+    collect.poll();
     if (!waiting_) return;
     const auto job = commands_.dispatcher().jobs().status(waiting_->job);
     const std::string status = job ? json::text(*job, "status") : std::string();
@@ -315,6 +332,7 @@ void FileActions::replaced(bool clean) {
     selection_.follow(app_.projectGeneration());
     if (clean) unsaved.markNew();
     recovery.withdraw();
+    collect.withdraw();
 }
 
 void FileActions::import(const std::vector<std::filesystem::path>& files, Ended ended) {
