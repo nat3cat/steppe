@@ -8,6 +8,11 @@
 #include "playback/plan_process.h"
 
 namespace supple::engine::detail {
+
+static_assert(2 * rack::kChannels * (4 + kPluginMods) + kPluginMods <=
+                  int{host::Instance::kBridgeBlockEvents},
+              "two notes for every voice in a block, with all they are sent, cross a bridge");
+
 namespace {
 
 bool quarantined(const Stage& stage) SUPPLE_RT {

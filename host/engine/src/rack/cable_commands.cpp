@@ -6,6 +6,7 @@
 #include "commands/command_helpers.h"
 #include "rack/module_catalog.h"
 #include "rack/module_params.h"
+#include "rack/plugin_cables.h"
 #include "rack/rack_commands.h"
 #include "rack/rack_graph.h"
 #include "supple/engine/app.h"
@@ -103,6 +104,9 @@ Result<json::Value> cableAdd(const CableAdd& a, Context& ctx) {
         if (cb.value->from == cable.from && cb.value->to == cable.to)
             return Error("cable.exists", cb.id.str() + " joins them already", "/to",
                          "change it with cable.set {cable: \"" + cb.id.str() + "\"}");
+    if (cable.to.object.kind == model::Kind::Fx)
+        SUPPLE_TRY(detail::checkPluginCables(
+            cable.to.object.str(), detail::cablesInto(s, cable.to.object) + 1, "/to"));
     std::size_t inRack = 0;
     const auto rack = model::rackOfEnd(s, cable.from);
     for (const auto& cb : s.cables) inRack += model::rackOfEnd(s, cb.value->from) == rack;
@@ -140,6 +144,8 @@ void addCableAdd(cmd::Registry& registry) {
         {"Modulate a knob", j(R"({"from": "mo_2.modwheel", "to": "mo_3.level", "amount": 12})"),
          j(R"({"cable": "cb_2", "feedback": false})"), "song_with_rack"}};
     c.errors = {{"rack.port", "no such output, input or knob", "rack.get detail full"},
+                {"rack.limit", "the rack or the plug-in takes no more cables",
+                 "remove a cable, or sum sources in a mixer module first"},
                 {"cable.exists", "the two ends are joined already", "cable.set"},
                 {"cable.rack", "the ends are in different racks", "use In and Out modules"}};
     c.run = cableAdd;

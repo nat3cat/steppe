@@ -214,6 +214,7 @@ supple_add_library(engine
     src/rack/module_library.cpp
     src/rack/module_params.cpp
     src/rack/module_reference.cpp
+    src/rack/plugin_cables.cpp
     src/rack/plugin_module.cpp
     src/rack/rack_capture.cpp
     src/rack/rack_capture_commands.cpp

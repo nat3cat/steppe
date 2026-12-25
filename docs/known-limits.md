@@ -52,7 +52,7 @@ delete its line.
 
 ## Racks and modulation
 
-- Cables reach the parameters of CLAP plug-ins only, 16 per plug-in. A parameter
+- Cables reach the parameters of CLAP plug-ins only, 32 per plug-in. A parameter
   the plug-in cannot modulate per note follows the first voice.
 - The piano roll offers no words for a voice inside a rack.
 - Parallel paths inside a rack are not aligned for latency.

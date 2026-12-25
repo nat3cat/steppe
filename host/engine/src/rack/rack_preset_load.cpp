@@ -2,11 +2,13 @@
 // Copyright (c) 2026 Supple Audio
 // Loading a rack preset: everything is checked before the session changes.
 #include <algorithm>
+#include <map>
 
 #include "plugins/fx_presets.h"
 #include "rack/module_catalog.h"
 #include "rack/module_library.h"
 #include "rack/module_params.h"
+#include "rack/plugin_cables.h"
 #include "rack/rack_preset.h"
 #include "supple/engine/app.h"
 #include "supple/engine/racks.h"
@@ -213,10 +215,16 @@ class Loader {
         std::size_t held = 0;
         for (const auto& c : s_.cables) held += model::rackOfEnd(s_, c.value->from) == load_.rack;
         FxQueries::ModValidation validation{s_, {}};
+        std::map<std::size_t, std::size_t> intoPlugin;  // by module: its plug-in's cables
         for (std::size_t k = 0; k < preset_.cables.size(); ++k) {
             RackPreset::Cable cable = preset_.cables[k];
             const std::string at = "/cables/" + std::to_string(k);
-            if (Status fits = checkCable(cable, at, validation); !fits) {
+            Status fits = checkCable(cable, at, validation);
+            if (fits && joinedAlready(cable)) continue;
+            if (fits && cable.to.plugin)
+                fits = detail::checkPluginCables("module " + std::to_string(cable.to.module),
+                                                 ++intoPlugin[cable.to.module], at + "/to");
+            if (!fits) {
                 const Error& why = fits.error();
                 warn("rack.preset_cable",
                      "cable " + std::to_string(k) + ": " + why.message +
@@ -226,7 +234,7 @@ class Loader {
                 continue;
             }
             if (!cable.color.empty() && !model::validTrackColor(cable.color)) cable.color.clear();
-            if (!joinedAlready(cable)) cables_.push_back(std::move(cable));
+            cables_.push_back(std::move(cable));
         }
         if (held + cables_.size() > model::kMaxRackCables)
             return Error("rack.limit", "a rack holds at most 4096 cables", "/rack",

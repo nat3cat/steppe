@@ -7,6 +7,7 @@
 
 #include "commands/command_helpers.h"
 #include "plugins/fx_presets.h"
+#include "rack/plugin_cables.h"
 #include "rack/rack_clip.h"
 #include "rack/rack_commands.h"
 #include "rack/rack_pool.h"
@@ -135,6 +136,11 @@ Result<json::Value> rackPaste(const PasteArgs& a, cmd::Context& ctx) {
         outs > model::kMaxRackOuts)
         return Error("rack.limit", "the pasted clip exceeds the rack's limits", "/rack",
                      "remove modules or paste into another rack");
+    std::map<Id, std::size_t> intoPlugin;  // a project saved before the limit can hold more
+    for (const auto& cb : clip->cables)
+        if (cb.to.object.kind == model::Kind::Fx)
+            SUPPLE_TRY(detail::checkPluginCables(cb.to.object.str(), ++intoPlugin[cb.to.object],
+                                                 "/cables/to"));
     // Validate every plug-in, patch and opaque state before creating anything.
     auto effects = detail::prepareEffects(app, clip->effects, "/modules/plugins");
     if (!effects) return std::move(effects).error();

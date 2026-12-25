@@ -154,8 +154,8 @@ A plugin module runs its plug-in on the rack's grid, with oversampling, bypass a
 
 - **Each voice of the gate cable is a note.** Its key is read when the gate rises. A gate that rises and falls while the
   plug-in isn't available still ends the old note and starts the new one when it comes back.
-- **Up to 16 cables can go into its parameters.** At each grid point the plug-in is told the sum for each
-  parameter, if it changed, and 0 once when the last cable goes. The parameter must allow modulation, and VST3 has none.
+- **Up to 32 cables can go into its parameters;** one more is refused with `rack.limit`. At each grid point the plug-in is
+  told the sum for each parameter, if it changed, and 0 once when the last cable goes. The parameter must allow modulation, and VST3 has none.
 - With `per_voice` each voice has its own pitch, pressure and amounts ([scores and racks](music-racks.md#play-a-voice-note-by-note)).
 - **After a reset or a fault it hears everything again:** the notes that are held, and all modulation.
 
