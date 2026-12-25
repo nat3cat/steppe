@@ -965,6 +965,36 @@ TEST_CASE("FLAC: a long silence keeps the frame count its header gives") {
 }
 
 namespace {
+// A WAV of a compressed format, whose fmt chunk carries its samples per block.
+void writeCodedWav(const fs::path& path, std::uint32_t format, std::uint32_t align,
+                   std::uint32_t bits, std::uint32_t fact, const std::vector<std::uint8_t>& data,
+                   std::uint32_t channels = 1) {
+    std::vector<std::uint8_t> wav;
+    auto put = [&](std::uint32_t value, int bytes) {
+        for (int b = 0; b < bytes; ++b) wav.push_back(static_cast<std::uint8_t>(value >> (8 * b)));
+    };
+    auto tag = [&](const char* text) { wav.insert(wav.end(), text, text + 4); };
+    tag("RIFF");
+    put(static_cast<std::uint32_t>(4 + 28 + 12 + 8 + data.size()), 4);
+    tag("WAVE");
+    tag("fmt ");
+    put(20, 4);
+    put(format, 2);
+    put(channels, 2);
+    put(8000, 4);
+    put(8000, 4);
+    put(align, 2);
+    put(bits, 2);
+    put(2, 2);
+    put(65, 2);
+    tag("fact");
+    put(4, 4);
+    put(fact, 4);
+    tag("data");
+    put(static_cast<std::uint32_t>(data.size()), 4);
+    wav.insert(wav.end(), data.begin(), data.end());
+    REQUIRE(supple::writeFileAtomic(path, wav));
+}
 // An AIFC of one channel at 44.1 kHz.
 std::vector<std::uint8_t> aifc(const char* compression, int bits, std::uint32_t frames,
                                const std::vector<std::uint8_t>& audio, std::uint32_t offset = 0) {
@@ -1015,6 +1045,18 @@ TEST_CASE("AIFF and AIFC files are read like WAV files") {
     CHECK(read(aifc("fl32", 32, 3, {0x3F, 0, 0, 0, 0xBF, 0, 0, 0, 0x3E, 0x80, 0, 0})).channels[0] ==
           steps);
     CHECK(requireValue(inspect(file)).floatSamples);
+    // A-law and u-law say the same in every container: these are +0.5 and -0.5, roughly.
+    for (const auto& [compression, wavFormat, coded] :
+         {std::tuple{"alaw", 6u, std::vector<std::uint8_t>{0xA5, 0x25}},
+          std::tuple{"ulaw", 7u, std::vector<std::uint8_t>{0x8F, 0x0F}}}) {
+        CAPTURE(compression);
+        const auto sound = read(aifc(compression, 8, 2, coded)).channels[0];
+        REQUIRE(sound.size() == 2);
+        CHECK(sound[0] == doctest::Approx(0.5).epsilon(0.1));
+        CHECK(sound[1] == -sound[0]);
+        writeCodedWav(dir / "sound.wav", wavFormat, 1, 8, 2, coded);
+        CHECK(requireValue(readAudio(dir / "sound.wav")).channels[0] == sound);
+    }
     // Samples of 14 bits fill the upper part of two bytes.
     CHECK(read(aifc("NONE", 14, 3, {0x40, 0, 0xC0, 0, 0x20, 0})).channels[0] == steps);
     CHECK(read(aifc("NONE", 20, 3, {0x40, 0, 0, 0xC0, 0, 0, 0x20, 0, 0})).channels[0] == steps);
@@ -1262,38 +1304,7 @@ TEST_CASE("readAudioHead reads a file's start as readAudio decodes it, and no fu
     CHECK(missing.code == "audio.open");
 }
 
-namespace {
-// A WAV of a compressed format, whose fmt chunk carries its samples per block.
-void writeCodedWav(const fs::path& path, std::uint32_t format, std::uint32_t align,
-                   std::uint32_t bits, std::uint32_t fact, const std::vector<std::uint8_t>& data,
-                   std::uint32_t channels = 1) {
-    std::vector<std::uint8_t> wav;
-    auto put = [&](std::uint32_t value, int bytes) {
-        for (int b = 0; b < bytes; ++b) wav.push_back(static_cast<std::uint8_t>(value >> (8 * b)));
-    };
-    auto tag = [&](const char* text) { wav.insert(wav.end(), text, text + 4); };
-    tag("RIFF");
-    put(static_cast<std::uint32_t>(4 + 28 + 12 + 8 + data.size()), 4);
-    tag("WAVE");
-    tag("fmt ");
-    put(20, 4);
-    put(format, 2);
-    put(channels, 2);
-    put(8000, 4);
-    put(8000, 4);
-    put(align, 2);
-    put(bits, 2);
-    put(2, 2);
-    put(65, 2);
-    tag("fact");
-    put(4, 4);
-    put(fact, 4);
-    tag("data");
-    put(static_cast<std::uint32_t>(data.size()), 4);
-    wav.insert(wav.end(), data.begin(), data.end());
-    REQUIRE(supple::writeFileAtomic(path, wav));
-}
-}  // namespace
+namespace {}  // namespace
 
 TEST_CASE("inspect counts the frames of a compressed WAV as decoding it does") {
     const fs::path dir = fs::temp_directory_path() / "supple-audio-coded";

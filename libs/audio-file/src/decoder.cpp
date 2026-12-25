@@ -156,6 +156,10 @@ class WavDecoder final : public Decoder {
     // by the count and does not look whether they are there.
     bool measureAiff() {
         if (!fixedFrames) return false;
+        // dr_wav takes 8 bits as signed samples here, and turns the sign of companded ones over.
+        if (wav_.translatedFormatTag == DR_WAVE_FORMAT_ALAW ||
+            wav_.translatedFormatTag == DR_WAVE_FORMAT_MULAW)
+            wav_.aiff.isUnsigned = DRWAV_TRUE;
         const std::uint64_t at = wav_.dataChunkDataPos;
         std::uint64_t held = input_.size > at ? input_.size - at : 0;
         // The size of the audio's chunk, which dr_wav rounds: "SSND", the size, and
