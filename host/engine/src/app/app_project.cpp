@@ -175,6 +175,10 @@ MediaMove EngineApp::mediaMove(const fs::path& project) const {
     return move;
 }
 
+bool EngineApp::saveMovesMedia(const fs::path& path) const {
+    return mediaMove(resolve(path)).elsewhere;
+}
+
 // A recording writes into the project's media folder until it stops. Its file would move with a
 // first save, and be copied half written by a save into another folder.
 Status EngineApp::mayMove(const MediaMove& move) const {

@@ -249,6 +249,8 @@ class EngineApp : public cmd::Host,
     // until it ends, and is in it. "project.saving" while another such save is under way.
     using SaveReply = std::function<json::Value(const std::vector<schema::Warning>& warnings)>;
     Result<std::string> startSave(const std::filesystem::path& path, bool history, SaveReply reply);
+    // Whether a save there takes the media along: a first save, or one into another folder.
+    bool saveMovesMedia(const std::filesystem::path& path) const;
     // That save, unless it was cancelled: the file it will write and its job.
     struct Saving {
         std::filesystem::path path;

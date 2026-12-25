@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // Project commands: project.get, save, open and new, and session.describe.
 #include "commands/command_helpers.h"
+#include "supple/json/get.h"
 
 namespace supple::engine {
 namespace {
@@ -132,12 +133,18 @@ Result<SaveResult> projectSave(const SaveArgs& a, Context& ctx) {
     if (p.empty())
         return Error("project.no_path", "the project has no file yet", "/path",
                      app.saving() ? "wait for the job that saves it first" : "give a path");
-    if (a.job) {
+    if (a.job || (ctx.canAnswerLater() && app.saveMovesMedia(p))) {
         auto job = app.startSave(p, a.history, [&app](const std::vector<schema::Warning>& w) {
             return saveResultSchema().encode(saved(app, w));
         });
         if (!job) return std::move(job).error();
-        return SaveResult{.job = std::move(*job)};
+        if (a.job) return SaveResult{.job = std::move(*job)};
+        return ctx.answerLater(
+            {.job = std::move(*job), .finish = [](json::Value& answer, Context& notes) {
+                 for (const json::Value& w : json::items(answer, "warnings"))
+                     notes.warn(json::text(w, "code"), json::text(w, "message"),
+                                json::text(w, "path"));
+             }});
     }
     std::vector<schema::Warning> warnings;
     SUPPLE_TRY(app.save(p, &warnings, a.history));
@@ -156,10 +163,10 @@ void addProjectSave(cmd::Registry& registry) {
         "whose current state could not be read; the file keeps the state each had before "
         "(fx.restart, then save again, or replace the plug-in); project.history_backup names "
         "the copy kept of a file whose branches could not be restored when opened. "
-        "job: a first save and a save into another folder take the media along, which can take "
-        "long. As a job they hold nothing up: the project can be edited and played meanwhile, "
-        "the file has it as it is when the job ends, and a recording begun meanwhile ends "
-        "first. "
+        "A first save and a save into another folder take the media along, which can take "
+        "long. The project can be edited and played meanwhile: the file has it as it is when "
+        "the copying ends, and a recording begun meanwhile ends first. A batch or a script "
+        "waits, unless it asks for a job. "
         "project.recording: a first save, or a save into another folder, while recording; "
         "stop first. project.autosave_folder: the autosave folder beside the file "
         "(<file>-data) could not be read; nothing was written. project.too_large: more than can "

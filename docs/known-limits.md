@@ -41,8 +41,7 @@ delete its line.
   the branch left it and the project was opened again since then. Merge the
   branch into `main` instead.
 - The undo history of the main branch is saved only when a save asks for it.
-- `project.media.collect` without `job` holds up everything else until the files
-  are copied. The interface collects instruments, not recordings.
+- The interface collects instruments, not recordings.
 
 ## Racks and modulation
 

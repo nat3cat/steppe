@@ -11,6 +11,7 @@
 #include <atomic>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -154,6 +155,33 @@ TEST_CASE("the project goes on while its first save copies, and the file has it 
           Names{"media/first.wav", "media/second.wav", "song.json"});
     CHECK_FALSE(fs::exists(scratch.parent_path()));  // moved, with its autosave
     CHECK(r.app->newerAutosave(r.song).empty());
+}
+
+TEST_CASE("the project goes on while a caller waits for a first save") {
+    Rig r;
+    r.gate.close();
+    std::optional<Result<json::Value>> answer;
+    const cmd::Invocation save{"project.save", json::Value::object({{"path", r.song.string()}}),
+                               kTest};
+    r.d->execute(save, [&](Result<json::Value> v) { answer = std::move(v); });
+    r.gate.awaitHeld();
+    r.rename("Edited meanwhile");
+    CHECK_FALSE(answer);
+    CHECK(r.app->projectPath().empty());
+    r.gate.open();
+    while (r.d->nextAnswerDue()) {
+        r.d->jobs().waitForChange(0.01);
+        r.d->flushJobEvents();
+    }
+    // As the command that does the work itself answers.
+    REQUIRE(answer);
+    CHECK(requireValue(*answer) == json::Value::object({{"path", r.song.string()}}));
+    CHECK(r.opened(r.song, 1) == "Edited meanwhile");
+    // In place there is nothing to wait for.
+    answer.reset();
+    r.d->execute(save, [&](Result<json::Value> v) { answer = std::move(v); });
+    REQUIRE(answer);
+    CHECK(requireValue(*answer) == json::Value::object({{"path", r.song.string()}}));
 }
 
 TEST_CASE("until the project is written, nothing has its place and nothing is gone") {
