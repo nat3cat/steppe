@@ -694,7 +694,7 @@ Status validateNumbers(const Session& s) {
         SUPPLE_TRY(checkSequence(e.value->sequence, p + "/sequence"));
         if (e.value->musicBase) SUPPLE_TRY(checkSequence(*e.value->musicBase, p + "/music_base"));
     }
-    std::map<Id, long double> eventCounts;
+    std::map<Id, long double> repeatedEvents;
     for (const auto& e : s.items) {
         const auto& it = *e.value;
         const std::string p = "/items/" + e.id.str();
@@ -752,14 +752,19 @@ Status validateNumbers(const Session& s) {
                 const double reps = it.loop && loop > 0 ? 1 + std::floor(content / loop) : 1;
                 if (!std::isfinite(reps) || reps < 0 || reps >= std::numeric_limits<int>::max())
                     return numericError(p + "/length");
-                // Planning materializes events: bound work, including the prior loop pass.
-                auto& count = eventCounts[it.track];
-                count += (static_cast<long double>(reps) + 1) *
-                         (2.L * seq.notes.size() + seq.controls.size() + seq.sysex.size());
-                if (count > 1000000 || reps > 1000000)
-                    return Error("midi.budget", "MIDI expansion exceeds 1000000 events/passes",
+                // A plan writes out every pass of a loop. What the source holds once is not
+                // counted, nor a take that is not heard: a recording always finds its place.
+                auto& count = repeatedEvents[it.track];
+                if (it.activeTake == tk)
+                    count += std::max(0.L, static_cast<long double>(reps) - 1) *
+                             (2.L * seq.notes.size() + seq.controls.size());
+                if (count > kMaxRepeatedMidiEvents || reps > 1000000)
+                    return Error("midi.budget",
+                                 "the loops of the track's MIDI items repeat more than " +
+                                     std::to_string(kMaxRepeatedMidiEvents) +
+                                     " events or 1000000 passes",
                                  p + "/length",
-                                 "shorten the item or increase the source loop length");
+                                 "shorten the item, lengthen its source or thin its controllers");
             }
         }
     }

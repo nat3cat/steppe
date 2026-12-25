@@ -58,7 +58,7 @@ host::Event controlEvent(const midi::Control& c) {
 
 std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, double startSeconds,
                                    double rate) {
-    std::vector<std::pair<int, TimedEvent>> items;  // rank (0 off, 1 ctl, 2 on), event
+    std::vector<TimedEvent> out;
     const time::TimeMap& tm = *s.timeMap;
     const std::int64_t origin = time::samplesAt(startSeconds, rate);
     std::int32_t noteId = 0;
@@ -84,18 +84,20 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
         // key.
         const bool follows = take->follow != model::ClipFollow::None;
         const double wholeCycles = take->startOffset - sourceOffset;
+        const std::int64_t endSample = time::samplesAt(endSec, rate) - origin;
+        const double lengthBeats = tm.beatAt(endSec) - startBeat;
         auto toSample = [&](double contentBeat, double pass) -> std::optional<std::int64_t> {
             const double itemBeat = mapping.itemBeat(contentBeat, pass, looping);
             if (itemBeat < 0) return std::nullopt;
+            // Well past the end, the tempo map isn't asked: each piece of a long
+            // recording that was cut up still has all of its events.
+            if (itemBeat > lengthBeats + 1) return endSample;
             const double sec = tm.secondsAt(startBeat + itemBeat);
             return time::samplesAt(std::min(sec, endSec), rate) - origin;
         };
-        const std::int64_t endSample = time::samplesAt(endSec, rate) - origin;
-        const int reps =
-            looping
-                ? 1 + static_cast<int>(std::floor(
-                          ((tm.beatAt(endSec) - startBeat) * rateScale + sourceOffset) / loopBeats))
-                : 1;
+        const int reps = looping ? 1 + static_cast<int>(std::floor(
+                                           (lengthBeats * rateScale + sourceOffset) / loopBeats))
+                                 : 1;
         // Include the previous cycle so a note-off that spans the source
         // boundary can end the voice retriggered at the item's start.
         for (int k = looping ? -1 : 0; k < reps; ++k) {
@@ -139,14 +141,14 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
                 }
                 a.event.noteId = noteId;
                 a.event.velocity = n.velocity / 127.0;
-                items.push_back({2, a});
+                out.push_back(a);
                 TimedEvent b = a;
                 b.sourceRow = 0;
                 b.turned = false;
                 b.sample = offS;
                 b.event.kind = host::Event::Kind::NoteOff;
                 b.event.velocity = n.offVelocity / 127.0;
-                items.push_back({0, b});
+                out.push_back(b);
                 ++noteId;
             }
             for (const midi::Control& c : seq.controls) {
@@ -155,18 +157,22 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
                 TimedEvent ev;
                 ev.sample = *at;
                 ev.event = controlEvent(c);
-                items.push_back({1, ev});
+                out.push_back(ev);
             }
         }
     }
-    std::stable_sort(items.begin(), items.end(), [](const auto& a, const auto& b) {
-        if (a.second.sample != b.second.sample) return a.second.sample < b.second.sample;
-        return a.first < b.first;
+    // No chasing of notes before the start (yet).
+    std::erase_if(out, [](const TimedEvent& ev) { return ev.sample < 0; });
+    // At one sample, releases come first and strikes last.
+    const auto rank = [](const TimedEvent& ev) {
+        return ev.event.kind == host::Event::Kind::NoteOff  ? 0
+               : ev.event.kind == host::Event::Kind::NoteOn ? 2
+                                                            : 1;
+    };
+    std::stable_sort(out.begin(), out.end(), [&](const TimedEvent& a, const TimedEvent& b) {
+        if (a.sample != b.sample) return a.sample < b.sample;
+        return rank(a) < rank(b);
     });
-    std::vector<TimedEvent> out;
-    out.reserve(items.size());
-    for (auto& [rank, ev] : items)
-        if (ev.sample >= 0) out.push_back(ev);  // no chasing of notes before the start (yet)
     return out;
 }
 

@@ -555,6 +555,35 @@ TEST_CASE_FIXTURE(AppRig, "recorded MIDI notes are clipped at punch and overdub 
     CHECK(clipped->length == 192);
 }
 
+TEST_CASE_FIXTURE(AppRig, "a dense MIDI recording goes in, and with it the rest of the pass") {
+    run("track.add", R"({"name":"Keys"})");
+    run("track.add", R"({"name":"Voice"})");
+    // Twenty minutes of an expressive controller, a thousand events a second.
+    RecordedTake keys;
+    keys.track = {model::Kind::Track, 1};
+    keys.isMidi = true;
+    keys.sampleRate = 48000;
+    keys.frames = std::int64_t{48000} * 1200;
+    keys.segments = {{0, 0}};
+    for (std::int64_t at = 0; at < keys.frames; at += 48)
+        keys.midi.push_back({at, 0, {0xd0, static_cast<std::uint8_t>(at / 48 % 128), 0}});
+    RecordedTake voice;
+    voice.track = {model::Kind::Track, 2};
+    voice.file = root.path / "voice.wav";
+    voice.sampleRate = 48000;
+    voice.frames = 480;
+    voice.segments = {{0, 0}};
+    audio::AudioData sound;
+    sound.sampleRate = 48000;
+    sound.channels = {std::vector<float>(480)};
+    REQUIRE(audio::writeWav(voice.file, sound));
+
+    REQUIRE(requireValue(app->commitTakes({keys, voice})).size() == 2);
+    REQUIRE(app->head().items.size() == 2);
+    CHECK(app->head().midi.begin()->value->sequence.controls.size() == 1'200'000);
+    CHECK(app->head().media.size() == 1);
+}
+
 TEST_CASE_FIXTURE(
     AppRig, "midi_overdub never merges into an item whose take follows: the notes are a new item") {
     run("batch", R"({"steps": [

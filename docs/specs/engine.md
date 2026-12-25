@@ -113,6 +113,9 @@ plan.
 - **An edit doesn't cut a note that is still there.** Voices are matched by source; among notes at the same
   address, first by equal content, then by length. A note whose length changed ends at the new end. One that
   is gone ends at once.
+- **Only repetition is bounded.** The repeats of a track's looping items may add 4,000,000 events
+  (`kMaxRepeatedMidiEvents`); an edit that asks for more is refused with `midi.budget`. What a source holds once
+  and takes that are not heard don't count, so a recording is never refused for its length.
 - **Turns** (offsets of a parameter within one note) are resolved to the instrument's parameter at compile.
   They are sent with the strike, last through its release and are added to the knob, so automation stays
   audible. Live keys and MIDI sends carry none. One that finds no matching parameter is a warning and stays in

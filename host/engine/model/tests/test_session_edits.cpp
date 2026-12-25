@@ -155,3 +155,43 @@ TEST_CASE("a plug-in goes into the chain asked for, at a place that exists") {
     REQUIRE(insertFx(d.t, {track}, b, 0));
     CHECK(chainFx(d.t, {track}) == std::vector<Id>{b, a});
 }
+
+TEST_CASE("only what loops repeat is bounded on a track, never a recording") {
+    // Ten minutes of a controller that sends a thousand events a second, over eight beats.
+    MidiSource dense;
+    dense.sequence.length = 8 * 960;
+    for (int i = 0; i < 600'000; ++i)
+        dense.sequence.controls.push_back(
+            {i * dense.sequence.length / 600'000, midi::ControlKind::CC, 0, 1, i % 128});
+    Draft d;
+    const Id track = d.track();
+    const Id source = d.t.create(dense), empty = d.midi();
+    const Id item = d.item(track, source);
+    d.t.modify<Item>(item, [](Item& it) { it.length = 8; });
+    // Takes that are not heard, and the same recording cut into pieces.
+    for (int i = 0; i < 9; ++i) {
+        Take take;
+        take.source = source;
+        const Id made = d.t.create(take);
+        d.t.modify<Item>(item, [&](Item& it) { it.takes.push_back(made); });
+        d.item(track, source);
+    }
+    const Session kept = requireValue(d.t.commit());
+
+    const auto looped = [&](double length, std::optional<Id> heard = {}) {
+        EditTxn t(kept, 2);
+        if (heard)
+            t.modify<Take>(kept.items.find(item)->takes[0], [&](Take& x) { x.source = *heard; });
+        t.modify<Item>(item, [&](Item& it) {
+            it.loop = true;
+            it.length = length;
+        });
+        return t.commit();
+    };
+    CHECK(looped(8 * 6));  // 3,600,000 more
+    const Error refused = requireError(looped(8 * 7));
+    CHECK(refused.code == "midi.budget");
+    CHECK(refused.path == "/items/" + item.str() + "/length");
+    CHECK_FALSE(refused.hint.empty());
+    CHECK(looped(8 * 7, empty));  // the dense takes are not the one heard
+}
