@@ -290,6 +290,7 @@ Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
             for (const auto& [param, key] : e.automated) readOwnValue(e, fx, param);
         }
         e.appliedState = desired;
+        e.latencyMoves = 0;
     }
     if (e.instance->processFault() == host::Instance::ProcessFault::None) e.appliedFx = own;
     service(id);
@@ -320,6 +321,7 @@ Result<host::Instance::Notifications> InstancePool::applyPatch(Id id, const mode
         if (desired != e.appliedState) {
             SUPPLE_TRY(applyStoredPatch(*this, id, *e.instance, fx, desired));
             e.appliedState = std::move(desired);
+            e.latencyMoves = 0;
         }
     }
     e.appliedFx = own;
@@ -540,8 +542,15 @@ host::Instance::Notifications InstancePool::service(Id id) {
         entry.activated = true;
         const std::uint32_t latency = entry.instance->latency();
         notes.latencyChanged |= latency != entry.rawLatency;
-        // A modulated parameter may be what moved it (ADR-0096).
-        if (latency != entry.rawLatency && entry.modulatedNow) entry.latencyHit = true;
+        if (latency != entry.rawLatency && entry.modulatedNow) {
+            // An edit, or another rate, moves it once, and a plug-in that restarts for it perhaps
+            // twice. Then a modulated parameter is what does (ADR-0096).
+            constexpr int kByEdit = 2;
+            if (std::exchange(entry.latencyRate, entry.instance->sampleRate()) !=
+                entry.instance->sampleRate())
+                entry.latencyMoves = 0;
+            if (++entry.latencyMoves > kByEdit) entry.latencyHit = true;
+        }
         entry.rawLatency = latency;
     }
     if (!entry.instance->active() && !entry.failure && !notes.restartError &&
@@ -641,6 +650,7 @@ void InstancePool::acknowledgeOutputPatch(Id id, const json::Value& patch) {
     if (auto it = instances_.find(id); it != instances_.end() && it->second.instance) {
         it->second.appliedState = "patch:" + json::writeCompact(patch);
         it->second.appliedFx.reset();
+        it->second.latencyMoves = 0;
     }
 }
 
@@ -648,6 +658,7 @@ void InstancePool::acknowledgeOutputState(Id id, const std::string& hash) {
     if (auto it = instances_.find(id); it != instances_.end() && it->second.instance) {
         it->second.appliedState = "blob:" + hash;
         it->second.appliedFx.reset();
+        it->second.latencyMoves = 0;
         markDisplaced(it->second);
         // It holds this state itself, not what an earlier instance made of it.
         std::erase_if(
@@ -664,7 +675,6 @@ std::vector<std::uint32_t> InstancePool::modulatedParams(Id id,
                                                          std::span<const std::uint32_t> now) {
     auto it = instances_.find(id);
     if (it == instances_.end()) return {now.begin(), now.end()};
-    it->second.modulatedNow = !now.empty();
     auto& set = it->second.modulated;
     for (std::uint32_t param : now)
         if (const auto at = std::lower_bound(set.begin(), set.end(), param);
@@ -673,11 +683,21 @@ std::vector<std::uint32_t> InstancePool::modulatedParams(Id id,
     return set;
 }
 
+void InstancePool::noteModulated(Id id, bool modulated) {
+    if (const auto it = instances_.find(id); it != instances_.end())
+        it->second.modulatedNow = modulated;
+}
+
 bool InstancePool::modulationDisabled(Id id, const std::string& routes) {
     auto it = instances_.find(id);
     if (it == instances_.end()) return false;
     auto& e = it->second;
+    if (e.routes != routes) {
+        e.routes = routes;
+        e.latencyMoves = 0;
+    }
     if (e.latencyHit) {
+        e.latencyMoves = 0;
         e.latencyHit = false;
         e.modulationOff = routes;
     }

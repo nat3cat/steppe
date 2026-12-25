@@ -340,6 +340,14 @@ Render render(const model::Session& s, double seconds, std::uint32_t block = 512
     return {r.audio.channels[0], r.warnings};
 }
 
+// The test gain takes another latency (64 samples, or none) by itself, with the restart it needs.
+void movesLatency(InstancePool& pool, Id fx, bool late) {
+    const auto* plugin = pool.find(fx)->raw();
+    const auto* control = supple::test::gainControlOf(plugin);
+    REQUIRE(control);
+    control->latency(plugin, late);
+}
+
 // The fixture's gain: -60..12 dB, its CLAP value normalized.
 double gainAt(double clapOffset) {
     params::ParamSpec spec;
@@ -480,10 +488,10 @@ TEST_CASE("modulation: an input-chain plug-in has room for its automation and mo
     CHECK(double(m.left[12000]) > double(a.left[12000]) * 1.5);
 }
 
-TEST_CASE("modulation: a target whose latency moves while modulated turns its routes off") {
-    // The plug-in reports latency only after it has changed, so the engine
-    // turns the routes into that FX off until one of them is edited. Here a
-    // patch edit moves the gain's latency.
+TEST_CASE("modulation: a target whose latency keeps moving while modulated turns its routes off") {
+    // Every move makes a new plan. An edit moves it once: here a patch does, and the route plays
+    // on. A plug-in that goes on by itself does so because of the modulation, and the routes into
+    // it are off until one of them is edited.
     const Emit on("playing", 0.1);
     model::EditTxn t(on.s, 2);
     t.modify<model::FxInstance>(on.gain, [](model::FxInstance& fx) {
@@ -502,7 +510,7 @@ TEST_CASE("modulation: a target whose latency moves while modulated turns its ro
 
     InstancePool pool = makePool();
     MediaCache media;
-    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 48000});
+    DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 96000});
     Engine engine(pool, media, {.anticipative = false, .workers = 0});
     REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 96}));
     const auto settle = [&](int blocks) {
@@ -514,25 +522,33 @@ TEST_CASE("modulation: a target whose latency moves while modulated turns its ro
     REQUIRE(engine.load(on.s));
     engine.play();
     settle(100);  // to 9600
-    CHECK_FALSE(pool.modulationDisabled(on.gain));
     REQUIRE(engine.load(latent));
     settle(100);  // to 19200: the restart, the latency, the reload
+    CHECK_FALSE(pool.modulationDisabled(on.gain));
+    CHECK_FALSE(warns(engine.warnings(), "modulation.latency"));
+    movesLatency(pool, on.gain, false);
+    settle(100);  // to 28800
+    CHECK_FALSE(pool.modulationDisabled(on.gain));
+    movesLatency(pool, on.gain, true);
+    settle(100);  // to 38400
     CHECK(pool.modulationDisabled(on.gain));
     CHECK(warns(engine.warnings(), "modulation.latency"));  // the latest plan's
     REQUIRE(engine.load(unrelated));
-    settle(20);
+    settle(20);                               // to 40320
     CHECK(pool.modulationDisabled(on.gain));  // only a route edit ends it
     REQUIRE(engine.load(edited));
     settle(100);
     engine.stop();
     CHECK(engine.processErrors() == 0);
     CHECK_FALSE(pool.modulationDisabled(on.gain));
-    const auto& cap = backend.capture();
-    CHECK(double(cap.channels[0][9000]) == doctest::Approx(gainAt(0.1)).epsilon(1e-4));
-    CHECK(double(cap.channels[0][19000]) == doctest::Approx(gainAt(0)).epsilon(1e-4));
-    CHECK(double(cap.channels[0][21000]) == doctest::Approx(gainAt(0)).epsilon(1e-4));
-    CHECK(double(cap.channels[0][30500]) == doctest::Approx(gainAt(0.05)).epsilon(1e-4));
     CHECK_FALSE(warns(engine.warnings(), "modulation.latency"));
+    const auto& cap = backend.capture();
+    const std::pair<std::size_t, double> expected[] = {{9000, 0.1}, {19000, 0.1}, {28500, 0.1},
+                                                       {38000, 0},  {40000, 0},   {49500, 0.05}};
+    for (const auto& [at, depth] : expected) {
+        CAPTURE(at);
+        CHECK(double(cap.channels[0][at]) == doctest::Approx(gainAt(depth)).epsilon(1e-4));
+    }
 }
 
 TEST_CASE(
@@ -1307,16 +1323,8 @@ TEST_CASE("modulation: removing another Mod Out keeps a latency-disabled route o
     cable(t, transport, "playing", second, "in_1");
     const Id route = modulate(t, second, emit.gain, "gain", 0.1);
     const auto on = commit(t);
-    model::EditTxn l(on, 3);
-    l.modify<model::FxInstance>(emit.gain, [](model::FxInstance& fx) {
-        fx.patch =
-            json::parse(
-                R"({"schema":"supple.test-gain-patch/1.0","params":{"gain":-6,"latency":"short"}})")
-                .value();
-    });
-    const auto latent = commit(l);
-    model::EditTxn r(latent, 4);
-    for (const auto& c : latent.cables)
+    model::EditTxn r(on, 3);
+    for (const auto& c : on.cables)
         if (c.value->to.object == emit.modOut) r.remove<model::Cable>(c.id);
     r.remove<model::RackModule>(emit.modOut);
     const auto removed = commit(r);
@@ -1336,8 +1344,10 @@ TEST_CASE("modulation: removing another Mod Out keeps a latency-disabled route o
     REQUIRE(engine.load(on));
     engine.play();
     settle(100);
-    REQUIRE(engine.load(latent));
-    settle(100);
+    for (const bool late : {true, false, true}) {
+        movesLatency(pool, emit.gain, late);
+        settle(50);
+    }
     REQUIRE(pool.modulationDisabled(emit.gain));
     REQUIRE(engine.load(removed));
     settle(100);

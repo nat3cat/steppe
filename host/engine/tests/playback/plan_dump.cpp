@@ -465,11 +465,12 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
     }
     for (std::size_t i = 0; i < r.plugins.size(); ++i) {
         const PluginBinding& b = r.plugins[i];
-        [[maybe_unused]] const auto& [module, stage, io, mods, modCount] = b;
+        [[maybe_unused]] const auto& [module, stage, io, mods, modCount, cables] = b;
         const auto ba = at(a, "plugin", i);
         d.put(ba, "stage", b.stage);
         d.size(ba, "io", b.io.l);
         d.put(ba, "mods", b.modCount);
+        d.put(ba, "cables", b.cables);
         for (int m = 0; m < b.modCount; ++m) {
             const auto& mod = b.mods[static_cast<std::size_t>(m)];
             d.put(at(ba, "mod", static_cast<std::size_t>(m)), "target",

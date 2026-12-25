@@ -205,12 +205,14 @@ class InstancePool {
     // so one carried from an earlier plan always fits, and a parameter no
     // longer modulated can still be sent its 0.
     std::vector<std::uint32_t> modulatedParams(model::Id id, std::span<const std::uint32_t> now);
-    // A modulated FX whose latency moved: service() marks an FX that the last
-    // prepared plan modulated (`now` not empty) when its latency changes. A
-    // prepare then asks with `routes`, the text of the routes into it: the
-    // first ask after the mark keeps that text and says disabled; later asks
-    // say disabled while the text is the same. A route edit or a replaced
-    // instance ends it; so does reopening the project, which makes a new pool.
+    // A modulated FX whose latency keeps moving: service() marks an FX that the
+    // last prepared plan modulated (noteModulated) when its latency changes more
+    // often than an edit of the FX explains. A prepare asks with `routes`, the
+    // text of the routes and rack cables into it: the first ask after the mark
+    // keeps that text and says disabled; later asks say disabled while the text
+    // is the same. A route edit or a replaced instance ends it; so does
+    // reopening the project, which makes a new pool.
+    void noteModulated(model::Id id, bool modulated);
     bool modulationDisabled(model::Id id, const std::string& routes);
     bool modulationDisabled(model::Id id) const;  // for reports
     // Main thread, only after applying plug-in-originated values to its model
@@ -249,8 +251,11 @@ class InstancePool {
         int returning = 0;                         // services until what was given back has arrived
         bool returnedDisplaced = false;            // one of those was displaced
         std::vector<std::uint32_t> modulated;      // modulatedParams(), sorted
-        bool modulatedNow = false;                 // the last prepare bound a route
-        bool latencyHit = false;                   // its latency moved meanwhile
+        bool modulatedNow = false;                 // the last prepare bound a route or cable
+        int latencyMoves = 0;                      // since then or the FX's last edit
+        double latencyRate = 0;                    // the sample rate they were seen at
+        bool latencyHit = false;                   // more of them than an edit explains
+        std::string routes;                        // as last asked with
         std::optional<std::string> modulationOff;  // the routes disabled for it
         std::string appliedState;                  // canonical patch text or blob hash last applied
         // The model's object it was applied from, while that is the

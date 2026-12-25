@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -56,6 +57,7 @@ struct PluginBinding {
     Stereo io;
     std::array<PluginMod, kPluginMods> mods{};
     int modCount = 0;
+    std::string cables;  // those cables as the model has them, for InstancePool::modulationDisabled
 };
 
 // The modulation of a plug-in's parameters, for the whole plug-in or for one

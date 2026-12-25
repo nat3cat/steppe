@@ -7,7 +7,9 @@
 #include <charconv>
 #include <map>
 #include <memory>
+#include <set>
 #include <span>
+#include <string>
 
 #include "commands/param_ref.h"
 #include "playback/plan_internal.h"
@@ -65,6 +67,7 @@ class ModulationBinder {
         layLanes();
         for (Node& n : p_.nodes)
             if (n.rack) bindRackCables(n);
+        noteModulated();
         layTelemetry();
     }
 
@@ -99,6 +102,7 @@ class ModulationBinder {
     void layParams();
     void layLanes();
     void bindRackCables(Node& node);
+    void noteModulated();
     void layTelemetry();
 
     Plan& p_;
@@ -311,6 +315,16 @@ void ModulationBinder::bindRackCables(Node& node) {
         if (b.stage < 0) continue;
         Stage& st = node.rackStages[static_cast<std::size_t>(b.stage)];
         if (!st.instance) continue;
+        if (b.modCount > 0 && p_.pool &&
+            p_.pool->modulationDisabled(st.fx, routesInto(st.fx) + b.cables)) {
+            for (const PluginMod& m : std::span(b.mods).first(static_cast<std::size_t>(b.modCount)))
+                p_.warnings.push_back(
+                    m.cable.str() + ": " + st.fx.str() +
+                    " changed its latency while modulated; the cables into its "
+                    "parameters are off until one is edited (modulation.latency)");
+            b.modCount = 0;
+            continue;
+        }
         const auto params = st.instance->params();
         for (PluginMod& m : std::span(b.mods).first(static_cast<std::size_t>(b.modCount))) {
             const auto info = std::find_if(params.begin(), params.end(),
@@ -325,6 +339,28 @@ void ModulationBinder::bindRackCables(Node& node) {
             m.lane = static_cast<int>(lane - st.lanes.data());
             cables_.emplace_back(m.cable, lane);
         }
+    }
+}
+
+// Which plug-ins this plan modulates (InstancePool::modulationDisabled).
+void ModulationBinder::noteModulated() {
+    if (!p_.pool) return;
+    const auto bound = [](const std::vector<Bound>& to, const Stage& st) {
+        return std::any_of(to.begin(), to.end(), [&](const Bound& b) { return b.stage == &st; });
+    };
+    for (Node& n : p_.nodes) {
+        std::set<const Stage*> cabled;
+        if (n.rack)
+            for (const PluginBinding& b : n.rack->plugins)
+                if (b.stage >= 0 &&
+                    std::any_of(b.mods.begin(), b.mods.begin() + b.modCount,
+                                [](const PluginMod& m) { return !m.envelope || m.lane >= 0; }))
+                    cabled.insert(&n.rackStages[static_cast<std::size_t>(b.stage)]);
+        forEachStage(n, [&](Stage& st) {
+            if (st.instance)
+                p_.pool->noteModulated(
+                    st.fx, bound(params_, st) || bound(lanes_, st) || cabled.contains(&st));
+        });
     }
 }
 

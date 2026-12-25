@@ -3,6 +3,7 @@
 #include "rack/rack_compile.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <map>
 #include <optional>
@@ -263,13 +264,18 @@ void RackCompiler::addPluginCable(Id id, const model::Cable& c, int from) {
     // Its lane is there once the plan is prepared (bindModulation).
     b.mods[static_cast<std::size_t>(slot)] = {slot,    target->param,    target->scale,
                                               perNote, target->envelope, id};
+    const double amount = c.amount.value_or(0.5);
+    char digits[32];
+    const auto [end, ec] = std::to_chars(digits, digits + sizeof digits, amount);
+    b.cables +=
+        id.str() + " " + c.from.str() + " " + c.to.key + " " + std::string(digits, end) + ";";
     rack::Patch::Cable cable;
     cable.from = from;
     cable.output = *output;
     cable.to = owner->second.module;
     cable.param = true;
     cable.index = slot;
-    cable.amount = c.amount.value_or(0.5);
+    cable.amount = amount;
     patch_.cables.push_back(cable);
 }
 

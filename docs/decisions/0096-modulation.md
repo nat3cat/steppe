@@ -16,7 +16,7 @@ The contracts are [automation](../specs/automation.md) and [rack](../specs/rack.
 - **A loop is refused:** a track cannot be modulated by what it feeds. A delay in the loop would sound
   different at every block size.
 - Changing a depth or switching a route off does not rebuild the plan ([ADR-0060](0060-live-edits.md)).
-- A plug-in that changes its latency because of a modulated parameter loses those routes, with a warning.
+- A plug-in that keeps changing its latency because of a modulated parameter loses those routes, with a warning.
 - **Copying a take copies its routes.** Printing one prints the modulation. What cannot be copied is said.
 
 ## Alternatives

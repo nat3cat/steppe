@@ -197,9 +197,9 @@ The plan compiles, warns with `modulation.target` and plays without the route wh
 read-only or a bypass, when nothing can carry it, or when the plug-in is missing. A route into a frozen track
 is silent without a warning, since the print contains it.
 
-A plug-in that changes its latency because of a modulated parameter would make the plan rebuild for ever. The
-routes into that FX are switched off (`modulation.latency`) until one of them is edited, the FX is replaced or
-the project is opened again.
+A plug-in that changes its latency because of a modulated parameter would make the plan rebuild for ever. One that
+changes it more than twice without an edit loses the routes and the rack cables into it (`modulation.latency`) until
+one of them is edited, the FX is replaced or the project is opened again.
 
 While the other executor still owns a rack's modules, its Mod Outs hold their last value and send nothing.
 

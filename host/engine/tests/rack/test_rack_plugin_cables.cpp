@@ -5,6 +5,7 @@
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 
+#include "../../../clap-host/tests/gain_control.h"
 #include "plugins/bridge_patience.h"
 #include "rack/rack_app.h"
 #include "supple/host/bridge.h"
@@ -292,6 +293,53 @@ TEST_CASE("a cable that is undone or removed leaves the plug-in at its own value
             CHECK(after.back() == still);
             app.stopEngine();
         }
+}
+
+TEST_CASE("cables into a plug-in whose latency keeps moving are off until one is edited" *
+          doctest::description("rt")) {
+    for (const char* plugin : {kModulatable, kFixed}) {
+        CAPTURE(std::string(plugin));
+        Rig rig(plugin);
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual, .captureFrames = 192000});
+        auto& app = *rig.app;
+        REQUIRE(app.startEngine(backend, {.sampleRate = 48000, .blockSize = 128},
+                                {.anticipative = false, .workers = 0}));
+        std::size_t played = 0;
+        // How far the level moves in the second half of what plays now.
+        const auto moved = [&](int blocks) {
+            for (int i = 0; i < blocks; ++i) {
+                backend.run(1);
+                app.tick();
+            }
+            const auto from = backend.capture().channels[0].begin() + std::ptrdiff_t(played);
+            const std::ptrdiff_t frames = std::ptrdiff_t(blocks) * 128;
+            played += static_cast<std::size_t>(frames);
+            return spread({from + frames / 2, from + frames});
+        };
+        REQUIRE(app.transport().play());
+        const auto made = rig.patch(0.4);
+        CHECK(moved(100) > 0.1);
+        const auto* clap = app.instanceOf(kFx)->raw();
+        const auto* control = supple::test::gainControlOf(clap);
+        REQUIRE(control);
+        for (const bool late : {true, false}) {  // as a hand in its editor may do
+            control->latency(clap, late);
+            CHECK(moved(100) > 0.1);
+            CHECK_FALSE(app.instances().modulationDisabled(kFx));
+        }
+        control->latency(clap, true);
+        CHECK(moved(100) == 0.0);
+        CHECK(app.instances().modulationDisabled(kFx));
+        CHECK(mentions(app.engine()->warnings(), "modulation.latency"));
+        rig.run("track.add");
+        CHECK(moved(100) == 0.0);
+        rig.run("cable.set",
+                R"({"cable":")" + made.find("cable")->asString() + R"(","amount":0.3})");
+        CHECK(moved(100) > 0.1);
+        CHECK_FALSE(app.instances().modulationDisabled(kFx));
+        CHECK(app.engine()->processErrors() == 0);
+        app.stopEngine();
+    }
 }
 
 // A run starts with every value: the plug-in may stand where the envelope left it far away.
