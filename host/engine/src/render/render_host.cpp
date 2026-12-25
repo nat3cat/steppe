@@ -114,6 +114,7 @@ Result<OfflineResult> renderSnapshot(const model::Session& session, OfflineSetti
         },
         identity);
     pool.setOverrides(overrides);
+    pool.setRenderMode(settings.renderMode);
     return renderOffline(session, pool, settings);
 }
 

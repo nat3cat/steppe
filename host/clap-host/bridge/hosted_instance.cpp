@@ -34,6 +34,7 @@ Result<PluginPorts> HostedInstance::activate(const msg::Activate& how, Resource 
     auto audio = AudioThread::open(how, memory);
     if (!audio) return std::move(audio).error();
     (void)instance_->setSidechainActive((*audio)->keyActive());
+    SUPPLE_TRY(instance_->setRenderMode(how.mode));
     SUPPLE_TRY(instance_->activate(how.sampleRate, how.minFrames, how.maxFrames));
     audio_ = std::move(*audio);
     audio_->start(*instance_, lifecycle_, wake_);

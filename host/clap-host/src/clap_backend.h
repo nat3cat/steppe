@@ -179,6 +179,8 @@ class ClapBackend final : public Backend {
     const clap_plugin_posix_fd_support_t* fdSupport_ = nullptr;
     const clap_plugin_note_name_t* noteName_ = nullptr;
     const clap_plugin_audio_ports_activation_t* portsActivation_ = nullptr;
+    const clap_plugin_render_t* render_ = nullptr;
+    RenderMode mode_ = RenderMode::Realtime;  // what it was last told; every plug-in begins so
     const clap_plugin_supple_semantic_params_t* semantic_ = nullptr;
     const clap_plugin_supple_plugin_status_t* status_ = nullptr;
     const clap_plugin_supple_editor_picture_t* picture_ = nullptr;

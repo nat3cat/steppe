@@ -95,6 +95,10 @@ class InstancePool {
     // opened). In process unless set.
     void setDefaultIsolation(model::Isolation isolation);
     model::Isolation defaultIsolation() const { return defaultIsolation_; }
+    // What its plug-ins and rack modules are told as they are made. A device's pool stays at
+    // Realtime: some sound different otherwise.
+    void setRenderMode(host::RenderMode mode) { renderMode_ = mode; }
+    host::RenderMode renderMode() const { return renderMode_; }
     // The stock plug-ins' directory; host::stockPluginDir() unless set.
     void setStockDir(std::filesystem::path dir);
     // Whether `info` is one of the stock plug-ins (in the stock directory).
@@ -225,6 +229,7 @@ class InstancePool {
     model::Isolation resolveIsolation(const model::FxInstance& fx, const host::PluginInfo& info,
                                       bool* fallback) const;
     model::Isolation defaultIsolation_ = model::Isolation::InProcess;
+    host::RenderMode renderMode_ = host::RenderMode::Realtime;
     LoadOverrides overrides_;
     mutable std::optional<std::optional<std::filesystem::path>> stockDir_;  // found when needed
     mutable std::optional<std::filesystem::path> sessionDir_;

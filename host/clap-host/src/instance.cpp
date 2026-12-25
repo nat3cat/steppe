@@ -240,6 +240,14 @@ Status Instance::setSidechainActive(bool on) {
     return okStatus();
 }
 
+Status Instance::setRenderMode(RenderMode mode) {
+    if (active_)
+        return Error("host.render_mode",
+                     "the render mode can change only while the plug-in is inactive");
+    renderMode_ = mode;
+    return okStatus();
+}
+
 Status Instance::activate(double sampleRate, std::uint32_t minFrames, std::uint32_t maxFrames) {
     if (faulted()) return faultError(processFault());
     MainEntry entry(cell_.id(), isolated(), Entry::Activate);
@@ -248,7 +256,8 @@ Status Instance::activate(double sampleRate, std::uint32_t minFrames, std::uint3
         return Error("host.activate", "invalid sample rate or block-size range", {},
                      "use a finite positive rate and 0 < minFrames <= maxFrames");
     if (active_) return okStatus();
-    const auto status = backend_->activate({sampleRate, minFrames, maxFrames, keyActive_});
+    const auto status =
+        backend_->activate({sampleRate, minFrames, maxFrames, keyActive_, renderMode_});
     // The audio ports the plug-in settled on, also when it then refused: the engine sizes its
     // channels from this and refuses a plan it cannot serve. The note ports stay as they were
     // when it was made: an audio thread may ask for them while the plug-in restarts.

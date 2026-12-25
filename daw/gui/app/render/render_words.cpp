@@ -234,6 +234,7 @@ constexpr Reason kReasons[] = {
      "whether a launch was heard was not known in time (let the transport settle, then capture "
      "again)"},
     {"other_version", "it is rendered on another version than it played on"},
+    {"plugin_quality", "plug-ins render at the quality they have for files"},
 };
 
 }  // namespace

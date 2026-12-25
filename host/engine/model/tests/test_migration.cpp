@@ -165,6 +165,20 @@ TEST_CASE("a 2.29 file: its racks play their cables as they come, and a newer on
     CHECK(requireValue(parseProject(serializeProject(now))).racks.find({Kind::Rack, 2})->align);
 }
 
+TEST_CASE("a project keeps the quality plug-ins render at, and an older one has none") {
+    const auto project = [](const std::string& minor, const std::string& render) {
+        return opened(file(minor, R"("project":{"name":"Song","masters":["tr_0"],"render":{)" +
+                                      render + R"(},"next_ids":{"tp":2,"ts":2,"tr":1}},
+        "tracks":{"tr_0":{"name":"Master","type":"master"}})"));
+    };
+    CHECK(project("31", R"("tail_s":2,"plugin_quality":"export")")
+              .project->render.find("plugin_quality")
+              ->asString() == "export");
+    const Session old = project("29", R"("tail_s":2)");
+    CHECK(old.project->render.find("tail_s"));
+    CHECK_FALSE(old.project->render.find("plugin_quality"));
+}
+
 TEST_CASE("a channel set to record its output records its input") {
     const Session s = opened(file("6", R"(
         "project":{"name":"Old","masters":["tr_0"],"next_ids":{"tp":2,"ts":2,"tr":2}},

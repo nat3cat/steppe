@@ -110,6 +110,7 @@ rs::Settings builtInRenderSettings(const model::Session& s) {
     b.source = rs::Source::Mix;
     b.bounds = rs::Bounds::Project;
     b.tailS = 0.0;
+    b.pluginQuality = rs::PluginQuality::AsPlayed;
     rs::Pattern pattern;
     pattern.mix = "{project}-v{version}";
     pattern.stems = "{project}-{track}-{region}";

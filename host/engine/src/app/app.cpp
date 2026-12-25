@@ -113,6 +113,7 @@ Result<OfflineResult> EngineApp::renderSession(const model::Session& session,
     InstancePool offlinePool([this](const model::PluginRef& ref) { return plugins_.find(ref.id); },
                              options_.identity);
     offlinePool.setOverrides(plugins_.overrides());
+    offlinePool.setRenderMode(s.renderMode);
     if (!s.modules) s.modules = modules_;
     return renderOffline(session, offlinePool, s);
 }

@@ -33,6 +33,10 @@ never by asking for the owner first: two threads could both find it free.
   `restartPending()` says so until processing stops. The next
   `serviceMainThread()` then reactivates it with the frame range it had. One
   that fails is reported by `takeNotifications()`.
+- **It hears whether it plays or makes a file** (`setRenderMode()`, before an
+  activation): CLAP's render extension, VST3's process mode. A CLAP with a hard
+  realtime requirement and a VST3 of the subcategory `OnlyRT` are left at playing.
+  [Renders](render.md#the-pass) say when it is used.
 - **Errors carry the plug-in's own words.** What a plug-in logged is kept, the
   newest 256 lines, and its last lines are the details of an error it caused.
   Lines from the audio thread go through a lock-free ring.

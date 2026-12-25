@@ -235,6 +235,7 @@ Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
         // that plans keep (modulatedParams).
         Entry next;
         next.instance = std::move(*made);
+        SUPPLE_TRY(next.instance->setRenderMode(renderMode_));
         if (mainWake_) next.instance->setMainThreadWake(*mainWake_);
         next.pluginId = fx.plugin.id;
         next.isolation = fx.isolation;

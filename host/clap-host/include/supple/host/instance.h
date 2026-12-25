@@ -90,8 +90,13 @@ struct PluginPorts {
     }
 };
 
-class Backend;         // what runs the plug-in: CLAP, VST3 or a bridge
-class BridgeProcess;   // a bridge process and its control socket
+class Backend;        // what runs the plug-in: CLAP, VST3 or a bridge
+class BridgeProcess;  // a bridge process and its control socket
+// What a plug-in is told about the pace it is played at: a device waits for each block, or a file
+// takes what it gets. Some have a better quality for files (CLAP's render extension, VST3's
+// process mode).
+enum class RenderMode : std::uint8_t { Realtime, Offline };
+
 class PluginLog;       // the plug-in's messages, bounded
 class RemoteInstance;  // the backend of a plug-in in a bridge process
 class Signals;         // what wakes the host for a plug-in
@@ -115,6 +120,10 @@ class Instance {
     Status activate(double sampleRate, std::uint32_t minFrames, std::uint32_t maxFrames);
     void deactivate();
     bool active() const { return active_; }
+    // For the activations that follow; Realtime unless set. Only while inactive. A plug-in that
+    // can only run in real time is not told of Offline.
+    Status setRenderMode(RenderMode mode);
+    RenderMode renderMode() const { return renderMode_; }
     double sampleRate() const { return sampleRate_; }  // of the current/last activation
     std::uint32_t maxFrames() const { return maxFrames_; }
     std::uint32_t latency() const;
@@ -454,6 +463,7 @@ class Instance {
     RemoteInstance* remote_ = nullptr;  // the backend, when that is a bridge
     PluginPorts ports_;
     bool keyActive_ = false;
+    RenderMode renderMode_ = RenderMode::Realtime;
     bool active_ = false;
     std::atomic<bool> processing_{false};  // written on the audio thread
     double sampleRate_ = 0.0;

@@ -109,6 +109,8 @@ void ClapBackend::readExtensions() {
     if (!portsActivation_)
         portsActivation_ =
             extension<clap_plugin_audio_ports_activation_t>(CLAP_EXT_AUDIO_PORTS_ACTIVATION_COMPAT);
+    render_ = extension<clap_plugin_render_t>(CLAP_EXT_RENDER);
+    if (render_ && (!render_->has_hard_realtime_requirement || !render_->set)) render_ = nullptr;
     noteName_ = extension<clap_plugin_note_name_t>(CLAP_EXT_NOTE_NAME);
     if (noteName_ && (!noteName_->count || !noteName_->get)) noteName_ = nullptr;
     // Our own extensions carry their size: a shorter one is too old to call. The semantic one
@@ -217,6 +219,12 @@ Status ClapBackend::activate(const Activation& how) {
     if (portsActivation_ && key_ >= 0)
         (void)portsActivation_->set_active(plugin_, true, static_cast<std::uint32_t>(key_),
                                            keyActive_, 32);
+    if (render_ && how.mode != mode_) {
+        const bool offline = how.mode == RenderMode::Offline;
+        if (!(offline && render_->has_hard_realtime_requirement(plugin_)) &&
+            render_->set(plugin_, offline ? CLAP_RENDER_OFFLINE : CLAP_RENDER_REALTIME))
+            mode_ = how.mode;
+    }
     if (!plugin_->activate(plugin_, how.sampleRate, how.minFrames, how.maxFrames))
         return Error(
             "host.activate",

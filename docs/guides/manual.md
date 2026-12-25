@@ -811,6 +811,10 @@ folder for all your projects. **Tokens…** builds names: `{project}/{project}-v
 makes it louder. **Same gain for every stem** keeps the balance between stems. **Limit true peak** works on its own too.
 When you set a target, the finished files are measured, and the result says whether they pass.
 
+**Plug-ins at the quality they have for files**, under **Processing**, tells them that a file is made. Some synths and
+amps then use a better quality than while playing. The mix can sound a little different from what you heard, and a
+frozen track keeps the sound it was frozen with.
+
 **Seamless loop** folds the tail into the beginning. **Metadata** fills in titles, a cover and markers. **After render** can
 put the files on new tracks. **Add to queue** remembers the project as it is now; **Queue** renders the list.
 

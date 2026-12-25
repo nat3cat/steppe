@@ -1582,6 +1582,60 @@ clap_process_status CLAP_ABI memoryProcess(const clap_plugin_t*, const clap_proc
     return CLAP_PROCESS_CONTINUE;
 }
 
+// --- quality (a better one for files) --------------------------------------------------------
+// Half its input while it is played, all of it once it was told, inactive, that a file is made.
+// The other one stands for hardware: it says that it can't run faster, and errors if it is told.
+
+const clap_plugin_descriptor_t* qualityDescriptor() {
+    static const char* features[] = {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, nullptr};
+    static const clap_plugin_descriptor_t d = {CLAP_VERSION_INIT,
+                                               "com.suppleaudio.test.quality",
+                                               "Test Quality",
+                                               "Supple Audio",
+                                               "",
+                                               "",
+                                               "",
+                                               "0.1.0",
+                                               "Another gain for files",
+                                               features};
+    return &d;
+}
+const clap_plugin_descriptor_t* hardwareDescriptor() {
+    static clap_plugin_descriptor_t d = *qualityDescriptor();
+    d.id = "com.suppleaudio.test.hardware";
+    d.name = "Test Hardware";
+    return &d;
+}
+struct Quality {
+    clap_plugin_t plugin{};
+    const clap_host_t* host = nullptr;
+    bool active = false, offline = false;
+};
+Quality* Q(const clap_plugin_t* p) { return static_cast<Quality*>(p->plugin_data); }
+const clap_plugin_render_t kQualityRender = {
+    [](const clap_plugin_t* p) { return p->desc == hardwareDescriptor(); },
+    [](const clap_plugin_t* p, clap_plugin_render_mode mode) {
+        if (Q(p)->active) return false;
+        Q(p)->offline = mode == CLAP_RENDER_OFFLINE;
+        return true;
+    }};
+const void* CLAP_ABI qualityExt(const clap_plugin_t*, const char* id) {
+    if (!std::strcmp(id, CLAP_EXT_AUDIO_PORTS)) return &kMemoryPorts;
+    return !std::strcmp(id, CLAP_EXT_RENDER) ? &kQualityRender : nullptr;
+}
+bool CLAP_ABI qualityActivate(const clap_plugin_t* p, double, uint32_t, uint32_t) {
+    Q(p)->active = true;
+    return true;
+}
+clap_process_status CLAP_ABI qualityProcess(const clap_plugin_t* p, const clap_process_t* pr) {
+    if (Q(p)->offline && p->desc == hardwareDescriptor()) return CLAP_PROCESS_ERROR;
+    const float gain = Q(p)->offline ? 1.0f : 0.5f;
+    for (uint32_t c = 0; c < 2; ++c)
+        for (uint32_t i = 0; i < pr->frames_count; ++i)
+            pr->audio_outputs[0].data32[c][i] = pr->audio_inputs[0].data32[c][i] * gain;
+    return CLAP_PROCESS_CONTINUE;
+}
+
 // --- multi-out (a multi-output instrument) -------------------------------------------------
 // No inputs; outputs: "Main" (stereo), "Kick" (stereo) and "Snare" (stereo),
 // each a constant level (0.125, 0.25, 0.5 on both channels) so where each
@@ -2348,7 +2402,7 @@ clap_process_status CLAP_ABI monoProcess(const clap_plugin_t* pl, const clap_pro
 }
 
 uint32_t CLAP_ABI factoryCount(const clap_plugin_factory_t*) {
-    return 26 + static_cast<uint32_t>(std::size(kMonoLayouts));
+    return 28 + static_cast<uint32_t>(std::size(kMonoLayouts));
 }
 const clap_plugin_descriptor_t* CLAP_ABI factoryDesc(const clap_plugin_factory_t*, uint32_t i) {
     return i == 0                                        ? gainDescriptor()
@@ -2378,6 +2432,8 @@ const clap_plugin_descriptor_t* CLAP_ABI factoryDesc(const clap_plugin_factory_t
            : i >= 24 && i < 24 + std::size(kMonoLayouts) ? monoDescriptor(i - 24)
            : i == 24 + std::size(kMonoLayouts)           ? voiceSineDescriptor()
            : i == 25 + std::size(kMonoLayouts)           ? memoryDescriptor()
+           : i == 26 + std::size(kMonoLayouts)           ? qualityDescriptor()
+           : i == 27 + std::size(kMonoLayouts)           ? hardwareDescriptor()
                                                          : nullptr;
 }
 const clap_plugin_t* CLAP_ABI factoryCreate(const clap_plugin_factory_t*, const clap_host_t* host,
@@ -2525,6 +2581,14 @@ const clap_plugin_t* CLAP_ABI factoryCreate(const clap_plugin_factory_t*, const 
         return make<Crash>(host, crashDescriptor(), crashActivate, crashProcess, crashExt);
     if (!std::strcmp(id, memoryDescriptor()->id))
         return make<Memory>(host, memoryDescriptor(), memoryActivate, memoryProcess, memoryExt);
+    for (const auto* desc : {qualityDescriptor(), hardwareDescriptor()})
+        if (!std::strcmp(id, desc->id)) {
+            const auto* p = make<Quality>(host, desc, qualityActivate, qualityProcess, qualityExt);
+            const_cast<clap_plugin_t*>(p)->deactivate = [](const clap_plugin_t* q) {
+                Q(q)->active = false;
+            };
+            return p;
+        }
     for (const auto* desc : {keyMixDescriptor(), legacyKeyMixDescriptor()})
         if (!std::strcmp(id, desc->id))
             return make<KeyMix>(host, desc, keyMixActivate, keyMixProcess, keyMixExt);

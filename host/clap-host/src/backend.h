@@ -39,6 +39,7 @@ class Backend {
         double sampleRate = 0;
         std::uint32_t minFrames = 0, maxFrames = 0;
         bool keyActive = false;  // something is connected to the key input
+        RenderMode mode = RenderMode::Realtime;
     };
     virtual Status activate(const Activation& how) = 0;
     virtual void deactivate() = 0;

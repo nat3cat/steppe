@@ -48,6 +48,9 @@ const FUID kBareId(0x1100010D, 0x22000202, 0x33000303, 0x44000404);
 const FUID kBareControllerId(0x1100010E, 0x22000202, 0x33000303, 0x44000404);
 // An effect whose own editor loads presets and renames its parameter.
 const FUID kPresetsId(0x1100010F, 0x22000202, 0x33000303, 0x44000404);
+// Its gain says what process mode it was given; the second says it only runs in real time.
+const FUID kQualityId(0x11000110, 0x22000202, 0x33000303, 0x44000404);
+const FUID kLiveOnlyId(0x11000111, 0x22000202, 0x33000303, 0x44000404);
 constexpr double kTau = 6.28318530717958647692;
 
 // The host must call the edit controller on the thread that initialized the
@@ -204,7 +207,8 @@ class Fixture final : public SingleComponentEffect {
     // kParamTitlesChanged), 0.625 adds kSlots more (ids from kFirstSlot,
     // kParamTitlesChanged), 0.75 marks its project changed through
     // IComponentHandler2, 1 asks to be reloaded. A state it is given is announced
-    // like a preset.
+    // like a preset. Quality: half its input while played, all of it for a file, and an
+    // error when a block's process mode is not the one of the setup.
     enum Kind {
         Gain,
         Sine,
@@ -217,7 +221,8 @@ class Fixture final : public SingleComponentEffect {
         NoteEcho,
         SteppedEcho,
         Bare,
-        Presets
+        Presets,
+        Quality
     };
     explicit Fixture(Kind kind, bool controller = false)
         : controller_(controller), kind_(kind), value_(kind == Delay ? 0.0 : 0.5) {}
@@ -371,6 +376,15 @@ class Fixture final : public SingleComponentEffect {
                 }
             }
         if (kind_ == NoteEcho && data.numSamples > 0) echoNotes(data);
+        if (kind_ == Quality) {
+            if (data.processMode != processSetup.processMode) return kInternalError;
+            const float gain = data.processMode == kOffline ? 1.0f : 0.5f;
+            for (int32 c = 0; data.numSamples > 0 && c < data.outputs[0].numChannels; ++c)
+                for (int32 i = 0; i < data.numSamples; ++i)
+                    data.outputs[0].channelBuffers32[c][i] =
+                        data.inputs[0].channelBuffers32[c][i] * gain;
+            return kResultOk;
+        }
         if (data.numSamples == 0) {
             if (data.inputParameterChanges) {
                 for (int32 q = 0; q < data.inputParameterChanges->getParameterCount(); ++q) {
@@ -574,7 +588,7 @@ struct Class {
     const FUID& id;
     const char* name;
     Fixture::Kind kind;
-    bool controller = false;
+    bool controller = false, onlyRealtime = false;
 };
 const Class kClasses[] = {
     {kGainId, "Test VST3 Gain", Fixture::Gain},
@@ -592,6 +606,8 @@ const Class kClasses[] = {
     {kBareId, "Test VST3 Bare Controller Gain", Fixture::Bare},
     {kBareControllerId, "Test VST3 Bare Controller", Fixture::Bare, true},
     {kPresetsId, "Test VST3 Presets", Fixture::Presets},
+    {kQualityId, "Test VST3 Quality", Fixture::Quality},
+    {kLiveOnlyId, "Test VST3 Live Only", Fixture::Quality, false, true},
 };
 
 class Factory final
@@ -613,9 +629,11 @@ class Factory final
         if (!info || index < 0 || index >= countClasses()) return kInvalidArgument;
         const Class& c = kClasses[index];
         const bool instrument = c.kind == Fixture::Sine || c.kind == Fixture::MultiOut;
-        *info =
-            PClassInfo2(c.id, PClassInfo::kManyInstances, category(c), c.name, 0,
-                        instrument ? "Instrument" : "Fx", "Supple Audio", "1.0", kVstVersionString);
+        *info = PClassInfo2(c.id, PClassInfo::kManyInstances, category(c), c.name, 0,
+                            instrument       ? "Instrument"
+                            : c.onlyRealtime ? "Fx|OnlyRT"
+                                             : "Fx",
+                            "Supple Audio", "1.0", kVstVersionString);
         return kResultOk;
     }
     tresult PLUGIN_API createInstance(FIDString cid, FIDString iid, void** obj) override {

@@ -92,6 +92,11 @@ Result<std::unique_ptr<Vst3Backend>> Vst3Backend::create(const PluginInfo& info,
     std::unique_ptr<Vst3Backend> self(new Vst3Backend(signals, log));
     auto& s = *self->state_;
     s.module = std::move(module);
+    // From the module itself: a bridge is told no more of a plug-in than what names it.
+    for (const auto& cls : s.module->getFactory().classInfos())
+        if (cls.ID() == *id)
+            s.onlyRealtime = std::ranges::count(cls.subCategories(),
+                                                std::string(vst::PlugType::kOnlyRealTime)) > 0;
     s.context = std::make_unique<HostContext>(host.name);
     s.component = s.module->getFactory().createInstance<vst::IComponent>(*id);
     if (!s.component || s.component->initialize(s.context.get()) != kResultOk)
@@ -278,8 +283,10 @@ Status Vst3Backend::activate(const Activation& how) {
     s.prepareChanges();
     if (ports_.acceptsNotes) s.component->activateBus(vst::kEvent, vst::kInput, 0, true);
     if (ports_.outputsNotes) s.component->activateBus(vst::kEvent, vst::kOutput, 0, true);
-    vst::ProcessSetup setup{vst::kRealtime, vst::kSample32,
-                            static_cast<Steinberg::int32>(maxFrames), how.sampleRate};
+    s.processMode =
+        how.mode == RenderMode::Offline && !s.onlyRealtime ? vst::kOffline : vst::kRealtime;
+    vst::ProcessSetup setup{s.processMode, vst::kSample32, static_cast<Steinberg::int32>(maxFrames),
+                            how.sampleRate};
     if (s.processor->setupProcessing(setup) != kResultOk ||
         s.component->setActive(true) != kResultOk)
         return Error("host.activate", "VST3 component refused processing setup");
@@ -365,7 +372,7 @@ Result<std::vector<std::uint8_t>> Vst3Backend::saveState() {
     auto& s = *state_;
     if (!s.active && !s.changes.pending().empty()) {
         vst::ProcessData data{};
-        data.processMode = vst::kRealtime;
+        data.processMode = s.processMode;
         data.symbolicSampleSize = vst::kSample32;
         data.inputParameterChanges = &s.inputChanges;
         s.prepareChanges();

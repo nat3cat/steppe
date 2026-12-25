@@ -482,6 +482,46 @@ TEST_CASE("a sidechain key reaches CLAP and VST3 plug-ins, in process and isolat
         }
 }
 
+TEST_CASE("a plug-in is told of a file being made, unless it can only run in real time") {
+    auto clap = requireValue(scan(std::span<const std::filesystem::path>(&kFixture, 1)));
+    const auto named = [&](std::string_view id) {
+        const auto found = std::ranges::find(clap, id, &PluginInfo::id);
+        REQUIRE(found != clap.end());
+        return *found;
+    };
+    const struct {
+        PluginInfo info;
+        float offline;
+    } cases[] = {{named("com.suppleaudio.test.quality"), 1.0f},
+                 {named("com.suppleaudio.test.hardware"), 0.5f},
+                 {findVst3("Test VST3 Quality"), 1.0f},
+                 {findVst3("Test VST3 Live Only"), 0.5f}};
+    for (const auto& c : cases)
+        for (const bool isolated : {false, true}) {
+            CAPTURE(c.info.name);
+            CAPTURE(isolated);
+            auto made = create(c.info, isolated);
+            const auto gain = [&] {
+                activateAndStart(*made);
+                Buffers buffer(64);
+                std::fill(buffer.l.begin(), buffer.l.end(), 1.0f);
+                std::fill(buffer.r.begin(), buffer.r.end(), 1.0f);
+                REQUIRE(made->process(buffer.block(64)));
+                const float out = buffer.ol[7];
+                CHECK(requireError(made->setRenderMode(RenderMode::Realtime)).code ==
+                      "host.render_mode");
+                stopAndDeactivate(*made);
+                return out;
+            };
+            CHECK(gain() == 0.5f);
+            REQUIRE(made->setRenderMode(RenderMode::Offline));
+            CHECK(gain() == c.offline);
+            CHECK(gain() == c.offline);  // it holds for each activation that follows
+            REQUIRE(made->setRenderMode(RenderMode::Realtime));
+            CHECK(gain() == 0.5f);
+        }
+}
+
 TEST_CASE("a plugin found in two places resolves to the first on the search path") {
     // The same id in an explicit path and in ~/.clap (an older install): the
     // explicit one must win however the paths sort.

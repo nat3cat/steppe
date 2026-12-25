@@ -186,6 +186,7 @@ Result<json::Value> renderAb(const AbArgs& a, Context& ctx) {
     opts.settings.channels = 2;
     opts.settings.report = false;
     opts.settings.addToProject = false;
+    opts.settings.pluginQuality = rs::PluginQuality::AsPlayed;
     opts.settings.metadata = rs::Metadata{};
     opts.settings.limitTruePeakDb.reset();
     if (!a.startBeat && !a.endBeat) opts.settings.bounds = rs::Bounds::Project;

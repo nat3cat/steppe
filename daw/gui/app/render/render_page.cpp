@@ -754,12 +754,15 @@ void RenderDialog::buildProcessing(ui::Node& body) {
     const json::Value& trim = member(settings(), "trim");
     const bool trims = json::flag(trim, "start") || json::flag(trim, "end");
     const bool seamless = json::flag(settings(), "seamless_loop") && !performs();
-    auto& fold =
-        body.emplace<ui::FoldSection>("render.processing", "Processing", trims || seamless);
-    fold.setSummary(trims && seamless ? "trim, seamless loop"
-                    : trims           ? "trim"
-                    : seamless        ? "seamless loop"
-                                      : "off");
+    const bool quality = json::text(settings(), "plugin_quality") == "export";
+    auto& fold = body.emplace<ui::FoldSection>("render.processing", "Processing",
+                                               trims || seamless || quality);
+    std::string summary;
+    for (const auto& [on, name] : {std::pair{trims, "trim"},
+                                   {seamless, "seamless loop"},
+                                   {quality, "plug-ins at file quality"}})
+        if (on) summary += (summary.empty() ? "" : ", ") + std::string(name);
+    fold.setSummary(summary.empty() ? "off" : summary);
     fold.onToggle = [this](bool) { root_.relayout(); };
     auto& row = renderRow(fold.body(), "render.trim.row");
     for (const auto& [id, edge, label] : {std::tuple{"render.trim.start", "start", "Trim start"},
@@ -782,6 +785,14 @@ void RenderDialog::buildProcessing(ui::Node& body) {
         edited(true);
     };
     if (performs()) disable(loop, "A performance plays once: no seamless loop");
+    fold.body()
+        .emplace<ui::Checkbox>("render.quality",
+                               "Plug-ins at the quality they have for files (may sound different)",
+                               quality)
+        .onToggle = [this](bool v) {
+        settings_.set("plugin_quality", v ? "export" : "as_played");
+        edited(true);
+    };
 }
 
 void RenderDialog::buildMetadata(ui::Node& body) {

@@ -29,6 +29,8 @@ enum class NormalizeMode { None, LufsI, LufsS, LufsM, Peak, TruePeak, Rms };
 enum class Scope { File, Master };
 enum class StemMode { Isolated, ThroughMaster };
 enum class StemTap { PostFader, PreFader, PreFx };
+// What plug-ins are told: the device waits, or a file is made and time doesn't matter.
+enum class PluginQuality { AsPlayed, Export };
 enum class IfExists { Overwrite, Number, Skip, Error };
 
 inline constexpr int kChannelsPerTrack = 0;  // channels: "track"
@@ -85,6 +87,7 @@ struct Settings {
     std::optional<std::vector<std::string>> masters;
     std::optional<Bounds> bounds;
     std::optional<double> startBeat, endBeat, tailS;
+    std::optional<PluginQuality> pluginQuality;
     std::optional<Pattern> pattern;
     std::optional<std::int64_t> sampleRate;
     std::optional<int> channels;  // 1, 2 or kChannelsPerTrack
@@ -114,6 +117,7 @@ void forEachField(F&& visit) {
     visit("start_beat", &Settings::startBeat);
     visit("end_beat", &Settings::endBeat);
     visit("tail_s", &Settings::tailS);
+    visit("plugin_quality", &Settings::pluginQuality);
     visit("pattern", &Settings::pattern);
     visit("sample_rate", &Settings::sampleRate);
     visit("channels", &Settings::channels);

@@ -85,6 +85,10 @@ TEST_CASE("a capture from a play start renders as heard, bit for bit, and queues
     CHECK(perf["launches"].size() == 2);
     CHECK(dry["range"]["start_beat"].asDouble() == 0);
     CHECK(dry["range"]["end_beat"].asDouble() > 4);
+    // Plug-ins that are asked for another quality than they played with.
+    dry = p.run("render.dry-run", R"({"performance": "captured", "plugin_quality": "export"})");
+    CHECK_FALSE(dry["as_heard"].asBool());
+    CHECK(dry["not_heard_because"] == j(R"(["plugin_quality"])"));
 
     // The render, as heard: what played, bit for bit.
     json::Value rendered =

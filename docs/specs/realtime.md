@@ -24,7 +24,8 @@ callback adds to the mix. Why it works this way is in [ADR-0012](../decisions/00
 **The device hears what an offline render of the same plan gives, bit for bit**, whatever the block size, the
 number of threads, the executor, and whether a plug-in runs in a bridge. It holds from a play start, a seek or
 a loop change until something enters that a render doesn't have: live input, a missed deadline, an edit, or a
-plug-in whose output depends on its block size. `host/engine/tests/realtime/test_realtime_mix.cpp` proves it, and
+plug-in whose output depends on its block size. It is not promised for a render that asks its plug-ins for
+[their quality for files](render.md#the-pass). `host/engine/tests/realtime/test_realtime_mix.cpp` proves it, and
 `engine-plan-soak.tests` goes on proving it while seeded edits run.
 
 **The audio path never waits and never touches what it doesn't own.** Its entry points are `SUPPLE_RT` and the

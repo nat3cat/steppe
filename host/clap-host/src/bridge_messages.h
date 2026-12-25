@@ -179,11 +179,13 @@ struct Activate : Changing {
     std::uint32_t minFrames = 0, maxFrames = 0;
     std::uint32_t memorySize = 0;
     std::uint64_t requestEvent = 0, doneEvent = 0;
+    RenderMode mode = RenderMode::Realtime;
 };
 inline auto fields(Wire, Activate& m) {
     return std::tie(m.sampleRate, m.minFrames, m.maxFrames, m.memorySize, m.requestEvent,
-                    m.doneEvent);
+                    m.doneEvent, m.mode);
 }
+inline bool acceptable(Wire, const Activate& m) { return m.mode <= RenderMode::Offline; }
 struct Deactivate : Nothing, Changing {
     static constexpr Op kOp = Op::Deactivate;
     using Reply = Nothing;

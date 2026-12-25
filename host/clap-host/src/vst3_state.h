@@ -350,6 +350,8 @@ struct Vst3Backend::State {
     bool separateController = false;
     std::array<std::array<vst::ParamID, 130>, 16> midiParams{};
     double rate = 0;
+    bool onlyRealtime = false;                      // it says it can't run faster
+    Steinberg::int32 processMode = vst::kRealtime;  // of this activation, in every call
     FixedChanges inputChanges, outputChanges;
     vst::EventList inputEvents{static_cast<Steinberg::int32>(kMaxEvents)};
     OutputEventList outputEvents{static_cast<Steinberg::int32>(kMaxEvents)};

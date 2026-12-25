@@ -408,7 +408,7 @@ Instance::ProcessResult Vst3Backend::process(const ProcessBlock& block,
     } else
         context.projectTimeSamples = block.steadyTime;
     vst::ProcessData data;
-    data.processMode = vst::kRealtime;
+    data.processMode = s.processMode;
     data.numSamples = static_cast<Steinberg::int32>(block.frames);
     data.numInputs = static_cast<Steinberg::int32>(s.inBuses.size());
     data.numOutputs = static_cast<Steinberg::int32>(s.outBuses.size());

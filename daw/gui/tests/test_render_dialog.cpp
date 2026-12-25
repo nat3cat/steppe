@@ -1805,6 +1805,40 @@ TEST_CASE("render dialog settings: written once when changed; presets; File → 
     CHECK(reported.find("once-01.wav") != std::string::npos);
 }
 
+TEST_CASE("the render dialog asks plug-ins for their quality for files, and says that it does") {
+    Fixture f;
+    if (!f.ok) return;
+    gui::test::linkGeneratedMedia(f.app->mediaDir());
+    REQUIRE(gui::generateSession(*f.dispatcher, f.app->mediaDir(), 1));
+    f.render->open();
+    const auto quality = [&] {
+        f.frame();
+        auto* box = dynamic_cast<ui::Checkbox*>(f.uiRoot().find("render.quality"));
+        REQUIRE(box);
+        return box;
+    };
+    const auto summary = [&] { return f.uiRoot().find("render.processing.summary")->valueText(); };
+    CHECK_FALSE(quality()->checked());
+    CHECK(summary() == "off");
+    const auto toggle = [&](bool on) {
+        const auto set = quality()->onToggle;  // the page it is on is made again
+        set(on);
+    };
+    toggle(true);
+    CHECK(quality()->checked());
+    CHECK(summary() == "plug-ins at file quality");
+    CHECK(f.render->settings().find("plugin_quality")->asString() == "export");
+    dynamic_cast<ui::ScrollView&>(*f.uiRoot().find("render.scroll")).scrollToEnd();
+    f.snapshot("render-plugin-quality.png");
+    f.render->setField("render.end", "1.3");
+    f.render->run();
+    f.finishRender();
+    CHECK(f.app->head().project->render.find("plugin_quality")->asString() == "export");
+    toggle(false);
+    CHECK(summary() == "off");
+    CHECK(f.render->settings().find("plugin_quality")->asString() == "as_played");
+}
+
 TEST_CASE("the render dialog: another kind of loudness keeps a typed target that suits it") {
     Fixture f;
     if (!f.ok) return;

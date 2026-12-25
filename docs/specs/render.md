@@ -22,7 +22,12 @@ renders can run side by side.
 
 - **The same project and settings give the same bytes**, for any number of threads and on every run. Nothing
   reads the clock, and dither is seeded from the project.
-- **It is what the device would play** ([the promise](realtime.md#the-promise)).
+- **It is what the device would play** ([the promise](realtime.md#the-promise)), unless the settings ask for
+  `plugin_quality: export`. Plug-ins and rack modules are then told that a file is made, before they are
+  activated, and one that has a better quality for that uses it. They aren't told otherwise, since they would
+  sound different from what was mixed. One that can only run in real time is never told. Only the files of
+  `render.mix`, `render.stems` and `render.regions` can be asked for this. A listening render, a comparison, a
+  freeze, an analysis and a capture are always as played.
 - A render begins as a seek to its start does. What sounded before the start isn't heard: no tails, no notes
   held over.
 - Launcher clips are compiled only when a performance is asked for.
@@ -131,6 +136,7 @@ lists why, always in this order:
 | `other_version` | another version of the project is rendered |
 | `given` | the source is an object given in the call |
 | `from_launcher` | the source is what the launcher plays now |
+| `plugin_quality` | plug-ins are asked for their quality for files |
 
 A caller that asks for `as_heard: true` is refused with `render.not_as_heard` instead. `render.dry-run`
 answers the same question without rendering. `launch_unsettled` may go away when the transport has settled; all other facts

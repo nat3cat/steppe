@@ -151,7 +151,8 @@ Result<PluginPorts> RemoteInstance::activateOnce(const Activation& how) {
     msg::Activate request{.sampleRate = how.sampleRate,
                           .minFrames = how.minFrames,
                           .maxFrames = how.maxFrames,
-                          .memorySize = static_cast<std::uint32_t>(layout_.size)};
+                          .memorySize = static_cast<std::uint32_t>(layout_.size),
+                          .mode = how.mode};
 #if defined(_WIN32)
     const auto requestEvent = process_->child_->duplicate(events_.resource(false));
     const auto doneEvent = process_->child_->duplicate(events_.resource(true));

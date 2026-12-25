@@ -110,6 +110,7 @@ void RackCompiler::addModule(Id id, const model::RackModule& m) {
     rack::Instance::Setup setup;
     setup.sampleRate = p_.rate;
     setup.seed = moduleSeed(s_, id);
+    setup.offline = plugins_.renderMode() == host::RenderMode::Offline;
     std::optional<RackPool::NotesInput> input;
     if (m.type == model::kNotesModule) input = notesInput(s_, m);
     rack::Instance* in = plugins_.racks().get(id, m, setup, input);

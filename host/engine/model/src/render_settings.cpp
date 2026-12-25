@@ -9,11 +9,28 @@ namespace supple::model::render {
 namespace {
 using schema::Schema;
 
-constexpr std::array<std::string_view, 21> kFields{
-    "source",   "masters",       "bounds",        "start_beat", "end_beat",  "tail_s",
-    "pattern",  "sample_rate",   "channels",      "outputs",    "normalize", "limit_true_peak_db",
-    "trim",     "seamless_loop", "handles_s",     "stems",      "matrix",    "if_exists",
-    "metadata", "report",        "add_to_project"};
+constexpr std::array<std::string_view, 22> kFields{"source",
+                                                   "masters",
+                                                   "bounds",
+                                                   "start_beat",
+                                                   "end_beat",
+                                                   "tail_s",
+                                                   "plugin_quality",
+                                                   "pattern",
+                                                   "sample_rate",
+                                                   "channels",
+                                                   "outputs",
+                                                   "normalize",
+                                                   "limit_true_peak_db",
+                                                   "trim",
+                                                   "seamless_loop",
+                                                   "handles_s",
+                                                   "stems",
+                                                   "matrix",
+                                                   "if_exists",
+                                                   "metadata",
+                                                   "report",
+                                                   "add_to_project"};
 constexpr std::array<std::int64_t, 14> kMp3Bitrates{32,  40,  48,  56,  64,  80,  96,
                                                     112, 128, 160, 192, 224, 256, 320};
 
@@ -282,6 +299,12 @@ Schema<Settings> settingsSchema() {
             .field("end_beat", &Settings::endBeat, schema::number().exclusiveMin(0).max(1e9))
             .field("tail_s", &Settings::tailS,
                    schema::number().range(0, 600).doc("Seconds rendered past the end"))
+            .field("plugin_quality", &Settings::pluginQuality,
+                   schema::enumeration<PluginQuality>(
+                       {{PluginQuality::AsPlayed, "as_played"}, {PluginQuality::Export, "export"}})
+                       .doc("as_played (default): what plays is what is written. export: "
+                            "plug-ins are told that a file is rendered, and one with a quality "
+                            "of its own for that uses it"))
             .field("pattern", &Settings::pattern, patternSchema())
             .field("sample_rate", &Settings::sampleRate,
                    schema::integer().range(8000, 384000).doc("Default: the project rate"))

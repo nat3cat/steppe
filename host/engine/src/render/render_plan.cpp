@@ -448,6 +448,7 @@ class RenderPlanner {
         o.projectDir = app.projectDir();
         o.modules = app.modules();
         o.tailSeconds = *e.tailS;
+        if (e.pluginQuality == rs::PluginQuality::Export) o.renderMode = host::RenderMode::Offline;
         // A file that joins the project plays under the master playrate there.
         o.applyMasterPlayrate = !*e.addToProject;
         if (in.performance) applyPerformance(*in.performance, o);
@@ -723,6 +724,10 @@ Result<RenderInput> renderInput(EngineApp& app, std::string_view command, const 
     SUPPLE_TRY(checkPerformanceArgs(a, in));
     auto played = resolvePerformance(app, **request, in.session, in.session.project->sampleRate);
     if (!played) return std::move(played).error();
+    if (in.settings.pluginQuality == rs::PluginQuality::Export) {
+        played->notHeardBecause.push_back("plugin_quality");
+        played->asHeard = false;
+    }
     if (a.sel.asHeard && !played->asHeard) return notAsHeard(*played);
     in.performance = std::move(*played);
     return in;

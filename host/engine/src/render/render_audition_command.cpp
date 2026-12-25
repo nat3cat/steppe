@@ -155,6 +155,7 @@ Result<std::pair<double, double>> auditionRange(const AuditionArgs& a, const mod
 rs::Settings asHeard(rs::Settings e, const AuditionArgs& a) {
     e.bounds = rs::Bounds::Custom;
     e.tailS = a.tailS;
+    e.pluginQuality = rs::PluginQuality::AsPlayed;
     e.masters.reset();
     e.channels = 2;
     e.normalize->mode = rs::NormalizeMode::None;

@@ -49,6 +49,9 @@ TEST_CASE("render settings: the project gets what it owns, and what is edited") 
           *json::parse(R"({"tail_s":3.5,"trim":{"threshold_db":-60.0,"end":true}})"));
     s.written();
     CHECK_FALSE(s.changed());
+    s.set("plugin_quality", "export");
+    CHECK(json::text(s.project(), "plugin_quality") == "export");
+    s.written();
     // Metadata goes when its last member does.
     s.type("render.meta.title", "Tide", kSession);
     CHECK(json::text(*s.effective().find("metadata"), "title") == "Tide");
