@@ -61,6 +61,33 @@ class PolyphaseUpsampler {
 // Kaiser beta 10.5, sinc cutoff 0.90 of the lower Nyquist.
 std::vector<float> resample(std::span<const float> input, double sourceRate, double targetRate);
 
+// resample() a window at a time, for audio that is not held whole: any output
+// frames, in any order, are resample()'s own, bit for bit. An output frame is a
+// function of its index and the input around it alone; nothing accumulates.
+class WindowedResampler {
+  public:
+    WindowedResampler() = default;
+    // For an input of `inputFrames`. frames() is 0 where resample() gives nothing.
+    WindowedResampler(std::int64_t inputFrames, double sourceRate, double targetRate);
+
+    std::int64_t frames() const { return frames_; }
+    // The input frames [first, first + count) that output [first, first + count)
+    // reads, cut to the input.
+    struct Window {
+        std::int64_t first = 0, count = 0;
+    };
+    Window reads(std::int64_t first, std::int64_t count) const;
+    // Output [first, first + output.size()), which lies within frames().
+    // `input` holds the frames reads() names for it. Does not allocate.
+    void process(std::int64_t first, std::span<const float> input, std::span<float> output) const;
+
+  private:
+    std::int64_t inputFrames_ = 0, frames_ = 0;
+    double rateRatio_ = 1;
+    int taps_ = 0, center_ = 0;
+    std::vector<double> table_;  // every phase's taps
+};
+
 class RealFft {
   public:
     void prepare(std::size_t size) { size_ = size; }

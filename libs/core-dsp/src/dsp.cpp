@@ -86,45 +86,74 @@ void PolyphaseUpsampler::process(float input, std::span<double> output) SUPPLE_R
     if (phase < phases) interpolate(std::array<double, 1>{});
     head_ = (head_ + 1) % delay_.size();
 }
-std::vector<float> resample(std::span<const float> input, double sourceRate, double targetRate) {
+namespace {
+constexpr int kResamplePhases = 2048;
+}
+WindowedResampler::WindowedResampler(std::int64_t inputFrames, double sourceRate,
+                                     double targetRate) {
     if (!std::isfinite(sourceRate) || !std::isfinite(targetRate) || sourceRate <= 0 ||
-        targetRate <= 0 || input.empty())
-        return {};
-    const double rateRatio = targetRate / sourceRate;
-    const double outputCount = input.size() * rateRatio;
-    if (!std::isfinite(rateRatio) || rateRatio <= 0 || !std::isfinite(outputCount) ||
-        outputCount >= static_cast<double>(std::numeric_limits<std::int64_t>::max()) ||
-        outputCount >= static_cast<double>(std::vector<float>().max_size()))
-        return {};
-    const auto count = static_cast<std::size_t>(std::llround(outputCount));
-    if (count == 0) return {};
-    constexpr int phases = 2048;
-    const double ratio = std::min(1.0, rateRatio);
-    const int taps = static_cast<int>(std::min(4096.0, 2 * std::ceil(32 / ratio)));
-    const int center = taps / 2 - 1;
+        targetRate <= 0 || inputFrames <= 0)
+        return;
+    rateRatio_ = targetRate / sourceRate;
+    const double outputCount = static_cast<double>(inputFrames) * rateRatio_;
+    if (!std::isfinite(rateRatio_) || rateRatio_ <= 0 || !std::isfinite(outputCount) ||
+        outputCount >= static_cast<double>(std::numeric_limits<std::int64_t>::max()))
+        return;
+    inputFrames_ = inputFrames;
+    frames_ = std::llround(outputCount);
+    if (frames_ == 0) return;
+    const double ratio = std::min(1.0, rateRatio_);
+    taps_ = static_cast<int>(std::min(4096.0, 2 * std::ceil(32 / ratio)));
+    center_ = taps_ / 2 - 1;
     const double cutoff = 0.90 * ratio;
-    std::vector<double> window(static_cast<std::size_t>(taps));
-    for (int t = 0; t < taps; ++t)
-        window[static_cast<std::size_t>(t)] = kernel::kaiser(t, taps, 10.5);
-    std::vector<double> table(static_cast<std::size_t>(taps * phases));
-    const auto width = static_cast<std::size_t>(taps);
-    for (int p = 0; p < phases; ++p)
-        kernel::windowedSinc(std::span(table).subspan(static_cast<std::size_t>(p) * width, width),
-                             window, center, -(static_cast<double>(p) / phases), cutoff);
-    std::vector<float> output(count);
-    for (std::size_t i = 0; i < count; ++i) {
-        const double position = i / rateRatio;
+    const auto width = static_cast<std::size_t>(taps_);
+    std::vector<double> window(width);
+    for (int t = 0; t < taps_; ++t)
+        window[static_cast<std::size_t>(t)] = kernel::kaiser(t, taps_, 10.5);
+    table_.resize(width * kResamplePhases);
+    for (int p = 0; p < kResamplePhases; ++p)
+        kernel::windowedSinc(std::span(table_).subspan(static_cast<std::size_t>(p) * width, width),
+                             window, center_, -(static_cast<double>(p) / kResamplePhases), cutoff);
+}
+WindowedResampler::Window WindowedResampler::reads(std::int64_t first, std::int64_t count) const {
+    if (count <= 0 || frames_ == 0) return {};
+    const auto base = [&](std::int64_t i) {
+        return static_cast<std::int64_t>(std::floor(static_cast<double>(i) / rateRatio_));
+    };
+    const std::int64_t from = std::clamp<std::int64_t>(base(first) - center_, 0, inputFrames_);
+    const std::int64_t to =
+        std::clamp<std::int64_t>(base(first + count - 1) - center_ + taps_, from, inputFrames_);
+    return {from, to - from};
+}
+void WindowedResampler::process(std::int64_t first, std::span<const float> input,
+                                std::span<float> output) const {
+    const Window window = reads(first, static_cast<std::int64_t>(output.size()));
+    for (std::size_t n = 0; n < output.size(); ++n) {
+        const double position =
+            static_cast<double>(first + static_cast<std::int64_t>(n)) / rateRatio_;
         const auto base = static_cast<std::int64_t>(std::floor(position));
-        const int phase = std::min(phases - 1, static_cast<int>((position - base) * phases));
+        const int phase =
+            std::min(kResamplePhases - 1,
+                     static_cast<int>((position - static_cast<double>(base)) * kResamplePhases));
+        // The taps that fall inside the input, summed in order.
+        const std::int64_t start = base - center_;
+        const int from = static_cast<int>(std::max<std::int64_t>(0, -start));
+        const int to = static_cast<int>(std::min<std::int64_t>(taps_, inputFrames_ - start));
+        const double* taps = table_.data() + static_cast<std::ptrdiff_t>(phase) * taps_;
         double y = 0;
-        for (int t = 0; t < taps; ++t) {
-            const auto index = base + t - center;
-            if (index >= 0 && static_cast<std::size_t>(index) < input.size())
-                y += table[static_cast<std::size_t>(phase * taps + t)] *
-                     static_cast<double>(input[static_cast<std::size_t>(index)]);
+        if (to > from) {
+            const float* samples = input.data() + (start + from - window.first);
+            for (int t = from; t < to; ++t) y += taps[t] * static_cast<double>(samples[t - from]);
         }
-        output[i] = static_cast<float>(y);
+        output[n] = static_cast<float>(y);
     }
+}
+std::vector<float> resample(std::span<const float> input, double sourceRate, double targetRate) {
+    const WindowedResampler whole(static_cast<std::int64_t>(input.size()), sourceRate, targetRate);
+    if (static_cast<double>(whole.frames()) >= static_cast<double>(std::vector<float>().max_size()))
+        return {};
+    std::vector<float> output(static_cast<std::size_t>(whole.frames()));
+    whole.process(0, input, output);
     return output;
 }
 bool RealFft::forward(std::span<const double> input, std::span<std::complex<double>> output) {

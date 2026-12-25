@@ -108,6 +108,45 @@ TEST_CASE("resampler rejects nonfinite and unrepresentable rate ratios") {
     CHECK(resample(input, 48000, 1e-20).empty());
 }
 
+TEST_CASE("a windowed resampler gives resample()'s frames from any window, in any order") {
+    // Noise, so that a tap or phase off by one shows in every frame.
+    std::vector<float> input(5000);
+    std::uint32_t seed = 7;
+    for (float& x : input) {
+        seed = seed * 1664525u + 1013904223u;
+        x = static_cast<float>(static_cast<double>(seed) / 4294967296.0 - 0.5);
+    }
+    struct Rates {
+        double from, to;
+    };
+    for (const Rates& r : {Rates{44100, 48000}, Rates{48000, 44100}, Rates{192000, 24000},
+                           Rates{48000, 48000 / 1.7}, Rates{8000, 192000}, Rates{48000, 48000}}) {
+        CAPTURE(r.from);
+        CAPTURE(r.to);
+        const auto whole = resample(input, r.from, r.to);
+        const WindowedResampler windowed(static_cast<std::int64_t>(input.size()), r.from, r.to);
+        REQUIRE(windowed.frames() == static_cast<std::int64_t>(whole.size()));
+        std::vector<float> got(whole.size(), 99.f);
+        // Uneven windows, the last first; each gets only the input it names.
+        for (std::int64_t end = windowed.frames(), size = 1; end > 0; size = size * 3 % 997 + 1) {
+            const std::int64_t first = std::max<std::int64_t>(0, end - size);
+            const auto reads = windowed.reads(first, end - first);
+            REQUIRE(reads.first >= 0);
+            REQUIRE(reads.first + reads.count <= static_cast<std::int64_t>(input.size()));
+            const std::vector<float> only(input.begin() + reads.first,
+                                          input.begin() + reads.first + reads.count);
+            windowed.process(first, only,
+                             std::span(got).subspan(static_cast<std::size_t>(first),
+                                                    static_cast<std::size_t>(end - first)));
+            end = first;
+        }
+        CHECK(got == whole);
+    }
+    CHECK(WindowedResampler(0, 48000, 44100).frames() == 0);
+    CHECK(WindowedResampler(100, 48000, 0).frames() == 0);
+    CHECK(WindowedResampler(100, 48000, 1).frames() == 0);
+}
+
 TEST_CASE("polyphase upsampler ignores short output spans without advancing history") {
     PolyphaseUpsampler tested, reference;
     tested.prepare(4);
