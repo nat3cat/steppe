@@ -16,7 +16,10 @@
 
 namespace supple::engine::music_code {
 namespace {
-constexpr std::size_t kFileLimit = 64u << 20;
+// The longest recording a voice may read, stereo and in base64, and a megabyte for the rest.
+constexpr std::size_t kFileLimit =
+    (static_cast<std::size_t>(music::kMaterialFrames) * 2 * sizeof(float) + 4096) * 4 / 3 +
+    (std::size_t{1} << 20);
 constexpr std::string_view kSchema = "supple.instrument/1.0";
 
 struct Material {
@@ -60,7 +63,8 @@ Error damaged(std::string message) {
                  "choose an intact .instrument file or export the voice again");
 }
 Error tooLarge(const char* path) {
-    return Error("music.voice", "the instrument file exceeds 64 MiB", path,
+    return Error("music.voice",
+                 "the instrument file exceeds " + std::to_string(kFileLimit >> 20) + " MiB", path,
                  "trim the recording and export the voice again");
 }
 Status stopIfRequested(const std::function<bool()>& cancelled) {

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "engine_fixture.h"
+#include "music/music_voice_file.h"
 #include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
@@ -774,15 +775,45 @@ TEST_CASE("music voice file: two recordings of the keyboard submitted together u
     CHECK(d.app->head().media.size() == 3);
 }
 
+// Every voice that plays can be taken along: 12 million stereo frames are the longest recording one
+// reads, 96 MB before the JSON.
+TEST_CASE("music voice file: the longest recording a voice can read fits") {
+    Folder shared;
+    const auto path = (shared.path / "long.instrument").string();
+    audio::AudioData recording;
+    recording.sampleRate = 48000;
+    recording.channels.assign(2, std::vector<float>(music::kMaterialFrames));
+    for (std::size_t i = 0; i < recording.frames(); ++i) {
+        recording.channels[0][i] = static_cast<float>(i % 4801) / 4801.f - .5f;
+        recording.channels[1][i] = static_cast<float>(i % 317) / 317.f - .5f;
+    }
+    const auto wav =
+        requireValue(audio::encodeWav(recording, {.format = audio::SampleFormat::Float32}));
+    const time::TimeMap tempo;
+    music::Context context{tempo, {}, 48000, 0, 4, 1, {}};
+    context.allowInstrumentOnly = true;
+    context.input = std::make_shared<const audio::AudioData>(std::move(recording));
+    const auto program =
+        requireValue(music::compile("instrument(\"Long\", sample(t, 1) + sample(t, 2))", context));
+    const auto voice = requireValue(music::instrument(program, "Long"));
+    auto file = requireValue(engine::music_code::encodeVoiceFile(
+        path, voice, requireValue(music::voiceSource(program, "Long")), 1, wav, {}));
+    REQUIRE(writeFileAtomic(path, file.bytes));
+    const auto cache = engine::music_code::makeVoiceCache();
+    const auto read = requireValue(engine::music_code::readVoiceFile(*cache, path, file.hash, {}));
+    CHECK(read->wav == wav);
+    CHECK(read->sound->channels == context.input->channels);
+}
+
 TEST_CASE("music voice file: an oversized transfer is refused before reading or decoding") {
     Folder shared;
     const auto path = shared.path / "large.instrument";
     REQUIRE(writeFileAtomic(path, "{}"));
-    fs::resize_file(path, (64u << 20) + 1u);
+    fs::resize_file(path, 124u << 20);
     Desk d;
     auto error = d.refuse("music.check", from(path));
     CHECK(error.code == "music.voice");
-    CHECK(error.message.find("64 MiB") != std::string::npos);
+    CHECK(error.message.find("123 MiB") != std::string::npos);
 }
 
 TEST_CASE("music voice file: an export cancelled before publication never creates the file") {

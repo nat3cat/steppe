@@ -345,7 +345,8 @@ sound, from whichever branch it comes.
 An `.instrument` file is canonical JSON (`supple.instrument/1.0`): the voice's Lua, its seed and, for a sampler, the
 whole recording interval as float WAV. It is created once, never replaced, and read as one version. From a file only
 the Lua is used: the voice is compiled in an empty song and extracted anew, and must have one voice, no notes, and a
-recording exactly when it reads one. Paths, ids and scripts in a file mean nothing. 64 MiB at most.
+recording exactly when it reads one. Paths, ids and scripts in a file mean nothing. 123 MiB at most: the longest
+recording a voice can read, 12 million stereo frames, fits.
 
 ### Taking a project to another studio
 

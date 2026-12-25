@@ -80,8 +80,8 @@ delete its line.
 
 ## Music code and scripts
 
-- A score has a [render budget](specs/music-code.md#budgets). A portable instrument may carry 64 MiB of
-  recordings. A delay holds 2 s, and a voice 8 s across all its delays.
+- A score has a [render budget](specs/music-code.md#budgets). A delay holds 2 s, and a voice 8 s across all its
+  delays.
 - A component has no branches, loops or arrays; a score may use 16 of them.
 - A live track needs Script Player, and a copied MIDI part cannot carry every
   nuance of an audio score.
