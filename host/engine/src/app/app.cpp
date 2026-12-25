@@ -12,6 +12,7 @@
 #include "app/plugin_suspects.h"
 #include "app/project_file.h"
 #include "app/recording_hashes.h"
+#include "app/save_job.h"
 #include "app/scratch_session.h"
 #include "rack/module_library.h"
 #include "rack/rack_modules.h"
@@ -61,6 +62,7 @@ EngineApp::EngineApp(AppOptions options) : options_(std::move(options)) {
 }
 
 EngineApp::~EngineApp() {
+    (void)finishSave();
     stopEngine();
     stopJobs();
     plugins_.dropProbes();

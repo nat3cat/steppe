@@ -152,7 +152,9 @@ refused, all of it is rolled back: the project is as it was, and the recording i
 - **Journals go once a save or autosave holds the take.** Only a journal this recording created is ever deleted,
   recognized by the file's identity and not by its path. Saving into another folder deletes the copy it made there and
   leaves the old folder's.
-- **A project can't be saved into another folder while it records** (`project.recording`).
+- **A project can't be saved into another folder while it records** (`project.recording`). A save that was already
+  copying in the background waits for the recording and has it
+  ([session model](session-model.md#media)).
 
 **Errors reach the user when they happen.** The writer keeps each track's first error and wakes the main thread, which
 emits `record.error`. Warnings of a commit are in the command's reply and also go out as `record.warning`, once each,

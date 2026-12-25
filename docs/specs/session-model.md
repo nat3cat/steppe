@@ -404,8 +404,16 @@ in or named where it is, as the user prefers. A missing file is reported and nev
   originals go. A file that something still holds open stays, with a warning.
 - **A save into another folder copies the whole media folder**, since any version may use any of it. A different file of
   the same name there refuses the save.
-- **Both wait for a recording to end.** Saving in place does not.
-- **What a job has not finished stays behind.** The job then fails, and its command can be run again in the new folder.
+- **Both can be a job** (`project.save` with `job`), as the interface asks for them. A worker makes the files in the new
+  media folder's `.pending`, and the project goes on meanwhile. Then the main thread gives them their names and writes
+  the project as it is by then. What came or changed since, the worker makes first. Cancelled before that, the save
+  leaves everything as it was, and so does a crash.
+- **A save that was accepted is not lost.** Another project, a recovery, a save elsewhere and the end of the program wait
+  for it. If it fails, the project stays open, or can be recovered in the next run.
+- **Neither is written during a recording.** The command is refused then, and a job waits for the end. Saving in place
+  does not mind.
+- **What another job has not finished stays behind.** That job then fails, and its command can be run again in the new
+  folder.
 - Audio is on the disk before a project that names it is. A first save that fails removes what it put there, unless the
   project may already be there (`project.sync`). One that copies leaves it for the next try.
 
@@ -454,4 +462,4 @@ Recovering one takes its newest autosave that can be read, puts recordings back 
   a pipe or a device is refused and left alone. Someone else may have made the folder.
 
 Proven by `host/engine/tests/project/test_autosave.cpp`, `test_autosave_jobs.cpp`, `test_first_save.cpp`,
-`test_media_stage.cpp`, `test_recovery.cpp` and `test_scratch_session.cpp`.
+`test_media_stage.cpp`, `test_save_job.cpp`, `test_recovery.cpp` and `test_scratch_session.cpp`.

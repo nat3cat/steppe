@@ -99,6 +99,9 @@ fs::path EngineApp::projectDir() const {
 }
 
 void EngineApp::clearScratch() {
+    // A save under way is not given up with the project. When it fails, everything stays for the
+    // next run to recover.
+    if (!finishSave()) return;
     // Once saved, the recordings moved beside the file or, if that failed, are still here and must
     // stay.
     if (!file_->path.empty()) return;
@@ -120,7 +123,8 @@ Status EngineApp::deleteSession(const std::string& session) {
 }
 
 Result<SessionRecovery> EngineApp::recoverAutosave(const std::string& name) {
-    finishAutosave();  // it removes the oldest, and may be the newest
+    SUPPLE_TRY(finishSave());  // the project may be another file's after it
+    finishAutosave();          // it removes the oldest, and may be the newest
     const auto candidates = autosaveCandidates(*file_, name);
     if (!candidates) return candidates.error();
     const fs::path folder = autosaveDir();
@@ -296,8 +300,7 @@ void EngineApp::addScratchReader(ScratchReader reader) {
     scratchSession_->addReader(std::move(reader));
 }
 
-Status EngineApp::moveScratchMedia(MediaStage& stage, const std::function<Status()>& publish,
-                                   std::vector<schema::Warning>* warnings) {
+std::set<std::string> EngineApp::namedMedia() const {
     std::set<std::string> named;
     versions().forEachVersion([&](const model::Version& v) {
         for (const auto& e : v.session->media) {
@@ -305,8 +308,13 @@ Status EngineApp::moveScratchMedia(MediaStage& stage, const std::function<Status
             named.insert((path.is_absolute() ? path.lexically_normal() : path).generic_string());
         }
     });
+    return named;
+}
+
+Status EngineApp::moveScratchMedia(MediaStage& stage, const std::function<Status()>& publish,
+                                   std::vector<schema::Warning>* warnings) {
     std::lock_guard sidecars(hashes_->sidecars());
-    return scratchSession_->moveMedia(stage, named, publish, warnings);
+    return scratchSession_->moveMedia(stage, namedMedia(), publish, warnings);
 }
 
 namespace {

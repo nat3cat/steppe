@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <functional>
 #include <iterator>
+#include <optional>
 #include <set>
 #include <string_view>
 #include "app/autosaves.h"
@@ -12,6 +13,7 @@
 #include "app/plugin_suspects.h"
 #include "app/project_file.h"
 #include "app/project_scripts.h"
+#include "app/save_job.h"
 #include "app/scratch_session.h"
 #include "commands/param_ref.h"
 #include "project/media_files.h"
@@ -47,6 +49,7 @@ Status EngineApp::replaceProject(model::VersionStore store, FileOnDisk file,
     // and nothing stops it.
     if (engine())
         if (auto stopped = transport_.stop(); !stopped) return std::move(stopped).error();
+    SUPPLE_TRY(finishSave());
     finishAutosave();
     projectGeneration_.fetch_add(1, std::memory_order_acq_rel);
     // A control still moving belongs to the old project's effects.
@@ -163,9 +166,43 @@ fs::path EngineApp::resolve(const fs::path& path) const {
     return path.is_relative() ? options_.workdir / path : path;
 }
 
+MediaMove EngineApp::mediaMove(const fs::path& project) const {
+    MediaMove move{.from = mediaDir(), .to = project.parent_path() / head().project->mediaDir};
+    move.first = file_->path.empty() && !scratchSession_->folder().empty();
+    // Those of an unsaved project without a folder stay in the work directory, named absolutely.
+    move.elsewhere = (move.first || !file_->path.empty()) && move.to != move.from &&
+                     !sameFile(move.to, move.from);
+    return move;
+}
+
+// A recording writes into the project's media folder until it stops. Its file would move with a
+// first save, and be copied half written by a save into another folder.
+Status EngineApp::mayMove(const MediaMove& move) const {
+    if (!engine() || !engine()->recording() || (!move.first && !move.elsewhere)) return okStatus();
+    return Error("project.recording", "a recording is running", {},
+                 move.first ? "stop it before the project's first save (its files move then)"
+                            : "stop it before saving as into another folder (its files are copied "
+                              "then), or save in place");
+}
+
+Result<std::vector<fs::path>> EngineApp::filesToMove(const MediaMove& move) const {
+    if (!move.elsewhere) return std::vector<fs::path>();
+    return move.first ? scratchSession_->filesToMove(move.from, move.to, namedMedia())
+                      : detail::filesToCopy(move.from, move.to);
+}
+
 Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warnings,
                        bool history) {
     const fs::path path = resolve(where);
+    SUPPLE_TRY(mayMove(mediaMove(path)));
+    // The save asked for last says where the project is. How the other one went is for its job to
+    // tell. (In place, this one has nothing to do with it.)
+    if (path != file_->path) (void)finishSave();
+    return writeProject(path, warnings, history, nullptr);
+}
+
+Status EngineApp::writeProject(const fs::path& path, std::vector<schema::Warning>* warnings,
+                               bool history, MediaStage* made) {
     // The file counts the autosaves beside it as its own, and what comes after a save must be
     // numbered above them.
     finishAutosave();
@@ -180,20 +217,10 @@ Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warn
     const std::uint64_t through =
         std::max(*beside, path == file_->path ? file_->through.value_or(0) : 0);
 
-    const fs::path media = path.parent_path() / head().project->mediaDir, oldMedia = mediaDir();
-    const bool fromScratch = file_->path.empty() && !scratchSession_->folder().empty();
-    // Whether the media have another folder afterwards. (Those of an unsaved project without a
-    // folder stay in the work directory, named absolutely.)
-    const bool relocated =
-        (fromScratch || !file_->path.empty()) && media != oldMedia && !sameFile(media, oldMedia);
-    // A recording writes into the project's media folder until it stops. Its file would move with a
-    // first save, and be copied half written by a save into another folder.
-    if (engine() && engine()->recording() && (fromScratch || relocated))
-        return Error("project.recording", "a recording is running", {},
-                     fromScratch
-                         ? "stop it before the project's first save (its files move then)"
-                         : "stop it before saving as into another folder (its files are copied "
-                           "then), or save in place");
+    const MediaMove move = mediaMove(path);
+    SUPPLE_TRY(mayMove(move));
+    const fs::path &media = move.to, &oldMedia = move.from;
+    const bool fromScratch = move.first, relocated = move.elsewhere;
     auto publish = [&]() -> Status {
         SUPPLE_TRY(file_->keepUnreadBranches(path, warnings));
         SUPPLE_TRY(file_->publishKeeps(path, warnings));
@@ -208,8 +235,11 @@ Status EngineApp::save(const fs::path& where, std::vector<schema::Warning>* warn
         return publishProject(path, *text);
     };
     std::vector<fs::path> copied;  // what this save put in the new media folder
-    MediaStage stage(oldMedia, media,
-                     fromScratch ? MediaStage::Originals::Go : MediaStage::Originals::Stay);
+    const auto originals = fromScratch ? MediaStage::Originals::Go : MediaStage::Originals::Stay;
+    std::optional<MediaStage> here;
+    MediaStage& stage = made && made->is(oldMedia, media, originals)
+                            ? *made
+                            : here.emplace(oldMedia, media, originals);
     if (fromScratch) {
         SUPPLE_TRY(moveScratchMedia(stage, publish, warnings));
     } else {
@@ -329,6 +359,7 @@ void EngineApp::settleCleanSuspects() {
 Status EngineApp::open(const fs::path& where, std::vector<schema::Warning>* warnings,
                        std::string_view expectHash) {
     const fs::path path = resolve(where);
+    SUPPLE_TRY(finishSave());  // it may write this very file
     auto text = readTextFile(path, model::kMaxProjectBytes);
     if (!text) return std::move(text).error();
     if (!expectHash.empty() && "sha256:" + sha256Hex(*text) != expectHash)

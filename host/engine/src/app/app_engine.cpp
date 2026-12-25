@@ -92,6 +92,7 @@ void EngineApp::tick() {
     failures_.check(*pool_);  // reaches subscribers without a client asking
     host_.followDevice();
     edits_.captureChanged();
+    if (!history_.open()) serviceSave();
     serviceAutosave();
     if (commands_) commands_->flushJobEvents();
     // What the tick emitted (fx.failed, engine.restarting, …) reaches scripts

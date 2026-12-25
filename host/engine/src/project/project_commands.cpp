@@ -102,25 +102,47 @@ void addProjectGet(cmd::Registry& registry) {
 
 struct SaveArgs {
     std::optional<std::string> path;
-    bool history = false;
+    bool history = false, job = false;
 };
 
 struct SaveResult {
-    std::string path;
+    std::optional<std::string> path, job;
     std::optional<std::vector<schema::Warning>> warnings;  // plug-in states not read
 };
+
+const schema::Schema<SaveResult>& saveResultSchema() {
+    static const auto schema = schema::object<SaveResult>("save_result")
+                                   .field("path", &SaveResult::path)
+                                   .field("warnings", &SaveResult::warnings,
+                                          schema::arrayOf(warningSchema("save_warning")))
+                                   .field("job", &SaveResult::job)
+                                   .build();
+    return schema;
+}
+
+SaveResult saved(const EngineApp& app, const std::vector<schema::Warning>& warnings) {
+    SaveResult result{.path = app.projectPath().string()};
+    if (!warnings.empty()) result.warnings = warnings;
+    return result;
+}
 
 Result<SaveResult> projectSave(const SaveArgs& a, Context& ctx) {
     EngineApp& app = engine::app(ctx);
     fs::path p = a.path ? fs::path(*a.path) : app.projectPath();
     if (p.empty())
-        return Error("project.no_path", "the project has no file yet", "/path", "give a path");
+        return Error("project.no_path", "the project has no file yet", "/path",
+                     app.saving() ? "wait for the job that saves it first" : "give a path");
+    if (a.job) {
+        auto job = app.startSave(p, a.history, [&app](const std::vector<schema::Warning>& w) {
+            return saveResultSchema().encode(saved(app, w));
+        });
+        if (!job) return std::move(job).error();
+        return SaveResult{.job = std::move(*job)};
+    }
     std::vector<schema::Warning> warnings;
     SUPPLE_TRY(app.save(p, &warnings, a.history));
     for (const auto& w : warnings) ctx.warn(w.code, w.message, w.path);
-    SaveResult result{app.projectPath().string(), {}};
-    if (!warnings.empty()) result.warnings = std::move(warnings);
-    return result;
+    return saved(app, warnings);
 }
 
 void addProjectSave(cmd::Registry& registry) {
@@ -134,22 +156,28 @@ void addProjectSave(cmd::Registry& registry) {
         "whose current state could not be read; the file keeps the state each had before "
         "(fx.restart, then save again, or replace the plug-in); project.history_backup names "
         "the copy kept of a file whose branches could not be restored when opened. "
+        "job: a first save and a save into another folder take the media along, which can take "
+        "long. As a job they hold nothing up: the project can be edited and played meanwhile, "
+        "the file has it as it is when the job ends, and a recording begun meanwhile ends "
+        "first. "
         "project.recording: a first save, or a save into another folder, while recording; "
         "stop first. project.autosave_folder: the autosave folder beside the file "
         "(<file>-data) could not be read; nothing was written. project.too_large: more than can "
-        "be opened again; the file before it is unchanged.";
+        "be opened again; the file before it is unchanged. project.saving: another such job "
+        "still runs.";
     c.tags = {"project"};
     c.args = schema::object<SaveArgs>("save_args")
                  .field("path", &SaveArgs::path)
                  .field("history", &SaveArgs::history,
                         schema::boolean().doc("Also keep undo and redo history"))
                  .defaultValue(false)
+                 .field("job", &SaveArgs::job,
+                        schema::boolean().doc("Answer {job} at once and copy the media in the "
+                                              "background: job.status has the reply, job.cancel "
+                                              "stops it and leaves everything as it was."))
+                 .defaultValue(false)
                  .build();
-    c.result = schema::object<SaveResult>("save_result")
-                   .field("path", &SaveResult::path)
-                   .field("warnings", &SaveResult::warnings,
-                          schema::arrayOf(warningSchema("save_warning")))
-                   .build();
+    c.result = saveResultSchema();
     c.examples = {{"Save next to the work directory", j(R"({"path": "example-project.json"})"),
                    j(R"({"path": "<any>"})"), "empty"}};
     c.run = projectSave;

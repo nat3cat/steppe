@@ -67,6 +67,8 @@ struct FileOnDisk;
 struct ProjectFile;
 struct Autosaving;
 class MediaStage;
+struct MediaMove;
+struct SaveJob;
 class RecordingHashes;
 class ScratchSession;
 
@@ -241,6 +243,22 @@ class EngineApp : public cmd::Host,
     // before.
     Status save(const std::filesystem::path& path, std::vector<schema::Warning>* warnings = nullptr,
                 bool history = false);
+    // save() as a job of the bus: a worker copies the media that go to another folder, and then
+    // the model thread writes the project, as it is by then, and gives the job `reply`'s value.
+    // The project may be edited, played and autosaved meanwhile. A recording holds the save up
+    // until it ends, and is in it. "project.saving" while another such save is under way.
+    using SaveReply = std::function<json::Value(const std::vector<schema::Warning>& warnings)>;
+    Result<std::string> startSave(const std::filesystem::path& path, bool history, SaveReply reply);
+    // That save, unless it was cancelled: the file it will write and its job.
+    struct Saving {
+        std::filesystem::path path;
+        std::string job;
+    };
+    std::optional<Saving> saving() const;
+    // Waits for the worker and ends the save here, and first a recording that holds it up. An
+    // error is the save's. Whatever gives up or replaces the project does this first, so that no
+    // save that was accepted is lost.
+    Status finishSave();
     // Replaces the history with the file's: its branches and current branch.
     // A branches section that cannot be restored opens main alone with a
     // project.history warning; the first save over that file keeps a copy of
@@ -604,6 +622,15 @@ class EngineApp : public cmd::Host,
     RenderRegistry renders_;
     KnownHashes knownHashes_;
     JobThreads jobs_{[this] { mainWake_.notify(); }};
+    MediaMove mediaMove(const std::filesystem::path& project) const;
+    Status mayMove(const MediaMove& move) const;  // "project.recording"
+    Result<std::vector<std::filesystem::path>> filesToMove(const MediaMove& move) const;
+    std::set<std::string> namedMedia() const;
+    // Writes the project, with the media `made` has already where they are the right ones.
+    Status writeProject(const std::filesystem::path& path, std::vector<schema::Warning>* warnings,
+                        bool history, MediaStage* made);
+    void stageSave(const MediaMove& move, std::vector<std::filesystem::path> files);
+    void serviceSave();  // goes on with it when its worker is done
     Status moveScratchMedia(MediaStage& stage, const std::function<Status()>& publish,
                             std::vector<schema::Warning>* warnings);
     // The script player finds the project's own DSP scripts from here on.
@@ -645,6 +672,7 @@ class EngineApp : public cmd::Host,
     };
     Written written_;
     std::unique_ptr<Autosaving> autosaving_;  // null while none is being written
+    std::unique_ptr<SaveJob> saving_;         // null while startSave()'s is over
     // When the next autosave is due: none while there is nothing new to keep, nowhere to, or one is
     // being written.
     std::optional<std::uint64_t> autosaveDueMs() const;

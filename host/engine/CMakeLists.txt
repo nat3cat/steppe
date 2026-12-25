@@ -12,6 +12,7 @@ supple_add_library(engine
     src/app/app_project.cpp
     src/app/app_recording.cpp
     src/app/app_recovery.cpp
+    src/app/app_save_job.cpp
     src/app/audition_player.cpp
     src/app/automation_writer.cpp
     src/app/autosave_recovery.cpp
@@ -453,6 +454,7 @@ set(_engine_test_sources
   tests/project/test_project_media_collect.cpp
   tests/project/test_project_scripts.cpp
   tests/project/test_recovery.cpp
+  tests/project/test_save_job.cpp
   tests/project/test_scratch_session.cpp
   tests/project/test_scripts.cpp
   tests/rack/test_module_library.cpp
