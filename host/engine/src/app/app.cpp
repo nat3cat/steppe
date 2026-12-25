@@ -161,8 +161,16 @@ void EngineApp::headChanged() {
         for (const auto& e : observedFx_) {
             const auto* next = head().fx.find(e.id);
             if (next && next->plugin.id == e.value->plugin.id &&
-                next->plugin.format == e.value->plugin.format)
+                next->plugin.format == e.value->plugin.format) {
+                // No plan brings an undo or a preset to the plug-in whose editor is open. One
+                // that cannot take it is refused, with the reason, when the engine starts.
+                const auto* shown = next == e.value.get() || engine() ? nullptr : instanceOf(e.id);
+                if (shown && shown->editorOpen()) {
+                    (void)pool_->get(e.id, *next, head());
+                    replaced = true;
+                }
                 continue;
+            }
             // A stopped pool never collects old plans. Also retire removals
             // there, before a branch can introduce another plug-in at this ID.
             if (!next && engine()) continue;

@@ -1102,6 +1102,7 @@ uint32_t CLAP_ABI edgeTail(const clap_plugin_t* pl) {
 const clap_plugin_tail_t kEdgeTail = {edgeTail};
 bool CLAP_ABI edgeStateSave(const clap_plugin_t* pl, const clap_ostream_t* os) {
     std::array<std::uint8_t, 4> state;
+    if (E(pl)->config[0] == 55) ++E(pl)->config[2];  // Mode 55: no two states are the same
     for (std::size_t i = 0; i < 4; ++i) state[i] = E(pl)->config[i].load();
     if (state[0] >= 30 && state[0] != 49)
         state[1] = static_cast<std::uint8_t>(E(pl)->editorValue.load());

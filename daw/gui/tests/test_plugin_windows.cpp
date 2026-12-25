@@ -407,6 +407,65 @@ TEST_CASE("an editor follows its effect onto a replacement instance (needs a dis
     std::filesystem::remove_all(options.workdir);
 }
 
+TEST_CASE("turning away from an editor or closing it keeps what changed (needs a display)") {
+    if (!displayTestsEnabled()) {
+        MESSAGE("skipped: set SUPPLE_GUI_DISPLAY_TEST=1 in a native desktop session");
+        return;
+    }
+    auto platform = requireValue(gui::Platform::start(gui::Platform::Driver::Native));
+    engine::AppOptions options;
+    options.workdir = std::filesystem::temp_directory_path() /
+                      ("supple-editor-visit-" + std::to_string(testProcessId()));
+    options.pluginPath = {FIXTURE_CLAP_PATH};
+    options.identity = host::HostIdentity{gui::test::name(), "Supple Audio", "", "0"};
+    auto app = requireValue(engine::EngineApp::create(options));
+    auto registry = engine::engineCommands();
+    cmd::Dispatcher dispatcher(registry, *app);
+    app->attachCommands(dispatcher);
+    const cmd::Origin origin{cmd::Origin::Type::Test, "editor-visit-test", {}};
+    auto run = [&](const char* command, json::Value args) {
+        return requireValue(dispatcher.execute({command, std::move(args), origin}));
+    };
+    const auto track = run("track.add", json::Value::object())["track"];
+    const auto fx = *model::Id::parse(
+        run("fx.add",
+            json::Value::object({{"track", track}, {"plugin", "com.suppleaudio.test.edge"}}))["fx"]
+            .asString());
+    {
+        gui::PluginWindows windows(*platform, *app, [] {});
+        REQUIRE(windows.open(fx));  // no audio device needed
+        host::Instance* instance = app->instanceOf(fx);
+        REQUIRE(instance);
+        const auto edits = [&](std::uint8_t value) {
+            const std::uint8_t state[] = {0, 1, 0, value};
+            REQUIRE(instance->loadState(state));  // as a file picked in it is: it says nothing
+        };
+        const auto stored = [&] {
+            const auto& state = app->head().fx.find(fx)->state;
+            return state ? app->head().blobs.at(*state)->data.back() : 0;
+        };
+        int count = 0;
+        SDL_Window** all = SDL_GetWindows(&count);
+        REQUIRE(count == 1);
+        SDL_Event e{};
+        e.window.windowID = SDL_GetWindowID(all[0]);
+        SDL_free(all);
+        edits(9);
+        e.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+        REQUIRE(windows.handle(e));
+        CHECK(stored() == 9);
+        e.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
+        REQUIRE(windows.handle(e));
+        const auto version = app->head().version;
+        edits(7);
+        windows.close(fx);
+        CHECK(stored() == 7);
+        CHECK(app->head().version == version + 1);
+        CHECK_FALSE(instance->editorOpen());
+    }
+    std::filesystem::remove_all(options.workdir);
+}
+
 TEST_CASE("editor placements round-trip through the UI file's section") {
     auto platform = requireValue(gui::Platform::start(gui::Platform::Driver::Offscreen));
     engine::AppOptions options;

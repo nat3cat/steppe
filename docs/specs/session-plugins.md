@@ -118,9 +118,16 @@ How this becomes automation is in [automation](automation.md).
 
 ## State it changes by itself
 
-A plug-in that marks its state as changed gets a step "Plug-in state". Before each save every running plug-in
-is asked anyway, because some never say so (samplers with files loaded in their editor). One that can't answer
-keeps the state saved before, and the save names it in `warnings` (`fx.state`).
+A plug-in that marks its state as changed gets a step "Plug-in state". Some never say so (samplers with files
+loaded in their editor), so what a plug-in holds is compared too, each time someone turns away from its editor
+or closes it. A difference is the same step, and undo and redo reach the plug-in whose editor is open, with or
+without an audio device. It is no step
+
+- while automation that has played since, or a modulation, moves the effect: that is nobody's edit,
+- when the plug-in answers something else each time it is asked.
+
+Before each save every running plug-in is asked as well, so nothing of this is missing in the file. One that
+can't answer keeps the state saved before, and the save names it in `warnings` (`fx.state`).
 
 It is asked too when its instance goes or gets another state: the effect is removed, frozen or on a take that
 is no longer active, runs somewhere else, or is given a preset. The pool keeps what the project doesn't have,

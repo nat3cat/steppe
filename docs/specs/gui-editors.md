@@ -79,9 +79,11 @@ bridge owns the window and reports what happens to it.
   the plug-in and takes the size it answers; this is not a resize by the user, so
   the editor keeps its logical size.
 - Showing and hiding keep the editor and its timers. Close wins over both.
+- When its window loses the keyboard or closes, a state the plug-in changed without
+  saying so becomes an undo step ([session plug-ins](session-plugins.md)).
 - On macOS a bridge's window is ordered just above ours when it opens and when our
   main window is activated, without taking the keyboard. Its focus does not count
-  for MIDI learn.
+  for MIDI learn, and such a step is made when it closes.
 - An editor that needs file-descriptor service cannot stay open without it, and the
   failure is said. Watches are suspended before a command can close a descriptor.
 

@@ -322,7 +322,9 @@ Status PluginWindows::open(model::Id fx) {
     Editor editor;
     editor.fx = fx;
     editor.instance = *instance;
-    return attach(std::move(editor), title);
+    SUPPLE_TRY(attach(std::move(editor), title));
+    app_.pluginEdits().editorEntered(fx);
+    return {};
 }
 
 Status PluginWindows::open(host::Instance& instance, const std::string& title) {
@@ -370,6 +372,7 @@ bool PluginWindows::reattach(Editor& editor) {
         editor.window->setTitle(editorTitle(app_.head(), *editor.fx));
         editor.window->setResizable(size->resizable);
     }
+    app_.pluginEdits().editorEntered(*editor.fx);
     return true;
 }
 
@@ -439,6 +442,9 @@ bool PluginWindows::handle(const SDL_Event& e) {
             if (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) drop(i);  // else service() reopens
             return true;
         }
+        if (ed.fx && e.type == SDL_EVENT_WINDOW_FOCUS_GAINED)
+            app_.pluginEdits().editorEntered(*ed.fx);
+        if (ed.fx && e.type == SDL_EVENT_WINDOW_FOCUS_LOST) app_.pluginEdits().editorLeft(*ed.fx);
         if (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
             drop(i);
         } else if (rescale(ed)) {
@@ -529,6 +535,7 @@ int PluginWindows::service() {
         const auto requests = e.instance->takeEditorRequests();
         if (requests.frame && !e.window) noteFrame(e, *requests.frame);
         if (requests.closed) {
+            if (e.fx) app_.pluginEdits().editorLeft(*e.fx);
             remember(e);
             editors_.erase(editors_.begin() + static_cast<std::ptrdiff_t>(i));
             continue;

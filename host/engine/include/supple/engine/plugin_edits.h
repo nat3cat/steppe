@@ -5,6 +5,7 @@
 #include <deque>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -49,7 +50,10 @@ class PluginEdits {
     // a moment of silence at a time: many take what was set in their editor over only then.
     // service() does so when it is due; none is while an engine plays (serviceMs() time).
     std::optional<std::uint64_t> nextSettle() const;
-    // Before the editor of `fx` closes: what was set in it is in the project.
+    // Someone turns to the open editor of `fx`: it opened, or its window has the keyboard.
+    void editorEntered(model::Id fx);
+    // They turn away, or it is about to close. What was set in it goes into the project: also a
+    // state that changed without a word (a sampler's file), as a step "Plug-in state".
     void editorLeft(model::Id fx);
     // Reads the states that plug-ins said have changed, once no transaction is open.
     void captureChanged();
@@ -102,9 +106,21 @@ class PluginEdits {
         bool of(model::Id id) const;
         void add(model::Id id);
     };
+    // What a plug-in held as someone turned to its editor.
+    struct Visit {
+        std::string held;                    // the hash of its state; empty: not known
+        std::optional<std::string> project;  // the state the project had for it
+        std::uint64_t epoch = 0;             // of what the engine played
+    };
     struct Address;
 
     Source source() const;
+    bool moves(model::Id fx, const Visit& visit) const;
+    bool reporting(model::Id fx) const;
+    void remember(model::Id fx, Visit& visit);
+    void remember(model::Id fx, const std::string& state);  // both hold it
+    void endVisit(model::Id fx, Visit& visit);
+    void followVisits();
     bool settles(model::Id fx) const;
     void settle(model::Id fx);
     PluginOutputs take();
@@ -143,6 +159,8 @@ class PluginEdits {
     std::uint64_t engineDrops_ = 0, voiceDrops_ = 0, ownDrops_ = 0;
     std::uint64_t settledMs_ = 0;     // the last time all were
     std::vector<model::Id> changed_;  // whose states to read
+    std::map<model::Id, Visit> visits_;
+    std::set<model::Id> left_;  // visits that are over once their reports are in
     std::optional<Touched> touched_;
     std::uint64_t touches_ = 0;
 };

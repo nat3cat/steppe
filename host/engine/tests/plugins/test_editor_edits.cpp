@@ -101,3 +101,97 @@ TEST_CASE("without an audio device, an editor that closes at once or a save lose
         CHECK(level(app) == 0);
     }
 }
+
+namespace {
+// Someone in the editor of the edge fixture. It says nothing of what it changes in its state.
+struct EditorRig : EdgeRig {
+    using EdgeRig::EdgeRig;
+    host::Instance& open(const Bytes& state) {
+        setState(state);
+        settle();
+        auto* instance = requireValue(app->instanceFor(kFx));
+        REQUIRE(instance->openEditor(kParent, 1));
+        settle();  // what the fixture does as it is shown
+        app->pluginEdits().editorEntered(kFx);
+        return *instance;
+    }
+    // Changes `state` in the editor and turns away. Whether that made a step.
+    bool leaves(const Bytes& state) {
+        changeSilently(state);
+        return leaves();
+    }
+    bool leaves() {
+        const auto version = app->head().version;
+        app->pluginEdits().editorLeft(kFx);
+        settle();
+        if (app->head().version == version) return false;
+        CHECK(app->head().version == version + 1);
+        CHECK(app->versions().history(1).front()->txn.label == "Plug-in state");
+        return true;
+    }
+    Bytes holds() { return requireValue(app->instanceOf(kFx)->saveState()); }
+};
+}  // namespace
+
+TEST_CASE("a state changed in an editor without a word is one step once someone turns away") {
+    for (const bool playing : {true, false}) {
+        CAPTURE(playing);
+        EditorRig rig(playing);
+        rig.open({0, 1, 0, 0});
+        CHECK_FALSE(rig.leaves());  // a look
+        rig.app->pluginEdits().editorEntered(kFx);
+        CHECK(rig.leaves({0, 1, 0, 9}));
+        CHECK(rig.stored() == Bytes{0, 1, 0, 9});
+        CHECK_FALSE(rig.leaves());
+        // The step is undone where it was made, in the running plug-in.
+        rig.run("history.undo");
+        rig.settle();
+        CHECK(rig.holds() == Bytes{0, 1, 0, 0});
+        // Turning to it and away again takes nothing of what can be redone.
+        rig.app->pluginEdits().editorEntered(kFx);
+        CHECK_FALSE(rig.leaves());
+        rig.run("history.redo");
+        rig.settle();
+        CHECK(rig.holds() == Bytes{0, 1, 0, 9});
+        // Closing is turning away too.
+        rig.app->pluginEdits().editorEntered(kFx);
+        rig.changeSilently({0, 1, 0, 7});
+        rig.app->pluginEdits().editorLeft(kFx);
+        if (auto* instance = rig.app->instanceOf(kFx)) instance->closeEditor();
+        rig.settle();
+        CHECK(rig.stored() == Bytes{0, 1, 0, 7});
+    }
+}
+
+TEST_CASE("a plug-in whose state reads differently each time makes no step by being looked at") {
+    EditorRig rig(true);
+    rig.open({55, 0, 0, 0});
+    const auto version = rig.app->head().version;
+    CHECK_FALSE(rig.leaves());
+    CHECK_FALSE(rig.leaves());
+    CHECK(rig.app->head().version == version);
+}
+
+TEST_CASE("what automation did to a plug-in while its editor was open is nobody's edit") {
+    EditorRig rig(true);
+    rig.open({30, 0, 0, 0});  // parameter 7 is part of its state
+    rig.run(
+        "env.add",
+        R"({"fx":"fx_1","param":"Flushes","points":[{"beat":0,"value":100},{"beat":1,"value":200}]})");
+    rig.settle();
+    rig.app->pluginEdits().editorEntered(kFx);
+    const Bytes before = rig.holds();
+    REQUIRE(rig.app->transport().play());
+    for (int i = 0; i < 50; ++i) rig.settle();
+    CHECK(rig.holds() != before);
+    CHECK_FALSE(rig.leaves());
+    REQUIRE(rig.app->transport().stop());
+    rig.settle();
+    CHECK_FALSE(rig.leaves());
+    // With the transport stopped, what changes is an edit again.
+    rig.app->pluginEdits().editorEntered(kFx);
+    Bytes edited = rig.holds();
+    edited[3] = 9;
+    CHECK(rig.leaves(edited));
+    CHECK(rig.stored() == edited);
+}

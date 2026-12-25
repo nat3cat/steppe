@@ -47,12 +47,15 @@ Status EngineApp::engineStarted(Engine& engine) {
 }
 
 Result<host::Instance*> EngineApp::instanceFor(Id fx) {
-    if (auto* running = instanceOf(fx)) return running;
     const auto* found = head().fx.find(fx);
-    if (!found || engine())
+    auto* running = instanceOf(fx);
+    if (!found || (!running && engine()))
         return Error("engine.no_instance", fx.str() + " does not run", "/fx/" + fx.str(),
                      "engine.status says which effects failed, and why");
-    return pool_->get(fx, *found, head());
+    if (engine()) return running;
+    auto made = pool_->get(fx, *found, head());  // with what was edited since it last ran
+    pool_->prune(head());
+    return made;
 }
 
 void EngineApp::engineStopping(CaptureEnd why) {

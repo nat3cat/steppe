@@ -141,10 +141,81 @@ std::optional<std::uint64_t> PluginEdits::nextSettle() const {
     return std::nullopt;
 }
 
+void PluginEdits::editorEntered(Id fx) {
+    const auto* now = history_.head().fx.find(fx);
+    if (!now) return;
+    left_.erase(fx);
+    Visit& visit = visits_[fx];
+    if (visit.held.empty() || visit.project != now->state || moves(fx, visit)) remember(fx, visit);
+}
+
 void PluginEdits::editorLeft(Id fx) {
-    if (host_.engine()) return;
     settle(fx);
+    left_.insert(fx);
     service();
+}
+
+// Whether automation or modulation may have changed the state since, which is nobody's edit.
+bool PluginEdits::moves(Id fx, const Visit& visit) const {
+    const Engine* engine = host_.engine();
+    if (!engine) return false;
+    const auto on = [&](const auto& e) { return e.value->target.object == fx; };
+    const model::Session& s = history_.head();
+    if (std::any_of(s.modulations.begin(), s.modulations.end(), on)) return true;
+    return (engine->transport().playing || engine->meterClock().epoch != visit.epoch) &&
+           std::any_of(s.envelopes.begin(), s.envelopes.end(), on);
+}
+
+bool PluginEdits::reporting(Id fx) const {
+    return std::any_of(pending_.begin(), pending_.end(),
+                       [&](const auto& o) { return o.fx == fx; }) ||
+           std::any_of(movements_.begin(), movements_.end(),
+                       [&](const auto& e) { return e.first.first == fx; });
+}
+
+void PluginEdits::remember(Id fx, Visit& visit) {
+    const model::FxInstance& now = *history_.head().fx.find(fx);
+    const auto held = client_.instances().currentState(fx, now);
+    visit = {held && *held ? "sha256:" + sha256Hex((*held)->data) : "", now.state, 0};
+    if (const Engine* engine = host_.engine()) visit.epoch = engine->meterClock().epoch;
+}
+
+void PluginEdits::remember(Id fx, const std::string& state) {
+    const auto found = visits_.find(fx);
+    if (found == visits_.end()) return;
+    found->second.held = state;
+    found->second.project = state;
+}
+
+void PluginEdits::endVisit(Id fx, Visit& visit) {
+    if (visit.held.empty()) return;
+    const bool moved = moves(fx, visit);
+    const Visit before = std::exchange(visit, {});
+    remember(fx, visit);
+    if (moved || visit.held.empty() || visit.held == before.held) return;
+    // Bytes that differ each time they are read do not say that anything was changed.
+    const Visit found = visit;
+    remember(fx, visit);
+    if (visit.held == found.held) (void)capture(fx);
+}
+
+void PluginEdits::followVisits() {
+    for (auto it = visits_.begin(); it != visits_.end();) {
+        auto& [fx, visit] = *it;
+        const auto* now = history_.head().fx.find(fx);
+        const host::Instance* instance = client_.instances().find(fx);
+        const bool left = left_.contains(fx);
+        // An undo or a preset put another state there: what it holds now is where it starts.
+        if (now && now->state != visit.project) {
+            remember(fx, visit);
+        } else if (now && left && !reporting(fx)) {
+            left_.erase(fx);
+            endVisit(fx, visit);
+        }
+        const bool over = !now || !instance || (!instance->editorOpen() && !left_.contains(fx));
+        it = over ? visits_.erase(it) : std::next(it);
+    }
+    std::erase_if(left_, [&](Id fx) { return !visits_.contains(fx); });
 }
 
 PluginOutputs PluginEdits::take() {
@@ -185,6 +256,7 @@ void PluginEdits::service() {
     if (!history_.open()) {
         if (lost_.any()) recover();
         follow();
+        followVisits();
     }
     wakeWhenHeard();
 }
@@ -525,7 +597,10 @@ Status PluginEdits::commit(const Param& param, const Movement& movement, bool to
     };
     holds(next);
     auto committed = history_.commit(*step);
-    if (!committed) holds(*fx);
+    if (!committed)
+        holds(*fx);
+    else if (state)
+        remember(param.first, *next.state);
     return committed;
 }
 
@@ -588,10 +663,12 @@ Status PluginEdits::capture(Id id) {
     const std::string previous = fx->state.value_or("");
     history_.txn().put<model::FxInstance>(id, std::move(next));
     pool.acknowledgeOutputState(id, hash);  // the instance holds it: no reload
-    if (history_.commit(*step))
+    if (history_.commit(*step)) {
         pool.settingsSaved(id, hash);
-    else
+        remember(id, hash);
+    } else {
         pool.acknowledgeOutputState(id, previous);
+    }
     return okStatus();
 }
 
@@ -601,6 +678,8 @@ void PluginEdits::forget(Id fx) {
     std::erase_if(movements_, [&](const auto& entry) { return entry.first.first == fx; });
     std::erase_if(pending_, [&](const auto& output) { return output.fx == fx; });
     std::erase(changed_, fx);
+    visits_.erase(fx);
+    left_.erase(fx);
     if (touched_ && touched_->fx == fx) touched_.reset();
 }
 
@@ -615,6 +694,8 @@ void PluginEdits::engineStopped() {
 void PluginEdits::clear() {
     engineStopped();
     changed_.clear();
+    visits_.clear();
+    left_.clear();
     touched_.reset();
 }
 }  // namespace supple::engine
