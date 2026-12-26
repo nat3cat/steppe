@@ -206,23 +206,6 @@ void warnStaleItems(const Session& s, const ItemLists& lists, const ProjectWarni
     }
 }
 
-// The document's minor version.
-Result<int> documentMinor(const json::Value& doc, std::vector<schema::Warning>* warnings) {
-    const json::Value* schemaId = doc.find("schema");
-    if (!schemaId || !schemaId->isString())
-        return Error("project.schema", "missing \"schema\"", "/schema",
-                     "\"schema\": \"" + std::string(kProjectSchema) + "\"");
-    auto version = schema::parseDocumentId(schemaId->asString());
-    if (!version || version->ns != "supple" || version->type != "project" || version->major != 2)
-        return Error("project.version", "unsupported project format " + schemaId->asString(),
-                     "/schema",
-                     "this build reads supple.project/2.0 to " + std::string(kProjectSchema));
-    if (version->minor > kProjectMinor && warnings)
-        warnings->push_back(
-            {"project.newer_minor", "loading a newer project minor version", "/schema"});
-    return version->minor;
-}
-
 // The sections of a document in the current shape. Every problem is reported, not only the first.
 class SectionReader {
   public:
@@ -417,6 +400,22 @@ class SectionReader {
     Session session_;
 };
 }  // namespace
+
+Result<int> detail::documentMinor(const json::Value& doc, std::vector<schema::Warning>* warnings) {
+    const json::Value* schemaId = doc.find("schema");
+    if (!schemaId || !schemaId->isString())
+        return Error("project.schema", "missing \"schema\"", "/schema",
+                     "\"schema\": \"" + std::string(kProjectSchema) + "\"");
+    auto version = schema::parseDocumentId(schemaId->asString());
+    if (!version || version->ns != "supple" || version->type != "project" || version->major != 2)
+        return Error("project.version", "unsupported project format " + schemaId->asString(),
+                     "/schema",
+                     "this build reads supple.project/2.0 to " + std::string(kProjectSchema));
+    if (version->minor > kProjectMinor && warnings)
+        warnings->push_back(
+            {"project.newer_minor", "loading a newer project minor version", "/schema"});
+    return version->minor;
+}
 
 Result<Session> detail::ProjectReader::decode(std::vector<schema::Warning>* warnings,
                                               Session* raw) {

@@ -98,11 +98,12 @@ class EditHistory {
     static Status replayable(const cmd::Registry& registry, const model::Invocation& step);
     // Runs recorded steps on `base` as `version`, in a transaction of its own.
     Result<model::Replayed> replay(const cmd::Registry& registry, const model::Session& base,
-                                   const std::vector<model::Invocation>& steps,
-                                   std::uint64_t version);
+                                   const model::RecordedTxn& recorded, std::uint64_t version);
     // True while replay() runs steps: an edit that would otherwise write outside the project
     // refuses instead.
-    bool replaying() const { return replaying_; }
+    bool replaying() const { return replaying_ != nullptr; }
+    // What it runs, else null.
+    const model::RecordedTxn* replayed() const { return replaying_; }
     // A file or folder a replayed edit is about to create. A merge that fails removes them, newest
     // first.
     void noteCreated(const std::filesystem::path& path) {
@@ -127,7 +128,7 @@ class EditHistory {
     std::unique_ptr<model::VersionStore> store_;
     std::unique_ptr<Open> open_;
     std::uint64_t lastId_ = 0;
-    bool replaying_ = false;
+    const model::RecordedTxn* replaying_ = nullptr;
     std::vector<std::filesystem::path>* created_ = nullptr;
 };
 }  // namespace supple::engine

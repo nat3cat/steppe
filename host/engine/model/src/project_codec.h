@@ -24,6 +24,9 @@ struct ProjectReader {
                            Session* raw = nullptr);
 };
 
+// The minor version a document says it has.
+Result<int> documentMinor(const json::Value& doc, std::vector<schema::Warning>* warnings = nullptr);
+
 // What reading or writing a project gives instead of std::bad_alloc.
 inline Error outOfMemory() {
     return Error("project.memory", "the project does not fit in memory", {},

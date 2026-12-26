@@ -169,7 +169,8 @@ Result<Session> EditTxn::commit(Source source) {
     committed_ = true;
     if (source == Source::Command) SUPPLE_TRY(validateStripRules(draft_));
     SUPPLE_TRY(updateViews());
-    if (!copiedPeers_.empty()) linkCopiedPeers(*this, Session(draft_), copiedPeers_);
+    if (linksCopies_ && !copiedPeers_.empty())
+        linkCopiedPeers(*this, Session(draft_), copiedPeers_);
     SUPPLE_TRY(checkStructure(draft_, editValidated_, source));
     if (source != Source::Migration) SUPPLE_TRY(validateFrozenEdit(base_, draft_));
     return draft_;

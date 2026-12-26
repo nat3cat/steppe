@@ -8,6 +8,7 @@
 #include <new>
 #include <set>
 
+#include "migration.h"
 #include "project_codec.h"
 #include "supple/base/sha256.h"
 #include "supple/model/schemas.h"
@@ -163,7 +164,10 @@ json::Value versionJson(const Version& v, const Session& main) {
     if (!v.txn.invocations.empty()) {
         json::Value list = json::Value::array();
         for (const auto& i : v.txn.invocations) {
-            list.push_back(json::Value::object({{"command", i.command}, {"args", i.args}}));
+            auto step = json::Value::object({{"command", i.command}, {"args", i.args}});
+            if (i.joined) step["joined"] = true;
+            if (i.minor) step["minor"] = *i.minor;
+            list.push_back(std::move(step));
         }
         e["invocations"] = std::move(list);
     }
@@ -313,7 +317,8 @@ void shareRevisions(Session& s, const Session* p) {
     if (s.blobs == p->blobs) s.blobs = p->blobs;
 }
 
-Result<Version> versionFrom(const json::Value& e, std::uint64_t id, const Reader& r,
+// `minor` is the file's: of the build that recorded the steps which don't say.
+Result<Version> versionFrom(const json::Value& e, std::uint64_t id, int minor, const Reader& r,
                             const InvocationCheck& check) {
     if (!e.isObject()) return r.fail("expected a version object");
     static const std::set<std::string_view> members{
@@ -359,6 +364,19 @@ Result<Version> versionFrom(const json::Value& e, std::uint64_t id, const Reader
             if (!inv.isObject() || !command || !command->isString() || !args)
                 return r.fail("expected {command, args}", "/invocations/" + std::to_string(i));
             Invocation step{command->asString(), *args};
+            const auto* made = inv.find("minor");
+            if (made && !made->isInt())
+                return r.fail("expected an integer",
+                              "/invocations/" + std::to_string(i) + "/minor");
+            if (const auto by = made ? made->asInt() : minor; by < kProjectMinor)
+                step.minor = static_cast<int>(by);
+            const auto* joined = inv.find("joined");
+            if (joined && !joined->isBool())
+                return r.fail("expected a boolean",
+                              "/invocations/" + std::to_string(i) + "/joined");
+            // An older file doesn't tell a batch from the moves of one gesture, which come to
+            // the same in one transaction as in several.
+            step.joined = joined ? joined->asBool() : i > 0 && minor < 32 && !v.squashedSteps;
             if (check)
                 if (Status allowed = check(step); !allowed)
                     return Error("history.command", allowed.error().message,
@@ -426,6 +444,8 @@ Result<VersionStore> restoreBranches(const json::Value& mainDoc, const json::Val
                                      const InvocationCheck& check) {
     const Reader r{"/branches"};
     if (!section.isObject()) return r.fail("expected an object");
+    const auto minor = detail::documentMinor(mainDoc);
+    if (!minor) return minor.error();
     static const std::set<std::string_view> members{"current", "next_version", "main_hash", "refs",
                                                     "versions"};
     for (const auto& m : section.asObject())
@@ -500,7 +520,7 @@ Result<VersionStore> restoreBranches(const json::Value& mainDoc, const json::Val
         if (parsed.ec != std::errc{} || parsed.ptr != m.key.data() + m.key.size() ||
             std::to_string(id) != m.key)
             return at.fail("version keys are decimal numbers");
-        auto v = versionFrom(m.value, id, at, check);
+        auto v = versionFrom(m.value, id, *minor, at, check);
         if (!v) return std::move(v).error();
         const auto* state = m.value.find("state");
         if (id == mainHead && state)

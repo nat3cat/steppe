@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// The steps of a branch that an older build made, run again by this one: in a build
+// before 2.32 a loop did not play its stretch markers (warpsLoopsAndCopies).
+#pragma once
+
+#include <map>
+
+#include "supple/model/versions.h"
+
+namespace supple::model {
+
+// Where a step is run again: from `branchBefore` to `branchAfter` there, from
+// `before` to `step` here. `remap` says what the branch's objects are called here.
+struct ReplayedStep {
+    const Session& branchBefore;
+    const Session& branchAfter;
+    const Session& before;
+    const std::map<Id, Id>& remap;
+};
+// Whether the step left its branch as it was: it edited the stretch markers of a loop. Those
+// markers are nowhere any more, and so it cannot run.
+bool editedNothing(const Session& branchBefore, const Version& step);
+// Makes the takes sound as they do on the branch, whose states are read as an older
+// file's (migration.cpp): takes the stretch markers off those that began to loop with the
+// step, and gives them back to those that no longer loop.
+Status keepWarps(const ReplayedStep& at, Replayed& step);
+
+}  // namespace supple::model

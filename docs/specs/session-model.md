@@ -337,6 +337,12 @@ run again on the target, one by one:
 3. **It runs, and a failure is a conflict** (`invalid`). That includes a step whose plug-in on this side has another
    parameter under the same name.
 
+**A step does what it did on the branch.** What was one batch there is one transaction again, since it may do in several
+commands what [the rules](#what-must-hold) allow only together. A step that an older build recorded says so (`minor`,
+the project version of that build), and where a command does something else by now, the merge keeps what the branch has.
+Before 2.32 a loop didn't play its stretch markers, and the copies of a warp bundle were no bundle
+(`host/engine/tests/edits/test_merged_steps.cpp`).
+
 A conflict stops the merge and leaves the target as it was. Merging again continues after the steps that the target
 already has, with the same numbers, also through merges of merges.
 
@@ -391,7 +397,8 @@ cannot lose it by saving.
   from the ids in use. A modulation route or a clip that lost what it names is dropped with a warning that says which.
   Everything else that is wrong refuses the file.
 
-What a file older than a version needs is in `migration.cpp` and nowhere else:
+What a file older than a version needs is in `migration.cpp` and nowhere else, but for the steps of its branches
+([merging](#merging)):
 
 | Before | What it had | What it becomes |
 | --- | --- | --- |

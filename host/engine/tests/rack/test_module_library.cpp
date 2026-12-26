@@ -1134,9 +1134,10 @@ TEST_CASE("rack presets: a replayed step does not install modules") {
     there.run("track.add", R"({"name": "Synth"})");
     there.run("rack.add", R"({"track": "tr_1"})");
     auto args = json::Value::object({{"rack", "rk_1"}, {"path", saved["path"].asString()}});
-    auto replayed = requireError(there.app->history().replay(there.registry, there.app->head(),
-                                                             {{"rack.preset.load", args}},
-                                                             there.app->versions().nextVersion()));
+    auto replayed = requireError(
+        there.app->history().replay(there.registry, there.app->head(),
+                                    std::vector<model::Invocation>{{"rack.preset.load", args}},
+                                    there.app->versions().nextVersion()));
     CHECK(replayed.code == "rack.preset_module");
     CHECK_FALSE(std::filesystem::exists(there.app->moduleDir() / "level"));
     CHECK_FALSE(there.app->history().replaying());

@@ -108,7 +108,9 @@ std::function<void()> EditHistory::savepoint() {
 }
 
 void EditHistory::record(std::string command, json::Value args) {
-    if (open_) open_->record.invocations.push_back({std::move(command), std::move(args)});
+    if (!open_) return;
+    auto& steps = open_->record.invocations;
+    steps.push_back({std::move(command), std::move(args), !steps.empty()});
 }
 
 void EditHistory::onRollback(std::function<void()> undo) {
@@ -158,22 +160,26 @@ Status EditHistory::replayable(const cmd::Registry& registry, const model::Invoc
 
 Result<model::Replayed> EditHistory::replay(const cmd::Registry& registry,
                                             const model::Session& base,
-                                            const std::vector<model::Invocation>& steps,
+                                            const model::RecordedTxn& recorded,
                                             std::uint64_t version) {
     // Before any step runs, and before the open transaction is set aside.
     SUPPLE_TRY(client_.replayAllowed());
     struct Aside {
         EditHistory& history;
         std::unique_ptr<Open> open;
-        bool replaying;
+        const model::RecordedTxn* replaying;
         ~Aside() {
             history.open_ = std::move(open);
             history.replaying_ = replaying;
         }
-    } aside{*this, std::exchange(open_, nullptr), std::exchange(replaying_, true)};
+    } aside{*this, std::exchange(open_, nullptr), std::exchange(replaying_, &recorded)};
     open_.reset(new Open{0, model::EditTxn(base, version), {}, {}, {}});
+    if (!model::warpsLoopsAndCopies(recorded.minor)) open_->txn.copiesStandAlone();
     const auto run = [&]() -> Result<model::Replayed> {
-        for (const model::Invocation& step : steps) {
+        for (std::size_t k = 0; k < recorded.size; ++k) {
+            const auto resolved = recorded.at(k, open_->txn.created());
+            if (!resolved) return resolved.error();
+            const model::Invocation& step = *resolved;
             const cmd::CommandInfo* info = registry.find(step.command);
             if (!info)
                 return Error(
@@ -225,9 +231,9 @@ model::MergeOutcome EditHistory::merge(const cmd::Registry& registry, std::strin
     created_ = &created;
     auto outcome = store_->merge(
         from, into,
-        [&](const model::Session& base, const std::vector<model::Invocation>& steps,
+        [&](const model::Session& base, const model::RecordedTxn& recorded,
             std::uint64_t version) -> Result<model::Replayed> {
-            auto next = replay(registry, base, steps, version);
+            auto next = replay(registry, base, recorded, version);
             if (next && current) SUPPLE_TRY(client_.headAllowed(next->session));
             return next;
         },

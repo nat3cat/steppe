@@ -361,6 +361,7 @@ set(_engine_test_sources
   tests/edits/test_context_commands.cpp
   tests/edits/test_groups.cpp
   tests/edits/test_item_edits.cpp
+  tests/edits/test_merged_steps.cpp
   tests/edits/test_take_copy.cpp
   tests/edits/test_track_commands.cpp
   tests/edits/test_track_duplicate.cpp

@@ -31,7 +31,15 @@ namespace supple::model {
 struct Invocation {
     std::string command;
     json::Value args;
+    // It ran in one transaction with the one before it, as the steps of a batch do.
+    bool joined = false;
+    // The minor version of the project format when an older build recorded it, for what
+    // the command does otherwise now. None: this build.
+    std::optional<int> minor = {};
 };
+// Whether the build that recorded a step of this Invocation::minor played the stretch
+// markers of a loop, and made a bundle of the copies of a whole warp bundle.
+constexpr bool warpsLoopsAndCopies(std::optional<int> minor) { return !minor || *minor >= 32; }
 
 // A step that pastes items as they were in the version its `version` argument names. A merge that
 // replays the step reads them there again.
@@ -101,6 +109,21 @@ struct SavedHistory {
     std::uint64_t next = 1;
 };
 
+// The invocations of one transaction, to be run again in one.
+struct RecordedTxn {
+    // As they are.
+    RecordedTxn(std::vector<Invocation> invocations);  // NOLINT(google-explicit-constructor)
+    RecordedTxn() = default;
+    std::size_t size = 0;
+    // The k-th, asked for when those before it have run and `created` objects: only then is
+    // it known what the ones it names are called.
+    std::function<Result<Invocation>(std::size_t k, const std::vector<Id>& created)> at;
+    std::optional<int> minor;  // theirs
+    // On a merge: what the step began with on its own branch, and what an object that it
+    // names here is called there.
+    const Session* from = nullptr;
+    std::function<Id(Id here)> original;
+};
 // Re-executes a transaction's invocations on `base` (the command layer
 // provides this), building the result as `version`.
 struct Replayed {
@@ -108,8 +131,8 @@ struct Replayed {
     std::vector<Change> changes;
     std::vector<Id> created;  // in creation order
 };
-using Replayer = std::function<Result<Replayed>(
-    const Session& base, const std::vector<Invocation>& invocations, std::uint64_t version)>;
+using Replayer = std::function<Result<Replayed>(const Session& base, const RecordedTxn& recorded,
+                                                std::uint64_t version)>;
 // A command's argument JSON Schema (the command layer provides it; null for an
 // unknown command). Merges rewrite only what these schemas declare as IDs.
 using ArgSchemas = std::function<const json::Value*(std::string_view command)>;

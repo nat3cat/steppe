@@ -293,6 +293,8 @@ class EditTxn {
     // meanwhile stands alone.
     void copiedPeer(Id made, Id original, const std::vector<Id>& bundle);
     void standsAlone(Id take) { copiedPeers_.erase(take); }
+    // For a step that is run again as an older build ran it: there they all stood alone.
+    void copiesStandAlone() { linksCopies_ = false; }
     // A route an edit removes while a twin lives on (a join's right-hand
     // routes): no modulation.removed warning names it.
     void routeLivesOn(Id route) { routesLivingOn_.push_back(route); }
@@ -323,6 +325,7 @@ class EditTxn {
     std::vector<std::pair<Id, Id>> copiedRoutes_;  // (made, original)
     std::vector<Id> routesLivingOn_;
     CopiedPeers copiedPeers_;
+    bool linksCopies_ = true;
     bool editValidated_ = false;
     bool committed_ = false;
     bool projectChanged_ = false;

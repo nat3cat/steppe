@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include <doctest/doctest.h>
+#include <supple/base/sha256.h>
 #include <supple/model/project_file.h>
 #include <supple/model/schemas.h>
 #include <supple/model/versions.h>
@@ -45,11 +46,13 @@ namespace {
 
 // A toy command language for the replayer: track.add {name}, track.set
 // {track, volume_db?, mute?}, track.remove {track}.
-Result<Replayed> apply(const Session& base, const std::vector<Invocation>& inv,
-                       std::uint64_t version) {
+Result<Replayed> apply(const Session& base, const RecordedTxn& recorded, std::uint64_t version) {
     EditTxn t(base, version);
     std::vector<Id> created;
-    for (const auto& i : inv) {
+    for (std::size_t k = 0; k < recorded.size; ++k) {
+        const auto resolved = recorded.at(k, created);
+        if (!resolved) return resolved.error();
+        const Invocation& i = *resolved;
         if (i.command == "track.add") {
             Track tr;
             tr.name = i.args.find("name")->asString();
@@ -175,6 +178,71 @@ TEST_CASE("branches: isolated heads, fast-forward merge") {
     REQUIRE(vs.switchBranch("main"));
     CHECK(vs.deleteBranch("agent/claude/darker"));
     CHECK(vs.switchBranch("nope").error().code == "branch.unknown");
+}
+
+TEST_CASE("a merge runs what was one transaction in one again") {
+    VersionStore vs(Session::create());
+    REQUIRE(vs.createBranch("topic", "main"));
+    run(vs, {inv("track.add", R"({"name": "Main"})")});
+    REQUIRE(vs.switchBranch("topic"));
+    // A batch that names what it made itself, which is tr_2 on main, and one more step.
+    std::vector<Invocation> step{inv("track.add", R"({"name": "Topic"})"),
+                                 inv("track.set", R"({"track": "tr_1", "name": "Renamed"})"),
+                                 inv("track.set", R"({"track": "tr_1", "mute": true})")};
+    step[1].joined = true;
+    run(vs, step);
+    REQUIRE(vs.switchBranch("main"));
+
+    const auto file = [&](const char* schema) {
+        json::Value doc = projectFileToJson(vs);
+        json::Value section = *doc.find("branches");
+        doc.asObject().erase("branches");
+        if (schema) {
+            doc["schema"] = schema;
+            for (auto& [id, version] : section["versions"].asObject())
+                if (auto* made = version.asObject().find("invocations"))
+                    for (json::Value& i : made->asArray()) i.asObject().erase("joined");
+            section["main_hash"] = "sha256:" + sha256Hex(json::writeCanonical(doc));
+        }
+        doc["branches"] = std::move(section);
+        auto opened = requireValue(projectFileFromJson(doc));
+        REQUIRE_FALSE(opened.branchesDropped);
+        return std::move(opened.store);
+    };
+    std::vector<std::size_t> expected{2, 1};
+    std::optional<int> minor;
+    SUBCASE("as it was recorded") {}
+    SUBCASE("as a file has it") { vs = file(nullptr); }
+    SUBCASE("as a file of an older build has it, which doesn't tell") {
+        vs = file("supple.project/2.31");
+        expected = {3};
+        minor = 31;
+        SUBCASE("") {}
+        SUBCASE("and once more from a file of this build") { vs = file(nullptr); }
+    }
+    std::vector<std::size_t> sizes;
+    const auto merged = vs.merge(
+        "topic", "main",
+        [&](const Session& base, const RecordedTxn& recorded, std::uint64_t version) {
+            sizes.push_back(recorded.size);
+            CHECK(recorded.minor == minor);
+            CHECK(recorded.from->tracks.size() == 1);  // the branch had the master alone
+            return apply(base, recorded, version);
+        },
+        schemas);
+    CHECK(merged.conflicts.empty());
+    CHECK(sizes == expected);
+    CHECK(track(vs, "main", "tr_1")->name == "Main");
+    CHECK_FALSE(track(vs, "main", "tr_1")->mute);
+    CHECK(track(vs, "main", "tr_2")->name == "Renamed");
+    CHECK(track(vs, "main", "tr_2")->mute);
+    // The steps that main has now say the same of themselves.
+    const auto& steps = vs.history(1).front()->txn.invocations;
+    REQUIRE(steps.size() == 3);
+    CHECK_FALSE(steps[0].joined);
+    CHECK(steps[1].joined);
+    CHECK(steps[2].joined == (expected.size() == 1));
+    CHECK(steps[2].minor == minor);
 }
 
 TEST_CASE("a branch starts at a version of the current or of another branch") {
@@ -455,8 +523,7 @@ TEST_CASE("merge conflicts: same field, removed object, failed replay; target un
         run(vs, {inv("track.add", R"({"name": "B"})")});
         REQUIRE(vs.switchBranch("topic"));
         run(vs, {inv("track.add", R"({"name": "C"})")});
-        auto failing = [](const Session&, const std::vector<Invocation>&,
-                          std::uint64_t) -> Result<Replayed> {
+        auto failing = [](const Session&, const RecordedTxn&, std::uint64_t) -> Result<Replayed> {
             return Error("render.failed", "replay refused");
         };
         auto m = vs.merge("topic", "main", failing, schemas);
@@ -1023,10 +1090,11 @@ namespace {
 
 // The toy commands, with a paste: a track of the name that tr_1 had in the version it copied from.
 Replayer pasting(const VersionStore& vs) {
-    return [&vs](const Session& base, const std::vector<Invocation>& invocations,
+    return [&vs](const Session& base, const RecordedTxn& recorded,
                  std::uint64_t version) -> Result<Replayed> {
         std::vector<Invocation> plain;
-        for (const Invocation& i : invocations) {
+        for (std::size_t k = 0; k < recorded.size; ++k) {
+            const Invocation i = requireValue(recorded.at(k, {}));
             if (i.command != kPasteStep) {
                 plain.push_back(i);
                 continue;

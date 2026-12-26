@@ -24,6 +24,7 @@ supple_add_library(model
     src/project_repair.cpp
     src/rack_schemas.cpp
     src/render_settings.cpp
+    src/replayed_warps.cpp
     src/schemas.cpp
     src/session.cpp
     src/session_check.cpp

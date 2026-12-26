@@ -608,7 +608,8 @@ TEST_CASE("a saved branch step that is not an edit is refused at open and at rep
     // And should one reach a replay, it is refused there too.
     auto saveArgs = json::Value::object({{"path", victim.string()}});
     auto replayed = requireError(p.app->history().replay(
-        registry, p.app->head(), {{"project.save", saveArgs}}, p.app->versions().nextVersion()));
+        registry, p.app->head(), std::vector<model::Invocation>{{"project.save", saveArgs}},
+        p.app->versions().nextVersion()));
     CHECK(replayed.code == "history.command");
     CHECK(*readTextFile(victim) == "precious");
 }
