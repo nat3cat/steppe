@@ -312,7 +312,7 @@ TEST_CASE("a gain that an older branch gave MIDI is merged as it sounds there: n
                : at.kind == Kind::Clip ? head->clips.find(at)->gainDb
                                        : head->takes.find(at)->gainDb;
     };
-    const auto older = [](json::Value& song) { song["schema"] = "supple.project/2.32"; };
+    const auto older = [](json::Value& written) { written["schema"] = "supple.project/2.32"; };
     SUBCASE("alone and with audio") {
         h.branch();
         h.run("batch", R"({"steps":[{"command":"item.set","args":{"item":"it_1","gain_db":-12}},
