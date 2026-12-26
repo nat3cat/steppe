@@ -5,7 +5,6 @@
     "description": "Run commands atomically.",
     "inputSchema": {
       "type": "object",
-      "title": "batch_args",
       "properties": {
         "label": {
           "type": "string"
@@ -47,7 +46,6 @@
     "description": "Add to the toy counter. Returns the new counter value.",
     "inputSchema": {
       "type": "object",
-      "title": "amount",
       "properties": {
         "value": {
           "type": "integer"
@@ -68,7 +66,6 @@
     "description": "Set the toy counter.",
     "inputSchema": {
       "type": "object",
-      "title": "amount",
       "properties": {
         "value": {
           "type": "integer"
