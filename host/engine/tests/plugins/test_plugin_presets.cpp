@@ -267,7 +267,11 @@ TEST_CASE("a CLAP's own presets are searched once, again on request, and load by
     CHECK(own(first).empty());
     const std::string job = text(first, "job");
     REQUIRE_FALSE(job.empty());
-    CHECK(text(r.run("fx.preset.list", args + R"(,"wait":false})"), "job") == job);
+    const auto second = r.run("fx.preset.list", args + R"(,"wait":false})");
+    if (second.find("job"))
+        CHECK(text(second, "job") == job);
+    else  // the search was over before it asked
+        CHECK(own(second) == all);
     for (json::Value state; text(state, "status") != "done";) {
         state = r.run("job.wait", R"({"job":")" + job + "\"}");
         REQUIRE(text(state, "status") != "failed");
