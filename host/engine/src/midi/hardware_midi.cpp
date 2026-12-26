@@ -309,6 +309,7 @@ void HardwareMidiRuntime::keepRinging(RouteState& state) SUPPLE_RT {
         state.sounding[key] = static_cast<std::uint16_t>(state.sounding[key] - (timeline - kept));
         timeline = state.left[key] = kept;
     }
+    state.settled = false;
 }
 
 void HardwareMidiRuntime::endRoutesNotIn(const Plan& plan) SUPPLE_RT {
@@ -551,6 +552,7 @@ void HardwareMidiRuntime::collectRoute(const Plan& plan, HardwareRoute& route, s
     const auto& stream = before ? source.midiPreFx : source.midiPostFx;
     const auto& origins = before ? source.midiPreTimeline : source.midiPostTimeline;
     if (!state.started) startSounding(state, route, source, playing);
+    if (playing && !state.settled) endStrayNotes(slot, route, stream, origins, offset);
 
     const auto silentAt = [&](std::int64_t at) SUPPLE_RT {
         bool silent = route.muteCurve.active() ? route.muteCurve.at(at) >= .5 : route.mute;
@@ -674,6 +676,32 @@ void HardwareMidiRuntime::startSounding(RouteState& state, const HardwareRoute& 
     else  // the bus's own voices: plug-ins add notes, and replace those before them
         each(source.midiPostBefore, source.midiPostFx,
              [](const auto& held) SUPPLE_RT { return held.high; });
+}
+
+// The song starts again on a port that does not reset: the notes left ringing there that are not
+// held at this place end, since no release for them comes any more.
+void HardwareMidiRuntime::endStrayNotes(std::size_t slot, const HardwareRoute& route,
+                                        std::span<const host::Event> stream,
+                                        std::span<const std::uint8_t> origins,
+                                        std::uint32_t offset) SUPPLE_RT {
+    RouteState& state = routes_[slot];
+    state.settled = true;
+    std::array<std::uint16_t, kKeys> goOn{};
+    for (std::size_t i = 0; i < stream.size() && stream[i].time == 0; ++i) {
+        if (!chasedMark(stream[i]) || streamHolds(stream[i]) || i >= origins.size() || !origins[i])
+            continue;
+        const auto event =
+            routed(convert(stream[i], state.key.from).event, state.key.from, state.key.to);
+        if (noteOn(event)) ++goOn[keyIndex(event)];
+    }
+    for (std::size_t key = 0; key < kKeys; ++key)
+        while (state.left[key] > goOn[key]) {
+            const auto off =
+                message(0, 0x80, static_cast<int>(key / 128), static_cast<int>(key % 128), 0);
+            --state.left[key];
+            sound(state, off, true);
+            schedule(slot, off, route.delay, offset, true);
+        }
 }
 
 void HardwareMidiRuntime::sound(RouteState& state, const MidiOutputEvent& event,

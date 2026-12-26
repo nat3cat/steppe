@@ -879,6 +879,71 @@ TEST_CASE("hardware MIDI: a start inside a note strikes it, or goes on with the 
                     }
 }
 
+TEST_CASE("hardware MIDI: a note left ringing ends where the song starts without it") {
+    // A port that doesn't reset, left inside its first note. That rings on
+    // while the transport stands, and ends where the song starts again: at a
+    // place that holds nothing, and at one where a note of its key begins,
+    // which is struck after it.
+    for (const bool anticipative : {false, true})
+        for (const double offset : {0., 100.})
+            for (const bool stopped : {false, true})
+                for (const bool again : {false, true})
+                    for (const auto tap : {model::Tap::PreFx, model::Tap::PostFader}) {
+                        CAPTURE(anticipative);
+                        CAPTURE(offset);
+                        CAPTURE(stopped);
+                        CAPTURE(again);
+                        CAPTURE(int(tap));
+                        Session base(tap);
+                        model::EditTxn edit(base.value, 2);
+                        edit.modify<model::MidiSource>(
+                            base.value.midi.begin()->id, [](model::MidiSource& source) {
+                                source.sequence.notes.push_back({1440, 240, 2, 60, 90, 0});
+                            });
+                        const auto session = requireValue(edit.commit());
+                        auto [pool, media, backend, engine] = ManualRig(
+                            {.anticipative = anticipative,
+                             .renderBlock = 64,
+                             .renderAheadMs = 10,
+                             .workers = 0},
+                            {.blockSize = 64, .midiOutputs = true}, {.midiOutputPorts = {"Synth"}});
+                        engine.setMidiPreferences({}, outputSettings(offset, true, false));
+                        REQUIRE(engine.load(session));
+                        engine.play();
+                        run(engine, backend, anticipative, 100);
+                        if (stopped) {
+                            engine.pause();
+                            run(engine, backend, anticipative, 200);
+                        }
+                        engine.seek(again ? .75 : .9);
+                        if (stopped) run(engine, backend, anticipative, 200);
+                        CHECK(events(backend, 0x94).size() == 1);
+                        CHECK(events(backend, 0x84).empty());
+                        const std::int64_t start = 64 * (stopped ? 500 : 100);
+                        engine.play();
+                        run(engine, backend, anticipative, 400);
+                        const auto on = events(backend, 0x94), off = events(backend, 0x84);
+                        const auto late = std::int64_t(engine.outputLatency()) +
+                                          time::samplesAt(offset / 1000., 48000);
+                        REQUIRE(off.size() == (again ? 2 : 1));
+                        REQUIRE(on.size() == (again ? 2 : 1));
+                        CHECK(std::abs(off[0] - (start + late)) <= 1024);
+                        if (again) {
+                            CHECK(off[0] == on[1]);
+                            CHECK(off[1] == on[1] + 6000);
+                            // In this order: the port has the release first.
+                            std::vector<int> order;
+                            for (const auto& e : backend.midiCapture())
+                                if (e.frame == on[1] && (e.event.bytes[0] & 0x0f) == 4 &&
+                                    e.event.bytes[0] < 0xa0)
+                                    order.push_back(e.event.bytes[0]);
+                            CHECK(order == std::vector<int>{0x84, 0x94});
+                        }
+                        engine.stop();
+                        CHECK(events(backend, 0x84).size() == off.size());
+                    }
+}
+
 TEST_CASE("hardware MIDI: startup skips malformed preference records and reports each warning") {
     const auto dir = std::filesystem::temp_directory_path() /
                      ("midi-bad-record-" + std::to_string(test::processId()));

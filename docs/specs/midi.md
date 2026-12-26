@@ -143,9 +143,9 @@ work while no port needs it. Monitoring gets later by as much.
 - On a seek or stop, onsets from the timeline are thrown away, and so are its controllers that have a rest
   (`RestingControllers`). What was played live stays, and so do releases.
 - Where `reset_on_stop` is on, the route then ends its notes, lets go of the sustain pedal and sends all-notes-off on the
-  channels it used. Where it is off, notes of the timeline ring on until their own release; only the end of the
-  engine ends them. A start inside such a note goes on with it. A rack's Note Out ends its notes all the same, since a
-  rack begins afresh.
+  channels it used. Where it is off, notes of the timeline ring on while the song stands. When it plays again, one that
+  is held at that place goes on to its own release, and any other ends there. A rack's Note Out ends its notes at the
+  stop all the same, since a rack begins afresh.
 - **The device's bend, pressure, modulation, expression and pedals end where a plug-in's would:** at rest, or where
   someone who is heard through the port has them. Only what the port was sent away from there is sent back, once for all
   the tracks on a channel. Where `reset_on_stop` is off, the notes that ring on keep theirs until the song starts again,

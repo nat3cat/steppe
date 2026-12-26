@@ -88,8 +88,10 @@ class HardwareMidiRuntime {
         std::array<std::uint16_t, kKeys> sounding{}, soundingTimeline{};
         std::array<std::uint8_t, kKeys> velocity{};
         // The timeline's notes that the port holds once what waits has left, and those of them that
-        // the last stop or seek left there: a start inside one goes on with it.
+        // the last stop or seek left there: a start inside one goes on with it, and any other start
+        // ends it.
         std::array<std::uint16_t, kKeys> ringing{}, left{};
+        bool settled = true;  // the song has started since then
     };
     using Controllers = RestingControllers;
     using ControllerValues =
@@ -146,6 +148,9 @@ class HardwareMidiRuntime {
     void startSounding(RouteState& state, const HardwareRoute& route, const Node& source,
                        bool playing) SUPPLE_RT;
     void takeBack() SUPPLE_RT;
+    void endStrayNotes(std::size_t slot, const HardwareRoute& route,
+                       std::span<const host::Event> stream, std::span<const std::uint8_t> origins,
+                       std::uint32_t offset) SUPPLE_RT;
     void lostOnset(const Scheduled& scheduled) SUPPLE_RT;
     void keepRinging(RouteState& state) SUPPLE_RT;
     void sound(RouteState& state, const MidiOutputEvent& event, bool timeline) SUPPLE_RT;
