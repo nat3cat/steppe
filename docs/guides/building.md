@@ -172,7 +172,7 @@ that or the amount of work:
 | --- | --- |
 | `SUPPLE_AUDIO_DEVICE_TEST`, `SUPPLE_MIDI_DEVICE_TEST` | use the real audio device; real MIDI inputs on macOS and Windows |
 | `SUPPLE_GUI_DISPLAY_TEST` | open plug-in editor windows on your desktop |
-| `SUPPLE_EDITOR_PROBE_TEST` | embed every stock editor on screen (Linux, Windows) |
+| `SUPPLE_EDITOR_PROBE_TEST` | embed every stock editor on screen (Linux, Windows), and let the framework's own tests open a window |
 | `SUPPLE_TESTS_FULL` | the long versions of the seeded tests and all source exports; `run-all.sh` sets it for `release` |
 | `SUPPLE_UPDATE_GOLDEN` | rewrite the reference pictures, in a run without a filter |
 | `SUPPLE_REQUIRE_OFFSCREEN` | fail instead of skipping when offscreen drawing is missing |

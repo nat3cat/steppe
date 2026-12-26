@@ -127,9 +127,16 @@ void Window::destroy() {
         puglFreeWorld(world_);
         world_ = nullptr;
     }
+    if (vg_) leave();  // attachCanvas's
     vg_ = nullptr;
     realized_ = false;
     haveIdle_ = false;
+}
+
+bool Window::attachCanvas(NVGcontext* canvas) {
+    if (view_ || vg_ || !editor_->attach(canvas)) return false;
+    vg_ = canvas;
+    return true;
 }
 
 bool Window::embed(uintptr_t parent) {
@@ -298,15 +305,7 @@ void Window::handleEvent(const void* eventPointer) {
             break;
 
         case PUGL_UNREALIZE:
-            editor_->setClipboard(nullptr);
-            editor_->setFileDialogs(nullptr);
-            files_.reset();  // a dialog still open closes with the editor
-            paste_ = nullptr;
-            editor_->detach();
-            if (next_) {  // never attached: it takes over as it is
-                editor_ = next_;
-                next_ = nullptr;
-            }
+            leave();
             if (vg_) canvasDestroy(vg_);
             vg_ = nullptr;
             realized_ = false;
@@ -430,6 +429,18 @@ void Window::handleEvent(const void* eventPointer) {
     }
 }
 
+void Window::leave() {
+    editor_->setClipboard(nullptr);
+    editor_->setFileDialogs(nullptr);
+    files_.reset();  // a dialog still open closes with the editor
+    paste_ = nullptr;
+    editor_->detach();
+    if (next_) {  // never attached: it takes over as it is
+        editor_ = next_;
+        next_ = nullptr;
+    }
+}
+
 void Window::syncCursor() {
     const int wanted = static_cast<int>(editor_->cursor());
     if (!view_ || wanted == cursor_) return;
@@ -447,7 +458,7 @@ void Window::replaceEditor(EditorBase& next) {
     // Detaching one and attaching the other needs the graphics context,
     // which is current only while drawing: the next draw swaps them.
     next_ = &next;
-    puglObscureView(view_);
+    if (view_) puglObscureView(view_);
 }
 
 void Window::adopt() {
@@ -461,8 +472,9 @@ void Window::adopt() {
     editor_->setClipboard(this);
     editor_->attach(vg_);
     editor_->setFileDialogs(files_.get());
-    puglSetSizeHint(view_, PUGL_FIXED_ASPECT, static_cast<PuglSpan>(std::lround(editor_->width())),
-                    static_cast<PuglSpan>(std::lround(editor_->height())));
+    if (view_)
+        puglSetSizeHint(view_, PUGL_FIXED_ASPECT, static_cast<PuglSpan>(std::lround(editor_->width())),
+                        static_cast<PuglSpan>(std::lround(editor_->height())));
     editor_->markDirty();
 }
 
@@ -472,9 +484,11 @@ void Window::draw() {
     // Pugl's sizes are backing pixels on every platform, the drawable's
     // too, so the frame is laid out in pixels with a ratio of 1; the backing
     // scale is already in width_ and height_, and in fit().
-    canvasViewport(static_cast<int>(width_), static_cast<int>(height_));
-    const NVGcolor bg = rgb(editor_->background());
-    canvasClear(vg_, bg.r, bg.g, bg.b);
+    if (view_) {
+        canvasViewport(static_cast<int>(width_), static_cast<int>(height_));
+        const NVGcolor bg = rgb(editor_->background());
+        canvasClear(vg_, bg.r, bg.g, bg.b);
+    }
     nvgBeginFrame(vg_, static_cast<float>(width_), static_cast<float>(height_), 1.0f);
     // One transform from design units to the view; nothing in the editor
     // ever thinks about pixels, DPI or host scaling.

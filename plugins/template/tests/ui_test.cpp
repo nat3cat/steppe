@@ -6,11 +6,14 @@
 // gestures always balance and never nest, edits land where they should,
 // repaint follows changes from anywhere, and the layout is sane.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <complex>
 #include <csignal>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <random>
@@ -1403,9 +1406,11 @@ TEST(a_linux_dialog_finishes_even_when_the_host_reaps_it) {
             done = true;
             chosen = paths;
         }));
-        for (int i = 0; i < 500 && !done; ++i) {
+        // Its process ends when the machine lets it; the limit only ends a wait for one that hangs.
+        const auto hung = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+        while (!done && std::chrono::steady_clock::now() < hung) {
             files.poll();
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         CHECK(done);
         return chosen;
@@ -1580,42 +1585,79 @@ TEST(the_automatic_editor_gives_a_layers_panel_its_room_and_its_pointer) {
     CHECK(panel.painted == 1);
 }
 
-TEST(rebuilding_after_a_window_draw_keeps_the_displayed_editor_alive) {
+namespace {
+// Rebuilds a Gui four editors long. `open` gives the first something to be drawn in, `draw` returns
+// once that has been drawn.
+void checkRebuild(const std::function<bool(Gui&)>& open, const std::function<void(Gui&)>& draw) {
     MockHost host;
     const Theme theme{};
     bool alive[4]{};
-    int made = 0;
+    int made = 0, painted = 0;
     struct TrackedEditor final : EditorBase {
         bool& alive;
-        TrackedEditor(EditorHost& h, const Theme& t, bool& a) : EditorBase(h, t, 160.0f, 120.0f), alive(a) {
+        int& painted;
+        TrackedEditor(EditorHost& h, const Theme& t, bool& a, int& p)
+            : EditorBase(h, t, 160.0f, 120.0f), alive(a), painted(p) {
             alive = true;
         }
         ~TrackedEditor() override { alive = false; }
-        void paint(NVGcontext*) override {}
+        void paint(NVGcontext*) override { ++painted; }
     };
     Gui gui(host, "supple-rebuild-test", [&](EditorHost& h) {
-        return std::make_unique<TrackedEditor>(h, theme, alive[made++]);
+        return std::make_unique<TrackedEditor>(h, theme, alive[made++], painted);
     });
-    if (!gui.create() || !gui.setParent(0) || !gui.show()) {
-        std::printf("    (no window available: rebuild check skipped)\n");
-        return;
-    }
+    if (!open(gui)) return;
     gui.rebuild(host);
+    CHECK(gui.window().replacing());
+    CHECK(alive[0] && alive[1]);
     // A native/fallback update may adopt the replacement without Gui::tick
     // having collected the retired editor yet.
-    for (int n = 0; n < 100 && gui.window().replacing(); ++n) {
-        gui.window().tick();
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
+    draw(gui);
     CHECK(!gui.window().replacing());
     if (gui.window().replacing()) return;
+    CHECK(painted > 0);
+    CHECK(alive[0]);
     gui.rebuild(host);
+    CHECK(!alive[0]);
     CHECK(alive[1]);  // still attached until the next draw
     CHECK(alive[2]);  // waiting to replace it
     // Another rebuild before drawing replaces only the waiting editor.
     gui.rebuild(host);
     CHECK(alive[1] && !alive[2] && alive[3]);
+    draw(gui);
     gui.tick();
+    CHECK(!alive[1] && alive[3]);
+}
+}  // namespace
+
+TEST(rebuilding_after_a_draw_keeps_the_displayed_editor_alive) {
+    NVGcontext* const canvas = test::createHeadlessCanvas();
+    checkRebuild([&](Gui& gui) {
+        const bool attached = gui.window().attachCanvas(canvas);
+        CHECK(attached);
+        return attached;
+    }, [](Gui& gui) { gui.window().draw(); });
+    nvgDeleteInternal(canvas);
+}
+
+// The same with the system's own window and its events, where editors may be opened on the display.
+TEST(rebuilding_after_a_window_draw_keeps_the_displayed_editor_alive) {
+    if (!std::getenv("SUPPLE_EDITOR_PROBE_TEST")) {
+        std::printf("    (SUPPLE_EDITOR_PROBE_TEST opens a window: skipped)\n");
+        return;
+    }
+    checkRebuild([](Gui& gui) {
+        if (gui.create() && gui.setParent(0) && gui.show()) return true;
+        std::printf("    (no window available: skipped)\n");
+        return false;
+    }, [](Gui& gui) {
+        // The draw comes when the system says; the limit only ends a wait for one that never does.
+        const auto hung = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+        while (gui.window().replacing() && std::chrono::steady_clock::now() < hung) {
+            gui.window().tick();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    });
 }
 
 TEST(the_editor_draws_without_a_window_at_any_scale) {

@@ -46,6 +46,9 @@ class Window : public Clipboard {
     bool create();
     void destroy();
     bool embed(uintptr_t parent);
+    // In place of a native view: the editors attach to `canvas`, which outlives this window, and
+    // are drawn when draw() is called. For a test of what a draw does to them, without a display.
+    bool attachCanvas(NVGcontext* canvas);
     bool show();
     bool hide();
 
@@ -74,6 +77,8 @@ class Window : public Clipboard {
 
     // Called from the pugl event thunk; not part of the API.
     void handleEvent(const void* event);
+    // The handler's for an expose, with the graphics context current.
+    void draw();
 
     // The most pixels a view spans (PuglSpan is 16 bits), and host units at
     // a backing scale in whole pixels: past that span kMaxSpan + 1, never a
@@ -92,7 +97,7 @@ class Window : public Clipboard {
 
   private:
     void frame();  // idle the editor and request a repaint if needed
-    void draw();
+    void leave();  // the graphics context goes: the editors let go of it
     void syncCursor();
     struct Fit {
         float scale, offsetX, offsetY;
