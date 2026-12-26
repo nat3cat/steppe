@@ -113,8 +113,10 @@ struct RecordedPunch {
 
 // How far the MIDI of a recording under way has got.
 struct RecordedMidiProgress {
-    std::uint64_t notes = 0;  // that have ended
-    std::uint64_t runs = 0;   // after the first: passes of a loop, seeks
+    std::uint64_t notes = 0;     // that have ended
+    std::uint64_t controls = 0;  // the other channel messages: controllers, bend, pressure
+    std::uint64_t runs = 0;      // after the first: passes of a loop, seeks
+    bool any() const { return notes != 0 || controls != 0; }
     bool operator==(const RecordedMidiProgress&) const = default;
 };
 

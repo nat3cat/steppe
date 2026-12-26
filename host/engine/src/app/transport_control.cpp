@@ -205,7 +205,7 @@ void TransportControl::service() {
 std::optional<std::uint64_t> TransportControl::nextPasses() const {
     if (!engine_ || !engine_->recording()) return {};
     const RecordedMidiProgress now = engine_->recordedMidi();
-    if (now == heard_ || now.notes == 0 || !(loop_.enabled || now.runs > 0)) return {};
+    if (now == heard_ || !now.any() || !(loop_.enabled || now.runs > 0)) return {};
     const auto& tracks = client_.head().tracks;
     if (std::none_of(tracks.begin(), tracks.end(), [](const auto& e) {
             return e.value->record.armed && e.value->record.mode == model::RecordMode::MidiOverdub;
@@ -268,7 +268,7 @@ std::optional<model::Session> TransportControl::heardSession() {
     if (!engine_ || !engine_->recording()) return {};
     heard_ = engine_->recordedMidi();
     heardAt_ = env_.serviceMs();
-    if (heard_.notes == 0 || !(loop_.enabled || heard_.runs > 0)) return {};
+    if (!heard_.any() || !(loop_.enabled || heard_.runs > 0)) return {};
     const model::Session& head = client_.head();
     auto takes = engine_->midiSoFar();
     std::erase_if(takes, [&](const RecordedTake& take) {

@@ -93,6 +93,17 @@ struct Passes : AppRig {
         return out;
     }
     Notes heard() const { return notesOf(*app->engine()->latestSession()); }
+    using Controllers = std::vector<std::tuple<int, int, std::int64_t>>;  // number, value, tick
+    static Controllers controllersOf(const model::Session& s) {
+        Controllers out;
+        for (const auto& item : s.items) {
+            const auto* take = s.takes.find(*item.value->activeTake);
+            REQUIRE(take);
+            for (const auto& c : s.midi.find(*take->source)->sequence.controls)
+                out.emplace_back(c.number, c.value, c.tick);
+        }
+        return out;
+    }
     float peak(std::int64_t from, std::int64_t to) const {
         const auto& out = backend.capture().channels[0];
         float most = 0;
@@ -206,6 +217,22 @@ TEST_CASE("only midi_overdub passes that the song can come back to are heard whi
         CHECK(f.app->engine()->processErrors() == 0);
     }
     f.run("transport.stop");
+}
+
+TEST_CASE("midi_overdub: a pass of controllers alone is heard from the next one on") {
+    Passes f;
+    f.played = {{12000, 0xb0, 1}};
+    f.start({.anticipative = false, .workers = 0}, "midi_overdub");
+    f.run("item.add",
+          R"({"track": "tr_1", "position": 0, "length": 2, "notation": "1: C3:h r:h"})");
+    f.to(kLoop + 480);
+    f.seen({.controls = 1, .runs = 1});
+    CHECK(f.heard() == Passes::Notes{{48, 0, 1920}});
+    CHECK(Passes::controllersOf(*f.app->engine()->latestSession()) ==
+          Passes::Controllers{{1, 100, 480}});
+    CHECK(Passes::controllersOf(f.app->head()).empty());
+    f.run("transport.stop");
+    CHECK(Passes::controllersOf(f.app->head()) == Passes::Controllers{{1, 100, 480}});
 }
 
 TEST_CASE("midi_overdub: the passes are heard on when a MIDI port's settings change") {

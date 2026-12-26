@@ -386,19 +386,28 @@ void Recorder::drainMidi() {
         const int kind = e.bytes[0] & 0xf0;
         return kind == 0x80 || (kind == 0x90 && e.bytes[2] == 0);
     };
-    std::uint64_t ended = 0;
+    const auto controls = [](const MidiEvent& e) {
+        const int kind = e.bytes[0] & 0xf0;
+        return kind >= 0xa0 && kind < 0xf0;
+    };
+    std::uint64_t ended = 0, controlled = 0;
     {
         std::scoped_lock lock(drainMutex_);
         for (auto& t : midiTracks_) {
             const auto had = static_cast<std::ptrdiff_t>(t->drained.size());
             drainInto(t->drained, t->ring);
-            ended += static_cast<std::uint64_t>(
-                std::count_if(t->drained.begin() + had, t->drained.end(), endsNote));
+            const auto count = [&](const auto& which) {
+                return static_cast<std::uint64_t>(
+                    std::count_if(t->drained.begin() + had, t->drained.end(), which));
+            };
+            ended += count(endsNote);
+            controlled += count(controls);
         }
         takeRuns();  // the callback notes a run before the events in it
     }
-    if (ended == 0) return;
+    if (ended == 0 && controlled == 0) return;
     notesEnded_.fetch_add(ended, std::memory_order_release);
+    controlsHeard_.fetch_add(controlled, std::memory_order_release);
     if (mainWake_) mainWake_->notify();
 }
 

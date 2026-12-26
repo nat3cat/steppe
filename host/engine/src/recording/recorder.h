@@ -100,6 +100,7 @@ class Recorder {
     // Model thread, while it runs (Engine::recordedMidi(), midiSoFar()).
     RecordedMidiProgress midiProgress() const {
         return {notesEnded_.load(std::memory_order_acquire),
+                controlsHeard_.load(std::memory_order_acquire),
                 runsAfterFirst_.load(std::memory_order_acquire)};
     }
     std::vector<RecordedTake> midiSoFar();
@@ -233,7 +234,7 @@ class Recorder {
     // track's `drained`, and by the model thread to copy them. Only the writer
     // changes them, so it reads them without.
     std::mutex drainMutex_;
-    std::atomic<std::uint64_t> notesEnded_{0}, runsAfterFirst_{0};
+    std::atomic<std::uint64_t> notesEnded_{0}, controlsHeard_{0}, runsAfterFirst_{0};
     // Where the song is at a captured frame, ten times a second from when it first
     // moves at another speed than the recording. A full ring leaves some out.
     SpscRing<RecordedAnchor, 4096> anchorRing_;
