@@ -36,20 +36,42 @@ float Metronome::sample() SUPPLE_RT {
 }
 
 void Metronome::count(const SideOutput& out, std::uint32_t k, std::int64_t pos, std::int64_t beat,
-                      int bar, double rate) SUPPLE_RT {
+                      int bar, double rate, std::int64_t late) SUPPLE_RT {
     const float gain = gain_.load(std::memory_order_relaxed);
+    pos -= late;
     for (std::uint32_t i = 0; i < k; ++i, ++pos) {
-        if (pos % beat == 0) start((pos / beat) % bar == 0, rate);
+        if (pos >= 0 && pos % beat == 0) start((pos / beat) % bar == 0, rate);
         const float v = gain * sample();
         out.add(i, v, v);
     }
 }
 
-void Metronome::play(const Plan& p, bool anticipative, const SideOutput& out, std::int64_t pos,
-                     std::uint32_t k) SUPPLE_RT {
+void Metronome::play(const Plan& p, const LoopRange& wrapped, bool anticipative,
+                     const SideOutput& out, std::int64_t pos, std::uint32_t k) SUPPLE_RT {
+    if (k == 0) return;
+    if (wrapped.active() && pos == wrapped.start && next_ == wrapped.end) {
+        passes_.wrapped(wrapped.start, wrapped.end - wrapped.start);
+        began_ = kNowhere;
+    } else if (pos != next_) {
+        passes_ = {};
+        began_ = pos;
+    }
+    next_ = pos + k;
     const bool on = on_.load(std::memory_order_acquire);
-    if ((!on && age_ < 0) || k == 0 || !p.timeMap) return;
+    if ((!on && age_ < 0) || !p.timeMap) return;
     if (p.rateEnabled) return playOnRate(p, anticipative, on, out, pos, k);
+    for (std::uint32_t done = 0; done < k;) {
+        const std::int64_t heard = pos + done - p.outputLatency;
+        std::uint32_t n = passes_.until(heard, k - done);
+        const bool before = heard < began_;  // the start is still to be heard
+        if (before) n = static_cast<std::uint32_t>(std::min<std::int64_t>(n, began_ - heard));
+        playPass(p, on && !before, out.from(done), passes_.song(heard), n);
+        done += n;
+    }
+}
+
+void Metronome::playPass(const Plan& p, bool on, const SideOutput& out, std::int64_t pos,
+                         std::uint32_t k) SUPPLE_RT {
     const time::TimeMap& tm = *p.timeMap;
     const double s0 = p.startSeconds + static_cast<double>(pos) / p.rate;
     const double s1 = p.startSeconds + static_cast<double>(pos + k) / p.rate;
@@ -108,7 +130,7 @@ void Metronome::playOnRate(const Plan& p, bool anticipative, bool on, const Side
         const double index = std::floor((beat - bar) / unit + 1e-9);
         const double tick = bar + index * unit;
         const bool sinceBefore = wrapped ? tick >= previousBeat - 1e-9 : tick > previousBeat + 1e-9;
-        if (on && sinceBefore && tick <= beat + 1e-9) start(index == 0, p.rate);
+        if (on && device >= began_ && sinceBefore && tick <= beat + 1e-9) start(index == 0, p.rate);
         const float value = gain * sample();
         out.add(i, value, value);
     }

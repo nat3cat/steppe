@@ -306,7 +306,8 @@ the oldest one it may still read, and older ones are freed.
   closed, so it can be replaced or deleted.
 
 **The metronome** and the count-in play on the same outputs as an audition, after the smoothing, so a cut
-doesn't shape a click.
+doesn't shape a click. They click on the song's beats as they are heard, as late as [latency
+compensation](engine.md#latency-compensation) makes the song, so what is played to them is recorded on the beat.
 
 **A count-in** is part of the play request. Playing already begins with it, although the position holds: the
 transport says `playing` in every executor, `play` during the count changes nothing, and a pause ends it.

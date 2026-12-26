@@ -311,8 +311,11 @@ void Engine::Impl::cycleTransport(const float* const* in, float* const* out,
         callback().countHold_ = true;
         cycleBody(in, out, k, 0);
         callback().countHold_ = false;
+        const detail::Plan* plan =
+            exec(start_.options_.anticipative ? Executor::Live : Executor::Callback).plan_;
         metronome_.count(beside(out), k, callback().countPos_, xport.countBeat, xport.countBar,
-                         start_.deviceRate_.load(std::memory_order_relaxed));
+                         start_.deviceRate_.load(std::memory_order_relaxed),
+                         plan ? plan->outputLatency : 0);
         callback().countPos_ += k;
         callback().countLeft_ -= k;
         if (k < frames) {
@@ -471,7 +474,7 @@ void Engine::Impl::enterEpoch(ExecutorState& cx) SUPPLE_RT {
     // the racks restart their modules and the modulation its run, held voices
     // end, a live Notes feed's gate starts over.
     const TransportSnapshot& xport = callback().xport_;
-    if (xport.seekSeq != cx.seekSeen_) metronome_.silence();
+    metronome_.restart(xport.seekSeq != cx.seekSeen_);
     smoothCut();  // what it plays next does not continue what it played
     // Where the epoch it leaves stopped being heard: everything it processed
     // there was handed to the device. It runs every node, so it leaves for both
@@ -563,7 +566,7 @@ bool Engine::Impl::playBlocks(ExecutorState& cx, const float* const* in, float* 
                              {callback().rtEpoch_, cx.pos_, stream, patchSequence});
         writeDevice(plan, out, done, k);
         smoothDevice(&plan, out, done, k, k, cut);  // before the clicks
-        metronome_.play(plan, false, beside(out).from(done), cx.pos_, k);
+        metronome_.play(plan, callback().wrapLoop_, false, beside(out).from(done), cx.pos_, k);
         record(plan, ins, midiBase + done, k, cx.pos_, false);
         // No anticipation here, so the callback renders and plays in step; its
         // own stream is the position a reader aligns to.
@@ -879,10 +882,8 @@ void Engine::Impl::anticipativeCycle(const float* const* in, float* const* out,
     // The epoch cycleTransport read with the play request (a write in
     // progress: the one before, until a later cycle reads it whole).
     if (const TransportSnapshot& xport = callback().xport_; xport.epoch != callback().rtEpoch_) {
-        if (callback().clickSeekSeen_ != xport.seekSeq) {
-            metronome_.silence();
-            callback().clickSeekSeen_ = xport.seekSeq;
-        }
+        metronome_.restart(std::exchange(callback().clickSeekSeen_, xport.seekSeq) !=
+                           xport.seekSeq);
         smoothCut();  // what it plays next does not continue what it played
         // Where the epoch it leaves stopped being heard: what it consumed of
         // it, before it plays anything newer. The live region has no start/stop
@@ -978,7 +979,8 @@ std::uint32_t Engine::Impl::playRendered(const float* const* in, float* const* o
     smoothDevice(plan, out, 0, k, played.frames);
     const bool heard = played.first != kNothingPlayed;
     if (heard && plan) {
-        metronome_.play(*plan, true, beside(out), played.first, played.frames);
+        metronome_.play(*plan, callback().wrapLoop_, true, beside(out), played.first,
+                        played.frames);
         pullRecordTaps(*plan, e, played.stream, played.frames);
     }
     // Only input that went with played audio is recorded; what came during a
@@ -1077,7 +1079,7 @@ std::uint32_t Engine::Impl::liveRender(const float* const* in, float* const* out
         smoothDrop();
     }
     if (playing) {
-        metronome_.play(p, true, beside(out), lx.pos_, k);
+        metronome_.play(p, callback().wrapLoop_, true, beside(out), lx.pos_, k);
         record(p, in, offset, k, lx.pos_, true);
         const std::int64_t to = lx.pos_ + k;
         lx.pos_ = advance(p, callback().loopC_, lx.pos_, k, NodeClass::Live);
