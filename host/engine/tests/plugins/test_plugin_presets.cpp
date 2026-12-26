@@ -167,6 +167,35 @@ TEST_CASE("a VST3's programs and .vstpreset files are listed, and load in one ed
     r.app->stopEngine();
 }
 
+TEST_CASE("a preset of whole settings moves a level lane and says what a curve hides") {
+    PresetRig r;
+    const model::Id fx = r.add("Test VST3 Programs");
+    const std::string args = R"({"fx":")" + fx.str() + "\"";
+    r.run("fx.param.set", args + R"(,"values":{"1":0.625}})");
+    r.run("fx.preset.save", args + R"(,"name":"Own"})");
+    r.run("env.add", args + R"(,"param":"1","points":[{"beat":0,"value":0.5}]})");
+    const auto points = [&] {
+        return r.app->head().envelopes.find({model::Kind::Envelope, 1})->points;
+    };
+    const auto load = [&](const char* name) {
+        const auto loaded = r.run("fx.preset.load", args + R"(,"name":")" + name + "\"}");
+        const auto* warnings = loaded.find("warnings");
+        return warnings ? text(warnings->at(0), "code") : std::string();
+    };
+    CHECK(load("Loud") == "");
+    REQUIRE(points().size() == 1);
+    CHECK(points()[0].value == doctest::Approx(.75));
+    CHECK(load("Own") == "");
+    REQUIRE(points().size() == 1);
+    CHECK(points()[0].value == doctest::Approx(.625));
+    r.run("env.points.set",
+          R"({"env":"en_1","points":[{"beat":0,"value":0.1},{"beat":4,"value":0.9}]})");
+    CHECK(load("Own") == "");
+    CHECK(load("Loud") == "automation.overrides");
+    CHECK(load("Own") == "automation.overrides");
+    CHECK(points().size() == 2);
+}
+
 TEST_CASE("a program comes from the bank in the plug-in's settings, which stay as they are") {
     // Another bank and another trim than a new instance of it has.
     PresetRig r;
@@ -230,6 +259,11 @@ TEST_CASE("a preset that a branch loaded comes with a merge, whatever has become
         };
         savePresets(.625, -7);
 
+        run("env.add", gain, R"("param":"gain","points":[{"beat":0,"value":-3}])");
+        const auto level = [&] {
+            return r.app->head().envelopes.find({model::Kind::Envelope, 1})->points.at(0).value;
+        };
+
         r.run("branch.create", R"({"name":"mine"})");
         run("fx.preset.load", fx, R"("name":"Mine")");
         run("fx.preset.load", other, R"("name":"Own")");
@@ -237,7 +271,9 @@ TEST_CASE("a preset that a branch loaded comes with a merge, whatever has become
         const auto kept = r.app->head().fx;
         CHECK(r.kept<double>(fx) == .3125);
         CHECK(r.kept<double>(other) == .625);
+        CHECK(level() == doctest::Approx(-7));
         r.run("branch.switch", R"({"name":"main"})");
+        CHECK(level() == -3);
         savePresets(.75, -1);  // which also moves main on
         if (gone) {
             fs::remove_all(r.vst3);
@@ -251,6 +287,7 @@ TEST_CASE("a preset that a branch loaded comes with a merge, whatever has become
         CHECK(r.app->head().fx.find(gain)->patch == kept.find(gain)->patch);
         CHECK(r.kept<double>(fx) == .3125);
         CHECK(r.kept<double>(other) == .625);
+        CHECK(level() == doctest::Approx(-7));
     }
 }
 

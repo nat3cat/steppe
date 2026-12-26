@@ -2080,6 +2080,15 @@ TEST_CASE("an effect's presets menu loads factory presets and saves and deletes 
     CHECK(f.fxStatus() == "Loaded Mine");
     auto gain = requireValue(f.run("fx.param.get", f.args({{"fx", "fx_1"}, {"param", "gain"}})));
     CHECK(gain["value"].asDouble() == doctest::Approx(-6));
+    // A drawn curve plays on in place of what the preset sets.
+    const auto drawn = json::parse(
+        R"({"fx":"fx_1","param":"gain","points":[{"beat":0,"value":0},{"beat":8,"value":-3}]})");
+    REQUIRE(f.run("env.add", *drawn));
+    REQUIRE(f.run("fx.param.set", f.args({{"fx", "fx_1"}, {"values", f.args({{"gain", 0}})}})));
+    REQUIRE(f.click("fx.presets.fx_1"));
+    press(row(factoryCount + 2));
+    CHECK(f.fxStatus() == "Loaded Mine; automation plays one of its settings");
+    REQUIRE(f.run("env.remove", f.args({{"env", "en_1"}})));
     REQUIRE(f.click("fx.presets.fx_1"));
     f.uiRoot().pointer({ui::PointerEvent::Type::Move, row(factoryCount + 2, -19), 0});
     f.snapshot("fx-presets.png");

@@ -157,6 +157,46 @@ TEST_CASE_FIXTURE(Levels, "a plug-in's parameter moves its level lane in the par
           std::vector<std::string>{"/envelopes/en_1"});
 }
 
+TEST_CASE_FIXTURE(Levels, "a patch or a preset moves the level lanes and says what a curve hides") {
+    setupFixture(*app, d, "song_with_fx");
+    run("fx.param.set", R"({"fx":"fx_2","values":{"gain":-9}})");
+    run("fx.preset.save", R"({"fx":"fx_2","name":"Low"})");
+    run("fx.param.set", R"({"fx":"fx_2","values":{"gain":-2}})");
+    run("env.add", R"({"fx":"fx_2","param":"gain","points":[{"beat":0,"value":-6}]})");
+    struct Load {
+        const char *command, *args;
+        double gain;
+    };
+    const Load loads[] = {
+        {"fx.patch.set",
+         R"({"fx":"fx_2","patch":{"schema":"supple.test-gain-patch/1.0","params":{"gain":-4}}})",
+         -4},
+        {"fx.preset.load", R"({"fx":"fx_2","name":"Low"})", -9},
+        // The setting was that already, and the lane was not.
+        {"fx.patch.set",
+         R"({"fx":"fx_2","patch":{"schema":"supple.test-gain-patch/1.0","params":{"gain":-2}}})",
+         -2},
+    };
+    for (const Load& load : loads) {
+        CAPTURE(load.gain);
+        CHECK(overriding(load.command, load.args).empty());
+        REQUIRE(points().size() == 1);
+        CHECK(points()[0].value == doctest::Approx(load.gain));
+        run("history.undo");
+        CHECK(points()[0].value == -6);
+    }
+    run("env.points.set",
+        R"({"env":"en_1","points":[{"beat":0,"value":-6},{"beat":4,"value":0}]})");
+    const auto drawn = points();
+    CHECK(overriding(loads[0].command, loads[0].args) ==
+          std::vector<std::string>{"/envelopes/en_1"});
+    CHECK(overriding(loads[1].command, loads[1].args) ==
+          std::vector<std::string>{"/envelopes/en_1"});
+    // What the preset leaves as it is is no news.
+    CHECK(overriding(loads[1].command, loads[1].args).empty());
+    CHECK(points() == drawn);
+}
+
 TEST_CASE_FIXTURE(Levels, "a plug-in's list moves its level lane by its index too") {
     setupFixture(*app, d, "song_with_fx");
     run("env.add", R"({"fx":"fx_2","param":"latency","points":[{"beat":0,"value":"none"}]})");

@@ -8,6 +8,7 @@
 #include <tuple>
 
 #include "app/background_job.h"
+#include "automation/env_domain.h"
 #include "commands/command_helpers.h"
 #include "plugins/fx_presets.h"
 #include "project/preset_store.h"
@@ -367,11 +368,22 @@ void setState(EngineApp& app, Id id, std::vector<std::uint8_t> state) {
     setState(app, id, hash, std::make_shared<const model::Blob>(model::Blob{std::move(state)}));
 }
 
+// Tells the automation what `loaded`, an instance with the preset's settings, has now.
+void recordLoaded(cmd::Context& ctx, const model::Session& before, Id id,
+                  const host::Instance& loaded) {
+    recordSettings(ctx, before, id, [&](const EnvDomain& domain) -> std::optional<double> {
+        if (!domain.paramId) return std::nullopt;
+        const auto value = loaded.paramValue(*domain.paramId);
+        return value ? std::optional(*value) : std::nullopt;
+    });
+}
+
 // Loads one of the plug-in's own on a probe, and keeps the state that leaves: the project never
 // needs the preset itself again.
 Result<PresetLoadResult> loadOwnPreset(EngineApp& app, Id id, const model::FxInstance& fx,
                                        const host::PluginInfo& info,
-                                       const host::NativePreset& preset) {
+                                       const host::NativePreset& preset, cmd::Context& ctx) {
+    const model::Session before = app.view();
     const auto invalid = [&](const Error& e) {
         return Error("fx.preset_invalid", e.message, "/name",
                      e.hint.empty() ? "list the presets again with refresh: true" : e.hint);
@@ -397,7 +409,12 @@ Result<PresetLoadResult> loadOwnPreset(EngineApp& app, Id id, const model::FxIns
     instance.serviceMainThread();
     auto state = instance.saveState();
     if (!state) return invalid(state.error());
+    // What a program sets the edit controller may only learn from the state.
+    if (std::ranges::any_of(before.envelopes,
+                            [&](const auto& e) { return e.value->target.object == id; }))
+        if (auto again = instance.loadState(*state); !again) return invalid(again.error());
     setState(app, id, std::move(*state));
+    recordLoaded(ctx, before, id, instance);
     return PresetLoadResult{preset.name, "plugin"};
 }
 
@@ -437,6 +454,7 @@ Status loadRecorded(EngineApp& app, Id id, const model::FxInstance& fx, const Pr
 
 Result<PresetLoadResult> loadPreset(EngineApp& app, Id id, const model::FxInstance& fx,
                                     const PresetArgs& a, cmd::Context& ctx) {
+    const model::Session before = app.view();
     if (!a.id && !a.name)
         return Error("fx.unknown_preset", "no preset is named", "/name",
                      "give a name or an id from fx.preset.list");
@@ -482,7 +500,7 @@ Result<PresetLoadResult> loadPreset(EngineApp& app, Id id, const model::FxInstan
         }
         if (!chosen) return std::move(chosen).error();
         if (!*chosen) return unknown;
-        return loadOwnPreset(app, id, fx, *info, **chosen);
+        return loadOwnPreset(app, id, fx, *info, **chosen, ctx);
     }
     if (inFactory) {
         auto args = json::Value::object({{"fx", a.fx}, {"name", *a.name}});
@@ -497,6 +515,7 @@ Result<PresetLoadResult> loadPreset(EngineApp& app, Id id, const model::FxInstan
             return Error("fx.preset_invalid", mine->path.string() + ": " + patch.error().message,
                          "/name", "the plugin refused this preset; save it again or delete it");
         app.txn().modify<model::FxInstance>(id, [&](model::FxInstance& f) { f.patch = *patch; });
+        recordPatch(ctx, before, id, *patch);
         return PresetLoadResult{*a.name, "user"};
     }
     auto info = app.plugins().find(fx.plugin.id);
@@ -516,6 +535,7 @@ Result<PresetLoadResult> loadPreset(EngineApp& app, Id id, const model::FxInstan
         return Error("fx.preset_invalid", mine->path.string() + ": " + loaded.error().message,
                      "/name", "the plugin refused this preset; save it again or delete it");
     setState(app, id, std::move(*bytes));
+    recordLoaded(ctx, before, id, **probe);
     return PresetLoadResult{*a.name, "user"};
 }
 
@@ -572,7 +592,9 @@ void addFxPresetLoad(cmd::Registry& registry) {
         "plugin is taken when neither has it. A factory preset or a semantic plugin's user "
         "preset replaces the whole patch (omitted parameters take defaults); any other gives "
         "the plugin's whole state, which the project keeps, so the preset may go afterwards. "
-        "Options such as wet and bypass are not part of a preset.";
+        "Options such as wet and bypass are not part of a preset. A value it changes that a drawn "
+        "envelope plays is kept but not heard (warning automation.overrides); an envelope of one "
+        "point follows the value.";
     c.tags = {"fx", "presets"};
     c.args = presetLoadSchema();
     c.result = schema::object<PresetLoadResult>("fx_preset_load_result")

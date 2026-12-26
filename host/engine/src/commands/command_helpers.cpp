@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <set>
 #include <utility>
 
 #include "automation/env_domain.h"
@@ -314,6 +315,43 @@ void recordMove(Context& ctx, const model::EnvTarget& target, double value) {
                  ", so the value set here is not heard; play in touch mode (env.set) to write the "
                  "move into it, or set it active: false",
              "/envelopes/" + id);
+}
+
+void recordSettings(Context& ctx, const model::Session& before, Id fx,
+                    const std::function<std::optional<double>(const EnvDomain&)>& now) {
+    EngineApp& e = app(ctx);
+    if (e.history().replaying()) return;
+    const model::Session s = e.view();
+    std::set<std::string> played;
+    for (const auto& lane : s.envelopes)
+        if (lane.value->target.object == fx && !model::hostControl(lane.value->target))
+            played.insert(lane.value->target.param);
+    for (const std::string& param : played) {
+        const model::EnvTarget target{fx, param};
+        const auto domain = envDomain(e, s, target, "");
+        const auto value = domain ? now(*domain) : std::nullopt;
+        if (!value) continue;
+        // A plug-in may keep its values with less precision than it is told them.
+        const auto differs = [&](double other) {
+            return std::abs(other - *value) > 1e-6 * std::max(1.0, std::abs(*value));
+        };
+        const auto lane = model::playingEnvelope(s, target);
+        const bool level = lane && model::levelEnvelope(s, *lane);
+        const auto was =
+            level ? s.envelopes.find(*lane)->points.front().value : e.controlValue(before, target);
+        if (!was || differs(*was)) recordMove(ctx, target, *value);
+    }
+}
+
+void recordPatch(Context& ctx, const model::Session& before, Id fx, const json::Value& patch) {
+    const json::Value* params = patch.find("params");
+    if (!params || !params->isObject()) return;
+    recordSettings(ctx, before, fx, [&](const EnvDomain& domain) -> std::optional<double> {
+        const json::Value* given = params->find(domain.canonical);
+        if (!given) return std::nullopt;
+        const auto value = envValue(domain, *given, "");
+        return value ? std::optional(*value) : std::nullopt;
+    });
 }
 
 void carryTakeLanes(EngineApp& app, const model::Session& from, const model::Item& item,

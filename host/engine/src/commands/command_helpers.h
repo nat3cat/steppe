@@ -18,6 +18,7 @@ struct Host;  // supple/commands/dsp.h
 }
 
 namespace supple::engine {
+struct EnvDomain;  // automation/env_domain.h
 
 std::vector<schema::Warning> removeRacksOn(model::EditTxn& t, const model::Session& s,
                                            model::Id track);
@@ -133,6 +134,14 @@ Result<const T*> dangling(const model::Session& s, Id id, std::string path) {
 // Tells the automation that a command moved a control (AutomationWriter::record), and warns where
 // a curve plays instead of the value.
 void recordMove(Context& ctx, const model::EnvTarget& target, double value);
+
+// The same after a command that replaced all the settings of plug-in `fx`, as a preset does:
+// `now` gives a parameter's value, if it has one. What the command left as it was in `before` is
+// no move, but a level lane goes to the setting all the same.
+void recordSettings(Context& ctx, const model::Session& before, Id fx,
+                    const std::function<std::optional<double>(const EnvDomain&)>& now);
+// `patch` is what the plug-in has now, with every parameter in it.
+void recordPatch(Context& ctx, const model::Session& before, Id fx, const json::Value& patch);
 
 // The envelopes on the plug-ins of an item's takes lie in the song: moves those of `takes`, which
 // are its own or, once a command has made them, copies of them, with it to beat `to`. `from` is the

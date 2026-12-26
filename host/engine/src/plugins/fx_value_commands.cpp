@@ -321,6 +321,7 @@ Result<FxPatchResult> fxPatchSet(const FxPatchSetArgs& a, Context& ctx) {
     auto patch = app.fx().mergedPatch(*s.fx.find(*id), *document, true);
     if (!patch) return patchError(std::move(patch).error());
     app.txn().modify<model::FxInstance>(*id, [&](model::FxInstance& fx) { fx.patch = *patch; });
+    recordPatch(ctx, s, *id, *patch);
     // A plug-in, or the module it plays, may have another patch under the name when a branch is
     // merged.
     if (a.name) ctx.setResolvedArgs(patchSetSchema().encode({a.fx, *patch, {}}));
@@ -332,7 +333,8 @@ void addFxPatchSet(cmd::Registry& registry) {
     c.summary = "Replace a semantic patch, or apply a factory patch by name.";
     c.description =
         "Give exactly one of patch or name. Factory names come from fx.patch.list; omitted "
-        "parameters take defaults.";
+        "parameters take defaults. A value it changes that a drawn envelope plays is kept but not "
+        "heard (warning automation.overrides); an envelope of one point follows the value.";
     c.tags = {"fx", "patch"};
     c.args = patchSetSchema();
     c.result = schema::object<FxPatchResult>("fx_patch_result")

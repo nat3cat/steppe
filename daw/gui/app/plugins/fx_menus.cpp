@@ -8,6 +8,7 @@
 #include "plugins/fx_preset_menus.h"
 #include "plugins/fx_window.h"
 #include "plugins/isolation_words.h"
+#include "shell/warning_words.h"
 #include "supple/engine/plugin_layout.h"
 #include "supple/host/bridge.h"
 #include "supple/model/schemas.h"
@@ -335,8 +336,14 @@ void FxWindow::presetMenu(model::Id fx) {
             args["name"] = name;
         else
             args["id"] = id;
-        if (!run("fx.preset.load", std::move(args))) return;
-        setStatus("Loaded " + name);
+        const auto loaded = commands_.tryRun("fx.preset.load", std::move(args));
+        if (!loaded) return notices_.error(loaded.error());
+        const int played = warningsOf(*loaded, "automation.overrides");
+        setStatus("Loaded " + name +
+                  (played == 0 ? ""
+                   : played == 1
+                       ? "; automation plays one of its settings"
+                       : "; automation plays " + std::to_string(played) + " of its settings"));
         refresh();
     };
     hooks.remove = [this, fx](const std::string& name) {
