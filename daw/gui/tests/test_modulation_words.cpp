@@ -273,6 +273,7 @@ TEST_CASE(
     const std::map<std::string, std::string> through{
         {"item_gestures.cpp", "ItemGestures::run (main's runner)"},
         {"item_edits.cpp", "ItemGestures::run"},
+        {"item_automation.cpp", "ItemGestures::run"},
         {"item_menus.cpp", "ItemGestures::run"},
         {"drag_items.cpp", "ItemGestures::run and ArrangeView::runLauncher"},
         {"drag_comp.cpp", "ItemGestures::run"},
