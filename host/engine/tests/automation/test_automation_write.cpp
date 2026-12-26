@@ -293,6 +293,49 @@ TEST_CASE_FIXTURE(Performing, "undo while a control is touched forgets the touch
     CHECK(points(lane) == before);
 }
 
+TEST_CASE_FIXTURE(Performing,
+                  "a lane drawn anew while its control is touched takes the next move") {
+    struct Drawn {
+        const char* points;  // what a script sets between two moves at one moment
+        double after;        // the lane when the control is let go
+    };
+    // Nothing at all, and nothing up to the playhead.
+    for (const Drawn& drawn : {Drawn{"[]", 0}, Drawn{R"([{"beat":12,"value":-20}])", -20}}) {
+        CAPTURE(drawn.points);
+        Performing rig;
+        rig.lane120(R"([{"beat":0,"value":-6},{"beat":8,"value":-10}])");
+        rig.play(1);
+        rig.run(
+            "batch",
+            std::string(
+                R"({"steps":[{"command":"track.set","args":{"track":"tr_1","volume_db":-9}},{"command":"env.points.set","args":{"env":"en_1","points":)") +
+                drawn.points +
+                R"(}},{"command":"track.set","args":{"track":"tr_1","volume_db":-3}}]})");
+        rig.play(1);
+        rig.run("transport.stop");
+        rig.plays(0, 1 - kEdge, drawn.after);
+        rig.plays(1, 1.5, -3);
+        rig.plays(1.5 + kEdge, 8, drawn.after);
+    }
+}
+
+TEST_CASE_FIXTURE(Performing, "a point drawn ahead of a touch leaves the curve that comes back") {
+    lane120(R"([{"beat":0,"value":-6},{"beat":8,"value":-10}])");
+    const auto before = points(lane);
+    play(1);
+    run("track.set", R"({"track":"tr_1","volume_db":-20})");
+    play(0.2);
+    run("env.points.set",
+        R"({"env":"en_1","from_beat":10,"to_beat":12,"points":[{"beat":10,"value":-30}]})");
+    play(0.1);
+    run("track.set", R"({"track":"tr_1","volume_db":-20})");
+    play(1);
+    run("transport.stop");
+    plays(1, 1.8, -20);
+    playsAs(before, 1.8 + kEdge, 4);
+    CHECK(at(points(lane), 5) == doctest::Approx(-30));
+}
+
 TEST_CASE_FIXTURE(Performing, "a merge replays a touch with the curve it gave back") {
     lane120(R"([{"beat":0,"value":0,"shape":"slow"},{"beat":8,"value":-40}])");
     run("transport.stop");

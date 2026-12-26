@@ -210,10 +210,26 @@ void AutomationWriter::enter(Id id, Written& w) {
     writeStep(id, after, pos + kSame, points);
 }
 
+// Whether the curve where the stretch ends is as the pass left it: nobody has drawn there since.
+bool AutomationWriter::intact(const model::Session& s, Id id, const Written& w) {
+    constexpr double kNear = 1e-6;  // further than a place strays between beats and seconds
+    const auto& points = s.envelopes.find(id)->points;
+    const auto& before = w.before->points;
+    const double pos = envelopePosition(s, *w.before, w.seconds);
+    const auto next = firstAfter(points, pos + kNear), was = firstAfter(before, pos + kNear);
+    if (next == points.begin() || std::prev(next)->pos < pos - kNear) return false;
+    if (next == points.end() || was == before.end())
+        return next == points.end() && was == before.end();
+    return *next == *was;
+}
+
 // The value the control has at the end of the stretch, from where it was written to `seconds`.
 void AutomationWriter::fill(Id id, Written& w, double seconds) {
-    if (!w.entered) enter(id, w);
-    const model::Session s = history_.view();
+    model::Session s = history_.view();
+    if (!w.entered || !intact(s, id, w)) {  // else another stretch begins on what is there now
+        enter(id, w);
+        s = history_.view();
+    }
     const model::Envelope& env = *s.envelopes.find(id);
     const double pos = envelopePosition(s, env, seconds);
     double after = envelopePosition(s, env, w.seconds);
@@ -249,10 +265,10 @@ void AutomationWriter::rest(Id id, Written& w, double seconds) {
     fill(id, w, std::max(seconds, w.seconds));
 }
 
-// From here on the curve that was there before the stretch.
+// From here on the curve that was there before the stretch, or that was drawn meanwhile.
 void AutomationWriter::leave(Id id, const Written& w) {
-    if (!w.entered) return;
     const model::Session s = history_.view();
+    if (!w.entered || !intact(s, id, w)) return;
     const model::Envelope& env = *w.before;
     const double pos = envelopePosition(s, env, w.seconds);
     const double edge = envelopePosition(s, env, later(s, w.seconds, kEdgeBeats));

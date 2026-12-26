@@ -121,6 +121,7 @@ class AutomationWriter final : public EditHistory::Companion {
 
     bool move(const model::EnvTarget& target, double value, double seconds, bool now);
     static void begin(Written& written, double seconds);
+    static bool intact(const model::Session& s, model::Id envelope, const Written& written);
     void enter(model::Id envelope, Written& written);
     void rest(model::Id envelope, Written& written, double seconds);
     void fill(model::Id envelope, Written& written, double seconds);
