@@ -223,7 +223,10 @@ Result<json::Value> trackFreezeCommit(const Commit& a, cmd::Context& ctx) {
     auto& app = ctx.service<EngineApp>();
     auto s = app.view();
     SUPPLE_TRY(model::validateFreezeInput(s, a.track));
-    if (s.tracks.find(a.track)->freeze || model::freezeDependencyHash(s, a.track) != a.expected)
+    const auto described = [](const model::Session& session, const std::vector<Id>& track) {
+        return model::freezeDependencyHash(session, track.front());
+    };
+    if (s.tracks.find(a.track)->freeze || !stillAsRendered(app, a.expected, {a.track}, described))
         return Error("freeze.stale_target", "freeze dependencies changed", "/track",
                      "render the current track again");
     const auto owned = model::freezeFxIds(s, a.track);
@@ -248,10 +251,13 @@ Result<json::Value> trackFreezeCommit(const Commit& a, cmd::Context& ctx) {
         }
         app.txn().put<model::FxInstance>(state.fx, state.value);
     }
-    if (model::freezeDependencyHash(app.view(), a.track) != a.freeze.dependencyHash)
+    auto freeze = a.freeze;
+    freeze.dependencyHash = model::freezeDependencyHash(app.view(), a.track);
+    // A build that puts one of them otherwise puts both so.
+    if (freeze.dependencyHash != a.freeze.dependencyHash &&
+        model::freezeDependencyHash(s, a.track) == a.expected)
         return Error("freeze.state", "captured dependency hash mismatch", "/states",
                      "use track.freeze again");
-    auto freeze = a.freeze;
     freeze.source = app.txn().create(a.media);
     app.txn().modify<model::Track>(a.track, [&](auto& t) { t.freeze = freeze; });
     auto out = result(a.track, true);

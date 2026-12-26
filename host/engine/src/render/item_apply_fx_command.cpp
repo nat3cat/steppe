@@ -308,7 +308,17 @@ Result<json::Value> itemRenderFxCommit(const RenderFxCommit& a, Context& ctx) {
     const model::Session s = engine.view();
     auto parts = partsOf(s, a.asked);
     if (!parts) return std::move(parts).error();
-    if (fingerprint(s, *parts, a.asked) != a.expected) return stale();
+    auto named = a.asked.items;
+    named.insert(named.end(), a.asked.takes.begin(), a.asked.takes.end());
+    const auto described = [&](const model::Session& session, const std::vector<Id>& ids) {
+        const auto takes = ids.begin() + static_cast<std::ptrdiff_t>(a.asked.items.size());
+        RenderFxArgs asked = a.asked;
+        asked.items.assign(ids.begin(), takes);
+        asked.takes.assign(takes, ids.end());
+        const auto there = partsOf(session, asked);
+        return there ? fingerprint(session, *there, asked) : there.error().code;
+    };
+    if (!stillAsRendered(engine, a.expected, named, described)) return stale();
     auto out = json::Value::object({{"items", json::Value::array()}});
     std::set<Id> tracks;
     for (const Part& part : *parts) {

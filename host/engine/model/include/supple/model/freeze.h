@@ -10,6 +10,8 @@
 #include "supple/model/session.h"
 
 namespace supple::model {
+// The track without what is only looked at or set up.
+Track soundingTrack(Track track);
 // The track without what acts behind its pre-fader print (fader, pan, mute, where it goes) and what
 // is only looked at or set up: a print stays good when any of that changes.
 Track printedTrack(Track track);

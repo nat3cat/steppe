@@ -146,7 +146,7 @@ Result<json::Value> itemConsolidateCommit(const Commit& a, cmd::Context& ctx) {
     const auto s = app.view();
     auto groups = model::consolidationGroups(s, a.items);
     if (!groups) return groups.error();
-    if (bakeFingerprint(s, a.items) != a.expected) return stale();
+    if (!stillAsRendered(app, a.expected, a.items, bakeFingerprint)) return stale();
     auto out =
         json::Value::object({{"items", json::Value::array()}, {"files", json::Value::array()}});
     for (const auto& group : *groups) {

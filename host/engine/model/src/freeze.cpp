@@ -170,10 +170,20 @@ std::string dependencyHash(const Session& s, Id track, const std::set<Id>& leave
 }
 }  // namespace
 
-Track printedTrack(Track track) {
+Track soundingTrack(Track track) {
     track.name.clear();
     track.color.clear();
     track.notes.clear();
+    track.locked = track.hiddenTcp = track.hiddenMixer = false;
+    track.folderCompact = 0;
+    track.learn.clear();  // controllers move the fader, never the print
+    // Inactive record configuration never reaches the offline signal.
+    track.record = {};
+    return track;
+}
+
+Track printedTrack(Track track) {
+    track = soundingTrack(std::move(track));
     track.parent.reset();
     track.parentSend = {};
     track.volumeDb = track.pan = 0;
@@ -186,11 +196,6 @@ Track printedTrack(Track track) {
     track.panLaw.reset();
     track.mute = false;
     track.solo = Solo::Off;
-    track.locked = track.hiddenTcp = track.hiddenMixer = false;
-    track.folderCompact = 0;
-    track.learn.clear();  // controllers move the fader, never the print
-    // Inactive record configuration never reaches the offline signal.
-    track.record = {};
     return track;
 }
 

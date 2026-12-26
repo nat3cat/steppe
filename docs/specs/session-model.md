@@ -241,7 +241,9 @@ Items can be printed, joined, quantized and written to a file. What the results 
 - **A print doesn't contain the master playrate**, because it plays under it.
 - **Long prints render first and commit later**, as one step. Both ends compare the material (`itemEditFingerprint`)
   and what the render heard, and refuse to commit when it changed ([bakes](automation.md#when-an-edit-takes-or-copies-a-route)).
-  Merging a branch uses the printed file again and renders nothing.
+  Merging a branch uses the printed file again and renders nothing. It is refused if the target changed what the file
+  was made of. The branch's own state from before the print tells that too, since another build may have described the
+  same material otherwise.
 - `item.heal` undoes a cut and nothing else. The pieces must read one source continuously, to the sample, and agree in
   everything but their edges. The exception is the overlap that slicing made, of at most 50 ms. Anything else is
   refused with the advice to consolidate.

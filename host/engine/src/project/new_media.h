@@ -89,6 +89,15 @@ class NewMedia {
 // the audio the edit was made with. "media.missing", "media.changed".
 Result<std::filesystem::path> checkedMedia(EngineApp& app, const model::MediaSource& source);
 
+// What tells what a file was rendered from: the project's `objects` and all that they sound with.
+using Description =
+    std::function<std::string(const model::Session&, const std::vector<model::Id>& objects)>;
+// Whether the project still is what the file of a recorded edit was rendered from, which was
+// `expected` then. On a merge the edit's own branch is asked too: another build may have
+// described the same otherwise.
+bool stillAsRendered(EngineApp& app, const std::string& expected,
+                     const std::vector<model::Id>& objects, const Description& describe);
+
 // The audio files a job reads, hashed on its worker. The model thread then
 // tells by size and time whether they are still the same.
 class InputFiles {

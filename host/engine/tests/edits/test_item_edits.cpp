@@ -997,10 +997,8 @@ TEST_CASE("item.consolidate is stale when a Notes source's item moves during it"
     // off, into the Mod Out input that modulates tk_1's gain. Moving that item onto
     // Modulators (in the closure) or onto a new track (outside it) leaves
     // the module playing nothing: both are edits to what the render read.
-    // Renumbering the closure's tracks in order (the master, tr_1 and tr_4
-    // as tr_1, tr_2 and tr_3; Keys, outside it, kept as written) once hashed
-    // the first the same: the item's track went from Keys's raw "tr_3" to
-    // Modulators renumbered "tr_3".
+    // The closure's tracks are numbered in order (the master, tr_1 and tr_4) and
+    // Keys, outside it, is not: its "tr_3" must not be what Modulators is called.
     for (const char* to : {"rack", "new"}) {
         INFO("to " << std::string(to));
         Fixture f;

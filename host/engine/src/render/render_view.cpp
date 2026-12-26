@@ -145,7 +145,7 @@ Session upstreamSession(const Session& source, Id target, bool auditionNotes) {
     return s;
 }
 
-std::string upstreamFingerprint(const Session& source, Id target, const Session* original) {
+std::string upstreamFingerprint(const Session& source, Id target) {
     const Session s = upstreamSession(source, target);
     std::set<Id> ids;
     for (const auto& e : s.tracks) {
@@ -182,26 +182,11 @@ std::string upstreamFingerprint(const Session& source, Id target, const Session*
         if (ids.count(e.value->target.object)) ids.insert(e.id);
     for (const auto& e : s.autoItems)
         if (ids.count(e.value->envelope)) ids.insert(e.id);
-    // IDs keep their spelling, but those the private view made itself
-    // (mixView's buss and its routes, absent from `original`), whose numbers
-    // follow counters that unrelated creations move: they take a range no
-    // project reaches, so nothing renumbered can share a spelling with an ID
-    // left as written.
-    std::map<Id, Id> remap;
-    if (original) {
-        model::Counters made;
-        const auto exists = [&](Id id) {
-            return original->tracks.contains(id) || original->routes.contains(id) ||
-                   original->fx.contains(id) || original->envelopes.contains(id) ||
-                   original->items.contains(id) || original->takes.contains(id) ||
-                   original->media.contains(id) || original->midi.contains(id) ||
-                   original->groups.contains(id) || original->autoItems.contains(id) ||
-                   original->racks.contains(id) || original->modules.contains(id) ||
-                   original->cables.contains(id) || original->modulations.contains(id);
-        };
-        for (Id id : ids)
-            if (!exists(id)) remap[id] = Id{id.kind, 0x40000000u + ++made[id.kind]};
-    }
+    // What lies outside the closure keeps its spelling where something in it is named after
+    // it, and so the numbers are in a range that no project reaches.
+    std::map<Id, Id> numbers;
+    model::Counters counters;
+    for (Id id : ids) numbers[id] = Id{id.kind, 0x40000000u + ++counters[id.kind]};
     auto value = json::Value::object({{"project", model::toJson(*s.project)}});
     const auto every = [&](const char* key, const auto& objects) {
         json::Value list = json::Value::array();
@@ -216,17 +201,19 @@ std::string upstreamFingerprint(const Session& source, Id target, const Session*
         using T = typename std::decay_t<decltype(*map.begin()->value)>;
         for (const auto& e : map)
             if (ids.count(e.id)) {
-                json::Value one = model::toJson(*e.value);
-                if constexpr (std::is_same_v<T, model::Track>) {
+                json::Value one;
+                if constexpr (!std::is_same_v<T, model::Track>) {
+                    one = model::toJson(*e.value);
+                } else {
+                    one = model::toJson(model::soundingTrack(*e.value));
                     // Its children outside the closure are not read.
                     json::Value kept = json::Value::array();
                     for (Id child : e.value->children)
                         if (ids.count(child)) kept.push_back(child.str());
                     one["children"] = std::move(kept);
                 }
-                const auto to = remap.find(e.id);
-                objects.push_back((to == remap.end() ? e.id : to->second).str());
-                objects.push_back(model::remapIds(one, model::schemaOf<T>().jsonSchema(), remap));
+                objects.push_back(numbers.at(e.id).str());
+                objects.push_back(model::remapIds(one, model::schemaOf<T>().jsonSchema(), numbers));
             }
     };
     append(s.tracks);
@@ -255,7 +242,7 @@ std::string upstreamFingerprint(const Session& source, Id target, const Session*
         for (const auto& heard : run.takes) told.insert(heard.take);
         if (run.files.size() < 2) continue;
         json::Value one = json::Value::array();
-        one.push_back(e.id.str());
+        one.push_back(numbers.at(e.id).str());
         one.push_back(run.from);
         for (const auto& file : run.files) {
             one.push_back(file.offset);

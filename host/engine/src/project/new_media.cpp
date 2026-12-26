@@ -332,6 +332,17 @@ void NewMedia::keep(EngineApp& app) {
     if (app.history().open()) app.history().onRollback([files = files_] { files->drop(); });
 }
 
+bool stillAsRendered(EngineApp& app, const std::string& expected,
+                     const std::vector<model::Id>& objects, const Description& describe) {
+    const std::string now = describe(app.view(), objects);
+    if (now == expected) return true;
+    const model::RecordedTxn* step = app.history().replayed();
+    if (!step || !step->from) return false;
+    std::vector<model::Id> there;
+    for (const model::Id id : objects) there.push_back(step->original(id));
+    return describe(*step->from, there) == now;
+}
+
 Result<fs::path> checkedMedia(EngineApp& app, const model::MediaSource& source) {
     fs::path file = source.path;
     if (file.is_relative()) file = app.mediaDir() / file;

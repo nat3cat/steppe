@@ -30,12 +30,11 @@ void leaveOutItems(model::Session& view, const std::set<model::Id>& items);
 // them), with their chains, items, takes, sources, rack modules, cables and
 // modulation routes, the envelopes and automation items on any of those, the
 // groups of their tracks, the files its takes are stretched with, and the project, tempo, meters
-// and harmonic context. IDs keep their spelling, except those `session` has and `original` lacks (a
-// private view's own objects, numbered by counters that unrelated creations move), which take a
-// range no project reaches; a track outside the closure is not read. A background bake compares it
-// at its start and at its commit.
-std::string upstreamFingerprint(const model::Session& session, model::Id track,
-                                const model::Session* original = nullptr);
+// and harmonic context. A track outside the closure is not read. The closure's objects are
+// numbered in their order and not named, since a private view's own, and those of a branch that
+// is merged, are called otherwise at another time. A background bake compares it at its start
+// and at its commit.
+std::string upstreamFingerprint(const model::Session& session, model::Id track);
 // The same for a print of `track`, taken before its fader: what acts behind that, or is only
 // looked at, may change meanwhile (model::printedTrack).
 std::string printFingerprint(model::Session session, model::Id track);

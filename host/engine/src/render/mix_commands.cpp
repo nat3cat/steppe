@@ -144,7 +144,7 @@ std::string bakeFingerprint(const model::Session& s, const std::vector<Id>& item
     if (!plan) return out + ";" + plan.error().code;
     auto view = mixView(s, *plan, std::set<Id>(items.begin(), items.end()));
     if (!view) return out + ";" + view.error().code;
-    return out + ";" + upstreamFingerprint(view->first, view->second, &s);
+    return out + ";" + upstreamFingerprint(view->first, view->second);
 }
 
 // Where the new channel goes: after the last source in arrange order, under
@@ -181,7 +181,7 @@ Result<json::Value> itemMixToTrackCommit(const Commit& a, cmd::Context& ctx) {
     const auto s = app.view();
     auto plan = planMix(s, a.items);
     if (!plan) return plan.error();
-    if (bakeFingerprint(s, a.items) != a.expected) return stale();
+    if (!stillAsRendered(app, a.expected, a.items, bakeFingerprint)) return stale();
     const auto& media = a.media;
     const auto frames = time::samplesAt(a.end, s.project->sampleRate) -
                         time::samplesAt(a.start, s.project->sampleRate);

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // What becomes of a branch's steps when a merge runs them again: those of an older build,
-// and batches.
+// batches, and what was made with a file that was rendered from the branch.
 #include <algorithm>
+#include <condition_variable>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -19,6 +21,32 @@ using model::Kind;
 namespace {
 
 struct Branched : WarpHost {
+    struct Jobs {
+        std::mutex mutex;
+        std::condition_variable wake;
+        bool done = false;
+    };
+    std::shared_ptr<Jobs> jobs;
+    explicit Branched(std::shared_ptr<Jobs> j = std::make_shared<Jobs>())
+        : WarpHost([j] {
+              std::lock_guard lock(j->mutex);
+              j->done = true;
+              j->wake.notify_all();
+          }),
+          jobs(j) {}
+    // Runs a command to the end of its job.
+    void finish(const char* command, const json::Value& args) {
+        jobs->done = false;
+        const auto job =
+            requireValue(bus->execute({command, args, {cmd::Origin::Type::Test, "warp", {}}}));
+        {
+            std::unique_lock lock(jobs->mutex);
+            jobs->wake.wait(lock, [&] { return jobs->done; });
+        }
+        bus->flushJobEvents();
+        const auto status = requireValue(bus->jobs().status(job.find("job")->asString()));
+        REQUIRE_MESSAGE(status.find("status")->asString() == "done", json::writeCompact(status));
+    }
     // Saves the song and opens it as an older build's. Main has a step of its own, so that
     // a merge runs those of the branch again.
     void age(const std::function<void(json::Value&)>& edit = {}) {
@@ -75,6 +103,27 @@ void forget(json::Value& value, std::string_view command) {
 
 // For age(): the file is this build's.
 void thisBuild(json::Value& song) { song["schema"] = std::string(model::kProjectSchema); }
+
+// Every `expected` of a commit as another build would put it.
+void describeOtherwise(json::Value& value) {
+    if (value.isArray())
+        for (json::Value& one : value.asArray()) describeOtherwise(one);
+    if (!value.isObject()) return;
+    for (auto& [key, one] : value.asObject())
+        if (key == "expected")
+            one = "sha256:another";
+        else
+            describeOtherwise(one);
+}
+
+struct Print {
+    const char* command;
+    const char* args;  // of it_2 on tr_2
+};
+constexpr Print kPrints[] = {{"item.consolidate", R"({"items":["it_2"]})"},
+                             {"item.render-fx", R"({"items":["it_2"]})"},
+                             {"item.mix-to-track", R"({"items":["it_2"]})"},
+                             {"track.freeze", R"({"track":"tr_2","job":true})"}};
 
 }  // namespace
 
@@ -216,4 +265,65 @@ TEST_CASE("a branch that split a warp bundle is merged") {
         CHECK(h.take(3).warpPeers.empty());
         CHECK(h.take(4).warpPeers.empty());
     }
+}
+
+TEST_CASE("a file that a branch rendered is merged with it") {
+    enum class Made { OfWhatBothHave, DescribedOtherwise, CalledOtherwise };
+    for (const Print& print : kPrints)
+        for (const Made made :
+             {Made::OfWhatBothHave, Made::DescribedOtherwise, Made::CalledOtherwise}) {
+            CAPTURE(print.command);
+            CAPTURE(int(made));
+            Branched h;
+            const auto copy = [&](int position) {
+                h.run("track.add");
+                h.run("item.paste", R"({"items":[{"item":"it_1","track":"tr_2","position":)" +
+                                        std::to_string(position) + "}]}");
+            };
+            const auto rendered = [&] {
+                return std::ranges::count_if(h.app->head().media, [](const auto& e) {
+                    return e.id.n > 1;  // the song's own
+                });
+            };
+            if (made == Made::CalledOtherwise) {
+                // Main made a track and an item too.
+                h.branch();
+                h.run("branch.switch", R"({"name":"main"})");
+                copy(4);
+                h.run("branch.switch", R"({"name":"idea"})");
+                copy(8);
+            } else {
+                copy(8);
+                h.branch();
+            }
+            h.finish(print.command, *json::parse(print.args));
+            h.run("branch.switch", R"({"name":"main"})");
+            h.run("track.set", R"({"track":"tr_1","volume_db":-3})");
+            if (made == Made::DescribedOtherwise) h.age(describeOtherwise);
+            CHECK(rendered() == 0);
+            const auto merged = h.call("branch.merge", R"({"from":"idea"})");
+            CHECK_MESSAGE(merged, (merged ? "" : merged.error().toString()));
+            CHECK(rendered() == 1);
+            CHECK(model::checkInvariants(h.app->head()));
+        }
+}
+
+TEST_CASE("a file that a branch rendered is not merged once main changed what it was made of") {
+    for (const Print& print : kPrints)
+        for (const bool otherwise : {false, true}) {
+            CAPTURE(print.command);
+            CAPTURE(otherwise);
+            Branched h;
+            h.run("track.add");
+            h.run("item.paste", R"({"items":[{"item":"it_1","track":"tr_2","position":8}]})");
+            h.branch();
+            h.finish(print.command, *json::parse(print.args));
+            h.run("branch.switch", R"({"name":"main"})");
+            h.run("tempo.set", R"({"points":[{"beat":0,"bpm":90}]})");
+            if (otherwise) h.age(describeOtherwise);
+            const auto refused = requireError(h.call("branch.merge", R"({"from":"idea"})"));
+            CAPTURE(refused.toString());
+            CHECK(refused.code == "branch.conflict");
+            CHECK(refused.toString().find("stale") != std::string::npos);
+        }
 }
