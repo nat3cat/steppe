@@ -409,7 +409,7 @@ void prepareRack(Plan& p, Node& n, const Session& s) {
     for (Stage& st : n.rackStages) {
         st.inputLatency = n.timelineShift + st.before;
         for (ParamLane& lane : st.lanes) lane.curve.shift(st.inputLatency);
-        st.host.eachCurve([&](Automation& a) { a.shift(st.inputLatency + st.latency); });
+        st.levels.eachCurve([&](Automation& a) { a.shift(st.inputLatency + st.latency); });
         st.blockEvents.reserve(moduleEventRoom(p, st));
     }
     // The Mod Out inputs a modulation route reads (ADR-0096).

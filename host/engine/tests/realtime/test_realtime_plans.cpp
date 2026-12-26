@@ -69,18 +69,17 @@ TEST_CASE("a stage that leaves processing mid-ramp does not replay the ramp" *
     host::Transport transport;
     const void* other = &transport;  // an executor that does not own the instance
     stage->instance->setOwner(&p.nodes[0]);
-    // A bypass ramp in flight: from 1.0 (wet) toward 0.0, 480 frames long.
+    // A ramp in flight: from 1.0 (wet) toward 0.0, 480 frames long.
     stage->wet = 0.0;
-    stage->appliedWet = 1.0f;
-    stage->rampFromWet = 1.0f;
-    stage->rampToWet = 0.0f;
-    stage->wetRampLeft = 480;
+    stage->levels.level = stage->levels.gate = stage->levels.from = 1.0;
+    stage->levels.to = 0.0;
+    stage->levels.left = 480;
     REQUIRE(detail::processNode(p, 0, 0, 256, transport, other));  // not ours: pass through
-    CHECK(static_cast<double>(stage->appliedWet) < 0.0);
-    CHECK(stage->wetRampLeft == 0);  // the ramp went with the applied value
+    CHECK(stage->levels.level < 0.0);
     stage->instance->setOwner(nullptr);
-    REQUIRE(detail::processNode(p, 0, 0, 256, transport, nullptr));         // ours again
-    CHECK(static_cast<double>(stage->appliedWet) == doctest::Approx(0.0));  // the new target
+    REQUIRE(detail::processNode(p, 0, 0, 256, transport, nullptr));  // ours again
+    CHECK(stage->levels.level == 0.0);                               // the new target
+    CHECK_FALSE(stage->levels.moving);
     stage->instance->stopProcessing();
 }
 

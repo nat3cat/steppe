@@ -136,9 +136,8 @@ void locateEdge(Edge& edge, bool empties, bool carried) SUPPLE_RT {
 
 // A run starts with the wet level and bypass where their envelopes have them, as a render does.
 static void restartLevels(Stage& st) SUPPLE_RT {
-    if (!st.host.active()) return;
-    st.host.level = st.host.gate = -1.0;
-    st.appliedWet = -1.0f;
+    if (!st.levels.wet.active() && !st.levels.bypass.active()) return;
+    st.levels.level = st.levels.gate = -1.0;
 }
 
 void locateTake(Node& n, TakeChain& tc, std::int64_t pos, bool wrap, bool keepPlaying) SUPPLE_RT {
@@ -712,15 +711,7 @@ void carryStages(std::vector<Stage>& chain, std::vector<Stage>& oldChain) SUPPLE
         st.sleeping = os->sleeping;
         carryVoices(st, *os);
         carrySent(st, *os);
-        st.appliedWet = os->appliedWet;
-        st.rampFromWet = os->rampFromWet;
-        st.rampToWet = os->rampToWet;
-        st.wetRampLeft = os->wetRampLeft;
-        if (os->host.active()) {
-            st.host.level = os->host.level;
-            st.host.gate = os->host.gate;
-        }
-        st.through = os->through;
+        st.levels.carry(os->levels);
         if (carryDelay(st.dry, os->dry)) {
             st.preserveDryOnLocate = true;
             for (std::size_t k = 0; k < std::min(st.branch.size(), os->branch.size()); ++k)
@@ -1171,8 +1162,8 @@ void applyMixBank(Plan& p, NodeClass cls, const MixSlots::Bank& bank) SUPPLE_RT 
             assert(k < bank.stages.size() && p.mix->stageFx[k] == st.fx);
             st.wet = bank.stages[k].wet;
             st.bypass = bank.stages[k].bypass;
-            st.host.holdWet = bank.stages[k].holdWet;
-            st.host.holdBypass = bank.stages[k].holdBypass;
+            st.levels.holdWet = bank.stages[k].holdWet;
+            st.levels.holdBypass = bank.stages[k].holdBypass;
             ++k;
             assert(st.laneSlot + st.lanes.size() <= bank.lanes.size());
             for (std::size_t j = 0; j < st.lanes.size(); ++j) {

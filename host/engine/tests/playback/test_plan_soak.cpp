@@ -69,12 +69,13 @@ struct EngineTestAccess {
     }
     static std::size_t rackRetired(const detail::RackPool& pool) { return pool.retired_.size(); }
     // Callback-only probe, after its driver's completion acknowledgement.
-    static std::uint32_t wetRamp(const Engine& e, Id fx) {
-        std::uint32_t remaining = 0;
+    static long bypassFade(const Engine& e, Id fx) {
+        long remaining = 0;
         for (const auto& node :
              e.impl_->exec_[static_cast<std::size_t>(Executor::Callback)].plan_->nodes)
             detail::forEachStage(node, [&](const detail::Stage& stage) {
-                if (stage.fx == fx) remaining = stage.wetRampLeft;
+                if (stage.fx == fx)
+                    remaining = std::lround(480 * std::fabs(stage.levels.gate - !stage.bypass));
             });
         return remaining;
     }
@@ -990,7 +991,7 @@ void replayBypassCheckpoint() {
     // Adoption and three completed blocks leave 96 samples of the intended
     // 480-sample fade. A fresh offline plan starts fully bypassed.
     soak.backend.advance(engine, 3);
-    REQUIRE(EngineTestAccess::wetRamp(engine, {model::Kind::Fx, 2}) == 96);
+    REQUIRE(EngineTestAccess::bypassFade(engine, {model::Kind::Fx, 2}) == 96);
     soak.audioCheckpoint();
     soak.finish();
 }

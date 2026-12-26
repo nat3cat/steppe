@@ -227,17 +227,16 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
                                   laneModRoutes, laneSlot, mods, modRoutes, modEvents, modHeard,
                                   modEpoch, modRunStart, bypass, instrument, autoBypassOnSilence,
                                   sleeping, processed, faultCleared, badInput, inputLatency,
-                                  rateLive, wet, appliedWet, rampFromWet, rampToWet, wetRampLeft,
-                                  blockRampLeft, host, replaces, through, preserveDryOnLocate,
-                                  latency, dry, out, keyed, keyChannels, key, keyMore, keyPtr,
-                                  inPin, outPin, inPins, outPins, unpinnedHint, inMore, inPtr,
-                                  keyPins, pinned, chanDelay, pinBuf, auxOutPin, wetOuts, auxOut,
-                                  auxOutPtr, auxWritten, blockEvents, voices, pendingVoices,
-                                  noteSources, noteSourceIndex, turns, sourceIds, nextNoteId,
-                                  ownNoteIds, releases, voiceDropped, modDeferred, outStorage,
-                                  outEvents, blocks, openGesture, openGestures, pdcIgnore, parallel,
-                                  group, groupEnd, before, branch, groupChannels, groupIn, groupOut,
-                                  os, osPad, osIn, osKey, osOut, osInPtr, osKeyPtr, osOutPtr] = st;
+                                  rateLive, wet, stageLevels, preserveDryOnLocate, latency, dry,
+                                  out, keyed, keyChannels, key, keyMore, keyPtr, inPin, outPin,
+                                  inPins, outPins, unpinnedHint, inMore, inPtr, keyPins, pinned,
+                                  chanDelay, pinBuf, auxOutPin, wetOuts, auxOut, auxOutPtr,
+                                  auxWritten, blockEvents, voices, pendingVoices, noteSources,
+                                  noteSourceIndex, turns, sourceIds, nextNoteId, ownNoteIds,
+                                  releases, voiceDropped, modDeferred, outStorage, outEvents,
+                                  blocks, openGesture, openGestures, pdcIgnore, parallel, group,
+                                  groupEnd, before, branch, groupChannels, groupIn, groupOut, os,
+                                  osPad, osIn, osKey, osOut, osInPtr, osKeyPtr, osOutPtr] = st;
     d.put(a, "fx", st.fx);
     d.put(a, "instance", st.instance != nullptr);
     d.put(a, "rackMidiBase", st.rackMidiBase);
@@ -287,8 +286,8 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
     d.put(a, "rateLive", st.rateLive);
     d.put(a, "wet", st.wet);
     // Where the wet level and the bypass are is runtime state.
-    [[maybe_unused]] const auto& [wetCurve, bypassCurve, holdWet, holdBypass, level, gate, levels,
-                                  gates] = st.host;
+    [[maybe_unused]] const auto& [wetCurve, bypassCurve, holdWet, holdBypass, level, gate, from, to,
+                                  left, moving, levels, gates] = st.levels;
     dumpAutomation(d, at(a, "hostWet"), wetCurve);
     dumpAutomation(d, at(a, "hostBypass"), bypassCurve);
     d.put(a, "hostHeld", std::array{holdWet, holdBypass});

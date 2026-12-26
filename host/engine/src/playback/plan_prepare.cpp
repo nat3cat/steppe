@@ -297,11 +297,6 @@ void preparePins(Stage& st, int channels, std::size_t block) {
     st.wetOuts = st.instance && !st.instrument
                      ? std::min<std::size_t>(st.instance->ports().outPastPair, st.auxOutPin.size())
                      : 0;
-    // An output pin that is not the same input pin, or an auxiliary output.
-    st.replaces = st.outPin[0] != st.inPin[0] ||
-                  (st.outPin[1] >= 0 && st.outPin[1] != st.inPin[1]) ||
-                  std::any_of(st.auxOutPin.begin() + static_cast<std::ptrdiff_t>(st.wetOuts),
-                              st.auxOutPin.end(), [](int c) { return c >= 0; });
     st.auxOut.resize(st.auxOutPin.size());
     for (auto& buffer : st.auxOut) zeroed(buffer, block);
     st.auxOutPtr.clear();
@@ -468,9 +463,7 @@ void prepareHostLevel(Plan& p, const Session& s, Stage& st, Id id, const model::
     }
     Automation curve = compileEnvelope(s, id, env, p.rate, origin);
     if (!curve.active()) return;
-    (wet ? st.host.wet : st.host.bypass) = std::move(curve);
-    zeroed(st.host.levels, p.block);
-    zeroed(st.host.gates, p.block);
+    (wet ? st.levels.wet : st.levels.bypass) = std::move(curve);
 }
 
 // Parameter topology may have changed during main-thread servicing or
@@ -481,7 +474,9 @@ void prepareLanes(Plan& p, const Session& s) {
     for (Node& node : p.nodes)
         forEachStage(node, [&](Stage& st) {
             st.lanes.clear();
-            st.host = {};
+            st.levels = {};
+            zeroed(st.levels.levels, p.block);
+            zeroed(st.levels.gates, p.block);
             if (!st.instance || st.instance->processFault() != host::Instance::ProcessFault::None)
                 return;
             // On a clip's take FX its lanes are in clip time: beats on a MIDI clip,
@@ -699,7 +694,7 @@ void solveLatencies(Plan& p) {
 void alignStage(Stage& st) {
     for (ParamLane& ln : st.lanes)
         if (!ln.clipTime) ln.curve.shift(st.inputLatency);
-    st.host.eachCurve([&](Automation& a) { a.shift(st.inputLatency + st.latency); });
+    st.levels.eachCurve([&](Automation& a) { a.shift(st.inputLatency + st.latency); });
 }
 
 // Automation lines up with the signal where it is applied: the fader sees
@@ -1069,7 +1064,7 @@ Status prepareRate(Plan& p) {
             st.rateLive = node.live;
             for (auto& lane : st.lanes)
                 if (!lane.clipTime) lane.curve.timeline = timeline;
-            st.host.eachCurve([&](Automation& a) { a.timeline = timeline; });
+            st.levels.eachCurve([&](Automation& a) { a.timeline = timeline; });
         });
         for (auto& take : node.takeChains)
             if (!take.clipChain)

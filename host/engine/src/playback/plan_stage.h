@@ -18,19 +18,34 @@
 
 namespace supple::engine::detail {
 
-// A stage's wet level and bypass where an envelope moves one of them. The curves are heard at the
-// stage's output, whose dry signal is as late as its plug-in; a value held or without a curve is
-// the stage's own (Stage::wet, Stage::bypass). Either gets to a value that jumps within
-// Plan::smoothFrames, so that a step does not click.
-struct HostLevels {
+// How a stage's plug-in is mixed: `level` of its output over its delayed input (the wet level), and
+// `gate` of that over what its output channels had, which other pins may make another signal
+// (0: bypassed). Each goes to what the user set (Stage::wet, Stage::bypass) or, unless a hand holds
+// it, to its envelope's curve, which is heard at the stage's output. They are two fades and stay
+// two, so that whatever moves one of them, or stops moving it, goes on from where it is. Neither
+// gets anywhere sooner than in Plan::smoothFrames: a step does not click.
+struct StageLevels {
     Automation wet, bypass;  // in percent, and on from 0.5
     bool holdWet = false, holdBypass = false;
-    // Where they are after the last block, 0..1 (gate: 0 bypassed); -1: at their next value at
-    // once.
+    // Where they are after the last block, 0..1; -1: at their next value at once.
     double level = -1.0, gate = -1.0;
-    std::vector<float> levels, gates;  // this block's, by frame
+    // The way to a wet level that was set: a hand's steps are further apart than its frames, so
+    // each takes the whole time however small it is.
+    double from = 0.0, to = 0.0;
+    std::uint32_t left = 0;
+    // Whether they move in this block: then `levels` and `gates` have them frame by frame, else
+    // `level` and `gate` are all of it.
+    bool moving = false;
+    std::vector<float> levels, gates;
 
-    bool active() const SUPPLE_RT { return wet.active() || bypass.active(); }
+    float levelAt(std::uint32_t i) const SUPPLE_RT {
+        return moving ? levels[i] : static_cast<float>(level);
+    }
+    float gateAt(std::uint32_t i) const SUPPLE_RT {
+        return moving ? gates[i] : static_cast<float>(gate);
+    }
+    // How much of the plug-in is heard where its output channels had its input.
+    float wetAt(std::uint32_t i) const SUPPLE_RT { return levelAt(i) * gateAt(i); }
     // A bypass that comes and goes keeps its plug-in running, so that it is not behind when it is
     // heard again.
     bool staysBypassed() const SUPPLE_RT { return !bypass.active() || bypass.points().size() == 1; }
@@ -38,6 +53,14 @@ struct HostLevels {
     void eachCurve(Each&& each) {
         each(wet);
         each(bypass);
+    }
+    // Goes on where another plan's left it.
+    void carry(const StageLevels& other) SUPPLE_RT {
+        level = other.level;
+        gate = other.gate;
+        from = other.from;
+        to = other.to;
+        left = other.left;
     }
 };
 
@@ -94,18 +117,7 @@ struct Stage {
     std::int64_t inputLatency = 0;  // stage input's timeline shift, also corrects output events
     bool rateLive = false;
     double wet = 1.0;
-    // The wet level applied at the end of the last block (-1: none yet) and
-    // a ramp toward the target (0 when bypassed): a bypass or wet change
-    // crossfades over Plan::smoothFrames, the plugin running meanwhile.
-    float appliedWet = -1.0f, rampFromWet = 0.0f, rampToWet = 0.0f;
-    std::uint32_t wetRampLeft = 0;
-    std::uint32_t blockRampLeft = 0;  // as this block began
-    HostLevels host;
-    // Bypassed, its output pins have what their channels had. Where that is not what the wet level
-    // fades to (`replaces`), another fade leads there: `through` of its Plan::smoothFrames are
-    // done.
-    bool replaces = false;
-    std::uint32_t through = 0;
+    StageLevels levels;
     bool preserveDryOnLocate = false;
     std::int64_t latency = 0;
     Delay dry;  // bypassed or partly-dry signal, delayed to match the stage

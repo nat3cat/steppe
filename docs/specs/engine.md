@@ -64,8 +64,10 @@ loop.
 
 **A stage** runs one plug-in with dry and wet, bypass, pins and oversampling.
 
-- Bypass keeps the latency. The plug-in goes on until it has faded out, on every channel its pins write to, and
-  each of them has what it had without the plug-in.
+- The wet level mixes the plug-in's output with its delayed input. Bypass fades from that mix to what each
+  channel it writes to has without the plug-in, which crossed pins can make another signal. They are two fades,
+  with an envelope or without (`StageLevels`), so an envelope that comes or goes is not heard by itself.
+- Bypass keeps the latency. The plug-in goes on until it has faded out.
 - A mono plug-in hears `(L + R) / 2` and is copied to both sides. Of a wider one the first two channels are
   the pair, and a warning says how many of the others nothing connects.
 - A *parallel* stage forms a group with the one before it. All of a group hear the same input, on every channel
@@ -173,7 +175,7 @@ as the effect's plug-in and isolation are the same.
 
 **Taken over by each executor as it [adopts](realtime.md#taking-over-a-plan) the plan**, matched by id:
 
-- ramps of faders, wet levels and console stages, and what a knob or an envelope sent last;
+- ramps of faders, wet levels, bypasses and console stages, and what a knob or an envelope sent last;
 - held notes and voices, by source;
 - histories of delays, if both ends and the length are the same. If the length changed, it starts empty;
 - converters of the playrate, and what the launcher plays.

@@ -468,6 +468,7 @@ set(_engine_test_sources
   tests/playback/test_pdc.cpp
   tests/playback/test_plan_dump.cpp
   tests/playback/test_playrate.cpp
+  tests/playback/test_stage_levels.cpp
   tests/playback/test_strips.cpp
   tests/plugins/bridge_patience.cpp
   tests/plugins/test_app_plugin_edits.cpp

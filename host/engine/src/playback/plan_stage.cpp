@@ -529,77 +529,59 @@ host::Transport stageTransport(const Plan& p, const Stage& st, const host::Trans
     return mappedTransport;
 }
 
-// The level to reach: 0 bypassed.
-float wetTarget(const Stage& st) SUPPLE_RT {
-    return static_cast<float>(st.bypass ? 0.0 : st.instrument ? 1.0 : st.wet);
-}
-
-// The wet level at frame `i` of the block: on its ramp, which had `blockRampLeft` frames to go as
-// the block began, or at its target.
-float wetAt(const Plan& p, const Stage& st, float target, std::uint32_t i) SUPPLE_RT {
-    if (st.blockRampLeft <= i + 1) return target;
-    const float t =
-        1.0f - static_cast<float>(st.blockRampLeft - i) / static_cast<float>(p.smoothFrames);
-    return st.rampFromWet + (st.rampToWet - st.rampFromWet) * t;
-}
-
-// How far what the output pins' channels had comes through at frame `i` of the block
-// (Stage::through).
-float throughAt(const Plan& p, const Stage& st, std::uint32_t i) SUPPLE_RT {
-    if (st.host.active()) return 1.0f - st.host.gates[i];  // an envelope has the bypass
-    const auto done =
-        st.bypass ? std::min(st.through + i, p.smoothFrames) : st.through - std::min(st.through, i);
-    return static_cast<float>(done) / static_cast<float>(p.smoothFrames);
-}
-
-// The plug-in's output over the stage's dry signal, crossfading to the wet
-// level `target` while it changes (an instrument's "dry" is what came in: it
-// stays).
-void mixWetDry(const Plan& p, Stage& st, Stereo& sum, std::uint32_t n, float target) SUPPLE_RT {
-    for (std::uint32_t i = 0; i < n; ++i) {
-        const float wet = wetAt(p, st, target, i), dryGain = st.instrument ? 1.0f : 1.0f - wet;
-        sum.l[i] = st.out.l[i] * wet + sum.l[i] * dryGain;
-        sum.r[i] = st.out.r[i] * wet + sum.r[i] * dryGain;
-    }
-    if (n > 0) st.appliedWet = wetAt(p, st, target, n - 1);
-    st.wetRampLeft -= std::min(st.wetRampLeft, n);
-}
-
-// This block's wet level and bypass where envelopes move them, from where they were.
+// This block's wet level and bypass, from where they were (StageLevels). An instrument has no wet
+// level: it adds what it plays to what came in.
 void moveLevels(const Plan& p, Stage& st, std::int64_t pos, std::uint32_t n) SUPPLE_RT {
-    HostLevels& h = st.host;
-    const bool wetMoves = h.wet.active() && !h.holdWet && !st.instrument;
-    const bool gateMoves = h.bypass.active() && !h.holdBypass;
+    StageLevels& v = st.levels;
+    const bool wetDrawn = v.wet.active() && !v.holdWet && !st.instrument;
+    const bool gateDrawn = v.bypass.active() && !v.holdBypass;
     const double wet = st.instrument ? 1.0 : st.wet, gate = st.bypass ? 0.0 : 1.0;
-    const double step = 1.0 / std::max(1.0, double(p.smoothFrames));
-    for (std::uint32_t i = 0; i < n; ++i) {
-        const double toLevel = wetMoves ? std::clamp(h.wet.at(pos + i) / 100.0, 0.0, 1.0) : wet;
-        const double toGate = gateMoves ? (h.bypass.at(pos + i) >= 0.5 ? 0.0 : 1.0) : gate;
-        if (h.gate < 0.0) {
-            h.level = toLevel;
-            h.gate = toGate;
-            if (const auto was = static_cast<double>(st.appliedWet); was >= 0.0) {
-                // The stage's own ramp ends here.
-                h.level = std::max(toLevel, was);
-                h.gate = h.level > 0.0 ? was / h.level : toGate;
-            }
-        }
-        h.level += std::clamp(toLevel - h.level, -step, step);
-        h.gate += std::clamp(toGate - h.gate, -step, step);
-        h.levels[i] = static_cast<float>(h.level);
-        h.gates[i] = static_cast<float>(h.gate);
+    const double frames = std::max(1.0, double(p.smoothFrames)), step = 1.0 / frames;
+    const auto wetAt = [&](std::uint32_t i) SUPPLE_RT {
+        return wetDrawn ? std::clamp(v.wet.at(pos + i) / 100.0, 0.0, 1.0) : wet;
+    };
+    const auto gateAt = [&](std::uint32_t i) SUPPLE_RT {
+        return gateDrawn ? (v.bypass.at(pos + i) >= 0.5 ? 0.0 : 1.0) : gate;
+    };
+    if (v.level < 0.0) {  // new here
+        v.level = wetAt(0);
+        v.left = 0;
     }
-    st.appliedWet = static_cast<float>(h.level * h.gate);
-    st.wetRampLeft = 0;
+    if (v.gate < 0.0) v.gate = gateAt(0);
+    if (wetDrawn) {
+        v.left = 0;
+    } else if (v.left ? wet != v.to : wet != v.level) {
+        v.from = v.level;
+        v.to = wet;
+        v.left = std::max(1u, p.smoothFrames);
+    }
+    v.moving = wetDrawn || gateDrawn || v.left > 0 || v.gate != gate;
+    if (!v.moving) return;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        if (wetDrawn) {
+            v.level += std::clamp(wetAt(i) - v.level, -step, step);
+        } else if (v.left > 0) {
+            v.level = v.left == 1 ? v.to : v.from + (v.to - v.from) * (1.0 - v.left / frames);
+            --v.left;
+        }
+        v.gate += std::clamp(gateAt(i) - v.gate, -step, step);
+        v.levels[i] = static_cast<float>(v.level);
+        v.gates[i] = static_cast<float>(v.gate);
+    }
 }
 
 // The plug-in's output over the stage's dry signal, by the levels of moveLevels. A pinned stage's
-// bypass is its output pins' (runPinned), since its input may be other channels.
-void mixMovedLevels(const Stage& st, Stereo& sum, std::uint32_t n) SUPPLE_RT {
-    const HostLevels& h = st.host;
+// bypass is its output pins' (fadeOutputs): what they had may be another signal than its input.
+void mixWetDry(const Stage& st, Stereo& sum, std::uint32_t n) SUPPLE_RT {
+    const StageLevels& v = st.levels;
+    const auto wetAt = [&](std::uint32_t i)
+                           SUPPLE_RT { return st.pinned ? v.levelAt(i) : v.wetAt(i); };
+    if (!v.moving && !st.instrument && wetAt(0) == 1.0f) {
+        sum.copyFrom(st.out, n);
+        return;
+    }
     for (std::uint32_t i = 0; i < n; ++i) {
-        const float wet = st.pinned ? h.levels[i] : h.levels[i] * h.gates[i];
-        const float dryGain = st.instrument ? 1.0f : 1.0f - wet;
+        const float wet = wetAt(i), dryGain = st.instrument ? 1.0f : 1.0f - wet;
         sum.l[i] = st.out.l[i] * wet + sum.l[i] * dryGain;
         sum.r[i] = st.out.r[i] * wet + sum.r[i] * dryGain;
     }
@@ -633,31 +615,16 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     if (stageUnavailable(st, self)) {
         if (stageQuarantined(st) && !st.faultCleared) clearStageFault(st);
         st.dry.process(sum.l.data(), sum.r.data(), n);  // compensated bypass
-        st.appliedWet = -1.0f;
-        st.wetRampLeft = 0;  // no ramp to carry: `appliedWet` holds nothing
-        st.host.level = st.host.gate = -1.0;
+        st.levels.level = st.levels.gate = -1.0;
         return StageRun::Dry;
     }
-    const bool moved = st.host.active();
-    if (moved) moveLevels(p, st, pos, n);
-    // The wet level to reach (0 bypassed); a change ramps from the level
-    // last applied, the plugin running until the ramp is done.
-    const float target = wetTarget(st);
-    if (st.appliedWet < 0.0f) st.appliedWet = target;  // new here: no ramp
-    if (!moved && (st.wetRampLeft ? target != st.rampToWet : target != st.appliedWet)) {
-        st.rampFromWet = st.appliedWet;
-        st.rampToWet = target;
-        st.wetRampLeft = p.smoothFrames;
-    }
-    st.blockRampLeft = st.wetRampLeft;
+    moveLevels(p, st, pos, n);
     const bool requested = st.instance->takeProcessRequest();
     const bool off =
-        moved ? st.host.staysBypassed() && st.host.gates[0] == 0.0f && st.host.gate == 0.0
-              : st.bypass && st.wetRampLeft == 0 && (!st.replaces || st.through >= p.smoothFrames);
+        st.levels.staysBypassed() && st.levels.gateAt(0) == 0.0f && st.levels.gate == 0.0;
     if (off && st.blockEvents.empty() && !requested &&
         !st.instance->needsAudioFlush()) {  // bypassed and faded out
         st.dry.process(sum.l.data(), sum.r.data(), n);
-        st.appliedWet = 0.0f;
         return StageRun::Ran;
     }
     if (st.autoBypassOnSilence && st.sleeping && st.blockEvents.empty() && !requested &&
@@ -707,13 +674,11 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     if (os > 1)
         for (host::Event& e : st.blockEvents) e.time /= os;
     // Its output not taken: its compensated input (no instrument sound, no
-    // aux outputs), from which the ramp leads back to its wet level once a
-    // block's output is taken again.
+    // aux outputs), from which its gate leads back once a block's output is
+    // taken again.
     const auto passDry = [&] {
         st.dry.process(sum.l.data(), sum.r.data(), n);
-        st.appliedWet = 0.0f;
-        st.wetRampLeft = 0;
-        if (moved) st.host.gate = 0.0;
+        st.levels.gate = 0.0;
         return StageRun::Dry;
     };
     // Not called (inactive, or a block it cannot take): nothing delivered,
@@ -754,21 +719,10 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     // Two loud signals can sum past float's range: those samples are zeroed.
     st.dry.process(sum.l.data(), sum.r.data(), n);
     if (st.dryThrough) {  // its audio is what came in, compensated: there is nothing to fade
-        st.appliedWet = target;
-        st.wetRampLeft = 0;
+        if (!st.levels.bypass.active()) st.levels.gate = st.bypass ? 0.0 : 1.0;
         return StageRun::Ran;
     }
-    if (moved) {
-        mixMovedLevels(st, sum, n);
-        if (scrubbed(sum, n)) incident.bad = true;
-        return StageRun::Ran;
-    }
-    if (st.wetRampLeft == 0 && !st.instrument && target == 1.0f) {
-        sum.copyFrom(st.out, n);
-        st.appliedWet = target;
-        return StageRun::Ran;
-    }
-    mixWetDry(p, st, sum, n, target);
+    mixWetDry(st, sum, n);
     if (scrubbed(sum, n)) incident.bad = true;
     return StageRun::Ran;
 }
@@ -793,66 +747,37 @@ void mixInto(Plan& p, Stage& st, float* to, const float* from, std::uint32_t n, 
 void writeAuxOutputs(Plan& p, const ChainAudio& audio, Stage& st, std::uint32_t n,
                      const void* self) SUPPLE_RT {
     if (!st.auxWritten) return;
-    const bool moved = st.host.active();
-    const float target = wetTarget(st);
-    const bool mixed = moved || st.blockRampLeft > 0 || target != 1.0f;
+    const StageLevels& v = st.levels;
     for (std::size_t k = 0; k < st.auxOutPin.size(); ++k) {
         if (st.auxOutPin[k] < 0) continue;
         const float* from = st.auxOut[k].data();
         float* const to = audio.channel(st.auxOutPin[k]);
         const bool own = k >= st.wetOuts;
-        if (own ? !moved && !st.bypass && st.through == 0 : !mixed)
+        const auto level = [&](std::uint32_t i)
+                               SUPPLE_RT { return own ? v.gateAt(i) : v.wetAt(i); };
+        if (!v.moving && level(0) == 1.0f)
             std::copy_n(from, n, to);
-        else if (own)
-            mixInto(p, st, to, from, n, self,
-                    [&](std::uint32_t i) SUPPLE_RT { return 1.0f - throughAt(p, st, i); });
         else
-            mixInto(p, st, to, from, n, self, [&](std::uint32_t i) SUPPLE_RT {
-                return moved ? st.host.levels[i] * st.host.gates[i] : wetAt(p, st, target, i);
-            });
+            mixInto(p, st, to, from, n, self, level);
     }
 }
 
-// The pair a stage mixed, in `pinBuf`, on its way to its output pins, whose channels may have had
-// something else than its input: that takes its dry signal's place as the plug-in fades. All
+// The pair a stage mixed, in `pinBuf`, over what its output pins' channels had, by its gate. All
 // channels have been delayed by its latency, and none has been written yet.
-void fadeThrough(Plan& p, const ChainAudio& audio, Stage& st, std::uint32_t n,
+void fadeOutputs(Plan& p, const ChainAudio& audio, Stage& st, std::uint32_t n,
                  const void* self) SUPPLE_RT {
-    const bool moved = st.host.active();
-    if (!moved && !st.bypass && st.through == 0) return;
+    const StageLevels& v = st.levels;
+    if (!v.moving && v.gate == 1.0) return;
     for (int side = 0; side < 2; ++side) {
         if (st.outPin[side] < 0) continue;
         float* x = side ? st.pinBuf.r.data() : st.pinBuf.l.data();
         const float* had = audio.channel(st.outPin[side]);
-        if (moved) {  // the pair has its wet level alone (mixMovedLevels)
-            for (std::uint32_t i = 0; i < n; ++i) {
-                const float gate = st.host.gates[i];
-                x[i] = x[i] * gate + had[i] * (1.0f - gate);
-            }
-        } else {
-            if (st.outPin[side] == st.inPin[side]) continue;
-            const float* dry = audio.channel(st.inPin[side]);
-            for (std::uint32_t i = 0; i < n; ++i) {
-                const float t = throughAt(p, st, i);
-                x[i] = t >= 1.0f ? had[i] : x[i] + (had[i] - dry[i]) * t;
-            }
+        for (std::uint32_t i = 0; i < n; ++i) {
+            const float gate = v.gateAt(i);
+            x[i] = x[i] * gate + had[i] * (1.0f - gate);
         }
         if (scrubNonFinite(x, n) != 0) noteInput(p, st, self, true);
     }
-}
-
-// What follows the block: a block whose output was not taken let every channel through. An
-// envelope's bypass leaves its place here for when the envelope goes.
-void passThrough(const Plan& p, Stage& st, std::uint32_t n, StageRun run) SUPPLE_RT {
-    if (run != StageRun::Ran)
-        st.through = p.smoothFrames;
-    else if (st.host.active())
-        st.through = static_cast<std::uint32_t>(
-            std::lround((1.0 - st.host.gate) * static_cast<double>(p.smoothFrames)));
-    else if (st.bypass)
-        st.through = std::min(st.through + n, p.smoothFrames);
-    else
-        st.through -= std::min(st.through, n);
 }
 
 // A pinned stage, or one of a chain with more channels than the pair: the plug-in reads its input
@@ -873,13 +798,11 @@ bool runPinned(Plan& p, const ChainAudio& audio, Stage& st, std::uint32_t n,
         for (int c = from; c < channels; ++c)
             st.chanDelay[static_cast<std::size_t>(c)].process(audio.channel(c), n);
     };
-    if (st.appliedWet < 0.0f) st.through = st.bypass ? p.smoothFrames : 0;  // new here: no fade
     if (!st.pinned) {  // the main pair as usual; the others keep time
         delayChannels(2);
         const StageRun run = runStage(p, st, audio.pair, n, transport, pos, self, bad);
         if (run == StageRun::Failed) return false;
         writeAuxOutputs(p, audio, st, n, self);
-        passThrough(p, st, n, run);
         return true;
     }
     std::copy_n(audio.channel(st.inPin[0]), n, st.pinBuf.l.begin());
@@ -893,12 +816,11 @@ bool runPinned(Plan& p, const ChainAudio& audio, Stage& st, std::uint32_t n,
     // once.
     delayChannels(0);
     if (run == StageRun::Ran && !st.dryThrough) {
-        fadeThrough(p, audio, st, n, self);
+        fadeOutputs(p, audio, st, n, self);
         std::copy_n(st.pinBuf.l.begin(), n, audio.channel(st.outPin[0]));
         if (st.outPin[1] >= 0) std::copy_n(st.pinBuf.r.begin(), n, audio.channel(st.outPin[1]));
         writeAuxOutputs(p, audio, st, n, self);
     }
-    passThrough(p, st, n, run);
     return true;
 }
 
