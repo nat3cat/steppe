@@ -392,7 +392,7 @@ class Dispatcher {
     // Model-thread follow-up work (thread-safe to call): runs at the next
     // flushJobEvents(), i.e. right after the command that is executing, or on
     // the next loop tick when posted from a job's worker. A failure is emitted
-    // as `bus.post_failed` {label, error}. Commands reach the dispatcher with
+    // as `bus.post_failed` {label, error, message}. Commands reach the dispatcher with
     // ctx.service<cmd::Dispatcher>().
     // `Edit` work changes the project on the caller's behalf (adding renders):
     // while a transact() transaction is open (a batch or script waiting in

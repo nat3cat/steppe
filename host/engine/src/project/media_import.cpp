@@ -109,6 +109,11 @@ Status MediaImport::add(const fs::path& file, const std::function<bool(double)>&
     return {};
 }
 
+bool MediaImport::has(const fs::path& file) const {
+    return std::any_of(files_.begin(), files_.end(),
+                       [&](const File& added) { return added.path == file; });
+}
+
 bool MediaImport::current(const EngineApp& app) const {
     return copiesImports(app) == copying_ && app.mediaDir() == mediaDir_;
 }

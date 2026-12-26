@@ -55,6 +55,14 @@ TEST_CASE("recording writer errors stay visible while healthy targets continue")
     CHECK(status->valueText().find("Vocal-1.wav") != std::string::npos);
     CHECK(status->valueText().find("kept") != std::string::npos);
     a.snapshot("recording-write-error.png");
+    // So is a render that could not join the project after it was done.
+    auto failed = json::Value::object({{"label", "render.add_to_project"},
+                                       {"error", "render.stale_target: another project"},
+                                       {"message", "another project"}});
+    shell.engineEvents({{"bus.post_failed", failed}});
+    shell.sync();
+    CHECK(status->valueText().ends_with(
+        "The rendered files were not added to the project: another project"));
     a.root->setContent(std::make_unique<ui::Node>("detached"));
 }
 

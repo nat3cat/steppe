@@ -28,7 +28,8 @@ std::string fileLine(const json::Value& file) {
            formatted("  (%.2f s)", json::number(file, "seconds"));
 }
 
-// A file written: its loudness, then its other formats with their checks.
+// A file written: its loudness, then its other formats with their checks, and what went
+// wrong beside it.
 std::string writtenLine(const json::Value& file) {
     std::string line = fileLine(file);
     if (const json::Value* analysis = file.find("analysis"))
@@ -46,6 +47,8 @@ std::string writtenLine(const json::Value& file) {
                     line += formatted("  %s %.1f %s", json::flag(*c, "ok") ? "ok" : "FAIL",
                                       json::number(*c, "measured", -1000), unit);
     }
+    for (const json::Value& warning : json::items(file, "warnings"))
+        if (warning.isString()) line += "\n    " + warning.asString();
     return line;
 }
 

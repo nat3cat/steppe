@@ -15,6 +15,7 @@
 
 #include "fx_fixture.h"
 #include "generated_media.h"
+#include "render/render_replies.h"
 #include "supple/audio/audio_file.h"
 #include "supple/gui/png.h"
 #include "supple/json/write.h"
@@ -1600,6 +1601,16 @@ TEST_CASE("the render dialog: the preview matches render.dry-run and a job lists
     // before the job, and the import after it.
     CHECK(f.historyCount() == historyBefore + 2);
     CHECK(f.app->head().project->render.find("add_to_project")->asBool());
+}
+
+TEST_CASE("the render dialog's results say what went wrong beside a file") {
+    auto file = json::Value::object({{"path", "/renders/mix.wav"}, {"seconds", 2.0}});
+    file["warnings"] = json::Value::array();
+    file["warnings"].push_back("not added to the project: the disk is full");
+    auto files = json::Value::array();
+    files.push_back(file);
+    const auto shown = gui::renderedFiles(json::Value::object({{"files", files}}));
+    CHECK(shown.lines == "mix.wav  (2.00 s)\n    not added to the project: the disk is full");
 }
 
 TEST_CASE("the render dialog: FLAC, a second file, and the render queue") {

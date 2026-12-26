@@ -262,8 +262,9 @@ void Dispatcher::flushJobEvents() {
         if (work.empty()) break;
         for (auto& [label, fn, kind] : work)
             if (auto done = fn(); !done) {
-                auto payload =
-                    json::Value::object({{"label", label}, {"error", done.error().toString()}});
+                auto payload = json::Value::object({{"label", label},
+                                                    {"error", done.error().toString()},
+                                                    {"message", done.error().message}});
                 host_.emit("bus.post_failed", std::move(payload));
             }
     }

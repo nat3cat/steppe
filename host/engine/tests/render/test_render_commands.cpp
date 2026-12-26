@@ -321,13 +321,15 @@ TEST_CASE_FIXTURE(AppRig, "a render is whole though its files can't be copied in
     CHECK(done.find("status")->asString() == "done");
     const auto& files = *done.find("result")->find("files");
     CHECK(files.size() == 2);
-    for (const auto& file : files.asArray()) CHECK(fs::exists(file.find("path")->asString()));
-    // The project says that they did not come in.
+    for (const auto& file : files.asArray()) {
+        CHECK(fs::exists(file.find("path")->asString()));
+        // It says that it did not come in, and why.
+        const auto* warnings = file.find("warnings");
+        REQUIRE(warnings);
+        INFO(json::writeCompact(*warnings));
+        CHECK(warnings->at(0).asString().starts_with("not added to the project: cannot "));
+    }
     CHECK(app->head().tracks.size() == tracks);
-    bool told = false;
-    for (const auto& [topic, payload] : app->takeEvents())
-        told = told || topic == "bus.post_failed";
-    CHECK(told);
 }
 
 TEST_CASE_FIXTURE(AppRig, "under a master playrate a render's length is its file's") {

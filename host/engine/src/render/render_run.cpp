@@ -170,11 +170,15 @@ class PlanRunner {
         auto entry = describe(task, rendered, startSeconds, std::move(outputs));
         if (!entry) return std::move(entry).error();
         if (p.operation == rs::Source::Mix) run.meters = std::move(rendered.meters);
-        // A file that cannot be read or copied beforehand does not cost the render: it is tried
-        // again where the files join the project, and refused there.
+        // The render is whole without its copy in the project; the others still join it.
         if (run.imports)
-            (void)run.imports->add(task.outputs.front().path,
-                                   [&](double) { return !run.job.cancelled(); });
+            if (auto joined = run.imports->add(task.outputs.front().path,
+                                               [&](double) { return !run.job.cancelled(); });
+                !joined) {
+                json::Value& warnings = (*entry)["warnings"];
+                if (!warnings.isArray()) warnings = json::Value::array();
+                warnings.push_back("not added to the project: " + joined.error().message);
+            }
         if (run.job.cancelled()) return cancelledError();
         run.written.files.push_back(*entry);
         run.written.unfinished = json::Value::array();
@@ -266,7 +270,8 @@ void postAddToProject(EngineApp& app, RenderTarget target, cmd::Dispatcher& disp
                       std::shared_ptr<MediaImport> imports) {
     std::vector<std::pair<std::string, double>> add;  // path, start beat
     for (const json::Value& file : result.find("files")->asArray())
-        add.emplace_back(file.find("path")->asString(), file.find("start_beat")->asDouble());
+        if (const std::string path = file.find("path")->asString(); imports->has(path))
+            add.emplace_back(path, file.find("start_beat")->asDouble());
     if (add.empty()) return;
     dispatcher.post(
         "render.add_to_project",

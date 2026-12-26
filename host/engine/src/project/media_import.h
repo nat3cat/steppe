@@ -39,6 +39,7 @@ class MediaImport {
     // Any thread. `step` hears how far this file is, 0 to 1, and stops it by
     // returning false. "media.changed" for a file that is still written to.
     Status add(const std::filesystem::path& file, const std::function<bool(double)>& step);
+    bool has(const std::filesystem::path& file) const;  // it was added
 
     // Model thread. Whether imports still go where they did: a save may have moved
     // the media folder, and then the files have to be added again.

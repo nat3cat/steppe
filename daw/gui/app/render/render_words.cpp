@@ -157,6 +157,7 @@ constexpr Row kRender[] = {
      "The file could not be written. Check that the renders folder is on a drive with space and "
      "can be written to."},
     {"audio.format", "", "This output format or bit depth is not supported."},
+    {"audio.resample", "", "An audio file has no sample rate that can be used. Export it again."},
     {"media.cache", "",
      "The audio the render plays has to be converted first, and there is no room for that. Free "
      "some disk space."},

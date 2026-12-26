@@ -15,6 +15,7 @@
 #include "rack/mod_source.h"
 #include "rack/rack_controls.h"
 #include "supple/engine/realtime.h"
+#include "supple/json/get.h"
 #include "supple/ui/root.h"
 #include "transport/transport_bar.h"
 
@@ -43,6 +44,10 @@ void Shell::setStatus(const std::string& text) {
 
 void Shell::engineEvents(const std::vector<std::pair<std::string, json::Value>>& events) {
     if (const std::string said = recordingNote(app_.head(), events); !said.empty()) setStatus(said);
+    for (const auto& [topic, payload] : events)
+        if (topic == "bus.post_failed" && json::text(payload, "label") == "render.add_to_project")
+            setStatus("The rendered files were not added to the project: " +
+                      json::text(payload, "message"));
 }
 
 std::unique_ptr<Workspace> Shell::build(ui::Root& root, AppActions& actions, DockPanels panels) {
