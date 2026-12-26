@@ -133,6 +133,7 @@ TEST_CASE("played: a rack plays on through every move of the transport" *
                 then(5000, [&] { p.engine.seek(5.0); });  // while the first note is held
                 then(14000, [&] { p.engine.pause(); });
                 then(20000, [&] { p.engine.play(); });
+                then(30000, [&] { p.engine.setLoop(5.0, 5.2, true); });
                 then(40000, [&] {  // a stop is a pause and a seek
                     p.engine.pause();
                     p.engine.seek(4.0);
@@ -310,6 +311,108 @@ TEST_CASE("played: what a rack times by the song begins where the song does" *
         p.engine.play();
         playsFrom(4.0, 24000);
         p.finish();
+    }
+}
+
+TEST_CASE("played: a loop takes no note from someone who plays into a rack" *
+          doctest::description("rt")) {
+    // Bit for bit what the song without a loop gives: a held note in a module's
+    // envelope, in a plug-in of the rack, and in one a Note Out sends it to.
+    const std::int64_t kFrames = 60000;
+    for (const double rate : {1.0, 1.25}) {
+        RackBuilder b;
+        auto project = b.t.project();
+        project.playrate = {rate, false};
+        b.t.setProject(project);
+        const Id osc = b.stock("vco"), envelope = b.stock("adsr"), amp = b.stock("vca"),
+                 synth = b.plugin("com.suppleaudio.test.sine"),
+                 sent = b.module(model::kNotesOutModule);
+        b.cable(b.notes, "pitch", osc, "pitch");
+        b.cable(b.notes, "gate", envelope, "gate");
+        b.cable(osc, "saw", amp, "in");
+        b.cable(envelope, "env", amp, "cv");
+        b.cable(amp, "out", b.out, "l");
+        for (const Id& to : {synth, sent})
+            for (const char* jack : {"pitch", "gate", "velocity"}) b.cable(b.notes, jack, to, jack);
+        b.cable(synth, "out_l", b.out, "l");
+        const Id other = engine_fixture::addChannel(b.t);
+        engine_fixture::addFx(b.t, other, engine_fixture::fxOf("com.suppleaudio.test.sine"));
+        model::Route send;
+        send.from.module = sent;
+        send.to.track = other;
+        send.midi = model::MidiRouting{};
+        b.t.create(send);
+        const model::Session session = b.done();
+        for (const EngineOptions& options : kExecutors) {
+            INFO("anticipative " << options.anticipative << ", rate " << rate);
+            std::array<std::vector<float>, 2> heard;
+            for (const bool loops : {true, false}) {
+                Player p{kFrames, options, {{6000, 0x90, 60, 100}, {50000, 0x80, 60, 0}}};
+                if (loops) p.engine.setLoop(0.0, 0.2, true);
+                p.load(session);
+                p.runTo(1000);
+                p.engine.play();
+                heard[loops] = p.finish();
+            }
+            CHECK(engine_fixture::peakOf(heard[0], 40000, 50000) > 0.5);
+            CHECK(differsAt(heard[0], heard[1]) == kFrames);
+        }
+    }
+}
+
+TEST_CASE("played: at a loop's end only the song's note in a rack ends" *
+          doctest::description("rt")) {
+    // Left: how many voices are held; right: a trigger as each starts, which is the
+    // song's with every pass.
+    for (const double rate : {1.0, 1.25}) {
+        RackBuilder b;
+        auto project = b.t.project();
+        project.playrate = {rate, false};
+        b.t.setProject(project);
+        b.song(16, {{0, 16 * 960, 0, 60, 100, 0}});
+        b.cable(b.notes, "gate", b.out, "l");
+        b.cable(b.notes, "retrigger", b.out, "r");
+        const model::Session session = b.done();
+        model::EditTxn t(session, 2);
+        t.modify<model::RackModule>(b.notes, [](model::RackModule& m) { m.device.reset(); });
+        const model::Session unheard = t.commit().value();
+        for (const EngineOptions& options : kExecutors) {
+            INFO("anticipative " << options.anticipative << ", rate " << rate);
+            std::array<std::vector<float>, 3> held, starts;
+            for (std::size_t k = 0; k < 3; ++k) {
+                std::vector<std::array<int, 4>> keys;
+                if (k == 0) keys = {{6000, 0x90, 67, 100}, {50000, 0x80, 67, 0}};
+                Player p{60000, options, keys};
+                p.engine.setLoop(0.0, 0.2, true);
+                p.load(k < 2 ? session : unheard);
+                p.runTo(1000);
+                p.engine.play();
+                held[k] = p.finish();
+                starts[k] = p.rig.backend.capture().channels[1];
+            }
+            const auto count = [](const std::vector<float>& x, float n) {
+                return std::count(x.begin() + 7000, x.begin() + 49900, n);
+            };
+            CHECK(count(held[0], 2) == 42900);
+            // A trigger is 48 frames long.
+            const auto passes = std::llround(42900 / (9600 / rate));
+            CHECK(count(starts[0], 1) >= 48 * (passes - 1));
+            CHECK(count(starts[0], 1) <= 48 * (passes + 1));
+            CHECK(count(held[1], 1) >= 42900 - (passes + 1));
+            CHECK(held[0].back() == 1);
+            // As long as nobody plays, it is what the renderer plays, from the frame on
+            // which each began.
+            for (const auto& channel : {held, starts}) {
+                const auto from = [&](std::size_t k) {
+                    return std::find_if(channel[k].begin(), channel[k].end(),
+                                        [](float x) { return x != 0; });
+                };
+                const auto length =
+                    std::min(channel[1].end() - from(1), channel[2].end() - from(2));
+                CHECK(length > 58000);
+                CHECK(std::equal(from(1), from(1) + length, from(2)));
+            }
+        }
     }
 }
 

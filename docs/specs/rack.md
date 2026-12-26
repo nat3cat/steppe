@@ -107,7 +107,7 @@ plan may have run the same instance a moment before.
 plug-ins get. `prepare()` makes a copy of the finished state, and a restart copies it back without allocating.
 
 **A rack someone plays into isn't restarted** when the song stops or jumps ([realtime](realtime.md#cuts-and-monitoring)):
-its voices, tails, oscillators and loops go on. The song's notes in it end, and the player's don't.
+its voices, tails, oscillators and loops go on. The song's notes in it end, also at a loop's end, and the player's don't.
 What the song clocks goes back to its first step (`Schedule::rewind`), and plays from there what the render plays:
 
 - That is a module with inputs named `Clock` and `Reset` and no audio output, if a cable brings the Clock something that

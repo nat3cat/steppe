@@ -37,7 +37,8 @@ bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
 enum class RackLocate : std::uint8_t {
     // An executor takes the node over, or its plan changes: what is held stays.
     Continue,
-    // A loop wrap ends held notes and keeps the modules' history.
+    // A loop wrap ends held notes and keeps the modules' history. Where someone
+    // holds a note, only the song's end.
     Wrap,
     // One on a playrate plan falls inside a block, which has ended the feeds'
     // notes there and started the loop start's (rackTimelineEvents).

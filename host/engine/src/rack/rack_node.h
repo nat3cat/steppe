@@ -137,6 +137,9 @@ struct RackNode {
     // The song stopped or jumped under a rack someone is heard through
     // (RackLocate::RingOn), and it hasn't heard of it yet.
     bool cut = false;
+    // A loop wrapped, and the resets above are due unless someone holds a note:
+    // then only the song's end.
+    bool wrapped = false;
 };
 
 }  // namespace supple::engine::detail

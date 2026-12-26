@@ -541,6 +541,7 @@ void carryRack(RackNode& now, const RackNode& was) SUPPLE_RT {
     now.resetOutputs |= was.resetOutputs;
     now.resetModules |= was.resetModules;
     now.cut |= was.cut;
+    now.wrapped |= was.wrapped;
     now.schedule->carry(*was.schedule);
     constexpr auto kModInputs = static_cast<std::size_t>(rack::host::kModOutInputs);
     for (std::size_t k = 0; k < now.modOutIds.size(); ++k)

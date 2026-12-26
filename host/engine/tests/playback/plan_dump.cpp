@@ -434,7 +434,7 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
                                   ins, inIds, inLate, modOuts, modOutIds, modOutLatencies,
                                   modValues, modHeld, modStale, notes, notesOut, plugins, curves,
                                   clock, origin, midiEpoch, playing, started, own, stoppedAt, live,
-                                  resetNotes, resetOutputs, resetModules, cut] = r;
+                                  resetNotes, resetOutputs, resetModules, cut, wrapped] = r;
     d.put(a, "rack", r.rack);
     d.put(a, "modules", r.modules);
     d.put(a, "instances", static_cast<std::uint64_t>(r.instances.size()));

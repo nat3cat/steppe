@@ -58,12 +58,12 @@ void locateRack(Node& n, std::int64_t pos, RackLocate how) SUPPLE_RT {
     RackNode& r = *n.rack;
     const bool wraps = how == RackLocate::Wrap, seeks = how == RackLocate::Seek,
                ringsOn = how == RackLocate::RingOn;
-    if (how != RackLocate::Continue && !ringsOn) {
+    if (wraps || how == RackLocate::RateWrap) r.wrapped = r.resetOutputs = true;
+    if (wraps) r.resetNotes = true;
+    if (seeks) {
         ++r.midiEpoch;
-        r.resetOutputs = true;
+        r.resetNotes = r.resetOutputs = r.resetModules = true;
     }
-    if (wraps || seeks) r.resetNotes = true;
-    if (seeks) r.resetModules = true;
     if (seeks || ringsOn) r.cut = ringsOn;
     for (NotesFeed& feed : r.notes) {
         auto it =
@@ -86,6 +86,7 @@ namespace {
 // silence, and Mod Outs that hold (ADR-0096).
 void processUnowned(Plan& p, Node& n, std::uint32_t frames) SUPPLE_RT {
     RackNode& r = *n.rack;
+    if (std::exchange(r.wrapped, false)) ++r.midiEpoch;
     for (auto& out : n.rackOuts) out.clear(frames);
     for (auto& output : r.notesOut) {
         output.before = {};
@@ -122,6 +123,38 @@ void endSongNotes(const Plan& p, const Node& n) SUPPLE_RT {
         if (const Edge& e = p.edges[ei]; e.midi && !p.nodes[e.from].heard)
             n.rack->notes[static_cast<std::size_t>(e.midiNotes)].notes->cutSource(
                 routeNamespace(e));
+}
+
+// Whether a note of someone's is held in the rack: from the device, or by a send
+// from a strip they are heard through, whose block is over.
+bool playerHolds(const Plan& p, const Node& n) SUPPLE_RT {
+    for (const NotesFeed& feed : n.rack->notes)
+        if (feed.notes->holds(1)) return true;
+    for (const std::size_t ei : n.in) {
+        const Edge& e = p.edges[ei];
+        const Node& from = p.nodes[e.from];
+        if (!e.midi || !from.heard) continue;
+        // A rack that has just found a note of theirs kept its epoch.
+        if (from.rack && from.rack->midiEpoch != e.midiEpoch) continue;
+        for (std::size_t v = 0; v < e.midiVoices.size(); ++v)
+            if (e.midiVoices[v].delivered &&
+                (from.rack || v >= from.midiHeld.size() ||
+                 (from.midiHeld[v].high && from.midiHeld[v].kind != MidiSlot::Kind::Timeline)))
+                return true;
+    }
+    return false;
+}
+
+// A loop wrapped: what `locateRack` asked for, or only the song's part of it. On
+// a playrate plan that part has ended already.
+void wrapRack(const Plan& p, Node& n) SUPPLE_RT {
+    RackNode& r = *n.rack;
+    if (r.resetModules || !n.heard || !playerHolds(p, n)) {
+        ++r.midiEpoch;
+        return;
+    }
+    if (r.resetNotes) endSongNotes(p, n);
+    r.resetNotes = r.resetOutputs = false;
 }
 
 // The modules outlive this plan: what it gives them is attached here, on the
@@ -367,6 +400,7 @@ bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
         processUnowned(p, n, frames);
         return true;
     }
+    if (std::exchange(r.wrapped, false)) wrapRack(p, n);
     const bool cut = std::exchange(r.cut, false) && !r.resetModules;
     restartRack(r);
     if (cut) {
