@@ -319,7 +319,8 @@ TEST_CASE("rack: a restart empties the waiting cables, the next schedule keeps t
 
 TEST_CASE("rack: a loop goes on through an edit as if there had been none" *
           doctest::description("rt")) {
-    const auto play = [](int edit, int block) {
+    // `edits`: that many before the next block, so a schedule between two of them never runs.
+    const auto play = [](int edit, int block, int edits = 1) {
         Rig rig;
         // What it has heard so far, slowly forgotten.
         const int source = rig.wave(), sum = rig.mix(), ear = rig.ear();
@@ -329,10 +330,12 @@ TEST_CASE("rack: a loop goes on through an edit as if there had been none" *
         rig.cable(sum, ear);
         rig.schedule = rig.scheduled();
         rig.play(edit, block);
-        rig.ear();
-        auto next = rig.scheduled();
-        next->carry(*rig.schedule);
-        rig.schedule = std::move(next);
+        for (int k = 0; k < edits; ++k) {
+            rig.ear();
+            auto next = rig.scheduled();
+            next->carry(*rig.schedule);
+            rig.schedule = std::move(next);
+        }
         rig.play(2000 - edit, block, edit);
         return rig.heard(ear);
     };
@@ -340,4 +343,6 @@ TEST_CASE("rack: a loop goes on through an edit as if there had been none" *
     CHECK((play(1000, 64) == expected));
     CHECK((play(1000, 37) == expected));
     CHECK((play(1024, 512) == expected));
+    CHECK((play(1000, 64, 2) == expected));
+    CHECK((play(1000, 64, 3) == expected));
 }
