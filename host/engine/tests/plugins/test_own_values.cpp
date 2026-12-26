@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 // A plug-in keeps the last value it was sent. Once nothing automates a parameter any more, it is
 // back at its own value: what the project has for it, a render plays and a hand last set
-// (session-plugins.md#state).
+// (session-plugins.md#state-it-changes-by-itself).
 #include <doctest/doctest.h>
 #include <supple/test/result.h>
 
