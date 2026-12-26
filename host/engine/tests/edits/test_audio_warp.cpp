@@ -444,8 +444,11 @@ TEST_CASE("audio quantization swings beat targets and preserves failed edits") {
     h.run("audio.quantize", R"({"items":["it_1"],"grid":0.25,"swing":1,"strength":0.5})");
     const auto& t = *h.app->head().takes.find({model::Kind::Take, 1});
     CHECK(t.stretchMarkers[1].itemPos == doctest::Approx((.15 + .1875) / 2));
+    h.run("take.hits.set", R"({"take":"tk_1","positions":[1.95]})");
     const auto before = model::serializeProject(h.app->head());
-    CHECK_FALSE(h.call("audio.quantize", R"({"items":["it_1"],"grid":1})"));
+    // Its only line is the item's end.
+    CHECK(requireError(h.call("audio.quantize", R"({"items":["it_1"],"grid":1})")).code ==
+          "audio.collision");
     CHECK(model::serializeProject(h.app->head()) == before);
 }
 

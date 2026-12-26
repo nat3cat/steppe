@@ -6,6 +6,7 @@
 #pragma once
 
 #include <algorithm>
+#include <vector>
 
 #include "supple/model/objects.h"
 
@@ -27,6 +28,25 @@ inline double shapeCurve(PointShape shape, double tension, double t) {
             return t + std::clamp(tension, -1.0, 1.0) * t * (1.0 - t);
     }
     return t;
+}
+
+// Points from 0 on: what lay before goes, its value at 0 kept as a point.
+inline void startAtZero(std::vector<EnvPoint>& points) {
+    std::stable_sort(points.begin(), points.end(),
+                     [](const EnvPoint& a, const EnvPoint& b) { return a.pos < b.pos; });
+    const auto first =
+        std::find_if(points.begin(), points.end(), [](const EnvPoint& p) { return p.pos >= 0; });
+    if (first == points.begin()) return;
+    const EnvPoint& before = *(first - 1);
+    EnvPoint at0 = before;
+    at0.pos = 0;
+    if (first != points.end() && first->pos > 0)
+        at0.value +=
+            (first->value - before.value) *
+            shapeCurve(before.shape, before.tension, -before.pos / (first->pos - before.pos));
+    const bool keep = first == points.end() || first->pos > 0;
+    points.erase(points.begin(), first);
+    if (keep) points.insert(points.begin(), at0);
 }
 
 }  // namespace supple::model

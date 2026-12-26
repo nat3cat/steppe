@@ -3,13 +3,15 @@
 // audio.quantize: the hits of audio items on the grid, by warping or by slicing.
 #include <algorithm>
 #include <cmath>
-#include <limits>
+#include <iterator>
+#include <utility>
 
 #include "commands/command_helpers.h"
 #include "commands/grid_args.h"
 #include "commands/owner_args.h"
 #include "items/audio_args.h"
 #include "supple/model/audio_warp.h"
+#include "supple/model/env_shape.h"
 
 namespace supple::engine {
 namespace {
@@ -55,8 +57,17 @@ class HitQuantizer {
         for (std::size_t i = 0; i < hits_.size(); ++i)
             movements.push_back(json::Value::object({{"from", hits_[i]}, {"to", targets_[i]}}));
         for (Id item : items_) SUPPLE_TRY(args_.mode == "warp" ? warp(item) : slice(item));
-        return json::Value::object(
-            {{"items", std::move(changed_)}, {"movements", std::move(movements)}});
+        auto left = json::Value::array();
+        for (double hit : left_) left.push_back(hit);
+        if (!left_.empty())
+            ctx_.warn("audio.hits_left",
+                      std::to_string(left_.size()) + (left_.size() == 1 ? " hit is" : " hits are") +
+                          " not on the grid: another hit is nearer to the same line, or the line "
+                          "is outside the item",
+                      "/items", "use a finer grid, or remove hits with take.hits.set");
+        return json::Value::object({{"items", std::move(changed_)},
+                                    {"movements", std::move(movements)},
+                                    {"left", std::move(left)}});
     }
 
   private:
@@ -184,38 +195,82 @@ class HitQuantizer {
         return std::abs(bars - beats) <= std::abs(steps - beats) ? bars : steps;
     }
 
-    Error collision() const {
-        return Error("audio.collision", "quantized hits collide or reach the item boundary",
-                     "/grid", "use a finer grid or lower strength");
+    // A hit and where it goes, in seconds from the items' start.
+    struct Move {
+        double from, to;
+        double distance() const { return std::abs(to - from); }
+    };
+    // Whether both moves can be made: in order, and with a stretch between them that a
+    // map can hold in every item.
+    bool fit(const Move& a, const Move& b) const {
+        if (b.to <= a.to + apart_) return false;
+        if (args_.mode == "slice") return true;
+        return std::ranges::all_of(maps_, [&](const model::AudioWarpMap& map) {
+            const double rate = (map.sourceAt(b.from) - map.sourceAt(a.from)) / (b.to - a.to);
+            return rate >= 0.01 && rate <= 100;
+        });
     }
 
+    // Each hit goes to its grid line, as far as those around it let it. Of hits that would
+    // land on one line the nearest goes there; the others move with the audio between their
+    // neighbours. So does one whose line is at the item's end or outside the item.
     Status findTargets() {
-        const double apart = 1 / s_.project->sampleRate;
+        for (Id id : items_) maps_.emplace_back(take(id), loop_);
         // A pass has no boundary: what comes before its first hit is the end of another.
-        double previous = warpsLoop() ? -std::numeric_limits<double>::infinity() : 0;
+        const bool bounded = !warpsLoop();
+        const Move start{0, 0}, end{length_, length_};
+        std::vector<Move> kept;
+        const auto fits = [&](const Move& move) {
+            if (!kept.empty()) return fit(kept.back(), move);
+            return !bounded || move.to == 0 || fit(start, move);
+        };
         for (double hit : hits_) {
             const double beat = s_.timeMap->beatAt(start_ + hit);
             const double moved = beat + args_.strength * (nearestLine(beat) - beat);
-            const double target = s_.timeMap->secondsAt(moved) - start_;
-            if (target <= previous + apart || (!warpsLoop() && target >= length_))
-                return collision();
-            targets_.push_back(target);
-            previous = target;
+            Move move{hit, s_.timeMap->secondsAt(moved) - start_};
+            if (bounded) {
+                // One that belongs on the item's start is put there: the audio before it goes.
+                if (std::abs(move.to) <= apart_) move.to = 0;
+                if (move.to < 0 || !fit(move, end)) continue;
+            }
+            while (!kept.empty() && !fits(move) && move.distance() < kept.back().distance())
+                kept.pop_back();
+            if (fits(move)) kept.push_back(move);
         }
-        if (!warpsLoop()) return {};
+        if (!bounded) findPass(kept);
+        auto all = std::exchange(hits_, {});
+        for (const Move& move : kept) {
+            hits_.push_back(move.from);
+            targets_.push_back(move.to);
+        }
+        std::ranges::set_difference(all, hits_, std::back_inserter(left_));
+        if (hits_.empty())
+            return Error("audio.collision", "no hit has a grid line inside the item", "/grid",
+                         "use a finer grid or lower strength");
+        return {};
+    }
+
+    // The quantized pass of a loop, whose first hit follows its last.
+    void findPass(std::vector<Move>& kept) {
         const double first = s_.timeMap->beatAt(start_);
         const double beats = s_.timeMap->beatAt(start_ + pass_) - first;
         const double moved = beats + args_.strength * (passOnGrid(first, beats) - beats);
         newPass_ = s_.timeMap->secondsAt(first + moved) - start_;
-        if (targets_.front() + newPass_ <= targets_.back() + apart) return collision();
-        if (args_.strength == 1 && length_ > newPass_ &&
+        while (!kept.empty()) {
+            const Move next{kept.front().from + pass_, kept.front().to + newPass_};
+            if (fit(kept.back(), next)) break;
+            if (kept.size() > 1 && kept.front().distance() > kept.back().distance())
+                kept.erase(kept.begin());
+            else
+                kept.pop_back();
+        }
+        if (!kept.empty() && args_.strength == 1 && length_ > newPass_ &&
             std::abs(s_.timeMap->beatAt(start_ + length_) - first - moved * length_ / newPass_) >
                 1e-6)
             ctx_.warn("audio.quantize_tempo",
                       "the tempo changes inside the item: only the first pass of the loop is on "
                       "the grid; mode slice quantizes every pass",
                       "/items");
-        return {};
     }
 
     // Stretch markers at the hits; several takes warp as one bundle.
@@ -225,17 +280,19 @@ class HitQuantizer {
         const model::AudioWarpMap map(original, loop_);
         auto& markers = warped.stretchMarkers;
         markers.clear();
-        // The start of the item stays where it is, unless a hit of the loop goes there.
-        const double apart = 1 / s_.project->sampleRate;
-        if (!warpsLoop() || (targets_.front() > apart && targets_.back() < newPass_ - apart))
+        // The start of the item stays where it is, unless a hit goes there.
+        if (warpsLoop() ? targets_.front() > apart_ && targets_.back() < newPass_ - apart_
+                        : targets_.front() > 0)
             markers.push_back({map.sourceAt(0), 0, 0});
         for (std::size_t i = 0; i < hits_.size(); ++i)
             markers.push_back({map.sourceAt(hits_[i]), targets_[i], 0});
         if (warpsLoop())
             markers.push_back(
                 {markers.front().sourcePos + loop_, markers.front().itemPos + newPass_, 0});
-        else
+        else {
             markers.push_back({map.sourceAt(length_), length_, 0});
+            warped.startOffset = markers.front().sourcePos;
+        }
         warped.warpPeers.clear();
         if (items_.size() > 1) {
             for (Id each : items_) warped.warpPeers.push_back(*item(each).activeTake);
@@ -248,24 +305,56 @@ class HitQuantizer {
     }
 
     // Splits the item at its hits and moves the pieces, each starting a little before
-    // its hit to crossfade with the one before.
+    // its hit to crossfade with the one before. A hit on the start cuts what is before it.
     Status slice(Id original) {
         std::vector<Id> pieces{original};
-        for (double hit : hits_) {
+        // Where each piece's material begins and where it goes, the end last.
+        std::vector<double> from{0}, to{0};
+        for (std::size_t i = 0; i < hits_.size(); ++i) {
+            if (targets_[i] == 0) {
+                from.front() = hits_[i];
+                continue;
+            }
             auto split =
                 invokeCommand("item.split",
                               json::Value::object({{"item", pieces.back().str()},
-                                                   {"at", s_.timeMap->beatAt(start_ + hit)}}),
+                                                   {"at", s_.timeMap->beatAt(start_ + hits_[i])}}),
                               ctx_);
             if (!split) return std::move(split).error();
             pieces.push_back(*Id::parse(split->find("right")->asString()));
+            from.push_back(hits_[i]);
+            to.push_back(targets_[i]);
         }
-        // Where each piece's material begins and where it goes, the end last.
-        std::vector<double> from{0}, to{0};
-        from.insert(from.end(), hits_.begin(), hits_.end());
         from.push_back(length_);
-        to.insert(to.end(), targets_.begin(), targets_.end());
+        if (from.front() > 0) SUPPLE_TRY(cutStart(original, from.front()));
         for (std::size_t i = 0; i < pieces.size(); ++i) SUPPLE_TRY(place(pieces[i], i, from, to));
+        return {};
+    }
+
+    // The item's takes `seconds` further in, with the curves on them.
+    Status cutStart(Id piece, double seconds) {
+        const auto now = app_.view();
+        const auto& item = *now.items.find(piece);
+        const double beats = s_.timeMap->beatAt(start_ + seconds) - s_.timeMap->beatAt(start_);
+        for (Id id : item.takes) {
+            app_.txn().modify<model::Take>(id, [&](model::Take& t) {
+                if (t.source && t.source->kind == model::Kind::Midi)
+                    t.startOffset += beats * t.playrate;
+                else
+                    model::rebaseAudioTake(t, seconds, model::loopSeconds(now, item, t));
+            });
+            for (const auto& e : now.envelopes) {
+                if (e.value->target.object != id) continue;
+                app_.txn().modify<model::Envelope>(e.id, [&](model::Envelope& env) {
+                    for (auto& p : env.points) p.pos -= beats;
+                    model::startAtZero(env.points);
+                });
+                for (const auto& a : now.autoItems)
+                    if (a.value->envelope == e.id)
+                        app_.txn().modify<model::AutomationItem>(
+                            a.id, [&](model::AutomationItem& each) { each.position -= beats; });
+            }
+        }
         return {};
     }
 
@@ -322,7 +411,10 @@ class HitQuantizer {
     double start_ = 0, spanEnd_ = 0, length_ = 0;  // the items' span, in seconds
     // Of items that loop: their audio, a pass of it, and that pass quantized, in seconds.
     double loop_ = 0, pass_ = 0, newPass_ = 0;
-    std::vector<double> hits_, targets_;
+    std::vector<double> hits_, targets_;  // those that move, and where to
+    std::vector<double> left_;            // those that do not
+    std::vector<model::AudioWarpMap> maps_;
+    const double apart_ = 1 / s_.project->sampleRate;
     json::Value changed_ = json::Value::array();
 };
 
@@ -337,8 +429,11 @@ void registerAudioQuantizeCommand(cmd::Registry& registry) {
         "requires unwarped input; strength 0 splits without moving hits. Items that loop share the "
         "map of one pass, whose length goes to the grid as well, so that every pass is on it. The "
         "grid counts its steps, and the pairs swing moves, from each bar's start, so every bar "
-        "line "
-        "is on it in any metre; grid_from song counts from beat 0.";
+        "line is on it in any metre; grid_from song counts from beat 0. A hit "
+        "that belongs on the items' start is put there, and the audio before it is cut. Of hits "
+        "nearest to one line the closest goes there; the others, and a hit whose line is at the "
+        "end or outside the items, move with the audio around them: left has their times in "
+        "seconds from the start, with a warning audio.hits_left.";
     c.args = schema::object<QuantizeArgs>("audio_quantize")
                  .field("items", &QuantizeArgs::items,
                         schema::arrayOf(timelineItemArg()).minItems(1).maxItems(128))

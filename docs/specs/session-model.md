@@ -255,8 +255,9 @@ Items can be printed, joined, quantized and written to a file. What the results 
 **Hits are stored, not found again.** `take.hits.detect` listens in a job and commits positions in the source. They are
 used only while the source is the one they were found in. `audio.quantize` then moves them to the grid, by one warp map
 for all takes that belong together, or by cutting all of them at the same times. The map of a loop has the hits of one
-pass, and the pass itself ends on the grid too, so that every pass is on it. Hits that would cross each other, or the
-edge of an item that plays once, refuse the whole edit.
+pass, and the pass itself ends on the grid too, so that every pass is on it. Of hits that belong
+on one line the nearest goes there and the others move with it; one that belongs on the item's start is put there, and
+one that belongs on its end or outside it stays. The answer lists the hits that are not on the grid.
 
 ## The song's context
 

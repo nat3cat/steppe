@@ -38,31 +38,6 @@ bool clipLaysAsOneItem(const model::Session& s, const model::Clip& clip, const m
            std::abs(P - content) <= 1e-9 * std::max(1.0, P) && (!clip.loop.on || wholeLoop);
 }
 
-namespace {
-
-// Points from 0 on: what lay before goes, its value at 0 kept as a point.
-void fromZero(std::vector<model::EnvPoint>& pts) {
-    std::stable_sort(
-        pts.begin(), pts.end(),
-        [](const model::EnvPoint& a, const model::EnvPoint& b) { return a.pos < b.pos; });
-    const auto first =
-        std::find_if(pts.begin(), pts.end(), [](const model::EnvPoint& p) { return p.pos >= 0; });
-    if (first == pts.begin()) return;
-    model::EnvPoint at0 = *(first - 1);
-    if (first != pts.end() && first->pos > 0) {
-        const model::EnvPoint& a = *(first - 1);
-        const model::EnvPoint& b = *first;
-        const double k = (0 - a.pos) / (b.pos - a.pos);
-        at0.value = a.value + (b.value - a.value) * model::shapeCurve(a.shape, a.tension, k);
-    }
-    at0.pos = 0;
-    const bool keep = first == pts.end() || first->pos > 0;
-    pts.erase(pts.begin(), first);
-    if (keep) pts.insert(pts.begin(), at0);
-}
-
-}  // namespace
-
 FxEnvelopeMap fxEnvelopesToClip(const model::Session& s, model::ClipKind kind, double startBeat,
                                 double startSec) {
     const auto map = s.timeMap;
@@ -74,7 +49,7 @@ FxEnvelopeMap fxEnvelopesToClip(const model::Session& s, model::ClipKind kind, d
                         : (time ? p.pos : map->secondsAt(p.pos)) - startSec;
         env.timebase =
             kind == model::ClipKind::Midi ? model::Timebase::Beats : model::Timebase::Time;
-        fromZero(env.points);
+        model::startAtZero(env.points);
     };
 }
 
@@ -127,7 +102,7 @@ FxEnvelopeMap fxEnvelopesFromClip(const model::Session& s, model::ClipKind kind,
             p.pos = kind == model::ClipKind::Midi ? pos + p.pos - phase
                                                   : map->beatAt(startSec + p.pos - phase);
         env.timebase = model::Timebase::Beats;
-        fromZero(env.points);
+        model::startAtZero(env.points);
     };
 }
 
@@ -138,7 +113,7 @@ FxEnvelopeMap takeEnvelopesFromClip(const model::Session& s, model::ClipKind kin
         const model::Timebase kept = env.timebase;
         timeline(env);  // timeline beats, pass after pass
         for (auto& p : env.points) p.pos -= pos;
-        fromZero(env.points);  // from the item's start
+        model::startAtZero(env.points);  // from the item's start
         env.timebase = kept;
     };
 }
