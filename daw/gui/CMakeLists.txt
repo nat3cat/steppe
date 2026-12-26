@@ -438,7 +438,7 @@ if(SUPPLE_BUILD_TESTS)
     # archived readers used to exercise saved chains and their editors.
     add_dependencies(gui-app.tests plugin-zephyr plugin-linden plugin-firefly plugin-strata
                      plugin-scree plugin-cirrus plugin-ibis plugin-aurora plugin-rill plugin-flint
-                     plugin-meridian)
+                     plugin-meridian plugin-kestrel plugin-cornice plugin-rime plugin-moraine)
     add_dependencies(gui-app.tests plugin-player plugin-bracken plugin-hickory plugin-yarrow plugin-ghyll plugin-sundew
                      plugin-gorse plugin-treeline plugin-sorrel plugin-teasel plugin-larch)
     target_compile_definitions(gui-app.tests PRIVATE SUPPLE_GUI_TEST_STOCK_PLUGINS=1)

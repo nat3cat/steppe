@@ -25,7 +25,7 @@ struct Meridian : Effect {
                                   .description =
                                       "Loudness meter with LUFS, true peak, stereo image and tonal "
                                       "balance. Compare with a reference.",
-                                  .features = {"analyzer", "stereo"},
+                                  .features = {"analyzer", "mastering", "stereo"},
                                   .sidechain = true};
     Param aim = continuous("Target", -40, -5, -14)
                     .withKey("target")

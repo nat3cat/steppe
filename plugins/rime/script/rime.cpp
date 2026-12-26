@@ -51,8 +51,10 @@ struct Rime : Instrument {
         .id = "com.suppleaudio.rime",
         .vendor = "Supple Audio",
         .version = "1.0.0",
-        .description = "Bowed, rubbed, scraped and struck metal and skin with two moving contacts.",
-        .features = {"synthesizer", "stereo"},
+        .description =
+            "Bowed, rubbed, scraped and struck percussion. Move two contacts across a cymbal, "
+            "gong, drum skin or steel ring.",
+        .features = {"com.suppleaudio:percussion", "synthesizer", "stereo"},
         .voices = kPolyphony};
 
     Param surface = choice("Surface", {"Cymbal", "Gong", "Skin", "Ring"}, 0)

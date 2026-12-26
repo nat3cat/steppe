@@ -29,7 +29,7 @@ struct Moraine : Instrument {
                                   .description =
                                       "Stereo sampler with waveform-matched stretching, granular "
                                       "chords, loop tuning and slice mapping.",
-                                  .features = {"sampler", "stereo"},
+                                  .features = {"sampler", "granular", "stereo"},
                                   .channels = {2, 1},
                                   .voices = kVoices};
 

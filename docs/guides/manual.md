@@ -78,7 +78,8 @@ The sidebar button at the far right, or `Alt+S`, opens and closes it. Each proje
   mute, loop, lock and takes. For a track: name, colour, volume, pan and your notes about it. With several
   selected, a field that differs reads "mixed", and what you type goes to all of them.
 - **Browser** (`B`) has four pages. Select tracks and press Enter, or drag what you want onto a track.
-  - **Plug-ins**, searchable by name, maker or kind ("reverb"). **Rescan** finds newly installed ones.
+  - **Plug-ins**. Search by name, maker, kind or use. Type *gong* for Rime or *mastering*
+    for Cornice, Kestrel and Meridian. **Rescan** finds newly installed plug-ins.
   - **Chains**, the effect chains you saved.
   - **Files** on disk. **Play** previews an audio file on outputs 1 and 2, beside the project: no meter,
     recording or render contains it. Only the first ten minutes at 48 kHz are played.
