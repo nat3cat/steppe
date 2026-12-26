@@ -13,6 +13,7 @@
 #include "plugins/bridge_patience.h"
 #include "rack/rack_app.h"
 
+#include <chrono>
 #include <span>
 
 using namespace app_test;
@@ -68,6 +69,8 @@ struct Rig : RackApp {
     // Counted from the last edit's plan. Threads of their own prepare its media and render ahead
     // from it, and these cycles take no time that they could do it in.
     void cycles(int n) {
+        // The first save gives the project another folder, and the next edit is loaded once a job
+        // has looked for its audio there.
         while (app->preparingAudio()) {
             supple::sleepFor(std::chrono::milliseconds(1));
             app->tick();
@@ -91,6 +94,14 @@ struct Rig : RackApp {
     void stand() {
         REQUIRE(app->transport().stop());
         cycles(40);
+    }
+    // While the song stands, the renderer comes to a new plan at a pace of its own, and only then
+    // is the value given back.
+    void awaitReturned() {
+        while (!app->instances().automatedKeys(kFx).empty()) {
+            supple::sleepFor(std::chrono::milliseconds(1));
+            cycles(1);
+        }
     }
     double rendered() { return double(render(app->head(), 0.1).audio.channels[0].back()); }
     // Plays with an envelope at the other value and saves the project.
@@ -133,6 +144,7 @@ TEST_CASE("a parameter is back at its own value when its envelope goes" *
                                                  ? R"({"env":"en_1","active":false})"
                                                  : "{}";
                     rig.run(how, args);
+                    if (!playing) rig.awaitReturned();
                     rig.cycles(ahead ? 200 : 60);  // the renderer is that far ahead
                     CHECK(rig.heard() == own);
                     CHECK(rig.rendered() == own);
