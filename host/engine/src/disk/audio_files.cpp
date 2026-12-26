@@ -169,7 +169,8 @@ void AudioFiles::prune(std::uint64_t incoming) {
     std::error_code ec;
     const auto now = fs::file_time_type::clock::now();
     for (const auto& found : listFolder(folder_, ec)) {
-        std::error_code gone;  // another process may be pruning too
+        std::error_code gone;                        // another process may be pruning too
+        if (!found.is_regular_file(gone)) continue;  // the names of files in use
         const Entry entry{found.path(), fs::last_write_time(found.path(), gone),
                           fs::file_size(found.path(), gone)};
         if (gone) continue;
