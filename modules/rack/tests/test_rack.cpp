@@ -992,8 +992,9 @@ TEST_CASE("rack: Notes keeps equal-pitch MIDI sources independent in every alloc
         patch.modules = {{1, notes.get(), false, {}}};
         auto schedule = Schedule::build(patch);
         REQUIRE(schedule);
-        std::array<host::MidiEvent, 4> events{{{0, 0x90, 60, 100, false, 11, 7},
+        std::array<host::MidiEvent, 5> events{{{0, 0x90, 60, 100, false, 11, 7},
                                                {1, 0x90, 60, 80, false, 12, 8},
+                                               {2, 0xA0, 60, 127, false, 12, -1},
                                                {10, 0x80, 60, 0, false, 11, 7},
                                                {20, 0x80, 60, 0, false, 12, 8}}};
         static_cast<host::Notes*>(notes->host())->bind(events);
@@ -1007,6 +1008,11 @@ TEST_CASE("rack: Notes keeps equal-pitch MIDI sources independent in every alloc
             return total;
         };
         CHECK(gates(5) == (mode >= 3 ? 1 : 2));
+        // A key's pressure presses the note of its own source.
+        double pressure = 0;
+        for (int voice = 0; voice < schedule->outputChannels(0, 3); ++voice)
+            pressure += schedule->output(0, 3)[voice * kGrid + 5];
+        CHECK(pressure == 1);
         CHECK(gates(15) == 1);
         CHECK(gates(25) == 0);
     }

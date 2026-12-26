@@ -488,7 +488,8 @@ void Notes::handle(const MidiEvent& e, int voices, int mode) {
         off(key, mode, e.source, e.noteId);
     } else if (type == 0xA0) {
         for (Voice& v : voice_)
-            if (v.key == key && (v.held || v.sustained)) v.pressure = (e.data2 & 0x7F) / 127.0;
+            if (v.key == key && v.source == e.source && (v.held || v.sustained))
+                v.pressure = (e.data2 & 0x7F) / 127.0;
     } else if (type == 0xB0) {
         if (key == 1) {
             modwheel_ = (e.data2 & 0x7F) / 127.0;
