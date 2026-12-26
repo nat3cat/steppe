@@ -104,7 +104,7 @@ SavedHistory VersionStore::saved(bool fullHistory) const {
     std::set<std::uint64_t> protectedIds = keep;
     for (const auto& sb : out.branches) protectedIds.insert(sb.base);
     squashSteps(
-        out.versions, protectedIds, [](const Version&) { return false; }, [] { return true; },
+        out.versions, true, protectedIds, [](const Version&) { return false; }, [] { return true; },
         [](std::uint64_t) {}, [](const Version&) {});
     // Nothing undoes past a base, so the root behind the oldest needed
     // version goes; that version becomes the root.

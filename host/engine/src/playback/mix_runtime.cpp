@@ -21,7 +21,13 @@ namespace supple::engine {
 // unchanged, including any collection added to Session in the future.
 bool detail::sameInputsExcept(const model::Session& a, const model::Session& b,
                               std::initializer_list<model::Kind> allowed) {
-    if (a.blobs != b.blobs || a.extraSections != b.extraSections) return false;
+    if (a.extraSections != b.extraSections) return false;
+    // A state's name is its content, and one that no plug-in has is nobody's input.
+    if (a.blobs != b.blobs)
+        for (const auto& fx : b.fx)
+            if (const auto& state = fx.value->state;
+                state && a.blobs.contains(*state) != b.blobs.contains(*state))
+                return false;
     bool same = true;
     model::forEachCollection(a, [&]<class T>(const model::IdMap<T>& entries) {
         if (same && !entries.sameStorage(model::Traits<T>::map(b)))

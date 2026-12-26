@@ -1720,3 +1720,90 @@ TEST_CASE("incremental history bytes and retention match a full recount across m
     CHECK(copy.retainedBytes() == VersionStoreAccountingTest::recount(copy));
     CHECK(fast.retainedBytes() == bytes);
 }
+
+TEST_CASE("a project keeps the states its plug-ins have and those its steps name, no others") {
+    std::size_t size = 1;
+    const auto bytes = [&](std::uint8_t b) { return std::vector<std::uint8_t>(size, b); };
+    const auto text = [&](std::uint8_t b) { return "sha256:" + sha256Hex(bytes(b)); };
+    Id fx;
+    // A step gives the plug-in these states one after the other, and names each of them.
+    const auto step = [&](VersionStore& vs, const std::vector<std::uint8_t>& states,
+                          std::string key = {}) {
+        EditTxn t(*vs.head(), vs.nextVersion());
+        TxnRecord record{"fx.state", "test", {}, std::move(key)};
+        for (const auto b : states) {
+            t.putBlob(text(b), std::make_shared<const Blob>(Blob{.data = bytes(b)}));
+            t.modify<FxInstance>(fx, [&](FxInstance& f) { f.state = text(b); });
+            record.invocations.push_back(inv("fx.state", R"({"state":")" + text(b) + "\"}"));
+        }
+        auto next = requireValue(t.commit(EditTxn::Source::Command));
+        REQUIRE(vs.commit(std::move(next), record, t.changes(), {}));
+    };
+    const auto project = [&](std::uint64_t budget) {
+        Project p;
+        p.historyBudgetBytes = budget;
+        EditTxn first(Session::create(p), 1);
+        FxInstance made;
+        made.plugin = {.format = "clap", .id = "x.plugin"};
+        fx = first.create(made);
+        first.modify<Track>(kMaster, [&](Track& t) { t.chain = {fx}; });
+        return VersionStore(requireValue(first.commit()));
+    };
+    const auto states = [&](const Session& s) {
+        std::set<std::string> out;
+        for (const auto& [hash, blob] : s.blobs) out.insert(hash);
+        return out;
+    };
+    const auto inFile = [&](const VersionStore& vs) {
+        return states(*requireValue(parseProjectFile(serializeProjectFile(vs))).store.head());
+    };
+    using States = std::set<std::string>;
+
+    VersionStore vs = project(1ULL << 30);
+    for (std::uint8_t b = 0; b < 10; ++b) step(vs, {b});
+    CHECK(states(*vs.head()) == States{text(9)});
+    CHECK(inFile(vs) == States{text(9)});
+    REQUIRE(vs.undo());
+    CHECK(states(*vs.head()) == States{text(8)});
+    // A step that brought two holds both. Alone in a file, nothing runs it again.
+    step(vs, {20, 21});
+    CHECK(states(*vs.head()) == States{text(20), text(21)});
+    CHECK(inFile(vs) == States{text(21)});
+    // One gesture, one step.
+    step(vs, {30}, "gesture");
+    step(vs, {31}, "gesture");
+    CHECK(states(*vs.head()) == States{text(30), text(31)});
+    step(vs, {40});
+    CHECK(states(*vs.head()) == States{text(40)});
+
+    // A step that takes over earlier ones, in the history and in a file with a branch, has the
+    // states that a merge of it will ask for.
+    for (const std::uint64_t budget : {std::uint64_t{1}, std::uint64_t{1} << 30}) {
+        CAPTURE(budget);
+        VersionStore branched = project(budget);
+        REQUIRE(branched.createBranch("idea", "main"));
+        REQUIRE(branched.switchBranch("idea"));
+        for (std::uint8_t b = 0; b < 5; ++b) step(branched, {b});
+        step(branched, {6, 7});
+        const auto named = [&](const VersionStore& store) {
+            std::size_t checked = 0;
+            store.forEachVersion([&](const Version& v) {
+                for (const auto& call : v.txn.invocations) {
+                    CHECK(v.session->blobs.contains(call.args.find("state")->asString()));
+                    ++checked;
+                }
+            });
+            return checked;
+        };
+        CHECK(named(branched) == 7);
+        CHECK(named(requireValue(parseProjectFile(serializeProjectFile(branched))).store) == 7);
+    }
+
+    // Of main alone no step runs again, and the budget is for what can be undone.
+    size = 16 * 1024;
+    VersionStore full = project(20 * size);
+    for (std::uint8_t b = 0; b < 60; ++b) step(full, {b});
+    CHECK(full.retainedBytes() <= 20 * size);
+    CHECK(full.history(100).size() > 10);
+    CHECK(full.historyTruncated());
+}

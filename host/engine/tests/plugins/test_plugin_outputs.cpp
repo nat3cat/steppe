@@ -692,3 +692,24 @@ TEST_CASE_FIXTURE(AppRig, "another FX's overflow keeps a healthy writable output
     CHECK(savedGain(*app, gainId) == doctest::Approx(-12));
     app->stopEngine();
 }
+
+TEST_CASE("a project file has the state that a plug-in has now, and none that it had before") {
+    EdgeRig rig(true);
+    for (std::uint8_t last = 1; last < 8; ++last) {
+        changeAndSay(*rig.app->instanceOf(kFx), last);
+        rig.settle();
+        rig.run("track.set", R"({"track":"tr_1","name":")" + std::to_string(last) + "\"}");
+    }
+    CHECK(rig.stored() == Bytes{0, 0, 0, 7});
+    rig.run("project.save", R"({"path":"states.json"})");
+    const auto text = requireValue(readTextFile(rig.root.path / "states.json"));
+    const auto saved = requireValue(model::parseProject(text));
+    CHECK(std::distance(saved.blobs.begin(), saved.blobs.end()) == 1);
+    CHECK(saved.blobs.at(*saved.fx.find(kFx)->state)->data == Bytes{0, 0, 0, 7});
+    // Undo has them all.
+    for (std::uint8_t last = 6; last > 0; --last) {
+        rig.run("history.undo");
+        rig.run("history.undo");
+        CHECK(rig.held() == Bytes{0, 0, 0, last});
+    }
+}

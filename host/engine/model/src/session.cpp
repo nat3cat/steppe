@@ -5,6 +5,7 @@
 #include "supple/model/audio_warp.h"
 #include "supple/model/groups.h"
 #include "supple/model/numeric.h"
+#include "version_objects.h"
 
 #include <algorithm>
 
@@ -173,6 +174,7 @@ Result<Session> EditTxn::commit(Source source) {
         linkCopiedPeers(*this, Session(draft_), copiedPeers_);
     SUPPLE_TRY(checkStructure(draft_, editValidated_, source));
     if (source != Source::Migration) SUPPLE_TRY(validateFrozenEdit(base_, draft_));
+    if (source == Source::Command) dropUnusedStates(draft_, &base_);
     return draft_;
 }
 

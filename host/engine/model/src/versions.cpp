@@ -180,6 +180,7 @@ Result<std::uint64_t> VersionStore::commit(Session session, TxnRecord txn,
         // The combined step takes the invocations over: no branch leads to the old head any
         // more, so whoever still holds it reads its session alone. A copy at every move would
         // make a fader held through a long pass slower and slower.
+        takeNamedStates(v, head);
         v.invocationBytes += invocationBytes(head);
         head.invocationBytes = 0;
         std::vector<Invocation> inv = std::move(head.txn.invocations);

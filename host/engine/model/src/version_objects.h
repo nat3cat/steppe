@@ -41,6 +41,13 @@ std::map<Id, Id> compose(const std::map<Id, Id>& inner, const std::map<Id, Id>& 
 // through `remap`: a branch object as it reads with the target's IDs.
 json::Value withTargetIds(const Session& s, Id id, const std::map<Id, Id>& remap);
 
+// Drops the plug-in states that no plug-in of `s` has. With `before`, the session that `s` was
+// made from, one that it lacks stays: a step names every state it brought, also one it then
+// replaced, and a merge runs the step again.
+void dropUnusedStates(Session& s, const Session* before = nullptr);
+// `folded` goes into `step`, which takes its invocations over, and with them the states they name.
+void takeNamedStates(Version& step, const Version& folded);
+
 // `from` and every version they descend from, by any parent. An id `versions` no longer holds is
 // included, and ends its line.
 std::set<std::uint64_t> reachableFrom(const std::map<std::uint64_t, Version>& versions,
@@ -50,7 +57,8 @@ std::set<std::uint64_t> reachableFrom(const std::map<std::uint64_t, Version>& ve
 // while `more()` holds. The child keeps its end snapshot and takes the
 // combined replay log, changes, created IDs and the fields both touched.
 // Roots, merges and `exact` children (leased snapshots) stay as they are.
-void squashSteps(std::map<std::uint64_t, Version>& versions,
+// The states that the log names go with it if a merge may `rerun` it.
+void squashSteps(std::map<std::uint64_t, Version>& versions, bool rerun,
                  const std::set<std::uint64_t>& protectedIds,
                  const std::function<bool(const Version&)>& exact,
                  const std::function<bool()>& more,

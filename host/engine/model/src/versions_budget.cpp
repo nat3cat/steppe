@@ -223,7 +223,7 @@ bool VersionStore::historyTruncated() const {
     return false;
 }
 
-void squashSteps(std::map<std::uint64_t, Version>& versions,
+void squashSteps(std::map<std::uint64_t, Version>& versions, bool rerun,
                  const std::set<std::uint64_t>& protectedIds,
                  const std::function<bool(const Version&)>& exact,
                  const std::function<bool()>& more,
@@ -253,6 +253,7 @@ void squashSteps(std::map<std::uint64_t, Version>& versions,
                 };
                 remember(child);
                 remember(v);
+                if (rerun) takeNamedStates(child, v);
                 child.parents = v.parents;
                 auto inv = std::move(v.txn.invocations);
                 inv.insert(inv.end(), child.txn.invocations.begin(), child.txn.invocations.end());
@@ -296,9 +297,11 @@ void VersionStore::enforceBudget() {
     for (const auto& [id, v] : versions_)
         if (leased(v)) protectedIds.insert(id);
     // Oldest first, independently across branch lineages. Forks, merge nodes,
-    // redo steps, leases and what a merge will read remain exact.
+    // redo steps, leases and what a merge will read remain exact. Without another branch there is
+    // no merge, and the states of plug-ins are what costs most: kept, they would leave nothing to
+    // undo.
     squashSteps(
-        versions_, protectedIds, leased, [&] { return size.bytes > budget; },
+        versions_, branches_.size() > 1, protectedIds, leased, [&] { return size.bytes > budget; },
         [&](std::uint64_t id) { size.drop(id); }, [&](const Version& v) { account(v); });
 }
 

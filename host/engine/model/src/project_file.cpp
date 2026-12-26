@@ -14,6 +14,7 @@
 #include "supple/base/sha256.h"
 #include "supple/model/freeze.h"
 #include "supple/model/schemas.h"
+#include "version_objects.h"
 
 namespace supple::model {
 
@@ -652,9 +653,14 @@ json::Value projectFileToJsonImpl(const VersionStore& store, bool history,
         put(head);
         for (auto& [id, v] : saved.versions) put(v.session);
     }
-    json::Value doc = projectToJson(*head);
     const SavedBranch& main = saved.branches.front();
-    if (saved.branches.size() == 1 && saved.versions.size() == 1 && main.redo.empty()) return doc;
+    if (saved.branches.size() == 1 && saved.versions.size() == 1 && main.redo.empty()) {
+        // No step is saved that could name a state from before.
+        Session alone = *head;
+        dropUnusedStates(alone);
+        return projectToJson(alone);
+    }
+    json::Value doc = projectToJson(*head);
     auto section =
         json::Value::object({{"current", saved.current},
                              {"next_version", saved.next},

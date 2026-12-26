@@ -218,7 +218,8 @@ or a MIDI output. Parent sends are not routes, and a master's hardware outputs a
 **A plug-in's settings are its patch or its state.** One with [semantic
 parameters](semantic-params-extension.md) has a patch, which can be read, compared and merged. Any other has an opaque
 state, kept as a blob by its hash, and the last values of its parameters. Those values are only for display; the state
-is what counts.
+is what counts. A version holds the states that its plug-ins have and those that its own step names, for a merge, and the
+file has those of the versions saved in it.
 
 A plug-in that is missing here, or of an unknown format, keeps everything and passes audio through. The project
 survives being opened on another machine.
@@ -337,7 +338,7 @@ who made it.
 **History has a budget** (`history_budget_bytes`). Beyond it the oldest steps are joined into "earlier history".
 Heads, points where branches part, redo steps, versions that a render or a clipboard holds, and those that a paste
 copied from which some branch or `main` still lacks stay exact, even if the budget is passed. Shared data is counted
-once.
+once. While `main` is the only branch, no merge can ask for the states that only the joined steps named, and they go.
 
 ## Branches
 

@@ -35,6 +35,46 @@ std::vector<Change> coalesce(const std::vector<Change>& a, const std::vector<Cha
     return out;
 }
 
+void dropUnusedStates(Session& s, const Session* before) {
+    if (s.blobs.begin() == s.blobs.end()) return;
+    std::set<std::string_view> used;
+    for (const auto& fx : s.fx)
+        if (fx.value->state) used.insert(*fx.value->state);
+    const auto stays = [&](const auto& entry) {
+        return used.contains(entry.first) || (before && !before->blobs.contains(entry.first));
+    };
+    if (std::all_of(s.blobs.begin(), s.blobs.end(), stays)) return;
+    BlobStore kept;
+    for (const auto& entry : s.blobs)
+        if (stays(entry)) kept.put(entry.first, entry.second);
+    s.blobs = std::move(kept);
+}
+
+void takeNamedStates(Version& step, const Version& folded) {
+    std::set<std::string_view> lacking;
+    for (const auto& [hash, blob] : folded.session->blobs)
+        if (!step.session->blobs.contains(hash)) lacking.insert(hash);
+    if (lacking.empty()) return;
+    std::set<std::string_view> named;
+    const std::function<void(const json::Value&)> look = [&](const json::Value& v) {
+        if (v.isString())
+            if (const auto hash = lacking.find(v.asString()); hash != lacking.end())
+                named.insert(*hash);
+        if (v.isArray())
+            for (const auto& x : v.asArray()) look(x);
+        if (v.isObject())
+            for (const auto& x : v.asObject()) look(x.value);
+    };
+    for (const Invocation& call : folded.txn.invocations) look(call.args);
+    if (named.empty()) return;
+    Session s = *step.session;
+    for (const auto hash : named) {
+        const std::string key(hash);
+        s.blobs.put(key, folded.session->blobs.at(key));
+    }
+    step.session = std::make_shared<const Session>(std::move(s));
+}
+
 EntryInfo entryInfo(const Session& s, Id id) {
     if (id.kind == Kind::Project) return {true, s.version};
     EntryInfo out;
