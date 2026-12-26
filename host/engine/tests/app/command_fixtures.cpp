@@ -148,6 +148,22 @@ void setupFixture(EngineApp& app, cmd::Dispatcher& d, std::string_view fixture) 
         }
         return;
     }
+    if (fixture == "song_with_two_mics" || fixture == "song_with_linked_mics") {
+        // it_1 on tr_1 and it_2 on tr_2, whose files were imported one after the other
+        for (const auto& [mic, track, level] :
+             {std::tuple{"Kick", "tr_1", .5f}, std::tuple{"Snare", "tr_2", .25f}}) {
+            run("track.add", json::writeCompact(json::Value::object({{"name", mic}})));
+            const fs::path file = app.mediaDir() / (std::string(mic) + ".wav");
+            REQUIRE(audio::writeWav(
+                file, {app.head().project->sampleRate, {std::vector<float>(48000, level)}}));
+            run("item.add",
+                json::writeCompact(json::Value::object(
+                    {{"track", track}, {"position", 0}, {"audio_file", file.string()}})));
+        }
+        if (fixture == "song_with_linked_mics")
+            run("audio.recording.join", R"({"items":["it_1","it_2"]})");
+        return;
+    }
     // gain/gain.cpp in the DSP script library; dsp_player: and the script
     // player on the plugin path (the harness gives it); dsp_player_editor:
     // a player built with its editor.

@@ -36,6 +36,7 @@ void registerRecordCommands(cmd::Registry& registry);
 void registerAudioQuantizeCommand(cmd::Registry& registry);
 void registerTakeHitsCommands(cmd::Registry& registry);
 void registerTakeStretchCommands(cmd::Registry& registry);
+void registerRecordingLinkCommands(cmd::Registry& registry);
 void registerConsolidateCommands(cmd::Registry& registry);
 void registerMediaCollectCommands(cmd::Registry& registry);
 void registerMediaLocateCommand(cmd::Registry& registry);
@@ -184,6 +185,7 @@ void registerEngineCommands(cmd::Registry& registry) {
     registerAudioQuantizeCommand(registry);
     registerTakeHitsCommands(registry);
     registerTakeStretchCommands(registry);
+    registerRecordingLinkCommands(registry);
     registerConsolidateCommands(registry);
     registerMediaCollectCommands(registry);
     registerMediaLocateCommand(registry);

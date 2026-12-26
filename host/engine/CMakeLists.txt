@@ -82,6 +82,7 @@ supple_add_library(engine
     src/items/item_commands.cpp
     src/items/item_import_command.cpp
     src/items/item_paste.cpp
+    src/items/recording_link_commands.cpp
     src/items/take_bake_command.cpp
     src/items/take_commands.cpp
     src/items/take_hits_commands.cpp

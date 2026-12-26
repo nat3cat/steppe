@@ -624,9 +624,10 @@ TEST_CASE("every edit command a saved branch may replay has been audited") {
     // while replaying. The scene commands take no file: they copy takes as
     // clip.add {item} and item.add {clip} do.
     static const std::set<std::string> audited{
-        "arrangement.build", "audio.quantize", "audio.warp.detach", "audio.warp.reset",
-        "autoitem.add", "autoitem.duplicate", "autoitem.remove", "autoitem.set", "autoitem.unpool",
-        "cable.add", "cable.remove", "cable.set", "chord.remove", "chord.set",
+        "arrangement.build", "audio.quantize", "audio.recording.detach", "audio.recording.join",
+        "audio.warp.detach", "audio.warp.reset", "autoitem.add", "autoitem.duplicate",
+        "autoitem.remove", "autoitem.set", "autoitem.unpool", "cable.add", "cable.remove",
+        "cable.set", "chord.remove", "chord.set",
         "clip.add",  // as item.add
         "clip.duplicate", "clip.move", "clip.remove", "clip.set", "context.write", "env.add",
         "env.move", "env.paste", "env.points.set", "env.remove", "env.set", "env.write.commit",
