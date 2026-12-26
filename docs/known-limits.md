@@ -31,7 +31,8 @@ delete its line.
 
 - Audio warp needs matching takes, straight slopes and an item that is not
   looped.
-- Take FX have no sidechain. There are no FX containers.
+- Take FX have no sidechain.
+- There are no FX containers. Use parallel FX or a rack.
 - A take's `pitch` envelope, which only a file can bring, is not played.
 - Projects saved before pan laws could be chosen play about 3.5 dB louder for each
   strip on the way to the master. They say so when they open.
