@@ -416,34 +416,8 @@ TEST_CASE("scene.capture pooled shares the MIDI") {
     CHECK(l.head().midi.find(*l.head().takes.find(c.takes[0])->source)->pooled);
 }
 
-TEST_CASE("scene.capture refuses several items, an item on an edge, an offset, nothing") {
+TEST_CASE("scene.capture refuses a section that holds nothing, and one that is not there") {
     Song l;
-    SUBCASE("several items of one track inside the section") {
-        l.run("item.add", R"({"track": "tr_1", "bar": 2, "notation": "voice bass; 1: C2:w"})");
-        l.run("region.add", R"({"start": 0, "end": 8})");
-        const Error e = l.fails("scene.capture", R"({"region": "rg_1"})");
-        CHECK(e.code == "scene.capture.items");
-        CHECK(e.message.find("it_1") != std::string::npos);
-        CHECK(e.message.find("it_2") != std::string::npos);
-        CHECK(e.path == "/args/region");
-    }
-    SUBCASE("an item straddling the section's edge") {
-        l.run("region.add", R"({"start": 2, "end": 8})");  // it_1 runs 0..4
-        const Error e = l.fails("scene.capture", R"({"region": "rg_1"})");
-        CHECK(e.code == "scene.capture.edge");
-        CHECK(e.message.find("start") != std::string::npos);
-        l.run("region.add", R"({"start": 0, "end": 2})");
-        CHECK(l.fails("scene.capture", R"({"region": "rg_2"})").message.find("end") !=
-              std::string::npos);
-    }
-    SUBCASE("an item that starts after the section does") {
-        l.run("item.add",
-              R"({"track": "tr_2", "position": 2, "notation": "voice pad; 1: C3:h r:h"})");
-        l.run("region.add", R"({"start": 0, "end": 8})");  // the pad runs 2..6
-        const Error e = l.fails("scene.capture", R"({"region": "rg_1"})");
-        CHECK(e.code == "scene.capture.offset");
-        CHECK(e.message.find("it_2") != std::string::npos);
-    }
     SUBCASE("a section with no item") {
         l.run("region.add", R"({"start": 16, "end": 20})");
         CHECK(l.fails("scene.capture", R"({"region": "rg_1"})").code == "scene.capture.empty");

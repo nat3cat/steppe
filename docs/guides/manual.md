@@ -503,7 +503,8 @@ written items sound slightly different, and Steppe says so. To get exactly what 
 menu. **Lay out scenes…** does several in a row, each with its number of bars. Each becomes a section with the
 scene's name. Nothing is overwritten: if there are items in the way, Steppe says where.
 
-**Go back.** Right-click a section in the ruler and choose **Capture as scene**.
+**Go back.** Right-click a section in the ruler and choose **Capture as scene**. The clips play what the section plays,
+also where an item runs over its edge or starts later.
 
 ## Music code
 

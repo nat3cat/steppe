@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <optional>
 #include <tuple>
 
 #include "commands/command_helpers.h"
@@ -90,8 +91,9 @@ double roundToGrid(double beat) { return std::round(beat * 960.0) / 960.0; }
 // follows in it, with each source's context carried over; others are refused.
 class MidiMerger {
   public:
-    MidiMerger(const model::Session& s, model::EditTxn& txn, const std::vector<Id>& ids)
-        : s_(s), txn_(txn), ids_(ids), lone_(ids.size() == 1) {}
+    MidiMerger(const model::Session& s, model::EditTxn& txn, const std::vector<Id>& ids,
+               std::optional<double> from)
+        : s_(s), txn_(txn), ids_(ids), from_(from), lone_(ids.size() == 1) {}
 
     Status run() {
         SUPPLE_TRY(readParts());
@@ -141,7 +143,7 @@ class MidiMerger {
                 parts_.push_back({id, t});
             }
         }
-        if (parts_.size() < 2) return refuse("one item with one take: nothing to merge");
+        if (parts_.size() < 2 && !from_) return refuse("one item with one take: nothing to merge");
         return {};
     }
 
@@ -168,7 +170,7 @@ class MidiMerger {
         base_ = *std::ranges::min_element(ids_, {}, [&](Id id) { return startOf(id); });
         last_ = *std::ranges::max_element(ids_, {},
                                           [&](Id id) { return model::itemEndBeat(s_, item(id)); });
-        start_ = startOf(base_);
+        start_ = std::min(startOf(base_), from_.value_or(startOf(base_)));
         end_ = model::itemEndBeat(s_, item(last_));
         heard_ = item(base_).activeTake.value_or(item(base_).takes.front());
     }
@@ -226,7 +228,7 @@ class MidiMerger {
         const double from = t.contextPhase + t.startOffset;
         bool cut = false;
         auto points =
-            model::contextOver(t, from - (lead ? leadIn_ * rate : 0.0),
+            model::contextOver(t, from - (lead ? (leadIn_ + startOf(p.item) - start_) * rate : 0.0),
                                from + model::itemLengthBeats(s_, item(p.item)) * rate, &cut);
         if (cut)
             return refuseFollow(p.take.str() +
@@ -360,6 +362,7 @@ class MidiMerger {
     const model::Session& s_;
     model::EditTxn& txn_;
     const std::vector<Id>& ids_;
+    const std::optional<double> from_;
     const bool lone_;
     std::vector<Part> parts_;
     model::ClipFollow follow_ = model::ClipFollow::None;  // every take's
@@ -372,8 +375,9 @@ class MidiMerger {
 
 }  // namespace
 
-Status mergeMidi(const model::Session& s, model::EditTxn& txn, const std::vector<Id>& ids) {
-    return MidiMerger(s, txn, ids).run();
+Status mergeMidi(const model::Session& s, model::EditTxn& txn, const std::vector<Id>& ids,
+                 std::optional<double> from) {
+    return MidiMerger(s, txn, ids, from).run();
 }
 
 }  // namespace supple::engine::detail

@@ -9,7 +9,7 @@ performance becomes part of the arrangement. Why it works this way is in
 | Part | Where |
 | --- | --- |
 | scenes and clips as objects, what must hold | `host/engine/model/src/launcher.cpp` |
-| clips to items and back, sections | `host/engine/src/launcher/clip_conversion.cpp`, `scene_section_commands.cpp`, `scene_capture_command.cpp` |
+| clips to items and back, sections | `host/engine/src/launcher/clip_conversion.cpp`, `scene_section_commands.cpp`, `scene_capture_command.cpp`, `section_items.cpp` |
 | contexts, and what a note sounds as | `host/engine/model/src/follow.cpp`, `host/engine/src/launcher/clip_context.cpp` |
 | clips compiled into a channel, their phase, switching in a block | `host/engine/src/launcher/clip_player*.cpp`, `clip_launch.h`, `host/engine/src/playback/plan_clips.h` |
 | where a launch switches | `host/engine/src/launcher/launch_place.cpp` |
@@ -57,8 +57,11 @@ the item's place converts the units, point by point, and there and back at one p
 `scene.insert` lays a scene into the timeline over whole bars, as items for its clips and a region with the scene's
 name. `arrangement.build` does that for a list of scenes. `scene.capture` makes a scene from the items of a region.
 
-- **Nothing is guessed.** A track that already has an item in the span, or a region in which a track has two items or
-  one that crosses an edge is refused.
+- **Nothing is guessed.** A track that already has an item in the span is refused, and so is a region that one clip for
+  each track cannot play alike: several audio items on a track that are not pieces of one, or an audio item that fades
+  across the region's edge or in after its start. The error names every such track.
+- A captured clip plays what its track plays in the region: an item is cut at the edges, one that starts later is silent
+  until then, and several MIDI items are merged as `item.consolidate` merges them. The arrangement is not changed.
 - Each is one undo step. Everything is checked before anything changes, and an error points at the entry of the list.
 - `write_context` also writes the keys and chords that the scene's clips were written in, so that a song built from
   scenes has a lead sheet. It leaves out a section where the song already has points, or where two clips disagree, and

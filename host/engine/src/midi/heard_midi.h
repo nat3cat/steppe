@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #pragma once
 
+#include <optional>
 #include <vector>
 
 #include "supple/model/session.h"
@@ -27,5 +28,8 @@ void heardMidi(const model::Session& s, const model::Item& it, const model::Take
 // heard take plays (gaps empty, overlaps layered); one item's MIDI takes layer
 // into one take. The earliest item keeps its id, settings, take name and take
 // FX; the others are removed. Gains that differ are written into the velocities.
-Status mergeMidi(const model::Session& s, model::EditTxn& txn, const std::vector<model::Id>& ids);
+// `from`: the beat the result starts at when that is before the first item's; then
+// one item with one take will do, and its notes are written out from there.
+Status mergeMidi(const model::Session& s, model::EditTxn& txn, const std::vector<model::Id>& ids,
+                 std::optional<double> from = {});
 }  // namespace supple::engine::detail

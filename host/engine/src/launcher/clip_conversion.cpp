@@ -182,7 +182,8 @@ Result<std::vector<Id>> copyTakesFor(model::EditTxn& t, const model::Session& s,
         }
         model::Take copy = *tk;
         if (pooled && copy.source && copy.source->kind == model::Kind::Midi) {
-            if (const model::MidiSource* m = s.midi.find(*copy.source); m && !m->pooled)
+            if (const model::MidiSource* m = t.get<model::MidiSource>(*copy.source);
+                m && !m->pooled)
                 t.modify<model::MidiSource>(*copy.source,
                                             [](model::MidiSource& src) { src.pooled = true; });
         } else {

@@ -111,6 +111,7 @@ supple_add_library(engine
     src/launcher/scene_commands.cpp
     src/launcher/scene_launch.cpp
     src/launcher/scene_section_commands.cpp
+    src/launcher/section_items.cpp
     src/launcher/section_context.cpp
     src/midi/hardware_midi.cpp
     src/midi/learn_commands.cpp
@@ -400,6 +401,7 @@ set(_engine_test_sources
   tests/launcher/test_launch_unheard.cpp
   tests/launcher/test_launch_unheard_f6.cpp
   tests/launcher/test_launch_unheard_rate.cpp
+  tests/launcher/test_scene_capture.cpp
   tests/launcher/test_scene_passes.cpp
   tests/launcher/test_scene_section.cpp
   tests/midi/test_learn.cpp
