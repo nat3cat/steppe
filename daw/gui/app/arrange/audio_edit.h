@@ -23,8 +23,8 @@ namespace supple::gui {
 class AudioEdit {
   public:
     explicit AudioEdit(UiCommands& commands) : commands_(commands) {}
-    // `operation`: detect, quantize, slice or reset. Hits not known yet are
-    // found first, and the edit runs when they are (poll).
+    // On items or clips. `operation`: detect, warp, slice or reset. Hits not
+    // known yet are found first, and the edit runs when they are (poll).
     void run(const std::vector<model::Id>& items, const std::string& operation, double grid);
     void consolidate(const std::vector<model::Id>& items);
     void mixToTrack(const std::vector<model::Id>& items);  // the result lands muted

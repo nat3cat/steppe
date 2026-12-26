@@ -512,6 +512,7 @@ void Application::joinArrange() {
 
     midi.setMouseMap(&g.mouse);  // its wheel bindings
     midi.setPeaks(&peaks);
+    midi.audioEdits = [&g](model::Id clip) { return g.clipAudioEdits({clip}); };
     // The clip-time lanes' bands and live values are the timeline's.
     midi.setModulation(&arrange().trackLayout().unipolarSource,
                        &arrange().trackLayout().liveOffsets);

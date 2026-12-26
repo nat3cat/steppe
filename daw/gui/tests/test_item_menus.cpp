@@ -509,7 +509,7 @@ TEST_CASE("clipboard keeps a discarded redo version available until replaced") {
     CHECK(weak.expired());
 }
 
-TEST_CASE("audio slice menu workflow detects missing hits then commits its pure edit") {
+TEST_CASE("audio edits of an item and a clip detect missing hits, then commit the edit alone") {
     std::mutex mutex;
     std::condition_variable done;
     bool finished = false;
@@ -530,26 +530,53 @@ TEST_CASE("audio slice menu workflow detects missing hits then commits its pure 
                 static_cast<float>(.8 * std::exp(-double(i) / 400) * std::cos(double(i) * .08));
     const auto path = f.dir / "attacks.wav";
     REQUIRE(audio::writeWav(path, audio));
-    auto args = json::Value::object({{"track", f.item(f.itemOnRow(0)).track.str()},
-                                     {"audio_file", path.string()},
-                                     {"position", 0}});
-    auto added = requireValue(f.dispatcher->execute({"item.add", args, kUser}));
-    const auto item = *model::Id::parse(added.find("item")->asString());
-    const auto count = f.app->head().items.size();
-    const auto steps = f.steps();
+    auto args = json::Value::object(
+        {{"track", f.item(f.itemOnRow(0)).track.str()}, {"audio_file", path.string()}});
+    const auto add = [&](const char* command, const char* what) {
+        const auto added = requireValue(f.dispatcher->execute({command, args, kUser}));
+        return *model::Id::parse(added.find(what)->asString());
+    };
     gui::AudioEdit edits(*f.commands);
     std::string message;
     f.notices.onSay = f.notices.onError = [&](const auto& text) { message = text; };
-    edits.run({item}, "slice", .25);
-    {
-        std::unique_lock lock(mutex);
-        done.wait(lock, [&] { return finished; });
+    const auto run = [&](model::Id owner, const char* operation) {
+        const auto steps = f.steps();
+        edits.run({owner}, operation, .5);
+        {
+            std::unique_lock lock(mutex);
+            done.wait(lock, [&] { return finished; });
+        }
+        f.dispatcher->flushJobEvents();
+        edits.poll();
+        CHECK(f.steps() == steps + 2);
+    };
+    SUBCASE("slices of an item") {
+        args["position"] = 0;
+        const auto item = add("item.add", "item");
+        const auto count = f.app->head().items.size();
+        run(item, "slice");
+        INFO(message);
+        CHECK(f.app->head().items.size() == count + 3);
     }
-    f.dispatcher->flushJobEvents();
-    edits.poll();
-    INFO(message);
-    CHECK(f.app->head().items.size() == count + 3);
-    CHECK(f.steps() == steps + 2);
+    SUBCASE("a clip on the grid") {
+        (void)requireValue(
+            f.dispatcher->execute({"scene.add", *json::parse(R"({"name":"Verse"})"), kUser}));
+        args["scene"] = "sc_1";
+        const auto id = add("clip.add", "clip");
+        run(id, "warp");
+        CHECK(message == "Audio edit complete");
+        const auto taken = [&] {
+            return *f.app->head().takes.find(*f.app->head().clips.find(id)->activeTake);
+        };
+        // At 120 BPM the lines are a quarter of a second apart.
+        REQUIRE(taken().stretchMarkers.size() == 4);
+        for (std::size_t i = 0; i < 3; ++i)
+            CHECK(std::abs(std::remainder(taken().stretchMarkers[i].itemPos, .25)) < 1e-9);
+        const auto steps = f.steps();
+        edits.run({id}, "reset", .5);
+        CHECK(taken().stretchMarkers.empty());
+        CHECK(f.steps() == steps + 1);
+    }
 }
 
 TEST_CASE("Quantize audio asks for its grid, at any zoom, and the layout keeps the choice") {

@@ -266,7 +266,7 @@ void ItemMenu::addAudioEdits() {
             if (marker)
                 say(g, g.addStretchMarkerAtCursor());
             else if (operation == "warp")
-                g.openQuantizeMenu();
+                g.openQuantizeMenu(g.selection());
             else if (g.onAudioEdit)
                 g.onAudioEdit(g.selection(), operation, g.audioGrid);
         }).enabled = std::ranges::any_of(selection(), [&](model::Id id) {
@@ -407,19 +407,41 @@ void ItemGestures::openItemMenu(ui::Point at, model::Id item) {
     root_->openMenu("item.menu", itemMenu(place), {at.x, at.y, 1, 1});
 }
 
-void ItemGestures::openQuantizeMenu() {
+void ItemGestures::openQuantizeMenu(std::vector<model::Id> owners) {
     if (!root_) return;
     std::vector<ui::MenuItem> rows;
     for (const GridChoice& grid : kAudioGrids)
         rows.push_back({.label = grid.name,
                         .run =
-                            [this, beats = grid.beats] {
+                            [this, owners, beats = grid.beats] {
                                 audioGrid = beats;
-                                if (onAudioEdit) onAudioEdit(selection(), "warp", beats);
+                                if (onAudioEdit) onAudioEdit(owners, "warp", beats);
                             },
                         .checked = grid.beats == audioGrid});
     const ui::Point at = root_->lastPointer().value_or(ui::Point{});
     root_->openMenu("item.quantize.menu", std::move(rows), {at.x, at.y, 1, 1});
+}
+
+std::vector<ui::MenuItem> ItemGestures::clipAudioEdits(const std::vector<model::Id>& clips) {
+    const model::Session& s = view_.session();
+    std::vector<model::Id> audio;
+    bool warped = false;
+    for (const model::Id id : clips) {
+        const model::Clip* clip = s.clips.find(id);
+        const model::Take* take = model::activeTake(s, clip);
+        if (!take || clip->kind != model::ClipKind::Audio) continue;
+        audio.push_back(id);
+        warped |= !take->stretchMarkers.empty();
+    }
+    std::vector<ui::MenuItem> rows;
+    if (audio.empty() || !onAudioEdit) return rows;
+    rows.push_back({.label = "Detect hits",
+                    .run = [this, audio] { onAudioEdit(audio, "detect", audioGrid); }});
+    rows.push_back({.label = "Quantize audio…", .run = [this, audio] { openQuantizeMenu(audio); }});
+    rows.push_back({.label = "Remove warping",
+                    .run = [this, audio] { onAudioEdit(audio, "reset", audioGrid); },
+                    .enabled = warped});
+    return rows;
 }
 
 std::vector<ui::MenuItem> ItemGestures::itemMenu(const MenuPlace& place) {

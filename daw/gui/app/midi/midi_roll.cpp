@@ -413,14 +413,20 @@ void loadEnvLanes(RollModel& m, const model::Session& session, const MidiOwner& 
     for (auto& lane : lanes) m.envLanes.push_back(std::move(lane.second));
 }
 
-void loadWave(RollModel& m, const MidiOwner& owner, const std::filesystem::path& mediaDir) {
+void loadWave(RollModel& m, const model::Session& s, const MidiOwner& owner,
+              const std::filesystem::path& mediaDir) {
     const std::filesystem::path path(owner.audio->path);
     RollModel::Wave wave;
     wave.take = *owner.take;
     wave.hash = owner.audio->hash;
     wave.path = path.is_absolute() ? path : mediaDir / path;
     wave.gain = static_cast<float>(std::pow(10.0, (owner.clip->gainDb + owner.take->gainDb) / 20));
-    wave.loop = owner.clip->loop.on;
+    wave.window = model::clipWindow(s, *owner.clip, *owner.take);
+    const double seconds = model::contentPlayed(s, *owner.clip, *owner.take);
+    const double loop = model::loopSeconds(s, *owner.clip, *owner.take);
+    for (const views::WarpPlace& place : views::warpPlaces(*owner.take, seconds, loop))
+        for (const double at : wave.window.all(wave.window.wrapped(place.at)))
+            if (at > 0 && at < owner.clip->length) wave.marks.push_back({place, at});
     wave.label = owner.take->name;
     if (wave.label.empty()) {
         const auto at = std::ranges::find(owner.clip->takes, *owner.takeId);
@@ -449,7 +455,7 @@ Result<RollModel> loadRoll(const model::Session& session, const std::string& ite
         m.itemLength = model::itemLengthBeats(session, *owner->item);
     }
     if (m.audio) {
-        loadWave(m, *owner, options.mediaDir);
+        loadWave(m, session, *owner, options.mediaDir);
         return m;
     }
     m.frameShift = rollFrameShift(*owner);
@@ -597,6 +603,12 @@ std::optional<int> RollModel::outlinePitch(std::size_t i, const RollNote& n) con
     const auto heard = soundingPitch(i, n);
     if (!heard || *heard == n.pitch) return std::nullopt;
     return soundingView() ? n.pitch : *heard;
+}
+
+std::pair<double, double> RollModel::Wave::passOf(double at, double length) const {
+    if (!window.looping || window.begins || window.length <= 0) return {0, length};
+    const double start = std::floor(at / window.length) * window.length;
+    return {start, std::min(start + window.length, length)};
 }
 
 double RollState::audioGrid() const { return timeStep(pixelsPerBeat, 20); }

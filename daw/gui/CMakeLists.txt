@@ -108,6 +108,7 @@ supple_add_library(gui-views SOURCES
   views/src/tcp.cpp
   views/src/track_layout.cpp
   views/src/track_panel_header.cpp
+  views/src/warp_places.cpp
   DEPS supple::gui-ui supple::gui-peaks supple::model supple::timeline supple::core-params SDL3::SDL3)
 target_include_directories(gui-views PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/views/include)
 
@@ -162,6 +163,7 @@ add_library(gui-app STATIC
   app/midi/midi_editor_roll.cpp
   app/midi/midi_editor_turn_lane.cpp
   app/midi/midi_editor_velocity_lane.cpp
+  app/midi/midi_editor_wave.cpp
   app/midi/midi_editor_words.cpp
   app/midi/midi_event_list.cpp
   app/midi/midi_roll.cpp

@@ -492,6 +492,11 @@ in beats and follows the tempo. An audio clip of whole beats is stretched when y
 song, any other plays at its own speed. **Take FX…** in the clip's menu gives it effects, or an
 instrument, of its own.
 
+**A loop that isn't on the grid** is fixed as [an item](#timing-audio) is: **Detect hits**, **Quantize audio…** and
+**Remove warping** are in an audio clip's menu, and work on every selected clip, so that microphones of one kit stay in
+phase. Double-click the clip to drag its marks, or right-click its waveform to add a stretch marker. Hold Alt to drag
+off the grid. The grid counts from the start of the clip.
+
 **A clip carries its key and chords.** Set them in the strip above its notes, or right-click there and take the
 song's at the playhead. With **Follow** on Key or Chords it plays in the harmony of wherever it is started or laid
 down. Without it the status line tells you when keys differ.

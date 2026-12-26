@@ -153,9 +153,9 @@ class Roll : public ui::Node {
   public:
     Roll(RollState& s, MidiEditor& editor);
     void paint(ui::Canvas& c) override;
-    // An audio clip's waveform.
+    // An audio clip's waveform (midi_editor_wave.cpp).
     void paintGl(const ui::GlFrame& frame) override;
-    // A note's ends set its length; a note in hand is being moved.
+    // A note's ends set its length; a note in hand is being moved. A stretch marker moves in time.
     ui::Cursor cursorAt(ui::Point p) const override;
     bool onPointer(const ui::PointerEvent& e) override;
 
@@ -172,6 +172,9 @@ class Roll : public ui::Node {
     // Before the start and past the end: shaded; the end a line with "end".
     void paintBounds(ui::Canvas& c, const Geometry& g);
     std::optional<std::size_t> noteAt(ui::Point p, int* edge) const;
+    // The hit or stretch marker under the pointer, and a drag of one.
+    const RollModel::Wave::Mark* markAt(ui::Point p) const;
+    bool onWave(const ui::PointerEvent& e);
 
     void wheel(const ui::PointerEvent& e);
     bool press(const ui::PointerEvent& e);

@@ -31,6 +31,12 @@ float drawMissing(ui::Canvas& canvas, float right, float y) {
     return w;
 }
 
+AudioWindow clipWindow(const model::ClipWindow& clip, std::function<double(float x)> timeAt,
+                       double unitsPerSecond) {
+    return {[clip, timeAt = std::move(timeAt)](float x) { return clip.contentAt(timeAt(x)); },
+            unitsPerSecond, clip.begins.has_value()};
+}
+
 std::size_t drawAudioBody(ui::StripRenderer& strips, const ui::GlFrame& frame, const ui::Rect& r,
                           const peaks::Pyramid& pyramid, const model::Take& take,
                           const AudioWindow& window, float gain, std::uint32_t rgba) {
@@ -58,6 +64,9 @@ std::size_t drawAudioBody(ui::StripRenderer& strips, const ui::GlFrame& frame, c
             // The waveform and playback share original-source coordinates.
             double s0 = timeMap.sourceAt(window.secondsAt(x));
             double s1 = timeMap.sourceAt(window.secondsAt(x + px));
+            if (s1 < s0)
+                s1 = s0 + framesPerUnit / rate *
+                              static_cast<double>(px);  // a loop of a part goes back here
             if (window.loop && sourceSeconds > 0) {
                 const double wrap = std::floor(s0 / sourceSeconds) * sourceSeconds;
                 s0 -= wrap;

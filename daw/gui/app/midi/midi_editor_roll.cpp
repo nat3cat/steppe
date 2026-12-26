@@ -12,9 +12,6 @@
 #include <vector>
 
 #include "supple/harmony/harmony.h"
-#include "supple/peaks/peaks.h"
-#include "supple/ui/gl.h"
-#include "supple/views/item_body.h"
 
 namespace supple::gui::midi_editor_detail {
 
@@ -204,6 +201,7 @@ std::optional<std::size_t> Roll::noteAt(ui::Point p, int* edge) const {
 }
 
 ui::Cursor Roll::cursorAt(ui::Point p) const {
+    if (s_.audio) return s_.warp || markAt(p) ? ui::Cursor::ResizeHorizontal : ui::Cursor::Arrow;
     switch (s_.drag) {
         case RollState::Drag::ResizeEnd:
         case RollState::Drag::ResizeStart:
@@ -234,7 +232,7 @@ bool Roll::onPointer(const ui::PointerEvent& e) {
         wheel(e);
         return true;
     }
-    if (s_.audio) return false;  // a waveform is not edited here
+    if (s_.audio) return onWave(e);
     bool handled = true;
     switch (e.type) {
         case T::Cancel:
@@ -260,20 +258,6 @@ bool Roll::onPointer(const ui::PointerEvent& e) {
     return handled;
 }
 
-void Roll::paintAudio(ui::Canvas& c, const Geometry& g) {
-    const ui::Theme& t = c.theme();
-    const ui::Rect b = bounds();
-    c.fillRect(b, t.color("panel"));
-    // The snap grid faint, the ruler's labelled lines over it.
-    for (const auto& [step, alpha] :
-         {std::pair{s_.audioGrid(), 0.25f}, {timeStep(s_.pixelsPerBeat, 56), 0.6f}}) {
-        const double first = std::floor(std::max(0.0, g.beatOf(b.x)) / step) * step;
-        for (double at = first; g.xOf(at) <= b.right(); at += step)
-            c.fillRect({g.xOf(at), b.y, 1, b.h}, t.color("rule").withAlpha(alpha));
-    }
-    paintBounds(c, g);
-}
-
 void Roll::paintBounds(ui::Canvas& c, const Geometry& g) {
     const ui::Theme& t = c.theme();
     const ui::Rect b = bounds();
@@ -290,35 +274,6 @@ void Roll::paintBounds(ui::Canvas& c, const Geometry& g) {
             s_.endMarkX = x1;
         }
     }
-}
-
-void Roll::paintGl(const ui::GlFrame& frame) {
-    s_.waveColumns = 0;
-    if (!s_.audio || !s_.wave || glFailed_ || !theme_) return;
-    peaks::PeakService* service = editor_.peaks();
-    if (!service) return;
-    if (!strips_) {
-        auto made = ui::StripRenderer::create();
-        if (!made) {
-            glFailed_ = true;
-            return;
-        }
-        strips_.emplace(std::move(*made));
-    }
-    const auto pyramid = service->get(s_.wave->hash, s_.wave->path);
-    s_.wavePending = !pyramid;
-    if (!pyramid) return;  // the service's delivery repaints (peaksReady)
-    const ui::Rect b = bounds();
-    const Geometry g{s_, b};
-    const float x0 = std::max(b.x, g.xOf(0)), x1 = std::min(b.right(), g.xOf(s_.itemLength));
-    if (x1 <= x0 || b.h < 16) return;
-    const ui::Rect r{x0, b.y + 6, x1 - x0, b.h - 12};
-    const views::AudioWindow window{[g](float x) { return g.beatOf(x); }, s_.pixelsPerBeat,
-                                    s_.wave->loop};
-    const ui::Color color = s_.color ? s_.color(*theme_) : theme_->color("accent");
-    s_.waveColumns = views::drawAudioBody(*strips_, frame, r, *pyramid, s_.wave->take, window,
-                                          s_.wave->gain, ui::packRgba(color.withAlpha(0.85f)));
-    strips_->flush(frame);
 }
 
 bool Roll::autoScroll(double seconds) {

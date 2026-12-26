@@ -568,6 +568,101 @@ TEST_CASE("MIDI editor: an audio clip opens as its take's waveform in seconds, i
     f.editor->setPeaks(nullptr);
 }
 
+TEST_CASE("MIDI editor: an audio clip's hits and stretch markers are dragged on its waveform") {
+    Fixture f;
+    if (!f.ok) return;
+    peaks::PeakService peaks(f.dir / "peaks", [](std::function<void()>) {});
+    f.editor->setPeaks(&peaks);
+    const std::string clip = audioClip(f);
+    const model::Id take = *f.app->head().clips.find(*model::Id::parse(clip))->activeTake;
+    const auto markers = [&] { return f.app->head().takes.find(take)->stretchMarkers; };
+    f.exec("take.hits.set", R"({"take":")" + take.str() + R"(","positions":[0.5,1.25]})");
+    REQUIRE(f.editor->open(clip));
+    auto& s = f.editor->state();
+    const auto view = [&] {
+        s.pixelsPerBeat = 300;  // seconds on this axis, a snap line each tenth
+        s.scrollBeat = -0.1;
+        f.frame();
+    };
+    view();
+    const auto at = [&](double seconds) {
+        return ui::Point{f.at(seconds, 60).x, f.centre(f.editor->roll()).y};
+    };
+    const auto drag = [&](double from, double to, unsigned mods = 0) {
+        const auto steps = f.steps();
+        f.drag(at(from), at(to), {.mods = mods});
+        CHECK(f.steps() == steps + 1);
+        view();
+    };
+    SUBCASE("in a clip that plays its audio once in a period") {
+        CHECK(f.root->find("midi.roll")->cursorAt(at(.5)) == ui::Cursor::ResizeHorizontal);
+        CHECK(f.root->find("midi.roll")->cursorAt(at(.6)) == ui::Cursor::Arrow);
+        drag(.5, .62);  // to the line
+        REQUIRE(markers().size() == 3);
+        CHECK(markers()[1].sourcePos == .5);
+        CHECK(markers()[1].itemPos == doctest::Approx(.6));
+        drag(.6, .67, ui::kAlt);  // beside it, and the same marker
+        REQUIRE(markers().size() == 3);
+        CHECK(markers()[1].itemPos == doctest::Approx(.67).epsilon(.01));
+        // A hit that isn't a marker is where the map has it.
+        drag(.67, .8);
+        drag(.8 + .75 * 1.2 / 1.5, 1.2);
+        REQUIRE(markers().size() == 4);
+        CHECK(markers()[2].sourcePos == 1.25);
+        CHECK(markers()[2].itemPos == doctest::Approx(1.2));
+        settleWave(f);
+        gui::test::snapshot(*f.root, "audio-clip-warp.png");
+        // A press elsewhere is no edit, and neither is one that is let go where it was.
+        const auto steps = f.steps();
+        f.drag(at(.3), at(.4));
+        f.click(at(.8));
+        CHECK(f.steps() == steps);
+    }
+    SUBCASE("in any pass of a loop of a part") {
+        f.exec("clip.set",
+               R"({"clip":")" + clip + R"(","loop":{"on":true,"start":0.25,"length":0.5}})");
+        view();
+        REQUIRE(s.wave->marks.size() == 4);  // the hit at .5, a quarter into each pass
+        drag(.75, .85);
+        CHECK(markers()[1].sourcePos == .5);
+        CHECK(markers()[1].itemPos == doctest::Approx(.65));  // of the take, .25 before the loop
+        // It stays in its pass, whose end is a marker already.
+        f.hold(at(.4), at(1.6));
+        REQUIRE(s.warp);
+        CHECK(s.warp->at == doctest::Approx(.5));
+        f.pointer(Fixture::Pointer::Up, at(.45));
+        CHECK_FALSE(s.warp);
+    }
+    SUBCASE("in any pass of a loop of the whole audio") {
+        f.exec("clip.set",
+               R"({"clip":")" + clip + R"(","loop":{"on":true,"start":0,"length":2},"length":4})");
+        view();
+        REQUIRE(s.wave->marks.size() == 4);
+        drag(2.5, 2.7);
+        REQUIRE(markers().size() == 3);
+        CHECK(markers()[1].sourcePos == .5);
+        CHECK(markers()[1].itemPos == doctest::Approx(.7));
+        CHECK(s.wave->marks.back().at == doctest::Approx(2.7));
+    }
+    SUBCASE("from the menu") {
+        f.editor->audioEdits = [](model::Id) {
+            return std::vector<ui::MenuItem>{{.label = "Quantize audio…"}};
+        };
+        f.click(at(.9), {.button = 3});
+        gui::test::snapshot(*f.root, "audio-clip-menu.png");
+        const auto rows = ui::menuItems(*f.root->find("midi.wave.menu"));
+        REQUIRE(rows.size() == 3);
+        CHECK(rows[2].label == "Quantize audio…");
+        const auto add = rows[0].run;  // the rows go with the menu
+        f.root->closePopup();
+        add();
+        REQUIRE(markers().size() == 3);
+        CHECK(markers()[1].itemPos == doctest::Approx(.9).epsilon(.01));
+        CHECK(markers()[1].sourcePos == doctest::Approx(markers()[1].itemPos));
+    }
+    f.editor->setPeaks(nullptr);
+}
+
 TEST_CASE("MIDI editor: a modulated clip take FX parameter gets its lane, band and live value") {
     // A route's lane on a clip's take FX is in clip
     // time, as its envelopes are; without an envelope it draws the parameter's

@@ -17,6 +17,7 @@
 #include "supple/ui/root.h"
 #include "supple/views/launcher.h"
 #include "supple/views/object_name.h"
+#include "supple/views/warp_places.h"
 
 namespace supple::views {
 namespace {
@@ -559,12 +560,6 @@ class TakeOut : public ItemTool {
     int rows_ = 0;
 };
 
-// A stretch marker of the heard take, or a transient, which becomes one.
-struct WarpPlace {
-    std::optional<std::size_t> marker;
-    double source = 0, at = 0;  // in the source, and seconds from the item's start
-};
-
 class DragWarp : public ItemTool {
   public:
     DragWarp(ItemGestures& g, const ui::PointerEvent& press, const Hit& hit, WarpPlace place)
@@ -603,13 +598,7 @@ class DragWarp : public ItemTool {
                                  "drag the marker again"));
             return;
         }
-        auto args = json::Value::object({{"take", it->activeTake->str()}, {"item_pos", place_.at}});
-        if (place_.marker)
-            args["index"] = static_cast<std::uint64_t>(*place_.marker);
-        else
-            args["source_pos"] = place_.source;
-        g_.runSteps("Warp audio",
-                    {{place_.marker ? "take.stretch.move" : "take.stretch.add", std::move(args)}});
+        g_.runSteps("Warp audio", {moveWarp(*it->activeTake, place_, place_.at)});
     }
 
   private:
@@ -722,27 +711,18 @@ DragPtr dragWarp(ItemGestures& g, const ui::PointerEvent& e, const Hit& hit) {
     float distance = 5;
     std::optional<WarpPlace> nearest;
     const double loop = model::loopSeconds(s, *it, *take);
-    // What the command makes of the map before it edits it: which markers are inner
-    // ones, and their numbers.
-    model::Take anchored = *take;
-    if (!anchored.stretchMarkers.empty())
-        model::anchorWarp(anchored, span.endSec - span.startSec, loop);
-    const model::AudioWarpMap map(anchored, loop);
+    const double pass = model::AudioWarpMap(*take, loop).passSeconds();
     const double pressed = g.view().timeAt(e.pos.x) - span.startSec;
     auto candidate = [&](WarpPlace place) {
         // In an item that loops, the pass nearest to the pointer.
-        if (map.passSeconds() > 0)
-            place.at += std::round((pressed - place.at) / map.passSeconds()) * map.passSeconds();
+        if (pass > 0) place.at += std::round((pressed - place.at) / pass) * pass;
         const float d = std::abs(g.view().xAt(span.startSec + place.at) - e.pos.x);
         if (place.at <= 0 || place.at >= span.endSec - span.startSec || d > distance) return;
         distance = d;
         nearest = place;
     };
-    if (take->transients)
-        for (double source : take->transients->positions)
-            candidate({{}, source, map.itemAt(source)});
-    for (std::size_t i = 1; i + 1 < anchored.stretchMarkers.size(); ++i)
-        candidate({i, anchored.stretchMarkers[i].sourcePos, anchored.stretchMarkers[i].itemPos});
+    for (const WarpPlace& place : warpPlaces(*take, span.endSec - span.startSec, loop))
+        candidate(place);
     if (!nearest) return nullptr;
     return std::make_unique<DragWarp>(g, e, hit, *nearest);
 }

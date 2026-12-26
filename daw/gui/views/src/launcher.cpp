@@ -550,9 +550,10 @@ void LauncherPane::paintBody(const ui::GlFrame& frame, const ui::Rect& cell, mod
     const model::MediaSource* media = s.media.find(*take->source);
     if (!media) return;
     if (auto pyramid = peaks_.get(media->hash, resolve_(*media))) {
-        const AudioWindow window{
+        const AudioWindow window = clipWindow(
+            model::clipWindow(s, clip, *take),
             [&](float x) { return static_cast<double>((x - full.x) / full.w) * clip.length; },
-            static_cast<double>(full.w) / clip.length, clip.loop.on};
+            static_cast<double>(full.w) / clip.length);
         stats.columns += drawAudioBody(
             *strips_, frame, body, *pyramid, *take, window,
             static_cast<float>(std::pow(10.0, (clip.gainDb + take->gainDb) / 20.0)), ink);

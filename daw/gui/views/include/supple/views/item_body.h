@@ -12,6 +12,7 @@
 #include <limits>
 #include <span>
 
+#include "supple/model/clip_window.h"
 #include "supple/model/follow.h"
 #include "supple/model/session.h"
 #include "supple/peaks/peaks.h"
@@ -28,6 +29,10 @@ struct AudioWindow {
     double unitsPerSecond = 40;  // design units per content second (picks the peaks' level)
     bool loop = false;           // the take repeats from its offset; else its warp map places it
 };
+
+// What a clip plays, where `timeAt` says which time of the clip an x is.
+AudioWindow clipWindow(const model::ClipWindow& clip, std::function<double(float x)> timeAt,
+                       double unitsPerSecond);
 
 // Where a MIDI body's content lands across its rect. Content time is in
 // beats from the body's start.

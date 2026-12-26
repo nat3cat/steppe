@@ -982,6 +982,57 @@ TEST_CASE(
     CHECK(f.errors.empty());
 }
 
+TEST_CASE("launcher: an audio clip's menu has the audio edits, of every clip selected with it") {
+    LauncherFixture f;
+    f.song();
+    audio::AudioData tone;
+    tone.sampleRate = 48000;
+    tone.channels.assign(1, std::vector<float>(96000, .5f));
+    const auto wav = f.dir / "pad.wav";
+    REQUIRE(audio::writeWav(wav, tone));
+    std::vector<model::Id> pads;
+    for (const char* track : {"tr_2", "tr_3"}) {
+        auto add = json::Value::object(
+            {{"track", track}, {"scene", "sc_3"}, {"audio_file", wav.string()}});
+        pads.push_back(*model::Id::parse(f.exec("clip.add", *json::write(add))["clip"].asString()));
+    }
+    std::vector<std::pair<std::vector<model::Id>, std::string>> asked;
+    f.view->gestures().installOverlay(*f.root);
+    f.view->gestures().onAudioEdit = [&](const auto& clips, const std::string& operation, double) {
+        asked.emplace_back(clips, operation);
+    };
+    f.view->selectClips(pads);
+    f.sync();
+    views::LauncherPane& pane = f.view->launcherPane();
+    const auto run = [&](const char* menu, const char* label) {
+        const auto rows = ui::menuItems(*f.root->find(menu));
+        const auto found = std::ranges::find(rows, label, &ui::MenuItem::label);
+        REQUIRE(found != rows.end());
+        const ui::MenuItem row = *found;  // the rows go with the menu
+        f.root->closePopups();
+        if (row.enabled) row.run();
+        return row.enabled;
+    };
+    const auto open = [&](const char* track, std::size_t scene) {
+        f.rightClick(centre(views::LauncherPane::bodyRect(pane.cellRect(f.row(track), scene))));
+    };
+    open("tr_3", 2);
+    gui::test::snapshot(*f.root, "launcher-audio-clip-menu.png");
+    CHECK_FALSE(run("launcher.clip.menu", "Remove warping"));  // nothing to remove
+    open("tr_3", 2);
+    CHECK(run("launcher.clip.menu", "Quantize audio…"));
+    CHECK(run("item.quantize.menu", "1/8"));
+    CHECK(f.view->gestures().audioGrid == .5);
+    REQUIRE(asked.size() == 1);
+    CHECK(asked[0] == std::pair{pads, std::string("warp")});
+    // One that isn't selected is taken alone.
+    f.view->selectClips({pads[0]});
+    open("tr_3", 2);
+    CHECK(run("launcher.clip.menu", "Detect hits"));
+    CHECK(asked.back() == std::pair{std::vector{pads[1]}, std::string("detect")});
+    CHECK(f.errors.empty());
+}
+
 // A fade longer than the period is accepted, and the cell shows only the share a
 // pass reaches, as the engine plays it: an 8 s linear fade-in on a 2 s pass ends
 // at gain 0.25, so at the pass's end the shade covers the top three quarters of

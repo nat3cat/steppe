@@ -21,12 +21,14 @@
 #include "supple/base/result.h"
 #include "supple/harmony/harmony.h"
 #include "supple/midi/midi.h"
+#include "supple/model/clip_window.h"
 #include "supple/model/session.h"
 #include "supple/time/bar_grid.h"
 #include "supple/ui/geometry.h"
 #include "supple/ui/theme.h"
 #include "supple/views/envelope_edit.h"
 #include "supple/views/envelope_lane.h"
+#include "supple/views/warp_places.h"
 
 namespace supple::gui {
 
@@ -174,12 +176,20 @@ struct RollModel {
 
     // An audio clip's active take, which the roll draws as a waveform.
     struct Wave {
-        model::Take take;            // offset, rate, loop
+        // A hit or a stretch marker, at a time of the clip where it is heard.
+        struct Mark {
+            views::WarpPlace place;
+            double at = 0;
+        };
+        model::Take take;
         std::string hash;            // the media's, for the peak cache
         std::filesystem::path path;  // the media file, resolved
         float gain = 1;              // the clip's and the take's
-        bool loop = false;           // the clip loops its take
+        model::ClipWindow window;    // where in the clip the take plays
+        std::vector<Mark> marks;     // hits first
         std::string label;           // the take's name, at the left
+        // From when to when the loop that plays at `at` does, in a clip that is `length` long.
+        std::pair<double, double> passOf(double at, double length) const;
     };
     std::optional<Wave> wave;
 
@@ -340,6 +350,12 @@ struct RollState : RollModel {
         Velocity,
         Turn
     } drag = Drag::None;
+    // A hit or marker of an audio clip in hand, and where it is.
+    struct Warp {
+        Wave::Mark mark;
+        double at = 0;
+    };
+    std::optional<Warp> warp;
     double dBeats = 0, dLength = 0, dStart = 0;
     int dPitch = 0, dVelocity = 0, dDegrees = 0;
     std::optional<std::size_t> velocityNote;  // the note a velocity drag picked
@@ -357,6 +373,7 @@ struct RollState : RollModel {
         dPitch = dVelocity = dDegrees = 0;
         velocityNote.reset();
         ccStroke.reset();
+        warp.reset();
     }
 
     double snapBeat(double itemBeat) const;  // to the project grid when snapping

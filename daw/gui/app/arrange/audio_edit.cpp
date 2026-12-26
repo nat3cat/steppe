@@ -25,9 +25,16 @@ std::optional<Error> jobError(const json::Value& job) {
     return Error(textAt(*e, "code"), textAt(*e, "message"), textAt(*e, "path"), textAt(*e, "hint"));
 }
 
-const model::MediaSource* heardAudio(const model::Session& s, const model::Item& item) {
-    const model::Take* take = model::activeTake(s, &item);
-    return take && take->source ? s.media.find(*take->source) : nullptr;
+// The take that an item or a clip plays; none if it is gone.
+std::optional<model::Id> heardTake(const model::Session& s, model::Id owner) {
+    if (const model::Item* item = s.items.find(owner)) return item->activeTake;
+    if (const model::Clip* clip = s.clips.find(owner)) return clip->activeTake;
+    return {};
+}
+json::Value ownerJson(const model::Session& s, model::Id owner) {
+    if (const model::Clip* clip = s.clips.find(owner)) return model::toJson(*clip);
+    const model::Item* item = s.items.find(owner);
+    return item ? model::toJson(*item) : json::Value();
 }
 
 json::Value idList(const std::vector<model::Id>& ids) {
@@ -75,7 +82,7 @@ std::string editNote(const json::Value& result) {
 }
 
 const char* const kDetecting = "Detecting audio hits…";
-const char* const kChanged = "The items changed while their hits were found: run the edit again";
+const char* const kChanged = "The audio changed while their hits were found: run the edit again";
 
 }  // namespace
 
@@ -86,12 +93,13 @@ void AudioEdit::run(const std::vector<model::Id>& items, const std::string& oper
     json::Value ids = json::Value::array(), takes = json::Value::array();
     bool missing = false;
     for (model::Id id : items) {
-        const model::Item* item = s.items.find(id);
-        const model::MediaSource* media = item ? heardAudio(s, *item) : nullptr;
+        const auto heard = heardTake(s, id);
+        const model::Take* take = heard ? s.takes.find(*heard) : nullptr;
+        const model::MediaSource* media =
+            take && take->source ? s.media.find(*take->source) : nullptr;
         if (!media) continue;
-        const model::Take* take = s.takes.find(*item->activeTake);
         ids.push_back(id.str());
-        takes.push_back(item->activeTake->str());
+        takes.push_back(heard->str());
         missing |= !take->transients || take->transients->sourceHash != media->hash;
     }
     if (ids.size() == 0) return commands_.notices().error("Select audio items first");
@@ -283,10 +291,10 @@ bool AudioEdit::unchanged(const Pending& pending) const {
     const model::Session &now = app.head(), &then = pending.session;
     for (const json::Value& name : pending.args.find("items")->asArray()) {
         const model::Id id = *model::Id::parse(name.asString());
-        const model::Item *item = now.items.find(id), *before = then.items.find(id);
-        if (!item || !before || model::toJson(*item) != model::toJson(*before)) return false;
-        model::Take take = *now.takes.find(*item->activeTake);
-        model::Take asked = *then.takes.find(*before->activeTake);
+        const json::Value owner = ownerJson(now, id);
+        if (owner.isNull() || owner != ownerJson(then, id)) return false;
+        model::Take take = *now.takes.find(*heardTake(now, id));
+        model::Take asked = *then.takes.find(*heardTake(then, id));
         take.transients.reset();
         asked.transients.reset();
         if (model::toJson(take) != model::toJson(asked)) return false;

@@ -185,6 +185,11 @@ class MidiEditor {
     // Delete, Copy, Cut, Paste (there), Duplicate.
     void openNoteMenu(ui::Point at, double itemBeat);
     void openTurnMenu(ui::Point at);
+    // An audio clip's hit or stretch marker put at a time of the clip; its menu at `seconds`, with
+    // the edits of the whole clip that `audioEdits` gives.
+    Status moveWarp(const RollModel::Wave::Mark& mark, double at);
+    void openWaveMenu(ui::Point at, double seconds);
+    std::function<std::vector<ui::MenuItem>(model::Id clip)> audioEdits;
     std::string hearingJob() const;  // the pending selection audition, empty when settled
     void enterTurn(ui::Point at, double amount);
     // A clip-time lane's edits: its points replaced

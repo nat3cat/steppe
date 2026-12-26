@@ -2,8 +2,10 @@
 // Copyright (c) 2026 Supple Audio
 // The launcher's menus and name prompts: a clip's and a scene's
 // (docs/specs/gui-arrange.md#clip-launcher).
+#include <algorithm>
 #include <cctype>
 #include <functional>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -113,6 +115,14 @@ void LauncherPane::openClipMenu(model::Id clip, ui::Point p) {
                                       {"clip", clip.str()},
                                       {"position", now.timeMap->beatAt(view_.playhead())}}));
          }});
+    // Clips played together are one performance: those selected with it.
+    std::vector<model::Id> clips = view_.selection().clips();
+    if (std::ranges::find(clips, clip) == clips.end()) clips = {clip};
+    if (auto edits = view_.gestures().clipAudioEdits(clips); !edits.empty()) {
+        items.push_back(ui::MenuItem::divider());
+        std::ranges::move(edits, std::back_inserter(items));
+        items.push_back(ui::MenuItem::divider());
+    }
     // The active take's chain, in the FX window, as an item's take menu has.
     if (c->activeTake && view_.launcherCallbacks().takeFx)
         items.push_back({.label = "Take FX…", .run = [this, take = *c->activeTake] {

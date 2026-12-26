@@ -166,8 +166,10 @@ turns, and a clip's envelopes.
   code (`views::EnvPointDrag`), and their own clipboard. A press on a lane gives it
   the keys and clears the note selection, and the reverse.
 - **An audio clip** opens in the same panel with its waveform in place of the roll and
-  the same lanes in seconds. Nothing there edits the audio. An audio item does not
-  open: its lanes are on the timeline.
+  the same lanes in seconds. Its hits and stretch markers are drawn and dragged as
+  [an item's](gui-arrange.md#stretch-markers), in every pass of its loop. Snap is to the
+  panel's grid of seconds, which follows the zoom, and Alt drags free. An audio item does
+  not open: its lanes and markers are on the timeline.
 - **Finger pressure** ([ADR-0133](../decisions/0133-playing-a-turn.md)) is addressed by the key in the sequence, so two
   unisons on one channel share it and the lane says so. A stroke stays strictly inside
   its note, since a message on the attack belongs to earlier notes. It is one exact

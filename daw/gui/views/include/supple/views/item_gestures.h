@@ -213,6 +213,8 @@ class ItemGestures {
     };
     std::vector<ui::MenuItem> itemMenu(const MenuPlace& place);
     std::vector<ui::MenuItem> itemBarMenu();
+    // What an audio clip's menu and its editor offer of the audio edits; nothing for MIDI.
+    std::vector<ui::MenuItem> clipAudioEdits(const std::vector<model::Id>& clips);
     bool canPaste() const {
         return !clipboard_.items.empty() &&
                (!projectGeneration || projectGeneration() == clipboard_.generation);
@@ -264,7 +266,8 @@ class ItemGestures {
     void selectPointsIn(const ui::Rect& marquee, PointSelection base);
     void finishMarquee();
     void openItemMenu(ui::Point at, model::Id item);
-    void openQuantizeMenu();  // a grid, then audio.quantize on the selection
+    // A grid, then audio.quantize on the items or clips.
+    void openQuantizeMenu(std::vector<model::Id> owners);
     void openSpaceMenu(ui::Point at);
     // A right-click on an automation lane: its points (insert, select, copy,
     // paste, delete, shape), automation items (insert, or edit the one under
