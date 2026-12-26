@@ -92,7 +92,7 @@ void chart(Canvas& g) const {
     g.strokeRoundRect(18, 69, 598, 294, 12);
     glass(g, 35, 92, "A  /  B", !againstKey);
     glass(g, 127, 96, "Key  /  Mix", againstKey);
-    glass(g, 447, 75, format("%dx", idiv(4096, span())), zoom != 0);
+    glass(g, 447, 75, format("Zoom %dx", idiv(4096, span())), zoom != 0);
     glass(g, 523, 78, held ? "Held" : sleeping.get() && readout.sound ? "Last" : "Hold", held);
     digits(g, ms ? format("%.2f ms", samplesToTime(span())) : format("%d samples", span()), 333, 98,
            12.2, 0x9fb8c5, TextAlign::Center);
