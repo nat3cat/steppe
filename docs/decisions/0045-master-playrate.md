@@ -13,7 +13,8 @@
   audio already rendered.
 - Stretchers are prepared before they are needed: an item's off the audio thread, a launched clip's a little
   in each block before its switch, and at a start, a seek or a new loop also off the audio thread.
-- Recording needs a rate of 1: a take's place in the file is its place in the song.
+- **A take gets the speed that undoes the rate it was recorded at.** So it lies on its beats at every rate, and
+  the file holds what came in. Its pitch follows, as on tape, unless the playrate kept the pitch.
 - At exactly 1 without an envelope the ordinary path runs, bit for bit.
 
 ## Why

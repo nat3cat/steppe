@@ -94,6 +94,8 @@ Result<std::vector<RecordedInfo>> EngineApp::commitTakesNow(const std::vector<Re
         std::vector<RecordedTake> group(takes.begin() + static_cast<std::ptrdiff_t>(first),
                                         takes.begin() + static_cast<std::ptrdiff_t>(last));
         detail::nameRecordings(group);
+        for (RecordedTake& take : group)
+            take.tape = take.atPlayrate && !view().project->playrate.preservePitch;
         reportRecorded(group);
         auto placed = placeTakes(txn(), view(), group, placement(punch, stack));
         if (!placed) return std::move(placed).error();

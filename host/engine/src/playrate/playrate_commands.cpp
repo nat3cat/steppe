@@ -63,11 +63,6 @@ void addPlayrateGet(cmd::Registry& registry) {
 
 Result<PlayrateInfo> setPlayrate(const PlayrateArgs& a, Context& ctx) {
     EngineApp& app = engine::app(ctx);
-    // Refuse before recording an automation move into transient writer
-    // state; a failed transaction must not leave a latch hold behind.
-    if (app.engine() && app.engine()->recording() && a.rate && *a.rate != 1)
-        return Error("record.playrate", "recording requires unity master playrate", "/rate",
-                     "stop recording before changing master playrate");
     auto project = app.view().project;
     if (a.rate || a.preservePitch) {
         auto next = *project;
@@ -87,7 +82,7 @@ void addPlayrateSet(cmd::Registry& registry) {
         "Omitted fields keep their values. Updates during a drag use Origin.gesture like "
         "track faders, and write/touch/latch capture tr_0/playrate coarsely: unlike track "
         "levels, the curve keeps playing while it is written (no hold or touch "
-        "return). Recording requires unity. "
+        "return). A recording under way follows them. "
         "Settings are saved/undoable. File sources convert before take FX and live input "
         "mixing; instruments retain their pitch. While playing, scalar edits ramp (while "
         "stopped, playing starts at the new rate) and converter changes "
@@ -102,8 +97,6 @@ void addPlayrateSet(cmd::Registry& registry) {
                  .field("preserve_pitch", &PlayrateArgs::preservePitch)
                  .build();
     c.result = playrateSchema();
-    c.errors = {{"record.playrate", "recording requires unity master playrate",
-                 "stop recording before changing rate or enabling a non-unity rate envelope"}};
     c.examples = {
         {"Store double speed with pitch preservation", j(R"({"rate":2,"preserve_pitch":true})"),
          j(R"({"requested_rate":2.0,"effective_rate":1.0,"preserve_pitch":true})"), "empty"}};

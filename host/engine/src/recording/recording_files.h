@@ -39,6 +39,7 @@ struct RecordingInfo {
     std::optional<RecordedPunch> punch = {};  // sidecar 1.2; old files default disabled
     std::vector<RecordedAnchor> anchors = {};  // sidecar 1.3
     std::optional<std::int64_t> begins = {};   // RecordedTake::begins, sidecar 1.3
+    bool atPlayrate = false;                   // RecordedTake::atPlayrate, sidecar 1.3
 };
 // A take's, with its length and punch.
 RecordingInfo recordingInfo(const RecordedTake& take);
@@ -65,6 +66,7 @@ struct MidiCapture {
     RecordTarget::Midi midi;              // ports: only whether there are any
     std::vector<RecordedSegment> runs;    // after the first: {captured frame, timeline, loop}
     std::vector<RecordedAnchor> anchors;  // {captured frame, timeline}
+    bool atPlayrate = false;              // RecordedTake::atPlayrate
     std::int64_t captured = 0;            // frames captured
     RecordedLoop loop;                    // as recording started
     std::vector<CapturedMidiEvent> events;
@@ -121,6 +123,7 @@ class RecordingJournal {
     struct Progress {  // each from the start of the take
         std::span<const RecordedSegment> runs;
         std::span<const RecordedAnchor> anchors;
+        bool atPlayrate = false;
         std::span<const CapturedMidiEvent> events;
         std::int64_t captured = 0;
         std::int64_t frames = 0;  // audio: whole frames in the file
@@ -150,6 +153,7 @@ class RecordingJournal {
     // What the file holds.
     std::size_t runs_ = 0, anchors_ = 0, events_ = 0;
     std::int64_t captured_ = -1, frames_ = -1;
+    bool atPlayrate_ = false;
     std::optional<RecordedPunch> punch_;
 };
 

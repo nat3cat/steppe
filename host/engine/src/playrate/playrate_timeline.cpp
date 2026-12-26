@@ -107,12 +107,6 @@ void PlayrateTimeline::adopt(const PlayrateTimeline& previous, std::int64_t devi
     loopEnd_ = previous.loopEnd_;
 }
 
-bool PlayrateTimeline::hasNonUnityCurveHistory() const {
-    const auto different = [](const RatePoint& point) { return point.value != 1; };
-    return std::any_of(points_.begin(), points_.end(), different) ||
-           std::any_of(previousPoints_.begin(), previousPoints_.end(), different);
-}
-
 void PlayrateTimeline::inheritControls(const PlayrateTimeline& previous) {
     previousPoints_ = previous.previousPoints_;
     curveSwitchPhase_ = previous.curveSwitchPhase_;

@@ -20,7 +20,7 @@ std::vector<RecordedAnchor> sampled(std::int64_t frames, std::int64_t step,
                                     const std::function<double(double)>& song) {
     std::vector<RecordedAnchor> out;
     for (std::int64_t f = 0; f < frames; f += step)
-        out.push_back({f, std::llround(song(static_cast<double>(f)))});
+        out.push_back({f, std::round(song(static_cast<double>(f)))});
     return out;
 }
 }  // namespace
@@ -46,15 +46,16 @@ TEST_CASE("song map: before the first point and after the last the song goes on 
     CHECK(map.songAt(0) == doctest::Approx(10000 - 4900));
     CHECK(map.songAt(7200) == doctest::Approx(12450));
     CHECK(map.songAt(19200) == doctest::Approx(19600 + 4700));
-    // Whole frames say nothing about a speed over so short a way.
-    const std::vector<RecordedAnchor> close{{100, 1000}, {104, 1008}};
-    CHECK(SongMap(close, kRate).songAt(1104) == doctest::Approx(2008));
+    // Of a clock that sways the speed over a longer way counts, if there is one.
+    const std::vector<RecordedAnchor> close{{100, 1000}, {104, 1008}, {4900, 5808}};
+    CHECK(SongMap(close, kRate).songAt(0) == doctest::Approx(1000 - 100 * 4808. / 4800));
+    CHECK(SongMap(std::span(close).first(2), kRate).songAt(1104) == doctest::Approx(3008));
     CHECK(SongMap(RecordedAnchor{0, -300}).songAt(500) == 200);
 }
 
 TEST_CASE("song map: points the song cannot have moved to are passed over") {
     const std::vector<RecordedAnchor> points{
-        {0, 0}, {4800, -5}, {9600, std::int64_t{1} << 48}, {14400, 14400}, {14400, 99999}};
+        {0, 0}, {4800, -5}, {9600, 0x1p48}, {14400, 14400}, {14400, 99999}};
     const SongMap map(points, kRate);
     CHECK(map.points().size() == 2);
     CHECK(map.songAt(7200) == 7200);
@@ -68,8 +69,9 @@ TEST_CASE("song map: each run of a file has its own, up to the loop's end where 
                                                 {24000, 50000, RecordedLoop{}}};
     std::vector<RecordedAnchor> anchors;
     for (std::int64_t f = 0; f < 36000; f += 480)
-        anchors.push_back({f, f < 24000 ? 1000 + (f % 12000) * 41 / 40 : 50000 + (f - 24000)});
-    const auto runs = detail::fileRuns(904, 96, 36000, kRate, captured, anchors);
+        anchors.push_back(
+            {f, double(f < 24000 ? 1000 + (f % 12000) * 41 / 40 : 50000 + (f - 24000))});
+    const auto runs = detail::fileRuns(904, 96, 36000, kRate, captured, anchors, false);
     REQUIRE(runs.segments.size() == 3);
     CHECK(runs.segments[0].fileFrame == 0);
     CHECK(runs.segments[0].timeline == 904);
@@ -89,5 +91,5 @@ TEST_CASE("song map: each run of a file has its own, up to the loop's end where 
     CHECK(run(2).songAt(36000) == 61904);
     // Without anchors, one frame per frame, and nothing about the loop.
     CHECK(detail::songMap(runs.segments, {}, 1, kRate).songAt(24096) == 13000);
-    CHECK(detail::fileRuns(904, 96, 0, kRate, captured, anchors).segments.empty());
+    CHECK(detail::fileRuns(904, 96, 0, kRate, captured, anchors, false).segments.empty());
 }

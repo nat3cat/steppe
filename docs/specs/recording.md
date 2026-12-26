@@ -72,19 +72,17 @@ start. Each change to what would be recorded, a track armed, a route, a latency,
   in `overflow_frames`.
 - **If the ring of runs is full,** recording stops taking input, keeps what it has, and reports
   `recording.loop_runs_full` at once.
-- **While the transport follows another machine** it doesn't move one frame per frame ([sync](sync.md#following)). The
-  callback says where the song is and where it goes (`SongSpan`), and a block that begins there goes on with the run,
-  whatever its length. From the first block at another speed on it notes an *anchor* ten times a second, the song's
-  position at a captured frame, also once the song is back at its own speed. Of them the take keeps those without which
-  the lines between the others would miss one by more than 0.25 ms.
+- **At a [playrate](playrate.md#the-master-playrate), or behind [another machine](sync.md#following),** the song doesn't
+  move one frame per frame. The callback says where the song is, where it goes and, if its speed changes on the way, where
+  it is in between (`SongSpan`). A block that begins there goes on with the run, whatever its length. From the first block
+  at another speed on the recorder notes *anchors*, the song's position at a captured frame: ten times a second, also
+  once the song is back at its own speed, and wherever a playrate turns. Of them the take keeps those without which the
+  lines between the others would miss one by more than 0.25 ms, or by 0.01 ms at a playrate, which is known exactly.
 
 **Punching in and out by hand.** `transport.record` while the song plays opens the recording and leaves the transport
 alone: no count-in, and Stop returns to where playback began. The first frames that come in were played to what was heard
 a round trip before, so the take begins there. `transport.record.stop` ends it without a pause. The commit loads a plan
 as any edit does while playing.
-
-A speed other than 1 would put a take in the wrong place, so recording is refused while the playrate, or what still
-sounds of it, isn't 1 (`record.playrate`).
 
 ## Files
 
@@ -125,6 +123,10 @@ still begins where the recording did (`begins`): what came in ahead of that lies
   the master's. MIDI events move there. Audio stays as it is if that puts all of a run within 1 ms, else it gets one
   speed if that is within 2 ms, else that speed and stretch markers. It keeps its pitch, as what was heard did
   ([stretch](playrate.md#stretch)).
+- **A take recorded at a playrate** goes through its anchors as well, whose song is the project's own (`at_playrate`).
+  Audio gets the speed that undoes the playrate, and stretch markers if that changed. So the file holds what came in, and
+  the take lies on its beats at every playrate. If the playrate kept the pitch, the take does too. Otherwise it is a
+  tape (`tape`, `preserve_pitch` off): sung at half speed, it is an octave higher at 1, and as it was sung at one half.
 - **Audio files of several tracks that began at one moment** and went through the song alike were recorded together. They
   get a name in common, `recording`, in `record.commit` and in their media sources, so that they are
   [stretched together](playrate.md#stretched-together) and stay in phase. One that a crash cut off sooner is among them

@@ -151,7 +151,6 @@ class PlayrateTimeline {
     bool copyPast(const PlayrateTimeline& previous, std::int64_t first,
                   std::int64_t last) SUPPLE_RT;
     const std::vector<RatePoint>& points() const { return points_; }
-    bool hasNonUnityCurveHistory() const;  // immutable controls, model-thread guard
     PlayrateTimeline(std::size_t capacity, double rate, std::vector<RatePoint> points,
                      double origin = 0);
     void reset(std::int64_t device, double timeline) SUPPLE_RT;

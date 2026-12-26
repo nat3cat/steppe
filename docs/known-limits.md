@@ -5,7 +5,6 @@ delete its line.
 
 ## Recording and playback
 
-- Recording needs the master playrate at 1.
 - Following an external clock turns off rendering ahead and stops on reverse
   playback.
 - Of all outputs only a master's can be recorded (`record.mode` `output`).

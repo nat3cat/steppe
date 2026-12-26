@@ -571,7 +571,7 @@ TEST_CASE("what followed another machine is placed alike by a stop, its journals
     std::vector<double> played;
     for (std::int64_t at = 0; at < 120000; at += 480) {
         const double speed = at < 48000 ? 1.025 : 0.99;
-        recorder.capture(in, 1, 480, detail::SongSpan{song(at), song(at) + 480 * speed});
+        recorder.capture(in, 1, 480, detail::SongSpan{song(at), song(at) + 480 * speed, true});
         if (at % 9600 == 4800) {
             const MidiInputEvent note{7, 0, 3, {0x90, 60, 100}};
             recorder.captureMidi({&note, 1}, 0, 480);

@@ -280,11 +280,6 @@ Result<std::function<Status()>> EngineApp::invocationSavepoint() {
 
 // --- EditHistory::Client ----------------------------------------------------------------------
 
-Status EngineApp::headAllowed(const model::Session& next) const {
-    if (engine() && engine()->recording()) return model::validateRecordingPlayrate(next);
-    return okStatus();
-}
-
 void EngineApp::headMoved(HeadMove move) {
     if (move == HeadMove::Jump) automation_.restartPass();
     // What an edit gives an effect is what it gets, whatever a plug-in made of the same state once.

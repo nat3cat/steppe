@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Internal: where in the song the frames of a recording were heard, also when
-// the transport followed another machine and the song didn't move one frame per
-// frame.
+// Internal: where in the song the frames of a recording were heard, also when it
+// didn't move one frame per frame: at a master playrate, or while the transport
+// followed another machine.
 #pragma once
 
 #include <cstddef>
@@ -21,10 +21,12 @@ struct FileRuns {
 };
 // From what was captured, a file's frame F being captured at F - shift: the
 // first run from `start` on, then those of `runs` (after the first) and the
-// `anchors` that lie within the file's `frames`. Only the anchors that say
-// something the lines between the others don't are kept.
+// `anchors` that lie within the file's `frames`. Only the anchors that say something
+// the lines between the others don't are kept. Those of the project's own playrate say
+// it to the frame, and one after the file's end says how the last run went on.
 FileRuns fileRuns(std::int64_t start, std::int64_t shift, std::int64_t frames, double rate,
-                  std::span<const RecordedSegment> runs, std::span<const RecordedAnchor> anchors);
+                  std::span<const RecordedSegment> runs, std::span<const RecordedAnchor> anchors,
+                  bool atPlayrate);
 
 // Of points on a line in straight pieces, those that keep it within `tolerance`
 // frames of the song; the first and the last are among them.

@@ -451,7 +451,6 @@ Result<TransportInfo> TransportControl::punchOut() {
 
 Status TransportControl::openRecording() {
     const model::Session session = client_.view();
-    SUPPLE_TRY(model::validateRecordingPlayrate(session));
     auto targets = recordTargets(session, client_.recordDir(), engine_->midiPorts());
     const auto punch = punchFrames(punch_, engine_->config().sampleRate);
     if (!punch) return punch.error();

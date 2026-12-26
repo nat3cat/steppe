@@ -622,7 +622,6 @@ class EngineApp : public cmd::Host,
     void reportRecorded(const std::vector<RecordedTake>& takes);
     Placement placement(const TransportRange& punch, bool stack);
     // EditHistory::Client
-    Status headAllowed(const model::Session& next) const override;
     Status replayAllowed() override { return mediaInsideProject(); }
     Status replayFits(const model::Version& source, const model::Session& replayed,
                       const std::map<model::Id, model::Id>& remap) override;

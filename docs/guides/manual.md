@@ -65,7 +65,8 @@ From left to right: the transport keys, then position, time, metre and tempo, th
   it** to set the tempo a recording was played at. The song goes on at the beat it was at, and the loop and the punch
   range stay on their bars. Right-click it to [follow another machine](#other-machines).
 - **Playrate** plays the whole song slower or faster, 0.25 to 4 times. Its menu chooses whether audio keeps
-  its pitch. Recording needs a playrate of 1.
+  its pitch. You can record at any playrate: play a fast part to the song at half speed, and at 1 it is as fast
+  as the rest. Audio is then also an octave higher, as from tape, unless the pitch was kept while you recorded.
 - The last button chooses how the view follows the playhead: a page at a time, not at all, or smoothly.
   While the view follows, the mouse wheel zooms around the playhead; otherwise around the pointer.
 

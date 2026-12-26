@@ -872,18 +872,19 @@ std::vector<ItemPlan> itemsOf(const RecordedTake& r, const std::vector<Run>& run
         return ip.end > ip.start;
     };
     const bool names = namesLoops(r);
-    // The song may stand between two samples as it wraps, and a run then begins a sample late.
-    const std::int64_t rounded = names ? 1 : 0;
+    // The song may stand between two samples as it wraps, and a run then begins a sample late: one
+    // of the recording's, which are up to four of the song's at a playrate.
+    const std::int64_t rounded = !names ? 0 : r.atPlayrate ? std::llround(model::kMaxPlayrate) : 1;
     std::vector<ItemPlan> items;
     const auto addPasses = [&](Stretch range) {
         ItemPlan ip{range.from, range.to, {}};
         if (!clip(ip)) return;
         for (std::size_t k = 0; k < runs.size(); ++k) {
-            const std::int64_t from = runs[k].begins, to = runs[k].end;
-            if (to > std::max(from, ip.start) && from < ip.end)
-                ip.takes.push_back({k,
-                                    from <= ip.start + rounded && to >= ip.end - rounded,
-                                    {{std::max(from, ip.start), std::min(to, ip.end)}}});
+            std::int64_t from = runs[k].begins, to = runs[k].end;
+            if (to <= std::max(from, ip.start) || from >= ip.end) continue;
+            if (from <= ip.start + rounded) from = ip.start;
+            if (to >= ip.end - rounded) to = ip.end;
+            ip.takes.push_back({k, from == ip.start && to == ip.end, {{from, to}}});
         }
         if (!ip.takes.empty()) items.push_back(std::move(ip));
     };
@@ -973,24 +974,37 @@ struct Reading {
     std::vector<RecordedAnchor> points;
 };
 
-// Kept as it is where that puts every frame within a millisecond of where it was played.
-Reading readingOf(const Run& run, double rate) {
+// A machine's sways, and is kept as it is where that puts every frame within a millisecond of where
+// it was played. The project's own playrate is undone as it was.
+Reading readingOf(const Run& run, double rate, const RecordedTake& take) {
     const auto from = static_cast<double>(run.from), to = static_cast<double>(run.to);
-    std::vector<RecordedAnchor> line{{run.from, run.start}};
+    const double begins = run.map.songAt(from), ends = run.map.songAt(to);
+    std::vector<RecordedAnchor> line{{run.from, begins}};
     for (const RecordedAnchor& p : run.map.points())
         if (p.fileFrame > run.from && p.fileFrame < run.to) line.push_back(p);
-    line.push_back({run.to, run.end});
+    line.push_back({run.to, ends});
     // How far the song was behind and ahead of a straight reading.
     const auto missed = [&](const Reading& reading) {
         double behind = 0, ahead = 0;
         for (const RecordedAnchor& p : line) {
-            const double off = static_cast<double>(p.timeline) - reading.song -
+            const double off = p.timeline - reading.song -
                                (static_cast<double>(p.fileFrame) - reading.frame) / reading.speed;
             behind = std::min(behind, off);
             ahead = std::max(ahead, off);
         }
         return std::pair{behind, ahead};
     };
+    if (take.atPlayrate) {
+        constexpr double kStraight = .02;  // frames: less than anyone's sample
+        constexpr double kTape = .00002, kStretcher = .0005;
+        constexpr double kDigits = 1e10;  // the song's clock has no more
+        Reading out{
+            from, begins, std::round((to - from) / (ends - begins) * kDigits) / kDigits, {}};
+        const auto [behind, ahead] = missed(out);
+        if (std::max(-behind, ahead) > kStraight)
+            out.points = detail::thinned(line, rate * (take.tape ? kTape : kStretcher));
+        return out;
+    }
     Reading out{from, static_cast<double>(run.start), 1, {}};
     if (const auto [behind, ahead] = missed(out); std::max(-behind, ahead) <= rate * 0.001)
         return out;
@@ -1006,25 +1020,26 @@ Reading readingOf(const Run& run, double rate) {
 MakeTake audioTakes(const model::Session& s, const RecordedTake& r, const std::vector<Run>& runs,
                     const ItemPlan& ip, double rate, Id source) {
     std::vector<Reading> readings;
-    for (const Pass& pass : ip.takes) readings.push_back(readingOf(runs[pass.run], rate));
-    return [&, rate, source, readings = std::move(readings)](std::size_t k,
-                                                             const model::Item* piece) {
-        const Reading& reading = readings[k];
-        const auto start =
-            static_cast<double>(piece ? itemSamples(s, *piece, rate).first : ip.start);
-        model::Take take;
-        take.source = source;
-        take.playrate = reading.speed;
-        take.startOffset =
-            (reading.frame + (start - reading.song) * reading.speed) / rate;  // < 0: silence first
-        for (const RecordedAnchor& p : reading.points)
-            take.stretchMarkers.push_back({static_cast<double>(p.fileFrame) / rate,
-                                           (static_cast<double>(p.timeline) - start) / rate, 0});
-        if (!model::validateWarpMap(take)) take.stretchMarkers.clear();
-        if (!take.stretchMarkers.empty()) take.startOffset = model::audioSourceAt(take, 0);
-        take.name = passName(r.file.stem().string(), ip, k);
-        return take;
-    };
+    for (const Pass& pass : ip.takes) readings.push_back(readingOf(runs[pass.run], rate, r));
+    return
+        [&, rate, source, readings = std::move(readings)](std::size_t k, const model::Item* piece) {
+            const Reading& reading = readings[k];
+            const auto start =
+                static_cast<double>(piece ? itemSamples(s, *piece, rate).first : ip.start);
+            model::Take take;
+            take.source = source;
+            take.playrate = reading.speed;
+            if (r.tape) take.preservePitch = false;
+            take.startOffset = (reading.frame + (start - reading.song) * reading.speed) /
+                               rate;  // < 0: silence first
+            for (const RecordedAnchor& p : reading.points)
+                take.stretchMarkers.push_back(
+                    {static_cast<double>(p.fileFrame) / rate, (p.timeline - start) / rate, 0});
+            if (!model::validateWarpMap(take)) take.stretchMarkers.clear();
+            if (!take.stretchMarkers.empty()) take.startOffset = model::audioSourceAt(take, 0);
+            take.name = passName(r.file.stem().string(), ip, k);
+            return take;
+        };
 }
 
 // A source per take in the project's PPQ, with what was played; `layered`: one, with all passes.

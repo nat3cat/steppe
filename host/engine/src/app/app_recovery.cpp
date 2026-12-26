@@ -478,6 +478,7 @@ Result<std::vector<RecordedInfo>> EngineApp::recover(const std::vector<std::stri
             t.sampleRate = side->sampleRate;
             t.segments = side->segments;  // loop passes, when the recording ended normally
             t.anchors = side->anchors;
+            t.atPlayrate = side->atPlayrate;
             t.loop = {side->loopStart, side->loopEnd};
         }
         takes.push_back(std::move(t));

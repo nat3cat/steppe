@@ -32,8 +32,6 @@ class EditHistory {
       public:
         // What a replayed command runs in.
         virtual cmd::Context makeContext(const cmd::Origin& origin) = 0;
-        // Refuses a session that cannot become the head now.
-        virtual Status headAllowed(const model::Session& next) const = 0;
         // Before a replay, whose commands may write media. Names what it makes (noteCreated).
         virtual Status replayAllowed() = 0;
         // Refuses a merge whose replay leaves something of `source` without what it needs.

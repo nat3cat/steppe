@@ -88,7 +88,6 @@ Status Engine::Impl::loadOnBeats(const model::Session& session,
 
 Status Engine::Impl::loadNow(const model::Session& session,
                              const std::filesystem::path& projectDir) {
-    if (recording()) SUPPLE_TRY(model::validateRecordingPlayrate(session));
     // A plan with audio that could not be read is made anew, whatever the edit.
     if (!control().midiSettingsDirty_ && !control().diskFailed_ && !releasesStaleCurve() &&
         tryLiveEdit(session, projectDir)) {

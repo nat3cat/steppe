@@ -85,9 +85,9 @@ void addRecord(cmd::Registry& registry) {
                       cmd::Exposure::McpExec, &TransportControl::record,
                       R"("playing": true, "recording": true)", "engine_armed");
     c.description =
-        "Recording requires saved master rate 1 and no active master rate "
-        "envelope that leaves 1 anywhere, including automation items. "
-        "Non-unity recording is refused before opening files. An armed master records its "
+        "What was played over a beat lies at that beat, at every master playrate, also where "
+        "it changes: a take then plays as fast as that takes, at its own pitch if the playrate "
+        "preserves pitch and as a tape would otherwise. An armed master records its "
         "output (after its fader, before its own items) as an item on the master. What the "
         "take will be heard instead of (record.set), and a master's items, are silent while it "
         "records, in the punch range or everywhere without punch. "
@@ -109,8 +109,6 @@ void addRecord(cmd::Registry& registry) {
     c.errors.push_back({"record.midi_route",
                         "a Note Out recording target is not armed in the loaded plan",
                         "arm the destination in a MIDI record mode and load it before recording"});
-    c.errors.push_back({"record.playrate", "master playrate can leave unity",
-                        "set rate to 1 and disable non-unity master playrate automation"});
     addChecked(registry, std::move(c));
 
     auto stop =

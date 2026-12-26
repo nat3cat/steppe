@@ -79,13 +79,6 @@ struct PlayrateHost {
     }
 };
 
-void recordError(const Result<json::Value>& result) {
-    REQUIRE_FALSE(result);
-    CHECK(result.error().code == "record.playrate");
-    CHECK_FALSE(result.error().message.empty());
-    CHECK_FALSE(result.error().path.empty());
-    CHECK_FALSE(result.error().hint.empty());
-}
 }  // namespace
 
 TEST_CASE("master playrate commands: schemas, queries, gesture undo and save/reopen") {
@@ -178,101 +171,6 @@ TEST_CASE("master playrate envelope commands: target, bounds, items and bake gua
     CHECK_FALSE(h.execute("transport.playrate.apply-to-tempo"));
 }
 
-TEST_CASE("master playrate recording guard: no files opened for audio or MIDI") {
-    for (bool midi : {false, true}) {
-        PlayrateHost h;
-        h.arm(midi);
-        h.run("transport.playrate.set", R"({"rate":2})");
-        h.start();
-        const auto files = h.files();
-        const auto version = h.app->head().version;
-        recordError(h.execute("transport.record"));
-        CHECK(h.files() == files);
-        CHECK(h.app->head().version == version);
-        RecordTarget target;
-        target.track = model::Id{model::Kind::Track, 1};
-        target.inputs = {0};
-        target.file = h.root / "must-not-exist.wav";
-        auto direct = h.app->engine()->startRecording({target});
-        REQUIRE_FALSE(direct);
-        CHECK(direct.error().code == "record.playrate");
-        CHECK_FALSE(fs::exists(target.file));
-        h.run("transport.playrate.set", R"({"rate":1})");
-        h.run("env.add", R"({"track":"tr_0","param":"playrate","points":[
-            {"beat":0,"value":1},{"beat":100,"value":2}]})");
-        recordError(h.execute("transport.record"));
-        CHECK(h.files() == files);
-        h.run("env.set", R"({"env":"en_1","active":false})");
-        h.run("transport.record");
-        CHECK(h.app->engine()->recording());
-        h.run("transport.stop");
-    }
-}
-
-TEST_CASE("master playrate recording guard: edits and engine loads roll back atomically") {
-    PlayrateHost h;
-    h.arm();
-    h.run("env.add", R"({"track":"tr_0","param":"playrate","points":[{"beat":0,"value":1}]})");
-    h.run("env.set", R"({"env":"en_1","mode":"latch"})");
-    h.start();
-    h.run("transport.record");
-    h.backend.run(4);
-    const auto before = model::serializeProject(h.app->head());
-    recordError(h.execute("transport.playrate.set", R"({"rate":2})"));
-    recordError(h.execute("env.points.set", R"({"env":"en_1","points":[{"beat":0,"value":2}]})"));
-    recordError(h.execute("autoitem.add", R"({"env":"en_1","position":0,"length":4,
-        "points":[{"beat":0,"value":2}]})"));
-    CHECK(model::serializeProject(h.app->head()) == before);
-    CHECK_FALSE(h.execute("batch", R"({"steps":[
-        {"command":"project.set","args":{"title":"must roll back"}},
-        {"command":"transport.playrate.set","args":{"rate":2}}]})"));
-    CHECK(model::serializeProject(h.app->head()) == before);
-    model::EditTxn edit(h.app->head(), h.app->head().version + 1);
-    auto project = edit.project();
-    project.playrate.rate = 2;
-    edit.setProject(project);
-    const auto disallowed = edit.commit().value();
-    auto refused = h.app->engine()->load(disallowed);
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "record.playrate");
-    CHECK(h.app->engine()->recording());
-    h.run("transport.stop");
-    const auto* envelope = h.app->head().envelopes.find({model::Kind::Envelope, 1});
-    REQUIRE(envelope);
-    CHECK(std::all_of(envelope->points.begin(), envelope->points.end(), [](const auto& p) {
-        return p.value == 1;
-    }));  // rejected knob moves cannot become a later latch hold
-}
-
-TEST_CASE("master playrate recording guard: history and branches cannot bypass unity") {
-    for (bool redo : {false, true}) {
-        PlayrateHost h;
-        h.arm();
-        h.run("branch.create", R"({"name":"unsafe"})");
-        h.run("transport.playrate.set", R"({"rate":2})");
-        h.run("branch.switch", R"({"name":"main"})");
-        h.run("transport.playrate.set", R"({"rate":2})");
-        if (redo)
-            REQUIRE(h.app->history().undo());
-        else
-            h.run("transport.playrate.set", R"({"rate":1})");
-        h.start();
-        h.run("transport.record");
-        const auto before = model::serializeProject(h.app->head());
-        const auto result = redo ? h.app->history().redo() : h.app->history().undo();
-        REQUIRE_FALSE(result);
-        CHECK(result.error().code == "record.playrate");
-        CHECK(model::serializeProject(h.app->head()) == before);
-        recordError(h.execute("branch.switch", R"({"name":"unsafe"})"));
-        auto merged = h.app->history().merge(h.registry, "unsafe", "main");
-        CHECK_FALSE(merged.conflicts.empty());
-        CHECK(h.app->versions().branch() == "main");
-        CHECK(model::serializeProject(h.app->head()) == before);
-        CHECK(h.app->engine()->recording());
-        h.run("transport.stop");
-    }
-}
-
 TEST_CASE("master playrate writing: touch latch and write use strip capture timestamps") {
     for (const char* mode : {"touch", "latch", "write"}) {
         PlayrateHost h;
@@ -332,34 +230,6 @@ TEST_CASE("master playrate envelope replaces scalar in audio and telemetry") {
     auto refused = requireError(h.execute("transport.playrate.apply-to-tempo"));
     CHECK(refused.code == "playrate.playing");
     h.run("transport.stop");
-}
-
-TEST_CASE("master playrate recording guard distinguishes fast forward from safe replay") {
-    for (bool safeReplay : {false, true}) {
-        PlayrateHost h;
-        h.arm();
-        if (safeReplay) h.run("transport.playrate.set", R"({"rate":2})");
-        h.run("branch.create", R"({"name":"source"})");
-        if (safeReplay)
-            h.run("project.set", R"({"title":"safe replay"})");
-        else
-            h.run("transport.playrate.set", R"({"rate":2})");
-        h.run("branch.switch", R"({"name":"main"})");
-        if (safeReplay) h.run("transport.playrate.set", R"({"rate":1})");
-        h.start();
-        h.run("transport.record");
-        const auto before = model::serializeProject(h.app->head());
-        const auto merged = h.app->history().merge(h.registry, "source", "main");
-        if (safeReplay) {
-            CHECK(merged.conflicts.empty());
-            CHECK(h.app->head().project->title == "safe replay");
-            CHECK(h.app->head().project->playrate.rate == 1);
-        } else {
-            CHECK_FALSE(merged.conflicts.empty());
-            CHECK(model::serializeProject(h.app->head()) == before);
-        }
-        h.run("transport.stop");
-    }
 }
 
 TEST_CASE("master playrate Lua bindings expose nested commands and tempo bake") {
@@ -809,26 +679,6 @@ TEST_CASE("master playrate monitoring: live input stays in device time across ed
     }
 }
 
-TEST_CASE(
-    "master playrate recording: a unity request does not clear an audible non-unity trajectory") {
-    PlayrateHost h;
-    h.arm();
-    h.run("transport.playrate.set", R"({"rate":2})");
-    h.start();
-    h.run("transport.play");
-    h.backend.run(8);
-    REQUIRE(h.app->transport().playrate().effectiveRate == 2);
-    h.run("transport.playrate.set", R"({"rate":1})");
-    REQUIRE(h.app->head().project->playrate.rate == 1);
-    const auto files = h.files();
-    recordError(h.execute("transport.record"));
-    CHECK(h.files() == files);
-    h.run("transport.pause");
-    h.run("transport.record");
-    h.backend.run(8);
-    h.run("transport.stop");
-}
-
 TEST_CASE("master playrate recording: returning to unity preserves loop pass coordinates") {
     for (bool anticipative : {false, true}) {
         PlayrateHost h;
@@ -1062,53 +912,6 @@ TEST_CASE("master playrate analysis: opt-out keeps the original timeline audio a
     const auto ignored = requireValue(h.app->renderMix(settings));
     CHECK(bool(ignored.audio.channels == unity.audio.channels));
     CHECK(ignored.audio.frames() == 1920);
-}
-
-TEST_CASE("master playrate recording: delayed non-unity audio must drain after curve removal") {
-    struct DelayedBackend : DummyBackend {
-        DelayedBackend() : DummyBackend({.mode = Mode::Manual}) {}
-        BackendStatus status() const override {
-            auto value = DummyBackend::status();
-            value.outputLatency = 20000;
-            return value;
-        }
-    } backend;
-    PlayrateHost h;
-    h.arm();
-    model::EditTxn edit(h.app->head(), h.app->head().version + 1);
-    model::Envelope curve;
-    curve.target = {model::kMaster, "playrate"};
-    curve.timebase = model::Timebase::Time;
-    curve.points = {{0, 1, model::PointShape::Square},
-                    {3000. / 48000., .25, model::PointShape::Square},
-                    {3500. / 48000., 1}};
-    const auto lane = edit.create(curve);
-    auto session = edit.commit().value();
-    auto pool = makePool();
-    MediaCache media;
-    Engine engine(pool, media, {.anticipative = false, .workers = 0});
-    REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = 128, .inputs = 1}));
-    REQUIRE(engine.load(session));
-    engine.play();
-    backend.run(8);
-    model::EditTxn remove(session, session.version + 1);
-    remove.modify<model::Envelope>(lane, [](auto& envelope) { envelope.active = false; });
-    REQUIRE(engine.load(remove.commit().value()));
-    backend.run(100);
-    REQUIRE(engine.effectivePlayrate() ==
-            1);  // the earlier 0.25x span has not reached the device yet
-    const auto files = h.files();
-    const std::vector<RecordTarget> targets = {
-        {{model::Kind::Track, 1}, {0}, h.root / "delayed.wav", std::nullopt}};
-    const auto refused = engine.startRecording(targets);
-    REQUIRE_FALSE(refused);
-    CHECK(refused.error().code == "record.playrate");
-    CHECK(h.files() == files);
-    backend.run(160);
-    REQUIRE(engine.startRecording(targets));
-    backend.run(1);
-    REQUIRE(engine.stopRecording());
-    engine.stop();
 }
 
 TEST_CASE("master playrate recording: a pitch-mode transition at unity remains safe") {
@@ -1939,11 +1742,11 @@ TEST_CASE(
     "recording from stop under a scheduled playrate is refused when the device never takes the "
     "place") {
     // Recording starts where the renderer was placed: with the playrate
-    // scheduled (here an active envelope held at 1, which recording allows),
-    // from stop the engine places it and waits for the device to take it. A
-    // device that stopped calling back never does, so the start is refused
-    // with engine.transport and nothing is written. The bound is short here:
-    // the binary's is patient (bridge_patience.cpp).
+    // scheduled (here an active envelope), from stop the engine places it and
+    // waits for the device to take it. A device that stopped calling back never
+    // does, so the start is refused with engine.transport and nothing is
+    // written. The bound is short here: the binary's is patient
+    // (bridge_patience.cpp).
     const engine::test::TransportWait quick(0.05);
     engine::test::StalledBackend backend;
     PlayrateHost h;
@@ -1955,7 +1758,6 @@ TEST_CASE(
     curve.points = {{0, 1}, {1, 1}};
     edit.create(curve);
     const auto session = edit.commit().value();
-    REQUIRE(model::validateRecordingPlayrate(session));
     auto pool = makePool();
     MediaCache media;
     Engine engine(pool, media, {.anticipative = false, .workers = 0});

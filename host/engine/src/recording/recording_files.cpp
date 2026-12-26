@@ -47,13 +47,19 @@ std::optional<RecordedLoop> parseLoop(const json::Value& start, const json::Valu
 }
 
 // [frame, timeline], further on in the recording than the last.
+json::Value anchorJson(const RecordedAnchor& a) {
+    json::Value row = json::Value::array();
+    row.push_back(static_cast<long long>(a.fileFrame));
+    row.push_back(a.timeline);
+    return row;
+}
 bool readAnchor(const json::Value& row, std::vector<RecordedAnchor>& anchors) {
-    if (!row.isArray() || row.size() != 2 || !row.at(0).isInt() || !row.at(1).isInt() ||
+    if (!row.isArray() || row.size() != 2 || !row.at(0).isInt() || !row.at(1).isNumber() ||
         row.at(0).asInt() < 0 || row.at(0).asInt() > kRecordingClockLimit ||
-        std::abs(row.at(1).asDouble()) > static_cast<double>(kRecordingClockLimit) ||
+        !(std::abs(row.at(1).asDouble()) <= static_cast<double>(kRecordingClockLimit)) ||
         (!anchors.empty() && row.at(0).asInt() <= anchors.back().fileFrame))
         return false;
-    anchors.push_back({row.at(0).asInt(), row.at(1).asInt()});
+    anchors.push_back({row.at(0).asInt(), row.at(1).asDouble()});
     return true;
 }
 
@@ -111,6 +117,7 @@ RecordingInfo recordingInfo(const RecordedTake& take) {
     info.punch = take.punch;
     info.anchors = take.anchors;
     info.begins = take.begins;
+    info.atPlayrate = take.atPlayrate;
     return info;
 }
 
@@ -152,13 +159,9 @@ Status writeSidecar(const std::filesystem::path& wav, const RecordingInfo& info)
     }
     if (!info.anchors.empty()) {
         json::Value anchors = json::Value::array();
-        for (const RecordedAnchor& a : info.anchors) {
-            json::Value row = json::Value::array();
-            row.push_back(static_cast<long long>(a.fileFrame));
-            row.push_back(static_cast<long long>(a.timeline));
-            anchors.push_back(std::move(row));
-        }
+        for (const RecordedAnchor& a : info.anchors) anchors.push_back(anchorJson(a));
         v["anchors"] = std::move(anchors);
+        if (info.atPlayrate) v["at_playrate"] = true;
     }
     return writeFileAtomic(sidecarPath(wav), json::writeCanonical(v) + "\n");
 }
@@ -243,6 +246,10 @@ Result<RecordingInfo> readSidecar(const std::filesystem::path& wav,
             if (!readAnchor(anchors->at(i), info.anchors))
                 return invalid("/anchors/" + std::to_string(i),
                                "expected increasing nonnegative file frames");
+        if (const auto* own = v->find("at_playrate")) {
+            if (!own->isBool()) return invalid("/at_playrate", "expected true or false");
+            info.atPlayrate = own->asBool();
+        }
     }
     return info;
 }
@@ -279,9 +286,9 @@ namespace {
 // so is one struck a little early that was let go again by then: it is meant for the beat. What
 // ended longer ago was only tried out. Controllers stay where they are, before the start, and a
 // take in which nothing else was played has none.
-void beginNotes(RecordedTake& r) {
+// `early`: where in the song the earliest of those was struck.
+void beginNotes(RecordedTake& r, std::int64_t early) {
     const std::int64_t begins = *r.begins;
-    const auto early = begins - std::llround(HeldMidi::kEarly * r.sampleRate);
     if (r.midi.empty() || r.midi.front().timeline >= begins) return;
     struct Note {
         std::size_t on;
@@ -347,13 +354,14 @@ RecordedTake placeMidi(const MidiCapture& c) {
     r.startSample += c.latency - clock;
     if (midi.routed)
         r.frames += clock - (midi.ports ? std::min(c.latency, midi.shift) : midi.shift);
-    auto runs = fileRuns(r.startSample, clock, r.frames, c.rate, c.runs, c.anchors);
+    auto runs = fileRuns(r.startSample, clock, r.frames, c.rate, c.runs, c.anchors, c.atPlayrate);
     r.segments = std::move(runs.segments);
     r.anchors = std::move(runs.anchors);
+    r.atPlayrate = c.atPlayrate;
     std::vector<SongMap> maps;
     for (std::size_t k = 0; k < r.segments.size(); ++k)
         maps.push_back(songMap(r.segments, r.anchors, k, c.rate));
-    if (maps.empty()) maps.emplace_back(RecordedAnchor{0, r.startSample});
+    if (maps.empty()) maps.emplace_back(RecordedAnchor{0, static_cast<double>(r.startSample)});
     r.loop = c.loop;
     r.overflowFrames = c.overflow;
     auto append = [&](const CapturedMidiEvent& ev) {
@@ -407,8 +415,12 @@ RecordedTake placeMidi(const MidiCapture& c) {
         });
     }
     if (c.stood) {
-        r.begins = *c.stood ? c.start + c.latency : r.startSample;
-        beginNotes(r);
+        const auto song = [&](std::int64_t frame) {
+            return std::llround(maps.front().songAt(static_cast<double>(frame)));
+        };
+        const std::int64_t frame = *c.stood ? clock : 0;
+        r.begins = song(frame);
+        beginNotes(r, song(frame - std::llround(HeldMidi::kEarly * c.rate)));
     }
     if (c.goesOn) dropSounding(r);
     if (c.runsFull) {
@@ -583,6 +595,10 @@ bool readProgress(const json::Value& v, const JournalFormat& format, MidiCapture
         if (!punch) return false;
         c.punch = *punch;
     }
+    if (const auto* own = v.find("at_playrate"); format.loops && own) {
+        if (!own->isBool()) return false;
+        c.atPlayrate = own->asBool();
+    }
     c.captured = std::max(c.captured, captured.asInt());
     if (format.audio) c.audioFrames = frames->asInt();
     return true;
@@ -649,9 +665,11 @@ Result<RecordingInfo> readAudioJournal(const std::filesystem::path& wav,
     RecordingInfo info{c.track, c.start, c.rate, {}, c.loop.start, c.loop.end};
     info.frames = c.audioFrames;
     info.punch = c.punch;
-    auto runs = fileRuns(c.start, c.latency, c.audioFrames, c.rate, c.runs, c.anchors);
+    auto runs =
+        fileRuns(c.start, c.latency, c.audioFrames, c.rate, c.runs, c.anchors, c.atPlayrate);
     info.segments = std::move(runs.segments);
     info.anchors = std::move(runs.anchors);
+    info.atPlayrate = c.atPlayrate;
     if (c.stood.value_or(false) && c.latency != 0) info.begins = c.start + c.latency;
     return info;
 }
@@ -724,10 +742,8 @@ std::string RecordingJournal::lines(const Take& take, const Progress& now) {
         out += journalLine(json::Value::object(
             {{"run", pair(run.fileFrame, run.timeline)}, {"loop", pair(loop.start, loop.end)}}));
     }
-    for (; anchors_ < now.anchors.size(); ++anchors_) {
-        const auto& a = now.anchors[anchors_];
-        out += journalLine(json::Value::object({{"at", pair(a.fileFrame, a.timeline)}}));
-    }
+    for (; anchors_ < now.anchors.size(); ++anchors_)
+        out += journalLine(json::Value::object({{"at", anchorJson(now.anchors[anchors_])}}));
     for (; events_ < now.events.size(); ++events_) {
         const auto& e = now.events[events_];
         json::Value row = json::Value::array();
@@ -739,14 +755,17 @@ std::string RecordingJournal::lines(const Take& take, const Progress& now) {
         }
         out += journalLine(row);
     }
-    if (now.captured != captured_ || (audio && now.frames != frames_) || punch_ != now.punch) {
+    if (now.captured != captured_ || (audio && now.frames != frames_) || punch_ != now.punch ||
+        atPlayrate_ != now.atPlayrate) {
         auto line = json::Value::object({{"captured", static_cast<long long>(now.captured)}});
         if (audio) line["frames"] = static_cast<long long>(now.frames);
         if (punch_ != now.punch) line["punch"] = punchJson(now.punch);
+        if (atPlayrate_ != now.atPlayrate) line["at_playrate"] = now.atPlayrate;
         out += journalLine(line);
         captured_ = now.captured;
         frames_ = now.frames;
         punch_ = now.punch;
+        atPlayrate_ = now.atPlayrate;
     }
     return out;
 }

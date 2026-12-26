@@ -32,9 +32,8 @@ change what the device's coordinates mean.
 **Asked for and heard are two values.** `transport.playrate.get` reports both. The heard one follows after
 what has been rendered ahead, and it is what the interface shows as moving.
 
-**Recording needs a rate of 1**, now and in everything already queued, because a take's place in its file is
-its place in the song. Edits, undo, a change of branch and a merge that would break this while recording are
-refused before anything is published.
+**A recording takes in the device's frames**, and notes where the song was at them, so it works at every rate and while
+the rate moves. Its take gets [the speed that undoes it](recording.md#placing-a-take).
 
 ### The rate timeline
 

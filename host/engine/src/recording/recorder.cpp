@@ -231,21 +231,25 @@ void Recorder::capture(const float* const* in, std::uint32_t inChannels, std::ui
     if (frames == 0 || runsFull_.load(std::memory_order_relaxed)) return;
     const std::int64_t pos = std::llround(song.from);
     RecordedLoop wrapped;
+    bool begins = false;
     if (!started_.load(std::memory_order_relaxed)) {
         // What the performer heard at `pos` reaches us a round trip later.
         start_.store(pos - latency_, std::memory_order_relaxed);
+        startSpeed_ = (song.to - song.from) / frames;
         started_.store(true, std::memory_order_release);
-    } else if (!goesOn(song.from, wrapped) && !segmentRing_.push({captured_, pos, wrapped})) {
-        runsFull_.store(true, std::memory_order_release);
-        segmentOverflowPending_.store(true, std::memory_order_release);
-        if (mainWake_) mainWake_->notify();
-        return;
+        begins = true;
+    } else if (!goesOn(song.from, wrapped)) {
+        if (!segmentRing_.push({captured_, pos, wrapped})) {
+            runsFull_.store(true, std::memory_order_release);
+            segmentOverflowPending_.store(true, std::memory_order_release);
+            if (mainWake_) mainWake_->notify();
+            return;
+        }
+        begins = true;
     }
     expected_ = song.to;
     played_ = playing_;
-    anchored_ = anchored_ || std::abs(song.to - song.from - frames) > 1e-6;
-    if (anchored_ && captured_ >= nextAnchor_ && anchorRing_.push({captured_, pos}))
-        nextAnchor_ = captured_ + static_cast<std::int64_t>(rate_ / 10);
+    anchor(song, frames, begins);
     for (auto& t : tracks_) {
         const ProcessedInput* own = nullptr;
         if (!processed.empty()) {
@@ -291,6 +295,48 @@ void Recorder::capture(const float* const* in, std::uint32_t inChannels, std::ui
     published_.store(captured_, std::memory_order_release);
 }
 
+void Recorder::anchor(const SongSpan& song, std::uint32_t frames, bool begins) SUPPLE_RT {
+    if (!anchored_) {
+        if (std::abs(song.to - song.from - frames) <= 1e-6) return;
+        anchored_ = begins = true;
+    }
+    if (song.followed) followed_.store(true, std::memory_order_release);
+    std::uint32_t at = 0;
+    double from = song.from;
+    for (std::size_t k = 0; k <= song.between.size(); ++k) {
+        const bool last = k == song.between.size();
+        const std::uint32_t to = last ? frames : song.between[k].frame;
+        const double goes = last ? song.to : song.between[k].song;
+        anchorAt({captured_ + at, from}, (goes - from) / (to - at), song.followed, begins && !k);
+        at = to;
+        from = goes;
+    }
+}
+
+void Recorder::anchorAt(RecordedAnchor at, double speed, bool followed, bool begins) SUPPLE_RT {
+    // The clock of a machine sways all the time, which is not worth following. A playrate is as
+    // exact as the anchors are.
+    constexpr double kOff = .00002;  // seconds
+    const double straight =
+        anchor_.timeline + static_cast<double>(at.fileFrame - anchor_.fileFrame) * anchorSpeed_;
+    const bool turned = !begins && !followed && std::abs(at.timeline - straight) > kOff * rate_;
+    if (turned && lastSeen_.fileFrame > anchor_.fileFrame) (void)anchorRing_.push(lastSeen_);
+    lastSeen_ = at;
+    if ((!begins && !turned && at.fileFrame < nextAnchor_) || !anchorRing_.push(at)) return;
+    anchor_ = at;
+    anchorSpeed_ = speed;
+    // The second is there at once, so that a crash finds the speed of what has just begun.
+    nextAnchor_ = at.fileFrame + (begins && !followed ? 1 : static_cast<std::int64_t>(rate_ / 10));
+}
+
+void Recorder::endAnchors() {
+    if (!anchored_ || followed_.load(std::memory_order_acquire) ||
+        (!anchors_.empty() && anchors_.back().fileFrame >= captured_))
+        return;
+    std::scoped_lock lock(drainMutex_);
+    anchors_.push_back({captured_, expected_});
+}
+
 void Recorder::captureMidi(std::span<const MidiInputEvent> events, std::uint32_t offset,
                            std::uint32_t frames) SUPPLE_RT {
     if (runsFull_.load(std::memory_order_relaxed) || midiTracks_.empty() || events.empty() ||
@@ -332,10 +378,10 @@ void Recorder::writeJournals(bool sync) {
     const auto punch = getPunch();
     const std::int64_t start = start_.load(std::memory_order_relaxed);
     const auto write = [&](auto& t, std::span<const MidiEvent> events, std::uint64_t frames) {
-        t.journal.append(
-            {t.target, rate_, start, latency_, stood_, loop_, startPunch_},
-            {segments_, anchors_, events, captured, static_cast<std::int64_t>(frames), punch},
-            sync);
+        t.journal.append({t.target, rate_, start, latency_, stood_, loop_, startPunch_},
+                         {segments_, anchors_, atPlayrate(), events, captured,
+                          static_cast<std::int64_t>(frames), punch},
+                         sync);
     };
     for (auto& t : tracks_) {
         // Never publish progress whose complete audio bytes have not reached the OS.
@@ -544,6 +590,7 @@ void Recorder::writerLoop() {
     drainMidi();
     for (auto& t : tracks_) drain(*t, scratch);  // what arrived before the stop
     drainRuns();
+    endAnchors();
     for (auto& t : tracks_) padTo(*t, captured_);  // a final dropped tail has no next timestamp
     updateHeaders();
     // Whatever kept a MIDI journal from being created may be gone. It would hold the whole take,
@@ -556,9 +603,11 @@ void Recorder::writerLoop() {
     for (auto& t : tracks_) {
         RecordingInfo info{t->target.track, start, rate_, {}, loop_.start, loop_.end};
         info.frames = static_cast<std::int64_t>(t->writer.frames());
-        auto runs = fileRuns(start, latency_, *info.frames, rate_, segments_, anchors_);
+        auto runs =
+            fileRuns(start, latency_, *info.frames, rate_, segments_, anchors_, atPlayrate());
         info.segments = std::move(runs.segments);
         info.anchors = std::move(runs.anchors);
+        info.atPlayrate = atPlayrate();
         info.punch = getPunch();
         info.begins = audioBegins();
         rememberError(*t, writeSidecar(t->target.file, info), true);
@@ -576,6 +625,7 @@ MidiCapture Recorder::captureOf(const MidiTrack& t, std::int64_t captured,
     c.midi = *t.target.midi;
     c.runs = segments_;
     c.anchors = anchors_;
+    c.atPlayrate = atPlayrate();
     c.captured = captured;
     c.loop = loop_;
     c.events = t.drained;
@@ -587,11 +637,28 @@ MidiCapture Recorder::captureOf(const MidiTrack& t, std::int64_t captured,
 
 std::vector<RecordedSegment> Recorder::runsSoFar() {
     if (!started()) return {};
-    const std::int64_t start = start_.load(std::memory_order_relaxed);
-    std::vector<RecordedSegment> runs{{0, stood_ ? start + latency_ : start}};
-    std::scoped_lock lock(drainMutex_);
-    runs.insert(runs.end(), segments_.begin(), segments_.end());
-    return runs;
+    const std::int64_t begins = start_.load(std::memory_order_relaxed) + latency_;
+    const auto before = static_cast<std::int64_t>(std::llround(double(latency_) * startSpeed_));
+    FileRuns file;
+    {
+        std::scoped_lock lock(drainMutex_);
+        file = fileRuns(begins, 0, INT64_MAX, rate_, segments_, anchors_, atPlayrate());
+    }
+    // Each as long as the song went, not as the recording.
+    const auto& runs = file.segments;
+    std::vector<RecordedSegment> out{runs.front()};
+    for (std::size_t k = 0; k + 1 < runs.size(); ++k) {
+        const double ends = songMap(runs, file.anchors, k, rate_)
+                                .songAt(static_cast<double>(runs[k + 1].fileFrame));
+        const auto went = std::llround(ends - static_cast<double>(runs[k].timeline));
+        out.push_back(runs[k + 1]);
+        out.back().fileFrame = out[k].fileFrame + std::max<std::int64_t>(1, went);
+    }
+    if (!stood_) {  // from what was heard as the first of it came in
+        out.front().timeline -= before;
+        for (std::size_t k = 1; k < out.size(); ++k) out[k].fileFrame += before;
+    }
+    return out;
 }
 
 std::vector<RecordedTake> Recorder::midiSoFar() {
@@ -644,9 +711,10 @@ std::vector<RecordedTake> Recorder::finish() {
         r.frames = static_cast<std::int64_t>(t->writer.frames());
         // A run captured at output position P from file frame F was heard a
         // round trip earlier: its first frame on the timeline is F + latency.
-        auto runs = fileRuns(start, latency_, r.frames, rate_, segments_, anchors_);
+        auto runs = fileRuns(start, latency_, r.frames, rate_, segments_, anchors_, atPlayrate());
         r.segments = std::move(runs.segments);
         r.anchors = std::move(runs.anchors);
+        r.atPlayrate = atPlayrate();
         r.loop = loop_;
         r.overflowFrames = t->overflow.load();
         if (!t->firstError) {

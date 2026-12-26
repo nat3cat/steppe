@@ -82,6 +82,15 @@ struct RoutedMidiEvent {
 // it went, which lies past the end of a loop if it wraps there.
 struct SongSpan {
     double from = 0, to = 0;
+    // Another machine leads it, not the project's own playrate.
+    bool followed = false;
+    // Where it was in between, if its speed may have changed: at the frames after the first that
+    // these say, in order.
+    struct Point {
+        std::uint32_t frame = 0;
+        double song = 0;
+    };
+    std::span<const Point> between = {};
 };
 
 class Recorder {
@@ -104,8 +113,8 @@ class Recorder {
                 runsAfterFirst_.load(std::memory_order_acquire)};
     }
     std::vector<RecordedTake> midiSoFar();
-    // Where it is recording, as the runs of a take whose device is no way off. Empty until it has
-    // captured something.
+    // Where it is recording, as the runs of a take whose device is no way off and whose song moves
+    // one frame per frame. Empty until it has captured something.
     std::vector<RecordedSegment> runsSoFar();
     // Audio thread, before capture(): the loop it plays from here on. A run
     // that begins at a wrap says which loop's.
@@ -235,12 +244,25 @@ class Recorder {
     // changes them, so it reads them without.
     std::mutex drainMutex_;
     std::atomic<std::uint64_t> notesEnded_{0}, controlsHeard_{0}, runsAfterFirst_{0};
-    // Where the song is at a captured frame, ten times a second from when it first
-    // moves at another speed than the recording. A full ring leaves some out.
+    // Where the song is at a captured frame, from when it first moves at another speed than the
+    // recording: as a run begins, ten times a second, and where a playrate turns. A full ring
+    // leaves some out.
     SpscRing<RecordedAnchor, 4096> anchorRing_;
     std::vector<RecordedAnchor> anchors_;  // as segments_
-    bool anchored_ = false;                // audio thread, as nextAnchor_
+    // Audio thread: what of `song`, whose frames are the `frames` captured next, needs an anchor.
+    void anchor(const SongSpan& song, std::uint32_t frames, bool begins) SUPPLE_RT;
+    void anchorAt(RecordedAnchor at, double speed, bool followed, bool begins) SUPPLE_RT;
+    bool anchored_ = false;  // audio thread, as the next four
     std::int64_t nextAnchor_ = 0;
+    RecordedAnchor anchor_, lastSeen_;  // the last one, and the last place that could have been one
+    double anchorSpeed_ = 1;
+    std::atomic<bool> followed_{false};  // another machine led the song for some of it
+    void endAnchors();                   // writer thread, after the last capture()
+    // Writer thread, or with drainMutex_ held: RecordedTake::atPlayrate.
+    bool atPlayrate() const {
+        return !anchors_.empty() && !followed_.load(std::memory_order_acquire);
+    }
+    double startSpeed_ = 1;  // as start_ was stored
     std::atomic<bool> runsFull_{false};
     std::atomic<bool> segmentOverflowPending_{false};
     std::atomic<bool> stop_{false};

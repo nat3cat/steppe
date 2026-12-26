@@ -16,7 +16,8 @@ struct RecSegmentArg {
     std::optional<std::int64_t> loopStart, loopEnd;  // absent in older histories
 };
 struct RecAnchorArg {
-    std::int64_t fileFrame = 0, timeline = 0;
+    std::int64_t fileFrame = 0;
+    double timeline = 0;
 };
 struct RecMidiArg {
     std::int64_t timeline = 0, run = 0;
@@ -32,6 +33,7 @@ struct RecTakeArg {
     std::vector<RecSegmentArg> segments;
     std::optional<std::int64_t> begins;
     std::optional<std::vector<RecAnchorArg>> anchors;
+    std::optional<bool> atPlayrate, tape;
     std::int64_t loopStart = 0, loopEnd = 0;
     std::int64_t overflowFrames = 0;
     double sampleRate = 0;
@@ -75,10 +77,11 @@ schema::Schema<RecordCommitArgs> recordCommitSchema() {
                               length.doc("The loop whose wrap began the run; 0 to 0 for none"))
                        .field("loop_end", &RecSegmentArg::loopEnd, length)
                        .build();
-    auto anchor = schema::object<RecAnchorArg>("record_commit_anchor")
-                      .field("file_frame", &RecAnchorArg::fileFrame, length)
-                      .field("timeline", &RecAnchorArg::timeline, clock)
-                      .build();
+    auto anchor =
+        schema::object<RecAnchorArg>("record_commit_anchor")
+            .field("file_frame", &RecAnchorArg::fileFrame, length)
+            .field("timeline", &RecAnchorArg::timeline, schema::number().range(-limit, limit))
+            .build();
     auto event =
         schema::object<RecMidiArg>("record_commit_event")
             .field("timeline", &RecMidiArg::timeline, clock)
@@ -87,29 +90,34 @@ schema::Schema<RecordCommitArgs> recordCommitSchema() {
             .field("route", &RecMidiArg::route, idArg("sd", "Route"))
             .field("voice", &RecMidiArg::voice)
             .build();
-    auto take = schema::object<RecTakeArg>("record_commit_take")
-                    .field("track", &RecTakeArg::track, idArg("tr", "Track"))
-                    .field("file", &RecTakeArg::file,
-                           schema::string().doc("Relative to the media folder when inside it"))
-                    .field("hash", &RecTakeArg::hash)
-                    .field("recording", &RecTakeArg::recording,
-                           schema::string().doc("The same for the files recorded together"))
-                    .field("start_sample", &RecTakeArg::startSample, clock)
-                    .field("begins", &RecTakeArg::begins,
-                           clock.doc("Where the take begins, if not where its file does; a MIDI "
-                                     "take that says it has the controllers that were held"))
-                    .field("frames", &RecTakeArg::frames, length)
-                    .field("segments", &RecTakeArg::segments, schema::arrayOf(segment))
-                    .field("anchors", &RecTakeArg::anchors,
-                           schema::arrayOf(anchor).doc(
-                               "Where the song was, if it didn't move one frame per frame"))
-                    .field("loop_start", &RecTakeArg::loopStart, length)
-                    .field("loop_end", &RecTakeArg::loopEnd, length)
-                    .field("overflow_frames", &RecTakeArg::overflowFrames, length)
-                    .field("sample_rate", &RecTakeArg::sampleRate, schema::number().exclusiveMin(0))
-                    .field("midi", &RecTakeArg::midi)
-                    .field("events", &RecTakeArg::events, schema::arrayOf(event))
-                    .build();
+    auto take =
+        schema::object<RecTakeArg>("record_commit_take")
+            .field("track", &RecTakeArg::track, idArg("tr", "Track"))
+            .field("file", &RecTakeArg::file,
+                   schema::string().doc("Relative to the media folder when inside it"))
+            .field("hash", &RecTakeArg::hash)
+            .field("recording", &RecTakeArg::recording,
+                   schema::string().doc("The same for the files recorded together"))
+            .field("start_sample", &RecTakeArg::startSample, clock)
+            .field("begins", &RecTakeArg::begins,
+                   clock.doc("Where the take begins, if not where its file does; a MIDI "
+                             "take that says it has the controllers that were held"))
+            .field("frames", &RecTakeArg::frames, length)
+            .field("segments", &RecTakeArg::segments, schema::arrayOf(segment))
+            .field("anchors", &RecTakeArg::anchors,
+                   schema::arrayOf(anchor).doc(
+                       "Where the song was, if it didn't move one frame per frame"))
+            .field("at_playrate", &RecTakeArg::atPlayrate,
+                   schema::boolean().doc("The project's own playrate moved the song "
+                                         "there, and no other machine"))
+            .field("tape", &RecTakeArg::tape, schema::boolean().doc("Its pitch follows its speed"))
+            .field("loop_start", &RecTakeArg::loopStart, length)
+            .field("loop_end", &RecTakeArg::loopEnd, length)
+            .field("overflow_frames", &RecTakeArg::overflowFrames, length)
+            .field("sample_rate", &RecTakeArg::sampleRate, schema::number().exclusiveMin(0))
+            .field("midi", &RecTakeArg::midi)
+            .field("events", &RecTakeArg::events, schema::arrayOf(event))
+            .build();
     return schema::object<RecordCommitArgs>("record_commit_args")
         .field("takes", &RecordCommitArgs::takes, schema::arrayOf(take))
         .field("punch", &RecordCommitArgs::punch,
@@ -181,6 +189,8 @@ Result<json::Value> recordCommit(const RecordCommitArgs& a, Context& ctx) {
                                  "list them in file order, each frame once");
                 r.anchors.push_back({g.fileFrame, g.timeline});
             }
+        r.atPlayrate = t.atPlayrate.value_or(false);
+        r.tape = t.tape.value_or(false);
         auto loop = loopOf(t.loopStart, t.loopEnd, at);
         if (!loop) return std::move(loop).error();
         r.loop = *loop;
@@ -332,6 +342,8 @@ json::Value recordCommitArgs(const std::vector<RecordedTake>& takes, const Trans
         if (!r.anchors.empty()) {
             t.anchors.emplace();
             for (const auto& g : r.anchors) t.anchors->push_back({g.fileFrame, g.timeline});
+            if (r.atPlayrate) t.atPlayrate = true;
+            if (r.tape) t.tape = true;
         }
         t.loopStart = r.loop.start;
         t.loopEnd = r.loop.end;

@@ -65,7 +65,6 @@ Result<std::uint64_t> EditHistory::commit(Open& open) {
     if (changes.empty() && !open.txn.projectChanged() && created.empty()) return std::uint64_t{0};
     auto session = open.txn.commit(model::EditTxn::Source::Command);
     if (!session) return std::move(session).error();
-    SUPPLE_TRY(client_.headAllowed(*session));
     return store_->commit(std::move(*session), std::move(open.record), std::move(changes),
                           std::move(created), env_.clockMs());
 }
@@ -133,26 +132,17 @@ void EditHistory::onRollback(std::function<void()> undo) {
 
 Status EditHistory::undo() {
     SUPPLE_TRY(store_->undo());
-    if (auto allowed = client_.headAllowed(head()); !allowed) {
-        SUPPLE_TRY(store_->redo());
-        return allowed;
-    }
     client_.headMoved(HeadMove::Jump);
     return okStatus();
 }
 
 Status EditHistory::redo() {
     SUPPLE_TRY(store_->redo());
-    if (auto allowed = client_.headAllowed(head()); !allowed) {
-        SUPPLE_TRY(store_->undo());
-        return allowed;
-    }
     client_.headMoved(HeadMove::Jump);
     return okStatus();
 }
 
 Status EditHistory::switchBranch(std::string_view name) {
-    if (const auto target = store_->head(name)) SUPPLE_TRY(client_.headAllowed(*target));
     SUPPLE_TRY(store_->switchBranch(name));
     client_.headMoved(HeadMove::Jump);
     return okStatus();
@@ -226,31 +216,12 @@ Result<model::Replayed> EditHistory::replay(const cmd::Registry& registry,
 model::MergeOutcome EditHistory::merge(const cmd::Registry& registry, std::string_view from,
                                        std::string_view into) {
     const bool current = store_->branch() == into;
-    // A fast-forward bypasses the replayer, so its head is checked here. Any other source need not
-    // be allowed for its replay to be (its playrate may be inherited from the fork and already
-    // reset on the target branch).
-    if (current)
-        if (const auto source = store_->head(from))
-            if (auto allowed = client_.headAllowed(*source); !allowed) {
-                const auto target = store_->headVersion(into);
-                if (store_->ancestors(source->version).contains(target)) {
-                    model::MergeOutcome refused;
-                    refused.head = target;
-                    refused.conflicts.push_back(
-                        {model::Conflict::Kind::Invalid, 0, 0, {}, allowed.error().toString()});
-                    return refused;
-                }
-            }
     std::vector<fs::path> created;
     created_ = &created;
     auto outcome = store_->merge(
         from, into,
-        [&](const model::Session& base, const model::RecordedTxn& recorded,
-            std::uint64_t version) -> Result<model::Replayed> {
-            auto next = replay(registry, base, recorded, version);
-            if (next && current) SUPPLE_TRY(client_.headAllowed(next->session));
-            return next;
-        },
+        [&](const model::Session& base, const model::RecordedTxn& recorded, std::uint64_t version)
+            -> Result<model::Replayed> { return replay(registry, base, recorded, version); },
         [&](std::string_view command) -> const json::Value* {
             const cmd::CommandInfo* info = registry.find(command);
             return info ? &info->argsSchema : nullptr;

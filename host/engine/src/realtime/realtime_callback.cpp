@@ -54,10 +54,18 @@ void pushMeters(MeterBank& bank, const detail::Plan& plan, const std::vector<std
 
 namespace {
 
+// Where the song is over a part of a cycle, and `between` if a playrate may turn in it.
+using SongPoints = std::array<detail::SongSpan::Point, 64>;
 detail::SongSpan songSpan(const detail::Plan& plan, std::int64_t pos, std::uint32_t frames,
-                          bool live) SUPPLE_RT {
+                          bool live, SongPoints& between) SUPPLE_RT {
     const double from = plan.rateSample(pos, live);
-    return {from, from + plan.songFrames(pos, frames, live)};
+    const double to = from + plan.songFrames(pos, frames, live);
+    if (!plan.rateEnabled || plan.syncRate) return {from, to, plan.syncRate, {}};
+    const auto step = std::max<std::uint32_t>(64, frames / 64 + 1);
+    std::size_t n = 0;
+    for (std::uint32_t at = step; at < frames && n < between.size(); at += step)
+        between[n++] = {at, from + plan.songFrames(pos, at, live)};
+    return {from, to, false, std::span(between).first(n)};
 }
 
 // Recorded masters the renderer runs: the frames [stream, stream + frames) of
@@ -597,7 +605,8 @@ void Engine::Impl::record(const detail::Plan& plan, const float* const* in, std:
     if (!recorder) return;
     recorder->setLoop(callback().loopC_);
     const bool first = !recorder->started();
-    recorder->capture(in, start_.deviceInputs_, k, songSpan(plan, pos, k, live),
+    SongPoints between;
+    recorder->capture(in, start_.deviceInputs_, k, songSpan(plan, pos, k, live, between),
                       plan.processedInputs);
     recordMidi(*recorder, first, midiAt, k);
     captureRoutedMidi(*recorder, plan, k);
@@ -980,9 +989,11 @@ std::uint32_t Engine::Impl::playRendered(const float* const* in, float* const* o
     if (detail::Recorder* r = shared_.recording.recorder_.load(); r && heard) {
         r->setLoop(callback().loopC_);
         const bool first = !r->started();
+        SongPoints between;
         if (plan)
             r->capture(in, start_.deviceInputs_, played.frames,
-                       songSpan(*plan, played.first, played.frames, true), plan->processedInputs);
+                       songSpan(*plan, played.first, played.frames, true, between),
+                       plan->processedInputs);
         else
             r->capture(in, start_.deviceInputs_, played.frames, played.first);
         recordMidi(*r, first, midiAt, played.frames);

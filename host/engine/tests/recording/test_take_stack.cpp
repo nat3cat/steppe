@@ -387,7 +387,7 @@ TEST_CASE("passes of a loop at another speed cover it, though their files are sh
     r.segments = {{0, 0, RecordedLoop{}}, {38400, 0, loop}, {76800, 0, loop}};
     for (std::int64_t at = 0; at < 96000; at += 4800) {
         const std::int64_t into = at % 38400;
-        if (into || at == 0) r.anchors.push_back({at, into * 5 / 4});
+        if (into || at == 0) r.anchors.push_back({at, double(into) * 5 / 4});
     }
     const auto done = requireValue(f.app->commitTakes({r}));
     REQUIRE(done.size() == 1);

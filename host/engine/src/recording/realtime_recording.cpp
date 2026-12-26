@@ -91,43 +91,15 @@ Status Engine::Impl::startRecording(std::vector<RecordTarget> targets, RecordedP
         return Error("engine.stopped", "start the engine first", {},
                      "call engine.start with a valid backend before loading or recording");
     if (control().recorderOwned_) return detail::alreadyRecording();
-    if (control().latest_) SUPPLE_TRY(model::validateRecordingPlayrate(*control().latest_));
     SUPPLE_TRY(detail::validateRecordingPunch(punch));
-    // While slaved the chase rate stays close to 1 and is not part of the
-    // project: recording goes ahead. Only the saved rate counts.
-    const auto* slaved = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
+    const auto* loaded = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     if (shared_.rate.rateScheduling_.load(std::memory_order_acquire) &&
-        !(slaved && slaved->syncRate)) {
-        if (!shared_.xport.wantPlaying_.load(std::memory_order_acquire)) {
-            SUPPLE_TRY(prepareSeek(transport().seconds));
-            // Recording starts from where the renderer was placed: never from
-            // a position it has not taken.
-            if (control().backend_->ownsThread()) SUPPLE_TRY(awaitTransport());
-        } else {
-            const auto heard = readRateClock();
-            const auto& state = heard.clock;
-            bool unsafe = heard.generation == 0 || state.scalar != 1 || state.target != 1 ||
-                          effectivePlayrate() != 1;
-            const auto heardStream = heard.stream;
-            for (const auto& pending : control().plans_) {
-                if (pending->generation < heard.generation) continue;
-                unsafe |= pending->masterPlayrate.rate != 1 ||
-                          std::ranges::any_of(pending->rateEnvelope.points(),
-                                              [](const auto& point) { return point.value != 1; });
-                if (pending->rateEnabled && pending->rateSafeDevice != INT64_MIN) {
-                    const auto drained = pending->preparedRateBoundary.stream +
-                                         pending->rateSafeDevice - pending->rateHandDevice +
-                                         pending->outputLatency + pending->rateBackendLatency;
-                    if (heardStream < drained)
-                        unsafe |= pending->rateControl[0].clock.from != 1 ||
-                                  pending->timelines[0]->hasNonUnityCurveHistory();
-                }
-            }
-            if (unsafe)
-                return Error("record.playrate", "audio at another playrate is still to be heard",
-                             "/project/playrate/rate",
-                             "stop playback, set the playrate to 1, then record");
-        }
+        !(loaded && loaded->syncRate) &&
+        !shared_.xport.wantPlaying_.load(std::memory_order_acquire)) {
+        SUPPLE_TRY(prepareSeek(transport().seconds));
+        // Recording starts from where the renderer was placed: never from a position it has not
+        // taken.
+        if (control().backend_->ownsThread()) SUPPLE_TRY(awaitTransport());
     }
     if (targets.empty())
         return Error("record.nothing_armed", "no track is armed with an input", {},
