@@ -40,6 +40,16 @@ bool activeWarp(const Take& t) {
     return !t.stretchMarkers.empty() && t.preservePitch && t.pitchMode == "signalsmith" &&
            static_cast<bool>(validateWarpMap(t));
 }
+bool needsStretcher(double playrate, double pitch) {
+    // Less than a cent, which nobody hears, while a stretcher smears every attack. A
+    // take that followed another machine's clock is this far from 1.
+    constexpr double kUnheardRate = 0.0005;
+    return std::abs(playrate - 1.0) > kUnheardRate || pitch != 0.0;
+}
+bool stretched(const Take& t) {
+    return activeWarp(t) ||
+           (t.preservePitch && t.pitchMode == "signalsmith" && needsStretcher(t.playrate, t.pitch));
+}
 namespace {
 double map(const Take& t, double x, bool inverse, bool active) {
     const double rate = inverse ? 1 / audioSpeed(t) : audioSpeed(t);

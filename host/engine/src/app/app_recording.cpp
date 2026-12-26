@@ -10,6 +10,7 @@
 #include "app/recording_hashes.h"
 #include "app/take_placement.h"
 #include "commands/command_helpers.h"
+#include "recording/recorded_together.h"
 #include "recording/recording_files.h"
 #include "supple/engine/app.h"
 #include "supple/model/comp.h"
@@ -90,8 +91,9 @@ Result<std::vector<RecordedInfo>> EngineApp::commitTakesNow(const std::vector<Re
                 break;
             ++last;
         }
-        const std::vector<RecordedTake> group(takes.begin() + static_cast<std::ptrdiff_t>(first),
-                                              takes.begin() + static_cast<std::ptrdiff_t>(last));
+        std::vector<RecordedTake> group(takes.begin() + static_cast<std::ptrdiff_t>(first),
+                                        takes.begin() + static_cast<std::ptrdiff_t>(last));
+        detail::nameRecordings(group);
         reportRecorded(group);
         auto placed = placeTakes(txn(), view(), group, placement(punch, stack));
         if (!placed) return std::move(placed).error();

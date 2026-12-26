@@ -105,6 +105,9 @@ struct RecordedTake {
     // Optional known digest (e.g. a recovered take). stopRecording leaves it
     // empty: EngineApp hashes closed audio files in a background job.
     std::string hash;
+    // The same for the files that were recorded together; empty for one alone. Named
+    // when they are committed (model::MediaSource::recording).
+    std::string recording = {};
     std::filesystem::path journal;  // owned audio placement journal, retired after save
     std::int64_t startSample = 0;   // timeline sample of the file's first frame (may be < 0)
     std::int64_t frames = 0;

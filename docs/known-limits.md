@@ -7,9 +7,7 @@ delete its line.
 
 - Recording needs the master playrate at 1.
 - Following an external clock turns off rendering ahead and stops on reverse
-  playback. Takes recorded while following another tempo are stretched to the
-  project's, each file on its own, so microphones recorded together lose their
-  phase.
+  playback.
 - Of all outputs only a master's can be recorded (`record.mode` `output`).
 - A power cut can lose the last 5 s of a take.
 - A surround plug-in on an input, on a take or in a rack plays its first two
@@ -30,6 +28,9 @@ delete its line.
 ## Editing
 
 - Audio warp needs matching takes and straight slopes.
+- Imported files, and recordings from before projects noted which files were made
+  together, are stretched each on its own. At another speed, microphones among
+  them lose their phase; **Quantize audio** keeps it.
 - Take FX have no sidechain.
 - There are no FX containers. Use parallel FX or a rack.
 - A take's `pitch` envelope, which only a file can bring, is not played.

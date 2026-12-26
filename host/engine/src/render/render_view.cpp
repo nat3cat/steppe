@@ -10,6 +10,7 @@
 #include "supple/base/sha256.h"
 #include "supple/model/freeze.h"
 #include "supple/model/schemas.h"
+#include "supple/model/stretched_together.h"
 #include "supple/model/versions.h"
 
 namespace supple::engine {
@@ -181,14 +182,15 @@ std::string upstreamFingerprint(const Session& source, Id target, const Session*
         if (ids.count(e.value->target.object)) ids.insert(e.id);
     for (const auto& e : s.autoItems)
         if (ids.count(e.value->envelope)) ids.insert(e.id);
-    // The warp peers of each kept take, which the render reads from the whole
-    // view (a bundle shares its synthesis): their takes, items and media, so
-    // a peer's edit shows by construction.
+    // What each kept take is stretched with, which the render reads from the whole
+    // view: those takes, their items and media, so that an edit of one shows by
+    // construction.
     std::set<Id> peers;
     for (const auto& e : s.takes)
-        if (ids.count(e.id))
-            for (Id peer : e.value->warpPeers)
-                if (!ids.count(peer) && source.takes.contains(peer)) peers.insert(peer);
+        if (ids.count(e.id)) peers.insert(e.id);
+    peers = model::StretchedTogether(source).with(peers);
+    std::erase_if(peers,
+                  [&](Id peer) { return ids.contains(peer) || !source.takes.contains(peer); });
     for (const auto& e : source.items)
         for (Id take : e.value->takes)
             if (peers.count(take)) peers.insert(e.id);
@@ -267,6 +269,27 @@ std::string upstreamFingerprint(const Session& source, Id target, const Session*
     appendPeers(source.media);
     value["objects"] = std::move(objects);
     return "sha256:" + sha256Hex(json::writeCompact(value));
+}
+
+void leaveOutItems(Session& view, const std::set<Id>& leaving) {
+    std::set<Id> heard;
+    for (const auto& e : view.items)
+        if (e.value->activeTake && !leaving.contains(e.id)) heard.insert(*e.value->activeTake);
+    heard = model::StretchedTogether(view).with(heard);
+    model::IdMap<model::Item>::Builder items(view.items);
+    for (const Id id : leaving) {
+        const auto* entry = view.items.entry(id);
+        if (!entry) continue;
+        const auto& takes = entry->value->takes;
+        if (std::none_of(takes.begin(), takes.end(), [&](Id t) { return heard.contains(t); })) {
+            items.erase(id);
+            continue;
+        }
+        auto silent = std::make_shared<model::Item>(*entry->value);
+        silent->activeTake.reset();
+        items.put(id, entry->rev, std::move(silent));
+    }
+    view.items = items.build();
 }
 
 std::string printFingerprint(Session session, Id target) {

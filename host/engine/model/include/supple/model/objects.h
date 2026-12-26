@@ -485,6 +485,10 @@ struct MediaSource {
     double sampleRate = 0.0;
     int channels = 0;
     std::int64_t frames = 0;
+    // The same in files that were recorded together (schema 2.32): a frame of one was
+    // heard at the same moment as that of another, so they are stretched together
+    // (stretched_together.h). Empty for any other file.
+    std::string recording = {};
 };
 
 struct MidiSource {

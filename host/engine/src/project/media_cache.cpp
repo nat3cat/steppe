@@ -18,7 +18,9 @@
 #include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/schemas.h"
+#include "supple/model/stretched_together.h"
 #include "supple/model/take_owner.h"
+#include "supple/time/timeline.h"
 
 namespace supple::engine {
 
@@ -31,6 +33,7 @@ namespace {
 // from the disk has a slot in memory for every page.
 constexpr double kMostHeldFrames = static_cast<double>(std::int64_t{1} << 28);
 constexpr double kMostStreamedFrames = static_cast<double>(model::kMaxMediaFrames);
+constexpr int kMostTogether = 128;  // channels that go through one stretcher
 
 Result<std::string> mediaIdentity(const std::filesystem::path& path, std::string_view hash) {
     if (!hash.empty()) return "hash:" + std::string(hash);
@@ -497,6 +500,19 @@ const model::Item* ownerOf(const model::Session& s, const model::TakeOwners& own
     const auto owner = owners.of(id);
     return owner ? s.items.find(*owner) : nullptr;
 }
+// Where the item of a warped take lies on the project's frames, counted from the one
+// its first marker is on.
+struct WarpedSpan {
+    std::int64_t first, end;
+};
+WarpedSpan warpedSpan(const model::ItemSpan& item, const model::Take& take, double rate) {
+    // Items of takes recorded together reach the marker from different places. Its frame
+    // is the same for all, also when it is half way between two.
+    const double at = (item.startSec + take.stretchMarkers.front().itemPos) * rate;
+    const auto marker = static_cast<std::int64_t>(std::floor(at + .5 + 1e-4));
+    return {time::samplesAt(item.startSec, rate) - marker,
+            time::samplesAt(item.endSec, rate) - marker};
+}
 }  // namespace
 Result<std::string> sourcePreparationKey(const model::Session& s, const std::filesystem::path& dir,
                                          double rate) {
@@ -508,15 +524,23 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         const auto& t = *e.value;
         const auto* md = t.source ? s.media.find(*t.source) : nullptr;
         const auto* it = ownerOf(s, owners, e.id);
-        if (!md || !it) continue;
+        // A clip's still has a say in how others of its recording sound.
+        if (!md || (!it && md->recording.empty())) continue;
         // File metadata catches unhashed external changes.
         key.push_back(e.id.str());
-        key.push_back(it->activeTake == e.id);
+        key.push_back(it && it->activeTake == e.id);
         key.push_back(model::toJson(soundOf(t)));
         key.push_back(model::toJson(*md));
-        const auto span = model::itemSpan(s, *it);
-        key.push_back(span.endSec - span.startSec);
-        key.push_back(it->loop);
+        if (it) {
+            const auto span = model::itemSpan(s, *it);
+            key.push_back(span.endSec - span.startSec);
+            key.push_back(it->loop);
+            if (!md->recording.empty() && model::activeWarp(t)) {
+                const WarpedSpan frames = warpedSpan(span, t, rate);
+                key.push_back(frames.first);
+                key.push_back(frames.end);
+            }
+        }
         if (md->hash.empty()) {
             const auto path = detail::mediaFile(s, *md, dir);
             std::error_code ec;
@@ -604,131 +628,200 @@ Status readRound(const SourceAudio& audio, std::int64_t round, std::int64_t firs
 }
 }  // namespace
 
-// Takes warped together, by one stretch, into the span of their item.
+// Files that go through one stretcher, and the takes that play what comes out.
 class MediaCache::Bundle {
   public:
-    struct Peer {
-        model::Id take;
+    struct Input {
         File file;
-        double startOffset = 0;
-        double samples = 0;  // of its plain variant
+        double startOffset = 0;      // where it is when the first one is at the map's
+        double samples = 0;          // of its plain variant
+        bool played = true;          // by one of the takes; else it only has a say
+        std::optional<Error> error;  // it can't be read, and the others go without it
     };
-    std::vector<Peer> peers;
-    model::Take map;  // the first one's
-    double loop = 0;  // model::loopSeconds
-    double duration = 0;
-    double samples = 0;  // of what they give
+    struct Play {
+        model::Id take;
+        std::size_t input = 0;
+        std::int64_t first = 0;  // the frame of the output its item begins at
+    };
+    std::vector<Input> inputs;
+    std::vector<Play> plays;
+    model::Take map;     // the first one's
+    bool whole = false;  // each file from end to end at the take's speed, as a variant is
+    double loop = 0;     // model::loopSeconds
+    double duration = 0, frames = 0;  // of the map that is rendered
+    double samples = 0;               // of what they give
 };
 
-Result<std::vector<MediaCache::Audio>> MediaCache::warp(const Bundle& bundle, double rate,
-                                                        bool streamed,
-                                                        const std::function<bool()>& cancelled) {
+Result<std::vector<MediaCache::Audio>> MediaCache::stretch(Bundle& bundle, double rate,
+                                                           bool streamed,
+                                                           const std::function<bool()>& cancelled) {
     // The stretch of the source that is read; a loop reads all of it, round and round.
     const bool loops = bundle.loop > 0;
-    const double from =
-        loops ? 0 : std::floor((model::audioSourceAt(bundle.map, -1) - .5) * rate) / rate;
-    const double end =
-        loops ? bundle.loop : model::audioSourceAt(bundle.map, bundle.duration + 1) + .5;
-    const double inputFrames = std::ceil((end - from) * rate);
-    // Clip boundaries are rounded separately on the project timeline. Their
-    // difference can be ceil(duration), so retain that last source frame.
-    const double outputFrames = std::ceil(bundle.duration * rate);
-    if (!(inputFrames >= 0 && inputFrames <= kMostStreamedFrames && outputFrames >= 0 &&
-          outputFrames <= kMostStreamedFrames))
-        return tooLong();
+    const double from = loops || bundle.whole
+                            ? 0
+                            : std::floor((model::audioSourceAt(bundle.map, -1) - .5) * rate) / rate;
     model::Take map = soundOf(bundle.map);
-    model::slipAudioTake(map, -from);
+    double inputFrames = 0;
+    std::string name;
+    if (bundle.whole) {
+        name = "stretch-together-1" + variantName(rate, variantOf(map));
+    } else {
+        const double end =
+            loops ? bundle.loop : model::audioSourceAt(bundle.map, bundle.duration + 1) + .5;
+        inputFrames = std::ceil((end - from) * rate);
+        if (!(inputFrames >= 0 && inputFrames <= kMostStreamedFrames && bundle.frames >= 0 &&
+              bundle.frames <= kMostStreamedFrames))
+            return tooLong();
+        model::slipAudioTake(map, -from);
+        name = "warp-1|" + json::formatDouble(rate) + "|" + json::formatDouble(inputFrames) + "|" +
+               json::formatDouble(bundle.frames) + "|" + json::writeCanonical(model::toJson(map)) +
+               (loops ? "|loop" : "");
+    }
 
-    std::string name = "warp-1|" + json::formatDouble(rate) + "|" +
-                       json::formatDouble(inputFrames) + "|" + json::formatDouble(outputFrames) +
-                       "|" + json::writeCanonical(model::toJson(map)) + (loops ? "|loop" : "");
     std::string lasting = name;
-    std::vector<std::int64_t> firsts;
-    for (const Bundle::Peer& peer : bundle.peers) {
-        firsts.push_back(static_cast<std::int64_t>(
-            std::llround((from + peer.startOffset - bundle.map.startOffset) * rate)));
-        const auto identity = mediaIdentity(peer.file.path, peer.file.hash);
-        if (!identity) return identity.error();
-        const std::string at = "@" + std::to_string(firsts.back());
-        name += "|" + *identity + at;
-        lasting += "|" + lastingIdentity(peer.file.path, peer.file.hash) + at;
-    }
-    std::vector<Audio> out;
-    for (std::size_t p = 0; p < bundle.peers.size(); ++p)
-        if (auto audio = live(name + "#" + std::to_string(p))) out.push_back(std::move(audio));
-    if (out.size() == bundle.peers.size()) return out;
-    out.clear();
-
-    std::vector<Audio> inputs;
-    std::vector<std::size_t> firstChannel;
-    std::size_t channels = 0;
-    for (const Bundle::Peer& peer : bundle.peers) {
-        if (cancelled && cancelled()) return preparationCancelled();
-        auto audio =
-            source(peer.file, rate, {}, peer.samples > static_cast<double>(options_.streamAbove),
-                   peer.samples, cancelled);
-        if (!audio) return audio.error();
-        firstChannel.push_back(channels);
-        channels += (*audio)->channels();
-        inputs.push_back(std::move(*audio));
-    }
-    // A loop goes round whole frames, as one that isn't warped does. Peers have
-    // audio of the same length, which may still round to another frame if their
-    // files differ in rate.
-    std::int64_t round = 0;
-    if (loops) {
-        round = inputs.front()->frames();
-        for (const Audio& audio : inputs) round = std::min(round, audio->frames());
-        if (round <= 0)
-            return Error("engine.stretch", "there is no audio to stretch", {},
-                         "the source file has no frames");
-    }
-    const FrameInput input{rate, channels, loops ? round : static_cast<std::int64_t>(inputFrames),
-                           [&](std::int64_t first, std::size_t count, float* const* to) -> Status {
-                               for (std::size_t p = 0; p < inputs.size(); ++p) {
-                                   const std::int64_t at = firsts[p] + first;
-                                   float* const* const out = to + firstChannel[p];
-                                   SUPPLE_TRY(loops ? readRound(*inputs[p], round, at, count, out)
-                                                    : inputs[p]->read(at, count, out));
-                               }
-                               return okStatus();
-                           },
-                           loops};
-    const auto frames = static_cast<std::int64_t>(outputFrames);
-    const auto keep = [&](std::size_t p, std::shared_ptr<const SourceAudio> audio) {
-        live_.insert_or_assign(name + "#" + std::to_string(p), audio);
-        out.push_back(std::move(audio));
+    struct Part {
+        Bundle::Input* input;
+        std::int64_t first;  // the frame of the audio that the map calls 0
+        Audio audio;
+        std::size_t firstChannel = 0;
+        std::int64_t frames = 0;  // of what it gives
     };
-    const auto content = [&](std::size_t p) {
-        return detail::contentId(name + "#" + std::to_string(p));
+    std::vector<Part> parts;
+    for (Bundle::Input& input : bundle.inputs) {
+        if (input.error) continue;
+        const auto identity = mediaIdentity(input.file.path, input.file.hash);
+        if (!identity) {
+            input.error = identity.error();
+            continue;
+        }
+        const auto first = static_cast<std::int64_t>(
+            std::llround((from + input.startOffset - bundle.map.startOffset) * rate));
+        const std::string at = "@" + std::to_string(first);
+        name += "|" + *identity + at;
+        lasting += "|" + lastingIdentity(input.file.path, input.file.hash) + at;
+        parts.push_back({&input, first, {}});
+    }
+    const auto output = [&](std::size_t p) { return name + "#" + std::to_string(p); };
+    std::vector<Audio> out(bundle.inputs.size());
+    const auto give = [&](std::size_t p, Audio audio) {
+        out[static_cast<std::size_t>(parts[p].input - bundle.inputs.data())] = std::move(audio);
+    };
+    bool complete = true;
+    for (std::size_t p = 0; p < parts.size(); ++p) {
+        if (!parts[p].input->played) continue;
+        auto audio = live(output(p));
+        complete = complete && audio;
+        give(p, std::move(audio));
+    }
+    if (complete) return out;
+
+    std::size_t channels = 0;
+    bool unreadable = false;
+    for (Part& part : parts) {
+        if (cancelled && cancelled()) return preparationCancelled();
+        const Bundle::Input& input = *part.input;
+        auto audio =
+            source(input.file, rate, {}, input.samples > static_cast<double>(options_.streamAbove),
+                   input.samples, cancelled);
+        if (audio && (*audio)->empty() && (loops || bundle.whole))
+            audio = Error("engine.stretch", "there is no audio to stretch", {},
+                          "the source file has no frames");
+        if (!audio) {
+            if (audio.error().code == "job.cancelled") return audio.error();
+            part.input->error = audio.error();
+            unreadable = true;
+            continue;
+        }
+        part.audio = std::move(*audio);
+        part.firstChannel = channels;
+        channels += part.audio->channels();
+    }
+    // The others make another stretch without it.
+    if (unreadable) return stretch(bundle, rate, streamed, cancelled);
+
+    // A loop goes round whole frames, as one that isn't warped does. Files that go
+    // together are equally long, which may still round to another frame if they
+    // differ in rate.
+    std::int64_t round = 0, longest = 0;
+    for (const Part& part : parts) {
+        const std::int64_t frames = part.audio->frames();
+        round = round ? std::min(round, frames) : frames;
+        longest = std::max(longest, frames);
+    }
+    FrameInput input{
+        rate, channels, static_cast<std::int64_t>(inputFrames),
+        [&](std::int64_t first, std::size_t count, float* const* to) -> Status {
+            for (const Part& part : parts) {
+                float* const* const channel = to + part.firstChannel;
+                SUPPLE_TRY(loops ? readRound(*part.audio, round, part.first + first, count, channel)
+                                 : part.audio->read(part.first + first, count, channel));
+            }
+            return okStatus();
+        },
+        loops};
+    if (loops) input.frames = round;
+    if (bundle.whole) input.frames = longest;
+    const auto speed = map.playrate;
+    if (bundle.whole && !(static_cast<double>(longest) / speed <= kMostStreamedFrames))
+        return tooLong();
+    std::vector<std::size_t> played;
+    double samples = 0;
+    for (std::size_t p = 0; p < parts.size(); ++p) {
+        Part& part = parts[p];
+        part.frames = bundle.whole ? stretchedFrames(part.audio->frames(), speed)
+                                   : static_cast<std::int64_t>(bundle.frames);
+        if (!part.input->played) continue;
+        played.push_back(p);
+        samples += static_cast<double>(part.frames) * static_cast<double>(part.audio->channels());
+    }
+    // Hands each part its channels, as far as it goes.
+    const auto render = [&](const auto& write) -> Status {
+        std::int64_t done = 0;
+        const FrameOutput each = [&](const float* const* run, std::size_t count) -> Status {
+            for (std::size_t k = 0; k < played.size(); ++k) {
+                const Part& part = parts[played[k]];
+                const auto left = std::max<std::int64_t>(0, part.frames - done);
+                const std::size_t here = std::min(count, static_cast<std::size_t>(left));
+                if (here > 0) SUPPLE_TRY(write(k, part, run + part.firstChannel, here));
+            }
+            done += static_cast<std::int64_t>(count);
+            return okStatus();
+        };
+        return bundle.whole ? stretchLong(input, speed, map.pitch, each, cancelled)
+                            : warpFrames(input, map, static_cast<std::int64_t>(bundle.frames), each,
+                                         cancelled);
+    };
+    const auto keep = [&](std::size_t p, std::shared_ptr<const SourceAudio> audio) {
+        live_.insert_or_assign(output(p), audio);
+        give(p, std::move(audio));
+    };
+    const auto content = [&](std::size_t p) { return detail::contentId(output(p)); };
+    const auto truncated = [&](const Part& part) {
+        return bundle.whole && part.audio->truncated();
     };
     if (streamed) {
         std::vector<std::string> names;
-        for (std::size_t p = 0; p < inputs.size(); ++p)
-            names.push_back(lasting + "#" + std::to_string(p));
-        auto files = converted(
-            options_.folder, names, outputFrames * static_cast<double>(channels) * sizeof(float),
-            [&](std::span<detail::AudioFiles::Output> outputs) -> Status {
-                for (std::size_t p = 0; p < inputs.size(); ++p)
-                    SUPPLE_TRY(outputs[p].open(rate, inputs[p]->channels()));
-                std::vector<float> scratch;
-                return warpFrames(
-                    input, map, frames,
-                    [&](const float* const* run, std::size_t count) -> Status {
-                        for (std::size_t p = 0; p < inputs.size(); ++p)
-                            SUPPLE_TRY(append(outputs[p].writer, run, firstChannel[p],
-                                              inputs[p]->channels(), count, scratch));
-                        return okStatus();
-                    },
-                    cancelled);
-            });
+        for (const std::size_t p : played) names.push_back(lasting + "#" + std::to_string(p));
+        auto files =
+            converted(options_.folder, names, samples * sizeof(float),
+                      [&](std::span<detail::AudioFiles::Output> outputs) -> Status {
+                          for (std::size_t k = 0; k < played.size(); ++k)
+                              SUPPLE_TRY(outputs[k].open(rate, parts[played[k]].audio->channels()));
+                          std::vector<float> scratch;
+                          return render([&](std::size_t k, const Part& part,
+                                            const float* const* run, std::size_t count) {
+                              return append(outputs[k].writer, run, 0, part.audio->channels(),
+                                            count, scratch);
+                          });
+                      });
         if (files) {
-            for (std::size_t p = 0; p < inputs.size(); ++p) {
-                OpenedFile& file = (*files)[p];
+            for (std::size_t k = 0; k < played.size(); ++k) {
+                OpenedFile& file = (*files)[k];
+                const std::size_t p = played[k];
                 keep(p, std::make_shared<const SourceAudio>(
                             std::make_shared<DiskStream>(reader(), std::move(file.pages),
                                                          file.channels, file.frames),
-                            rate, false, content(p)));
+                            rate, truncated(parts[p]), content(p)));
             }
             return out;
         }
@@ -737,27 +830,23 @@ Result<std::vector<MediaCache::Audio>> MediaCache::warp(const Bundle& bundle, do
             return std::move(files).error();
     }
     std::vector<std::shared_ptr<audio::AudioData>> held;
-    for (const Audio& audio : inputs) {
+    for (const std::size_t p : played) {
         auto data = std::make_shared<audio::AudioData>();
         data->sampleRate = rate;
-        data->channels.resize(audio->channels());
-        for (auto& channel : data->channels) channel.reserve(static_cast<std::size_t>(frames));
+        data->truncated = truncated(parts[p]);
+        data->channels.resize(parts[p].audio->channels());
+        for (auto& channel : data->channels)
+            channel.reserve(static_cast<std::size_t>(parts[p].frames));
         held.push_back(std::move(data));
     }
-    SUPPLE_TRY(warpFrames(
-        input, map, frames,
-        [&](const float* const* run, std::size_t count) {
-            for (std::size_t p = 0; p < held.size(); ++p)
-                for (std::size_t c = 0; c < held[p]->channels.size(); ++c) {
-                    const float* const channel = run[firstChannel[p] + c];
-                    held[p]->channels[c].insert(held[p]->channels[c].end(), channel,
-                                                channel + count);
-                }
-            return okStatus();
-        },
-        cancelled));
-    for (std::size_t p = 0; p < held.size(); ++p)
-        keep(p, std::make_shared<const SourceAudio>(std::move(held[p]), content(p)));
+    SUPPLE_TRY(render([&](std::size_t k, const Part&, const float* const* run, std::size_t count) {
+        for (std::size_t c = 0; c < held[k]->channels.size(); ++c)
+            held[k]->channels[c].insert(held[k]->channels[c].end(), run[c], run[c] + count);
+        return okStatus();
+    }));
+    for (std::size_t k = 0; k < played.size(); ++k)
+        keep(played[k],
+             std::make_shared<const SourceAudio>(std::move(held[k]), content(played[k])));
     return out;
 }
 
@@ -787,6 +876,11 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     for (auto id : std::vector<model::Id>(needed.begin(), needed.end()))
         if (const auto* t = s.takes.find(id))
             needed.insert(t->warpPeers.begin(), t->warpPeers.end());
+
+    // What the clips play. Theirs is never warped (clip.add refuses it).
+    std::vector<model::Id> launched;
+    for (const model::Id id : clipsInLaunchOrder(s))
+        if (const auto& take = s.clips.find(id)->activeTake) launched.push_back(*take);
 
     // Everything the session plays, once each, by what it sounds like: a source
     // that several takes play is shared by them.
@@ -822,7 +916,125 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         }
         variants[at->second].takes.push_back(id);
     };
+    std::set<model::Id> playing = needed;
+    playing.insert(launched.begin(), launched.end());
     std::set<model::Id> planned;
+
+    // The files of one recording that `company` plays alike go through one stretcher
+    // (docs/specs/playrate.md#stretched-together).
+    const model::StretchedTogether together(s);
+    struct Member {
+        model::Id take;
+        const model::Take* data;
+        const model::MediaSource* media;
+        double source = 0;  // where in the file the first marker is
+        WarpedSpan span{0, 0};
+    };
+    const auto addTogether = [&](std::vector<Member> members, double loop) {
+        if (std::none_of(members.begin(), members.end(),
+                         [&](const Member& m) { return playing.contains(m.take); }))
+            return;
+        const Member& base =
+            *std::min_element(members.begin(), members.end(),
+                              [](const Member& a, const Member& b) { return a.take < b.take; });
+        const bool warped = model::activeWarp(*base.data);
+        WarpedSpan all = members.front().span;
+        for (const Member& m : members)
+            all = {std::min(all.first, m.span.first), std::max(all.end, m.span.end)};
+        // Each file once for every place it is read from.
+        std::map<std::pair<model::Id, std::int64_t>, std::vector<const Member*>> files;
+        for (const Member& m : members)
+            files[{*m.data->source, std::llround((m.source - base.source) * rate)}].push_back(&m);
+        if (!warped && files.size() == 1) {
+            for (const Member& m : members)
+                if (playing.contains(m.take)) add(m.take, *m.data, *m.media);
+            return;
+        }
+        std::vector<Bundle> made;
+        int channels = 0;
+        for (const auto& [file, takes] : files) {
+            const model::MediaSource& md = *takes.front()->media;
+            if (made.empty() || channels + md.channels > kMostTogether) {
+                Bundle bundle;
+                bundle.map = *base.data;
+                bundle.whole = !warped;
+                bundle.loop = loop;
+                bundle.frames = static_cast<double>(all.end - all.first);
+                bundle.duration = bundle.frames / rate;
+                if (warped)
+                    model::rebaseAudioTake(bundle.map,
+                                           bundle.map.stretchMarkers.front().itemPos +
+                                               static_cast<double>(all.first) / rate,
+                                           loop);
+                else
+                    bundle.map.startOffset = 0;
+                made.push_back(std::move(bundle));
+                channels = 0;
+            }
+            channels += md.channels;
+            Bundle& bundle = made.back();
+            Bundle::Input input{fileOf(md),
+                                bundle.map.startOffset + static_cast<double>(file.second) / rate,
+                                samplesOf(md, 1),
+                                false,
+                                {}};
+            for (const Member* m : takes) {
+                if (!playing.contains(m->take)) continue;
+                input.played = true;
+                bundle.plays.push_back({m->take, bundle.inputs.size(), m->span.first - all.first});
+            }
+            if (input.played)
+                bundle.samples += warped ? bundle.frames * md.channels
+                                         : samplesOf(md, variantOf(bundle.map).speed());
+            bundle.inputs.push_back(std::move(input));
+        }
+        for (Bundle& bundle : made)
+            if (!bundle.plays.empty()) bundles.push_back(std::move(bundle));
+    };
+    const auto addRecording = [&](const std::vector<model::Id>& company) {
+        std::vector<Member> members;
+        double loop = 0;
+        for (const model::Id id : company) {
+            planned.insert(id);
+            const auto& take = *s.takes.find(id);
+            Member member{id, &take, s.media.find(*take.source)};
+            if (model::activeWarp(take)) {
+                const auto& item = *ownerOf(s, owners, id);
+                loop = model::loopSeconds(s, item, take);
+                member.source = take.stretchMarkers.front().sourcePos;
+                member.span = warpedSpan(model::itemSpan(s, item), take, rate);
+            }
+            members.push_back(member);
+        }
+        // Those that play about the same of the recording, and of these the ones whose
+        // spans meet.
+        const auto split = [](std::vector<Member> from, const auto& before, const auto& apart) {
+            std::stable_sort(from.begin(), from.end(), before);
+            std::vector<std::vector<Member>> parts;
+            for (Member& m : from) {
+                if (parts.empty() || apart(parts.back(), m)) parts.emplace_back();
+                parts.back().push_back(m);
+            }
+            return parts;
+        };
+        constexpr double kNear = .1;  // seconds: a slip that puts two microphones in phase
+        for (auto& near : split(
+                 std::move(members),
+                 [](const Member& a, const Member& b) { return a.source < b.source; },
+                 [&](const auto& part, const Member& m) {
+                     return m.source - part.back().source > kNear;
+                 }))
+            for (auto& part : split(
+                     std::move(near),
+                     [](const Member& a, const Member& b) { return a.span.first < b.span.first; },
+                     [](const auto& sofar, const Member& m) {
+                         return std::all_of(sofar.begin(), sofar.end(), [&](const Member& other) {
+                             return other.span.end < m.span.first;
+                         });
+                     }))
+                addTogether(std::move(part), loop);
+    };
+
     for (auto id : needed) {
         if (planned.contains(id)) continue;
         const auto* t = s.takes.find(id);
@@ -830,13 +1042,25 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         const auto* md = t && t->source ? s.media.find(*t->source) : nullptr;
         if (!t || !md || !it) continue;
         const double loop = model::loopSeconds(s, *it, *t);
-        if (!model::activeWarp(*t) || (it->loop && loop == 0)) {  // a loop of unknown length
+        const bool warped = model::activeWarp(*t);
+        if (warped && it->loop && loop == 0) {  // a loop of unknown length
             add(id, *t, *md);
+            continue;
+        }
+        if (t->warpPeers.empty() && (!warped || !md->recording.empty())) {
+            const auto company = together.with(id);
+            if (warped || company.size() > 1)
+                addRecording(company);
+            else
+                add(id, *t, *md);
             continue;
         }
         const auto span = model::itemSpan(s, *it);
         Bundle bundle;
         bundle.duration = span.endSec - span.startSec;
+        // Clip boundaries are rounded separately on the project timeline. Their
+        // difference can be ceil(duration), so retain that last source frame.
+        bundle.frames = std::ceil(bundle.duration * rate);
         bundle.loop = loop;
         const auto peers = t->warpPeers.empty() ? std::vector<model::Id>{id} : t->warpPeers;
         const auto* base = s.takes.find(peers.front());
@@ -848,20 +1072,24 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
             if (!media)
                 return Error("warp.peers", "warp peer has no audio source", {},
                              "choose audio takes");
-            bundle.peers.push_back(
-                {peerId, fileOf(*media), peer->startOffset, samplesOf(*media, 1)});
-            bundle.samples += std::ceil(bundle.duration * rate) * media->channels;
+            bundle.plays.push_back({peerId, bundle.inputs.size(), 0});
+            bundle.inputs.push_back(
+                {fileOf(*media), peer->startOffset, samplesOf(*media, 1), true, {}});
+            bundle.samples += bundle.frames * media->channels;
             planned.insert(peerId);
         }
         bundles.push_back(std::move(bundle));
     }
-    // A clip's take is never warped (clip.add refuses one), so it is a variant of
-    // the whole source.
-    for (const model::Id id : clipsInLaunchOrder(s)) {
-        const model::Clip& clip = *s.clips.find(id);
-        const auto* t = model::activeTake(s, &clip);
+    for (const model::Id id : launched) {
+        if (planned.contains(id)) continue;
+        const auto* t = s.takes.find(id);
         const auto* md = t && t->source ? s.media.find(*t->source) : nullptr;
-        if (md) add(*clip.activeTake, *t, *md);
+        if (!md) continue;
+        const auto company = together.with(id);
+        if (t->warpPeers.empty() && company.size() > 1)
+            addRecording(company);
+        else
+            add(id, *t, *md);
     }
     for (const Bundle& bundle : bundles) sizes.push_back({bundle.samples});
 
@@ -898,11 +1126,13 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     }
     for (std::size_t i = 0; i < bundles.size(); ++i) {
         if (stopped()) return preparationCancelled();
-        auto audio = warp(bundles[i], rate, sizes[variants.size() + i].streamed, cancelled);
-        for (std::size_t p = 0; p < bundles[i].peers.size(); ++p) {
-            PreparedSource& take = out->takes[bundles[i].peers[p].take];
+        Bundle& bundle = bundles[i];
+        auto audio = stretch(bundle, rate, sizes[variants.size() + i].streamed, cancelled);
+        for (const Bundle::Play& play : bundle.plays) {
+            PreparedSource& take = out->takes[play.take];
             if (audio)
-                take = {(*audio)[p], true, {}};
+                take = {(*audio)[play.input], !bundle.whole, play.first,
+                        bundle.inputs[play.input].error};
             else
                 take.error = audio.error();
         }

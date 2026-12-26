@@ -20,7 +20,8 @@
 //                                           2.29 a take's rack capture link
 //                                           2.30 a rack's align; media longer than 2^31 frames
 //                                           2.31 a render's plugin_quality
-//                                           2.32 stretch markers count in a loop     *
+//                                           2.32 stretch markers count in a loop,    *
+//                                                which files were recorded together
 //
 // * migrated here.
 #pragma once

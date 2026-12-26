@@ -20,6 +20,7 @@
 #include "supple/audio/audio_file.h"
 #include "supple/audio/audio_store.h"
 #include "supple/base/result.h"
+#include "supple/model/audio_warp.h"
 #include "supple/model/session.h"
 
 namespace supple::engine {
@@ -46,12 +47,9 @@ struct MediaVariant {
     bool preservePitch = true;  // ask for a stretch (needs a stretch mode)
     std::string pitchMode = "signalsmith";
 
-    // Less than a cent. A take that followed another machine's clock is this far
-    // from 1, and a resample leaves its sound alone.
-    static constexpr double kUnheardRate = 0.0005;
     bool stretch() const {
         return preservePitch && pitchMode == "signalsmith" &&
-               (std::abs(playrate - 1.0) > kUnheardRate || pitch != 0.0);
+               model::needsStretcher(playrate, pitch);
     }
     // Source seconds played per timeline second.
     double speed() const { return playrate * (preservePitch ? 1.0 : std::pow(2.0, pitch / 12.0)); }
@@ -62,7 +60,8 @@ MediaVariant variantOf(const model::Take& take);
 // What one take plays (model/decode thread only).
 struct PreparedSource {
     std::shared_ptr<const detail::SourceAudio> data;
-    bool itemLocal = false;
+    bool itemLocal = false;  // made for the time of the take's item,
+    std::int64_t first = 0;  // which begins at this frame of it
     std::optional<Error> error;
 };
 // Complete immutable source snapshot. Preparation never owns plug-in instances.
@@ -176,8 +175,10 @@ class MediaCache {
     // Held, or streamed where `streamed` asks for it and the cache folder allows.
     Result<Audio> source(const File& file, double rate, const MediaVariant& variant, bool streamed,
                          double samples, const std::function<bool()>& cancelled);
-    Result<std::vector<Audio>> warp(const Bundle& bundle, double rate, bool streamed,
-                                    const std::function<bool()>& cancelled);
+    // One for each of its inputs; null for one no take plays, or that can't be read,
+    // which is noted in the bundle.
+    Result<std::vector<Audio>> stretch(Bundle& bundle, double rate, bool streamed,
+                                       const std::function<bool()>& cancelled);
 
     MediaCacheOptions options_;
     std::map<std::string, std::shared_ptr<const audio::AudioData>> supplied_;  // by identity

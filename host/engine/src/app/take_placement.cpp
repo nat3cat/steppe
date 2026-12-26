@@ -9,6 +9,7 @@
 #include <utility>
 #include "app/recording_check.h"
 #include "music/music_midi.h"
+#include "recording/recorded_together.h"
 #include "recording/song_map.h"
 #include "supple/audio/wav_stream.h"
 #include "supple/model/active_take.h"
@@ -844,6 +845,7 @@ Id sourceOf(model::EditTxn& t, const model::Session& s, const RecordedTake& r, d
     if (const auto head = audio::inspectWavStream(r.file))
         md.channels = static_cast<int>(head->channels);
     md.frames = r.frames;
+    md.recording = r.recording;
     const Id source = t.create(std::move(md));
     if (hash.empty()) out.unhashed.emplace_back(source, r);
     return source;
@@ -1137,6 +1139,9 @@ Result<PlacedTakes> placeTakes(model::EditTxn& t, const model::Session& s,
             continue;
         }
         const std::vector<Run> runs = runsOf(r, rate);
+        // Files that were recorded together are read at the same speeds.
+        std::vector<Run> reads = runsOf(detail::longestOf(takes, r), rate);
+        if (reads.size() < runs.size()) reads = runs;
         std::vector<ItemPlan> items = itemsOf(r, runs, how.punch, rate);
         if (items.empty() || (r.isMidi && r.midi.empty())) continue;
         // midi_overdub keeps its own rule: it merges into the items under it. The other modes make
@@ -1157,7 +1162,7 @@ Result<PlacedTakes> placeTakes(model::EditTxn& t, const model::Session& s,
             const bool stacked = !target.pieces.empty();
             const MakeTake make = r.isMidi ? midiTakes(t, s, r, runs, ip, rate,
                                                        stacked ? &target : nullptr, place.layered)
-                                           : audioTakes(s, r, runs, ip, rate, source);
+                                           : audioTakes(s, r, reads, ip, rate, source);
             if (stacked) {
                 auto info = stackPasses(t, s, r, ip, rate, target, env, make);
                 if (!info) return std::move(info).error();

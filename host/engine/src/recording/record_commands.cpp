@@ -27,6 +27,7 @@ struct RecMidiArg {
 struct RecTakeArg {
     std::string track, file;
     std::string hash;
+    std::optional<std::string> recording;
     std::int64_t startSample = 0, frames = 0;
     std::vector<RecSegmentArg> segments;
     std::optional<std::vector<RecAnchorArg>> anchors;
@@ -90,6 +91,8 @@ schema::Schema<RecordCommitArgs> recordCommitSchema() {
                     .field("file", &RecTakeArg::file,
                            schema::string().doc("Relative to the media folder when inside it"))
                     .field("hash", &RecTakeArg::hash)
+                    .field("recording", &RecTakeArg::recording,
+                           schema::string().doc("The same for the files recorded together"))
                     .field("start_sample", &RecTakeArg::startSample, clock)
                     .field("frames", &RecTakeArg::frames, length)
                     .field("segments", &RecTakeArg::segments, schema::arrayOf(segment))
@@ -141,6 +144,7 @@ Result<json::Value> recordCommit(const RecordCommitArgs& a, Context& ctx) {
                              at + "/file", "restore the file, then merge again");
         }
         r.hash = t.hash;
+        r.recording = t.recording.value_or("");
         r.startSample = t.startSample;
         r.frames = t.frames;
         // As a journal's: a loop ends after it starts, or is [0, 0] (none).
@@ -308,6 +312,7 @@ json::Value recordCommitArgs(const std::vector<RecordedTake>& takes, const Trans
             t.file = !ec && !rel.empty() && *rel.begin() != ".." ? rel.generic_string()
                                                                  : r.file.string();
         t.hash = r.hash;
+        if (!r.recording.empty()) t.recording = r.recording;
         t.startSample = r.startSample;
         t.frames = r.frames;
         for (const auto& g : r.segments) {

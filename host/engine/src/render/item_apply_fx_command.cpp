@@ -233,10 +233,10 @@ std::string fingerprint(const model::Session& s, const std::vector<Part>& parts,
         auto view = alone(s, part);
         if (!view) return out + ";" + view.error().code;
         const Id track = s.items.find(part.item)->track;
-        model::IdMap<model::Item>::Builder items(view->items);
+        std::set<Id> others;
         for (const auto& e : view->items)
-            if (e.value->track == track && e.id != part.item) items.erase(e.id);
-        view->items = items.build();
+            if (e.value->track == track && e.id != part.item) others.insert(e.id);
+        leaveOutItems(*view, others);
         out += ";" + printFingerprint(std::move(*view), track);
     }
     return out;
@@ -253,11 +253,7 @@ Result<Printed> printAll(const RenderHost& host, const model::Session& s,
                          const std::vector<Part>& parts, NewMedia media, const JobRun& run) {
     const auto cancelled = [&run] { return run.cancelled(); };
     std::set<Id> takes;
-    for (const Part& part : parts) {
-        const auto& peers = s.takes.find(part.take)->warpPeers;
-        takes.insert(part.take);
-        takes.insert(peers.begin(), peers.end());
-    }
+    for (const Part& part : parts) takes.insert(part.take);
     auto inputs = InputFiles::read(s, takes, host.projectDir, cancelled);
     if (!inputs) return std::move(inputs).error();
     std::vector<Warned> all;

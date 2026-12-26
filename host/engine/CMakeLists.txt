@@ -254,6 +254,7 @@ supple_add_library(engine
     src/recording/record_commands.cpp
     src/recording/recorder.cpp
     src/recording/recording_files.cpp
+    src/recording/recorded_together.cpp
     src/recording/song_map.cpp
     src/render/analysis_commands.cpp
     src/render/consolidate_commands.cpp
@@ -500,6 +501,7 @@ set(_engine_test_sources
   tests/realtime/test_realtime_wakes.cpp
   tests/recording/test_realtime_recording.cpp
   tests/recording/test_record_targets.cpp
+  tests/recording/test_recorded_together.cpp
   tests/recording/test_recording_commit.cpp
   tests/recording/test_recording_shutdown.cpp
   tests/recording/test_recording_takes.cpp

@@ -3,6 +3,7 @@
 // What an offline render of one track reads of the session.
 #pragma once
 
+#include <set>
 #include <string>
 
 #include "supple/model/session.h"
@@ -17,14 +18,19 @@ namespace supple::engine {
 model::Session upstreamSession(const model::Session& source, model::Id target,
                                bool auditionNotes = false);
 
+// Takes items out of a private view, and nothing of what they own. One whose take has
+// a say in how the takes that are left sound (model::StretchedTogether) stays there,
+// silent.
+void leaveOutItems(model::Session& view, const std::set<model::Id>& items);
+
 // What a render of `track` (renderOffline with OfflineSettings::track)
 // reads from `session`, hashed: the closure the renderer keeps (the tracks
 // that feed it, the racks whose routes modulate any of them with their home
 // tracks, the tracks a kept rack's Notes modules play, and the routes among
 // them), with their chains, items, takes, sources, rack modules, cables and
 // modulation routes, the envelopes and automation items on any of those, the
-// groups of their tracks, the warp peers of its takes (their takes, items and
-// media), and the project, tempo, meters and harmonic context. IDs keep their
+// groups of their tracks, what its takes are stretched with (those takes, their items
+// and media), and the project, tempo, meters and harmonic context. IDs keep their
 // spelling, except those `session` has and `original` lacks (a private
 // view's own objects, numbered by counters that unrelated creations move),
 // which take a range no project reaches; a track outside the closure is not

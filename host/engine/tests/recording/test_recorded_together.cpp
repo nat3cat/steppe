@@ -1,0 +1,358 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Files that were recorded together stay in phase when they are stretched.
+#include <doctest/doctest.h>
+#include <supple/test/result.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <filesystem>
+#include <numbers>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "../../../../tests/file_platform.h"
+#include "disk/slow_disk.h"
+#include "disk/source_audio.h"
+#include "engine_fixture.h"
+#include "realtime/realtime_common.h"
+#include "recording/recorded_together.h"
+#include "supple/audio/audio_file.h"
+#include "supple/base/sha256.h"
+#include "supple/engine/app.h"
+#include "supple/model/audio_warp.h"
+#include "supple/model/schemas.h"
+#include "supple/time/timeline.h"
+
+using namespace supple;
+using namespace supple::engine;
+using namespace engine_fixture;
+namespace fs = std::filesystem;
+using disk_audio::SlowDisk;
+using model::Id;
+using model::Kind;
+
+namespace {
+const cmd::Origin origin{cmd::Origin::Type::Test, "recorded-together", {}};
+constexpr double kRate = 48000;
+constexpr double kLength = 3;  // seconds of each file
+const Id kNear{Kind::Track, 1}, kFar{Kind::Track, 2};
+using Samples = std::vector<float>;
+
+// What both microphones hear: tones that come and go, each at its own time.
+Samples voice(double level, unsigned seed) {
+    std::minstd_rand random(seed);
+    std::uniform_real_distribution<double> any(0, 1);
+    Samples out(static_cast<std::size_t>(kLength * kRate));
+    for (int k = 0; k < 40; ++k) {
+        const double hz = 80 * std::pow(60., any(random)), phase = 6.28 * any(random);
+        const auto from = static_cast<std::size_t>(any(random) * static_cast<double>(out.size()));
+        for (std::size_t n = 0; from + n < out.size() && n < 24000; ++n) {
+            const double t = static_cast<double>(n) / kRate;
+            out[from + n] += static_cast<float>(level * .2 * std::exp(-t * 6) *
+                                                std::sin(2 * std::numbers::pi * hz * t + phase));
+        }
+    }
+    return out;
+}
+
+double peak(const Samples& a, double from = 0, double to = 1e9) {
+    double most = 0;
+    for (auto n = static_cast<std::size_t>(from * kRate);
+         n < std::min(a.size(), static_cast<std::size_t>(to * kRate)); ++n)
+        most = std::max(most, std::abs(static_cast<double>(a[n])));
+    return most;
+}
+double furthest(const Samples& a, const Samples& b) {
+    REQUIRE(a.size() == b.size());
+    double most = 0;
+    for (std::size_t n = 0; n < a.size(); ++n)
+        most = std::max(most, std::abs(static_cast<double>(a[n]) - static_cast<double>(b[n])));
+    return most;
+}
+
+// Two tracks, and what two microphones recorded onto them at once: the far one heard
+// the inverse, and each a little that the other didn't.
+struct Mics {
+    fs::path folder = test::uniqueTempDir("recorded-together-");
+    std::atomic<bool> finished{false};  // a job
+    EngineRegistry registry;
+    std::unique_ptr<EngineApp> app;
+    std::unique_ptr<cmd::Dispatcher> bus;
+    Samples near = voice(1, 1), far = voice(-1, 1);
+
+    explicit Mics(double own = 0) {
+        AppOptions options;
+        options.workdir = folder;
+        options.pluginPath = {FIXTURE_CLAP_PATH};
+        options.jobFinishedHook = [this] {
+            finished = true;
+            finished.notify_all();
+        };
+        app = createApp(options, model::Project::linear());
+        bus = std::make_unique<cmd::Dispatcher>(registry, *app);
+        run("track.add", R"({"name":"Near"})");
+        run("track.add", R"({"name":"Far"})");
+        const Samples a = voice(own, 2), b = voice(own, 3);
+        for (std::size_t n = 0; n < near.size(); ++n) {
+            near[n] += a[n];
+            far[n] += b[n];
+        }
+    }
+    ~Mics() {
+        bus.reset();
+        app.reset();
+        std::error_code ec;
+        fs::remove_all(folder, ec);
+    }
+    json::Value run(const char* command, std::string_view args = "{}") {
+        return requireValue(bus->execute({command, *json::parse(args), origin}));
+    }
+    void finish(const json::Value& job) {
+        finished.wait(false);
+        bus->flushJobEvents();
+        const auto status = requireValue(bus->jobs().status(job.find("job")->asString()));
+        REQUIRE_MESSAGE(status.find("status")->asString() == "done", json::writeCompact(status));
+    }
+    RecordedTake file(const std::string& name, const Samples& sound, Id track) {
+        audio::AudioData data;
+        data.sampleRate = kRate;
+        data.channels = {sound};
+        RecordedTake r;
+        r.track = track;
+        r.file = app->mediaDir() / "rec" / name;
+        fs::create_directories(r.file.parent_path());
+        REQUIRE(audio::writeWav(r.file, data, {.format = audio::SampleFormat::Float32}));
+        r.hash = requireValue(sha256File(r.file));
+        r.sampleRate = kRate;
+        r.frames = static_cast<std::int64_t>(sound.size());
+        r.segments = {{0, 0, RecordedLoop{}}};
+        return r;
+    }
+    std::vector<RecordedTake> files(const std::vector<RecordedAnchor>& anchors = {}) {
+        std::vector<RecordedTake> out{file("near.wav", near, kNear), file("far.wav", far, kFar)};
+        for (RecordedTake& r : out) r.anchors = anchors;
+        return out;
+    }
+    void record(const std::vector<RecordedAnchor>& anchors = {}) {
+        REQUIRE(app->commitTakes(files(anchors)));
+    }
+    const model::Take& take(unsigned n) const { return *app->head().takes.find({Kind::Take, n}); }
+    std::string recordingOf(unsigned n) const {
+        return app->head().media.find(*take(n).source)->recording;
+    }
+    void slowDown(double playrate) {
+        for (const char* id : {"tk_1", "tk_2"})
+            run("take.set", R"({"take":")" + std::string(id) + R"(","playrate":)" +
+                                std::to_string(playrate) + "}");
+    }
+    Samples render(std::optional<Id> track = {}, double seconds = 4) const {
+        return render(app->head(), track, seconds);
+    }
+    Samples render(const model::Session& session, std::optional<Id> track = {},
+                   double seconds = 4) const {
+        auto pool = makePool();
+        OfflineSettings settings{
+            .startSeconds = 0, .endSeconds = seconds, .projectDir = app->projectDir()};
+        settings.track = track;
+        auto out = requireValue(renderOffline(session, pool, settings));
+        CHECK(out.warnings.empty());
+        return std::move(out.audio.channels[0]);
+    }
+};
+
+// Three seconds that took 3.4, and not evenly.
+const std::vector<RecordedAnchor> kChased = {{0, 0}, {60000, 76800}, {143999, 163199}};
+}  // namespace
+
+TEST_CASE("microphones recorded together stay in phase at another speed") {
+    // What each hears alone sways a stretcher that knows only one of them.
+    Mics m(.03);
+    m.record();
+    CHECK_FALSE(m.recordingOf(1).empty());
+    CHECK(m.recordingOf(1) == m.recordingOf(2));
+    m.slowDown(.8);
+    const auto both = m.render(), near = m.render(kNear), far = m.render(kFar);
+    CHECK(peak(near) > .2);
+    CHECK(peak(both) < .06);
+    // Each stem is what the mix has of it.
+    Samples sum = near;
+    for (std::size_t n = 0; n < sum.size(); ++n) sum[n] += far[n];
+    CHECK(furthest(sum, both) < 1e-6);
+}
+
+TEST_CASE("the inverse of a recording made with it silences it, stretched or not") {
+    Mics m;
+    std::vector<RecordedAnchor> anchors;
+    double speed = 1;
+    std::size_t markers = 0;
+    SUBCASE("as recorded") {}
+    SUBCASE("slower") { speed = .8; }
+    SUBCASE("faster") { speed = 1.3; }
+    SUBCASE("recorded while another machine was slower") { anchors = {{0, 0}, {143999, 163199}}; }
+    SUBCASE("recorded while another machine changed its tempo") {
+        anchors = kChased;
+        markers = 3;
+    }
+    m.record(anchors);
+    if (speed != 1) m.slowDown(speed);
+    CHECK(m.take(1).stretchMarkers.size() == markers);
+    CHECK(peak(m.render(kNear)) > .2);
+    CHECK(peak(m.render()) < 1e-6);
+
+    // Also where the item of one is shorter, begins later and is in two pieces.
+    m.run("item.split", R"({"item":"it_2","at":0.7})");
+    m.run("item.remove", R"({"item":"it_2"})");
+    m.run("item.split", R"({"item":"it_3","at":3.1})");
+    CHECK(peak(m.render(), 0, .3) > .05);
+    CHECK(peak(m.render(), .351) < 1e-6);
+}
+
+TEST_CASE("files recorded together stay so in every render and in both executors") {
+    Mics m;
+    SUBCASE("at a speed") {
+        m.record();
+        m.slowDown(.8);
+    }
+    SUBCASE("along markers, one item shorter than the other") {
+        m.record(kChased);
+        m.run("item.split", R"({"item":"it_2","at":0.7})");
+        m.run("item.remove", R"({"item":"it_2"})");
+    }
+    const auto session = m.app->head();
+    const auto offline = m.render({}, 2);
+    const auto far = m.render(kFar, 2);
+    CHECK(peak(far, .4) > .05);
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 2}}) {
+        INFO("anticipative " << options.anticipative);
+        auto [pool, media, backend, engine] = ManualRig(
+            options, {.sampleRate = kRate, .blockSize = 128}, {.captureFrames = 96000 + 4096});
+        REQUIRE(engine.load(session, m.app->projectDir()));
+        engine.play();
+        const std::int64_t cycles = (96000 + 4096) / 128;
+        if (options.anticipative)
+            runAhead(engine, backend, cycles, 128);
+        else
+            backend.run(cycles);
+        engine.stop();
+        CHECK(engine.processErrors() == 0);
+        CHECK(maxDiff(backend.capture().channels[0], engine.outputLatency(), offline, 96000) == 0);
+    }
+    // From the disk as from memory.
+    const SlowDisk disk("recorded-together-streams-");
+    MediaCache streamed(disk.streamed()), held(SlowDisk::held());
+    const auto from = requireValue(streamed.prepareSources(session, m.app->projectDir(), 44100));
+    const auto to = requireValue(held.prepareSources(session, m.app->projectDir(), 44100));
+    for (const auto& [take, source] : to->takes) {
+        CAPTURE(take.str());
+        REQUIRE(source.data);
+        const auto& other = from->takes.at(take);
+        REQUIRE(other.data);
+        CHECK(other.data->stream());
+        CHECK(other.first == source.first);
+        CHECK(other.itemLocal == source.itemLocal);
+        REQUIRE(other.data->frames() == source.data->frames());
+        bool same = true;
+        for (std::int64_t n = 0; n < source.data->frames(); ++n)
+            same = same && other.data->sample(0, n, engine::detail::Miss::Wait) ==
+                               source.data->sample(0, n, engine::detail::Miss::Wait);
+        CHECK(same);
+    }
+}
+
+TEST_CASE("prints of a part of a recording sound as it did") {
+    Mics m(.03);
+    m.record(kChased);
+    m.run("item.split", R"({"item":"it_1","at":3})");  // it_3 from 1.5 s on
+    m.run("item.split", R"({"item":"it_2","at":2})");  // it_4 from 1 s on
+    m.run("item.remove", R"({"item":"it_2"})");        // only it_1 says what came before
+    const auto before = m.render();
+    SUBCASE("item.consolidate") {
+        m.finish(m.run("item.consolidate", R"({"items":["it_3"]})"));
+        CHECK_FALSE(m.app->head().takes.contains({Kind::Take, 3}));
+    }
+    SUBCASE("item.render-fx") { m.run("item.apply-fx", R"({"item":"it_3"})"); }
+    SUBCASE("track.freeze") { m.run("track.freeze", R"({"track":"tr_1"})"); }
+    CHECK(furthest(m.render(), before) < 1e-5);
+}
+
+TEST_CASE("a zero crossing is found where a file recorded with another is heard") {
+    Mics m(.03);
+    m.record(kChased);
+    m.run("item.split", R"({"item":"it_2","at":0.7})");
+    m.run("item.remove", R"({"item":"it_2"})");  // it_3 begins later than it_1
+    REQUIRE(m.app->media().prepareSources(m.app->head(), m.app->projectDir(), kRate));
+    const auto heard = m.render(kFar);
+    const auto split = m.run("item.split", R"({"item":"it_3","at":2.7,"snap":"zero_crossing"})");
+    const auto& right = *m.app->head().items.find(*Id::parse(split.find("right")->asString()));
+    const auto at = time::samplesAt(model::itemSpan(m.app->head(), right).startSec, kRate);
+    auto expected = time::samplesAt(1.35, kRate);
+    const auto sample = [&](std::int64_t n) { return heard[static_cast<std::size_t>(n)]; };
+    while (sample(expected - 1) * sample(expected) > 0) --expected;
+    CHECK(expected < time::samplesAt(1.35, kRate));
+    CHECK(at == expected);
+}
+
+TEST_CASE("which files were recorded together stays known") {
+    Mics m;
+    const auto before = m.app->head();
+    auto files = m.files(kChased);
+    std::string expected;
+    SUBCASE("two at once") { expected = "both"; }
+    SUBCASE("one alone") { files.pop_back(); }
+    SUBCASE("at different times") { files[1].startSample = files[1].segments[0].timeline = 480; }
+    SUBCASE("a file that was cut off sooner is read as the others are") {
+        files[1].frames = 100000;
+        files[1].anchors.back() = {99999, 117942};  // on the line to the others' last
+        expected = "both";
+    }
+    SUBCASE("two that began at one place while the song moved differently") {
+        files[1].anchors[1].timeline -= 4800;
+    }
+    SUBCASE("two takes of one track") { files[1].track = kNear; }
+    REQUIRE(m.app->commitTakes(files));
+    CHECK(m.recordingOf(1).empty() == expected.empty());
+    if (files.size() == 2) CHECK((m.recordingOf(1) == m.recordingOf(2)));
+    if (!expected.empty()) {
+        REQUIRE(m.take(1).stretchMarkers.size() == 3);
+        CHECK(m.take(1).stretchMarkers == m.take(2).stretchMarkers);
+        CHECK(m.take(1).playrate == m.take(2).playrate);
+    }
+
+    // As the history has it, and as an older one, which doesn't say, had it.
+    const auto* version = m.app->versions().version(m.app->head().version);
+    REQUIRE(version);
+    auto invocations = version->txn.invocations;
+    const auto replayed = [&] {
+        return requireValue(m.app->history().replay(m.registry, before, invocations,
+                                                    m.app->head().version + 1))
+            .session;
+    };
+    const auto again = replayed();
+    CHECK(again.media.find(*again.takes.find({Kind::Take, 1})->source)->recording ==
+          m.recordingOf(1));
+    for (auto& invocation : invocations)
+        for (auto& take : invocation.args["takes"].asArray()) take.asObject().erase("recording");
+    const auto old = replayed();
+    CHECK(old.media.find(*old.takes.find({Kind::Take, 1})->source)->recording.empty());
+
+    // And through a file and its undo.
+    const auto saved = model::serializeProject(m.app->head());
+    CHECK(model::serializeProject(requireValue(model::parseProject(saved))) == saved);
+}
+
+TEST_CASE("a file recorded with one that is gone still plays") {
+    Mics m;
+    m.record(kChased);
+    m.slowDown(.8);
+    fs::remove(m.app->mediaDir() / "rec" / "far.wav");
+    MediaCache cache;
+    const auto sources =
+        requireValue(cache.prepareSources(m.app->head(), m.app->projectDir(), kRate));
+    CHECK(sources->takes.at({Kind::Take, 1}).data);
+    CHECK_FALSE(sources->takes.at({Kind::Take, 1}).error);
+    CHECK_FALSE(sources->takes.at({Kind::Take, 2}).data);
+    CHECK(sources->takes.at({Kind::Take, 2}).error);
+}

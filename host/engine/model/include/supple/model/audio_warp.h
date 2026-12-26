@@ -12,6 +12,11 @@ namespace supple::model {
 double audioSpeed(const Take& take);
 Status validateWarpMap(const Take& take, std::string path = {});
 bool activeWarp(const Take& take);
+// Whether audio that keeps its pitch at this speed, or is transposed by these
+// semitones, needs a stretcher.
+bool needsStretcher(double playrate, double pitch);
+// Whether a take of audio goes through one: for its markers, speed or pitch.
+bool stretched(const Take& take);
 // How long the audio is that `take` repeats, in source seconds, if its item
 // loops; else 0.
 double loopSeconds(const Session& session, const Item& item, const Take& take);

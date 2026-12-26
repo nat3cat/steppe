@@ -671,8 +671,9 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
             // The item's source offset is in source seconds; the variant is
             // read one frame per timeline sample, so `speed()` source seconds
             // pass per timeline second.
-            c.offset =
-                data.itemLocal ? 0 : time::samplesAt(take->startOffset, p.rate / variant.speed());
+            c.offset = data.itemLocal
+                           ? data.first
+                           : time::samplesAt(take->startOffset, p.rate / variant.speed());
             c.loop = it.loop && !data.itemLocal;  // else the passes are in it
             c.mode = take->channelMode;
             c.level = levelOf(it.gainDb, *take, it.fadeIn, it.fadeOut, p.rate);

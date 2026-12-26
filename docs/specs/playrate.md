@@ -134,10 +134,35 @@ plan warns.
   as long as the map says the whole audio does, so a hit is heard at the same place in every pass. The audio goes
   through one stretcher from end to end, and no seam is heard that the loop itself doesn't have. Everything that asks
   where in its source a take is, asks `model::AudioWarpMap` with `model::loopSeconds`.
-- **Takes recorded together are stretched together** (`warp_peers`): their channels go through one stretcher,
-  in a fixed order, so the phase between two microphones is kept. Channels that are equal or inverted at the
-  input are equal or inverted at the output. At most 128 channels. Peers that loop have audio of the same length.
 - Fades, gain, take effects, the console and the master playrate come after it.
+
+## Stretched together
+
+What a stretcher does to the phase depends on all that it hears. Two microphones that each go through their own no
+longer fit, and their sum is hollow. Takes that belong together therefore share one: their channels go through side by
+side, in a fixed order, and those that are equal or inverted at the input are so at the output. At most 128 channels;
+of more files, the rest go through another. Takes belong together in two ways:
+
+- **A warp bundle** (`warp_peers`), as `audio.quantize` makes them. Its items span the same time through one map, and are
+  edited together. Peers that loop have audio of the same length. When an edit copies a whole bundle and leaves the
+  copies alike, as a split does, they are a bundle too.
+- **One recording.** Files that were [recorded together](recording.md#placing-a-take) say so in their media source
+  (`recording`). Their takes are stretched together wherever they play at one speed and pitch and, if they have markers,
+  through a map of one shape. Nobody has to link anything, and a take that gets another speed goes its own way.
+
+`model::StretchedTogether` names them. For those of one recording:
+
+- **It doesn't matter where their items begin and end, or which of the takes is heard**, so trimming, splitting, muting
+  or comping one of them keeps the phase. Whatever renders or compares a part of the project (a stem, a freeze, a print)
+  takes in all of them.
+- Without markers the files are stretched whole. With markers the buffer covers all of their items that meet, and
+  each take begins at its own frame of it. One that is slipped by more than 100 ms, or whose item lies apart from the
+  others, has a buffer of its own.
+- A file that can't be read is left out, and the others play.
+- A project from before 2.32 doesn't know which files these are, and sounds as it did.
+
+`host/engine/tests/recording/test_recorded_together.cpp` plays two microphones, one of which heard the inverse, and hears
+silence.
 
 ## Preparing in the background
 

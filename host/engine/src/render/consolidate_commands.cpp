@@ -50,18 +50,12 @@ Error stale() {
                  "feeding it), changed during consolidation",
                  "/items", "retry consolidation with the current selection");
 }
-// The audio takes a consolidation plays. An inactive peer still influences its
-// bundle's phase preparation.
+// The audio takes a consolidation plays.
 std::set<Id> playedTakes(const model::Session& s, const std::vector<model::ItemEditGroup>& groups) {
     std::set<Id> takes;
     for (const auto& group : groups) {
         if (!group.audio) continue;
-        for (Id id : group.items) {
-            const Id active = *s.items.find(id)->activeTake;
-            const auto& peers = s.takes.find(active)->warpPeers;
-            takes.insert(active);
-            takes.insert(peers.begin(), peers.end());
-        }
+        for (Id id : group.items) takes.insert(*s.items.find(id)->activeTake);
     }
     return takes;
 }
@@ -89,13 +83,11 @@ Result<model::Session> captureView(const model::Session& source,
         [&](const model::Route& route) { return route.to.track == group.track; });
     auto snapshot = capture.commit();
     if (!snapshot) return snapshot.error();
-    // Like the renderer's upstream-track projection, this private view can
-    // omit items without deleting their owned objects from the project.
-    model::IdMap<model::Item>::Builder items(snapshot->items);
+    std::set<Id> others;
     for (const auto& entry : snapshot->items)
         if (entry.value->track == group.track && !selected.contains(entry.id))
-            items.erase(entry.id);
-    snapshot->items = items.build();
+            others.insert(entry.id);
+    leaveOutItems(*snapshot, others);
     return std::move(*snapshot);
 }
 // What the result was made from: the selected items, and everything each audio

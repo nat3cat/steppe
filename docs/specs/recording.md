@@ -112,6 +112,10 @@ starts). A take starts that much before the position its first frame came in at,
   the master's. MIDI events move there. Audio stays as it is if that puts all of a run within 1 ms, else it gets one
   speed if that is within 2 ms, else that speed and stretch markers. It keeps its pitch, as what was heard did
   ([stretch](playrate.md#stretch)).
+- **Audio files of several tracks that began at one moment** and went through the song alike were recorded together. They
+  get a name in common, `recording`, in `record.commit` and in their media sources, so that they are
+  [stretched together](playrate.md#stretched-together) and stay in phase. One that a crash cut off sooner is among them
+  and gets the speed of the longest.
 - **Punch** cuts the items, never the file. The range at the *stop* counts. The writer notes each change in the journal,
   so that recovery uses it too, and not whatever the transport says later.
 - **MIDI** notes are paired from their ons and offs. A note held at the end of a run ends there. Notes sent from other

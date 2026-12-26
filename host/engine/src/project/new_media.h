@@ -88,8 +88,8 @@ Result<std::filesystem::path> checkedMedia(EngineApp& app, const model::MediaSou
 // tells by size and time whether they are still the same.
 class InputFiles {
   public:
-    // The files `takes` play in `s`. "media.changed" when one is not what the
-    // project says it is.
+    // The files `takes` play in `s`, and those they are stretched with, if these are
+    // there. "media.changed" when one is not what the project says it is.
     static Result<InputFiles> read(const model::Session& s, const std::set<model::Id>& takes,
                                    const std::filesystem::path& projectDir,
                                    const std::function<bool()>& cancelled = {});

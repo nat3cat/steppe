@@ -13,6 +13,7 @@
 #include "supple/base/paths.h"
 #include "supple/base/sha256.h"
 #include "supple/engine/app.h"
+#include "supple/model/stretched_together.h"
 
 namespace supple::engine {
 namespace fs = std::filesystem;
@@ -338,13 +339,14 @@ Result<InputFiles> InputFiles::read(const model::Session& s, const std::set<mode
                                     const fs::path& projectDir,
                                     const std::function<bool()>& cancelled) {
     InputFiles inputs;
-    for (const model::Id id : takes) {
+    for (const model::Id id : model::StretchedTogether(s).with(takes)) {
         const auto* take = s.takes.find(id);
         const auto* source = take && take->source ? s.media.find(*take->source) : nullptr;
         if (!source) continue;
         const fs::path file = detail::mediaFile(s, *source, projectDir);
         if (inputs.files_.contains(file)) continue;
         const auto stamp = FileStamp::of(file);
+        if (!stamp && !takes.contains(id)) continue;
         auto hash = sha256File(file, cancelled);
         if (!hash) return std::move(hash).error();
         if (!stamp || (!source->hash.empty() && source->hash != *hash))

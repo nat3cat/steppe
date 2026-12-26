@@ -128,11 +128,10 @@ Result<std::pair<model::Session, Id>> mixView(const model::Session& s, const Pla
                 e.id, [](model::TrackGroup& g) { g.vca->mute = g.vca->solo = false; });
     auto snapshot = view.commit();
     if (!snapshot) return snapshot.error();
-    // A private view: unselected items are left out without deleting what they own.
-    model::IdMap<model::Item>::Builder items(snapshot->items);
+    std::set<Id> others;
     for (const auto& e : snapshot->items)
-        if (!selected.contains(e.id)) items.erase(e.id);
-    snapshot->items = items.build();
+        if (!selected.contains(e.id)) others.insert(e.id);
+    leaveOutItems(*snapshot, others);
     return std::pair{std::move(*snapshot), bussId};
 }
 

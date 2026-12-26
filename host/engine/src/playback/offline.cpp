@@ -32,6 +32,7 @@
 #include "supple/dsp/dsp.h"
 #include "supple/model/numeric.h"
 #include "supple/model/schemas.h"
+#include "supple/model/stretched_together.h"
 #include "supple/model/versions.h"
 #include "supple/params/params.h"
 #include "supple/time/timeline.h"
@@ -353,21 +354,17 @@ Session OfflineRender::sources(const Session& view) const {
     Session out = session_;
     std::set<Id> takes;
     for (const auto& entry : view.items)
-        if (entry.value->activeTake) {
-            takes.insert(*entry.value->activeTake);
-            if (const auto* take = session_.takes.find(*entry.value->activeTake))
-                takes.insert(take->warpPeers.begin(), take->warpPeers.end());
-        }
+        if (entry.value->activeTake) takes.insert(*entry.value->activeTake);
+    takes = model::StretchedTogether(session_).with(takes);
     model::IdMap<model::Item>::Builder items(session_.items);
     for (const auto& entry : session_.items) {
         if (view.items.contains(entry.id)) continue;
-        const auto peer = std::find_if(entry.value->takes.begin(), entry.value->takes.end(),
-                                       [&](Id take) { return takes.contains(take); });
-        if (peer == entry.value->takes.end()) {
+        if (std::none_of(entry.value->takes.begin(), entry.value->takes.end(),
+                         [&](Id take) { return takes.contains(take); })) {
             items.erase(entry.id);
-        } else {
+        } else {  // it only has a say in how they are stretched
             auto item = std::make_shared<model::Item>(*entry.value);
-            item->activeTake = *peer;
+            item->activeTake.reset();
             items.put(entry.id, entry.rev, std::move(item));
         }
     }

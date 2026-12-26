@@ -781,6 +781,7 @@ const Schema<MediaSource>& schemaOf<MediaSource>() {
         b.field("sample_rate", &MediaSource::sampleRate, num().min(0));
         b.field("channels", &MediaSource::channels, intS().min(0));
         b.field("frames", &MediaSource::frames, schema::integer().min(0));
+        b.field("recording", &MediaSource::recording, str()).defaultValue("").omitIfDefault();
         return b.build();
     }();
     return s;

@@ -428,6 +428,9 @@ in or named where it is, as the user prefers. A missing file is reported and nev
 - **A crash before the project was written** leaves the media in their places without it. The next save into that folder
   uses each file that has the same bytes. Any other file of the name refuses the save, as it may be another project's.
 
+- **Files that were recorded together** have the same `recording`, which decides
+  [how they are stretched](playrate.md#stretched-together). It means nothing else.
+
 Sending a project to someone else is in [project transfer](project-transfer.md).
 
 ## Presets and templates

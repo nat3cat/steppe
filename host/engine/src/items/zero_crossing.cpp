@@ -4,12 +4,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 
 #include "disk/source_audio.h"
 #include "supple/engine/app.h"
 #include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/schemas.h"
+#include "supple/model/stretched_together.h"
 #include "supple/time/timeline.h"
 
 namespace supple::engine {
@@ -35,10 +37,20 @@ bool sameTake(const PreparedSources& prepared, const model::Session& s, Id id, b
            (!itemLocal || now->startOffset == was->startOffset);
 }
 
+// The files that a take is stretched with, its own among them.
+std::set<Id> filesTogether(const model::Session& s, Id take) {
+    std::set<Id> out;
+    for (const Id id : model::StretchedTogether(s).with(take))
+        if (const auto* t = s.takes.find(id); t && t->source) out.insert(*t->source);
+    return out;
+}
+
 bool stillCurrent(const PreparedSources& prepared, const model::Session& s, const model::Item& item,
                   bool itemLocal) {
     const model::Take& take = *s.takes.find(*item.activeTake);
-    if (!sameTake(prepared, s, *item.activeTake, itemLocal)) return false;
+    if (!sameTake(prepared, s, *item.activeTake, itemLocal) ||
+        filesTogether(s, *item.activeTake) != filesTogether(prepared.session, *item.activeTake))
+        return false;
     if (!itemLocal) return !model::activeWarp(take);
     const model::Item* original = nullptr;
     for (const auto& entry : prepared.session.items)
@@ -143,8 +155,9 @@ Result<double> priorZeroCrossing(EngineApp& app, const model::Session& s, const 
     const MediaVariant variant = variantOf(*take);
     const auto start = time::samplesAt(span.startSec, rate);
     const auto end = time::samplesAt(span.endSec, rate);
-    const auto offset =
-        source.itemLocal ? 0 : time::samplesAt(take->startOffset, rate / variant.speed());
+    const auto offset = source.itemLocal
+                            ? source.first
+                            : time::samplesAt(take->startOffset, rate / variant.speed());
     const HeardAudio heard(*source.data, *take, item.loop && !source.itemLocal, offset - start);
     const auto first =
         std::max(start + 1, static_cast<std::int64_t>(std::ceil((cursor - .1) * rate)));
