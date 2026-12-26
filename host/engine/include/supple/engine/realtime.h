@@ -215,7 +215,7 @@ class Engine {
     // transport holds its position — nothing plays or records, monitored
     // inputs are heard as when stopped — then playback starts at the frame the
     // count ends. The clicks sound with the metronome off too (at its level).
-    // pause() cancels it. Live output only.
+    // pause() cancels it, and no frames end one that runs. Live output only.
     void playCountIn(std::int64_t frames, std::int64_t beatFrames, int beatsPerBar);
     // File audition. Main thread: `voice` plays from its first sample at the
     // next cycle, on outputs 1/2 after the project's output, in either

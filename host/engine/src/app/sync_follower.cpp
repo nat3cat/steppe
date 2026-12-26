@@ -29,6 +29,12 @@ std::string_view stateName(sync::ChaseState s) {
 }
 
 double clampedLocate(double seconds) { return std::clamp(seconds, 0.0, 0.5); }
+
+// How near a playing song may be to the place a clock master starts at, to go on without a cut: as
+// near as the chase takes in by speed and, without one, no further off than is heard.
+double nearEnough(bool followTempo) {
+    return followTempo ? sync::ChaseConfig{}.relocateAboveSeconds : 0.005;
+}
 }  // namespace
 
 SyncFollower::SyncFollower(const AppEnv& env, TransportControl& transport, const Client& client)
@@ -216,20 +222,29 @@ void SyncFollower::followClock(const SyncConfig& config, const SyncStatus& now,
     const auto secondsAt = [&](double beat) {
         return map->secondsAt(std::max(beat, 0.0)) - config.offsetSeconds;
     };
-    if (now.stops != before.stops && transport.playing) {
-        (void)transport_.pause();
-    } else if (now.running && (!before.running || now.starts != before.starts) &&
-               !transport.playing) {
+    // Several messages may have come since the last look, and what they leave counts: a master
+    // that jumps while it runs sends Stop, the new position and Continue at once.
+    if (now.running && (!before.running || now.starts != before.starts)) {
         // The first clock after Start or Continue: play from the beat the master will be at when
         // the audio is heard, ahead by the seek's measured time and the output latency at the
         // master's tempo (the project's until a second clock gives one). Without follow tempo
-        // nothing would take a late start in afterwards.
+        // nothing would take a late start in afterwards. A song that plays already, by hand or
+        // since the last Start, comes along.
         const double bpm = now.bpm > 0 ? now.bpm : map->bpmAt(std::max(now.position, 0.0));
-        const double lead = (locateSeconds_ + now.heardLatency) * bpm / 60.0;
-        locate(secondsAt(now.position + lead), true);
-    } else if (!now.running && now.jumps != before.jumps && !transport.playing) {
+        const double heard = now.position + now.heardLatency * bpm / 60.0;
+        const bool there =
+            transport.playing && !transport.countingIn &&
+            std::abs(secondsAt(heard) - now.songSeconds) <= nearEnough(config.followTempo);
+        if (!there) locate(secondsAt(heard + locateSeconds_ * bpm / 60.0), true);
+        return;
+    }
+    // (One that starts again goes on until the first clock says where.)
+    const bool stops = now.stops != before.stops && !now.starting && transport.playing;
+    if (stops) (void)transport_.pause();
+    if (!now.running && now.jumps != before.jumps && (stops || !transport.playing)) {
         (void)transport_.seek(std::max(0.0, secondsAt(now.songPosition)));  // SPP while stopped
-    } else if (config.followTempo && transport.playing && now.relocates != before.relocates) {
+    } else if (config.followTempo && transport.playing && !stops &&
+               now.relocates != before.relocates) {
         locate(now.relocateSeconds + locateSeconds_ * std::max(now.externalRate, 0.25), false);
     }
 }
@@ -237,7 +252,8 @@ void SyncFollower::followClock(const SyncConfig& config, const SyncStatus& now,
 void SyncFollower::followTimecode(const SyncConfig& config, const SyncStatus& now,
                                   const SyncStatus& before, const TransportState& transport) {
     const double ahead = locateSeconds_ * std::max(now.externalRate, 0.25);
-    if (now.running && !transport.playing && !(before.running && now.losses != before.losses)) {
+    if (now.running && (!transport.playing || transport.countingIn) &&
+        !(before.running && now.losses != before.losses)) {
         locate(now.relocateSeconds + ahead, true);
     } else if (transport.playing && now.direction < 0) {
         (void)transport_.pause();  // the master runs backwards, which the transport cannot
@@ -255,7 +271,8 @@ void SyncFollower::followTimecode(const SyncConfig& config, const SyncStatus& no
 void SyncFollower::locate(double seconds, bool play) {
     const auto began = std::chrono::steady_clock::now();
     (void)transport_.seek(std::max(0.0, seconds));
-    if (play && !engine_->transport().playing) (void)transport_.startWithMaster();
+    const TransportState now = engine_->transport();
+    if (play && (!now.playing || now.countingIn)) (void)transport_.startWithMaster();
     if (env_.options.syncLocateSeconds) return;  // fixed: nothing to measure
     const double took =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();

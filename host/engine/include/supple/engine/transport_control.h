@@ -147,8 +147,8 @@ class TransportControl {
     std::optional<std::uint64_t> nextPasses() const;
 
     // --- called by SyncFollower -------------------------------------------------------
-    // The followed machine runs: the song starts where it stands, never after a count-in, and with
-    // it a recording that waits.
+    // The followed machine runs: the song starts where it stands, never after a count-in (one that
+    // runs ends), and with it a recording that waits.
     Status startWithMaster();
     bool waitingForSync() const { return waiting_; }
 

@@ -1330,6 +1330,198 @@ TEST_CASE("midi clock without follow tempo: Start plays where the master is hear
     }
 }
 
+TEST_CASE("midi clock: Start and Continue take along a song that plays already") {
+    for (bool ahead : {false, true})
+        for (bool follow : {false, true}) {
+            CAPTURE(ahead);
+            CAPTURE(follow);
+            Rig rig(ahead);
+            rig.run("sync.set",
+                    std::string(R"({"source": "midi_clock", "midi_input": "Clock In", )") +
+                        R"("follow_tempo": )" + (follow ? "true}" : "false}"));
+            rig.run("transport.seek", R"({"beat": 40})");
+            rig.run("transport.play", "{}");  // by hand
+            rig.seconds(0.5);
+            CHECK(rig.beat() == doctest::Approx(41.0).epsilon(0.001));
+            ClockMaster master;  // 120 bpm, the project's tempo
+            master.startFrame = rig.device + 4800;
+            rig.midi = std::ref(master);
+            rig.seconds(0.09);
+            CHECK(rig.beat() > 41.0);  // it has not said where it begins
+            // At once: the chase alone would notice, wait and jump.
+            rig.seconds(0.05);
+            const auto apart = [&] { return std::abs(rig.beat() - master.beatAt(rig.device)); };
+            CHECK(apart() < 0.01);
+            rig.seconds(1.0);
+            CHECK(apart() < 0.01);
+            // Elsewhere, without a Stop before it.
+            master.continueAt = rig.device + 512;
+            master.continueBeat = 16.0;
+            rig.seconds(0.05);
+            CHECK(rig.beat() > 16.0);
+            CHECK(apart() < 0.01);
+            master.stopAt = rig.device + 100;
+            rig.seconds(0.05);
+            CHECK_FALSE(rig.transport().playing);
+        }
+}
+
+TEST_CASE("midi clock: a master that starts where the song is cuts nothing") {
+    // As one that goes round the same loop: Stop, the position and Continue with every pass.
+    for (bool ahead : {false, true})
+        for (bool follow : {false, true}) {
+            CAPTURE(ahead);
+            CAPTURE(follow);
+            Rig rig(ahead);
+            rig.latency(4);  // 256 frames
+            rig.run("sync.set",
+                    std::string(R"({"source": "midi_clock", "midi_input": "Clock In", )") +
+                        R"("follow_tempo": )" + (follow ? "true}" : "false}"));
+            rig.run("transport.play", "{}");
+            rig.seconds(0.4);
+            ClockMaster master;
+            master.startFrame = rig.device;
+            master.fromBeat = rig.beat() - 256 * 2 / kRate;  // what is heard
+            rig.midi = std::ref(master);
+            const auto epoch = rig.app->engine()->meterClock().epoch;
+            rig.seconds(0.4);
+            CHECK(rig.status().running);
+            master.stopAt = master.continueAt = rig.device + 20;
+            master.continueBeat = master.beatAt(*master.continueAt);
+            rig.seconds(0.4);
+            CHECK(rig.status().stops == 1);
+            CHECK(rig.status().starts == 2);
+            CHECK(rig.transport().playing);
+            CHECK(rig.app->engine()->meterClock().epoch == epoch);
+        }
+}
+
+TEST_CASE("midi clock: Start ends a count-in by hand") {
+    for (bool ahead : {false, true}) {
+        CAPTURE(ahead);
+        Rig rig(ahead);
+        rig.run("sync.set",
+                R"({"source": "midi_clock", "midi_input": "Clock In", "follow_tempo": false})");
+        rig.run("transport.metronome", R"({"count_in_bars": 1, "count_in_playback": true})");
+        rig.run("transport.seek", R"({"beat": 8})");
+        rig.run("transport.play", "{}");
+        rig.seconds(0.5);  // of two
+        REQUIRE(rig.transport().countingIn);
+        ClockMaster master;
+        master.startFrame = rig.device + 4800;
+        rig.midi = std::ref(master);
+        rig.seconds(0.2);
+        CHECK_FALSE(rig.transport().countingIn);
+        CHECK(rig.beat() > 0.1);
+        CHECK(std::abs(rig.beat() - master.beatAt(rig.device)) < 0.01);
+        rig.seconds(1.0);
+        CHECK(std::abs(rig.beat() - master.beatAt(rig.device)) < 0.01);
+    }
+}
+
+TEST_CASE("midi clock: what follows a Stop at once is not lost with it") {
+    // As a master sends it that jumps while it runs, or returns as it stops. All of
+    // it arrives before the main thread looks.
+    for (bool ahead : {false, true})
+        for (bool goesOn : {true, false}) {
+            CAPTURE(ahead);
+            CAPTURE(goesOn);
+            Rig rig(ahead);
+            rig.run("sync.set",
+                    R"({"source": "midi_clock", "midi_input": "Clock In", "follow_tempo": false})");
+            ClockMaster master;
+            master.startFrame = 4800;
+            rig.midi = std::ref(master);
+            rig.seconds(1.0);
+            REQUIRE(rig.transport().playing);
+            const std::int64_t jump = rig.device;
+            ClockMaster after;
+            after.startFrame = jump + 8;
+            after.fromBeat = 32.0;
+            rig.midi = [&](std::int64_t from, std::uint32_t n, sync::EventBuffer& out) {
+                if (from == jump) {
+                    out.push(double(from), std::array<std::uint8_t, 1>{0xFC});
+                    if (!goesOn)
+                        out.push(double(from) + 1, std::array<std::uint8_t, 3>{0xF2, 0, 1});
+                }
+                if (goesOn) after(from, n, out);
+            };
+            rig.seconds(0.3);
+            CHECK(rig.transport().playing == goesOn);
+            const double at = goesOn ? after.beatAt(rig.device) : 32.0;
+            CHECK(std::abs(rig.beat() - at) < 0.01);
+        }
+}
+
+TEST_CASE("midi clock: a song position is gone to while the master runs, unless it is there") {
+    constexpr std::int64_t kBegin = 4800, kClock = 1000;  // a clock at 120 bpm
+    for (bool ahead : {false, true})
+        for (bool follow : {false, true}) {
+            CAPTURE(ahead);
+            CAPTURE(follow);
+            Rig rig(ahead);
+            rig.run("sync.set",
+                    std::string(R"({"source": "midi_clock", "midi_input": "Clock In", )") +
+                        R"("follow_tempo": )" + (follow ? "true}" : "false}"));
+            // Its clocks keep their time; one before which it says so is another sixteenth's.
+            std::int64_t clock = 0, from16th = 0;
+            std::optional<std::uint8_t> say;
+            rig.midi = [&](std::int64_t from, std::uint32_t n, sync::EventBuffer& out) {
+                for (std::int64_t at = kBegin + clock * kClock; at < from + n; at += kClock) {
+                    if (clock == 0) out.push(double(at), std::array<std::uint8_t, 1>{0xFA});
+                    if (clock % 6 == 0 && say) {
+                        out.push(double(at), std::array<std::uint8_t, 3>{0xF2, *say, 0});
+                        from16th = *std::exchange(say, {}) - clock / 6;
+                    }
+                    out.push(double(at), std::array<std::uint8_t, 1>{0xF8});
+                    ++clock;
+                }
+            };
+            const auto apart = [&] {
+                const double beat = double(rig.device - kBegin) / (24 * kClock);
+                return std::abs(rig.beat() - (beat + double(from16th) / 4));
+            };
+            rig.seconds(1.0);
+            CHECK(apart() < 0.01);
+            const auto epoch = [&] { return rig.app->engine()->meterClock().epoch; };
+            const auto began = epoch();
+            say = static_cast<std::uint8_t>((clock + 5) / 6);  // where the next one is anyway
+            rig.seconds(0.2);
+            CHECK_FALSE(say.has_value());
+            CHECK(from16th == 0);
+            CHECK(epoch() == began);  // no cut
+            say = 96;
+            rig.seconds(0.2);
+            CHECK(rig.beat() > 24.0);
+            CHECK(apart() < 0.01);
+            CHECK(epoch() == began + 1);
+            CHECK(rig.transport().playing);
+        }
+}
+
+TEST_CASE("mtc: a master that starts ends a count-in by hand") {
+    for (bool ahead : {false, true}) {
+        CAPTURE(ahead);
+        Rig rig(ahead);
+        rig.run("project.set", R"({"timecode": {"rate": "25", "start": "00:00:00:00"}})");
+        rig.run("sync.set", R"({"source": "mtc", "midi_input": "Clock In"})");
+        rig.run("transport.metronome", R"({"count_in_bars": 2, "count_in_playback": true})");
+        rig.run("transport.play", "{}");
+        rig.seconds(0.2);  // of four
+        REQUIRE(rig.transport().countingIn);
+        sync::MtcGenerator g(sync::TimecodeMapping{sync::FrameRate::Fps25, {}});
+        const std::int64_t begins = rig.device;
+        const sync::LinearMap map(double(begins), 10.0, 1.0 / kRate);
+        rig.midi = [&](std::int64_t from, std::uint32_t n, sync::EventBuffer& out) {
+            if (from == begins) g.start(double(begins), map, out);
+            g.run(double(from), double(from + n), map, out);
+        };
+        rig.seconds(1.0);
+        CHECK_FALSE(rig.transport().countingIn);
+        CHECK(std::abs(rig.transport().seconds - map.positionAt(double(rig.device))) < 0.01);
+    }
+}
+
 // --- MIDI clock and MTC output -----------------------------------------------
 
 namespace {

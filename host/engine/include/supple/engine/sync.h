@@ -92,6 +92,7 @@ struct SyncStatus {
     SyncSource source = SyncSource::Off;
     bool present = false;    // the signal arrives
     bool running = false;    // MIDI clock: after Start/Continue; timecode: moving
+    bool starting = false;   // MIDI clock: after Start/Continue, before the first clock
     bool locked = false;     // the receiver's lock
     std::uint8_t chase = 0;  // sync::ChaseState
     int direction = 0;       // timecode: +1 forward, -1 backward
@@ -111,7 +112,8 @@ struct SyncStatus {
     // times `externalRate`).
     double relocateSeconds = 0.0;
     double heardLatency = 0.0;    // seconds from processing to the listener (plan + device)
-    std::uint32_t starts = 0;     // MIDI clock: Start/Continue seen
+    double songSeconds = 0.0;     // the song at the moment `position` is for: what was processed
+    std::uint32_t starts = 0;     // MIDI clock: Start, Continue, a song position while it runs
     std::uint32_t stops = 0;      // MIDI clock: Stop seen
     std::uint32_t jumps = 0;      // the receiver's jumps (SPP, full frames, breaks)
     std::uint32_t relocates = 0;  // the tracker's relocate requests

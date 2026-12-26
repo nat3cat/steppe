@@ -108,10 +108,14 @@ void SyncRuntime::feedMidi(const SyncCycle& c) SUPPLE_RT {
         std::uint32_t jumps = 0;
         if (config_.source == SyncSource::MidiClock) {
             const bool before = clock_.running();
+            const double was = clock_.positionAt(frame);
             observed = clock_.feed(frame, bytes);
-            // Start or Continue, also of one still taken to run: its signal was lost before it
-            // said Stop.
-            if (bytes[0] == 0xFA || bytes[0] == 0xFB) {
+            // It begins with Start or Continue, also if it is still taken to run: its signal was
+            // lost before it said Stop. And with a song position while it runs, unless it is
+            // there: a sixteenth is the finest that can say.
+            const bool elsewhere = bytes[0] == 0xF2 && clock_.running() &&
+                                   std::abs(clock_.positionAt(frame) - was) >= 0.25;
+            if (bytes[0] == 0xFA || bytes[0] == 0xFB || elsewhere) {
                 ++status_.starts;
                 clocksSinceStart_ = 0;
             }
@@ -502,6 +506,7 @@ bool SyncRuntime::process(const SyncCycle& c) SUPPLE_RT {
     const std::int64_t end = c.device + c.frames;
     status_.device = c.device;
     status_.heardLatency = static_cast<double>(c.outputLatency) / sampleRate_;
+    status_.songSeconds = c.timelineEnd;
     if (config_.source == SyncSource::MidiClock || config_.source == SyncSource::Mtc) feedMidi(c);
     if (config_.source == SyncSource::Ltc) feedLtc(c);
     const auto now = static_cast<double>(end);
@@ -512,6 +517,7 @@ bool SyncRuntime::process(const SyncCycle& c) SUPPLE_RT {
             present = clock_.present();
             // Running once the first clock after Start/Continue has arrived.
             running = clock_.running() && clocksSinceStart_ > 0;
+            status_.starting = clock_.running() && !running;
             locked = clock_.locked();
             status_.bpm = clock_.bpm();
             status_.position = clock_.positionAt(now);

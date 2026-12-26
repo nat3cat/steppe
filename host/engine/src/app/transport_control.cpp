@@ -309,6 +309,7 @@ Result<TransportInfo> TransportControl::play() {
 
 Status TransportControl::startWithMaster() {
     SUPPLE_TRY(start(0));
+    if (engine_->transport().countingIn) engine_->playCountIn(0, 0, 0);  // one begun by hand
     return engine_->awaitTransport();
 }
 

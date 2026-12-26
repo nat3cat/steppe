@@ -40,15 +40,20 @@ measured on each seek, averaged, and kept below half a second; `syncLocateSecond
 | tells | tempo, start, stop, position in sixteenths | position, always; speed; also backwards |
 | starts playing | the first clock after Start or Continue | when it runs |
 | speed | only with *follow tempo*, else the project's own | always the master's |
-| while stopped | a new song position is gone to | a full MTC frame is gone to |
+| a position of its own | gone to, stopped or running | a full MTC frame while stopped is gone to |
 | backwards | – | we pause |
 
 **When the signal stops,** the last speed is kept for the *freewheel* time, then the transport pauses. Losing the signal
-isn't a stop: a clock master may count in before its first clock. A clock master's next Start begins the song again, also
-when the last Stop was lost with the signal.
+isn't a stop: a clock master may count in before its first clock.
+
+**A clock master's Start or Continue also moves a song that plays already,** by hand or since a Start whose Stop was lost
+with the signal. Stop, a position and Continue often come together, when the master jumps or goes round its loop, and
+what they leave counts. A song that is there already goes on without a cut: within 5 ms, or with *follow tempo* as far as
+the tracker takes in by speed. A song position while the master runs is such a start too, if it is a sixteenth or more
+away.
 
 **What the master starts begins at once,** without the metronome's count-in, which would leave the song behind by its
-length.
+length. One begun by hand ends there.
 
 **A recording waits for the master** (`FollowedMaster`). `transport.record` while the master stands still opens the
 recording and leaves the song standing; the start that begins the song begins the take. `waiting_for_sync` in the
