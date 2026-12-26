@@ -61,7 +61,8 @@ From left to right: the transport keys, then position, time, metre and tempo, th
 - The click button is the metronome; right-click it to set how loud it is, for every project. It plays on the main
   master's [outputs](#hardware-audio) and is never recorded. The button beside it sets a count-in of 1, 2 or 4 bars
   before recording.
-- Click the tempo to type it or tap it in. Right-click it to [follow another machine](#other-machines).
+- Click the tempo to type it or tap it in. Audio is stretched with it and keeps its pitch. Clear **Stretch audio with
+  it** to set the tempo a recording was played at. Right-click it to [follow another machine](#other-machines).
 - **Playrate** plays the whole song slower or faster, 0.25 to 4 times. Its menu chooses whether audio keeps
   its pitch. Recording needs a playrate of 1.
 - The last button chooses how the view follows the playhead: a page at a time, not at all, or smoothly.
@@ -340,7 +341,7 @@ What takes a while goes on in the background while you work. The status line say
 stops it.
 
 **Item** in the menu bar has the rest: **Export…** saves the raw audio or a MIDI file, **Timebase…** decides
-whether an item follows beats or the clock when the tempo changes, and **Delete take** and **Keep only the
+whether an item follows beats or the clock when the tempo changes (audio in beats is stretched), and **Delete take** and **Keep only the
 selected take** tidy up.
 
 ### Takes
@@ -450,6 +451,8 @@ Tell the song its key and chords, and everything that names notes uses them.
 - **Chords:** right-click the ruler and choose **Add chord here…**. Type "Am7", "F#7#9" or "C/E". Tab goes on to
   the next bar. A chord lasts until the next one, or until **No chord from here**.
 - Double-click a change to edit it, drag it to move it, right-click it to delete it.
+- Audio is stretched where the tempo changes and stays on its beats. Set the **Timebase…** of a recording that must keep
+  its own speed first.
 
 Notes are then spelled as musicians write them: the same key is B♭ in F major, A♯ in D major, and G♯, not A♭, as the
 third of E.
@@ -485,7 +488,8 @@ or as **Quantize** in its menu says. A playing clip is green, a waiting one has 
 start now is dimmed: its track is frozen, or its audio is still being prepared.
 
 The inspector has a clip's length, gain, fades, launch quantize and **Mode**: loop, or play once. A MIDI clip's length is
-in beats and follows the tempo; audio plays at its own speed. **Take FX…** in the clip's menu gives it effects, or an
+in beats and follows the tempo. An audio clip of whole beats is stretched when you change the tempo at the start of the
+song, any other plays at its own speed. **Take FX…** in the clip's menu gives it effects, or an
 instrument, of its own.
 
 **A clip carries its key and chords.** Set them in the strip above its notes, or right-click there and take the

@@ -18,11 +18,13 @@
 #include "settings/preferences.h"
 #include "shell/edit_runner.h"
 #include "shell/ui_persistence.h"
+#include "supple/audio/audio_file.h"
 #include "supple/base/files.h"
 #include "supple/engine/app.h"
 #include "supple/engine/dummy_backend.h"
 #include "supple/json/parse.h"
 #include "supple/ui/controls.h"
+#include "supple/ui/forms.h"
 #include "supple/ui/list.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/root.h"
@@ -171,6 +173,49 @@ TEST_CASE("tap tempo fills the tempo form and applies only on Set or Enter") {
     }
     CHECK(a.app->head().timeMap->bpmAt(0) == doctest::Approx(120.2));
     CHECK(a.root->find("tempo.form") == nullptr);
+}
+
+TEST_CASE("the tempo form stretches audio with the tempo unless it is told not to") {
+    App a;
+    REQUIRE(a.ok);
+    REQUIRE(a.exec("track.add", "{}").isObject());
+    audio::AudioData tone;
+    tone.sampleRate = 48000;
+    tone.channels.assign(1, std::vector<float>(96000, .1f));
+    const auto file = a.dir / "tone.wav";
+    REQUIRE(audio::writeWav(file, tone));
+    REQUIRE(a.exec("item.add",
+                   R"({"track":"tr_1","position":0,"audio_file":")" + file.generic_string() + "\"}")
+                .isObject());
+    std::vector<std::string> said;
+    a.notices.onSay = [&](const std::string& text) { said.push_back(text); };
+    gui::TransportBar bar(*a.actions, *a.root);
+    a.root->setContent(bar.build());
+    a.root->frame(false);
+    const auto set = [&](const std::string& bpm, bool stretch) {
+        REQUIRE(a.root->click("transport.tempo"));
+        a.root->frame(false);
+        auto* box = dynamic_cast<ui::Checkbox*>(a.root->find("tempo.stretch"));
+        REQUIRE(box);
+        CHECK(box->checked());
+        if (!stretch) REQUIRE(a.root->click("tempo.stretch"));
+        dynamic_cast<ui::TextField*>(a.root->find("tempo.field"))->setText(bpm);
+        a.root->frame(false);
+        a.snapshot("tempo-form.png");
+        REQUIRE(a.root->click("tempo.set"));
+    };
+    const auto rate = [&] { return a.app->head().takes.begin()->value->playrate; };
+    set("100", true);
+    CHECK(rate() == doctest::Approx(100. / 120));
+    CHECK(said.empty());
+    set("120", false);
+    CHECK(rate() == doctest::Approx(100. / 120));
+    REQUIRE(said.size() == 1);
+    CHECK(said[0].starts_with("Audio plays at the speed it had"));
+    // The playrate that becomes the tempo takes the audio along.
+    REQUIRE(a.exec("transport.playrate.set", R"({"rate":1.2})").isObject());
+    REQUIRE(a.actions->run("transport.playrate.apply-to-tempo:stretch"));
+    CHECK(rate() == doctest::Approx(1));
 }
 
 TEST_CASE("the tempo form keeps the exact tempo and refuses what is not one") {

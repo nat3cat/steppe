@@ -116,6 +116,10 @@ void addPlayrate(AppActions& a) {
                                   "transport.playrate.set",
                                   Value::object({{"rate", std::clamp(rate, 0.25, 4.0)}}));
                           })});
+    a.registry().add(bound("transport.playrate.apply-to-tempo:stretch",
+                           "Transport: apply playrate to the tempo, with the audio in beats",
+                           "transport.playrate.apply-to-tempo",
+                           Value::object({{"audio", "stretch"}})));
     a.registry().add({.id = "transport.playrate.preserve-pitch",
                       .name = "Transport: toggle playrate preserve pitch",
                       .builtin = doing([&a] {

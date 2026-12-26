@@ -16,6 +16,7 @@
 #include "supple/ui/canvas.h"
 #include "supple/ui/controls.h"
 #include "supple/ui/dialog.h"
+#include "supple/ui/forms.h"
 #include "supple/ui/popup.h"
 #include "supple/ui/root.h"
 #include "supple/ui/text_field.h"
@@ -572,7 +573,7 @@ void TransportBar::openRateMenu() {
     action("Decrease by one semitone (~6%)", "transport.playrate.semitone-down");
     action("Increase by ten cents (~0.6%)", "transport.playrate.ten-cents-up");
     action("Decrease by ten cents (~0.6%)", "transport.playrate.ten-cents-down");
-    action("Apply playrate to current BPM", "transport.playrate.apply-to-tempo");
+    action("Apply playrate to current BPM", "transport.playrate.apply-to-tempo:stretch");
     items.push_back(ui::MenuItem::divider());
     action("Preserve pitch in audio items when changing master playrate",
            "transport.playrate.preserve-pitch");
@@ -678,7 +679,10 @@ void TransportBar::openTempoForm() {
     tap.layout.height = field.layout.height;
     tap.layout.width = ui::SizeRule::fixed(104);
     tap.hint.name = "Tap in time to set the tempo";
-    auto apply = [this, &field] {
+    // Off when the tempo is set to what a recording was played at.
+    auto& stretch = body.emplace<ui::Checkbox>("tempo.stretch", "Stretch audio with it", true);
+    stretch.hint.name = "Keep audio on its beats; clear this to match the tempo to a recording";
+    auto apply = [this, &field, &stretch] {
         const auto bpm = parseNumber(field.text());
         if (!bpm || *bpm < 1.0 || *bpm > 1000.0) {
             commands_.notices().error("Tempo: enter 1 to 1000 BPM");
@@ -694,7 +698,8 @@ void TransportBar::openTempoForm() {
             points.push_back(std::move(point));
             first = false;
         }
-        auto args = json::Value::object({{"points", std::move(points)}});
+        auto args = json::Value::object(
+            {{"points", std::move(points)}, {"audio", stretch.checked() ? "stretch" : "keep"}});
         if (commands_.run("tempo.set", std::move(args), "Tempo")) root_.closePopup();
     };
     field.onSubmit = [apply](const std::string&) { apply(); };

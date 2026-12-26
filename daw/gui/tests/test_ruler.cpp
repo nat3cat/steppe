@@ -15,7 +15,9 @@
 #include <tuple>
 
 #include "shell/app_actions.h"
+#include "supple/audio/audio_file.h"
 #include "supple/gui/window.h"
+#include "supple/model/audio_warp.h"
 #include "supple/peaks/peaks.h"
 #include "supple/ui/root.h"
 #include "supple/ui/text_field.h"
@@ -617,6 +619,28 @@ TEST_CASE("ruler: a meter change's flag drags to another bar; bar 1's stays") {
     f.pointer(Pointer::Up, f.at(12.2, 55));
     CHECK(f.ran.size() == count);
     CHECK(f.errors.empty());
+}
+
+TEST_CASE("ruler: audio in beats stays on them when a tempo point moves") {
+    RulerFixture f;
+    audio::AudioData tone;
+    tone.sampleRate = 48000;
+    tone.channels.assign(1, std::vector<float>(192000, .1f));  // eight beats at 120 BPM
+    REQUIRE(audio::writeWav(f.dir / "tone.wav", tone));
+    f.exec("track.add", json::Value::object());
+    f.exec("item.add", json::Value::object({{"track", "tr_1"},
+                                            {"position", 0},
+                                            {"audio_file", (f.dir / "tone.wav").string()}}));
+    f.exec("tempo.set",
+           json::parse(R"({"points":[{"beat":0,"bpm":120},{"beat":8,"bpm":90}]})").value());
+    f.drag(f.at(8.4, 42), f.at(4.4, 42));
+    REQUIRE(f.errors.empty());
+    const model::Session& s = f.app->head();
+    REQUIRE(s.timeMap->tempo()[1].beat == 4);
+    const model::Take& take = *s.takes.begin()->value;
+    for (double beat : {2., 4., 6., 8.})
+        CHECK(model::audioSourceAt(take, s.timeMap->secondsAt(beat)) ==
+              doctest::Approx(beat / 2).epsilon(.001));
 }
 
 TEST_CASE("ruler: a tempo point drags to another beat with its BPM and ramp; the first stays") {

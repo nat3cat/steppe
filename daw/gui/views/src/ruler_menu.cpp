@@ -323,7 +323,8 @@ bool Ruler::setTempo(const std::vector<time::TempoPoint>& points) {
     for (const auto& p : points)
         list.push_back(json::Value::object(
             {{"beat", p.beat}, {"bpm", p.bpm}, {"ramp", p.shape == time::TempoShape::Ramp}}));
-    return execute("tempo.set", json::Value::object({{"points", std::move(list)}}));
+    return execute("tempo.set",
+                   json::Value::object({{"points", std::move(list)}, {"audio", "stretch"}}));
 }
 
 bool Ruler::removeTempo(double beat) {
