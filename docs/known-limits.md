@@ -71,8 +71,9 @@ delete its line.
 - A component has no branches, loops or arrays; a score may use 16 of them.
 - A live track needs Script Player, and a copied MIDI part cannot carry every
   nuance of an audio score.
-- A script plug-in may allocate 1 GiB. Exported source does not include its
-  audio files.
+- A script plug-in may allocate 1 GiB. It holds the first 10 minutes of a sample
+  file and the first 20 seconds of an impulse response. Exported source does not
+  include its audio files.
 
 ## Not measured
 

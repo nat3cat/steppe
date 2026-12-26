@@ -63,6 +63,9 @@ struct FileContents {
     // channels (impulseResponse() members only).
     std::unique_ptr<dsp::Convolution> convolution;
     int length = 0;  // the response's frames
+    // The file's seconds when only its beginning was read (infinite if the file doesn't say);
+    // 0 when it is all here.
+    double wholeSeconds = 0;
 
     // Back to silence, as reset() leaves every other object.
     void reset() {

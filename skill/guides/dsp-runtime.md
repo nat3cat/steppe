@@ -158,7 +158,8 @@ belongs to the copy reading it. A reset starts the audio copy fresh. A
 successive values within one copy only.
 
 **Loading and resampling.** Files decode off the audio thread (up to 20 seconds
-for `Convolver` impulse responses and 600 seconds for `AudioFile` samples).
+for `Convolver` impulse responses and 600 seconds for `AudioFile` samples; the
+editor's file line says when a file was longer).
 Empty files with zero frames or channels are rejected. Rate mismatches resample
 to the session rate, `peak()` and `rms()` block pyramids and convolution
 partitions build off the audio thread, and the finished file swaps in at block

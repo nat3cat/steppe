@@ -205,7 +205,8 @@ later keys restart. The [player test](../../plugins/suite/player/test/pedals.h)
 exposes the damper and key positions as audio for sample-by-sample checks.
 
 **Files** load on the framework's thread: an `AudioFile` up to 600 seconds, a
-`Convolver`'s response up to 20. They are converted to the plug-in's rate before
+`Convolver`'s response up to 20. Of a longer file the beginning is taken, and the
+file's line in the editor says how much. They are converted to the plug-in's rate before
 the audio thread sees them. The converter has a fast path with a table for ordinary
 pairs of rates, which gives the same samples as the plain one.
 

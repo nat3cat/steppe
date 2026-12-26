@@ -1465,6 +1465,28 @@ struct Attacks : Effect {
     CHECK(right[1] > right[2] && right[2] > .4 && right[3] == 0.);
 }
 
+TEST(a_file_longer_than_a_script_holds_is_described_by_the_part_that_was_read) {
+    using Kind = script::detail::FileModel::Kind;
+    // A hundred frames a second keep ten minutes small.
+    const auto described = [](Kind kind, int seconds) {
+        dsp::AudioData a;
+        a.sampleRate = 100.0;
+        a.channel.assign(2, std::vector<float>(static_cast<size_t>(seconds) * 100, 0.25f));
+        const auto path = writeWav("long.wav", 1, [](int) { return 0.; });
+        CHECK(dsp::saveWavFile(path, a));
+        std::string error;
+        const auto contents = ScriptProcessor::loadFile(
+            {.kind = static_cast<uint32_t>(kind), .path = path, .sampleRate = 100.0}, error);
+        std::filesystem::remove(path);
+        CHECK(contents != nullptr);
+        return contents ? ScriptProcessor::describeFile(*contents) : error;
+    };
+    CHECK(described(Kind::Audio, 600) == "2 ch, 600.00 s");
+    CHECK(described(Kind::Audio, 3725) == "2 ch, only the first 600 s of 3725.00 s");
+    CHECK(described(Kind::Impulse, 20) == "2 ch, 20.00 s");
+    CHECK(described(Kind::Impulse, 31) == "2 ch, only the first 20 s of 31.00 s");
+}
+
 TEST(an_octave_up_discards_the_source_at_15_khz_before_it_can_fold_to_18_khz) {
     const auto d = compileText(R"(#include <supple/script.h>
 struct Head : Effect {

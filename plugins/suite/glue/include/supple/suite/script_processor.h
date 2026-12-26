@@ -74,6 +74,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -173,19 +174,30 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
         current_->bindFile(static_cast<size_t>(i), contents);
         if (fading_) fading_->bindFile(static_cast<size_t>(i), nullptr);  // may be freed soon
     }
+    // The most of a file that is read: it is held in memory, because a script reads any frame at
+    // any speed.
+    static constexpr double kResponseSeconds = 20.0, kSampleSeconds = 600.0;
     // On the framework's loading thread: the file's audio, resampled to the
-    // session's rate (an impulse response's first 20 seconds, a sample's
-    // first 10 minutes), its levels for peak() and rms(), and an impulse
+    // session's rate, its levels for peak() and rms(), and an impulse
     // response's convolution, prepared for the session's channels.
     static std::unique_ptr<D::FileContents> loadFile(const FileRequest& r, std::string& error) {
         const bool impulse = r.kind == static_cast<uint32_t>(D::FileModel::Kind::Impulse);
         auto contents = std::make_unique<D::FileContents>();
         auto samples = std::make_shared<D::MeasuredAudio>();
         auto& audio = samples->audio;
-        if (!dsp::loadAudioFile(r.path, audio, &error, impulse ? 20.0 : 600.0)) return nullptr;
+        const double most = impulse ? kResponseSeconds : kSampleSeconds;
+        if (!dsp::loadAudioFile(r.path, audio, &error, most)) return nullptr;
         if (!audio.frames() || !audio.channels()) {
             error = "the file holds no audio";
             return nullptr;
+        }
+        if (audio.seconds() >= most) {
+            dsp::AudioReader file;
+            const auto frames = file.open(r.path) ? file.frames() : audio.frames();
+            if (!frames)
+                contents->wholeSeconds = std::numeric_limits<double>::infinity();
+            else if (frames > audio.frames())
+                contents->wholeSeconds = static_cast<double>(frames) / audio.sampleRate;
         }
         if (audio.sampleRate != r.sampleRate) audio = D::resampleFile(audio, r.sampleRate);
         if (impulse) {
@@ -206,9 +218,16 @@ class ScriptProcessor : public ProcessorBase<ScriptProcessor> {
         return c.convolution ? nullptr : c.samples;
     }
     static std::string describeFile(const D::FileContents& c) {
-        char line[64];
-        std::snprintf(line, sizeof(line), "%d ch, %.2f s", c.samples->audio.channels(),
-                      c.samples->audio.seconds());
+        const auto& audio = c.samples->audio;
+        char line[96];
+        if (std::isfinite(c.wholeSeconds) && c.wholeSeconds > 0)
+            std::snprintf(line, sizeof(line), "%d ch, only the first %.0f s of %.2f s",
+                          audio.channels(), audio.seconds(), c.wholeSeconds);
+        else if (c.wholeSeconds > 0)
+            std::snprintf(line, sizeof(line), "%d ch, only the first %.0f s", audio.channels(),
+                          audio.seconds());
+        else
+            std::snprintf(line, sizeof(line), "%d ch, %.2f s", audio.channels(), audio.seconds());
         return line;
     }
 
