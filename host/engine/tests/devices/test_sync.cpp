@@ -1001,6 +1001,34 @@ TEST_CASE("sync: a recording that waits takes what is armed as the song starts")
     }
 }
 
+TEST_CASE("sync: a recording begun by hand takes what was changed just before") {
+    for (const bool ahead : {false, true}) {
+        CAPTURE(ahead);
+        Rig rig(ahead);
+        armTwo(rig);
+        rig.run("sync.set", machines()[0].settings);
+        CHECK(is(rig.run("transport.record", "{}"), "waiting_for_sync"));
+        rig.seconds(0.1);
+        // As a batch does: the main thread's service has no turn in between.
+        rig.run("track.set", R"({"track": "tr_2", "armed": false})");
+        rig.run("track.add", R"({"name": "Bass"})");
+        rig.run("track.set", R"({"track": "tr_3", "armed": true, "record_input": [1]})");
+        rig.run("transport.loop", R"({"start_seconds": 0, "end_seconds": 1})");
+        CHECK(is(rig.run("transport.play", "{}"), "recording"));
+        rig.seconds(2.6);
+        const auto stopped = rig.run("transport.stop", "{}");
+        INFO(json::writeCompact(stopped));
+        REQUIRE((*stopped.find("recorded")).size() == 2);
+        std::vector<std::string> tracks;
+        for (std::size_t i = 0; i < 2; ++i) {
+            tracks.push_back((*stopped.find("recorded")).at(i).find("track")->asString());
+            CHECK((*stopped.find("recorded")).at(i).find("takes")->size() == 3);  // a pass each
+        }
+        std::ranges::sort(tracks);
+        CHECK(tracks == std::vector<std::string>{"tr_1", "tr_3"});
+    }
+}
+
 TEST_CASE("sync: a recording begins at once beside a master that runs, and without its input") {
     for (const bool ahead : {false, true}) {
         CAPTURE(ahead);

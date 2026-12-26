@@ -180,6 +180,7 @@ Status TransportControl::start(int countInBars) {
     SUPPLE_TRY(requireEngine());
     // Already playing: the write pass and the point stop() returns to stay.
     if (engine_->playRequested()) return okStatus();
+    if (waiting_) renewWait();  // a batch may have changed it since the last service
     SUPPLE_TRY(engine_->preparePlay());
     playStart_ = engine_->transport().seconds;
     if (!std::exchange(waiting_, false)) automation_.beginPass(playStart_);
