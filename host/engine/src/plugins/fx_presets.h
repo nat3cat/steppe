@@ -75,9 +75,10 @@ Status captureLiveState(EngineApp& app, model::Id id, model::FxInstance& fx,
 
 // `state`, `fx`'s, with the own values in it that automation had displaced, for a file
 // that holds nothing but a state. A plug-in that a second instance cannot do that with
-// keeps the state, and `fx.displaced` says so.
+// keeps the state, and `fx.displaced` says so; `why`: what stood in the way.
 std::shared_ptr<const model::Blob> settleState(EngineApp& app, model::FxInstance& fx,
-                                               std::shared_ptr<const model::Blob> state);
+                                               std::shared_ptr<const model::Blob> state,
+                                               std::string* why = nullptr);
 
 // The arguments of fx.state.capture that give the FX `id` the opaque settings of `fx`.
 json::Value stateCaptureArgs(model::Id id, const model::FxInstance& fx);

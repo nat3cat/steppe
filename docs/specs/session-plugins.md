@@ -155,7 +155,8 @@ keeps the own values beside it: `params` has them, and `displaced` says for whic
 loads the state, to play, to render or to set another parameter, sets these after it. Every place that keeps a state
 takes both from the pool at once (`InstancePool::currentState()`). A chain, a template and a preset are files for
 somewhere else, where nothing automates the plug-in: a second instance makes a state of the two for them
-(`detail::settleState()`). `host/engine/tests/plugins/test_own_values.cpp` proves these.
+(`detail::settleState()`). Where it can't, a preset gets the values of the moment, and `fx.preset.save` warns.
+`host/engine/tests/plugins/test_own_values.cpp` proves these.
 
 ## Patches and presets
 

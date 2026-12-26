@@ -617,8 +617,18 @@ Result<PathResult> fxPresetSave(const PresetSaveArgs& a, cmd::Context& ctx) {
     now.patch.reset();
     std::shared_ptr<const model::Blob> blob;
     SUPPLE_TRY(detail::captureLiveState(app, id, now, blob));
+    if (!blob && !now.patch && fx->state)  // not running
+        if (const auto kept = s.blobs.find(*fx->state); kept != s.blobs.end()) blob = kept->second;
     if (blob) {
-        doc.state = base64Encode(detail::settleState(app, now, std::move(blob))->data);
+        std::string why;
+        doc.state = base64Encode(detail::settleState(app, now, std::move(blob), &why)->data);
+        if (!now.displaced.empty())
+            ctx.warn(
+                "fx.state",
+                fx->plugin.name +
+                    ": the preset has what automation moves as it is now, not its own value (" +
+                    why + ")",
+                "/fx");
     } else if (now.patch) {
         doc.patch = *now.patch;
     } else {

@@ -426,6 +426,29 @@ TEST_CASE("a bypassed plug-in is given its own values before anything copies the
             }
 }
 
+TEST_CASE("a preset says when it has a plug-in's values of the moment instead of its own") {
+    Rig rig(kPlugins[1], "inherit");
+    rig.run("plugin.override", R"({"plugin":"com.suppleaudio.test.fixed-gain","mode":"bridge"})");
+    const double own = rig.rendered();
+    rig.start();
+    rig.automate();
+    rig.cycles(4);
+    CHECK(rig.heard() > 1.2 * own);
+    const auto warnings = [&](const char* name) {
+        std::vector<std::string> codes;
+        const auto saved =
+            rig.run("fx.preset.save", R"({"fx":"fx_1","name":")" + std::string(name) + "\"}");
+        if (const auto* all = saved.find("warnings"))
+            for (const auto& w : all->asArray()) codes.push_back(w.find("code")->asString());
+        return codes;
+    };
+    CHECK(warnings("Own").empty());
+    // Its values are settled in a second one of it, which can't be made now.
+    host::setBridgeExecutable(rig.dir / "no-bridge");
+    CHECK(warnings("Moment") == std::vector<std::string>{"fx.state"});
+    host::setBridgeExecutable(BRIDGE_PATH);
+}
+
 TEST_CASE("an older branch's plug-in state is merged with the plug-in's own value" *
           doctest::description("rt")) {
     Rig rig(kPlugins[1]);

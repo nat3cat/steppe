@@ -48,10 +48,14 @@ std::shared_ptr<const model::Blob> liveState(EngineApp& app, const model::Sessio
 }  // namespace
 
 std::shared_ptr<const model::Blob> settleState(EngineApp& app, model::FxInstance& fx,
-                                               std::shared_ptr<const model::Blob> state) {
+                                               std::shared_ptr<const model::Blob> state,
+                                               std::string* why) {
     if (fx.displaced.empty()) return state;
     auto settled = app.fx().settledState(fx, *state);
-    if (!settled) return state;
+    if (!settled) {
+        if (why) *why = settled.error().message;
+        return state;
+    }
     fx.state = stateHash((*settled)->data);
     fx.displaced.clear();
     return std::move(*settled);
