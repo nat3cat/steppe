@@ -16,14 +16,13 @@ schema::Schema<RenderSelectors> selectorSchema() {
         .field("master", &RenderSelectors::master,
                schema::string()
                    .pattern("^tr_[0-9]+$", "master id")
-                   .doc("Mix: one master for this call (default: the settings' masters, "
-                        "else tr_0)"))
+                   .doc("Mix: one master (default: the settings' masters, else tr_0)"))
         .field("branch", &RenderSelectors::branch,
                schema::string().doc("Render this branch's head (default: the current one)"))
         .field("version", &RenderSelectors::version,
                schema::integer().min(0).doc("Render this version (history.list)"))
         .field("name", &RenderSelectors::name,
-               schema::string().doc("A file name instead of the pattern, for this call"))
+               schema::string().doc("A file name instead of the pattern"))
         .field("operation", &RenderSelectors::operation,
                schema::enumeration<rs::Source>({{rs::Source::Mix, "mix"},
                                                 {rs::Source::Stems, "stems"},
@@ -35,25 +34,23 @@ schema::Schema<RenderSelectors> selectorSchema() {
                    .doc("Regions: region ids (default: all, with the render matrix)"))
         .field("tracks", &RenderSelectors::tracks,
                schema::arrayOf(schema::string().pattern("^tr_[0-9]+$", "track id"))
-                   .doc("Stems: track ids (sets stems.tracks for this call)"))
-        .field("format", &RenderSelectors::format,
-               rs::formatSchema().doc("Sets outputs[0].format for this call"))
+                   .doc("Stems: track ids (sets stems.tracks)"))
+        .field("format", &RenderSelectors::format, rs::formatSchema().doc("Sets outputs[0].format"))
         .field("bit_depth", &RenderSelectors::bitDepth,
-               schema::integer().range(16, 32).doc("Sets outputs[0].bit_depth for this call"))
-        .field("secondary", &RenderSelectors::secondary,
-               schema::any().doc("Replaces outputs[1] ({format, bit_depth}), or \"none\" removes "
-                                 "it, for this call"))
+               schema::integer().range(16, 32).doc("Sets outputs[0].bit_depth"))
+        .field(
+            "secondary", &RenderSelectors::secondary,
+            schema::any().doc("Replaces outputs[1] ({format, bit_depth}), or \"none\" removes it"))
         .field("mode", &RenderSelectors::mode,
                schema::enumeration<rs::StemMode>({{rs::StemMode::Isolated, "isolated"},
                                                   {rs::StemMode::ThroughMaster, "through_master"}})
-                   .doc("Sets stems.mode for this call"))
+                   .doc("Sets stems.mode"))
         .field("tap", &RenderSelectors::tap,
                schema::enumeration<rs::StemTap>({{rs::StemTap::PostFader, "post_fader"},
                                                  {rs::StemTap::PreFader, "pre_fader"},
                                                  {rs::StemTap::PreFx, "pre_fx"}})
-                   .doc("Sets stems.tap for this call"))
-        .field("target", &RenderSelectors::target,
-               schema::number().doc("Sets normalize.target for this call"))
+                   .doc("Sets stems.tap"))
+        .field("target", &RenderSelectors::target, schema::number().doc("Sets normalize.target"))
         .field("analyze", &RenderSelectors::analyze,
                schema::enumeration<RenderAnalyze>(
                    {{RenderAnalyze::Summary, "summary"}, {RenderAnalyze::Full, "full"}})

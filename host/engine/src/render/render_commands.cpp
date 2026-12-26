@@ -126,9 +126,8 @@ void addRender(cmd::Registry& registry, const std::string& name) {
             " performance plays a launcher performance instead of the arrangement: "
             "\"captured\" (the capture, on the version it began on unless version is "
             "given), a captured_performance (launch.commit's), or {from: \"launcher\", "
-            "start_beat, end_beat}. Its range replaces bounds. The result adds performance, "
-            "range, as_heard and not_heard_because; as_heard: true refuses any "
-            "other.";
+            "start_beat, end_beat}. The result adds performance, range, as_heard and "
+            "not_heard_because.";
     if (which == "render.mix")
         c.description +=
             " The mix answers with its file's entry at the top level (path, secondary_path, "
