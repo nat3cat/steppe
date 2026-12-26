@@ -353,6 +353,7 @@ set(_engine_test_sources
   tests/app/test_crash_commands.cpp
   tests/app/test_engine_host.cpp
   tests/app/test_latest_job.cpp
+  tests/app/test_tempo_places.cpp
   tests/automation/test_app_modulation.cpp
   tests/automation/test_automation_effects.cpp
   tests/automation/test_automation_knobs.cpp
@@ -410,6 +411,7 @@ set(_engine_test_sources
   tests/launcher/test_launch_sequence.cpp
   tests/launcher/test_launch_sequence_live.cpp
   tests/launcher/test_launch_sequence_repeat.cpp
+  tests/launcher/test_launch_tempo.cpp
   tests/launcher/test_launch_unheard.cpp
   tests/launcher/test_launch_unheard_f6.cpp
   tests/launcher/test_launch_unheard_rate.cpp

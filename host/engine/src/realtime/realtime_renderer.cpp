@@ -299,7 +299,7 @@ void Engine::Impl::RenderLoop::pass() {
     if (e_.shared_.xport.epoch_.load(std::memory_order_acquire) != seen_)
         seen_ = e_.relocate(seen_, control_);
     takeLoop();  // one that came with the epoch entered just now
-    if (rx_.plan_ && rx_.plan_->rateEnabled && rx_.plan_->rateEpochSeekSequence != rx_.seekSeen_)
+    if (rx_.plan_ && rx_.plan_->rateEnabled && rx_.plan_->seekSequence != rx_.seekSeen_)
         return awaitTransportWrite();
     // If a newer relocation is still pending, keep playing the old
     // epoch until we can take its replacement as a whole.
@@ -403,6 +403,7 @@ bool Engine::Impl::RenderLoop::pickPlan() {
 bool Engine::Impl::RenderLoop::adoptable() {
     if (plan_ == rx_.plan_ || e_.shared_.handoff.planHandoffs_.free() == 0) return false;
     if (!plan_) return true;
+    if (!plan_->rateEnabled && control_.seekSeq < plan_->seekSequence) return false;
     if (plan_->generation == e_.shared_.rate.rateReseekGeneration_.load(std::memory_order_acquire))
         return false;
     if (plan_->rateSeekSequence != 0) {

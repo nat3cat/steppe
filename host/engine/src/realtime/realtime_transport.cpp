@@ -104,7 +104,10 @@ Status Engine::Impl::prepareSeek(double seconds) {
 }
 
 void Engine::Impl::relocateTo(double seconds) {
-    const std::int64_t sample = time::samplesAt(std::max(0., seconds), start_.config_.sampleRate);
+    relocateTo(time::samplesAt(std::max(0., seconds), start_.config_.sampleRate));
+}
+
+void Engine::Impl::relocateTo(std::int64_t sample) {
     // Launches waiting in the epoch this ends are placed in the one it begins
     // before any executor runs that.
     launcher().placeForRelocation(shared_.xport.epoch_.load(std::memory_order_acquire) + 1, sample);

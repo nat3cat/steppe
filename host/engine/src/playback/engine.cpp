@@ -21,6 +21,10 @@ Status Engine::start(Backend& backend, const BackendConfig& config) {
 }
 void Engine::stop() { impl_->stop(); }
 bool Engine::running() const { return impl_->running(); }
+Status Engine::loadOnBeats(const model::Session& session, const std::filesystem::path& projectDir,
+                           double loopStart, double loopEnd, bool loopOn) {
+    return impl_->loadOnBeats(session, projectDir, impl_->loopRange(loopStart, loopEnd, loopOn));
+}
 Status Engine::load(const model::Session& session, const std::filesystem::path& projectDir) {
     return impl_->load(session, projectDir);
 }
@@ -43,7 +47,7 @@ void Engine::pause() { impl_->pause(); }
 void Engine::seek(double seconds) { impl_->seek(seconds); }
 Status Engine::prepareSeek(double seconds) { return impl_->prepareSeek(seconds); }
 void Engine::setLoop(double startSeconds, double endSeconds, bool on) {
-    impl_->setLoop(startSeconds, endSeconds, on);
+    impl_->setLoop(impl_->loopRange(startSeconds, endSeconds, on));
 }
 LoopRange Engine::loop() const { return impl_->loop(); }
 void Engine::setMetronome(bool on, double gainDb) { impl_->metronome().set(on, gainDb); }
@@ -152,6 +156,7 @@ bool Engine::launchesUnlogged() const { return impl_->launcher().unlogged(); }
 void Engine::markCaptureCommitted(std::uint64_t version) {
     impl_->launcher().capture().committed(version);
 }
+bool Engine::launchCaptureRunning() const { return impl_->launcher().capture().running(); }
 bool Engine::launchCaptureEnding() const { return impl_->launcher().capture().ending(); }
 std::uint32_t Engine::outputLatency() const { return impl_->outputLatency(); }
 void Engine::setMidiPreferences(MidiPortPreferences inputs, MidiPortPreferences outputs) {

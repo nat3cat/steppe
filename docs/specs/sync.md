@@ -29,7 +29,7 @@ it.
 The callback gives the sync messages, or the LTC input, to a receiver. The receiver answers with *observations*: at this
 device frame the master was at that position. The *tracker* compares them with what is heard at that moment
 (what was processed, less the output latency) and says how fast to play. For MIDI clock both are in beats, for
-timecode in seconds.
+timecode in seconds. So an edit of the tempo leaves the song at its beat under a clock and at its second under timecode.
 
 **The main thread moves the transport,** since a seek needs it: start, stop, a jump of the master, and a relocation when
 the tracker asks for one. It aims past the master's position by the time a seek takes to be heard. That time is

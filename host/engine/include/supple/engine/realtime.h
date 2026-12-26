@@ -158,6 +158,11 @@ class Engine {
     // pans (and in the points of envelopes a write pass holds) updates the
     // running plan instead, without compiling.
     Status load(const model::Session& session, const std::filesystem::path& projectDir = {});
+    // load() and setLoop() of a session whose tempo may be another. The song goes on at the beat it
+    // had reached, playing or not. If that is another second, the plan, the place and the loop
+    // arrive together, as a seek.
+    Status loadOnBeats(const model::Session& session, const std::filesystem::path& projectDir,
+                       double loopStart, double loopEnd, bool loopOn);
     // A load() that playrate scheduling deferred returned success before
     // compiling. If the edit then fails to compile (in whichever load() takes
     // it up), it never played: the engine goes back to the session it plays,
@@ -436,6 +441,8 @@ class Engine {
     // launch log, and launch.state's tracks, may miss a launch that was
     // heard; sticky for the engine's life.
     bool launchesUnlogged() const;
+    // Whether launches are being captured now.
+    bool launchCaptureRunning() const;
     // Main thread: launch.commit wrote the capture in `version`
     // (EngineApp's captureUncommitted, the stop's warning).
     void markCaptureCommitted(std::uint64_t version);

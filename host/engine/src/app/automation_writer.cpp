@@ -8,6 +8,7 @@
 #include <tuple>
 #include <utility>
 
+#include "app/song_place.h"
 #include "supple/engine/realtime.h"
 #include "supple/model/schemas.h"
 
@@ -343,6 +344,19 @@ Status AutomationWriter::relocated(double from, double to) {
     for (auto& [id, w] : pass_) begin(w, to);
     followed_ = to;
     return finished;
+}
+
+void AutomationWriter::retimed(const time::TimeMap& from, const model::Session& session) {
+    const auto kept = [&](double seconds) { return detail::keptPlace(seconds, from, session); };
+    for (auto& [id, w] : pass_) {
+        const auto* env = session.envelopes.find(id);
+        // A lane in seconds stays where it is: what is written of it goes on elsewhere.
+        if (env && env->timebase == model::Timebase::Time)
+            begin(w, kept(w.seconds));
+        else
+            w.seconds = kept(w.seconds);
+    }
+    followed_ = kept(followed_);
 }
 
 bool AutomationWriter::held(const Written& w) const {

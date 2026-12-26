@@ -5,6 +5,7 @@
 #include <cmath>
 #include <utility>
 #include "app/record_targets.h"
+#include "app/song_place.h"
 #include "app/take_placement.h"
 #include "recording/recording_files.h"
 #include "supple/model/numeric.h"
@@ -69,9 +70,10 @@ Status TransportControl::engineStarted(Engine& engine, const model::Session& atR
         if (range.end > range.start)
             SUPPLE_TRY(model::checkedSeconds(atRate, range.end, "/end_seconds"));
     engine_ = &engine;
-    playStart_ = 0;
+    returnTo(0);
     if (loop_.enabled || loop_.end > loop_.start)
         engine.setLoop(loop_.start, loop_.end, loop_.enabled);
+    loopMoved_ = false;
     engine.setMetronome(metronome_.enabled, metronome_.volumeDb);
     return okStatus();
 }
@@ -80,6 +82,7 @@ void TransportControl::engineStopped(Result<std::vector<RecordedTake>> takes) {
     engine_ = nullptr;
     recordingFiles_.clear();
     recordingMasters_ = heardMore_ = waiting_ = false;
+    keepPlaces();
     if (!takes || takes->empty()) return;
     if (auto committed = client_.commitRecording(*takes); !committed)
         env_.emit("record.error", errorEvent(committed.error()));
@@ -87,11 +90,13 @@ void TransportControl::engineStopped(Result<std::vector<RecordedTake>> takes) {
 
 void TransportControl::projectReplaced() {
     loop_ = punch_ = {};
-    playStart_ = 0;
+    loopBeats_ = punchBeats_ = {};
+    playStart_ = playStartBeat_ = 0;
     failuresReported_.clear();
 }
 
 void TransportControl::headChanged() {
+    keepPlaces();
     const model::Session& head = client_.head();
     const auto envelope = model::activePlayrateEnvelope(head);
     if (!envelope) {
@@ -102,8 +107,83 @@ void TransportControl::headChanged() {
                                    model::effectivePoints(head, *envelope)};
 }
 
+// --- the places, when the tempo changes -----------------------------------------------------
+
+bool TransportControl::capturing() const {
+    return engine_ && ((engine_->recording() && !waiting_) || engine_->launchCaptureRunning());
+}
+
+bool TransportControl::positionKeepsBeat(const model::Session& session) const {
+    if (!detail::keepsBeats(session) || capturing()) return false;
+    // Timecode names seconds.
+    const SyncSource source = engine_->syncConfig().source;
+    return client_.followedMaster() != FollowedMaster::Running ||
+           (source != SyncSource::Mtc && source != SyncSource::Ltc);
+}
+
+double TransportControl::shown(double engineSeconds) const {
+    const auto& heard = engine_->latestSession();
+    const model::Session session = client_.view();
+    if (!heard || !positionKeepsBeat(session)) return engineSeconds;
+    return detail::keptPlace(engineSeconds, *heard->timeMap, session);
+}
+
+double TransportControl::played(double seconds) const {
+    const auto& heard = engine_->latestSession();
+    const model::Session session = client_.view();
+    if (!heard || !positionKeepsBeat(session)) return seconds;
+    return detail::keptPlace(seconds, *session.timeMap, *heard);
+}
+
+void TransportControl::returnTo(double seconds) {
+    playStart_ = seconds;
+    playStartUnder_ = client_.view().timeMap;
+    playStartBeat_ = playStartUnder_->beatAt(seconds);
+}
+
+// The beats are taken where a place is set, so that a tempo that goes back and forth moves nothing.
+void TransportControl::keepPlaces() {
+    const model::Session& head = client_.head();
+    const bool beats = detail::keepsBeats(head);
+    const time::TimeMap& map = *head.timeMap;
+    const auto keep = [&](double& seconds, double& beat) {
+        (beats ? seconds : beat) = beats ? map.secondsAt(beat) : map.beatAt(seconds);
+    };
+    if (std::exchange(playStartUnder_, head.timeMap) != head.timeMap)
+        keep(playStart_, playStartBeat_);
+    if (rangesUnder_ == head.timeMap || capturing()) return;
+    rangesUnder_ = head.timeMap;
+    keep(loop_.start, loopBeats_.start);
+    keep(loop_.end, loopBeats_.end);
+    keep(punch_.start, punchBeats_.start);
+    keep(punch_.end, punchBeats_.end);
+    loopMoved_ = beats && loop_.end > loop_.start;
+}
+
+void TransportControl::giveLoop() {
+    if (engine_ && !capturing() && std::exchange(loopMoved_, false))
+        engine_->setLoop(played(loop_.start), played(loop_.end), loop_.enabled);
+}
+
+Status TransportControl::load(const model::Session& session, const std::filesystem::path& folder) {
+    const auto heard = engine_->latestSession();
+    if (!heard || heard->timeMap == session.timeMap || !positionKeepsBeat(session)) {
+        SUPPLE_TRY(engine_->load(session, folder));
+        giveLoop();
+        return okStatus();
+    }
+    SUPPLE_TRY(engine_->loadOnBeats(session, folder, loop_.start, loop_.end, loop_.enabled));
+    loopMoved_ = false;
+    automation_.retimed(*heard->timeMap, session);
+    return okStatus();
+}
+
 void TransportControl::service() {
     if (!engine_) return;
+    if (rangesUnder_ != client_.head().timeMap && !capturing()) {  // a capture of launches ended
+        keepPlaces();
+        giveLoop();
+    }
     for (const RecordingError& failure : engine_->takeRecordingErrors()) reportFailure(failure);
     if (waiting_) renewWait();
     if (const auto due = nextPasses(); due && *due <= env_.serviceMs()) {
@@ -182,7 +262,7 @@ Status TransportControl::start(int countInBars) {
     if (engine_->playRequested()) return okStatus();
     if (waiting_) renewWait();  // a batch may have changed it since the last service
     SUPPLE_TRY(engine_->preparePlay());
-    playStart_ = engine_->transport().seconds;
+    returnTo(shown(engine_->transport().seconds));
     waiting_ = false;
     beginPass();
     startPlaying(countInBars);
@@ -198,7 +278,7 @@ Result<TransportInfo> TransportControl::halt(bool rewind) {
     engine_->pause();
     // A position that cannot be restored is reported once the take and the automation pass are
     // safe.
-    const Status moved = rewind ? engine_->prepareSeek(playStart_) : okStatus();
+    const Status moved = rewind ? engine_->prepareSeek(played(playStart_)) : okStatus();
     std::optional<std::vector<RecordedInfo>> recorded;
     if (engine_->recording()) {
         auto ended = endRecording();
@@ -210,6 +290,8 @@ Result<TransportInfo> TransportControl::halt(bool rewind) {
     else
         automation_.dropPass();
     if (automation_.updateHolds()) client_.reloadPlan();  // the pass is over: its curves play
+    keepPlaces();
+    giveLoop();
     if (!moved) return moved.error();
     auto info = settled();
     if (info) info->recorded = std::move(recorded);
@@ -219,11 +301,12 @@ Result<TransportInfo> TransportControl::halt(bool rewind) {
 Result<TransportInfo> TransportControl::seek(double seconds) {
     SUPPLE_TRY(requireEngine());
     const TransportState before = engine_->transport();
-    SUPPLE_TRY(engine_->prepareSeek(seconds));
+    const double to = played(seconds);
+    SUPPLE_TRY(engine_->prepareSeek(to));
     if (before.playing)
-        SUPPLE_TRY(automation_.relocated(before.seconds, seconds));
+        SUPPLE_TRY(automation_.relocated(before.seconds, to));
     else
-        playStart_ = seconds;
+        returnTo(seconds);
     return settled();
 }
 
@@ -241,9 +324,11 @@ Result<TransportInfo> TransportControl::state() {
     info.recording = engine_->recording();
     info.countingIn = now.countingIn;
     info.waitingForSync = waiting_;
-    info.seconds = now.seconds;
-    info.beat = client_.view().timeMap->beatAt(now.seconds);
-    info.sample = now.sample;
+    info.seconds = shown(now.seconds);
+    info.beat = client_.view().timeMap->beatAt(info.seconds);
+    info.sample = info.seconds == now.seconds
+                      ? now.sample
+                      : time::samplesAt(info.seconds, engine_->config().sampleRate);
     info.loop = loop_;
     info.punch = punch_;
     return info;
@@ -262,7 +347,7 @@ void TransportControl::startPlaying(int countInBars) {
     // Whole bars of the meter at the start position, at its tempo.
     const model::Session session = client_.view();
     const time::TimeMap& tm = *session.timeMap;
-    const double beat = tm.beatAt(engine_->transport().seconds);
+    const double beat = tm.beatAt(playStart_);
     const time::MeterChange meter = tm.meterAt(tm.barBeat(beat).bar);
     const PlayrateState rate = playrate();
     const double beatSeconds = 4.0 / static_cast<double>(meter.denominator) * 60.0 /
@@ -283,7 +368,7 @@ Result<TransportInfo> TransportControl::record() {
                      "transport.stop");
     if (engine_->recording()) return detail::alreadyRecording();
     SUPPLE_TRY(openRecording());
-    playStart_ = engine_->transport().seconds;
+    returnTo(shown(engine_->transport().seconds));
     const FollowedMaster master = client_.followedMaster();
     waiting_ = master == FollowedMaster::Standing && !engine_->playRequested();
     if (waiting_) return settled();
@@ -361,7 +446,10 @@ Result<std::vector<RecordedInfo>> TransportControl::endRecording() {
 
 void TransportControl::setLoop(const TransportRange& loop) {
     loop_ = loop;
-    if (engine_) engine_->setLoop(loop.start, loop.end, loop.enabled);
+    const auto map = client_.view().timeMap;
+    loopBeats_ = {map->beatAt(loop.start), map->beatAt(loop.end)};
+    loopMoved_ = false;
+    if (engine_) engine_->setLoop(played(loop.start), played(loop.end), loop.enabled);
 }
 
 Status TransportControl::setPunch(const TransportRange& punch) {
@@ -371,6 +459,8 @@ Status TransportControl::setPunch(const TransportRange& punch) {
         SUPPLE_TRY(engine_->setRecordingPunch(*frames));
     }
     punch_ = punch;
+    const auto map = client_.view().timeMap;
+    punchBeats_ = {map->beatAt(punch.start), map->beatAt(punch.end)};
     return okStatus();
 }
 

@@ -602,6 +602,22 @@ void carryLaunch(const Node& old, Node& n) SUPPLE_RT {
         }
 }
 
+void retimeLaunch(Node& n, const Plan& p) SUPPLE_RT {
+    const auto sampleOf = [&](double beat) SUPPLE_RT {
+        return time::samplesAt(p.timeMap->secondsAt(beat), p.rate);
+    };
+    const auto retime = [&](LaunchState& L) SUPPLE_RT {
+        L.anchorSample = sampleOf(L.anchorBeat);
+        L.fadeAnchorSample = sampleOf(L.fadeAnchorBeat);
+    };
+    retime(n.launch.now);
+    if (n.launchUndos)
+        for (std::size_t i = 0; i < n.launchUndos->count; ++i)
+            retime(n.launchUndos->records[i].before.now);
+    if (n.rack)
+        for (NotesFeed& feed : n.rack->notes) retime(feed.launch);
+}
+
 void launchWrapped(Node& n) SUPPLE_RT {
     LaunchState& L = n.launch.now;
     if (L.kind == LaunchState::Kind::Clip && L.player >= 0 &&

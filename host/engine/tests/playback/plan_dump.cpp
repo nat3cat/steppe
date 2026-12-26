@@ -827,7 +827,7 @@ std::string dumpPlan(const Plan& p) {
                                   consoleDecode, masterPlayrate, rateEnvelope, rateEnabled,
                                   rateStretch, syncRate, timelines, previousTimelines, rateControl,
                                   preparedRateBoundary, rateHandDevice, rateSeekSequence,
-                                  rateEpochSeekSequence, rateFromGeneration, rateFromUnity,
+                                  rateFromGeneration, seekSequence, retimed, rateFromUnity,
                                   ratePrepared, rateOrigin, rateDeviceMargin, rateBackendLatency,
                                   rateSourceAhead, rateSourceBehind, rateSwitchDevice,
                                   rateSafeDevice, rateHorizon, rateCrossHorizon,

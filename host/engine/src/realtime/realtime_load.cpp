@@ -48,6 +48,44 @@ Status Engine::Impl::load(const model::Session& session, const std::filesystem::
     return loaded;
 }
 
+Status Engine::Impl::loadOnBeats(const model::Session& session,
+                                 const std::filesystem::path& projectDir, const LoopRange& loop) {
+    // (While an edit is deferred, latest_ is not heard yet.)
+    const auto& heard =
+        control().rateDeferredFrom_ ? *control().rateDeferredFrom_ : control().latest_;
+    const auto from = heard ? heard->timeMap : nullptr;
+    const auto sampleOnBeat = [&](double seconds) {
+        return time::samplesAt(session.timeMap->secondsAt(from->beatAt(seconds)),
+                               start_.config_.sampleRate);
+    };
+    const TransportState now = transport();
+    std::optional<std::int64_t> to;
+    if (from && from != session.timeMap) to = sampleOnBeat(now.seconds);
+    if (!to || *to == now.sample) {
+        SUPPLE_TRY(load(session, projectDir));
+        setLoop(loop);
+        return {};
+    }
+    control().rateSeekTarget_ = double(*to);
+    control().rateLoopTarget_ = loop;
+    control().retimes_ = true;
+    launcher().retiming(session.timeMap);
+    const Status loaded = load(session, projectDir);
+    control().rateSeekTarget_.reset();
+    control().retimes_ = false;
+    if (loaded) {
+        control().preparedSeekStale_ = false;
+        // The song has played on meanwhile. A plan with a playrate is prepared for one place.
+        if (!shared_.rate.rateScheduling_.load(std::memory_order_acquire))
+            to = sampleOnBeat(transport().seconds);
+        relocateTo(*to);
+    } else {
+        launcher().notRetimed();
+    }
+    control().rateLoopTarget_.reset();
+    return loaded;
+}
+
 Status Engine::Impl::loadNow(const model::Session& session,
                              const std::filesystem::path& projectDir) {
     if (recording()) SUPPLE_TRY(model::validateRecordingPlayrate(session));
@@ -270,7 +308,7 @@ void Engine::Impl::giveRings(detail::Plan& plan) {
 
 Result<std::optional<double>> Engine::Impl::prepareRate(detail::Plan& plan) {
     const auto seeks = shared_.xport.seekSeq_.load(std::memory_order_relaxed);
-    plan.rateEpochSeekSequence = seeks + (control().rateSeekTarget_ ? 1 : 0);
+    plan.seekSequence = seeks + (control().rateSeekTarget_ ? 1 : 0);
     if (!plan.rateEnabled) return std::optional<double>{};
     if ((start_.options_.anticipative ? shared_.handoff.ratePlanRequests_.free()
                                       : shared_.handoff.planHandoffs_.free()) == 0)
@@ -287,7 +325,7 @@ Result<std::optional<double>> Engine::Impl::prepareRate(detail::Plan& plan) {
     const double seconds = transport().seconds;
     control().rateSeekTarget_ =
         double(time::samplesAt(std::max(0., seconds), start_.config_.sampleRate));
-    plan.rateEpochSeekSequence = seeks + 1;
+    plan.seekSequence = seeks + 1;
     prepared = prepareRatePlan(plan);
     control().rateSeekTarget_.reset();
     if (!prepared) return std::move(prepared).error();
@@ -299,6 +337,10 @@ void Engine::Impl::publishPlan(std::unique_ptr<detail::Plan> plan, const model::
     // Nothing here fails: the plan is the engine's newest, and what the engine
     // says of itself (generation, latencies, warnings) is the plan's.
     plan->generation = ++control().publishedGen_;
+    if (control().retimes_)
+        plan->retimed = plan->generation;
+    else if (!control().plans_.empty())
+        plan->retimed = control().plans_.back()->retimed;
     control().midiSettingsDirty_ = false;
     control().outputLatency_ = static_cast<std::uint32_t>(plan->outputLatency);
     // Audio is heard after the plan's latency and the hardware MIDI lead,
@@ -399,7 +441,10 @@ void Engine::Impl::prepareDisk(detail::Plan& plan) {
         return;
     }
     // From where it is heard to where the renderer may take it over.
-    const TransportState now = transport();
+    TransportState now = transport();
+    if (control().rateSeekTarget_)  // it comes with a seek
+        now.sample = static_cast<std::int64_t>(*control().rateSeekTarget_);
+    if (control().rateLoopTarget_) now.loop = *control().rateLoopTarget_;
     const std::int64_t ahead = start_.options_.anticipative ? start_.aheadFrames_ : 0;
     detail::awaitStreams(plan, now.sample, static_cast<std::uint32_t>(ahead) + 2 * plan.block,
                          &now.loop, most);

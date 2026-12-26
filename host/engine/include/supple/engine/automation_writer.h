@@ -58,6 +58,8 @@ class AutomationWriter final : public EditHistory::Companion {
     void dropPass() { pass_.clear(); }  // it ends without having played
     // A seek in mid-pass: what is written ends at `from` and goes on at `to`.
     Status relocated(double from, double to);
+    // The tempo is `session`'s now and was that of `from`: the pass goes on at the same beats.
+    void retimed(const time::TimeMap& from, const model::Session& session);
 
     // A control was moved: writes it into the envelope that plays the control, in the open
     // transaction, where the envelope's mode says so and the transport plays. Elsewhere a lane that

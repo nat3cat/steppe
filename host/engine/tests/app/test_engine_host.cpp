@@ -126,6 +126,7 @@ TEST_CASE_FIXTURE(HostRig, "plug-in outputs one project dropped are not the next
 TEST_CASE_FIXTURE(HostRig, "a changed device is started again where the transport stood") {
     start();
     run("transport.seek", R"({"seconds":3})");
+    run("transport.loop", R"({"start_bar": 2, "end_bar": 3})");
     backend.run(1);
     backend.requestRestart("the rate changed");
     app->takeEvents();
@@ -140,6 +141,13 @@ TEST_CASE_FIXTURE(HostRig, "a changed device is started again where the transpor
         app->tick();
         REQUIRE(app->engine());
         CHECK(app->engine()->transport().seconds == doctest::Approx(3));
+    }
+    SUBCASE("on the same beat in a tempo set meanwhile") {
+        run("tempo.set", R"({"points": [{"beat": 0, "bpm": 60}]})");
+        app->tick();
+        REQUIRE(app->engine());
+        CHECK(app->engine()->transport().seconds == doctest::Approx(6));
+        CHECK(app->engine()->loop().start == 4 * 48000);
     }
     SUBCASE("at the start of a project opened meanwhile") {
         run("project.new");

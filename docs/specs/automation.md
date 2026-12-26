@@ -122,7 +122,8 @@ next event would undo them.
 
 A pass runs from play to pause or stop. Moves of a control whose envelope is in a writing mode go into that
 envelope and make one undo step for each gesture. Times are kept in seconds and converted to the envelope's
-own unit when they are stored, so a pass across a tempo change lands where it was heard.
+own unit when they are stored, so a pass across a tempo change lands where it was heard. If the tempo is edited in the
+middle of a pass, it goes on at the beat it had reached, with the song.
 
 **A touch changes only the stretch it was held for.** Around that stretch the old curve plays as it did:
 

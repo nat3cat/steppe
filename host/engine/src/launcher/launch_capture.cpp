@@ -237,7 +237,7 @@ bool LaunchCapturer::beganInNote() const {
     const auto clipSounds = [&](model::Id track, const auto& owner) -> std::optional<bool> {
         const auto it = before.find(track);
         if (it == before.end()) return std::nullopt;
-        const LaunchLogEntry& e = log[it->second];
+        const LaunchLogEntry e = log.playedIn(c_.epoch, it->second);
         if (e.action == LaunchLogEntry::Action::Arrangement) return std::nullopt;
         const int k = e.action == LaunchLogEntry::Action::Clip ? playerOf(owner, e.clip) : -1;
         return k >= 0 &&
@@ -340,20 +340,21 @@ void LaunchCapturer::addFirsts(LaunchCapture& out) const {
     // epoch, what that switch faded from comes first, and the switch after it at
     // frame 0: its replay crossfades as live did.
     const LaunchLog& log = launches_.log();
-    const auto atStart = [&](LaunchLogEntry e) {
+    const auto atStart = [&](std::size_t i) {
+        LaunchLogEntry e = log.playedIn(c_.epoch, i);
         e.runningFrame = 0;
         e.epoch = c_.epoch;
         return e;
     };
     for (const auto& [track, i] : log.newestBefore(c_.epoch, c_.startSong)) {
-        const LaunchLogEntry first = atStart(log[i]);
+        const LaunchLogEntry first = atStart(i);
         if (fadingAtStart(log[i])) {
             LaunchLogEntry from = first;  // the arrangement, unless an entry came before
             from.action = LaunchLogEntry::Action::Arrangement;
             from.clip = {};
             for (std::size_t k = i; k-- > 0;)
                 if (log[k].track == track) {
-                    from = atStart(log[k]);
+                    from = atStart(k);
                     break;
                 }
             // Only what the crossfade fades from, no launch at the start: no

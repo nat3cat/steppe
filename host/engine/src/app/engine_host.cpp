@@ -5,6 +5,7 @@
 #include <utility>
 #include "app/page_fault_watch.h"
 #include "app/runtime_protection.h"
+#include "app/song_place.h"
 #include "playback/meters.h"
 #include "supple/engine/dummy_backend.h"
 #include "supple/engine/jack.h"
@@ -265,10 +266,16 @@ void EngineHost::forgetPosition() {
 
 void EngineHost::beginRestart(std::string reason) {
     const double seconds = engine_->transport().seconds;
+    const auto heard = engine_->latestSession();
     const std::uint64_t now = env_.serviceMs();
     halt(CaptureEnd::Device);
     ownedBackend_.reset();
-    restart_ = Restart{std::move(reason), {}, seconds, now + kRestartGiveUpMs, now, 0};
+    restart_ = Restart{.reason = std::move(reason),
+                       .error = {},
+                       .seconds = seconds,
+                       .heard = heard,
+                       .until = now + kRestartGiveUpMs,
+                       .retryAt = now};
     emitRestart("engine.restarting", json::Value::object({{"reason", restart_->reason}}));
 }
 
@@ -284,9 +291,12 @@ void EngineHost::retryRestart() {
     else if (const auto* supplied = std::get_if<SuppliedDevice>(&recipe))
         started = start(*supplied->backend, supplied->config, supplied->options);
     if (started) {
-        // Playback stays stopped, at the position it had. The event says when the device has not
-        // taken that position by the end of the tick.
-        engine_->seek(pending.seconds);
+        // Playback stays stopped, at the position it had, in the tempo of now. The event says when
+        // the device has not taken that position by the end of the tick.
+        const auto loaded = engine_->latestSession();
+        engine_->seek(pending.heard && loaded
+                          ? detail::keptPlace(pending.seconds, *pending.heard->timeMap, *loaded)
+                          : pending.seconds);
         if (!engine_->awaitTransport())
             env_.emit(
                 "engine.error",

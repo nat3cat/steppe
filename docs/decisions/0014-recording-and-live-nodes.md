@@ -10,8 +10,9 @@ played: the device's and the chain's latency are taken off.
 device's block size. Everything else is rendered ahead, and the two meet at the same sample. A strip that
 stops being live while playing stays there until the transport stops, so its plug-ins keep their sound.
 
-**Loop and punch** belong to the transport, not to the project's history. Playback wraps without a gap and
-without resetting plug-ins, so tails ring on. Threads compare positions by frames played, which only grow,
+**Loop and punch** belong to the transport, not to the project's history. They are kept in seconds and in beats,
+and [stay on their bars](../specs/session-model.md#time) when the tempo changes, whoever changes it: an edit, an
+undo or another branch. Playback wraps without a gap and without resetting plug-ins, so tails ring on. Threads compare positions by frames played, which only grow,
 since a song position goes back at a wrap. Recording runs through the wraps into one file. Punch trims the
 items, never the file.
 

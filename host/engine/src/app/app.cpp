@@ -212,8 +212,8 @@ void EngineApp::headChanged() {
     // seek's, say) is reported first: a failure of this load would take it.
     noteUnplayedEdit();
     const auto heard = transport_.heardSession();
-    auto st = engine()->load(heard ? *heard : head(), projectDir());
-    if (!st && heard) st = engine()->load(head(), projectDir());
+    auto st = transport_.load(heard ? *heard : head(), projectDir());
+    if (!st && heard) st = transport_.load(head(), projectDir());
     if (st) loadedHead_ = history_.versions().head();
     if (!st) {
         // This failure also ends an edit deferred before it: neither played.

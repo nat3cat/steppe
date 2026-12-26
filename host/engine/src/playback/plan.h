@@ -540,7 +540,13 @@ struct Plan {
         std::uint64_t epoch = 0;
     } preparedRateBoundary;
     std::int64_t rateHandDevice = 0;
-    std::uint64_t rateSeekSequence = 0, rateEpochSeekSequence = 0, rateFromGeneration = 0;
+    std::uint64_t rateSeekSequence = 0, rateFromGeneration = 0;
+    // The seek it was made after, or comes with: no executor takes it under an older transport,
+    // where it would play somewhere else.
+    std::uint64_t seekSequence = 0;
+    // The newest plan up to this one that came with the song on the same beat in another tempo, by
+    // generation (Engine::loadOnBeats).
+    std::uint64_t retimed = 0;
     // Prepared from a unity-bypass plan (or none): any unity predecessor plays
     // the same identity trajectory, so the renderer may adopt from either.
     bool rateFromUnity = false;

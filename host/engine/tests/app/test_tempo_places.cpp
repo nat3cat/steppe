@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+// Where the transport is when the tempo changes: on its beats, as the items are.
+#include <doctest/doctest.h>
+#include <supple/engine/app.h>
+#include <supple/test/result.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "app_rig.h"
+
+using namespace supple;
+using namespace supple::engine;
+using namespace app_test;
+
+namespace {
+constexpr int kBlock = 240;
+constexpr std::array<EngineOptions, 2> kExecutors = {
+    EngineOptions{.anticipative = false, .workers = 0}, EngineOptions{.workers = 2}};
+using Beats = std::pair<double, double>;
+
+struct Places : AppRig {
+    DummyBackend backend{{.mode = DummyBackend::Mode::Manual, .captureFrames = 20 * 48000}};
+    bool ahead = false;
+    ~Places() { app->stopEngine(); }
+
+    void start(const EngineOptions& options = kExecutors[0]) {
+        ahead = options.anticipative;
+        REQUIRE(app->startEngine(backend, {.sampleRate = 48000, .blockSize = kBlock}, options));
+    }
+    void cycles(std::int64_t left) {
+        while (left > 0) {
+            if (ahead) REQUIRE(app->engine()->awaitRendered(4096));
+            const auto count = std::min<std::int64_t>(left, 4096 / kBlock);
+            backend.run(count);
+            left -= count;
+        }
+    }
+    void play(double seconds) { cycles(std::llround(seconds * 48000 / kBlock)); }
+    void tempo(double bpm) {
+        run("tempo.set", R"({"points": [{"beat": 0, "bpm": )" + std::to_string(bpm) + "}]}");
+    }
+    double beatAt(double seconds) { return app->head().timeMap->beatAt(seconds); }
+    double secondsAt(double beat) { return app->head().timeMap->secondsAt(beat); }
+    Beats beats(const char* range) {
+        const auto info = run("transport.get");
+        const json::Value& r = *info.find(range);
+        return {beatAt(r.find("start_seconds")->asDouble()),
+                beatAt(r.find("end_seconds")->asDouble())};
+    }
+    double beat() { return run("transport.get")["beat"].asDouble(); }
+    void on(const Beats& now, double from, double to) {
+        CHECK(now.first == doctest::Approx(from).epsilon(1e-9));
+        CHECK(now.second == doctest::Approx(to).epsilon(1e-9));
+    }
+    // A sine that plays each beat's first half second at most: `notation` on a track.
+    void sine(const char* notation) {
+        run("track.add", R"({"name": "Keys"})");
+        run("fx.add", R"({"track": "tr_1", "plugin": "com.suppleaudio.test.sine"})");
+        run("item.add",
+            std::string(R"({"track": "tr_1", "bar": 1, "notation": ")") + notation + "\"}");
+    }
+    // The frames at which the output rises from silence that lasted 2000 frames.
+    std::vector<std::int64_t> onsets(std::int64_t from = 0) const {
+        const auto& out = backend.capture().channels[0];
+        std::vector<std::int64_t> all;
+        std::int64_t quiet = 2000;
+        for (auto i = static_cast<std::size_t>(from); i < out.size(); ++i) {
+            if (std::fabs(out[i]) < 1e-5f) {
+                ++quiet;
+                continue;
+            }
+            if (quiet >= 2000) all.push_back(static_cast<std::int64_t>(i));
+            quiet = 0;
+        }
+        return all;
+    }
+};
+}  // namespace
+
+TEST_CASE_FIXTURE(Places, "tempo: loop, punch and position keep their beats while stopped") {
+    run("transport.loop", R"({"start_bar": 5, "end_bar": 9})");
+    run("transport.punch", R"({"start_bar": 3, "end_bar": 4})");
+    SUBCASE("with the engine") {
+        start();
+        run("transport.seek", R"({"beat": 18.5})");
+    }
+    SUBCASE("without it") {}
+    const bool running = app->engine() != nullptr;
+    const auto still = [&] {
+        if (running) {
+            on(beats("loop"), 16, 32);
+            on(beats("punch"), 8, 12);
+            CHECK(beat() == doctest::Approx(18.5).epsilon(1e-6));
+        } else {
+            const auto loop = app->transport().loop(), punch = app->transport().punch();
+            on({beatAt(loop.start), beatAt(loop.end)}, 16, 32);
+            on({beatAt(punch.start), beatAt(punch.end)}, 8, 12);
+        }
+        CHECK(app->transport().loop().enabled);
+    };
+    tempo(100);
+    still();
+    CHECK(app->transport().loop().start == doctest::Approx(9.6));
+    // A point before the loop, and one inside it.
+    run("tempo.set", R"({"points": [{"beat": 0, "bpm": 100}, {"beat": 6, "bpm": 140}]})");
+    still();
+    run("tempo.set", R"({"points": [{"beat": 0, "bpm": 100}, {"beat": 6, "bpm": 140, "ramp": true},
+                                    {"beat": 20, "bpm": 71}]})");
+    still();
+    for (int i = 0; i < 3; ++i) run("history.undo");
+    still();
+    CHECK(app->transport().loop().start == doctest::Approx(8));
+    run("history.redo");
+    still();
+}
+
+TEST_CASE_FIXTURE(Places, "tempo: a branch of another tempo has the places on the same beats") {
+    start();
+    run("transport.loop", R"({"start_bar": 2, "end_bar": 3})");
+    run("transport.seek", R"({"beat": 5})");
+    run("branch.create", R"({"name": "fast"})");
+    run("branch.switch", R"({"name": "fast"})");
+    tempo(174);
+    run("branch.switch", R"({"name": "main"})");
+    on(beats("loop"), 4, 8);
+    CHECK(beat() == doctest::Approx(5));
+    CHECK(app->transport().loop().start == doctest::Approx(2));
+    run("branch.switch", R"({"name": "fast"})");
+    on(beats("loop"), 4, 8);
+    CHECK(beat() == doctest::Approx(5));
+    CHECK(app->transport().loop().start == doctest::Approx(4 * 60. / 174));
+}
+
+TEST_CASE_FIXTURE(Places, "tempo: many edits leave the places where they were, to the bit") {
+    start();
+    run("transport.loop", R"({"start_seconds": 1.2345678, "end_seconds": 7.1234567})");
+    const auto before = app->transport().loop();
+    for (int i = 0; i < 200; ++i) tempo(61.3 + 1.7 * i);
+    tempo(120);
+    const auto after = app->transport().loop();
+    CHECK(after.start == doctest::Approx(before.start).epsilon(1e-14));
+    CHECK(after.end == doctest::Approx(before.end).epsilon(1e-14));
+}
+
+TEST_CASE_FIXTURE(Places, "tempo: a project in seconds keeps its places in seconds") {
+    run("project.set", R"({"timebase": "time"})");
+    start();
+    run("transport.loop", R"({"start_bar": 2, "end_bar": 4})");
+    run("transport.punch", R"({"start_bar": 2, "end_bar": 3})");
+    run("transport.seek", R"({"seconds": 3})");
+    tempo(90);
+    const auto info = run("transport.get");
+    CHECK(info.find("seconds")->asDouble() == 3);
+    CHECK(app->transport().loop().start == 2);
+    CHECK(app->transport().loop().end == 6);
+    CHECK(app->transport().punch().end == 4);
+    // Once the project is in beats, the places are too, from where they were.
+    run("project.set", R"({"timebase": "beats"})");
+    CHECK(app->transport().loop().start == 2);
+    tempo(120);
+    CHECK(app->transport().loop().start == doctest::Approx(1.5));
+    CHECK(run("transport.get")["seconds"].asDouble() == doctest::Approx(2.25));
+}
+
+TEST_CASE("tempo: a loop that plays goes on at its beat and repeats on its bars" *
+          doctest::description("rt")) {
+    for (const auto& options : kExecutors) {
+        INFO("anticipative " << options.anticipative);
+        for (const double bpm : {100., 160.}) {
+            CAPTURE(bpm);
+            Places f;
+            // One note on each bar's first beat, for a sixteenth.
+            f.sine(
+                "voice bass; 1: C4:s r:s r:e r:q r:h | C4:s r:s r:e r:q r:h"
+                " | C4:s r:s r:e r:q r:h");
+            f.start(options);
+            f.run("transport.loop", R"({"start_bar": 2, "end_bar": 3})");
+            f.run("transport.seek", R"({"bar": 2})");
+            f.run("transport.play");
+            f.play(1);  // half the bar
+            const auto edited = f.backend.cycles() * kBlock;
+            f.tempo(bpm);
+            f.play(6);
+            f.on(f.beats("loop"), 4, 8);
+            const auto info = f.run("transport.get");
+            CHECK(info.find("playing")->asBool());
+            CHECK(info.find("beat")->asDouble() >= 4);
+            CHECK(info.find("beat")->asDouble() < 8);
+            f.app->stopEngine();
+            CHECK(f.app->engine() == nullptr);
+            // The bar's second half at the new tempo, then whole bars. What was rendered ahead of
+            // the edit goes out before it is heard.
+            const auto onsets = f.onsets(edited);
+            const double bar = 4 * 60 / bpm * 48000;
+            REQUIRE(onsets.size() >= 2);
+            CHECK(static_cast<double>(onsets[0] - edited) == doctest::Approx(bar / 2).epsilon(.03));
+            for (std::size_t i = 1; i < onsets.size(); ++i)
+                CHECK(std::fabs(static_cast<double>(onsets[i] - onsets[i - 1]) - bar) <= 1);
+        }
+    }
+}
+
+TEST_CASE_FIXTURE(Places, "tempo: stop returns to the bar that play began on") {
+    start();
+    run("transport.seek", R"({"beat": 6})");
+    run("transport.play");
+    play(1);
+    tempo(75);
+    CHECK(beat() == doctest::Approx(8).epsilon(1e-3));
+    play(1);
+    CHECK(beat() == doctest::Approx(8 + 75. / 60).epsilon(1e-3));
+    const auto stopped = run("transport.stop");
+    CHECK(stopped.find("beat")->asDouble() == doctest::Approx(6).epsilon(1e-6));
+    CHECK(stopped.find("seconds")->asDouble() == doctest::Approx(4.8).epsilon(1e-6));
+}
+
+TEST_CASE_FIXTURE(Places, "tempo: at another playrate the song goes on at its beat too") {
+    for (const bool preserve : {false, true}) {
+        CAPTURE(preserve);
+        for (const auto& options : kExecutors) {
+            INFO("anticipative " << options.anticipative);
+            Places f;
+            f.sine("voice bass; 1: C4:w | C4:w | C4:w");
+            f.run("transport.playrate.set", std::string(R"({"rate": 1.25, "preserve_pitch": )") +
+                                                (preserve ? "true}" : "false}"));
+            f.start(options);
+            f.run("transport.loop", R"({"start_bar": 2, "end_bar": 4})");
+            f.run("transport.seek", R"({"bar": 2})");
+            f.run("transport.play");
+            f.play(1.6);  // two seconds of the song, a bar
+            CHECK(f.beat() == doctest::Approx(8).epsilon(.02));
+            f.tempo(60);
+            CHECK(f.beat() == doctest::Approx(8).epsilon(.02));
+            f.play(1.6);  // two beats
+            CHECK(f.beat() == doctest::Approx(10).epsilon(.02));
+            f.play(3.2);  // round, 10 beats and 4 more are 6
+            CHECK(f.beat() == doctest::Approx(6).epsilon(.05));
+        }
+    }
+}
+
+TEST_CASE_FIXTURE(Places, "tempo: inside the step that sets it the song is on its beat already") {
+    start();
+    run("transport.seek", R"({"beat": 2})");
+    const auto steps = run("batch", R"({"steps": [
+        {"command": "tempo.set", "args": {"points": [{"beat": 0, "bpm": 60}]}},
+        {"command": "transport.get", "args": {}}]})");
+    const json::Value& inside = steps.find("results")->at(1);
+    CHECK(inside.find("beat")->asDouble() == doctest::Approx(2));
+    CHECK(inside.find("seconds")->asDouble() == doctest::Approx(2));
+    CHECK(run("transport.get")["seconds"].asDouble() == doctest::Approx(2));
+}
+
+TEST_CASE_FIXTURE(Places, "tempo: a punch-in after a tempo change is trimmed on its bars") {
+    run("track.add", R"({"name": "Vocal"})");
+    run("track.set", R"({"track": "tr_1", "armed": true, "record_input": [1]})");
+    REQUIRE(app->startEngine(backend, {.sampleRate = 48000, .blockSize = kBlock, .inputs = 1},
+                             kExecutors[0]));
+    run("transport.punch", R"({"start_beat": 1, "end_beat": 2})");
+    tempo(240);
+    run("transport.record");
+    play(1);
+    run("transport.stop");
+    REQUIRE(app->head().items.size() == 1);
+    const model::Item& item = *(*app->head().items.begin()).value;
+    CHECK(item.position == doctest::Approx(1).epsilon(1e-3));
+    CHECK(item.length == doctest::Approx(1).epsilon(1e-3));
+}
+
+TEST_CASE_FIXTURE(Places, "tempo: the places move once a recording has ended") {
+    run("track.add", R"({"name": "Vocal"})");
+    run("track.set", R"({"track": "tr_1", "armed": true, "record_input": [1]})");
+    REQUIRE(app->startEngine(backend, {.sampleRate = 48000, .blockSize = kBlock, .inputs = 1},
+                             kExecutors[0]));
+    run("transport.punch", R"({"start_beat": 1, "end_beat": 2})");
+    run("transport.record");
+    play(.25);
+    tempo(60);
+    CHECK(app->transport().punch().start == .5);  // what is recorded lies in seconds
+    CHECK(run("transport.get")["seconds"].asDouble() == doctest::Approx(.25));
+    play(1);
+    run("transport.stop");
+    CHECK(app->transport().punch().start == doctest::Approx(1));
+    CHECK(app->transport().punch().end == doctest::Approx(2));
+    REQUIRE(app->head().items.size() == 1);
+}
+
+TEST_CASE_FIXTURE(Places, "tempo: a written pass goes on at the beat it had reached") {
+    run("track.add");
+    run("env.add", R"({"track": "tr_1", "param": "volume",
+                       "points": [{"beat": 0, "value": -6}, {"beat": 16, "value": -6}]})");
+    run("env.set", R"({"env": "en_1", "mode": "write"})");
+    start();
+    run("track.set", R"({"track": "tr_1", "volume_db": -20})");
+    run("transport.seek", R"({"beat": 2})");
+    run("transport.play");
+    play(1);  // two beats
+    tempo(60);
+    play(1);  // and one
+    run("transport.stop");
+    const auto& env = *app->head().envelopes.find(model::Id{model::Kind::Envelope, 1});
+    const auto at = [&](double beat) {
+        return model::EnvCurve(env.points, *app->head().timeMap, env.timebase).at(beat, 99);
+    };
+    CHECK(at(1.9) == doctest::Approx(-6));
+    for (const double beat : {2.1, 3.9, 4.1, 4.9}) {
+        CAPTURE(beat);
+        CHECK(at(beat) == doctest::Approx(-20));
+    }
+    // It ends where it was stopped; the next point is the lane's own.
+    REQUIRE(env.points.size() >= 2);
+    CHECK(env.points.rbegin()[1].pos == doctest::Approx(5).epsilon(1e-3));
+    CHECK(env.points.back().pos == 16);
+}

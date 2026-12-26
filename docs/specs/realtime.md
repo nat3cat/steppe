@@ -96,6 +96,11 @@ The renderer and the in-callback executor do it in this order. The live part pub
 nodes later: where the epoch starts is the renderer's to say, and the renderer waits for the callback to have
 left the old one.
 
+**A plan of another tempo comes with an epoch.** The song goes on at the beat it had reached
+([time](session-model.md#time)), which is another sample. So the plan, the position and the loop arrive as one: the
+plan carries the seek it belongs to (`Plan::seekSequence`), and no executor takes it under an older transport. What
+was launched keeps its beats as well (`Engine::loadOnBeats`).
+
 A relocated plan is in the state in which an offline render from that position begins: cursors placed, voices
 and delays empty, plug-ins reset, racks restarted. Only the strips someone is heard through
 [play on](#cuts-and-monitoring). A wrap at the loop's end is not a relocation. It ends held notes and moves the

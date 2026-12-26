@@ -3,6 +3,7 @@
 #pragma once
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <set>
 #include <span>
@@ -106,6 +107,7 @@ class TransportControl {
     // The loop reaches the engine now and on every start. The punch range trims what is recorded;
     // changing it is refused where a recording under way cannot follow.
     const TransportRange& loop() const { return loop_; }
+    // Both stay on their beats when the tempo changes, unless the project counts in seconds.
     void setLoop(const TransportRange& loop);
     const TransportRange& punch() const { return punch_; }
     Status setPunch(const TransportRange& punch);
@@ -126,6 +128,9 @@ class TransportControl {
     void engineStopped(Result<std::vector<RecordedTake>> takes);
     void projectReplaced();
     void headChanged();
+    // Gives the engine `session` (the head, or heardSession()) to play. A tempo that changed takes
+    // the position, the loop and the punch range along with the beats.
+    Status load(const model::Session& session, const std::filesystem::path& folder);
     void service();  // reports recordings that fail while they run, and has their passes heard
     // What the engine plays instead of the head, if anything: while a recording repeats the song,
     // its midi_overdub tracks play what they took so far, placed as the recording will leave it.
@@ -150,6 +155,16 @@ class TransportControl {
     Status start(int countInBars);
     void beginPass();  // of automation, at playStart_
     void startPlaying(int countInBars);
+    // A take or a capture that runs counts in the seconds it began with.
+    bool capturing() const;
+    bool positionKeepsBeat(const model::Session& session) const;
+    // Where the project has a place of the engine's, and back: elsewhere while a new tempo is not
+    // played yet, in a transaction or for want of its media.
+    double shown(double engineSeconds) const;
+    double played(double seconds) const;
+    void returnTo(double seconds);  // sets playStart_
+    void keepPlaces();              // where the head's tempo puts them
+    void giveLoop();                // to the engine, if keepPlaces() moved it
 
     const AppEnv& env_;
     AutomationWriter& automation_;
@@ -158,6 +173,13 @@ class TransportControl {
     TransportRange loop_, punch_;
     MetronomeSettings metronome_;
     double playStart_ = 0;  // stop() returns here
+    // The beats of these places, and the tempo under which they are at their seconds.
+    struct Beats {
+        double start = 0, end = 0;
+    } loopBeats_, punchBeats_;
+    double playStartBeat_ = 0;
+    std::shared_ptr<const time::TimeMap> rangesUnder_, playStartUnder_;
+    bool loopMoved_ = false;  // the engine does not have it yet
     std::vector<std::filesystem::path> recordingFiles_;
     std::set<std::filesystem::path> failuresReported_;
     bool recordingMasters_ = false;  // armed masters record their output (ADR-0056)

@@ -87,7 +87,8 @@ launches gives the same samples:
   Inside the period, a loop window maps the position into the content as an item's loop does, wherever its take
   starts. A note that is held where the take starts is struck there, as in an item.
 - The anchor is the song position of the switch. Before it a clip is silent, until a wrap or a seek takes the
-  song there. From then on it plays by its phase wherever the song is.
+  song there. From then on it plays by its phase wherever the song is. When the tempo changes, the anchor stays on
+  its beat, as [the song does](session-model.md#time).
 - A one-shot sounds only within its length after the anchor. After a wrap it stays silent until it is launched
   again.
 - A MIDI event plays once per pass, in the block that holds the sample its beat rounds to, and never before
@@ -332,7 +333,8 @@ track played at that moment and every launch after it.
 - **It begins and ends where the listener is.** Ended with a quantize, it runs until that boundary has been
   heard. Asking for that at the same time as launching a scene puts both on the same frame.
 - **It lives in one epoch.** A seek, a stop or a change of the loop ends it where it was heard. One that
-  hasn't heard a frame yet begins again where the transport goes.
+  hasn't heard a frame yet begins again where the transport goes. A new tempo leaves the song at its seconds
+  until the capture has ended.
 - What a track played as the capture began is its newest entry before the start. If a crossfade was running
   there, both sides of it are listed.
 - `CaptureFacts` records what a replay couldn't repeat, such as an edit, live input or a dropout. They decide

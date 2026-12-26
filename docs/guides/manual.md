@@ -62,7 +62,8 @@ From left to right: the transport keys, then position, time, metre and tempo, th
   master's [outputs](#hardware-audio) and is never recorded. The button beside it sets a count-in of 1, 2 or 4 bars
   before recording.
 - Click the tempo to type it or tap it in. Audio is stretched with it and keeps its pitch. Clear **Stretch audio with
-  it** to set the tempo a recording was played at. Right-click it to [follow another machine](#other-machines).
+  it** to set the tempo a recording was played at. The song goes on at the beat it was at, and the loop and the punch
+  range stay on their bars. Right-click it to [follow another machine](#other-machines).
 - **Playrate** plays the whole song slower or faster, 0.25 to 4 times. Its menu chooses whether audio keeps
   its pitch. Recording needs a playrate of 1.
 - The last button chooses how the view follows the playhead: a page at a time, not at all, or smoothly.

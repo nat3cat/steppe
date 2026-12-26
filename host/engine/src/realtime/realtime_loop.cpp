@@ -84,9 +84,12 @@ void Engine::Impl::takeLoopMoves() SUPPLE_RT {
 
 // --- the main thread -----------------------------------------------------------------------
 
-void Engine::Impl::setLoop(double startSeconds, double endSeconds, bool on) {
-    const LoopRange loop{time::samplesAt(std::max(0., startSeconds), start_.config_.sampleRate),
-                         time::samplesAt(std::max(0., endSeconds), start_.config_.sampleRate), on};
+LoopRange Engine::Impl::loopRange(double startSeconds, double endSeconds, bool on) const {
+    return {time::samplesAt(std::max(0., startSeconds), start_.config_.sampleRate),
+            time::samplesAt(std::max(0., endSeconds), start_.config_.sampleRate), on};
+}
+
+void Engine::Impl::setLoop(const LoopRange& loop) {
     if (loop == readLoop()) return;
     if (!moveLoop(loop)) relocateLoop(loop);
 }

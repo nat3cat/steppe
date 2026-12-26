@@ -412,9 +412,11 @@ void Engine::Impl::callbackCycle(const float* const* in, float* const* out, std:
 }
 
 detail::Plan* Engine::Impl::nextPlan(std::uint32_t frames, std::uint32_t& first) SUPPLE_RT {
-    if (!shared_.rate.rateScheduling_.load(std::memory_order_acquire))
-        return shared_.handoff.latestPlan_.load(std::memory_order_acquire);
     detail::Plan* plan = exec(Executor::Callback).plan_;
+    if (!shared_.rate.rateScheduling_.load(std::memory_order_acquire)) {
+        detail::Plan* latest = shared_.handoff.latestPlan_.load(std::memory_order_acquire);
+        return latest && callback().xport_.seekSeq < latest->seekSequence ? plan : latest;
+    }
     const auto epoch = callback().xport_.epoch;
     for (detail::Plan* candidate = nullptr; shared_.handoff.planHandoffs_.peek(candidate);) {
         if (candidate->handEpoch < epoch) {

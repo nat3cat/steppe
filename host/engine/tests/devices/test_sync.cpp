@@ -487,6 +487,53 @@ TEST_CASE("mtc: chase from a locate, follow a jump, and stop or freewheel on los
     }
 }
 
+TEST_CASE("sync: a tempo set while following stays with the master") {
+    for (bool ahead : {false, true}) {
+        CAPTURE(ahead);
+        {
+            // Timecode names seconds: the song goes on at the master's.
+            Rig rig(ahead);
+            rig.run("sync.set", R"({"source": "mtc", "midi_input": "Clock In"})");
+            sync::MtcGenerator g(sync::TimecodeMapping{sync::FrameRate::Fps30, {}});
+            const auto map = sync::LinearMap(0, 10, 1 / kRate);
+            rig.midi = [&](std::int64_t from, std::uint32_t n, sync::EventBuffer& out) {
+                if (from == 0) g.start(0, map, out);
+                g.run(double(from), double(from + n), map, out);
+            };
+            rig.seconds(3);
+            REQUIRE(rig.transport().playing);
+            const auto relocates = rig.status().relocates;
+            rig.run("tempo.set", R"({"points": [{"beat": 0, "bpm": 75}]})");
+            for (int i = 0; i < 100; ++i) {
+                rig.cycle();
+                CHECK(std::abs(rig.transport().seconds - map.positionAt(double(rig.device))) < .01);
+            }
+            CHECK(rig.status().relocates == relocates);
+        }
+        {
+            // A clock names beats.
+            Rig rig(ahead);
+            rig.run("sync.set", R"({"source": "midi_clock", "midi_input": "Clock In"})");
+            ClockMaster master;
+            master.startFrame = 4800;
+            rig.midi = std::ref(master);
+            rig.seconds(4);
+            REQUIRE(rig.transport().playing);
+            const auto relocates = rig.status().relocates;
+            rig.run("tempo.set", R"({"points": [{"beat": 0, "bpm": 100}]})");
+            double farthest = 0;  // while the chase takes the new rate
+            for (int i = 0; i < 1500; ++i) {
+                rig.cycle();
+                farthest = std::max(farthest, std::abs(rig.beat() - master.beatAt(rig.device)));
+            }
+            CHECK(farthest < .25);
+            CHECK(rig.beat() == doctest::Approx(master.beatAt(rig.device)).epsilon(5e-4));
+            CHECK(rig.app->engine()->effectivePlayrate() == doctest::Approx(1.2).epsilon(5e-3));
+            CHECK(rig.status().relocates == relocates);
+        }
+    }
+}
+
 TEST_CASE("ltc: chase LTC on an input channel, and write LTC that decodes to the transport") {
     Rig rig(true, 4, static_cast<std::int64_t>(kRate * 12));
     rig.run("project.set", R"({"timecode": {"rate": "30", "start": "00:59:50:00"}})");

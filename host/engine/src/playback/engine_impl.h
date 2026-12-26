@@ -89,6 +89,8 @@ struct Engine::Impl {
     void stop();
     bool running() const { return control().backend_ != nullptr; }
     Status load(const model::Session& session, const std::filesystem::path& projectDir = {});
+    Status loadOnBeats(const model::Session& session, const std::filesystem::path& projectDir,
+                       const LoopRange& loop);
     std::optional<Error> takeUnplayedEdit() {
         return std::exchange(control().unplayedEdit_, std::nullopt);
     }
@@ -109,9 +111,11 @@ struct Engine::Impl {
     Status prepareSeek(double seconds);
     // Begins a new epoch there, with the loop a playrate seek prepared.
     void relocateTo(double seconds);
+    void relocateTo(std::int64_t sample);
     // While it plays, in the epoch that runs where no end of the loop before or
     // after is near (moveLoop), else in one of its own (relocateLoop).
-    void setLoop(double startSeconds, double endSeconds, bool on);
+    void setLoop(const LoopRange& loop);
+    LoopRange loopRange(double startSeconds, double endSeconds, bool on) const;
     LoopRange loop() const { return readLoop(); }
     void playCountIn(std::int64_t frames, std::int64_t beatFrames, int beatsPerBar);
     detail::AuditionOutput& audition() { return audition_; }
@@ -666,6 +670,7 @@ struct Engine::Impl {
         std::thread renderer_;
         std::optional<double> rateSeekTarget_;
         std::optional<LoopRange> rateLoopTarget_;
+        bool retimes_ = false;  // loadOnBeats: the plan it makes comes with a seek to the same beat
         detail::Plan* ratePreparedTail_ = nullptr;  // control thread only
         std::uint64_t rateReseekServiced_ = 0;      // control thread only
         bool rateDeferred_ = false;

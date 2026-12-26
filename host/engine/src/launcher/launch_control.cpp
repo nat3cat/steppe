@@ -845,6 +845,10 @@ const LaunchLogEntry* LaunchControl::newestHeard(model::Id track, std::int64_t p
     return nullptr;
 }
 
+std::int64_t LaunchControl::anchorIn(std::uint64_t epoch, const LaunchLogEntry& e) const {
+    return log_.playedIn(epoch, static_cast<std::size_t>(&e - log_.entries().data())).anchorSample;
+}
+
 const LaunchLogEntry* LaunchControl::playing(model::Id track) const {
     std::optional<LaunchPending> unheard;
     return newestHeard(track, playback_.playedStream(playback_.epoch()), unheard);
@@ -866,7 +870,7 @@ std::vector<LaunchControl::Start> LaunchControl::startsWith(model::Id track,
                 break;
             }
     if (const LaunchLogEntry* now = playing(track); now && now->action == Action::Clip)
-        out.push_back({now->clip, now->anchorSample, before});
+        out.push_back({now->clip, anchorIn(playback_.epoch() + 1, *now), before});
     return out;
 }
 
@@ -876,7 +880,8 @@ std::vector<TrackLaunch> LaunchControl::state() const {
     const model::Session* session = playback_.session();
     if (!plan || !session) return out;
     const TransportState t = playback_.transport();
-    const std::int64_t played = playback_.playedStream(playback_.epoch());
+    const std::uint64_t epoch = playback_.epoch();
+    const std::int64_t played = playback_.playedStream(epoch);
     const double rate = playback_.sampleRate();
     const double beat = session->timeMap->beatAt(t.seconds);
     const auto queued = pending();
@@ -898,8 +903,8 @@ std::vector<TrackLaunch> LaunchControl::state() const {
             const ClipPlayer& pl = n.players[static_cast<std::size_t>(playing)];
             tl.clip = heard->clip;
             tl.plays = TrackLaunch::Plays::Clip;
-            const double since =
-                pl.midi ? beat - heard->anchorBeat : double(t.sample - heard->anchorSample) / rate;
+            const double since = pl.midi ? beat - heard->anchorBeat
+                                         : double(t.sample - anchorIn(epoch, *heard)) / rate;
             const double period = pl.midi ? pl.periodBeats : double(pl.periodFrames) / rate;
             if (pl.once && (since < 0 || since >= period))
                 tl.plays = TrackLaunch::Plays::Held;

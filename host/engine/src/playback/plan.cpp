@@ -795,6 +795,7 @@ void carryMix(Plan& from, Plan& to, NodeClass toClass, NodeClass fromClass) SUPP
         // it comes back; any other plays on.
         if (!old.frozenAudio || n.frozenAudio) n.chasing.carry(old.chasing);
         carryLaunch(old, n);  // what the channel plays, by clip (ADR-0097)
+        if (to.retimed > from.generation) retimeLaunch(n, to);
         // A switch's crossfade runs on whole song samples or the rate
         // timeline's position (launchClock): across a change of path it is
         // over.
