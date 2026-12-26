@@ -192,9 +192,13 @@ TEST_CASE("a failed fx names the crash report its bridge's death left") {
     CHECK(call("engine.status", "{}")["failed_errors"].size() == 0);
     REQUIRE(crash->setParam(1, 4.0));  // a real fault in its next process()
     // The failure is seen first; its cause is told when the bridge's end has been observed, which
-    // the next service of the failed instance does.
+    // a later service of the failed instance does: when the dying process has written its report
+    // is up to the machine. The limit only names a hang before the test runner's timeout does.
+    const auto hung = std::chrono::steady_clock::now() + std::chrono::minutes(3);
     std::string incident;
-    for (int i = 0; i < 5000 && incident.empty(); ++i) {
+    while (incident.empty()) {
+        REQUIRE_MESSAGE(std::chrono::steady_clock::now() < hung,
+                        "the bridge's end was never observed");
         app->tick();
         auto status = call("engine.status", "{}");
         if (status["failed_errors"].size() == 1)
