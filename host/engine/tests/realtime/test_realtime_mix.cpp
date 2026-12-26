@@ -25,6 +25,7 @@
 #include <supple/base/thread.h>
 #include <supple/engine/bench_probe.h>
 #include <supple/engine/realtime.h>
+#include <supple/host/app_paths.h>
 #include <supple/host/bridge.h>
 #include <supple/host/scan.h>
 #include <supple/test/result.h>
@@ -225,6 +226,77 @@ TEST_CASE("real-time output equals the offline render (any block size)" *
             CHECK(maxDiff(cap.channels[0], L, offline.audio.channels[0], 96000) == 0.0);
             CHECK(maxDiff(cap.channels[1], L, offline.audio.channels[1], 96000) == 0.0);
         }
+}
+
+TEST_CASE("an automated master soft clipper prints exactly what every executor plays" *
+          doctest::description("rt")) {
+    const auto stock = host::stockPluginDir();
+    if (!stock) {
+        MESSAGE("partial build without stock plug-ins");
+        return;
+    }
+    const auto module = *stock / "Cornice.clap";
+    const auto plugins = requireValue(host::scan(std::span(&module, 1), {.forceInProcess = true}));
+    REQUIRE(plugins.size() == 1);
+    const auto resolve = [&](const model::PluginRef& ref) -> Result<host::PluginInfo> {
+        if (ref.id == plugins.front().id) return plugins.front();
+        return engine_fixture::fixturePlugin(ref);
+    };
+    host::setBridgeExecutable(BRIDGE_PATH);
+    const auto dry = synthSession(-6);
+    model::EditTxn edit(dry, 2);
+    const auto id =
+        engine_fixture::addFx(edit, kMaster, engine_fixture::fxOf("com.suppleaudio.cornice"));
+    // The ramp crosses the bend between block boundaries. The leading
+    // samples must survive both the insert and the host's delay trim.
+    model::Envelope drive;
+    drive.target = {id, "drive"};
+    drive.points = {{0.0, 0.0}, {0.117, 0.0}, {0.277, 27.0}};
+    edit.create(drive);
+    const auto mix = requireValue(edit.commit());
+    constexpr std::int64_t frames = 12000;
+    const OfflineSettings span{.endSeconds = 0.25};
+    InstancePool dryPool(resolve), printPool(resolve);
+    const auto source = requireValue(renderOffline(dry, dryPool, span));
+    const auto print = requireValue(renderOffline(mix, printPool, span));
+    REQUIRE(print.warnings.empty());
+    REQUIRE(print.outputLatency > 0);
+    REQUIRE(print.audio.frames() == frames);
+    REQUIRE(source.audio.frames() == frames);
+    const auto& left = print.audio.channels[0];
+    CHECK(maxDiff(left, 0, source.audio.channels[0], 2048) == 0);
+    CHECK(peakOf(left, 8000, frames) > 0.88);
+    CHECK(peakOf(left, 0, frames) <= std::pow(10.0, -1.0 / 20.0) + 1e-7);
+
+    for (const auto isolation : {model::Isolation::InProcess, model::Isolation::Dedicated,
+                                 model::Isolation::SharedBridge}) {
+        model::EditTxn change(mix, 3);
+        change.modify<model::FxInstance>(id, [=](auto& fx) { fx.isolation = isolation; });
+        const auto session = requireValue(change.commit());
+        for (const auto& options : kBothExecutors) {
+            CAPTURE(isolation);
+            INFO("anticipative " << options.anticipative << ", workers " << options.workers);
+            constexpr std::uint32_t block = 96;
+            InstancePool pool(resolve);
+            MediaCache media;
+            DummyBackend backend({.mode = DummyBackend::Mode::Manual,
+                                  .captureFrames = frames + print.outputLatency});
+            Engine engine(pool, media, patient(options));
+            REQUIRE(engine.start(backend, {.sampleRate = 48000, .blockSize = block}));
+            REQUIRE(engine.load(session));
+            REQUIRE(pool.effectiveIsolation(id, *session.fx.find(id)) == isolation);
+            engine.play();
+            runFrames(engine, backend, options, frames + print.outputLatency, block);
+            CHECK(engine.bridgeLateCycles() == 0);
+            engine.stop();
+            REQUIRE(engine.outputLatency() == print.outputLatency);
+            REQUIRE(engine.processErrors() == 0);
+            REQUIRE(pool.failedErrors().empty());
+            for (int c = 0; c < 2; ++c)
+                CHECK(maxDiff(backend.capture().channels[c], print.outputLatency,
+                              print.audio.channels[c], frames) == 0);
+        }
+    }
 }
 
 TEST_CASE("pan modes and laws: real-time output equals the offline render" *

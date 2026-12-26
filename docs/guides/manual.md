@@ -639,11 +639,15 @@ Where a plug-in offers oversampling, you turn it on yourself.
 
 On the master, use **Kestrel** to bring the level down around a peak or
 [**Cornice**](../specs/cornice.md) to round the peak itself. Put Cornice last
-and leave the master fader at 0 dB. At the defaults the curve starts to bend at
-−2.8 dBFS and approaches a ceiling of −1 dBFS. Raise **Drive** to hear more
-colour. Widen **Shoulder** for a gentler transition. The amber tips show
-how much of each peak came off. Cornice also checks for peaks between samples.
-Check the final file again after changing the sample rate or encoding it.
+and leave the master fader at 0 dB. Items placed directly on the master play
+[after its effects](../specs/engine.md#the-graph). To put a stereo mix through
+Cornice, place it on a track that feeds the master.
+
+At the defaults the curve starts to bend at −2.8 dBFS and approaches a ceiling
+of −1 dBFS. Raise **Drive** to hear more colour. Widen **Shoulder** for a gentler
+transition. The amber tips show how much of each peak came off. Cornice also
+checks for peaks between samples. Check the final file again after changing
+the sample rate or encoding it.
 
 For a part, try **Linden** for acoustic pianos or **Firefly** for electric keys.
 **Cairn** puts a drum kit under the fingers, **Strata** a bass. The
