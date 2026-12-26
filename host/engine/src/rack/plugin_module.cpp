@@ -7,6 +7,7 @@
 #include <span>
 
 #include "playback/plan_process.h"
+#include "playback/plan_stage_run.h"
 
 namespace supple::engine::detail {
 
@@ -18,6 +19,32 @@ namespace {
 
 bool quarantined(const Stage& stage) SUPPLE_RT {
     return stage.instance && stage.instance->processFault() != host::Instance::ProcessFault::None;
+}
+
+// A pair of inputs, each one's channels summed; R is L while nothing is connected to it.
+void readPair(const script::Input& left, const script::Input& right, Stereo& to,
+              int frames) SUPPLE_RT {
+    for (int i = 0; i < frames; ++i) {
+        double l = 0, r = 0;
+        for (int c = 0; c < left.channels(); ++c) l += left[c][i];
+        if (right.connected())
+            for (int c = 0; c < right.channels(); ++c) r += right[c][i];
+        else
+            r = l;
+        to.l[static_cast<std::size_t>(i)] = static_cast<float>(l);
+        to.r[static_cast<std::size_t>(i)] = static_cast<float>(r);
+    }
+}
+
+// An input's channels, each apart, silent past what its cable carries.
+void readEach(const script::Input& from, std::vector<std::vector<float>>& to,
+              int frames) SUPPLE_RT {
+    for (std::size_t k = 0; k < to.size(); ++k) {
+        const int c = static_cast<int>(k);
+        const bool there = from.connected() && c < from.channels();
+        for (int i = 0; i < frames; ++i)
+            to[k][static_cast<std::size_t>(i)] = there ? static_cast<float>(from[c][i]) : 0.0f;
+    }
 }
 
 }  // namespace
@@ -38,6 +65,9 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
                   .velocity = in.inputMember(4),
                   .pressure = in.inputMember(5),
                   .more = in.inputMember(kMoreInput),
+                  .keyLeft = in.inputMember(kKeyLeft),
+                  .keyRight = in.inputMember(kKeyRight),
+                  .moreKey = in.inputMember(kMoreKey),
                   .onGrid = ((ctx.position % rack::kGrid) + rack::kGrid) % rack::kGrid == 0};
     readAudio(b);
     b.stage.blockEvents.clear();
@@ -68,27 +98,13 @@ void PluginModule::process(const rack::HostContext& ctx) SUPPLE_RT {
     writeAudio(b);
 }
 
-// Each input's channels summed; R is L while nothing is connected. Those of in_more stay apart,
-// silent past what its cable carries.
 void PluginModule::readAudio(const Block& b) SUPPLE_RT {
-    Stereo& io = binding->io;
-    for (int i = 0; i < b.ctx.frames; ++i) {
-        double l = 0, r = 0;
-        for (int c = 0; c < b.left.channels(); ++c) l += b.left[c][i];
-        if (b.right.connected())
-            for (int c = 0; c < b.right.channels(); ++c) r += b.right[c][i];
-        else
-            r = l;
-        io.l[static_cast<std::size_t>(i)] = static_cast<float>(l);
-        io.r[static_cast<std::size_t>(i)] = static_cast<float>(r);
-    }
-    for (std::size_t k = 0; k < binding->more.size(); ++k) {
-        const int c = static_cast<int>(k);
-        const bool there = b.more.connected() && c < b.more.channels();
-        for (int i = 0; i < b.ctx.frames; ++i)
-            binding->more[k][static_cast<std::size_t>(i)] =
-                there ? static_cast<float>(b.more[c][i]) : 0.0f;
-    }
+    readPair(b.left, b.right, binding->io, b.ctx.frames);
+    readEach(b.more, binding->more, b.ctx.frames);
+    if (!b.stage.keyed) return;
+    readPair(b.keyLeft, b.keyRight, b.stage.key, b.ctx.frames);
+    readEach(b.moreKey, b.stage.keyMore, b.ctx.frames);
+    finishKey(b.stage, static_cast<std::uint32_t>(b.ctx.frames));
 }
 
 void PluginModule::writeAudio(const Block& b) SUPPLE_RT {

@@ -169,6 +169,9 @@ A plugin module runs its plug-in on the rack's grid, with oversampling, bypass a
   for each channel, 16 at most: a surround plug-in's third channel and those after it, then the other outputs of an
   instrument. Pack and Unpack join and split them. Without a cable the plug-in hears silence there, and a warning says how
   many of its main channels are left out.
+- **`key_l` and `key_r` are its key,** the sidechain input of a ducker or a gate. A cable at `key_l` alone keys both sides.
+  `key_more` has what a wider key hears past the pair, like `in_more`. While no cable is at any of them the plug-in runs
+  as one on a track that nothing keys. A cable at a key that it does not have carries nothing, with a warning.
 - **Each voice of the gate cable is a note.** Its key is read when the gate rises. A gate that rises and falls while the
   plug-in isn't available still ends the old note and starts the new one when it comes back.
 - **Up to 32 cables can go into its parameters;** one more is refused with `rack.limit`. At each grid point the plug-in is

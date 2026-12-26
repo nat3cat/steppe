@@ -508,6 +508,7 @@ set(_engine_test_sources
   tests/rack/test_rack_patches_play.cpp
   tests/rack/test_rack_plugin_cables.cpp
   tests/rack/test_rack_plugin_channels.cpp
+  tests/rack/test_rack_plugin_key.cpp
   tests/rack/test_rack_recipes.cpp
   tests/rack/test_rack_start.cpp
   tests/rack/test_rack_voices.cpp

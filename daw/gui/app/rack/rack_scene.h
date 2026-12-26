@@ -95,12 +95,16 @@ struct RackScene {
 
     // Rack `rack` of `s` (an empty scene when it is not there).
     // `instrument` says whether a plugin module's plug-in plays notes (its
-    // face then shows the note inputs), `wide` whether it has channels past the
-    // pair (it then shows the ports for them, as it does while a cable is there).
+    // face then shows the note inputs), `beside` which of its ports past the
+    // pair the plug-in has channels for (the face shows those, and any that a
+    // cable is at).
+    struct Beside {
+        bool more = false, key = false, moreKey = false;
+    };
     static RackScene build(const model::Session& s, model::Id rack, const rack::Catalog& catalog,
                            const FxAttention& attention,
                            const std::function<bool(const model::PluginRef&)>& instrument,
-                           const std::function<bool(model::Id fx)>& wide);
+                           const std::function<Beside(model::Id fx)>& beside);
 
     const Module* module(model::Id id) const;
     Module* module(model::Id id);

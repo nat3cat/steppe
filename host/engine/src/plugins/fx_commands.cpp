@@ -268,8 +268,8 @@ Result<Empty> fxSet(const FxSetArgs& a, Context& ctx) {
         const auto chain = model::chainOf(s, *id);
         if (!chain)
             return Error("fx.pins", "pins are for an FX chain", "/pins",
-                         "in a rack cable.add connects a plug-in's channels: its in_more and "
-                         "out_more ports carry those past the pair");
+                         "in a rack cable.add connects a plug-in's channels: key_l and key_r its "
+                         "key, in_more, key_more and out_more those past the pair");
         SUPPLE_TRY(checkPins(*a.pins, model::pinPlace(s, *chain)));
     }
     app.txn().modify<model::FxInstance>(*id, [&](model::FxInstance& f) {

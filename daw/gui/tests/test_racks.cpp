@@ -678,7 +678,60 @@ TEST_CASE("rack window: a plug-in with channels past its pair shows the ports fo
            R"({"from":")" + surround.str() + R"(.out_more","to":")" + gain.str() + R"(.in_more"})");
     f.frame();
     CHECK(shows(gain, "in_more", false));
+    CHECK_FALSE(shows(gain, "key_l", false));
     f.snapshot("rack-plugin-channels.png");
+}
+
+TEST_CASE("rack window: a plug-in that can be keyed shows the ports of its key") {
+    Fixture f(ui::Theme::dark(), {FIXTURE_CLAP_PATH});
+    if (!f.ok) return;
+    Patch p(f);
+    const auto add = [&](const char* plugin, int x) {
+        return *model::Id::parse(f.addPlugin(p.rack, plugin, x, 520));
+    };
+    const auto gain = add("com.suppleaudio.test.gain", 200),
+               ducker = add("com.suppleaudio.test.keymix", 440),
+               surround = add("com.suppleaudio.test.surround-keymix", 680);
+    f.open();
+    auto& space = *f.racks->space();
+    const auto shows = [&](model::Id module, const char* key) {
+        const auto* m = space.scene().module(module);
+        REQUIRE(m);
+        const int port = m->type->input(key);
+        REQUIRE(port >= 0);
+        return std::ranges::any_of(m->face.items, [&](const auto& item) {
+            return item.index == port && item.kind == rack::PanelItem::Kind::Input;
+        });
+    };
+    for (const char* key : {"key_l", "key_r"}) {
+        CHECK(shows(ducker, key));
+        CHECK(shows(surround, key));
+        CHECK_FALSE(shows(gain, key));
+    }
+    CHECK(shows(surround, "key_more"));
+    CHECK_FALSE(shows(ducker, "key_more"));
+
+    // Dropped there, a cable keys the plug-in.
+    const auto osc = *model::Id::parse(p.osc);
+    f.drag(*space.jackAt(osc, "sub", true), *space.jackAt(ducker, "key_l", false));
+    f.drag(*space.jackAt(osc, "sub", true), *space.jackAt(surround, "key_more", false));
+    const auto cable = [&](model::Id to, const char* key) {
+        return std::ranges::any_of(f.app->head().cables, [&](const auto& e) {
+            return e.value->from.object == osc && e.value->to == model::CableEnd{to, key};
+        });
+    };
+    CHECK(cable(ducker, "key_l"));
+    CHECK(cable(surround, "key_more"));
+    // A cable that is there has its port, whatever the plug-in.
+    f.exec("cable.add",
+           R"({"from":")" + osc.str() + R"(.sub","to":")" + gain.str() + R"(.key_l"})");
+    f.frame();
+    CHECK(shows(gain, "key_l"));
+    CHECK_FALSE(shows(gain, "key_more"));
+    f.snapshot("rack-plugin-key.png");
+    // Close up, with the names of the jacks.
+    space.setView({400, 480, 1.4});
+    f.snapshot("rack-plugin-key-zoom.png");
 }
 
 // music.instrument with target "rack" (docs/specs/gui-editors.md#music-code):

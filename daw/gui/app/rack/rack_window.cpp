@@ -363,12 +363,14 @@ RackScene RackWindow::makeScene() {
         return list && std::ranges::any_of(
                            *list, [&](const auto& p) { return p.id == ref.id && p.instrument; });
     };
-    const auto wide = [this](model::Id fx) {
+    const auto beside = [this](model::Id fx) {
         const host::PluginPorts& ports = ports_.of(fx);
-        return ports.in > 2 || ports.auxChannels() > 0;
+        return RackScene::Beside{.more = ports.in > 2 || ports.auxChannels() > 0,
+                                 .key = ports.key > 0,
+                                 .moreKey = ports.key > 2};
     };
     RackScene scene =
-        RackScene::build(app_.head(), *rack_, *catalog_, attention_, instrument, wide);
+        RackScene::build(app_.head(), *rack_, *catalog_, attention_, instrument, beside);
     // Cables that close a loop carry the previous frame; they are drawn so.
     if (!scene.cables.empty())
         if (auto got = commands_.tryRun("rack.get", json::Value::object({{"rack", rack_->str()}})))

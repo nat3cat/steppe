@@ -32,10 +32,11 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
 bool runChainStage(Plan& p, std::vector<Stage>& chain, Stage& st, const ChainAudio& audio,
                    std::uint32_t n, const host::Transport& transport, std::int64_t pos,
                    const void* self) SUPPLE_RT;
-// A keyed stage's key for one block: silence, then what brings it, last its key pins, which leave
-// it as wide as the plug-in's.
+// A keyed stage's key for one block: silence, then what brings it, last its key pins. In the end
+// it is as wide as the plug-in's: addKeyPins does that too.
 void clearKey(Stage& st, std::uint32_t n) SUPPLE_RT;
 void addKeyPins(Stage& st, const ChainAudio& audio, std::uint32_t n) SUPPLE_RT;
+void finishKey(Stage& st, std::uint32_t n) SUPPLE_RT;
 
 void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t origin,
                    const Plan* p = nullptr, const ClipLaneSource* clip = nullptr,

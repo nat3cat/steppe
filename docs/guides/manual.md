@@ -645,7 +645,8 @@ right.
 - **Notes** plays its channel's MIDI, or another's, or a keyboard. Each note is a voice of its cables.
 - **Transport** is the song's clock.
 - **Plugin…** puts any CLAP or VST3 in the rack. Drop a cable on it and pick a parameter. A parameter that takes no
-  modulation of its own, as in every VST3, gets an envelope, and the cable moves it around the envelope's value.
+  modulation of its own, as in every VST3, gets an envelope, and the cable moves it around the envelope's value. A
+  plug-in that listens to a second signal, such as a ducker or a gate, has **Key L** and **Key R** for it.
 - **Macro** knobs also appear at the top of the channel's **FX** window, named after what they turn.
 
 When a plug-in in the rack has latency, the other ways through the patch wait for it, so a dry signal beside it stays in

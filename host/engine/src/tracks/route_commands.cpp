@@ -222,7 +222,10 @@ class RouteBuilder {
         const auto owner = model::trackOfFx(s_, *fx);
         if (!owner)
             return Error("route.fx", text + " is not in a track's FX chain", "/fx",
-                         "key routes feed plug-ins in track chains (not take or input FX)");
+                         model::moduleOfFx(s_, *fx)
+                             ? "in a rack cables key it: route the track to an In module and "
+                               "connect that to the plug-in's key_l and key_r"
+                             : "key routes feed plug-ins in track chains (not take or input FX)");
         if (fields_.to && *fields_.to != owner->str())
             return Error("route.endpoint", text + " is on " + owner->str() + ", not " + *fields_.to,
                          "/to", "leave out `to` or give " + owner->str());

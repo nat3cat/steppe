@@ -17,16 +17,19 @@
 namespace supple::engine::detail {
 
 // A plugin module (rack.md#plug-ins): its plug-in, a stage of the rack node, runs
-// on the rack's grid. Audio in_l/in_r (R normalled to L) to out_l/out_r, a
-// plug-in's further channels one voice each in in_more and out_more; poly pitch
-// and gate cables play notes to an instrument (velocity 0..1).
+// on the rack's grid. Audio in_l/in_r (R normalled to L) to out_l/out_r, a key
+// at key_l/key_r likewise, a plug-in's further channels one voice each in
+// in_more, key_more and out_more; poly pitch and gate cables play notes to an
+// instrument (velocity 0..1).
 // A plugin module's hidden knobs mod_1..mod_32: each cable into one of its
 // plug-in's parameters moves one (rack.md#plug-ins). With every voice's own
 // amounts for all of them, twice over in a grid interval, a block's events
 // still fit what a bridge carries (Instance::kBridgeBlockEvents).
 inline constexpr int kPluginMods = 32;
-// Its ports for the channels past the pair, after the others (pluginModuleType).
+// Its ports for the channels past the pair and for the key, after the others (pluginModuleType).
+// The key's come last: a bypassed module passes its first inputs on.
 inline constexpr int kMoreInput = 6, kMoreOutput = 2;
+inline constexpr int kKeyLeft = 7, kKeyRight = 8, kMoreKey = 9;
 // The plugin module's own switch, after its mod_N knobs (music-racks.md#play-a-voice-note-by-note).
 inline constexpr std::string_view kPerVoiceKey = "per_voice";
 inline constexpr int kPerVoiceParam = kPluginMods;
@@ -156,6 +159,7 @@ class PluginModule final : public rack::HostModule {
         const rack::HostContext& ctx;
         Stage& stage;
         const script::Input &left, &right, &pitch, &gate, &velocity, &pressure, &more;
+        const script::Input &keyLeft, &keyRight, &moreKey;
         // A call starts on a point of the rack's grid at the same frames
         // whatever the host's block size: where modulation is read.
         bool onGrid;

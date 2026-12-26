@@ -22,8 +22,9 @@ std::optional<double> moduleKnobValue(const rack::Catalog& catalog, const model:
                                       std::string_view key);
 // The JSON a physical value is written as (module.set takes it).
 json::Value moduleParamJson(const script::detail::ParamModel& param, double physical);
-// The plugin module's type (com.suppleaudio.rack.plugin): in_l, in_r, pitch,
-// gate, velocity in; out_l, out_r out. Its knobs are its plug-in's.
+// The plugin module's type (com.suppleaudio.rack.plugin): the plug-in's pair,
+// key and further channels, and the notes of an instrument (rack.md#plug-ins).
+// Its knobs are its plug-in's.
 std::shared_ptr<const rack::ModuleType> pluginModuleType();
 // Every built-in module type (host and stock) as a Markdown reference: ports,
 // knobs with their ranges, units and defaults, factory presets. The engine

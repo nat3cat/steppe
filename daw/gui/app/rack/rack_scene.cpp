@@ -101,14 +101,14 @@ std::string paramText(const sd::ParamModel& p, double v) {
 namespace {
 
 constexpr const char *kMoreIn = "in_more", *kMoreOut = "out_more";
+constexpr const char *kKeyLeft = "key_l", *kKeyRight = "key_r", *kMoreKey = "key_more";
 
 // A plugin module's face: its name over its jacks, inputs then outputs on
-// one row (audio), notes above them for an instrument, and below them the
-// `more` it has past the pair.
-rack::PanelLayout pluginFace(const rack::ModuleType& t, bool instrument, bool more) {
+// one row (audio), notes above them for an instrument, and below them what
+// it has `beside` the pair: its key, then the channels past the first two.
+rack::PanelLayout pluginFace(const rack::ModuleType& t, bool instrument, RackScene::Beside beside) {
     using rack::kJackPitch, rack::kJackRow, rack::kMargin, rack::kJackSize;
     rack::PanelLayout l;
-    const bool notes = instrument && t.inputs().size() > 2;
     const double w = 4 * kJackPitch + 2 * kMargin;
     l.width = w;
     double y = 64;  // the name's area
@@ -120,9 +120,10 @@ rack::PanelLayout pluginFace(const rack::ModuleType& t, bool instrument, bool mo
         item.y = y + kJackSize / 2 + 4;
         l.items.push_back(item);
     };
-    if (notes) {
-        for (int k = 2, col = 0; k < static_cast<int>(t.inputs().size()); ++k)
-            if (k != t.input(kMoreIn)) jack(false, k, col++);
+    if (instrument) {
+        int col = 0;
+        for (const char* key : {"pitch", "gate", "velocity", "pressure"})
+            jack(false, t.input(key), col++);
         y += kJackRow;
     }
     jack(false, 0, 0);
@@ -130,7 +131,13 @@ rack::PanelLayout pluginFace(const rack::ModuleType& t, bool instrument, bool mo
     jack(true, 0, 2);
     jack(true, 1, 3);
     y += kJackRow;
-    if (more) {
+    if (beside.key || beside.moreKey) {
+        jack(false, t.input(kKeyLeft), 0);
+        jack(false, t.input(kKeyRight), 1);
+        if (beside.moreKey) jack(false, t.input(kMoreKey), 2);
+        y += kJackRow;
+    }
+    if (beside.more) {
         jack(false, t.input(kMoreIn), 0);
         jack(true, t.output(kMoreOut), 2);
         y += kJackRow;
@@ -163,16 +170,20 @@ std::string moduleTitle(const model::Session& s, const rack::Catalog& catalog, m
 RackScene RackScene::build(const model::Session& s, model::Id rackId, const rack::Catalog& catalog,
                            const FxAttention& attention,
                            const std::function<bool(const model::PluginRef&)>& instrument,
-                           const std::function<bool(model::Id fx)>& wide) {
+                           const std::function<Beside(model::Id fx)>& beside) {
     RackScene scene;
     scene.rack = rackId;
     if (!s.racks.find(rackId)) return scene;
-    const auto wired = [&](model::Id module) {
-        return std::ranges::any_of(s.cables, [&](const auto& e) {
+    const auto wired = [&](model::Id module, Beside of) {
+        for (const auto& e : s.cables) {
             const model::Cable& c = *e.value;
-            return (c.from.object == module && c.from.key == kMoreOut) ||
-                   (c.to.object == module && c.to.key == kMoreIn);
-        });
+            if (c.from.object == module && c.from.key == kMoreOut) of.more = true;
+            if (c.to.object != module) continue;
+            of.more |= c.to.key == kMoreIn;
+            of.key |= c.to.key == kKeyLeft || c.to.key == kKeyRight;
+            of.moreKey |= c.to.key == kMoreKey;
+        }
+        return of;
     };
     for (const auto& e : s.modules) {
         const model::RackModule& m = *e.value;
@@ -216,9 +227,9 @@ RackScene RackScene::build(const model::Session& s, model::Id rackId, const rack
             v.values.reserve(params.size());
             for (const auto& p : params)
                 v.values.push_back(engine::moduleParamValue(p, m.params.find(p.key)));
-            v.face = v.plugin
-                         ? pluginFace(*v.type, v.instrument, (v.fx && wide(*v.fx)) || wired(v.id))
-                         : v.type->layout();
+            v.face = v.plugin ? pluginFace(*v.type, v.instrument,
+                                           wired(v.id, v.fx ? beside(*v.fx) : Beside{}))
+                              : v.type->layout();
             v.w = v.face.width;
             v.h = v.face.height;
         } else {

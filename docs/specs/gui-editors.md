@@ -316,7 +316,8 @@ module is in the model.
 - **A knob turns along the travel MIDI learn uses** (`rack::knobPosition`), so a
   controller and the mouse agree. A modulated knob shows the range its cables span
   and the value it has now.
-- **A plug-in module** shows In 3+ and Out 3+ where its plug-in has channels past the pair, or a cable is there.
+- **A plug-in module** shows In 3+ and Out 3+ where its plug-in has channels past the pair, Key L and Key R where it
+  can be keyed and Key 3+ where its key is wider, and any of them that a cable is at.
 - **A cable on a plug-in module** picks one of its modulatable parameters, by the
   plug-in's semantic key or its number.
 - A cable that closes a loop reads the previous frame and is drawn dashed.

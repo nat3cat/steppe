@@ -160,8 +160,9 @@ TEST_CASE("an instrument's further outputs leave a rack's plug-in at out_more") 
 
 TEST_CASE("a rack says which channels of its plug-ins nothing is connected to") {
     Rig pair(throughPair("com.suppleaudio.test.surround"));
-    CHECK(mentions(pair.hear().warnings,
-                   "Surround uses 2 of 6 channels; cables at its in_more and out_more ports"));
+    CHECK(mentions(
+        pair.hear().warnings,
+        "Surround uses 2 of 6 channels; cables at its in_more, out_more and key_more ports"));
     pair.run("cable.add", R"({"from":"mo_2.out","to":"mo_4.in_more"})");
     CHECK(mentions(pair.hear().warnings, "Surround uses 2 of 6 output channels"));
     // A pair is all a stereo plug-in has.

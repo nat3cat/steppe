@@ -25,7 +25,8 @@ std::shared_ptr<const rack::ModuleType> pluginModuleType() {
         info.id = std::string(model::kPluginModule);
         info.vendor = "Supple Audio";
         info.description =
-            "A plug-in in the patch: audio through it, notes from pitch and gate cables.";
+            "A plug-in in the patch: audio through it, a key (sidechain) for a ducker or a gate, "
+            "notes from pitch and gate cables.";
         info.tags = {"io", "plugin"};
         std::vector<sd::PortModel> ports;
         auto port = [&](const char* key, const char* name, Signal signal, bool output,
@@ -51,10 +52,18 @@ std::shared_ptr<const rack::ModuleType> pluginModuleType() {
         // music-racks.md#play-a-voice-note-by-note: each voice's finger pressure, 0 to 1.
         port("pressure", "Pressure", Signal::Unipolar, false,
              "Each voice's pressure while its gate is high, 0 to 1.");
-        // detail::kMoreInput and kMoreOutput.
+        // From here on in the order of detail::kMoreInput and those after it.
         port("in_more", "In 3+", Signal::Audio, false,
              "The channels a surround plug-in hears past the pair, one voice each from the third "
              "on. Pack joins them.");
+        port("key_l", "Key L", Signal::Audio, false,
+             "What keys it: the left side of its sidechain input. While nothing is connected to "
+             "any key input, it runs as one that nothing keys.");
+        port("key_r", "Key R", Signal::Audio, false,
+             "The key's right side; the left one while nothing is connected.");
+        port("key_more", "Key 3+", Signal::Audio, false,
+             "The channels a surround plug-in's key has past the pair, one voice each from the "
+             "third on.");
         port("out_l", "Out L", Signal::Audio, true, "The plug-in's left output.");
         port("out_r", "Out R", Signal::Audio, true, "Its right output.");
         port("out_more", "Out 3+", Signal::Audio, true,

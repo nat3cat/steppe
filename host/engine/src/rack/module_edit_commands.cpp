@@ -316,9 +316,10 @@ void addModuleAdd(cmd::Registry& registry) {
         "input it always plays; \"\" any). plugin (instead of type): a plug-in id "
         "(plugin.list) for a plugin module, which shows the plug-in's name and opens its "
         "editor; its ports are in_l, in_r, out_l, out_r and, for instruments, pitch, gate, "
-        "velocity and pressure; in_more and out_more carry what it has past the pair (a surround "
-        "plug-in's third channel on, then its further outputs), one voice each; its one knob of "
-        "its own is params.per_voice (each voice its "
+        "velocity and pressure; key_l and key_r are its key (sidechain) input: a cable there "
+        "keys a ducker or a gate; in_more, key_more and out_more carry what it has past the pair "
+        "(a surround plug-in's third channel on, then its further outputs), one voice each; its "
+        "one knob of its own is params.per_voice (each voice its "
         "own note: pitch glides, pressure and cables per voice). preset: a factory preset "
         "(module.describe), params on top. Returns its size and keys.";
     c.args = schema::object<ModuleAdd>("module_add_args")
@@ -345,7 +346,7 @@ void addModuleAdd(cmd::Registry& registry) {
          j(R"({"module": "mo_4", "type": "com.suppleaudio.rack.plugin",
                          "x": "<any>", "y": "<any>", "width": "<any>", "height": "<any>",
                          "inputs": ["in_l", "in_r", "pitch", "gate", "velocity", "pressure",
-                                    "in_more"],
+                                    "in_more", "key_l", "key_r", "key_more"],
                          "outputs": ["out_l", "out_r", "out_more"], "knobs": [], "fx": "fx_1",
                          "plugin": "Test Sine"})"),
          "song_with_rack"}};

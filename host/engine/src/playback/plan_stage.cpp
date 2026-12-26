@@ -917,6 +917,10 @@ void addKeyPins(Stage& st, const ChainAudio& audio, std::uint32_t n) SUPPLE_RT {
     }
     for (std::size_t k = 2; k < st.keyPins.size(); ++k)
         if (st.keyPins[k] >= 0) add(st.keyPins[k], static_cast<int>(k));
+    finishKey(st, n);
+}
+
+void finishKey(Stage& st, std::uint32_t n) SUPPLE_RT {
     if (st.keyChannels == 1)
         for (std::uint32_t i = 0; i < n; ++i) st.key.l[i] = 0.5f * (st.key.l[i] + st.key.r[i]);
 }

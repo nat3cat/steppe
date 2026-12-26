@@ -9,6 +9,7 @@
 #include <numeric>
 #include <optional>
 #include <set>
+#include <tuple>
 
 #include "commands/param_ref.h"
 #include "midi/track_midi.h"
@@ -178,7 +179,7 @@ void RackCompiler::bindPlugin(const model::RackModule& m, PluginModule& module, 
         st.wet = fx->wet / 100.0;
         st.autoBypassOnSilence = fx->autoBypassOnSilence;
         st.ownNoteIds = true;  // the module numbers its notes
-        st.unpinnedHint = "cables at its in_more and out_more ports connect the others";
+        st.unpinnedHint = "cables at its in_more, out_more and key_more ports connect the others";
         st.os = fx->oversampling == 2 || fx->oversampling == 4 || fx->oversampling == 8
                     ? fx->oversampling
                     : 1;
@@ -236,19 +237,37 @@ void RackCompiler::addCable(Id id, const model::Cable& c) {
 }
 
 // Where a cable is at a plugin module's port for further channels, its plug-in's channels past the
-// pair are pinned to that cable's voices, as many as the plug-in has (prepareRackStages).
+// pair are pinned to that cable's voices, as many as the plug-in has (prepareRackStages). One at a
+// key port keys it.
 void RackCompiler::pinPlugins() {
     std::vector<int> voices(static_cast<std::size_t>(rack::kChannels));
     std::iota(voices.begin(), voices.end(), 2);
-    for (const auto& [_, owner] : pluginOfFx_) {
+    for (const auto& [fx, owner] : pluginOfFx_) {
         const int module = owner.module;
-        const bool in = std::ranges::any_of(patch_.cables, [&](const auto& c) {
-            return c.to == module && !c.param && c.index == kMoreInput;
-        });
+        const auto cableAt = [&](int input) {
+            return std::ranges::any_of(patch_.cables, [&](const auto& c) {
+                return c.to == module && !c.param && c.index == input;
+            });
+        };
+        const bool in = cableAt(kMoreInput);
         const bool out = std::ranges::any_of(patch_.cables, [&](const auto& c) {
             return c.from == module && c.output == kMoreOutput;
         });
         Stage& st = n_.rackStages[static_cast<std::size_t>(r_->plugins[owner.binding].stage)];
+        const std::uint32_t keyable = st.instance ? st.instance->sidechainChannels() : 0;
+        for (const auto& [input, port, needs] : {std::tuple{kKeyLeft, "key_l", 1u},
+                                                 {kKeyRight, "key_r", 1u},
+                                                 {kMoreKey, "key_more", 3u}}) {
+            if (!st.instance || !cableAt(input)) continue;
+            if (keyable >= needs) {
+                st.keyed = true;
+                if (input == kMoreKey) st.keyMore.resize(voices.size());
+            } else {
+                warn(fx, st.instance->info().name + " has no key " +
+                             (keyable == 0 ? "input" : "channels past the first two") +
+                             "; the cable at " + port + " carries nothing");
+            }
+        }
         if (in) {
             st.inMore = voices;
             st.inPins = 2 + voices.size();

@@ -93,7 +93,8 @@ host asks once more for memory of that size.
 - The **key** (sidechain) is the first input past the main one. It is active only
   while something feeds it, set before activation, because many compressors
   listen to an active silent key instead of their own input. Pins and routes reach
-  every channel of one wider than a pair, and a mono one hears the mean of the two.
+  every channel of one wider than a pair, in a rack cables do, and a mono one hears
+  the mean of the two.
 - Outputs past the main one follow in `auxOutputs`, in order. What the caller gives no
   room for goes to scratch.
 - A VST3 may have 128 buses each way. Main ports and the key may have 64 channels, and
