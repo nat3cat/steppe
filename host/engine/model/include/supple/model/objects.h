@@ -488,9 +488,13 @@ struct MediaSource {
     std::int64_t frames = 0;
     // The same in files that were recorded together (schema 2.32): a frame of one was
     // heard at the same moment as that of another, so they are stretched together
-    // (stretched_together.h). Empty for any other file.
+    // (stretched_together.h). Empty for a file that is a recording of its own, or
+    // kRecordingUnknown. recordings.h names them.
     std::string recording = {};
 };
+// Of a file of an older project, whose takes with stretch markers sound as they did there
+// only if each is stretched from where its item begins (migration.cpp).
+inline constexpr std::string_view kRecordingUnknown = "unknown";
 
 struct MidiSource {
     midi::Sequence sequence;

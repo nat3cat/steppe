@@ -255,16 +255,22 @@ std::string upstreamFingerprint(const Session& source, Id target) {
     append(s.cables);
     append(s.modulations);
     value["objects"] = std::move(objects);
-    // What the kept takes are stretched with, which is all that others have to do with
-    // how they sound.
+    // What the kept takes are stretched with, and from where on, which is all that others have
+    // to do with how they sound.
     json::Value runs = json::Value::array();
     const model::StretchedTogether together(source);
     std::set<Id> told;
     for (const auto& e : s.takes) {
         if (!ids.contains(e.id) || told.contains(e.id)) continue;
         const model::StretchedRun run = together.of(e.id);
-        for (const auto& heard : run.takes) told.insert(heard.take);
-        if (run.files.size() < 2) continue;
+        bool earlier = false;  // than one of them alone would be
+        for (const auto& heard : run.takes) {
+            told.insert(heard.take);
+            const auto& markers = s.takes.find(heard.take)->stretchMarkers;
+            earlier |= ids.contains(heard.take) && run.recording && !markers.empty() &&
+                       run.from < std::min(0., -markers.front().itemPos);
+        }
+        if (run.files.size() < 2 && !earlier) continue;
         json::Value one = json::Value::array();
         one.push_back(numbers.at(e.id).str());
         one.push_back(run.from);

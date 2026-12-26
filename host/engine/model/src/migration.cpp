@@ -12,6 +12,7 @@
 #include "project_warnings.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/follow.h"
+#include "supple/model/stretched_together.h"
 #include "supple/model/take_owner.h"
 
 namespace supple::model {
@@ -320,6 +321,32 @@ Result<Session> dropUnheardWarps(Session s, const ProjectWarnings& warn) {
     return migrated.commit(EditTxn::Source::Migration);
 }
 
+// Before 2.32 a take with stretch markers was stretched from where its item begins, alone or with
+// its warp peers: a cut was heard, and so was a copy of one microphone without the other. Files
+// whose takes would sound different by now keep that sound.
+Result<Session> keepWarpStarts(Session s) {
+    const StretchedTogether together(s);
+    std::set<Id> differ;
+    for (const auto& item : s.items)
+        for (const Id id : item.value->takes) {
+            const Take* take = s.takes.find(id);
+            if (!take || !take->source || !activeWarp(*take)) continue;
+            std::set<std::pair<Id, double>> heard{{*take->source, take->startOffset}};  // then
+            for (const Id with : take->warpPeers)
+                if (const Take* peer = s.takes.find(with); peer && peer->source)
+                    heard.emplace(*peer->source, peer->startOffset);
+            const StretchedRun run = together.of(id);
+            const bool begins = std::abs(run.from + take->stretchMarkers.front().itemPos) < 1e-9;
+            if (!run.recording || (begins && run.files.size() == heard.size())) continue;
+            for (const auto& file : run.files) differ.insert(file.source);
+        }
+    if (differ.empty()) return s;
+    EditTxn migrated(s, 0);
+    for (const Id id : differ)
+        migrated.modify<MediaSource>(id, [](MediaSource& md) { md.recording = kRecordingUnknown; });
+    return migrated.commit(EditTxn::Source::Migration);
+}
+
 // Before 2.33 the gain of a MIDI take, and of its item or clip, was heard only where the take had
 // an instrument of its own. The notes keep the strength they were played with. An owner that also
 // has takes that were heard with its gain gives it to those. A take with effects counts as one,
@@ -480,6 +507,7 @@ Result<Session> migrateSession(Session s, int minor, std::vector<schema::Warning
     if (out && minor < 19) out = placeClipEnvelopes(std::move(*out));
     if (out && minor < 9) out = restoreRackInputs(std::move(*out), warn);
     if (out && minor < 32) out = dropUnheardWarps(std::move(*out), warn);
+    if (out && minor < 32) out = keepWarpStarts(std::move(*out));
     if (out && minor < 33) out = dropUnheardGains(std::move(*out), warn);
     if (out && minor < 33) out = markDisplaced(std::move(*out));
     return out;

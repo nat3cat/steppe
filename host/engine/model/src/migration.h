@@ -21,7 +21,8 @@
 //                                           2.30 a rack's align; media longer than 2^31 frames
 //                                           2.31 a render's plugin_quality
 //                                           2.32 stretch markers count in a loop,    *
-//                                                which files were recorded together
+//                                                which files were recorded together,
+//                                                a warped take that was cut is one     *
 //                                           2.33 a gain on MIDI is heard,       *
 //                                                which parameters a plug-in's     *
 //                                                state has elsewhere

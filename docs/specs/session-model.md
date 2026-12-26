@@ -351,8 +351,9 @@ run again on the target, one by one:
 **A step does what it did on the branch.** What was one batch there is one transaction again, since it may do in several
 commands what [the rules](#what-must-hold) allow only together. A step that an older build recorded says so (`minor`,
 the project version of that build), and where a command does something else by now, the merge keeps what the branch has.
-Before 2.32 a loop didn't play its stretch markers, the copies of a warp bundle were no bundle, and a comp cut warped
-takes hard (`host/engine/tests/edits/test_merged_steps.cpp`).
+Before 2.32 a loop didn't play its stretch markers, the copies of a warp bundle were no bundle, each part of a warped take
+that was cut was stretched by itself, and a comp cut warped takes hard
+(`host/engine/tests/edits/test_merged_steps.cpp`).
 
 A conflict stops the merge and leaves the target as it was. Merging again continues after the steps that the target
 already has, with the same numbers, also through merges of merges.
@@ -422,6 +423,7 @@ What a file older than a version needs is in `migration.cpp` and nowhere else, b
 | 2.12 | an audio and a MIDI input on one track | one of them, with a warning |
 | 2.19 | envelopes on a clip's effects in song time | in the clip's own time |
 | 2.32 | stretch markers that an item that loops did not play | no markers, with a warning |
+| 2.32 | a warped take that was [stretched](playrate.md#stretched-together) otherwise than its recording is now | `recording: unknown` on its file |
 | 2.33 | a gain on MIDI that the track's instrument plays, which was not heard | no gain, with a warning |
 | 2.33 | a plug-in's state read while an envelope moved a parameter | the same, with the parameter in `displaced` |
 
@@ -467,7 +469,7 @@ again.
 
 - **Files that were recorded together** have the same `recording`, which decides
   [how they are stretched](playrate.md#stretched-together), also by those that no take plays any more. It means nothing
-  else.
+  else, and a file without one is a recording of its own.
 
 Sending a project to someone else is in [project transfer](project-transfer.md).
 

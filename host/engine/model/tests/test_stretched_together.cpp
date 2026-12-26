@@ -6,6 +6,7 @@
 #include <supple/test/result.h>
 
 #include "supple/model/audio_warp.h"
+#include "supple/model/recordings.h"
 #include "supple/model/schemas.h"
 #include "supple/model/session_edits.h"
 
@@ -173,6 +174,112 @@ TEST_CASE("every file of a recording has a say, whether it is played or not") {
         CHECK(run(0).files == both.files);
         CHECK(run(1).takes[1].file == 1);
     }
+}
+
+TEST_CASE("a file recorded alone is a recording of its own") {
+    Mics m;
+    const auto name = [&](const char* recording) {
+        for (const Id take : m.takes)
+            m.edit<MediaSource>(*m.session.takes.find(take)->source,
+                                [&](MediaSource& md) { md.recording = recording; });
+    };
+    name("");
+    m.edit<Take>(m.takes[0],
+                 [](Take& t) { t.stretchMarkers = {{0, 0, 0}, {1, 1.2, 0}, {4, 4, 0}}; });
+    // The part from 1.5 s on is an item of its own.
+    EditTxn t(m.session, m.session.version + 1);
+    Take right = *m.session.takes.find(m.takes[0]);
+    rebaseAudioTake(right, 1.5);
+    t.modify<Take>(m.takes[1], [&](Take& take) { take = right; });
+    m.session = requireValue(t.commit());
+    const auto run = [&](std::size_t i) { return StretchedTogether(m.session).of(m.takes[i]); };
+    CHECK(run(0).recording);
+    CHECK(run(1).recording);
+    CHECK(m.with(1) == m.both());
+    CHECK(run(1).files.size() == 1);
+    CHECK(run(1).from == 0);  // where the first part begins, not where the cut is
+    SUBCASE("but not two files with one map") {
+        const Id other = *m.session.takes.find(m.takes[2])->source;
+        m.edit<Take>(m.takes[1], [&](Take& take) { take.source = other; });
+        CHECK(m.with(0) == m.only(0));
+        CHECK(run(0).files.size() == 1);
+    }
+    SUBCASE("unless an older project left it open") {
+        name("unknown");
+        CHECK_FALSE(run(1).recording);
+        CHECK(m.with(1) == m.only(1));
+        CHECK(run(1).from == doctest::Approx(1.5));
+    }
+    SUBCASE("which a take at a speed goes through whole") {
+        for (const Id take : m.takes)
+            m.edit<Take>(take, [](Take& each) {
+                each.stretchMarkers.clear();
+                each.playrate = .9;
+            });
+        CHECK_FALSE(run(0).recording);
+        CHECK(m.with(0) == m.only(0));
+    }
+}
+
+TEST_CASE("files are joined into a recording and parted again") {
+    Mics m;
+    std::vector<Id> files;
+    for (const Id take : m.takes) files.push_back(*m.session.takes.find(take)->source);
+    const Id a = files[0], b = files[1], c = files[2];
+    const auto edit = [&](const auto& change) {
+        EditTxn t(m.session, m.session.version + 1);
+        change(t);
+        const auto changes = t.changes().size();
+        m.session = requireValue(t.commit());
+        return changes;
+    };
+    const auto name = [&](Id id) { return m.session.media.find(id)->recording; };
+    const auto join = [&](std::set<Id> which) {
+        return edit([&](EditTxn& t) { joinRecordings(t, which); });
+    };
+    const auto part = [&](std::set<Id> which) {
+        return edit([&](EditTxn& t) { partRecordings(t, which); });
+    };
+    CHECK(recordedTogether(m.session, {a, b}));
+    CHECK_FALSE(recordedTogether(m.session, {a, c}));
+    CHECK(join({a, b}) == 0);
+    // Whoever was recorded with one of them comes along.
+    CHECK(join({b, c}) == 1);
+    CHECK(recordedWith(m.session, a) == std::set<Id>{a, b, c});
+    // Those that stay behind stay together, and one alone says nothing.
+    CHECK(part({c}) == 1);
+    CHECK(name(c).empty());
+    CHECK(recordedTogether(m.session, {a, b}));
+    CHECK(part({a}) == 2);
+    CHECK(name(b).empty());
+    CHECK(part({a, b, c}) == 0);
+    // A name says which files they were, and is never another recording's.
+    CHECK(join({a, c}) == 2);
+    const std::string made = name(a);
+    part({a});
+    join({a, c});
+    CHECK(name(a) == made);
+    join({a, b});
+    part({a, c});  // b is alone again
+    edit([&](EditTxn& t) {
+        t.modify<MediaSource>(b, [&](MediaSource& md) { md.recording = made; });
+    });
+    join({a, c});
+    CHECK(name(a) != made);
+    CHECK(name(a) == name(c));
+    // Unknown is no name in common.
+    for (const Id id : {a, b})
+        edit([&](EditTxn& t) {
+            t.modify<MediaSource>(id, [](MediaSource& md) { md.recording = kRecordingUnknown; });
+        });
+    CHECK_FALSE(recordedTogether(m.session, {a}));
+    CHECK_FALSE(recordedTogether(m.session, {a, b}));
+    CHECK(recordedWith(m.session, a) == std::set<Id>{a});
+    join({a});
+    CHECK(name(a).empty());
+    CHECK(name(b) == kRecordingUnknown);
+    join({a, b});
+    CHECK(recordedTogether(m.session, {a, b}));
 }
 
 TEST_CASE("a project says which files were recorded together") {

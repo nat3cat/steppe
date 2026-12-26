@@ -15,6 +15,7 @@
 #include "supple/base/sha256.h"
 #include "supple/model/project_file.h"
 #include "supple/model/schemas.h"
+#include "supple/model/stretched_together.h"
 #include "supple/model/versions.h"
 
 using namespace supple;
@@ -336,6 +337,59 @@ TEST_CASE("a 2.31 file: what a loop didn't play of a warp is gone, and it sounds
     const Session now = opened(file("32", sections), &warnings);
     CHECK(markers(now, 1) == 2);
     CHECK(warnings.empty());
+}
+
+TEST_CASE("a 2.31 file: a warped take that was cut is stretched as it was") {
+    // Two takes: from the start of the map, and the part from `cut` seconds on.
+    const auto cut = [](const char* second, const char* cut, const char* peers = "") {
+        const auto take = [&](const char* source, const std::string& from) {
+            return R"({"source":")" + std::string(source) + R"(","start_offset":)" + from +
+                   R"(,"stretch_markers":[{"source_pos":0,"item_pos":-)" + from +
+                   R"(},{"source_pos":1,"item_pos":)" + std::to_string(1.2 - std::stod(from)) +
+                   "}]" + peers + "}";
+        };
+        const auto media = [](const char* path) {
+            return R"({"path":")" + std::string(path) + R"(","hash":"","format":"wav",
+                "sample_rate":48000,"channels":1,"frames":96000})";
+        };
+        const std::string sections =
+            R"("project":{"name":"Cut","masters":["tr_0"],
+                "next_ids":{"tp":2,"ts":2,"tr":2,"tk":3,"md":3,"it":3}},
+            "tracks":{"tr_0":{"name":"Master","type":"master","children":["tr_1"]},
+                      "tr_1":{"name":"Drums","type":"channel","parent":"tr_0"}},
+            "items":{"it_1":{"track":"tr_1","position":0,"length":2,"takes":["tk_1"],
+                             "active_take":"tk_1"},
+                     "it_2":{"track":"tr_1","position":)" +
+            std::string(*peers ? "0" : "2") + R"(,"length":2,"takes":["tk_2"],
+                             "active_take":"tk_2"}},
+            "takes":{"tk_1":)" +
+            take("md_1", "0") + R"(,"tk_2":)" + take(second, cut) +
+            R"(},"sources":{"media":{"md_1":)" + media("a.wav") + R"(,"md_2":)" + media("b.wav") +
+            "}}";
+        return sections;
+    };
+    const auto recordings = [](const Session& s) {
+        std::vector<std::string> out;
+        for (const auto& e : s.media) out.push_back(e.value->recording);
+        return out;
+    };
+    using Names = std::vector<std::string>;
+    std::vector<schema::Warning> warnings;
+    const auto older = [&](const std::string& sections) {
+        return opened(file("31", sections), &warnings);
+    };
+    const Session old = older(cut("md_1", "0.6"));
+    CHECK(recordings(old) == Names{"unknown", ""});
+    CHECK(StretchedTogether(old).with(Id{Kind::Take, 1}).size() == 1);
+    const std::string saved = serializeProject(old);
+    CHECK(serializeProject(requireValue(parseProject(saved))) == saved);
+    // Whole takes sound the same anyhow, and what is cut from now on is one.
+    CHECK(recordings(older(cut("md_1", "0"))) == Names{"", ""});
+    CHECK(recordings(older(cut("md_2", "0"))) == Names{"", ""});
+    CHECK(recordings(older(cut("md_2", "0", R"(,"warp_peers":["tk_1","tk_2"])"))) == Names{"", ""});
+    CHECK(recordings(older(cut("md_2", "0.6"))) == Names{"", "unknown"});
+    CHECK(warnings.empty());
+    CHECK(recordings(opened(file("32", cut("md_1", "0.6")), &warnings)) == Names{"", ""});
 }
 
 TEST_CASE("an older file says what it lost on a branch, and names the branch") {

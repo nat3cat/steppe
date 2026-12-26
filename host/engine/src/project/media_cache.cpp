@@ -597,7 +597,7 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         const auto span = model::itemSpan(s, *it);
         key.push_back(span.endSec - span.startSec);
         key.push_back(it->loop);
-        if (!md->recording.empty() && model::activeWarp(t)) {
+        if (md->recording != model::kRecordingUnknown && model::activeWarp(t)) {
             const WarpedSpan frames = warpedSpan(span, t, rate);
             key.push_back(frames.first);
             key.push_back(frames.end);
@@ -1121,6 +1121,7 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
             add(id, *t, *md);
             continue;
         }
+        // Its recording is not known (model::kRecordingUnknown).
         const auto span = model::itemSpan(s, *it);
         Bundle bundle;
         bundle.duration = span.endSec - span.startSec;

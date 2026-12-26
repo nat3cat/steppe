@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // The steps of a branch that an older build made, run again by this one: in a build
-// before 2.32 a loop did not play its stretch markers (warpsAsNow).
+// before 2.32 a loop did not play its stretch markers, and each part of a warped take was
+// stretched by itself (warpsAsNow).
 #pragma once
 
 #include <map>
@@ -23,7 +24,8 @@ struct ReplayedStep {
 bool editedNothing(const Session& branchBefore, const Version& step);
 // Makes the takes sound as they do on the branch, whose states are read as an older
 // file's (migration.cpp): takes the stretch markers off those that began to loop with the
-// step, and gives them back to those that no longer loop.
+// step, gives them back to those that no longer loop, and marks the files of those that are
+// not to be stretched as one (kRecordingUnknown).
 Status keepWarps(const ReplayedStep& at, Replayed& step);
 
 }  // namespace supple::model

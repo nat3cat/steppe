@@ -200,6 +200,29 @@ TEST_CASE("a loop that this build made of a warped take is merged with its warp"
     CHECK(h.take(1).stretchMarkers.size() == 3);
 }
 
+TEST_CASE("a warped take that a branch cut is merged as it sounds there") {
+    Branched h;
+    h.warp();
+    h.branch();
+    h.run("item.split", R"({"item":"it_1","at":1.5})");
+    const auto recording = [&](const char* branch) {
+        return h.app->versions().head(branch)->media.find({Kind::Media, 1})->recording;
+    };
+    bool older = true;
+    SUBCASE("by an older build, which stretched each part by itself") { h.age(); }
+    SUBCASE("by this one") {
+        h.age(thisBuild);
+        older = false;
+    }
+    CHECK((recording("idea") == model::kRecordingUnknown) == older);
+    CHECK(recording("main").empty());
+    h.merge();
+    CHECK(recording("main") == recording("idea"));
+    // Undone, the file is what it was.
+    h.run("history.undo");
+    CHECK(recording("main").empty());
+}
+
 TEST_CASE("a branch that split a warp bundle is merged") {
     Branched h;
     h.run("take.hits.set", R"({"take":"tk_1","positions":[0.3,0.8]})");

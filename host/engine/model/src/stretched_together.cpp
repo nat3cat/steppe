@@ -40,7 +40,7 @@ StretchedTogether::StretchedTogether(const Session& session) : session_(session)
     std::map<std::pair<std::string_view, std::string_view>, Id> known;
     for (const auto& e : session.media) {
         const MediaSource& md = *e.value;
-        if (md.recording.empty()) continue;
+        if (md.recording.empty() || md.recording == kRecordingUnknown) continue;
         Recording& recording = recordings_[md.recording];
         // A file that came in twice is heard once.
         const auto path = known.try_emplace({md.recording, md.path}, e.id);
@@ -51,10 +51,18 @@ StretchedTogether::StretchedTogether(const Session& session) : session_(session)
         else
             same_[e.id] = first.first->second;
     }
-    for (const auto& e : session.takes)
-        if (const auto* media = mediaOf(session, *e.value); media && !media->recording.empty())
+    for (const auto& e : session.takes) {
+        const auto* media = mediaOf(session, *e.value);
+        if (!media || media->recording == kRecordingUnknown) continue;
+        if (!media->recording.empty()) {
             recordings_[media->recording].takes.push_back(e.id);
-    if (!recordings_.empty()) owners_.emplace(session);
+        } else if (activeWarp(*e.value)) {
+            Recording& alone = alone_[*e.value->source];
+            alone.files = {*e.value->source};
+            alone.takes.push_back(e.id);
+        }
+    }
+    if (!recordings_.empty() || !alone_.empty()) owners_.emplace(session);
     for (const auto& e : session.clips)
         for (const Id id : e.value->takes) {
             const Take* take = session.takes.find(id);
@@ -66,7 +74,12 @@ StretchedTogether::StretchedTogether(const Session& session) : session_(session)
 
 const StretchedTogether::Recording* StretchedTogether::recordingOf(const Take& take) const {
     const auto* media = mediaOf(session_, take);
-    const auto found = media ? recordings_.find(media->recording) : recordings_.end();
+    if (!media) return nullptr;
+    if (media->recording.empty()) {
+        const auto found = alone_.find(*take.source);
+        return found == alone_.end() || !activeWarp(take) ? nullptr : &found->second;
+    }
+    const auto found = recordings_.find(media->recording);
     return found == recordings_.end() ? nullptr : &found->second;
 }
 

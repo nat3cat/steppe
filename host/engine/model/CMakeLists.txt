@@ -25,6 +25,7 @@ supple_add_library(model
     src/project_json.cpp
     src/project_repair.cpp
     src/rack_schemas.cpp
+    src/recordings.cpp
     src/render_settings.cpp
     src/replayed_warps.cpp
     src/schemas.cpp

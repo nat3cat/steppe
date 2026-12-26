@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "supple/model/audio_warp.h"
+#include "supple/model/freeze.h"
 #include "supple/model/take_owner.h"
 #include "version_objects.h"
 
@@ -57,8 +58,18 @@ Status keepWarps(const ReplayedStep& at, Replayed& step) {
             changed.emplace_back(here, std::move(there.stretchMarkers));
         }
     }
-    if (changed.empty()) return okStatus();
+    std::vector<Id> unknown;  // files whose takes sound on the branch as that build stretched them
+    for (const auto& e : at.branchAfter.media) {
+        if (e.value->recording != kRecordingUnknown) continue;
+        const Id here = nameHere(at, e.id);
+        const MediaSource* md = step.session.media.find(here);
+        if (md && md->recording.empty() && !frozenOwner(step.session, here))
+            unknown.push_back(here);
+    }
+    if (changed.empty() && unknown.empty()) return okStatus();
     EditTxn txn(step.session, step.session.version);
+    for (const Id id : unknown)
+        txn.modify<MediaSource>(id, [](MediaSource& md) { md.recording = kRecordingUnknown; });
     for (auto& [id, markers] : changed)
         txn.modify<Take>(id, [&](Take& take) { take.stretchMarkers = std::move(markers); });
     auto changes = coalesce(step.changes, txn.changes());

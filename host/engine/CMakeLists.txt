@@ -535,6 +535,7 @@ set(_engine_test_sources
   tests/realtime/test_realtime_transport.cpp
   tests/realtime/test_realtime_wakes.cpp
   tests/recording/test_heard_passes.cpp
+  tests/recording/test_linked_files.cpp
   tests/recording/test_realtime_recording.cpp
   tests/recording/test_record_targets.cpp
   tests/recording/test_recorded_together.cpp

@@ -3,9 +3,11 @@
 #include "supple/model/take_copy.h"
 
 #include <algorithm>
+#include <set>
 
 #include "supple/model/audio_warp.h"
 #include "supple/model/env_shape.h"
+#include "supple/model/recordings.h"
 #include "supple/model/stretched_together.h"
 #include "supple/model/take_owner.h"
 
@@ -18,13 +20,9 @@ std::vector<Id> bundleOf(const Session& s, Id id, const Take& take) {
     const auto owner = takeOwner(s, id);
     if (!owner || owner->kind != Kind::Clip) return {};
     std::vector<Id> together = StretchedTogether(s).with(id);
-    const auto recording = [&](Id each) {
-        return s.media.find(*s.takes.find(each)->source)->recording;
-    };
-    const bool one = !recording(id).empty() && std::ranges::all_of(together, [&](Id each) {
-        return recording(each) == recording(id);
-    });
-    return together.size() > 1 && !one ? together : std::vector<Id>{};
+    std::set<Id> files;
+    for (const Id each : together) files.insert(*s.takes.find(each)->source);
+    return together.size() > 1 && !recordedTogether(s, files) ? together : std::vector<Id>{};
 }
 }  // namespace
 
