@@ -39,6 +39,22 @@ Result<VersionStore::Branch*> VersionStore::find(std::string_view name) {
     return &it->second;
 }
 
+IdMap<MediaSource> withKnownHashes(IdMap<MediaSource> media, const IdMap<MediaSource>& known) {
+    if (media.sameStorage(known)) return media;
+    // Rebuild only when something needs it: unchanged maps keep their shared
+    // storage (history size estimates and change detection rely on it).
+    std::optional<IdMap<MediaSource>::Builder> filled;
+    for (const auto& entry : media) {
+        const auto* hashed = entry.value->hash.empty() ? known.find(entry.id) : nullptr;
+        if (!hashed || hashed->hash.empty() || !sameMediaFile(*entry.value, *hashed)) continue;
+        if (!filled) filled.emplace(media);
+        auto updated = std::make_shared<MediaSource>(*entry.value);
+        updated->hash = hashed->hash;
+        filled->put(entry.id, entry.rev, std::move(updated));
+    }
+    return filled ? filled->build() : media;
+}
+
 std::shared_ptr<const Session> VersionStore::head(std::string_view name) const {
     const Branch* b = lookup(name);
     if (!b) return nullptr;
@@ -128,21 +144,7 @@ Result<std::uint64_t> VersionStore::commit(Session session, TxnRecord txn,
     Version& head = versions_.at(b.head);
     // A transaction may have opened before a metadata completion. Retain
     // that completion when committing its still-unhashed copy of the source.
-    // Rebuild only when something needs it: unchanged maps keep their shared
-    // storage (history size estimates and change detection rely on it).
-    std::optional<IdMap<MediaSource>::Builder> media;
-    if (!session.media.sameStorage(head.session->media))
-        for (const auto& entry : session.media) {
-            const auto* known = head.session->media.find(entry.id);
-            if (entry.value->hash.empty() && known && !known->hash.empty() &&
-                sameMediaFile(*entry.value, *known)) {
-                if (!media) media.emplace(session.media);
-                auto updated = std::make_shared<MediaSource>(*entry.value);
-                updated->hash = known->hash;
-                media->put(entry.id, entry.rev, std::move(updated));
-            }
-        }
-    if (media) session.media = media->build();
+    session.media = withKnownHashes(std::move(session.media), head.session->media);
     (void)retainedSize();
     Version v;
     v.id = next_++;

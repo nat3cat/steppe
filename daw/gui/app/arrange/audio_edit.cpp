@@ -7,6 +7,7 @@
 
 #include "supple/engine/app.h"
 #include "supple/model/active_take.h"
+#include "supple/model/audio_warp.h"
 #include "supple/model/schemas.h"
 #include "supple/views/modulation_words.h"
 
@@ -100,7 +101,7 @@ void AudioEdit::run(const std::vector<model::Id>& items, const std::string& oper
         if (!media) continue;
         ids.push_back(id.str());
         takes.push_back(heard->str());
-        missing |= !take->transients || take->transients->sourceHash != media->hash;
+        missing |= !model::hitsFit(*take, *media);
     }
     if (ids.size() == 0) return commands_.notices().error("Select audio items first");
     if (operation == "reset") {

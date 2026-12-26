@@ -58,6 +58,9 @@ void rateAudioTake(Take& take, double rate);
 // they have the same map, from where each starts in its file.
 bool warpAlike(const Session& session, const Item& itemA, const Take& a, const Item& itemB,
                const Take& b);
+// Whether the take has hits, and they were found in the audio it plays now. Hits set by hand
+// before a recording had its hash say nothing about the audio, and stay.
+bool hitsFit(const Take& take, const MediaSource& media);
 Status validateAudioWarp(const Session& session, bool bundles = true);
 // Whether the takes are peers of takes in the same places: of the same tracks, and
 // each the same one of its item's. Pieces of one bundle, cut in time, are.

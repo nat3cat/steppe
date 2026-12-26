@@ -180,7 +180,9 @@ refused, all of it is rolled back: the project is as it was, and the recording i
 
 - **The hash comes later.** The step is made at once with an empty hash. A worker reads the closed file, finishes the
   sidecar, and the hash goes into every version that names the file, without making a new one. A save meanwhile
-  writes the empty hash. If the take is undone or the project replaced, the result is dropped.
+  writes the empty hash. If the take is undone or the project replaced, the result is dropped. The hash is no change
+  of the sound: an edit that is being rendered from the recording meanwhile holds (`render/made_from.h`), and so do hits
+  that were set by hand.
 - **An engine that stops** for any reason (a device lost, a restart, the end of the program) hands its takes over, and
   they are committed the same way. It doesn't save the project.
 - **Journals go once a save or autosave holds the take.** Only a journal this recording created is ever deleted,

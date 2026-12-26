@@ -9,6 +9,7 @@
 #include "plugins/fx_presets.h"
 #include "project/media_files.h"
 #include "project/new_media.h"
+#include "render/made_from.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
 #include "supple/model/active_take.h"
@@ -59,6 +60,7 @@ json::Value result(Id track, bool frozen) {
 }
 struct Work {
     model::Session snapshot;
+    MadeFrom from;
     Commit commit;
     OfflineSettings settings;
     std::set<Id> takes;  // the track's
@@ -75,10 +77,13 @@ Result<Work> prepare(EngineApp& app, Id track) {
     if (app.engine() && app.engine()->recording())
         return Error("freeze.recording", "stop recording before freezing", "/track",
                      "use transport.stop");
-    Work work{.media = NewMedia(app)};
+    Work work{.from = MadeFrom(s,
+                               [track](const model::Session& read) {
+                                   return model::freezeDependencyHash(read, track);
+                               }),
+              .media = NewMedia(app)};
     work.scheduled = s.version;
     work.commit.track = track;
-    work.commit.expected = model::freezeDependencyHash(s, track);
     work.settings.freezeTrack = track;
     work.settings.tap = model::Tap::PreFader;
     work.settings.freezeTail = true;
@@ -129,7 +134,6 @@ Result<Work> render(const RenderHost& host, Work work, const JobRun& run) {
     c.freeze.tailFrames = rendered->freezeTailFrames;
     c.freeze.contentFrames = rendered->frames - c.freeze.tailFrames;
     c.freeze.latencyFrames = rendered->freezeLatency;
-    c.freeze.dependencyHash = model::freezeDependencyHash(work.snapshot, c.track);
     work.shift = rendered->freezeShift;
     return work;
 }
@@ -165,12 +169,16 @@ Result<model::Session> withPrintedStates(const model::Session& head, const Work&
     return prepared.commit();
 }
 
-Status checkStillTrue(EngineApp& app, const Work& work) {
+// Writes into the commit what the track was printed from, as the head has it.
+Status checkStillTrue(EngineApp& app, Work& work) {
     const auto head = app.view();
     const auto* track = head.tracks.find(work.commit.track);
-    if (!track || track->freeze ||
-        model::freezeDependencyHash(head, work.commit.track) != work.commit.expected)
-        return stale();
+    const auto expected = work.from.in(head);
+    if (!track || track->freeze || !expected) return stale();
+    work.commit.expected = *expected;
+    work.snapshot.media = model::withKnownHashes(std::move(work.snapshot.media), head.media);
+    work.commit.freeze.dependencyHash =
+        model::freezeDependencyHash(work.snapshot, work.commit.track);
     SUPPLE_TRY(model::validateFreezeInput(head, work.commit.track));
     if (!work.inputs.unchanged())
         return Error("freeze.stale_target", "input media changed during rendering", "/track",

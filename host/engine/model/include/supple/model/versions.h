@@ -277,6 +277,10 @@ class VersionStore {
     bool collectionNeeded_ = false;
 };
 
+// `media` with the hashes that `known` has of the same files, where it has none. A recording's
+// arrives after the edit that added it.
+IdMap<MediaSource> withKnownHashes(IdMap<MediaSource> media, const IdMap<MediaSource>& known);
+
 // Rewrites every JSON string equal to a remapped ID (used for replayed
 // arguments): IDs have a unique textual form, so exact string matches are IDs.
 // Rewrites the IDs in `args` through `remap`, guided by the arguments' JSON

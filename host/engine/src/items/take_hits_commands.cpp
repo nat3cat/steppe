@@ -12,6 +12,7 @@
 #include "supple/base/sha256.h"
 #include "supple/model/audio_warp.h"
 #include "supple/model/schemas.h"
+#include "supple/model/versions.h"
 
 namespace supple::engine {
 namespace {
@@ -113,13 +114,14 @@ Result<Job> takeHitsDetect(const Detect& a, Context& ctx) {
     auto publish = [&host, &dispatcher = ctx.service<cmd::Dispatcher>(), s, takes, stale,
                     origin = ctx.origin()](Hits results) -> Result<json::Value> {
         const auto current = host.view();
+        const auto media = model::withKnownHashes(s.media, current.media);
         for (const Id take : takes) {
             const auto* now = current.takes.find(take);
             const auto* before = s.takes.find(take);
             if (!now || now->source != before->source || now->transients != before->transients)
                 return stale;
             const auto* md = current.media.find(*now->source);
-            if (!md || model::toJson(*md) != model::toJson(*s.media.find(*before->source)))
+            if (!md || model::toJson(*md) != model::toJson(*media.find(*before->source)))
                 return stale;
         }
         return dispatcher.transact("Detect hits", origin, [&]() -> Result<json::Value> {

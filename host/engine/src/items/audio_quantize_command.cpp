@@ -172,7 +172,7 @@ class HitQuantizer {
         for (Id id : items_) {
             if (!merged && id != reference_) continue;
             const auto& t = take(id);
-            if (!t.transients || t.transients->sourceHash != s_.media.find(*t.source)->hash)
+            if (!model::hitsFit(t, *s_.media.find(*t.source)))
                 return Error("audio.hits_missing", "detected hits are absent or stale", "/items",
                              "run take.hits.detect and wait for its result edit");
             const model::AudioWarpMap map(t, loop_);

@@ -416,7 +416,7 @@ Result<TakeList> takeList(const ItemQuery& a, Context& ctx) {
         if (const auto* v = encoded.find("transients")) listedTake.hits = *v;
         if (const auto* v = encoded.find("warp_peers")) listedTake.peers = *v;
         const auto* md = tk.source ? s.media.find(*tk.source) : nullptr;
-        listedTake.hitsStale = tk.transients && (!md || md->hash != tk.transients->sourceHash);
+        listedTake.hitsStale = tk.transients && (!md || !model::hitsFit(tk, *md));
     }
     return out;
 }

@@ -530,6 +530,7 @@ set(_engine_test_sources
   tests/recording/test_record_targets.cpp
   tests/recording/test_recorded_together.cpp
   tests/recording/test_recording_commit.cpp
+  tests/recording/test_recording_edits.cpp
   tests/recording/test_recording_shutdown.cpp
   tests/recording/test_recording_takes.cpp
   tests/recording/test_song_map.cpp

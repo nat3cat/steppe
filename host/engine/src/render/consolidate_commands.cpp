@@ -8,6 +8,7 @@
 #include "commands/owner_args.h"
 #include "midi/heard_midi.h"
 #include "project/new_media.h"
+#include "render/made_from.h"
 #include "render/render_view.h"
 #include "supple/model/item_edits.h"
 #include "supple/model/schemas.h"
@@ -207,7 +208,9 @@ Result<json::Value> itemConsolidate(const Args& a, cmd::Context& ctx) {
     const auto s = app.view();
     auto host = RenderHost::of(app, !s.fx.empty());
     if (!host) return host.error();
-    Commit commit{a.items, bakeFingerprint(s, a.items), {}};
+    MadeFrom from(
+        s, [items = a.items](const model::Session& read) { return bakeFingerprint(read, items); });
+    Commit commit{a.items, {}, {}};
     for (const auto& group : *groups)
         if (group.audio) commit.media.push_back({group.items.front(), {}});
     auto work = [host = std::move(*host), s, groups = std::move(*groups),
@@ -215,8 +218,11 @@ Result<json::Value> itemConsolidate(const Args& a, cmd::Context& ctx) {
         return render(host, s, groups, std::move(media), run);
     };
     auto publish = [&app, &dispatcher = ctx.service<cmd::Dispatcher>(), origin = ctx.origin(),
+                    from = std::move(from),
                     commit = std::move(commit)](Made made) mutable -> Result<json::Value> {
-        if (bakeFingerprint(app.view(), commit.items) != commit.expected) return stale();
+        const auto expected = from.in(app.view());
+        if (!expected) return stale();
+        commit.expected = *expected;
         SUPPLE_TRY(model::completeItemSelection(app.view(), commit.items));
         if (!made.inputs.unchanged()) return stale();
         return made.media.attach(app, [&](std::vector<model::MediaSource> files) {

@@ -10,6 +10,7 @@
 #include "commands/command_helpers.h"
 #include "commands/owner_args.h"
 #include "project/new_media.h"
+#include "render/made_from.h"
 #include "render/render_view.h"
 #include "supple/model/active_take.h"
 #include "supple/model/item_edits.h"
@@ -230,7 +231,9 @@ Result<json::Value> itemMixToTrack(const Args& a, cmd::Context& ctx) {
     settings.tap = model::Tap::PreFx;
     settings.startSeconds = plan->start;
     settings.endSeconds = plan->end;
-    Commit commit{a.items, bakeFingerprint(s, a.items), plan->start, plan->end, {}};
+    MadeFrom from(
+        s, [items = a.items](const model::Session& read) { return bakeFingerprint(read, items); });
+    Commit commit{a.items, {}, plan->start, plan->end, {}};
     auto work = [host = std::move(*host), snapshot = std::move(view->first), settings,
                  name = mixName(s, *plan),
                  media = NewMedia(app)](const JobRun& run) mutable -> Result<NewMedia> {
@@ -243,8 +246,11 @@ Result<json::Value> itemMixToTrack(const Args& a, cmd::Context& ctx) {
         return std::move(media);
     };
     auto publish = [&app, &dispatcher = ctx.service<cmd::Dispatcher>(), origin = ctx.origin(),
+                    from = std::move(from),
                     commit = std::move(commit)](NewMedia media) mutable -> Result<json::Value> {
-        if (bakeFingerprint(app.view(), commit.items) != commit.expected) return stale();
+        const auto expected = from.in(app.view());
+        if (!expected) return stale();
+        commit.expected = *expected;
         return media.attach(app, [&](std::vector<model::MediaSource> made) {
             commit.media = std::move(made.front());
             return dispatcher.execute(

@@ -11,6 +11,7 @@
 #include "commands/owner_args.h"
 #include "project/media_files.h"
 #include "project/new_media.h"
+#include "render/made_from.h"
 #include "render/render_view.h"
 #include "supple/model/active_take.h"
 #include "supple/model/item_edits.h"
@@ -348,15 +349,22 @@ Result<json::Value> itemRenderFx(const RenderFxArgs& a, Context& ctx) {
     if (!parts) return std::move(parts).error();
     auto host = RenderHost::of(engine, !s.fx.empty());
     if (!host) return std::move(host).error();
-    RenderFxCommit commit{a, fingerprint(s, *parts, a), {}};
+    MadeFrom from(s, [a](const model::Session& read) {
+        const auto parts = partsOf(read, a);
+        return parts ? fingerprint(read, *parts, a) : parts.error().code;
+    });
+    RenderFxCommit commit{a, {}, {}};
     for (const Part& part : *parts) commit.prints.push_back({part.item, {}});
     auto work = [host = std::move(*host), s, parts = std::move(*parts),
                  media = NewMedia(engine)](const JobRun& run) mutable {
         return printAll(host, s, parts, std::move(media), run);
     };
     auto publish = [&engine, &dispatcher = ctx.service<cmd::Dispatcher>(), origin = ctx.origin(),
+                    from = std::move(from),
                     commit = std::move(commit)](Printed made) mutable -> Result<json::Value> {
-        if (!made.inputs.unchanged()) return stale();
+        const auto expected = from.in(engine.view());
+        if (!expected || !made.inputs.unchanged()) return stale();
+        commit.expected = *expected;
         auto done = made.media.attach(engine, [&](std::vector<model::MediaSource> files) {
             for (std::size_t i = 0; i < files.size(); ++i)
                 commit.prints[i].source = std::move(files[i]);

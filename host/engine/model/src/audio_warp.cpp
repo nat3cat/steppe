@@ -153,6 +153,10 @@ bool warpAlike(const Session& s, const Item& itemA, const Take& a, const Item& i
                                  same(m.sourcePos - a.startOffset, n.sourcePos - b.startOffset);
                       });
 }
+bool hitsFit(const Take& take, const MediaSource& media) {
+    return take.transients &&
+           (take.transients->sourceHash.empty() || take.transients->sourceHash == media.hash);
+}
 Status validateAudioWarp(const Session& s, bool bundles) {
     std::optional<TakeOwners> owners;  // built at the first warp peer
     for (const auto& e : s.takes) {
