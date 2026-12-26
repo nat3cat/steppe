@@ -350,8 +350,8 @@ Result<json::Value> itemRenderFx(const RenderFxArgs& a, Context& ctx) {
     auto host = RenderHost::of(engine, !s.fx.empty());
     if (!host) return std::move(host).error();
     MadeFrom from(s, [a](const model::Session& read) {
-        const auto parts = partsOf(read, a);
-        return parts ? fingerprint(read, *parts, a) : parts.error().code;
+        const auto now = partsOf(read, a);
+        return now ? fingerprint(read, *now, a) : now.error().code;
     });
     RenderFxCommit commit{a, {}, {}};
     for (const Part& part : *parts) commit.prints.push_back({part.item, {}});
