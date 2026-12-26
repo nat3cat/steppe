@@ -33,6 +33,7 @@ class Row : public ui::Node {
     bool running = true;
     std::size_t slot = 0;
     std::function<void(ui::DragPhase, ui::Point)> onDrag;  // unset: the row stays put
+    std::function<bool(ui::Point)> onContext;              // a right-click; false: not taken
     void paint(ui::Canvas& c) override;
     bool onPointer(const ui::PointerEvent& e) override;
     bool onKey(const ui::KeyEvent& e) override;

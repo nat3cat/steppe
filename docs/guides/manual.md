@@ -816,7 +816,8 @@ Use another master for headphones or a second pair of speakers: right-click an e
 ## Automation
 
 **env** on a track lists its volume, pan and mute, and those of its sends. For a knob of a plug-in, right-click it and
-choose **Show lane**. Click the lane to add points and drag them. While a lane has one point, its fader or knob goes on
+choose **Show lane**. **wet** and **Bypass** in the FX window have the same menu: draw a bypass to put an effect on one
+word or on the bridge. Click the lane to add points and drag them. While a lane has one point, its fader or knob goes on
 setting the level. From the second point on, the curve plays and the fader follows it.
 
 To record moves, set the lane's mode and move the control while the song plays:

@@ -18,6 +18,29 @@
 
 namespace supple::engine::detail {
 
+// A stage's wet level and bypass where an envelope moves one of them. The curves are heard at the
+// stage's output, whose dry signal is as late as its plug-in; a value held or without a curve is
+// the stage's own (Stage::wet, Stage::bypass). Either gets to a value that jumps within
+// Plan::smoothFrames, so that a step does not click.
+struct HostLevels {
+    Automation wet, bypass;  // in percent, and on from 0.5
+    bool holdWet = false, holdBypass = false;
+    // Where they are after the last block, 0..1 (gate: 0 bypassed); -1: at their next value at
+    // once.
+    double level = -1.0, gate = -1.0;
+    std::vector<float> levels, gates;  // this block's, by frame
+
+    bool active() const SUPPLE_RT { return wet.active() || bypass.active(); }
+    // A bypass that comes and goes keeps its plug-in running, so that it is not behind when it is
+    // heard again.
+    bool staysBypassed() const SUPPLE_RT { return !bypass.active() || bypass.points().size() == 1; }
+    template <class Each>
+    void eachCurve(Each&& each) {
+        each(wet);
+        each(bypass);
+    }
+};
+
 struct Stage {
     int rackMidiBase = -1;  // kRoutedNoteBase on a track's note target
     // The MIDI bus (ADR-0068): a note-output stage's ordinal among them
@@ -69,6 +92,7 @@ struct Stage {
     float appliedWet = -1.0f, rampFromWet = 0.0f, rampToWet = 0.0f;
     std::uint32_t wetRampLeft = 0;
     std::uint32_t blockRampLeft = 0;  // as this block began
+    HostLevels host;
     bool preserveDryOnLocate = false;
     std::int64_t latency = 0;
     Delay dry;  // bypassed or partly-dry signal, delayed to match the stage

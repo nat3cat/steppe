@@ -34,12 +34,16 @@ An envelope belongs to the one parameter it moves. Commands keep at most one for
 | a VCA | level | song |
 | a rack's knob | that knob | song |
 | the main master | the master playrate, 0.25 to 4 ([playrate](playrate.md)) | song |
-| an FX of a strip or of an item's take | any [parameter](session-model.md#plug-in-parameter-references) | song |
+| an FX of a strip or of an item's take | any [parameter](session-model.md#plug-in-parameter-references), its wet level (`host.wet`), its bypass (`host.bypass`) | song |
 | an item's take | level, pan, mute | beats from the item's start; they move with it |
-| a clip's take, and its FX | the same | from the clip's start: beats in a MIDI clip, seconds in an audio clip |
+| a clip's take, and its FX | level, pan, mute; any parameter | from the clip's start: beats in a MIDI clip, seconds in an audio clip |
 
 A strip's pan mode decides which of its pan controls are heard. An envelope on one of the others keeps its points and is
 named by a warning of the plan, by `env.add` and by the `track.set` that changed the mode (`automation.ignored`).
+
+`host.wet` (0 to 100 percent) and `host.bypass` (on from 0.5) are what `fx.set` sets as `wet` and `bypass`: the host's
+own controls around a plug-in, so they work for every plug-in and stay when it is replaced. An instrument has no wet level,
+and a plug-in that sends notes no bypass lane, because its notes have no other way to go; `env.add` refuses both.
 
 Song positions are in the envelope's own timebase. Values are in the unit people read: dB, percent, a ratio, or the
 parameter's own. Between two points the value moves in the parameter's normalized range
@@ -79,6 +83,9 @@ position, as after a locate, finds its place by bisection.
 - **Mixer values** (level, pan, width and the other pan controls, mute, a send's level and pan) are evaluated
   for every sample and applied where the static value is, before a console encodes. Compensation counts as
   switched by its envelope from 0.5 up, and only while that envelope is active and has points.
+- **An FX's wet level and bypass** mix its output with its delayed input for every sample, as late as the plug-in's
+  output is. A step of either takes 10 ms, like a click on the button. With a drawn bypass the plug-in runs on while it
+  isn't heard, so that its tail and its state are right when it comes back; it costs what it costs when it is heard.
 - **Plug-in parameters** get an event at every envelope point, and at every multiple of 32 samples
   (`kAutomationStep`) inside a segment that moves, when the value differs from the last one sent. The grid is
   the song's, not the block's. Stock plug-ins take normalized values, others plain ones.
@@ -124,7 +131,7 @@ reads beside the value, so neither starting one nor adding points under it compi
 | latch, write | when the pass ends |
 
 - Held are level, pan, width, the dual positions, compensation, a send's level and pan, a VCA's level, racks'
-  knobs and plug-in parameters. Mute and the master playrate are not: a move of theirs compiles.
+  knobs, and plug-ins' parameters, wet levels and bypasses. Mute and the master playrate are not: a move of theirs compiles.
 - **Letting go compiles**, and the written curve plays from there. The value glides over the usual smoothing
   time.
 - **Undo, redo or another branch in the middle of a pass starts the pass again** at that point. What was

@@ -44,6 +44,9 @@ Result<Plan> compile(const Session& s, InstancePool& pool, double startSeconds, 
 // Main thread: activates new instances, measures latencies, sizes buffers
 // and delays, compiles events and clips.
 Status prepare(Plan& p, const Session& s);
+// The curve a mixer envelope or a plug-in's lane plays, by samples from `origin` at `rate`.
+Automation compileEnvelope(const Session& s, Id id, const model::Envelope& env, double rate,
+                           std::int64_t origin);
 // Whether a plug-in's parameter rescan can change what a plan holds of it:
 // its parameter list (INFO or ALL, or a rescan without flags). A rescan of
 // values or their text, which a plug-in reports after a patch or a preset,

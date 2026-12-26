@@ -49,6 +49,7 @@ FxWindow::FxWindow(UiCommands& commands, ui::Root& mainRoot, FloatingPanel& pane
     : main_(commands),
       app_(commands.app()),
       commands_(app_, commands.dispatcher(), notices_),
+      liveAutomation_(commands),
       panel_(panel),
       favouritesFile_(std::move(favouritesFile)),
       hooks_(std::move(hooks)),
@@ -344,6 +345,7 @@ void FxWindow::tick() {
     const bool marks = attention_.poll();
     if (page_) {
         showTouched();
+        followAutomation();
         if (replaced || marks || app_.head().version != shownVersion_) refresh();
         // The parameter tab's modulated sliders follow the engine (ADR-0096).
         if (tab_ == Tab::Params) params_->tickLive();

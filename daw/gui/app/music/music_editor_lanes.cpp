@@ -14,8 +14,8 @@ namespace supple::gui {
 using namespace music_ui;
 namespace {
 bool supported(const model::Envelope& lane) {
-    return model::mixerEnvelope(lane.target) && lane.target.param != "mute" &&
-           lane.target.param != "pan_boost" && !lane.points.empty();
+    return model::mixerEnvelope(lane.target) && !model::switchEnvelope(lane.target) &&
+           !lane.points.empty();
 }
 }  // namespace
 

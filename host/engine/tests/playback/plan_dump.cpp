@@ -228,15 +228,15 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
                                   modEpoch, modRunStart, bypass, instrument, autoBypassOnSilence,
                                   sleeping, processed, faultCleared, badInput, inputLatency,
                                   rateLive, wet, appliedWet, rampFromWet, rampToWet, wetRampLeft,
-                                  blockRampLeft, preserveDryOnLocate, latency, dry, out, keyed,
-                                  keyChannels, key, inPin, outPin, inPins, outPins, unpinnedHint,
-                                  inMore, inPtr, keyPins, pinned, chanDelay, pinBuf, auxOutPin,
-                                  wetOuts, auxOut, auxOutPtr, auxWritten, blockEvents, voices,
-                                  pendingVoices, noteSources, noteSourceIndex, turns, sourceIds,
-                                  nextNoteId, ownNoteIds, releases, voiceDropped, modDeferred,
-                                  outStorage, outEvents, blocks, openGesture, openGestures,
-                                  pdcIgnore, parallel, group, groupEnd, before, align, groupIn,
-                                  groupOut, os, osFilters, osIn, osOut, osKey, osPad] = st;
+                                  blockRampLeft, host, preserveDryOnLocate, latency, dry, out,
+                                  keyed, keyChannels, key, inPin, outPin, inPins, outPins,
+                                  unpinnedHint, inMore, inPtr, keyPins, pinned, chanDelay, pinBuf,
+                                  auxOutPin, wetOuts, auxOut, auxOutPtr, auxWritten, blockEvents,
+                                  voices, pendingVoices, noteSources, noteSourceIndex, turns,
+                                  sourceIds, nextNoteId, ownNoteIds, releases, voiceDropped,
+                                  modDeferred, outStorage, outEvents, blocks, openGesture,
+                                  openGestures, pdcIgnore, parallel, group, groupEnd, before, align,
+                                  groupIn, groupOut, os, osFilters, osIn, osOut, osKey, osPad] = st;
     d.put(a, "fx", st.fx);
     d.put(a, "instance", st.instance != nullptr);
     d.put(a, "rackMidiBase", st.rackMidiBase);
@@ -285,6 +285,13 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
     d.put(a, "inputLatency", st.inputLatency);
     d.put(a, "rateLive", st.rateLive);
     d.put(a, "wet", st.wet);
+    // Where the wet level and the bypass are is runtime state.
+    [[maybe_unused]] const auto& [wetCurve, bypassCurve, holdWet, holdBypass, level, gate, levels,
+                                  gates] = st.host;
+    dumpAutomation(d, at(a, "hostWet"), wetCurve);
+    dumpAutomation(d, at(a, "hostBypass"), bypassCurve);
+    d.put(a, "hostHeld", std::array{holdWet, holdBypass});
+    d.size(a, "hostLevels", levels);
     d.put(a, "latency", st.latency);
     d.put(a, "dry", st.dry.length);
     d.size(a, "out", st.out.l);
@@ -961,7 +968,9 @@ std::string dumpPlan(const Plan& p) {
         d.put("slot", "stageFx", m.stageFx);
         for (std::size_t i = 0; i < bank.stages.size(); ++i)
             d.put(at("slot", "stage", i), "wet",
-                  std::array{bank.stages[i].wet, static_cast<double>(bank.stages[i].bypass)});
+                  std::array{bank.stages[i].wet, static_cast<double>(bank.stages[i].bypass),
+                             static_cast<double>(bank.stages[i].holdWet),
+                             static_cast<double>(bank.stages[i].holdBypass)});
         d.put("slot", "laneEnvelopes", m.laneEnvelopes);
         for (std::size_t i = 0; i < bank.lanes.size(); ++i)
             d.put(at("slot", "lane", i), "held",

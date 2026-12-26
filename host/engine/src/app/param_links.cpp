@@ -83,7 +83,8 @@ void warnReferences(const model::Session& s, PluginLibrary& plugins, FxQueries& 
     };
     std::map<std::pair<model::Id, std::uint32_t>, model::Id> automated;
     for (const auto& e : s.envelopes) {
-        if (e.value->target.object.kind != model::Kind::Fx) continue;
+        if (e.value->target.object.kind != model::Kind::Fx || model::hostControl(e.value->target))
+            continue;
         auto r = resolve(e.value->target, "/envelopes/" + e.id.str() + "/target/param", true);
         if (!r || !r->id || !e.value->active) continue;  // only active lanes play
         const auto key = std::make_pair(e.value->target.object, *r->id);
@@ -141,7 +142,7 @@ Status replayedLinksFit(const model::Version& source, const model::Session* pare
     };
     const auto check = [&](const model::EnvTarget& target,
                            const model::EnvTarget& received) -> Status {
-        if (target.object.kind != model::Kind::Fx) return {};
+        if (target.object.kind != model::Kind::Fx || model::hostControl(target)) return {};
         const auto* before = source.session->fx.find(target.object);
         const auto* after = replayed.fx.find(mapped(target.object));
         if (!before || !after ||

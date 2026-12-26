@@ -53,7 +53,10 @@ std::string targetWords(const model::Session& s, const model::EnvTarget& target)
     const model::Kind kind = target.object.kind;
     const bool named = kind == model::Kind::Track || kind == model::Kind::Take ||
                        kind == model::Kind::Fx || kind == model::Kind::Group;
-    const std::string param = target.param.empty() ? std::string("parameter") : target.param;
+    const std::string param = target.param.empty()                  ? "parameter"
+                              : target.param == model::kWetParam    ? "wet level"
+                              : target.param == model::kBypassParam ? "bypass"
+                                                                    : target.param;
     if (kind == model::Kind::Fx && model::takeFxOwner(s, target.object))
         return "the " + param + " of " + objectName(s, target.object);
     return named ? objectName(s, target.object) + "'s " + param : "the " + param;

@@ -620,6 +620,36 @@ TEST_CASE("MIDI learn: a VCA's fader, mute and solo follow their own controllers
     CHECK(rig.call("vca.learn.list", "{}")["learn"].size() == 0);
 }
 
+TEST_CASE("MIDI learn: an effect's wet level and bypass follow their own controllers") {
+    Rig rig;
+    rig.call("track.add", "{}");
+    rig.call("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.sine"})");
+    rig.call("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
+    CHECK(
+        requireError(
+            rig.bus->execute(
+                {"fx.learn.set",
+                 j(R"({"fx":"fx_1","param":"host.wet","midi":{"kind":"cc","channel":1}})"), kTest}))
+            .code == "fx.param_unknown");  // an instrument has nothing to mix with
+    rig.call("fx.learn.set",
+             R"({"fx":"fx_2","param":"host.wet","midi":{"kind":"cc","channel":1,"number":9}})");
+    rig.call(
+        "fx.learn.set",
+        R"({"fx":"fx_2","param":"host.bypass","midi":{"kind":"note","channel":1,"number":60}})");
+    const auto effect = [&] { return *rig.app->head().fx.find(*model::Id::parse("fx_2")); };
+    rig.start();
+    const std::size_t before = rig.app->versions().history(1000).size();
+    rig.send(0xb0, 9, 64);
+    CHECK(effect().wet == 50);  // whole percent
+    rig.send(0xb0, 9, 0);
+    CHECK(effect().wet == 0);
+    CHECK(rig.app->versions().history(1000).size() == before + 1);
+    rig.send(0x90, 60, 100);
+    CHECK(effect().bypass);
+    rig.send(0x90, 60, 100);
+    CHECK_FALSE(effect().bypass);
+}
+
 TEST_CASE("MIDI learn: a controller turns a rack module's knob along its travel") {
     Rig rig;
     rig.call("track.add", "{}");

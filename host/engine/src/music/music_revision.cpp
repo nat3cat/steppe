@@ -108,13 +108,15 @@ Status checkRevision(const model::Session& song, Id fx, const std::vector<std::s
         return Error("music.connected", usedBy + " still uses the parameter '" + key + "'", "/fx",
                      "keep its name, parameter key and range, disconnect it, or make a new track");
     };
+    // The wet level and the bypass are the host's, whatever plug-in is under them.
     for (const auto& e : song.envelopes)
-        if (e.value->target.object == fx)
+        if (e.value->target.object == fx && !model::hostControl(e.value->target))
             SUPPLE_TRY(check(e.value->target.param, "Envelope " + e.id.str()));
     for (const auto& m : song.modulations)
         if (m.value->target.object == fx)
             SUPPLE_TRY(check(m.value->target.param, "Modulation " + m.id.str()));
-    for (const auto& learn : effect->learn) SUPPLE_TRY(check(learn.param, "MIDI learn"));
+    for (const auto& learn : effect->learn)
+        if (!model::hostControl({fx, learn.param})) SUPPLE_TRY(check(learn.param, "MIDI learn"));
     for (const auto& c : song.cables)
         if (c.value->to.object == fx) SUPPLE_TRY(check(c.value->to.key, "Cable " + c.id.str()));
     if (track && !displaced.empty()) {

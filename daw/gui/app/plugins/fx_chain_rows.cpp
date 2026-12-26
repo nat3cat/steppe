@@ -80,7 +80,7 @@ bool Row::onPointer(const ui::PointerEvent& e) {
         giveUp();
         return true;
     }
-    return false;
+    return e.type == T::Down && e.button == 3 && onContext && onContext(e.pos);
 }
 
 bool Row::onKey(const ui::KeyEvent& e) {

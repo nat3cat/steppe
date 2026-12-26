@@ -312,7 +312,17 @@ TEST_CASE("music instruments: a revision cannot change a parameter that somethin
     auto params = currentSettings(k, fx)["params"];
     CHECK(params["ring_time"].asDouble() == doctest::Approx(.4));
     CHECK(params["color"].asDouble() == doctest::Approx(.3));
-    // The same voice with nothing attached accepts the new name.
+    // The same voice with nothing attached to its knobs accepts the new name: its bypass is the
+    // host's.
+    k.run("env.add",
+          Value::object({{"fx", twin},
+                         {"param", "host.bypass"},
+                         {"points", json::Array{Value::object({{"beat", 0}, {"value", true}})}}}));
+    k.run(
+        "fx.learn.set",
+        Value::object({{"fx", twin},
+                       {"param", "host.bypass"},
+                       {"midi", Value::object({{"kind", "cc"}, {"channel", 1}, {"number", 23}})}}));
     k.run("music.instrument", revision(k, twin, {renamed}));
     CHECK(currentSettings(k, twin)["params"].find("ring_span"));
 

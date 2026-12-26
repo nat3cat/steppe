@@ -46,6 +46,12 @@ bool cutsAsItIs(model::PointShape shape) {
     return shape == model::PointShape::Linear || shape == model::PointShape::Square;
 }
 
+// A plug-in's or a rack module's own parameter: the session says neither its value nor its kind.
+bool clientKnows(const model::EnvTarget& t) {
+    return t.object.kind == model::Kind::Module ||
+           (t.object.kind == model::Kind::Fx && !model::hostControl(t));
+}
+
 bool sameGesture(const cmd::Origin& a, const cmd::Origin& b) {
     return std::tie(a.type, a.client, a.agent, a.gesture) ==
            std::tie(b.type, b.client, b.agent, b.gesture);
@@ -61,15 +67,12 @@ AutomationWriter::AutomationWriter(const AppEnv& env, EditHistory& history, Clie
 // The control's own value, in its envelope's unit.
 std::optional<double> AutomationWriter::controlValue(const model::Session& s,
                                                      const model::EnvTarget& t) const {
-    if (t.object.kind == model::Kind::Fx || t.object.kind == model::Kind::Module)
-        return client_.ownValue(s, t);
-    return model::mixerValue(s, t);
+    return clientKnows(t) ? client_.ownValue(s, t) : model::mixerValue(s, t);
 }
 
 bool AutomationWriter::stepped(const model::Session& s, const model::EnvTarget& t) const {
-    if (t.object.kind == model::Kind::Fx || t.object.kind == model::Kind::Module)
-        return client_.stepped(s, t);
-    return t.param == "mute" || t.param == "pan_boost";
+    if (clientKnows(t)) return client_.stepped(s, t);
+    return model::switchEnvelope(t);
 }
 
 bool AutomationWriter::playing() const { return engine_ && engine_->transport().playing; }

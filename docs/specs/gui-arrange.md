@@ -296,7 +296,8 @@ rack, the strip a send leaves. The lane follows when that owner moves.
   value, mapped as the engine applies the depth. While the engine runs, a stroke
   shows the value it makes now, and only modulated lanes redraw.
 - An envelope's drag is one `env.points.set` for each envelope and one undo step.
-  The point in hand alone stops at its neighbours.
+  The point in hand alone stops at its neighbours. A point added to a switch's lane
+  holds until the next (`square`).
 - Points pasted into another kind of envelope keep their height on the lane.
 - An automation item's points cannot be edited while its amplitude is zero: they
   could not be mapped back. The message says to restore the amplitude.

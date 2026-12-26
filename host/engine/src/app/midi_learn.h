@@ -24,20 +24,21 @@ namespace supple::engine {
 // ever by being chosen.
 enum class Motion : std::uint8_t { Travel, Switch, Cycle, Choice };
 
-// A track's, a send's or a VCA's own control: a fader, a pan or a button.
+// A track's, a send's or a VCA's own control, a fader, a pan or a button; or what the host does
+// around a plug-in, its wet level and its bypass.
 struct StripControl {
     std::string_view param;  // as `learn` names it
     Motion motion = Motion::Travel;
-    std::string_view field;        // its track.set / route.set / vca.set argument
+    std::string_view field;        // its track.set / route.set / vca.set / fx.set argument
     std::string_view choice = {};  // a send tap's value
     bool pan = false;              // travels from hard left to hard right
 };
 // The kind's control named `param`, or null.
 const StripControl* stripControl(model::Kind kind, std::string_view param);
 std::string stripControlNames(model::Kind kind);  // "volume, pan, …"
-// The bus's name for the kind: track, route or vca (a VCA is its group's).
+// The bus's name for the kind: track, route, fx or vca (a VCA is its group's).
 std::string_view stripPrefix(model::Kind kind);
-std::string_view stripKey(model::Kind kind);  // the argument naming one: track, route, group
+std::string_view stripKey(model::Kind kind);  // the argument naming one: track, route, fx, group
 
 class MidiLearn {
   public:

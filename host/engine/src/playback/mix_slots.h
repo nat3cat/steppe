@@ -87,6 +87,8 @@ struct MixSlots {
     struct StageValue {
         double wet = 1.0;
         bool bypass = false;
+        bool holdWet = false;
+        bool holdBypass = false;
     };
     struct LaneValue {
         // Incremented on every main-thread held: true -> false transition and

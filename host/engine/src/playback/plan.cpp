@@ -134,6 +134,13 @@ void locateEdge(Edge& edge, bool empties, bool carried) SUPPLE_RT {
 }
 }  // namespace
 
+// A run starts with the wet level and bypass where their envelopes have them, as a render does.
+static void restartLevels(Stage& st) SUPPLE_RT {
+    if (!st.host.active()) return;
+    st.host.level = st.host.gate = -1.0;
+    st.appliedWet = -1.0f;
+}
+
 void locateTake(Node& n, TakeChain& tc, std::int64_t pos, bool wrap, bool keepPlaying) SUPPLE_RT {
     // A seek (not a wrap, nor a handoff that keeps playing) also takes
     // the notes between it and the chain's look-ahead (its events run
@@ -150,6 +157,7 @@ void locateTake(Node& n, TakeChain& tc, std::int64_t pos, bool wrap, bool keepPl
         if (!wrap && !keepPlaying) {
             st.voices.clear();
             st.sleeping = false;
+            restartLevels(st);
         }
         if (!wrap && !st.preserveDryOnLocate) clearStageDelays(st);
         st.preserveDryOnLocate = false;
@@ -197,12 +205,14 @@ void restartModulation(Node& n) SUPPLE_RT {
 // renderer never ran the stage to see the stop. The main thread's hold (`held`) stands until it
 // lets go.
 void resendLanes(std::vector<Stage>& stages, bool endHolds) SUPPLE_RT {
-    for (Stage& st : stages)
+    for (Stage& st : stages) {
         for (ParamLane& ln : st.lanes) {
             ln.curve.cursor = 0;
             ln.lastSent = std::numeric_limits<double>::quiet_NaN();
             if (endHolds) ln.gesture = ln.latched = false;
         }
+        if (endHolds) restartLevels(st);
+    }
 }
 
 // A rack's plug-in stages at a locate, as a chain's: what they hold outside
@@ -686,6 +696,10 @@ void carryStages(std::vector<Stage>& chain, std::vector<Stage>& oldChain) SUPPLE
         st.rampFromWet = os->rampFromWet;
         st.rampToWet = os->rampToWet;
         st.wetRampLeft = os->wetRampLeft;
+        if (os->host.active()) {
+            st.host.level = os->host.level;
+            st.host.gate = os->host.gate;
+        }
         if (carryDelay(st.dry, os->dry)) {
             st.preserveDryOnLocate = true;
             carryDelay(st.align, os->align);
@@ -860,6 +874,10 @@ void writeHolds(const Plan& p, MixSlots::Bank& dst, const MixSlots::Bank& src,
     for (std::size_t i = 0; i < vcaIds.size(); ++i)
         if (const model::TrackGroup* g = s.groups.find(vcaIds[i]); g && g->vca)
             dst.vcas[i].holdVolume = held(holds, vcaIds[i], "volume");
+    for (std::size_t k = 0; k < p.mix->stageFx.size(); ++k) {
+        dst.stages[k].holdWet = held(holds, p.mix->stageFx[k], model::kWetParam);
+        dst.stages[k].holdBypass = held(holds, p.mix->stageFx[k], model::kBypassParam);
+    }
     const auto& laneEnvelopes = p.mix->laneEnvelopes;
     for (std::size_t k = 0; k < laneEnvelopes.size(); ++k) {
         const model::Envelope* env = s.envelopes.find(laneEnvelopes[k]);
@@ -1120,6 +1138,8 @@ void applyMixBank(Plan& p, NodeClass cls, const MixSlots::Bank& bank) SUPPLE_RT 
             assert(k < bank.stages.size() && p.mix->stageFx[k] == st.fx);
             st.wet = bank.stages[k].wet;
             st.bypass = bank.stages[k].bypass;
+            st.host.holdWet = bank.stages[k].holdWet;
+            st.host.holdBypass = bank.stages[k].holdBypass;
             ++k;
             assert(st.laneSlot + st.lanes.size() <= bank.lanes.size());
             for (std::size_t j = 0; j < st.lanes.size(); ++j) {

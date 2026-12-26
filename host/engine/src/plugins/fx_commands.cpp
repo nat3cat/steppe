@@ -276,6 +276,8 @@ Result<Empty> fxSet(const FxSetArgs& a, Context& ctx) {
         if (a.pins) f.pins = *a.pins;
         if (a.midiOutput) f.midiOutput = *a.midiOutput;
     });
+    if (a.wet) recordMove(ctx, {*id, std::string(model::kWetParam)}, *a.wet);
+    if (a.bypass) recordMove(ctx, {*id, std::string(model::kBypassParam)}, *a.bypass ? 1.0 : 0.0);
     return Empty{};
 }
 
@@ -296,7 +298,8 @@ void addFxSet(cmd::Registry& registry) {
         "multi-out instrument. midi_output, "
         "for a plug-in with note output (fx.describe outputs_notes): replace (default) "
         "gives the plug-ins after it, and the track's post-FX MIDI sends, only its output; "
-        "merge adds its output to the MIDI that reached it.";
+        "merge adds its output to the MIDI that reached it. bypass and wet can be automated: "
+        "env.add {fx, param: \"host.bypass\" or \"host.wet\"}.";
     c.tags = {"fx"};
     c.args =
         schema::object<FxSetArgs>("fx_set_args")

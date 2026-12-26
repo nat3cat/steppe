@@ -114,18 +114,17 @@ void MidiEditor::addEnvLaneRows(std::vector<ui::MenuItem>& items) {
         if (!fx) continue;
         const std::string effect = fx->label.empty() ? fx->plugin.name : fx->label;
         const auto named = [&](const std::optional<views::EnvScale>& scale,
-                               const std::string& param) {
+                               const model::EnvTarget& target) {
             const bool known = scale && scale->param && !scale->param->name.empty();
-            return effect + " · " + (known ? scale->param->name : param);
+            return effect + " · " + (known ? scale->param->name : views::fxParamTitle(target));
         };
         items.push_back(ui::MenuItem::divider());
         for (const auto& e : head.envelopes)
             if (const model::EnvTarget& target = e.value->target; target.object == id)
-                row(named((*scales_)(*e.value), target.param), target, e.value->visible);
+                row(named((*scales_)(*e.value), target), target, e.value->visible);
         // A parameter a route shows without an envelope (ADR-0096).
         for (const RollEnvLane& l : state_.envLanes)
-            if (l.modOnly && l.target.object == id)
-                row(named(l.scale, l.target.param), l.target, true);
+            if (l.modOnly && l.target.object == id) row(named(l.scale, l.target), l.target, true);
         items.push_back(
             {.label = effect + ": parameters…",
              .run = [this, id, at = ui::Point{b.x, b.bottom()}] { openFxParamsMenu(id, at); }});

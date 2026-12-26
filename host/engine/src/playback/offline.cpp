@@ -465,7 +465,7 @@ std::int64_t OfflineRender::reportedTail() const {
     const auto chainTail = [](const std::vector<Stage>& chain) {
         std::int64_t sum = 0;
         for (const auto& stage : chain) {
-            if (!stage.instance || stage.bypass) continue;
+            if (!stage.instance || (stage.bypass && !stage.host.bypass.active())) continue;
             const auto tail = stage.instance->tail();
             if (tail == UINT32_MAX) return std::int64_t(-1);
             sum += (std::int64_t(tail) + stage.os - 1) / stage.os;

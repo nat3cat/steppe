@@ -203,7 +203,8 @@ Status restoreKnobBases(EngineApp& app, const model::Session& s, Id id,
     std::set<std::string> automated;
     for (const auto& row : s.envelopes) {
         const auto& env = *row.value;
-        if (env.target.object == id && env.active) automated.insert(env.target.param);
+        if (env.target.object == id && env.active && !model::hostControl(env.target))
+            automated.insert(env.target.param);
     }
     if (warnings && !automated.empty())
         warnings->push_back(

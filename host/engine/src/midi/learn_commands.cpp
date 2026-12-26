@@ -231,7 +231,8 @@ Family pluginFamily() {
         "selected, or its window or editor has the focus or shows (the GUI).";
     f.paramDoc =
         "A parameter's semantic key, id or name (fx.describe); a semantic "
-        "plugin's is stored as its key";
+        "plugin's is stored as its key. host.wet and host.bypass: the effect's wet level "
+        "and bypass";
     f.removeSummary = "Remove a plugin parameter's MIDI controller binding.";
     f.listSummary = "List the MIDI controller bindings of plugin parameters.";
     f.listDescription = "Every effect's, or one effect's (fx). control names the message in words.";
@@ -254,12 +255,16 @@ Family pluginFamily() {
     f.param = [](EngineApp& a, const model::Session& s, Id id,
                  const std::string& param) -> Result<std::string> {
         const model::FxInstance& fx = *s.fx.find(id);
+        const auto known = a.plugins().find(fx.plugin.id);
+        if (param == model::kWetParam && known && known->instrument)
+            return Error("fx.param_unknown", "an instrument has no dry sound to mix with", "/param",
+                         "bind its level, or host.bypass");
+        if (stripControl(Kind::Fx, param)) return param;
         auto schema = a.fx().schema(fx);
         if (!schema) return std::move(schema).error().at("/fx");
         auto list = a.fx().params(fx);
         if (!list) return std::move(list).error().at("/fx");
-        const auto info = a.plugins().find(fx.plugin.id);
-        const std::string plugin = info && !info->name.empty() ? info->name : fx.plugin.id;
+        const std::string plugin = known && !known->name.empty() ? known->name : fx.plugin.id;
         auto ref =
             detail::resolveParam(*list, schema->isObject() ? &*schema : nullptr, param, plugin);
         if (!ref) {

@@ -968,6 +968,75 @@ TEST_CASE("a parameter's env button adds its envelope, also where a route has th
     CHECK(f.app->head().envelopes.begin()->value->visible);
 }
 
+TEST_CASE("an effect's wet level and bypass have a lane, MIDI learn, and follow what is drawn") {
+    Fixture f(true);
+    if (!f.ok) return;
+    const model::Id track = f.addTrack("Vocal");
+    const auto add = [&](const char* plugin) {
+        return *model::Id::parse(
+            f.call("fx.add", f.args({{"track", track.str()}, {"plugin", plugin}}))["fx"]
+                .asString());
+    };
+    const model::Id synth = add("com.suppleaudio.test.sine"),
+                    gain = add("com.suppleaudio.test.gain");
+    REQUIRE(f.fx->open(track));
+    f.frame();
+    const auto menuOf = [&](const std::string& node) {
+        const ui::Node* on = f.uiRoot().find(node);
+        REQUIRE(on);
+        const ui::Point at{on->bounds().x + on->bounds().w / 2,
+                           on->bounds().y + on->bounds().h / 2};
+        f.uiRoot().pointer({ui::PointerEvent::Type::Down, at, 3});
+        f.uiRoot().pointer({ui::PointerEvent::Type::Up, at, 3});
+        f.frame();
+        auto* menu = f.root->find("fx.host.menu");
+        if (!menu) menu = f.uiRoot().find("fx.host.menu");
+        REQUIRE(menu);
+        return ui::menuItems(*menu);
+    };
+    const auto choose = [&](const std::string& node, std::string_view label) {
+        const auto items = menuOf(node);
+        const auto row = std::ranges::find(items, label, &ui::MenuItem::label);
+        REQUIRE(row != items.end());
+        CHECK(row->enabled);
+        const auto pick = row->run;
+        f.snapshot("fx-host-menu.png");
+        f.key("Escape");
+        pick();
+        f.fx->tick();
+        f.frame();
+    };
+    choose("fx.wet." + gain.str(), "Show lane: Wet level");
+    choose("fx.bypass." + gain.str(), "Show lane: Bypass");
+    REQUIRE(f.app->head().envelopes.size() == 2);
+    const auto& lanes = f.app->head().envelopes;
+    CHECK(lanes.begin()->value->target == model::EnvTarget{gain, "host.wet"});
+    CHECK(lanes.begin()->value->points == std::vector<model::EnvPoint>{{0, 100}});
+    CHECK(std::next(lanes.begin())->value->target == model::EnvTarget{gain, "host.bypass"});
+    // An instrument has no wet level to draw.
+    const auto items = menuOf("fx.wet." + synth.str());
+    CHECK_FALSE(std::ranges::find(items, "Show lane: Wet level", &ui::MenuItem::label)->enabled);
+    f.key("Escape");
+    // Drawn, the row shows what plays at the playhead.
+    f.call("env.points.set",
+           json::parse(R"({"env":")" + lanes.begin()->id.str() +
+                       R"(","points":[{"beat":0,"value":20},{"beat":4,"value":20}]})")
+               .value());
+    f.call("env.points.set",
+           json::parse(R"({"env":")" + std::next(lanes.begin())->id.str() +
+                       R"(","points":[{"beat":0,"value":1},{"beat":4,"value":1}]})")
+               .value());
+    f.fx->tick();
+    f.frame();
+    auto* slider = dynamic_cast<ui::Slider*>(f.uiRoot().find("fx.wet." + gain.str()));
+    REQUIRE(slider);
+    CHECK(slider->value() == doctest::Approx(0.2));
+    auto* bypass = dynamic_cast<ui::Button*>(f.uiRoot().find("fx.bypass." + gain.str()));
+    REQUIRE(bypass);
+    CHECK(bypass->valueText() == "Bypassed");
+    f.snapshot("fx-host-drawn.png");
+}
+
 TEST_CASE("a parameter reached through its envelope takes Modulate; an idle route says why") {
     // A plug-in parameter that is automatable but not modulatable (the fixed
     // gain's, as any VST3 one) is marked modulatable_by_envelope. Its row is

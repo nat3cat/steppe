@@ -15,8 +15,10 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include "mixer/live_automation.h"
 #include "panels/floating_panel.h"
 #include "plugins/fx_attention.h"
 #include "plugins/fx_params.h"
@@ -184,6 +186,9 @@ class FxWindow {
     void buildRowState(ui::Node& state, const std::string& prefix, model::Id fx,
                        const model::FxInstance& inst);
     void buildWet(ui::Node& state, const std::string& prefix, model::Id fx, double wet);
+    // What a drawn curve plays now for the effect's wet level or bypass.
+    std::optional<double> playedLevel(model::Id fx, std::string_view param) const;
+    void followAutomation();
     void dragRow(model::Id fx, ui::DragPhase phase, ui::Point p);
     void showPicked();
     // --- the parameter page
@@ -235,6 +240,8 @@ class FxWindow {
     engine::EngineApp& app_;
     Notices notices_;  // this window's own status line
     UiCommands commands_;
+    LiveAutomation liveAutomation_;
+    views::AutomatedControls automated_;
     ui::Root& root() const { return panel_.root(); }
     FloatingPanel& panel_;
     std::filesystem::path favouritesFile_;

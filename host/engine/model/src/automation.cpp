@@ -95,8 +95,14 @@ bool recordable(const Session& s, const EnvTarget& target) {
 
 bool mixerEnvelope(const EnvTarget& target) {
     const auto kind = target.object.kind;
-    return (kind == Kind::Track || kind == Kind::Route || kind == Kind::Group) &&
-           target.param != "playrate";
+    return hostControl(target) ||
+           ((kind == Kind::Track || kind == Kind::Route || kind == Kind::Group) &&
+            target.param != "playrate");
+}
+
+bool switchEnvelope(const EnvTarget& target) {
+    return mixerEnvelope(target) &&
+           (target.param == "mute" || target.param == "pan_boost" || target.param == kBypassParam);
 }
 
 std::string unheardAutomation(const Session& s, const EnvTarget& target) {

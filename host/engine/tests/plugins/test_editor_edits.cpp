@@ -196,6 +196,20 @@ TEST_CASE("what automation did to a plug-in while its editor was open is nobody'
     CHECK(rig.stored() == edited);
 }
 
+TEST_CASE("a drawn wet level changes nothing in a plug-in: what is edited meanwhile is an edit") {
+    EditorRig rig(true);
+    rig.open({0, 1, 0, 0});
+    rig.run(
+        "env.add",
+        R"({"fx":"fx_1","param":"host.wet","points":[{"beat":0,"value":100},{"beat":1,"value":0}]})");
+    rig.settle();
+    rig.app->pluginEdits().editorEntered(kFx);
+    REQUIRE(rig.app->transport().play());
+    rig.settle();
+    CHECK(rig.leaves({0, 1, 0, 9}));
+    CHECK(rig.stored() == Bytes{0, 1, 0, 9});
+}
+
 TEST_CASE("what a rack's cable does to a plug-in is nobody's edit") {
     // An LFO moves a parameter that takes no modulation, also while the transport is stopped.
     AppRig rig;

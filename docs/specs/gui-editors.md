@@ -56,6 +56,8 @@ launcher clip and on the timeline in an item.
   first, nothing learned moves while one is open, and an old dialog that is destroyed
   late cannot stop the new one. "When focused" means the FX window or the plug-in's
   editor has the keyboard.
+- **A row's wet level and Bypass show what plays**: the curve's value while a drawn one plays them, as the mixer's
+  faders do. Their right-click menu has MIDI learn and the lane.
 - **A failed plug-in** says so in its row, with Restart and, when its process left
   a report, Show report. A disabled one is marked and has Enable. The mixer and the
   rack window mark both the same way (`gui::FxAttention`). One that is both counts as

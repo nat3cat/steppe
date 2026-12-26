@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "supple/model/automation_item.h"
+#include "supple/model/env_curve.h"
 #include "supple/ui/controls.h"
 #include "supple/views/object_name.h"
 
@@ -24,8 +25,11 @@ double EnvScale::toNorm(double value) const {
         case Kind::Percent:
         case Kind::Pan:
             return std::clamp((value + 100.0) / 200.0, 0.0, 1.0);
+        case Kind::Wet:
+            return std::clamp(value / 100.0, 0.0, 1.0);
         case Kind::Boost:
         case Kind::Mute:
+        case Kind::Bypass:
             return value >= 0.5 ? 1.0 : 0.0;
         case Kind::Playrate:
             return (std::log2(std::clamp(value, 0.25, 4.0)) + 2.0) / 4.0;
@@ -37,6 +41,7 @@ double EnvScale::toNorm(double value) const {
 
 double EnvScale::reference() const {
     if (kind == Kind::Playrate) return 1.0;
+    if (kind == Kind::Wet) return 100.0;
     return kind == Kind::Plugin && param ? param->spec.def : 0.0;
 }
 
@@ -48,8 +53,11 @@ double EnvScale::fromNorm(double norm) const {
         case Kind::Percent:
         case Kind::Pan:
             return std::round(n * 200.0 - 100.0);
+        case Kind::Wet:
+            return std::round(n * 100.0);
         case Kind::Boost:
         case Kind::Mute:
+        case Kind::Bypass:
             return n >= 0.5 ? 1.0 : 0.0;
         case Kind::Playrate:
             return std::exp2(4.0 * n - 2.0);
@@ -95,6 +103,11 @@ std::string EnvScale::text(double value) const {
             return ui::panText(value);
         case Kind::Mute:
             return value >= 0.5 ? "muted" : "on";
+        case Kind::Bypass:
+            return value >= 0.5 ? "bypassed" : "on";
+        case Kind::Wet:
+            std::snprintf(buf, sizeof buf, "%.0f %%", value);
+            return buf;
         case Kind::Playrate:
             std::snprintf(buf, sizeof buf, "%.3fx", value);
             return buf;
@@ -105,6 +118,12 @@ std::string EnvScale::text(double value) const {
 }
 
 std::optional<EnvScale> envScale(const model::Envelope& env) {
+    if (model::hostControl(env.target)) {
+        EnvScale s;
+        s.kind =
+            env.target.param == model::kWetParam ? EnvScale::Kind::Wet : EnvScale::Kind::Bypass;
+        return s;
+    }
     const auto kind = env.target.object.kind;
     if (kind != model::Kind::Track && kind != model::Kind::Route && kind != model::Kind::Take &&
         kind != model::Kind::Group)
@@ -184,7 +203,12 @@ std::string envTitle(const model::Envelope& env) {
     if (p == "pan_boost") return "Gain compensation";
     if (p == "mute") return "Mute";
     if (p == "playrate") return "Playrate";
-    return p;
+    return fxParamTitle(env.target);
+}
+
+std::string fxParamTitle(const model::EnvTarget& target) {
+    if (!model::hostControl(target)) return target.param;
+    return target.param == model::kWetParam ? "Wet level" : "Bypass";
 }
 
 double envValueAt(const model::Envelope& env, double beat, double fallback) {
@@ -403,6 +427,7 @@ double targetValue(const model::Session& session, const model::EnvTarget& target
     // A plug-in parameter: the semantic patch's value, else the last CLAP
     // value of a plain one (keyed by its decimal id).
     if (const model::FxInstance* fx = session.fx.find(target.object)) {
+        if (model::hostControl(target)) return model::mixerValue(session, target);
         if (fx->patch && scale.param)
             if (const json::Value* values = fx->patch->find("params"); values && values->isObject())
                 if (const json::Value* v = values->find(p))
@@ -470,7 +495,7 @@ LaneTitle laneTitle(const model::Envelope& env, const model::Session& session,
                     const EnvScale* scale) {
     if (env.target.object.kind == model::Kind::Fx) {
         const bool named = scale && scale->param && !scale->param->name.empty();
-        LaneTitle title{named ? scale->param->name : env.target.param,
+        LaneTitle title{named ? scale->param->name : fxParamTitle(env.target),
                         effectInChain(session, env.target.object),
                         {}};
         // A take's effect (its lane is under the item's track): said so,

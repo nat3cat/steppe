@@ -38,6 +38,9 @@ class ParamPanel {
     // Builds the rows for `fx` under `parent` (a column). Returns how many
     // parameters are shown; an error is returned to display in the panel.
     Result<std::size_t> build(ui::Node& parent, model::Id fx);
+    // The menu of what the host does around `fx`, its wet level or its bypass (`param` is
+    // model::kWetParam or kBypassParam): MIDI learn, and its lane.
+    void openHostMenu(model::Id fx, const std::string& param, ui::Point at);
     // The modulatable sliders' live values (telemetry): call each pass;
     // redraws only when they move.
     void tickLive();
@@ -63,7 +66,7 @@ class ParamPanel {
     void run(const char* command, json::Value args);
     void setValue(const std::string& key, json::Value value);
     // Shows or hides the parameter's automation lane; a new one is flat at `value`.
-    void showLane(const std::string& key, bool shown, double value);
+    void showLane(const model::EnvTarget& target, bool shown, double value);
     // Shows its envelope, adding one flat at `value` when there is none, also
     // where a modulation route has the lane already.
     void automate(const std::string& key, double value);
@@ -78,7 +81,7 @@ class ParamPanel {
     UiCommands& commands_;
     ui::Root& root_;
     model::Id fx_;
-    std::map<std::string, LearnChoice> learned_;  // by parameter, for the shown effect
+    std::map<std::string, LearnChoice> learned_;  // by parameter, for the effect in fx_
     std::string gesture_;                         // the undo step of the drag in hand
     std::uint64_t gestureSerial_ = 0;
     std::vector<std::string> modulatable_;  // the shown modulatable parameters

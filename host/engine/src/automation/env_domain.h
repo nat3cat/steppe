@@ -18,6 +18,7 @@ namespace supple::engine {
 struct EnvDomain {
     bool playrate = false;
     std::optional<units::Unit> mixer;
+    std::optional<std::pair<double, double>> range;  // of a mixer value that has one
     std::unique_ptr<params::DescribedParam> semantic;
     std::optional<std::pair<double, double>> clapRange;
     std::optional<script::detail::ParamModel> knob;  // a rack module's (physical units)

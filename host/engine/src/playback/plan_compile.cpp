@@ -633,6 +633,8 @@ void compilePlayrate(Plan& p, const Session& s, const SyncOverrides* sync) {
         (p.masterPlayrate.rate != 1 || model::activePlayrateEnvelope(s).has_value() || p.syncRate);
 }
 
+}  // namespace
+
 // Envelopes on mixer targets and plugin parameters.
 Automation compileEnvelope(const Session& s, Id id, const model::Envelope& env, double rate,
                            std::int64_t origin) {
@@ -659,6 +661,8 @@ Automation compileEnvelope(const Session& s, Id id, const model::Envelope& env, 
     }
     return Automation(std::move(curve));
 }
+
+namespace {
 
 // Whether `take` is what an item or a clip of the plan's tracks plays.
 bool playsTake(const Session& s, Id take, const std::map<Id, std::size_t>& index) {

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <utility>
 
 #include "plugins/fx_chain_rows.h"
 #include "plugins/fx_window.h"
@@ -18,7 +19,13 @@ namespace supple::gui {
 
 using namespace fx_detail;
 
-namespace {}  // namespace
+namespace {
+std::string wetText(double percent) {
+    char text[24];
+    std::snprintf(text, sizeof text, "wet %3.0f%%", percent);
+    return text;
+}
+}  // namespace
 
 void FxWindow::buildChain(ui::Node& body) {
     if (take_) {  // a take has one chain, and no input chain
@@ -111,10 +118,60 @@ void FxWindow::buildRow(ui::Node& body, model::Id fx, std::size_t index, bool in
     const auto mark = attention_.markOf(fx, *inst);
     row.disabledMark = mark == FxAttention::Mark::Disabled;
     row.slot = index + 1;
+    model::FxInstance shown = *inst;
+    shown.wet = playedLevel(fx, model::kWetParam).value_or(inst->wet);
+    if (const auto bypass = playedLevel(fx, model::kBypassParam)) shown.bypass = *bypass >= 0.5;
     row.running =
-        !row.disabledMark && mark != FxAttention::Mark::Failed && !inst->bypass && !inst->offline;
-    buildRowKeys(line(row, prefix + "line1." + id), prefix, fx, *inst, input);
-    buildRowState(line(row, prefix + "line2." + id), prefix, fx, *inst);
+        !row.disabledMark && mark != FxAttention::Mark::Failed && !shown.bypass && !shown.offline;
+    row.onContext = [this, fx, prefix](ui::Point p) {
+        for (const auto& [node, param] : {std::pair{"wet.", model::kWetParam},
+                                          {"wetlabel.", model::kWetParam},
+                                          {"bypass.", model::kBypassParam}})
+            if (const ui::Node* at = root().find(prefix + node + fx.str());
+                at && at->bounds().contains(p)) {
+                params_->openHostMenu(fx, std::string(param), p);
+                return true;
+            }
+        return false;
+    };
+    buildRowKeys(line(row, prefix + "line1." + id), prefix, fx, shown, input);
+    buildRowState(line(row, prefix + "line2." + id), prefix, fx, shown);
+}
+
+std::optional<double> FxWindow::playedLevel(model::Id fx, std::string_view param) const {
+    const auto at = automated_.find(fx);
+    if (at == automated_.end()) return std::nullopt;
+    const auto value = at->second.find(param);
+    return value == at->second.end() ? std::nullopt : std::optional(value->second);
+}
+
+// The rows show what a drawn curve plays: a wet level moves in place, a bypass that changes makes
+// the row again.
+void FxWindow::followAutomation() {
+    const auto before = std::exchange(automated_, liveAutomation_.read());
+    if (before == automated_ || tab_ != Tab::Chain) return;
+    for (model::Id fx : rowOrder()) {
+        const model::FxInstance* inst = app_.head().fx.find(fx);
+        if (!inst) continue;
+        const auto was = before.find(fx);
+        const auto old = [&](std::string_view param, double own) {
+            if (was == before.end()) return own;
+            const auto value = was->second.find(param);
+            return value == was->second.end() ? own : value->second;
+        };
+        const double own = inst->bypass ? 1.0 : 0.0;
+        if ((playedLevel(fx, model::kBypassParam).value_or(own) >= 0.5) !=
+            (old(model::kBypassParam, own) >= 0.5))
+            return refresh();
+        const double wet = playedLevel(fx, model::kWetParam).value_or(inst->wet);
+        if (wet == old(model::kWetParam, inst->wet)) continue;
+        const std::string prefix = isInput(fx) ? "ifx." : "fx.";
+        auto* slider = dynamic_cast<ui::Slider*>(body_->find(prefix + "wet." + fx.str()));
+        auto* label = dynamic_cast<ui::Label*>(body_->find(prefix + "wetlabel." + fx.str()));
+        if (!slider || !label || slider->dragging()) continue;
+        slider->setValue(wet / 100.0);
+        label->setText(wetText(wet));
+    }
 }
 
 // The row's first line: the effect's name and its buttons.
@@ -232,12 +289,7 @@ void FxWindow::buildRowState(ui::Node& state, const std::string& prefix, model::
 }
 
 void FxWindow::buildWet(ui::Node& state, const std::string& prefix, model::Id fx, double wet) {
-    const auto words = [](double percent) {
-        char text[24];
-        std::snprintf(text, sizeof text, "wet %3.0f%%", percent);
-        return std::string(text);
-    };
-    auto& label = state.emplace<ui::Label>(prefix + "wetlabel." + fx.str(), words(wet),
+    auto& label = state.emplace<ui::Label>(prefix + "wetlabel." + fx.str(), wetText(wet),
                                            ui::Font::Mono, "caption", "ink-quiet");
     label.layout.width = ui::SizeRule::fixed(76);
     label.align = ui::kRight | ui::kMiddle;
@@ -245,14 +297,14 @@ void FxWindow::buildWet(ui::Node& state, const std::string& prefix, model::Id fx
     slider.setValue(wet / 100.0);
     slider.setDefault(1.0);  // a double click returns to fully wet
     slider.layout.width = ui::SizeRule::fraction();
-    slider.onChange = [this, fx, words, &label](double normalized, ui::Gesture g) {
+    slider.onChange = [this, fx, &label](double normalized, ui::Gesture g) {
         if (g == ui::Gesture::End) {
             gesture_.clear();
         } else if (g == ui::Gesture::Begin) {
             gesture_ = "fx.wet:" + fx.str() + ":" + std::to_string(++gestureSerial_);
         } else {
             const double percent = 100.0 * normalized;
-            label.setText(words(percent));
+            label.setText(wetText(percent));
             run("fx.set", json::Value::object({{"fx", fx.str()}, {"wet", percent}}));
         }
     };

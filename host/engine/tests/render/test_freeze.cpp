@@ -922,6 +922,26 @@ TEST_CASE("freeze: a frozen home locks its racks' learn bindings") {
     f.run("module.learn.remove", "{\"module\":\"" + vca + "\",\"param\":\"level\"}");
 }
 
+TEST_CASE("freeze: a drawn wet level and bypass are in the print" * doctest::description("rt")) {
+    Fixture f;
+    f.run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.gain"})");
+    f.run("fx.param.set", R"({"fx":"fx_1","values":{"gain":-12}})");
+    const auto still = requireValue(f.app->renderSession(f.app->head(), mix(.05)));
+    f.run(
+        "env.add",
+        R"({"fx":"fx_1","param":"host.wet","points":[{"beat":0,"value":0},{"beat":0.05,"value":100}]})");
+    f.run(
+        "env.add",
+        R"({"fx":"fx_1","param":"host.bypass","points":[{"beat":0,"value":0,"shape":"square"},{"beat":0.06,"value":1}]})");
+    const auto live = requireValue(f.app->renderSession(f.app->head(), mix(.05)));
+    REQUIRE_FALSE(bool(live.audio.channels == still.audio.channels));
+    f.run("track.freeze", R"({"track":"tr_1"})");
+    const auto frozen = requireValue(f.app->renderSession(f.app->head(), mix(.05)));
+    CHECK(bool(frozen.audio.channels == live.audio.channels));
+    checkPlays(f, frozen);
+    CHECK(requireError(f.call("env.remove", R"({"env":"en_1"})")).code == "track.frozen");
+}
+
 TEST_CASE("freeze: a modulated take FX prints as it plays" * doctest::description("rt")) {
     // A rack on another channel moves the gain in the item's take chain by
     // Transport's beat phase: the frozen print equals the unfrozen track's

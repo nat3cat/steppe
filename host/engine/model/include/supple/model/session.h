@@ -516,6 +516,8 @@ std::vector<EnvPoint> effectivePoints(const Session& s, Id envelope,
 double mixerValueAt(const std::vector<EnvPoint>& points, const time::TimeMap& map,
                     Timebase timebase, double rate, double beat, double fallback);
 bool mixerEnvelope(const EnvTarget& target);
+// Whether it turns something on and off, at 0.5: a mute, the pan boost or a plug-in's bypass.
+bool switchEnvelope(const EnvTarget& target);
 // Why an envelope on `target` is not heard: its strip's pan mode does without that control
 // (panModeHears). Empty where it is.
 std::string unheardAutomation(const Session& s, const EnvTarget& target);

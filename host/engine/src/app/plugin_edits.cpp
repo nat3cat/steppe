@@ -168,7 +168,9 @@ bool PluginEdits::moves(Id fx, const Visit& visit) const {
         std::any_of(s.cables.begin(), s.cables.end(), into))
         return true;
     return (engine->transport().playing || engine->meterClock().epoch != visit.epoch) &&
-           std::any_of(s.envelopes.begin(), s.envelopes.end(), on);
+           std::any_of(s.envelopes.begin(), s.envelopes.end(), [&](const auto& e) {
+               return on(e) && !model::hostControl(e.value->target);
+           });
 }
 
 bool PluginEdits::reporting(Id fx) const {

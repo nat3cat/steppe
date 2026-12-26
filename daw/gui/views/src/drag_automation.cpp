@@ -316,9 +316,10 @@ DragPtr pressPoints(ItemGestures& g, const ui::PointerEvent& e, model::Id envId,
     std::vector<LanePoints> lanes;
     if (!nearest) {  // a new point under the pointer
         const double beat = g.snappedBeatAt(e.pos.x, free) - frame->offsetBeats;
-        lanes.push_back({envId, std::move(before),
-                         EnvPointDrag::add(std::move(points), {.pos = std::clamp(beat, 0.0, end),
-                                                               .value = frame->value(e.pos.y)})});
+        model::EnvPoint added{.pos = std::clamp(beat, 0.0, end), .value = frame->value(e.pos.y)};
+        // A switch holds until its next point, where a line would turn it halfway there.
+        if (model::switchEnvelope(env->target)) added.shape = model::PointShape::Square;
+        lanes.push_back({envId, std::move(before), EnvPointDrag::add(std::move(points), added)});
     } else {
         const model::EnvPoint pressed = points[*nearest];
         if (press == "delete") {

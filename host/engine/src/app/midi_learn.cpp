@@ -47,11 +47,14 @@ constexpr StripControl kRouteControls[] = {{"volume", Motion::Travel, "volume_db
 constexpr StripControl kVcaControls[] = {{"volume", Motion::Travel, "volume_db"},
                                          {"mute", Motion::Switch, "mute"},
                                          {"solo", Motion::Switch, "solo"}};
+constexpr StripControl kFxControls[] = {{model::kWetParam, Motion::Travel, "wet"},
+                                        {model::kBypassParam, Motion::Switch, "bypass"}};
 
 std::span<const StripControl> controlsOf(Kind kind) {
     if (kind == Kind::Track) return kTrackControls;
     if (kind == Kind::Route) return kRouteControls;
     if (kind == Kind::Group) return kVcaControls;
+    if (kind == Kind::Fx) return kFxControls;
     return {};
 }
 
@@ -111,6 +114,11 @@ std::optional<double> standing(const model::Session& s, Id id, const StripContro
         if (c.param == "volume") return fader::position(g->vca->volumeDb);
         return on(c.param == "mute" ? g->vca->mute : g->vca->solo);
     }
+    if (id.kind == Kind::Fx) {
+        const model::FxInstance* fx = s.fx.find(id);
+        if (!fx) return std::nullopt;
+        return c.param == model::kWetParam ? fx->wet / 100 : on(fx->bypass);
+    }
     const model::Route* r = s.routes.find(id);
     if (!r) return std::nullopt;
     if (c.param == "volume") return fader::position(r->volumeDb);
@@ -129,6 +137,7 @@ json::Value argValue(const model::Session& s, Id id, const StripControl& c, doub
     switch (c.motion) {
         case Motion::Travel:
             if (c.pan) return panAt(to);
+            if (id.kind == Kind::Fx) return std::round(std::clamp(to, 0.0, 1.0) * 100);
             return std::clamp(fader::db(to), model::kSilenceDb, 12.0);
         case Motion::Switch:
             if (c.param == "pan_boost") {
@@ -195,6 +204,7 @@ std::string stripControlNames(Kind kind) {
 }
 
 std::string_view stripPrefix(Kind kind) {
+    if (kind == Kind::Fx) return "fx";
     return kind == Kind::Route ? "route" : kind == Kind::Group ? "vca" : "track";
 }
 
@@ -220,10 +230,10 @@ bool MidiLearn::execute(std::string command, json::Value args, std::string gestu
 }
 
 std::optional<MidiLearn::Movable> MidiLearn::find(Id object, const std::string& param) {
+    if (const StripControl* control = stripControl(object.kind, param))
+        return strip(object, *control);
     if (object.kind == Kind::Fx) return plugin(object, param);
-    if (object.kind == Kind::Module) return knob(object, param);
-    const StripControl* control = stripControl(object.kind, param);
-    return control ? strip(object, *control) : std::nullopt;
+    return object.kind == Kind::Module ? knob(object, param) : std::nullopt;
 }
 
 std::optional<MidiLearn::Movable> MidiLearn::plugin(Id id, const std::string& param) {
@@ -338,12 +348,16 @@ std::optional<MidiLearn::Movable> MidiLearn::strip(Id id, const StripControl& co
     if (!current) return std::nullopt;
     if (id.kind == Kind::Track && s.tracks.find(id)->freeze && !frozenAllows(control.param))
         return std::nullopt;
+    if (id.kind == Kind::Fx && model::frozenOwner(s, id)) return std::nullopt;
     Movable m;
     m.motion = control.motion;
     m.current = *current;
     if (control.pan) {
         m.step = 1.0 / 200;  // 1 %
         m.round = [](double to) { return panPosition(panAt(to)); };
+    } else if (id.kind == Kind::Fx && control.motion == Motion::Travel) {
+        m.step = 1.0 / 100;  // 1 %
+        m.round = [](double to) { return std::round(to * 100) / 100; };
     } else if (control.motion != Motion::Travel) {
         m.step = 1.0;
         if (control.motion == Motion::Choice)  // nothing takes it back

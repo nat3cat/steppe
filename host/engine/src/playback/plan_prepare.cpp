@@ -3,6 +3,7 @@
 // Plan preparation (plan.h): instances activated, parameters and modulation
 // bound, latencies solved and compensated, buffers, events and clips sized.
 #include "launcher/clip_launch.h"
+#include "playback/plan_compile.h"
 #include "playback/plan_internal.h"
 #include "playback/plan_takes.h"
 
@@ -387,6 +388,26 @@ Status prepareStages(Plan& p, const Session& s) {
     return okStatus();
 }
 
+// A stage's wet level or bypass by its envelope.
+void prepareHostLevel(Plan& p, const Session& s, Stage& st, Id id, const model::Envelope& env,
+                      std::int64_t origin, bool onClip) {
+    const bool wet = env.target.param == model::kWetParam;
+    const char* const why = onClip ? "a clip's take FX take none"
+                            : wet  ? st.instrument ? "an instrument has no dry sound" : nullptr
+                            : st.instance->outputsNotes() ? "the plug-in sends notes"
+                                                          : nullptr;
+    if (why) {
+        p.warnings.push_back(st.fx.str() + ": the envelope of " + env.target.param +
+                             " moves nothing: " + why);
+        return;
+    }
+    Automation curve = compileEnvelope(s, id, env, p.rate, origin);
+    if (!curve.active()) return;
+    (wet ? st.host.wet : st.host.bypass) = std::move(curve);
+    zeroed(st.host.levels, p.block);
+    zeroed(st.host.gates, p.block);
+}
+
 // Parameter topology may have changed during main-thread servicing or
 // activation. Resolve from model points now, without touching a live plan.
 void prepareLanes(Plan& p, const Session& s) {
@@ -395,6 +416,7 @@ void prepareLanes(Plan& p, const Session& s) {
     for (Node& node : p.nodes)
         forEachStage(node, [&](Stage& st) {
             st.lanes.clear();
+            st.host = {};
             if (!st.instance || st.instance->processFault() != host::Instance::ProcessFault::None)
                 return;
             // On a clip's take FX its lanes are in clip time: beats on a MIDI clip,
@@ -407,6 +429,10 @@ void prepareLanes(Plan& p, const Session& s) {
             for (const auto& entry : s.envelopes) {
                 const auto& env = *entry.value;
                 if (env.target.object != st.fx || !env.active) continue;
+                if (model::hostControl(env.target)) {
+                    prepareHostLevel(p, s, st, entry.id, env, laneOrigin, clipOf != nullptr);
+                    continue;
+                }
                 // (Clip time takes no automation items: they sit on the timeline.)
                 auto points = clipOf ? env.points : model::effectivePoints(s, entry.id);
                 if (points.empty()) continue;
@@ -605,6 +631,14 @@ void solveLatencies(Plan& p) {
     }
 }
 
+// A stage's envelopes where they act: a parameter's at its input, the wet level and bypass at its
+// output.
+void alignStage(Stage& st) {
+    for (ParamLane& ln : st.lanes)
+        if (!ln.clipTime) ln.curve.shift(st.inputLatency);
+    st.host.eachCurve([&](Automation& a) { a.shift(st.inputLatency + st.latency); });
+}
+
 // Automation lines up with the signal where it is applied: the fader sees
 // the track's input and chain latency, a route's gain its target's input.
 void alignAutomation(Plan& p) {
@@ -629,7 +663,7 @@ void alignAutomation(Plan& p) {
         // stages before it.
         for (Stage& st : n.chain) {
             st.inputLatency = n.timelineShift + st.before;
-            for (ParamLane& ln : st.lanes) ln.curve.shift(st.inputLatency);
+            alignStage(st);
         }
         // A take chain's output lines up with the track's input; its stages
         // run its latency ahead of it.
@@ -643,8 +677,7 @@ void alignAutomation(Plan& p) {
                 p.loopReach = std::max(p.loopReach, reads + std::int64_t{kAutomationStep});
             for (Stage& st : tc.chain) {
                 st.inputLatency = ahead + st.before;
-                for (ParamLane& ln : st.lanes)
-                    if (!ln.clipTime) ln.curve.shift(st.inputLatency);
+                alignStage(st);
             }
         }
     }
@@ -904,6 +937,7 @@ Status prepareRate(Plan& p) {
             st.rateLive = node.live;
             for (auto& lane : st.lanes)
                 if (!lane.clipTime) lane.curve.timeline = timeline;
+            st.host.eachCurve([&](Automation& a) { a.timeline = timeline; });
         });
         for (auto& take : node.takeChains)
             if (!take.clipChain)

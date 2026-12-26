@@ -313,7 +313,8 @@ void StripMenus::openEnvelopes(const model::Id& track, const ui::Rect& anchor) {
              std::ranges::find(tr->inputChain, target.object) == tr->inputChain.end()))
             continue;
         rule();
-        lane(target, (fx->label.empty() ? fx->plugin.name : fx->label) + ": " + target.param,
+        lane(target,
+             (fx->label.empty() ? fx->plugin.name : fx->label) + ": " + views::fxParamTitle(target),
              Value::object({{"fx", target.object.str()}}), 0);
     }
     // The strip's sends: their level, pan and mute, automated like the fader's.

@@ -93,7 +93,10 @@ std::string envUnit(const model::Envelope& env, const EnvScale& scale) {
             return "pan";
         case EnvScale::Kind::Boost:
         case EnvScale::Kind::Mute:
+        case EnvScale::Kind::Bypass:
             return "mute";
+        case EnvScale::Kind::Wet:
+            return "wet";
         case EnvScale::Kind::Playrate:
             return "playrate";
         case EnvScale::Kind::Plugin:

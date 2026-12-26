@@ -351,7 +351,7 @@ void bindTurns(Plan& p, const Session& s, std::vector<Stage>& chain, int first, 
         if (!bus && static_cast<int>(i) != first) continue;
         auto& stage = chain[i];
         const auto knobs = polyKnobs(s, &stage);
-        if (!stage.bypass && original) {
+        if ((!stage.bypass || stage.host.bypass.active()) && original) {
             for (const auto& [knob, param] : knobs) missing.erase(knob);
             if (bus && stage.busPart >= 0 && !stage.busMerge) original = false;
         }

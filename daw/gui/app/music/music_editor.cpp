@@ -69,8 +69,8 @@ MusicEditor::MusicEditor(FloatingPanel& panel, AppActions& actions,
                          const auto selected = selectedTrack();
                          for (const auto& e : app_.head().envelopes) {
                              const auto& env = *e.value;
-                             if (!model::mixerEnvelope(env.target) || env.target.param == "mute" ||
-                                 env.target.param == "pan_boost" || env.points.empty())
+                             if (!model::mixerEnvelope(env.target) ||
+                                 model::switchEnvelope(env.target) || env.points.empty())
                                  continue;
                              if (selected && env.target.object == selected)
                                  return draw(e.id, pos, length);

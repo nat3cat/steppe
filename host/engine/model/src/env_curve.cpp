@@ -134,7 +134,7 @@ bool levelEnvelope(const Session& s, Id envelope) {
 bool holdsControl(const EnvTarget& t) {
     using enum Kind;
     const Kind kind = t.object.kind;
-    if (kind == Module) return true;
+    if (kind == Module || hostControl(t)) return true;
     if (t.param == "volume") return kind == Track || kind == Route || kind == Group;
     if (t.param == "pan") return kind == Track || kind == Route;
     return kind == Track && (t.param == "width" || t.param == "pan_left" ||
@@ -153,6 +153,8 @@ double mixerValue(const Session& s, const EnvTarget& t) {
                                         : (track->mute ? 1.0 : 0.0);
     if (const TrackGroup* group = s.groups.find(t.object); group && group->vca)
         return t.param == "volume" ? group->vca->volumeDb : (group->vca->mute ? 1.0 : 0.0);
+    if (const FxInstance* fx = hostControl(t) ? s.fx.find(t.object) : nullptr)
+        return t.param == kWetParam ? fx->wet : (fx->bypass ? 1.0 : 0.0);
     if (const Route* route = s.routes.find(t.object))
         return t.param == "volume" ? route->volumeDb
                : t.param == "pan"  ? route->pan.percent.value_or(0.0)

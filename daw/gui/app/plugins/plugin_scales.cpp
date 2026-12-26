@@ -64,6 +64,7 @@ std::optional<views::EnvScale> PluginScales::operator()(const model::Envelope& e
         return scale;
     }
     if (env.target.object.kind != model::Kind::Fx) return std::nullopt;
+    if (model::hostControl(env.target)) return views::envScale(env);
     const auto key = std::make_pair(env.target.object, env.target.param);
     const model::FxInstance* fx = app.head().fx.find(env.target.object);
     static const model::PluginRef missing;

@@ -13,7 +13,9 @@
 #include "plugins/param_menu.h"
 #include "rack/rack_controls.h"
 #include "supple/engine/midi_control.h"
+#include "supple/engine/plugin_library.h"
 #include "supple/json/get.h"
+#include "supple/model/env_curve.h"
 #include "supple/model/schemas.h"
 #include "supple/params/params.h"
 #include "supple/ui/controls.h"
@@ -341,9 +343,9 @@ void ParamPanel::setValue(const std::string& key, json::Value value) {
     run("fx.param.set", json::Value::object({{"fx", fx_.str()}, {"values", std::move(values)}}));
 }
 
-void ParamPanel::showLane(const std::string& key, bool shown, double value) {
-    const auto set =
-        setLaneShown(commands_, {fx_, key}, shown, json::Value::object({{"fx", fx_.str()}}), value);
+void ParamPanel::showLane(const model::EnvTarget& target, bool shown, double value) {
+    const auto set = setLaneShown(commands_, target, shown,
+                                  json::Value::object({{"fx", target.object.str()}}), value);
     if (!set) commands_.notices().error(set.error());
 }
 
@@ -351,7 +353,7 @@ void ParamPanel::automate(const std::string& key, double value) {
     const model::EnvTarget target{fx_, key};
     if (std::ranges::any_of(app_.head().envelopes,
                             [&](const auto& e) { return e.value->target == target; }))
-        return showLane(key, true, value);
+        return showLane(target, true, value);
     const auto added =
         addEnvelope(commands_, target, json::Value::object({{"fx", fx_.str()}}), value);
     if (!added) commands_.notices().error(added.error());
@@ -381,9 +383,42 @@ void ParamPanel::openMenu(const Param& param, ui::Point at) {
         const bool shown = laneShown(s, target);
         items.push_back(
             {(shown ? "Hide lane: " : "Show lane: ") + name, "",
-             [this, key, shown, value = param.value] { showLane(key, !shown, value); }});
+             [this, target, shown, value = param.value] { showLane(target, !shown, value); }});
     }
     root_.openMenu("fx.param.menu", std::move(items), anchor);
+}
+
+void ParamPanel::openHostMenu(model::Id fx, const std::string& param, ui::Point at) {
+    const model::Session s = app_.head();
+    const model::FxInstance* effect = s.fx.find(fx);
+    if (!effect) return;
+    fx_ = fx;
+    const model::EnvTarget target{fx, param};
+    const std::string name = views::fxParamTitle(target);
+    // An instrument has no dry sound to mix with.
+    const auto plugin = app_.plugins().find(effect->plugin.id);
+    const bool moves = param != model::kWetParam || !plugin || !plugin->instrument;
+    std::vector<ui::MenuItem> items;
+    if (openLearn) {
+        readLearned();
+        const auto bound = learned_.find(param);
+        items.push_back(
+            {"MIDI learn: " + name + "…" +
+                 (bound == learned_.end() ? ""
+                                          : " (" + engine::describe(bound->second.control) + ")"),
+             "", [this, param, name] { learn(param, name); }, moves});
+    }
+    const bool shown = laneShown(s, target);
+    items.push_back({(shown ? "Hide lane: " : "Show lane: ") + name, "",
+                     [this, target, shown, value = model::mixerValue(s, target)] {
+                         showLane(target, !shown, value);
+                     },
+                     moves || shown});
+    if (param == model::kWetParam)
+        items.push_back({"Reset to 100 %", "Double-click", [this, fx] {
+                             run("fx.set", json::Value::object({{"fx", fx.str()}, {"wet", 100.0}}));
+                         }});
+    root_.openMenu("fx.host.menu", std::move(items), {at.x, at.y, 1, 1});
 }
 
 // --- MIDI learn ----------------------------------------------------------------------

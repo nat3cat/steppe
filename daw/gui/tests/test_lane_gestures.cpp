@@ -99,6 +99,38 @@ TEST_CASE("automation lanes: shown under their strip, points added, moved and de
     CHECK_FALSE(f.view->trackLayout().indexOfEnv(env));
 }
 
+TEST_CASE("automation lanes: a point drawn in a switch's lane holds until the next") {
+    Fixture f;
+    if (!f.ok) return;
+    const model::Id track = f.view->trackLayout().rows()[0].track;
+    const auto lane = [&](const char* param) {
+        const auto added = requireValue(f.dispatcher->execute(
+            {"env.add",
+             json::Value::object({{"track", track.str()},
+                                  {"param", param},
+                                  {"points", json::Value(json::Array{json::Value::object(
+                                                 {{"beat", 0}, {"value", 0}})})}}),
+             kUser}));
+        f.sync();
+        return *model::Id::parse(added.find("env")->asString());
+    };
+    const auto click = [&](model::Id env) {
+        const auto row = f.view->trackLayout().indexOfEnv(env);
+        REQUIRE(row);
+        const ui::Rect area = views::Lanes::envArea(f.view->rowRect(*row));
+        f.click({f.view->xAt(f.app->head().timeMap->secondsAt(8)) + 1, area.y + 4});
+        const auto& points = f.app->head().envelopes.find(env)->points;
+        REQUIRE(points.size() == 2);
+        return points[1];
+    };
+    const model::Id mute = lane("mute");
+    const model::EnvPoint muted = click(mute);
+    CHECK(muted.value == 1);
+    CHECK(muted.shape == model::PointShape::Square);
+    // A level is still drawn as a line.
+    CHECK(click(lane("volume")).shape == model::PointShape::Linear);
+}
+
 TEST_CASE("automation lanes: a rack's knob has the writing modes") {
     Fixture f;
     if (!f.ok) return;

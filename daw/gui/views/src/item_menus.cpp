@@ -541,8 +541,7 @@ void ItemGestures::openEnvMenu(model::Id env, ui::Point at) {
         auto args = json::Value::object({{"env", env.str()}, {"position", beat}, {"length", 4.0}});
         add("Insert automation item",
             step("Insert automation item", "autoitem.add", std::move(args)));
-        if (onDrawMusic && model::mixerEnvelope(en->target) && en->target.param != "mute" &&
-            en->target.param != "pan_boost")
+        if (onDrawMusic && model::mixerEnvelope(en->target) && !model::switchEnvelope(en->target))
             add(
                 "Draw with music code…", [this, env, beat] { onDrawMusic(env, beat); },
                 !en->points.empty());

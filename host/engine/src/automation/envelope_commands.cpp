@@ -212,7 +212,8 @@ void addEnvAdd(cmd::Registry& registry) {
         "CLAP id or parameter name; a semantic plugin's parameter "
         "named by id or name is "
         "stored by its key, its plain points converted to the key's "
-        "units: converted), or "
+        "units: converted; host.wet, 0..100 percent, and host.bypass, on at 0.5, are "
+        "what fx.set sets as wet and bypass), or "
         "module (a rack module's knob by key, values in its "
         "unit, a choice by its key; module.describe). points: "
         "[{beat|bar|seconds, value, "
@@ -274,6 +275,10 @@ void addEnvAdd(cmd::Registry& registry) {
         {"Sweep a plugin parameter",
          j(R"({"fx": "fx_2", "param": "gain", "points": [{"beat": 0, "value": "-12 dB", "shape": "slow"}, {"beat": 4, "value": 0}]})"),
          j(R"({"env": "en_1", "points": 2, "param": "gain", "param_name": "<any>"})"),
+         "song_with_fx"},
+        {"An effect that is heard in bar 2 only",
+         j(R"({"fx": "fx_2", "param": "host.bypass", "points": [{"bar": 1, "value": true, "shape": "square"}, {"bar": 2, "value": false, "shape": "square"}, {"bar": 3, "value": true}]})"),
+         j(R"({"env": "en_1", "points": 3, "param": "host.bypass", "param_name": "Bypass"})"),
          "song_with_fx"},
         {"Duck a take halfway through its item",
          j(R"({"take": "tk_1", "param": "volume", "points": [{"beat": 0, "value": 0}, {"beat": 2, "value": "-12 dB"}]})"),

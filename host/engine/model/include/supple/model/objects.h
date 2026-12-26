@@ -619,6 +619,12 @@ struct EnvTarget {
     std::string param;    // volume|pan|mute, pitch for takes, playrate on tr_0, or plugin key/id
     bool operator==(const EnvTarget&) const = default;
 };
+// What the host does around a plug-in, on the FX beside the plug-in's own parameters: how much of
+// its output is heard, in percent, and its bypass, on from 0.5.
+inline constexpr std::string_view kWetParam = "host.wet", kBypassParam = "host.bypass";
+inline bool hostControl(const EnvTarget& t) {
+    return t.object.kind == Kind::Fx && (t.param == kWetParam || t.param == kBypassParam);
+}
 
 struct Envelope {
     EnvTarget target;

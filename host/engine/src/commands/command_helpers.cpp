@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "automation/env_domain.h"
+#include "commands/owner_args.h"
 #include "supple/commands/dsp.h"
 #include "supple/engine/racks.h"
 #include "supple/time/timeline.h"
@@ -71,6 +72,31 @@ static std::optional<units::Unit> mixerUnit(model::Kind kind, const std::string&
     return std::nullopt;
 }
 
+// The wet level or the bypass of a plug-in.
+static Result<EnvDomain> hostDomain(EngineApp& app, const model::Session& s,
+                                    const model::EnvTarget& t, const char* path) {
+    const model::FxInstance& fx = *s.fx.find(t.object);
+    const bool wet = t.param == model::kWetParam;
+    if (clipKindOfFx(s, t.object))
+        return Error("clip.unsupported",
+                     "the wet level and the bypass of a clip's take FX follow no envelope", path,
+                     "automate a parameter of the plug-in, or put the plug-in on the track");
+    const auto info = app.plugins().find(fx.plugin.id);
+    if (wet && info && info->instrument)
+        return Error("env.param", "an instrument has no dry sound to mix with", path,
+                     "automate its level, or its host.bypass");
+    if (const auto notes = wet ? Result<bool>(false) : app.fx().outputsNotes(t.object, fx);
+        notes && *notes)
+        return Error("env.param", "the bypass of a plug-in that sends notes follows no envelope",
+                     path, "automate a parameter of the plug-in, or mute its MIDI send");
+    EnvDomain d;
+    d.mixer = wet ? units::Unit::percent : units::Unit::none;
+    d.range = wet ? std::pair{0.0, 100.0} : std::pair{0.0, 1.0};
+    d.canonical = t.param;
+    d.paramName = wet ? "Wet level" : "Bypass";
+    return d;
+}
+
 Result<EnvDomain> envDomain(EngineApp& app, const model::Session& s, const model::EnvTarget& t,
                             const char* path, detail::Ambiguity ambiguity) {
     EnvDomain d;
@@ -124,6 +150,7 @@ Result<EnvDomain> envDomain(EngineApp& app, const model::Session& s, const model
                              : "volume, pan, mute");
         return d;
     }
+    if (model::hostControl(t)) return hostDomain(app, s, t, path);
     const model::FxInstance& fx = *s.fx.find(t.object);
     auto schema = app.fx().schema(fx);
     if (!schema) return std::move(schema).error();
@@ -205,9 +232,17 @@ Result<double> envValue(const EnvDomain& d, const json::Value& v, const std::str
     }
     if (d.mixer) {
         if (v.isBool()) return v.asBool() ? 1.0 : 0.0;
-        if (v.isNumber()) return v.asDouble();
-        if (v.isString() && *d.mixer != units::Unit::none)
-            return located(units::parseQuantity(v.asString(), *d.mixer));
+        const auto given =
+            v.isNumber() ? std::optional(Result<double>(v.asDouble()))
+            : v.isString() && *d.mixer != units::Unit::none
+                ? std::optional(located(units::parseQuantity(v.asString(), *d.mixer)))
+                : std::nullopt;
+        if (given && *given && d.range &&
+            !(**given >= d.range->first && **given <= d.range->second))
+            return Error(
+                "env.value", "out of range", path,
+                *d.mixer == units::Unit::percent ? "0 to 100 percent" : "true, false, 0 or 1");
+        if (given) return *given;
         return Error(
             "env.value", "a number (or text with a unit)", path,
             "provide a number in the parameter's physical unit, or unit text such as \"-6 dB\"");

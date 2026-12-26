@@ -21,7 +21,7 @@
 namespace supple::views {
 
 struct EnvScale {
-    enum class Kind { Volume, Pan, Percent, Mute, Boost, Playrate, Plugin };
+    enum class Kind { Volume, Pan, Percent, Mute, Boost, Playrate, Wet, Bypass, Plugin };
     Kind kind = Kind::Volume;
     std::shared_ptr<const params::DescribedParam> param;  // Plugin: range, curve, units
     bool normalizedInterpolation = true;                  // semantic and normalized plug-in lanes
@@ -43,10 +43,14 @@ struct EnvScale {
 // what the engine plays for a modulated parameter, before its range clamp.
 double modulatedValue(const EnvScale& scale, double base, double offset);
 
-// The scale of a mixer envelope or the main master's playrate; nullopt for others.
+// The scale of a mixer envelope, of an effect's wet level or bypass, or of the main master's
+// playrate; nullopt for others.
 std::optional<EnvScale> envScale(const model::Envelope& env);
-// "Volume", "Pan", "Mute", "Playrate" (or the parameter key).
+// "Volume", "Pan", "Mute", "Playrate", "Wet level", "Bypass" (or the parameter key).
 std::string envTitle(const model::Envelope& env);
+// An effect's parameter where no description names it: its key, or "Wet level" and "Bypass" for the
+// two that are the host's.
+std::string fxParamTitle(const model::EnvTarget& target);
 // With a send's destination: "Send → Reverb · Volume"; a plug-in parameter
 // with its effect and the name its description gives (the scale's), else its
 // key: "Marram · Filter 1 Cutoff", and "(take)" after a take's effect's
