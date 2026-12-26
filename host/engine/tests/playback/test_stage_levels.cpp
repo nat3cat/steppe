@@ -170,6 +170,69 @@ TEST_CASE("levels: what someone is heard through glides over a seek, a stop and 
             }
 }
 
+TEST_CASE("levels: a take's effect starts every pass as it started the first" *
+          doctest::description("rt")) {
+    // An item that a loop comes back to: its effect goes from dry to wet, or in and out of its
+    // bypass, over it, and ends elsewhere than it starts.
+    const engine_fixture::ProcessTempDir folder("supple-take-levels-", true);
+    audio::AudioData constant;
+    constant.sampleRate = 48000;
+    constant.channels = {std::vector<float>(48000, .5f), std::vector<float>(48000, -.25f)};
+    REQUIRE(audio::writeWav(folder.path / "media" / "constant.wav", constant));
+    constexpr double kLoop = 1.25;
+    const auto session = [&](std::string_view param, const Points& points, bool late) {
+        model::EditTxn t(model::Session::create(model::Project::linear()), 1);
+        const Id track = engine_fixture::addChannel(t);
+        model::Take take;
+        take.source = t.create(model::MediaSource{"constant.wav", "", "wav", 48000, 2, 48000});
+        const Id fx = t.create(gain(-12, late));
+        take.chain = {fx};
+        model::Item item;
+        item.track = track;
+        item.timebase = model::ItemTimebase::Time;
+        item.position = .5;
+        item.length = .5;
+        item.activeTake = t.create(take);
+        item.takes = {*item.activeTake};
+        t.create(item);
+        draw(t, fx, param, points);
+        return requireValue(t.commit());
+    };
+    for (const auto& [param, points] :
+         {std::pair{model::kWetParam, Points{{.5, 0}, {1, 100}}},
+          // Just before the item, where no one hears it yet: how far ahead of the item its effect
+          // is entered depends on the block.
+          {model::kWetParam, Points{{0, 100, kHold}, {.4995, 0, kHold}, {.75, 100, kHold}}},
+          {model::kBypassParam, Points{{.5, 1, kHold}, {.75, 0, kHold}}}})
+        for (const EngineOptions& options : kEngines)
+            for (const std::uint32_t block : {64u, 333u, 512u})
+                for (const bool late : {false, true}) {
+                    CAPTURE(param);
+                    CAPTURE(options.anticipative);
+                    CAPTURE(block);
+                    CAPTURE(late);
+                    constexpr auto kPass = std::int64_t(kLoop * 48000);
+                    auto [pool, media, backend, engine] =
+                        ManualRig(options, {.sampleRate = 48000, .blockSize = block},
+                                  {.captureFrames = 3 * kPass + 4096});
+                    REQUIRE(engine.load(session(param, points, late), folder.path));
+                    engine.setLoop(0, kLoop, true);
+                    engine.play();
+                    runFrames(engine, backend, options, 3 * kPass + 4096, block);
+                    const std::size_t from = engine.outputLatency();
+                    CHECK(engine.processErrors() == 0);
+                    engine.stop();
+                    for (const auto& x : backend.capture().channels) {
+                        const std::vector<float> first(x.begin() + std::ptrdiff_t(from),
+                                                       x.begin() + std::ptrdiff_t(from) + kPass);
+                        CHECK(peakOf(first, 24000, 48000) > .2);
+                        for (const std::size_t pass : {1u, 2u})
+                            CHECK(maxDiff(x, from + pass * std::size_t(kPass), first,
+                                          std::size_t(kPass)) == 0);
+                    }
+                }
+}
+
 namespace {
 
 // A buss of six channels, each with a tone of its own, `chain` on it, and its channels `heard` and

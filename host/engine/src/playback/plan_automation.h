@@ -53,6 +53,8 @@ struct Automation {
     std::size_t cursor = 0;              // playback is monotonic: most lookups stay beside it
     PlayrateTimeline* timeline = nullptr;
     std::int64_t deviceShift = 0;
+    // Where, as it is drawn, it is first heard: before, it has the value there.
+    std::int64_t begins = std::numeric_limits<std::int64_t>::min();
     Automation() = default;
     explicit Automation(Curve made) { draw(std::move(made)); }
     void draw(Curve made) {
@@ -68,10 +70,11 @@ struct Automation {
     void shift(std::int64_t by) { deviceShift += by; }
     double at(std::int64_t device) SUPPLE_RT {
         const auto pts = points();
-        const double s =
-            timeline ? timeline->absolutePosition(device - deviceShift) + double(deviceShift)
-                     : double(device);
+        double s = timeline ? timeline->absolutePosition(device - deviceShift) + double(deviceShift)
+                            : double(device);
         const double origin = timeline ? timeline->origin() : 0;
+        if (begins != std::numeric_limits<std::int64_t>::min())
+            s = std::max(s, double(begins + deviceShift) + origin);
         const auto place = [&](const Curve::Pt& pt) { return double(sampleOf(pt)) + origin; };
         if (s < place(pts.front())) return pts.front().value;
         if (s < place(pts[cursor])) cursor = 0;

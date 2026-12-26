@@ -60,7 +60,8 @@ test of strips:
 and MIDI notes held across a loop or the item's start are struck there and end where they should
 (`model::SourceBeatMapping`, which the pictures of takes use too), and so are
 [its controllers](midi.md#the-edges-of-an-item). Notes and controllers past the source's length aren't part of the
-loop.
+loop. Its effects start afresh each time the song comes to it, with the wet level and bypass that their envelopes
+have where the item starts.
 
 **A stage** runs one plug-in with dry and wet, bypass, pins and oversampling.
 

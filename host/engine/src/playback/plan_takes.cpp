@@ -114,12 +114,13 @@ void playClip(Plan& p, Clip& c, const ChainAudio& into, std::int64_t pos, std::u
 
 namespace {
 
-// A take chain entered (again): its stages start fresh, holding nothing.
+// A take chain entered (again): its stages start fresh, as if they had never run.
 void restartTakeChain(TakeChain& tc, const void* self) SUPPLE_RT {
     tc.active = true;
     for (Stage& st : tc.chain) {
         st.voices.clear();
         st.sleeping = false;
+        st.levels.restart();
         clearStageDelays(st);
         if (!stageUnavailable(st, self)) st.instance->reset();
     }
