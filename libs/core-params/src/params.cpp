@@ -281,15 +281,16 @@ Result<double> fromJson(const ParamSpec& p, const json::Value& v, bool acceptUni
     switch (p.type) {
         case Type::Bool:
             if (v.isBool()) return v.asBool() ? 1.0 : 0.0;
+            if (v.isNumber() && (v.asDouble() == 0 || v.asDouble() == 1)) return v.asDouble();
             if (v.isString() && acceptUnitStrings) return parse(p, v.asString());
             return typeError();
         case Type::Enum:
             if (v.isString()) return parse(p, v.asString());
-            if (v.isInt()) {
-                const auto i = v.asInt();
-                if (i >= 0 && static_cast<std::size_t>(i) < p.choices.size())
-                    return static_cast<double>(i);
-                return parse(p, std::to_string(i));
+            // An automation lane holds its choices as doubles.
+            if (v.isNumber() && isInteger(v.asDouble())) {
+                const double i = v.asDouble();
+                if (i >= 0 && i < static_cast<double>(p.choices.size())) return i;
+                return parse(p, json::writeCompact(v));
             }
             return typeError();
         case Type::Float:

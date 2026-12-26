@@ -93,6 +93,7 @@ Result<double> parse(const ParamSpec& p,
 // --- JSON ------------------------------------------------------------------------
 
 json::Value toJson(const ParamSpec& p, double physical);  // number / enum key / bool
+// What toJson gives, or for a choice its index and for a switch 0 or 1, which automation holds.
 Result<double> fromJson(const ParamSpec& p, const json::Value& v, bool acceptUnitStrings = true);
 
 // --- a plug-in's description -----------------------------------------------------

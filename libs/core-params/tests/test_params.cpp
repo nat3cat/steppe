@@ -270,6 +270,13 @@ TEST_CASE("JSON values in physical units") {
     CHECK(*fromJson(P("filter.mode"), json::Value("bandpass")) == 1);
     CHECK(*fromJson(P("filter.mode"), json::Value(2)) == 2);
     CHECK(*fromJson(P("bypass"), json::Value(false)) == 0);
+    // As an automation lane holds them.
+    CHECK(*fromJson(P("filter.mode"), json::Value(2.0)) == 2);
+    CHECK(*fromJson(P("bypass"), json::Value(1.0)) == 1);
+    CHECK(*fromJson(P("bypass"), json::Value(0)) == 0);
+    CHECK(requireError(fromJson(P("filter.mode"), json::Value(1.5))).code == "params.type");
+    CHECK(requireError(fromJson(P("filter.mode"), json::Value(99.0))).code == "params.enum");
+    CHECK(requireError(fromJson(P("bypass"), json::Value(0.5))).code == "params.type");
     auto t = requireError(fromJson(P("bypass"), json::Value(3)));
     CHECK(t.code == "params.type");
     CHECK(t.hint == "e.g. false");

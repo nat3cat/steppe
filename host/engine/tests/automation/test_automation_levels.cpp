@@ -157,6 +157,15 @@ TEST_CASE_FIXTURE(Levels, "a plug-in's parameter moves its level lane in the par
           std::vector<std::string>{"/envelopes/en_1"});
 }
 
+TEST_CASE_FIXTURE(Levels, "a plug-in's list moves its level lane by its index too") {
+    setupFixture(*app, d, "song_with_fx");
+    run("env.add", R"({"fx":"fx_2","param":"latency","points":[{"beat":0,"value":"none"}]})");
+    // As the window's own list of parameters sets it.
+    run("fx.param.set", R"({"fx":"fx_2","values":{"latency":1.0}})");
+    REQUIRE(points().size() == 1);
+    CHECK(points()[0].value == 1);
+}
+
 TEST_CASE_FIXTURE(Levels, "a plain plug-in's parameter moves its level lane, named or numbered") {
     run("track.add");
     run("fx.add", R"({"track":"tr_1","plugin":"com.suppleaudio.test.fixed-gain"})");

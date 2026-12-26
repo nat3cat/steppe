@@ -143,7 +143,7 @@ that stretch the old curve plays as it did:
   as again, and a lane with one point has its old level.
 - Write mode begins with the pass, at the value the control has itself, whether anybody moves it or not. A plug-in's
   parameter is first given that value back (`InstancePool::takeBack`). A recording is a pass too.
-- **Nothing is written before the song moves.** While it is [counted in](realtime.md#transport), a move is noted: write
+- **Nothing is written before the song moves.** While it is [counted in](realtime.md#what-the-callback-adds), a move is noted: write
   mode begins with the last value, latch and a touch that is still held write it from the start on, and a touch that has
   ended or a count-in that is stopped leaves nothing. A lane with one point follows its control, as while nothing plays.
 - What a freeze has printed or locked is left as it is: a frozen track's effects, its racks' knobs and what other tracks
@@ -233,7 +233,7 @@ level. From that follow:
 A plug-in may keep an offset across a reset, so the plan remembers what it sent for each parameter.
 
 - **The first block of a run sends every modulated parameter**, on the grid or not. A run begins where an
-  offline render would begin: at a play start, a seek or a pause ([an epoch](realtime.md#transport)). Racks
+  offline render would begin: at a play start, a seek or a pause ([an epoch](realtime.md#what-the-callback-adds)). Racks
   restart there and delays are empty, so what follows is what a render from there gives, except in a strip
   someone [is heard through](realtime.md#cuts-and-monitoring). A loop's wrap is no such place: racks and delays
   run on over it.

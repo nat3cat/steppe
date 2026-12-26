@@ -160,6 +160,20 @@ TEST_CASE_FIXTURE(Song,
     CHECK(laneOf({kFirst, "volume"})->points == ride);
 }
 
+TEST_CASE_FIXTURE(Song, "a plug-in's list is pasted as it was copied") {
+    run("env.add",
+        R"({"fx":"fx_2","param":"latency","points":[{"beat":0,"value":"none","shape":"square"},{"beat":5,"value":"short","shape":"square"},{"beat":7,"value":"none"}]})");
+    auto pieces =
+        run("env.copy", R"({"stretches":[{"track":"tr_1","from":4,"to":8}]})")["stretches"]
+            .asArray()[0]["pieces"];
+    for (auto& piece : pieces.asArray()) piece["at"] = 16.0;
+    run("env.paste", json::Value::object({{"pieces", pieces}}));
+    CHECK(value("en_4", 16.5) == 0);
+    CHECK(value("en_4", 17.5) == 1);
+    CHECK(value("en_4", 19.5) == 0);
+    CHECK(value("en_4", 5.5) == 1);
+}
+
 TEST_CASE_FIXTURE(Song, "a take's plug-ins keep their automation under the item that is moved") {
     const auto take = app->head().items.find(*model::Id::parse(item))->takes.front().str();
     const auto fx =
