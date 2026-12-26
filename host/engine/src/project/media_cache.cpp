@@ -678,7 +678,7 @@ Result<std::vector<MediaCache::Audio>> MediaCache::stretch(Bundle& bundle, doubl
                (loops ? "|loop" : "");
     }
 
-    std::string lasting = name;
+    std::string lasting = name, unhashed = name;
     struct Part {
         Bundle::Input* input;
         std::int64_t first;  // the frame of the audio that the map calls 0
@@ -699,6 +699,7 @@ Result<std::vector<MediaCache::Audio>> MediaCache::stretch(Bundle& bundle, doubl
         const std::string at = "@" + std::to_string(first);
         name += "|" + *identity + at;
         lasting += "|" + lastingIdentity(input.file.path, input.file.hash) + at;
+        unhashed += "|" + fileIdentity(input.file.path).value_or("") + at;
         parts.push_back({&input, first, {}});
     }
     const auto output = [&](std::size_t p) { return name + "#" + std::to_string(p); };
@@ -710,6 +711,9 @@ Result<std::vector<MediaCache::Audio>> MediaCache::stretch(Bundle& bundle, doubl
     for (std::size_t p = 0; p < parts.size(); ++p) {
         if (!parts[p].input->played) continue;
         auto audio = live(output(p));
+        // Recordings get their hashes once they are written, while they already play.
+        if (!audio) audio = live(unhashed + "#" + std::to_string(p));
+        if (audio) live_.insert_or_assign(output(p), audio);
         complete = complete && audio;
         give(p, std::move(audio));
     }

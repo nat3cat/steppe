@@ -356,3 +356,53 @@ TEST_CASE("a file recorded with one that is gone still plays") {
     CHECK_FALSE(sources->takes.at({Kind::Take, 2}).data);
     CHECK(sources->takes.at({Kind::Take, 2}).error);
 }
+
+TEST_CASE("clips play files recorded together in phase") {
+    Mics m(.03);
+    m.record();
+    m.slowDown(.8);
+    m.run("scene.add");
+    m.run("clip.add", R"({"track":"tr_1","scene":"sc_1","item":"it_1"})");
+    m.run("clip.add", R"({"track":"tr_2","scene":"sc_1","item":"it_2"})");
+    m.run("item.remove", R"({"item":"it_1"})");
+    m.run("item.remove", R"({"item":"it_2"})");
+    MediaCache cache;
+    const auto sources =
+        requireValue(cache.prepareSources(m.app->head(), m.app->projectDir(), kRate));
+    REQUIRE(sources->takes.size() == 2);
+    const auto& near = *sources->takes.begin()->second.data;
+    const auto& far = *sources->takes.rbegin()->second.data;
+    Samples sum;
+    for (std::int64_t n = 0; n < near.frames(); ++n)
+        sum.push_back(near.sample(0, n, engine::detail::Miss::Wait) +
+                      far.sample(0, n, engine::detail::Miss::Wait));
+    CHECK(sum.size() == 180000);
+    CHECK(peak(sum) < .06);
+}
+
+TEST_CASE("files recorded together are not stretched again when their hashes are known") {
+    Mics m;
+    auto files = m.files(kChased);
+    for (RecordedTake& r : files) r.hash.clear();
+    REQUIRE(m.app->commitTakes(files));
+    MediaCache cache;
+    const auto prepared = [&](const model::Session& s) {
+        return requireValue(cache.prepareSources(s, m.app->projectDir(), kRate));
+    };
+    model::Session s = m.app->head();
+    for (const auto& e : s.media) REQUIRE(e.value->hash.empty());
+    const auto first = prepared(s);
+    // One after the other, as they are read.
+    for (const unsigned n : {1, 2}) {
+        model::EditTxn t(s, s.version + 1);
+        const Id source = *s.takes.find({Kind::Take, n})->source;
+        t.modify<model::MediaSource>(source, [](model::MediaSource& md) {
+            md.hash = "sha256:" + std::string(64, 'a' + char(md.path.size() % 7));
+        });
+        s = requireValue(t.commit());
+        const auto now = prepared(s);
+        CHECK(now != first);
+        for (const auto& [take, playing] : now->takes)
+            CHECK(playing.data == first->takes.at(take).data);
+    }
+}
