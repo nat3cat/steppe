@@ -560,6 +560,34 @@ TEST_CASE("audition: a file that says more than it holds plays what is there") {
     t.decode();
     CHECK_FALSE(app->audition().status().playing);
     CHECK(errors() == std::vector<std::string>{"audio.truncated"});
+    // However little is left, it is heard.
+    fs::resize_file(flac, whole / 5);
+    requireValue(t.play(flac));
+    const auto start = t.hear();
+    REQUIRE(start[0].size() > 40000);
+    CHECK(start[0].size() < 65000);
+    CHECK(std::equal(start[0].begin(), start[0].begin() + 40000, expected.channels[0].begin()));
+    CHECK(errors() == std::vector<std::string>{"audio.truncated"});
+}
+
+TEST_CASE("audition: a short file that doesn't say how long it is has its length while it plays") {
+    AuditionApp t(3000);
+    auto& app = t.app;
+    const fs::path flac = app->mediaDir() / "hit.flac";
+    REQUIRE(audio::writeFlac(flac, disk_audio::noise(0.5, 2, 3)));
+    {  // as a program writes it that can't go back: no frame count in its header
+        std::fstream io(flac, std::ios::in | std::ios::out | std::ios::binary);
+        char bytes[5];
+        io.seekg(21).read(bytes, 5);
+        bytes[0] = static_cast<char>(bytes[0] & 0xf0);
+        std::fill(bytes + 1, bytes + 5, '\0');
+        io.seekp(21).write(bytes, 5);
+    }
+    t.start();
+    requireValue(t.play(flac));
+    t.decode();
+    CHECK(app->audition().status().playing);
+    CHECK(app->audition().status().seconds == 0.5);
 }
 
 TEST_CASE("audition: a file that moves while it plays goes on, and one that is gone says so") {

@@ -296,7 +296,7 @@ void SideBrowser::addAudioFiles(BrowserPage& page, BrowserPage::Texts texts) {
         if (!playing_ || playing_->page != &page) return;
         // A source whose file is elsewhere since a save is the same row.
         if (!chosen || chosen->id != playing_->id ||
-            (chosen->id.empty() && chosen->path != playing_->path))
+            (chosen->id.empty() && chosen->path != playing_->row))
             stopPlay();
     };
     page.addResults(std::move(texts));
@@ -537,18 +537,25 @@ void SideBrowser::play(BrowserPage& page, double start) {
     const auto played = commands_.tryRun(
         "audition.play", json::Value::object({{"path", file->path.string()}, {"start", start}}));
     if (!played) return page.setStatus(played.error().message);
-    playing_ = Playing{&page, file->id, file->path, file->name, {}};
+    const engine::AuditionStatus now = app_.audition().status();
+    playing_ = Playing{&page, file->id, file->path, file->path, now.play, file->name, {}};
     page.setPlaying(true);
-    showPlace(app_.audition().status());
+    showPlace(now);
+}
+
+// What was played from here, wherever a save has put its file since; or the same
+// file, started again by someone else.
+bool SideBrowser::stillPlays(const engine::AuditionStatus& now) {
+    if (!now.playing) return false;
+    if (now.play == playing_->play) playing_->path = now.path;
+    return fs::path(now.path) == playing_->path;
 }
 
 void SideBrowser::stopPlay() {
     if (!playing_) return;
     // Only what was played from here: another file an agent has since
     // started is not this page's to stop.
-    const engine::AuditionStatus now = app_.audition().status();
-    if (now.playing && fs::path(now.path) == playing_->path)
-        (void)commands_.tryRun("audition.stop");
+    if (stillPlays(app_.audition().status())) (void)commands_.tryRun("audition.stop");
     playEnded({});
 }
 
@@ -583,14 +590,10 @@ void SideBrowser::sync() {
         // It ended, was stopped or replaced from elsewhere (an agent's
         // audition.play, the engine stopping, another project): Play again.
         const engine::AuditionStatus now = app_.audition().status();
-        // The file moved with the project's media, and is still the row's.
-        const BrowserItem* row = playing_->page->chosen();
-        if (row && row->id == playing_->id && row->path == fs::path(now.path))
-            playing_->path = row->path;
-        if (!now.playing || fs::path(now.path) != playing_->path)
-            playEnded({});
-        else
+        if (stillPlays(now))
             showPlace(now);
+        else
+            playEnded({});
     }
 }
 

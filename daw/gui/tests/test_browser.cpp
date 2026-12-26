@@ -1217,6 +1217,54 @@ TEST_CASE("a recording that plays in the browser goes on when a save moves the p
     CHECK_FALSE(status().playing);
 }
 
+TEST_CASE("a file played from an unsaved project's folder can be stopped after the first save") {
+    Fixture f(false, Fixture::Bundle::Archived, {}, "unsaved");
+    if (!f.ok) return;
+    audio::AudioData audio;
+    audio.sampleRate = 8000;
+    audio.channels.assign(1, std::vector<float>(80 * 8000, 0.25f));
+    const std::filesystem::path recorded = f.app->mediaDir() / "Vocal-1.wav";
+    std::filesystem::create_directories(recorded.parent_path());
+    REQUIRE(audio::writeWav(recorded, audio));
+    auto add = json::Value::object({{"position", 0.0}, {"audio_file", recorded.string()}});
+    add["track"] = f.call("track.add", json::parse(R"({"name":"Vocal"})").value())["track"];
+    (void)f.call("item.add", add);
+
+    gui::BrowserDrag drag(*f.root);
+    gui::SideBrowser browser(*f.root, *f.commands, f.selection, *f.fx, drag);
+    gui::SidePanel side(*f.root);
+    side.addTab("browser", "Browser", ui::Icon::Browser, browser.build(),
+                [&](bool on) { browser.setVisible(on); });
+    f.root->find("window")->add(side.build());
+    side.show("browser");
+    browser.show("files");
+    REQUIRE(browser.openFolder(recorded.parent_path()));
+    f.root->frame(false);
+    engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
+    gui::test::EngineStop stop{*f.app};
+    REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256},
+                               {.anticipative = false}));
+    browser.focusSearch();
+    f.root->text("vocal");
+    f.root->frame(false);
+    REQUIRE(f.root->click("side.browser.files.play"));
+    do {
+        std::this_thread::yield();
+        f.app->tick();
+    } while (f.app->audition().status().decoding);
+    REQUIRE(f.app->audition().status().playing);
+
+    auto save = json::Value::object({{"path", (f.dir / "song" / "song.json").string()}});
+    (void)f.call("project.save", save);
+    REQUIRE_FALSE(std::filesystem::exists(recorded));
+    browser.sync();
+    f.root->frame(false);
+    CHECK(f.app->audition().status().playing);
+    CHECK(f.root->find("side.browser.files.play")->valueText() == "Stop");
+    REQUIRE(f.root->click("side.browser.files.play"));
+    CHECK_FALSE(f.app->audition().status().playing);
+}
+
 // Two projects made by the same steps have the same head version: the page
 // tells the projects apart, not only the versions.
 TEST_CASE("the side panel's browser lists the opened project's media, not the last one's") {

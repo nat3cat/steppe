@@ -103,7 +103,9 @@ class SideBrowser {
     struct Playing {
         BrowserPage* page;
         std::string id;  // the row's
-        std::filesystem::path path;
+        std::filesystem::path row;
+        std::filesystem::path path;  // the same, until a save moves the file
+        std::uint64_t play;          // AuditionStatus::play
         std::string name;
         std::string said;  // the page's status line
     };
@@ -127,6 +129,7 @@ class SideBrowser {
     void stopPlay();                                      // if it still plays
     void playEnded(const std::string& say);
     void showPlace(const engine::AuditionStatus& now);
+    bool stillPlays(const engine::AuditionStatus& now);
 
     ui::Root& root_;
     UiCommands& commands_;

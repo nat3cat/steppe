@@ -38,6 +38,7 @@ struct AuditionStatus {
     std::string path;                  // as AuditionInfo::path
     double seconds = 0, position = 0;  // of one cycle when it loops
     std::optional<double> scoreBeat;   // beat in the score during a music preview
+    std::uint64_t play = 0;            // counts what was started: the same while its file moves
 };
 // Audio made in memory, ready for AuditionPlayer::play. The voice is immutable
 // and shared, so a copy is cheap and it can play again.
@@ -122,6 +123,7 @@ class AuditionPlayer {
     std::uint64_t request_ = 0;                   // the loader's generation for the file being read
     std::uint64_t voice_ = 0;  // the engine's serial for the voice published (0: none)
     std::uint64_t serial_ = 0;
+    std::uint64_t plays_ = 0;
     bool decoding_ = false;
     double rate_ = 0, start_ = 0;
     AuditionInfo info_;

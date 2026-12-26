@@ -97,7 +97,8 @@ Result<std::shared_ptr<const AuditionVoice>> loadAudition(const AuditionFile& fi
     while (!file.reader->waitFor([&] { return stream->ready(start, entry); },
                                  std::chrono::milliseconds(20)))
         if (stop()) return Error("audio.cancelled", "the read was cancelled");
-    if (!stream->holds(start, entry)) return *stream->failure();
+    // What there is plays; service() says when it ended early.
+    if (!stream->holds(start, 1)) return *stream->failure();
     return std::shared_ptr<const AuditionVoice>(std::move(voice));
 }
 
@@ -178,6 +179,7 @@ Result<AuditionInfo> AuditionPlayer::play(const fs::path& file, double start) {
     if (open && open->failed()) open.reset();  // the disk may be back
     request_ = loader_->request({file, info->frames, start, rate_, disk_, std::move(open)});
     decoding_ = true;
+    ++plays_;
     return info_;
 }
 
@@ -194,6 +196,7 @@ Result<AuditionInfo> AuditionPlayer::play(const PreparedAudition& prepared, std:
     rate_ = deviceRate;
     voice_ = engine_->audition(prepared.voice);
     if (voice_ != 0) info_ = info;  // 0: no frames, nothing plays
+    ++plays_;
     return info;
 }
 
@@ -242,7 +245,7 @@ void AuditionPlayer::service() {
             stream_ = voice->stream;
             // What the file did not say, or not truly.
             const double seconds = static_cast<double>(voice->frames()) / rate_;
-            if (std::abs(seconds - info_.seconds) > 1) {
+            if (heard_->info.frames == 0 || std::abs(seconds - info_.seconds) > 1) {
                 info_.seconds = seconds;
                 heard_->info.frames = std::llround(seconds * heard_->info.sampleRate);
             }
@@ -277,6 +280,7 @@ AuditionStatus AuditionPlayer::status() const {
     s.playing = s.decoding || playing;
     if (!s.playing) return s;
     s.path = info_.path;
+    s.play = plays_;
     s.seconds = info_.seconds;
     s.position = playing.value_or(start_);
     if (playing && info_.scoreBeatAt) {
