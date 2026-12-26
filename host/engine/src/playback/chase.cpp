@@ -28,22 +28,6 @@ std::uint32_t whereOf(const host::Event& e) SUPPLE_RT {
 
 constexpr std::uint32_t kSostenuto = 66, kResetControllers = 121;
 
-// Resting's kinds, in its places' order.
-struct Rest {
-    Code code;
-    std::uint8_t status, number, value, high;
-};
-constexpr std::array<Rest, Resting::kKinds> kRests{{
-    {Code::Bend, 0xe0, 0, 0, 64},
-    {Code::Pressure, 0xd0, 0, 0, 0},
-    {Code::Control, 0xb0, 1, 0, 0},
-    {Code::Control, 0xb0, 11, 127, 0},
-    {Code::Control, 0xb0, 64, 0, 0},
-    {Code::Control, 0xb0, 65, 0, 0},
-    {Code::Control, 0xb0, 66, 0, 0},
-    {Code::Control, 0xb0, 67, 0, 0},
-}};
-
 }  // namespace
 
 void ChaseIndexBuilder::add(const host::Event& e) {
@@ -335,45 +319,39 @@ void ChaseIndex::sostenutoLeft(std::size_t cursor,
 }
 
 bool ChaseIndex::sets(std::size_t place, std::size_t cursor) const SUPPLE_RT {
-    const Rest& rest = kRests[place % Resting::kKinds];
+    using Kinds = RestingControllers;
     const auto where = static_cast<std::uint32_t>(place / Resting::kKinds);
-    const Key* key = find(codeOf(where, rest.code, rest.code == Code::Control ? rest.number : 0u));
+    const std::size_t kind = place % Resting::kKinds;
+    const Key* key =
+        find(kind == Kinds::kBend       ? codeOf(where, Code::Bend)
+             : kind == Kinds::kPressure ? codeOf(where, Code::Pressure)
+                                        : codeOf(where, Code::Control, Kinds::kRest[kind][0]));
     return key && last(*key, cursor) != kNone;
 }
 
-std::size_t Resting::place(const host::Event& e, bool& atRest) SUPPLE_RT {
-    if (e.kind != host::Event::Kind::Midi) return kPlaces;
-    for (std::size_t k = 0; k < kKinds; ++k) {
-        const Rest& rest = kRests[k];
-        if ((e.midi[0] & 0xf0) != rest.status) continue;
-        if (rest.code == Code::Control && e.midi[1] != rest.number) continue;
-        atRest = rest.code == Code::Bend       ? e.midi[1] == 0 && e.midi[2] == rest.high
-                 : rest.code == Code::Pressure ? e.midi[1] == 0
-                                               : e.midi[2] == rest.value;
-        return whereOf(e) * kKinds + k;
-    }
-    return kPlaces;
+std::size_t Resting::place(const host::Event& e) SUPPLE_RT {
+    const int kind = e.kind == host::Event::Kind::Midi ? RestingControllers::place(e.midi) : -1;
+    return kind < 0 ? kPlaces : whereOf(e) * kKinds + static_cast<std::size_t>(kind);
 }
 
 host::Event Resting::event(std::size_t place) SUPPLE_RT {
-    const Rest& rest = kRests[place % kKinds];
-    const std::size_t where = place / kKinds;
+    const std::size_t where = place / kKinds, kind = place % kKinds;
     host::Event e;
     e.kind = host::Event::Kind::Midi;
     e.noteId = where >= 16 ? kTakesController : kPlayersController;
-    e.midi[0] = static_cast<std::uint8_t>(rest.status | (where & 15));
-    e.midi[1] = rest.number;
-    e.midi[2] = rest.code == Code::Bend ? rest.high : rest.value;
+    e.midi[0] = RestingControllers::status(where & 15, kind);
+    e.midi[1] = RestingControllers::kRest[kind][0];
+    e.midi[2] = RestingControllers::kRest[kind][1];
     return e;
 }
 
 void ChaseState::hear(const host::Event& e) SUPPLE_RT {
-    bool atRest = false;
-    const std::size_t place = Resting::place(e, atRest);
+    const std::size_t place = Resting::place(e);
     if (place == Resting::kPlaces) return;
     auto& bits = moved[place / Resting::kKinds];
-    const auto bit = static_cast<std::uint8_t>(1u << (place % Resting::kKinds));
-    bits = static_cast<std::uint8_t>(atRest ? bits & ~bit : bits | bit);
+    const auto bit = static_cast<std::uint16_t>(1u << (place % Resting::kKinds));
+    bits =
+        static_cast<std::uint16_t>(RestingControllers::atRest(e.midi) ? bits & ~bit : bits | bit);
 }
 
 }  // namespace supple::engine::detail

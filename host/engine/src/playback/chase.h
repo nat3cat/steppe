@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "midi/player_controls.h"
+#include "midi/resting_controllers.h"
 #include "supple/base/rt.h"
 #include "supple/host/process.h"
 #include "supple/model/ids.h"
@@ -149,9 +150,9 @@ inline constexpr std::int32_t kPlayersController = -1, kTakesController = -2, kS
 // loop ends would otherwise stay down for good. By channel, of the events the track's instrument
 // hears and of those of takes with their own.
 struct Resting {
-    static constexpr std::size_t kKinds = 8, kPlaces = 2 * 16 * kKinds;
-    // The place `e` moves, or kPlaces, and whether it leaves it at rest.
-    static std::size_t place(const host::Event& e, bool& atRest) SUPPLE_RT;
+    static constexpr std::size_t kKinds = RestingControllers::kCount, kPlaces = 2 * 16 * kKinds;
+    // The place `e` moves, or kPlaces.
+    static std::size_t place(const host::Event& e) SUPPLE_RT;
     static host::Event event(std::size_t place) SUPPLE_RT;
 };
 
@@ -167,7 +168,7 @@ struct ChaseState {
     // is no gap to catch up with (rateEvents).
     bool joins = false;
     // The controllers it has left away from rest.
-    std::array<std::uint8_t, Resting::kPlaces / Resting::kKinds> moved{};
+    std::array<std::uint16_t, Resting::kPlaces / Resting::kKinds> moved{};
     std::vector<std::uint32_t> found;  // reserved
     // Someone plays its instrument too: what goes back to rest goes to where they have it. Set with
     // each block, since it lies beside this in the node.

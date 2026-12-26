@@ -319,6 +319,29 @@ TEST_CASE("a start in the middle of the song has its held notes and controllers"
             }
 }
 
+TEST_CASE("a wrap puts every controller back that has a rest") {
+    using Kinds = engine::detail::RestingControllers;
+    for (std::size_t kind = 0; kind < Kinds::kCount; ++kind) {
+        CAPTURE(kind);
+        Song song{.length = 4, .source = 4 * 960};
+        midi::Control moved{3000, midi::ControlKind::CC, 0, Kinds::kRest[kind][0], 100};
+        if (kind == Kinds::kPressure || kind == Kinds::kBend)
+            moved = {3000,
+                     kind == Kinds::kBend ? midi::ControlKind::PitchBend
+                                          : midi::ControlKind::ChannelPressure,
+                     0, 0, 100};
+        song.controls = {moved};
+        auto pool = makePool();
+        const auto out = requireValue(
+            renderOffline(songSession(song), pool,
+                          {.startSeconds = 0, .endSeconds = 4, .loop = std::pair{0.0, 2.0}}));
+        const auto& heard = out.audio.channels[1];
+        REQUIRE(heard.size() == 4 * 48000);
+        CHECK(heard[90000] != heard[0]);
+        CHECK(std::equal(heard.begin(), heard.begin() + 2 * 48000, heard.begin() + 2 * 48000));
+    }
+}
+
 TEST_CASE("a start anywhere in any song sounds as the song does from there") {
     for (unsigned seed = 0; seed < 45; ++seed) {
         CAPTURE(seed);

@@ -64,10 +64,10 @@ On the start's first frame, after what ends there and before what plays there:
 - **It is the arrangement's or the clip's own past**, not what was heard: a clip by its [phase](launcher.md#what-a-track-plays),
   with the controllers of its previous pass, a take with its own instrument for that instrument, a rack's Notes module for
   the track it follows. A clip that is launched starts at its beginning and leaves the controllers as they are.
-- **Where the instrument plays on** (a wrap, a return, a stopped track), the bend, pressure, modulation, expression and
-  pedals that the stream has moved, and that nothing sets before that place, go back to rest. A pedal held at the loop's
-  end is so not held for good. At a play or a seek the plug-ins are reset, and so are a device's
-  [controllers](#to-a-device).
+- **Where the instrument plays on** (a wrap, a return, a stopped track), the controllers that have a rest
+  (`RestingControllers`: bend, pressure, modulation, breath, expression and the pedals), that the stream has moved and
+  that nothing sets before that place, go back to it. A pedal held at the loop's end is so not held for good. At a play
+  or a seek the plug-ins are reset, and so are a device's [controllers](#to-a-device).
 - **A track that waits for another's [latency](engine.md#latency-compensation)** begins that much earlier in the song, so
   its instrument has already sounded that long when the start is heard.
 - **Not brought:** system exclusive messages, single steps (increment, decrement, portamento control), notes that only the
