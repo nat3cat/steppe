@@ -93,6 +93,39 @@ TEST_CASE("an automation lane draws its curve in its track's colour, or its stri
     CHECK(plain.second == 0);
 }
 
+TEST_CASE(
+    "an automation lane kept in seconds draws its points on its curve, as one in beats does") {
+    Gl& g = gl();
+    if (!g.ok) return;
+    peaks::PeakService peaks(std::filesystem::temp_directory_path() / "supple-arrange-env-cache",
+                             [](std::function<void()>) {});
+    const auto draw = [&](model::Timebase timebase) {
+        OneItem o = oneItem("green", "", "");
+        model::EditTxn txn(o.session, 2);
+        model::Envelope env;
+        env.target = {o.track, "volume"};
+        env.timebase = timebase;
+        env.points = {{0.0, -6.0}, {4.0, 0.0}, {8.0, -12.0}};
+        if (timebase == model::Timebase::Time)
+            for (auto& point : env.points) point.pos = o.session.timeMap->secondsAt(point.pos);
+        txn.create(env);
+        const model::Session session = requireValue(txn.commit());
+        ui::Root root(*g.window, g.fonts, ui::Theme::dark());
+        auto arrange = std::make_unique<views::ArrangeView>(
+            peaks, [](const model::MediaSource&) { return std::filesystem::path{}; },
+            views::TransportSource{});
+        arrange->show(session);
+        arrange->setViewport({0, 60, 0});
+        root.setContent(std::move(arrange));
+        root.damageAll();
+        root.frame(false);
+        gui::test::snapshot(
+            root, timebase == model::Timebase::Time ? "lane-seconds.png" : "lane-beats.png");
+        return root.readBack().rgba;
+    };
+    CHECK(draw(model::Timebase::Time) == draw(model::Timebase::Beats));
+}
+
 TEST_CASE("mixer curves retain their anchors in elapsed time on either side of a drawing") {
     model::EditTxn t(model::Session::create(), 1);
     t.create(model::TempoPointObj{4, 60, false});

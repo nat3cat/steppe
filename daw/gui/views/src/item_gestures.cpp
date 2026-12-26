@@ -37,6 +37,16 @@ std::optional<EnvFrame> envFrame(const ArrangeView& v, model::Id id, const model
     return EnvFrame{Lanes::envArea(v.rowRect(*row)), 0.0, *scale};
 }
 
+const std::vector<model::EnvPoint>& beatPoints(const model::Session& s, const model::Envelope& env,
+                                               std::vector<model::EnvPoint>& room) {
+    // A take's are beats from its item's start.
+    if (env.timebase != model::Timebase::Time || env.target.object.kind == model::Kind::Take)
+        return env.points;
+    room = env.points;
+    for (model::EnvPoint& point : room) point.pos = s.timeMap->beatAt(point.pos);
+    return room;
+}
+
 std::optional<ui::Rect> itemFace(const ArrangeView& v, const model::Item& it,
                                  const FaceChange& by) {
     const model::Session& s = v.session();
@@ -577,7 +587,8 @@ void ItemGestures::selectPointsIn(const ui::Rect& m, PointSelection base) {
         // Keep them separate while appending, even on a leftward drag.
         std::ranges::sort(picked, {}, &model::EnvPoint::pos);
         const auto kept = picked.size();
-        for (const model::EnvPoint& pt : env->points) {
+        std::vector<model::EnvPoint> room;
+        for (const model::EnvPoint& pt : beatPoints(s, *env, room)) {
             const ui::Point at{view_.xAt(s.timeMap->secondsAt(frame->offsetBeats + pt.pos)),
                                frame->y(pt.value)};
             // A take envelope's points beyond its item are not drawn.

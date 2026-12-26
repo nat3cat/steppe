@@ -35,6 +35,11 @@ struct EnvFrame {
 };
 std::optional<EnvFrame> envFrame(const ArrangeView& v, model::Id id, const model::Envelope& env);
 
+// The envelope's points at beats, as the gestures hold them and env.points.set takes them: those of
+// an envelope kept in seconds are made in `room`.
+const std::vector<model::EnvPoint>& beatPoints(const model::Session& s, const model::Envelope& env,
+                                               std::vector<model::EnvPoint>& room);
+
 // An item's face on screen, moved in time and rows, or with an end moved
 // (beats). Nullopt off the rows.
 struct FaceChange {

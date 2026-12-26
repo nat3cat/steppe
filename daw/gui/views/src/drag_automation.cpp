@@ -168,7 +168,8 @@ void setPoints(ItemGestures& g, const std::string& label, const std::vector<Lane
     for (const LanePoints& lane : lanes) {
         const auto* env = s.envelopes.find(lane.env);
         if (!env) continue;
-        if ((ai ? ai->points : env->points) != lane.before) {
+        std::vector<model::EnvPoint> room;
+        if ((ai ? ai->points : beatPoints(s, *env, room)) != lane.before) {
             if (g.onError)
                 g.onError(Error("env.changed", "the automation changed while you were dragging", {},
                                 "drag the point again"));
@@ -284,7 +285,7 @@ DragPtr pressPoints(ItemGestures& g, const ui::PointerEvent& e, model::Id envId,
     if (!frame) return nullptr;
     // Inside an automation item the press edits the item's points (as played,
     // in the loop pass under the pointer); elsewhere the envelope's own.
-    std::vector<model::EnvPoint> points = env->points, before = points;
+    std::vector<model::EnvPoint> room, points = beatPoints(s, *env, room), before = points;
     std::optional<HeldAutoItem> held;
     double passStart = 0, end = kForever;
     if (const auto* entry = hit ? s.autoItems.entry(hit->item) : nullptr) {
@@ -340,9 +341,11 @@ DragPtr pressPoints(ItemGestures& g, const ui::PointerEvent& e, model::Id envId,
                          EnvPointDrag::grab(std::move(points), std::move(selected), *nearest)});
         if (!held)
             for (model::Id other : g.pointEnvelopes())
-                if (const model::Envelope* en = other == envId ? nullptr : s.envelopes.find(other))
-                    lanes.push_back({other, en->points,
-                                     EnvPointDrag::grab(en->points, g.selectedPoints(other))});
+                if (const model::Envelope* en =
+                        other == envId ? nullptr : s.envelopes.find(other)) {
+                    const auto& now = beatPoints(s, *en, room);
+                    lanes.push_back({other, now, EnvPointDrag::grab(now, g.selectedPoints(other))});
+                }
     }
     return std::make_unique<DragPoints>(g, e, free, std::move(lanes), std::move(held), passStart);
 }

@@ -261,8 +261,9 @@ std::vector<model::EnvPoint> ItemGestures::selectedPoints(model::Id envId) const
     const model::Envelope* env =
         sel != pointSel_.end() ? view_.session().envelopes.find(envId) : nullptr;
     if (!env) return {};
-    std::vector<model::EnvPoint> out;
-    for (std::size_t i : selectedIndices(env->points, sel->second)) out.push_back(env->points[i]);
+    std::vector<model::EnvPoint> out, room;
+    const auto& points = beatPoints(view_.session(), *env, room);
+    for (std::size_t i : selectedIndices(points, sel->second)) out.push_back(points[i]);
     return out;
 }
 
@@ -302,8 +303,9 @@ void ItemGestures::togglePoint(model::Id env, const model::EnvPoint& point) {
 }
 
 void ItemGestures::selectAllPoints(model::Id env) {
+    std::vector<model::EnvPoint> room;
     if (const model::Envelope* en = view_.session().envelopes.find(env))
-        selectPoints(env, en->points);
+        selectPoints(env, beatPoints(view_.session(), *en, room));
 }
 
 void ItemGestures::clearPoints() {
@@ -356,8 +358,10 @@ ItemGestures::EnvEdits ItemGestures::pointDeletions(std::size_t* count) const {
     for (model::Id id : pointEnvelopes()) {
         const auto picked = selectedPoints(id);
         *count += picked.size();
+        std::vector<model::EnvPoint> room;
+        const model::Session& s = view_.session();
         edits.push_back(
-            {id, views::deletePoints(view_.session().envelopes.find(id)->points, picked)});
+            {id, views::deletePoints(beatPoints(s, *s.envelopes.find(id), room), picked)});
     }
     return edits;
 }
@@ -392,9 +396,11 @@ void ItemGestures::copyPoints() {
         if (!frame || picked.empty()) continue;
         const double at = frame->offsetBeats + picked.front().pos;  // in time order
         earliest = clip.parts.empty() ? at : std::min(earliest, at);
-        clip.parts.push_back(
-            {id, views::copyPoints(env->points, picked, frame->scale, envUnit(*env, frame->scale)),
-             at});
+        std::vector<model::EnvPoint> room;
+        clip.parts.push_back({id,
+                              views::copyPoints(beatPoints(view_.session(), *env, room), picked,
+                                                frame->scale, envUnit(*env, frame->scale)),
+                              at});
     }
     if (clip.parts.empty()) return;
     for (auto& part : clip.parts) part.at -= earliest;
@@ -417,9 +423,11 @@ Status ItemGestures::pastePoints(double atBeat, std::optional<model::Id> envId) 
         const auto frame = env ? envFrame(view_, *target, *env) : std::nullopt;
         if (!frame) continue;
         // Points are beats from the envelope's start (a take envelope: its item's).
-        edits.push_back({*target, views::pastePoints(env->points, part.clip,
-                                                     atBeat + part.at - frame->offsetBeats,
-                                                     frame->scale, envUnit(*env, frame->scale))});
+        std::vector<model::EnvPoint> room;
+        edits.push_back(
+            {*target, views::pastePoints(beatPoints(view_.session(), *env, room), part.clip,
+                                         atBeat + part.at - frame->offsetBeats, frame->scale,
+                                         envUnit(*env, frame->scale))});
         count += part.clip.points.size();
     }
     return setPoints(edits, count == 1 ? "Paste envelope point" : "Paste envelope points");
@@ -427,9 +435,12 @@ Status ItemGestures::pastePoints(double atBeat, std::optional<model::Id> envId) 
 
 Status ItemGestures::shapePoints(model::PointShape shape) {
     EnvEdits edits;
-    for (model::Id id : pointEnvelopes())
-        edits.push_back({id, views::shapePoints(view_.session().envelopes.find(id)->points,
+    const model::Session& s = view_.session();
+    for (model::Id id : pointEnvelopes()) {
+        std::vector<model::EnvPoint> room;
+        edits.push_back({id, views::shapePoints(beatPoints(s, *s.envelopes.find(id), room),
                                                 selectedPoints(id), shape)});
+    }
     return setPoints(edits, "Envelope point shape");
 }
 

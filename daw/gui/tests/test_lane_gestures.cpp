@@ -167,6 +167,41 @@ TEST_CASE("automation lanes: a rack's knob has the writing modes") {
     }
 }
 
+TEST_CASE("automation lanes: a point of an envelope kept in seconds is dragged where it is drawn") {
+    Fixture f;
+    if (!f.ok) return;
+    model::EditTxn txn(f.app->head(), f.app->head().version + 1);
+    model::Envelope kept;
+    kept.target = {f.view->trackLayout().rows()[0].track, "volume"};
+    kept.timebase = model::Timebase::Time;
+    const auto& map = *f.app->head().timeMap;
+    kept.points = {{map.secondsAt(0), 0}, {map.secondsAt(8), -12}, {map.secondsAt(24), 0}};
+    const model::Id env = txn.create(kept);
+    f.view->show(txn.preview());
+    f.root->frame(false);
+    std::vector<views::EditStep> sent;
+    auto& g = f.view->gestures();
+    g.run = [&](const std::string&, const std::vector<views::EditStep>& steps) {
+        sent = steps;
+        return Result<json::Value>(json::Value::object());
+    };
+    const auto lane = f.view->trackLayout().indexOfEnv(env);
+    REQUIRE(lane);
+    const ui::Rect area = views::Lanes::envArea(f.view->rowRect(*lane));
+    const float y = area.bottom() - static_cast<float>(views::EnvScale{}.toNorm(-12)) * area.h;
+    const float x = f.view->xAtBeat(8), to = f.view->xAtBeat(16);
+    f.root->pointer({ui::PointerEvent::Type::Down, {x, y}, 1});
+    f.root->pointer({ui::PointerEvent::Type::Move, {to, y}, 1});
+    f.root->pointer({ui::PointerEvent::Type::Up, {to, y}, 1});
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].command == "env.points.set");
+    const auto& points = sent[0].args["points"].asArray();
+    REQUIRE(points.size() == 3);
+    CHECK(points[1].find("beat")->asDouble() == doctest::Approx(16));
+    CHECK(points[1].find("value")->asDouble() == doctest::Approx(-12));
+    CHECK(points[2].find("beat")->asDouble() == doctest::Approx(24));
+}
+
 TEST_CASE("automation lanes: draw from a snapped position, edit and detach the code") {
     Fixture f;
     if (!f.ok) return;

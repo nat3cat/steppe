@@ -689,10 +689,13 @@ void Lanes::EnvelopePainter::paintPoints() {
                    pos < e.value->position + e.value->length;
         });
     };
+    const auto beatOf = [&](const model::EnvPoint& point) {
+        return env_->timebase == model::Timebase::Time ? s_.timeMap->beatAt(point.pos) : point.pos;
+    };
     forShownPoints(
-        env_->points, x0_ - 4, x1_ + 4, [&](const auto& point) { return xOfBeat(point.pos); },
+        env_->points, x0_ - 4, x1_ + 4, [&](const auto& point) { return xOfBeat(beatOf(point)); },
         [&](const auto& point, float x) {
-            if (!covered(point.pos)) drawEnvPoint(c_, {x, yOf(point.value)}, ink_);
+            if (!covered(beatOf(point))) drawEnvPoint(c_, {x, yOf(point.value)}, ink_);
         });
 }
 
