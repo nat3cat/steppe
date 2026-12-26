@@ -151,12 +151,13 @@ Result<std::unique_ptr<Application>> Application::create(Options options) {
     if (!engine) return std::move(engine).error();
 
     std::optional<Error> notOpened;
+    std::vector<schema::Warning> warnings;
     if (!options.project.empty()) {
         std::error_code ec;
         const bool there = fs::exists(options.project, ec);
         if (!there)
             notOpened = Error("project.open", "there is no such file");
-        else if (auto opened = (*engine)->open(options.project); !opened)
+        else if (auto opened = (*engine)->open(options.project, &warnings); !opened)
             notOpened = opened.error();
         if (notOpened && there && !options.interactive()) {
             notOpened->message = options.project.string() + ": " + notOpened->message;
@@ -169,6 +170,7 @@ Result<std::unique_ptr<Application>> Application::create(Options options) {
     auto out =
         std::make_unique<Application>(std::move(options), std::move(*window), std::move(*engine));
     out->notOpened_ = std::move(notOpened);
+    out->openWarnings_ = std::move(warnings);
     if (out->options.generate > 0) {
         SUPPLE_TRY(generateSession(out->dispatcher, out->app->mediaDir(), out->options.generate));
         out->files.unsaved.markNew();  // nobody's work: leaving it asks nothing
@@ -749,9 +751,16 @@ bool Application::runStartActions() {
     return true;
 }
 
+void Application::sayOpened() {
+    if (const auto error = std::exchange(notOpened_, std::nullopt))
+        files.showOpenFailed(options.project, *error);
+    auto opened = json::Value::object();
+    cmd::appendWarnings(opened, std::exchange(openWarnings_, {}));
+    files.showOpened(opened);
+}
+
 int Application::run() {
     startAudio();
-    if (notOpened_ && options.interactive()) files.showOpenFailed(options.project, *notOpened_);
     if (!notices.settingsNotice().empty()) notices.say(notices.settingsNotice());
     loop.pass();  // reads the project's UI state
     if (options.viewStart >= 0) {
@@ -761,6 +770,7 @@ int Application::run() {
         arrange().setViewport(v);
     }
     if (!runStartActions()) return 1;
+    if (options.interactive()) sayOpened();  // over what the start actions opened
     int status = loop.run();
     const double idleCpu = options.idleSeconds > 0 && !quit_ ? loop.idle(options.idleSeconds) : -1;
     editors.suspendFdWatches();

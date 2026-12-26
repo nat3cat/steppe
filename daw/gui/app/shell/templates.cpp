@@ -215,15 +215,16 @@ void Templates::loadProject(const std::string& name) {
         for (const auto& t : json::items(*listed, "templates"))
             if (json::text(t, "name") == name && t.find("path"))
                 check = json::Value::object({{"path", json::text(t, "path")}, {"template", true}});
-    files_.checkPlugins(
-        "Start a new project from \"" + name + "\"?", std::move(check),
-        [this, name](const json::Value&) {
-            if (!commands_.run("project.template.load", json::Value::object({{"name", name}}),
-                               "Load template"))
-                return false;
-            files_.replaced(true);
-            return true;
-        });
+    files_.checkPlugins("Start a new project from \"" + name + "\"?", std::move(check),
+                        [this, name](const json::Value&) {
+                            const auto loaded = commands_.run("project.template.load",
+                                                              json::Value::object({{"name", name}}),
+                                                              "Load template");
+                            if (!loaded) return false;
+                            files_.replaced(true);
+                            files_.showOpened(*loaded);
+                            return true;
+                        });
 }
 
 }  // namespace supple::gui

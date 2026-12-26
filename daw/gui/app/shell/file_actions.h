@@ -32,9 +32,6 @@ class SafeLoad;
 std::filesystem::path projectFolderPath(std::filesystem::path chosen,
                                         const std::filesystem::path& current);
 
-// The warnings of a command's result, each on a line of its own after a text.
-std::string warningLines(const json::Value& result);
-
 class FileActions {
   public:
     // `post` runs work on a later pass of the UI thread.
@@ -51,6 +48,10 @@ class FileActions {
     void openPath(const std::filesystem::path& path);
     // The project named at start could not be opened, and why.
     void showOpenFailed(const std::filesystem::path& path, const Error& error);
+    // What opening changed or could not find (the warnings of `result`), before a
+    // save writes the project like that. Nothing for a project that opened as it
+    // was saved.
+    void showOpened(const json::Value& result);
     // In projectFolderPath(); `history` keeps main's undo history too. Into another
     // folder it is a job: the project goes on while a worker copies its media.
     // `then` runs once the project is saved, and not at all if that fails.

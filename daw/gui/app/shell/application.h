@@ -91,6 +91,9 @@ class Application {
 
     // Until the app quits or its counted frames are drawn: the exit status.
     int run();
+    // Says once that the project given at the start did not open, or what opening
+    // it changed: its first window is there only after it (run()).
+    void sayOpened();
 
     void setDesign(ui::Design design);  // shown at once, and kept
 
@@ -223,6 +226,7 @@ class Application {
     // A project given on the command line that did not open: said once the
     // window is there (a file manager's double-click shows no stderr).
     std::optional<Error> notOpened_;
+    std::vector<schema::Warning> openWarnings_;   // of one that did
     std::vector<std::filesystem::path> dropped_;  // the files of a drop in progress
     ui::Point dropAt_{};
     bool quit_ = false;

@@ -11,6 +11,7 @@
 #include "shell/file_actions.h"
 #include "shell/quantities.h"
 #include "shell/question.h"
+#include "shell/warning_words.h"
 #include "supple/gui/process.h"
 #include "supple/json/get.h"
 #include "supple/product.h"

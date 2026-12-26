@@ -6,6 +6,7 @@
 
 #include "shell/question.h"
 #include "shell/safe_load.h"
+#include "shell/warning_words.h"
 #include "supple/base/paths.h"
 #include "supple/engine/importable.h"
 #include "supple/gui/process.h"
@@ -45,14 +46,6 @@ std::filesystem::path projectFolderPath(std::filesystem::path chosen,
     if (!current.empty() && fs::equivalent(base, current.parent_path(), ec))
         base = base.parent_path();
     return base / stem / chosen.filename();
-}
-
-std::string warningLines(const json::Value& result) {
-    std::string text;
-    for (const json::Value& warning : json::items(result, "warnings"))
-        if (const std::string line = json::text(warning, "message"); !line.empty())
-            text += "\n" + line;
-    return text;
 }
 
 FileActions::FileActions(ui::Root& root, AppActions& actions, NativeDialogs& dialogs,
@@ -319,6 +312,7 @@ void FileActions::openPath(const std::filesystem::path& path) {
                      if (json::flag(*opened, "autosave_available") ||
                          json::integer(*opened, "recoverable") > 0)
                          recovery.open();
+                     showOpened(*opened);  // over the offer, which it does not answer
                      return true;
                  });
 }
@@ -326,6 +320,26 @@ void FileActions::openPath(const std::filesystem::path& path) {
 void FileActions::showOpenFailed(const std::filesystem::path& path, const Error& error) {
     openMessage(root_, "file.openfailed", ui::Icon::Warning, "The project could not be opened",
                 path.string() + "\n" + error.message + "\nA new project is open instead.");
+}
+
+void FileActions::showOpened(const json::Value& result) {
+    const std::vector<std::string> sentences = warningSentences(result);
+    if (sentences.empty()) return;
+    const int all = static_cast<int>(json::items(result, "warnings").size());
+    if (warningsOf(result, "project.newer_minor") == all) {
+        commands_.notices().say(sentences.front());  // nothing was lost
+        return;
+    }
+    std::string text;
+    for (const std::string& line : sentences)
+        text += (text.empty() ? "" : "\n\n") + views::objectNames(app_.head(), line);
+    openQuestion(root_, {.id = "file.opened",
+                         .icon = ui::Icon::Warning,
+                         .title = "The project did not open as it was saved",
+                         .text = std::move(text),
+                         .width = 540,
+                         .limit = 280,
+                         .answers = {{.id = "file.opened.ok", .label = "OK"}}});
 }
 
 void FileActions::replaced(bool clean) {

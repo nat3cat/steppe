@@ -73,6 +73,13 @@ the rest.
   first. The check and the copy are jobs in the status line.
 - A save that could not keep everything, such as a plug-in's state it could not read,
   lists it.
+- **What opening changed is said before a save writes it.** The warnings of
+  `project.open`, and of a template, a recovery or the project given at the start, are
+  one message over the window: settings a newer version wrote and this one left out (one
+  sentence with their number), branches that did not fit, a mix that is louder than it
+  was. It is in sentences without commands or places in the file
+  (`warning_words.h`). A project that opened as it was saved says nothing, and one of a
+  newer version of which nothing was lost says so in the status line only.
 - **Templates** of projects and tracks are kept by name. A name in use is asked about
   once more. A project from a template is new and unsaved, with its own copy of the audio.
 

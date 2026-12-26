@@ -284,6 +284,7 @@ add_library(gui-app STATIC
   app/shell/templates.cpp
   app/shell/ui_commands.cpp
   app/shell/unsaved_work.cpp
+  app/shell/warning_words.cpp
   app/transport/sync_dialog.cpp
   app/transport/timecode_dialog.cpp
   app/transport/transport_bar.cpp
@@ -406,6 +407,7 @@ if(SUPPLE_BUILD_TESTS)
     tests/test_music_transfer.cpp
     tests/test_music_words.cpp
     tests/test_native_dialogs.cpp
+    tests/test_opened.cpp
     tests/test_plugin_windows.cpp
     tests/test_preferences.cpp
     tests/test_rack_browser.cpp
