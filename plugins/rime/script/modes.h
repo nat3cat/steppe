@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 
-constexpr int kWaves = 48;
+constexpr int kWaves = 51;
 constexpr int kHop = 32;
 constexpr double kSixtyDb = 6.907755278982137;
 double sq(double v) { return v * v; }
@@ -39,6 +39,7 @@ struct Surface {
     double velocity = 0.0, loading = 0.0, middle = 0.0, side = 0.0;
     double scale = 0.0, span = 0.0, strain = 0.0, buckle = 0.0, lastBend = 0.0;
     double warp = 0.0, twist = 0.0;
+    bool bowed = false;
     Contact contact, second;
     double catchLight = 0.0, distance = 0.0, yaw = 0.0;
     bool anchored = false;
@@ -86,6 +87,33 @@ struct Surface {
         waves[which].offset = -imag;
     }
 
+    void hair() {
+        // The hair follows the tangential motion of the rim.
+        // A mallet on the bell sees a different set of lobes.
+        bowed = true;
+        waves[1].grip *= 1.36;
+        waves[5].grip *= 1.28;
+        waves[7].grip *= 1.03;
+        waves[8].grip *= 1.19;
+        waves[10].grip *= 1.34;
+        waves[11].grip *= 0.22;
+        waves[12].grip *= 0.96;
+        waves[20].grip *= 1.22;
+        waves[28].grip *= 0.69;
+        waves[29].grip *= 0.69;
+        waves[32].grip *= 1.28;
+        waves[44].grip *= 2.42;
+        waves[20].radiation *= 1.33;
+        waves[4].radiation *= 0.86;
+        pole(977.8, 9.53, 0.21, .68, .27);
+        pole(775.6, 6.59, 0.46, .177, .44);
+        pole(886.3, 5.12, 0.36, .165, .36);
+        for (int i = 20; i < count; ++i) {
+            waves[i].pan *= 0.32;
+            waves[i].offset *= 0.31;
+        }
+    }
+
 #include "shell.h"
 #include "surfaces.h"
 
@@ -98,6 +126,7 @@ struct Surface {
         distance = 0.0;
         yaw = 0.0;
         anchored = false;
+        bowed = false;
         radiation.seed(18421 + 41 * body);
         if (kind == 0) bronze();
         if (kind == 1) {
@@ -147,12 +176,12 @@ struct Surface {
         const double reach = 6.69 - 2.7 * breadth;
         const double tip = 1120.0 + 12200.0 * hardness * hardness;
         const double otherPoint = abs(point - 0.221 * breadth);
-        const double glide = snap ? 1.0 : travel;
         for (int i = 0; i < count; ++i) {
             Wave& w = waves[i];
             const double a = point - w.place, b = otherPoint - w.place;
-            const double overlap = 1.0 / sq(1.0 + sq(a * reach));
-            const double heel = 1.0 / sq(1.0 + sq(b * reach));
+            const double span = bowed && (i == 0 || i == 13) ? 1.37 * reach : reach;
+            const double overlap = 1.0 / sq(1.0 + sq(a * span));
+            const double heel = 1.0 / sq(1.0 + sq(b * span));
             const double f = w.pitch * scale;
             // Moving the source changes propagation time as well as
             // which lobe of each mode faces the microphones. Rotate
@@ -179,14 +208,18 @@ struct Surface {
                 if (i == 12) light *= 1.19;
                 if (i == 11) light *= 0.81;
                 if (i == 0) light *= 1.16;
+                if (bowed) {
+                    if (i == 13) light *= 1.14 / (1.0 + sq(2.97 * a));
+                    if (i >= 20) light *= 0.79 + 0.34 * sq(hardness);
+                }
             }
             const double slope = 4.9 + i * 0.531 + 7.16 * w.spread;
             const double u = cos(a * slope);
             const double v = cos(b * slope);
-            if (i >= 44)
-                light *= 0.63 + 3.91 * catchLight;
+            if (i >= 44 && i < 48)
+                light *= 0.63 + (bowed ? 5.7 : 3.91) * catchLight;
             else if (i >= 20 && kind == 0 && tool == 0)
-                light *= 1.0 + 1.52 * catchLight;
+                light *= 1.0 + (bowed ? 2.03 : 1.52) * catchLight;
             if (kind == 2 && tool == 1 && !anchored) {
                 const double local = sq(w.pitch / 174.0);
                 light *= 0.93 + 0.91 * local / (1.0 + local);
@@ -203,6 +236,12 @@ struct Surface {
                     targetA *= 0.73;
                     targetB *= 0.73;
                 }
+            }
+            if (bowed) {
+                // The inner edge of a wide ribbon reaches across
+                // the nodal line before the leading edge.
+                if (i == 1 || i == 5) targetB *= 1.17;
+                if (i == 13) targetB *= 0.82;
             }
             w.normal = u * high * passing;
             // The edge of the scraper prefers short waves. The tip of
@@ -250,9 +289,9 @@ struct Surface {
                 w.heel = targetB;
                 w.lip = lip;
             }
-            w.slopeA = (targetA - w.tangent) * glide;
-            w.slopeB = (targetB - w.heel) * glide;
-            w.lipMove = (lip - w.lip) * glide;
+            w.slopeA = (targetA - w.tangent) * travel;
+            w.slopeB = (targetB - w.heel) * travel;
+            w.lipMove = (lip - w.lip) * travel;
         }
     }
 
@@ -332,6 +371,21 @@ struct Surface {
             exchange(14, 0, 14, 7.4 * stress);
             exchange(3, 6, 3, 8.7 * stress);
             exchange(15, 9, 15, 7.6 * stress);
+            if (bowed) {
+                exchange(1, 7, 3, 48.6 * stress);
+                // Energy in the third harmonic of 652 Hz can
+                // descend two octaves and wake the 488 Hz mode.
+                exchange(4, 48, 2, 15.6 * stress);
+                exchange(48, 20, 48, 54.5 * stress);
+                exchange(5, 48, 5, 87.0 * stress);
+                exchange(12, 49, 13, 19.4 * stress);
+                exchange(13, 50, 13, 18.2 * stress);
+                exchange(4, 19, 4, 21.8 * stress);
+                exchange(19, 20, 4, 27.7 * stress);
+                exchange(20, 34, 20, 36.2 * stress);
+                exchange(44, 47, 45, 42.6 * stress);
+                exchange(5, 8, 3, 19.7 * stress);
+            }
         } else if (kind == 1) {
             exchange(0, 1, 0, 2.36 * stress);
             exchange(4, 12, 4, 1.1 * stress);

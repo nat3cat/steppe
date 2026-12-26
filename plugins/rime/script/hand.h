@@ -26,6 +26,8 @@ struct Hand {
     int body = 0, tool = 0;
     double dt = 0.0, white = 0.0, velocity = 0.0, initial = 1.0;
     double biteRate = 0.0, biteLow = 0.0, squeak = 0.0, contactBias = 0.0;
+    Scatter hairs, whisker;
+    double extension = 0.0;
     double agitate = 0.0, change = 0.0, heat = 0.0;
     double yieldRate = 0.0, crush = 0.0, rock = 0.0;
     double direction = 1.0;
@@ -65,6 +67,11 @@ struct Hand {
         dust.seed(seed + 77);
         ridges.seed(seed + 307);
         scrape.reset();
+        extension = 0.0;
+        if (body == 0 && tool == 0) {
+            hairs.set(dt, 3470.0, 0.79);
+            whisker.set(dt, 3320.0, 0.36);
+        }
         crush = 0.0;
         rock = 0.0;
         heat = 0.0;
@@ -143,6 +150,8 @@ struct Hand {
                                                            bend * 0.039, !lifted)
                                            : 1.0 + bend);
         const double ring = clamp(a.ring, 0.1, 2.5);
+        const bool hair = !tuned && body == 0 && tool == 0;
+        if (first && hair) material.hair();
         material.retune(tune, ring);
         if (ring != lastRing) {
             double length = body == 0 ? 6.29 : (body == 1 ? 6.63 : (body == 2 ? 0.58 : 0.39));
@@ -161,6 +170,12 @@ struct Hand {
         const double returnAt = a.repeat ? clamp(8.0 * (1.0 - gesture), 0.0, 1.0) : 1.0;
         const double release = 1.0 - sq(1.0 - returnAt);
         double path = tool == 2 ? direction * (gesture - 0.5) * a.ribbon * 0.78 : 0.0;
+        if (hair) {
+            // As the arm extends, a moving bow rolls gradually
+            // onto its other edge. Recover on a return stroke.
+            extension = clamp(extension + step * pace * pull, -1.83, 1.83);
+            path = a.drift * (0.041 * sin(3.09 * extension) - 0.126 * clamp(extension, -1.0, 1.0));
+        }
         if (rubber && body == 2) {
             // Across a long rub the tip follows an arc. Its speed
             // sets the distance travelled, its starting point the
@@ -177,14 +192,16 @@ struct Hand {
                       push * (1.36 - a.point));
             scatterAt = body == 2 ? j * a.drift * 0.062 : 0.0;
         }
-        const double sway =
+        double sway =
             tool == 3 ? scatterAt : (0.144 * arc + 0.031 * rough + 0.26 * (1.0 - onset)) * a.drift;
+        if (hair) sway *= 0.49;
         travel = clamp(a.point + sway + path, 0.0, 1.0);
         const double harder =
             tool == 3 ? a.colour : clamp(a.colour + 0.073 * a.drift * rough, 0.0, 1.0);
         // A mallet compresses further on a hard blow. Even at one
         // colour setting the contact gets shorter as velocity rises.
         double grade = rubber ? harder * 0.46 : harder;
+        if (hair) grade *= 1.03 - 0.19 * gesture;
         if (tool == 3) grade *= body == 1 ? 0.23 + 0.73 * velocity : 0.55 + 0.45 * velocity;
         if (tool == 2 && body == 1) grade *= 0.62 + 0.38 * velocity;
         // Catching the rim at a steep angle favours short waves
@@ -223,7 +240,7 @@ struct Hand {
         if (pull < 0.000001) pull = 0.0;
         double pressureTarget = normal * onset * pull * resist;
         const double glint = clamp((a.colour - 0.46) * 1.89, 0.0, 1.0);
-        const double sweep = tool == 0 ? sq(glint) * a.grain * 4.8 : 0.0;
+        const double sweep = tool == 0 ? sq(glint) * a.grain * (hair ? 8.4 : 4.8) : 0.0;
         squeak = 1.0 + sweep * sq(1.0 - gesture);
         if (tool < 2) pressureTarget *= (0.057 + 0.943 * onset) * release;
         if (tool == 2) {
@@ -278,11 +295,24 @@ struct Hand {
         if (bow) {
             // Slip across the hair adds short normal impulses. The
             // surfaces still rub when the tangential force is quiet.
-            const double grain = (body == 0 ? 0.000216 : 0.000113) * dirt * effort;
+            const double bristles = material.bowed ? 0.000103 : 0.000216;
+            const double grain = (body == 0 ? bristles : 0.000113) * dirt * effort;
             tap = grain * raw * white;
             biteLow += biteRate * (raw - biteLow);
             hiss = (body == 2 ? 0.0146 : 0.00439) * (0.72 * biteLow + 0.28 * air) * effort * dirt *
                    squeak;
+            if (material.bowed) {
+                // The two ends of the hair ribbon may release at
+                // different instants. The difference in their drag
+                // twists the lip and radiates a short bright ripple.
+                const double twist = (material.forceA - material.forceB) / dt;
+                const double catching = material.catchLight;
+                // Upright bristles skate across the grooves before
+                // the whole ribbon comes to rest against the edge.
+                const double grit = dirt * (0.029 + 0.72 * sq(catching));
+                const double rasping = min(9.0, effort) * grit * whisker.filter(air / white);
+                hiss = 0.35 * hiss + rasping + (0.0011 + 0.00186 * dirt) * hairs.filter(twist);
+            }
             if (body == 2 && tool == 1) {
                 // Slip rubs the raised coating. The resonant band
                 // follows the tip angle. Leaning into the stroke
