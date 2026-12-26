@@ -110,6 +110,7 @@ supple_add_library(engine
     src/launcher/launch_queue.cpp
     src/launcher/launch_refusals.cpp
     src/launcher/launcher_args.cpp
+    src/launcher/performance_controls.cpp
     src/launcher/performance_layout.cpp
     src/launcher/scene_capture_command.cpp
     src/launcher/scene_commands.cpp
@@ -414,6 +415,7 @@ set(_engine_test_sources
   tests/launcher/test_launch_access.cpp
   tests/launcher/test_launch_capture_kept.cpp
   tests/launcher/test_launch_capture_stretch.cpp
+  tests/launcher/test_launch_commit_controls.cpp
   tests/launcher/test_launch_sequence.cpp
   tests/launcher/test_launch_sequence_live.cpp
   tests/launcher/test_launch_sequence_repeat.cpp

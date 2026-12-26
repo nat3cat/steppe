@@ -135,7 +135,11 @@ TEST_CASE("a clip's performance commits as it sounded, whatever its window cuts"
             addClip(p, w);
             const Sound clip = sounds(p, 40, played(4, to));
             commit(p, from, to);
-            CHECK(apart(clip, sounds(p, 40), from, to, 1) == to);
+            const Sound laid = sounds(p, 40);
+            CHECK(apart(clip, laid, from, to, 1) == to);
+            // Controllers to the tick: the last one puts back what the clip leaves on.
+            constexpr double kTick = 1.0 / 960;
+            CHECK(apart(clip, laid, from + kTick, to - kTick) == to - kTick);
         }
     }
 }

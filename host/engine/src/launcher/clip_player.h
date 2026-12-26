@@ -63,6 +63,9 @@ bool takeSpare(const LaunchSpares& spares, PlayerReader& r, const ClipPlayer& pl
                std::int64_t anchor, bool unanchored, std::int64_t launchCycle,
                const PlayrateTimeline& timeline, std::int64_t q) SUPPLE_RT;
 
+// What the player of MIDI clip `clip` plays over its period, in its order.
+std::vector<ClipEvent> clipEvents(const model::Session& s, model::Id clip);
+
 // Counted for tests once they ask (stretchPrimes and its like).
 extern std::atomic<bool> gMeasureLaunch;
 extern std::atomic<std::uint64_t> gLaunchSparesTaken;

@@ -21,6 +21,8 @@ namespace supple::engine::detail {
 
 // A clip's or item's controller, pressure, program or bend as a MIDI event.
 host::Event controlEvent(const midi::Control& c);
+// And back: the bytes of a channel's message that isn't a note's, on tick 0.
+midi::Control controlOf(const std::uint8_t (&bytes)[3]);
 
 // Held input notes (not release tails). Preserve the full CLAP address: a
 // NoteEnd with id -1 uses the tuple, and each -1 field is a wildcard.

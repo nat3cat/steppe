@@ -8,6 +8,7 @@
 
 #include "midi/resting_controllers.h"
 #include "playback/plan_notes.h"
+#include "supple/midi/parameter_order.h"
 
 namespace supple::engine::detail {
 
@@ -28,6 +29,44 @@ std::pair<int, int> groupOf(const midi::Control& c, bool reset) {
             group = Parameters;
     }
     return {c.channel, group};
+}
+
+using Groups = std::map<std::pair<int, int>, std::vector<midi::Control>>;
+
+// What is in force by what stands or falls together, without what is at rest. A reset of all of a
+// channel's controllers is what it does: they are at rest, and no parameter is selected.
+Groups groupsOf(const std::vector<midi::Control>& held) {
+    // The two halves of a bank or of a parameter's number, which say the same in either order.
+    const auto halves = [](const midi::Control& a, const midi::Control& b) {
+        const auto pair = [&](int low, int high) { return a.number == low && b.number == high; };
+        return a.kind == midi::ControlKind::CC && b.kind == a.kind &&
+               (pair(0, 32) || pair(98, 99) || pair(100, 101));
+    };
+    Groups out;
+    for (midi::Control c : held) {
+        c.tick = 0;
+        const host::Event e = controlEvent(c);
+        if (resetsControllers(c)) {
+            std::erase_if(out, [&](const auto& group) {
+                return group.first.first == c.channel &&
+                       RestingControllers::hasRest(controlEvent(group.second.front()).midi);
+            });
+            for (const std::uint8_t number : {100, 101})
+                if (const auto it = out.find(groupOf({0, c.kind, c.channel, number, 0}, false));
+                    it != out.end())
+                    it->second.push_back({0, c.kind, c.channel, number, 127});
+            continue;
+        }
+        const auto key = groupOf(c, false);
+        if (RestingControllers::atRest(e.midi)) {
+            out.erase(key);
+            continue;
+        }
+        auto& group = out[key];
+        if (key.second >= 0) group.clear();
+        group.insert(group.end() - (!group.empty() && halves(c, group.back())), c);
+    }
+    return out;
 }
 
 // Whether the end of an item still concerns the controller it lets go of.
@@ -51,7 +90,7 @@ void markSet(const std::vector<PlayedControl>& played, std::size_t from, std::si
     const auto groupAt = [&](const midi::Control& c) {
         return groupOf(c, reset.test(c.channel & 15u));
     };
-    std::map<std::pair<int, int>, std::vector<midi::Control>> was, is;
+    Groups was, is;
     const auto add = [&](auto& groups, midi::Control c) {
         c.tick = 0;
         groups[groupAt(c)].push_back(c);
@@ -107,6 +146,29 @@ std::vector<midi::Control> letGo(const std::vector<midi::Control>& held) {
                                                          : e.midi[1];
         out.push_back(c);
     }
+    return out;
+}
+
+std::vector<midi::Control> changed(const std::vector<midi::Control>& from,
+                                   const std::vector<midi::Control>& to) {
+    const Groups was = groupsOf(from), is = groupsOf(to);
+    std::vector<midi::Control> out;
+    for (const auto& [key, group] : was)
+        if (!is.contains(key))
+            for (const midi::Control& c : letGo(group)) out.push_back(c);
+    for (const auto& [key, group] : is) {
+        if (const auto it = was.find(key); it != was.end() && it->second == group) continue;
+        std::int64_t tick = 0;
+        bool program = false;
+        for (midi::Control c : group) {
+            // A bank behind a program is for the next one.
+            if (program && c.kind == midi::ControlKind::CC) ++tick;
+            program = c.kind == midi::ControlKind::ProgramChange;
+            c.tick = tick;
+            out.push_back(c);
+        }
+    }
+    midi::spreadParameters(out);
     return out;
 }
 

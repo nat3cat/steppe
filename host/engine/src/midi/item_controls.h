@@ -47,6 +47,12 @@ class HeardControls {
 // Those of `held` that MIDI names a rest for and that are away from it, there.
 std::vector<midi::Control> letGo(const std::vector<midi::Control>& held);
 
+// What is to be sent where a stream left `from` for `to` to be in force there, both as held() has
+// them: with what it was sent under, on ticks from 0 on, since a sequence keeps those of one tick
+// in an order of its own. One at rest and one that was never moved are the same.
+std::vector<midi::Control> changed(const std::vector<midi::Control>& from,
+                                   const std::vector<midi::Control>& to);
+
 inline bool sameController(const midi::Control& a, const midi::Control& b) {
     return a.kind == b.kind && a.channel == b.channel && a.number == b.number;
 }

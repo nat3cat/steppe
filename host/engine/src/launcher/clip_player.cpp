@@ -184,18 +184,23 @@ void givePlayer(ClipPlayer& pl, ClipFollowBuild built) {
 
 }  // namespace
 
-bool clipPlaysPitched(const Session& s, Id clipId) {
+std::vector<ClipEvent> clipEvents(const Session& s, Id clipId) {
     const model::Clip* clip = s.clips.find(clipId);
-    if (!clip || clip->kind != model::ClipKind::Midi || !clip->activeTake) return false;
+    if (!clip || clip->kind != model::ClipKind::Midi || !clip->activeTake) return {};
     const model::Take* take = s.takes.find(*clip->activeTake);
     const model::MidiSource* src = take && take->source && take->source->kind == model::Kind::Midi
                                        ? s.midi.find(*take->source)
                                        : nullptr;
-    if (!src) return false;
+    if (!src) return {};
     ClipPlayer pl;
     std::int32_t nextId = 0;
     midiEvents(pl, s, *clip, clipId, *take, *src, 1, 0, nextId);
-    return std::any_of(pl.events.begin(), pl.events.end(), [](const ClipEvent& e) {
+    return std::move(pl.events);
+}
+
+bool clipPlaysPitched(const Session& s, Id clipId) {
+    const std::vector<ClipEvent> events = clipEvents(s, clipId);
+    return std::any_of(events.begin(), events.end(), [](const ClipEvent& e) {
         return e.event.kind == host::Event::Kind::NoteOn && e.event.channel != 9;
     });
 }

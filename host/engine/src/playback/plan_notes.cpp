@@ -60,6 +60,36 @@ host::Event controlEvent(const midi::Control& c) {
     return ev;
 }
 
+midi::Control controlOf(const std::uint8_t (&bytes)[3]) {
+    midi::Control c;
+    c.channel = static_cast<std::uint8_t>(bytes[0] & 0x0f);
+    switch (bytes[0] & 0xf0) {
+        case 0xb0:
+            c.kind = midi::ControlKind::CC;
+            c.number = bytes[1];
+            c.value = bytes[2];
+            break;
+        case 0xc0:
+            c.kind = midi::ControlKind::ProgramChange;
+            c.value = bytes[1];
+            break;
+        case 0xd0:
+            c.kind = midi::ControlKind::ChannelPressure;
+            c.value = bytes[1];
+            break;
+        case 0xa0:
+            c.kind = midi::ControlKind::PolyPressure;
+            c.number = bytes[1];
+            c.value = bytes[2];
+            break;
+        default:  // 0xe0
+            c.kind = midi::ControlKind::PitchBend;
+            c.value = (bytes[2] << 7 | bytes[1]) - 8192;
+            break;
+    }
+    return c;
+}
+
 std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, double startSeconds,
                                    double rate, const Silenced& silenced, bool ownInstrument) {
     std::vector<TimedEvent> out;

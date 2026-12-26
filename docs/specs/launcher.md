@@ -386,9 +386,18 @@ crossfades. These are the exceptions:
 - Under a playrate, audio within 128 song samples of the capture's two ends differs, because the converter
   there read past the end.
 - A MIDI note already sounding when the capture began is struck again at its start.
-- A pedal or a bend that is on where a clip was left. Playing put it back to rest at a stop, a return or a wrap, and
-  kept it for a clip that was launched next. The item lets go of it if
-  [the clip would have done so later](midi.md#the-edges-of-an-item), and leaves it on otherwise.
+- Controllers are written to the tick. A value follows its parameter number, and a bank for a later program the program
+  before it, on the ticks after it, because a sequence keeps what falls on one tick in an order of its own.
 
-`host/engine/tests/launcher/test_clip_launcher.cpp` covers the layout, `test_clip_player_rate_commit.cpp` and
-`test_clip_player_rate_fades.cpp` the equality with what was played.
+**Controllers are written where the items alone would lack them.** An item
+[brings along](midi.md#the-edges-of-an-item) what its take set before the place it starts at, and lets go of what its
+take would have let go of later. While playing, a clip also has what the clip or the arrangement before it left on,
+and a stop, a return or a wrap puts every pedal and bend back to rest. In the arrangement those are events of the
+pieces themselves, at a piece's first tick or at its last. Where no notes play (a stopped track, an audio clip, a clip
+with its own instrument) an item without notes named "Controllers" holds them. One pass of a looped item becomes an
+item of its own where only that pass needs them, and a pooled piece that needs them gets a copy of its MIDI. Where
+nothing changes nothing is written. A program that is already set, for example, isn't sent again.
+
+`host/engine/tests/launcher/test_clip_launcher.cpp` covers the layout, `test_launch_commit_controls.cpp` the
+controllers, `test_clip_player_rate_commit.cpp` and `test_clip_player_rate_fades.cpp` the equality with what was
+played.

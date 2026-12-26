@@ -11,6 +11,7 @@
 #include "midi/item_controls.h"
 #include "midi/resting_controllers.h"
 #include "music/music_midi.h"
+#include "playback/plan_notes.h"
 #include "recording/recorded_together.h"
 #include "recording/song_map.h"
 #include "supple/audio/wav_stream.h"
@@ -88,37 +89,6 @@ struct ItemPlan {
     std::vector<Pass> takes;  // in the order they were played
 };
 
-midi::Control controlOf(const RecordedMidiEvent& ev) {
-    const int b1 = ev.bytes[1], b2 = ev.bytes[2];
-    midi::Control c;
-    c.channel = static_cast<std::uint8_t>(ev.bytes[0] & 0x0f);
-    switch (ev.bytes[0] & 0xf0) {
-        case 0xb0:
-            c.kind = midi::ControlKind::CC;
-            c.number = static_cast<std::uint8_t>(b1);
-            c.value = b2;
-            break;
-        case 0xc0:
-            c.kind = midi::ControlKind::ProgramChange;
-            c.value = b1;
-            break;
-        case 0xd0:
-            c.kind = midi::ControlKind::ChannelPressure;
-            c.value = b1;
-            break;
-        case 0xa0:
-            c.kind = midi::ControlKind::PolyPressure;
-            c.number = static_cast<std::uint8_t>(b1);
-            c.value = b2;
-            break;
-        default:  // 0xe0
-            c.kind = midi::ControlKind::PitchBend;
-            c.value = ((b2 << 7) | b1) - 8192;
-            break;
-    }
-    return c;
-}
-
 Performance performanceOf(const RecordedTake& r, const Run& run) {
     using Address = std::tuple<Id, int, int, int>;  // route, voice, channel, key
     Performance out;
@@ -156,7 +126,7 @@ Performance performanceOf(const RecordedTake& r, const Run& run) {
             close(key, ev.timeline, status == 0x80 ? b2 : 0);
             played().down = false;
         } else {
-            out.controls.push_back({ev.timeline, controlOf(ev),
+            out.controls.push_back({ev.timeline, detail::controlOf(ev.bytes),
                                     detail::RestingControllers::hasRest(ev.bytes),
                                     detail::RestingControllers::atRest(ev.bytes)});
             if (status == 0xa0 && played().down) {
