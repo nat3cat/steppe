@@ -80,9 +80,10 @@ void clearStageFault(Stage& st) SUPPLE_RT {
 // Plugin parameter automation: an initial value, the absolute timeline
 // kAutomationStep grid and each point, in time order (the lane's
 // cursor only moves forward), merged into the block's sorted events.
-void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t origin, const Plan* p,
+void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t origin, const Plan* p,
                    const ClipLaneSource* clip, std::vector<host::Event>* sortScratch) SUPPLE_RT {
     if (st.lanes.empty() || stageQuarantined(st)) return;
+    const std::int64_t pos = song.pos;
     const std::size_t before = st.blockEvents.size();
     // The value a lane sends at `sample`, frame `frame` of the block: its
     // curve's, plus the sum of the routes it carries, clamped to the
@@ -110,6 +111,20 @@ void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t or
         }
         return std::clamp(base + sum, ln.lo, ln.hi);
     };
+    const auto send = [&](ParamLane& ln, double value, std::uint32_t frame) {
+        if (value == ln.lastSent || st.blockEvents.size() >= st.blockEvents.capacity()) return;
+        host::Event event;
+        event.kind = host::Event::Kind::Param;
+        event.time = frame;
+        event.paramId = ln.clapId;
+        event.value = value;
+        st.blockEvents.push_back(event);
+        ln.lastSent = value;
+    };
+    const auto phase =
+        ((pos % kAutomationStep + origin % kAutomationStep) % kAutomationStep + kAutomationStep) %
+        kAutomationStep;
+    const auto firstGrid = static_cast<std::uint32_t>((kAutomationStep - phase) % kAutomationStep);
     for (ParamLane& ln : st.lanes) {
         // Held by a write pass: the plug-in keeps the hand's value. Released, the
         // lane sends its value at once.
@@ -128,18 +143,15 @@ void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t or
                 const double value = valueAt(ln, at, i);
                 const bool moved = at < ln.clipLast || ln.curve.cursor != cursor;
                 ln.clipLast = at;
-                if (std::isnan(ln.lastSent) || moved || (pos + i + origin) % kAutomationStep == 0) {
-                    if (value != ln.lastSent && st.blockEvents.size() < st.blockEvents.capacity()) {
-                        host::Event event;
-                        event.kind = host::Event::Kind::Param;
-                        event.time = i;
-                        event.paramId = ln.clapId;
-                        event.value = value;
-                        st.blockEvents.push_back(event);
-                        ln.lastSent = value;
-                    }
-                }
+                if (std::isnan(ln.lastSent) || moved || (pos + i + origin) % kAutomationStep == 0)
+                    send(ln, value, i);
             }
+            continue;
+        }
+        if (!song.playing) {  // its curve stands: only what modulation adds to it moves
+            if (std::isnan(ln.lastSent)) send(ln, valueAt(ln, song.playhead, 0), 0);
+            for (std::uint32_t i = firstGrid; i < n; i += kAutomationStep)
+                send(ln, valueAt(ln, song.playhead, i), i);
             continue;
         }
         if (ln.curve.timeline) {
@@ -164,19 +176,8 @@ void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t or
                 const bool crossed = point != pts.end() && place(*point) <= at;
                 if (wrapped) point = after(at);
                 while (point != pts.end() && place(*point) <= at) ++point;
-                if (std::isnan(ln.lastSent) || crossed ||
-                    (pos + i + origin) % kAutomationStep == 0) {
-                    const double value = valueAt(ln, pos + i, i);
-                    if (value != ln.lastSent && st.blockEvents.size() < st.blockEvents.capacity()) {
-                        host::Event event;
-                        event.kind = host::Event::Kind::Param;
-                        event.time = i;
-                        event.paramId = ln.clapId;
-                        event.value = value;
-                        st.blockEvents.push_back(event);
-                        ln.lastSent = value;
-                    }
-                }
+                if (std::isnan(ln.lastSent) || crossed || (pos + i + origin) % kAutomationStep == 0)
+                    send(ln, valueAt(ln, pos + i, i), i);
                 previous = at;
             }
             continue;
@@ -187,10 +188,7 @@ void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t or
             std::lower_bound(pts.begin(), pts.end(), from,
                              [](const Curve::Pt& pt, std::int64_t x) { return pt.sample < x; }) -
             pts.begin());
-        const auto phase = ((pos % kAutomationStep + origin % kAutomationStep) % kAutomationStep +
-                            kAutomationStep) %
-                           kAutomationStep;
-        auto grid = static_cast<std::uint32_t>((kAutomationStep - phase) % kAutomationStep);
+        std::uint32_t grid = firstGrid;
         bool initial = std::isnan(ln.lastSent);
         for (;;) {
             const std::uint32_t atPoint = pi < pts.size() && pts[pi].sample < from + n
@@ -198,16 +196,7 @@ void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t or
                                               : n;
             const std::uint32_t at = std::min({initial ? 0u : n, grid, atPoint});
             if (at >= n) break;
-            const double v = valueAt(ln, pos + at, at);
-            if (v != ln.lastSent && st.blockEvents.size() < st.blockEvents.capacity()) {
-                host::Event e;
-                e.kind = host::Event::Kind::Param;
-                e.time = at;
-                e.paramId = ln.clapId;
-                e.value = v;
-                st.blockEvents.push_back(e);
-                ln.lastSent = v;
-            }
+            send(ln, valueAt(ln, pos + at, at), at);
             if (at == grid) grid += kAutomationStep;
             if (at == atPoint) ++pi;
             initial = false;
@@ -531,17 +520,17 @@ host::Transport stageTransport(const Plan& p, const Stage& st, const host::Trans
 
 // This block's wet level and bypass, from where they were (StageLevels). An instrument has no wet
 // level: it adds what it plays to what came in.
-void moveLevels(const Plan& p, Stage& st, std::int64_t pos, std::uint32_t n) SUPPLE_RT {
+void moveLevels(const Plan& p, Stage& st, SongClock song, std::uint32_t n) SUPPLE_RT {
     StageLevels& v = st.levels;
     const bool wetDrawn = v.wet.active() && !v.holdWet && !st.instrument;
     const bool gateDrawn = v.bypass.active() && !v.holdBypass;
     const double wet = st.instrument ? 1.0 : st.wet, gate = st.bypass ? 0.0 : 1.0;
     const double frames = std::max(1.0, double(p.smoothFrames)), step = 1.0 / frames;
     const auto wetAt = [&](std::uint32_t i) SUPPLE_RT {
-        return wetDrawn ? std::clamp(v.wet.at(pos + i) / 100.0, 0.0, 1.0) : wet;
+        return wetDrawn ? std::clamp(v.wet.at(song.at(i)) / 100.0, 0.0, 1.0) : wet;
     };
     const auto gateAt = [&](std::uint32_t i) SUPPLE_RT {
-        return gateDrawn ? (v.bypass.at(pos + i) >= 0.5 ? 0.0 : 1.0) : gate;
+        return gateDrawn ? (v.bypass.at(song.at(i)) >= 0.5 ? 0.0 : 1.0) : gate;
     };
     if (v.level < 0.0) {  // new here
         v.level = wetAt(0);
@@ -590,7 +579,7 @@ void mixWetDry(const Stage& st, Stereo& sum, std::uint32_t n) SUPPLE_RT {
 }  // namespace
 
 StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
-                  const host::Transport& transport, std::int64_t pos, const void* self,
+                  const host::Transport& transport, SongClock song, const void* self,
                   bool badInput) SUPPLE_RT {
     st.outEvents.clear();
     st.auxWritten = false;
@@ -618,7 +607,7 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
         st.levels.restart();
         return StageRun::Dry;
     }
-    moveLevels(p, st, pos, n);
+    moveLevels(p, st, song, n);
     const bool requested = st.instance->takeProcessRequest();
     const bool off =
         st.levels.staysBypassed() && st.levels.gateAt(0) == 0.0f && st.levels.gate == 0.0;
@@ -665,9 +654,9 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
     }
     b.frames = n * os;
     b.events = st.blockEvents;
-    const host::Transport mappedTransport = stageTransport(p, st, transport, pos);
+    const host::Transport mappedTransport = stageTransport(p, st, transport, song.pos);
     b.transport = &mappedTransport;
-    b.steadyTime = pos * os;
+    b.steadyTime = song.pos * os;
     noteSentValues(st);
     using Result = host::Instance::ProcessResult;
     const Result result = st.instance->processBlock(b, &st.outEvents);
@@ -785,7 +774,7 @@ void fadeOutputs(Plan& p, const ChainAudio& audio, Stage& st, std::uint32_t n,
 // are delayed by its latency. One that is bypassed and has faded out, or idle, passes every channel
 // through, delayed.
 bool runPinned(Plan& p, const ChainAudio& audio, Stage& st, std::uint32_t n,
-               const host::Transport& transport, std::int64_t pos, const void* self) SUPPLE_RT {
+               const host::Transport& transport, SongClock song, const void* self) SUPPLE_RT {
     st.outEvents.clear();
     st.auxWritten = false;
     const int channels = audio.channels();
@@ -800,7 +789,7 @@ bool runPinned(Plan& p, const ChainAudio& audio, Stage& st, std::uint32_t n,
     };
     if (!st.pinned) {  // the main pair as usual; the others keep time
         delayChannels(2);
-        const StageRun run = runStage(p, st, audio.pair, n, transport, pos, self, bad);
+        const StageRun run = runStage(p, st, audio.pair, n, transport, song, self, bad);
         if (run == StageRun::Failed) return false;
         writeAuxOutputs(p, audio, st, n, self);
         return true;
@@ -809,7 +798,7 @@ bool runPinned(Plan& p, const ChainAudio& audio, Stage& st, std::uint32_t n,
     std::copy_n(audio.channel(st.inPin[1]), n, st.pinBuf.r.begin());
     for (std::size_t k = 0; k < st.inMore.size(); ++k)
         st.inPtr[2 + k] = st.inMore[k] >= 0 ? audio.channel(st.inMore[k]) : nullptr;
-    const StageRun run = runStage(p, st, st.pinBuf, n, transport, pos, self, bad);
+    const StageRun run = runStage(p, st, st.pinBuf, n, transport, song, self, bad);
     if (run == StageRun::Failed) return false;
     // Every channel's delay line keeps time (the output pins' too), so a
     // block whose output is not taken passes each channel through, delayed,
@@ -827,11 +816,11 @@ bool runPinned(Plan& p, const ChainAudio& audio, Stage& st, std::uint32_t n,
 }  // namespace
 
 bool runChainStage(Plan& p, std::vector<Stage>& chain, Stage& st, const ChainAudio& audio,
-                   std::uint32_t n, const host::Transport& transport, std::int64_t pos,
+                   std::uint32_t n, const host::Transport& transport, SongClock song,
                    const void* self) SUPPLE_RT {
     const bool ran = st.chanDelay.empty()
-                         ? runStage(p, st, audio.pair, n, transport, pos, self) != StageRun::Failed
-                         : runPinned(p, audio, st, n, transport, pos, self);
+                         ? runStage(p, st, audio.pair, n, transport, song, self) != StageRun::Failed
+                         : runPinned(p, audio, st, n, transport, song, self);
     if (ran) leaveGroup(chain, st, audio, n);
     return ran;
 }
@@ -864,11 +853,11 @@ void finishKey(Stage& st, std::uint32_t n) SUPPLE_RT {
 bool runModuleStage(Plan& p, Stage& st, const ChainAudio& audio, std::uint32_t offset,
                     std::uint32_t n, const host::Transport& transport, std::int64_t block,
                     const void* self, std::vector<host::Event>* sortScratch) SUPPLE_RT {
-    const std::int64_t pos = block + offset;
+    const SongClock song = SongClock(block, transport.playing).after(offset);
     // A compensated bypass delivers no events. Keep automation unsent, like
     // PluginModule's gate/modulation history, until the plug-in is available.
     if (!stageUnavailable(st, self)) {
-        automateStage(st, pos, n, time::samplesAt(p.startSeconds, p.rate), nullptr, nullptr,
+        automateStage(st, song, n, time::samplesAt(p.startSeconds, p.rate), nullptr, nullptr,
                       sortScratch);
         // Notes from the patch, then automation at each frame.
         sortEventsByTime(st.blockEvents, sortScratch);
@@ -881,8 +870,8 @@ bool runModuleStage(Plan& p, Stage& st, const ChainAudio& audio, std::uint32_t o
     const host::OutputEvents before = st.outEvents;
     st.outEvents.storage = before.storage.subspan(before.count);
     const bool ran = st.chanDelay.empty()
-                         ? runStage(p, st, audio.pair, n, transport, pos, self) != StageRun::Failed
-                         : runPinned(p, audio, st, n, transport, pos, self);
+                         ? runStage(p, st, audio.pair, n, transport, song, self) != StageRun::Failed
+                         : runPinned(p, audio, st, n, transport, song, self);
     host::OutputEvents& out = st.outEvents;
     std::size_t kept = before.count;
     for (host::OutputEvent e : out.storage.first(out.count)) {

@@ -76,6 +76,13 @@ std::pair<double, double> glides(const std::vector<float>& x, const std::vector<
     return {first, last};
 }
 
+double largestDifference(const std::vector<float>& x, std::size_t from, std::size_t to) {
+    double most = 0;
+    for (std::size_t i = from; i < to; ++i)
+        most = std::max(most, std::fabs(double(x[i]) - double(x[from])));
+    return most;
+}
+
 // A channel that is armed and hears the device's constant input through `fx`, or without any.
 struct Monitored {
     model::Session s;
@@ -167,6 +174,68 @@ TEST_CASE("levels: what someone is heard through glides over a seek, a stop and 
                         CHECK(double(out[side][std::size_t(at)]) ==
                               doctest::Approx(level > 0 ? double(wet) : double(in)));
                 }
+            }
+}
+
+TEST_CASE("levels: while the transport stands, every curve stands where the playhead is" *
+          doctest::description("rt")) {
+    const model::FxInstance effect = gain(-12);
+    const Monitored m(&effect), plain(nullptr);
+    struct Case {
+        const char* what;
+        double left;  // what the constant 0.5 on the left becomes, half way up each curve
+        model::Session session;
+    };
+    const double wet = std::pow(10, -12 / 20.);
+    const Points level{{0, 0}, {2, 100}}, db{{0, -24}, {2, 0}};
+    const double half = std::pow(10, -12 / 20.);
+    const auto sent = [&](const std::function<void(model::EditTxn&, Id)>& edit) {
+        return with(plain.s, [&](model::EditTxn& t) {
+            t.modify<model::Track>(plain.track,
+                                   [](model::Track& x) { x.parentSend.enabled = false; });
+            model::Route r;
+            r.from.track = plain.track;
+            r.to.track = engine_fixture::addChannel(t, model::StripType::Buss);
+            edit(t, t.create(r));
+        });
+    };
+    const Case cases[] = {
+        {"wet level", .5 * (.5 + .5 * wet),
+         with(m.s, [&](model::EditTxn& t) { draw(t, m.fx, model::kWetParam, level); })},
+        {"the plug-in's parameter", .5 * half,
+         with(m.s, [&](model::EditTxn& t) { draw(t, m.fx, "gain", db); })},
+        {"level", .5 * half,
+         with(plain.s, [&](model::EditTxn& t) { draw(t, plain.track, "volume", db); })},
+        {"pan", .5 * .5,
+         with(plain.s,
+              [&](model::EditTxn& t) { draw(t, plain.track, "pan", {{0, 0}, {2, 100}}); })},
+        {"a send's level", .5 * half,
+         sent([&](model::EditTxn& t, Id route) { draw(t, route, "volume", db); })},
+        {"a VCA's level", .5 * half,
+         with(plain.s,
+              [&](model::EditTxn& t) {
+                  model::TrackGroup vca;
+                  vca.members = {plain.track};
+                  vca.vca = model::Vca{};
+                  draw(t, t.create(vca), "volume", db);
+              })},
+    };
+    for (const Case& x : cases)
+        for (const EngineOptions& options : kEngines)
+            for (const std::uint32_t block : {64u, 333u, 512u}) {
+                CAPTURE(std::string(x.what));
+                CAPTURE(options.anticipative);
+                CAPTURE(block);
+                Heard h{options, block, 48000};
+                h.load(x.session);
+                h.engine.seek(1);
+                h.run(24000);
+                const auto out = h.finish();
+                CHECK(largestDifference(out[0], 9600, 24000) < 1e-7);
+                if (std::string_view(x.what) != "pan")
+                    CHECK(double(out[0][20000]) == doctest::Approx(x.left).epsilon(1e-4));
+                else  // whatever the law, neither end of the curve
+                    CHECK(std::fabs(double(out[0][20000]) - .25) < .2);
             }
 }
 

@@ -47,6 +47,24 @@ struct Curve {
     std::vector<Anchors> originals;
 };
 
+// Where the song is in a block: what a curve is read at. While the transport stands the blocks go
+// on and the song does not, so every frame of theirs is at the playhead. `pos` is the first frame's
+// place on the grid of what is sent at intervals, which runs through a block all the same.
+struct SongClock {
+    std::int64_t pos = 0, playhead = 0;
+    bool playing = true;
+    SongClock(std::int64_t at, bool plays = true) : pos(at), playhead(at), playing(plays) {}
+    std::int64_t at(std::uint32_t frame) const SUPPLE_RT {
+        return playing ? pos + static_cast<std::int64_t>(frame) : playhead;
+    }
+    // The part of the block from a frame on.
+    SongClock after(std::uint32_t frames) const SUPPLE_RT {
+        SongClock part = *this;
+        part.pos += frames;
+        return part;
+    }
+};
+
 // A curve where it is applied: heard `deviceShift` later than drawn, by the latency there.
 struct Automation {
     std::shared_ptr<const Curve> curve;  // null without points

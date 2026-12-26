@@ -196,7 +196,7 @@ void attachModules(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
 }
 
 // Sends into the In modules, each through its compensation delay.
-void mixInputs(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames) SUPPLE_RT {
+void mixInputs(Plan& p, Node& n, SongClock song, std::uint32_t frames) SUPPLE_RT {
     RackNode& r = *n.rack;
     for (Stereo& in : n.rackIns) in.clear(frames);
     for (std::size_t k = 0; k < r.ins.size() && k < n.rackIns.size(); ++k)
@@ -204,7 +204,7 @@ void mixInputs(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames) SUPPLE_
     for (std::size_t ei : n.in) {
         Edge& e = p.edges[ei];
         if (e.rackIn >= 0 && static_cast<std::size_t>(e.rackIn) < n.rackIns.size())
-            addEdge(p, e, n.rackIns[static_cast<std::size_t>(e.rackIn)], pos, frames);
+            addEdge(p, e, n.rackIns[static_cast<std::size_t>(e.rackIn)], song, frames);
     }
 }
 
@@ -363,12 +363,12 @@ void runSchedule(Node& n, std::int64_t pos, std::uint32_t frames, bool playing) 
 // A rack send: an Out's signal at its route's level and mute, following its
 // home channel's mute and solo, linear (never console encoded). The
 // destination adds it after its decode.
-void sendOut(const Plan& p, const Node& n, Edge& e, std::int64_t pos,
+void sendOut(const Plan& p, const Node& n, Edge& e, SongClock song,
              std::uint32_t frames) SUPPLE_RT {
     const Stereo& out = n.rackOuts[static_cast<std::size_t>(e.rackOut)];
     const bool volumeCurve = e.volumeCurve(), modulated = e.modVolume >= 0;
     for (std::uint32_t i = 0; i < frames; ++i) {
-        const auto at = pos + i;
+        const auto at = song.at(i);
         bool homeMute = e.stripMute.active() ? e.stripMute.at(at) >= .5 : e.homeMute;
         double unused = 0;
         e.vcas.evaluate(at, unused, homeMute);
@@ -410,7 +410,8 @@ bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
         r.schedule->rewind();
     }
     attachModules(p, n, pos, frames, transport, self);
-    mixInputs(p, n, pos, frames);
+    const SongClock song(pos, transport.playing);
+    mixInputs(p, n, song, frames);
     feedNotes(p, n, pos, frames, transport.playing, cut);
     runSchedule(n, pos, frames, transport.playing);
     for (const PluginBinding& b : r.plugins)
@@ -418,7 +419,7 @@ bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
     for (std::size_t ei : n.out) {
         Edge& e = p.edges[ei];
         if (e.rackSend && static_cast<std::size_t>(e.rackOut) < n.rackOuts.size())
-            sendOut(p, n, e, pos, frames);
+            sendOut(p, n, e, song, frames);
     }
     return true;
 }

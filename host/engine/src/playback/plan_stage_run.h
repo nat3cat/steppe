@@ -25,7 +25,7 @@ enum class StageRun : std::uint8_t {
 };
 // `badInput`: the caller zeroed invalid samples of this stage's other channels.
 StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
-                  const host::Transport& transport, std::int64_t pos, const void* self,
+                  const host::Transport& transport, SongClock song, const void* self,
                   bool badInput = false) SUPPLE_RT;
 // Before a stage of `chain`, and before its key: in a parallel group the chain's channels are the
 // group's input again.
@@ -34,7 +34,7 @@ void enterGroup(std::vector<Stage>& chain, Stage& st, const ChainAudio& audio,
 // Then the stage on the chain's channels, through its pins (ADR-0020), its output added to its
 // group's. False: a failure the render reports.
 bool runChainStage(Plan& p, std::vector<Stage>& chain, Stage& st, const ChainAudio& audio,
-                   std::uint32_t n, const host::Transport& transport, std::int64_t pos,
+                   std::uint32_t n, const host::Transport& transport, SongClock song,
                    const void* self) SUPPLE_RT;
 // A keyed stage's key for one block: silence, then what brings it, last its key pins. In the end
 // it is as wide as the plug-in's: addKeyPins does that too.
@@ -42,7 +42,7 @@ void clearKey(Stage& st, std::uint32_t n) SUPPLE_RT;
 void addKeyPins(Stage& st, const ChainAudio& audio, std::uint32_t n) SUPPLE_RT;
 void finishKey(Stage& st, std::uint32_t n) SUPPLE_RT;
 
-void automateStage(Stage& st, std::int64_t pos, std::uint32_t n, std::int64_t origin,
+void automateStage(Stage& st, SongClock song, std::uint32_t n, std::int64_t origin,
                    const Plan* p = nullptr, const ClipLaneSource* clip = nullptr,
                    std::vector<host::Event>* sortScratch = nullptr) SUPPLE_RT;
 void skipModulation(std::vector<Stage>& chain) SUPPLE_RT;
