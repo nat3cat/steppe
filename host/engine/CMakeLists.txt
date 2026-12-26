@@ -424,6 +424,7 @@ set(_engine_test_sources
   tests/launcher/test_warped_clips.cpp
   tests/launcher/test_scene_passes.cpp
   tests/launcher/test_scene_section.cpp
+  tests/midi/test_key_pressure.cpp
   tests/midi/test_learn.cpp
   tests/midi/test_midi_bus.cpp
   tests/midi/test_midi_files.cpp

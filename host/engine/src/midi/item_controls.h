@@ -117,6 +117,7 @@ struct PlayedControl {
     midi::Control control;
     std::uint64_t item;
     Moves moves = Moves::Own;
+    bool withOnset = false;  // TimedEvent's
 };
 // Puts them in order, and leaves out what the edges of items that meet needn't do: letting go of
 // what another item has moved since or moves just there, and setting what is set already. So the

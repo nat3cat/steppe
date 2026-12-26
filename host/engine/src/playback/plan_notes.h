@@ -177,6 +177,7 @@ struct TimedEvent {
     NoteOrigin origin{};
     std::uint32_t sourceRow = 0;  // one-based original note, or zero for a non-strike
     bool turned = false;
+    bool withOnset = false;  // a key's pressure where its note is struck: it comes after that
 };
 
 inline void sortEventsByTime(std::vector<host::Event>& events,

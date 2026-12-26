@@ -315,6 +315,10 @@ void orderFeed(NotesFeed& feed) SUPPLE_RT {
                        ? kReleaseRank
                    : (e.status & 0xf0) == 0x90 ? kOnsetRank
                                                : kControllerRank;
+        },
+        [](const auto& e) {
+            return midiKey(e.source, (e.status & 0xf0) == 0x90 && e.data2,
+                           (e.status & 0xf0) == 0xa0, e.status & 15, e.data1);
         });
 }
 

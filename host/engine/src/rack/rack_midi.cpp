@@ -165,6 +165,11 @@ void orderMidi(Node& node) SUPPLE_RT {
                        ? kReleaseRank
                    : e.kind == host::Event::Kind::NoteOn ? kOnsetRank
                                                          : kControllerRank;
+        },
+        [](const auto& e) {
+            const bool pressure = e.kind == host::Event::Kind::Midi && (e.midi[0] & 0xf0) == 0xa0;
+            return midiKey(0, e.kind == host::Event::Kind::NoteOn, pressure,
+                           pressure ? e.midi[0] & 15 : e.channel, pressure ? e.midi[1] : e.key);
         });
 }
 

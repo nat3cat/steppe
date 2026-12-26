@@ -18,6 +18,7 @@
 #include "playback/plan.h"
 #include "playback/plan_internal.h"
 #include "playback/plan_takes.h"
+#include "playback/struck_keys.h"
 #include "rack/rack_process.h"
 #include "supple/model/active_take.h"
 #include "supple/model/clip_window.h"
@@ -30,14 +31,17 @@ namespace supple::engine::detail {
 
 namespace {
 
-int rank(const host::Event& e) {
-    return e.kind == host::Event::Kind::NoteOff ? 0 : e.kind == host::Event::Kind::NoteOn ? 2 : 1;
+int rank(const ClipEvent& e) {
+    return e.event.kind == host::Event::Kind::NoteOff  ? 0
+           : e.event.kind == host::Event::Kind::NoteOn ? 2
+           : e.withOnset                               ? 3
+                                                       : 1;
 }
 
 // A MIDI clip's events over its period, as model::ClipWindow has them, sorted by
-// beat with offs before controls before ons. `gain` is on their strength
-// (model::noteGain). A note lasts at least `sample` beats, as an item's lasts a sample, and
-// those struck together keep an item's order, pass by pass.
+// beat with offs before controls before ons before their pressures. `gain` is on their
+// strength (model::noteGain). A note lasts at least `sample` beats, as an item's lasts a
+// sample, and those struck together keep an item's order, pass by pass.
 void midiEvents(ClipPlayer& pl, const Session& s, const model::Clip& clip, Id clipId,
                 const model::Take& take, const model::MidiSource& src, double gain, double sample,
                 std::int32_t& nextId) {
@@ -49,6 +53,7 @@ void midiEvents(ClipPlayer& pl, const Session& s, const model::Clip& clip, Id cl
         return mapping.itemBeat(static_cast<double>(tick) / seq.ppq);
     };
     const model::ClipWindow window = model::clipWindow(s, clip, take);
+    StruckKeys struck(seq);
     for (const midi::Note& n : seq.notes) {
         if (gain == 0) break;
         window.eachNote(content(n.start), content(n.start + n.length),
@@ -71,6 +76,7 @@ void midiEvents(ClipPlayer& pl, const Session& s, const model::Clip& clip, Id cl
                             a.event.key = n.pitch;
                             a.event.noteId = nextId++;
                             a.event.velocity = model::noteStrength(n.velocity, gain);
+                            struck.add(n.channel, n.pitch, begins, pl.events.size());
                             pl.events.push_back(a);
                             ClipEvent b = a;
                             b.sourceRow = 0;
@@ -86,10 +92,17 @@ void midiEvents(ClipPlayer& pl, const Session& s, const model::Clip& clip, Id cl
             ClipEvent ev;
             ev.beat = at;
             ev.event = controlEvent(c);
+            if (c.kind == midi::ControlKind::PolyPressure) {
+                if (const auto note = struck.at(c.channel, c.number, at)) {
+                    const ClipEvent& of = pl.events[*note];
+                    ev.withOnset = at <= of.beat + 1e-9;
+                    if (ev.withOnset) ev.beat = of.beat;
+                }
+            }
             pl.events.push_back(ev);
         }
     const auto place = [](const ClipEvent& e) {
-        return std::tuple{e.beat, rank(e.event), e.origin.pass};
+        return std::tuple{e.beat, rank(e), e.origin.pass};
     };
     std::stable_sort(pl.events.begin(), pl.events.end(),
                      [&](const ClipEvent& a, const ClipEvent& b) { return place(a) < place(b); });

@@ -15,6 +15,7 @@
 #include "playback/plan_compile.h"
 #include "playback/plan_events.h"
 #include "playback/plan_internal.h"
+#include "playback/struck_keys.h"
 #include "rack/rack_compile.h"
 #include "supple/clap/semantic_params.h"
 #include "supple/engine/music.h"
@@ -104,9 +105,16 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
             return sampleAt(itemBeat);
         };
         const bool cut = silenced.cuts(id);
+        // Within what is silenced, in the item's beats.
+        const double silence =
+            cut ? tm.beatAt((double(origin) + (double(silenced.from) + double(silenced.to)) / 2) /
+                            rate) -
+                      startBeat
+                : 0;
         const int reps = looping ? 1 + static_cast<int>(std::floor(
                                            (lengthBeats * rateScale + sourceOffset) / loopBeats))
                                  : 1;
+        StruckKeys struck(seq);
         // Include the previous cycle so a note-off that spans the source
         // boundary can end the voice retriggered at the item's start.
         for (int k = looping ? -1 : 0; k < reps; ++k) {
@@ -149,9 +157,11 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
                     a.origin.followed = true;
                 }
                 a.event.velocity = model::noteStrength(n.velocity, gain);
-                const auto strike = [&](std::int64_t first, std::int64_t last) {
+                const double begins = mapping.itemBeat(b0, k, looping);
+                const auto strike = [&](std::int64_t first, std::int64_t last, double beat) {
                     a.sample = first;
                     a.event.noteId = noteId++;
+                    struck.add(n.channel, n.pitch, beat, out.size());
                     out.push_back(a);
                     TimedEvent b = a;
                     b.sourceRow = 0;
@@ -162,12 +172,13 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
                     out.push_back(b);
                 };
                 if (!cut) {
-                    strike(*on, offS);
+                    strike(*on, offS, begins);
                     continue;
                 }
                 // As the two parts of the item that are left would play it.
-                if (*on < silenced.from) strike(*on, std::min(offS, silenced.from));
-                if (offS > silenced.to) strike(std::max(*on, silenced.to), offS);
+                if (*on < silenced.from) strike(*on, std::min(offS, silenced.from), begins);
+                if (offS > silenced.to)
+                    strike(std::max(*on, silenced.to), offS, std::max(begins, silence));
             }
         }
         // Where a recording silences part of the item, the part before leaves its controllers at
@@ -183,7 +194,12 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
                               if (at <= silenced.to) all.hear(c);
                               if (at >= silenced.from && at < silenced.to) return Placed::Within;
                           }
-                          controls.push_back({at, c, id.n, moves});
+                          PlayedControl played{at, c, id.n, moves};
+                          if (c.kind == midi::ControlKind::PolyPressure) {
+                              const auto note = struck.at(c.channel, c.number, beat);
+                              played.withOnset = note && at == out[*note].sample;
+                          }
+                          controls.push_back(played);
                           return Placed::Within;
                       });
         if (cut) {
@@ -200,12 +216,14 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
         ev.sample = c.at;
         ev.event = controlEvent(c.control);
         ev.origin.item = c.item;
+        ev.withOnset = c.withOnset;
         out.push_back(ev);
     }
-    // At one sample, releases come first and strikes last.
+    // At one sample, releases come first and strikes last, but for the pressures of their notes.
     const auto rank = [](const TimedEvent& ev) {
         return ev.event.kind == host::Event::Kind::NoteOff  ? 0
                : ev.event.kind == host::Event::Kind::NoteOn ? 2
+               : ev.withOnset                               ? 3
                                                             : 1;
     };
     std::stable_sort(out.begin(), out.end(), [&](const TimedEvent& a, const TimedEvent& b) {

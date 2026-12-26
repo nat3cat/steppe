@@ -38,6 +38,45 @@ TEST_CASE("SMF format zero round trip") {
     CHECK(info.tempos[0].second == doctest::Approx(120.0));
 }
 
+TEST_CASE("an SMF keeps each key pressure with its note") {
+    Sequence s;
+    s.length = 960;
+    // One note after another on a key, a third without a length and a fourth from the same tick,
+    // each pressed as it begins.
+    s.notes = {{0, 480, 0, 60, 100, 0},
+               {480, 240, 0, 60, 90, 0},
+               {720, 0, 0, 60, 80, 0},
+               {720, 240, 0, 62, 80, 0}};
+    for (const std::int64_t tick : {0, 480, 720})
+        s.controls.push_back({tick, ControlKind::PolyPressure, 0, 60, 40});
+    s.controls.push_back({480, ControlKind::CC, 0, 11, 70});
+    s.canonicalize();
+    const auto encoded = requireValue(writeSmf(s, {}, {}));
+    CHECK(requireValue(readSmf(encoded)) == s);
+    // For a synthesizer that plays the file: the pressure after its note, the controller before it.
+    std::vector<int> kinds;
+    for (std::size_t i = 22; i + 3 < encoded.size();) {
+        while (encoded[i] & 0x80) ++i;
+        if (encoded[++i] == 0xff) break;
+        kinds.push_back(encoded[i] >> 4);
+        i += 3;
+    }
+    CHECK(kinds == std::vector<int>{9, 10, 8, 11, 9, 10, 8, 9, 9, 10, 8, 8});
+
+    // Another program's file has the pressures that end a note before the next one's start. They
+    // stay with the note they were for: a tick earlier, or not at all where it is that short.
+    const std::vector<std::uint8_t> smf{
+        'M', 'T',  'h', 'd', 0,   0,    0,  6,  0, 0,    0,    1,
+        0,   96,   'M', 'T', 'r', 'k',  0,  0,  0, 48,              //
+        0,   0x90, 60,  100, 10,  0xa0, 60, 20, 0, 0x80, 60,   0,   // pressed to its end,
+        0,   0x90, 60,  90,  0,   0xa0, 60, 30, 0, 0x80, 60,   0,   // nothing long, pressed too,
+        0,   0x90, 60,  80,  10,  0x80, 60, 0,  0, 0xa0, 60,   40,  // pressed after its end:
+        0,   0x90, 60,  70,  10,  0x80, 60, 0,  0, 0xff, 0x2f, 0};  // so before the next
+    const auto read = requireValue(readSmf(smf));
+    CHECK(read.controls == std::vector<Control>{{9, ControlKind::PolyPressure, 0, 60, 20},
+                                                {20, ControlKind::PolyPressure, 0, 60, 40}});
+}
+
 TEST_CASE("running status, zero-velocity off, and unterminated note") {
     const std::vector<std::uint8_t> smf{
         'M', 'T', 'h', 'd', 0, 0,    0,  6,   0,    0,  0,  1,    3,  0xc0, 'M',  'T',  'r',  'k',

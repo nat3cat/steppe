@@ -37,6 +37,11 @@ each send's source. The number of notes in the song doesn't matter.
 predecessor. The exception is a note that starts and ends at that frame: it keeps its order. All-notes-off ends what sounded
 before it and not what follows.
 
+**A key's pressure belongs to a note:** the last one of its key that has begun by then. One written where a note starts
+is sent after that start, since an instrument has no use for the pressure of a key that isn't down. What is played live
+goes by its order, and where a recording or a MIDI file has a pressure, the end of its note and the next note of the key
+within one tick, the pressure moves a tick ahead of that note.
+
 **When a track stops hearing its device** (disarmed, no longer monitored, another device or channel), only that device's
 notes end. What items and sends play goes on.
 

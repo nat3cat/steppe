@@ -115,6 +115,7 @@ struct NoteAction {
     std::uint8_t pitch;
     std::uint8_t velocity;
     bool on;
+    std::optional<std::size_t> pressure = {};  // no note but one of the controls
 };
 
 // Whether what `track` says to a channel belongs to `part`, which plays on it: it has no notes of
@@ -275,6 +276,8 @@ Result<Sequence> readSmf(std::span<const std::uint8_t> bytes, SmfInfo* info,
                 const auto velocity = static_cast<std::uint8_t>(on || kind == 0x8 ? data2 : 0);
                 noteActions.push_back({tick, tr, noteActions.size(), ch, data1, velocity, on});
             } else if (kind == 0xa) {
+                noteActions.push_back(
+                    {tick, tr, noteActions.size(), ch, data1, data2, false, controls.size()});
                 controls.push_back({tr, {tick, ControlKind::PolyPressure, ch, data1, data2}});
             } else if (kind == 0xb) {
                 controls.push_back({tr, {tick, ControlKind::CC, ch, data1, data2}});
@@ -292,20 +295,34 @@ Result<Sequence> readSmf(std::span<const std::uint8_t> bytes, SmfInfo* info,
         if (options.track && *options.track == tr) selectedLastTick = tick;
     }
     if (options.track) lastTick = selectedLastTick;
-    for (const auto& [tr, control] : controls)
-        if (!options.track || *options.track == tr ||
-            setsUp(metadata.tracks[static_cast<std::size_t>(tr)],
-                   metadata.tracks[static_cast<std::size_t>(*options.track)], control.channel))
-            out.controls.push_back(control);
     inOrder(metadata.meters);
     inOrder(metadata.tempos);
     std::stable_sort(
         noteActions.begin(), noteActions.end(), [](const NoteAction& a, const NoteAction& b) {
             return std::tie(a.tick, a.track, a.order) < std::tie(b.tick, b.track, b.order);
         });
+    // In a sequence a pressure at a note's start is that note's. One that the file has there before
+    // the start, for a note of the key that sounds already, goes a tick earlier to stay with it.
+    struct Pressure {
+        const NoteAction* action;
+        std::size_t note;
+    };
+    std::map<std::pair<int, int>, std::vector<Pressure>> pressed;
+    constexpr std::int64_t kNoPlace = -1;  // both notes start at that tick
     for (const auto& action : noteActions) {
         auto& queue = active[{action.channel, action.pitch}];
+        if (action.pressure) {
+            if (!queue.empty())
+                pressed[{action.channel, action.pitch}].push_back({&action, queue.back()});
+            continue;
+        }
         if (action.on) {
+            for (const auto& [p, note] :
+                 std::exchange(pressed[{action.channel, action.pitch}], {})) {
+                if (p->tick != action.tick || p->track != action.track) continue;
+                auto& tick = controls[*p->pressure].second.tick;
+                tick = out.notes[note].start < tick ? tick - 1 : kNoPlace;
+            }
             out.notes.push_back(
                 Note{action.tick, 0, action.channel, action.pitch, action.velocity, 0});
             queue.push_back(out.notes.size() - 1);
@@ -322,6 +339,12 @@ Result<Sequence> readSmf(std::span<const std::uint8_t> bytes, SmfInfo* info,
         (void)key;
         for (const auto index : queue) out.notes[index].length = lastTick - out.notes[index].start;
     }
+    for (const auto& [tr, control] : controls)
+        if (control.tick != kNoPlace &&
+            (!options.track || *options.track == tr ||
+             setsUp(metadata.tracks[static_cast<std::size_t>(tr)],
+                    metadata.tracks[static_cast<std::size_t>(*options.track)], control.channel)))
+            out.controls.push_back(control);
     spreadParameters(out.controls);
     out.length = lastTick;
     for (const auto& control : out.controls) out.length = std::max(out.length, control.tick);
@@ -442,7 +465,7 @@ Result<std::vector<std::uint8_t>> writeSmf(
              {static_cast<std::uint8_t>(0x90 | note.channel), note.pitch, note.velocity}});
         events.push_back(
             {note.start + note.length,
-             note.length == 0 ? 4 : 1,
+             note.length == 0 ? 5 : 1,
              {static_cast<std::uint8_t>(0x80 | note.channel), note.pitch, note.offVelocity}});
     }
     for (const auto& c : sequence.controls) {
@@ -471,7 +494,8 @@ Result<std::vector<std::uint8_t>> writeSmf(
                 break;
             }
         }
-        events.push_back({c.tick, 2, std::move(data)});
+        // A key's pressure reaches the note that begins with it only after its start.
+        events.push_back({c.tick, c.kind == ControlKind::PolyPressure ? 4 : 2, std::move(data)});
     }
     for (const auto& sx : sequence.sysex) {
         if (sx.bytes.empty()) continue;

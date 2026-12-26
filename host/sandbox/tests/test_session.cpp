@@ -473,6 +473,12 @@ TEST_CASE("sequence events: tick timing, offs before controls before ons, zero-l
     CHECK(ev[7].sample == 48001);  // zero-length note lasts one sample
     CHECK(ev[7].event.kind == host::Event::Kind::NoteOff);
     CHECK(ev[7].event.channel == 9);
+
+    p.controls = {{480, midi::ControlKind::PolyPressure, 0, 60, 50}};
+    const auto pressed = sequenceEvents(p, 120.0, 48000.0);
+    REQUIRE(pressed.size() == 7);
+    CHECK(pressed[2].event.kind == host::Event::Kind::NoteOn);
+    CHECK(pressed[3].event.midi[0] == 0xa0);  // a key's pressure after the note it is for
     CHECK(ticksToSamples(1, 960, 120.0, 48000.0) == 25);  // 25.0 exactly
     CHECK(ticksToSamples(7, 960, 97.0, 44100.0) == 199);  // 198.9…
 }

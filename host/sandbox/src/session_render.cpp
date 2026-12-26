@@ -25,7 +25,7 @@ std::vector<TimedEvent> sequenceEvents(const midi::Sequence& seq, double tempo, 
     // controller set "at" a note start applies to it).
     struct Item {
         std::int64_t sample;
-        int rank;  // 0 off, 1 control, 2 on
+        int rank;  // 0 off, 1 control, 2 on, 3 key pressure
         TimedEvent ev;
     };
     std::vector<Item> items;
@@ -85,7 +85,7 @@ std::vector<TimedEvent> sequenceEvents(const midi::Sequence& seq, double tempo, 
                 break;
             }
         }
-        items.push_back({e.sample, 1, e});
+        items.push_back({e.sample, c.kind == midi::ControlKind::PolyPressure ? 3 : 1, e});
     }
     std::stable_sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
         if (a.sample != b.sample) return a.sample < b.sample;
