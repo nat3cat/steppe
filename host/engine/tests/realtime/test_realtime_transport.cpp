@@ -543,6 +543,46 @@ TEST_CASE("a cycle that runs while the engine stops starts no plug-in again; a r
     }
 }
 
+// The pool keeps the plug-ins, and with them what they hold: the end of a delay, a note.
+TEST_CASE("an engine started again on the same plug-ins begins in silence" *
+          doctest::description("rt")) {
+    host::setBridgeExecutable(BRIDGE_PATH);
+    for (const EngineOptions& options : {kInCallback, EngineOptions{.workers = 0}})
+        for (const auto isolation : {model::Isolation::InProcess, model::Isolation::SharedBridge}) {
+            CAPTURE(options.anticipative);
+            CAPTURE(isolation);
+            // The vocal's gain delays what is sung by 64 frames; the synth holds a note.
+            const model::Session vocal = withVocal(true);
+            model::EditTxn t(vocal, vocal.version + 1);
+            for (const auto& e : vocal.fx)
+                if (e.value->plugin.id == "com.suppleaudio.test.gain")
+                    t.modify<model::FxInstance>(e.id, [&](model::FxInstance& f) {
+                        f.isolation = isolation;
+                        f.patch = json::parse(R"({"schema":"supple.test-gain-patch/1.0",
+                                                  "params":{"latency":"short"}})")
+                                      .value();
+                    });
+            const model::Session s = t.commit().value();
+            auto pool = makePool();
+            MediaCache media;
+            const BackendConfig config{.sampleRate = 48000, .blockSize = 256, .inputs = 2};
+            const auto sound = [&](DummyBackend::Options device, bool play) {
+                DummyBackend backend(std::move(device));
+                Engine engine(pool, media, patient(options));
+                REQUIRE(engine.start(backend, config));
+                REQUIRE(engine.load(s));
+                if (play) engine.play();
+                runAheadOnState(engine, backend, 16, 256);
+                engine.stop();
+                CHECK(engine.processErrors() == 0);
+                return std::max(peakOf(backend.capture().channels[0], 0, 4096),
+                                peakOf(backend.capture().channels[1], 0, 4096));
+            };
+            CHECK(sound(constantInput(4096), true) > 0.1);
+            CHECK(sound({.mode = DummyBackend::Mode::Manual, .captureFrames = 4096}, false) == 0);
+        }
+}
+
 // A plug-in's latency mode (Ferric's and Plateau's "Low Latency"): changing
 // it while the engine runs makes the plug-in request a restart, which waits
 // for processing to stop. The engine takes it off its executors, restarts the

@@ -107,7 +107,8 @@ what it waits for, the miss is counted there.
 
 **Stopping the engine.** The backend promises one last callback of zero frames. In it, on the audio thread,
 the engine stops its live plug-ins; the renderer stops its own as it ends. After both have been joined,
-`stop()` stops whatever still runs, so that no plug-in is left processing without an owner.
+`stop()` stops whatever still runs, so that no plug-in is left processing without an owner. The pool keeps
+the plug-ins and rack modules, and the next engine begins in silence: it resets them with its first plan.
 
 ## The device's cycle
 

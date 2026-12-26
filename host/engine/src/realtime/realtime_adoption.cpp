@@ -279,7 +279,10 @@ void Engine::Impl::adoptSettle(ExecutorState& x, detail::Plan& next, detail::Pla
                                const AdoptArgs& args) SUPPLE_RT {
     // (d) Locate at the continuation, or leave it to the region's first block.
     if (args.executor == Executor::Callback) {
-        detail::locate(next, x.pos_, false);  // every node
+        // Every node. The first plan starts afresh, as in the live region (placeLive): the pool
+        // keeps plug-ins and rack modules for the next engine, with what they held in this one.
+        detail::locate(next, x.pos_, !previous);
+        if (!previous) resetOwned(x);
     } else if (args.handsOff()) {
         detail::locateClass(next, x.pos_, false, false);
         // The plan's hand position: a rate plan's was prepared (handAt);
