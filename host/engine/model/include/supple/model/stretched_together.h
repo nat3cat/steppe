@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// Which takes go through one stretcher, so that their files keep the phase they were
-// recorded in (docs/specs/playrate.md#stretched-together).
+// What goes through one stretcher, so that files keep the phase they were recorded in
+// (docs/specs/playrate.md#stretched-together).
 #pragma once
 
 #include <map>
@@ -15,25 +15,54 @@
 
 namespace supple::model {
 
+// One pass through a stretcher, as one of the takes that are heard through it sees it.
+struct StretchedRun {
+    struct File {
+        Id source;
+        double offset = 0;  // seconds ahead of the take's own file it is read
+        friend bool operator==(const File&, const File&) = default;
+    };
+    struct Heard {
+        Id take;
+        std::size_t file = 0;  // of `files`
+    };
+    std::vector<Heard> takes;  // in id order, the one asked about among them
+    std::vector<File> files;   // all that have a say, played by a take or not
+    double from = 0;           // where it begins: seconds after the first stretch marker
+    bool recording = false;    // some of the files were recorded together
+};
+
 // Borrows a session. Its items may be fewer than it has takes for, but those of every
 // take that is asked about, and of every take they are stretched with, must be there.
 class StretchedTogether {
   public:
     explicit StretchedTogether(const Session& session);
-    // The takes that `take` may be stretched with, itself among them, in id order: its
-    // warp peers, or else those that play files of its recording in the same way, at
-    // one speed and pitch and, if they are warped, through a map of the same shape.
-    // Where the items are doesn't matter. Only itself if it isn't stretched.
+    // How `take` is stretched. With its warp peers, and with whatever plays a file of its
+    // recording in the same way: at one speed and pitch and, if it is warped, through a
+    // map of the same shape. Every other file of the recording has its say as well, so
+    // that a take sounds the same whether the others are played or not. The take alone if
+    // nothing stretches it.
+    StretchedRun of(Id take) const;
+    // The takes of that run, in id order.
     std::vector<Id> with(Id take) const;
     // Every take that has a say in how `takes` sound, they included.
     std::set<Id> with(const std::set<Id>& takes) const;
+    // The same for the files, with those the takes play.
+    std::set<Id> files(const std::set<Id>& takes) const;
 
   private:
+    struct Recording {
+        std::vector<Id> takes;
+        std::vector<Id> files;  // each content once, in id order
+    };
+    const Recording* recordingOf(const Take& take) const;
     bool alike(Id a, Id b) const;
+    void warped(Id take, StretchedRun& run) const;
 
     const Session& session_;
-    std::map<std::string_view, std::vector<Id>> recordings_;  // the takes of files with company
-    std::optional<TakeOwners> owners_;                        // if there are any
+    std::map<std::string_view, Recording> recordings_;
+    std::map<Id, Id> same_;             // a file that is another's again, to the first
+    std::optional<TakeOwners> owners_;  // if there are any
 };
 
 }  // namespace supple::model

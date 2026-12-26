@@ -7,6 +7,7 @@
 
 #include "supple/model/audio_warp.h"
 #include "supple/model/schemas.h"
+#include "supple/model/session_edits.h"
 
 using namespace supple;
 using namespace supple::model;
@@ -101,14 +102,76 @@ TEST_CASE("files of one recording with one warp are stretched together") {
         m.edit<Item>(m.items[1], [](Item& item) { item.loop = true; });
         CHECK(m.with(0) == m.only(0));
     }
-    SUBCASE("a bundle keeps to itself") {
+    SUBCASE("a bundle brings its peers along") {
         EditTxn t(m.session, m.session.version + 1);
         for (const std::size_t i : {1, 2})
             t.modify<Take>(m.takes[i],
                            [&](Take& take) { take.warpPeers = {m.takes[1], m.takes[2]}; });
         m.session = requireValue(t.commit());
-        CHECK(m.with(0) == m.only(0));
-        CHECK(m.with(1) == std::vector<Id>{m.takes[1], m.takes[2]});
+        for (std::size_t i = 0; i < 3; ++i)
+            CHECK(m.with(i) == std::vector<Id>{m.takes[0], m.takes[1], m.takes[2]});
+    }
+}
+
+TEST_CASE("every file of a recording has a say, whether it is played or not") {
+    Mics m;
+    const auto sourceOf = [&](std::size_t i) { return *m.session.takes.find(m.takes[i])->source; };
+    const Id first = sourceOf(0), second = sourceOf(1);
+    const auto run = [&](std::size_t i) { return StretchedTogether(m.session).of(m.takes[i]); };
+    const auto leave = [&] {  // the second file's take goes
+        EditTxn t(m.session, m.session.version + 1);
+        removeItem(t, m.items[1]);
+        m.session = requireValue(t.commit());
+        REQUIRE_FALSE(m.session.takes.contains(m.takes[1]));
+    };
+    CHECK(run(0).files.size() == 1);  // nothing is stretched
+    SUBCASE("at a speed") {
+        for (const Id take : m.takes) m.edit<Take>(take, [](Take& t) { t.playrate = .9; });
+        const auto both = run(0);
+        CHECK(both.recording);
+        CHECK(both.files == std::vector<StretchedRun::File>{{first}, {second}});
+        CHECK(run(1).files == both.files);
+        CHECK(run(1).takes[1].file == 1);
+        m.edit<Take>(m.takes[1], [](Take& t) { t.playrate = .8; });
+        CHECK(run(0).files == both.files);
+        leave();
+        CHECK(run(0).files == both.files);
+        CHECK_FALSE(run(2).recording);  // it has no company
+    }
+    SUBCASE("along markers, from the first of them on") {
+        for (const Id take : m.takes)
+            m.edit<Take>(take, [](Take& t) {
+                t.stretchMarkers = {{0, 0, 0}, {1, 1.2, 0}, {4, 4, 0}};
+                rebaseAudioTake(t, .7);
+            });
+        const auto both = run(0);
+        CHECK(both.from == 0);
+        CHECK(both.files == std::vector<StretchedRun::File>{{first}, {second}});
+        leave();
+        CHECK(run(0).files == both.files);
+    }
+    SUBCASE("where it is slipped to") {
+        for (const Id take : m.takes)
+            m.edit<Take>(take,
+                         [](Take& t) { t.stretchMarkers = {{0, 0, 0}, {1, 1.2, 0}, {4, 4, 0}}; });
+        m.edit<Take>(m.takes[1], [](Take& t) { slipAudioTake(t, .02); });
+        CHECK(run(0).files == std::vector<StretchedRun::File>{{first}, {second, .02}});
+        CHECK(run(1).files == std::vector<StretchedRun::File>{{first, -.02}, {second}});
+        // As far apart as another place of the song, each is heard with the others there.
+        m.edit<Take>(m.takes[1], [](Take& t) { slipAudioTake(t, 1); });
+        CHECK(run(0).takes.size() == 1);
+        CHECK(run(0).files == std::vector<StretchedRun::File>{{first}, {second}});
+        CHECK(run(1).files == std::vector<StretchedRun::File>{{first}, {second}});
+    }
+    SUBCASE("once, however often it came into the project") {
+        for (const Id take : m.takes) m.edit<Take>(take, [](Take& t) { t.playrate = .9; });
+        const auto both = run(0);
+        EditTxn t(m.session, m.session.version + 1);
+        const Id again = t.create(*m.session.media.find(second));
+        t.modify<Take>(m.takes[1], [&](Take& take) { take.source = again; });
+        m.session = requireValue(t.commit());
+        CHECK(run(0).files == both.files);
+        CHECK(run(1).takes[1].file == 1);
     }
 }
 

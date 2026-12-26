@@ -182,20 +182,6 @@ std::string upstreamFingerprint(const Session& source, Id target, const Session*
         if (ids.count(e.value->target.object)) ids.insert(e.id);
     for (const auto& e : s.autoItems)
         if (ids.count(e.value->envelope)) ids.insert(e.id);
-    // What each kept take is stretched with, which the render reads from the whole
-    // view: those takes, their items and media, so that an edit of one shows by
-    // construction.
-    std::set<Id> peers;
-    for (const auto& e : s.takes)
-        if (ids.count(e.id)) peers.insert(e.id);
-    peers = model::StretchedTogether(source).with(peers);
-    std::erase_if(peers,
-                  [&](Id peer) { return ids.contains(peer) || !source.takes.contains(peer); });
-    for (const auto& e : source.items)
-        for (Id take : e.value->takes)
-            if (peers.count(take)) peers.insert(e.id);
-    for (const auto& e : source.takes)
-        if (peers.count(e.id) && e.value->source) peers.insert(*e.value->source);
     // IDs keep their spelling, but those the private view made itself
     // (mixView's buss and its routes, absent from `original`), whose numbers
     // follow counters that unrelated creations move: they take a range no
@@ -243,13 +229,6 @@ std::string upstreamFingerprint(const Session& source, Id target, const Session*
                 objects.push_back(model::remapIds(one, model::schemaOf<T>().jsonSchema(), remap));
             }
     };
-    const auto appendPeers = [&](const auto& map) {
-        for (const auto& e : map)
-            if (peers.count(e.id)) {
-                objects.push_back(e.id.str());
-                objects.push_back(model::toJson(*e.value));
-            }
-    };
     append(s.tracks);
     append(s.groups);
     append(s.items);
@@ -264,10 +243,28 @@ std::string upstreamFingerprint(const Session& source, Id target, const Session*
     append(s.modules);
     append(s.cables);
     append(s.modulations);
-    appendPeers(source.items);
-    appendPeers(source.takes);
-    appendPeers(source.media);
     value["objects"] = std::move(objects);
+    // What the kept takes are stretched with, which is all that others have to do with
+    // how they sound.
+    json::Value runs = json::Value::array();
+    const model::StretchedTogether together(source);
+    std::set<Id> told;
+    for (const auto& e : s.takes) {
+        if (!ids.contains(e.id) || told.contains(e.id)) continue;
+        const model::StretchedRun run = together.of(e.id);
+        for (const auto& heard : run.takes) told.insert(heard.take);
+        if (run.files.size() < 2) continue;
+        json::Value one = json::Value::array();
+        one.push_back(e.id.str());
+        one.push_back(run.from);
+        for (const auto& file : run.files) {
+            one.push_back(file.offset);
+            if (const auto* media = source.media.find(file.source))
+                one.push_back(model::toJson(*media));
+        }
+        runs.push_back(std::move(one));
+    }
+    if (runs.size()) value["stretched"] = std::move(runs);
     return "sha256:" + sha256Hex(json::writeCompact(value));
 }
 

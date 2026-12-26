@@ -237,8 +237,8 @@ Result<json::Value> itemMixToTrack(const Args& a, cmd::Context& ctx) {
         run.follow(settings, "Mixing items");
         auto rendered = host.render(snapshot, settings, media, name);
         if (!rendered) return rendered.error();
-        if (!rendered->warnings.empty())
-            return Error("item.mix_render", rendered->warnings.front(), "/items",
+        if (const auto lack = warningOfLack(rendered->warnings))
+            return Error("item.mix_render", *lack, "/items",
                          "repair missing media or plug-ins on the source channels, then retry");
         return std::move(media);
     };

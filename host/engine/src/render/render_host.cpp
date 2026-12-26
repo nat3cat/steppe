@@ -51,11 +51,25 @@ Result<OfflineResult> RenderHost::render(const model::Session& session, OfflineS
     return out;
 }
 
+namespace {
+std::optional<model::Id> warned(const std::string& warning) {
+    return model::Id::parse(warning.substr(0, warning.find_first_of(": ")));
+}
+}  // namespace
+
 std::optional<std::string> warningAbout(const std::vector<std::string>& warnings,
                                         const std::set<model::Id>& ids) {
     for (const std::string& warning : warnings) {
-        const auto id = model::Id::parse(warning.substr(0, warning.find_first_of(": ")));
+        const auto id = warned(warning);
         if (!id || ids.contains(*id)) return warning;
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> warningOfLack(const std::vector<std::string>& warnings) {
+    for (const std::string& warning : warnings) {
+        const auto id = warned(warning);
+        if (!id || id->kind != model::Kind::Media) return warning;
     }
     return std::nullopt;
 }

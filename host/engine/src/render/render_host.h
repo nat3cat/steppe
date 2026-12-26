@@ -40,6 +40,9 @@ struct RenderHost {
 // it names: an object's warning starts with its id.
 std::optional<std::string> warningAbout(const std::vector<std::string>& warnings,
                                         const std::set<model::Id>& ids);
+// The first that something is not in the render as it should be. That a file is missing
+// which only has a say in how others are stretched is not one: they play that way too.
+std::optional<std::string> warningOfLack(const std::vector<std::string>& warnings);
 
 // Renders with plug-in instances of its own, after checkRenderRange().
 Result<OfflineResult> renderSnapshot(const model::Session& session, OfflineSettings settings,

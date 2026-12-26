@@ -29,12 +29,11 @@ void leaveOutItems(model::Session& view, const std::set<model::Id>& items);
 // tracks, the tracks a kept rack's Notes modules play, and the routes among
 // them), with their chains, items, takes, sources, rack modules, cables and
 // modulation routes, the envelopes and automation items on any of those, the
-// groups of their tracks, what its takes are stretched with (those takes, their items
-// and media), and the project, tempo, meters and harmonic context. IDs keep their
-// spelling, except those `session` has and `original` lacks (a private
-// view's own objects, numbered by counters that unrelated creations move),
-// which take a range no project reaches; a track outside the closure is not
-// read. A background bake compares it at its start and at its commit.
+// groups of their tracks, the files its takes are stretched with, and the project, tempo, meters
+// and harmonic context. IDs keep their spelling, except those `session` has and `original` lacks (a
+// private view's own objects, numbered by counters that unrelated creations move), which take a
+// range no project reaches; a track outside the closure is not read. A background bake compares it
+// at its start and at its commit.
 std::string upstreamFingerprint(const model::Session& session, model::Id track,
                                 const model::Session* original = nullptr);
 // The same for a print of `track`, taken before its fader: what acts behind that, or is only

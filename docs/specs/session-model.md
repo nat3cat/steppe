@@ -446,7 +446,8 @@ again.
   uses each file that has the same bytes. Any other file of the name refuses the save, as it may be another project's.
 
 - **Files that were recorded together** have the same `recording`, which decides
-  [how they are stretched](playrate.md#stretched-together). It means nothing else.
+  [how they are stretched](playrate.md#stretched-together), also by those that no take plays any more. It means nothing
+  else.
 
 Sending a project to someone else is in [project transfer](project-transfer.md).
 

@@ -279,6 +279,57 @@ TEST_CASE("prints of a part of a recording sound as it did") {
     CHECK(furthest(m.render(), before) < 1e-5);
 }
 
+TEST_CASE("microphones sound as they did when another leaves the project") {
+    Mics m(.03);
+    const auto leaves = [&] {
+        const auto both = m.render(), distant = m.render(kFar);
+        REQUIRE(peak(distant) > .05);
+        SUBCASE("printed") {
+            m.finish(m.run("item.consolidate", R"({"items":["it_1"]})"));
+            REQUIRE_FALSE(m.app->head().takes.contains({Kind::Take, 1}));
+            CHECK(furthest(m.render(), both) < 1e-5);
+        }
+        SUBCASE("deleted") { m.run("item.remove", R"({"item":"it_1"})"); }
+        SUBCASE("at another speed") { m.run("take.set", R"({"take":"tk_1","playrate":1.1})"); }
+        SUBCASE("muted") { m.run("item.set", R"({"item":"it_1","mute":true})"); }
+        SUBCASE("its beginning deleted") {
+            m.run("item.split", R"({"item":"it_1","at":1})");
+            m.run("item.remove", R"({"item":"it_1"})");
+        }
+        CHECK(furthest(m.render(kFar), distant) < 1e-6);
+    };
+    SUBCASE("at a speed") {
+        m.record();
+        m.slowDown(.8);
+        leaves();
+    }
+    SUBCASE("at a pitch") {
+        m.record();
+        for (const char* id : {"tk_1", "tk_2"})
+            m.run("take.set", R"({"take":")" + std::string(id) + R"(","pitch":-2})");
+        leaves();
+    }
+    SUBCASE("along markers") {
+        m.record(kChased);
+        leaves();
+    }
+    SUBCASE("along markers, and the other's beginning is gone") {
+        m.record(kChased);
+        m.run("item.split", R"({"item":"it_2","at":1.4})");
+        m.run("item.remove", R"({"item":"it_2"})");
+        leaves();
+    }
+    SUBCASE("with one's markers copied to the other") {
+        m.record();
+        for (const char* id : {"tk_1", "tk_2"}) {
+            m.run("take.stretch.add", R"({"take":")" + std::string(id) + R"(","item_pos":0.7})");
+            m.run("take.stretch.move",
+                  R"({"take":")" + std::string(id) + R"(","index":1,"item_pos":0.9})");
+        }
+        leaves();
+    }
+}
+
 TEST_CASE("a zero crossing is found where a file recorded with another is heard") {
     Mics m(.03);
     m.record(kChased);
@@ -374,6 +425,25 @@ TEST_CASE("a file recorded with one that is gone still plays") {
     CHECK(sources->takes.at({Kind::Take, 2}).error);
 }
 
+TEST_CASE("a missing file that has a say is named, and nothing else is refused for it") {
+    Mics m(.03);
+    m.record();
+    m.slowDown(.8);
+    m.run("item.remove", R"({"item":"it_1"})");
+    const auto before = m.render();
+    fs::remove(m.app->mediaDir() / "rec" / "near.wav");
+    auto pool = makePool();
+    const auto out = requireValue(
+        renderOffline(m.app->head(), pool,
+                      {.startSeconds = 0, .endSeconds = 4, .projectDir = m.app->projectDir()}));
+    CHECK(furthest(out.audio.channels[0], before) > .05);
+    REQUIRE(out.warnings.size() == 1);
+    CHECK(out.warnings[0].starts_with("md_1: "));
+    CHECK(out.warnings[0].find("near.wav") != std::string::npos);
+    m.finish(m.run("item.consolidate", R"({"items":["it_2"]})"));
+    CHECK(furthest(m.render(), out.audio.channels[0]) < 1e-6);
+}
+
 TEST_CASE("clips play files recorded together in phase") {
     Mics m(.03);
     m.record();
@@ -395,6 +465,41 @@ TEST_CASE("clips play files recorded together in phase") {
                       distant.sample(0, n, engine::detail::Miss::Wait));
     CHECK(sum.size() == 180000);
     CHECK(peak(sum) < .06);
+}
+
+TEST_CASE("a long warped recording is stretched once for every trim") {
+    Mics m;
+    m.record(kChased);
+    MediaCache cache({.trimAtMost = 100000});
+    const auto prepared = [&] {
+        return requireValue(cache.prepareSources(m.app->head(), m.app->projectDir(), kRate));
+    };
+    m.run("item.split", R"({"item":"it_1","at":3})");
+    m.run("item.split", R"({"item":"it_2","at":3})");
+    m.run("item.remove", R"({"item":"it_3"})");
+    m.run("item.remove", R"({"item":"it_4"})");
+    const auto first = prepared();
+    m.run("item.split", R"({"item":"it_1","at":1})");
+    m.run("item.remove", R"({"item":"it_1"})");
+    m.run("item.split", R"({"item":"it_2","at":2})");
+    m.run("item.remove", R"({"item":"it_6"})");
+    const auto trimmed = prepared();
+    CHECK(trimmed->takes.at({Kind::Take, 5}).data == first->takes.at({Kind::Take, 1}).data);
+    CHECK(trimmed->takes.at({Kind::Take, 2}).data == first->takes.at({Kind::Take, 2}).data);
+    // As a short one sounds, which is stretched as far as its items go.
+    MediaCache other;
+    const auto anew = requireValue(other.prepareSources(m.app->head(), m.app->projectDir(), kRate));
+    const auto& [data, itemLocal, at, error] = anew->takes.at({Kind::Take, 2});
+    CHECK(at == trimmed->takes.at({Kind::Take, 2}).first);
+    CHECK(data->frames() < first->takes.at({Kind::Take, 2}).data->frames());
+    double most = 0;
+    for (std::int64_t n = 0; n < data->frames(); ++n)
+        most = std::max(
+            most,
+            std::abs(static_cast<double>(
+                data->sample(0, n, engine::detail::Miss::Wait) -
+                first->takes.at({Kind::Take, 2}).data->sample(0, n, engine::detail::Miss::Wait))));
+    CHECK(most == 0);
 }
 
 TEST_CASE("files recorded together are not stretched again when their hashes are known") {

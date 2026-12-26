@@ -134,8 +134,8 @@ Result<Made> render(const RenderHost& host, const model::Session& s,
         auto rendered = host.render(*snapshot, settings, media,
                                     model::trackLabel(s, group.track) + " consolidated");
         if (!rendered) return rendered.error();
-        if (!rendered->warnings.empty())
-            return Error("item.consolidate_render", rendered->warnings.front(), "/items",
+        if (const auto lack = warningOfLack(rendered->warnings))
+            return Error("item.consolidate_render", *lack, "/items",
                          "repair missing media/plugins or unsupported source modes, then retry");
     }
     if (!inputs->unchanged()) return stale();

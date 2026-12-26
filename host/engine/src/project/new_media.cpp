@@ -352,14 +352,18 @@ Result<InputFiles> InputFiles::read(const model::Session& s, const std::set<mode
                                     const fs::path& projectDir,
                                     const std::function<bool()>& cancelled) {
     InputFiles inputs;
-    for (const model::Id id : model::StretchedTogether(s).with(takes)) {
-        const auto* take = s.takes.find(id);
-        const auto* source = take && take->source ? s.media.find(*take->source) : nullptr;
+    std::set<model::Id> played;
+    for (const model::Id id : takes)
+        if (const auto* take = s.takes.find(id); take && take->source) played.insert(*take->source);
+    for (const model::Id id : model::StretchedTogether(s).files(takes)) {
+        const auto* source = s.media.find(id);
         if (!source) continue;
         const fs::path file = detail::mediaFile(s, *source, projectDir);
-        if (inputs.files_.contains(file)) continue;
         const auto stamp = FileStamp::of(file);
-        if (!stamp && !takes.contains(id)) continue;
+        if (!played.contains(id)) {  // only has a say, as it has it while the project plays
+            if (stamp) inputs.files_.emplace(file, *stamp);
+            continue;
+        }
         auto hash = sha256File(file, cancelled);
         if (!hash) return std::move(hash).error();
         if (!stamp || (!source->hash.empty() && source->hash != *hash))

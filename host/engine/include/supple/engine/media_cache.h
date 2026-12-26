@@ -70,6 +70,9 @@ struct PreparedSources {
     double sampleRate = 0;
     model::Session session;  // immutable provenance for source-dependent edits
     std::map<model::Id, PreparedSource> takes;
+    // Files that no take plays, but that takes recorded with them should be stretched
+    // with, and that can't be read.
+    std::map<model::Id, Error> unheard;
     // False once reading one of them from the disk has failed.
     bool readable() const;
 };
@@ -86,6 +89,9 @@ struct MediaCacheOptions {
     std::int64_t streamAbove = std::int64_t{1} << 24;
     // So is the longest of the rest, while the rest would take more than this.
     std::int64_t holdAtMost = std::int64_t{1} << 28;
+    // A warped recording of more is stretched to the end of its files, and then not
+    // again when an item is trimmed.
+    std::int64_t trimAtMost = std::int64_t{1} << 24;
     // Where converted audio is kept; empty: the user's cache folder.
     std::filesystem::path folder;
     // What reads the disk; null: the process's own, which lives as long as

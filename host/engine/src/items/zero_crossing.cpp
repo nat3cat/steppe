@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <set>
 
 #include "disk/source_audio.h"
 #include "supple/engine/app.h"
@@ -37,19 +36,18 @@ bool sameTake(const PreparedSources& prepared, const model::Session& s, Id id, b
            (!itemLocal || now->startOffset == was->startOffset);
 }
 
-// The files that a take is stretched with, its own among them.
-std::set<Id> filesTogether(const model::Session& s, Id take) {
-    std::set<Id> out;
-    for (const Id id : model::StretchedTogether(s).with(take))
-        if (const auto* t = s.takes.find(id); t && t->source) out.insert(*t->source);
-    return out;
+// Whether a take is stretched with the same files, and from the same place on.
+bool sameRun(const PreparedSources& prepared, const model::Session& s, Id take) {
+    const auto now = model::StretchedTogether(s).of(take);
+    const auto was = model::StretchedTogether(prepared.session).of(take);
+    return now.files == was.files && now.from == was.from;
 }
 
 bool stillCurrent(const PreparedSources& prepared, const model::Session& s, const model::Item& item,
                   bool itemLocal) {
     const model::Take& take = *s.takes.find(*item.activeTake);
     if (!sameTake(prepared, s, *item.activeTake, itemLocal) ||
-        filesTogether(s, *item.activeTake) != filesTogether(prepared.session, *item.activeTake))
+        !sameRun(prepared, s, *item.activeTake))
         return false;
     if (!itemLocal) return !model::activeWarp(take);
     const model::Item* original = nullptr;

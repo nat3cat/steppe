@@ -746,6 +746,10 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
             n.clips.push_back(std::move(c));
         }
     }
+    if (p.preparedSources)
+        for (const auto& [file, error] : p.preparedSources->unheard)
+            p.warnings.push_back(file.str() + ": " + error.message +
+                                 "; what was recorded with it is stretched without it");
     return okStatus();
 }
 

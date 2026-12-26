@@ -151,15 +151,20 @@ of more files, the rest go through another. Takes belong together in two ways:
   (`recording`). Their takes are stretched together wherever they play at one speed and pitch and, if they have markers,
   through a map of one shape. Nobody has to link anything, and a take that gets another speed goes its own way.
 
-`model::StretchedTogether` names them. For those of one recording:
+`model::StretchedTogether` tells what a take is stretched with. For those of one recording:
 
-- **It doesn't matter where their items begin and end, or which of the takes is heard**, so trimming, splitting, muting
-  or comping one of them keeps the phase. Whatever renders or compares a part of the project (a stem, a freeze, a print)
-  takes in all of them.
-- Without markers the files are stretched whole. With markers the buffer covers all of their items that meet, and
-  each take begins at its own frame of it. One that is slipped by more than 100 ms, or whose item lies apart from the
-  others, has a buffer of its own.
-- A file that can't be read is left out, and the others play.
+- **Every file of the recording has its say, whether a take plays it or not**, as long as its media source is in the
+  project, which no edit takes out. So printing, deleting or muting one microphone, or playing it at another speed,
+  doesn't change how the others sound, and they still fit the print.
+- **It doesn't matter where their items begin and end**, so trimming, splitting or comping one of them keeps the phase.
+  Whatever renders or compares a part of the project (a stem, a freeze, a print) takes in all of them.
+- Without markers the files are stretched whole. With markers the buffer begins at the first of them, or with the
+  earliest item before it, and each take begins at its own frame of it. It ends with the last item. One of more than
+  2^24 samples goes on to the end of the files, so that a long recording is stretched once for every later trim.
+- A take that is slipped keeps its place against the others up to 100 ms, which puts two microphones in phase. One that
+  is slipped further has a buffer of its own, in which the other files are read as it is.
+- A file that can't be read is left out, and the others play. The plan warns of one that no take plays, since the others
+  sound different without it.
 - A project from before 2.32 doesn't know which files these are, and sounds as it did.
 
 `host/engine/tests/recording/test_recorded_together.cpp` plays two microphones, one of which heard the inverse, and hears

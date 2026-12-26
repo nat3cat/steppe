@@ -1069,14 +1069,20 @@ TEST_CASE("item.mix-to-track is not stale for an edit its render does not read")
     CHECK(status.find("status")->asString() == "done");
 }
 
-TEST_CASE("item.mix-to-track is stale when a warp peer of its take changes during it") {
-    // it_1 and its copy it_2, moved onto Peer (tr_2), quantized together:
-    // tk_1 and tk_2 are warp peers, and the render of it_1 reads tk_2's
-    // bundle (offline.cpp keeps a selected take's peers). tr_2 is outside
-    // the mix's closure, so only the peers' hashing sees an edit to tk_2's
-    // transients; without it the mix committed over the edit.
-    for (const bool edited : {false, true}) {
-        INFO("edited " << edited);
+TEST_CASE("item.mix-to-track is stale when what its take is stretched with changes during it") {
+    // it_1 and its copy it_2, moved onto Peer (tr_2), quantized together: the render of
+    // it_1 stretches the file of tk_2 along. tr_2 is outside the mix, so only the
+    // description of what is stretched together sees another place in that file. Its hits
+    // are read by the next quantize alone: the mix is what it would be without the edit.
+    struct Edit {
+        const char *command, *args;
+        bool stale;
+    };
+    for (const Edit& edit :
+         {Edit{nullptr, nullptr, false},
+          Edit{"take.hits.set", R"({"take":"tk_2","positions":[0.2,0.6]})", false},
+          Edit{"take.set", R"({"take":"tk_2","start_offset":0.1})", true}}) {
+        INFO("edited by " << (edit.command ? edit.command : "nothing"));
         Fixture f;
         f.run("track.add", R"({"name":"Peer"})");  // tr_2
         f.run("take.hits.set", R"({"take":"tk_1","positions":[0.3,0.8]})");
@@ -1088,15 +1094,12 @@ TEST_CASE("item.mix-to-track is stale when a warp peer of its take changes durin
         REQUIRE(before.items.find({model::Kind::Item, 2})->track ==
                 model::Id{model::Kind::Track, 2});
         const auto job = f.run("item.mix-to-track", R"({"items":["it_1"]})");
-        if (edited) f.run("take.hits.set", R"({"take":"tk_2","positions":[0.2,0.6]})");
+        if (edit.command) f.run(edit.command, edit.args);
         const auto status = settled(f, job);
         INFO(json::writeCompact(status));
-        if (edited) {
-            CHECK(status.find("status")->asString() != "done");
-            CHECK(json::writeCompact(status).find("item.mix_stale") != std::string::npos);
-        } else {
-            CHECK(status.find("status")->asString() == "done");
-        }
+        CHECK((status.find("status")->asString() != "done") == edit.stale);
+        CHECK((json::writeCompact(status).find("item.mix_stale") != std::string::npos) ==
+              edit.stale);
     }
 }
 
