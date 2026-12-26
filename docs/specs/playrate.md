@@ -197,7 +197,7 @@ silence. `test_linked_files.cpp` beside it imports them, and cuts a file that is
 ## Preparing in the background
 
 `PlanMedia` prepares sources away from the main thread, with its own cache. `PreparedSources` is a complete,
-immutable set, keyed by take.
+immutable set, keyed by take, with the prints of frozen tracks.
 
 - **The running plan goes on playing until the whole set is ready.** Nothing is published that has a part
   missing or plays unwarped for the moment.

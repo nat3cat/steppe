@@ -79,6 +79,7 @@ struct PreparedSources {
     model::Session session;  // immutable provenance for source-dependent edits
     std::filesystem::path directory;
     std::map<model::Id, PreparedSource> takes;
+    std::map<model::Id, PreparedSource> prints;  // of frozen tracks, by their media source
     // Files that no take plays, but that takes recorded with them should be stretched
     // with, and that can't be read.
     std::map<model::Id, Error> unheard;

@@ -181,7 +181,8 @@ in: notes and keys. Fader, pan, outgoing sends and routing stay live.
   edits made meanwhile don't matter.
 - **What would change its content is refused** while it is frozen: the content itself, tempo, meter, the
   project's sample rate and the master playrate. Unfreezing first checks that the original can be built, and
-  is refused if a plug-in is missing, rather than leaving a silent track.
+  is refused if a plug-in is missing, rather than leaving a silent track. If the recording itself is missing, the rest
+  of the project plays and `engine.status` names the track. A render is refused.
 - **A route into the track or its plug-ins is part of the print and locked; the track it comes from is not.** Later
   edits there change nothing here, and removing it takes the route along. `freeze.sources` names those tracks. In the
   plan a key into a frozen track has no edge, since there is no stage to key. Notes still come in, for the track's

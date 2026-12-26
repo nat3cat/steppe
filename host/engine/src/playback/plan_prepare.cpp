@@ -788,23 +788,50 @@ void prepareTakeSpans(Plan& p, const Session& s) {
         }
 }
 
-// Frozen preparation is localized here so a prepared-source service can own it later.
+// The print that `node` plays: from the prepared set, or opened here for a plan without one.
+Result<std::shared_ptr<const SourceAudio>> printOf(const Plan& p, const Session& s,
+                                                   const Node& node) {
+    const Id id = node.freeze->source;
+    const auto* source = s.media.find(id);
+    const auto name = node.id.str() + ": its frozen audio ";
+    const auto fail = [&](const char* why) {
+        return Error("freeze.media_missing", name + why, "/track",
+                     "restore the frozen media or use track.unfreeze");
+    };
+    const auto unread = [&](Error why) {
+        why.message = name + "can't be read: " + why.message;
+        return why;
+    };
+    if (!source) return fail("is not in the project");
+    std::shared_ptr<const SourceAudio> audio;
+    if (const auto& prepared = p.preparedSources; prepared && prepared->prints.contains(id)) {
+        const PreparedSource& print = prepared->prints.at(id);
+        if (print.error) return unread(*print.error);
+        audio = print.data;
+    } else if (prepared && prepared->pending) {
+        return audio;
+    } else {
+        auto opened = p.media->open(mediaFile(s, *source, p.projectDir), p.rate, {}, source->hash);
+        if (!opened) return unread(std::move(opened).error());
+        audio = std::move(*opened);
+    }
+    if (audio->truncated() || audio->channels() != std::size_t(2 + node.auxCount))
+        return fail("is cut short or has other channels");
+    return audio;
+}
+
 // Audio items and events share the track input's solved timeline shift.
 Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
     for (Node& n : p.nodes) {
         if (n.freeze) {
-            const auto* source = s.media.find(n.freeze->source);
-            if (!source)
-                return Error("freeze.media_missing", "frozen source is missing", "/track",
-                             "restore the frozen media or use track.unfreeze");
-            const auto path = mediaFile(s, *source, p.projectDir);
-            auto data = p.media->open(path, p.rate, {}, source->hash);
-            if (!data) return data.error();
-            if ((*data)->truncated() || (*data)->channels() != std::size_t(2 + n.auxCount))
-                return Error("freeze.media_missing",
-                             "frozen media is truncated or has wrong channels", "/track",
-                             "restore the frozen media or use track.unfreeze");
-            n.frozenAudio = *data;
+            auto print = printOf(p, s, n);
+            // A render lacks nothing without saying so. Playback goes on without it, as it does
+            // without an item's file.
+            if (!print && p.diskMiss == Miss::Wait) return print.error();
+            if (print)
+                n.frozenAudio = std::move(*print);
+            else
+                p.warnings.push_back(print.error().message);
             continue;
         }
         if (n.dropItems) continue;

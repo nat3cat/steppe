@@ -278,3 +278,61 @@ TEST_CASE("an engine that starts again looks for the files that were missing") {
     p.start(false, 0);
     CHECK_FALSE(p.app->preparingAudio());
 }
+
+TEST_CASE("the print of a frozen track is made ready with the rest, and is silent if it is gone") {
+    const fs::path folder = supple::test::uniqueTempDir("frozen-print-");
+    const fs::path file = saved(folder);
+    fs::path print;
+    {
+        Player p(file);
+        engine_fixture::EngineRegistry registry;
+        cmd::Dispatcher d(registry, *p.app);
+        // Another track, which plays the file as it is.
+        p.edit([](auto& t) {
+            model::Take take;
+            take.source = t.template all<model::MediaSource>().begin()->id;
+            model::Item item;
+            item.track = engine_fixture::addChannel(t);
+            item.length = 8;
+            item.takes = {t.create(take)};
+            item.activeTake = item.takes[0];
+            t.create(item);
+        });
+        REQUIRE(d.execute({"track.freeze", j(R"({"track":"tr_1"})"), kTest}));
+        const model::Session& s = p.app->head();
+        const model::Id source = s.tracks.find(model::Id{model::Kind::Track, 1})->freeze->source;
+        print = p.app->mediaDir() / s.media.find(source)->path;
+        MediaCache cache;
+        const auto prepared = requireValue(cache.prepareSources(s, folder, kRate));
+        CHECK(prepared->prints.contains(source));
+        CHECK(prepared->complete());
+        REQUIRE(p.app->save(file));
+    }
+    const auto play = [&](double waitMs) {
+        Player p(file);
+        p.start(false, waitMs);
+        CHECK(p.app->preparingAudio() == (waitMs == 0));
+        CHECK(p.app->engine()->warnings().empty());
+        p.prepared();
+        REQUIRE(p.app->transport().play());
+        p.play(1);
+        auto heard = p.heard();
+        heard.resize(static_cast<std::size_t>(kRate / 2));
+        return std::pair{heard, p.app->engine()->warnings()};
+    };
+    const auto all = play(-1), late = play(0);
+    CHECK(all.second.empty());
+    CHECK((all == late));
+    fs::rename(print, folder / "away.wav");
+    const auto [rest, warnings] = play(0);
+    CHECK((rest != all.first));
+    REQUIRE(warnings.size() == 1);
+    CHECK(warnings[0].find("tr_1") == 0);
+    // A render is not made without it.
+    Player p(file);
+    OfflineSettings settings;
+    settings.endSeconds = 1;
+    CHECK(requireError(p.app->renderSession(p.app->head(), settings)).message.find("tr_1") == 0);
+    p.app.reset();
+    fs::remove_all(folder);
+}

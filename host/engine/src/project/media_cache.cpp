@@ -363,9 +363,11 @@ std::shared_ptr<MediaCache> MediaCache::ofJob(std::shared_ptr<const PreparedSour
 }
 
 void MediaCache::reuse(const PreparedSources& known) {
-    for (const auto& [take, source] : known.takes)
-        for (const auto& audio : {source.data, source.recorded})
-            if (audio && audio->content() != 0) known_.insert_or_assign(audio->content(), audio);
+    for (const auto* played : {&known.takes, &known.prints})
+        for (const auto& [id, source] : *played)
+            for (const auto& audio : {source.data, source.recorded})
+                if (audio && audio->content() != 0)
+                    known_.insert_or_assign(audio->content(), audio);
 }
 
 MediaCache::Audio MediaCache::known(const std::string& key) const {
@@ -620,6 +622,12 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
         }
         key.push_back(fileKey(*md));
     }
+    for (const auto& e : s.tracks)
+        if (const auto& freeze = e.value->freeze)
+            if (const auto* md = s.media.find(freeze->source)) {
+                key.push_back(freeze->source.str());
+                key.push_back(fileKey(*md));
+            }
     // Clips' active takes. Their order only has a say in what is held and what is read from the
     // disk, so a track that moves needs nothing made again.
     for (const auto& e : s.clips) {
@@ -645,9 +653,16 @@ Result<std::string> sourcePreparationKey(const model::Session& s, const std::fil
     return json::writeCanonical(key);
 }
 bool playSameMedia(const model::Session& a, const model::Session& b) {
+    const auto samePrint = [&](const auto& e) {
+        const auto& print = e.value->freeze;
+        const auto* was = print ? a.tracks.find(e.id) : nullptr;
+        return !print || (was && was->freeze && was->freeze->source == print->source);
+    };
     return a.items.sameStorage(b.items) && a.takes.sameStorage(b.takes) &&
            a.media.sameStorage(b.media) && a.clips.sameStorage(b.clips) && a.project == b.project &&
-           a.timeMap == b.timeMap;
+           a.timeMap == b.timeMap &&
+           (a.tracks.sameStorage(b.tracks) ||
+            std::all_of(b.tracks.begin(), b.tracks.end(), samePrint));
 }
 std::vector<model::Id> clipsInLaunchOrder(const model::Session& s) {
     std::map<model::Id, std::size_t> trackAt;
@@ -956,17 +971,23 @@ Result<std::vector<MediaCache::Audio>> MediaCache::stretch(Bundle& bundle, doubl
     return out;
 }
 
+namespace {
+bool noneOf(const PreparedSources& s, bool (*which)(const PreparedSource&)) {
+    const auto is = [&](const auto& entry) { return which(entry.second); };
+    return std::none_of(s.takes.begin(), s.takes.end(), is) &&
+           std::none_of(s.prints.begin(), s.prints.end(), is);
+}
+}  // namespace
+
 bool PreparedSources::readable() const {
-    return std::none_of(takes.begin(), takes.end(), [](const auto& take) {
-        const auto& audio = take.second.data;
-        return audio && audio->stream() && audio->stream()->failed();
+    return noneOf(*this, [](const PreparedSource& source) {
+        return source.data && source.data->stream() && source.data->stream()->failed();
     });
 }
 
 bool PreparedSources::complete() const {
     return !pending && unheard.empty() &&
-           std::none_of(takes.begin(), takes.end(),
-                        [](const auto& take) { return take.second.error.has_value(); });
+           noneOf(*this, [](const PreparedSource& source) { return source.error.has_value(); });
 }
 
 bool PreparedSources::serve(const std::string& asked, const model::Session& s,
@@ -1012,7 +1033,8 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
     struct Variant {
         File file;
         MediaVariant variant;
-        std::vector<model::Id> takes, recorded;  // that play it, and whose own audio it is
+        std::vector<model::Id> takes;     // that play it, or the media source, for a print
+        std::vector<model::Id> recorded;  // the takes whose own audio it is
     };
     std::vector<Variant> variants;
     std::vector<Bundle> bundles;
@@ -1224,6 +1246,9 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         else
             add(id, *t, *md);
     }
+    for (const auto& e : s.tracks)
+        if (const auto& freeze = e.value->freeze)
+            if (const auto* md = s.media.find(freeze->source)) add(freeze->source, {}, *md);
     for (const Bundle& bundle : bundles) sizes.push_back({bundle.samples});
 
     // The long ones are read from the disk, and of the rest the longest while
@@ -1251,10 +1276,14 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         auto audio =
             source(v.file, rate, v.variant, sizes[i].streamed, sizes[i].samples, cancelled);
         for (const model::Id id : v.takes) {
-            if (audio)
-                out->takes[id].data = *audio;
+            const bool print = id.kind == model::Kind::Media;
+            PreparedSource& to = (print ? out->prints : out->takes)[id];
+            if (!audio)
+                to.error = audio.error();
+            else if (print && (*audio)->truncated())
+                to.error = Error("audio.truncated", "its file is cut short");
             else
-                out->takes[id].error = audio.error();
+                to.data = *audio;
         }
         // One that can't be read is an error of what plays without it, or none.
         for (const model::Id id : v.recorded)
