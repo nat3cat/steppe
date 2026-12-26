@@ -4,6 +4,7 @@
 #include <supple/test/result.h>
 #include "supple/model/freeze.h"
 #include "supple/model/item_edits.h"
+#include "supple/model/project_file.h"
 #include "supple/model/schemas.h"
 using namespace supple;
 using namespace supple::model;
@@ -153,6 +154,11 @@ TEST_CASE("freeze model: a frozen track locks what an edit adds to it, takes fro
                 TrackFreeze{{Kind::Media, 1}, 48000, 48000, 0, freezeDependencyHash(s, track)};
         });
     s = requireValue(freeze.commit());
+
+    // Nor does a save give its plug-in what the running one holds.
+    HeldSettings held{fx, *s.fx.find(fx), *s.fx.find(fx), std::make_shared<const Blob>()};
+    held.now.state = "sha256:" + std::string(64, '3');
+    CHECK(serializeProject(withHeld(s, {&held, 1})) == serializeProject(s));
 
     const FrozenObjects frozen(s);
     for (const auto& [object, owner] : std::vector<std::pair<Id, std::optional<Id>>>{

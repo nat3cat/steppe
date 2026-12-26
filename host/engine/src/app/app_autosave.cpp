@@ -49,6 +49,7 @@ void EngineApp::startAutosave() {
         .folder = autosaveDir(),
         .above = file_->path.empty() ? 0 : file_->through.value_or(0),
         .project = versions().snapshot(false),
+        .held = file_->held,
         .journals = file_->journals,
         .maxBytes = options_.maxProjectBytes,
     });

@@ -10,7 +10,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -37,6 +39,21 @@ inline constexpr std::uint64_t kAutosaveNumberMax = 9'223'372'036'854'775'807ULL
 // the history's budget alone may be 1 GiB.
 inline constexpr std::size_t kMaxProjectBytes = std::size_t{8} << 30;
 
+// The settings that a running plug-in has by now, where no step says so: automation played, or it
+// changed them by itself. A file is given them, a version is not.
+struct HeldSettings {
+    Id fx;
+    FxInstance project;                 // as the head has it
+    FxInstance now;                     // the same with other `state`, `params` and `displaced`
+    std::shared_ptr<const Blob> state;  // now.state's bytes
+    // Somebody is at it, and it becomes a step of the current branch later on. What nobody edited
+    // is so in every version with these settings, and going to one of them changes no plug-in.
+    bool edited = false;
+};
+// `session` with them, where it has the plug-in with the settings that the head has. What is
+// frozen stays as it was printed. `head`: it is the current branch's.
+Session withHeld(Session session, std::span<const HeldSettings> held, bool head = true);
+
 // `history`: keep every retained version, base and redo step (undo survives
 // reopening); otherwise what VersionStore::saved(false) keeps. A store with
 // main alone and nothing to undo writes no `branches` section.
@@ -45,9 +62,11 @@ inline constexpr std::size_t kMaxProjectBytes = std::size_t{8} << 30;
 // an autosave numbered above it is newer than the file. At most
 // kAutosaveNumberMax (a larger value is written as it).
 json::Value projectFileToJson(const VersionStore& store, bool history = false,
-                              std::optional<std::uint64_t> autosavedThrough = std::nullopt);
+                              std::optional<std::uint64_t> autosavedThrough = std::nullopt,
+                              std::span<const HeldSettings> held = {});
 std::string serializeProjectFile(const VersionStore& store, bool history = false,
-                                 std::optional<std::uint64_t> autosavedThrough = std::nullopt);
+                                 std::optional<std::uint64_t> autosavedThrough = std::nullopt,
+                                 std::span<const HeldSettings> held = {});
 
 struct OpenedProject {
     VersionStore store;

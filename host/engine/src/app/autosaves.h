@@ -45,6 +45,7 @@ struct NextAutosave {
     std::filesystem::path folder;
     std::uint64_t above = 0;  // it is numbered above this, and above every one in the folder
     model::VersionStore project;
+    std::vector<model::HeldSettings> held;        // ProjectFile::held
     std::vector<std::filesystem::path> journals;  // of takes in it (ProjectFile::journals)
     std::size_t maxBytes = 0;                     // projectText()'s
 };

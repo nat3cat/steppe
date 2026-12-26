@@ -82,8 +82,9 @@ WrittenAutosave writeAutosave(NextAutosave next) {
                          "move the highest numbered autosave to a backup name, or save the project "
                          "under a new name to number afresh");
         SUPPLE_TRY(checkpointJournals(next.journals));
-        auto text =
-            projectText([&] { return model::serializeProjectFile(next.project); }, next.maxBytes);
+        auto text = projectText(
+            [&] { return model::serializeProjectFile(next.project, false, {}, next.held); },
+            next.maxBytes);
         if (!text) return std::move(text).error();
         return writeFileAtomic(file, *text);
     }();

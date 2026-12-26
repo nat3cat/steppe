@@ -121,13 +121,16 @@ How this becomes automation is in [automation](automation.md).
 A plug-in that marks its state as changed gets a step "Plug-in state". Some never say so (samplers with files
 loaded in their editor), so what a plug-in holds is compared too, each time someone turns away from its editor
 or closes it. A difference is the same step, and undo and redo reach the plug-in whose editor is open, with or
-without an audio device. It is no step
+without an audio device. Neither is a step
 
 - while automation that has played since, a modulation or a rack's cable moves the effect: that is nobody's edit,
 - when the plug-in answers something else each time it is asked.
 
-Before each save every running plug-in is asked as well, so nothing of this is missing in the file. One that
-can't answer keeps the state saved before, and the save names it in `warnings` (`fx.state`).
+**A save is no edit.** It asks every running plug-in as well, so nothing of this is missing in the file, and an autosave
+has it too. What it finds goes into the file alone (`PluginEdits::unsaid()`, `model::withHeld()`): there is no step, and
+what was undone can still be redone. Only what someone changed in an editor that is open now becomes its step first. With
+something to redo that waits until they turn away, and the file has it already. A plug-in that can't answer keeps what
+the save before found, and the save names it in `warnings` (`fx.state`).
 
 It is asked too when its instance goes or gets another state: the effect is removed, frozen or on a take that is no
 longer active, runs somewhere else, or is given a preset. The pool keeps what the project doesn't have, together with

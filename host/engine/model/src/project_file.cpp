@@ -12,6 +12,7 @@
 #include "migration.h"
 #include "project_codec.h"
 #include "supple/base/sha256.h"
+#include "supple/model/freeze.h"
 #include "supple/model/schemas.h"
 
 namespace supple::model {
@@ -606,18 +607,51 @@ json::Value withAutosavedThrough(json::Value doc, std::optional<std::uint64_t> t
             static_cast<std::int64_t>(std::min(*through, kAutosaveNumberMax));
     return doc;
 }
-json::Value projectFileToJsonImpl(const VersionStore& store, bool history);
+json::Value projectFileToJsonImpl(const VersionStore& store, bool history,
+                                  std::span<const HeldSettings> held);
+bool sameSettings(const FxInstance& a, const FxInstance& b) {
+    return a.plugin.id == b.plugin.id && a.plugin.format == b.plugin.format && a.patch == b.patch &&
+           a.state == b.state && a.params == b.params && a.displaced == b.displaced;
+}
 }  // namespace
 
+Session withHeld(Session s, std::span<const HeldSettings> held, bool head) {
+    std::optional<FrozenObjects> frozen;
+    for (const HeldSettings& h : held) {
+        const auto* entry = s.fx.entry(h.fx);
+        if ((h.edited && !head) || !entry || !sameSettings(*entry->value, h.project)) continue;
+        if (!frozen) frozen.emplace(s);
+        if (frozen->owner(h.fx) || frozen->rackHome(h.fx)) continue;
+        FxInstance fx = *entry->value;
+        fx.state = h.now.state;
+        fx.params = h.now.params;
+        fx.displaced = h.now.displaced;
+        // Of the same revision, or a merge would take it for an edit.
+        s.fx = s.fx.with(h.fx, entry->rev, std::make_shared<const FxInstance>(std::move(fx)));
+        s.blobs.put(*h.now.state, h.state);
+    }
+    return s;
+}
+
 json::Value projectFileToJson(const VersionStore& store, bool history,
-                              std::optional<std::uint64_t> autosavedThrough) {
-    return withAutosavedThrough(projectFileToJsonImpl(store, history), autosavedThrough);
+                              std::optional<std::uint64_t> autosavedThrough,
+                              std::span<const HeldSettings> held) {
+    return withAutosavedThrough(projectFileToJsonImpl(store, history, held), autosavedThrough);
 }
 
 namespace {
-json::Value projectFileToJsonImpl(const VersionStore& store, bool history) {
-    const SavedHistory saved = store.saved(history);
-    const auto head = store.head("main");
+json::Value projectFileToJsonImpl(const VersionStore& store, bool history,
+                                  std::span<const HeldSettings> held) {
+    SavedHistory saved = store.saved(history);
+    auto head = store.head("main");
+    if (!held.empty()) {
+        const auto current = store.headVersion(store.branch());
+        const auto put = [&](std::shared_ptr<const Session>& s) {
+            s = std::make_shared<const Session>(withHeld(*s, held, s->version == current));
+        };
+        put(head);
+        for (auto& [id, v] : saved.versions) put(v.session);
+    }
     json::Value doc = projectToJson(*head);
     const SavedBranch& main = saved.branches.front();
     if (saved.branches.size() == 1 && saved.versions.size() == 1 && main.redo.empty()) return doc;
@@ -646,8 +680,9 @@ json::Value projectFileToJsonImpl(const VersionStore& store, bool history) {
 }  // namespace
 
 std::string serializeProjectFile(const VersionStore& store, bool history,
-                                 std::optional<std::uint64_t> autosavedThrough) {
-    return json::writeCanonical(projectFileToJson(store, history, autosavedThrough)) + "\n";
+                                 std::optional<std::uint64_t> autosavedThrough,
+                                 std::span<const HeldSettings> held) {
+    return json::writeCanonical(projectFileToJson(store, history, autosavedThrough, held)) + "\n";
 }
 
 namespace {

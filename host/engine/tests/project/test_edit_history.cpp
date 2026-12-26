@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "app_rig.h"
+#include "plugins/edge_rig.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -145,13 +146,12 @@ TEST_CASE_FIXTURE(AppRig,
     app->tick();
     const model::Id fx = *model::Id::parse("fx_1");
     run("branch.create", R"({"name":"agent/claude/state"})");
-    // A change only the plug-in knows about (its editor, a preset loaded in
-    // it), captured on the branch as a save captures running plug-ins.
+    // A change only the plug-in knows about (a preset loaded in its editor).
     auto* instance = app->instanceOf(fx);
     REQUIRE(instance);
-    const std::vector<std::uint8_t> live{0, 9, 0, 0};
-    REQUIRE(instance->loadState(live));
-    REQUIRE(app->save("song.json"));
+    changeAndSay(*instance, 9);
+    app->tick();
+    const std::vector<std::uint8_t> live{0, 0, 0, 9};
     const auto captured = app->versions().head("agent/claude/state")->fx.find(fx)->state;
     REQUIRE(captured);
     run("branch.switch", R"({"name":"main"})");

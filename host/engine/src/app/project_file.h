@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 #include "supple/base/result.h"
+#include "supple/model/project_file.h"
 #include "supple/model/versions.h"
 #include "supple/schema/schema.h"
 
@@ -74,6 +75,9 @@ struct FileOnDisk {
 // an autosave opened over it.
 struct ProjectFile : FileOnDisk {
     model::VersionStore::Heads heads;  // the versions it holds
+    // What running plug-ins had beside those when it was saved (PluginEdits::unsaid). An autosave
+    // that comes later has it too.
+    std::vector<model::HeldSettings> held;
 
     // Journals of takes committed in this project and not yet in a saved file or autosave: not
     // leftovers; deleted once one is.

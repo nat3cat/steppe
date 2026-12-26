@@ -10,6 +10,7 @@
 
 #include "../../../clap-host/tests/gain_control.h"
 #include "plugins/bridge_patience.h"
+#include "plugins/fx_presets.h"
 #include "rack/rack_app.h"
 
 #include <chrono>
@@ -335,18 +336,72 @@ TEST_CASE("a project saved while an envelope moved a parameter still has its own
             }
 }
 
+TEST_CASE("a save while the song moves a plug-in is no edit, and what was undone can be redone" *
+          doctest::description("rt")) {
+    for (const Plugin* plugin : {&kPlugins[1], &kPlugins[2]}) {
+        CAPTURE(std::string(plugin->name));
+        Rig rig(*plugin);
+        EngineApp& app = *rig.app;
+        const double own = rig.rendered();
+        rig.start();
+        rig.automate();
+        const auto name = [&] {
+            return app.head().tracks.find(model::Id{model::Kind::Track, 1})->name;
+        };
+        for (const char* to : {"One", "Two", "Three"})
+            rig.run("track.set", R"({"track":"tr_1","name":")" + std::string(to) + "\"}");
+        for (int i = 0; i < 3; ++i) rig.run("history.undo");
+        rig.cycles(4);
+        CHECK(rig.heard() > 1.05 * own);
+        const auto version = app.head().version;
+        const auto project = app.head().fx.find(kFx)->state;
+        // In place, under another name, as a template and by itself.
+        rig.run("project.save", R"({"path":"song.supple"})");
+        rig.run("project.save");
+        rig.run("project.save", R"({"path":"other/song.supple"})");
+        rig.run("project.template.save", R"({"name":"T"})");
+        rig.cycles(4);
+        CHECK(app.head().version == version);
+        CHECK(app.head().fx.find(kFx)->state == project);
+        for (const char* to : {"One", "Two", "Three"}) {
+            REQUIRE(rig.call("history.redo"));
+            CHECK(name() == to);
+            app.setFixedClock(app.serviceClockMs() + 60'000);
+            engine_fixture::tickAndAutosave(app);
+        }
+        rig.cycles(4);
+        CHECK(rig.heard() > 1.05 * own);
+        // The files have what it held then, and its own values beside that.
+        REQUIRE(fs::exists(app.autosaveDir() / "autosave-3.json"));
+        for (const fs::path& file :
+             {rig.dir / "song.supple", app.projectPath(), app.autosaveDir() / "autosave-3.json"}) {
+            CAPTURE(file.string());
+            RackApp later;
+            REQUIRE(later.app->open(file));
+            const auto& fx = *later.app->head().fx.find(kFx);
+            CHECK(fx.state != project);
+            CHECK(fx.displaced.size() == 1);
+            later.run("env.remove", R"({"env":"en_1"})");
+            CHECK(double(later.render(later.app->head(), 0.1).audio.channels[0].back()) == own);
+        }
+    }
+}
+
 TEST_CASE("an older branch's plug-in state is merged with the plug-in's own value" *
           doctest::description("rt")) {
     Rig rig(kPlugins[1]);
     const double own = rig.rendered();
     rig.run("branch.create", R"({"name":"idea","switch":true})");
     const auto path = json::Value::object({{"path", rig.saveMoved().string()}});
-    // The save read the state while the envelope moved the plug-in.
-    const auto& steps = rig.app->versions().history(9);
-    REQUIRE(std::ranges::any_of(steps, [](const auto& step) {
-        return !step->txn.invocations.empty() &&
-               step->txn.invocations.back().command == "fx.state.capture";
-    }));
+    // An older build made a step of what a save read while the envelope moved the plug-in.
+    model::FxInstance moved = *rig.app->head().fx.find(kFx);
+    auto state = requireValue(rig.app->instances().currentState(kFx, moved));
+    REQUIRE(state);
+    const auto step = requireValue(rig.app->beginTransaction(kTest, "Plug-in state"));
+    rig.app->history().record("fx.state.capture", detail::stateCaptureArgs(kFx, moved));
+    rig.app->txn().putBlob(*moved.state, std::move(state));
+    rig.app->txn().put<model::FxInstance>(kFx, moved);
+    REQUIRE(rig.app->commitTransaction(step));
     rig.run("branch.switch", R"({"name":"main"})");
     rig.run("track.set", R"({"track":"tr_1","name":"Main went on"})");
     REQUIRE(rig.call("project.save", path));

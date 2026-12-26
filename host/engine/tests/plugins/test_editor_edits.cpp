@@ -125,8 +125,9 @@ struct EditorRig : EdgeRig {
         app->pluginEdits().editorLeft(kFx);
         settle();
         if (app->head().version == version) return false;
-        CHECK(app->head().version == version + 1);
-        CHECK(app->versions().history(1).front()->txn.label == "Plug-in state");
+        const auto steps = app->versions().history(2);
+        CHECK(steps.back()->id == version);
+        CHECK(steps.front()->txn.label == "Plug-in state");
         return true;
     }
     Bytes holds() { return requireValue(app->instanceOf(kFx)->saveState()); }
@@ -161,6 +162,65 @@ TEST_CASE("a state changed in an editor without a word is one step once someone 
         rig.settle();
         CHECK(rig.stored() == Bytes{0, 1, 0, 7});
     }
+}
+
+TEST_CASE("a save takes what an open editor did without a word, as a step or beside a redo") {
+    for (const bool playing : {true, false}) {
+        CAPTURE(playing);
+        EditorRig rig(playing);
+        auto& app = *rig.app;
+        auto& instance = rig.open({0, 1, 0, 0});
+        rig.changeSilently({0, 1, 0, 9});
+        REQUIRE(app.save(rig.root.path / "song.supple"));
+        CHECK(app.versions().history(1).front()->txn.label == "Plug-in state");
+        CHECK(rig.stored() == Bytes{0, 1, 0, 9});
+        CHECK(rig.inFile("song.supple") == Bytes{0, 1, 0, 9});
+        // Undone steps can be redone after a save, and what the editor did is in the file all the
+        // same. It is a step when someone turns away.
+        rig.run("track.set", R"({"track":"tr_1","name":"Later"})");
+        rig.run("history.undo");
+        rig.settle();
+        const auto version = app.head().version;
+        rig.changeSilently({0, 1, 0, 7});
+        for (const char* as : {"song.supple", "copy.supple"}) {
+            REQUIRE(app.save(rig.root.path / as));
+            rig.settle();
+            CHECK(app.head().version == version);
+            CHECK(app.versions().canRedo());
+            CHECK(rig.inFile(as) == Bytes{0, 1, 0, 7});
+        }
+        CHECK(rig.leaves());
+        CHECK(rig.stored() == Bytes{0, 1, 0, 7});
+        instance.closeEditor();
+    }
+}
+
+TEST_CASE("a plug-in that says automation changed its state is not edited by that") {
+    EditorRig rig(true);
+    const auto edit = [&] { rig.run("track.set", R"({"track":"tr_1","name":"Later"})"); };
+    rig.setState({30, 0, 0, 0});
+    rig.run(
+        "env.add",
+        R"({"fx":"fx_1","param":"Flushes","points":[{"beat":0,"value":100},{"beat":1,"value":200}]})");
+    edit();
+    rig.run("history.undo");
+    rig.settle();
+    const auto version = rig.app->head().version;
+    REQUIRE(rig.app->transport().play());
+    for (const bool playing : {true, false}) {
+        CAPTURE(playing);
+        for (int i = 0; i < 20; ++i) rig.settle();
+        if (!playing) REQUIRE(rig.app->transport().stop());
+        changeAndSay(*rig.app->instanceOf(kFx), playing ? 1 : 2);
+        for (int i = 0; i < 20; ++i) rig.settle();
+        CHECK(rig.app->head().version == version);
+        CHECK(rig.app->versions().canRedo());
+    }
+    // It says so again with nothing that could have moved it since.
+    changeAndSay(*rig.app->instanceOf(kFx), 3);
+    rig.settle();
+    CHECK(rig.app->head().version != version);
+    CHECK(rig.app->versions().history(1).front()->txn.label == "Plug-in state");
 }
 
 TEST_CASE("a plug-in whose state reads differently each time makes no step by being looked at") {

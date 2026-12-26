@@ -14,6 +14,7 @@
 #include "../../../clap-host/tests/gain_control.h"
 #include "app_rig.h"
 #include "engine_test_access.h"
+#include "plugins/edge_rig.h"
 
 using namespace supple;
 using namespace supple::engine;
@@ -452,42 +453,34 @@ TEST_CASE_FIXTURE(
     const auto fx = *model::Id::parse("fx_1");
     host::Instance* instance = app->instanceOf(fx);
     REQUIRE(instance);
-    struct Control {
-        void (*requestProcess)(const clap_plugin_t*);
-        void (*rescan)(const clap_plugin_t*, bool);
-        void (*clear)(const clap_plugin_t*, clap_id, clap_param_clear_flags);
-        void (*restart)(const clap_plugin_t*);
-        void (*markDirty)(const clap_plugin_t*, std::uint8_t);
-    };
-    const auto* control = static_cast<const Control*>(
-        instance->raw()->get_extension(instance->raw(), "supple.test.edge-control"));
-    REQUIRE(control);
-    auto blob = [&] {
-        const auto& state = app->head().fx.find(fx)->state;
+    const auto blob = [](const model::Session& s) {
+        const auto& state = s.fx.find(kFx)->state;
         REQUIRE(state);
-        return app->head().blobs.at(*state)->data;
+        return s.blobs.at(*state)->data;
     };
     const auto steps = [&] { return run("history.list")["versions"].size(); };
     const auto before = steps();
-    control->markDirty(instance->raw(), 7);
+    changeAndSay(*instance, 7);
     app->tick();
-    CHECK(blob() == std::vector<std::uint8_t>{0, 0, 0, 7});
+    CHECK(blob(app->head()) == std::vector<std::uint8_t>{0, 0, 0, 7});
     CHECK(steps() == before + 1);
     CHECK(app->instanceOf(fx) == instance);  // the same instance: nothing reloaded
     // Another change to the same plug-in joins that undo step.
-    control->markDirty(instance->raw(), 8);
+    changeAndSay(*instance, 8);
     app->tick();
-    CHECK(blob() == std::vector<std::uint8_t>{0, 0, 0, 8});
+    CHECK(blob(app->head()) == std::vector<std::uint8_t>{0, 0, 0, 8});
     CHECK(steps() == before + 1);
-    // A change it did not report is saved with the project anyway.
+    // A change it did not report is in the file anyway. A save is no edit of the project.
+    const auto inFile = [&] {
+        const auto text = requireValue(readTextFile(root.path / "state.json"));
+        return blob(requireValue(model::parseProject(text)));
+    };
+    const auto version = app->head().version;
     REQUIRE(instance->loadState(std::vector<std::uint8_t>{0, 0, 0, 9}));
     run("project.save", R"({"path":"state.json"})");
-    CHECK(blob() == std::vector<std::uint8_t>{0, 0, 0, 9});
-    auto text = requireValue(readTextFile(root.path / "state.json"));
-    auto reopened = requireValue(model::parseProject(text));
-    const auto& saved = reopened.fx.find(fx)->state;
-    REQUIRE(saved);
-    CHECK(reopened.blobs.at(*saved)->data == std::vector<std::uint8_t>{0, 0, 0, 9});
+    CHECK(inFile() == std::vector<std::uint8_t>{0, 0, 0, 9});
+    CHECK(app->head().version == version);
+    CHECK(blob(app->head()) == std::vector<std::uint8_t>{0, 0, 0, 8});
     // A state the plug-in cannot report (the fixture refuses with 7 first) is
     // named in the save's warnings, and the file keeps the state it had.
     REQUIRE(instance->loadState(std::vector<std::uint8_t>{7, 0, 0, 0}));
@@ -498,7 +491,7 @@ TEST_CASE_FIXTURE(
     const json::Value& warning = warnings->asArray()[0];
     CHECK(warning.find("code")->asString() == "fx.state");
     CHECK(warning.find("path")->asString() == "/fx/fx_1");
-    CHECK(blob() == std::vector<std::uint8_t>{0, 0, 0, 9});
+    CHECK(inFile() == std::vector<std::uint8_t>{0, 0, 0, 9});
     // The same for a project template.
     const auto templ = run("project.template.save", R"({"name":"stuck"})");
     REQUIRE(templ.find("warnings"));

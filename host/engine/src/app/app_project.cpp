@@ -136,7 +136,7 @@ Status EngineApp::replaceProject(model::VersionStore store, FileOnDisk file,
     history_.replace(std::move(store));
     // A saved project's journals stay on disk, offered on its next open; an unsaved one's went with
     // its folder above (ADR-0078, ADR-0014).
-    *file_ = ProjectFile{std::move(file), versions().heads(), {}};
+    *file_ = ProjectFile{std::move(file), versions().heads(), {}, {}};
     written_ = {file_->heads, serviceClockMs()};
     const Status prepared = prepare ? prepare() : Status{};
     // Only below the project's own folder: the media folder its file names could be any other.
@@ -241,7 +241,7 @@ Status EngineApp::writeProject(const fs::path& path, std::vector<schema::Warning
     // numbered above them.
     finishAutosave();
     if (!history_.open()) learn_->commit(true);  // a control just moved: its values in the file
-    edits_.captureAll(warnings);
+    auto held = edits_.unsaid(file_->held, warnings);
     SUPPLE_TRY(model::checkInvariants(head()));
     SUPPLE_TRY(checkpointJournals(file_->journals));
     // The file holds the work of every autosave already beside it, and of those this project
@@ -262,9 +262,9 @@ Status EngineApp::writeProject(const fs::path& path, std::vector<schema::Warning
         // the disk here, before the project that uses it.
         std::error_code ec;
         if (fs::is_directory(media, ec)) SUPPLE_TRY(syncParentDirectories(media / "any"));
-        auto text =
-            projectText([&] { return model::serializeProjectFile(versions(), history, through); },
-                        options_.maxProjectBytes);
+        auto text = projectText(
+            [&] { return model::serializeProjectFile(versions(), history, through, held); },
+            options_.maxProjectBytes);
         if (!text) return std::move(text).error();
         return publishProject(path, *text);
     };
@@ -314,6 +314,7 @@ Status EngineApp::writeProject(const fs::path& path, std::vector<schema::Warning
     }
     file_->path = path;
     file_->through = through;
+    file_->held = std::move(held);
     // The file as it is now is what an autosave offered from now on is offered against. A later
     // save to the same path keeps that (autosaveCandidates).
     if (!file_->opened || file_->opened->path != path) file_->noteOpened();
@@ -434,9 +435,8 @@ void EngineApp::mediaCameBack() {
 }
 
 Status EngineApp::writeTemplate(const fs::path& folder, std::vector<schema::Warning>* warnings) {
-    edits_.captureAll(warnings);
-    SUPPLE_TRY(model::checkInvariants(head()));
-    const model::Session& s = head();
+    const model::Session s = model::withHeld(head(), edits_.unsaid(file_->held, warnings));
+    SUPPLE_TRY(model::checkInvariants(s));
     model::EditTxn txn(s, s.version);
     for (const auto& e : s.media) {
         auto name =

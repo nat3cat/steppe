@@ -1340,6 +1340,87 @@ TEST_CASE("history: true keeps undo and redo; the default keeps neither on main"
     CHECK(serializeProjectFile(reopen(vs, true), true) == serializeProjectFile(vs, true));
 }
 
+TEST_CASE("a file has what a plug-in holds beside the versions, and none of them is edited") {
+    const auto bytes = [](std::uint8_t b) {
+        return std::make_shared<const Blob>(Blob{.data = {b}});
+    };
+    const auto hash = [](const Blob& blob) { return "sha256:" + sha256Hex(blob.data); };
+    const auto as = [&](FxInstance fx, std::uint8_t b) {
+        fx.state = hash(*bytes(b));
+        fx.params = {{7, b}};
+        return fx;
+    };
+    Id fx, other;
+    // Two plug-ins, first with the states 0 and then 1.
+    const auto project = [&] {
+        EditTxn first(Session::create(), 1);
+        FxInstance made;
+        made.plugin = {.format = "clap", .id = "x.plugin"};
+        fx = first.create(as(made, 0));
+        other = first.create(as(made, 0));
+        first.modify<Track>(kMaster, [&](Track& t) { t.chain = {fx, other}; });
+        first.putBlob(hash(*bytes(0)), bytes(0));
+        VersionStore vs(requireValue(first.commit()));
+        EditTxn second(*vs.head(), vs.nextVersion());
+        second.modify<FxInstance>(fx, [&](FxInstance& f) { f = as(f, 1); });
+        second.putBlob(hash(*bytes(1)), bytes(1));
+        auto next = requireValue(second.commit());
+        REQUIRE(vs.commit(std::move(next), {.label = "state"}, second.changes(), {}));
+        return vs;
+    };
+    const auto held = [&](const VersionStore& vs, bool edited) {
+        const FxInstance& now = *vs.head()->fx.find(fx);
+        FxInstance holds = as(now, 9);
+        holds.displaced = {7};
+        return std::vector<HeldSettings>{{fx, now, holds, bytes(9), edited}};
+    };
+    const auto holds = [&](const VersionStore& vs, std::string_view branch) {
+        const auto s = vs.head(branch);
+        const FxInstance& f = *s->fx.find(fx);
+        const auto last = s->blobs.at(*f.state)->data.front();
+        CHECK(f.params.at(7) == last);
+        CHECK(f.displaced.size() == (last == 9 ? 1 : 0));
+        CHECK(s->fx.find(other)->params.at(7) == 0);
+        return last;
+    };
+    for (const bool edited : {false, true}) {
+        CAPTURE(edited);
+        VersionStore vs = project();
+        run(vs, {inv("track.add", R"({"name": "One"})")});
+        REQUIRE(vs.createBranch("idea", "main"));
+        REQUIRE(vs.switchBranch("idea"));
+        run(vs, {inv("track.add", R"({"name": "Two"})")});
+        REQUIRE(vs.switchBranch("main"));
+        run(vs, {inv("track.add", R"({"name": "Three"})")});
+        run(vs, {inv("track.add", R"({"name": "Four"})")});
+        REQUIRE(vs.undo());
+        const std::string before = serializeProjectFile(vs, true);
+        const std::string text = serializeProjectFile(vs, true, {}, held(vs, edited));
+        CHECK(serializeProjectFile(vs, true) == before);
+        auto opened = requireValue(parseProjectFile(text));
+        REQUIRE_FALSE(opened.branchesDropped);
+        VersionStore& back = opened.store;
+        CHECK(holds(back, "main") == 9);
+        CHECK(holds(back, "idea") == (edited ? 1 : 9));
+        if (edited) continue;  // the edit is in no other version
+        // The plug-in is as it was wherever history goes, until its own edit is undone.
+        REQUIRE(back.redo());
+        CHECK(holds(back, "main") == 9);
+        auto merged = back.merge("idea", "main", apply, schemas);
+        CHECK(merged.conflicts.empty());
+        CHECK(holds(back, "main") == 9);
+        for (const int expected : {9, 9, 9, 9, 0}) {
+            REQUIRE(back.undo());
+            CHECK(holds(back, "main") == expected);
+        }
+    }
+    // Settings that the plug-in no longer has in the project stay.
+    VersionStore vs = project();
+    const auto now = held(vs, false);
+    REQUIRE(vs.undo());
+    CHECK(serializeProject(withHeld(*vs.head(), now)) == headText(vs, "main"));
+}
+
 TEST_CASE("history saves an envelope's derived item list even when only the items changed") {
     EditTxn init(Session::create(), 1);
     Envelope envelope;

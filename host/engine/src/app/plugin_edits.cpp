@@ -146,7 +146,8 @@ void PluginEdits::editorEntered(Id fx) {
     if (!now) return;
     left_.erase(fx);
     Visit& visit = visits_[fx];
-    if (visit.held.empty() || visit.project != now->state || moves(fx, visit)) remember(fx, visit);
+    if (visit.held.empty() || visit.project != now->state || movedSince(fx, visit.at))
+        remember(fx, visit);
 }
 
 void PluginEdits::editorLeft(Id fx) {
@@ -155,19 +156,25 @@ void PluginEdits::editorLeft(Id fx) {
     service();
 }
 
+PluginEdits::Moment PluginEdits::now(Id fx) const {
+    const Engine* engine = host_.engine();
+    return {engine ? engine->meterClock().epoch : 0, client_.instances().returns(fx)};
+}
+
 // Whether automation or modulation may have changed the state since, which is nobody's edit.
-bool PluginEdits::moves(Id fx, const Visit& visit) const {
+bool PluginEdits::movedSince(Id fx, const Moment& then) const {
     const Engine* engine = host_.engine();
     if (!engine) return false;
     const auto on = [&](const auto& e) { return e.value->target.object == fx; };
     // A cable with an amount goes to a parameter, any other to an input.
     const auto into = [&](const auto& e) { return e.value->amount && e.value->to.object == fx; };
     const model::Session& s = history_.head();
-    if (client_.instances().returns(fx) != visit.returns) return true;
+    const Moment at = now(fx);
+    if (at.returns != then.returns) return true;
     if (std::any_of(s.modulations.begin(), s.modulations.end(), on) ||
         std::any_of(s.cables.begin(), s.cables.end(), into))
         return true;
-    return (engine->transport().playing || engine->meterClock().epoch != visit.epoch) &&
+    return (engine->transport().playing || at.epoch != then.epoch) &&
            std::any_of(s.envelopes.begin(), s.envelopes.end(), [&](const auto& e) {
                return on(e) && !model::hostControl(e.value->target);
            });
@@ -184,8 +191,7 @@ void PluginEdits::remember(Id fx, Visit& visit) {
     model::FxInstance now = *history_.head().fx.find(fx);
     const auto project = now.state;
     const auto held = client_.instances().currentState(fx, now);
-    visit = {held && *held ? *now.state : "", project, 0, client_.instances().returns(fx)};
-    if (const Engine* engine = host_.engine()) visit.epoch = engine->meterClock().epoch;
+    visit = {held && *held ? *now.state : "", project, this->now(fx)};
 }
 
 void PluginEdits::remember(Id fx, const std::string& state) {
@@ -195,16 +201,17 @@ void PluginEdits::remember(Id fx, const std::string& state) {
     found->second.project = state;
 }
 
-void PluginEdits::endVisit(Id fx, Visit& visit) {
-    if (visit.held.empty()) return;
-    const bool moved = moves(fx, visit);
+// Whether somebody changed what it holds since. The visit goes on from what it holds now.
+bool PluginEdits::changedIn(Id fx, Visit& visit) {
+    if (visit.held.empty()) return false;
+    const bool moved = movedSince(fx, visit.at);
     const Visit before = std::exchange(visit, {});
     remember(fx, visit);
-    if (moved || visit.held.empty() || visit.held == before.held) return;
+    if (moved || visit.held.empty() || visit.held == before.held) return false;
     // Bytes that differ each time they are read do not say that anything was changed.
     const Visit found = visit;
     remember(fx, visit);
-    if (visit.held == found.held) (void)capture(fx);
+    return visit.held == found.held;
 }
 
 void PluginEdits::followVisits() {
@@ -218,7 +225,7 @@ void PluginEdits::followVisits() {
             remember(fx, visit);
         } else if (now && left && !reporting(fx)) {
             left_.erase(fx);
-            endVisit(fx, visit);
+            if (changedIn(fx, visit)) (void)capture(fx);
         }
         const bool over = !now || !instance || (!instance->editorOpen() && !left_.contains(fx));
         it = over ? visits_.erase(it) : std::next(it);
@@ -638,31 +645,67 @@ void PluginEdits::stateChanged(Id fx) {
 
 void PluginEdits::captureChanged() {
     if (history_.open()) return;
-    for (const Id fx : std::exchange(changed_, {})) (void)capture(fx);
+    for (const Id fx : std::exchange(changed_, {})) {
+        const Moment last = std::exchange(read_[fx], now(fx));
+        if (visits_.contains(fx) || !movedSince(fx, last)) (void)capture(fx);
+    }
 }
 
-void PluginEdits::captureAll(std::vector<schema::Warning>* failures) {
-    if (history_.open()) return;
+schema::Warning PluginEdits::unreadable(Id id, const Error& why) const {
+    const model::Session& s = history_.head();
+    const model::FxInstance* fx = s.fx.find(id);
+    std::string where = fx ? fx->plugin.name : id.str();
+    if (const auto track = model::trackOfFx(s, id))
+        if (const model::Track* t = s.tracks.find(*track)) where += " on " + t->name;
+    return {"fx.state",
+            where + ": its current state could not be read (" + why.message +
+                "); the state saved before is kept",
+            "/fx/" + id.str()};
+}
+
+std::vector<model::HeldSettings> PluginEdits::unsaid(std::span<const model::HeldSettings> last,
+                                                     std::vector<schema::Warning>* failures) {
+    std::vector<model::HeldSettings> out;
+    if (history_.open()) return out;
     if (!host_.engine()) {
         client_.instances().returnAutomated(history_.head());
         for (const auto& fx : history_.head().fx) settle(fx.id);
         service();
     }
-    std::vector<Id> running;
-    for (const auto& e : history_.head().fx) running.push_back(e.id);
-    for (const Id id : running) {
-        const Status captured = capture(id);
-        if (captured || !failures) continue;
-        const model::Session& s = history_.head();
-        const model::FxInstance* fx = s.fx.find(id);
-        std::string where = fx ? fx->plugin.name : id.str();
-        if (const auto track = model::trackOfFx(s, id))
-            if (const model::Track* t = s.tracks.find(*track)) where += " on " + t->name;
-        failures->push_back({"fx.state",
-                             where + ": its current state could not be read (" +
-                                 captured.error().message + "); the state saved before is kept",
-                             "/fx/" + id.str()});
+    captureChanged();
+    const bool redo = history_.versions().canRedo();
+    std::set<Id> edited;
+    for (auto& [fx, visit] : visits_) {
+        const auto* now = history_.head().fx.find(fx);
+        if (!now || now->state != visit.project) continue;  // it starts anew (followVisits)
+        // A step would clear what can be redone, and a movement that goes on makes its own.
+        const bool waits = redo || reporting(fx);
+        Visit after = visit;
+        if (!changedIn(fx, after)) continue;
+        if (waits) {
+            edited.insert(fx);
+        } else {
+            visit = after;
+            (void)capture(fx);
+        }
     }
+    const model::Session& s = history_.head();
+    const model::FrozenObjects frozen(s);
+    for (const auto& e : s.fx) {
+        // Frozen, its racks' plug-ins are locked too (ADR-0062): their state stays.
+        if (frozen.owner(e.id) || frozen.rackHome(e.id)) continue;
+        model::FxInstance now = *e.value;
+        auto state = client_.instances().currentState(e.id, now);
+        if (!state && failures) failures->push_back(unreadable(e.id, state.error()));
+        if (!state || !*state) {
+            for (const auto& h : last)
+                if (h.fx == e.id) out.push_back(h);
+        } else if (now.state != e.value->state) {
+            out.push_back(
+                {e.id, *e.value, std::move(now), std::move(*state), edited.contains(e.id)});
+        }
+    }
+    return out;
 }
 
 // One plug-in's state, when it differs from the project's. Later changes to it join this undo
@@ -702,6 +745,7 @@ void PluginEdits::forget(Id fx) {
     std::erase_if(movements_, [&](const auto& entry) { return entry.first.first == fx; });
     std::erase_if(pending_, [&](const auto& output) { return output.fx == fx; });
     std::erase(changed_, fx);
+    read_.erase(fx);
     visits_.erase(fx);
     left_.erase(fx);
     if (touched_ && touched_->fx == fx) touched_.reset();
@@ -718,6 +762,7 @@ void PluginEdits::engineStopped() {
 void PluginEdits::clear() {
     engineStopped();
     changed_.clear();
+    read_.clear();
     visits_.clear();
     left_.clear();
     touched_.reset();

@@ -34,21 +34,19 @@ TEST_CASE("undoing the removal of an FX brings back what its plug-in never repor
         CHECK_FALSE(rig.app->instanceOf(kFx));
         rig.run("history.undo");
         CHECK(rig.held() == kSilent);
-        // The instance holds them again: a second round finds them too, and a save takes them.
+        // The instance holds them again: a second round finds them too, and a file has them.
         rig.run("track.remove", R"({"track":"tr_1"})");
         rig.settle();
         CHECK_FALSE(rig.app->instanceOf(kFx));
         rig.run("history.undo");
         CHECK(rig.held() == kSilent);
         rig.run("project.save", R"({"path":"kept.json"})");
-        CHECK(rig.stored() == kSilent);
-        // Once they are a version, undoing it means doing without them.
-        rig.run("history.undo");
-        CHECK(rig.held() == Bytes{0, 0, 0, 0});
+        CHECK(rig.inFile("kept.json") == kSilent);
+        CHECK(rig.held() == kSilent);
     }
 }
 
-TEST_CASE("settings kept for an FX without an instance are saved, and undone like any others") {
+TEST_CASE("settings kept for an FX without an instance are in the file, and stay its own") {
     EdgeRig rig(true);
     rig.changeSilently(kSilent);
     rig.run("fx.remove", R"({"fx":"fx_1"})");
@@ -57,9 +55,9 @@ TEST_CASE("settings kept for an FX without an instance are saved, and undone lik
     rig.run("history.undo");
     REQUIRE_FALSE(rig.app->instanceOf(kFx));
     rig.run("project.save", R"({"path":"kept.json"})");
-    CHECK(rig.stored() == kSilent);
-    rig.run("history.undo");
-    CHECK(rig.held() == Bytes{0, 0, 0, 0});
+    CHECK(rig.inFile("kept.json") == kSilent);
+    CHECK(rig.app->versions().canRedo());
+    CHECK(rig.held() == kSilent);
 }
 
 TEST_CASE("another isolation keeps what the plug-in never reported") {
@@ -88,7 +86,7 @@ TEST_CASE("a load override keeps what the plug-in never reported, also while it 
     rig.settle();
     REQUIRE_FALSE(rig.app->instanceOf(kFx));
     rig.run("project.save", R"({"path":"kept.json"})");
-    CHECK(rig.stored() == kSilent);
+    CHECK(rig.inFile("kept.json") == kSilent);
 }
 
 TEST_CASE("an edit of the state keeps what the plug-in never reported, for undo and redo") {

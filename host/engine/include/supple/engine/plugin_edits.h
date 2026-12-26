@@ -6,6 +6,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -13,6 +14,7 @@
 #include "supple/engine/automation_writer.h"
 #include "supple/engine/edit_history.h"
 #include "supple/engine/realtime.h"
+#include "supple/model/project_file.h"
 #include "supple/model/session.h"
 #include "supple/schema/schema.h"
 
@@ -55,12 +57,16 @@ class PluginEdits {
     // They turn away, or it is about to close. What was set in it goes into the project: also a
     // state that changed without a word (a sampler's file), as a step "Plug-in state".
     void editorLeft(model::Id fx);
-    // Reads the states that plug-ins said have changed, once no transaction is open.
+    // Reads the states that plug-ins said have changed, once no transaction is open. What
+    // automation did to one whose editor is closed is no edit, whatever it says.
     void captureChanged();
-    // Reads every running plug-in's state (a sampler's loaded files), whether or not it said it
-    // changed, as hosts do before they save. `failures` names those that could not be read: the
-    // project keeps the state it had.
-    void captureAll(std::vector<schema::Warning>* failures);
+    // What the file of a save has that no step says: every running plug-in is asked for its state
+    // (a sampler's loaded files, where automation took it), as hosts do. A save is no edit, so
+    // that makes no step. What someone changed in an open editor is one first, as if they turned
+    // away, unless there is something to redo: then it waits until they do. `failures` names those
+    // that could not be read: what the save before found (`last`) goes for them.
+    std::vector<model::HeldSettings> unsaid(std::span<const model::HeldSettings> last,
+                                            std::vector<schema::Warning>* failures);
     // Puts a value that was already set on the running instance into the project, as a movement in
     // the plug-in's editor. It is not a touch.
     Status commit(model::Id fx, std::uint32_t param, double value);
@@ -107,21 +113,26 @@ class PluginEdits {
         bool of(model::Id id) const;
         void add(model::Id id);
     };
+    // A moment, to tell whether automation has moved a plug-in since.
+    struct Moment {
+        std::uint64_t epoch = 0;    // of what the engine played
+        std::uint64_t returns = 0;  // InstancePool::returns()
+    };
     // What a plug-in held as someone turned to its editor.
     struct Visit {
         std::string held;                    // the hash of its state; empty: not known
         std::optional<std::string> project;  // the state the project had for it
-        std::uint64_t epoch = 0;             // of what the engine played
-        std::uint64_t returns = 0;           // InstancePool::returns()
+        Moment at;
     };
     struct Address;
 
     Source source() const;
-    bool moves(model::Id fx, const Visit& visit) const;
+    Moment now(model::Id fx) const;
+    bool movedSince(model::Id fx, const Moment& then) const;
     bool reporting(model::Id fx) const;
     void remember(model::Id fx, Visit& visit);
     void remember(model::Id fx, const std::string& state);  // both hold it
-    void endVisit(model::Id fx, Visit& visit);
+    bool changedIn(model::Id fx, Visit& visit);
     void followVisits();
     bool settles(model::Id fx) const;
     void settle(model::Id fx);
@@ -147,6 +158,7 @@ class PluginEdits {
     bool held(model::Id id, const Address& at, const Movement& movement) const;
 
     void stateChanged(model::Id fx);
+    schema::Warning unreadable(model::Id fx, const Error& why) const;
     Status capture(model::Id fx);
 
     const AppEnv& env_;
@@ -159,8 +171,9 @@ class PluginEdits {
     Source source_;  // of what is pending
     Losses lost_;
     std::uint64_t engineDrops_ = 0, voiceDrops_ = 0, ownDrops_ = 0;
-    std::uint64_t settledMs_ = 0;     // the last time all were
-    std::vector<model::Id> changed_;  // whose states to read
+    std::uint64_t settledMs_ = 0;       // the last time all were
+    std::vector<model::Id> changed_;    // whose states to read
+    std::map<model::Id, Moment> read_;  // when that was last done
     std::map<model::Id, Visit> visits_;
     std::set<model::Id> left_;  // visits that are over once their reports are in
     std::optional<Touched> touched_;
