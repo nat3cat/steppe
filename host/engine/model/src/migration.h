@@ -9,7 +9,8 @@
 //   2.4  masters' hw_output            *    2.19 clip take FX envelopes in clip time   *
 //   2.5  masters' lane_mute                 2.20 clip context and follow
 //   2.7  racks                              2.21 take context and follow
-//   2.9  a rack's Out keeps its input  *    2.22 clip fades
+//   2.9  a rack's Out keeps its input,      2.22 clip fades
+//        pan laws and modes            *
 //   2.10 MIDI along the chain and into      2.23 modulation of take FX
 //        Notes                         *    2.24 console_encode, console_decode (schemas.cpp)
 //   2.12 one record input a track      *    2.25 music recipes on takes and automation items

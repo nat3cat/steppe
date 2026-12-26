@@ -86,6 +86,36 @@ TEST_CASE("a 2.6 file: a chain keeps its MIDI at the instrument, and a track one
     CHECK(warned(warnings, "project.input_conflict"));
 }
 
+TEST_CASE(
+    "a file from before pan laws keeps the balance it was mixed with, and says it is louder") {
+    const auto mix = [](const std::string& project, bool strips) {
+        return R"("project":{"name":"Mix","masters":["tr_0"],)" + project +
+               R"("next_ids":{"tp":2,"ts":2,"tr":3}},
+        "tracks":{"tr_0":{"name":"Master","type":"master")" +
+               (strips ? R"(,"children":["tr_1"]},
+                  "tr_1":{"name":"Drums","type":"buss","parent":"tr_0","children":["tr_2"]},
+                  "tr_2":{"name":"Kick","type":"channel","parent":"tr_1","pan":-40}})"
+                       : "}}");
+    };
+    std::vector<schema::Warning> warnings;
+    for (const std::string minor : {"0", "1", "8"}) {
+        CAPTURE(minor);
+        warnings.clear();
+        CHECK(opened(file(minor, mix("", true)), &warnings).project->panLaw == PanLaw{-3, false});
+        CHECK(warned(warnings, "project.levels"));
+        // What sums nothing sounds as it did.
+        warnings.clear();
+        CHECK(opened(file(minor, mix("", false)), &warnings).project->panLaw == PanLaw{});
+        CHECK(warnings.empty());
+    }
+    // Later files say which law they were mixed with, or used the present default.
+    warnings.clear();
+    CHECK(opened(file("9", mix("", true)), &warnings).project->panLaw == PanLaw{});
+    CHECK(opened(file("9", mix(R"("pan_law":{"db":-4.5,"boost":true},)", true)), &warnings)
+              .project->panLaw == PanLaw{-4.5, true});
+    CHECK_FALSE(warned(warnings, "project.levels"));
+}
+
 TEST_CASE("a 2.18 file: a clip effect's envelope moves into the clip's own time") {
     const Session s = opened(file("18", R"(
         "project":{"name":"2.18","masters":["tr_0"],

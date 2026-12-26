@@ -54,6 +54,27 @@ void migrateChainMidi(json::Value& doc) {
             t.value["chain_midi"] = "instrument";
 }
 
+// Before 2.9 there was one pan law, sin/cos, and a loss of 3.5 dB at every sum beside it.
+// The balance of a mix is in the law, so the file keeps that one. The loss was the same for
+// every strip; only the user can take it back without rewriting what the faders and their
+// envelopes say.
+void migratePanLaw(json::Value& doc, const ProjectWarnings& warn) {
+    auto* project = doc.asObject().find("project");
+    const auto* tracks = doc.find("tracks");
+    if (!project || !project->isObject() || project->find("pan_law") || !tracks ||
+        !tracks->isObject() ||
+        std::none_of(tracks->asObject().begin(), tracks->asObject().end(), [](const auto& t) {
+            return t.value.isObject() && text(t.value.find("type")) != "master";
+        }))
+        return;
+    (*project)["pan_law"] = json::Value::object({{"db", -3}});
+    warn("project.levels",
+         "the project is from before pan laws could be chosen. It keeps the -3 dB law it was "
+         "mixed with, but every strip on the way to the master now passes about 3.5 dB more "
+         "level: lower the strips or the master to match",
+         "/project/pan_law");
+}
+
 // Before 2.4 a master's hardware output could be written as a route to
 // hw_channels, which nothing played (ADR-0056): it becomes the master's
 // hw_output (its first such route), and the route goes.
@@ -298,6 +319,7 @@ Session restoreRackInputs(Session s, const ProjectWarnings& warn) {
 
 Status migrateDocument(json::Value& doc, int minor, std::vector<schema::Warning>* warnings) {
     const ProjectWarnings warn(warnings);
+    if (minor < 9) migratePanLaw(doc, warn);
     if (minor < 10) {
         migrateNotesSends(doc);
         migrateChainMidi(doc);

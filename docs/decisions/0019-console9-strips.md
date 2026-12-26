@@ -13,6 +13,9 @@
   compares fairly, and a signal crosses any number of busses without a loss. `none` is linear.
 - **Fader and pan come before the encoder.** Pan laws are 0 (the default), -2.5, -3, -4.5 and -6 dB, for the
   project or a strip; pan modes are balance, dual and width.
+- **A project from before pan laws keeps its balance and not its level.** It opens with the -3 dB law it was
+  mixed with. The 3.5 dB that every sum used to lose are not put back, because that would rewrite what the
+  faders and their envelopes say; a warning names them.
 - **Dither noise comes from the project's seed**, so renders repeat. The ports are compared bit for bit with
   Airwindows' code; the engine's own scaling may use faster arithmetic within a stated error.
 - A stem is the strip through its own decoder. Stems therefore do not add up to the mix exactly.

@@ -34,7 +34,8 @@ delete its line.
 - Take FX have no sidechain. There are no FX containers.
 - Pan automation does nothing in dual pan mode.
 - A take's `pitch` envelope, which only a file can bring, is not played.
-- Projects saved before pan laws could be chosen play louder. Nothing corrects it.
+- Projects saved before pan laws could be chosen play about 3.5 dB louder for each
+  strip on the way to the master. They say so when they open.
 - Merging `main` into a branch is refused if items were pasted on `main` since
   the branch left it and the project was opened again since then. Merge the
   branch into `main` instead.

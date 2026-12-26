@@ -3033,7 +3033,8 @@ TEST_CASE("rack inputs: hardware audio and MIDI replace each other on a channel"
 TEST_CASE("rack inputs: pre-2.9 lost-Out repair agrees with a 2.10 resave") {
     for (const char* format : {"supple.project/2.7", "supple.project/2.8"}) {
         Fixture f;
-        f.run("project.set", R"({"console9":false})");
+        // The law of the time is named, so that opening it has the inputs alone to repair.
+        f.run("project.set", R"({"console9":false,"pan_law":{"db":-3}})");
         f.run("rack.add", R"({"name":"Legacy voice"})");
         f.run("module.add", R"({"rack":"rk_1","type":"com.suppleaudio.rack.vco"})");
         f.run("cable.add", R"({"from":"mo_2.sine","to":"mo_1.l"})");
@@ -3364,6 +3365,8 @@ TEST_CASE("rack inputs: lost-Out repair leaves ambiguous and cyclic reconnection
         const auto midi = *f.app->head().tracks.find(track)->record.input;
         auto old = model::projectToJson(f.app->head());
         old["schema"] = "supple.project/2.8";
+        // The law of the time is named here too.
+        old["project"]["pan_law"] = *json::parse(R"({"db":-3})");
         old["routes"][midi.str()]["from"] = *json::parse(R"({"midi_device":"Keys"})");
         old["routes"][midi.str()]["midi"] = *json::parse(R"({"from_channel":0,"to_channel":0})");
         if (!ambiguous) {

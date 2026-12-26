@@ -17,6 +17,12 @@ struct Patch {
     Id channel, other, rack, notes, vco, out, in;
 };
 
+// A file from before pan laws names that as well (test_migration.cpp).
+std::vector<schema::Warning> besideLevels(std::vector<schema::Warning> warnings) {
+    std::erase_if(warnings, [](const auto& w) { return w.code == "project.levels"; });
+    return warnings;
+}
+
 Id addChannel(EditTxn& t) {
     Track tr;
     tr.parent = kMaster;
@@ -590,6 +596,7 @@ TEST_CASE(
                     doc["project"].asObject().erase("timecode");
                 std::vector<schema::Warning> warnings;
                 auto loaded = requireValue(projectFromJson(doc, &warnings));
+                warnings = besideLevels(std::move(warnings));
                 if (timecode)
                     CHECK(loaded.project->timecode ==
                           sync::TimecodeMapping{sync::FrameRate::Fps25, {1, 0, 0, 0}});
@@ -641,6 +648,7 @@ TEST_CASE("track inputs: old files warn when multiple rack Outs are unrouted") {
             doc["schema"] = format;
             std::vector<schema::Warning> warnings;
             auto loaded = requireValue(projectFromJson(doc, &warnings));
+            warnings = besideLevels(std::move(warnings));
             CHECK(loaded.tracks.find(p.channel)->record.input == input);
             REQUIRE(midiInputRoute(loaded, p.channel));
             CHECK(midiInputRoute(loaded, p.channel)->from.midiDevice == "Keyboard");
