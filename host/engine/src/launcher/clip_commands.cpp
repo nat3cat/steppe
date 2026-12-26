@@ -347,7 +347,7 @@ class ClipAdder {
             beats = compiled->beats;
             symbols_ = std::move(compiled->chords);
         } else if (args_.midiFile) {
-            auto file = readMidiFile(app_, s_, *args_.midiFile, 0,
+            auto file = readMidiFile(app_, s_, *args_.midiFile, {},
                                      midiPart(args_.midiTrack, args_.midiChannel));
             if (!file)
                 return std::move(file).error().at(

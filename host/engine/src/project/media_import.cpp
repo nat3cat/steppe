@@ -262,7 +262,7 @@ Result<MidiFileParts> midiFileParts(const fs::path& file) {
 }
 
 Result<MidiFileImport> readMidiFile(EngineApp& app, const model::Session& s,
-                                    const std::string& path, double atBeat,
+                                    const std::string& path, std::optional<double> atBeat,
                                     const midi::SmfReadOptions& part) {
     auto bytes = readFile(app.resolve(path), midi::kMaxSmfBytes);
     if (!bytes) return std::move(bytes).error();
@@ -277,21 +277,24 @@ Result<MidiFileImport> readMidiFile(EngineApp& app, const model::Session& s,
     seq->length = end;
     seq->canonicalize();
     if (end > 0) out.beats = static_cast<double>(end) / seq->ppq;
-    const double bpm = s.timeMap->bpmAt(atBeat);
+    const auto beatOf = [&](std::int64_t tick) {
+        return atBeat ? *atBeat + static_cast<double>(tick) / info.ppq : 0;
+    };
     for (const auto& [tick, tempo] : info.tempos)
-        if (std::abs(tempo - bpm) > 0.005) {
+        if (std::abs(tempo - s.timeMap->bpmAt(beatOf(tick))) > 0.005) {
             out.warnings.push_back("the file's tempo (" + bpmText(tempo) +
                                    " BPM) is not applied: its notes follow the project's tempo");
             break;
         }
-    const time::MeterChange here = s.timeMap->meterAt(s.timeMap->barBeat(atBeat).bar);
-    for (const auto& [tick, meter] : info.meters)
+    for (const auto& [tick, meter] : info.meters) {
+        const auto here = s.timeMap->meterAt(s.timeMap->barBeat(beatOf(tick)).bar);
         if (meter.numerator != here.numerator || meter.denominator != here.denominator) {
             out.warnings.push_back("the file's metre (" +
                                    meterText(meter.numerator, meter.denominator) +
                                    ") is not applied: the bars stay the project's");
             break;
         }
+    }
     if (info.skippedEvents > 0)
         out.warnings.push_back(std::to_string(info.skippedEvents) +
                                " unsupported events in the file were skipped");

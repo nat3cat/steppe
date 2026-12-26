@@ -77,15 +77,16 @@ class MediaImport {
 };
 
 // A Standard MIDI File as a MIDI source, its notes in beats; `beats` is the
-// file's length (its own end, else its last event's). `atBeat` is where the
-// tempo comparison for the warnings is made.
+// file's length (its own end, else its last event's). The warnings name a tempo and a metre that
+// the project doesn't have where the file has them, with its start at `atBeat`; without it, as a
+// clip may start anywhere, that the project doesn't begin with.
 struct MidiFileImport {
     model::MidiSource source;
     double beats = 0;
     std::vector<std::string> warnings;
 };
 Result<MidiFileImport> readMidiFile(EngineApp& app, const model::Session& s,
-                                    const std::string& path, double atBeat,
+                                    const std::string& path, std::optional<double> atBeat,
                                     const midi::SmfReadOptions& part = {});
 // item.add's and clip.add's midi_track (0-based) and midi_channel (1 to 16) as that part.
 midi::SmfReadOptions midiPart(std::optional<int> track, std::optional<int> channel);

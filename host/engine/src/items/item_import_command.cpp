@@ -115,27 +115,38 @@ struct Placing {
         if (!track) return track;
         return (*track)["track"];
     }
+    // An edit of the song that has nothing to say but its warnings.
+    Status change(const char* command, json::Value args) {
+        auto done = edit(command, std::move(args));
+        if (!done) return std::move(done).error();
+        warnAll(*done);
+        return {};
+    }
     // The tempo map and the metres become the file's.
     Status takeTempo(const midi::SmfInfo& info) {
-        SUPPLE_TRY(edit("tempo.set", json::Value::object({{"points", tempoPoints(info)}})));
+        SUPPLE_TRY(change("tempo.set", json::Value::object({{"points", tempoPoints(info)}})));
         const auto meters = metersByBar(info);
         std::vector<int> gone;
         for (const auto& change : app.view().meters)
             if (!meters.contains(change.value->bar)) gone.push_back(change.value->bar);
         for (const int bar : gone)
-            SUPPLE_TRY(edit("timesig.remove", json::Value::object({{"bar", bar}})));
+            SUPPLE_TRY(change("timesig.remove", json::Value::object({{"bar", bar}})));
         for (const auto& [bar, meter] : meters)
             SUPPLE_TRY(
-                edit("timesig.set",
-                     json::Value::object({{"bar", bar},
-                                          {"meter", std::to_string(meter.numerator) + "/" +
-                                                        std::to_string(meter.denominator)}})));
+                change("timesig.set",
+                       json::Value::object({{"bar", bar},
+                                            {"meter", std::to_string(meter.numerator) + "/" +
+                                                          std::to_string(meter.denominator)}})));
         return {};
     }
     void warn(const json::Value& warning) {
         for (const json::Value& said : warnings.asArray())
             if (said == warning) return;  // of another part of the file
         warnings.push_back(warning);
+    }
+    void warnAll(const json::Value& result) {
+        if (const json::Value* said = result.find("warnings"))
+            for (const json::Value& warning : said->asArray()) warn(warning);
     }
     // File `i`, or a part of it, on `track`.
     Status add(std::size_t i, const json::Value& track, const midi::SmfPart* part) {
@@ -160,8 +171,7 @@ struct Placing {
                 import.track && (clip || i == 0) && !part && error.path.ends_with("/track");
             return error.at(onTrack ? "/track" : "/files/" + std::to_string(i));
         }
-        if (const json::Value* said = added->find("warnings"); said && import.tempoFrom != i)
-            for (const json::Value& warning : said->asArray()) warn(warning);
+        warnAll(*added);
         auto entry = json::Value::object({{"file", file}, {"track", track}});
         if (clip) entry["scene"] = import.scenes[i];
         for (const char* key : {"item", "clip", "take", "source", "position", "length"})
@@ -352,7 +362,7 @@ void registerClipImport(cmd::Registry& registry) {
         "scenes after it, each named after its file. midi_parts: a MIDI file with several parts "
         "(midi.file lists them) makes a new track for each instead, with its clip in that scene. "
         "The clips appear together as one undo step; job.get then has clips [{file, track, scene, "
-        "clip, source, length, part?}] and the warnings of the MIDI files. One file that cannot "
+        "clip, source, length, part?}] and the warnings. One file that cannot "
         "be imported, or a cell that is taken, stops them all. A file that holds the same sound as "
         "one that another track plays is linked to it, as item.import does.";
     c.tags = {"clip launcher", "clip", "media", "midi"};
@@ -395,7 +405,7 @@ void registerItemImport(cmd::Registry& registry) {
         "named as in the file. midi_tempo: the project takes the tempos and metres of the first "
         "MIDI file, which has to start at beat 0. When everything is read the items appear "
         "together as one undo step; job.get then has items [{file, track, item, take, source, "
-        "position, length, part?}] and the warnings of the MIDI files. One file that cannot be "
+        "position, length, part?}] and the warnings. One file that cannot be "
         "imported stops them all, and nothing is left behind. Microphones of one recording are "
         "found by their sound and linked, so that they stay in phase at another speed: files of "
         "one sample rate that are as long to the frame, or say in a broadcast WAV's time reference "

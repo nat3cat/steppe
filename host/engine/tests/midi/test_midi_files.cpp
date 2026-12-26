@@ -238,6 +238,39 @@ TEST_CASE_FIXTURE(Rig, "a MIDI file that repeats its metres in every track gives
     CHECK(s.timeMap->meterAt(3) == time::MeterChange{3, 3, 4});
 }
 
+TEST_CASE_FIXTURE(Rig, "an import with the file's tempo still says what it leaves out") {
+    using smf_files::Track;
+    const fs::path file = root.path / "marked.mid";
+    REQUIRE(writeFileAtomic(
+        file, smf_files::file({Track("Keys").tempo(0, 600000).marker().note(0, 1, 60)})));
+    SUBCASE("of the file") {
+        const auto made = imported(file, R"({"midi_tempo": true})");
+        REQUIRE(made.find("warnings"));
+        CHECK(text(*made.find("warnings")) ==
+              text(j(R"(["1 unsupported events in the file were skipped"])")));
+        // The project has that tempo now, so it isn't one that the notes don't get.
+        CHECK(text(*imported(file, R"({"track": "tr_1"})").find("warnings")) ==
+              text(j(R"(["1 unsupported events in the file were skipped"])")));
+    }
+    SUBCASE("of the audio that no longer fits") {
+        run("track.add", R"({"name": "Loop"})");
+        audio::AudioData tone;
+        tone.sampleRate = 48000;
+        tone.channels.assign(1, std::vector<float>(48000, 0.1f));
+        const fs::path loop = root.path / "loop.wav";
+        REQUIRE(audio::writeWav(loop, tone));
+        auto args = j(R"({"track": "tr_1", "position": 0})");
+        args["audio_file"] = loop.string();
+        run("item.add", std::move(args));
+        const auto made = imported(file, R"({"midi_tempo": true})");
+        REQUIRE(made.find("warnings"));
+        const auto& said = made.find("warnings")->asArray();
+        CHECK(std::ranges::any_of(said, [](const json::Value& w) {
+            return w.isObject() && *w.find("code") == json::Value("tempo.audio");
+        }));
+    }
+}
+
 TEST_CASE_FIXTURE(Rig, "a part has what a track without notes sets up for its channel") {
     using smf_files::Track;
     const fs::path file = root.path / "setup.mid";
