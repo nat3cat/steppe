@@ -202,8 +202,9 @@ class Engine {
     // the audible seek epoch. Structured failures leave the old epoch intact.
     Status prepareSeek(double seconds);
     // The transport loop: playback reaching `end` continues at `start` (a play
-    // position at or past the end plays on). Changing it re-renders what was
-    // rendered ahead, like a seek to where the listener is.
+    // position at or past the end plays on). A change cuts nothing that plays,
+    // unless an end lies between what is heard and what is rendered already:
+    // then it is a seek to where the listener is.
     void setLoop(double startSeconds, double endSeconds, bool on);
     LoopRange loop() const;
     // The metronome: a click on every beat of the meter while the transport
