@@ -153,6 +153,13 @@ class Notes final : public HostModule {
         }
     }
     void endSource(std::uint64_t source) SUPPLE_RT;
+    // endSource() where the source goes on elsewhere at once while other notes
+    // play on: a voice it leaves drops its gate for a frame, so that what
+    // plays on it next, a new note or in the mono modes one that was held
+    // under it, starts there.
+    void cutSource(std::uint64_t source) SUPPLE_RT;
+    // Whether a note of the source sounds, or waits under another in the mono modes.
+    bool holds(std::uint64_t source) const SUPPLE_RT;
     void retainSource(std::uint64_t source, std::span<const int> notes) SUPPLE_RT;
     void retainRoutes(std::span<const std::uint64_t> routes) SUPPLE_RT;
     void prepare(Instance& instance) override;
@@ -224,6 +231,7 @@ class Transport final : public HostModule {
   public:
     void prepare(Instance& instance) override;
     void restart(Instance& instance) SUPPLE_RT override;
+    void rewind() SUPPLE_RT override;
     void process(const HostContext& ctx) SUPPLE_RT override;
 
   private:
@@ -234,6 +242,7 @@ class Transport final : public HostModule {
     static constexpr double kNoneYet = -std::numeric_limits<double>::infinity();
     double barAt_ = kNoneYet, beatAt_ = kNoneYet;
     int reset_ = 0, bar_ = 0, beat_ = 0, clock_ = 0;
+    bool low_ = false;  // for a frame: rewind() ended a trigger, and the next one rises after it
     int triggerFrames_ = 48;
 };
 

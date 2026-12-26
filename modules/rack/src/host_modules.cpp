@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <utility>
 
 namespace supple::rack::host {
 
@@ -551,6 +552,23 @@ int Notes::monoChoice(int mode) const SUPPLE_RT {
     return chosen;
 }
 void Notes::endSource(std::uint64_t source) SUPPLE_RT { retainSource(source, {}); }
+void Notes::cutSource(std::uint64_t source) SUPPLE_RT {
+    Voice& mono = voice_[0];
+    for (Voice& v : voice_)
+        if (v.source == source && (v.held || v.sustained)) v.gap = 1;
+    const bool leaves = mono.gap > 0;
+    endSource(source);
+    if (lastMode_ < 3 || !leaves || !mono.held) return;
+    mono.velocity = stack_[static_cast<std::size_t>(monoChoice(lastMode_))].velocity;
+    mono.trigger = triggerFrames_;
+}
+bool Notes::holds(std::uint64_t source) const SUPPLE_RT {
+    for (const Voice& v : voice_)
+        if (v.source == source && (v.held || v.sustained)) return true;
+    for (int i = 0; i < stacked_; ++i)
+        if (stack_[static_cast<std::size_t>(i)].source == source) return true;
+    return false;
+}
 void Notes::retainSource(std::uint64_t source, std::span<const int> notes) SUPPLE_RT {
     prune(source, notes, {});
 }
@@ -638,6 +656,12 @@ void Transport::restart(Instance&) SUPPLE_RT {
     lastTicks_ = -1;
     barAt_ = beatAt_ = kNoneYet;
     reset_ = bar_ = beat_ = clock_ = 0;
+    low_ = false;
+}
+
+void Transport::rewind() SUPPLE_RT {
+    low_ = reset_ > 0 || bar_ > 0 || beat_ > 0 || clock_ > 0;
+    reset_ = bar_ = beat_ = clock_ = 0;
 }
 
 void Transport::prepare(Instance& instance) {
@@ -703,15 +727,16 @@ void Transport::process(const HostContext& ctx) SUPPLE_RT {
             lastTicks_ = ticks;
         }
         (*outs[0])[0][i] = t.playing ? 1.0 : 0.0;
-        (*outs[1])[0][i] = reset_ > 0 ? 1.0 : 0.0;
-        (*outs[2])[0][i] = bar_ > 0 ? 1.0 : 0.0;
-        (*outs[3])[0][i] = beat_ > 0 ? 1.0 : 0.0;
-        (*outs[4])[0][i] = clock_ > 0 ? 1.0 : 0.0;
+        const bool low = std::exchange(low_, false);
+        int* const left[4] = {&reset_, &bar_, &beat_, &clock_};
+        for (int k = 0; k < 4; ++k) {
+            const bool high = *left[k] > 0 && !low;
+            (*outs[k + 1])[0][i] = high ? 1.0 : 0.0;
+            if (high) --*left[k];
+        }
         (*outs[5])[0][i] = barPhase;
         (*outs[6])[0][i] = beatPhase;
         (*outs[7])[0][i] = t.tempo / 300.0;
-        for (int* c : {&reset_, &bar_, &beat_, &clock_})
-            if (*c > 0) --*c;
     }
     expected_ = t.beats + (t.offset + ctx.frames) * perFrame;
     wasPlaying_ = t.playing;

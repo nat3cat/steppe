@@ -22,6 +22,12 @@
 
 namespace supple::engine::detail {
 
+// What a send's notes come from in a Notes module: 0 and 1 are the timeline and
+// the device (MidiEvent::source).
+inline std::uint64_t routeNamespace(const Edge& edge) SUPPLE_RT {
+    return std::uint64_t{edge.route->n} + 2;
+}
+
 // One Notes module's MIDI: its source track's compiled events and a device.
 struct NotesFeed {
     rack::host::Notes* notes = nullptr;
@@ -32,6 +38,7 @@ struct NotesFeed {
     std::size_t next = 0;
     ChaseIndex chase;    // over its events
     ChaseState chasing;  // the starts of what its source track plays
+    PlayerControls controls{true};
     Stage midiStage;
     std::vector<rack::host::MidiEvent> block;  // this block's, reserved
     std::vector<rack::host::MidiEvent> sortScratch;
@@ -127,6 +134,9 @@ struct RackNode {
     // (Instance::restart).
     bool resetNotes = false, resetOutputs = false;
     bool resetModules = false;
+    // The song stopped or jumped under a rack someone is heard through
+    // (RackLocate::RingOn), and it hasn't heard of it yet.
+    bool cut = false;
 };
 
 }  // namespace supple::engine::detail

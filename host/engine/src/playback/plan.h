@@ -128,7 +128,8 @@ struct Edge {
     // still be told from the input.
     bool cutsHere = false;
     std::array<CutTail, 2> tails{};
-    // From a rack someone is heard through, which a cut starts afresh.
+    // From a rack someone is heard through: it has no fade of its own where a
+    // cut starts it afresh.
     bool restartsHere = false;
     std::array<RestartTail, 2> restartTails{};
     // Channel pairs that touch a strip's auxiliary channels (0-based channels:
@@ -311,7 +312,7 @@ struct Node {
     std::array<std::uint8_t, 16 * 128> held{};
     bool releaseHeld = false;
     bool releaseLive = false;  // the device's notes end (its input is no longer heard)
-    // A cut the strip plays through (`ringsOn`): the song's notes end at the
+    // A cut the strip plays through (`heard`): the song's notes end at the
     // start of the next block, and the controllers it moved go back.
     bool releaseSong = false;
     PlayerControls controls;
@@ -381,10 +382,9 @@ struct Node {
     bool dropItems = false;  // lane_mute, or recording with its items silent everywhere
     bool hasItems() const SUPPLE_RT { return !clips.empty() || !takeChains.empty(); }
     // Monitored input reaches it (compileLiveRegion), so that what it plays is
-    // someone playing: a transport cut leaves a strip's plug-ins, notes and
-    // delays alone (locateNode), and starts a rack afresh without a click.
+    // someone playing: a transport cut leaves its plug-ins or modules, notes and
+    // delays alone (locateNode).
     bool heard = false;
-    bool ringsOn() const SUPPLE_RT { return heard && !rack; }
     std::array<RestartTail, 2> restartTails{};
     // Then a cut fades its own items and launched clips before they join
     // (Edge::cutsHere).
@@ -631,7 +631,7 @@ struct Plan {
     std::vector<std::size_t> rendererNodes, liveNodes;
     std::unique_ptr<TaskGraph> rendererGraph, liveGraph;
     std::vector<host::Instance*> rendererInstances, liveInstances;
-    // Those of the strips that ring on through a cut (Node::ringsOn), their
+    // Those of the strips that ring on through a cut (Node::heard), their
     // takes' own aside; sorted.
     std::vector<host::Instance*> heardInstances;
     // Pooled rack modules need the same exclusive executor handoff as FX.

@@ -12,6 +12,7 @@
 #include "dsp/Math.h"
 #include "runtime.h"
 #include "supple/script.h"
+#include "supple/script_runtime.h"
 #include "supple/script_scalar.h"
 
 namespace supple::script {
@@ -109,6 +110,7 @@ double Transport::at(int i) const { return position(*this, i, detail::rate()); }
 void StepClock::clear() { *this = {}; }
 
 bool StepClock::starts(const Transport& song, int i, double beats) {
+    if (detail::Instance* const in = detail::current()) in->countsSong = true;
     if (!song.playing || !(beats > 0.0)) {
         playing_ = false;
         return false;

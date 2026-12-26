@@ -106,6 +106,19 @@ plan may have run the same instance a moment before.
 **A seek restarts every module, a loop wrap none.** That is what an offline render from there would have, and what
 plug-ins get. `prepare()` makes a copy of the finished state, and a restart copies it back without allocating.
 
+**A rack someone plays into isn't restarted** when the song stops or jumps ([realtime](realtime.md#cuts-and-monitoring)):
+its voices, tails, oscillators and loops go on. The song's notes in it end, and the player's don't.
+What the song clocks goes back to its first step (`Schedule::rewind`), and plays from there what the render plays:
+
+- That is a module with inputs named `Clock` and `Reset` and no audio output, if a cable brings the Clock something that
+  the Transport module drives, or if it has no cable and the module counts the song's steps with a `StepClock`.
+- Its Reset is raised in a frame of its own before the song goes on, so what was recorded into it stays. One whose Reset
+  plays at once is restarted instead.
+- Its gates close at once. Its other outputs stay where they are until its first step, so nothing that still rings changes
+  pitch.
+- One without a Reset, or with an audio output, goes on from the step it is at. One that reads its place in the song is
+  there by itself.
+
 **One executor at a time owns a rack's modules** ([realtime](realtime.md#executors)). While another still does, a plan plays
 silence for that rack and its Mod Outs hold their values.
 

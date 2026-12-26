@@ -3,8 +3,8 @@
 // Someone plays through the project while the transport stops, starts and
 // seeks. What their input goes through is not reset: their notes and the tails
 // of their effects go on as if the transport had not moved, and the song's
-// notes end as notes do. A rack starts afresh, without a step. What is recorded
-// of the playback starts afresh as well (docs/specs/realtime.md).
+// notes end as notes do. What is recorded of the playback starts afresh
+// (docs/specs/realtime.md). Racks: test_realtime_played_racks.cpp.
 #include <doctest/doctest.h>
 #include <supple/engine/realtime.h>
 
@@ -15,22 +15,10 @@
 #include <string>
 #include <vector>
 
-#include "engine_fixture.h"
-#include "engine_test_access.h"
 #include "midi/player_controls.h"
-#include "realtime/realtime_support.h"
+#include "realtime/played_support.h"
 
 namespace {
-
-constexpr std::uint32_t kBlock = 64;
-const std::array<EngineOptions, 2> kExecutors = {kInCallback, EngineOptions{.workers = 0}};
-
-// `session` with an empty channel more: another plan.
-model::Session edited(const model::Session& session) {
-    model::EditTxn t(session, session.version + 1);
-    engine_fixture::addChannel(t);
-    return t.commit().value();
-}
 
 Id instanceOf(const model::Session& s, std::string_view plugin) {
     for (const auto& e : s.fx)
@@ -54,44 +42,6 @@ model::Session sentOn(const model::Session& session) {
         t.create(send);
     }
     return t.commit().value();
-}
-
-struct Player {
-    std::int64_t frames;
-    EngineOptions options;
-    std::vector<std::array<int, 4>> keys;
-    engine_fixture::ManualRig rig{options,
-                                  {.sampleRate = 48000, .blockSize = kBlock, .midiInputs = true},
-                                  keyboard(keys, frames)};
-    Engine& engine = rig.engine;
-
-    void load(const model::Session& s) {
-        REQUIRE(engine.load(s));
-        REQUIRE(engine.awaitPlan());
-    }
-    // Once the callback has entered the epoch of a move, no further before the
-    // renderer has placed it.
-    void runTo(std::int64_t frame) {
-        if (frame <= at()) return;
-        if (EngineTestAccess::rtEpoch(engine) != EngineTestAccess::epoch(engine))
-            rig.backend.run(1);
-        if (frame > at()) runFrames(engine, rig.backend, options, frame - at(), kBlock);
-    }
-    std::vector<float> finish() {
-        runTo(frames);
-        CHECK(engine.processErrors() == 0);
-        engine.stop();
-        return rig.backend.capture().channels[0];
-    }
-    std::int64_t at() const { return rig.backend.cycles() * kBlock; }
-};
-
-double largestStep(const std::vector<float>& x, std::int64_t from, std::int64_t to) {
-    double worst = 0;
-    for (std::int64_t i = std::max<std::int64_t>(from, 1); i < to; ++i)
-        worst =
-            std::max(worst, std::fabs(double(x[std::size_t(i)]) - double(x[std::size_t(i - 1)])));
-    return worst;
 }
 
 // What the note target of the track "Keys" was sent in the latest block.
@@ -314,57 +264,6 @@ TEST_CASE("played: a second stop ends what still rings, without a step" *
     }
 }
 
-TEST_CASE("played: a rack starts afresh at a cut without a step" * doctest::description("rt")) {
-    model::EditTxn t(model::Session::create(model::Project::linear()), 1);
-    const Id channel = engine_fixture::addChannel(t);
-    const Id rack = t.create(model::Rack{channel, ""});
-    const Id notes = engine_fixture::addModule(t, rack, model::kNotesModule);
-    t.modify<model::RackModule>(notes, [](model::RackModule& m) { m.device = "key"; });
-    model::FxInstance fx;
-    fx.plugin.id = "com.suppleaudio.test.sine";
-    model::RackModule sine;
-    sine.rack = rack;
-    sine.type = std::string(model::kPluginModule);
-    sine.version = "1.0.0";
-    sine.fx = t.create(fx);
-    const Id synth = t.create(sine);
-    const Id out = engine_fixture::addModule(t, rack, model::kOutModule);
-    for (const char* jack : {"pitch", "gate", "velocity"})
-        t.create(model::Cable{{notes, jack}, {synth, jack}, std::nullopt, ""});
-    t.create(model::Cable{{synth, "out_l"}, {out, "l"}, std::nullopt, ""});
-    model::Route r;
-    r.from.module = out;
-    r.to.track = channel;
-    const Id route = t.create(r);
-    t.modify<model::Track>(channel, [&](model::Track& x) { x.record.input = route; });
-    const model::Session session = t.commit().value();
-    for (EngineOptions options : kExecutors)
-        for (const bool smooth : {true, false}) {
-            INFO("anticipative " << options.anticipative << ", smooth " << smooth);
-            options.smoothTransport = smooth;
-            const std::int64_t kFrames = 30000;
-            Player p{kFrames, options, {{2000, 0x90, 36, 127}, {24000, 0x90, 48, 127}}};
-            p.load(session);
-            p.runTo(5000);
-            p.engine.play();  // which ends no note
-            p.runTo(12000);
-            const auto& heard = p.rig.backend.capture().channels[0];
-            const auto sounds = [&] { return std::fabs(heard[std::size_t(p.at() - 1)]) >= 0.1f; };
-            while (!sounds() && p.at() < 20000) p.runTo(p.at() + kBlock);
-            REQUIRE(sounds());
-            const std::int64_t cut = p.at();
-            p.engine.pause();
-            const auto x = p.finish();
-            if (smooth)
-                CHECK(largestStep(x, 3000, 23000) < 0.01);
-            else
-                CHECK(largestStep(x, 3000, 23000) > 0.05);
-            CHECK(engine_fixture::peakOf(x, 7000, 11000) > 0.1);
-            CHECK(engine_fixture::peakOf(x, std::size_t(cut) + 1000, 23000) == 0);
-            CHECK(engine_fixture::peakOf(x, 25000, kFrames) > 0.1);  // it still plays
-        }
-}
-
 TEST_CASE("played: a recording of the playback starts afresh, nothing else resets a strip" *
           doctest::description("rt")) {
     engine_fixture::ProcessTempDir dir("supple-played-", true);
@@ -468,4 +367,10 @@ TEST_CASE("played: a strip's controllers, the song's told from the player's") {
     CHECK(back() == std::vector<Message>{{0xb0, 1, 0}, {0xb2, 64, 0}});
     controls.hear(true);
     CHECK(back().empty());
+    // A rack's Notes module hears every channel as one and resets none.
+    controls = PlayerControls(true);
+    played(0xb2, 64, 90);
+    sung(0xb5, 64, 1);
+    sung(0xb5, 121, 0);
+    CHECK(back() == std::vector<Message>{{0xb0, 64, 90}});
 }

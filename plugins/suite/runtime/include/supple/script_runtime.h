@@ -288,6 +288,9 @@ struct Instance {
     // module `channels` is its polyphony this block, which the rack sets.
     Transport transport, gridTransport;
     int seed = 0;
+    // Set when the module asks a StepClock for the song's steps. The rack
+    // clears it before each block.
+    bool countsSong = false;
 
     static void bind(Plugin& plugin, Instance* instance) { plugin.instance_ = instance; }
 };

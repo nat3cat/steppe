@@ -20,12 +20,16 @@ namespace supple::engine::detail {
 // returns), with pressure and pitch bend. A volume or a sound stays.
 class PlayerControls {
   public:
-    PlayerControls() {
+    static constexpr std::size_t kCount = 11;
+
+    // `omni`: for a rack's Notes module, which hears a controller alike on every
+    // channel and doesn't reset them.
+    explicit PlayerControls(bool omni = false) : omni_(omni) {
         for (auto& channel : player_) channel = kRest;
     }
 
     void played(const std::uint8_t (&midi)[3]) SUPPLE_RT {
-        const auto channel = std::size_t(midi[0] & 15);
+        const auto channel = channelOf(midi);
         if (resetsAll(midi)) {
             player_[channel] = kRest;
             moved_[channel] = 0;
@@ -35,7 +39,7 @@ class PlayerControls {
         }
     }
     void sung(const std::uint8_t (&midi)[3]) SUPPLE_RT {
-        const auto channel = std::size_t(midi[0] & 15);
+        const auto channel = channelOf(midi);
         if (resetsAll(midi))
             moved_[channel] = (1u << kCount) - 1;
         else if (const int k = index(midi); k >= 0)
@@ -67,7 +71,7 @@ class PlayerControls {
     // `midi`, with the value the player has it at.
     void hold(std::uint8_t (&midi)[3]) const SUPPLE_RT {
         if (const int k = index(midi); k >= 0) {
-            const Value& value = player_[std::size_t(midi[0] & 15)][std::size_t(k)];
+            const Value& value = player_[channelOf(midi)][std::size_t(k)];
             midi[1] = value[0];
             midi[2] = value[1];
         }
@@ -90,7 +94,7 @@ class PlayerControls {
 
   private:
     using Value = std::array<std::uint8_t, 2>;  // the message's data bytes
-    static constexpr std::size_t kCount = 11, kPressure = 9, kBend = 10;
+    static constexpr std::size_t kPressure = 9, kBend = 10;
     // Modulation, breath, expression, the pedals from sustain to hold 2.
     static constexpr std::array<Value, kCount> kRest{{{1, 0},
                                                       {2, 0},
@@ -107,8 +111,11 @@ class PlayerControls {
     void mark(std::size_t channel, std::size_t k) SUPPLE_RT {
         moved_[channel] = static_cast<std::uint16_t>(moved_[channel] | (1u << k));
     }
-    static bool resetsAll(const std::uint8_t (&midi)[3]) SUPPLE_RT {
-        return (midi[0] & 0xf0) == 0xb0 && midi[1] == 121;
+    std::size_t channelOf(const std::uint8_t (&midi)[3]) const SUPPLE_RT {
+        return omni_ ? 0 : std::size_t(midi[0] & 15);
+    }
+    bool resetsAll(const std::uint8_t (&midi)[3]) const SUPPLE_RT {
+        return !omni_ && (midi[0] & 0xf0) == 0xb0 && midi[1] == 121;
     }
     static int index(const std::uint8_t (&midi)[3]) SUPPLE_RT {
         switch (midi[0] & 0xf0) {
@@ -127,7 +134,7 @@ class PlayerControls {
 
     std::array<std::array<Value, kCount>, 16> player_;
     std::array<std::uint16_t, 16> moved_{};  // since the player had them, a bit each
-    bool device_ = false;
+    bool device_ = false, omni_ = false;
 };
 
 }  // namespace supple::engine::detail

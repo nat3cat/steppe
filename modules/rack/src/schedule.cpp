@@ -8,8 +8,10 @@
 #include <functional>
 #include <limits>
 #include <queue>
+#include <utility>
 
 #include "supple/rack/components.h"
+#include "supple/rack/host_modules.h"
 
 namespace supple::rack {
 
@@ -162,12 +164,137 @@ std::unique_ptr<Schedule> Schedule::build(Patch patch, std::string* error) {
             in.direct = in.sources.size() == 1 && !in.sources.front().feedback;
             if (!in.sources.empty() && !in.direct) in.sum.assign(kPortFrames, 0.0);
         }
+    s->findTimekeepers(next);
     s->carry_.assign(patch.cables.size(), {});
     s->carryChannels_.assign(patch.cables.size(), 0);
     s->zero_.assign(2 * kGrid, 0.0);
     s->spare_.assign(kGrid, 0.0);
     s->patch_ = std::move(patch);
     return s;
+}
+
+void Schedule::findTimekeepers(const std::vector<std::vector<int>>& next) {
+    std::vector<char> driven(modules_.size(), 0);
+    std::vector<int> open;
+    const auto reach = [&](int m) {
+        if (!std::exchange(driven[static_cast<std::size_t>(m)], char{1})) open.push_back(m);
+    };
+    for (std::size_t m = 0; m < modules_.size(); ++m)
+        if (modules_[m].instance && modules_[m].instance->type().id() == host::kTransport)
+            reach(static_cast<int>(m));
+    while (!open.empty()) {
+        const int m = open.back();
+        open.pop_back();
+        for (const int to : next[static_cast<std::size_t>(m)]) reach(to);
+    }
+    using Signal = sd::PortModel::Signal;
+    for (ModulePlan& m : modules_) {
+        if (!m.instance || m.bypass) continue;
+        const ModuleType& t = m.instance->type();
+        const int clock = t.input("clock"), reset = t.input("reset");
+        if (clock < 0 || reset < 0 || t.input(clock).signal != Signal::Gate ||
+            t.input(reset).signal != Signal::Gate)
+            continue;
+        if (std::any_of(t.ports().begin(), t.ports().end(), [](const sd::PortModel& p) {
+                return p.output && p.signal == Signal::Audio;
+            }))
+            continue;
+        const auto& sources = m.inputs[static_cast<std::size_t>(clock)].sources;
+        m.driven = std::any_of(sources.begin(), sources.end(), [&](const Source& s) {
+            return driven[static_cast<std::size_t>(s.module)] != 0;
+        });
+        if (!m.driven && !sources.empty()) continue;
+        m.clock = clock;
+        m.reset = reset;
+        m.held.assign(m.outputs.size() * kChannels, 0.0);
+        m.idle = m.held;
+        m.heldChannels.assign(m.outputs.size(), 1);
+    }
+}
+
+void Schedule::read(const ModulePlan& m, int frame, std::vector<double>& to) SUPPLE_RT {
+    for (std::size_t o = 0; o < m.outputs.size(); ++o)
+        for (int c = 0; c < kChannels; ++c) {
+            const int k = m.channels[o] == 1 ? 0 : c;
+            to[o * kChannels + static_cast<std::size_t>(c)] =
+                k < m.channels[o] ? m.outputs[o][static_cast<std::size_t>(k * kGrid + frame)] : 0.0;
+        }
+}
+
+void Schedule::rewind() SUPPLE_RT {
+    const int last = std::max(0, lastFrames_ - 1);
+    for (ModulePlan& m : modules_) {
+        if (!m.instance) continue;
+        if (HostModule* const host = m.instance->host()) host->rewind();
+        // One that has not run yet, or began afresh, is at its first step.
+        if (m.reset < 0 || m.instance->first_ || !(m.driven || m.instance->record().countsSong))
+            continue;
+        if (lastFrames_ > 0) {  // else carry() found them
+            read(m, last, m.held);
+            std::copy(m.channels.begin(), m.channels.end(), m.heldChannels.begin());
+        }
+        HostContext standing = moments_[m.moment].context;
+        standing.transport.playing = standing.grid.playing = false;
+        static constexpr double kHigh = 1.0;
+        run(m, last, 1, standing, &kHigh);
+        read(m, last, m.idle);
+        bool plays = false;
+        for (std::size_t o = 0; o < m.outputs.size(); ++o)
+            for (int c = 0; c < kChannels; ++c)
+                plays = plays ||
+                        (gate(m, o) && m.idle[o * kChannels + static_cast<std::size_t>(c)] >= 0.5);
+        if (plays) {
+            m.instance->restart();
+            beginBlock(m, standing.position, 1, false);
+            run(m, last, 1, standing, zero_.data());
+            read(m, last, m.idle);
+            m.instance->restart();
+        }
+        std::copy(m.heldChannels.begin(), m.heldChannels.end(), m.channels.begin());
+        std::fill(m.lastChannels.begin(), m.lastChannels.end(), kChannels);
+        m.waits = m.rewound = true;
+    }
+}
+
+bool Schedule::gate(const ModulePlan& m, std::size_t output) SUPPLE_RT {
+    return m.instance->type().output(static_cast<int>(output)).signal ==
+           sd::PortModel::Signal::Gate;
+}
+
+void Schedule::hold(ModulePlan& m, int f0, int n) SUPPLE_RT {
+    const auto at = [](std::size_t o, int c)
+                        SUPPLE_RT { return o * kChannels + static_cast<std::size_t>(c); };
+    // A tick is a step, or a gate that opens. Without a cable so is any new value;
+    // with one it may come from the other inputs.
+    const script::Input& clock = m.instance->inputMember(m.clock);
+    const auto steps = [&](int f) SUPPLE_RT {
+        for (int c = 0; m.driven && c < clock.channels(); ++c)
+            if (clock[c][f] >= 0.5) return true;
+        for (std::size_t o = 0; o < m.outputs.size(); ++o)
+            for (int c = 0; c < m.channels[o]; ++c) {
+                const double now = m.outputs[o][static_cast<std::size_t>(c * kGrid + f0 + f)];
+                const double idle = m.idle[at(o, c)];
+                if (gate(m, o) ? now >= 0.5 && idle < 0.5 : !m.driven && now != idle) return true;
+            }
+        return false;
+    };
+    int first = 0;
+    while (first < n && !steps(first)) ++first;
+    m.waits = first == n;
+    for (std::size_t o = 0; o < m.outputs.size(); ++o) {
+        double* const buffer = m.outputs[o].data() + f0;
+        if (gate(m, o)) {
+            // A gate that was open closes for a frame, so the first step's rises.
+            for (int c = 0; m.rewound && c < m.channels[o]; ++c)
+                if (m.held[at(o, c)] >= 0.25) buffer[c * kGrid] = 0.0;
+            continue;
+        }
+        if (m.waits) m.channels[o] = m.heldChannels[o];
+        m.lastChannels[o] = std::max(m.lastChannels[o], m.channels[o]);
+        for (int c = 0; c < m.channels[o]; ++c)
+            std::fill_n(buffer + c * kGrid, first, m.held[at(o, c)]);
+    }
+    m.rewound = false;
 }
 
 const double* Schedule::output(int module, int output) const {
@@ -238,9 +365,21 @@ void Schedule::carry(Schedule& previous) SUPPLE_RT {
                    : &previous.modules_[static_cast<std::size_t>(at - known.begin())];
     };
     for (std::size_t m = 0; m < modules_.size(); ++m) {
-        if (modules_[m].lines.empty()) continue;
         ModulePlan* const was = before(m);
         if (!was) continue;
+        if (ModulePlan& now = modules_[m];
+            now.reset >= 0 && was->reset >= 0 && now.instance == was->instance) {
+            if (previous.lastFrames_ > 0) {
+                read(*was, previous.lastFrames_ - 1, now.held);
+                std::copy(was->channels.begin(), was->channels.end(), now.heldChannels.begin());
+            } else {
+                std::swap(now.held, was->held);
+                std::swap(now.heldChannels, was->heldChannels);
+            }
+            std::swap(now.idle, was->idle);
+            now.waits = was->waits;
+            now.rewound = was->rewound;
+        }
         for (Line& line : modules_[m].lines)
             for (Line& old : was->lines)
                 if (old.output == line.output && old.channels.size() == line.channels.size()) {
@@ -362,7 +501,8 @@ void Schedule::beginBlock(ModulePlan& m, std::int64_t grid, int frames,
     }
 }
 
-void Schedule::run(ModulePlan& m, int f0, int n, const HostContext& ctx) SUPPLE_RT {
+void Schedule::run(ModulePlan& m, int f0, int n, const HostContext& ctx,
+                   const double* reset) SUPPLE_RT {
     if (!m.instance) return;
     Instance& in = *m.instance;
     int width = 1;
@@ -392,6 +532,14 @@ void Schedule::run(ModulePlan& m, int f0, int n, const HostContext& ctx) SUPPLE_
         sd::PortBinding::bindInput(port, ip.sum.data() + f0, zero_.data(), ch == 1 ? 0 : kGrid, ch,
                                    n);
         width = std::max(width, ch);
+    }
+    if (reset) {
+        const auto stand = [&](int input, const double* level) SUPPLE_RT {
+            script::Input& port = in.inputMember(input);
+            sd::PortBinding::bindInput(port, level, zero_.data(), 0, port.channels(), n);
+        };
+        stand(m.clock, zero_.data());
+        stand(m.reset, reset);
     }
     // A reused instance can enter a schedule without its old cables.
     // Otherwise leave ordinary, uncabled blocks entirely on their base values.
@@ -469,6 +617,7 @@ void Schedule::run(ModulePlan& m, int f0, int n, const HostContext& ctx) SUPPLE_
             record.transport = ctx.transport;
             record.gridTransport = ctx.grid;
             record.gridTransport.offset = ctx.grid.offset + f0;  // a feedback group's frame
+            record.countsSong = false;
             {
                 sd::CurrentScope scope(&record);
                 record.budget = kFrameBudget * n;
@@ -488,6 +637,7 @@ void Schedule::run(ModulePlan& m, int f0, int n, const HostContext& ctx) SUPPLE_
         m.lastChannels[o] = std::max(m.channels[o], width);
         for (int c = 0; c < m.channels[o]; ++c) clean(m.outputs[o].data() + c * kGrid + f0, n);
     }
+    if (m.waits && !reset) hold(m, f0, n);
 }
 
 void Schedule::bindWholeBlock(ModulePlan& m, int n) SUPPLE_RT {
@@ -505,6 +655,7 @@ void Schedule::restart() SUPPLE_RT {
         std::fill(m.channels.begin(), m.channels.end(), 1);
         std::fill(m.lastChannels.begin(), m.lastChannels.end(), kChannels);
         for (Line& line : m.lines) line.written = 0;
+        m.waits = m.rewound = false;
     }
     for (auto& carried : carry_) carried.fill(0.0);
     std::fill(carryChannels_.begin(), carryChannels_.end(), 0);

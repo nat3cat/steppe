@@ -219,12 +219,12 @@ void resendLanes(std::vector<Stage>& stages, bool endHolds) SUPPLE_RT {
 // the plug-in starts afresh unless a swap just carried it (their notes are
 // their modules', which locateRack and the module restart look after). A
 // loop wrap (wrapTo) keeps it.
-void locateRackStages(Node& n, bool restart) SUPPLE_RT {
+void locateRackStages(Node& n, Relocation how) SUPPLE_RT {
     for (Stage& st : n.rackStages) {
-        if (!st.preserveDryOnLocate) clearStageDelays(st);
+        if (how != Relocation::RingOn && !st.preserveDryOnLocate) clearStageDelays(st);
         st.preserveDryOnLocate = false;
     }
-    resendLanes(n.rackStages, restart);
+    resendLanes(n.rackStages, how != Relocation::Continue);
 }
 }  // namespace
 
@@ -240,9 +240,13 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, Relocation how) SUPPLE_RT {
     // A delay line of what comes from `from` empties: what waited in it is the
     // song's, unless a swap just carried it or someone is heard through both.
     const auto empties = [&](std::size_t from, bool preserve) SUPPLE_RT {
-        return afresh || (jumps ? !p.nodes[from].ringsOn() : !preserve);
+        return afresh || (jumps ? !p.nodes[from].heard : !preserve);
     };
-    if (n.rack) locateRack(n, pos, jumps ? RackLocate::Seek : RackLocate::Continue);
+    if (n.rack)
+        locateRack(n, pos,
+                   afresh  ? RackLocate::Seek
+                   : jumps ? RackLocate::RingOn
+                           : RackLocate::Continue);
     locateTakes(n, pos, false, !jumps);  // adoption keeps takes playing
     auto it = std::lower_bound(n.events.begin(), n.events.end(), pos,
                                [](const TimedEvent& e, std::int64_t x) { return e.sample < x; });
@@ -286,7 +290,7 @@ void locateNode(Plan& p, Node& n, std::int64_t pos, Relocation how) SUPPLE_RT {
     if (afresh && !n.releaseHeld) n.held.fill(0);
     n.eachCurve(restart);
     n.vcas.reset();
-    locateRackStages(n, jumps);
+    locateRackStages(n, how);
     if (jumps) restartModulation(n);
     for (Stage& st : n.chain) {
         if (afresh && !n.releaseHeld) {
@@ -339,13 +343,15 @@ void locate(Plan& p, std::int64_t pos, bool restartConsole) SUPPLE_RT {
 }
 
 void endSong(Plan& p, NodeClass cls) SUPPLE_RT {
-    for (Node& n : p.nodes)
-        if (inClass(cls, n.live) && n.ringsOn()) n.releaseSong = true;
+    for (Node& n : p.nodes) {
+        if (!inClass(cls, n.live) || !n.heard) continue;
+        (n.rack ? n.rack->cut : n.releaseSong) = true;
+    }
 }
 
-void smoothRestart(Plan& p, Node& n, bool afresh) SUPPLE_RT {
+void smoothRestart(Plan& p, Node& n) SUPPLE_RT {
     if (!n.heard) return;
-    if (afresh && !n.rack)
+    if (!n.rack)
         for (RestartTail& tail : n.restartTails) tail.restart(p.rate);
     for (std::size_t ei : n.in)
         if (Edge& e = p.edges[ei]; e.restartsHere)
@@ -534,6 +540,7 @@ void carryRack(RackNode& now, const RackNode& was) SUPPLE_RT {
     now.resetNotes |= was.resetNotes;
     now.resetOutputs |= was.resetOutputs;
     now.resetModules |= was.resetModules;
+    now.cut |= was.cut;
     now.schedule->carry(*was.schedule);
     constexpr auto kModInputs = static_cast<std::size_t>(rack::host::kModOutInputs);
     for (std::size_t k = 0; k < now.modOutIds.size(); ++k)

@@ -202,6 +202,11 @@ the middle of a step waits for the next one, and a stopped song has none.
 `s.step()` then counts the step from the song's start (0 is the first) and
 `s.phase()` is how far into it the frame is, 0 to 1.
 
+Name the inputs of a module with steps `Clock` and `Reset`. When the song stops
+or jumps while someone plays into the rack, the rack raises that Reset, and the
+next tick is the first step. So let a Reset rewind the steps and keep what was
+played into the module.
+
 All three are small, copyable value types. Keep one per channel:
 
 ```cpp

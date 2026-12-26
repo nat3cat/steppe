@@ -19,10 +19,6 @@ constexpr std::int32_t kLiveKeys = 16 * 128;
 // late at a loop wrap or on a compressed playrate frame.
 constexpr std::size_t kTimelineVoiceMargin = 16;
 
-std::uint64_t routeNamespace(const Edge& edge) SUPPLE_RT {
-    // Widen before adding the reserved timeline/device namespaces.
-    return std::uint64_t{edge.route->n} + 2;
-}
 bool note(const host::Event& e) SUPPLE_RT {
     return e.kind == host::Event::Kind::NoteOn || e.kind == host::Event::Kind::NoteOff ||
            e.kind == host::Event::Kind::NoteChoke;
@@ -299,7 +295,7 @@ Status prepareSend(const Plan& p, Node& node, Edge& edge, MidiRoom& room) {
 
 void reserveFeeds(RackNode& rack, std::size_t capacity, std::uint32_t block) {
     for (auto& feed : rack.notes) {
-        feed.block.reserve(feed.block.capacity() + capacity);
+        feed.block.reserve(feed.block.capacity() + capacity + PlayerControls::kCount);
         feed.sortScratch.reserve(feed.block.capacity());
         feed.order.prepare(feed.block.capacity(), block);
     }
@@ -749,11 +745,15 @@ void playQueue(Node& target, Edge& edge, const Node& source, std::int64_t pos,
             if (pending.voice < 0) {
                 if (muted) continue;
                 deliver(target, edge, e, -1);
-                if (e.kind == host::Event::Kind::Midi && !target.rack) {
+                if (e.kind == host::Event::Kind::Midi) {
+                    PlayerControls& controls =
+                        target.rack
+                            ? target.rack->notes[static_cast<std::size_t>(edge.midiNotes)].controls
+                            : target.controls;
                     if (source.heard)
-                        target.controls.played(e.midi);
+                        controls.played(e.midi);
                     else
-                        target.controls.sung(e.midi);
+                        controls.sung(e.midi);
                 }
                 continue;
             }

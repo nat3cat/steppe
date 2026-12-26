@@ -1234,8 +1234,8 @@ struct Engine::Impl {
     // What a cut (a new epoch) does to the nodes someone is heard through
     // (Node::heard); every other node starts afresh.
     enum class Cut {
-        RingOn,  // the strips play through it, the racks start afresh without a step
-        Afresh,  // all of them start afresh, without a step
+        RingOn,  // they play through it
+        Afresh,  // they start afresh too, without a step
         Hard,    // as an offline render begins: smoothTransport is off, or it is recorded
     };
     // For a cut from which the transport plays (`want`) or stands.

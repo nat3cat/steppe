@@ -597,6 +597,353 @@ TEST_CASE("rack: Note Out shares capture rules, latches its notes and ends them 
     CHECK(count == 0);
 }
 
+namespace {
+
+// The Transport's sixteenths into a Clock Tree and an Arpeggio, another Clock
+// Tree on the song without a cable, and one clocked by the notes alone.
+struct TimeRig {
+    std::vector<std::unique_ptr<Instance>> modules;
+    std::unique_ptr<Schedule> schedule;
+    FixedClock clock;
+    static constexpr int kTree = 1, kArpeggio = 2, kSongTree = 3, kNoteTree = 4, kNotes = 5;
+
+    // `loop`: the first tree is in a feedback loop, which runs frame by frame.
+    explicit TimeRig(bool loop = false) {
+        const auto stock = [](const char* name) {
+            return ModuleType::fromCode(
+                std::shared_ptr<const sd::Code>(&test::stock(name), [](const sd::Code*) {}),
+                Origin::Stock);
+        };
+        const Instance::Setup setup;
+        modules.push_back(host::make(host::transportType(), setup));
+        modules.push_back(Instance::make(stock("divider"), setup));
+        modules.push_back(Instance::make(stock("arpeggio"), setup));
+        modules.push_back(Instance::make(stock("divider"), setup));
+        modules.push_back(Instance::make(stock("divider"), setup));
+        modules.push_back(host::make(host::notesType(), setup));
+        modules[0]->setParam(0, 4);  // sixteenths
+        modules[kArpeggio]->setParam(modules[kArpeggio]->type().param("length"), 2000);
+        Patch p;
+        for (std::size_t m = 0; m < modules.size(); ++m)
+            p.modules.push_back({static_cast<std::uint32_t>(m + 1), modules[m].get(), false, {}});
+        p.cables = {{0, 4, kTree, false, 0, 1.0},
+                    {0, 4, kArpeggio, false, 3, 1.0},
+                    {kNotes, 1, kNoteTree, false, 0, 1.0}};
+        if (loop) p.cables.push_back({kTree, 4, kTree, true, 1, 0.0});
+        std::string error;
+        schedule = Schedule::build(p, &error);
+        REQUIRE_MESSAGE(schedule, error);
+        REQUIRE(modules[kArpeggio]->type().input("clock") == 3);
+        clock.t.playing = true;
+        clock.t.tempo = 120;  // a sixteenth is 6000 frames
+    }
+    // The first channel of each output, by module, from `from` on.
+    using Played = std::vector<std::vector<std::vector<double>>>;
+    Played play(std::int64_t from, int frames) {
+        Played out(modules.size());
+        for (std::size_t m = 0; m < modules.size(); ++m)
+            out[m].resize(modules[m]->type().outputs().size());
+        for (int at = 0; at < frames; at += kGrid) {
+            const int n = std::min(kGrid, frames - at);
+            schedule->process(from + at, n, clock);
+            for (std::size_t m = 0; m < modules.size(); ++m)
+                for (std::size_t o = 0; o < out[m].size(); ++o) {
+                    const double* x = schedule->output(static_cast<int>(m), static_cast<int>(o));
+                    out[m][o].insert(out[m][o].end(), x, x + n);
+                }
+        }
+        return out;
+    }
+    void restart() {
+        for (auto& m : modules) m->restart();
+        schedule->restart();
+    }
+    double last(int module, int output) const {
+        return schedule->output(module, output)[kGrid - 1];
+    }
+};
+
+}  // namespace
+
+TEST_CASE("rack: a rewind takes what keeps time with the song to its first step" *
+          doctest::description("rt")) {
+    for (const bool loop : {false, true}) {
+        CAPTURE(loop);
+        TimeRig played(loop), fresh(loop);
+        played.play(0, 5 * 6000 + 3200);
+        played.schedule->rewind();
+        fresh.restart();
+        // From another place, on a tick and between two, what the song clocks is as
+        // if it began there: its gates at once, but that an open one closes for a
+        // frame, and with the first tick all of it. What reads its place in the song
+        // is right with the next step.
+        for (const std::int64_t from : {96000, 115200}) {
+            CAPTURE(from);
+            const auto a = played.play(from, 40000), b = fresh.play(from, 40000);
+            for (const int module : {0, TimeRig::kTree, TimeRig::kArpeggio, TimeRig::kSongTree}) {
+                const auto m = static_cast<std::size_t>(module);
+                for (std::size_t o = 0; o < a[m].size(); ++o) {
+                    CAPTURE(module);
+                    CAPTURE(o);
+                    const bool gate =
+                        played.modules[m]->type().output(static_cast<int>(o)).signal ==
+                        sd::PortModel::Signal::Gate;
+                    const auto since = gate && module != TimeRig::kSongTree ? 1 : 6000;
+                    const auto at = std::mismatch(a[m][o].begin() + since, a[m][o].end(),
+                                                  b[m][o].begin() + since);
+                    CHECK(at.first - a[m][o].begin() == 40000);
+                }
+            }
+            played.schedule->rewind();
+            fresh.restart();
+        }
+    }
+}
+
+namespace {
+
+// One module, with the Transport's sixteenths in its Clock (`cabled`) and the notes
+// of a player in its In and Write.
+struct ClockedRig {
+    std::unique_ptr<Instance> transport = host::make(host::transportType(), {}), module,
+                              notes = host::make(host::notesType(), {});
+    std::unique_ptr<Schedule> schedule;
+    FixedClock clock;
+
+    ClockedRig(const char* name, bool cabled) {
+        module = Instance::make(
+            ModuleType::fromCode(
+                std::shared_ptr<const sd::Code>(&test::stock(name), [](const sd::Code*) {}),
+                Origin::Stock),
+            {});
+        transport->setParam(0, 4);
+        const ModuleType& type = module->type();
+        Patch p;
+        p.modules = {{1, transport.get(), false, {}},
+                     {2, module.get(), false, {}},
+                     {3, notes.get(), false, {}}};
+        if (cabled) p.cables.push_back({0, 4, 1, false, type.input("clock"), 1.0});
+        if (type.input("write") >= 0)
+            p.cables.insert(p.cables.end(), {{2, 0, 1, false, type.input("in"), 1.0},
+                                             {2, 1, 1, false, type.input("write"), 1.0}});
+        std::string error;
+        schedule = Schedule::build(p, &error);
+        REQUIRE_MESSAGE(schedule, error);
+        clock.t.playing = true;
+        clock.t.tempo = 120;
+    }
+    bool gate(std::size_t output) const {
+        return module->type().output(static_cast<int>(output)).signal ==
+               sd::PortModel::Signal::Gate;
+    }
+    // Another schedule of the same patch goes on where this one is.
+    void replace() {
+        auto next = Schedule::build(schedule->patch());
+        REQUIRE(next);
+        next->carry(*schedule);
+        schedule = std::move(next);
+    }
+    // Every output's first channel, from `from` on.
+    std::vector<std::vector<double>> play(std::int64_t from, int frames) {
+        std::vector<std::vector<double>> out(module->type().outputs().size());
+        for (int at = 0; at < frames; at += kGrid) {
+            schedule->process(from + at, kGrid, clock);
+            for (std::size_t o = 0; o < out.size(); ++o) {
+                const double* x = schedule->output(1, static_cast<int>(o));
+                out[o].insert(out[o].end(), x, x + kGrid);
+            }
+        }
+        return out;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("rack: what a rewind takes to its first step plays as if it began there" *
+          doctest::description("rt")) {
+    // Drawing from a seed, walking, a Reset that beats the Clock, one that plays by itself.
+    struct Case {
+        const char* name;
+        bool cabled;
+    };
+    for (const auto& [name, cabled] :
+         {Case{"dice", true}, {"dice", false}, {"walk", false}, {"latch", true}, {"pivot", true}}) {
+        CAPTURE(name);
+        CAPTURE(cabled);
+        for (const std::int64_t from : {96000, 115200}) {  // on a tick and between two
+            CAPTURE(from);
+            ClockedRig played(name, cabled), fresh(name, cabled);
+            const auto before = played.play(0, 7 * 6000 + 3200);
+            played.schedule->rewind();
+            const auto a = played.play(from, 96000), b = fresh.play(from, 96000);
+            const auto tick = static_cast<std::ptrdiff_t>((6000 - from % 6000) % 6000);
+            for (std::size_t o = 0; o < a.size(); ++o) {
+                CAPTURE(o);
+                const auto since = played.gate(o) ? 1 : 24000;
+                const auto at =
+                    std::mismatch(a[o].begin() + since, a[o].end(), b[o].begin() + since);
+                CHECK(at.first - a[o].begin() == 96000);
+                // Until then a voltage stays as it was.
+                if (!played.gate(o) && tick > 0)
+                    CHECK(std::count(a[o].begin(), a[o].begin() + tick, before[o].back()) == tick);
+            }
+        }
+    }
+}
+
+TEST_CASE("rack: a schedule that takes over goes on with a rewind" * doctest::description("rt")) {
+    ClockedRig one("dice", true);
+    one.play(0, 7 * 6000 + 3200);
+    one.schedule->rewind();
+    const auto waiting = one.play(115200, 3200), then = one.play(118400, 48000);
+    for (const bool before : {true, false}) {
+        CAPTURE(before);
+        ClockedRig other("dice", true);
+        other.play(0, 7 * 6000 + 3200);
+        if (before) other.replace();  // on the frame of the jump, before it has run
+        other.schedule->rewind();
+        if (before) other.replace();
+        CHECK(other.play(115200, 3200) == waiting);
+        if (!before) other.replace();
+        CHECK(other.play(118400, 48000) == then);
+    }
+}
+
+TEST_CASE("rack: a rewind keeps what was played into a module" * doctest::description("rt")) {
+    for (const bool cabled : {true, false}) {
+        CAPTURE(cabled);
+        ClockedRig rig("memory", cabled);
+        auto* notes = static_cast<host::Notes*>(rig.notes->host());
+        const int gate = rig.module->type().output("gate");
+        REQUIRE(gate >= 0);
+        const std::vector<host::MidiEvent> on = {{0, 0x90, 60, 100, true, 1}},
+                                           off = {{0, 0x80, 60, 0, true, 1}};
+        notes->bind(on);
+        rig.play(0, kGrid);
+        notes->bind(off);
+        rig.play(kGrid, kGrid);
+        notes->bind({});
+        rig.schedule->rewind();
+        const auto out = rig.play(96000, 12000)[static_cast<std::size_t>(gate)];
+        CHECK(std::count(out.begin(), out.end(), 1.0) > 0);
+    }
+}
+
+TEST_CASE("rack: a rewind leaves alone what the song does not clock" * doctest::description("rt")) {
+    TimeRig rig;
+    auto* notes = static_cast<host::Notes*>(rig.modules[TimeRig::kNotes]->host());
+    const auto press = [&] {  // one tick of the tree's clock
+        const std::vector<host::MidiEvent> on = {{0, 0x90, 60, 100, true, 1}},
+                                           off = {{0, 0x80, 60, 0, true, 1}};
+        notes->bind(on);
+        rig.play(0, kGrid);
+        const double pulse = rig.last(TimeRig::kNoteTree, 0);
+        notes->bind(off);
+        rig.play(0, 10 * kGrid);
+        notes->bind({});
+        return pulse;
+    };
+    rig.modules[TimeRig::kNotes]->setParam(0, 1);
+    CHECK(press() == 1.0);  // the first in two
+    rig.schedule->rewind();
+    CHECK(press() == 0.0);
+    CHECK(press() == 1.0);
+    // One that runs by itself without a cable goes on where it is.
+    ClockedRig moved("chaosfield", false), stayed("chaosfield", false);
+    moved.play(0, 6400);
+    stayed.play(0, 6400);
+    moved.schedule->rewind();
+    CHECK(moved.play(96000, 6400) == stayed.play(6400, 6400));
+}
+
+TEST_CASE("rack: a rewind of a song that stops ends the gates it left open, no more" *
+          doctest::description("rt")) {
+    TimeRig rig;
+    rig.play(0, 2 * 6000 + 640);
+    REQUIRE(rig.last(TimeRig::kArpeggio, 1) == 1.0);  // it has no clock to end it
+    const double pitch = rig.last(TimeRig::kArpeggio, 0);
+    CHECK(pitch != 0.0);
+    rig.schedule->rewind();
+    rig.clock.t.playing = false;
+    rig.play(0, 640);
+    CHECK(rig.last(TimeRig::kArpeggio, 1) == 0.0);
+    CHECK(rig.last(TimeRig::kArpeggio, 0) == pitch);  // under what rings out
+    // Also one whose Reset plays by itself.
+    ClockedRig chords("pivot", true);
+    chords.play(0, 7 * 6000);
+    chords.schedule->rewind();
+    chords.clock.t.playing = false;
+    const auto out = chords.play(0, 6400);
+    const auto gate = static_cast<std::size_t>(chords.module->type().output("gate"));
+    CHECK(std::count(out[gate].begin(), out[gate].end(), 0.0) == 6400);
+}
+
+TEST_CASE("rack: a tick is heard where the song jumps in the middle of another" *
+          doctest::description("rt")) {
+    TimeRig rig;
+    rig.play(0, kGrid);  // the first tick's trigger is still high
+    REQUIRE(rig.last(0, 4) == 1.0);
+    rig.schedule->rewind();
+    rig.clock.t.beats = 8;  // to another beat, on a tick as well
+    rig.schedule->process(0, kGrid, rig.clock);
+    CHECK(rig.schedule->output(0, 4)[0] == 0.0);
+    CHECK(rig.schedule->output(0, 4)[1] == 1.0);
+    CHECK(rig.schedule->output(TimeRig::kTree, 0)[1] == 1.0);  // its first step again
+}
+
+TEST_CASE("rack: Notes cuts a source off under the notes of another") {
+    const auto gates = [](const Schedule& s, int frame) {
+        double total = 0;
+        for (int c = 0; c < s.outputChannels(0, 1); ++c) total += s.output(0, 1)[c * kGrid + frame];
+        return total;
+    };
+    for (const int mode : {0, 1, 2, 3, 4, 5}) {
+        CAPTURE(mode);
+        auto notes = host::make(host::notesType(), {});
+        notes->setParam(1, mode);
+        Patch p;
+        p.modules = {{1, notes.get(), false, {}}};
+        auto s = Schedule::build(p);
+        REQUIRE(s);
+        auto* module = static_cast<host::Notes*>(notes->host());
+        FixedClock clock;
+        CHECK_FALSE(module->holds(1));
+        // A player's note and one of the song, which the mono modes play.
+        const int sung = mode == 4 ? 50 : 70;
+        const std::vector<host::MidiEvent> both = {
+            {0, 0x90, 60, 127, true, 1},
+            {1, 0x90, static_cast<std::uint8_t>(sung), 20, false, 0, 5}};
+        module->bind(both);
+        s->process(0, kGrid, clock);
+        CHECK(module->holds(0));
+        CHECK(module->holds(1));
+        module->cutSource(0);
+        CHECK_FALSE(module->holds(0));
+        CHECK(module->holds(1));
+        module->bind({});
+        s->process(kGrid, kGrid, clock);
+        const bool mono = mode >= 3;
+        CHECK(gates(*s, 0) == (mono ? 0 : 1));  // the player's key starts on the voice it takes
+        CHECK(gates(*s, 1) == 1);
+        CHECK(s->output(0, 0)[1] == 0.0);
+        CHECK(s->output(0, 2)[1] == 1.0);  // its own velocity
+        // What the song plays there at once starts too, on whichever voice it gets.
+        module->bind(std::span(both).last(1));
+        s->process(2 * kGrid, kGrid, clock);
+        CHECK(module->holds(0));
+        module->cutSource(0);
+        const std::vector<host::MidiEvent> next = {
+            {0, 0x90, static_cast<std::uint8_t>(sung), 20, false, 0, 6}};
+        module->bind(next);
+        s->process(3 * kGrid, kGrid, clock);
+        if (mode == 1 || mono) CHECK(gates(*s, 0) == (mono ? 0 : 1));
+        CHECK(gates(*s, 1) == (mono ? 1 : 2));
+        module->cutSource(1);
+        CHECK_FALSE(module->holds(1));
+        CHECK(module->holds(0));
+    }
+}
+
 TEST_CASE("rack: Notes plays a note that follows an all-notes-off on the same frame") {
     for (const int mode : {0, 3}) {  // rotate, mono
         CAPTURE(mode);

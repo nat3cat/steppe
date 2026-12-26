@@ -6,6 +6,7 @@
 #include <cmath>
 #include <limits>
 #include <tuple>
+#include <utility>
 
 #include "midi/midi_message.h"
 #include "midi/midi_order.h"
@@ -55,23 +56,24 @@ script::Transport RackClock::callTransport(std::int64_t position, std::int64_t l
 
 void locateRack(Node& n, std::int64_t pos, RackLocate how) SUPPLE_RT {
     RackNode& r = *n.rack;
-    if (how != RackLocate::Continue) {
+    const bool wraps = how == RackLocate::Wrap, seeks = how == RackLocate::Seek,
+               ringsOn = how == RackLocate::RingOn;
+    if (how != RackLocate::Continue && !ringsOn) {
         ++r.midiEpoch;
         r.resetOutputs = true;
     }
-    const bool restart = how == RackLocate::Wrap || how == RackLocate::Seek;
-    if (restart) r.resetNotes = true;
-    if (how == RackLocate::Seek) r.resetModules = true;
+    if (wraps || seeks) r.resetNotes = true;
+    if (seeks) r.resetModules = true;
+    if (seeks || ringsOn) r.cut = ringsOn;
     for (NotesFeed& feed : r.notes) {
         auto it =
             std::lower_bound(feed.events.begin(), feed.events.end(), pos,
                              [](const TimedEvent& e, std::int64_t x) { return e.sample < x; });
         feed.next = static_cast<std::size_t>(it - feed.events.begin());
-        if (restart) {
-            feed.midiStage.voices.clear();
-            feed.chasing.due = true;
-        }
-        if (how == RackLocate::Seek) feed.chasing.restart();
+        if (wraps || seeks || ringsOn) feed.midiStage.voices.clear();
+        if (wraps) feed.chasing.due = true;
+        if (seeks || ringsOn) feed.chasing.restart();
+        if (seeks) feed.controls.forget();
     }
     for (auto& curve : r.curves) curve->curve.cursor = 0;
 }
@@ -110,6 +112,16 @@ void restartRack(RackNode& r) SUPPLE_RT {
     if (r.resetOutputs)
         for (auto& output : r.notesOut) output.module->endAll();
     r.resetNotes = r.resetOutputs = false;
+}
+
+// The notes a rack someone is heard through has from the song: its source
+// tracks' and those of the sends from strips that nobody plays.
+void endSongNotes(const Plan& p, const Node& n) SUPPLE_RT {
+    for (NotesFeed& feed : n.rack->notes) feed.notes->cutSource(0);
+    for (const std::size_t ei : n.in)
+        if (const Edge& e = p.edges[ei]; e.midi && !p.nodes[e.from].heard)
+            n.rack->notes[static_cast<std::size_t>(e.midiNotes)].notes->cutSource(
+                routeNamespace(e));
 }
 
 // The modules outlive this plan: what it gives them is attached here, on the
@@ -174,6 +186,16 @@ void append(NotesFeed& feed, const host::Event& e, std::uint32_t frame) SUPPLE_R
     out.data2 = bytes[2];
     out.chased = chasedMark(e);
     feed.block.push_back(out);
+    feed.controls.sung(bytes);
+}
+
+// As NodeBlock::putControlsBack, for a Notes module.
+void putControlsBack(NotesFeed& feed) SUPPLE_RT {
+    feed.controls.putBack(
+        [&](std::uint8_t status, std::uint8_t data1, std::uint8_t data2) SUPPLE_RT {
+            if (feed.block.size() < feed.block.capacity())
+                feed.block.push_back({0, status, data1, data2, true, 1, -1, kBeforeStart});
+        });
 }
 
 // What its source track held ends at the block's start, where a launch
@@ -224,6 +246,7 @@ void ratedTimelineMidi(Plan& p, Node& n, NotesFeed& feed, std::int64_t pos, std:
 void deviceMidi(const Plan& p, NotesFeed& feed, std::uint32_t frames, bool playing) SUPPLE_RT {
     const bool hearSource =
         feed.sourceDevice && (!feed.sourceAuto || !playing || p.deviceRecording);
+    feed.controls.hear(feed.device || hearSource);
     if ((!feed.device && !hearSource) || p.deviceMidi.empty()) return;
     const std::size_t before = feed.block.size();
     for (const MidiInputEvent& ev : p.deviceMidi) {
@@ -236,6 +259,7 @@ void deviceMidi(const Plan& p, NotesFeed& feed, std::uint32_t frames, bool playi
             !(hearSource && routeMidi(ev, feed.sourcePorts, feed.fromChannel, feed.toChannel, m)))
             continue;
         feed.block.push_back({ev.frame - p.deviceMidiOffset, m[0], m[1], m[2], true, 1});
+        feed.controls.played(m);
     }
     if (feed.block.size() > before)
         stableTimeSortWithScratch(
@@ -261,11 +285,14 @@ void orderFeed(NotesFeed& feed) SUPPLE_RT {
 }
 
 // MIDI for the Notes modules: the timeline's while playing, a device's always,
-// and the sends into them.
-void feedNotes(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames, bool playing) SUPPLE_RT {
+// and the sends into them. `cut`: the song has just stopped or jumped.
+void feedNotes(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames, bool playing,
+               bool cut) SUPPLE_RT {
     RackNode& r = *n.rack;
     for (NotesFeed& feed : r.notes) {
         feed.block.clear();
+        feed.chasing.player = &feed.controls;
+        if (cut) putControlsBack(feed);
         if (p.rateEnabled) ratedTimelineMidi(p, n, feed, pos, frames, playing);
         releaseSource(feed);
         if (playing && !p.rateEnabled) timelineMidi(p, n, feed, pos, frames);
@@ -340,10 +367,15 @@ bool processRack(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
         processUnowned(p, n, frames);
         return true;
     }
+    const bool cut = std::exchange(r.cut, false) && !r.resetModules;
     restartRack(r);
+    if (cut) {
+        endSongNotes(p, n);
+        r.schedule->rewind();
+    }
     attachModules(p, n, pos, frames, transport, self);
     mixInputs(p, n, pos, frames);
-    feedNotes(p, n, pos, frames, transport.playing);
+    feedNotes(p, n, pos, frames, transport.playing, cut);
     runSchedule(n, pos, frames, transport.playing);
     for (const PluginBinding& b : r.plugins)
         if (b.module->failed) return false;

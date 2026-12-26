@@ -102,7 +102,7 @@ plan carries the seek it belongs to (`Plan::seekSequence`), and no executor take
 was launched keeps its beats as well (`Engine::loadOnBeats`).
 
 A relocated plan is in the state in which an offline render from that position begins: cursors placed, voices
-and delays empty, plug-ins reset, racks restarted. Only the strips someone is heard through
+and delays empty, plug-ins reset, racks restarted. Only the strips and racks someone is heard through
 [play on](#cuts-and-monitoring). A wrap at the loop's end is not a relocation. It ends held notes and moves the
 cursors, and nothing else. After both, each stream of notes begins [in the middle](midi.md#starting-in-the-middle).
 
@@ -165,21 +165,21 @@ cuts. The input someone plays is never shaped, because they would hear it. So on
 monitored input as well, playback fades where it joins the input: every edge into a strip that input reaches,
 and that strip's own items and clips.
 
-**What someone is heard through plays on.** A cut doesn't reset a strip that monitored input reaches
-(`Node::ringsOn`), because a reset would take the player's notes and the tails of their effects with it. There
+**What someone is heard through plays on.** A cut doesn't reset a strip or a rack that monitored input reaches
+(`Node::heard`), because a reset would take the player's notes and the tails of their effects with it. There
 the song's notes end with note-offs, the pedals, the bend and the pressure it moved go back to where the player
 has them (`PlayerControls`), and effects and delays ring on, with what the song had put into them. Such a strip
 therefore doesn't equal the render from the new position until its tails have ended
-(`host/engine/tests/realtime/test_realtime_played.cpp`). Two things come first:
+(`host/engine/tests/realtime/test_realtime_played.cpp` and `test_realtime_played_racks.cpp`). Two rules more:
 
-- **A rack starts afresh all the same,** because its clocks and sequencers keep time with the song. A note held
-  into it ends. The step this leaves in its output is taken off over 3 ms, and nothing waits for it
-  (`RestartTail`).
+- **What keeps time with the song in such a rack begins again with it:** its clocks and sequencers, but not what
+  was played into them ([a module's state](rack.md#a-modules-state)).
 - **What is recorded equals the render.** While a master or a rack's Out is being recorded, every strip and rack
   starts afresh and nothing fades. If a strip rang on before such a recording, it is reset once as the song starts.
 
-A stop while the transport already stands resets the strips as well, without a step, so that a tail or a note
-that hangs can always be ended (the window's `transport.silence` does both stops). Tests that compare a device's
+A stop while the transport already stands resets the strips and racks as well, so that a tail or a note that
+hangs can always be ended (the window's `transport.silence` does both stops). The step this leaves is taken off
+over 3 ms, and nothing waits for it (`RestartTail`). Tests that compare a device's
 output across a cut turn all of this off (`EngineOptions::smoothTransport`).
 
 **Monitoring** goes on through a stop, a pause, a seek and a start. While the renderer still places the new

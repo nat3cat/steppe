@@ -434,7 +434,7 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
                                   ins, inIds, inLate, modOuts, modOutIds, modOutLatencies,
                                   modValues, modHeld, modStale, notes, notesOut, plugins, curves,
                                   clock, origin, midiEpoch, playing, started, own, stoppedAt, live,
-                                  resetNotes, resetOutputs, resetModules] = r;
+                                  resetNotes, resetOutputs, resetModules, cut] = r;
     d.put(a, "rack", r.rack);
     d.put(a, "modules", r.modules);
     d.put(a, "instances", static_cast<std::uint64_t>(r.instances.size()));
@@ -451,7 +451,7 @@ void dumpRack(Dump& d, std::string_view a, const RackNode& r) {
     for (std::size_t i = 0; i < r.notes.size(); ++i) {
         const NotesFeed& f = r.notes[i];
         [[maybe_unused]] const auto& [fnotes, id, routes, source, events, next, chase, chasing,
-                                      midiStage, block, sortScratch, order, device, ports,
+                                      controls, midiStage, block, sortScratch, order, device, ports,
                                       sourceDevice, sourcePorts, fromChannel, toChannel, sourceAuto,
                                       liveGeneration, launch, players, clipEvents, follows,
                                       releaseHeld, launchFresh] = f;

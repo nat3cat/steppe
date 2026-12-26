@@ -52,6 +52,8 @@ class HostModule {
     // Back to how prepare() left it, on the audio thread (Instance::restart).
     // A module whose state is only its bindings keeps the default.
     virtual void restart(Instance& instance) SUPPLE_RT { (void)instance; }
+    // The song jumps or stops, and the module plays on (Schedule::rewind).
+    virtual void rewind() SUPPLE_RT {}
     virtual void process(const HostContext& ctx) SUPPLE_RT = 0;
 };
 

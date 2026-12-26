@@ -885,7 +885,7 @@ void compileLiveRegion(Plan& p, const Session& s, const std::vector<model::Id>* 
         e.restartsHere = audible && from.heard && from.rack;
     }
     for (Node& n : p.nodes) {
-        n.cutsItems = n.ringsOn();
+        n.cutsItems = n.heard && !n.rack;
         p.recordsPlayback = p.recordsPlayback || n.recordRack;
     }
     p.recordsPlayback = p.recordsPlayback || !p.recordTaps.empty();

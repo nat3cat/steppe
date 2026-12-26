@@ -44,7 +44,10 @@ enum class RackLocate : std::uint8_t {
     RateWrap,
     // A seek or a play from a position, where plug-ins are reset, also starts
     // every module afresh, once the executor owns them.
-    Seek
+    Seek,
+    // One, or a stop, in a rack someone is heard through: the modules play on.
+    // The song's notes end, and what keeps time with it begins there.
+    RingOn
 };
 void locateRack(Node& n, std::int64_t pos, RackLocate how) SUPPLE_RT;
 

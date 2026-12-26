@@ -97,6 +97,15 @@ class Schedule {
     // A locate's fresh start, with the modules' Instance::restart(); a loop
     // wrap keeps both.
     void restart() SUPPLE_RT;
+    // The song jumps or stops under a rack that sounds on. What keeps time with
+    // it has its Reset raised in a frame of its own, in which the song stands and
+    // its Clock is low, so it plays its first step with the next tick and keeps
+    // what was played into it; one whose Reset plays at once begins afresh. Its
+    // gates close at once. Its other outputs stay as they were until that tick,
+    // under what rings out. It is a module with a Clock
+    // and a Reset gate and no audio output, whose Clock the Transport reaches or,
+    // without a cable, that counts the song's steps (StepClock). Audio thread.
+    void rewind() SUPPLE_RT;
 
     const Patch& patch() const { return patch_; }
     // Whether a cable carries the previous frame (it closes a loop).
@@ -165,14 +174,32 @@ class Schedule {
         std::vector<int> lastChannels;             // zeroed last block
         std::vector<std::pair<int, ParamCurve*>> automation;
         std::vector<char> passed;  // bypass: inputs already passed through
+        // Of a module that may keep time with the song: its Clock and Reset, and
+        // whether the Transport reaches that Clock.
+        int clock = -1, reset = -1;
+        bool driven = false;
+        // From rewind() on until its first step: every output's channels as
+        // rewind() found them, and as they are while the module waits.
+        bool waits = false, rewound = false;  // `rewound`: for one frame
+        std::vector<double> held, idle;
+        std::vector<int> heldChannels;
         std::int64_t late = 0;
         std::size_t moment = 0;  // in moments_: of its `late`
         std::vector<Line> lines;
     };
     void beginBlock(ModulePlan& m, std::int64_t grid, int frames, bool sampleAutomation) SUPPLE_RT;
-    void run(ModulePlan& m, int f0, int n, const HostContext& ctx) SUPPLE_RT;
+    // `reset`: what the Reset carries in a frame of rewind(), with the Clock low.
+    void run(ModulePlan& m, int f0, int n, const HostContext& ctx,
+             const double* reset = nullptr) SUPPLE_RT;
     // Parameters' views of all `n` frames, after a feedback group's frame by frame run.
     void bindWholeBlock(ModulePlan& m, int n) SUPPLE_RT;
+    // Finds what rewind() is for; `next` holds the modules each one feeds.
+    void findTimekeepers(const std::vector<std::vector<int>>& next);
+    // Every output's kChannels values in a frame, as a cable would read them.
+    static void read(const ModulePlan& m, int frame, std::vector<double>& to) SUPPLE_RT;
+    static bool gate(const ModulePlan& m, std::size_t output) SUPPLE_RT;
+    // What a rewound module's outputs carry until its first step.
+    void hold(ModulePlan& m, int f0, int n) SUPPLE_RT;
     Signal signal(const Source& s) const SUPPLE_RT;
     double value(const Source& s, int c, int f) const SUPPLE_RT;
     // What a cable that closes a loop has at the next block's first frame: the

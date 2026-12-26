@@ -179,7 +179,7 @@ void Engine::Impl::resetOwned(ExecutorState& x, NodeClass cls, Cut cut) SUPPLE_R
     };
     for (auto& node : plan->nodes) {
         // (What rings on keeps its notes; its takes' own were located afresh.)
-        if (!inClass(cls, node.live) || (ringOn && node.ringsOn())) continue;
+        if (!inClass(cls, node.live) || (ringOn && node.heard)) continue;
         detail::forEachStage(node, [&](detail::Stage& st) {
             if (!owns(st.instance)) return;
             st.voices.clear();
@@ -211,10 +211,10 @@ void Engine::Impl::relocateOwn(ExecutorState& x, NodeClass cls, Cut cut) SUPPLE_
     detail::Plan& p = *x.plan_;
     for (detail::Node& n : p.nodes) {
         if (!inClass(cls, n.live)) continue;
-        const bool ringsOn = cut == Cut::RingOn && n.ringsOn();
+        const bool ringsOn = cut == Cut::RingOn && n.heard;
         detail::locateNode(p, n, x.pos_,
                            ringsOn ? detail::Relocation::RingOn : detail::Relocation::Afresh);
-        if (cut != Cut::Hard) detail::smoothRestart(p, n, !ringsOn);
+        if (cut == Cut::Afresh) detail::smoothRestart(p, n);
     }
     resetOwned(x, NodeClass::All, cut);
     x.rangOn_ = cut == Cut::RingOn;

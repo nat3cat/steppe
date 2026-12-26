@@ -13,7 +13,8 @@ The contract is [rack](../specs/rack.md).
 - **Modules run in order, without delay along cables.** Inside a loop they run frame by frame, and the cable
   that closes it carries the last frame. Control values are read on a 32-frame grid fixed to the song, so a
   patch renders the same everywhere, whoever wrote its modules.
-- An edit keeps the state of what it did not touch. A seek restarts everything, as it does for plug-ins.
+- An edit keeps the state of what it did not touch. A seek restarts everything, as it does for plug-ins, but in
+  a rack someone plays into only what keeps time with the song.
 - **An Out feeds a channel as its input, or is added to a buss or master after decoding**, linearly, since it
   was never encoded. It follows its home channel's mute and solo.
 - **A channel has one input:** audio, MIDI or a rack. A keyboard plays a rack through a MIDI send.

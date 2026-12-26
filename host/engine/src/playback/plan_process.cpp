@@ -853,7 +853,7 @@ bool NodeBlock::run() SUPPLE_RT {
     trackMidi();
     for (Stage& st : node.chain) automate(st);
     if (!runChain()) return false;
-    if (node.ringsOn()) {  // reset at a cut all the same
+    if (node.heard) {  // reset at a cut all the same
         node.restartTails[0].run(node.sum.l.data(), n);
         node.restartTails[1].run(node.sum.r.data(), n);
     }

@@ -664,7 +664,8 @@ right.
 When a plug-in in the rack has latency, the other ways through the patch wait for it, so a dry signal beside it stays in
 time. In a rack from an older project this is off: right-click its tab and choose **Align plugin latency**.
 
-A rack starts afresh at each play and seek, so it sounds the same every time. A loop doesn't restart it.
+A rack starts afresh at each play and seek, so it sounds the same every time. A loop doesn't restart it. While you play
+into one, only its sequencers and clocks begin again: your notes and its tails go on. To end them, press Stop once more.
 
 **Keep what it plays.** Right-click a module with pitch and gate outputs and choose **Capture notes to track…** to get
 a MIDI item. The item remembers its rack: **Linked captures…** shows when the patch has changed and renders it again.

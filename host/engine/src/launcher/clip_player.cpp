@@ -593,6 +593,9 @@ void carryLaunch(const Node& old, Node& n) SUPPLE_RT {
     for (NotesFeed& feed : n.rack->notes)
         for (const NotesFeed& was : old.rack->notes) {
             if (was.id != feed.id) continue;
+            feed.controls = was.controls;
+            // A new device: the module has let go of what the last one held.
+            if (feed.liveGeneration != was.liveGeneration) feed.controls.hear(false);
             if (was.source != feed.source) break;
             feed.chasing.carry(was.chasing);
             if (feed.players.empty()) break;
