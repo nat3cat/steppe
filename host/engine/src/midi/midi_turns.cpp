@@ -5,6 +5,7 @@
 #include "supple/clap/semantic_params.h"
 #include "supple/engine/app.h"
 #include "supple/engine/music.h"
+#include "supple/model/env_curve.h"
 #include "supple/model/schemas.h"
 #include "supple/params/params.h"
 
@@ -84,7 +85,7 @@ TurnPath chainPlayers(EngineApp& app, const model::Session& s, model::Id track, 
                 if (*stops) return result;
                 continue;
             }
-            if (fx.bypass) {
+            if (model::staysBypassed(s, id)) {
                 if (!bus) return result;
                 continue;
             }

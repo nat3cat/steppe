@@ -17,6 +17,7 @@
 #include "supple/cmd/inline_audio.h"
 #include "supple/engine/music.h"
 #include "supple/model/clip_window.h"
+#include "supple/model/env_curve.h"
 #include "supple/model/follow.h"
 #include "supple/model/source_mapping.h"
 #include "supple/time/timeline.h"
@@ -121,7 +122,7 @@ Status captureChain(EngineApp& app, const model::Session& song, model::EditTxn& 
                     const std::vector<Id>& chain) {
     for (auto id : chain) {
         const auto& original = *song.fx.find(id);
-        if (original.offline || original.bypass) continue;
+        if (original.offline || model::staysBypassed(song, id)) continue;
         auto effect = original;
         std::shared_ptr<const model::Blob> blob;
         SUPPLE_TRY(captureLiveState(app, id, effect, blob));

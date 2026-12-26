@@ -126,6 +126,11 @@ std::optional<Id> playingEnvelope(const Session& s, const EnvTarget& target) {
     return playing;
 }
 
+bool staysBypassed(const Session& s, Id fx) {
+    const FxInstance* effect = s.fx.find(fx);
+    return effect && effect->bypass && !playingEnvelope(s, {fx, std::string(kBypassParam)});
+}
+
 bool levelEnvelope(const Session& s, Id envelope) {
     const Envelope* env = s.envelopes.find(envelope);
     return env && env->points.size() == 1 && !hasItems(s, envelope);

@@ -232,6 +232,22 @@ TEST_CASE_FIXTURE(WordRig, "midi words: each layer keeps its own meaning for one
         CHECK(words(item) == second);
         refuses(item, "midi.word", paneFx);
     }
+    SUBCASE("a bypassed layer that its envelope plays has its words") {
+        run("fx.set", Value::object({{"fx", paneFx}, {"bypass", true}}));
+        const auto lane = run("env.add", Value::object({{"fx", paneFx},
+                                                        {"param", "host.bypass"},
+                                                        {"points", j(R"([{"beat":0,"value":true},
+                                                                         {"beat":1,"value":false}])")}}));
+        CHECK(words(item) == first);
+        CHECK(words(item, paneFx) == first);
+        notes = run("midi.notes", Value::object({{"item", item}, {"knobs", true}}));
+        CHECK(notes["turn_players"].size() == 2);
+        run("midi.edit", say(item, "mm", {0}));
+        CHECK(turns(item) == Turns{"Lip 0.25", "Air 0.3"});
+        // Switched off, the lane leaves it bypassed.
+        run("env.set", Value::object({{"env", *lane.find("env")}, {"active", false}}));
+        CHECK(words(item) == second);
+    }
     SUBCASE("the take's instrument plays alone") {
         auto own =
             run("fx.add", Value::object({{"take", pane["take"]}, {"plugin", glass["plugin"]}}));

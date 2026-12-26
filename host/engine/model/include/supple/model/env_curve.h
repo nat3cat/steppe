@@ -50,6 +50,9 @@ class EnvCurve {
 // The active envelope that plays in place of the value `target` has itself: with points of its own
 // or in an automation item. None where nothing is drawn.
 std::optional<Id> playingEnvelope(const Session& s, const EnvTarget& target);
+// Whether an effect is bypassed wherever the song is: an envelope of its bypass may play it though
+// it is switched off.
+bool staysBypassed(const Session& s, Id fx);
 // Whether the envelope is a level that nobody has drawn on: one point, and no automation items. Its
 // control moves that point, so that a lane that is only shown leaves the control as it was.
 bool levelEnvelope(const Session& s, Id envelope);
