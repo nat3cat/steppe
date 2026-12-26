@@ -55,13 +55,13 @@ struct Branched : WarpHost {
         run("project.save", R"({"path":"song.json"})");
         std::stringstream text;
         text << std::ifstream(root / "song.json").rdbuf();
-        auto mixed = requireValue(json::parse(text.str()));
+        auto song = requireValue(json::parse(text.str()));
         song["schema"] = "supple.project/2.31";
         if (edit) edit(song);
         json::Value main = song;
         for (const char* apart : {"branches", "autosaved_through"}) main.asObject().erase(apart);
         song["branches"]["main_hash"] = "sha256:" + sha256Hex(json::writeCanonical(main));
-        std::ofstream(root / "older.json") << json::writeCompact(mixed);
+        std::ofstream(root / "older.json") << json::writeCompact(song);
         const auto opened = json::writeCompact(run("project.open", R"({"path":"older.json"})"));
         CAPTURE(opened);
         REQUIRE(app->versions().branches().size() == 2);
