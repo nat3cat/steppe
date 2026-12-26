@@ -239,11 +239,21 @@ Result<EnvMoveResult> envMove(const EnvMoveArgs& a, Context& ctx) {
     };
     std::vector<Lays> lays;
     EnvMoveResult out;
+    const model::FrozenObjects frozen(s);
     for (const Goes& goes : *places) {
         const bool leaves = goes.toTrack != goes.stretch.track;
-        std::int64_t left = 0;
+        std::int64_t left = 0, held = 0;
+        std::optional<Id> holder;
         for (model::AutomationPiece& piece : automationOver(s, goes.stretch, scales)) {
             const model::EnvTarget from = piece.target;
+            // A send into a frozen track is in that track's print.
+            auto print = frozen.owner(from.object);
+            if (!print) print = frozen.rackHome(from.object);
+            if (print) {
+                held += drawn(piece);
+                if (!holder) holder = print;
+                continue;
+            }
             if (leaves) {
                 // What is not the strip's own has no place on another track.
                 const bool strip = from.object == goes.stretch.track;
@@ -260,13 +270,21 @@ Result<EnvMoveResult> envMove(const EnvMoveArgs& a, Context& ctx) {
                 move.clear(from, goes.stretch.from, goes.stretch.to);
             if (goes.at) lays.push_back({std::move(piece), *goes.at});
         }
+        const std::string path = "/stretches/" + std::to_string(goes.given);
+        if (held > 0)
+            ctx.warn("automation.not_moved",
+                     std::to_string(held) + (held == 1 ? " lane" : " lanes") + " of sends from " +
+                         model::trackLabel(s, goes.stretch.track) + " (" +
+                         goes.stretch.track.str() + ") stayed: " + model::trackLabel(s, *holder) +
+                         " (" + holder->str() + "), which they play into, is frozen",
+                     path);
         if (left > 0)
             ctx.warn("automation.not_moved",
                      std::to_string(left) + (left == 1 ? " lane" : " lanes") +
                          " of plug-ins, racks and sends stayed on " +
                          model::trackLabel(s, goes.stretch.track) + " (" +
                          goes.stretch.track.str() + "): another track has no such control",
-                     "/stretches/" + std::to_string(goes.given) + "/to_track");
+                     path + "/to_track");
     }
     for (const Lays& lay : lays)
         if (!move.lay(lay.piece, lay.at)) return unknownValue(lay.piece.target, "/stretches");
@@ -284,7 +302,8 @@ void addEnvMove(cmd::Registry& registry) {
         "old place keeps the values at its edges and a straight line between them; with copy "
         "it stays as it is. Without at the automation is taken away. All stretches are read "
         "before the first is laid down. On another track (to_track) only the strip's own lanes "
-        "go; automation.not_moved counts the rest. keeps: time holds the points to their "
+        "go, and sends into a frozen track stay as they are; automation.not_moved counts what "
+        "stayed. keeps: time holds the points to their "
         "seconds instead of their beats where the tempo differs.";
     c.tags = {"automation", "item"};
     c.args = schema::object<EnvMoveArgs>("env_move_args")

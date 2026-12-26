@@ -152,6 +152,24 @@ TEST_CASE_FIXTURE(Song,
             .code == "track.frozen");
 }
 
+TEST_CASE_FIXTURE(Song, "a send into a frozen track stays when the item it plays under moves") {
+    run("fx.add", R"({"track":"tr_3","plugin":"com.suppleaudio.test.keymix"})");
+    run("route.add", R"({"from":"tr_1","fx":"fx_3"})");
+    run("env.add",
+        R"({"route":"sd_2","param":"volume","points":[{"beat":4,"value":-60},{"beat":5,"value":0}]})");
+    run("track.freeze", R"({"track":"tr_3"})");
+    const auto sidechain = laneOf({*model::Id::parse("sd_2"), "volume"})->points;
+    const auto reply = run(
+        "batch",
+        R"({"steps":[{"command":"item.move","args":{"item":")" + item +
+            R"(","position":20}},{"command":"env.move","args":{"stretches":[{"track":"tr_1","from":4,"to":8,"at":20}]}}]})");
+    CHECK(json::writeCompact(reply).find("1 lane of sends from Bass (tr_1) stayed: ch_1 (tr_3)") !=
+          std::string::npos);
+    CHECK(value("en_1", 22) == doctest::Approx(-20));
+    CHECK(value("en_3", 21.5) == doctest::Approx(0));  // the send into a buss
+    CHECK(laneOf({*model::Id::parse("sd_2"), "volume"})->points == sidechain);
+}
+
 TEST_CASE_FIXTURE(Song,
                   "copied automation is pasted as it was copied, and on a branch that merges") {
     auto pieces =

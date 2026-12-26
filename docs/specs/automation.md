@@ -93,7 +93,8 @@ they play over a stretch somewhere else, as an item over it goes (`model::Automa
   part of a pass becomes an item with points of its own.
 - `keeps: time` holds the points to their seconds where the tempo differs, as an item in seconds is held. Stretches that
   touch are then moved each by itself.
-- On another track the strip's own lanes go, and `automation.not_moved` counts those that have no control there.
+- On another track the strip's own lanes go, and `automation.not_moved` counts those that have no control there. It also
+  names the sends that stay because the track they play into is frozen.
 
 `env.copy` and `env.paste` do it by way of a clipboard. The pieces hold what they play, so that a paste replays on a
 branch where the original is gone.

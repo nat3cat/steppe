@@ -8,6 +8,7 @@
 
 #include "item_gestures_internal.h"
 #include "supple/model/automation_move.h"
+#include "supple/model/freeze.h"
 #include "supple/model/groups.h"
 #include "supple/model/take_owner.h"
 
@@ -225,7 +226,8 @@ std::vector<EditStep> ItemGestures::automationPaste(
     // The points first: they are put into their envelopes as those are now.
     std::vector<EditStep> steps = pointSteps(pointPastes(c.points, at, std::nullopt));
     json::Value pieces = json::Value::array();
-    std::size_t left = 0;
+    std::size_t left = 0, held = 0;
+    const model::FrozenObjects frozen(s);
     for (const Clip::Automation& from : c.automation) {
         const auto track = automationFollows ? target(from.channelOffset) : std::nullopt;
         const model::Track* strip = track ? s.tracks.find(*track) : nullptr;
@@ -233,7 +235,7 @@ std::vector<EditStep> ItemGestures::automationPaste(
         for (const json::Value& copied : from.pieces.asArray()) {
             json::Value piece = copied;
             const std::string& param = piece["param"].asString();
-            bool here = false;
+            bool here = false, print = false;
             if (piece.find("track")) {
                 piece["track"] = track->str();
                 here = strip->type != model::StripType::Master || param == "volume" ||
@@ -242,17 +244,22 @@ std::vector<EditStep> ItemGestures::automationPaste(
                 // Its plug-in, rack or send may have gone since.
                 for (const char* kind : {"fx", "route", "module"})
                     if (const json::Value* id = piece.find(kind))
-                        if (const auto object = model::Id::parse(id->asString()))
+                        if (const auto object = model::Id::parse(id->asString())) {
                             here = model::automationTrack(s, {*object, param}) == *track;
+                            print = frozen.owner(*object) || frozen.rackHome(*object);
+                        }
             }
-            if (!here) {
-                left += drawn(piece);
+            if (!here || print) {
+                (here ? held : left) += drawn(piece);
                 continue;
             }
             piece["at"] = std::max(0.0, at + from.at);
             pieces.push_back(std::move(piece));
         }
     }
+    if (held > 0 && onNotice)
+        onNotice(std::to_string(held) + (held == 1 ? " lane" : " lanes") +
+                 " of sends not pasted: the track they play into is frozen");
     if (left > 0 && onNotice)
         onNotice(std::to_string(left) + (left == 1 ? " lane" : " lanes") +
                  " of plug-ins, racks and sends not pasted: this track has no such control");
