@@ -269,11 +269,11 @@ TEST_CASE("pins connect a wide plug-in's further channels to the strip's" *
         fx.bypass = bypass;
         engine_fixture::addFx(t, wide, fx);
         const Id heard = engine_fixture::addChannel(t, model::StripType::Buss);
-        const auto send = [&](Id from, Id to, std::vector<int> out, std::vector<int> in) {
+        const auto send = [&](Id from, Id to, std::vector<int> sent, std::vector<int> received) {
             model::Route r;
             r.from.track = from;
             r.to.track = to;
-            r.channels = {std::move(out), std::move(in)};
+            r.channels = {std::move(sent), std::move(received)};
             t.create(r);
         };
         send(synth, wide, {1, 2}, {3, 4});
