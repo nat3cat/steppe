@@ -602,6 +602,8 @@ class EngineApp : public cmd::Host,
     model::EvenScale evenScale(const model::Session& s, const model::EnvTarget& target) override;
     std::optional<double> ownValue(const model::Session& s,
                                    const model::EnvTarget& target) override;
+    bool stepped(const model::Session& s, const model::EnvTarget& target) override;
+    void takeBack(const model::Session& s, const model::EnvTarget& target) override;
     TransportControl transport_{env_, automation_, *this};
     SyncFollower sync_{env_, transport_, *this};
     // TransportControl::Client

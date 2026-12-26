@@ -951,9 +951,17 @@ void fillStageSlots(Plan& p) {
             st.laneSlot = static_cast<std::uint32_t>(mix.laneEnvelopes.size());
             for (const ParamLane& ln : st.lanes) mix.laneEnvelopes.push_back(ln.envelope);
         });
+    mix.knobEnvelopes.clear();
+    for (Node& n : p.nodes)
+        if (n.rack)
+            for (const auto& curve : n.rack->curves) {
+                curve->slot = static_cast<std::uint32_t>(mix.knobEnvelopes.size());
+                mix.knobEnvelopes.push_back(curve->envelope);
+            }
     for (auto& bank : mix.banks) {
         bank.stages.assign(mix.stageFx.size(), {});
         bank.lanes.assign(mix.laneEnvelopes.size(), {});
+        bank.knobs.assign(mix.knobEnvelopes.size(), {});
     }
     MixSlots::Bank& bank = mix.current();
     for (const Node& n : p.nodes) {

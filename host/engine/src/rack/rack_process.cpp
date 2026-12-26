@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <tuple>
 
 #include "midi/midi_message.h"
@@ -16,6 +17,7 @@
 namespace supple::engine::detail {
 
 double RackCurve::at(std::int64_t position, std::int64_t late) SUPPLE_RT {
+    if (held) return std::numeric_limits<double>::quiet_NaN();
     return curve.at(rack->sampleAt(position, late));
 }
 

@@ -32,6 +32,10 @@ class AutomationWriter final : public EditHistory::Companion {
         // where it cannot be asked.
         virtual std::optional<double> ownValue(const model::Session& s,
                                                const model::EnvTarget& target) = 0;
+        // Whether it goes from value to value without what lies between: a switch, a choice.
+        virtual bool stepped(const model::Session& s, const model::EnvTarget& target) = 0;
+        // Puts a plug-in's parameter at that own value, off which its curve may have moved it.
+        virtual void takeBack(const model::Session& s, const model::EnvTarget& target) = 0;
 
       protected:
         ~Client() = default;
@@ -42,6 +46,8 @@ class AutomationWriter final : public EditHistory::Companion {
     void engineStarted(Engine& engine) { engine_ = &engine; }
     void engineStopping();  // a pass it interrupts is never finished
 
+    // Before the transport plays from `seconds`. What is in write mode is written, and held, from
+    // there: updateHolds() follows.
     void beginPass(double seconds);
     // Undo, redo or another branch in mid-pass: what was written belongs to the version left
     // behind, so the pass starts again where the transport is.
@@ -49,6 +55,7 @@ class AutomationWriter final : public EditHistory::Companion {
     // Writes every control in the pass where it rests up to `seconds`, and lets go of the touched
     // ones there, as one step ("Automation written").
     Status finishPass(double seconds);
+    void dropPass() { pass_.clear(); }  // it ends without having played
     // A seek in mid-pass: what is written ends at `from` and goes on at `to`.
     Status relocated(double from, double to);
 
@@ -93,6 +100,7 @@ class AutomationWriter final : public EditHistory::Companion {
         double beforeValue = 0;                         // the control's own value then
         bool entered = false;                           // the stretch has its first point
         bool touched = false;      // by a move; write mode is in the pass from its start
+        bool stepped = false;      // Client::stepped
         std::uint64_t lastMs = 0;  // service clock of the last move
         cmd::Origin origin;        // who made it
         bool hand = false;         // by a drag in the interface
@@ -100,11 +108,14 @@ class AutomationWriter final : public EditHistory::Companion {
     };
     bool playing() const;
     bool hand() const { return handDown && handDown(); }
-    double controlValue(const model::Session& s, const model::EnvTarget& target) const;
+    std::optional<double> controlValue(const model::Session& s,
+                                       const model::EnvTarget& target) const;
+    bool stepped(const model::Session& s, const model::EnvTarget& target) const;
     double follow(double seconds);
     std::vector<model::EnvTarget> holds() const;
     bool held(const Written& written) const;  // a touch's control
     std::vector<model::Id> written();
+    std::vector<model::Id> played(double seconds);  // … that has something to write by then
 
     bool move(const model::EnvTarget& target, double value, double seconds, bool now);
     static void begin(Written& written, double seconds);

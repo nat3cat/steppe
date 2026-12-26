@@ -350,6 +350,7 @@ set(_engine_test_sources
   tests/app/test_engine_host.cpp
   tests/app/test_latest_job.cpp
   tests/automation/test_app_modulation.cpp
+  tests/automation/test_automation_knobs.cpp
   tests/automation/test_automation_levels.cpp
   tests/automation/test_automation_passes.cpp
   tests/automation/test_automation_write.cpp

@@ -24,10 +24,10 @@
 namespace supple::rack {
 
 // The host's automation of one parameter: its value (physical units) at a
-// timeline position. Called once per grid block, positions rising except
-// after a locate. `late`: how many frames after the rack's input its module
-// hears it (Schedule::align); it stands at what the host had `late` frames
-// before `position`.
+// timeline position, or NaN while the knob itself is to play. Called once per
+// grid block, positions rising except after a locate. `late`: how many frames after the rack's
+// input its module hears it (Schedule::align); it stands at what the host had `late` frames before
+// `position`.
 class ParamCurve {
   public:
     virtual double at(std::int64_t position, std::int64_t late) SUPPLE_RT = 0;

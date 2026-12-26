@@ -53,6 +53,10 @@ std::optional<Id> playingEnvelope(const Session& s, const EnvTarget& target);
 // Whether the envelope is a level that nobody has drawn on: one point, and no automation items. Its
 // control moves that point, so that a lane that is only shown leaves the control as it was.
 bool levelEnvelope(const Session& s, Id envelope);
+// Whether a plan can play the control's own value in place of its curve: the strips', the sends'
+// and the VCAs' controls, and the racks' knobs. Not a mute, nor the playrate. (A plug-in's
+// parameter keeps the value it was given last.)
+bool holdsControl(const EnvTarget& target);
 // The value that a strip's, a send's or a VCA's control, or the master's playrate, has itself, in
 // its envelope's unit. A plug-in's parameter and a rack's knob are not a session's to know.
 double mixerValue(const Session& s, const EnvTarget& target);

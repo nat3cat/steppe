@@ -88,7 +88,7 @@ struct Performing : Playing {
 constexpr double kEdge = 0.0006;
 }  // namespace
 
-TEST_CASE_FIXTURE(Playing, "a rack knob's and a take's envelope are never written into") {
+TEST_CASE_FIXTURE(Playing, "a take's envelope is never written into") {
     setupFixture(*app, d, "song_with_audio");
     const auto audio =
         std::find_if(app->head().takes.begin(), app->head().takes.end(), [](const auto& e) {
@@ -96,11 +96,6 @@ TEST_CASE_FIXTURE(Playing, "a rack knob's and a take's envelope are never writte
         });
     REQUIRE(audio != app->head().takes.end());
     const std::string take = audio->id.str();
-    run("rack.add", R"({"track":"tr_1"})");
-    const auto knob = run("module.add", R"({"rack":"rk_1","type":"com.suppleaudio.rack.vco"})");
-    run("env.add",
-        R"({"module":")" + knob.find("module")->asString() +
-            R"(","param":"coarse","points":[{"beat":0,"value":2},{"beat":4,"value":7}]})");
     run("env.add",
         R"({"take":")" + take +
             R"(","param":"volume","points":[{"beat":0,"value":-6},{"beat":2,"value":-12}]})");

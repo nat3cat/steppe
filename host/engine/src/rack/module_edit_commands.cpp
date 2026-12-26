@@ -376,6 +376,21 @@ void addModuleRemove(cmd::Registry& registry) {
     addChecked(registry, std::move(c));
 }
 
+// Tells the automation of the knobs that an edit gave a value (`given`), or that have another one.
+void recordKnobs(Context& ctx, Id id, const model::RackModule& before, const json::Value* given) {
+    EngineApp& e = app(ctx);
+    const model::Session s = e.view();
+    std::set<std::string> knobs;
+    for (const auto& env : s.envelopes)
+        if (env.value->target.object == id) knobs.insert(env.value->target.param);
+    for (const std::string& knob : knobs) {
+        const auto value = moduleKnobValue(*e.modules(), *s.modules.find(id), knob);
+        if (value &&
+            ((given && given->find(knob)) || value != moduleKnobValue(*e.modules(), before, knob)))
+            recordMove(ctx, {id, knob}, *value);
+    }
+}
+
 Result<json::Value> moduleSet(const ModuleSet& a, Context& ctx) {
     EngineApp& e = app(ctx);
     const model::Session s = e.view();
@@ -397,6 +412,8 @@ Result<json::Value> moduleSet(const ModuleSet& a, Context& ctx) {
     if (a.y) m.y = *a.y;
     if (a.bypass) m.bypass = *a.bypass;
     e.txn().put<model::RackModule>(*id, std::move(m));
+    if (a.params || a.preset)
+        recordKnobs(ctx, *id, *s.modules.find(*id), a.params ? &*a.params : nullptr);
     return json::Value::object();
 }
 
@@ -408,7 +425,8 @@ void addModuleSet(cmd::Registry& registry) {
         "or \"1.2 kHz\"; a percent knob such as a Macro's runs 0 to 100; a number outside the "
         "knob's range is refused with params.out_of_range, never clamped; a choice by key; a "
         "default value is dropped from the file). A knob edit is heard at once, without a "
-        "recompile. Notes source/device accept null to clear them (source returns to the home "
+        "recompile, and is recorded where the knob's envelope is in a writing mode (env.set). "
+        "Notes source/device accept null to clear them (source returns to the home "
         "track; device to none). source: none disables the track feed while keeping routes and "
         "device. source_sends: false stops it hearing MIDI sends into its source track (its "
         "own sends and device still play). bypass passes each input to the output of its kind. "
@@ -578,6 +596,7 @@ void addModuleRandomize(cmd::Registry& registry) {
         auto params = mergeParams(*type, m.params, given, "/params");
         if (!params) return std::move(params).error();
         e.txn().modify<model::RackModule>(*id, [&](model::RackModule& x) { x.params = *params; });
+        recordKnobs(ctx, *id, m, nullptr);
         return json::Value::object({{"params", *params}});
     };
     addChecked(registry, std::move(c));

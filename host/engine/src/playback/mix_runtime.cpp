@@ -11,6 +11,7 @@
 #include "playback/plan_compile.h"
 #include "playback/plan_mix.h"
 #include "rack/rack_pool.h"
+#include "supple/engine/racks.h"
 #include "supple/model/env_curve.h"
 #include "supple/model/freeze.h"
 
@@ -53,18 +54,17 @@ struct PlanEdit {
     std::vector<model::EnvTarget> levels;  // lanes of one point that moved with their control
 };
 
-// The mixer controls that play their own value while they are held.
-bool holdsValue(const model::EnvTarget& t) {
-    using enum model::Kind;
-    if (t.param == "volume")
-        return t.object.kind == Track || t.object.kind == Route || t.object.kind == Group;
-    if (t.param == "pan") return t.object.kind == Track || t.object.kind == Route;
-    return t.object.kind == Track && (t.param == "width" || t.param == "pan_left" ||
-                                      t.param == "pan_right" || t.param == "pan_boost");
+// The value a mixer control or a rack's knob has itself.
+std::optional<double> controlValue(const model::Session& s, const model::EnvTarget& t,
+                                   const rack::Catalog& modules) {
+    if (t.object.kind != model::Kind::Module) return model::mixerValue(s, t);
+    const model::RackModule* module = s.modules.find(t.object);
+    return module ? moduleKnobValue(modules, *module, t.param) : std::nullopt;
 }
 
 bool classify(const model::Session& a, const model::Session& b, const detail::Plan& plan,
-              const std::vector<model::EnvTarget>& holds, PlanEdit& edit) {
+              const std::vector<model::EnvTarget>& holds, const rack::Catalog& modules,
+              PlanEdit& edit) {
     using enum model::Kind;
     if (!detail::sameInputsExcept(a, b,
                                   {Track, Group, Item, Fx, Module, Modulation, Route, Envelope,
@@ -178,7 +178,7 @@ bool classify(const model::Session& a, const model::Session& b, const detail::Pl
         a.envelopes, b.envelopes,
         [&](model::Id id, const model::Envelope& x, const model::Envelope& y) {
             const model::EnvTarget& t = y.target;
-            if (!holdsValue(t)) return false;
+            if (!model::holdsControl(t)) return false;
             // Only the points may differ, and a lane may hold a million of them: they are not
             // copied. All fields are named, so that a new one has to be decided on here.
             const auto& [target, mode, active, armed, visible, timebase, points] = x;
@@ -187,7 +187,7 @@ bool classify(const model::Session& a, const model::Session& b, const detail::Pl
                 return false;
             const bool written = model::writes(y.mode) && contains(holds, t);
             if (!written && !(points.size() == 1 && model::levelEnvelope(b, id) &&
-                              y.points.front().value == model::mixerValue(b, t)))
+                              y.points.front().value == controlValue(b, t, modules)))
                 return false;
             // A route envelope's presence decides its send's encoding.
             if (t.object.kind == model::Kind::Route && points.empty() != y.points.empty())
@@ -210,7 +210,9 @@ bool Engine::Impl::tryLiveEdit(const model::Session& session, const std::filesys
         control().rateDeferredFrom_ || dir != p->projectDir)
         return false;
     PlanEdit edit;
-    if (!classify(*control().latest_, session, *p, control().writeHolds_, edit)) return false;
+    if (!classify(*control().latest_, session, *p, control().writeHolds_,
+                  *plugins_.racks().catalog(), edit))
+        return false;
     // A change needing two publication mechanisms must switch atomically.
     if (edit.scalar || control().scalarPending_) {
         if (edit.mix || !edit.patches.empty() || !p->rateEnabled ||
@@ -307,6 +309,8 @@ bool Engine::Impl::applyMixValues(detail::Plan& plan, const model::Session& sess
     const bool renderedAhead = control().renderedAheadEpoch_ == epoch &&
                                playedStream(epoch) < control().renderedAheadUntil_;
     if (changes.live && (changes.rendered || renderedAhead)) return false;
+    // First the knobs, so that one is never heard where it stood before the hand that holds it.
+    plugins_.racks().applyParams(session);
     detail::publishMix(plan, session, playedHolds(), control().releasedHolds_);
     control().releasedHolds_.clear();
     // The renderer takes it no later than the start of its next block.
@@ -316,7 +320,6 @@ bool Engine::Impl::applyMixValues(detail::Plan& plan, const model::Session& sess
             shared_.rendered.renderedStream_.load(std::memory_order_acquire) +
             start_.options_.renderBlock;
     }
-    plugins_.racks().applyParams(session);
     control().holdsPending_ = false;
     ++control().mixEdits_;
     return true;

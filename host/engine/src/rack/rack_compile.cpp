@@ -328,6 +328,7 @@ void RackCompiler::addEnvelope(Id id, const model::Envelope& env) {
     const auto points = model::effectivePoints(s_, id);
     if (points.empty()) return;
     auto curve = std::make_unique<RackCurve>();
+    curve->envelope = id;
     curve->rack = r_.get();
     Curve made;
     for (const model::EnvPoint& pt : points) {

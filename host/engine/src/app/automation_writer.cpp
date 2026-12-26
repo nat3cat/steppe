@@ -59,16 +59,23 @@ AutomationWriter::AutomationWriter(const AppEnv& env, EditHistory& history, Clie
 }
 
 // The control's own value, in its envelope's unit.
-double AutomationWriter::controlValue(const model::Session& s, const model::EnvTarget& t) const {
+std::optional<double> AutomationWriter::controlValue(const model::Session& s,
+                                                     const model::EnvTarget& t) const {
     if (t.object.kind == model::Kind::Fx || t.object.kind == model::Kind::Module)
-        return client_.ownValue(s, t).value_or(0.0);
+        return client_.ownValue(s, t);
     return model::mixerValue(s, t);
+}
+
+bool AutomationWriter::stepped(const model::Session& s, const model::EnvTarget& t) const {
+    if (t.object.kind == model::Kind::Fx || t.object.kind == model::Kind::Module)
+        return client_.stepped(s, t);
+    return t.param == "mute" || t.param == "pan_boost";
 }
 
 bool AutomationWriter::playing() const { return engine_ && engine_->transport().playing; }
 
 void AutomationWriter::engineStopping() {
-    pass_.clear();
+    dropPass();
     engine_ = nullptr;
 }
 
@@ -80,13 +87,19 @@ void AutomationWriter::beginPass(double seconds) {
     pass_.clear();
     followed_ = seconds;
     const model::Session s = history_.view();
-    for (const auto& e : s.envelopes)
-        if (e.value->active && e.value->mode == model::EnvMode::Write &&
-            e.value->target.object.kind != model::Kind::Fx &&
-            model::recordable(s, e.value->target)) {
-            const double value = controlValue(s, e.value->target);
-            pass_[e.id] = {.seconds = seconds, .value = value, .beforeValue = value};
-        }
+    for (const auto& e : s.envelopes) {
+        const model::EnvTarget& target = e.value->target;
+        if (!e.value->active || e.value->mode != model::EnvMode::Write ||
+            !model::recordable(s, target))
+            continue;
+        const auto value = controlValue(s, target);
+        if (!value) continue;  // a plug-in that is not there: nothing plays, nothing is written
+        pass_[e.id] = {.seconds = seconds,
+                       .value = *value,
+                       .beforeValue = *value,
+                       .stepped = stepped(s, target)};
+        client_.takeBack(s, target);
+    }
 }
 
 // The transport is at `seconds` now. Counts the loop's wraps for what the pass writes.
@@ -132,14 +145,17 @@ bool AutomationWriter::move(const model::EnvTarget& target, double value, double
     Written& w = entry->second;
     // A move heard a while ago: the wraps counted since then came after it.
     if (!now) w.wraps = seconds < w.seconds ? 1 : 0;
-    if (fresh) w.beforeValue = controlValue(history_.head(), target);
-    if (!w.touched) {
+    if (fresh) {
+        w.beforeValue = controlValue(history_.head(), target).value_or(value);
+        w.stepped = stepped(s, target);
         w.value = value;
         begin(w, seconds);
         enter(*envId, w);
     } else {
-        if (!w.entered || w.wraps || seconds < w.seconds || seconds - w.seconds > kRestSeconds)
-            rest(*envId, w, later(s, seconds, -kEdgeBeats));
+        const bool back = w.wraps || seconds < w.seconds;
+        const double until = later(s, seconds, -kEdgeBeats);
+        if (back || !w.entered || (!w.stepped && seconds - w.seconds > kRestSeconds))
+            rest(*envId, w, back ? until : std::max(until, w.seconds));
         w.value = value;
         fill(*envId, w, std::max(seconds, w.seconds));
     }
@@ -164,6 +180,7 @@ void AutomationWriter::enter(Id id, Written& w) {
     w.entered = true;
     const model::Envelope& env = *w.before;
     const double pos = envelopePosition(s, env, w.seconds);
+    const auto shape = w.stepped ? model::PointShape::Square : model::PointShape::Linear;
     double after = pos - kSame;
     std::vector<model::EnvPoint> points;
     if (s.timeMap->beatAt(w.seconds) > kEdgeBeats) {
@@ -180,11 +197,12 @@ void AutomationWriter::enter(Id id, Written& w) {
             points.assign(firstAfter(env.points, after), last);
             const auto piece = curve.piece(last->pos, edge);
             points.insert(points.end(), piece.begin(), piece.end());
+            points.back().shape = shape;
         } else if (!cut) {
-            points.push_back({edge, curve.at(edge, w.beforeValue)});
+            points.push_back({edge, curve.at(edge, w.beforeValue), shape});
         }
     }
-    points.push_back({pos, w.value});
+    points.push_back({pos, w.value, shape});
     writeStep(id, after, pos + kSame, points);
 }
 
@@ -199,7 +217,8 @@ void AutomationWriter::fill(Id id, Written& w, double seconds) {
         if (std::prev(firstAfter(env.points, pos + kSame))->value == w.value) return;
         after -= kSame;
     }
-    writeStep(id, after, pos + kSame, {{pos, w.value}});
+    writeStep(id, after, pos + kSame,
+              {{pos, w.value, w.stepped ? model::PointShape::Square : model::PointShape::Linear}});
     w.seconds = seconds;
 }
 
@@ -291,14 +310,19 @@ std::vector<Id> AutomationWriter::written() {
     return out;
 }
 
-Status AutomationWriter::finishPass(double seconds) {
-    if (!engine_) return {};
+std::vector<Id> AutomationWriter::played(double seconds) {
     follow(seconds);
     auto envelopes = written();
     std::erase_if(envelopes, [&](Id id) {
         const Written& w = pass_.at(id);
-        return !w.touched && !w.wraps && seconds == w.seconds;  // write mode, and nothing played
+        return !w.touched && !w.wraps && seconds == w.seconds;  // in write mode, from here on
     });
+    return envelopes;
+}
+
+Status AutomationWriter::finishPass(double seconds) {
+    if (!engine_) return {};
+    auto envelopes = played(seconds);
     const Status finished = finish(std::move(envelopes), [&](Id id, Written& w) {
         const bool touch = history_.head().envelopes.find(id)->mode == model::EnvMode::Touch;
         rest(id, w, seconds);
@@ -309,16 +333,11 @@ Status AutomationWriter::finishPass(double seconds) {
 }
 
 Status AutomationWriter::relocated(double from, double to) {
-    follow(from);
-    auto envelopes = written();
-    std::erase_if(envelopes, [&](Id id) { return !pass_.at(id).touched; });
-    const Status finished = finish(std::move(envelopes), [&](Id id, Written& w) {
+    const Status finished = finish(played(from), [&](Id id, Written& w) {
         rest(id, w, from);
         leave(id, w);
-        begin(w, to);
     });
-    for (auto& [id, w] : pass_)
-        if (!w.touched) begin(w, to);
+    for (auto& [id, w] : pass_) begin(w, to);
     followed_ = to;
     return finished;
 }
@@ -339,29 +358,19 @@ void AutomationWriter::service() {
     const Status ended = finish(envelopes, [&](Id id, Written& w) {
         rest(id, w, now);
         leave(id, w);
-        w.touched = false;
     });
     for (const Id id : envelopes) pass_.erase(id);
     if (!ended) env_.emit("engine.error", cmd::encodeError(ended.error()));
 }
 
 std::vector<model::EnvTarget> AutomationWriter::holds() const {
+    // What the pass writes: it begins and ends with the transport.
     std::vector<model::EnvTarget> holds;
-    // Holds belong to a playing pass: a stopped engine holds nothing (a halt
-    // also ends the pass that was playing).
-    if (!playing()) return holds;
     for (const auto& [id, w] : pass_) {
         const model::Envelope* env = history_.head().envelopes.find(id);
-        if (!w.touched || !env || !env->active || !model::writes(env->mode)) continue;
-        const auto kind = env->target.object.kind;
-        const std::string& param = env->target.param;
-        // A plug-in parameter is held too; the plug-in's own gesture also
-        // holds it in the engine.
-        if ((kind == model::Kind::Track || kind == model::Kind::Route)
-                ? param == "volume" || param == "pan" ||
-                      (kind == model::Kind::Track && (param == "width" || param == "pan_left" ||
-                                                      param == "pan_right" || param == "pan_boost"))
-                : (kind == model::Kind::Group && param == "volume") || kind == model::Kind::Fx)
+        if (!env || !env->active || !model::writes(env->mode)) continue;
+        // The plug-in's own gesture also holds its parameter in the engine.
+        if (env->target.object.kind == model::Kind::Fx || model::holdsControl(env->target))
             holds.push_back(env->target);
     }
     return holds;
@@ -401,7 +410,7 @@ void AutomationWriter::restartPass() {
     if (playing())
         beginPass(engine_->transport().seconds);
     else
-        pass_.clear();
+        dropPass();
 }
 
 void AutomationWriter::releaseFx(const std::function<bool(Id fx)>& lost) {

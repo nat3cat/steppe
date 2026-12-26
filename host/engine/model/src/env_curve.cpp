@@ -131,6 +131,16 @@ bool levelEnvelope(const Session& s, Id envelope) {
     return env && env->points.size() == 1 && !hasItems(s, envelope);
 }
 
+bool holdsControl(const EnvTarget& t) {
+    using enum Kind;
+    const Kind kind = t.object.kind;
+    if (kind == Module) return true;
+    if (t.param == "volume") return kind == Track || kind == Route || kind == Group;
+    if (t.param == "pan") return kind == Track || kind == Route;
+    return kind == Track && (t.param == "width" || t.param == "pan_left" ||
+                             t.param == "pan_right" || t.param == "pan_boost");
+}
+
 double mixerValue(const Session& s, const EnvTarget& t) {
     if (t.object == kMaster && t.param == "playrate") return s.project->playrate.rate;
     if (const Track* track = s.tracks.find(t.object))

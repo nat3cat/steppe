@@ -17,6 +17,9 @@ namespace supple::engine {
 // key, a bool; rack.md#in-the-project), in the physical units Instance::setParam
 // takes; its default when absent or not one of its values.
 double moduleParamValue(const script::detail::ParamModel& param, const json::Value* value);
+// `key`'s value on `module`; nothing where the type or the knob is not known.
+std::optional<double> moduleKnobValue(const rack::Catalog& catalog, const model::RackModule& module,
+                                      std::string_view key);
 // The JSON a physical value is written as (module.set takes it).
 json::Value moduleParamJson(const script::detail::ParamModel& param, double physical);
 // The plugin module's type (com.suppleaudio.rack.plugin): in_l, in_r, pitch,

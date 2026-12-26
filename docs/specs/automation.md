@@ -52,8 +52,8 @@ writing mode records it. **An envelope with one point is a level, not a curve** 
 goes on setting it, and an edit moves the point in the same undo step, at the running plan too. A take's level and
 pan have no control beside their envelope, which multiplies with the take's gain.
 
-`read` plays; `touch`, `latch` and `write` also [write](#writing-with-a-hand). A take, a rack's knob and the FX of a
-clip cannot be written.
+`read` plays; `touch`, `latch` and `write` also [write](#writing-with-a-hand). A take and the FX of a clip cannot be
+written: they repeat or move.
 
 ### Automation items
 
@@ -110,6 +110,10 @@ own unit when they are stored, so a pass across a tempo change lands where it wa
 - Letting go belongs to the drag's undo step, or is a step of its own where nothing was dragged (a learned
   controller, a command).
 - In latch and write the last value stays up to the stop, and from there the curve goes to its next old point.
+- Write mode begins with the pass, at the value the control has itself, whether anybody moves it or not. A plug-in's
+  parameter is first given that value back (`InstancePool::takeBack`). A recording is a pass too.
+- A switch, a choice and a whole number are written as steps that hold (`square`): nothing between two values is ever
+  played.
 
 **While a control is written you hear the control, not the curve.** This is a hold. It is a flag that the plan
 reads beside the value, so neither starting one nor adding points under it compiles anything.
@@ -119,8 +123,8 @@ reads beside the value, so neither starting one nor adding points under it compi
 | touch | for a drag, when the mouse button comes up; for a plug-in's own knob, when the plug-in reports its release; else 500 ms after the last move |
 | latch, write | when the pass ends |
 
-- Held are level, pan, width, the dual positions, compensation, a send's level and pan, a VCA's level and
-  plug-in parameters. Mute and the master playrate are not.
+- Held are level, pan, width, the dual positions, compensation, a send's level and pan, a VCA's level, racks'
+  knobs and plug-in parameters. Mute and the master playrate are not: a move of theirs compiles.
 - **Letting go compiles**, and the written curve plays from there. The value glides over the usual smoothing
   time.
 - **Undo, redo or another branch in the middle of a pass starts the pass again** at that point. What was

@@ -820,6 +820,7 @@ void assertMixBankAligned([[maybe_unused]] const Plan& p,
     assert(bank.stages.size() == p.mix->stageFx.size());
     assert(bank.lanes.size() == p.mix->laneEnvelopes.size());
     assert(bank.modulations.size() == p.modEdges.size());
+    assert(bank.knobs.size() == p.mix->knobEnvelopes.size());
 }
 
 // `released`: targets the control thread released since the last publication,
@@ -870,6 +871,11 @@ void writeHolds(const Plan& p, MixSlots::Bank& dst, const MixSlots::Bank& src,
         // Compute releaseGen before updating held so dst and src may alias.
         dst.lanes[k].releaseGen = src.lanes[k].releaseGen + (release ? 1u : 0u);
         dst.lanes[k].held = nowHeld;
+    }
+    const auto& knobs = p.mix->knobEnvelopes;
+    for (std::size_t k = 0; k < knobs.size(); ++k) {
+        const model::Envelope* env = s.envelopes.find(knobs[k]);
+        dst.knobs[k].held = env && held(holds, env->target.object, env->target.param);
     }
 }
 }  // namespace
@@ -1107,6 +1113,8 @@ void applyMixBank(Plan& p, NodeClass cls, const MixSlots::Bank& bank) SUPPLE_RT 
             n.panSettings.right = slot.panRight;
         }
         syncVcas(n.vcas);
+        if (n.rack)
+            for (const auto& curve : n.rack->curves) curve->held = bank.knobs[curve->slot].held;
         std::size_t k = n.stageSlot;
         forEachStage(n, [&](Stage& st) {
             assert(k < bank.stages.size() && p.mix->stageFx[k] == st.fx);

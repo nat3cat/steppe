@@ -193,6 +193,8 @@ class InstancePool {
     // Gives every parameter back its own value that no envelope of `session` moves any more. Once
     // no plan that automated it can send.
     void returnAutomated(const model::Session& session);
+    // Gives one its own value while its envelope stays, for a hand that writes it from there on.
+    void takeBack(model::Id id, const model::FxInstance& fx, std::uint32_t param);
     // How often that was done to `id`: its state changed, and nobody edited it.
     std::uint64_t returns(model::Id id) const;
     // Whether values given back have arrived in a plug-in whose state in the project was read

@@ -1606,7 +1606,10 @@ TEST_CASE("pan controls: touch latch and write record positions and effective co
                                    ? R"({"track":"tr_1","pan_law":{"db":-3,"boost":true}})"
                                    : R"({"track":"tr_1",")" + param + R"(":25})");
             const model::EnvTarget target{{model::Kind::Track, 1}, param};
-            CHECK(h.engine().writeHolds() == std::vector<model::EnvTarget>{target});
+            std::vector<model::EnvTarget> held{target};
+            if (std::string_view(mode) == "write")  // the fader's lane too, since the start
+                held.insert(held.begin(), {{model::Kind::Track, 1}, "volume"});
+            CHECK(h.engine().writeHolds() == held);
             if (param != "pan_boost") CHECK(h.engine().planGeneration() == generation);
             const auto* env = h.app->head().envelopes.find({model::Kind::Envelope, 2});
             REQUIRE(env);

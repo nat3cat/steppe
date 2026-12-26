@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 // EngineApp's plug-ins: what changes the library and what plays together.
+#include <algorithm>
+
+#include <clap/ext/params.h>
+
 #include "automation/env_domain.h"
 #include "supple/engine/app.h"
+#include "supple/engine/racks.h"
 
 namespace supple::engine {
 
@@ -59,7 +64,28 @@ std::optional<double> EngineApp::ownValue(const model::Session& s, const model::
             fx_.envelopeValue(target.object, *fx, domain->canonical, *domain->paramId);
         return value ? std::optional(*value) : std::nullopt;
     }
-    return std::nullopt;
+    const model::RackModule* module = s.modules.find(target.object);
+    return module ? moduleKnobValue(*modules_, *module, target.param) : std::nullopt;
+}
+
+bool EngineApp::stepped(const model::Session& s, const model::EnvTarget& target) {
+    const auto domain = envDomain(*this, s, target, "");
+    if (!domain) return false;
+    if (domain->knob) return domain->knob->kind != script::detail::ParamModel::Kind::Continuous;
+    if (domain->semantic) return domain->semantic->spec.type != params::Type::Float;
+    const auto* fx = s.fx.find(target.object);
+    if (!fx) return false;
+    const auto params = fx_.params(*fx);
+    return params && std::ranges::any_of(*params, [&](const host::ParamInfo& p) {
+               return p.id == domain->paramId && (p.flags & CLAP_PARAM_IS_STEPPED);
+           });
+}
+
+void EngineApp::takeBack(const model::Session& s, const model::EnvTarget& target) {
+    const model::FxInstance* fx = s.fx.find(target.object);
+    if (!fx) return;
+    if (const auto domain = envDomain(*this, s, target, ""); domain && domain->paramId)
+        pool_->takeBack(target.object, *fx, *domain->paramId);
 }
 
 Status EngineApp::setPluginIsolation(model::Isolation isolation) {

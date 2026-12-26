@@ -99,6 +99,42 @@ TEST_CASE("automation lanes: shown under their strip, points added, moved and de
     CHECK_FALSE(f.view->trackLayout().indexOfEnv(env));
 }
 
+TEST_CASE("automation lanes: a rack's knob has the writing modes") {
+    Fixture f;
+    if (!f.ok) return;
+    auto run = [&](const char* command, const std::string& args) {
+        auto result =
+            requireValue(f.dispatcher->execute({command, json::parse(args).value(), kUser}));
+        f.sync();
+        return result;
+    };
+    views::TcpCallbacks cb;
+    cb.commit = [&](std::string_view command, json::Value args, std::string) {
+        requireValue(f.dispatcher->execute({std::string(command), std::move(args), kUser}));
+        f.sync();
+    };
+    f.view->setTcpCallbacks(std::move(cb));
+    f.view->trackLayout().pluginScales =
+        [scales = std::make_shared<gui::PluginScales>(*f.commands)](const model::Envelope& e) {
+            return (*scales)(e);
+        };
+    const std::string track = f.view->trackLayout().rows()[0].track.str();
+    const std::string rack = run("rack.add", R"({"track":")" + track + R"("})")["rack"].asString();
+    const std::string module =
+        run("module.add", R"({"rack":")" + rack + R"(","type":"affine"})")["module"].asString();
+    const auto env = *model::Id::parse(
+        run("env.add", R"({"module":")" + module +
+                           R"(","param":"bias_a","points":[{"beat":0,"value":0}]})")["env"]
+            .asString());
+    for (const auto mode : {model::EnvMode::Touch, model::EnvMode::Latch, model::EnvMode::Write}) {
+        auto* button = f.view->tcpPanel().envControl(env, "mode");
+        REQUIRE(button);
+        REQUIRE(button->visible);
+        f.root->click(button->id());
+        CHECK(f.app->head().envelopes.find(env)->mode == mode);
+    }
+}
+
 TEST_CASE("automation lanes: draw from a snapped position, edit and detach the code") {
     Fixture f;
     if (!f.ok) return;

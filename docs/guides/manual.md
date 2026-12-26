@@ -822,7 +822,7 @@ To record moves, set the lane's mode and move the control while the song plays:
 |---|---|
 | **touch** | Writes while you hold it. When you let go, the old curve returns |
 | **latch** | Writes from your first move until you stop the transport |
-| **write** | Writes from the start |
+| **write** | Writes from the start, also what you don't move |
 
 You hear your hand while you write, not the old curve. A knob in a plug-in's own window works the same way. A MIDI
 controller can't tell when you let go: half a second without a move counts.

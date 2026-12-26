@@ -395,9 +395,8 @@ Result<Empty> envSet(const EnvSetArgs& a, Context& ctx) {
     if (a.mode && model::writes(*a.mode) && !app.history().replaying() &&
         !model::recordable(s, s.envelopes.find(*id)->target))
         return Error("env.mode",
-                     "moves are not recorded into the envelopes of takes, clip take FX "
-                     "and rack knobs",
-                     "/mode", "keep mode read and edit its points with env.points.set");
+                     "moves are not recorded into the envelopes of takes and clip take FX", "/mode",
+                     "keep mode read and edit its points with env.points.set");
     app.txn().modify<model::Envelope>(*id, [&](model::Envelope& e) {
         if (a.active) e.active = *a.active;
         if (a.visible) e.visible = *a.visible;

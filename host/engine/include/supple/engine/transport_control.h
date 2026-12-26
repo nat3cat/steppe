@@ -148,6 +148,7 @@ class TransportControl {
     Result<std::vector<RecordedInfo>> endRecording();
     void renewWait();
     Status start(int countInBars);
+    void beginPass();  // of automation, at playStart_
     void startPlaying(int countInBars);
 
     const AppEnv& env_;

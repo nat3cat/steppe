@@ -57,7 +57,10 @@ struct NotesFeed {
 };
 // A module parameter's envelope, read by the schedule once per grid block.
 struct RackCurve final : rack::ParamCurve {
-    Automation curve;  // plan samples, unshifted
+    Id envelope;
+    std::uint32_t slot = 0;  // in MixSlots::knobEnvelopes
+    bool held = false;       // a write pass has the knob: it plays, not the curve (ADR-0061)
+    Automation curve;        // plan samples, unshifted
     const struct RackNode* rack = nullptr;
     double at(std::int64_t position, std::int64_t late) SUPPLE_RT override;
 };

@@ -886,6 +886,14 @@ void InstancePool::returnAutomated(const Session& s) {
     }
 }
 
+void InstancePool::takeBack(Id id, const model::FxInstance& fx, std::uint32_t param) {
+    const auto it = instances_.find(id);
+    if (it == instances_.end() || !it->second.instance || it->second.instance->failed() ||
+        it->second.failure || !it->second.automated.contains(param))
+        return;
+    giveBack(it->second, fx, param);
+}
+
 std::uint64_t InstancePool::returns(Id id) const {
     const auto it = instances_.find(id);
     return it == instances_.end() ? 0 : it->second.returns;

@@ -82,7 +82,7 @@ double pointsValueAt(const std::vector<EnvPoint>& pts, double pos, double fallba
 }
 
 bool recordable(const Session& s, const EnvTarget& target) {
-    if (target.object.kind == Kind::Take || target.object.kind == Kind::Module) return false;
+    if (target.object.kind == Kind::Take) return false;
     if (target.object.kind != Kind::Fx) return true;
     for (const auto& e : s.takes)
         if (std::find(e.value->chain.begin(), e.value->chain.end(), target.object) !=

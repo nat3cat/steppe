@@ -119,6 +119,15 @@ double moduleParamValue(const sd::ParamModel& param, const json::Value* value) {
     return param.kind == K::Integer ? std::round(v) : v;
 }
 
+std::optional<double> moduleKnobValue(const rack::Catalog& catalog, const model::RackModule& module,
+                                      std::string_view key) {
+    const auto* entry = catalog.find(module.type);
+    const int index = entry ? entry->type->param(key) : -1;
+    if (index < 0) return std::nullopt;
+    return moduleParamValue(entry->type->params()[static_cast<std::size_t>(index)],
+                            module.params.isObject() ? module.params.find(key) : nullptr);
+}
+
 json::Value moduleParamJson(const sd::ParamModel& param, double physical) {
     using K = sd::ParamModel::Kind;
     if (param.kind == K::Choice) {

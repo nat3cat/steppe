@@ -99,14 +99,15 @@ struct MixSlots {
         double depth = 0.0;
         bool enabled = true;
     };
+    struct KnobValue {
+        bool held = false;
+    };
 
-    static_assert(std::is_trivially_copyable_v<StripValue> &&
-                  std::is_trivially_copyable_v<RouteValue> &&
-                  std::is_trivially_copyable_v<VcaValue> &&
-                  std::is_trivially_copyable_v<HardwareValue> &&
-                  std::is_trivially_copyable_v<StageValue> &&
-                  std::is_trivially_copyable_v<LaneValue> &&
-                  std::is_trivially_copyable_v<ModValue>);
+    static_assert(
+        std::is_trivially_copyable_v<StripValue> && std::is_trivially_copyable_v<RouteValue> &&
+        std::is_trivially_copyable_v<VcaValue> && std::is_trivially_copyable_v<HardwareValue> &&
+        std::is_trivially_copyable_v<StageValue> && std::is_trivially_copyable_v<LaneValue> &&
+        std::is_trivially_copyable_v<ModValue> && std::is_trivially_copyable_v<KnobValue>);
 
     struct alignas(64) Bank {
         std::vector<StripValue> strips;       // per node
@@ -116,6 +117,7 @@ struct MixSlots {
         std::vector<StageValue> stages;       // per stage (forEachStage order from Node::stageSlot)
         std::vector<LaneValue> lanes;  // per ParamLane (forEachStage order from Stage::laneSlot)
         std::vector<ModValue> modulations;  // per ModEdge
+        std::vector<KnobValue> knobs;       // per RackCurve (node order, RackCurve::slot)
 
         void copyFrom(const Bank& src) noexcept {
             auto copyVec = [](auto& dst, const auto& from) noexcept {
@@ -129,6 +131,7 @@ struct MixSlots {
             copyVec(stages, src.stages);
             copyVec(lanes, src.lanes);
             copyVec(modulations, src.modulations);
+            copyVec(knobs, src.knobs);
         }
     };
 
@@ -136,6 +139,7 @@ struct MixSlots {
     std::vector<model::Id> vcaIds;         // main thread: the group of each VCA slot
     std::vector<model::Id> stageFx;        // main thread: the FX of each stage slot
     std::vector<model::Id> laneEnvelopes;  // main thread: the envelope of each lane slot
+    std::vector<model::Id> knobEnvelopes;  // main thread: the envelope of each rack curve
 
     static constexpr std::size_t tokenBank(std::uint64_t token) noexcept SUPPLE_RT {
         return static_cast<std::size_t>(token & kBankMask);

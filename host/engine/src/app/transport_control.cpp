@@ -183,7 +183,8 @@ Status TransportControl::start(int countInBars) {
     if (waiting_) renewWait();  // a batch may have changed it since the last service
     SUPPLE_TRY(engine_->preparePlay());
     playStart_ = engine_->transport().seconds;
-    if (!std::exchange(waiting_, false)) automation_.beginPass(playStart_);
+    waiting_ = false;
+    beginPass();
     startPlaying(countInBars);
     return okStatus();
 }
@@ -204,7 +205,10 @@ Result<TransportInfo> TransportControl::halt(bool rewind) {
         if (!ended) return std::move(ended).error();
         recorded = std::move(*ended);
     }
-    if (before.playing) SUPPLE_TRY(automation_.finishPass(before.seconds));
+    if (before.playing)
+        SUPPLE_TRY(automation_.finishPass(before.seconds));
+    else
+        automation_.dropPass();
     if (automation_.updateHolds()) client_.reloadPlan();  // the pass is over: its curves play
     if (!moved) return moved.error();
     auto info = settled();
@@ -245,6 +249,11 @@ Result<TransportInfo> TransportControl::state() {
     return info;
 }
 
+void TransportControl::beginPass() {
+    automation_.beginPass(playStart_);
+    (void)automation_.updateHolds();  // before the first block plays
+}
+
 void TransportControl::startPlaying(int countInBars) {
     if (countInBars <= 0) {
         engine_->play();
@@ -277,7 +286,9 @@ Result<TransportInfo> TransportControl::record() {
     playStart_ = engine_->transport().seconds;
     const FollowedMaster master = client_.followedMaster();
     waiting_ = master == FollowedMaster::Standing && !engine_->playRequested();
-    if (!waiting_) startPlaying(master == FollowedMaster::None ? metronome_.countInBars : 0);
+    if (waiting_) return settled();
+    if (!engine_->playRequested()) beginPass();
+    startPlaying(master == FollowedMaster::None ? metronome_.countInBars : 0);
     return settled();
 }
 
