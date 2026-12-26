@@ -42,6 +42,23 @@ Session opened(const std::string& text, std::vector<schema::Warning>* warnings =
     return s;
 }
 
+// The same sections with tr_1, the only track under tr_0, frozen. They have a md_1.
+std::string frozen(std::string sections) {
+    const auto replace = [&](std::string_view from, const std::string& to) {
+        const std::size_t at = sections.find(from);
+        REQUIRE(at != std::string::npos);
+        sections.replace(at, from.size(), to);
+    };
+    replace(R"("parent":"tr_0"})", R"("parent":"tr_0","freeze":{"source":"md_2",
+        "content_frames":48000,"tail_frames":0,"latency_frames":0,"dependency_hash":"sha256:)" +
+                                       std::string(64, '1') + R"("}})");
+    replace(R"("md":2)", R"("md":3)");
+    replace(R"("media":{)", R"("media":{"md_2":{"path":"print.wav","hash":"sha256:)" +
+                                std::string(64, '2') + R"(","format":"wav",
+        "sample_rate":48000,"channels":2,"frames":48000},)");
+    return sections;
+}
+
 bool warned(const std::vector<schema::Warning>& warnings, std::string_view code) {
     return std::any_of(warnings.begin(), warnings.end(),
                        [&](const auto& w) { return w.code == code; });
@@ -314,21 +331,8 @@ TEST_CASE("a 2.31 file: what a loop didn't play of a warp is gone, and it sounds
     CHECK(warnings[0].path == "/takes/tk_1/stretch_markers");
     CHECK(warnings[0].message.find("Break") != std::string::npos);
     // A frozen track plays its print, which was made without them.
-    std::string frozen = sections;
-    const auto replace = [&](std::string_view from, const std::string& to) {
-        const std::size_t at = frozen.find(from);
-        REQUIRE(at != std::string::npos);
-        frozen.replace(at, from.size(), to);
-    };
-    replace(R"("parent":"tr_0"})", R"("parent":"tr_0","freeze":{"source":"md_2",
-        "content_frames":48000,"tail_frames":0,"latency_frames":0,"dependency_hash":"sha256:)" +
-                                       std::string(64, '1') + R"("}})");
-    replace(R"("md":2)", R"("md":3)");
-    replace(R"("media":{)", R"("media":{"md_2":{"path":"print.wav","hash":"sha256:)" +
-                                std::string(64, '2') + R"(","format":"wav",
-        "sample_rate":48000,"channels":2,"frames":48000},)");
     warnings.clear();
-    const Session printed = opened(file("31", frozen), &warnings);
+    const Session printed = opened(file("31", frozen(sections)), &warnings);
     CHECK(printed.tracks.find({Kind::Track, 1})->freeze);
     CHECK(markers(printed, 1) == 0);
     CHECK(warned(warnings, "project.loop_unwarped"));
@@ -505,6 +509,12 @@ TEST_CASE("a 2.32 file: a gain that MIDI didn't have is gone, and it sounds as i
     CHECK(warnings[0].code == "project.midi_gain");
     CHECK(warnings[0].path == "/items/it_1/gain_db");
     CHECK(warnings[2].path == "/clips/cl_1/gain_db");
+    // A frozen track plays its print, which was made without it.
+    warnings.clear();
+    const Session printed = opened(file("32", frozen(sections)), &warnings);
+    CHECK(printed.tracks.find({Kind::Track, 1})->freeze);
+    CHECK(item(printed, 1) == 0);
+    CHECK(warned(warnings, "project.midi_gain"));
     warnings.clear();
     const Session now = opened(file("33", sections), &warnings);
     CHECK(item(now, 1) == -6);

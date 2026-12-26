@@ -394,7 +394,7 @@ Result<Session> dropUnheardGains(Session s, const ProjectWarnings& warn) {
     const bool items = dropUnheardGains(s, s.items, migrated, warn, "items");
     const bool clips = dropUnheardGains(s, s.clips, migrated, warn, "clips");
     if (!items && !clips) return s;
-    return migrated.commit();
+    return migrated.commit(EditTxn::Source::Migration);
 }
 
 // Before 2.33 a state read while an envelope moved a parameter had the envelope's value, and only
