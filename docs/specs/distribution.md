@@ -55,7 +55,8 @@ refuses to finish when:
 
 The smoke test runs the installed app in an isolated user profile: a GUI
 snapshot, finding the stock plug-ins, making, reopening, playing and exporting an
-instrument, and a clean error from MCP when no app runs.
+instrument, and the [MCP proxy](command-bus.md#mcp) while the app is closed.
+The proxy lists its tools and a call gives the command to open the installed app.
 
 A draft release needs all three platforms from one commit. A draft made from
 another commit is refused, and published releases are never changed.

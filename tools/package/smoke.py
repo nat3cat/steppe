@@ -11,6 +11,9 @@ import sys
 import tempfile
 from common import ROOT
 
+sys.path.insert(0, str(ROOT / "tests/integration"))
+from mcp_stdio import session  # noqa: E402
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -101,9 +104,14 @@ def main():
         assert Path(exported["path"]).exists() and Path(exported["notices"]).stat().st_size > 100
         if sys.platform.startswith("linux"):
             assert "GCC runtime library notices" in Path(exported["notices"]).read_text()
-        # A unique absent socket/instance must produce an actionable failure.
-        result = execute("-mcp", "--instance", "package-smoke-absent", expected=1)
-        assert "running" in result.stderr
+        # A client can connect before the app starts. The installed proxy must
+        # find the app alongside it when offering a command to start it.
+        proxy = binary_dir / f"{slug}-mcp{ext}"
+        with session([proxy, "--instance", user.name], "package-smoke", env=env) as mcp:
+            tools = mcp.request("tools/list")["result"]["tools"]
+            assert {"exec", "session_describe"} <= {t["name"] for t in tools}
+            error = mcp.refused("session.describe", {}, "mcp.app_not_running")
+            assert "--instance" in error["hint"] and user.name in error["hint"], error
         assert (binary_dir / f"{slug}-bridge{ext}").is_file()
         skill = data / "skill"
         assert (skill / "SKILL.md").is_file()
@@ -123,7 +131,7 @@ def main():
         note = in_song("midi.preview", item=item["item"], notes=[0],
                        preview=False, include_audio=False, job=False)
         assert note["peak"] > .001, note
-    print(f"Packaged smoke: GUI help/snapshot, {product['stock_plugins']} plugins, MCP failure, "
+    print(f"Packaged smoke: GUI help/snapshot, {product['stock_plugins']} plugins, MCP before launch, "
           "helpers, skill, fonts, playable MIDI and exported instrument passed")
 
 
