@@ -4,7 +4,10 @@
 // back at its own value: what the project has for it, a render plays and a hand last set
 // (session-plugins.md#state-it-changes-by-itself).
 #include <doctest/doctest.h>
+#include <supple/base/sleep.h>
 #include <supple/test/result.h>
+
+#include <chrono>
 
 #include "../../../clap-host/tests/gain_control.h"
 #include "plugins/bridge_patience.h"
@@ -52,7 +55,14 @@ struct Rig : RackApp {
         REQUIRE(app->startEngine(*backend, {.sampleRate = 48000, .blockSize = 128},
                                  {.anticipative = ahead, .workers = 0, .smoothTransport = false}));
     }
+    // Counted from the last edit's plan. Threads of their own prepare its media and render ahead
+    // from it, and these cycles take no time that they could do it in.
     void cycles(int n) {
+        while (app->preparingAudio()) {
+            supple::sleepFor(std::chrono::milliseconds(1));
+            app->tick();
+        }
+        REQUIRE(app->engine()->awaitPlan());
         for (int i = 0; i < n; ++i) {
             if (anticipative) REQUIRE(app->engine()->awaitRendered(128));
             backend->run(1);
