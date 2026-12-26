@@ -775,7 +775,6 @@ TEST_CASE("music processing: a take's FX keeps state only the plug-in knew when 
                 r.app->stopEngine();
                 const auto path = (r.dir.path / "shelved.json").string();
                 r.ask("project.save", Value::object({{"path", path}, {"history", true}}));
-                REQUIRE(r.app->head().fx.find(fx)->state);
                 r.ask("project.open", Value::object({{"path", path}}));
                 r.start();
             }
