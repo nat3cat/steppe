@@ -290,6 +290,66 @@ TEST_CASE("played: a cut puts the song's controllers back on a synth played by a
                     }
 }
 
+TEST_CASE("played: what a cut leaves waiting in a send doesn't reach a strip someone plays" *
+          doctest::description("rt")) {
+    // From a track that nobody is heard through, whose latency holds back its
+    // modulation and its notes.
+    const model::Session base = keyboardSession();
+    model::EditTxn t(base, base.version + 1);
+    model::Track lane;
+    lane.name = "Lane";
+    lane.parent = kMaster;
+    const Id from = t.create(lane);
+    t.modify<model::Track>(kMaster, [&](model::Track& m) { m.children.push_back(from); });
+    model::MidiSource src;
+    src.sequence.ppq = 960;
+    src.sequence.length = 8 * 960;
+    for (int tick = 0; tick < 8 * 960; ++tick)  // 25 frames apart
+        src.sequence.controls.push_back({tick, midi::ControlKind::CC, 0, 1, 1 + tick % 100});
+    for (int tick = 0; tick < 8 * 960; tick += 2)
+        src.sequence.notes.push_back({tick, 1, 0, std::uint8_t(40 + tick / 2 % 40), 100, 0});
+    model::Take take;
+    take.source = t.create(src);
+    const Id tk = t.create(take);
+    model::Item item;
+    item.track = from;
+    item.position = 2.0;  // a second of nothing before it
+    item.length = 8.0;
+    item.takes = {tk};
+    item.activeTake = tk;
+    t.create(item);
+    for (const auto& e : base.tracks) {
+        if (e.value->name != "Keys") continue;
+        t.modify<model::Track>(e.id, [](model::Track& x) {
+            x.record.armed = true;
+            x.record.monitor = model::Monitor::On;
+        });
+        model::Route send;
+        send.from.track = from;
+        send.to.track = e.id;
+        send.midi = model::MidiRouting{};
+        t.create(send);
+    }
+    const model::Session session = latent(t.commit().value(), "Lane");
+    for (const EngineOptions& options : kExecutors)
+        for (const bool stops : {false, true}) {
+            INFO("anticipative " << options.anticipative << ", stops " << stops);
+            Player p{40000, options, {}};
+            p.engine.seek(1.0);
+            p.load(session);
+            p.engine.play();
+            p.runTo(20000);
+            CHECK(leftBy(p, p.at() + 640).onsets > 0);
+            if (stops)
+                p.engine.pause();
+            else
+                p.engine.seek(0);
+            const auto left = leftBy(p, 24000);
+            CHECK(left.controllers == std::map<std::array<int, 2>, int>{{{0xb0, 1}, 0}});
+            CHECK(left.onsets == 0);
+        }
+}
+
 TEST_CASE("played: the song's controllers at the place it jumps to come after the player's" *
           doctest::description("rt")) {
     const model::Session session = controlledSession();

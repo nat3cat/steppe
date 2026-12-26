@@ -809,6 +809,13 @@ void leaveSends(Plan& p, Node& target, bool cut) SUPPLE_RT {
         const auto& source = p.nodes[edge.from];
         if (!source.heard) controlsOf(target, edge).leave(edge.midiPlayed);
         if (!cut) continue;
+        if (!source.ringsOn()) {
+            // Also before its source is reset, which waits for the renderer. Its
+            // notes don't start again until then.
+            endSend(target, edge, edge.midiEpoch);
+            edge.midiStarted = true;
+            continue;
+        }
         // The player's go on, and the notes end as they do in the source.
         const std::size_t size = edge.midiQueue.size();
         std::size_t kept = 0;

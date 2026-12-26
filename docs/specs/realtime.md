@@ -168,9 +168,10 @@ and that strip's own items and clips.
 **What someone is heard through plays on.** A cut doesn't reset a strip or a rack that monitored input reaches
 (`Node::heard`), because a reset would take the player's notes and the tails of their effects with it. There
 the song's notes end with note-offs, the pedals, the bend and the pressure it moved go back to where the player
-has them (`PlayerControls`), and effects and delays ring on, with what the song had put into them. Such a strip
-therefore doesn't equal the render from the new position until its tails have ended
-(`host/engine/tests/realtime/test_realtime_played.cpp` and `test_realtime_played_racks.cpp`). Two rules more:
+ has them (`PlayerControls`), and effects and delays ring on, with what the song had put into them. What the song
+ still had on its way there in a delayed send doesn't arrive. Such a strip therefore doesn't equal the render from
+ the new position until its tails have ended (`host/engine/tests/realtime/test_realtime_played.cpp` and
+ `test_realtime_played_racks.cpp`). Two rules more:
 
 - **What keeps time with the song in such a rack begins again with it:** its clocks and sequencers, but not what
   was played into them ([a module's state](rack.md#a-modules-state)).

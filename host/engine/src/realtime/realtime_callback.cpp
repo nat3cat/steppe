@@ -1108,8 +1108,12 @@ bool Engine::Impl::placeLive(detail::Plan& p) SUPPLE_RT {
     if (lx.entered_) {
         detail::locateClass(p, lx.pos_, true, false);
     } else {
-        const Cut cut = cutFor(&p, wantNow());
-        relocateOwn(lx, NodeClass::Live, cut == Cut::RingOn && !lx.ringsOn_ ? Cut::Afresh : cut);
+        Cut cut = cutFor(&p, wantNow());
+        if (cut == Cut::RingOn && !lx.ringsOn_) cut = Cut::Afresh;
+        // Once more: until it is reset here, a strip nobody is heard through could still send to
+        // one that rings on (an arpeggiator holding the song's notes).
+        if (cut == Cut::RingOn) detail::endSong(p, NodeClass::Live);
+        relocateOwn(lx, NodeClass::Live, cut);
     }
     lx.ready_ = true;
     lx.entered_ = lx.ringsOn_ = false;
