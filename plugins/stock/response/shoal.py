@@ -91,6 +91,10 @@ def editor(t):
     def drag(x, y, u, v, **flags):
         return dict(action="drag", x=x, y=y, to_x=u, to_y=v, **flags)
 
+    # A dense mono source fills the entire trim display in the pad colour.
+    tone = write_pcm(t.sandbox.work / "sustain.wav", 48000,
+                     [0.6 * math.sin(math.tau * 440 * i / 48000) for i in range(48000)])
+    t.preview([click(80, 303)], patch={"properties": {"sound5": tone}})
     trim = t.preview([drag(933, 47, 947, 47)])
     t.near("Output strip catches at unity from any starting position", trim["output"], 0, .0001)
     trim = t.preview([drag(933, 47, 985, 47, shift=True)])

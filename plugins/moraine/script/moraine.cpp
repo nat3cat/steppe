@@ -3,6 +3,7 @@
 
 #include <supple/script.h>
 
+#include "../../common/script/blend.h"
 #include "../../common/script/entry.h"
 #include "../../common/script/gain_cache.h"
 #include "../../common/script/hash.h"

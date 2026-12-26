@@ -75,12 +75,20 @@ void histories(Canvas& g) {
         const double x = 821.5 - i;
         const double maxPre = crestHeight(column.driveUp, scale);
         const double minPre = crestHeight(column.driveDown, scale);
-        if (maxPre > minPre) line(g, x, base - maxPre, x, base - minPre, 1.15, 0xed9a50);
+        if (maxPre > minPre) line(g, x, base - maxPre, x, base - minPre, 1.15, 0xd8834c);
         const double top = crestHeight(column.up, scale);
         const double bottom = crestHeight(column.down, scale);
-        if (top > bottom)
-            line(g, x, base - top, x, base - bottom, 1.2,
-                 blend(0x64b5aa, ice, .25 + .6 * max(top, -bottom) / 46));
+        if (top <= bottom) continue;
+        // Keep the two edges legible even when a dense master fills every column.
+        if (top - bottom < 3.0) {
+            line(g, x, base - top, x, base - bottom, 1.2, ice);
+        } else {
+            const int body = blend(0x60b7a6, 0x307d79, (top - bottom) / 92.0);
+            line(g, x, base - top, x, base - bottom, 1.2, body);
+            g.fillStyle(ice);
+            g.fillRect(x - .5, base - top, 1.0, 1.3);
+            g.fillRect(x - .5, base - bottom - 1.3, 1.0, 1.3);
+        }
     }
     for (int channel = 1; channel >= 0; --channel) {
         if (usedCount < 2) break;

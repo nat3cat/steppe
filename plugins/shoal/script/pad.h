@@ -94,8 +94,14 @@ void window(Canvas& g) const {
             const double x = sampleX + j;
             const int a = floorToInt(j * (n / sampleW)), b = ceilToInt((j + 1.0) * n / sampleW);
             const double v = height * sound.peak(c, a, b) * scale;
-            g.fillStyle(x >= x1 && x < x2 ? colour(current) : 0x827f74);
+            const int tip = x >= x1 && x < x2 ? colour(current) : 0x827f74;
+            g.fillStyle(blend(tip, floorColor, .36 * v / height));
             g.fillRect(x, y - v, 1, 1 + 2 * v);
+            if (v > 1) {
+                g.fillStyle(tip);
+                g.fillRect(x, y - v, 1, 1);
+                g.fillRect(x, y + v, 1, 1);
+            }
         }
     }
     for (int i = 20; i <= (loop ? 23 : 21); ++i) {
