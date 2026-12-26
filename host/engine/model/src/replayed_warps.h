@@ -18,6 +18,11 @@ struct ReplayedStep {
     const Session& branchAfter;
     const Session& before;
     const std::map<Id, Id>& remap;
+    // What the branch's `there` is called here.
+    Id here(Id there) const {
+        const auto found = remap.find(there);
+        return found == remap.end() ? there : found->second;
+    }
 };
 // Whether the step left its branch as it was: it edited the stretch markers of a loop. Those
 // markers are nowhere any more, and so it cannot run.

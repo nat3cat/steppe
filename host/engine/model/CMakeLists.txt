@@ -27,6 +27,7 @@ supple_add_library(model
     src/rack_schemas.cpp
     src/recordings.cpp
     src/render_settings.cpp
+    src/replayed_values.cpp
     src/replayed_warps.cpp
     src/schemas.cpp
     src/session.cpp

@@ -14,13 +14,6 @@
 
 namespace supple::model {
 
-namespace {
-Id nameHere(const ReplayedStep& at, Id there) {
-    const auto found = at.remap.find(there);
-    return found == at.remap.end() ? there : found->second;
-}
-}  // namespace
-
 bool editedNothing(const Session& branchBefore, const Version& step) {
     return !step.changes.empty() && std::ranges::all_of(step.changes, [&](const Change& c) {
         return c.op == Change::Op::Update && c.id.kind == Kind::Take &&
@@ -36,7 +29,7 @@ Status keepWarps(const ReplayedStep& at, Replayed& step) {
     };
     std::vector<std::pair<Id, std::vector<StretchMarker>>> changed;
     for (const auto& e : at.branchAfter.takes) {
-        const Id here = nameHere(at, e.id);
+        const Id here = at.here(e.id);
         const Take* take = step.session.takes.find(here);
         if (!take || take->stretchMarkers.empty() == e.value->stretchMarkers.empty()) continue;
         const auto owner = takeOwner(step.session, here);

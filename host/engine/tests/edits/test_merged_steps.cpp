@@ -290,6 +290,92 @@ TEST_CASE("a branch that split a warp bundle is merged") {
     }
 }
 
+TEST_CASE("a gain that an older branch gave MIDI is merged as it sounds there: not at all") {
+    Branched h;
+    h.run("item.add", R"({"track":"tr_1","position":8,"notation":"1: C4:w"})");  // it_2, tk_2
+    h.run("scene.add");
+    h.run("clip.add", R"({"track":"tr_1","scene":"sc_1","notation":"1: C4:w"})");  // cl_1, tk_3
+    h.run("item.paste", R"({"items":[{"item":"it_1","track":"tr_1","position":16}]})");
+    h.run("take.add", R"({"item":"it_3"})");  // tk_5
+    // MIDI beside audio, as a printed take leaves it: no short way of making it.
+    h.run("project.save", R"({"path":"mixed.json"})");
+    std::stringstream text;
+    text << std::ifstream(h.root / "mixed.json").rdbuf();
+    auto song = requireValue(json::parse(text.str()));
+    song["takes"]["tk_5"]["source"] = song["takes"]["tk_2"]["source"];
+    std::ofstream(h.root / "mixed.json") << json::writeCompact(song);
+    h.run("project.open", R"({"path":"mixed.json"})");
+    const auto gain = [&](const char* id, const char* branch = "main") {
+        const auto head = h.app->versions().head(branch);
+        const Id at = *Id::parse(id);
+        return at.kind == Kind::Item   ? head->items.find(at)->gainDb
+               : at.kind == Kind::Clip ? head->clips.find(at)->gainDb
+                                       : head->takes.find(at)->gainDb;
+    };
+    const auto older = [](json::Value& song) { song["schema"] = "supple.project/2.32"; };
+    SUBCASE("alone and with audio") {
+        h.branch();
+        h.run("batch", R"({"steps":[{"command":"item.set","args":{"item":"it_1","gain_db":-12}},
+                                    {"command":"item.set","args":{"item":"it_2","gain_db":-12}},
+                                    {"command":"item.set","args":{"item":"it_3","gain_db":-12}}]})");
+        h.run("take.set", R"({"take":"tk_2","gain_db":-3})");
+        h.run("clip.set", R"({"clip":"cl_1","gain_db":-6})");
+        h.age(older);
+        h.merge();
+        CHECK(gain("it_1") == -12);
+        CHECK(gain("tk_4") == -12);  // the audio take beside MIDI: its item has no gain any more
+        for (const char* id : {"it_2", "it_3", "cl_1", "tk_1", "tk_2", "tk_3", "tk_5"}) {
+            CAPTURE(id);
+            CHECK(gain(id) == 0);
+        }
+        // What follows starts from there.
+        h.run("item.set", R"({"item":"it_2","gain_db":-2})");
+        CHECK(gain("it_2") == -2);
+    }
+    SUBCASE("of what the step makes") {
+        h.branch();
+        h.run("batch",
+              R"({"steps":[{"command":"item.set","args":{"item":"it_1","gain_db":-12}},
+                           {"command":"item.set","args":{"item":"it_2","gain_db":-12}},
+                           {"command":"item.paste","args":{"items":[
+                               {"item":"it_1","track":"tr_1","position":24},
+                               {"item":"it_2","track":"tr_1","position":32}]}}]})");
+        h.age(older);
+        h.merge();
+        CHECK(gain("it_4") == -12);
+        CHECK(gain("it_5") == 0);
+        CHECK(gain("it_2") == 0);
+    }
+    SUBCASE("set to the item once its audio is all there is") {
+        h.branch();
+        h.run("item.set", R"({"item":"it_3","gain_db":-12})");
+        h.run("take.remove", R"({"take":"tk_5"})");
+        h.run("item.set", R"({"item":"it_3","gain_db":-10})");
+        h.age(older);
+        h.merge();
+        CHECK(gain("it_3") + gain("tk_4") == -10);
+    }
+    SUBCASE("but one that main has from this build stays") {
+        h.branch();
+        h.run("item.paste", R"({"items":[{"item":"it_2","track":"tr_1","position":24}]})");
+        h.run("item.set", R"({"item":"it_1","gain_db":-12})");
+        h.age(older);
+        h.run("item.set", R"({"item":"it_2","gain_db":-5})");
+        h.merge();
+        CHECK(gain("it_2") == -5);
+        CHECK(gain("it_4") == -5);  // a copy, made here again
+        CHECK(gain("it_1") == -12);
+    }
+    SUBCASE("and one that this build gave it on the branch") {
+        h.branch();
+        h.run("item.set", R"({"item":"it_2","gain_db":-12})");
+        h.age(thisBuild);
+        h.merge();
+        CHECK(gain("it_2") == -12);
+    }
+    CHECK(model::checkInvariants(h.app->head()));
+}
+
 TEST_CASE("a file that a branch rendered is merged with it") {
     enum class Made { OfWhatBothHave, DescribedOtherwise, CalledOtherwise };
     for (const Print& print : kPrints)

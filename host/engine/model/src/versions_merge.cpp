@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Supple Audio
 #include "supple/model/versions.h"
 
+#include "replayed_values.h"
 #include "replayed_warps.h"
 #include "version_objects.h"
 
@@ -231,6 +232,8 @@ Result<Version> VersionStore::replayStep(const Version& v, const Session& state,
     if (result.created.size() != v.created.size())
         return Error("branch.replay", "replay creation count differs from the original");
     if (older) SUPPLE_TRY(keepWarps({before, *v.session, state, remap}, result));
+    if (std::ranges::any_of(recorded, [](const Invocation& i) { return !valuesAsNow(i.minor); }))
+        SUPPLE_TRY(keepValues({before, *v.session, state, remap}, result));
     Version out;
     out.id = id;
     out.txn = v.txn;

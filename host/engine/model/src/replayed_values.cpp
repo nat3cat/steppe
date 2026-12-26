@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Supple Audio
+#include "replayed_values.h"
+
+#include <algorithm>
+#include <optional>
+#include <set>
+#include <utility>
+
+#include "supple/model/follow.h"
+#include "version_objects.h"
+
+namespace supple::model {
+
+namespace {
+// Of an item, a clip or a take.
+std::optional<double> gainOf(const Session& s, Id id) {
+    if (const Item* item = s.items.find(id)) return item->gainDb;
+    if (const Clip* clip = s.clips.find(id)) return clip->gainDb;
+    if (const Take* take = s.takes.find(id)) return take->gainDb;
+    return std::nullopt;
+}
+
+void setGain(EditTxn& txn, Id id, double gain) {
+    const auto set = [&](auto& owner) { owner.gainDb = gain; };
+    if (id.kind == Kind::Item)
+        txn.modify<Item>(id, set);
+    else if (id.kind == Kind::Clip)
+        txn.modify<Clip>(id, set);
+    else
+        txn.modify<Take>(id, set);
+}
+
+// What holds MIDI in `s`, and all its takes: an item's gain is also that of the audio beside it.
+void addMidi(const Session& s, std::set<Id>& out) {
+    const auto add = [&](const auto& owners) {
+        for (const auto& owner : owners) {
+            const auto& takes = owner.value->takes;
+            if (std::ranges::none_of(takes, [&](Id id) {
+                    const Take* take = s.takes.find(id);
+                    return take && takeIsMidi(*take);
+                }))
+                continue;
+            out.insert(owner.id);
+            out.insert(takes.begin(), takes.end());
+        }
+    };
+    add(s.items);
+    add(s.clips);
+}
+
+// Whether what a step made with a gain got it from something that has another gain here than on
+// the branch, so from an edit of the target's.
+bool copiedHere(const ReplayedStep& at, double here, double there) {
+    const auto among = [&](const auto& objects) {
+        return std::ranges::any_of(objects, [&](const auto& e) {
+            return e.value->gainDb == there && gainOf(at.before, at.here(e.id)) == here;
+        });
+    };
+    return among(at.branchBefore.items) || among(at.branchBefore.clips) ||
+           among(at.branchBefore.takes);
+}
+
+void keepGains(const ReplayedStep& at, const Session& made, EditTxn& txn) {
+    std::set<Id> midi;
+    addMidi(at.branchBefore, midi);
+    addMidi(at.branchAfter, midi);
+    for (const Id id : midi) {
+        const Id here = at.here(id);
+        const auto there = gainOf(at.branchAfter, id), now = gainOf(made, here);
+        if (!there || !now) continue;
+        const auto was = gainOf(at.branchBefore, id);
+        double gain = *there;
+        if (was == there)
+            gain = gainOf(at.before, here).value_or(*now);
+        else if (!was && gain != *now && copiedHere(at, *now, gain))
+            gain = *now;
+        if (gain != *now) setGain(txn, here, gain);
+    }
+}
+}  // namespace
+
+Status keepValues(const ReplayedStep& at, Replayed& step) {
+    EditTxn txn(step.session, step.session.version);
+    keepGains(at, step.session, txn);
+    if (txn.changes().empty()) return okStatus();
+    auto changes = coalesce(step.changes, txn.changes());
+    auto session = txn.commit();
+    if (!session) return std::move(session).error();
+    step.session = std::move(*session);
+    step.changes = std::move(changes);
+    return okStatus();
+}
+
+}  // namespace supple::model
