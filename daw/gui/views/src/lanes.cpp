@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "supple/model/fade_shape.h"
+#include "supple/model/note_gain.h"
 #include "supple/model/source_mapping.h"
 #include "supple/time/timeline.h"
 #include "supple/ui/controls.h"
@@ -898,7 +899,7 @@ void Lanes::paintGl(const ui::GlFrame& frame) {
                 else if (const model::MidiSource* src = s.midi.find(*take->source))
                     drawMidi(inner, *item, *take, *src, note, noteBorder, id);
             }
-            drawFades(fadeArea(r), *item, wave, shade);
+            if (model::playsFades(take)) drawFades(fadeArea(r), *item, wave, shade);
         }
         // A comp's seams: a line across the pieces at the seam's core, in
         // their outline colour, and a notch at its foot to take hold of.

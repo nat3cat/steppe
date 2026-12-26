@@ -11,8 +11,10 @@
 #include "arrange/typed_values.h"
 #include "panels/inspector_page.h"
 #include "rack/mod_source.h"
+#include "supple/model/active_take.h"
 #include "supple/model/context.h"
 #include "supple/model/follow.h"
+#include "supple/model/note_gain.h"
 #include "supple/ui/list.h"
 #include "supple/ui/scroll_view.h"
 #include "supple/views/comp_view.h"
@@ -267,24 +269,31 @@ void ItemPage::readPlace(const model::Session& s, bool force) {
 }
 
 void ItemPage::readFades(const model::Session& s, bool force) {
-    auto shared = [&](auto get, int decimals, const char* unit) -> std::optional<std::string> {
-        const auto value = common(items_, get);
+    auto shared = [&](const std::vector<const model::Item*>& items, auto get, int decimals,
+                      const char* unit) -> std::optional<std::string> {
+        const auto value = common(items, get);
         if (!value) return std::nullopt;
         return amountText(*value, decimals, unit);
     };
-    showText("gain_db", shared([](const model::Item& i) { return i.gainDb; }, 1, "dB"), force);
-    showText("fade_in", shared([](const model::Item& i) { return i.fadeIn.length; }, 3, "s"),
-             force);
-    showText("fade_out", shared([](const model::Item& i) { return i.fadeOut.length; }, 3, "s"),
-             force);
+    std::vector<const model::Item*> fading;  // MIDI has no fades
+    std::ranges::copy_if(items_, std::back_inserter(fading), [&](const model::Item* i) {
+        return model::playsFades(model::activeTake(s, i));
+    });
+    showText("gain_db",
+             shared(items_, [](const model::Item& i) { return i.gainDb; }, 1, "dB"), force);
+    showText("fade_in",
+             shared(fading, [](const model::Item& i) { return i.fadeIn.length; }, 3, "s"), force);
+    showText("fade_out",
+             shared(fading, [](const model::Item& i) { return i.fadeOut.length; }, 3, "s"), force);
     // A comp piece: the comp's crossfade, and its own fades only at the
     // comp's outer ends (the seams' fades are the crossfade's).
     const model::Id item = ids_.front();
     const auto comp = one_ ? views::compOf(s, item) : std::nullopt;
     const bool piece = comp && !comp->seams.empty();
     showRow("crossfade", piece);
-    showRow("fade_in", !piece || comp->pieces.front().item == item);
-    showRow("fade_out", !piece || comp->pieces.back().item == item);
+    const bool fades = !fading.empty();
+    showRow("fade_in", fades && (!piece || comp->pieces.front().item == item));
+    showRow("fade_out", fades && (!piece || comp->pieces.back().item == item));
     if (piece) {
         const auto crossfade = views::compCrossfade(s, *comp);
         showText("crossfade", amountText(crossfade->seconds, 3, "s"), force);
@@ -364,8 +373,12 @@ void ItemPage::readTakes(const model::Session& s, bool force) {
 bool ItemPage::takes(const model::Id& id, const std::string& member, const json::Value& value) {
     // A locked item refuses every edit but its unlocking, locking it again
     // included: Lock on a selection locks the ones that are not.
-    const model::Item* item = app_.head().items.find(id);
-    return item && !(member == "locked" && value.isBool() && value.asBool() && item->locked);
+    const model::Session& s = app_.head();
+    const model::Item* item = s.items.find(id);
+    if (!item) return false;
+    if (member == "fade_in" || member == "fade_out")
+        return model::playsFades(model::activeTake(s, item));
+    return !(member == "locked" && value.isBool() && value.asBool() && item->locked);
 }
 
 void ItemPage::setTake(const std::string& member, json::Value value) {

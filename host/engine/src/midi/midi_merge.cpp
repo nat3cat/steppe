@@ -9,6 +9,7 @@
 #include "midi/heard_midi.h"
 #include "supple/json/write.h"
 #include "supple/model/follow.h"
+#include "supple/model/note_gain.h"
 #include "supple/model/source_mapping.h"
 #include "supple/model/take_copy.h"
 
@@ -96,6 +97,11 @@ class MidiMerger {
         SUPPLE_TRY(readParts());
         SUPPLE_TRY(readFollow());
         findSpan();
+        const auto gainOf = [&](const Part& p) {
+            return model::noteGain(item(p.item).gainDb, take(p.take));
+        };
+        writeGain_ = std::ranges::any_of(
+            parts_, [&](const Part& p) { return gainOf(p) != gainOf({base_, heard_}); });
         if (follows()) {
             readLeadIn();
             SUPPLE_TRY(readContext());
@@ -238,10 +244,17 @@ class MidiMerger {
         for (const Part& p : parts_) {
             const midi::Sequence& source = s_.midi.find(*take(p.take).source)->sequence;
             const double shift = startOf(p.item) - start_ + leadIn_;
+            const std::size_t before = out.notes.size();
             if (follows() && p.item == base_ && p.take == heard_)
                 addWithLeadIn(source, shift, out);
             else
                 heardMidi(s_, item(p.item), take(p.take), source, shift, out);
+            if (!writeGain_) continue;
+            const double gain = model::noteGain(item(p.item).gainDb, take(p.take));
+            if (gain == 0) out.notes.resize(before);
+            for (std::size_t i = before; i < out.notes.size(); ++i)
+                out.notes[i].velocity = static_cast<std::uint8_t>(
+                    std::lround(model::noteStrength(out.notes[i].velocity, gain) * 127));
         }
         out.length = std::llround((end_ - start_ + leadIn_) * out.ppq);
         out.canonicalize();
@@ -277,6 +290,7 @@ class MidiMerger {
         result.contextPhase = 0.0;
         result.follow = follow_;
         model::fitTakeContext(result, model::TakeHome::Item);
+        if (writeGain_) result.gainDb = 0;
         result.stretchMarkers.clear();
         result.transients.reset();
         result.warpPeers.clear();
@@ -286,6 +300,7 @@ class MidiMerger {
         kept.takes = {*copied};
         kept.activeTake = *copied;
         kept.loop = false;
+        if (writeGain_) kept.gainDb = 0;
         kept.fadeOut = item(last_).fadeOut;
         model::placeItem(s_, kept, start_, end_ - start_);
         for (const Id id : ids_) {
@@ -309,6 +324,8 @@ class MidiMerger {
         bool operator<(const Heard& o) const { return key() < o.key(); }
     };
     static void addHeard(const model::Session& s, Id id, std::vector<Heard>& out) {
+        const model::Item& it = *s.items.find(id);
+        if (model::noteGain(it.gainDb, *s.takes.find(*it.activeTake)) == 0) return;
         const double start = model::itemSpan(s, *s.items.find(id)).startBeat;
         for (const model::SoundingNote& h : model::soundingNotes(s, id, -1e18, 1e18)) {
             const double beat = std::max(h.songBeat, start);
@@ -348,6 +365,7 @@ class MidiMerger {
     model::ClipFollow follow_ = model::ClipFollow::None;  // every take's
     Id base_, last_, heard_;  // the earliest item, the one that ends last, base's heard take
     double start_ = 0, end_ = 0, leadIn_ = 0;
+    bool writeGain_ = false;  // their gains differ, and the result has one: they go into its notes
     std::vector<model::SoundingNote> baseNotes_;
     std::vector<model::ContextPoint> context_;
 };

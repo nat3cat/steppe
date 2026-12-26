@@ -19,6 +19,7 @@
 #include "playback/plan_takes.h"
 #include "rack/rack_process.h"
 #include "supple/model/active_take.h"
+#include "supple/model/note_gain.h"
 #include "supple/model/source_mapping.h"
 
 namespace supple::engine::detail {
@@ -31,9 +32,10 @@ int rank(const host::Event& e) {
 
 // A MIDI clip's events over its period: each pass of the loop window (or the
 // content from the take's start), notes cut at the window's and the
-// period's end, sorted by beat with offs before controls before ons.
+// period's end, sorted by beat with offs before controls before ons. `gain` is
+// on their strength (model::noteGain).
 void midiEvents(ClipPlayer& pl, const model::Clip& clip, Id clipId, const model::Take& take,
-                const model::MidiSource& src, std::int32_t& nextId) {
+                const model::MidiSource& src, double gain, std::int32_t& nextId) {
     const midi::Sequence& seq = src.sequence;
     if (seq.ppq <= 0 || !(clip.length > 0)) return;
     const model::SourceBeatMapping mapping{take.startOffset,
@@ -46,6 +48,7 @@ void midiEvents(ClipPlayer& pl, const model::Clip& clip, Id clipId, const model:
     for (int r = 0; r < passes; ++r) {
         const double base = r * window;
         for (const midi::Note& n : seq.notes) {
+            if (gain == 0) break;
             const double on = mapping.itemBeat(static_cast<double>(n.start) / seq.ppq);
             if (on < from || on >= from + window) continue;
             const double at = base + on - from;
@@ -69,7 +72,7 @@ void midiEvents(ClipPlayer& pl, const model::Clip& clip, Id clipId, const model:
             a.event.channel = n.channel;
             a.event.key = n.pitch;
             a.event.noteId = nextId++;
-            a.event.velocity = n.velocity / 127.0;
+            a.event.velocity = model::noteStrength(n.velocity, gain);
             pl.events.push_back(a);
             ClipEvent b = a;
             b.sourceRow = 0;
@@ -169,7 +172,7 @@ bool clipPlaysPitched(const Session& s, Id clipId) {
     if (!src) return false;
     ClipPlayer pl;
     std::int32_t nextId = 0;
-    midiEvents(pl, *clip, clipId, *take, *src, nextId);
+    midiEvents(pl, *clip, clipId, *take, *src, 1, nextId);
     return std::any_of(pl.events.begin(), pl.events.end(), [](const ClipEvent& e) {
         return e.event.kind == host::Event::Kind::NoteOn && e.event.channel != 9;
     });
@@ -204,7 +207,14 @@ void compileClipPlayers(Plan& p, Node& n, const Session& s, std::span<const Id> 
                 take && take->source && take->source->kind == model::Kind::Midi
                     ? s.midi.find(*take->source)
                     : nullptr;
-            if (src) midiEvents(pl, clip, id, *take, *src, nextId);
+            // An instrument in its take's chain is given the gain after the chain.
+            const bool own =
+                std::any_of(n.takeChains.begin(), n.takeChains.end(), [&](const TakeChain& tc) {
+                    return tc.clipChain && tc.item == id && tc.noteTarget >= 0;
+                });
+            if (src)
+                midiEvents(pl, clip, id, *take, *src, own ? 1 : model::noteGain(clip.gainDb, *take),
+                           nextId);
             pl.chase = chaseIndexOf(pl.events);
             // Following live: what placement would follow, by tables within the
             // budget, else by its key, else as written.
@@ -341,7 +351,8 @@ void compileFeedClips(Plan& p, NotesFeed& feed, const Session& s) {
             take && take->source && take->source->kind == model::Kind::Midi
                 ? s.midi.find(*take->source)
                 : nullptr;
-        if (src) midiEvents(pl, clip, e.id, *take, *src, nextId);
+        if (src)
+            midiEvents(pl, clip, e.id, *take, *src, model::noteGain(clip.gainDb, *take), nextId);
         pl.chase = chaseIndexOf(pl.events);
         // The feed takes the notes as the track sounds them: the same tables
         // as its player (compileClipPlayers, which warns of the budget).

@@ -22,6 +22,7 @@
 //                                           2.31 a render's plugin_quality
 //                                           2.32 stretch markers count in a loop,    *
 //                                                which files were recorded together
+//                                           2.33 a gain on MIDI is heard        *
 //
 // * migrated here.
 #pragma once
@@ -31,7 +32,7 @@
 #include "supple/schema/schema.h"
 
 namespace supple::model {
-inline constexpr int kProjectMajor = 2, kProjectMinor = 32;  // kProjectSchema's
+inline constexpr int kProjectMajor = 2, kProjectMinor = 33;  // kProjectSchema's
 
 // Before the sections are read. Malformed members are left for the reader to refuse.
 Status migrateDocument(json::Value& doc, int minor, std::vector<schema::Warning>* warnings);

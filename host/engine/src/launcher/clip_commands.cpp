@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "commands/command_helpers.h"
+#include "commands/owner_args.h"
 #include "launcher/clip_checks.h"
 #include "launcher/clip_context.h"
 #include "launcher/clip_conversion.h"
@@ -128,7 +129,7 @@ schema::Schema<ClipSetArgs> clipSetArgsSchema() {
         .field("name", &ClipSetArgs::name)
         .field("color", &ClipSetArgs::color)
         .field("mute", &ClipSetArgs::mute)
-        .field("gain_db", &ClipSetArgs::gainDb, schema::number().range(model::kSilenceDb, 24))
+        .field("gain_db", &ClipSetArgs::gainDb, contentGainArg())
         .field("fade_in", &ClipSetArgs::fadeIn,
                schema::number().min(0).doc("Seconds of take time, from each pass's start."))
         .field("fade_in_shape", &ClipSetArgs::fadeInShape, model::schemaOf<model::FadeShape>())

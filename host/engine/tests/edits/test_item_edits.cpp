@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <functional>
 #include <mutex>
+#include <tuple>
 #include "../../../../tests/file_platform.h"
 #include "app/command_fixtures.h"
 #include "engine_fixture.h"
@@ -187,6 +188,48 @@ TEST_CASE("unknown FX IDs list existing instances or explain that there are none
     check("existing: fx_1, fx_2, fx_3, fx_4, fx_5, fx_6, fx_7, fx_8");
     add();
     check("existing: fx_1, fx_2, fx_3, fx_4, fx_5, fx_6, fx_7, fx_8, …");
+}
+
+TEST_CASE("consolidated MIDI is struck as hard as its items were, whatever their gains") {
+    Fixture f(false);
+    f.run("track.add");
+    f.run("item.add", R"({"track":"tr_1","position":0,"notation":"voice a; 1: C4:w:100"})");
+    f.run("item.add", R"({"track":"tr_1","position":4,"notation":"voice a; 1: E4:w:80"})");
+    f.run("item.add", R"({"track":"tr_1","position":8,"notation":"voice a; 1: G4:w:80"})");
+    const auto join = [&] {
+        f.finish(f.run("item.consolidate", R"({"items":["it_1","it_2","it_3"]})"));
+        const auto& s = f.app->head();
+        const auto& item = *s.items.find({model::Kind::Item, 1});
+        const auto& take = *s.takes.find(*item.activeTake);
+        std::vector<int> velocities;
+        for (const auto& note : s.midi.find(*take.source)->sequence.notes)
+            velocities.push_back(note.velocity);
+        return std::tuple{velocities, item.gainDb, take.gainDb};
+    };
+    SUBCASE("one gain for all stays the item's") {
+        for (const char* item : {"it_1", "it_2", "it_3"})
+            f.run("item.set", std::string(R"({"gain_db":-6,"item":")") + item + "\"}");
+        CHECK(join() == std::tuple{std::vector{100, 80, 80}, -6.0, 0.0});
+    }
+    SUBCASE("gains that differ go into the notes, and a silent item leaves none") {
+        f.run("item.set", R"({"item":"it_2","gain_db":-6})");
+        f.run("take.set", R"({"take":"tk_1","gain_db":1})");
+        SUBCASE("all three heard") {
+            CHECK(join() == std::tuple{std::vector{112, 40, 80}, 0.0, 0.0});
+        }
+        SUBCASE("the last silent") {
+            f.run("item.set", R"({"item":"it_3","gain_db":-150})");
+            CHECK(join() == std::tuple{std::vector{112, 40}, 0.0, 0.0});
+        }
+    }
+    SUBCASE("a silent item among takes that follow the key") {
+        for (const char* take : {"tk_1", "tk_2", "tk_3"})
+            f.run("take.set",
+                  std::string(R"({"context":"1: key C major ~:w","follow":"key","take":")") + take +
+                      "\"}");
+        f.run("item.set", R"({"item":"it_3","gain_db":-150})");
+        CHECK(join() == std::tuple{std::vector{100, 80}, 0.0, 0.0});
+    }
 }
 
 TEST_CASE("consolidation bakes item and take FX with silence in gaps, leaving track FX live") {

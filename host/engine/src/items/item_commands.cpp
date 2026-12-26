@@ -9,6 +9,8 @@
 #include "launcher/clip_conversion.h"
 #include "launcher/clip_follow.h"
 #include "project/media_import.h"
+#include "supple/model/active_take.h"
+#include "supple/model/note_gain.h"
 #include "supple/model/numeric.h"
 #include "supple/model/schemas.h"
 #include "supple/model/take_copy.h"
@@ -388,6 +390,10 @@ Result<Empty> itemSet(const ItemSetArgs& a, Context& ctx) {
     if (a.fadeOut) it.fadeOut.length = *a.fadeOut;
     if (a.fadeInShape) it.fadeIn.shape = *a.fadeInShape;
     if (a.fadeOutShape) it.fadeOut.shape = *a.fadeOutShape;
+    if ((a.fadeIn.value_or(0) > 0 || a.fadeOut.value_or(0) > 0) &&
+        !model::playsFades(model::activeTake(s, &it)))
+        ctx.warn("item.midi_fade", id->str() + " plays MIDI, which has no fades",
+                 a.fadeIn.value_or(0) > 0 ? "/fade_in" : "/fade_out");
     if (a.color) it.color = *a.color;
     if (a.name && !it.activeTake)
         return Error("item.no_take", "item has no active take to name", "/name",
@@ -404,8 +410,9 @@ void addItemSet(cmd::Registry& registry) {
     c.summary = "Set an item's position, length, playback, fades, name, color, or lock.";
     c.mcpHint = "Positions and lengths are in beats. Fades are in seconds.";
     c.description =
-        "Positions and lengths are in beats; fades are in seconds. Name is the active take's "
-        "name. A locked item refuses every edit except {\"locked\": false}. timebase: what "
+        "Positions and lengths are in beats; fades are in seconds, and MIDI has none. Name is the "
+        "active take's name. A locked item refuses every edit except {\"locked\": false}. "
+        "timebase: what "
         "the item follows when the tempo changes — beats (moves and stretches with it), "
         "time (stays at its seconds), beats_position (its start follows the beat, its "
         "length stays in seconds) or track (inherit); the item keeps its place now.";
@@ -423,8 +430,7 @@ void addItemSet(cmd::Registry& registry) {
             .field("loop", &ItemSetArgs::loop)
             .field("locked", &ItemSetArgs::locked,
                    schema::boolean().doc("The arrange view marks locked items."))
-            .field("gain_db", &ItemSetArgs::gainDb,
-                   schema::number().range(model::kSilenceDb, 24).unit(units::Unit::dB))
+            .field("gain_db", &ItemSetArgs::gainDb, contentGainArg())
             .field("fade_in", &ItemSetArgs::fadeIn, schema::number().min(0))
             .field("fade_in_shape", &ItemSetArgs::fadeInShape, model::schemaOf<model::FadeShape>())
             .field("fade_out_shape", &ItemSetArgs::fadeOutShape,

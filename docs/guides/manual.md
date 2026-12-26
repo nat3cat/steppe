@@ -306,7 +306,7 @@ let go.
 | Drag from an empty place, or with the right button | Select with a rectangle, automation points too |
 | Drag an item | Move it; with Ctrl, a copy |
 | Drag its left or right end | Trim every selected item |
-| Drag an upper corner | Fade; Ctrl-click the fade for another shape |
+| Drag an upper corner of audio | Fade; Ctrl-click the fade for another shape |
 | Alt-drag it | Move the sound inside it |
 | Alt-drag its right end | Stretch audio to fit |
 | Hold Shift | Ignore the grid, which starts at each bar and gets finer as you zoom in |
@@ -320,7 +320,10 @@ let go.
 | `Ctrl+D` | Duplicate behind itself |
 | `Ctrl+A` | Select all |
 
-Items that overlap crossfade by themselves. Drag the two corners to change it.
+Audio items that overlap crossfade by themselves. Drag the two corners to change it.
+
+**Gain** in the inspector makes an item or a clip louder or softer. On MIDI it changes how hard the notes are played,
+so how much louder that sounds is up to the instrument. The notes in the editor keep their velocities.
 
 **More in the right-click menu:**
 

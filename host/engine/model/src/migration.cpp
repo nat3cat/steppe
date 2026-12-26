@@ -11,6 +11,7 @@
 
 #include "project_warnings.h"
 #include "supple/model/audio_warp.h"
+#include "supple/model/follow.h"
 #include "supple/model/take_owner.h"
 
 namespace supple::model {
@@ -319,6 +320,56 @@ Result<Session> dropUnheardWarps(Session s, const ProjectWarnings& warn) {
     return migrated.commit(EditTxn::Source::Migration);
 }
 
+// Before 2.33 the gain of a MIDI take, and of its item or clip, was heard only where the take had
+// an instrument of its own. The notes keep the strength they were played with. An owner that also
+// has takes that were heard with its gain gives it to those. A take with effects counts as one,
+// since nothing here says which plug-ins are instruments.
+template <class Owner>
+bool dropUnheardGains(const Session& s, const IdMap<Owner>& owners, EditTxn& migrated,
+                      const ProjectWarnings& warn, const char* section) {
+    bool changed = false;
+    for (const auto& owner : owners) {
+        std::vector<Id> heard;
+        bool dropped = false, ownerGain = owner.value->gainDb != 0;
+        for (const Id id : owner.value->takes) {
+            const Take* take = s.takes.find(id);
+            if (!take) continue;
+            if (!takeIsMidi(*take) || !take->chain.empty()) {
+                heard.push_back(id);
+                continue;
+            }
+            if (take->gainDb == 0 && !ownerGain) continue;
+            migrated.modify<Take>(id, [](Take& t) { t.gainDb = 0; });
+            dropped = true;
+        }
+        if (!dropped) continue;
+        changed = true;
+        if (ownerGain) {
+            const double gain = owner.value->gainDb;
+            for (const Id id : heard)
+                migrated.modify<Take>(id, [&](Take& t) {
+                    t.gainDb = gain <= kSilenceDb || t.gainDb <= kSilenceDb
+                                   ? kSilenceDb
+                                   : std::clamp(t.gainDb + gain, kSilenceDb, 24.0);
+                });
+            migrated.modify<Owner>(owner.id, [](Owner& o) { o.gainDb = 0; });
+        }
+        warn("project.midi_gain",
+             "removed the gain of " + owner.id.str() +
+                 "'s MIDI, which was not heard: it sounds as before",
+             std::string("/") + section + "/" + owner.id.str() + "/gain_db");
+    }
+    return changed;
+}
+
+Result<Session> dropUnheardGains(Session s, const ProjectWarnings& warn) {
+    EditTxn migrated(s, 0);
+    const bool items = dropUnheardGains(s, s.items, migrated, warn, "items");
+    const bool clips = dropUnheardGains(s, s.clips, migrated, warn, "clips");
+    if (!items && !clips) return s;
+    return migrated.commit();
+}
+
 // Up to 2.8, selecting a keyboard could replace the rack Out's route. Restores
 // only the rack input, so loading such a file agrees with loading what a later
 // build saved of it.
@@ -406,6 +457,7 @@ Result<Session> migrateSession(Session s, int minor, std::vector<schema::Warning
     if (out && minor < 19) out = placeClipEnvelopes(std::move(*out));
     if (out && minor < 9) out = restoreRackInputs(std::move(*out), warn);
     if (out && minor < 32) out = dropUnheardWarps(std::move(*out), warn);
+    if (out && minor < 33) out = dropUnheardGains(std::move(*out), warn);
     return out;
 }
 }  // namespace supple::model

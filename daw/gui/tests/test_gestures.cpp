@@ -34,6 +34,7 @@
 using namespace supple;
 using gui::test::kUser;
 using namespace supple::gui::test::arrange;
+using Zone = views::ItemGestures::Zone;
 
 TEST_CASE("arrange gestures: copy validates the unselected anchor's destination") {
     Fixture f;
@@ -378,31 +379,59 @@ TEST_CASE("arrange gestures: Alt on an item's right edge stretches it (length an
     CHECK(f.steps() == steps + 1);
 }
 
+namespace {
+// `source` again, later on its track, where nothing is.
+model::Id copyBehind(Fixture& f, model::Id source, double beats) {
+    const double to = f.item(source).position + f.item(source).length + beats;
+    const auto made = f.dispatcher->execute(
+        {"item.duplicate", json::Value::object({{"item", source.str()}, {"to", to}}), kUser});
+    f.sync();
+    return *model::Id::parse(requireValue(made)["id"].asString());
+}
+// Drags an item by its middle to `beat`, off the grid.
+void moveTo(Fixture& f, model::Id id, double beat) {
+    const ui::Rect r = f.rectOf(id);
+    const float x = r.x + 24, y = r.y + r.h / 2;
+    f.drag({x, y}, {x + static_cast<float>(beat - f.item(id).position) * f.beatPx(), y});
+    REQUIRE(f.item(id).position == doctest::Approx(beat));
+}
+}  // namespace
+
 TEST_CASE("arrange gestures: a move that overlaps another item crossfades both over the overlap") {
     Fixture f;
     if (!f.ok) return;
-    const model::Id audio = f.itemOnRow(0), midi = f.itemOnRow(0, true);
-    const double audioEnd = f.item(audio).position + f.item(audio).length;
-    REQUIRE(f.item(midi).position > audioEnd);
+    const model::Id a = f.itemOnRow(0);
+    const double end = f.item(a).position + f.item(a).length;
+    const model::Id b = copyBehind(f, a, 4);
     // Drag the later item back so it starts 4 beats before the earlier one ends.
-    const double target = audioEnd - 4;
-    const ui::Rect r = f.rectOf(midi);
-    const float dx = static_cast<float>(target - f.item(midi).position) * f.beatPx();
+    const double target = end - 4;
     auto steps = f.steps();
-    f.drag({r.x + 20, r.y + r.h / 2}, {r.x + 20 + dx, r.y + r.h / 2});
-    REQUIRE(f.item(midi).position == doctest::Approx(target));
+    moveTo(f, b, target);
     const model::Session& s = f.app->head();
-    const double overlap = s.timeMap->secondsAt(audioEnd) - s.timeMap->secondsAt(target);
-    CHECK(f.item(audio).fadeOut.length == doctest::Approx(overlap));
-    CHECK(f.item(midi).fadeIn.length == doctest::Approx(overlap));
+    const double overlap = s.timeMap->secondsAt(end) - s.timeMap->secondsAt(target);
+    CHECK(f.item(a).fadeOut.length == doctest::Approx(overlap));
+    CHECK(f.item(b).fadeIn.length == doctest::Approx(overlap));
     CHECK(f.steps() == steps + 1);  // the move and both fades: one undo step
     // Off: a move makes no fades.
     f.view->gestures().autoCrossfade = false;
-    const ui::Rect r2 = f.rectOf(midi);
-    f.drag({r2.x + 20, r2.y + r2.h / 2},
-           {r2.x + 20 - 2 * f.beatPx() * static_cast<float>(f.view->gestures().gridBeats()),
-            r2.y + r2.h / 2});
-    CHECK(f.item(audio).fadeOut.length == doctest::Approx(overlap));  // unchanged
+    moveTo(f, b, target - 2 * f.view->gestures().gridBeats());
+    CHECK(f.item(a).fadeOut.length == doctest::Approx(overlap));  // unchanged
+}
+
+TEST_CASE("arrange gestures: MIDI has no fades, so an overlap with it makes none") {
+    Fixture f;
+    if (!f.ok) return;
+    const model::Id audio = f.itemOnRow(0), midi = f.itemOnRow(0, true);
+    const double end = f.item(audio).position + f.item(audio).length;
+    const double fade = f.item(audio).fadeOut.length;
+    REQUIRE(f.item(midi).position > end);
+    const ui::Rect corner = f.rectOf(midi);
+    CHECK(f.view->gestures().hit({corner.x + 8, corner.y + 2})->zone == Zone::Move);
+    CHECK(f.view->gestures().hit({f.rectOf(audio).x + 8, f.rectOf(audio).y + 2})->zone ==
+          Zone::FadeIn);
+    moveTo(f, midi, end - 4);
+    CHECK(f.item(audio).fadeOut.length == fade);
+    CHECK(f.item(midi).fadeIn.length == 0);
 }
 
 TEST_CASE("arrange gestures: a generated release rings under the next score's downbeat") {

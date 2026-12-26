@@ -8,6 +8,7 @@
 #include "supple/model/active_take.h"
 #include "supple/model/freeze.h"
 #include "supple/model/groups.h"
+#include "supple/model/note_gain.h"
 #include "supple/time/bar_grid.h"
 #include "supple/ui/canvas.h"
 #include "supple/ui/root.h"
@@ -281,13 +282,13 @@ std::optional<ItemGestures::Hit> ItemGestures::hit(ui::Point p) const {
         h.rect = view_.lanes().itemRect(*row, it);
         if (!h.rect.contains(p)) continue;
         const ui::Rect& r = h.rect;
-        const bool roomy = r.w > 4 * kHandle;
+        const bool fades = r.w > 4 * kHandle && model::playsFades(model::activeTake(s, &it));
         if (it.takes.size() > 1 && p.x >= r.right() - 24 && p.x < r.right() - kHandle &&
             p.y < r.y + 16)
             h.takeBadge = true;
-        if (roomy && p.y < r.y + kHandle && p.x < r.x + kHandle)
+        if (fades && p.y < r.y + kHandle && p.x < r.x + kHandle)
             h.zone = Zone::FadeIn;
-        else if (roomy && p.y < r.y + kHandle && p.x > r.right() - kHandle)
+        else if (fades && p.y < r.y + kHandle && p.x > r.right() - kHandle)
             h.zone = Zone::FadeOut;
         else if (r.w > 3 * kEdge && p.x < r.x + kEdge)
             h.zone = Zone::TrimLeft;

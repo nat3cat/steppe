@@ -326,8 +326,7 @@ void addTakeSet(cmd::Registry& registry) {
     c.args =
         schema::object<TakeSetArgs>("take_set_args")
             .field("take", &TakeSetArgs::take, idArg("tk", "Take"))
-            .field("gain_db", &TakeSetArgs::gainDb,
-                   schema::number().range(model::kSilenceDb, 24).unit(units::Unit::dB))
+            .field("gain_db", &TakeSetArgs::gainDb, contentGainArg())
             .field("pan", &TakeSetArgs::pan,
                    schema::number().range(-100, 100).unit(units::Unit::percent))
             .field("channel_mode", &TakeSetArgs::channelMode, model::schemaOf<model::ChannelMode>())

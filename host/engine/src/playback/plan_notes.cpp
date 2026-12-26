@@ -18,6 +18,7 @@
 #include "supple/clap/semantic_params.h"
 #include "supple/engine/music.h"
 #include "supple/model/follow.h"
+#include "supple/model/note_gain.h"
 #include "supple/model/source_mapping.h"
 
 namespace supple::engine::detail {
@@ -58,7 +59,7 @@ host::Event controlEvent(const midi::Control& c) {
 }
 
 std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, double startSeconds,
-                                   double rate) {
+                                   double rate, bool ownInstrument) {
     std::vector<TimedEvent> out;
     const time::TimeMap& tm = *s.timeMap;
     const std::int64_t origin = time::samplesAt(startSeconds, rate);
@@ -85,6 +86,7 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
         // key.
         const bool follows = take->follow != model::ClipFollow::None;
         const double wholeCycles = take->startOffset - sourceOffset;
+        const double gain = ownInstrument ? 1 : model::noteGain(it.gainDb, *take);
         const std::int64_t endSample = time::samplesAt(endSec, rate) - origin;
         const double lengthBeats = tm.beatAt(endSec) - startBeat;
         auto toSample = [&](double contentBeat, double pass) -> std::optional<std::int64_t> {
@@ -104,6 +106,7 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
         for (int k = looping ? -1 : 0; k < reps; ++k) {
             const double offset = k * loopBeats;
             for (const midi::Note& n : seq.notes) {
+                if (gain == 0) break;
                 if (looping && n.start >= seq.length) continue;
                 const double b0 = static_cast<double>(n.start) / seq.ppq;
                 auto on = toSample(b0, k);
@@ -141,7 +144,7 @@ std::vector<TimedEvent> itemEvents(const Session& s, std::span<const Id> from, d
                     a.origin.followed = true;
                 }
                 a.event.noteId = noteId;
-                a.event.velocity = n.velocity / 127.0;
+                a.event.velocity = model::noteStrength(n.velocity, gain);
                 out.push_back(a);
                 TimedEvent b = a;
                 b.sourceRow = 0;
@@ -222,7 +225,8 @@ void prepareEvents(Plan& p, const Session& s, const SessionIndex& index) {
             if (tc.noteTarget >= 0) {
                 ownInstrument.push_back(tc.item);
                 // A clip's chain takes its player's notes (compileClipPlayers).
-                if (!tc.clipChain) tc.events = itemEvents(s, {&tc.item, 1}, p.startSeconds, p.rate);
+                if (!tc.clipChain)
+                    tc.events = itemEvents(s, {&tc.item, 1}, p.startSeconds, p.rate, true);
                 // Its input runs the chain's latency ahead. (Notes before the
                 // song's start are due at once at the first frame: the locate
                 // there takes them, locateTakes and rateEvents.)

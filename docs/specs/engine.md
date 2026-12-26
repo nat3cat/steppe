@@ -108,6 +108,9 @@ with its state kept, and put back by the next, which has the new schedule.
 *source*: the address of the note in the project. By it, an executor knows a held voice again in the next
 plan.
 
+- **A gain on MIDI is on the velocities**, by 10^(dB/20), from 1 to 127 (`model::noteStrength`). At −∞ no note is
+  struck. A take with an instrument of its own has the gain on what that instrument plays, and only its sends
+  hear softer notes.
 - An event in one block is ordered by time; at the same sample, note-offs come before note-ons.
 - A running id is given to each strike. Its note-off, expressions and
   [turns](../decisions/0133-playing-a-turn.md) carry that id.

@@ -18,6 +18,15 @@ schema::Schema<std::string> timelineItemArg() {
         .doc("Item id, e.g. \"it_1\" (a clip's id is refused with item.kind).");
 }
 
+schema::Schema<double> contentGainArg() {
+    return schema::number()
+        .range(model::kSilenceDb, 24)
+        .unit(units::Unit::dB)
+        .doc(
+            "On MIDI it is on the velocities, by 10^(dB/20), and what that does is up to the "
+            "instrument. A take with an instrument of its own is made louder or softer itself.");
+}
+
 Result<Id> existingOwner(const model::Session& s, const std::string& text,
                          const std::string& path) {
     const auto id = Id::parse(text);

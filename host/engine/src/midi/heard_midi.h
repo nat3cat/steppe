@@ -26,6 +26,6 @@ void heardMidi(const model::Session& s, const model::Item& it, const model::Take
 // become one item from the first start to the last end, with what each item's
 // heard take plays (gaps empty, overlaps layered); one item's MIDI takes layer
 // into one take. The earliest item keeps its id, settings, take name and take
-// FX; the others are removed.
+// FX; the others are removed. Gains that differ are written into the velocities.
 Status mergeMidi(const model::Session& s, model::EditTxn& txn, const std::vector<model::Id>& ids);
 }  // namespace supple::engine::detail

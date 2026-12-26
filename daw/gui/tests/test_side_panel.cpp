@@ -709,7 +709,8 @@ TEST_CASE("inspector: one item's fields each run item.set, one undo step each") 
     CHECK(f.field("inspector.start").text() == "2.1.000");
     CHECK(f.field("inspector.length").text() == "4 beats");
     CHECK(f.field("inspector.gain_db").text() == "0.0 dB");
-    CHECK(f.field("inspector.fade_in").text() == "0.000 s");
+    CHECK_FALSE(f.inView("inspector.fade_in"));  // MIDI has none
+    CHECK_FALSE(f.inView("inspector.fade_out"));
     CHECK(f.text("inspector.timebase") == "Its track's setting");
     CHECK_FALSE(f.inView("inspector.locked.note"));
     CHECK_FALSE(f.inView("inspector.file"));  // a MIDI item plays no file
@@ -728,11 +729,6 @@ TEST_CASE("inspector: one item's fields each run item.set, one undo step each") 
     CHECK(f.field("inspector.length").text() == "6 beats");
     f.type("inspector.gain_db", "-4.5 dB");
     CHECK(f.item(it).gainDb == -4.5);
-    f.type("inspector.fade_in", "0.25");
-    f.type("inspector.fade_out", "1.5 s");
-    CHECK(f.item(it).fadeIn.length == 0.25);
-    CHECK(f.item(it).fadeOut.length == 1.5);
-    CHECK(f.field("inspector.fade_out").text() == "1.500 s");
     dynamic_cast<ui::Dropdown*>(f.node("inspector.timebase"))->choose("time");
     f.pass();
     CHECK(f.item(it).timebase == model::ItemTimebase::Time);
@@ -742,7 +738,7 @@ TEST_CASE("inspector: one item's fields each run item.set, one undo step each") 
     CHECK(f.item(it).mute);
     CHECK(f.item(it).loop);
     CHECK(f.text("inspector.mute") == "on");
-    CHECK(f.steps() == before + 9);  // nine edits, nine steps
+    CHECK(f.steps() == before + 7);  // seven edits, seven steps
     CHECK(errors.empty());
 
     // Leaving a field applies it too; Escape gives the edit up; the same
@@ -774,14 +770,14 @@ TEST_CASE("inspector: one item's fields each run item.set, one undo step each") 
     CHECK(f.steps() == before + 1);
 
     // An agent's edit shows at the next pass, but not over what is being typed.
-    f.type("inspector.fade_in", "0.5", 0);
-    f.exec("item.set", R"({"item":")" + it + R"(","gain_db":-12,"fade_in":2})");
+    f.type("inspector.length", "5", 0);
+    f.exec("item.set", R"({"item":")" + it + R"(","gain_db":-12,"length":7})");
     f.pass();
     CHECK(f.field("inspector.gain_db").text() == "-12.0 dB");
-    CHECK(f.field("inspector.fade_in").text() == "0.5");
+    CHECK(f.field("inspector.length").text() == "5");
     f.root->key(SDLK_RETURN, 0);
     f.pass();
-    CHECK(f.item(it).fadeIn.length == 0.5);
+    CHECK(model::itemLengthBeats(f.app->head(), f.item(it)) == doctest::Approx(5));
 
     // Locked: every field but Lock is off; unlocking brings them back.
     REQUIRE(f.root->click("inspector.locked"));
@@ -898,10 +894,9 @@ TEST_CASE("inspector: a comp piece's crossfade, length and shape, for every seam
     CHECK_FALSE(f.inView("inspector.fade_in"));
     CHECK(f.inView("inspector.fade_out"));
     // An item that is no comp has no Crossfade row.
+    add["position"] = 16;
     f.selection.selectItems(
-        ids({f.exec("item.add",
-                    R"({"track":")" + track + R"(","bar":5,"notation":"1: C4:q r:*"})")["item"]
-                 .asString()}));
+        ids({requireValue(f.dispatcher->execute({"item.add", add, kTest}))["item"].asString()}));
     f.pass();
     CHECK_FALSE(f.inView("inspector.crossfade"));
     CHECK(f.inView("inspector.fade_in"));
@@ -971,6 +966,13 @@ TEST_CASE("inspector: an audio take's speed and pitch, and the choice of the tak
     f.pass();
     CHECK_FALSE(take(first).preservePitch);
     CHECK(f.steps() == before + 3);
+    CHECK(f.field("inspector.fade_in").text() == "0.000 s");
+    f.type("inspector.fade_in", "0.25");
+    f.type("inspector.fade_out", "0.5 s");
+    CHECK(f.item(it).fadeIn.length == 0.25);
+    CHECK(f.item(it).fadeOut.length == 0.5);
+    CHECK(f.field("inspector.fade_out").text() == "0.500 s");
+    CHECK(f.steps() == before + 5);
     f.type("inspector.pitch", "200");  // beyond the command's four octaves
     REQUIRE(errors.size() == 1);
     CHECK(take(first).pitch == 7);
@@ -1037,8 +1039,7 @@ TEST_CASE("inspector: several items show what they share; one edit is one undo s
     CHECK_FALSE(f.inView("inspector.start"));
     CHECK_FALSE(f.inView("inspector.length"));
     CHECK_FALSE(f.inView("inspector.take"));
-    // A value they share is shown; one they do not is left empty.
-    CHECK(f.field("inspector.fade_in").text() == "0.000 s");
+    // A value they don't share is left empty.
     CHECK(f.field("inspector.gain_db").text().empty());
     CHECK(f.text("inspector.timebase").empty() == false);
 
@@ -1087,9 +1088,28 @@ TEST_CASE("inspector: several items show what they share; one edit is one undo s
     f.exec("item.remove", R"({"item":")" + c + R"("})");
     f.pass();
     CHECK(f.text("inspector.title") == "2 items");
-    f.type("inspector.fade_out", "0.5");
-    CHECK(f.item(a).fadeOut.length == 0.5);
-    CHECK(f.item(b).fadeOut.length == 0.5);
+    f.type("inspector.gain_db", "-9");
+    CHECK(f.item(a).gainDb == -9);
+    CHECK(f.item(b).gainDb == -9);
+    // With audio among them, its fades are shown, and only it takes them.
+    CHECK_FALSE(f.inView("inspector.fade_out"));
+    const auto path = f.dir / "tone.wav";
+    audio::AudioData audio;
+    audio.sampleRate = 48000;
+    audio.channels.assign(1, std::vector<float>(48000, .25f));
+    REQUIRE(audio::writeWav(path, audio));
+    const auto wav =
+        json::Value::object({{"track", track}, {"audio_file", path.string()}, {"position", 20}});
+    const std::string d =
+        requireValue(f.dispatcher->execute({"item.add", wav, kTest}))["item"].asString();
+    f.selection.selectItems(ids({a, b, d}));
+    f.pass();
+    REQUIRE(f.inView("inspector.fade_out"));
+    CHECK(f.field("inspector.fade_out").text() == "0.000 s");
+    f.type("inspector.fade_out", "0.25");
+    CHECK(f.item(d).fadeOut.length == 0.25);
+    CHECK(f.item(a).fadeOut.length == 0);
+    CHECK(f.field("inspector.fade_out").text() == "0.250 s");
 }
 
 TEST_CASE("inspector: a track's name, colour, volume and pan; several tracks as one") {

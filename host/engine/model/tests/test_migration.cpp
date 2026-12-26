@@ -333,3 +333,61 @@ TEST_CASE("a 2.31 file: what a loop didn't play of a warp is gone, and it sounds
     CHECK(markers(now, 1) == 2);
     CHECK(warnings.empty());
 }
+
+TEST_CASE("a 2.32 file: a gain that MIDI didn't have is gone, and it sounds as it did") {
+    const auto sections = R"(
+        "project":{"name":"Gain","masters":["tr_0"],
+                   "next_ids":{"tp":2,"ts":2,"tr":2,"tk":8,"md":2,"mi":7,"it":5,"fx":2,"sc":2,
+                               "cl":2}},
+        "tracks":{"tr_0":{"name":"Master","type":"master","children":["tr_1"]},
+                  "tr_1":{"name":"Keys","type":"channel","parent":"tr_0"}},
+        "items":{"it_1":{"track":"tr_1","position":0,"length":4,"gain_db":-6,
+                         "takes":["tk_1"],"active_take":"tk_1"},
+                 "it_2":{"track":"tr_1","position":4,"length":4,"gain_db":-6,
+                         "takes":["tk_2"],"active_take":"tk_2"},
+                 "it_3":{"track":"tr_1","position":8,"length":4,"gain_db":-6,
+                         "takes":["tk_3","tk_4"],"active_take":"tk_4"},
+                 "it_4":{"track":"tr_1","position":12,"length":4,
+                         "takes":["tk_5"],"active_take":"tk_5"}},
+        "scenes":{"sc_1":{"name":"A","order":0}},
+        "clips":{"cl_1":{"track":"tr_1","scene":"sc_1","kind":"midi","length":4,"gain_db":3,
+                         "takes":["tk_6"],"active_take":"tk_6"}},
+        "takes":{"tk_1":{"source":"mi_1","gain_db":2},
+                 "tk_2":{"source":"mi_2","gain_db":2,"chain":["fx_1"]},
+                 "tk_3":{"source":"md_1","gain_db":2},
+                 "tk_4":{"source":"mi_3"},
+                 "tk_5":{"source":"mi_4"},
+                 "tk_6":{"source":"mi_5"}},
+        "fx":{"fx_1":{"plugin":{"format":"clap","id":"a.synth","name":"Synth"}}},
+        "sources":{"media":{"md_1":{"path":"a.wav","hash":"","format":"wav",
+                                    "sample_rate":48000,"channels":1,"frames":96000}},
+                   "midi":{"mi_1":{"sequence":{"ppq":960,"length":3840,"notes":[]}},
+                           "mi_2":{"sequence":{"ppq":960,"length":3840,"notes":[]}},
+                           "mi_3":{"sequence":{"ppq":960,"length":3840,"notes":[]}},
+                           "mi_4":{"sequence":{"ppq":960,"length":3840,"notes":[]}},
+                           "mi_5":{"sequence":{"ppq":960,"length":3840,"notes":[]}}}})";
+    const auto item = [](const Session& s, std::uint32_t n) {
+        return s.items.find({Kind::Item, n})->gainDb;
+    };
+    const auto take = [](const Session& s, std::uint32_t n) {
+        return s.takes.find({Kind::Take, n})->gainDb;
+    };
+    std::vector<schema::Warning> warnings;
+    const Session old = opened(file("32", sections), &warnings);
+    CHECK(item(old, 1) == 0);
+    CHECK(take(old, 1) == 0);
+    CHECK(item(old, 2) == -6);  // its own instrument was heard with both
+    CHECK(take(old, 2) == 2);
+    CHECK(item(old, 3) == 0);  // the audio beside the MIDI was heard at -4 dB
+    CHECK(take(old, 3) == -4);
+    CHECK(take(old, 4) == 0);
+    CHECK(old.clips.find({Kind::Clip, 1})->gainDb == 0);
+    REQUIRE(warnings.size() == 3);
+    CHECK(warnings[0].code == "project.midi_gain");
+    CHECK(warnings[0].path == "/items/it_1/gain_db");
+    CHECK(warnings[2].path == "/clips/cl_1/gain_db");
+    warnings.clear();
+    const Session now = opened(file("33", sections), &warnings);
+    CHECK(item(now, 1) == -6);
+    CHECK(warnings.empty());
+}

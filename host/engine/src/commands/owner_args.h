@@ -20,6 +20,8 @@ schema::Schema<std::string> ownerIdArg(const char* what = "Item or clip");
 // The `item` argument of a timeline command: a clip's id is accepted only so
 // that refuseClip can say what to use instead.
 schema::Schema<std::string> timelineItemArg();
+// The `gain_db` of an item, a take or a clip.
+schema::Schema<double> contentGainArg();
 // An item or a clip by id, else it.unknown or cl.unknown with candidates.
 Result<model::Id> existingOwner(const model::Session& s, const std::string& text,
                                 const std::string& path);

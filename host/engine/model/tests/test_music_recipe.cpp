@@ -277,7 +277,7 @@ const std::vector<BadRecipe>& badRecipes() {
 TEST_CASE("music recipe: an object without one writes no member, and a 2.24 file opens unchanged") {
     const Rig r = rig();
     const std::string bytes = serializeProject(r.s);
-    CHECK(bytes.find("\"supple.project/2.32\"") != std::string::npos);
+    CHECK(bytes.find("\"supple.project/2.33\"") != std::string::npos);
     CHECK(bytes.find("\"music\"") == std::string::npos);
     auto doc = json::parse(bytes).value();
     doc["schema"] = "supple.project/2.24";

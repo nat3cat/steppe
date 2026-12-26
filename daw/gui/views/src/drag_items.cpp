@@ -12,6 +12,7 @@
 #include "drag_tool.h"
 #include "supple/model/active_take.h"
 #include "supple/model/audio_warp.h"
+#include "supple/model/note_gain.h"
 #include "supple/ui/canvas.h"
 #include "supple/ui/root.h"
 #include "supple/views/launcher.h"
@@ -98,7 +99,11 @@ struct Placed {
     model::Id track;
     double start = 0, end = 0;
     ScoreEdges edges;
+    bool fades = true;  // MIDI has none
 };
+bool fades(const model::Session& s, const model::Item& item) {
+    return model::playsFades(model::activeTake(s, &item));
+}
 
 Placed moved(const model::Session& s, const model::Item& source, std::string ref,
              std::optional<model::Id> id, model::Id track, double beat) {
@@ -110,7 +115,8 @@ Placed moved(const model::Session& s, const model::Item& source, std::string ref
             track,
             span.startBeat,
             s.timeMap->beatAt(span.endSec),
-            scoreEdges(s, item, 0, span.endSec - span.startSec)};
+            scoreEdges(s, item, 0, span.endSec - span.startSec),
+            fades(s, item)};
 }
 
 // Crossfades for the overlaps the placed items make with the items they do
@@ -125,7 +131,7 @@ void addCrossfades(const model::Session& s, const std::vector<Placed>& placed,
         byTrack[p.track].push_back(&p);
         if (p.id) moving.insert(*p.id);  // a copy can crossfade with its original
     }
-    std::map<std::string, std::pair<std::optional<double>, std::optional<double>>> fades;
+    std::map<std::string, std::pair<std::optional<double>, std::optional<double>>> made;
     auto seconds = [&](double a, double b) {
         return s.timeMap->secondsAt(b) - s.timeMap->secondsAt(a);
     };
@@ -133,25 +139,26 @@ void addCrossfades(const model::Session& s, const std::vector<Placed>& placed,
     // sees stationary items in id order. The last overlap on each edge wins.
     for (const auto& e : s.items) {
         const auto track = byTrack.find(e.value->track);
-        if (track == byTrack.end() || moving.contains(e.id)) continue;
+        if (track == byTrack.end() || moving.contains(e.id) || !fades(s, *e.value)) continue;
         const double os = startBeat(s, *e.value), oe = os + lengthBeats(s, *e.value);
         const auto edges = scoreEdges(s, *e.value);
         for (const Placed* placement : track->second) {
             const auto& p = *placement;
+            if (!p.fades) continue;
             if (os < p.start && p.start < oe && oe < p.end) {  // o, then p
                 if (edges.release && p.edges.attack) continue;
                 const double len = seconds(p.start, oe);
-                fades[e.id.str()].second = len;
-                fades[p.ref].first = len;
+                made[e.id.str()].second = len;
+                made[p.ref].first = len;
             } else if (p.start < os && os < p.end && p.end < oe) {  // p, then o
                 if (p.edges.release && edges.attack) continue;
                 const double len = seconds(os, p.end);
-                fades[p.ref].second = len;
-                fades[e.id.str()].first = len;
+                made[p.ref].second = len;
+                made[e.id.str()].first = len;
             }
         }
     }
-    for (const auto& [ref, fade] : fades) {
+    for (const auto& [ref, fade] : made) {
         auto args = json::Value::object({{"item", ref}});
         if (fade.first) args["fade_in"] = *fade.first;
         if (fade.second) args["fade_out"] = *fade.second;
@@ -438,7 +445,8 @@ class TrimItems : public ItemTool {
                 addTakeStarts(*it, shift, steps);
                 const auto span = model::itemSpan(s, *it);
                 placed.push_back({id.str(), id, it->track, start + beats_, start + length,
-                                  scoreEdges(s, *it, shift, span.endSec - span.startSec)});
+                                  scoreEdges(s, *it, shift, span.endSec - span.startSec),
+                                  fades(s, *it)});
                 continue;
             }
             steps.push_back({"item.set", json::Value::object(
@@ -454,7 +462,8 @@ class TrimItems : public ItemTool {
                 seconds *= rate / take->playrate;
                 stretched = true;
             }
-            placed.push_back({id.str(), id, it->track, start, end, scoreEdges(s, *it, 0, seconds)});
+            placed.push_back({id.str(), id, it->track, start, end, scoreEdges(s, *it, 0, seconds),
+                              fades(s, *it)});
         }
         const std::string what = start_      ? "Trim item start"
                                  : stretched ? "Stretch item"

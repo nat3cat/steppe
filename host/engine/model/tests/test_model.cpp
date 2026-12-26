@@ -1313,7 +1313,7 @@ TEST_CASE("console summing: console_encode and console_decode round trip") {
         CAPTURE(static_cast<int>(c.decode));
         const Session s = Session::create({.consoleEncode = c.encode, .consoleDecode = c.decode});
         json::Value doc = projectToJson(s);
-        CHECK(doc["schema"].asString() == "supple.project/2.32");
+        CHECK(doc["schema"].asString() == "supple.project/2.33");
         const json::Value& project = doc["project"];
         const auto member = [&](const char* name) -> std::optional<std::string> {
             const json::Value* v = project.find(name);

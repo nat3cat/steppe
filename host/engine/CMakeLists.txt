@@ -403,6 +403,7 @@ set(_engine_test_sources
   tests/midi/test_learn.cpp
   tests/midi/test_midi_bus.cpp
   tests/midi/test_midi_files.cpp
+  tests/midi/test_midi_gain.cpp
   tests/midi/test_midi_preview.cpp
   tests/midi/test_midi_turns.cpp
   tests/midi/test_midi_word_routes.cpp
