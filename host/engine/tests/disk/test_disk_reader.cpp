@@ -38,6 +38,7 @@ struct Log {
     std::vector<std::int64_t> pages;  // in the order they were read
     bool open = true;
     int waiting = 0, closed = 0;
+    bool stopped = false;  // PageSource::stop
     std::vector<std::pair<std::filesystem::path, std::filesystem::path>> moves;
     std::optional<Error> fail;
 
@@ -64,14 +65,20 @@ class Numbers final : public PageSource {
         std::unique_lock lock(log_->mutex);
         ++log_->waiting;
         log_->changed.notify_all();
-        log_->changed.wait(lock, [&] { return log_->open; });
+        log_->changed.wait(lock, [&] { return log_->open || log_->stopped; });
         --log_->waiting;
+        if (!log_->open) return Error("test.stopped", "it was told to stop");
         log_->pages.push_back(first / kPage);
         if (log_->fail) return *log_->fail;
         for (std::size_t c = 0; c < channels_; ++c)
             for (std::size_t i = 0; i < count; ++i)
                 out[c][i] = sampleAt(c, first + static_cast<std::int64_t>(i));
         return okStatus();
+    }
+    void stop(bool now) override {
+        std::lock_guard lock(log_->mutex);
+        log_->stopped = now;
+        log_->changed.notify_all();
     }
     void close() override {
         std::lock_guard lock(log_->mutex);
@@ -407,6 +414,54 @@ TEST_CASE("a stream may end while a page of it is being read") {
     float* const out[] = {l.data(), r.data()};
     REQUIRE(next->read(0, l.size(), out));
     CHECK(l[9] == sampleAt(0, 9));
+}
+
+TEST_CASE("what plays beside the project leaves it a thread, however long it reads") {
+    Rig rig(roomFor(20, 2));
+    const auto slow = std::make_shared<Log>();
+    slow->gate(false);
+    const auto listen = [&] {
+        return std::make_shared<DiskStream>(rig.reader, std::make_unique<Numbers>(slow, 2), 2,
+                                            4 * kPage, true);
+    };
+    const auto one = listen(), two = listen();
+    DiskPins pins;
+    pins.hold(one, 0, kPage);
+    pins.hold(two, 0, kPage);
+    slow->awaitHeld();
+    for (std::int64_t page = 0; page < 3; ++page) {
+        rig.want(page);
+        rig.await(page);
+    }
+    {
+        std::lock_guard lock(slow->mutex);
+        CHECK(slow->waiting == 1);
+    }
+    slow->gate(true);
+    REQUIRE(rig.reader->waitFor([&] { return one->holds(0, kPage) && two->holds(0, kPage); },
+                                kPatience));
+}
+
+TEST_CASE("a read that takes long ends when files are to move, and is made again after") {
+    Rig rig;
+    rig.log->gate(false);
+    DiskPins pins;
+    pins.hold(rig.stream, 0, kPage);
+    rig.log->awaitHeld();
+    rig.reader->pause();  // returns although the source would still be reading
+    CHECK_FALSE(rig.stream->failed());
+    rig.log->gate(true);
+    rig.reader->resume({}, {});
+    rig.await(0);
+    CHECK(rig.stream->holds(0, kPage));
+
+    // So does one that nobody waits for any more.
+    rig.log->gate(false);
+    pins.hold(rig.stream, kPage, kPage);
+    rig.log->awaitHeld();
+    pins.clear();
+    rig.stream.reset();
+    REQUIRE(rig.reader->waitFor([&] { return rig.log->waiting == 0; }, kPatience));
 }
 
 TEST_CASE("each page is told to who listens for it") {

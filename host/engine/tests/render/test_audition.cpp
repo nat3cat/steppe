@@ -511,6 +511,57 @@ TEST_CASE("audition: a file plays to its end at the device's rate, from any plac
     CHECK_FALSE(app->audition().status().playing);
 }
 
+TEST_CASE("audition: a file that says more than it holds plays what is there") {
+    AuditionApp t(3000);
+    auto& app = t.app;
+    const auto errors = [&] {
+        std::vector<std::string> codes;
+        for (const auto& [topic, payload] : app->takeEvents())
+            if (topic == "audition.error") codes.push_back(payload.find("code")->asString());
+        return codes;
+    };
+    const audio::AudioData file = disk_audio::noise(6, 2, 3);
+    const fs::path flac = app->mediaDir() / "take.flac";
+    REQUIRE(audio::writeFlac(flac, file));
+    const auto expected = requireValue(audio::readAudio(flac));
+    t.start();
+
+    // 2^36 - 1 frames, the most its header can claim, at the lowest five bytes of 21..25.
+    const auto patch = [&](bool most) {
+        std::fstream io(flac, std::ios::in | std::ios::out | std::ios::binary);
+        char bytes[5];
+        io.seekg(21).read(bytes, 5);
+        if (most) {
+            bytes[0] = static_cast<char>(bytes[0] | 0x0f);
+            std::fill(bytes + 1, bytes + 5, '\xff');
+        }
+        io.seekp(21).write(bytes, 5);
+    };
+    const auto whole = fs::file_size(flac);
+    patch(true);
+    requireValue(t.play(flac));
+    checkHeard(t.hear(), expected);
+    CHECK(errors().empty());
+    requireValue(t.play(flac, 2));  // it is known by now
+    t.decode();
+    CHECK(app->audition().status().seconds == 6);
+    app->audition().stop();
+
+    // Cut off half way: the message comes instead of silence for the rest.
+    REQUIRE(audio::writeFlac(flac, file));
+    fs::resize_file(flac, whole / 2);
+    requireValue(t.play(flac));
+    const auto heard = t.hear();
+    CHECK(heard[0].size() > 130000);
+    CHECK(heard[0].size() < 160000);
+    CHECK(errors() == std::vector<std::string>{"audio.truncated"});
+    // As it does for a place that isn't there.
+    requireValue(t.play(flac, 5));
+    t.decode();
+    CHECK_FALSE(app->audition().status().playing);
+    CHECK(errors() == std::vector<std::string>{"audio.truncated"});
+}
+
 TEST_CASE("audition: a file that moves while it plays goes on, and one that is gone says so") {
     AuditionApp t(3000);
     auto& app = t.app;
@@ -536,6 +587,8 @@ TEST_CASE("audition: a file that moves while it plays goes on, and one that is g
     CHECK(t.reader->stats().openFiles == 0);
     fs::rename(here, there);
     resume();
+    app->audition().moved(here, there);
+    CHECK(app->audition().status().path == (there / "take.wav").string());
     const auto rest = t.hear();
     const auto& left = t.backend.capture().channels[0];
     CHECK(std::equal(file.channels[0].begin(), file.channels[0].end(),

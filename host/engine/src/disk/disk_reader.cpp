@@ -22,7 +22,8 @@ struct StreamPages {
     std::atomic<bool> failed{false};
     // Under the reader's mutex.
     std::optional<Error> failure;
-    bool busy = false, removed = false;
+    bool busy = false, stopped = false, removed = false;
+    bool aside = false;  // set once
 
     ~StreamPages() {
         for (std::size_t i = 0; i < count; ++i)
@@ -150,7 +151,7 @@ bool DiskStream::failed() const SUPPLE_RT { return pages_->failed.load(std::memo
 // --- Streams and pins --------------------------------------------------------------------------
 
 DiskStream::DiskStream(std::shared_ptr<DiskReader> reader, std::unique_ptr<PageSource> source,
-                       std::size_t channels, std::int64_t frames)
+                       std::size_t channels, std::int64_t frames, bool aside)
     : reader_(std::move(reader)),
       pages_(std::make_shared<StreamPages>()),
       channels_(channels),
@@ -162,6 +163,7 @@ DiskStream::DiskStream(std::shared_ptr<DiskReader> reader, std::unique_ptr<PageS
     pages_->channels = channels;
     pages_->frames = frames;
     pages_->source = std::move(source);
+    pages_->aside = aside;
     std::lock_guard lock(reader_->mutex_);
     reader_->streams_.push_back(pages_);
 }
@@ -290,6 +292,8 @@ bool DiskReader::waitFor(const std::function<bool()>& done, std::chrono::millise
 void DiskReader::pause() {
     std::unique_lock lock(mutex_);
     ++paused_;
+    for (const auto& stream : streams_)
+        if (stream->busy) stream->source->stop(stream->stopped = true);
     changed_.wait(lock, [&] { return busy_ == 0; });
     for (const auto& stream : streams_) stream->source->close();
     open_.clear();
@@ -338,6 +342,7 @@ void DiskReader::remove(const std::shared_ptr<StreamPages>& pages) {
     std::lock_guard lock(mutex_);
     collect();
     pages->removed = true;
+    if (pages->busy) pages->source->stop(true);
     const auto its = [&](const PageSlot* slot) { return slot->owner == pages.get(); };
     std::erase_if(pending_, its);
     std::erase_if(resident_, [&](const PageSlot* slot) {
@@ -362,7 +367,8 @@ void DiskReader::collect() {
 // The page to read now: `next`, which follows the one just read, if it is
 // wanted too (a disk that has to move its head reads a run faster), else the one
 // due first. Of those already late, the one asked for last: after a seek that is
-// where the listener is. A stream is read by one thread at a time.
+// where the listener is. A stream is read by one thread at a time, and those beside
+// the project by all but one: looking for a place in a long file can take a while.
 PageSlot* DiskReader::pick(const PageSlot* next) {
     const std::int64_t now = this->now(), old = now - options_.keep.count();
     std::erase_if(pending_, [&](PageSlot* slot) {
@@ -377,9 +383,12 @@ PageSlot* DiskReader::pick(const PageSlot* next) {
                             : a.touched.load(std::memory_order_relaxed) >
                                   b.touched.load(std::memory_order_relaxed);
     };
+    const auto aside = std::ranges::count_if(
+        streams_, [](const auto& stream) { return stream->aside && stream->busy; });
+    const bool full = aside > 0 && static_cast<std::size_t>(aside) + 1 >= threads_.size();
     auto best = pending_.end();
     for (auto it = pending_.begin(); it != pending_.end(); ++it) {
-        if ((*it)->owner->busy) continue;
+        if ((*it)->owner->busy || (full && (*it)->owner->aside)) continue;
         if (*it == next) {
             best = it;
             break;
@@ -467,6 +476,7 @@ void DiskReader::run(Thread& self) {
         assert(stream);
         inRun = slot == next ? inRun + 1 : 0;
         stream->busy = true;
+        stream->source->stop(stream->stopped = false);
         ++busy_;
         // Its files count as open from here, and the ones unused for longest are
         // closed for it.
@@ -517,6 +527,8 @@ void DiskReader::run(Thread& self) {
             if (read) {
                 install(*slot, std::move(data), samples);
                 if (page + 1 < stream->count) next = slot + 1;
+            } else if (stream->stopped) {
+                pending_.push_back(slot);  // for after the pause
             } else {
                 if (!stream->failure) stream->failure = read.error();
                 slot->state.store(PageSlot::Failed, std::memory_order_release);

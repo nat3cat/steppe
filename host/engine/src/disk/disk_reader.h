@@ -36,6 +36,9 @@ class PageSource {
     virtual ~PageSource() = default;
     // Frames [first, first + count) of the stream, one pointer per channel.
     virtual Status read(std::int64_t first, std::size_t count, float* const* out) = 0;
+    // Any thread. While it is set, a read that takes long ends early with an error, and
+    // finds its place again when it is asked for next.
+    virtual void stop(bool /*now*/) {}
     // Lets go of its files. The next read opens them again.
     virtual void close() {}
     // The files under `from` are now under `to`. Only after close().
@@ -68,8 +71,10 @@ struct PageSlot {
 // Audio of a known length whose pages come and go.
 class DiskStream {
   public:
+    // `aside`: it plays beside the project, whose streams it always leaves one of
+    // the reader's threads.
     DiskStream(std::shared_ptr<DiskReader> reader, std::unique_ptr<PageSource> source,
-               std::size_t channels, std::int64_t frames);
+               std::size_t channels, std::int64_t frames, bool aside = false);
     ~DiskStream();
     DiskStream(const DiskStream&) = delete;
     DiskStream& operator=(const DiskStream&) = delete;

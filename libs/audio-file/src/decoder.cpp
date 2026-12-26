@@ -35,8 +35,10 @@ struct Input {
     std::span<const std::uint8_t> bytes;
     std::uint64_t size = 0;
     std::int64_t at = 0;  // in `bytes`
+    const std::atomic<bool>* stop = nullptr;
 
     std::size_t read(void* out, std::size_t count) {
+        if (stop && stop->load(std::memory_order_relaxed)) return 0;
         if (file) return std::fread(out, 1, count, file.get());
         const std::size_t n = std::min(count, bytes.size() - static_cast<std::size_t>(at));
         if (n) std::memcpy(out, bytes.data() + at, n);
@@ -468,9 +470,10 @@ Result<std::unique_ptr<Decoder>> openInput(Input input) {
 
 }  // namespace
 
-Result<std::unique_ptr<Decoder>> Decoder::open(const std::filesystem::path& path) {
+Result<std::unique_ptr<Decoder>> Decoder::open(const std::filesystem::path& path,
+                                               const std::atomic<bool>* stop) {
     std::error_code why;
-    Input input{File(openRegular(path, FileOpen::ReadLinked, why)), {}, 0, 0};
+    Input input{File(openRegular(path, FileOpen::ReadLinked, why)), {}, 0, 0, stop};
     if (!input.file)
         return Error("audio.open", "cannot open " + pathToUtf8(path), {}, "check the path");
     const std::int64_t size = streamSize(input.file.get());
@@ -480,7 +483,7 @@ Result<std::unique_ptr<Decoder>> Decoder::open(const std::filesystem::path& path
 }
 
 Result<std::unique_ptr<Decoder>> Decoder::open(std::span<const std::uint8_t> bytes) {
-    return openInput(Input{nullptr, bytes, bytes.size(), 0});
+    return openInput(Input{nullptr, bytes, bytes.size(), 0, nullptr});
 }
 
 }  // namespace supple::audio::detail

@@ -94,6 +94,8 @@ class AuditionPlayer {
     // closed, for a save that is about to remove it. One that plays goes on: the
     // disk reader lets go of the file and finds it where it went.
     void releaseFile();
+    // The files under `from` are now under `to`.
+    void moved(const std::filesystem::path& from, const std::filesystem::path& to);
     // Hands an opened file to the engine, and lets go of one that has ended. A file
     // that cannot be read emits audition.error.
     void service();

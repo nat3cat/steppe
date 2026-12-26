@@ -5,20 +5,18 @@
 #include <algorithm>
 #include <span>
 
+#include "supple/base/chars.h"
 #include "supple/base/files.h"
 
 namespace supple::engine::detail {
 namespace fs = std::filesystem;
 
-namespace {
-// Whether `path` was under `from`; then it is under `to`.
 bool follow(fs::path& path, const fs::path& from, const fs::path& to) {
     const fs::path inside = path.lexically_normal().lexically_relative(from.lexically_normal());
     if (inside.empty() || *inside.begin() == "..") return false;
     path = to / inside;
     return true;
 }
-}  // namespace
 
 Result<std::unique_ptr<FilePages>> FilePages::open(fs::path path, bool trusted) {
     std::unique_ptr<FilePages> pages(new FilePages(std::move(path), trusted));
@@ -76,7 +74,7 @@ Result<std::unique_ptr<ListenPages>> ListenPages::open(fs::path path) {
 
 Status ListenPages::read(std::int64_t first, std::size_t count, float* const* out) {
     if (!file_) {
-        auto file = audio::SeekReader::open(path_, kChannels);
+        auto file = audio::SeekReader::open(path_, kChannels, &stop_);
         if (!file) return std::move(file).error();
         if (file->sampleRate() != sampleRate_ ||
             static_cast<std::size_t>(file->channels()) != channels_)
@@ -85,7 +83,20 @@ Status ListenPages::read(std::int64_t first, std::size_t count, float* const* ou
                          "play it again");
         file_ = std::move(*file);
     }
-    return file_->read(first, count, out);
+    if (auto read = file_->read(first, count, out); !read) {
+        if (stop_.load(std::memory_order_relaxed)) file_.reset();
+        return read;
+    }
+    // A second of difference is how the formats count.
+    const auto end = file_->end();
+    const auto second = static_cast<std::int64_t>(sampleRate_);
+    if (end && first >= *end && *end + second < frames_)
+        return Error("audio.truncated",
+                     path_.string() + " ends after " +
+                         numberText(static_cast<double>(*end / second)) + " s, not after the " +
+                         numberText(static_cast<double>(frames_ / second)) + " s it says it has",
+                     {}, "get a whole copy of the file");
+    return okStatus();
 }
 
 void ListenPages::moved(const fs::path& from, const fs::path& to) { follow(path_, from, to); }

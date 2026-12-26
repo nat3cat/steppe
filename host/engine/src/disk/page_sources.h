@@ -3,6 +3,7 @@
 // Where a stream's pages come from: a file, and a file at another rate.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -15,6 +16,10 @@
 #include "supple/dsp/dsp.h"
 
 namespace supple::engine::detail {
+
+// Whether `path` was under `from`; then it is under `to`.
+bool follow(std::filesystem::path& path, const std::filesystem::path& from,
+            const std::filesystem::path& to);
 
 // A file as readAudio decodes it. It has to hold the audio it was opened for: a
 // file that changed fails ("engine.media_changed"), unless its content is
@@ -61,8 +66,12 @@ class ListenPages final : public PageSource {
 
     double sampleRate() const { return sampleRate_; }
     std::size_t channels() const { return channels_; }
+    // How long it says it is. If it ends well before that it was cut off, and reading
+    // on fails: "audio.truncated".
+    void lasts(std::int64_t frames) { frames_ = frames; }
 
     Status read(std::int64_t first, std::size_t count, float* const* out) override;
+    void stop(bool now) override { stop_.store(now, std::memory_order_relaxed); }
     void close() override { file_.reset(); }
     void moved(const std::filesystem::path& from, const std::filesystem::path& to) override;
 
@@ -72,6 +81,8 @@ class ListenPages final : public PageSource {
     std::filesystem::path path_;
     double sampleRate_ = 0;
     std::size_t channels_ = 0;
+    std::int64_t frames_ = 0;
+    std::atomic<bool> stop_{false};
     std::optional<audio::SeekReader> file_;
 };
 
@@ -83,6 +94,7 @@ class ResampledPages final : public PageSource {
     std::int64_t frames() const { return resampler_.frames(); }
 
     Status read(std::int64_t first, std::size_t count, float* const* out) override;
+    void stop(bool now) override { input_->stop(now); }
     void close() override { input_->close(); }
     void moved(const std::filesystem::path& from, const std::filesystem::path& to) override {
         input_->moved(from, to);

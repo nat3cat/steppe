@@ -15,6 +15,7 @@
 // declares decodes to the audio present with AudioData::truncated set.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -160,8 +161,11 @@ class FrameReader {
 // It holds the file open. One thread at a time.
 class SeekReader {
   public:
-    // Its first `maxChannels` channels.
-    static Result<SeekReader> open(const std::filesystem::path& path, int maxChannels = 64);
+    // Its first `maxChannels` channels. A distant frame can take a pass over the whole
+    // file to find. Another thread ends that by setting `stop`, which outlives the
+    // reader: read() then answers "audio.cancelled", and the reader is of no more use.
+    static Result<SeekReader> open(const std::filesystem::path& path, int maxChannels = 64,
+                                   const std::atomic<bool>* stop = nullptr);
     SeekReader(SeekReader&&) noexcept;
     SeekReader& operator=(SeekReader&&) noexcept;
     ~SeekReader();
@@ -173,14 +177,18 @@ class SeekReader {
     // from the end of the file on, which inspect() knows. "audio.read" when the
     // disk fails.
     Status read(std::int64_t first, std::size_t count, float* const* out);
+    // Where the audio ended, once a read has come to it.
+    std::optional<std::int64_t> end() const;
 
   private:
-    SeekReader(std::unique_ptr<detail::Decoder> decoder, int channels);
+    SeekReader(std::unique_ptr<detail::Decoder> decoder, int channels,
+               const std::atomic<bool>* stop);
     std::int64_t heldTo() const;
     Status decodeTo(std::int64_t end, std::int64_t from);
 
     std::unique_ptr<detail::Decoder> decoder_;
     int channels_;
+    const std::atomic<bool>* stop_;
     // What was decoded last, interleaved: the next read may begin a little before
     // the last one ended.
     std::vector<float> held_;

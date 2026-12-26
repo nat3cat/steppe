@@ -63,7 +63,9 @@ allocation. It reads inside a `ReadSection`, and a page it can see stays valid u
 of reach, and freed once every section that was open then has closed.
 
 **The threads** read the page due first. Of those that are late they take the one asked for last, because after a seek
-that is where the listener is. Up to four more pages of the same stream follow while the disk is there.
+that is where the listener is. Up to four more pages of the same stream follow while the disk is there. Finding a place
+in a long MP3 file takes a pass over all of it, so a file that is only listened to never has both threads, and
+`PageSource::stop` ends its read when it is stopped or files are to move.
 
 **Memory.** Pages hold 2^26 samples (256 MiB); the page unused for longest makes room. Pages an executor asked for within
 the last second stay even above that, and so do pinned ones. A request that nobody repeats for a second is dropped.

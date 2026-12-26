@@ -4,6 +4,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -18,8 +19,10 @@ namespace supple::audio::detail {
 // sample for sample, in every format.
 class Decoder {
   public:
-    // Errors as readAudioHead's, without the file's name.
-    static Result<std::unique_ptr<Decoder>> open(const std::filesystem::path& path);
+    // Errors as readAudioHead's, without the file's name. Once `stop` is set the file
+    // seems to end wherever it is read next.
+    static Result<std::unique_ptr<Decoder>> open(const std::filesystem::path& path,
+                                                 const std::atomic<bool>* stop = nullptr);
     // It borrows `bytes`.
     static Result<std::unique_ptr<Decoder>> open(std::span<const std::uint8_t> bytes);
     virtual ~Decoder() = default;

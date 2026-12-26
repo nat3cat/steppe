@@ -17,27 +17,33 @@ constexpr std::uint64_t kChunk = 1 << 12;
 
 }  // namespace
 
-SeekReader::SeekReader(std::unique_ptr<detail::Decoder> decoder, int channels)
-    : decoder_(std::move(decoder)), channels_(channels) {}
+SeekReader::SeekReader(std::unique_ptr<detail::Decoder> decoder, int channels,
+                       const std::atomic<bool>* stop)
+    : decoder_(std::move(decoder)), channels_(channels), stop_(stop) {}
 SeekReader::SeekReader(SeekReader&&) noexcept = default;
 SeekReader& SeekReader::operator=(SeekReader&&) noexcept = default;
 SeekReader::~SeekReader() = default;
 
-Result<SeekReader> SeekReader::open(const std::filesystem::path& path, int maxChannels) {
-    auto opened = detail::Decoder::open(path);
+Result<SeekReader> SeekReader::open(const std::filesystem::path& path, int maxChannels,
+                                    const std::atomic<bool>* stop) {
+    auto opened = detail::Decoder::open(path, stop);
     if (!opened) {
         Error error = std::move(opened).error();
         if (error.code != "audio.open") error.message = path.string() + ": " + error.message;
         return error;
     }
     const int channels = std::min(static_cast<int>((*opened)->channels), std::max(1, maxChannels));
-    return SeekReader(std::move(*opened), channels);
+    return SeekReader(std::move(*opened), channels, stop);
 }
 
 double SeekReader::sampleRate() const { return decoder_->rate; }
 
 std::int64_t SeekReader::heldTo() const {
     return from_ + static_cast<std::int64_t>(held_.size() / decoder_->channels);
+}
+
+std::optional<std::int64_t> SeekReader::end() const {
+    return ended_ ? std::optional(heldTo()) : std::nullopt;
 }
 
 // Decodes on up to `end`, keeping what is not long before `from`.
@@ -66,9 +72,12 @@ Status SeekReader::decodeTo(std::int64_t end, std::int64_t from) {
 Status SeekReader::read(std::int64_t first, std::size_t count, float* const* out) {
     const std::int64_t end = first + static_cast<std::int64_t>(count);
     if (first < 0) return Error("audio.range", "the first frame to read must not be negative");
+    const auto stopped = [&] { return stop_ && stop_->load(std::memory_order_relaxed); };
+    const auto cancelled = [] { return Error("audio.cancelled", "the read was cancelled"); };
     if (first < from_ || (first > heldTo() + kNear && !ended_)) {
         const std::int64_t to = std::max<std::int64_t>(0, first - kBehind);
         const bool there = decoder_->jump(static_cast<std::uint64_t>(to));
+        if (stopped()) return cancelled();
         // Without an index it is decoded from the start.
         if (!there && !decoder_->jump(0))
             return Error("audio.read", "the file could not be read from its start again", {},
@@ -78,6 +87,7 @@ Status SeekReader::read(std::int64_t first, std::size_t count, float* const* out
         ended_ = false;
     }
     SUPPLE_TRY(decodeTo(end, first));
+    if (stopped()) return cancelled();
     const std::size_t channels = decoder_->channels;
     const std::int64_t have = std::clamp<std::int64_t>(heldTo() - first, 0, end - first);
     for (int c = 0; c < channels_; ++c) {

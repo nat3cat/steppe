@@ -1605,6 +1605,25 @@ TEST_CASE("SeekReader finds any frames of a file of any format, near and far") {
     CHECK(requireError(SeekReader::open(kinds.dir / "missing.wav")).code == "audio.open");
 }
 
+TEST_CASE("SeekReader knows where the audio ended, and stops when it is told to") {
+    const EveryKind kinds;
+    for (const auto& file : kinds.all()) {
+        CAPTURE(file.string());
+        const auto whole = requireValue(readAudio(file));
+        const auto frames = static_cast<std::int64_t>(whole.frames());
+        std::atomic<bool> stop{false};
+        auto reader = requireValue(SeekReader::open(file, 1, &stop));
+        float got[10];
+        float* into[] = {got};
+        REQUIRE(reader.read(0, 10, into));
+        CHECK_FALSE(reader.end());
+        REQUIRE(reader.read(frames - 5, 10, into));
+        CHECK(reader.end() == frames);
+        stop = true;
+        CHECK(reader.read(0, 10, into).error().code == "audio.cancelled");
+    }
+}
+
 TEST_CASE("a WAV written to a pipe runs to the end of its file") {
     const fs::path dir = supple::test::uniqueTempDir("supple-audio-endless-");
     fs::remove_all(dir);

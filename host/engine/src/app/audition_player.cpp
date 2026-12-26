@@ -10,6 +10,7 @@
 #include "supple/base/chars.h"
 #include "supple/engine/media_cache.h"
 #include "supple/engine/realtime.h"
+#include "supple/model/objects.h"
 
 namespace supple::engine {
 namespace fs = std::filesystem;
@@ -54,8 +55,14 @@ Result<std::shared_ptr<const AuditionVoice>> loadAudition(const AuditionFile& fi
     if (!stream) {
         auto pages = detail::ListenPages::open(file.path);
         if (!pages) return std::move(pages).error();
+        const double rate = (*pages)->sampleRate();
+        const auto playable = [&](std::int64_t frames) {
+            return static_cast<double>(frames) * std::max(1., file.rate / rate) <=
+                   static_cast<double>(model::kMaxMediaFrames);
+        };
         std::int64_t frames = file.frames;
-        if (frames == 0) {  // a FLAC file made in a pipe does not say
+        // A FLAC file made in a pipe does not say, and a damaged one may say anything.
+        if (frames == 0 || !playable(frames)) {
             const auto counted = audio::decodeAudio(
                 file.path, {.begin = [](double, int, std::int64_t) { return okStatus(); },
                             .frames = [](std::span<const float>) { return okStatus(); },
@@ -63,7 +70,10 @@ Result<std::shared_ptr<const AuditionVoice>> loadAudition(const AuditionFile& fi
             if (!counted) return counted.error();
             frames = counted->frames;
         }
-        const double rate = (*pages)->sampleRate();
+        if (!playable(frames))
+            return Error("audition.file", file.path.string() + ": the file is too long to play", {},
+                         "split it into shorter files");
+        (*pages)->lasts(frames);
         const std::size_t channels = (*pages)->channels();
         std::unique_ptr<detail::PageSource> source = std::move(*pages);
         if (rate != file.rate) {
@@ -72,8 +82,8 @@ Result<std::shared_ptr<const AuditionVoice>> loadAudition(const AuditionFile& fi
             frames = resampled->frames();
             source = std::move(resampled);
         }
-        stream =
-            std::make_shared<detail::DiskStream>(file.reader, std::move(source), channels, frames);
+        stream = std::make_shared<detail::DiskStream>(file.reader, std::move(source), channels,
+                                                      frames, true);
     }
     const auto start = std::clamp<std::int64_t>(std::llround(file.start * file.rate), 0,
                                                 std::max<std::int64_t>(stream->frames() - 1, 0));
@@ -210,6 +220,12 @@ void AuditionPlayer::releaseFile() {
     loader_->resume();
 }
 
+void AuditionPlayer::moved(const fs::path& from, const fs::path& to) {
+    if (heard_) detail::follow(heard_->path, from, to);
+    if (fs::path path = info_.path; stream_ && detail::follow(path, from, to))
+        info_.path = path.string();
+}
+
 void AuditionPlayer::service() {
     if (auto done = loader_ ? loader_->take() : std::nullopt;
         done && decoding_ && done->generation == request_) {
@@ -224,8 +240,12 @@ void AuditionPlayer::service() {
         if (engine_ && engine_->config().sampleRate == rate_) {
             voice_ = engine_->audition(voice);
             stream_ = voice->stream;
-            if (heard_->info.frames == 0)
-                info_.seconds = static_cast<double>(voice->frames()) / rate_;
+            // What the file did not say, or not truly.
+            const double seconds = static_cast<double>(voice->frames()) / rate_;
+            if (std::abs(seconds - info_.seconds) > 1) {
+                info_.seconds = seconds;
+                heard_->info.frames = std::llround(seconds * heard_->info.sampleRate);
+            }
         }
         if (voice_ == 0) silence();  // or an empty file: nothing plays
         return;

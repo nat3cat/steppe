@@ -51,10 +51,13 @@ EngineApp::EngineApp(AppOptions options) : options_(std::move(options)) {
     // What reads an unsaved project's media lets go of it when a first save moves it.
     scratchSession_->addReader(
         [this](const fs::path& from, const fs::path& to) { return hashes_->letGo(from, to); });
-    scratchSession_->addReader([this](const fs::path&, const fs::path&) {
+    scratchSession_->addReader([this](const fs::path& from, const fs::path& to) {
         planMedia_->pause();
         audition_.releaseFile();
-        return [this] { planMedia_->resume(); };
+        return [=, this] {
+            planMedia_->resume();
+            audition_.moved(from, to);
+        };
     });
     scratchSession_->addReader(
         [this](const fs::path& from, const fs::path& to) { return media_.letGo(from, to); });
