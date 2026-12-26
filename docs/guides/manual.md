@@ -266,6 +266,13 @@ the item, or over a locked or looped one, always makes an item of its own.
 **In a loop**, each pass is a take. You can move the loop or switch it off while recording: each place gets an
 item with its own passes. **Punch in and out** records only within the punch range on the ruler.
 
+**To add to a part pass over pass**, a kick first and then the snare, choose **Add to the notes (overdub)** in
+the input menu of a track with a MIDI input. What you play joins the notes that are there, and in a loop you
+hear each pass from the next one on. All of it is one new take when you stop.
+
+**Notes that another track or a rack sends**, those of an arpeggiator for example, are recorded by the track
+they go to, armed and with a choice other than **Not the notes sent here** in its input menu.
+
 **A keyboard into a rack.** Select the keyboard on a channel of its own, and send that channel's MIDI to the
 rack's Notes module in the [MIDI routing](#midi). Arm this channel to record the notes, the rack's channel to
 record the sound, or both.

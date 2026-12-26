@@ -117,7 +117,13 @@ class TransportControl {
     void engineStopped(Result<std::vector<RecordedTake>> takes);
     void projectReplaced();
     void headChanged();
-    void service();  // reports recordings that fail while they run
+    void service();  // reports recordings that fail while they run, and has their passes heard
+    // What the engine plays instead of the head, if anything: while a recording repeats the song,
+    // its midi_overdub tracks play what they took so far, placed as the recording will leave it.
+    // The project itself changes when the recording ends.
+    std::optional<model::Session> heardSession();
+    // When service() will have the engine play more of it, on AppEnv::serviceMs.
+    std::optional<std::uint64_t> nextPasses() const;
 
   private:
     Status requireEngine() const;
@@ -136,6 +142,11 @@ class TransportControl {
     std::vector<std::filesystem::path> recordingFiles_;
     std::set<std::filesystem::path> failuresReported_;
     bool recordingMasters_ = false;  // armed masters record their output (ADR-0056)
+    // heardSession(): how much of the recording it was last made from, when, and whether it was
+    // more than the head.
+    RecordedMidiProgress heard_;
+    std::uint64_t heardAt_ = 0;
+    bool heardMore_ = false;
     // The head's master playrate envelope, expanded.
     struct PlayrateCurve {
         model::Id envelope;

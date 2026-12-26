@@ -168,6 +168,29 @@ void StripMenus::openInputs(const model::Id& track, const ui::Rect& anchor) {
         if (ports.list.empty() && devices.empty())
             items.push_back({.label = "the device reports no inputs", .enabled = false});
     }
+    // What becomes of the MIDI a pass brings, from the input or sent here by another track or a
+    // rack, whose notes are recorded in the MIDI modes alone.
+    const bool sent = std::any_of(s.routes.begin(), s.routes.end(), [&](const auto& route) {
+        return route.value->to.track == track && route.value->midi &&
+               (route.value->from.module || route.value->from.track);
+    });
+    if (tr && (midi || sent)) {
+        using model::RecordMode;
+        const RecordMode mode = tr->record.mode;
+        const auto choice = [&](std::string label, RecordMode m, std::string_view name) {
+            add(std::move(label), "", mode == m,
+                Value::object({{"record_mode", std::string(name)}}));
+        };
+        items.push_back(ui::MenuItem::divider());
+        items.push_back({.label = "Recorded MIDI", .enabled = false});
+        choice(midi ? "New take for each pass" : "Not the notes sent here", RecordMode::Input,
+               "input");
+        if (sent || mode == RecordMode::MidiReplace)
+            choice(midi ? "New take for each pass, with the notes sent here"
+                        : "New take for each pass",
+                   RecordMode::MidiReplace, "midi_replace");
+        choice("Add to the notes (overdub)", RecordMode::MidiOverdub, "midi_overdub");
+    }
     // Racks' Out modules feed channels as an input does (ADR-0062), listed
     // whatever the device; and a new rack on this channel.
     if (tr && tr->type == model::StripType::Channel) {

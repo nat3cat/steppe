@@ -320,7 +320,7 @@ TEST_CASE("the TCP's input menu lists the device's ports and picks one") {
     REQUIRE(model::midiInputRoute(a.app->head(), id));
     menu = openMenu();
     REQUIRE(menu);
-    CHECK(checked(*menu) == std::vector<std::string>{"Keystation"});
+    CHECK(checked(*menu) == std::vector<std::string>{"Keystation", "New take for each pass"});
     a.root->closePopups();
     running = false;
     menu = openMenu();
@@ -431,6 +431,72 @@ TEST_CASE("input menu: No input clears channels in a mixed strip selection") {
         CHECK(a.app->head().tracks.find(channelId)->record.input == input);
         CHECK(model::midiInputRoute(a.app->head(), midiId));
     }
+    a.root->setContent(std::make_unique<ui::Node>("detached"));
+}
+
+TEST_CASE("input menu: recorded MIDI makes takes or adds to the notes, and notes sent here count") {
+    App a;
+    if (!a.ok) return;
+    const cmd::Origin origin{cmd::Origin::Type::Test, "inputs", {}};
+    const auto keys = a.exec("track.add", R"({"name":"Keys"})", origin)["track"].asString();
+    const auto arp = a.exec("track.add", R"({"name":"Arp"})", origin)["track"].asString();
+    const auto pads = a.exec("track.add", R"({"name":"Pads"})", origin)["track"].asString();
+    const model::Id keysId = *model::Id::parse(keys), arpId = *model::Id::parse(arp);
+    AppShell rig(a);
+    gui::Shell& shell = rig.shell;
+    a.root->setContent(shell.build(*a.root, *a.actions));
+    using Rows = std::vector<std::string>;
+    // The rows under the heading, the chosen one marked, after choosing `pick` of them if any.
+    const auto rows = [&](const model::Id& track, const std::string& pick = {}) {
+        for (const bool picking : {true, false}) {
+            shell.sync();
+            a.root->frame(false);
+            shell.menus().openInputs(track, {100, 100, 20, 20});
+            a.root->frame(false);
+            auto* menu = a.root->find("tcp.input." + track.str());
+            REQUIRE(menu);
+            const auto span = ui::menuItems(*menu);
+            const std::vector<ui::MenuItem> items(span.begin(), span.end());
+            a.root->closePopups();
+            Rows out;
+            auto at = std::find_if(items.begin(), items.end(),
+                                   [](const auto& item) { return item.label == "Recorded MIDI"; });
+            if (at != items.end()) {
+                CHECK_FALSE(at->enabled);
+                for (++at; at != items.end() && !at->separator; ++at) {
+                    if (picking && at->label == pick) at->run();
+                    out.push_back((at->checked ? "* " : "") + at->label);
+                }
+            }
+            if (!picking || pick.empty()) return out;
+        }
+        return Rows{};
+    };
+    const auto mode = [&](const model::Id& track) {
+        return a.app->head().tracks.find(track)->record.mode;
+    };
+    // Nothing brings the track MIDI: there is nothing to choose.
+    CHECK(rows(keysId).empty());
+    a.exec("track.set", R"({"track":")" + keys + R"(","record_midi":"*"})", origin);
+    CHECK(rows(keysId) == Rows{"* New take for each pass", "Add to the notes (overdub)"});
+    CHECK(rows(keysId, "Add to the notes (overdub)") ==
+          Rows{"New take for each pass", "* Add to the notes (overdub)"});
+    CHECK(mode(keysId) == model::RecordMode::MidiOverdub);
+    // A track that another one sends its notes to records them without an input of its own.
+    a.exec("route.add", R"({"from":")" + pads + R"(","to":")" + keys + R"(","midi":{}})", origin);
+    a.exec("route.add", R"({"from":")" + keys + R"(","to":")" + arp + R"(","midi":{}})", origin);
+    CHECK(rows(arpId) == Rows{"* Not the notes sent here", "New take for each pass",
+                              "Add to the notes (overdub)"});
+    CHECK(rows(arpId, "New take for each pass") == Rows{"Not the notes sent here",
+                                                        "* New take for each pass",
+                                                        "Add to the notes (overdub)"});
+    CHECK(mode(arpId) == model::RecordMode::MidiReplace);
+    CHECK(rows(keysId, "New take for each pass, with the notes sent here") ==
+          Rows{"New take for each pass", "* New take for each pass, with the notes sent here",
+               "Add to the notes (overdub)"});
+    shell.menus().openInputs(keysId, {100, 100, 20, 20});
+    a.root->frame(false);
+    a.snapshot("tcp-input-midi.png");
     a.root->setContent(std::make_unique<ui::Node>("detached"));
 }
 

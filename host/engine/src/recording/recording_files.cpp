@@ -236,6 +236,28 @@ std::int64_t midiClock(const RecordTarget::Midi& midi, std::int64_t latency) SUP
     return midi.ports ? std::max(latency, midi.shift) : midi.shift;
 }
 
+namespace {
+void dropSounding(RecordedTake& r) {
+    std::map<std::tuple<model::Id, int, int, int>, std::size_t> sounding;
+    const std::size_t last = r.segments.empty() ? 0 : r.segments.size() - 1;
+    for (std::size_t i = 0; i < r.midi.size(); ++i) {
+        const RecordedMidiEvent& e = r.midi[i];
+        const int kind = e.bytes[0] & 0xf0;
+        if (e.run != last || (kind != 0x80 && kind != 0x90)) continue;
+        const std::tuple key{e.route, e.voice, e.bytes[0] & 15, int(e.bytes[1])};
+        if (kind == 0x90 && e.bytes[2] != 0)
+            sounding[key] = i;
+        else
+            sounding.erase(key);
+    }
+    std::vector<std::size_t> gone;
+    for (const auto& [key, at] : sounding) gone.push_back(at);
+    std::sort(gone.rbegin(), gone.rend());
+    for (const std::size_t at : gone)
+        r.midi.erase(r.midi.begin() + static_cast<std::ptrdiff_t>(at));
+}
+}  // namespace
+
 RecordedTake placeMidi(const MidiCapture& c) {
     RecordedTake r;
     r.track = c.track;
@@ -292,6 +314,7 @@ RecordedTake placeMidi(const MidiCapture& c) {
         }
     }
     if (midi.routed) {
+        if (c.goesOn) held.clear();
         // Each source ends on its own clock, even when the take spans
         // both endpoints (device latency and rendered input shift).
         for (auto& [key, off] : held) {
@@ -309,6 +332,7 @@ RecordedTake placeMidi(const MidiCapture& c) {
             return std::tuple{a.run, a.timeline, rank(a)} < std::tuple{b.run, b.timeline, rank(b)};
         });
     }
+    if (c.goesOn) dropSounding(r);
     if (c.runsFull) {
         const Error err = segmentOverflowError();
         r.failure = err;

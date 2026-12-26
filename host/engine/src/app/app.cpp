@@ -211,7 +211,9 @@ void EngineApp::headChanged() {
     // An edit that a reload since the last tick found would never play (a
     // seek's, say) is reported first: a failure of this load would take it.
     noteUnplayedEdit();
-    auto st = engine()->load(head(), projectDir());
+    const auto heard = transport_.heardSession();
+    auto st = engine()->load(heard ? *heard : head(), projectDir());
+    if (!st && heard) st = engine()->load(head(), projectDir());
     if (st) loadedHead_ = history_.versions().head();
     if (!st) {
         // This failure also ends an edit deferred before it: neither played.

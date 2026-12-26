@@ -161,4 +161,14 @@ std::vector<RecordingError> Engine::Impl::takeRecordingErrors() {
                                     : std::vector<RecordingError>{};
 }
 
+RecordedMidiProgress Engine::Impl::recordedMidi() const {
+    return control().recorderOwned_ ? control().recorderOwned_->midiProgress()
+                                    : RecordedMidiProgress{};
+}
+
+std::vector<RecordedTake> Engine::Impl::midiSoFar() {
+    return control().recorderOwned_ ? control().recorderOwned_->midiSoFar()
+                                    : std::vector<RecordedTake>{};
+}
+
 }  // namespace supple::engine

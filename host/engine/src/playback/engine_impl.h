@@ -173,6 +173,8 @@ struct Engine::Impl {
     Status setRecordingPunch(RecordedPunch punch);
     Result<std::vector<RecordedTake>> stopRecording();
     std::vector<RecordingError> takeRecordingErrors();
+    RecordedMidiProgress recordedMidi() const;
+    std::vector<RecordedTake> midiSoFar();
     bool recording() const { return control().recorderOwned_ != nullptr; }
     void holdRenderer(bool hold) {
         shared_.rendered.holdSeen_.store(false, std::memory_order_release);

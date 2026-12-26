@@ -127,6 +127,12 @@ starts). A take starts that much before the position its first frame came in at,
   [follows the harmony](launcher.md#following-the-harmony) (`record.follow_kept`) stays as it is, with the notes beside it,
   and so does one whose loop would repeat more events than [a track may hold](engine.md#notes) (`record.loop_kept`).
 
+  **Its passes are heard while they are recorded.** Once the song repeats, in a loop or after a seek, the engine plays
+  the head with what was played so far placed by this same rule (`TransportControl::heardSession`). The notes go into
+  the take that plays, not into a copy whose plug-ins would have to be started. A note joins once it has ended: all of
+  them as a new run begins, and at most every 250 ms within one. No version of the project holds this. The project
+  changes once, when the recording ends, and an edit meanwhile plays together with the passes.
+
 ## Recording over an item
 
 With `stack_takes` on, which is the default, a pass that starts inside an item becomes a take of that item, whichever

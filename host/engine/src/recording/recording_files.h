@@ -66,6 +66,7 @@ struct MidiCapture {
     std::vector<CapturedMidiEvent> events;
     std::uint64_t overflow = 0;
     bool runsFull = false;
+    bool goesOn = false;           // it is not over: a note that still sounds has no end yet
     std::int64_t audioFrames = 0;  // audio journal: complete physical prefix
     std::uint32_t channels = 0;
     RecordedPunch punch;
@@ -73,7 +74,8 @@ struct MidiCapture {
 // The clock a MIDI target's events are captured on: the device round trip,
 // or a Note Out destination's input shift.
 std::int64_t midiClock(const RecordTarget::Midi& midi, std::int64_t latency) SUPPLE_RT;
-// The take stop commits, from what was captured (events in time order).
+// The take stop commits, from what was captured (events in time order). Of a capture that goes on,
+// what stop would commit now without the notes that still sound.
 RecordedTake placeMidi(const MidiCapture& capture);
 
 // Every clock a recording's file (its MIDI journal) or replayed commit

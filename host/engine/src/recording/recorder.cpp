@@ -349,12 +349,38 @@ void drainInto(std::vector<T>& out, SpscRing<T, N>& ring) {
 }  // namespace
 
 void Recorder::drainMidi() {
-    for (auto& t : midiTracks_) drainInto(t->drained, t->ring);
+    const auto endsNote = [](const MidiEvent& e) {
+        const int kind = e.bytes[0] & 0xf0;
+        return kind == 0x80 || (kind == 0x90 && e.bytes[2] == 0);
+    };
+    std::uint64_t ended = 0;
+    {
+        std::scoped_lock lock(drainMutex_);
+        for (auto& t : midiTracks_) {
+            const auto had = static_cast<std::ptrdiff_t>(t->drained.size());
+            drainInto(t->drained, t->ring);
+            ended += static_cast<std::uint64_t>(
+                std::count_if(t->drained.begin() + had, t->drained.end(), endsNote));
+        }
+        takeRuns();  // the callback notes a run before the events in it
+    }
+    if (ended == 0) return;
+    notesEnded_.fetch_add(ended, std::memory_order_release);
+    if (mainWake_) mainWake_->notify();
 }
 
 void Recorder::drainRuns() {
+    std::scoped_lock lock(drainMutex_);
+    takeRuns();
+}
+
+void Recorder::takeRuns() {
+    const auto had = segments_.size();
     drainInto(segments_, segmentRing_);
     drainInto(anchors_, anchorRing_);
+    if (segments_.size() == had) return;
+    runsAfterFirst_.store(segments_.size(), std::memory_order_release);
+    if (mainWake_) mainWake_->notify();
 }
 
 void Recorder::lose(std::uint32_t frames) SUPPLE_RT {
@@ -495,6 +521,43 @@ void Recorder::writerLoop() {
     }
 }
 
+MidiCapture Recorder::captureOf(const MidiTrack& t, std::int64_t captured,
+                                const RecordedPunch& punch) {
+    MidiCapture c;
+    c.track = t.target.track;
+    c.rate = rate_;
+    c.start = started_.load(std::memory_order_acquire) ? start_.load(std::memory_order_relaxed) : 0;
+    c.latency = latency_;
+    c.midi = *t.target.midi;
+    c.runs = segments_;
+    c.anchors = anchors_;
+    c.captured = captured;
+    c.loop = loop_;
+    c.events = t.drained;
+    c.overflow = t.overflow.load();
+    c.runsFull = runsFull_.load(std::memory_order_acquire);
+    c.punch = punch;
+    return c;
+}
+
+std::vector<RecordedTake> Recorder::midiSoFar() {
+    if (!started_.load(std::memory_order_acquire)) return {};
+    const auto punch = getPunch();
+    std::vector<MidiCapture> captures;
+    {
+        std::scoped_lock lock(drainMutex_);
+        // After the events: what was drained was captured by now.
+        const auto captured = published_.load(std::memory_order_acquire);
+        for (const auto& t : midiTracks_) captures.push_back(captureOf(*t, captured, punch));
+    }
+    std::vector<RecordedTake> out;
+    for (MidiCapture& c : captures) {
+        c.goesOn = true;
+        out.push_back(placeMidi(c));
+    }
+    return out;
+}
+
 std::vector<RecordedTake> Recorder::finish() {
     stop_.store(true, std::memory_order_release);
     if (writer_.joinable()) writer_.join();
@@ -507,21 +570,7 @@ std::vector<RecordedTake> Recorder::finish() {
     const auto punch = getPunch();
     // MIDI (ADR-0068): placed by the rule a journal's recovery uses too.
     for (auto& t : midiTracks_) {
-        MidiCapture c;
-        c.track = t->target.track;
-        c.rate = rate_;
-        c.start = start;
-        c.latency = latency_;
-        c.midi = *t->target.midi;
-        c.runs = segments_;
-        c.anchors = anchors_;
-        c.captured = captured_;
-        c.loop = loop_;
-        c.events = t->drained;
-        c.overflow = t->overflow.load();
-        c.runsFull = runsFull;
-        c.punch = punch;
-        RecordedTake r = placeMidi(c);
+        RecordedTake r = placeMidi(captureOf(*t, captured_, punch));
         // The journal, only if this recording created it: a file already at
         // its name (refused by the exclusive creation) is someone else's,
         // and the app deletes a take's journal once a save holds the take.

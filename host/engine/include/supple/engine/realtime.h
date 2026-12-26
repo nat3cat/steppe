@@ -313,6 +313,10 @@ class Engine {
     // Also retrieves takes finalized by stop(), once, after the device stopped.
     Result<std::vector<RecordedTake>> stopRecording();
     std::vector<RecordingError> takeRecordingErrors();
+    // While recording: how far its MIDI has got, and that MIDI as stopRecording() would give it
+    // now, but for the notes that still sound.
+    RecordedMidiProgress recordedMidi() const;
+    std::vector<RecordedTake> midiSoFar();
     bool recording() const;
     // Tests: while held, the renderer renders nothing. Wait for its
     // acknowledgement before driving a manual backend into an underrun.

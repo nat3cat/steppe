@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
 #include "supple/engine/transport_control.h"
+#include <algorithm>
 #include <cmath>
 #include <utility>
 #include "app/record_targets.h"
+#include "app/take_placement.h"
 #include "recording/recording_files.h"
 #include "supple/model/numeric.h"
 
@@ -23,6 +25,15 @@ Result<RecordedPunch> punchFrames(const TransportRange& punch, double rate) {
                          static_cast<std::int64_t>(std::llround(end))};
     SUPPLE_TRY(detail::validateRecordingPunch(frames));
     return frames;
+}
+
+// Each edit of the plan costs what an edit of the project does, so notes that end soon after one
+// another go into it together.
+constexpr std::uint64_t kPassesEveryMs = 250;
+
+bool overdubs(const model::Session& s, model::Id track) {
+    const model::Track* tr = s.tracks.find(track);
+    return tr && tr->record.mode == model::RecordMode::MidiOverdub;
 }
 
 json::Value failureEvent(const RecordingError& failure) {
@@ -61,7 +72,7 @@ Status TransportControl::engineStarted(Engine& engine, const model::Session& atR
 void TransportControl::engineStopped(Result<std::vector<RecordedTake>> takes) {
     engine_ = nullptr;
     recordingFiles_.clear();
-    recordingMasters_ = false;
+    recordingMasters_ = heardMore_ = false;
     if (!takes) return;
     if (auto committed = client_.commitRecording(*takes); !committed) {
         const Error& error = committed.error();
@@ -92,6 +103,52 @@ void TransportControl::headChanged() {
 void TransportControl::service() {
     if (!engine_) return;
     for (const RecordingError& failure : engine_->takeRecordingErrors()) reportFailure(failure);
+    if (const auto due = nextPasses(); due && *due <= env_.serviceMs()) {
+        // Heard, whatever comes of it: a plan that waits for media is made once they are there.
+        heard_ = engine_->recordedMidi();
+        heardAt_ = env_.serviceMs();
+        client_.reloadPlan();
+    }
+}
+
+std::optional<std::uint64_t> TransportControl::nextPasses() const {
+    if (!engine_ || !engine_->recording()) return {};
+    const RecordedMidiProgress now = engine_->recordedMidi();
+    if (now == heard_ || now.notes == 0 || !(loop_.enabled || now.runs > 0)) return {};
+    const auto& tracks = client_.head().tracks;
+    if (std::none_of(tracks.begin(), tracks.end(), [](const auto& e) {
+            return e.value->record.armed && e.value->record.mode == model::RecordMode::MidiOverdub;
+        }))
+        return {};
+    // A new pass plays what the last one has left at once.
+    return now.runs != heard_.runs ? 0 : heardAt_ + kPassesEveryMs;
+}
+
+std::optional<model::Session> TransportControl::heardSession() {
+    heardMore_ = false;
+    if (!engine_ || !engine_->recording()) return {};
+    heard_ = engine_->recordedMidi();
+    heardAt_ = env_.serviceMs();
+    if (heard_.notes == 0 || !(loop_.enabled || heard_.runs > 0)) return {};
+    const model::Session& head = client_.head();
+    auto takes = engine_->midiSoFar();
+    std::erase_if(takes, [&](const RecordedTake& take) {
+        return !overdubs(head, take.track) || !passBounds(head, take);
+    });
+    if (takes.empty()) return {};
+    Placement how;
+    how.playedOnly = true;
+    if (const auto& punch = takes.front().punch; punch && punch->enabled) {
+        const double rate = takes.front().sampleRate;
+        how.punch = {true, static_cast<double>(punch->start) / rate,
+                     static_cast<double>(punch->end) / rate};
+    }
+    model::EditTxn txn(head, head.version);
+    if (!placeTakes(txn, head, takes, how) || txn.changes().empty()) return {};
+    auto session = txn.commit();
+    if (!session) return {};
+    heardMore_ = true;
+    return std::move(*session);
 }
 
 void TransportControl::reportFailure(const RecordingError& failure) {
@@ -222,6 +279,7 @@ Result<TransportInfo> TransportControl::record() {
     }
     recordingFiles_ = std::move(files);
     failuresReported_.clear();
+    heard_ = {};
     playStart_ = engine_->transport().seconds;
     startPlaying(metronome_.countInBars);
     return settled();
@@ -233,10 +291,12 @@ Result<std::vector<RecordedInfo>> TransportControl::endRecording() {
     recordingFiles_.clear();
     const bool masters = std::exchange(recordingMasters_, false);
     if (masters) engine_->setRecordingMasters({});
+    const bool other = std::exchange(heardMore_, false) || masters;
     const auto before = client_.head().version;
     auto committed = client_.commitRecording(*takes);
-    // The masters' own items play everywhere again. A commit has reloaded the plan already.
-    if (masters && client_.head().version == before) client_.reloadPlan();
+    // What plays is the project again: the masters' own items everywhere, and no pass that was not
+    // kept. A commit has reloaded the plan already.
+    if (other && client_.head().version == before) client_.reloadPlan();
     return committed;
 }
 

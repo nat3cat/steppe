@@ -26,6 +26,9 @@ struct Placement {
     // played beside them is an item. False for a step of an older history, which merged into the
     // item under the pass's start and left out the rest.
     bool overdubAll = true;
+    // The session is only played and nobody sees it: midi_overdub gives its notes to the take that
+    // plays instead of a copy of it, whose plug-ins would have to be started.
+    bool playedOnly = false;
     // The project's media folder, which paths inside it are stored relative to; may be empty.
     std::filesystem::path media;
     // The hash the project has for a media path, or "". May be null.

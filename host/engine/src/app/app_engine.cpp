@@ -170,6 +170,7 @@ std::optional<std::uint64_t> EngineApp::nextServiceDelayMs() const {
     };
     if (const auto due = autosaveDueMs()) at(*due);
     if (const auto retry = host_.nextRetry()) at(*retry);
+    if (const auto passes = transport_.nextPasses()) at(*passes);
     if (const auto settle = edits_.nextSettle()) at(*settle);
     if (!history_.open())
         if (const auto due = learn_->nextCommitMs()) at(*due);

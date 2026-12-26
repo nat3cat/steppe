@@ -83,6 +83,12 @@ class Recorder {
     Status open();
     void setMainThreadWake(MainThreadWake* wake) { mainWake_ = wake; }
     std::vector<RecordingError> takeErrors();  // model thread, immutable published errors
+    // Model thread, while it runs (Engine::recordedMidi(), midiSoFar()).
+    RecordedMidiProgress midiProgress() const {
+        return {notesEnded_.load(std::memory_order_acquire),
+                runsAfterFirst_.load(std::memory_order_acquire)};
+    }
+    std::vector<RecordedTake> midiSoFar();
     // Audio thread, before capture(): the loop it plays from here on. A run
     // that begins at a wrap says which loop's.
     void setLoop(LoopRange loop) SUPPLE_RT { playing_ = loop; }
@@ -103,8 +109,8 @@ class Recorder {
                      std::uint32_t frames) SUPPLE_RT;
     void captureRoutedMidi(model::Id track, std::span<const RoutedMidiEvent> events,
                            std::uint32_t frames) SUPPLE_RT;
-    // The consumer of the MIDI rings: the writer thread while recording, then
-    // finish() after joining it.
+    // The consumer of the MIDI rings and of the runs their events lie in: the
+    // writer thread while recording, then finish() after joining it.
     void drainMidi();
     // Audio thread: input that could not be placed (a playback dropout).
     void lose(std::uint32_t frames) SUPPLE_RT;
@@ -138,7 +144,7 @@ class Recorder {
         RecordTarget target;
         RecordingJournal journal;
         SpscRing<MidiEvent, 4096> ring;
-        std::vector<MidiEvent> drained;  // the writer thread, then finish()
+        std::vector<MidiEvent> drained;  // the writer thread, then finish(); see drainMutex_
         std::atomic<std::uint64_t> overflow{0};
     };
     void writerLoop();
@@ -151,6 +157,9 @@ class Recorder {
     // disk too.
     void writeJournals(bool sync);
     void drainRuns();
+    void takeRuns();  // drainRuns() with drainMutex_ held
+    // What was captured for a MIDI target up to `captured`.
+    MidiCapture captureOf(const MidiTrack& t, std::int64_t captured, const RecordedPunch& punch);
     void drain(Track& t, std::vector<float>& scratch);
     void padTo(Track& t, std::int64_t frame);
     void writeSidecars();
@@ -181,6 +190,11 @@ class Recorder {
     // thread (then read by finish() after joining it).
     SpscRing<RecordedSegment, 4096> segmentRing_;
     std::vector<RecordedSegment> segments_;  // after the first run
+    // Held by the writer thread to add to `segments_`, `anchors_` and a MIDI
+    // track's `drained`, and by the model thread to copy them. Only the writer
+    // changes them, so it reads them without.
+    std::mutex drainMutex_;
+    std::atomic<std::uint64_t> notesEnded_{0}, runsAfterFirst_{0};
     // Where the timeline is at a captured frame, ten times a second from when
     // it first follows. A full ring leaves some out.
     SpscRing<RecordedAnchor, 4096> anchorRing_;

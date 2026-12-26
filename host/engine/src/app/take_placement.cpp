@@ -521,11 +521,12 @@ bool together(const model::Session& s, const Merge& a, const Merge& b) {
 }
 
 // Layers the passes onto the take the items of `into` play, as one new take (the old one stays for
-// undo and take switching). `whole`: Placement::overdubAll.
+// undo and take switching).
 Result<std::vector<RecordedInfo>> overdubMidi(model::EditTxn& t, const model::Session& s,
                                               const RecordedTake& r, const std::vector<Run>& runs,
                                               const std::vector<Pass>& passes, double rate,
-                                              const Merge& into, bool whole) {
+                                              const Merge& into, const Placement& how) {
+    const bool whole = how.overdubAll;
     const model::Item& it = *s.items.find(into.items.front());
     const model::Take* old = s.takes.find(*it.activeTake);
     const model::ItemSpan span = model::itemSpan(s, it);
@@ -554,6 +555,11 @@ Result<std::vector<RecordedInfo>> overdubMidi(model::EditTxn& t, const model::Se
         model::MidiSource src;
         src.sequence = seq;
         music_code::preserveMidi(s, *s.takes.find(was), previous, src);
+        if (how.playedOnly) {
+            const Id source = t.create(std::move(src));
+            t.modify<model::Take>(was, [&](model::Take& x) { x.source = source; });
+            continue;
+        }
         model::Take take = *s.takes.find(was);
         take.source = t.create(std::move(src));
         take.name = (old->name.empty() ? std::string("MIDI") : old->name) + " overdub";
@@ -579,6 +585,7 @@ Result<std::vector<RecordedInfo>> overdubMidi(model::EditTxn& t, const model::Se
     }
     // Its routes, settled here and never refused (ADR-0096): a
     // recording always commits, and the routes past the limit are named.
+    if (infos.empty()) return infos;
     for (const model::RouteNotCopied& d : settleCopiedRoutes(t, true))
         infos.front().warnings.push_back({"modulation.not_copied", d.message,
                                           "/modulations/" + d.original.str(), "", r.track.str(), "",
@@ -1091,15 +1098,17 @@ ItemPlan oneTake(const ItemPlan& ip) { return {ip.start, ip.end, {ip.takes.back(
 
 // midi_overdub into `place.into`. A looping item repeats what is merged into it. Where that is more
 // than a track may hold, the commit would be refused with every other recording of the pass, so
-// the notes are laid as items of their own. `whole`: Placement::overdubAll.
+// the notes are laid as items of their own.
 Result<std::vector<RecordedInfo>> layOverdub(model::EditTxn& t, const model::Session& s,
                                              const RecordedTake& r, const std::vector<Run>& runs,
-                                             const Place& place, double rate, bool whole) {
+                                             const Place& place, double rate,
+                                             const Placement& how) {
+    const bool whole = how.overdubAll;
     const std::vector<Id>& items = place.into->items;
     const bool repeats =
         std::any_of(items.begin(), items.end(), [&](Id it) { return s.items.find(it)->loop; });
     const model::EditTxn before = t;
-    auto merged = overdubMidi(t, s, r, runs, place.plan.takes, rate, *place.into, whole);
+    auto merged = overdubMidi(t, s, r, runs, place.plan.takes, rate, *place.into, how);
     if (!merged || !repeats) return merged;
     const Status valid = model::checkInvariants(t.preview());
     if (valid || valid.error().code != "midi.budget") return merged;
@@ -1154,7 +1163,7 @@ Result<PlacedTakes> placeTakes(model::EditTxn& t, const model::Session& s,
             const ItemPlan& ip = place.plan;
             const StackTarget& target = place.over;
             if (place.into) {
-                auto laid = layOverdub(t, s, r, runs, place, rate, how.overdubAll);
+                auto laid = layOverdub(t, s, r, runs, place, rate, how);
                 if (!laid) return std::move(laid).error();
                 std::move(laid->begin(), laid->end(), std::back_inserter(out.infos));
                 continue;
