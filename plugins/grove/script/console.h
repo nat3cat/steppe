@@ -284,19 +284,19 @@ void manualKeys(Canvas& g) {
                 g.fillStyle(foot ? 0x3c796d : 0x884d38);
                 g.fillRect(x, 496, w, 7);
             }
-            g.linearGradient(x, y, x, y + h, sharp ? 0x1a1620 : 0xa99b87,
-                             sharp ? 0x332f39 : 0xf1ead4);
+            g.linearGradient(x, y, x, y + h, sharp ? 0x1a1620 : 0x494153,
+                             sharp ? 0x302735 : 0x443f4c);
             g.fillRoundRect(x + .6, y, w - 1.2, h, 2);
             if (!sharp) {
-                g.linearGradient(x, y, x, y + 32, 0xd0c0ae, 0xf5eedc);
+                g.linearGradient(x, y, x, y + 32, 0x4b4253, 0x706571);
                 g.fillRoundRect(x + .6, y, w - 1.2, h - 5, 2);
             } else {
-                g.fillStyle(0x110c16);
+                g.fillStyle(0x14111a);
                 g.fillRoundRect(x + 2, y, w - 4, h - 5, 1.8);
                 rule(g, x + 3, y + h - 7, end - 3, y + h - 7, kLine, .8);
             }
             if (power > .002 || hoverNote == i) {
-                g.globalAlpha(.17 + .76 * power);
+                g.globalAlpha(.10 + .77 * power);
                 g.fillStyle(tint[which]);
                 g.fillRoundRect(x + .4, y, w - .8, h - 1, 2);
                 g.globalAlpha(1.0);
@@ -304,8 +304,8 @@ void manualKeys(Canvas& g) {
                 g.fillCircle(x + w * .5, 499, 3);
             }
             if (imod(midi, 12) == 0)
-                mono(g, format("C%d", idiv(midi, 12) - 1), x + w * .5, 588, 10.5, 0x57463b,
-                     TextAlign::Center);
+                mono(g, format("C%d", idiv(midi, 12) - 1), x + w * .5, 588, 10.5,
+                     power > .31 ? kBack : kParchment, TextAlign::Center);
         }
     }
     if (route.index() == 1 && split.index() >= 36) {

@@ -257,7 +257,7 @@ void keyStrip(Canvas& g) {
             const double w = mini.right[i] - mini.left[i];
             const double length = layer ? mini.blackLength : mini.bottom - mini.top;
             const int colour =
-                layer ? (selected ? 0x1F493D : 0x13211C) : (selected ? 0xB6DED0 : 0x6E7D75);
+                layer ? (selected ? 0x1F493D : 0x13211C) : (selected ? 0x6ca893 : 0x494e48);
             g.fillStyle(down[i] > 0. || playing == i ? 0xF8C982 : colour);
             g.fillRoundRect(mini.left[i] + .45, mini.top, w - .9, length, .7);
         }
