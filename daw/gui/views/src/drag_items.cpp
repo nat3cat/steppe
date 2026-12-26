@@ -158,24 +158,21 @@ class MoveItems : public ItemTool {
             const auto track = trackFor(*it, rows_);
             if (!track) return;
             goes.push_back({id, to, *track});
-            const bool crosses = *track != it->track;
-            if (copy_) {
-                steps.push_back(
-                    {"item.duplicate", json::Value::object({{"item", id.str()}, {"to", to}})});
-                const std::string made = "$step" + std::to_string(steps.size() - 1) + ".id";
-                placed.push_back(placedAt(s, s, id, made, true, *track, to));
-                if (crosses)
-                    steps.push_back({"item.move", json::Value::object(
-                                                      {{"item", made}, {"track", track->str()}})});
-                continue;
-            }
-            auto args = json::Value::object({{"item", id.str()}, {"position", to}});
-            if (crosses) args["track"] = track->str();
-            steps.push_back({"item.move", std::move(args)});
-            placed.push_back(placedAt(s, s, id, id.str(), false, *track, to));
+            auto args = json::Value::object({{"item", id.str()}, {copy_ ? "to" : "position", to}});
+            if (*track != it->track) args["track"] = track->str();
+            const std::string ref = copy_ ? "copy/" + std::to_string(steps.size()) : id.str();
+            placed.push_back(placedAt(s, s, id, ref, copy_, *track, to));
+            steps.push_back({copy_ ? "item.duplicate" : "item.move", std::move(args)});
         }
         const bool one = placed.size() == 1;
-        if (g_.autoCrossfade) setFades(crossfades(s, placed), steps);
+        auto fades = g_.autoCrossfade ? crossfades(s, placed) : std::map<std::string, Fades>{};
+        // A copy is made with its fades: that of a locked item is locked, and takes none later.
+        for (std::size_t i = 0; copy_ && i < placed.size(); ++i)
+            if (const auto own = fades.extract(placed[i].ref)) {
+                if (own.mapped().in) steps[i].args["fade_in"] = *own.mapped().in;
+                if (own.mapped().out) steps[i].args["fade_out"] = *own.mapped().out;
+            }
+        setFades(fades, steps);
         auto along = g_.automationAlong(goes, copy_);
         std::ranges::move(along.steps, std::back_inserter(steps));
         const auto done = g_.runSteps(

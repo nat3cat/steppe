@@ -542,6 +542,53 @@ TEST_CASE("arrange gestures: a crossfade that a third item leaves is that of the
     CHECK(f.steps() == steps + 1);
 }
 
+TEST_CASE("arrange gestures: a locked item is copied as another is, and the copy is locked too") {
+    Fixture f;
+    if (!f.ok) return;
+    auto& g = f.view->gestures();
+    REQUIRE(f.dispatcher->execute(
+        {"track.add", json::Value::object({{"name", "Empty"}, {"index", 1}}), kUser}));
+    f.sync();
+    shorten(f);
+    Overlap o(f);
+    REQUIRE(f.dispatcher->execute(
+        {"item.set", json::Value::object({{"item", o.b.str()}, {"locked", true}}), kUser}));
+    f.sync();
+    std::string refused;
+    g.onError = [&](const Error& error) { refused = error.code; };
+    std::set<model::Id> before;
+    for (const auto& e : f.app->head().items) before.insert(e.id);
+    const auto steps = f.steps();
+    const ui::Rect r = f.rectOf(o.b);
+    const float x = r.x + 24, y = r.y + r.h / 2;
+    const double end = f.item(o.b).position + f.item(o.b).length;
+    double at = end + 2, in = 0;
+    float to = y;
+    SUBCASE("where nothing is") {}
+    SUBCASE("on another track") { to = f.view->rowRect(1).y + r.h / 2; }
+    SUBCASE("over the end of a third item") {
+        o.set(o.a, "fade_out", o.seconds);
+        const model::Id c = copyBehind(f, o.a, 12);
+        before.insert(c);
+        at = f.item(c).position + f.item(c).length - 2;
+        in = f.app->head().timeMap->secondsAt(at + 2) - f.app->head().timeMap->secondsAt(at);
+    }
+    f.drag({x, y}, {x + static_cast<float>(at - f.item(o.b).position) * f.beatPx(), to},
+           {.mods = ui::kCtrl});
+    CHECK(refused.empty());
+    std::vector<model::Id> made;
+    for (const auto& e : f.app->head().items)
+        if (!before.contains(e.id)) made.push_back(e.id);
+    REQUIRE(made.size() == 1);
+    const model::Item& copy = f.item(made.front());
+    CHECK(copy.position == doctest::Approx(at));
+    CHECK(copy.locked);
+    CHECK((copy.track == f.item(o.b).track) == (to == y));
+    CHECK(copy.fadeIn.length == doctest::Approx(in));
+    o.check(o.seconds, o.seconds);
+    CHECK(f.steps() > steps);
+}
+
 TEST_CASE("arrange gestures: what is no crossfade of the program's stays when items part") {
     Fixture f;
     if (!f.ok) return;

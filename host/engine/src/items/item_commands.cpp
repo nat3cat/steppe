@@ -72,6 +72,8 @@ struct ItemDuplicateArgs {
     bool bypassGroups = false;
     std::string item;
     std::optional<double> to;
+    std::optional<std::string> track;
+    std::optional<double> fadeIn, fadeOut;
 };
 
 struct ItemSplitArgs {
@@ -469,7 +471,16 @@ Result<ItemDuplicateResult> itemDuplicate(const ItemDuplicateArgs& a, Context& c
     model::Item copy = *s.items.find(*id);
     const double end = model::itemSpan(s, copy).startBeat + model::itemLengthBeats(s, copy);
     const double to = a.to.value_or(end);
-    model::moveItem(s, copy, copy.track, to);
+    Id track = copy.track;
+    if (a.track) {
+        auto other = existing<model::Track>(s, *a.track, "/track");
+        if (!other) return std::move(other).error();
+        SUPPLE_TRY(checkItemTrack(s, *other, copy.takes, "/track"));
+        track = *other;
+    }
+    model::moveItem(s, copy, track, to);
+    if (a.fadeIn) copy.fadeIn.length = *a.fadeIn;
+    if (a.fadeOut) copy.fadeOut.length = *a.fadeOut;
     copy.takes.clear();
     auto& txn = app(ctx).txn();
     for (Id oldId : s.items.find(*id)->takes) {
@@ -490,12 +501,20 @@ Result<ItemDuplicateResult> itemDuplicate(const ItemDuplicateArgs& a, Context& c
 void addItemDuplicate(cmd::Registry& registry) {
     Command<ItemDuplicateArgs, ItemDuplicateResult> c("item.duplicate", Kind::Edit);
     c.summary = "Copy an item and its takes to a new position (default: right after).";
+    c.description =
+        "track puts the copy on another track. A copy of a locked item is locked as well, so where "
+        "it goes and how it fades is said here.";
     c.tags = {"item"};
     c.args = schema::object<ItemDuplicateArgs>("item_duplicate_args")
                  .field("bypass_groups", &ItemDuplicateArgs::bypassGroups)
                  .defaultValue(false)
                  .field("item", &ItemDuplicateArgs::item, timelineItemArg())
                  .field("to", &ItemDuplicateArgs::to, schema::number().min(0))
+                 .field("track", &ItemDuplicateArgs::track, idArg("tr", "Track"))
+                 .field("fade_in", &ItemDuplicateArgs::fadeIn,
+                        schema::number().min(0).doc("Seconds, in place of the item's own."))
+                 .field("fade_out", &ItemDuplicateArgs::fadeOut,
+                        schema::number().min(0).doc("Seconds, in place of the item's own."))
                  .build();
     c.result = schema::object<ItemDuplicateResult>("item_duplicate_result")
                    .field("id", &ItemDuplicateResult::id)
@@ -505,8 +524,9 @@ void addItemDuplicate(cmd::Registry& registry) {
                    .build();
     c.examples = {{"Repeat", j(R"({"item":"it_1"})"), j(R"({"id":"it_2"})"), "song_with_item"}};
     c.run = itemDuplicate;
-    addChecked(registry, std::move(c),
-               {.copies = "item", .linked = EditPolicy::Linked{.changes = false}});
+    addChecked(
+        registry, std::move(c),
+        {.copies = "item", .linked = EditPolicy::Linked{.own = {"track"}, .changes = false}});
 }
 
 Result<SplitResult> itemSplit(const ItemSplitArgs& a, Context& ctx) {

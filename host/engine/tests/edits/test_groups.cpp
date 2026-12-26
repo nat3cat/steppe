@@ -146,6 +146,32 @@ TEST_CASE("groups commands: matching edits are atomic, respect locks and copy wh
     REQUIRE(dup["linked"].size() == 1);
     CHECK(h.app->head().items.size() == 5);
     h.run("history.undo");
+    // A copy of a locked item is locked too, so its place and its fades come with it.
+    h.run("item.set", R"({"item":"it_1","locked":true})");
+    dup = h.run("item.duplicate", R"({"item":"it_1","to":6,"fade_in":0.25,"fade_out":0.5})");
+    const auto copied = [&](const std::string& id) {
+        return *h.app->head().items.find(*model::Id::parse(id));
+    };
+    const auto own = copied(dup["id"].asString()), linked = copied(dup["linked"].at(0).asString());
+    CHECK(own.track == model::Id{model::Kind::Track, 1});
+    CHECK(linked.track == model::Id{model::Kind::Track, 2});
+    CHECK(own.locked);
+    for (const auto& copy : {own, linked}) {
+        CHECK(copy.position == 6);
+        CHECK(copy.fadeIn.length == .25);
+        CHECK(copy.fadeOut.length == .5);
+    }
+    h.run("history.undo");
+    dup = h.run("item.duplicate", R"({"item":"it_1","track":"tr_3","bypass_groups":true})");
+    CHECK(copied(dup["id"].asString()).track == model::Id{model::Kind::Track, 3});
+    CHECK(copied(dup["id"].asString()).locked);
+    h.run("history.undo");
+    h.run("item.set", R"({"item":"it_1","locked":false})");
+    const auto refused = [&](const char* args) {
+        return requireError(h.execute("item.duplicate", args)).code;
+    };
+    CHECK(refused(R"({"item":"it_1","track":"tr_3"})") == "group.edit_destination");
+    CHECK(refused(R"({"item":"it_1","track":"tr_99","bypass_groups":true})") == "track.unknown");
     CHECK_FALSE(h.execute("item.move", R"({"item":"it_1","track":"tr_3","position":1})"));
     h.run("item.move", R"({"item":"it_1","track":"tr_1","position":2})");
     CHECK(h.app->head().items.find({model::Kind::Item, 2})->position == 2);
