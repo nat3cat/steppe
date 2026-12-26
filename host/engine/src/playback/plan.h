@@ -192,8 +192,9 @@ struct Edge {
     std::uint32_t midiNextVoice = 0;
     std::uint64_t midiEpoch = 0;
     bool midiStarted = false, midiRelease = false, midiMuted = false;
-    // At a track: the controllers that the player its source is heard through has moved.
-    RestingControllers::Marks midiPlayed{};
+    // What this send has moved away from rest at its target, and what of it the player moved whom
+    // its source is heard through.
+    RestingControllers::Marks midiMoved{}, midiPlayed{};
     // A frontier edge (anticipative source, live target): its source's tap
     // arrives through a ring, and the callback copies it here for the target.
     bool frontier = false;

@@ -2102,3 +2102,37 @@ TEST_CASE("hardware MIDI: a mute leaves the pedal down that another track holds 
             CHECK(controllersNow(backend) == kRested);
         }
 }
+
+TEST_CASE("hardware MIDI: a bend that ends while its send is muted ends at the device") {
+    // What else moves under the mute stays there, and what the mute has put back isn't sent again.
+    using midi::ControlKind;
+    for (const bool anticipative : {false, true}) {
+        CAPTURE(anticipative);
+        const Session base(model::Tap::PreFx, false, false);
+        const auto session = withControls(base.value, {{240, ControlKind::PitchBend, 2, 0, 3000},
+                                                       {240, ControlKind::CC, 2, 64, 127},
+                                                       {960, ControlKind::PitchBend, 2, 0, 0},
+                                                       {960, ControlKind::CC, 2, 64, 0},
+                                                       {960, ControlKind::CC, 2, 11, 127},
+                                                       {960, ControlKind::CC, 2, 1, 50}});
+        auto [pool, media, backend, engine] = ManualRig(
+            {.anticipative = anticipative, .renderBlock = 64, .renderAheadMs = 10, .workers = 0},
+            {.blockSize = 64, .midiOutputs = true}, {.midiOutputPorts = {"Synth"}});
+        engine.setMidiPreferences({}, outputSettings(0, true, true));
+        REQUIRE(engine.load(session));
+        engine.play();
+        run(engine, backend, anticipative, 200);
+        CHECK(controllersNow(backend) == Controllers{{{0xb4, 64}, 127}, {{0xe4, 0}, 3000}});
+        model::EditTxn edit(session, session.version + 1);
+        edit.modify<model::Route>(base.route, [](auto& r) { r.mute = true; });
+        REQUIRE(engine.load(requireValue(edit.commit())));
+        REQUIRE(engine.awaitPlan(10));
+        run(engine, backend, anticipative, 50);
+        CHECK(controllersNow(backend) == Controllers{{{0xb4, 64}, 0}, {{0xe4, 0}, 3000}});
+        const auto before = backend.midiCapture().size();
+        run(engine, backend, anticipative, 200);
+        CHECK(controllersNow(backend) == Controllers{{{0xb4, 64}, 0}, {{0xe4, 0}, 0}});
+        CHECK(backend.midiCapture().size() == before + 1);
+        engine.stop();
+    }
+}

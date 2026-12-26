@@ -97,8 +97,9 @@ after the effects, filters one channel, moves it to another, and arrives as late
 - **A muted send ends its notes** and starts those still held when it comes back. A send after the fader also follows its
   track's mute; volume and pan mean nothing to it.
 - **A controller stays the song's or the player's on its way,** so that every track it reaches knows what a stop or a
-  loop's wrap has to put back (`PlayerControls`). What puts one back passes a mute, since what it moved came before. Of a
-  track nobody is heard through, all is the song's.
+  loop's wrap has to put back (`PlayerControls`). Of a track nobody is heard through, all is the song's.
+- **What goes to rest passes a mute** where the send has moved it before, whether a player lets go of a pedal or a stop
+  puts it back. Otherwise it would stay down for good.
 - **Sends ignore solo,** since muting what plays an instrument would silence the instrument. Soloing a track keeps the
   tracks audible that its MIDI plays.
 - **A changed send starts over:** what it delivered ends, and what its source holds begins again. An unchanged one goes on

@@ -745,14 +745,16 @@ PlayerControls& controlsOf(Node& target, const Edge& edge) SUPPLE_RT {
                        : target.controls;
 }
 
-// Whether a controller reaches its target, which files it as the song's or the
-// player's. What puts one back goes to where the target's own player has it, and
-// through a mute as well: it lifts a pedal that came before.
+// Whether a controller arrives, which its target files as the song's or the
+// player's. One that is put back goes to where the target's own player has it.
+// A mute lets through what goes to rest of what this send has moved: a pedal
+// would otherwise stay down for good.
 bool fileController(Node& target, Edge& edge, host::Event& e, bool song, bool muted) SUPPLE_RT {
     if (e.kind != host::Event::Kind::Midi) return !muted;
     PlayerControls& controls = controlsOf(target, edge);
     if (song && putsBack(e)) return controls.back(e.midi);
-    if (muted) return false;
+    if (muted && !controls.lifts(edge.midiMoved, e.midi)) return false;
+    controls.note(edge.midiMoved, e.midi);
     if (song) {
         controls.sung(e.midi);
     } else {
@@ -1045,6 +1047,7 @@ void carryEdge(Plan& to, Edge& edge, const Plan& from, const Edge& old) SUPPLE_R
     edge.midiReconcile = bool(target.rack);
     edge.midiStarted = old.midiStarted;
     edge.midiMuted = old.midiMuted;
+    edge.midiMoved = old.midiMoved;
     edge.midiEpoch = source.rack ? source.rack->midiEpoch : source.midiEpoch;
     edge.midiRelease = !compatible;
 }

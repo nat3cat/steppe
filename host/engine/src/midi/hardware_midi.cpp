@@ -577,7 +577,8 @@ void HardwareMidiRuntime::collectRoute(const Plan& plan, HardwareRoute& route, s
         --left;
         return true;
     };
-    // A controller goes back to where the port's players have it, and through a mute too.
+    // A controller goes back to where the port's players have it, and through a mute too, as one
+    // that goes to rest does: a bend would otherwise stay for good.
     const auto putBackInStream = [&](MidiOutputEvent event) SUPPLE_RT {
         const int k = Controllers::place(event.bytes);
         if (!event.size || k < 0) return;
@@ -596,7 +597,10 @@ void HardwareMidiRuntime::collectRoute(const Plan& plan, HardwareRoute& route, s
         sound(state, event, timeline);
         // Where nobody is heard, a controller that a plug-in or a rack sends is the song's too.
         const bool song = timeline || (!source.heard && Controllers::moves(event.bytes) != 0);
-        if (!state.muted && event.size) schedule(slot, event, route.delay, offset, song);
+        const bool lifts = state.muted && event.size && Controllers::place(event.bytes) >= 0 &&
+                           Controllers::rests(event.bytes);
+        if ((!state.muted && event.size) || lifts)
+            schedule(slot, event, route.delay, offset, song, lifts);
     };
 
     std::size_t next = 0;
@@ -751,7 +755,9 @@ void HardwareMidiRuntime::send(const Scheduled& scheduled, std::uint32_t frame) 
         auto& port = controls_[static_cast<std::size_t>(state.key.port)];
         const auto c = static_cast<std::size_t>(scheduled.event.bytes[0] & 15);
         const auto k = static_cast<std::size_t>(Controllers::place(scheduled.event.bytes));
-        if (port.by[c][k] != state.key.id) return;
+        const auto& [data1, data2] = port.at[c][k];
+        const auto& bytes = scheduled.event.bytes;
+        if (port.by[c][k] != state.key.id || (data1 == bytes[1] && data2 == bytes[2])) return;
         if (!device_->roomToWrite()) {
             port.owed[c] |= static_cast<std::uint16_t>(1u << k);
             controlsOwed_ = true;

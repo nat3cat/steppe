@@ -290,6 +290,41 @@ TEST_CASE("played: a cut puts the song's controllers back on a synth played by a
                     }
 }
 
+TEST_CASE("played: a pedal that comes up while its send is muted comes up at the synth" *
+          doctest::description("rt")) {
+    // The player's or the song's. What else happens under the mute stays there.
+    using Controllers = std::map<std::array<int, 2>, int>;
+    const model::Session base = sentOn(controlledSession());
+    for (const EngineOptions& options : kExecutors)
+        for (const bool song : {false, true}) {
+            INFO("anticipative " << options.anticipative << ", song " << song);
+            model::EditTxn t(base, base.version + 1);
+            using midi::ControlKind;
+            for (const auto& e : base.midi)
+                t.modify<model::MidiSource>(e.id, [&](model::MidiSource& m) {
+                    m.sequence.controls.clear();
+                    if (song)  // 25 frames a tick
+                        m.sequence.controls = {{10, ControlKind::CC, 0, 64, 100},
+                                               {480, ControlKind::CC, 0, 1, 50},
+                                               {480, ControlKind::CC, 0, 11, 127},
+                                               {480, ControlKind::CC, 0, 64, 0}};
+                });
+            const model::Session session = t.commit().value();
+            std::vector<std::array<int, 4>> keys;
+            if (!song)
+                keys = {{250, 0xb0, 64, 100},
+                        {12000, 0xb0, 1, 50},
+                        {12000, 0xb0, 11, 127},
+                        {12000, 0xb0, 64, 0}};
+            Player p{40000, options, keys};
+            p.load(session);
+            p.engine.play();
+            CHECK(leftBy(p, 6400).controllers == Controllers{{{0xb0, 64}, 100}});
+            p.load(sendMuted(session, true));
+            CHECK(leftBy(p, 16000).controllers == Controllers{{{0xb0, 64}, 0}});
+        }
+}
+
 TEST_CASE("played: what a cut leaves waiting in a send doesn't reach a strip someone plays" *
           doctest::description("rt")) {
     // From a track that nobody is heard through, whose latency holds back its

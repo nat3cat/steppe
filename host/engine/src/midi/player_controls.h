@@ -48,14 +48,18 @@ class PlayerControls {
         all.fill(Controllers::kAll);
         leave(all);
     }
-    // Marks in `played` what a player among several, with `midi`, leaves away from rest here.
-    void note(Marks& played, const std::uint8_t (&midi)[3]) const SUPPLE_RT {
+    // Marks in `away` what one of several senders, with `midi`, leaves away from rest here.
+    void note(Marks& away, const std::uint8_t (&midi)[3]) const SUPPLE_RT {
         if (movesOf(midi) == 0) return;
         const std::uint8_t heard[3] = {
             static_cast<std::uint8_t>((midi[0] & 0xf0) | channelOf(midi)), midi[1], midi[2]};
-        Controllers::note(played, heard);
+        Controllers::note(away, heard);
     }
-    // As `hear` for those marks, of a player who isn't heard any more.
+    // Whether `midi` puts at rest what its sender had moved, by those marks.
+    bool lifts(const Marks& away, const std::uint8_t (&midi)[3]) const SUPPLE_RT {
+        return Controllers::rests(midi) && (away[channelOf(midi)] & movesOf(midi)) != 0;
+    }
+    // As `hear` for the marks of a player who isn't heard any more.
     void leave(Marks& played) SUPPLE_RT {
         Controllers::take(played, [&](std::size_t c, std::size_t k) SUPPLE_RT {
             if (player_[c][k] == Controllers::kRest[k]) return;
