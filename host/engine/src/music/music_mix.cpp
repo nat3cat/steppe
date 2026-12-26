@@ -21,9 +21,8 @@ Status prepareMix(EngineApp& app, Request& work) {
             const auto& chain = work.snapshot.takes.find(*work.previous)->chain;
             model::EditTxn local(work.snapshot, work.snapshot.version);
             for (const auto& state : *states) {
-                local.putBlob(state.hash, state.blob);
-                local.modify<model::FxInstance>(chain[state.index],
-                                                [&](auto& fx) { fx.state = state.hash; });
+                local.putBlob(*state.fx.state, state.blob);
+                local.put<model::FxInstance>(chain[state.index], state.fx);
             }
             work.snapshot = local.preview();
         }

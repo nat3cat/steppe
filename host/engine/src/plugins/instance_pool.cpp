@@ -3,6 +3,7 @@
 #include "supple/engine/instance_pool.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 #include "music/music_material.h"
@@ -148,7 +149,24 @@ std::vector<model::Id> InstancePool::isolationFallbacks() const {
     return out;
 }
 
+std::map<std::uint32_t, double> displacedValues(const model::FxInstance& fx) {
+    std::map<std::uint32_t, double> own;
+    for (const std::uint32_t param : fx.displaced)
+        if (const auto value = fx.params.find(param); value != fx.params.end()) own.insert(*value);
+    return own;
+}
+
 namespace {
+// What tells the settings of an opaque FX apart: its state, and the own values that go with it.
+std::string settingsKey(const model::FxInstance& fx) {
+    if (!fx.state) return {};
+    std::string key = "blob:" + *fx.state;
+    for (const auto& [param, value] : displacedValues(fx))
+        key +=
+            " " + std::to_string(param) + "=" + std::to_string(std::bit_cast<std::uint64_t>(value));
+    return key;
+}
+
 Status applyStoredPatch(InstancePool& pool, Id id, host::Instance& in, const model::FxInstance& fx,
                         std::string_view state) {
     auto applied = music_code::applyPlayerPatch(in, fx, *fx.patch, CLAP_SUPPLE_SET_REPLACE,
@@ -176,8 +194,8 @@ Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
     } else if (fx.patch) {
         desired = "patch:" + json::writeCompact(*fx.patch);
         ++patchSerializations_;
-    } else if (fx.state) {
-        desired = "blob:" + *fx.state;
+    } else {
+        desired = settingsKey(fx);
     }
     // A new state blob is loaded into a fresh instance when the current one
     // may be processing: CLAP's state.load runs on the main thread and a
@@ -246,15 +264,12 @@ Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
         next.modulated = std::move(e.modulated);
         e = std::move(next);
         if (const auto kept = keptSettings(id, fx); kept != kept_.end()) {
-            auto restored = e.instance->loadState(kept->blob->data);
+            auto restored = load(e, *kept->blob, kept->own);
             if (!restored) {
                 instances_.erase(id);
                 return restored.error();
             }
             e.appliedState = desired;
-            e.automated = kept->automated;
-            e.own = kept->own;
-            markDisplaced(e);
             kept_.erase(kept);
         }
     }
@@ -272,10 +287,7 @@ Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
         if (fx.patch) {
             SUPPLE_TRY(applyStoredPatch(*this, id, *e.instance, fx, desired));
         } else if (const auto kept = keptSettings(id, fx); kept != kept_.end()) {
-            SUPPLE_TRY(e.instance->loadState(kept->blob->data));
-            e.automated = kept->automated;
-            e.own = kept->own;
-            markDisplaced(e);
+            SUPPLE_TRY(load(e, *kept->blob, kept->own));
             kept_.erase(kept);
         } else {
             auto it = session.blobs.find(*fx.state);
@@ -284,10 +296,7 @@ Result<host::Instance*> InstancePool::get(Id id, const model::FxInstance& fx,
                              "/fx/" + id.str() + "/state",
                              "load a project/preset containing the missing FX state blob or "
                              "capture its state again");
-            SUPPLE_TRY(e.instance->loadState(it->second->data));
-            e.own.clear();
-            e.displaced.clear();
-            for (const auto& [param, key] : e.automated) readOwnValue(e, fx, param);
+            SUPPLE_TRY(load(e, *it->second, displacedValues(fx)));
         }
         e.appliedState = desired;
         e.latencyMoves = 0;
@@ -330,14 +339,10 @@ Result<host::Instance::Notifications> InstancePool::applyPatch(Id id, const mode
 
 // --- settings the project doesn't have ------------------------------------------------------
 
-namespace {
-std::string stateKey(const model::FxInstance& fx) { return fx.state ? "blob:" + *fx.state : ""; }
-}  // namespace
-
 std::vector<InstancePool::Kept>::const_iterator InstancePool::keptSettings(
     Id id, const model::FxInstance& fx) const {
     if (fx.patch) return kept_.end();
-    return std::find_if(kept_.begin(), kept_.end(), [&, state = stateKey(fx)](const Kept& k) {
+    return std::find_if(kept_.begin(), kept_.end(), [&, state = settingsKey(fx)](const Kept& k) {
         return k.fx == id && k.plugin == fx.plugin.id && k.format == fx.plugin.format &&
                k.state == state;
     });
@@ -362,31 +367,46 @@ Result<std::shared_ptr<const model::Blob>> InstancePool::settings(Id id, const E
     return std::make_shared<const model::Blob>(model::Blob{std::move(*saved)});
 }
 
-Result<std::shared_ptr<const model::Blob>> InstancePool::currentState(
-    Id id, const model::FxInstance& fx) const {
+Result<std::shared_ptr<const model::Blob>> InstancePool::currentState(Id id,
+                                                                      model::FxInstance& fx) const {
+    const auto hashOf = [](const model::Blob& blob) { return "sha256:" + sha256Hex(blob.data); };
     // A still-running old plan must never win over a deliberate change to
     // the stored sound while the next plan prepares.
     if (const auto it = instances_.find(id);
         it != instances_.end() && !fx.patch && it->second.instance &&
         it->second.pluginId == fx.plugin.id &&
         it->second.instance->info().format == fx.plugin.format &&
-        it->second.appliedState == stateKey(fx))
-        return settings(id, it->second);
-    if (const auto kept = keptSettings(id, fx); kept != kept_.end()) return kept->blob;
-    return std::shared_ptr<const model::Blob>();
+        it->second.appliedState == settingsKey(fx)) {
+        auto held = settings(id, it->second);
+        if (held && *held) {
+            fx.state = hashOf(**held);
+            putOwnParams(id, fx);
+        }
+        return held;
+    }
+    const auto kept = keptSettings(id, fx);
+    if (kept == kept_.end()) return std::shared_ptr<const model::Blob>();
+    fx.state = hashOf(*kept->blob);
+    fx.displaced.clear();
+    for (const auto& [param, value] : kept->own) {
+        fx.params.insert_or_assign(param, value);
+        fx.displaced.insert(param);
+    }
+    return kept->blob;
 }
 
 bool InstancePool::keepSettings(Id id, const Entry& entry) {
     // A plug-in need not signal a file or editor change.
     auto held = settings(id, entry);
     if (!held) return false;
-    if (!*held || entry.appliedState == "blob:sha256:" + sha256Hex((*held)->data)) return true;
+    // The own values that go with a state are changed with it.
+    if (!*held || entry.appliedState.starts_with("blob:sha256:" + sha256Hex((*held)->data)))
+        return true;
     Kept kept{id,
               entry.pluginId,
               entry.instance->info().format,
               entry.appliedState,
               std::move(*held),
-              entry.automated,
               entry.own};
     std::erase_if(kept_, [&](const Kept& k) {
         return k.fx == id && k.plugin == kept.plugin && k.format == kept.format &&
@@ -654,12 +674,12 @@ void InstancePool::acknowledgeOutputPatch(Id id, const json::Value& patch) {
     }
 }
 
-void InstancePool::acknowledgeOutputState(Id id, const std::string& hash) {
+void InstancePool::acknowledgeOutputState(Id id, const model::FxInstance& fx) {
     if (auto it = instances_.find(id); it != instances_.end() && it->second.instance) {
-        it->second.appliedState = "blob:" + hash;
+        // One without a state is made again when the project asks for it.
+        it->second.appliedState = fx.state ? settingsKey(fx) : "blob:";
         it->second.appliedFx.reset();
         it->second.latencyMoves = 0;
-        markDisplaced(it->second);
         // It holds this state itself, not what an earlier instance made of it.
         std::erase_if(
             kept_, [&](const Kept& k) { return k.fx == id && k.state == it->second.appliedState; });
@@ -734,47 +754,29 @@ double patchValue(const params::ParamSpec& spec, const std::optional<json::Value
 }
 }  // namespace
 
-// Before an envelope moves it, a plug-in stands at its own value, unless its state was read while
-// one did. The project then has the value beside the state (PluginEdits::capture).
-void InstancePool::readOwnValue(Entry& e, const model::FxInstance& fx, std::uint32_t param) {
-    if (e.instance->info().semantic) return;
-    const auto stands = e.instance->paramValue(param);
-    const auto known = fx.params.find(param);
-    if (known == fx.params.end()) {
-        if (stands) e.own[param] = *stands;
-        return;
+Status InstancePool::load(Entry& e, const model::Blob& state,
+                          const std::map<std::uint32_t, double>& own) {
+    SUPPLE_TRY(e.instance->loadState(state.data));
+    e.automated.clear();
+    e.own.clear();
+    e.returning = 0;
+    for (const auto& [param, value] : own) {
+        // One that the plug-in has no longer is no reason to refuse the rest.
+        if (!e.instance->setParam(param, value)) continue;
+        e.own.emplace(param, value);
+        ++e.returns;
+        e.returning = 2;
     }
-    e.own[param] = known->second;
-    if (!stands || *stands != known->second) e.displaced.insert(param);
+    return okStatus();
 }
 
-// The project takes the plug-in's state as it is now. What a VST3's controller says does not
-// follow automation, so there any automated parameter may be elsewhere.
-bool InstancePool::mayStandElsewhere(const Entry& e, std::uint32_t param, double value) {
-    const auto stands = e.instance->paramValue(param);
-    return e.instance->paramsNormalized() || !stands || *stands != value;
-}
-
-void InstancePool::markDisplaced(Entry& e) {
-    e.displaced.clear();
-    for (const auto& [param, value] : e.own)
-        if (mayStandElsewhere(e, param, value)) e.displaced.insert(param);
-}
-
-std::map<std::uint32_t, double> InstancePool::displacedValues(Id id) const {
-    std::map<std::uint32_t, double> out;
-    if (const auto it = instances_.find(id); it != instances_.end() && it->second.instance)
-        for (const auto& [param, value] : it->second.own)
-            if (mayStandElsewhere(it->second, param, value)) out.emplace(param, value);
-    return out;
-}
-
-void InstancePool::noteAutomation(Id id, std::uint32_t param, const std::string& key,
-                                  const model::FxInstance& fx) {
+void InstancePool::noteAutomation(Id id, std::uint32_t param, const std::string& key) {
     const auto it = instances_.find(id);
     if (it == instances_.end() || !it->second.instance) return;
     Entry& e = it->second;
-    if (!e.automated.contains(param) && !e.own.contains(param)) readOwnValue(e, fx, param);
+    // Before an envelope moves it, a plug-in stands at its own value.
+    if (!e.instance->info().semantic && !e.automated.contains(param) && !e.own.contains(param))
+        if (const auto stands = e.instance->paramValue(param)) e.own.emplace(param, *stands);
     e.automated.insert_or_assign(param, key);
 }
 
@@ -788,7 +790,6 @@ void InstancePool::noteManualValue(Id id, std::uint32_t param) {
     if (auto it = instances_.find(id); it != instances_.end()) {
         it->second.automated.erase(param);
         it->second.own.erase(param);
-        it->second.displaced.erase(param);
     }
 }
 
@@ -824,21 +825,24 @@ void InstancePool::putOwnValues(Id id, const model::FxInstance& fx, json::Value&
     for (auto& [key, value] : own) patch["params"][key] = std::move(value);
 }
 
-std::map<std::uint32_t, double> InstancePool::ownParams(Id id, const model::FxInstance& fx) const {
-    auto out = fx.params;
+void InstancePool::putOwnParams(Id id, model::FxInstance& fx) const {
     const auto it = instances_.find(id);
     if (it == instances_.end() || !it->second.instance || it->second.pluginId != fx.plugin.id)
-        return out;
+        return;
     const Entry& e = it->second;
-    for (auto& [param, value] : out)
+    for (auto& [param, value] : fx.params)
         if (const auto stands = e.instance->paramValue(param)) value = *stands;
-    for (const auto& [param, value] : e.own) out[param] = value;
-    return out;
+    fx.displaced.clear();
+    // Whether the state has one elsewhere, only its bytes could say: automation goes on while it
+    // is read, and what a VST3's controller says does not follow it.
+    for (const auto& [param, value] : e.own) {
+        fx.params.insert_or_assign(param, value);
+        fx.displaced.insert(param);
+    }
 }
 
 void InstancePool::giveBack(Entry& e, const model::FxInstance& fx, std::uint32_t param) {
     const auto own = e.own.find(param);
-    const bool displaced = e.displaced.erase(param) != 0;
     std::optional<double> value;
     if (own != e.own.end()) value = own->second;
     // One whose automation the plug-in stopped means something else to it by now.
@@ -857,7 +861,6 @@ void InstancePool::giveBack(Entry& e, const model::FxInstance& fx, std::uint32_t
     if (!value || !e.instance->setParam(param, *value)) return;
     ++e.returns;
     e.returning = 2;
-    e.returnedDisplaced |= displaced;
 }
 
 void InstancePool::returnAutomated(const Session& s) {
@@ -901,14 +904,14 @@ std::uint64_t InstancePool::returns(Id id) const {
 
 // The plug-in has taken what was queued for it when the block after the request to process is
 // over, so a service later.
-bool InstancePool::takeReturned(Id id) {
+void InstancePool::settleReturned(Id id) {
     const auto it = instances_.find(id);
     if (it == instances_.end() || !it->second.returning || !it->second.instance ||
         it->second.instance->processRequested() || --it->second.returning)
-        return false;
+        return;
     Entry& e = it->second;
     std::erase_if(e.own, [&](const auto& own) { return !e.automated.contains(own.first); });
-    return std::exchange(e.returnedDisplaced, false);
+    ++e.returns;
 }
 
 bool InstancePool::anyAutomationCleared() const {

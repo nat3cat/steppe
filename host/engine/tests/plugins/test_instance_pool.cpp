@@ -198,7 +198,10 @@ TEST_CASE("an FX the pool remembers is compared by text once it may not describe
         // patch object from before.
         const auto moved = json::writeCompact(patch(-20));
         REQUIRE(first->setPatch(moved, CLAP_SUPPLE_SET_REPLACE));
-        pool.acknowledgeOutputState(id, "sha256:published");
+        auto published = own;
+        published.patch.reset();
+        published.state = "sha256:published";
+        pool.acknowledgeOutputState(id, published);
         REQUIRE(first->paramValue(0).value() != applied);
         auto again = requireValue(pool.get(id, own, session));
         CHECK(again->paramValue(0).value() == applied);

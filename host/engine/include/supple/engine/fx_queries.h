@@ -63,10 +63,10 @@ class FxQueries {
         json::Value changed;                       // the values as they were set
     };
     Result<PlainEdit> withPlainParams(model::Id id, const json::Value& values);
-    // The opaque state `held` of a plug-in with `values`, by parameter id, in place of its own.
-    Result<std::shared_ptr<const model::Blob>> stateWith(
-        const model::PluginRef& plugin, const model::Blob& held,
-        const std::map<std::uint32_t, double>& values);
+    // `state`, the opaque one of `fx`, with the plug-in's own values in it instead of those that
+    // automation had given it (FxInstance::displaced).
+    Result<std::shared_ptr<const model::Blob>> settledState(const model::FxInstance& fx,
+                                                            const model::Blob& state);
 
     // The probes of one load, so that each FX is restored once and each failure met once. The FX
     // objects must outlive it.

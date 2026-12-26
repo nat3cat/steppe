@@ -22,7 +22,9 @@
 //                                           2.31 a render's plugin_quality
 //                                           2.32 stretch markers count in a loop,    *
 //                                                which files were recorded together
-//                                           2.33 a gain on MIDI is heard        *
+//                                           2.33 a gain on MIDI is heard,       *
+//                                                which parameters a plug-in's     *
+//                                                state has elsewhere
 //
 // * migrated here.
 #pragma once

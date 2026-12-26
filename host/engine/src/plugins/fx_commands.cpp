@@ -3,6 +3,9 @@
 // Effects on chains: fx.add, copy, move, remove, set and restart, and a plug-in's own state as
 // an edit.
 #include <algorithm>
+#include <map>
+#include <optional>
+#include <set>
 #include <string_view>
 #include <utility>
 
@@ -64,6 +67,8 @@ struct FxCopyResult {
 
 struct StateArgs {
     std::string fx, state;
+    std::optional<std::map<std::uint32_t, double>> params;  // as FxInstance has them
+    std::optional<std::set<std::uint32_t>> displaced;
 };
 
 schema::Schema<FxRef> fxRefSchema() {
@@ -523,6 +528,8 @@ Result<Empty> fxStateCapture(const StateArgs& a, Context& ctx) {
                      "capture the plug-in's state again on this branch");
     model::FxInstance next = *s.fx.find(*id);
     next.state = a.state;
+    if (a.params) next.params = *a.params;
+    next.displaced = a.displaced.value_or(std::set<std::uint32_t>{});
     engine.txn().putBlob(a.state, std::move(blob));
     engine.txn().put<model::FxInstance>(*id, std::move(next));
     return Empty{};
@@ -539,6 +546,8 @@ void addFxStateCapture(cmd::Registry& registry) {
                         schema::string()
                             .pattern("^sha256:[0-9a-f]{64}$", "a state hash")
                             .doc("The state's blob hash, as the plug-in's state field holds it"))
+                 .field("params", &StateArgs::params, model::paramValuesSchema())
+                 .field("displaced", &StateArgs::displaced, model::paramIdsSchema())
                  .build();
     c.run = fxStateCapture;
     addChecked(registry, std::move(c));

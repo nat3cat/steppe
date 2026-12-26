@@ -143,10 +143,16 @@ an fx with envelopes, because a plan holds no values of its own
 stops: it does until the next rescan or load.
 
 **A parameter is back at its own value once nothing automates it**: its envelope or the cable into it was deleted,
-switched off or undone. A plug-in itself keeps the last value it was sent, so the pool remembers the own one: what the
-project has, or what a hand moved it to meanwhile. Copies, presets, prints and MIDI previews take that value too, and a
-state saved while an envelope moved the parameter is read again when the envelope goes
-(`host/engine/tests/plugins/test_own_values.cpp`).
+switched off or undone. A plug-in itself keeps the last value it was sent, so the pool remembers the own one: where the
+plug-in stood before the first envelope came, or what a hand moved it to since. Giving it back is nobody's edit and
+makes no step, so redo is still there.
+
+A state that is read meanwhile has the envelope's value in it, and only the plug-in could change that. So the project
+keeps the own values beside it: `params` has them, and `displaced` says for which parameters the state is wrong. Whoever
+loads the state, to play, to render or to set another parameter, sets these after it. Every place that keeps a state
+takes both from the pool at once (`InstancePool::currentState()`). A chain, a template and a preset are files for
+somewhere else, where nothing automates the plug-in: a second instance makes a state of the two for them
+(`detail::settleState()`). `host/engine/tests/plugins/test_own_values.cpp` proves these.
 
 ## Patches and presets
 

@@ -64,6 +64,17 @@ Schema<json::Value> renderSettings() {
             render::settingsSchema().jsonSchema()};
 }
 
+auto timebaseS() {
+    return schema::enumeration<Timebase>({{Timebase::Time, "time"},
+                                          {Timebase::Beats, "beats"},
+                                          {Timebase::BeatsPosition, "beats_position"}});
+}
+
+constexpr auto kFollowChoices = std::array<std::pair<ClipFollow, std::string_view>, 3>{
+    {{ClipFollow::None, "none"}, {ClipFollow::Key, "key"}, {ClipFollow::Chords, "chords"}}};
+
+}  // namespace
+
 // CLAP id -> value, as a JSON object keyed by the decimal id.
 Schema<std::map<std::uint32_t, double>> paramValuesSchema() {
     auto inner = schema::mapOf(schema::number());
@@ -92,16 +103,21 @@ Schema<std::map<std::uint32_t, double>> paramValuesSchema() {
                                                    inner.jsonSchema());
 }
 
-auto timebaseS() {
-    return schema::enumeration<Timebase>({{Timebase::Time, "time"},
-                                          {Timebase::Beats, "beats"},
-                                          {Timebase::BeatsPosition, "beats_position"}});
+Schema<std::set<std::uint32_t>> paramIdsSchema() {
+    auto inner = schema::arrayOf(schema::integer().range(0, 4294967295));
+    return {"param ids",
+            [inner](const json::Value& v, std::set<std::uint32_t>& out, schema::DecodeCtx& c,
+                    const std::string& p) {
+                std::vector<std::int64_t> ids;
+                if (!inner.decodeInto(v, ids, c, p)) return false;
+                for (const std::int64_t id : ids) out.insert(static_cast<std::uint32_t>(id));
+                return true;
+            },
+            [inner](const std::set<std::uint32_t>& ids) {
+                return inner.encode({ids.begin(), ids.end()});
+            },
+            inner.jsonSchema()};
 }
-
-constexpr auto kFollowChoices = std::array<std::pair<ClipFollow, std::string_view>, 3>{
-    {{ClipFollow::None, "none"}, {ClipFollow::Key, "key"}, {ClipFollow::Chords, "chords"}}};
-
-}  // namespace
 
 template <>
 const Schema<Monitor>& schemaOf<Monitor>() {
@@ -903,6 +919,8 @@ const Schema<FxInstance>& schemaOf<FxInstance>() {
         b.field("state", &FxInstance::state, str());
         b.field("params", &FxInstance::params, paramValuesSchema());
         dflt(b, d.params);
+        b.field("displaced", &FxInstance::displaced, paramIdsSchema());
+        dflt(b, d.displaced);
         b.field("learn", &FxInstance::learn, schema::arrayOf(paramLearnSchema()));
         dflt(b, d.learn);
         return b.build();

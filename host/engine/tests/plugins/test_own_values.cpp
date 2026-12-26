@@ -13,17 +13,23 @@
 #include "plugins/bridge_patience.h"
 #include "rack/rack_app.h"
 
+#include <span>
+
 using namespace app_test;
 
 namespace {
 
 struct Plugin {
     const char *name, *param, *own, *moved;
+    const char *other = nullptr, *value = nullptr;  // another parameter, which is not heard
 };
 // A patch, an opaque CLAP state, and a VST3 whose controller doesn't follow automation.
 constexpr Plugin kPlugins[] = {{"com.suppleaudio.test.gain", "gain", "-12", "-3"},
                                {"com.suppleaudio.test.fixed-gain", "0", "0.6", "0.9"},
                                {"Test VST3 Gain", "1", "0.3", "0.8"}};
+// The same whose own value nobody set: it is the plug-in's.
+constexpr Plugin kUnset[] = {{"com.suppleaudio.test.fixed-gain", "0", nullptr, "0.95", "1", "0"},
+                             {"Test VST3 Bank", "1", nullptr, "0.95", "5", "0.25"}};
 constexpr model::Id kFx{model::Kind::Fx, 1};
 
 // A rack whose Out is 1 while the song plays, and the plug-in on its track.
@@ -32,13 +38,15 @@ struct Rig : RackApp {
     std::unique_ptr<DummyBackend> backend;
     bool anticipative = false;
 
-    explicit Rig(const Plugin& p) : plugin(p) {
+    explicit Rig(const Plugin& p, const char* isolation = "in_process") : plugin(p) {
+        host::setBridgeExecutable(BRIDGE_PATH);
         run("project.set", R"({"console9":false})");
         run("rack.add");
         run("module.add", R"({"rack":"rk_1","type":"transport"})");
         run("cable.add", R"({"from":"mo_2.playing","to":"mo_1.l"})");
         run("fx.add", R"({"track":"tr_1","plugin":")" + std::string(p.name) + R"("})");
-        run("fx.param.set", values(p.own));
+        run("fx.set", R"({"fx":"fx_1","isolation":")" + std::string(isolation) + "\"}");
+        if (p.own) run("fx.param.set", values(p.own));
     }
     ~Rig() { app->stopEngine(); }
     std::string values(const char* value) const {
@@ -52,8 +60,10 @@ struct Rig : RackApp {
         anticipative = ahead;
         backend = std::make_unique<DummyBackend>(
             DummyBackend::Options{.mode = DummyBackend::Mode::Manual, .captureFrames = 192000});
-        REQUIRE(app->startEngine(*backend, {.sampleRate = 48000, .blockSize = 128},
-                                 {.anticipative = ahead, .workers = 0, .smoothTransport = false}));
+        REQUIRE(
+            app->startEngine(*backend, {.sampleRate = 48000, .blockSize = 128},
+                             engine::test::patient(
+                                 {.anticipative = ahead, .workers = 0, .smoothTransport = false})));
     }
     // Counted from the last edit's plan. Threads of their own prepare its media and render ahead
     // from it, and these cycles take no time that they could do it in.
@@ -83,6 +93,16 @@ struct Rig : RackApp {
         cycles(40);
     }
     double rendered() { return double(render(app->head(), 0.1).audio.channels[0].back()); }
+    // Plays with an envelope at the other value and saves the project.
+    fs::path saveMoved() {
+        start();
+        automate();
+        cycles(4);
+        CHECK(heard() > 0);
+        const fs::path file = dir / "song.supple";
+        REQUIRE(call("project.save", json::Value::object({{"path", file.string()}})));
+        return file;
+    }
 };
 
 }  // namespace
@@ -241,4 +261,189 @@ TEST_CASE("the envelope that carries modulation starts at a VST3 parameter's pla
         rig.run("history.undo");
     }
     rig.app->stopEngine();
+}
+
+TEST_CASE("setting another parameter leaves an automated one its own value" *
+          doctest::description("rt")) {
+    for (const Plugin& plugin : kUnset)
+        for (const char* isolation : {"in_process", "shared_bridge"})
+            for (const bool playing : {false, true}) {
+                CAPTURE(std::string(plugin.name));
+                CAPTURE(std::string(isolation));
+                CAPTURE(playing);
+                Rig rig(plugin, isolation);
+                const double own = rig.rendered();
+                rig.start();
+                rig.automate();
+                rig.cycles(4);
+                CHECK(rig.heard() > 1.05 * own);
+                if (!playing) rig.stand();
+                rig.run("fx.param.set", R"({"fx":"fx_1","values":{")" + std::string(plugin.other) +
+                                            "\":" + plugin.value + "}}");
+                rig.cycles(60);
+                CHECK(rig.heard() > 1.05 * own);
+                rig.run("env.remove", R"({"env":"en_1"})");
+                rig.cycles(60);
+                CHECK(rig.heard() == own);
+                CHECK(rig.rendered() == own);
+            }
+}
+
+TEST_CASE("a project saved while an envelope moved a parameter still has its own value") {
+    for (const auto& plugins : {std::span<const Plugin>(kPlugins), std::span<const Plugin>(kUnset)})
+        for (const Plugin& plugin : plugins)
+            for (const char* isolation : {"in_process", "shared_bridge"}) {
+                CAPTURE(std::string(plugin.name));
+                CAPTURE(std::string(isolation));
+                Rig rig(plugin, isolation);
+                const double own = rig.rendered();
+                const auto file = rig.saveMoved();
+                // Where no plug-in ran while the envelope was there.
+                RackApp later;
+                const auto open = json::Value::object({{"path", file.string()}});
+                REQUIRE(later.call("project.open", open));
+                const auto rendered = [&] {
+                    return double(later.render(later.app->head(), 0.1).audio.channels[0].back());
+                };
+                CHECK(rendered() > 1.05 * own);
+                later.run("env.remove", R"({"env":"en_1"})");
+                CHECK(rendered() == own);
+                // Another edit of the plug-in, and a second save and opening, keep it.
+                if (plugin.other)
+                    later.run("fx.param.set", R"({"fx":"fx_1","values":{")" +
+                                                  std::string(plugin.other) + "\":" + plugin.value +
+                                                  "}}");
+                CHECK(rendered() == own);
+                later.run("project.save");
+                REQUIRE(later.call("project.open", open));
+                CHECK(rendered() == own);
+            }
+}
+
+TEST_CASE("undo and redo across the end of an envelope only walk through history" *
+          doctest::description("rt")) {
+    for (const auto& plugins : {std::span<const Plugin>(kPlugins), std::span<const Plugin>(kUnset)})
+        for (const Plugin& plugin : plugins)
+            for (const char* isolation : {"in_process", "shared_bridge"}) {
+                CAPTURE(std::string(plugin.name));
+                CAPTURE(std::string(isolation));
+                Rig rig(plugin, isolation);
+                const double own = rig.rendered();
+                rig.saveMoved();
+                const auto envelopes = [&] { return rig.app->head().envelopes.size(); };
+                const auto level = [&] {
+                    return rig.app->head().tracks.find(model::Id{model::Kind::Track, 1})->volumeDb;
+                };
+                const auto label = [&] {
+                    return rig.app->versions().history(1).front()->txn.label;
+                };
+                rig.run("env.remove", R"({"env":"en_1"})");
+                rig.cycles(60);
+                // Nobody edited the plug-in.
+                CHECK(label() != "Plug-in state");
+                rig.run("track.set", R"({"track":"tr_1","volume_db":-6})");
+                rig.cycles(20);
+                while (envelopes() == 0) {
+                    rig.run("history.undo");
+                    rig.cycles(60);
+                }
+                CHECK(rig.heard() > 1.05 * own);
+                while (envelopes() != 0) {
+                    rig.run("history.redo");
+                    rig.cycles(60);
+                }
+                CHECK(rig.heard() == own);
+                while (level() != -6) {
+                    REQUIRE(rig.call("history.redo"));
+                    rig.cycles(60);
+                }
+            }
+}
+
+TEST_CASE("chains, templates and presets have a plug-in's own values, not those of the moment" *
+          doctest::description("rt")) {
+    for (const auto& plugins : {std::span<const Plugin>(kPlugins), std::span<const Plugin>(kUnset)})
+        for (const Plugin& plugin : plugins)
+            for (const char* isolation : {"in_process", "shared_bridge"})
+                for (const bool saved : {false, true}) {
+                    CAPTURE(std::string(plugin.name));
+                    CAPTURE(std::string(isolation));
+                    CAPTURE(saved);
+                    Rig rig(plugin, isolation);
+                    const double own = rig.rendered();
+                    if (saved) {
+                        rig.saveMoved();
+                    } else {
+                        rig.start();
+                        rig.automate();
+                        rig.cycles(4);
+                    }
+                    CHECK(rig.heard() > 1.05 * own);
+                    rig.run("fx.chain.save", R"({"track":"tr_1","name":"C"})");
+                    rig.run("track.template.save", R"({"track":"tr_1","name":"T"})");
+                    rig.run("fx.preset.save", R"({"fx":"fx_1","name":"P"})");
+                    rig.app->stopEngine();
+                    rig.run("env.remove", R"({"env":"en_1"})");
+                    const auto loaded =
+                        rig.run("fx.chain.load", R"({"track":"tr_1","name":"C","mode":"replace"})");
+                    CHECK(rig.rendered() == own);
+                    rig.run("fx.preset.load", R"({"fx":")" +
+                                                  loaded.find("effects")->at(0).asString() +
+                                                  R"(","name":"P"})");
+                    CHECK(rig.rendered() == own);
+                    // The template's effect alone, where the rack plays.
+                    const auto made = rig.run("track.template.load", R"({"name":"T"})");
+                    rig.run("fx.remove",
+                            R"({"fx":")" + loaded.find("effects")->at(0).asString() + "\"}");
+                    rig.run("fx.copy", R"({"fx":")" + made.find("effects")->at(0).asString() +
+                                           R"(","track":"tr_1"})");
+                    CHECK(rig.rendered() == own);
+                }
+}
+
+TEST_CASE("a rack preset has its plug-ins' own values, not those a cable gave them" *
+          doctest::description("rt")) {
+    for (const Plugin& plugin : {kUnset[0], kUnset[1]}) {
+        CAPTURE(std::string(plugin.name));
+        RackApp rig;
+        rig.run("project.set", R"({"console9":false})");
+        rig.run("rack.add");
+        rig.run("module.add", R"({"rack":"rk_1","type":"transport"})");
+        rig.run("module.add", R"({"rack":"rk_1","plugin":")" + std::string(plugin.name) + "\"}");
+        rig.run("cable.add", R"({"from":"mo_2.playing","to":"mo_3.in_l"})");
+        rig.run("cable.add", R"({"from":"mo_3.out_l","to":"mo_1.l"})");
+        const auto rendered = [&] {
+            return double(rig.render(rig.app->head(), 0.1).audio.channels[0].back());
+        };
+        const double own = rendered();
+        rig.run("cable.add", R"({"from":"mo_2.playing","to":"fx_1.)" + std::string(plugin.param) +
+                                 R"(","amount":0.1})");
+        DummyBackend backend({.mode = DummyBackend::Mode::Manual});
+        REQUIRE(rig.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 128},
+                                     {.anticipative = false, .workers = 0}));
+        REQUIRE(rig.app->transport().play());
+        for (int i = 0; i < 40; ++i) {
+            backend.run(1);
+            rig.app->tick();
+        }
+        CHECK(rendered() > 1.05 * own);
+        rig.run("rack.preset.save", R"({"rack":"rk_1","name":"R"})");
+        rig.app->stopEngine();
+        rig.run("rack.remove", R"({"rack":"rk_1"})");
+        const auto rack = rig.run("rack.add", R"({"track":"tr_1"})").find("rack")->asString();
+        rig.run("rack.preset.load", R"({"rack":")" + rack + R"(","name":"R"})");
+        CHECK(rendered() > 1.05 * own);
+        std::vector<json::Value> into;
+        for (const auto& e : rig.app->head().cables)
+            if (e.value->to.object.kind == model::Kind::Fx && e.value->amount)
+                into.push_back(json::Value::object(
+                    {{"from", e.value->from.object.str() + "." + e.value->from.key},
+                     {"to", e.value->to.object.str() + "." + e.value->to.key}}));
+        REQUIRE(into.size() == 1);
+        REQUIRE(rig.call("cable.remove", into.front()));
+        while (!rig.app->head().envelopes.empty())
+            rig.run("env.remove",
+                    R"({"env":")" + rig.app->head().envelopes.begin()->id.str() + "\"}");
+        CHECK(rendered() == own);
+    }
 }

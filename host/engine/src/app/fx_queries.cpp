@@ -17,21 +17,28 @@ namespace supple::engine {
 using model::Id;
 
 namespace {
-// `held`: what the running plug-in holds, in place of the state it was given.
+Status restoreState(host::Instance& instance, const model::FxInstance& fx,
+                    const model::Blob& state) {
+    SUPPLE_TRY(instance.loadState(state.data));
+    // The instance may have no such parameter any more.
+    for (const auto& [id, value] : displacedValues(fx)) (void)instance.setParam(id, value);
+    return okStatus();
+}
+
+// `held`: the bytes of the state, where the session may not have them.
 Status restoreFx(host::Instance& instance, const model::FxInstance& fx, const model::Session& s,
                  const model::Blob* held = nullptr) {
-    if (fx.patch)
-        SUPPLE_TRY(music_code::applyPlayerPatch(instance, fx, *fx.patch, CLAP_SUPPLE_SET_REPLACE));
-    else if (held)
-        SUPPLE_TRY(instance.loadState(held->data));
-    else if (fx.state) {
+    if (!fx.patch && held) return restoreState(instance, fx, *held);
+    if (!fx.patch && fx.state) {
         const auto blob = s.blobs.find(*fx.state);
         if (blob == s.blobs.end())
             return Error("fx.state", "the state blob is missing", "/fx/state",
                          "load a project or preset containing this state blob, or capture the FX "
                          "state again");
-        SUPPLE_TRY(instance.loadState(blob->second->data));
+        return restoreState(instance, fx, *blob->second);
     }
+    if (fx.patch)
+        SUPPLE_TRY(music_code::applyPlayerPatch(instance, fx, *fx.patch, CLAP_SUPPLE_SET_REPLACE));
     for (const auto& [id, value] : fx.params) SUPPLE_TRY(instance.setParam(id, value));
     return {};
 }
@@ -298,8 +305,9 @@ Result<FxQueries::PlainEdit> FxQueries::withPlainParams(Id id, const json::Value
     auto& instance = *restored->use;
     // The state this makes replaces the running plug-in's, so it starts from what that holds: a
     // plug-in need not have said what changed in its editor.
-    const auto held = client_.instances().currentState(id, *fx);
-    SUPPLE_TRY(restoreFx(instance, *fx, s, held ? held->get() : nullptr));
+    model::FxInstance now = *fx;
+    const auto held = client_.instances().currentState(id, now);
+    SUPPLE_TRY(restoreFx(instance, now, s, held ? held->get() : nullptr));
     const auto params = instance.params();
     std::map<std::uint32_t, double> pending;
     json::Value changed = json::Value::object();
@@ -343,21 +351,21 @@ Result<FxQueries::PlainEdit> FxQueries::withPlainParams(Id id, const json::Value
     }
     auto state = stateAfter(instance, pending, s.project->sampleRate);
     if (!state) return std::move(state).error();
-    PlainEdit out{*fx, std::move(*state), std::move(changed)};
+    PlainEdit out{std::move(now), std::move(*state), std::move(changed)};
     out.fx.state = "sha256:" + sha256Hex(out.state->data);
+    out.fx.displaced.clear();  // no automation reaches the instance that saved it
     for (const auto& [param, value] : pending) out.fx.params[param] = value;
     return out;
 }
 
-Result<std::shared_ptr<const model::Blob>> FxQueries::stateWith(
-    const model::PluginRef& plugin, const model::Blob& held,
-    const std::map<std::uint32_t, double>& values) {
-    auto info = library_.find(plugin.id);
+Result<std::shared_ptr<const model::Blob>> FxQueries::settledState(const model::FxInstance& fx,
+                                                                   const model::Blob& state) {
+    auto info = library_.find(fx.plugin.id);
     if (!info) return std::move(info).error();
     auto made = library_.make(*info);
     if (!made) return std::move(made).error();
-    SUPPLE_TRY((*made)->loadState(held.data));
-    return stateAfter(**made, values, client_.view().project->sampleRate);
+    SUPPLE_TRY(restoreState(**made, fx, state));
+    return stateAfter(**made, {}, client_.view().project->sampleRate);
 }
 
 // --- modulation targets --------------------------------------------------------------------

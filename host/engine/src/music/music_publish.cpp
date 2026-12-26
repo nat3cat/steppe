@@ -5,6 +5,7 @@
 #include "music/music_publish.h"
 #include "music/music_hash.h"
 #include "music/music_rack_destination.h"
+#include "plugins/fx_presets.h"
 #include "project/media_files.h"
 #include "supple/base/files.h"
 #include "supple/base/sha256.h"
@@ -433,11 +434,11 @@ Result<std::vector<TakeState>> takeStates(EngineApp& host, const model::Session&
         const auto& fx = *s.fx.find(id);
         const auto* base = host.head().fx.find(id);
         if (!base || fx.state != base->state || fx.plugin != base->plugin) continue;
-        auto saved = host.instances().currentState(id, fx);
+        model::FxInstance now = fx;
+        auto saved = host.instances().currentState(id, now);
         if (!saved) return saved.error();
-        if (!*saved) continue;
-        auto hash = sha256Text((*saved)->data);
-        if (fx.state != hash) states.push_back({i, std::move(hash), std::move(*saved)});
+        if (*saved && fx.state != now.state)
+            states.push_back({i, std::move(now), std::move(*saved)});
     }
     return states;
 }
@@ -486,9 +487,8 @@ Result<json::Value> publish(EngineApp& host, cmd::Dispatcher& bus, const cmd::Or
             const auto chain = host.txn().get<model::Take>(id)->chain;
             for (const auto& state : *states) {
                 if (state.index >= chain.size()) return stale();
-                host.txn().putBlob(state.hash, state.blob);
-                auto args =
-                    json::Value::object({{"fx", chain[state.index].str()}, {"state", state.hash}});
+                host.txn().putBlob(*state.fx.state, state.blob);
+                auto args = detail::stateCaptureArgs(chain[state.index], state.fx);
                 auto captured = bus.execute({"fx.state.capture", std::move(args), origin});
                 if (!captured) return captured.error();
             }

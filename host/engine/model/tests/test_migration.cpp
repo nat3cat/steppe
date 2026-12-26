@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -390,4 +391,42 @@ TEST_CASE("a 2.32 file: a gain that MIDI didn't have is gone, and it sounds as i
     const Session now = opened(file("33", sections), &warnings);
     CHECK(item(now, 1) == -6);
     CHECK(warnings.empty());
+}
+
+TEST_CASE("a 2.32 file: an own value is known where an envelope had moved it in a saved state") {
+    const std::string hash = "sha256:" + std::string(64, 'a');
+    const auto effect = [&](const char* plugin) {
+        return R"({"plugin":{"format":"clap","id":")" + std::string(plugin) + R"("},"state":")" +
+               hash + R"(","params":{"0":0.5,"4294967295":0.25}})";
+    };
+    const auto envelope = [](const char* on, const char* active, const char* points) {
+        return R"({"target":{"object":")" + std::string(on) +
+               R"(","param":"4294967295"},"timebase":"beats","active":)" + active +
+               R"(,"points":[)" + points + "]}";
+    };
+    const std::string sections = R"(
+        "project":{"name":"Own","masters":["tr_0"],
+                   "next_ids":{"tp":2,"ts":2,"tr":2,"fx":4,"en":4}},
+        "tracks":{"tr_0":{"name":"Master","type":"master","children":["tr_1"]},
+                  "tr_1":{"name":"Keys","type":"channel","parent":"tr_0",
+                          "chain":["fx_1","fx_2","fx_3"]}},
+        "fx":{"fx_1":)" + effect("a") +
+                                 R"(,"fx_2":)" + effect("b") + R"(,"fx_3":)" + effect("c") + R"(},
+        "envelopes":{"en_1":)" + envelope("fx_1", "true", R"({"pos":0,"value":0.75})") +
+                                 R"(,"en_2":)" +
+                                 envelope("fx_2", "false", R"({"pos":0,"value":0.75})") +
+                                 R"(,"en_3":)" + envelope("fx_3", "true", "") + R"(},
+        "sources":{"blobs":{")" + hash +
+                                 R"(":"AAAA"}})";
+    const auto displaced = [](const Session& s, std::uint32_t fx) {
+        return s.fx.find({Kind::Fx, fx})->displaced;
+    };
+    const Session old = opened(file("32", sections));
+    CHECK(displaced(old, 1) == std::set<std::uint32_t>{4294967295});
+    CHECK(old.fx.find({Kind::Fx, 1})->params.at(4294967295) == .25);
+    // Neither of these moves anything: the state is the sound.
+    CHECK(displaced(old, 2).empty());
+    CHECK(displaced(old, 3).empty());
+    // This build says it where it is so.
+    CHECK(displaced(opened(file("33", sections)), 1).empty());
 }

@@ -29,6 +29,10 @@ namespace detail {
 class RackPool;  // the module instances of racks
 }
 
+// The own values of an opaque plug-in that the state of `fx` has elsewhere: whoever loads that
+// state into an instance sets them after it.
+std::map<std::uint32_t, double> displacedValues(const model::FxInstance& fx);
+
 // Owns the plugin instances for a session's fx objects (main thread). An
 // instance is created on first use and reused while its plugin stays the
 // same; its patch or state is (re)applied when the model's changes.
@@ -59,12 +63,13 @@ class InstancePool {
     // Once no plan can use them, release FX belonging to non-selected
     // takes on items and clips. Also used with the engine stopped.
     void pruneInactiveTakes(const model::Session& session);
-    // On the model thread, ask for the latest opaque settings, even if
-    // a take just became active and its player hasn't loaded yet. An
-    // empty pointer leaves the model as it stands. A save failure is
-    // distinct from a plug-in that doesn't offer opaque state.
+    // On the model thread, gives `fx` the latest opaque settings, even if
+    // a take just became active and its player hasn't loaded yet: the state,
+    // whose bytes this returns, and with it `params` and which of them the
+    // state has displaced. An empty pointer leaves `fx` as it stands. A save
+    // failure is distinct from a plug-in that doesn't offer opaque state.
     Result<std::shared_ptr<const model::Blob>> currentState(model::Id id,
-                                                            const model::FxInstance& fx) const;
+                                                            model::FxInstance& fx) const;
     // Also destroys instances whose fx no longer exists in `session` (call it once
     // no plan uses them), keeping their settings for undo, and replaced
     // instances retired at a generation up to `liveGeneration` (the newest plan
@@ -175,9 +180,10 @@ class InstancePool {
     // The parameters that envelopes moved, each with the key it is automated under. A plug-in keeps
     // the last value it was sent, so the pool keeps what it had of its own: the patch's value, or
     // for an opaque plug-in the value it stood at when the first envelope came to it, or was
-    // moved to since. Main thread, for as long as the instance lives.
-    void noteAutomation(model::Id id, std::uint32_t param, const std::string& key,
-                        const model::FxInstance& fx);
+    // moved to since. A state read meanwhile has the envelope's value, so whoever keeps one keeps
+    // the own values with it (FxInstance::displaced), and whoever loads one is given them.
+    // Main thread, for as long as the instance lives.
+    void noteAutomation(model::Id id, std::uint32_t param, const std::string& key);
     void noteOwnValue(model::Id id, std::uint32_t param, double value);  // a hand set it
     void noteManualValue(model::Id id, std::uint32_t param);  // it is its own again as it stands
     const std::map<std::uint32_t, std::string>& automatedKeys(model::Id id) const;
@@ -186,20 +192,18 @@ class InstancePool {
                                    std::uint32_t param) const;
     // `patch`, read from the running plug-in, with those values in it.
     void putOwnValues(model::Id id, const model::FxInstance& fx, json::Value& patch) const;
-    // An opaque plug-in's own values where it may stand at others now.
-    std::map<std::uint32_t, double> displacedValues(model::Id id) const;
-    // Its `params` as they stand, apart from automation.
-    std::map<std::uint32_t, double> ownParams(model::Id id, const model::FxInstance& fx) const;
+    // An opaque plug-in's `params` as they stand apart from automation, and which of them a state
+    // it saves now has elsewhere.
+    void putOwnParams(model::Id id, model::FxInstance& fx) const;
     // Gives every parameter back its own value that no envelope of `session` moves any more. Once
     // no plan that automated it can send.
     void returnAutomated(const model::Session& session);
     // Gives one its own value while its envelope stays, for a hand that writes it from there on.
     void takeBack(model::Id id, const model::FxInstance& fx, std::uint32_t param);
-    // How often that was done to `id`: its state changed, and nobody edited it.
+    // How often own values were sent to `id` or arrived: its state changed, and nobody edited it.
     std::uint64_t returns(model::Id id) const;
-    // Whether values given back have arrived in a plug-in whose state in the project was read
-    // while automation held them elsewhere: that is to be read again. True once.
-    bool takeReturned(model::Id id);
+    // Asked at every service: once what was given back has arrived, a state has it too.
+    void settleReturned(model::Id id);
     bool anyAutomationCleared() const;   // for any instance
     void resetAutomation(model::Id id);  // explicit model reload
     // Main thread, from a plan's prepare: the CLAP parameters of `id` any plan
@@ -220,8 +224,8 @@ class InstancePool {
     // Main thread, only after applying plug-in-originated values to its model
     // patch: acknowledge that patch without sending it back on the next get().
     void acknowledgeOutputPatch(model::Id id, const json::Value& patch);
-    // The equivalent acknowledgement for captured opaque state.
-    void acknowledgeOutputState(model::Id id, const std::string& hash);
+    // The equivalent acknowledgement for captured opaque state, `fx`'s.
+    void acknowledgeOutputState(model::Id id, const model::FxInstance& fx);
 
     std::size_t retired() const { return retired_.size(); }
     // FX patches get() has serialized to compare or apply them (tests
@@ -246,12 +250,11 @@ class InstancePool {
         std::optional<Error> failure;
         std::vector<std::uint32_t> clearedAutomation;
         std::map<std::uint32_t, std::string> automated;
-        std::map<std::uint32_t, double> own;  // noteAutomation(), plain; not of a semantic one
-        // Those at another value in the state the project has.
-        std::set<std::uint32_t> displaced;
+        // The own values, plain, of what automation holds and of what was given back and has
+        // not arrived; not of a semantic one.
+        std::map<std::uint32_t, double> own;
         std::uint64_t returns = 0;
         int returning = 0;                         // services until what was given back has arrived
-        bool returnedDisplaced = false;            // one of those was displaced
         std::vector<std::uint32_t> modulated;      // modulatedParams(), sorted
         bool modulatedNow = false;                 // the last prepare bound a route or cable
         int latencyMoves = 0;                      // since then or the FX's last edit
@@ -259,15 +262,15 @@ class InstancePool {
         bool latencyHit = false;                   // more of them than an edit explains
         std::string routes;                        // as last asked with
         std::optional<std::string> modulationOff;  // the routes disabled for it
-        std::string appliedState;                  // canonical patch text or blob hash last applied
+        std::string appliedState;                  // settingsKey() of what was last applied
         // The model's object it was applied from, while that is the
         // session's own (kept, so its address cannot be reused).
         std::shared_ptr<const model::FxInstance> appliedFx;
     };
     void retire(std::unique_ptr<host::Instance> instance);
-    static void readOwnValue(Entry& entry, const model::FxInstance& fx, std::uint32_t param);
-    static bool mayStandElsewhere(const Entry& entry, std::uint32_t param, double value);
-    static void markDisplaced(Entry& entry);
+    // Loads a state and gives the plug-in its own values that the state has elsewhere.
+    static Status load(Entry& entry, const model::Blob& state,
+                       const std::map<std::uint32_t, double>& own);
     static void giveBack(Entry& entry, const model::FxInstance& fx, std::uint32_t param);
     model::Isolation resolveIsolation(const model::FxInstance& fx, const host::PluginInfo& info,
                                       bool* fallback) const;
@@ -290,9 +293,7 @@ class InstancePool {
         std::string plugin, format;
         std::string state;  // Entry::appliedState
         std::shared_ptr<const model::Blob> blob;
-        // Automation may have moved parameters in it.
-        std::map<std::uint32_t, std::string> automated;
-        std::map<std::uint32_t, double> own;
+        std::map<std::uint32_t, double> own;  // where the blob may have automation's values
     };
     std::vector<Kept> kept_;  // the oldest first
     std::size_t keptLimit_ = std::size_t{256} << 20;

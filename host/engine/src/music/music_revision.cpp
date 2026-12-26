@@ -68,6 +68,7 @@ Result<Value> attachRevision(const Revision& change, Context& ctx) {
         effect.patch = change.sound.patch;
         effect.state.reset();
         effect.params.clear();
+        effect.displaced.clear();
     });
     return Value::object({{"fx", change.fx.str()}});
 }

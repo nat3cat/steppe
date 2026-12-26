@@ -15,19 +15,16 @@ using model::Id;
 std::string stateHash(std::span<const std::uint8_t> bytes) { return "sha256:" + sha256Hex(bytes); }
 
 namespace {
-// What a running plain plug-in holds now, as a project save takes it: a
-// plug-in may change its state without telling the host (an editor edit),
-// and the model's blob is then older. None when it is not running, is frozen
-// or reports nothing; one that cannot report adds an fx.state warning.
-std::optional<std::vector<std::uint8_t>> liveState(EngineApp& app, const model::Session& s, Id id,
-                                                   const model::FxInstance& fx,
-                                                   std::vector<schema::Warning>& unread) {
-    if (model::frozenOwner(s, id) || model::frozenRackHome(s, id)) return std::nullopt;
+// Gives `fx` what a running plain plug-in holds now, as a project save takes
+// it: a plug-in may change its state without telling the host (an editor
+// edit), and the model's blob is then older. None when it is not running, is
+// frozen or reports nothing; one that cannot report adds an fx.state warning.
+std::shared_ptr<const model::Blob> liveState(EngineApp& app, const model::Session& s, Id id,
+                                             model::FxInstance& fx,
+                                             std::vector<schema::Warning>& unread) {
+    if (model::frozenOwner(s, id) || model::frozenRackHome(s, id)) return nullptr;
     auto state = app.instances().currentState(id, fx);
-    if (state) {
-        if (*state) return (*state)->data;
-        return std::nullopt;
-    }
+    if (state) return std::move(*state);
     std::string where = fx.plugin.name.empty() ? id.str() : fx.plugin.name;
     if (const auto track = model::trackOfFx(s, id))
         if (const model::Track* t = s.tracks.find(*track)) where += " on " + t->name;
@@ -35,18 +32,49 @@ std::optional<std::vector<std::uint8_t>> liveState(EngineApp& app, const model::
                       where + ": its current state could not be read (" + state.error().message +
                           "); the state saved before is kept",
                       "/fx/" + id.str()});
-    return std::nullopt;
+    return nullptr;
 }
 }  // namespace
+
+std::shared_ptr<const model::Blob> settleState(EngineApp& app, model::FxInstance& fx,
+                                               std::shared_ptr<const model::Blob> state) {
+    if (fx.displaced.empty()) return state;
+    auto settled = app.fx().settledState(fx, *state);
+    if (!settled) return state;
+    fx.state = stateHash((*settled)->data);
+    fx.displaced.clear();
+    return std::move(*settled);
+}
+
+json::Value stateCaptureArgs(Id id, const model::FxInstance& fx) {
+    auto args = json::Value::object({{"fx", id.str()},
+                                     {"state", fx.state.value_or("")},
+                                     {"params", model::paramValuesSchema().encode(fx.params)}});
+    if (!fx.displaced.empty()) args["displaced"] = model::paramIdsSchema().encode(fx.displaced);
+    return args;
+}
 
 Result<std::vector<json::Value>> encodeEffects(EngineApp& app, const model::Session& s,
                                                const std::vector<Id>& chain,
                                                std::vector<schema::Warning>* live) {
     std::vector<json::Value> effects;
     for (Id id : chain) {
-        const auto& fx = *s.fx.find(id);
+        model::FxInstance fx = *s.fx.find(id);
         auto info = app.plugins().find(fx.plugin.id);
         if (!info) return std::move(info).error();
+        std::shared_ptr<const model::Blob> state;
+        if (!info->semantic) {
+            if (live) state = liveState(app, s, id, fx, *live);
+            if (!state && fx.state) {
+                const auto blob = s.blobs.find(*fx.state);
+                if (blob == s.blobs.end())
+                    return Error("engine.blob_missing", "missing state for " + id.str(), "/effects",
+                                 "capture the plugin state again");
+                state = blob->second;
+            }
+            // Nothing automates the plug-in where this goes.
+            if (state) state = settleState(app, fx, std::move(state));
+        }
         auto value = model::toJson(fx);
         value["plugin"]["name"] = fx.plugin.name;
         value["plugin"]["vendor"] = fx.plugin.vendor;
@@ -65,26 +93,16 @@ Result<std::vector<json::Value>> encodeEffects(EngineApp& app, const model::Sess
             value["patch"] = std::move(*patch);
             value.asObject().erase("state");
         } else {
-            std::vector<std::uint8_t> bytes;
-            auto now = live ? liveState(app, s, id, fx, *live) : std::nullopt;
-            if (now) {
-                bytes = std::move(*now);
-            } else if (fx.state) {
-                const auto blob = s.blobs.find(*fx.state);
-                if (blob == s.blobs.end())
-                    return Error("engine.blob_missing", "missing state for " + id.str(), "/effects",
-                                 "capture the plugin state again");
-                bytes = blob->second->data;
-            } else {
+            if (!state) {
                 auto probe = app.plugins().make(*info);
                 if (!probe) return std::move(probe).error();
                 for (const auto& [param, v] : fx.params) SUPPLE_TRY((*probe)->setParam(param, v));
-                auto state = (*probe)->saveState();
-                if (!state) return std::move(state).error();
-                bytes = std::move(*state);
+                auto saved = (*probe)->saveState();
+                if (!saved) return std::move(saved).error();
+                state = std::make_shared<const model::Blob>(model::Blob{std::move(*saved)});
             }
             value.asObject().erase("patch");
-            value["state"] = base64Encode(bytes);
+            value["state"] = base64Encode(state->data);
         }
         effects.push_back(std::move(value));
     }
@@ -160,12 +178,6 @@ Status captureLiveState(EngineApp& app, Id id, model::FxInstance& fx,
     if (!state) return std::move(state).error();
     if (!*state) return {};
     blob = std::move(*state);
-    // Automation is not a setting: what it moves goes back to where it was. A plug-in that a second
-    // instance cannot do that with is taken as it is now.
-    if (const auto own = app.instances().displacedValues(id); !own.empty())
-        if (auto settled = app.fx().stateWith(fx.plugin, *blob, own)) blob = std::move(*settled);
-    fx.state = stateHash(blob->data);
-    fx.params = app.instances().ownParams(id, fx);
     fx.patch.reset();
     return {};
 }

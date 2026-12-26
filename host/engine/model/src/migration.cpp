@@ -370,6 +370,29 @@ Result<Session> dropUnheardGains(Session s, const ProjectWarnings& warn) {
     return migrated.commit();
 }
 
+// Before 2.33 a state read while an envelope moved a parameter had the envelope's value, and only
+// `params` the plug-in's own. Nothing said so, except that the envelope is there.
+Result<Session> markDisplaced(Session s) {
+    EditTxn migrated(s, 0);
+    bool changed = false;
+    for (const auto& entry : s.envelopes) {
+        const Envelope& env = *entry.value;
+        if (env.target.object.kind != Kind::Fx || !env.active ||
+            (env.points.empty() && effectivePoints(s, entry.id).empty()))
+            continue;
+        const FxInstance* fx = s.fx.find(env.target.object);
+        if (!fx || !fx->state) continue;
+        for (const auto& [param, value] : fx->params) {
+            if (std::to_string(param) != env.target.param) continue;
+            migrated.modify<FxInstance>(env.target.object,
+                                        [&](FxInstance& x) { x.displaced.insert(param); });
+            changed = true;
+        }
+    }
+    if (!changed) return s;
+    return migrated.commit(EditTxn::Source::Migration);
+}
+
 // Up to 2.8, selecting a keyboard could replace the rack Out's route. Restores
 // only the rack input, so loading such a file agrees with loading what a later
 // build saved of it.
@@ -458,6 +481,7 @@ Result<Session> migrateSession(Session s, int minor, std::vector<schema::Warning
     if (out && minor < 9) out = restoreRackInputs(std::move(*out), warn);
     if (out && minor < 32) out = dropUnheardWarps(std::move(*out), warn);
     if (out && minor < 33) out = dropUnheardGains(std::move(*out), warn);
+    if (out && minor < 33) out = markDisplaced(std::move(*out));
     return out;
 }
 }  // namespace supple::model

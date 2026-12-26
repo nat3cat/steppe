@@ -105,7 +105,7 @@ struct Processing {
 // refers to the original chain whose order is checked above.
 struct TakeState {
     std::size_t index;
-    std::string hash;
+    model::FxInstance fx;  // with the state, whose bytes are in `blob`
     std::shared_ptr<const model::Blob> blob;
 };
 Result<std::vector<TakeState>> takeStates(EngineApp& app, const model::Session& session, Id take);

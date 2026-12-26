@@ -5,6 +5,9 @@
 // omitted, so files and diffs stay small; decoding fills them back in.
 #pragma once
 
+#include <cstdint>
+#include <map>
+#include <set>
 #include <string>
 #include <string_view>
 
@@ -26,6 +29,8 @@ schema::Schema<sync::FrameRate>
 frameRateSchema();                          // "23.976" | "24" | "25" | "29.97df" | "29.97" | "30"
 schema::Schema<Timebase> timebaseSchema();  // time | beats | beats_position
 schema::Schema<PinMap> pinMapSchema();      // {in, out, key}: 1-based track channels
+schema::Schema<std::map<std::uint32_t, double>> paramValuesSchema();  // plain, by id
+schema::Schema<std::set<std::uint32_t>> paramIdsSchema();
 schema::Schema<MidiControl> midiControlSchema();  // {kind, channel, number, device}
 schema::Schema<ControlMode> controlModeSchema();  // absolute | relative1..3 | toggle
 // A ControlBinding's members on the schema of a type that extends it: midi,

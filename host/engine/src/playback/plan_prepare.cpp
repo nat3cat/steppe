@@ -474,8 +474,7 @@ void prepareLanes(Plan& p, const Session& s) {
                     continue;
                 }
                 resolved->lane.curve.draw(std::move(curve));
-                p.pool->noteAutomation(st.fx, resolved->lane.clapId, env.target.param,
-                                       *s.fx.find(st.fx));
+                p.pool->noteAutomation(st.fx, resolved->lane.clapId, env.target.param);
                 resolved->lane.envelope = entry.id;
                 resolved->lane.writes = !clipOf && p.gestureHolds && model::writes(env.mode);
                 resolved->lane.latches = env.mode != model::EnvMode::Touch;

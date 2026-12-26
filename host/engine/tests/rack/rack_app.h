@@ -28,7 +28,11 @@ struct RackApp {
     RackApp() {
         AppOptions options;
         options.workdir = dir;
-        options.presetDir = dir / "presets";  // never the user's config
+        // Never the user's config.
+        options.presetDir = dir / "presets";
+        options.chainDir = dir / "chains";
+        options.templateDir = dir / "templates";
+        options.rackPresetDir = dir / "rack-presets";
         options.pluginPath = {kFixture, FIXTURE_VST3_PATH};
         app = engine_fixture::createApp(options, model::Project::linear());
         bus = std::make_unique<cmd::Dispatcher>(registry, *app);

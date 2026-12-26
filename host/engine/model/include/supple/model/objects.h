@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -551,6 +552,9 @@ struct FxInstance {
     std::optional<json::Value> patch;
     std::optional<std::string> state;  // "sha256:<hex>" into Session::blobs
     std::map<std::uint32_t, double> params;
+    // Those of `params` that `state` has at another value, because an envelope or modulation held
+    // them there as it was read. A plug-in that loads the state is given them too (2.33).
+    std::set<std::uint32_t> displaced;
     std::vector<ParamLearn> learn;  // MIDI learn, one per parameter
     bool operator==(const FxInstance&) const = default;
 };

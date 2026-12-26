@@ -175,8 +175,8 @@ bool Engine::Impl::servicePlugins() {
         const bool cleared = plugins_.automationCleared(fx.id);
         auto notes = plugins_.service(fx.id);
         auto& dirty = control().dirtyStates_;
-        if ((plugins_.takeReturned(fx.id) || notes.stateDirty) &&
-            std::find(dirty.begin(), dirty.end(), fx.id) == dirty.end())
+        plugins_.settleReturned(fx.id);
+        if (notes.stateDirty && std::find(dirty.begin(), dirty.end(), fx.id) == dirty.end())
             dirty.push_back(fx.id);
         // A restart waiting on processing takes the plug-in off the
         // executors; once restarted, its (new) latency is compensated.

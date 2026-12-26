@@ -55,10 +55,20 @@ Result<std::vector<PreparedFx>> prepareEffects(EngineApp& app,
                                                const std::string& base);
 
 // Gives `fx` the settings the running plug-in has now, an editor edit the
-// model has not seen included: a patch, or a state whose bytes go to `blob`.
-// Without a running one `fx` stays as it is. Changes neither session nor history.
+// model has not seen included: a patch, or a state whose bytes go to `blob`,
+// with the own values that automation has displaced in it. Without a running
+// one `fx` stays as it is. Changes neither session nor history.
 Status captureLiveState(EngineApp& app, model::Id id, model::FxInstance& fx,
                         std::shared_ptr<const model::Blob>& blob);
+
+// `state`, `fx`'s, with the own values in it that automation had displaced, for a file
+// that holds nothing but a state. A plug-in that a second instance cannot do that with
+// keeps the state, and `fx.displaced` says so.
+std::shared_ptr<const model::Blob> settleState(EngineApp& app, model::FxInstance& fx,
+                                               std::shared_ptr<const model::Blob> state);
+
+// The arguments of fx.state.capture that give the FX `id` the opaque settings of `fx`.
+json::Value stateCaptureArgs(model::Id id, const model::FxInstance& fx);
 
 // Creates a prepared effect, in no chain, in the open transaction; its id.
 model::Id installEffect(EngineApp& app, PreparedFx& prepared);

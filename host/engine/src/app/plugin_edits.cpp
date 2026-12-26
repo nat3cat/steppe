@@ -6,7 +6,7 @@
 #include <limits>
 #include <memory>
 #include "music/music_material.h"
-#include "supple/base/sha256.h"
+#include "plugins/fx_presets.h"
 #include "supple/engine/engine_host.h"
 #include "supple/engine/instance_pool.h"
 #include "supple/model/freeze.h"
@@ -181,10 +181,10 @@ bool PluginEdits::reporting(Id fx) const {
 }
 
 void PluginEdits::remember(Id fx, Visit& visit) {
-    const model::FxInstance& now = *history_.head().fx.find(fx);
+    model::FxInstance now = *history_.head().fx.find(fx);
+    const auto project = now.state;
     const auto held = client_.instances().currentState(fx, now);
-    visit = {held && *held ? "sha256:" + sha256Hex((*held)->data) : "", now.state, 0,
-             client_.instances().returns(fx)};
+    visit = {held && *held ? *now.state : "", project, 0, client_.instances().returns(fx)};
     if (const Engine* engine = host_.engine()) visit.epoch = engine->meterClock().epoch;
 }
 
@@ -242,6 +242,7 @@ PluginOutputs PluginEdits::take() {
     InstancePool& pool = client_.instances();
     for (const auto& fx : history_.head().fx) {
         if (pool.service(fx.id).stateDirty) stateChanged(fx.id);
+        pool.settleReturned(fx.id);
         host::Instance* instance = pool.find(fx.id);
         if (!instance) continue;
         auto idle = instance->takeIdleOutputs();
@@ -570,8 +571,8 @@ Status PluginEdits::commit(const Param& param, const Movement& movement, bool to
     if (!at.semantic) {
         auto saved = instance->saveState();
         if (!saved) return std::move(saved).error();
-        next.state = "sha256:" + sha256Hex(*saved);
-        next.params = pool.ownParams(id, next);
+        next.state = detail::stateHash(*saved);
+        pool.putOwnParams(id, next);
         next.params[number] = *value;
         state = std::make_shared<const model::Blob>(model::Blob{std::move(*saved)});
     }
@@ -614,7 +615,7 @@ Status PluginEdits::commit(const Param& param, const Movement& movement, bool to
         if (at.semantic && as.patch)
             pool.acknowledgeOutputPatch(param.first, *as.patch);
         else
-            pool.acknowledgeOutputState(param.first, as.state.value_or(""));
+            pool.acknowledgeOutputState(param.first, as);
     };
     const auto own = pool.ownValue(id, *fx, number);
     pool.noteOwnValue(id, number, *value);
@@ -673,28 +674,24 @@ Status PluginEdits::capture(Id id) {
     const model::FxInstance* fx = s.fx.find(id);
     if (!fx) return okStatus();
     InstancePool& pool = client_.instances();
-    auto current = pool.currentState(id, *fx);
+    const model::FxInstance before = *fx;
+    model::FxInstance next = before;
+    auto current = pool.currentState(id, next);
     if (!current) return std::move(current).error();
-    if (!*current) return okStatus();
-    const std::string hash = "sha256:" + sha256Hex((*current)->data);
-    if (fx->state == hash) return okStatus();
+    if (!*current || before.state == next.state) return okStatus();
     cmd::Origin origin = byPlugin();
     origin.gesture = "state:" + id.str();
     const auto step = history_.begin(origin, "Plug-in state");
     if (!step) return okStatus();
-    history_.record("fx.state.capture", json::Value::object({{"fx", id.str()}, {"state", hash}}));
-    history_.txn().putBlob(hash, std::move(*current));
-    model::FxInstance next = *fx;
-    next.state = hash;
-    next.params = pool.ownParams(id, *fx);
-    const std::string previous = fx->state.value_or("");
-    history_.txn().put<model::FxInstance>(id, std::move(next));
-    pool.acknowledgeOutputState(id, hash);  // the instance holds it: no reload
+    history_.record("fx.state.capture", detail::stateCaptureArgs(id, next));
+    history_.txn().putBlob(*next.state, std::move(*current));
+    history_.txn().put<model::FxInstance>(id, next);
+    pool.acknowledgeOutputState(id, next);  // the instance holds it: no reload
     if (history_.commit(*step)) {
-        pool.settingsSaved(id, hash);
-        remember(id, hash);
+        pool.settingsSaved(id, *next.state);
+        remember(id, *next.state);
     } else {
-        pool.acknowledgeOutputState(id, previous);
+        pool.acknowledgeOutputState(id, before);
     }
     return okStatus();
 }

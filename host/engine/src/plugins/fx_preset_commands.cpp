@@ -354,6 +354,7 @@ void setState(EngineApp& app, Id id, std::vector<std::uint8_t> state) {
     app.txn().modify<model::FxInstance>(id, [&](model::FxInstance& f) {
         f.state = hash;
         f.params.clear();  // the state holds every value
+        f.displaced.clear();
     });
 }
 
@@ -545,7 +546,7 @@ Result<PathResult> fxPresetSave(const PresetSaveArgs& a, cmd::Context& ctx) {
     std::shared_ptr<const model::Blob> blob;
     SUPPLE_TRY(detail::captureLiveState(app, id, now, blob));
     if (blob) {
-        doc.state = base64Encode(blob->data);
+        doc.state = base64Encode(detail::settleState(app, now, std::move(blob))->data);
     } else if (now.patch) {
         doc.patch = *now.patch;
     } else {
