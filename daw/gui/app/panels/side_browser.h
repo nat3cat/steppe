@@ -102,6 +102,7 @@ class SideBrowser {
     // The file played from here and what the engine said of it.
     struct Playing {
         BrowserPage* page;
+        std::string id;  // the row's
         std::filesystem::path path;
         std::string name;
         std::string said;  // the page's status line

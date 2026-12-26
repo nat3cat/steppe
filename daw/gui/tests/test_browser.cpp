@@ -1134,6 +1134,89 @@ TEST_CASE("the side panel's browser finds a project's own copy of its media") {
           "WAV \u00b7 0:03");  // the save took its copy along
 }
 
+TEST_CASE("a recording that plays in the browser goes on when a save moves the project's media") {
+    Fixture f(false, Fixture::Bundle::Archived, "unsaved");
+    if (!f.ok) return;
+    audio::AudioData audio;
+    audio.sampleRate = 8000;
+    audio.channels.assign(1, std::vector<float>(80 * 8000, 0.25f));
+    const auto inMedia = [&] { return f.app->mediaDir() / "Vocal-1.wav"; };
+    const std::filesystem::path recorded = inMedia();
+    std::filesystem::create_directories(recorded.parent_path());
+    REQUIRE(audio::writeWav(recorded, audio));
+    auto add = json::Value::object({{"position", 0.0}, {"audio_file", recorded.string()}});
+    add["track"] = f.call("track.add", json::parse(R"({"name":"Vocal"})").value())["track"];
+    (void)f.call("item.add", add);
+
+    gui::BrowserDrag drag(*f.root);
+    gui::SideBrowser browser(*f.root, *f.commands, f.selection, *f.fx, drag);
+    gui::SidePanel side(*f.root);
+    side.addTab("browser", "Browser", ui::Icon::Browser, browser.build(),
+                [&](bool on) { browser.setVisible(on); });
+    f.root->find("window")->add(side.build());
+    side.show("browser");
+    browser.show("media");
+    f.root->frame(false);
+    engine::DummyBackend backend({.mode = engine::DummyBackend::Mode::Manual});
+    gui::test::EngineStop stop{*f.app};
+    REQUIRE(f.app->startEngine(backend, {.sampleRate = 48000, .blockSize = 256},
+                               {.anticipative = false}));
+    const auto pass = [&] {
+        f.app->tick();
+        while (f.app->audition().status().decoding) {
+            std::this_thread::yield();
+            f.app->tick();
+        }
+        browser.sync();
+        f.root->frame(false);
+    };
+    const auto status = [&] { return f.app->audition().status(); };
+    const auto button = [&] { return f.root->find("side.browser.media.play")->valueText(); };
+    REQUIRE(browser.page("media").rowCount() == 1);
+    browser.focusSearch();
+    f.root->text("vocal");  // the first row found is chosen
+    f.root->frame(false);
+    REQUIRE(f.root->click("side.browser.media.play"));
+    pass();
+    backend.run(40);
+    REQUIRE(status().playing);
+
+    // The first save takes the recording out of the unsaved project's folder.
+    auto save = json::Value::object({{"path", (f.dir / "song" / "song.json").string()}});
+    (void)f.call("project.save", save);
+    const std::filesystem::path moved = inMedia();
+    REQUIRE(moved != recorded);
+    REQUIRE(std::filesystem::exists(moved));
+    REQUIRE_FALSE(std::filesystem::exists(recorded));
+    pass();
+    CHECK(button() == "Stop");
+    CHECK(browser.auditioned() == moved);
+    CHECK(browser.page("media").row(0).path == moved);
+    CHECK(status().playing);
+    CHECK(status().position == doctest::Approx(40 * 256 / 48000.0));
+
+    // The bar's places are in the file where it is now.
+    const ui::Rect bar = f.root->find("side.browser.media.place")->bounds();
+    const ui::Point half{bar.x + bar.w / 2, bar.y + bar.h / 2};
+    f.root->pointer({ui::PointerEvent::Type::Down, half, 1, 1});
+    f.root->pointer({ui::PointerEvent::Type::Up, half, 1, 1});
+    pass();
+    CHECK(status().position == doctest::Approx(40).epsilon(0.02));
+
+    // Neither another edit nor a copy of the project elsewhere ends it.
+    (void)f.call("track.add", json::parse(R"({"name":"Other"})").value());
+    pass();
+    CHECK(button() == "Stop");
+    save["path"] = (f.dir / "elsewhere" / "song.json").string();
+    (void)f.call("project.save", save);
+    REQUIRE(inMedia() != moved);
+    pass();
+    CHECK(status().playing);
+    CHECK(button() == "Stop");
+    REQUIRE(f.root->click("side.browser.media.play"));
+    CHECK_FALSE(status().playing);
+}
+
 // Two projects made by the same steps have the same head version: the page
 // tells the projects apart, not only the versions.
 TEST_CASE("the side panel's browser lists the opened project's media, not the last one's") {

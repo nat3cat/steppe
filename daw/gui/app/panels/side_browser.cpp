@@ -293,7 +293,10 @@ void SideBrowser::addAudioFiles(BrowserPage& page, BrowserPage::Texts texts) {
     page.onPlace = [this, &page](double seconds) { play(page, seconds); };
     page.onChosen = [this, &page] {  // another row: what plays stops
         const BrowserItem* chosen = page.chosen();
-        if (playing_ && playing_->page == &page && (!chosen || chosen->path != playing_->path))
+        if (!playing_ || playing_->page != &page) return;
+        // A source whose file is elsewhere since a save is the same row.
+        if (!chosen || chosen->id != playing_->id ||
+            (chosen->id.empty() && chosen->path != playing_->path))
             stopPlay();
     };
     page.addResults(std::move(texts));
@@ -534,7 +537,7 @@ void SideBrowser::play(BrowserPage& page, double start) {
     const auto played = commands_.tryRun(
         "audition.play", json::Value::object({{"path", file->path.string()}, {"start", start}}));
     if (!played) return page.setStatus(played.error().message);
-    playing_ = Playing{&page, file->path, file->name, {}};
+    playing_ = Playing{&page, file->id, file->path, file->name, {}};
     page.setPlaying(true);
     showPlace(app_.audition().status());
 }
@@ -571,18 +574,24 @@ void SideBrowser::auditionFailed(const json::Value& event) {
 }
 
 void SideBrowser::sync() {
+    // A save that puts the media somewhere else makes no new version.
+    if (visible_ && kind_ == "media" &&
+        (app_.head().version != mediaVersion_ || app_.projectGeneration() != mediaGeneration_ ||
+         app_.mediaDir() != mediaDir_))
+        loadMedia(true);
     if (playing_) {
         // It ended, was stopped or replaced from elsewhere (an agent's
         // audition.play, the engine stopping, another project): Play again.
         const engine::AuditionStatus now = app_.audition().status();
+        // The file moved with the project's media, and is still the row's.
+        const BrowserItem* row = playing_->page->chosen();
+        if (row && row->id == playing_->id && row->path == fs::path(now.path))
+            playing_->path = row->path;
         if (!now.playing || fs::path(now.path) != playing_->path)
             playEnded({});
         else
             showPlace(now);
     }
-    if (!visible_ || kind_ != "media") return;
-    if (app_.head().version != mediaVersion_ || app_.projectGeneration() != mediaGeneration_)
-        loadMedia(true);
 }
 
 }  // namespace supple::gui
