@@ -33,6 +33,9 @@ struct StageLevels {
     // each takes the whole time however small it is.
     double from = 0.0, to = 0.0;
     std::uint32_t left = 0;
+    // How much a plug-in that stopped has to run before its latency is full of what is heard now.
+    // Until then its gate stays shut.
+    std::int64_t behind = 0;
     // Whether they move in this block: then `levels` and `gates` have them frame by frame, else
     // `level` and `gate` are all of it.
     bool moving = false;
@@ -55,7 +58,10 @@ struct StageLevels {
         each(bypass);
     }
     // A run starts where the controls and the curves are, as a render does.
-    void restart() SUPPLE_RT { level = gate = -1.0; }
+    void restart() SUPPLE_RT {
+        level = gate = -1.0;
+        behind = 0;
+    }
     // Goes on where another plan's left it.
     void carry(const StageLevels& other) SUPPLE_RT {
         level = other.level;
@@ -63,6 +69,7 @@ struct StageLevels {
         from = other.from;
         to = other.to;
         left = other.left;
+        behind = other.behind;
     }
 };
 

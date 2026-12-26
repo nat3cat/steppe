@@ -68,7 +68,8 @@ have where the item starts.
 - The wet level mixes the plug-in's output with its delayed input. Bypass fades from that mix to what each
   channel it writes to has without the plug-in, which crossed pins can make another signal. They are two fades,
   with an envelope or without (`StageLevels`), so an envelope that comes or goes is not heard by itself.
-- Bypass keeps the latency. The plug-in goes on until it has faded out.
+- Bypass keeps the latency. The plug-in goes on until it has faded out. One that is switched on again fades in once
+  its latency is full of what is heard now.
 - A mono plug-in hears `(L + R) / 2` and is copied to both sides. Of a wider one the first two channels are
   the pair, and a warning says how many of the others nothing connects.
 - A *parallel* stage forms a group with the one before it. All of a group hear the same input, on every channel

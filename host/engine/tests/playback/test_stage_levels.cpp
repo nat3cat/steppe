@@ -467,7 +467,7 @@ TEST_CASE("levels: a switched bypass fades between what is heard with the effect
                 const auto a = wide.play(options, kBlock, {{on, 24000}});
                 const auto b = wide.play(options, kBlock, {{off, 24000}});
                 // Bypassed, back within the fade or after it, and bypassed again within that one.
-                for (const std::int64_t blocks : {1, 2}) {
+                for (const std::int64_t blocks : {1, 2, 3}) {
                     CAPTURE(blocks);
                     const std::int64_t some = blocks * kBlock;
                     const auto out = wide.play(options, kBlock,

@@ -519,8 +519,8 @@ host::Transport stageTransport(const Plan& p, const Stage& st, const host::Trans
 }
 
 // This block's wet level and bypass, from where they were (StageLevels). An instrument has no wet
-// level: it adds what it plays to what came in.
-void moveLevels(const Plan& p, Stage& st, SongClock song, std::uint32_t n) SUPPLE_RT {
+// level: it adds what it plays to what came in. False where nobody hears the plug-in, nor is to.
+bool moveLevels(const Plan& p, Stage& st, SongClock song, std::uint32_t n) SUPPLE_RT {
     StageLevels& v = st.levels;
     const bool wetDrawn = v.wet.active() && !v.holdWet && !st.instrument;
     const bool gateDrawn = v.bypass.active() && !v.holdBypass;
@@ -545,7 +545,8 @@ void moveLevels(const Plan& p, Stage& st, SongClock song, std::uint32_t n) SUPPL
         v.left = std::max(1u, p.smoothFrames);
     }
     v.moving = wetDrawn || gateDrawn || v.left > 0 || v.gate != gate;
-    if (!v.moving) return;
+    if (!v.moving) return v.gate > 0.0;
+    bool heard = v.gate > 0.0;
     for (std::uint32_t i = 0; i < n; ++i) {
         if (wetDrawn) {
             v.level += std::clamp(wetAt(i) - v.level, -step, step);
@@ -553,10 +554,14 @@ void moveLevels(const Plan& p, Stage& st, SongClock song, std::uint32_t n) SUPPL
             v.level = v.left == 1 ? v.to : v.from + (v.to - v.from) * (1.0 - v.left / frames);
             --v.left;
         }
-        v.gate += std::clamp(gateAt(i) - v.gate, -step, step);
+        const double to = gateAt(i);
+        heard = heard || to > 0.0;
+        if (v.behind <= i || v.gate > 0.0) v.gate += std::clamp(to - v.gate, -step, step);
         v.levels[i] = static_cast<float>(v.level);
         v.gates[i] = static_cast<float>(v.gate);
     }
+    v.behind -= std::min<std::int64_t>(v.behind, n);
+    return heard;
 }
 
 // The plug-in's output over the stage's dry signal, by the levels of moveLevels. A pinned stage's
@@ -607,12 +612,11 @@ StageRun runStage(Plan& p, Stage& st, Stereo& sum, std::uint32_t n,
         st.levels.restart();
         return StageRun::Dry;
     }
-    moveLevels(p, st, song, n);
+    const bool off = !moveLevels(p, st, song, n) && st.levels.staysBypassed();
     const bool requested = st.instance->takeProcessRequest();
-    const bool off =
-        st.levels.staysBypassed() && st.levels.gateAt(0) == 0.0f && st.levels.gate == 0.0;
     if (off && st.blockEvents.empty() && !requested &&
         !st.instance->needsAudioFlush()) {  // bypassed and faded out
+        st.levels.behind = st.latency;
         st.dry.process(sum.l.data(), sum.r.data(), n);
         return StageRun::Ran;
     }

@@ -288,7 +288,7 @@ void dumpStage(Dump& d, std::string_view a, const Stage& st) {
     d.put(a, "wet", st.wet);
     // Where the wet level and the bypass are is runtime state.
     [[maybe_unused]] const auto& [wetCurve, bypassCurve, holdWet, holdBypass, level, gate, from, to,
-                                  left, moving, levels, gates] = st.levels;
+                                  left, behind, moving, levels, gates] = st.levels;
     dumpAutomation(d, at(a, "hostWet"), wetCurve);
     dumpAutomation(d, at(a, "hostBypass"), bypassCurve);
     d.put(a, "hostHeld", std::array{holdWet, holdBypass});
