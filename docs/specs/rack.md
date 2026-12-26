@@ -140,6 +140,9 @@ too. Otherwise it is rendered ahead.
 go to them, and the device they name. They never hear their own rack's Note Outs through the track, so an arpeggiator can
 sit on the track it plays. A changed input ends only the notes that came through it.
 
+**A Note Out plays while the song stands** only in a rack that someone plays into. What a patch does by itself, with a
+clock of its own say, plays other tracks and devices with the song.
+
 **Freezing the home channel locks its racks,** since their sound is in the print. Rack sends aren't in it, and the rack
 keeps running for them. Positions, labels, colours and the sends themselves can still be edited.
 

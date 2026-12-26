@@ -359,6 +359,50 @@ TEST_CASE("hardware MIDI: rack Note Out reaches a named output in both executors
     }
 }
 
+TEST_CASE("hardware MIDI: what is played into a rack reaches an output while stopped") {
+    for (bool anticipative : {false, true}) {
+        CAPTURE(anticipative);
+        Session base(model::Tap::PreFx, false, false);
+        model::EditTxn edit(base.value, 2);
+        const auto rack = edit.create(model::Rack{base.track, "Hardware rack"});
+        auto module = [&](std::string_view type) {
+            model::RackModule m;
+            m.rack = rack;
+            m.type = std::string(type);
+            m.version = "1.0.0";
+            return edit.create(m);
+        };
+        const auto notes = module(model::kNotesModule), out = module(model::kNotesOutModule);
+        edit.modify<model::RackModule>(notes, [](auto& m) { m.device = "Keyboard"; });
+        edit.modify<model::RackModule>(out, [](auto& m) { m.params["channel"] = 3; });
+        for (const auto* port : {"pitch", "gate", "velocity"})
+            edit.create(model::Cable{{notes, port}, {out, port}, std::nullopt, ""});
+        edit.modify<model::Route>(base.route, [&](auto& r) {
+            r.from = {};
+            r.from.module = out;
+        });
+        const auto s = requireValue(edit.commit());
+        auto pool = makePool();
+        MediaCache media;
+        DummyBackend backend({.midiOutputPorts = {"Synth"},
+                              .midiPorts = {"Keyboard"},
+                              .midi = [](auto& events, unsigned, std::int64_t frame) {
+                                  if (frame == 64) events.push_back({7, 0, 3, {0x90, 60, 100}});
+                                  if (frame == 640) events.push_back({9, 0, 3, {0x80, 60, 0}});
+                              }});
+        Engine engine(
+            pool, media,
+            {.anticipative = anticipative, .renderBlock = 64, .renderAheadMs = 10, .workers = 0});
+        REQUIRE(engine.start(backend, {.blockSize = 64, .midiInputs = true, .midiOutputs = true}));
+        REQUIRE(engine.load(s));
+        REQUIRE(engine.awaitPlan());
+        run(engine, backend, anticipative, 100);
+        CHECK(events(backend, 0x94) == std::vector<std::int64_t>{64 + 7});
+        CHECK(events(backend, 0x84) == std::vector<std::int64_t>{640 + 9});
+        engine.stop();
+    }
+}
+
 TEST_CASE("hardware MIDI: route and source mute automation follow compensated MIDI time") {
     for (bool anticipative : {false, true})
         for (bool sourceMute : {false, true}) {

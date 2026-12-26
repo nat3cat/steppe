@@ -189,7 +189,8 @@ void NotesOut::process(const HostContext& ctx) SUPPLE_RT {
     const auto& pitch = ctx.instance->inputMember(0);
     const auto& gate = ctx.instance->inputMember(1);
     const auto& velocity = ctx.instance->inputMember(2);
-    if (endAll_ || !ctx.transport.playing) {
+    const bool plays = ctx.transport.playing || heard_;
+    if (endAll_ || !plays) {
         for (int c = 0; c < kChannels; ++c) {
             auto& v = voices_[static_cast<std::size_t>(c)];
             if (v.gate.high)
@@ -198,7 +199,7 @@ void NotesOut::process(const HostContext& ctx) SUPPLE_RT {
         }
         endAll_ = false;
     }
-    if (!ctx.transport.playing) return;
+    if (!plays) return;
     const int pitches = std::max(1, pitch.channels()),
               velocities = std::max(1, velocity.channels());
     for (int i = 0; i < ctx.frames; ++i)

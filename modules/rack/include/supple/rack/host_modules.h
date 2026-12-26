@@ -95,8 +95,9 @@ int noteKey(double pitch) SUPPLE_RT;
 int noteVelocity(double value, bool connected) SUPPLE_RT;
 
 // Poly pitch/gate to MIDI. The host binds a preallocated event span and count
-// for each block. No notes start while transport is stopped. endAll() ends
-// held notes at the next processed frame (a locate or loop wrap).
+// for each block. While the transport stands, notes start only where the host
+// says that someone plays (hear). endAll() ends held notes at the next
+// processed frame (a locate or loop wrap).
 class NotesOut final : public HostModule {
   public:
     struct Event {
@@ -114,6 +115,7 @@ class NotesOut final : public HostModule {
         count = 0;
     }
     void endAll() SUPPLE_RT { endAll_ = true; }
+    void hear(bool someonePlays) SUPPLE_RT { heard_ = someonePlays; }
     void prepare(Instance&) override;
     void process(const HostContext& ctx) SUPPLE_RT override;
 
@@ -127,7 +129,7 @@ class NotesOut final : public HostModule {
     std::array<Voice, kChannels> voices_{};
     std::span<Event> events_;
     std::size_t* count_ = nullptr;
-    bool endAll_ = false;
+    bool endAll_ = false, heard_ = false;
 };
 
 // Notes: MIDI to poly pitch, gate, velocity and pressure. The host gives it

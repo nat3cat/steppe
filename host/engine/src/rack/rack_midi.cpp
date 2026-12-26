@@ -792,7 +792,8 @@ void addRackMidi(Plan& p, Node& target, std::int64_t pos, std::uint32_t frames,
         }
         const auto& source = p.nodes[edge.from];
         const auto epoch = source.rack ? source.rack->midiEpoch : source.midiEpoch;
-        const bool idle = source.rack && !playing;  // a stopped rack sends nothing
+        // A stopped rack sends nothing, unless someone plays into it.
+        const bool idle = source.rack && !playing && !source.heard;
         if (edge.midiRelease || edge.midiEpoch != epoch || idle) endSend(target, edge, epoch);
         if (idle) continue;
         const std::int64_t at = edge.midiClock + edge.delay.length;

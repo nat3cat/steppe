@@ -416,6 +416,62 @@ TEST_CASE("played: at a loop's end only the song's note in a rack ends" *
     }
 }
 
+TEST_CASE("played: a Note Out plays what someone plays into its rack while the song stands" *
+          doctest::description("rt")) {
+    // Bit for bit as while the song plays, and through its stops. What the rack does
+    // by itself plays another track only with the song.
+    const std::int64_t kFrames = 40000;
+    for (const bool played : {true, false}) {
+        RackBuilder b;
+        const Id sent = b.module(model::kNotesOutModule);
+        if (played) {
+            for (const char* jack : {"pitch", "gate", "velocity"})
+                b.cable(b.notes, jack, sent, jack);
+        } else {
+            b.t.modify<model::RackModule>(b.notes, [](model::RackModule& m) { m.device.reset(); });
+            b.cable(b.stock("lfo", R"({"rate": 20})"), "trigger", sent, "gate");
+        }
+        const Id synth = engine_fixture::addChannel(b.t);
+        engine_fixture::addFx(b.t, synth, engine_fixture::fxOf("com.suppleaudio.test.sine"));
+        model::Route send;
+        send.from.module = sent;
+        send.to.track = synth;
+        send.midi = model::MidiRouting{};
+        b.t.create(send);
+        const model::Session session = b.done();
+        for (const EngineOptions& options : kExecutors) {
+            INFO("anticipative " << options.anticipative << ", played " << played);
+            enum { kStands, kPlays, kStops };
+            std::array<std::vector<float>, 3> heard;
+            for (const int how : {kStands, kPlays, kStops}) {
+                Player p{kFrames,
+                         options,
+                         {{4000, 0x90, 60, 100},
+                          {12000, 0x80, 60, 0},
+                          {14000, 0x90, 67, 80},
+                          {36000, 0x80, 67, 0}}};
+                p.load(session);
+                p.runTo(1000);
+                if (how != kStands) p.engine.play();
+                p.runTo(20000);
+                if (how == kStops) p.engine.pause();
+                p.runTo(28000);
+                if (how == kStops) p.engine.play();
+                heard[std::size_t(how)] = p.finish();
+            }
+            const double stands = engine_fixture::peakOf(heard[kStands], 0, kFrames);
+            CHECK(engine_fixture::peakOf(heard[kPlays], 15000, 36000) > 0.05);
+            if (played) {
+                CHECK(stands > 0.05);
+                CHECK(differsAt(heard[kStands], heard[kPlays]) == kFrames);
+                CHECK(differsAt(heard[kStops], heard[kPlays]) == kFrames);
+            } else {
+                CHECK(stands == 0);
+            }
+        }
+    }
+}
+
 TEST_CASE("played: a rack starts afresh where the playback is recorded" *
           doctest::description("rt")) {
     engine_fixture::ProcessTempDir dir("supple-played-racks-", true);

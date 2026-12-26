@@ -595,6 +595,17 @@ TEST_CASE("rack: Note Out shares capture rules, latches its notes and ends them 
     notes->bind(events, count);
     schedule->process(14, 4, clock);
     CHECK(count == 0);
+    // Unless someone plays there.
+    notes->hear(true);
+    notes->bind(events, count);
+    schedule->process(18, 1, clock);
+    REQUIRE(count == 1);
+    CHECK(events[0].midi.status == 0x96);
+    notes->hear(false);
+    notes->bind(events, count);
+    schedule->process(19, 1, clock);
+    REQUIRE(count == 1);
+    CHECK(events[0].midi.status == 0x86);
 }
 
 namespace {

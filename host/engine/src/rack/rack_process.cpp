@@ -175,6 +175,7 @@ void attachModules(Plan& p, Node& n, std::int64_t pos, std::uint32_t frames,
     }
     for (auto& output : r.notesOut) {
         output.before = output.module->held();
+        output.module->hear(n.heard);
         output.module->bind(output.events, output.count);
     }
     for (std::size_t k = 0; k < r.outs.size(); ++k) {

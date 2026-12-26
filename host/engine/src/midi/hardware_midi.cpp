@@ -459,7 +459,7 @@ void HardwareMidiRuntime::collectRoute(HardwareRoute& route, const Node& source,
         if (rack) {
             for (; next < rack->count && rack->events[next].midi.frame == f; ++next) {
                 const auto& e = rack->events[next].midi;
-                if (playing)
+                if (playing || source.heard)
                     play(convert(f, {e.status, e.data1, e.data2}, state.key.from), false, -1);
             }
             continue;
@@ -484,7 +484,7 @@ void HardwareMidiRuntime::startSounding(RouteState& state, const HardwareRoute& 
                   timeline);
     };
     if (source.rack && route.rackNotes >= 0) {
-        if (!playing) return;
+        if (!playing && !source.heard) return;
         for (const auto& held :
              source.rack->notesOut[static_cast<std::size_t>(route.rackNotes)].before)
             if (held.high) add(held, false);
