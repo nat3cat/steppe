@@ -20,6 +20,7 @@
 //                                           2.29 a take's rack capture link
 //                                           2.30 a rack's align; media longer than 2^31 frames
 //                                           2.31 a render's plugin_quality
+//                                           2.32 stretch markers count in a loop     *
 //
 // * migrated here.
 #pragma once
@@ -29,7 +30,7 @@
 #include "supple/schema/schema.h"
 
 namespace supple::model {
-inline constexpr int kProjectMajor = 2, kProjectMinor = 31;  // kProjectSchema's
+inline constexpr int kProjectMajor = 2, kProjectMinor = 32;  // kProjectSchema's
 
 // Before the sections are read. Malformed members are left for the reader to refuse.
 Status migrateDocument(json::Value& doc, int minor, std::vector<schema::Warning>* warnings);

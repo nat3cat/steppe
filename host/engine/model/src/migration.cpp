@@ -10,6 +10,7 @@
 #include <string>
 
 #include "project_warnings.h"
+#include "supple/model/audio_warp.h"
 #include "supple/model/take_owner.h"
 
 namespace supple::model {
@@ -286,6 +287,29 @@ Result<Session> placeClipEnvelopes(Session s) {
     return migrated.commit();
 }
 
+// Before 2.32 an item that looped played its takes as if they had no stretch
+// markers. It keeps sounding that way without them.
+Result<Session> dropUnheardWarps(Session s, const ProjectWarnings& warn) {
+    EditTxn migrated(s, 0);
+    bool changed = false;
+    for (const auto& item : s.items) {
+        if (!item.value->loop) continue;
+        for (const Id id : item.value->takes) {
+            const Take* take = s.takes.find(id);
+            if (!take || !activeWarp(*take)) continue;
+            migrated.modify<Take>(id, [](Take& t) { t.stretchMarkers.clear(); });
+            changed = true;
+            warn("project.loop_unwarped",
+                 "removed the stretch markers of " + id.str() +
+                     (take->name.empty() ? "" : " (" + take->name + ")") + ", which " +
+                     item.id.str() + " didn't play because it loops: it sounds as before",
+                 "/takes/" + id.str() + "/stretch_markers");
+        }
+    }
+    if (!changed) return s;
+    return migrated.commit();
+}
+
 // Up to 2.8, selecting a keyboard could replace the rack Out's route. Restores
 // only the rack input, so loading such a file agrees with loading what a later
 // build saved of it.
@@ -372,6 +396,7 @@ Result<Session> migrateSession(Session s, int minor, std::vector<schema::Warning
     if (minor < 12) out = keepOneInput(std::move(*out), warn);
     if (out && minor < 19) out = placeClipEnvelopes(std::move(*out));
     if (out && minor < 9) out = restoreRackInputs(std::move(*out), warn);
+    if (out && minor < 32) out = dropUnheardWarps(std::move(*out), warn);
     return out;
 }
 }  // namespace supple::model

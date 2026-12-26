@@ -75,7 +75,7 @@ ScoreEdges scoreEdges(const model::Session& s, const model::Item& item, double f
     if (!media || media->frames <= 0 || media->sampleRate <= 0 ||
         media->hash != take->music->outputHash)
         return {};
-    const model::AudioWarpMap warp(*take);
+    const model::AudioWarpMap warp(*take, model::loopSeconds(s, item, *take));
     const double first = warp.sourceAt(from) * media->sampleRate;
     const double last = warp.sourceAt(to) * media->sampleRate;
     const double frames = static_cast<double>(media->frames);
@@ -817,7 +817,18 @@ DragPtr dragWarp(ItemGestures& g, const ui::PointerEvent& e, const Hit& hit) {
     const auto span = model::itemSpan(s, *it);
     float distance = 5;
     std::optional<WarpPlace> nearest;
+    const double loop = model::loopSeconds(s, *it, *take);
+    // What the command makes of the map before it edits it: which markers are inner
+    // ones, and their numbers.
+    model::Take anchored = *take;
+    if (!anchored.stretchMarkers.empty())
+        model::anchorWarp(anchored, span.endSec - span.startSec, loop);
+    const model::AudioWarpMap map(anchored, loop);
+    const double pressed = g.view().timeAt(e.pos.x) - span.startSec;
     auto candidate = [&](WarpPlace place) {
+        // In an item that loops, the pass nearest to the pointer.
+        if (map.passSeconds() > 0)
+            place.at += std::round((pressed - place.at) / map.passSeconds()) * map.passSeconds();
         const float d = std::abs(g.view().xAt(span.startSec + place.at) - e.pos.x);
         if (place.at <= 0 || place.at >= span.endSec - span.startSec || d > distance) return;
         distance = d;
@@ -825,9 +836,9 @@ DragPtr dragWarp(ItemGestures& g, const ui::PointerEvent& e, const Hit& hit) {
     };
     if (take->transients)
         for (double source : take->transients->positions)
-            candidate({{}, source, model::audioItemAt(*take, source)});
-    for (std::size_t i = 1; i + 1 < take->stretchMarkers.size(); ++i)
-        candidate({i, take->stretchMarkers[i].sourcePos, take->stretchMarkers[i].itemPos});
+            candidate({{}, source, map.itemAt(source)});
+    for (std::size_t i = 1; i + 1 < anchored.stretchMarkers.size(); ++i)
+        candidate({i, anchored.stretchMarkers[i].sourcePos, anchored.stretchMarkers[i].itemPos});
     if (!nearest) return nullptr;
     return std::make_unique<DragWarp>(g, e, hit, *nearest);
 }

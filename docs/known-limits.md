@@ -29,8 +29,7 @@ delete its line.
 
 ## Editing
 
-- Audio warp needs matching takes, straight slopes and an item that is not
-  looped.
+- Audio warp needs matching takes and straight slopes.
 - Take FX have no sidechain.
 - There are no FX containers. Use parallel FX or a rack.
 - A take's `pitch` envelope, which only a file can bring, is not played.

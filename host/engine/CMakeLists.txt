@@ -358,6 +358,7 @@ set(_engine_test_sources
   tests/edits/test_item_edits.cpp
   tests/edits/test_take_copy.cpp
   tests/edits/test_track_commands.cpp
+  tests/edits/test_warped_loops.cpp
   tests/launcher/test_clip_launcher.cpp
   tests/launcher/test_clip_player.cpp
   tests/launcher/test_clip_player_fade_out.cpp

@@ -20,12 +20,13 @@ Result<audio::AudioData> stretchAudio(const audio::AudioData& in, double playrat
                                       double pitchSemitones);
 
 // Audio too long to hold, read and written a run at a time. `read` gives silence
-// outside [0, frames).
+// outside [0, frames), or goes round them if the audio `loops`.
 struct FrameInput {
     double sampleRate = 0;
     std::size_t channels = 0;
     std::int64_t frames = 0;
     std::function<Status(std::int64_t first, std::size_t count, float* const* out)> read;
+    bool loops = false;
 };
 // Takes the next frames, one pointer per channel.
 using FrameOutput = std::function<Status(const float* const* channels, std::size_t count)>;
@@ -37,7 +38,8 @@ std::int64_t stretchedFrames(std::int64_t frames, double playrate);
 Status stretchLong(const FrameInput& in, double playrate, double pitchSemitones,
                    const FrameOutput& out, const std::function<bool()>& cancelled = {});
 
-// Offline preparation only. All bundle channels share one synthesis state.
+// Offline preparation only. All bundle channels share one synthesis state. A loop
+// is stretched on over its seam, so no pass begins with a phase of its own.
 Status warpFrames(const FrameInput& in, const model::Take& mapping, std::int64_t frames,
                   const FrameOutput& out, const std::function<bool()>& cancelled = {});
 // The same with both held.

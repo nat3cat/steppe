@@ -161,16 +161,17 @@ Result<AudioExport> planAudio(const EngineApp& app, const model::Session& s, con
     auto info = audio::inspect(plan.source);
     if (!info) return unreadable(plan.source, info.error());
     // The source span the item reads, in source seconds: a warp map's
-    // positions at the item's ends (a looping item plays unwarped), else the
-    // take's offset and the source time its rate (and an unpreserved pitch)
-    // passes over the item's length. Raw source samples are written: the rate,
+    // positions at the item's ends (running on through the passes of a loop),
+    // else the take's offset and the source time its rate (and an unpreserved
+    // pitch) passes over the item's length. Raw source samples are written: the rate,
     // pitch and warp themselves are not applied.
     const model::ItemSpan span = model::itemSpan(s, it);
     const double length = span.endSec - span.startSec;
     double from = take.startOffset, to = 0;
-    if (model::activeWarp(take) && !it.loop) {
-        from = model::audioSourceAt(take, 0);
-        to = model::audioSourceAt(take, length);
+    if (model::activeWarp(take)) {
+        const model::AudioWarpMap map(take, model::loopSeconds(s, it, take));
+        from = map.sourceAt(0);
+        to = map.sourceAt(length);
     } else {
         const MediaVariant variant = variantOf(take);
         to = from + length * variant.speed();

@@ -39,7 +39,7 @@ bool stillCurrent(const PreparedSources& prepared, const model::Session& s, cons
                   bool itemLocal) {
     const model::Take& take = *s.takes.find(*item.activeTake);
     if (!sameTake(prepared, s, *item.activeTake, itemLocal)) return false;
-    if (!itemLocal) return item.loop || !model::activeWarp(take);
+    if (!itemLocal) return !model::activeWarp(take);
     const model::Item* original = nullptr;
     for (const auto& entry : prepared.session.items)
         if (entry.value->activeTake == item.activeTake) original = entry.value.get();
@@ -145,7 +145,7 @@ Result<double> priorZeroCrossing(EngineApp& app, const model::Session& s, const 
     const auto end = time::samplesAt(span.endSec, rate);
     const auto offset =
         source.itemLocal ? 0 : time::samplesAt(take->startOffset, rate / variant.speed());
-    const HeardAudio heard(*source.data, *take, item.loop, offset - start);
+    const HeardAudio heard(*source.data, *take, item.loop && !source.itemLocal, offset - start);
     const auto first =
         std::max(start + 1, static_cast<std::int64_t>(std::ceil((cursor - .1) * rate)));
     const auto last = std::min(end - 1, static_cast<std::int64_t>(std::floor(cursor * rate)));

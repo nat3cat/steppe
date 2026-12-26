@@ -20,7 +20,7 @@ Result<std::vector<model::Id>> audioItems(const model::Session& s,
                                           const std::vector<std::string>& names);
 // The item that plays `take`; null for a clip's.
 const model::Item* itemOfTake(const model::Session& s, model::Id take);
-// Only a take of an item that does not loop warps, and only with its pitch kept.
+// Only an item's take warps, and only with its pitch kept.
 Status checkWarpable(const model::Session& s, model::Id take);
 // Takes `take` out of its warp bundle, which needs two members to stay one.
 void leaveWarpBundle(model::EditTxn& t, const model::Session& s, model::Id take);
@@ -33,8 +33,7 @@ void addAudioCommand(cmd::Registry& registry, cmd::Command<Args, Output> command
         {"audio.*", "invalid, absent or stale source hits or incompatible items",
          "detect current audio hits; align item spans and use a finer grid or lower strength"},
         {"warp.*", "unsupported map, mode, bundle or preparation budget",
-         "use nonlooped Signalsmith pitch preservation and ordered anchors; include all peers or "
-         "detach"},
+         "use Signalsmith pitch preservation and ordered anchors; include all peers or detach"},
         {"item.locked", "a target item or warp peer is locked",
          "unlock the affected item with item.set"},
         {"take.unknown", "the take no longer exists", "choose a current take from take.list"}};

@@ -180,9 +180,8 @@ TEST_CASE("the Item menu inserts a stretch marker at the cursor and skips MIDI")
     CHECK_FALSE(ui::menuItems(*menu)[menuIndex(f, "Add stretch marker at cursor")].enabled);
     f.root->closePopups();
     gestures.select({audio});
-    for (const auto& [command, field, value] : {std::tuple{"item.set", "loop", true},
-                                                {"item.set", "locked", true},
-                                                {"take.set", "preserve_pitch", false}}) {
+    for (const auto& [command, field, value] :
+         {std::tuple{"item.set", "locked", true}, {"take.set", "preserve_pitch", false}}) {
         auto args = json::Value::object();
         args[std::string(command) == "take.set" ? "take" : "item"] =
             std::string(command) == "take.set" ? take.str() : audio.str();

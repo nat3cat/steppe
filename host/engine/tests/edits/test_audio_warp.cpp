@@ -7,10 +7,9 @@
 #include <condition_variable>
 #include <mutex>
 #include "../../../../tests/file_platform.h"
-#include "app/command_fixtures.h"
 #include "app/plan_media.h"
 #include "disk/source_audio.h"
-#include "engine_fixture.h"
+#include "edits/warp_host.h"
 #include "items/transients.h"
 #include "playrate/stretch.h"
 #include "supple/engine/app.h"
@@ -18,37 +17,23 @@
 #include "supple/model/schemas.h"
 using namespace supple;
 using namespace supple::engine;
-using namespace engine_fixture;
+using namespace warp_test;
+
 namespace {
-struct WarpHost {
-    std::filesystem::path root = supple::test::uniqueTempDir("supple-warp-");
-    std::unique_ptr<EngineApp> app;
-    EngineRegistry registry;
-    std::unique_ptr<cmd::Dispatcher> bus;
-    WarpHost(std::function<void()> finished = {}, std::function<void()> started = {}) {
-        std::filesystem::create_directories(root / "plugins");
-        AppOptions options;
-        options.workdir = root;
-        options.jobFinishedHook = std::move(finished);
-        options.jobStartedHook = std::move(started);
-        options.pluginPath = {root / "plugins"};
-        app = createApp(options);
-        bus = std::make_unique<cmd::Dispatcher>(registry, *app);
-        app_test::setupFixture(*app, *bus, "song_with_audio");
+// The song's tone with a stretch marker: as it is, or looped, with the end of its two
+// seconds within the first half second.
+void warpTone(WarpHost& h) {
+    const char* marker = R"({"take":"tk_1","source_pos":0.6,"item_pos":0.5})";
+    SUBCASE("once") {}
+    SUBCASE("in a loop") {
+        h.run("take.set", R"({"take":"tk_1","start_offset":1.7})");
+        h.run("item.set", R"({"item":"it_1","loop":true})");
+        marker = R"({"take":"tk_1","source_pos":0.1,"item_pos":0.5})";
     }
-    ~WarpHost() {
-        bus.reset();
-        app.reset();
-        std::filesystem::remove_all(root);
-    }
-    Result<json::Value> call(const char* name, std::string_view args = "{}") {
-        return bus->execute({name, *json::parse(args), {cmd::Origin::Type::Test, "warp", {}}});
-    }
-    json::Value run(const char* name, std::string_view args = "{}") {
-        return requireValue(call(name, args));
-    }
-};
+    h.run("take.stretch.add", marker);
+}
 }  // namespace
+
 TEST_CASE("zero-crossing split uses the heard source offset and falls back on DC") {
     WarpHost h;
     bool dc = false;
@@ -253,7 +238,7 @@ TEST_CASE("a file's hits are those of its audio, whatever its length and format"
 }
 TEST_CASE("warp prepared source snapshots retain old buffers and both executors equal offline") {
     WarpHost h;
-    h.run("take.stretch.add", R"({"take":"tk_1","source_pos":0.6,"item_pos":0.5})");
+    warpTone(h);
     const auto session = h.app->head();
     auto resolver = [](const model::PluginRef&) -> Result<host::PluginInfo> {
         return Error("test.plugin", "no plugin");
@@ -590,7 +575,7 @@ TEST_CASE("pending hit detection does not overwrite newer manual candidates") {
 
 TEST_CASE("warped sources render identically through a dedicated bridge") {
     WarpHost h;
-    h.run("take.stretch.add", R"({"take":"tk_1","source_pos":0.6,"item_pos":0.5})");
+    warpTone(h);
     host::setBridgeExecutable(BRIDGE_PATH);
     model::EditTxn edit(h.app->head(), h.app->head().version + 1);
     model::FxInstance fx;

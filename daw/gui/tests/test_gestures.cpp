@@ -20,6 +20,7 @@
 #include "supple/gui/window.h"
 #include "supple/json/write.h"
 #include "supple/midi/midi.h"
+#include "supple/model/audio_warp.h"
 #include "supple/model/schemas.h"
 #include "supple/peaks/peaks.h"
 #include "supple/ui/list.h"
@@ -403,6 +404,20 @@ TEST_CASE("arrange gestures: a generated release rings under the next score's do
         const float x = f.rectOf(earlier).right() - 2;
         f.drag({x, y}, {x + d, y});
         REQUIRE(f.item(earlier).length == doctest::Approx(12));
+    }
+    SUBCASE("a warped loop ends with its score, in the second pass") {
+        // The end of the audio is heard at beat 1.5 of a pass of 8, not at 2.
+        const auto take = f.item(earlier).activeTake->str();
+        const auto beats = [&](double n) { return f.app->head().timeMap->secondsAt(n); };
+        command("item.set",
+                json::Value::object({{"item", earlier.str()}, {"length", 9.5}, {"loop", true}}));
+        command("take.set", json::Value::object({{"take", take}, {"start_offset", beats(6)}}));
+        command("take.stretch.add",
+                json::Value::object(
+                    {{"take", take}, {"source_pos", beats(8)}, {"item_pos", beats(1.5)}}));
+        f.sync();
+        shift();
+        REQUIRE(f.item(later).position == doctest::Approx(6));
     }
     SUBCASE("a cut tail meets an intact attack") {
         command("item.set", json::Value::object({{"item", earlier.str()}, {"length", 7}}));
@@ -932,6 +947,57 @@ TEST_CASE("the left edge extends an item before its material; slip goes both way
         REQUIRE(f.steps() == steps + 2);
         CHECK(f.app->head().takes.find(*f.item(id).activeTake)->startOffset < offset);
     }
+}
+
+namespace {
+const model::Take& taken(const Fixture& f, model::Id take) {
+    return *f.app->head().takes.find(take);
+}
+}  // namespace
+
+TEST_CASE("audio warp handles are dragged in any pass of a loop") {
+    Fixture f;
+    if (!f.ok) return;
+    const auto item = f.itemOnRow(0);
+    const auto take = *f.item(item).activeTake;
+    const auto run = [&](const char* name, json::Value args) {
+        REQUIRE(f.dispatcher->execute({name, std::move(args), kUser}));
+    };
+    run("take.set", json::Value::object({{"take", take.str()}, {"start_offset", 0}}));
+    run("item.set", json::Value::object({{"item", item.str()}, {"loop", true}}));
+    const double pass = model::loopSeconds(f.app->head(), f.item(item), taken(f, take));
+    REQUIRE(pass > 1);
+    const auto span = model::itemSpan(f.app->head(), f.item(item));
+    run("item.set",
+        json::Value::object({{"item", item.str()},
+                             {"length", f.app->head().timeMap->beatAt(span.startSec + 2.5 * pass) -
+                                            span.startBeat}}));
+    run("take.hits.set",
+        json::Value::object({{"take", take.str()}, {"positions", *json::parse("[0.3]")}}));
+    run("take.stretch.add",
+        json::Value::object({{"take", take.str()}, {"source_pos", .7}, {"item_pos", .6}}));
+    const auto drag = [&](double from, double to) {
+        auto viewport = f.view->viewport();
+        viewport.pixelsPerSecond = 150;
+        viewport.startSeconds = span.startSec + from - 1;
+        f.view->setViewport(viewport);
+        f.sync();
+        const float y = f.rectOf(item).y + 25;
+        const auto steps = f.steps();
+        f.drag({f.view->xAt(span.startSec + from), y}, {f.view->xAt(span.startSec + to), y},
+               {.mods = ui::kShift});
+        CHECK(f.steps() == steps + 1);
+        f.sync();
+    };
+    drag(pass + .6, pass + .7);
+    REQUIRE(taken(f, take).stretchMarkers.size() == 3);
+    CHECK(taken(f, take).stretchMarkers[1].itemPos == doctest::Approx(.7).epsilon(.002));
+    // A hit of the third pass gets a marker, which every pass has.
+    drag(2 * pass + .3, 2 * pass + .25);
+    REQUIRE(taken(f, take).stretchMarkers.size() == 4);
+    CHECK(taken(f, take).stretchMarkers[1].sourcePos == doctest::Approx(.3));
+    CHECK(taken(f, take).stretchMarkers[1].itemPos == doctest::Approx(.25).epsilon(.002));
+    CHECK(taken(f, take).stretchMarkers[3].itemPos == doctest::Approx(pass));
 }
 
 TEST_CASE("audio warp handles drag once and render hits on the waveform") {

@@ -584,6 +584,26 @@ std::vector<model::Id> clipsInLaunchOrder(const model::Session& s) {
     return out;
 }
 
+namespace {
+// `count` frames from `first` on of `audio` repeated every `round` frames.
+Status readRound(const SourceAudio& audio, std::int64_t round, std::int64_t first,
+                 std::size_t count, float* const* out) {
+    const auto period = static_cast<std::size_t>(round);
+    std::vector<float*> to(audio.channels());
+    for (std::size_t done = 0; done < std::min(count, period);) {
+        const std::int64_t at =
+            (((first + static_cast<std::int64_t>(done)) % round) + round) % round;
+        const std::size_t run = std::min(count - done, static_cast<std::size_t>(round - at));
+        for (std::size_t c = 0; c < to.size(); ++c) to[c] = out[c] + done;
+        SUPPLE_TRY(audio.read(at, run, to.data()));
+        done += run;
+    }
+    for (std::size_t c = 0; c < to.size(); ++c)
+        for (std::size_t n = period; n < count; ++n) out[c][n] = out[c][n - period];
+    return okStatus();
+}
+}  // namespace
+
 // Takes warped together, by one stretch, into the span of their item.
 class MediaCache::Bundle {
   public:
@@ -595,6 +615,7 @@ class MediaCache::Bundle {
     };
     std::vector<Peer> peers;
     model::Take map;  // the first one's
+    double loop = 0;  // model::loopSeconds
     double duration = 0;
     double samples = 0;  // of what they give
 };
@@ -602,8 +623,12 @@ class MediaCache::Bundle {
 Result<std::vector<MediaCache::Audio>> MediaCache::warp(const Bundle& bundle, double rate,
                                                         bool streamed,
                                                         const std::function<bool()>& cancelled) {
-    const double from = std::floor((model::audioSourceAt(bundle.map, -1) - .5) * rate) / rate;
-    const double end = model::audioSourceAt(bundle.map, bundle.duration + 1) + .5;
+    // The stretch of the source that is read; a loop reads all of it, round and round.
+    const bool loops = bundle.loop > 0;
+    const double from =
+        loops ? 0 : std::floor((model::audioSourceAt(bundle.map, -1) - .5) * rate) / rate;
+    const double end =
+        loops ? bundle.loop : model::audioSourceAt(bundle.map, bundle.duration + 1) + .5;
     const double inputFrames = std::ceil((end - from) * rate);
     // Clip boundaries are rounded separately on the project timeline. Their
     // difference can be ceil(duration), so retain that last source frame.
@@ -616,7 +641,7 @@ Result<std::vector<MediaCache::Audio>> MediaCache::warp(const Bundle& bundle, do
 
     std::string name = "warp-1|" + json::formatDouble(rate) + "|" +
                        json::formatDouble(inputFrames) + "|" + json::formatDouble(outputFrames) +
-                       "|" + json::writeCanonical(model::toJson(map));
+                       "|" + json::writeCanonical(model::toJson(map)) + (loops ? "|loop" : "");
     std::string lasting = name;
     std::vector<std::int64_t> firsts;
     for (const Bundle::Peer& peer : bundle.peers) {
@@ -647,13 +672,28 @@ Result<std::vector<MediaCache::Audio>> MediaCache::warp(const Bundle& bundle, do
         channels += (*audio)->channels();
         inputs.push_back(std::move(*audio));
     }
-    const FrameInput input{
-        rate, channels, static_cast<std::int64_t>(inputFrames),
-        [&](std::int64_t first, std::size_t count, float* const* to) -> Status {
-            for (std::size_t p = 0; p < inputs.size(); ++p)
-                SUPPLE_TRY(inputs[p]->read(firsts[p] + first, count, to + firstChannel[p]));
-            return okStatus();
-        }};
+    // A loop goes round whole frames, as one that isn't warped does. Peers have
+    // audio of the same length, which may still round to another frame if their
+    // files differ in rate.
+    std::int64_t round = 0;
+    if (loops) {
+        round = inputs.front()->frames();
+        for (const Audio& audio : inputs) round = std::min(round, audio->frames());
+        if (round <= 0)
+            return Error("engine.stretch", "there is no audio to stretch", {},
+                         "the source file has no frames");
+    }
+    const FrameInput input{rate, channels, loops ? round : static_cast<std::int64_t>(inputFrames),
+                           [&](std::int64_t first, std::size_t count, float* const* to) -> Status {
+                               for (std::size_t p = 0; p < inputs.size(); ++p) {
+                                   const std::int64_t at = firsts[p] + first;
+                                   float* const* const out = to + firstChannel[p];
+                                   SUPPLE_TRY(loops ? readRound(*inputs[p], round, at, count, out)
+                                                    : inputs[p]->read(at, count, out));
+                               }
+                               return okStatus();
+                           },
+                           loops};
     const auto frames = static_cast<std::int64_t>(outputFrames);
     const auto keep = [&](std::size_t p, std::shared_ptr<const SourceAudio> audio) {
         live_.insert_or_assign(name + "#" + std::to_string(p), audio);
@@ -789,13 +829,15 @@ Result<std::shared_ptr<const PreparedSources>> MediaCache::prepareSources(
         const auto* it = ownerOf(s, owners, id);
         const auto* md = t && t->source ? s.media.find(*t->source) : nullptr;
         if (!t || !md || !it) continue;
-        if (!model::activeWarp(*t) || it->loop) {
+        const double loop = model::loopSeconds(s, *it, *t);
+        if (!model::activeWarp(*t) || (it->loop && loop == 0)) {  // a loop of unknown length
             add(id, *t, *md);
             continue;
         }
         const auto span = model::itemSpan(s, *it);
         Bundle bundle;
         bundle.duration = span.endSec - span.startSec;
+        bundle.loop = loop;
         const auto peers = t->warpPeers.empty() ? std::vector<model::Id>{id} : t->warpPeers;
         const auto* base = s.takes.find(peers.front());
         if (!base) return Error("warp.peers", "missing warp peer", {}, "detach the invalid bundle");

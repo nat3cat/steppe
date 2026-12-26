@@ -141,6 +141,19 @@ TEST_CASE("warped takes play from the disk as they do from memory") {
     const Id a = s.take(s.media("a.wav", 2, 2), warp), b = s.take(s.media("b.wav", 2), warp);
     for (const Id take : {a, b})
         s.t.modify<model::Take>(take, [&](model::Take& t) { t.warpPeers = {a, b}; });
+    SUBCASE("once") {}
+    SUBCASE("in a loop, over three and a half passes") {
+        for (const Id item : {Id{model::Kind::Item, 1}, Id{model::Kind::Item, 2}})
+            s.t.modify<model::Item>(item, [](model::Item& it) {
+                it.loop = true;
+                it.length = 14;
+            });
+        for (const Id take : {a, b})
+            s.t.modify<model::Take>(take, [](model::Take& t) {
+                t.startOffset = 1.7;
+                t.stretchMarkers = {{1.7, 0}, {2.3, .5}, {3.7, 2}};
+            });
+    }
     const auto session = s.done();
     MediaCache streamed(disk.streamed()), held(SlowDisk::held());
     const auto from = requireValue(streamed.prepareSources(session, disk.folder.path, 44100));

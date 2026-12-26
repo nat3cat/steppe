@@ -115,7 +115,8 @@ An item is a place on a track. What sounds there is its active take. The other t
 
 **A take reads its source** from `start_offset`, at `playrate` source seconds for each second of the item. Stretch
 markers, if there are any, map item seconds to source seconds instead: linearly between two markers, and at the
-playrate outside them. Takes that share a warp (`warp_peers`) change together. The master playrate acts after all this.
+playrate outside them. In an item that loops they are those of [one pass](playrate.md#warp). Takes that share a warp
+(`warp_peers`) change together. The master playrate acts after all this.
 
 ### Where generated material came from
 
@@ -241,8 +242,9 @@ Items can be printed, joined, quantized and written to a file. What the results 
 
 **Hits are stored, not found again.** `take.hits.detect` listens in a job and commits positions in the source. They are
 used only while the source is the one they were found in. `audio.quantize` then moves them to the grid, by one warp map
-for all takes that belong together, or by cutting all of them at the same times. Hits that would cross each other, or an
-item's edge, refuse the whole edit.
+for all takes that belong together, or by cutting all of them at the same times. The map of a loop has the hits of one
+pass, and the pass itself ends on the grid too, so that every pass is on it. Hits that would cross each other, or the
+edge of an item that plays once, refuse the whole edit.
 
 ## The song's context
 
@@ -341,7 +343,7 @@ Reading is not restricted. A step may read a file the user can read, as the proj
 
 ## The project file
 
-The file is one JSON document, `supple.project/2.31`. Equal sessions give equal bytes. Fields at their default are left
+The file is one JSON document, `supple.project/2.32`. Equal sessions give equal bytes. Fields at their default are left
 out. Sound, plug-in states and text are inside; audio files are beside it. A save that would write more than
 `kMaxProjectBytes` (8 GiB) is refused, so that whatever was saved opens again.
 
@@ -389,6 +391,7 @@ What a file older than a version needs is in `migration.cpp` and nowhere else:
 | 2.10 | a chain in which one plug-in heard the notes | `chain_midi: instrument`; Notes modules that ignore sends |
 | 2.12 | an audio and a MIDI input on one track | one of them, with a warning |
 | 2.19 | envelopes on a clip's effects in song time | in the clip's own time |
+| 2.32 | stretch markers that an item that loops did not play | no markers, with a warning |
 
 Other old spellings are read where they are declared: `console9`, and the old render settings.
 

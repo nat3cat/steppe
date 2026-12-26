@@ -342,7 +342,11 @@ Select audio items and choose from the **Item** menu:
 - **Remove warping** goes back to the original timing and keeps the marks.
 
 Several microphones of one kit use the same hits and are stretched as one, so they stay in phase. Select them
-all. Items must not be looped, and need pitch preservation on. If hits would cross, use a finer grid.
+all. Items need pitch preservation on. If hits would cross, use a finer grid.
+
+In a looped item the marks and markers are the same in every pass, and you can drag any of them. **Quantize audio**
+also makes the loop as long as a whole number of grid steps, so that it stays in time however often it repeats.
+Several looped items are timed together if their audio is equally long.
 
 ## MIDI editor
 

@@ -673,7 +673,7 @@ Status prepareItemAudio(Plan& p, const Session& s, const SessionIndex& index) {
             // pass per timeline second.
             c.offset =
                 data.itemLocal ? 0 : time::samplesAt(take->startOffset, p.rate / variant.speed());
-            c.loop = it.loop;
+            c.loop = it.loop && !data.itemLocal;  // else the passes are in it
             c.mode = take->channelMode;
             c.level = levelOf(it.gainDb, *take, it.fadeIn, it.fadeOut, p.rate);
             for (std::size_t k = 0; k < n.takeChains.size(); ++k) {

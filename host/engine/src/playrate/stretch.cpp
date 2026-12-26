@@ -266,7 +266,8 @@ Status warpFrames(const FrameInput& in, const model::Take& mapping, std::int64_t
     Stretch stretch(kStretchSeed);
     stretch.presetDefault(static_cast<int>(in.channels), static_cast<float>(in.sampleRate));
     stretch.setTransposeSemitones(static_cast<float>(mapping.pitch));
-    const model::AudioWarpMap timeMap(mapping);
+    const model::AudioWarpMap timeMap(
+        mapping, in.loops ? static_cast<double>(in.frames) / in.sampleRate : 0);
     return renderStretch(
         stretch, in, frames,
         [&](std::int64_t output) {

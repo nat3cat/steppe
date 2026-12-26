@@ -279,7 +279,7 @@ bool ItemMenu::takesMarkerAtCursor(model::Id id) const {
     const model::Take* take = model::activeTake(s_, item);
     const auto span = model::itemSpan(s_, *item);
     const double at = g_.view_.playhead();
-    if (item->locked || model::frozenOwner(s_, id) || item->loop || !take->preservePitch ||
+    if (item->locked || model::frozenOwner(s_, id) || !take->preservePitch ||
         take->pitchMode != "signalsmith" || !model::validateWarpMap(*take) || at <= span.startSec ||
         at >= span.endSec)
         return false;

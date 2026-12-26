@@ -259,7 +259,8 @@ same pieces ([session-model](session-model.md)).
 
 An audio item draws detected hits as faint ticks and its stretch markers as
 handles ([playrate](playrate.md)). Dragging a hit makes a marker, dragging a marker moves it in
-the item, and the place in the source stays. Markers of a take's bundle move
+the item, and the place in the source stays. In a loop both show in every pass
+that is wide enough, and any of them can be dragged. Markers of a take's bundle move
 together. Quantize and Slice detect hits first when there are none; that is a second
 undo step, and a change of the items meanwhile cancels the edit.
 

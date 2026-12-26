@@ -125,14 +125,18 @@ converted once at the plan's sample rate (`MediaCache`), in memory or [on the di
 ## Warp
 
 Stretch markers map times in the source to times in the item, in straight pieces. A valid map on a take that
-keeps its pitch and doesn't loop is rendered into a buffer for that item. Otherwise the take plays at its
-scalar speed and the plan warns.
+keeps its pitch is rendered into a buffer for that item. Otherwise the take plays at its scalar speed and the
+plan warns.
 
 - The buffer covers the item, rounded up, so that no last frame is missing between two items that meet.
 - A map that changes nothing, without a pitch shift, copies the samples exactly.
+- **In an item that loops the map is that of one pass**, which begins at the first marker and is repeated. A pass lasts
+  as long as the map says the whole audio does, so a hit is heard at the same place in every pass. The audio goes
+  through one stretcher from end to end, and no seam is heard that the loop itself doesn't have. Everything that asks
+  where in its source a take is, asks `model::AudioWarpMap` with `model::loopSeconds`.
 - **Takes recorded together are stretched together** (`warp_peers`): their channels go through one stretcher,
   in a fixed order, so the phase between two microphones is kept. Channels that are equal or inverted at the
-  input are equal or inverted at the output. At most 128 channels.
+  input are equal or inverted at the output. At most 128 channels. Peers that loop have audio of the same length.
 - Fades, gain, take effects, the console and the master playrate come after it.
 
 ## Preparing in the background

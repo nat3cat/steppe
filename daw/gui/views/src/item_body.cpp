@@ -20,7 +20,7 @@ std::size_t drawAudioBody(ui::StripRenderer& strips, const ui::GlFrame& frame, c
     const float px = 1.0f / frame.ratio;  // one device pixel in design units
     const double rate = pyramid.sampleRate();
     const double sourceSeconds = static_cast<double>(pyramid.frames()) / rate;
-    const model::AudioWarpMap timeMap(take);
+    const model::AudioWarpMap timeMap(take, window.loop ? sourceSeconds : 0);
     const double speed = model::audioSpeed(take);  // pitch unpreserved: faster or slower
     const double framesPerUnit = rate * speed / window.unitsPerSecond;
     const peaks::Level& level = pyramid.pick(framesPerUnit * static_cast<double>(px));
@@ -36,10 +36,8 @@ std::size_t drawAudioBody(ui::StripRenderer& strips, const ui::GlFrame& frame, c
             const float x = static_cast<float>(i) / frame.ratio;
             if (x >= vis.right()) break;
             // The waveform and playback share original-source coordinates.
-            double s0 = window.loop ? take.startOffset + window.secondsAt(x) * speed
-                                    : timeMap.sourceAt(window.secondsAt(x));
-            double s1 = window.loop ? take.startOffset + window.secondsAt(x + px) * speed
-                                    : timeMap.sourceAt(window.secondsAt(x + px));
+            double s0 = timeMap.sourceAt(window.secondsAt(x));
+            double s1 = timeMap.sourceAt(window.secondsAt(x + px));
             if (window.loop && sourceSeconds > 0) {
                 const double wrap = std::floor(s0 / sourceSeconds) * sourceSeconds;
                 s0 -= wrap;

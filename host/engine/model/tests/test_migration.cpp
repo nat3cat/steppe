@@ -267,3 +267,43 @@ TEST_CASE("a 1.x file is refused, saying what opens") {
     CHECK(refused.code == "project.version");
     CHECK(refused.hint.find("supple.project/2.0") != std::string::npos);
 }
+
+TEST_CASE("a 2.31 file: what a loop didn't play of a warp is gone, and it sounds as it did") {
+    const auto sections = R"(
+        "project":{"name":"Warp","masters":["tr_0"],
+                   "next_ids":{"tp":2,"ts":2,"tr":2,"tk":4,"md":2,"it":3}},
+        "tracks":{"tr_0":{"name":"Master","type":"master","children":["tr_1"]},
+                  "tr_1":{"name":"Drums","type":"channel","parent":"tr_0"}},
+        "items":{"it_1":{"track":"tr_1","position":0,"length":8,"loop":true,
+                         "takes":["tk_1","tk_2"],"active_take":"tk_1"},
+                 "it_2":{"track":"tr_1","position":8,"length":2,
+                         "takes":["tk_3"],"active_take":"tk_3"}},
+        "takes":{"tk_1":{"name":"Break","source":"md_1","start_offset":0.1,
+                         "stretch_markers":[{"source_pos":0.1,"item_pos":0},
+                                            {"source_pos":0.6,"item_pos":0.4}]},
+                 "tk_2":{"source":"md_1","preserve_pitch":false,
+                         "stretch_markers":[{"source_pos":0,"item_pos":0}]},
+                 "tk_3":{"source":"md_1",
+                         "stretch_markers":[{"source_pos":0,"item_pos":0},
+                                            {"source_pos":0.6,"item_pos":0.5}]}},
+        "sources":{"media":{"md_1":{"path":"a.wav","hash":"","format":"wav",
+                                    "sample_rate":48000,"channels":1,"frames":96000}}})";
+    const auto markers = [](const Session& s, std::uint32_t take) {
+        return s.takes.find({Kind::Take, take})->stretchMarkers.size();
+    };
+    std::vector<schema::Warning> warnings;
+    const Session old = opened(file("31", sections), &warnings);
+    CHECK(markers(old, 1) == 0);
+    CHECK(old.takes.find({Kind::Take, 1})->startOffset == .1);
+    CHECK(markers(old, 2) == 1);  // no warp plays without preserved pitch, in any item
+    CHECK(markers(old, 3) == 2);
+    REQUIRE(warnings.size() == 1);
+    CHECK(warnings[0].code == "project.loop_unwarped");
+    CHECK(warnings[0].path == "/takes/tk_1/stretch_markers");
+    CHECK(warnings[0].message.find("Break") != std::string::npos);
+    // Saved by this build, a loop has them because it plays them.
+    warnings.clear();
+    const Session now = opened(file("32", sections), &warnings);
+    CHECK(markers(now, 1) == 2);
+    CHECK(warnings.empty());
+}

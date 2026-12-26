@@ -7,6 +7,7 @@
 
 #include "commands/command_helpers.h"
 #include "commands/owner_args.h"
+#include "items/audio_args.h"
 #include "launcher/clip_checks.h"
 #include "launcher/clip_context.h"
 #include "launcher/clip_conversion.h"
@@ -288,6 +289,9 @@ Result<Empty> takeSet(const TakeSetArgs& a, Context& ctx) {
         if (!made) return std::move(made).error();
         context = std::move(*made);
     }
+    const auto before = app(ctx).view();
+    const model::Item* item = itemOfTake(before, *id);
+    const double loop = item ? model::loopSeconds(before, *item, *original) : 0;
     const bool validWarp =
         !original->stretchMarkers.empty() && static_cast<bool>(model::validateWarpMap(*original));
     app(ctx).txn().modify<model::Take>(*id, [&](model::Take& tk) {
@@ -295,7 +299,7 @@ Result<Empty> takeSet(const TakeSetArgs& a, Context& ctx) {
         if (a.pan) tk.pan = *a.pan;
         if (a.channelMode) tk.channelMode = *a.channelMode;
         if (a.name) tk.name = *a.name;
-        if (a.rebaseSeconds) model::rebaseAudioTake(tk, *a.rebaseSeconds);
+        if (a.rebaseSeconds) model::rebaseAudioTake(tk, *a.rebaseSeconds, loop);
         if (a.startOffset) model::slipAudioTake(tk, *a.startOffset - tk.startOffset);
         if (a.playrate) model::rateAudioTake(tk, *a.playrate);
         if (a.preservePitch) tk.preservePitch = *a.preservePitch;

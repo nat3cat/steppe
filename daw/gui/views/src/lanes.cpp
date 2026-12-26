@@ -227,13 +227,28 @@ class LaneLabels : public ui::Node {
                                    color.withAlpha(solid ? .8f : .6f));
                         if (solid) c.fillRect({x - 3, r.y + 17, 7, 5}, color);
                     };
-                    const model::AudioWarpMap hitMap(*take);
-                    if (take->transients)
-                        for (double pos : take->transients->positions)
-                            tick(item->loop ? (pos - take->startOffset) / model::audioSpeed(*take)
-                                            : hitMap.itemAt(pos),
-                                 false);
-                    for (const auto& marker : take->stretchMarkers) tick(marker.itemPos, true);
+                    const model::AudioWarpMap map(*take, model::loopSeconds(s, *item, *take));
+                    const double pass = map.passSeconds();
+                    const auto ticks = [&](double by) {
+                        if (take->transients)
+                            for (double pos : take->transients->positions)
+                                tick(map.itemAt(pos) + by, false);
+                        for (const auto& marker : take->stretchMarkers)
+                            if (pass == 0 ||  // else the next pass begins there
+                                map.inMarkedPass(marker.itemPos) == marker.itemPos)
+                                tick(marker.itemPos + by, true);
+                    };
+                    if (pass > 0 && lanes_.xAt(start + pass) - lanes_.xAt(start) >= 8) {
+                        // Every pass that shows. A hit can lie one before the marked one.
+                        const auto passAt = [&](float x) {
+                            const double at = lanes_.timeAt(x) - start;
+                            return std::round((at - map.inMarkedPass(at)) / pass);
+                        };
+                        const ui::Rect seen = r.intersect(bounds());
+                        for (double k = passAt(seen.x); k <= passAt(seen.right()) + 1; ++k)
+                            ticks(k * pass);
+                    } else  // too short to tell the passes apart
+                        ticks(0);
                 }
                 if (item->activeTake) paintTakeEnvelopes(c, i, *item);
             }

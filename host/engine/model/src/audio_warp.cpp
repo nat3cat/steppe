@@ -56,12 +56,63 @@ double map(const Take& t, double x, bool inverse, bool active) {
     return output(before) + f * (output(*after) - output(before));
 }
 }  // namespace
-double AudioWarpMap::sourceAt(double seconds) const { return map(take_, seconds, false, active_); }
-double AudioWarpMap::itemAt(double seconds) const { return map(take_, seconds, true, active_); }
-double audioSourceAt(const Take& t, double seconds) { return AudioWarpMap(t).sourceAt(seconds); }
+double loopSeconds(const Session& s, const Item& item, const Take& take) {
+    const auto* media = item.loop && take.source && take.source->kind == Kind::Media
+                            ? s.media.find(*take.source)
+                            : nullptr;
+    return media && media->frames > 0 && media->sampleRate > 0
+               ? static_cast<double>(media->frames) / media->sampleRate
+               : 0;
+}
+AudioWarpMap::AudioWarpMap(const Take& take, double loopSeconds)
+    : take_(take), active_(activeWarp(take)) {
+    if (!(loopSeconds > 0)) return;
+    loop_ = loopSeconds;
+    pass_ = loop_ / audioSpeed(take_);
+    if (active_) {
+        const auto& first = take_.stretchMarkers.front();
+        pass_ = map(take_, first.sourcePos + loop_, true, true) - first.itemPos;
+    }
+}
+double AudioWarpMap::sourceAt(double seconds) const {
+    if (!active_ || loop_ == 0) return map(take_, seconds, false, active_);
+    const double passes = std::floor((seconds - take_.stretchMarkers.front().itemPos) / pass_);
+    return passes * loop_ + map(take_, seconds - passes * pass_, false, true);
+}
+double AudioWarpMap::itemAt(double seconds) const {
+    if (!active_ || loop_ == 0) return map(take_, seconds, true, active_);
+    const double passes = std::floor((seconds - take_.stretchMarkers.front().sourcePos) / loop_);
+    return passes * pass_ + map(take_, seconds - passes * loop_, true, true);
+}
+double AudioWarpMap::inMarkedPass(double seconds) const {
+    if (loop_ == 0) return seconds;
+    const double first = active_ ? take_.stretchMarkers.front().itemPos : 0;
+    return seconds - std::floor((seconds - first) / pass_) * pass_;
+}
+double audioSourceAt(const Take& t, double seconds, double loopSeconds) {
+    return AudioWarpMap(t, loopSeconds).sourceAt(seconds);
+}
 double audioItemAt(const Take& t, double seconds) { return AudioWarpMap(t).itemAt(seconds); }
-void rebaseAudioTake(Take& t, double seconds) {
-    t.startOffset = audioSourceAt(t, seconds);
+void anchorWarp(Take& t, double itemSeconds, double loopSeconds) {
+    auto& markers = t.stretchMarkers;
+    if (markers.empty()) {
+        const double speed = audioSpeed(t);
+        const bool loops = loopSeconds > 0;
+        markers = {{t.startOffset, 0, 0},
+                   {t.startOffset + (loops ? loopSeconds : itemSeconds * speed),
+                    loops ? loopSeconds / speed : itemSeconds, 0}};
+        return;
+    }
+    if (!(loopSeconds > 0)) return;
+    const double end = markers.front().itemPos + AudioWarpMap(t, loopSeconds).passSeconds();
+    constexpr double kSame = 1e-9;  // seconds; the end of a pass is computed anew each time
+    if (std::abs(markers.back().itemPos - end) <= kSame) return;
+    // Markers from before the item looped, over what no pass comes to.
+    std::erase_if(markers, [&](const auto& m) { return m.itemPos >= end - kSame; });
+    markers.push_back({markers.front().sourcePos + loopSeconds, end, 0});
+}
+void rebaseAudioTake(Take& t, double seconds, double loopSeconds) {
+    t.startOffset = audioSourceAt(t, seconds, loopSeconds);
     for (auto& m : t.stretchMarkers) m.itemPos -= seconds;
 }
 void slipAudioTake(Take& t, double delta) {
@@ -71,6 +122,23 @@ void slipAudioTake(Take& t, double delta) {
 void rateAudioTake(Take& t, double rate) {
     for (auto& m : t.stretchMarkers) m.itemPos *= t.playrate / rate;
     t.playrate = rate;
+}
+bool warpAlike(const Session& s, const Item& itemA, const Take& a, const Item& itemB,
+               const Take& b) {
+    // To the rounding of an edit made to each: items may be placed in beats or in seconds.
+    const auto same = [](double x, double y) { return std::abs(x - y) < 1e-9; };
+    // Those that loop go round together: their audio is equally long.
+    if (itemA.loop != itemB.loop || loopSeconds(s, itemA, a) != loopSeconds(s, itemB, b) ||
+        !activeWarp(a) || !activeWarp(b) || a.playrate != b.playrate || a.pitch != b.pitch ||
+        a.stretchMarkers.size() != b.stretchMarkers.size())
+        return false;
+    const auto x = itemSpan(s, itemA), y = itemSpan(s, itemB);
+    return same(x.startSec, y.startSec) && same(x.endSec, y.endSec) &&
+           std::equal(a.stretchMarkers.begin(), a.stretchMarkers.end(), b.stretchMarkers.begin(),
+                      [&](const StretchMarker& m, const StretchMarker& n) {
+                          return same(m.itemPos, n.itemPos) &&
+                                 same(m.sourcePos - a.startOffset, n.sourcePos - b.startOffset);
+                      });
 }
 Status validateAudioWarp(const Session& s, bool bundles) {
     std::optional<TakeOwners> owners;  // built at the first warp peer
@@ -111,25 +179,12 @@ Status validateAudioWarp(const Session& s, bool bundles) {
         for (auto id : t.warpPeers) {
             const auto* peer = s.takes.find(id);
             const Item* other = itemOf(id);
-            bool match = peer && owner && other && !owner->loop && !other->loop && activeWarp(t) &&
-                         activeWarp(*peer) && peer->warpPeers == t.warpPeers &&
-                         peer->playrate == t.playrate && peer->pitch == t.pitch &&
-                         peer->stretchMarkers.size() == t.stretchMarkers.size();
-            if (match) {
-                const auto a = itemSpan(s, *owner), b = itemSpan(s, *other);
-                match = a.startSec == b.startSec && a.endSec == b.endSec;
-                for (std::size_t i = 0; i < t.stretchMarkers.size(); ++i) {
-                    const auto& x = t.stretchMarkers[i];
-                    const auto& y = peer->stretchMarkers[i];
-                    match = match && x.itemPos == y.itemPos &&
-                            std::abs((x.sourcePos - t.startOffset) -
-                                     (y.sourcePos - peer->startOffset)) < 1e-9;
-                }
-            }
-            if (!match)
+            if (!(peer && owner && other && peer->warpPeers == t.warpPeers &&
+                  warpAlike(s, *owner, t, *other, *peer)))
                 return Error("warp.peers", "warp peers require aligned spans and a shared map",
                              path + "/warp_peers",
-                             "edit all peers together or use audio.warp.detach first");
+                             "edit all peers together or use audio.warp.detach first; peers that "
+                             "loop need audio of the same length");
         }
     }
     return {};

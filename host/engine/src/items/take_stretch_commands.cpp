@@ -3,6 +3,7 @@
 // take.stretch.* and audio.warp.*: an audio take's stretch markers, which its warp
 // peers share.
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -28,21 +29,23 @@ struct ItemsArgs {
     std::vector<std::string> items;
 };
 
-// The take's map, from its start and end when it has none.
-void ensureAnchors(model::Take& take, double duration) {
-    if (take.stretchMarkers.empty())
-        take.stretchMarkers = {{take.startOffset, 0, 0},
-                               {take.startOffset + duration * take.playrate, duration, 0}};
-}
-
 Status checkInterior(const model::Take& take, std::uint64_t index) {
     if (index > 0 && index + 1 < take.stretchMarkers.size()) return {};
     return Error("warp.index", "not an interior anchor", "/index",
                  "use an interior index from take.list; reset removes all warping");
 }
 
+struct Warped {
+    double duration = 0, loop = 0;  // the item's length and model::loopSeconds
+    // Where in the map a time of the item is: an edit in one pass of a loop is one
+    // of them all.
+    double placeOf(const model::Take& take, double itemPos) const {
+        return model::AudioWarpMap(take, loop).inMarkedPass(itemPos);
+    }
+};
+
 // Edits the map of a take and of its warp peers alike: `edit` gets each take, with a map,
-// and the length of its item in seconds.
+// the take that was named, and the item's times.
 template <class Edit>
 Result<json::Value> editMarkers(const std::string& text, Context& ctx, Edit edit) {
     EngineApp& app = engine::app(ctx);
@@ -55,10 +58,11 @@ Result<json::Value> editMarkers(const std::string& text, Context& ctx, Edit edit
         SUPPLE_TRY(checkUnlockedTake(s, peer, "/take"));
         SUPPLE_TRY(checkWarpable(s, peer));
         auto take = *s.takes.find(peer);
-        const auto span = model::itemSpan(s, *itemOfTake(s, peer));
-        const double duration = span.endSec - span.startSec;
-        ensureAnchors(take, duration);
-        SUPPLE_TRY(edit(take, *s.takes.find(*id), duration));
+        const model::Item& item = *itemOfTake(s, peer);
+        const auto span = model::itemSpan(s, item);
+        const Warped where{span.endSec - span.startSec, model::loopSeconds(s, item, take)};
+        model::anchorWarp(take, where.duration, where.loop);
+        SUPPLE_TRY(edit(take, *s.takes.find(*id), where));
         SUPPLE_TRY(model::validateWarpMap(take, "/take"));
         app.txn().put(peer, std::move(take));
     }
@@ -68,18 +72,25 @@ Result<json::Value> editMarkers(const std::string& text, Context& ctx, Edit edit
 
 Result<json::Value> takeStretchAdd(const MarkerArgs& a, Context& ctx) {
     return editMarkers(
-        a.take, ctx, [&](model::Take& take, const model::Take& named, double duration) -> Status {
-            if (!(a.itemPos > 0 && a.itemPos < duration))
+        a.take, ctx,
+        [&](model::Take& take, const model::Take& named, const Warped& where) -> Status {
+            if (!(a.itemPos > 0 && a.itemPos < where.duration))
                 return Error("warp.boundary", "anchor must be inside the item", "/item_pos",
                              "choose a position between item boundaries");
-            const double source = a.sourcePos.value_or(model::audioSourceAt(named, a.itemPos)) +
-                                  (take.startOffset - named.startOffset);
             auto& markers = take.stretchMarkers;
+            const double at = where.placeOf(take, a.itemPos);
+            double source = a.sourcePos.value_or(model::audioSourceAt(named, at)) +
+                            (take.startOffset - named.startOffset);
+            if (a.sourcePos && where.loop > 0)  // the pass of the map may begin inside the audio
+                source -=
+                    std::floor((source - markers.front().sourcePos) / where.loop) * where.loop;
+            // To the rounding of the pass the position is taken from.
+            const auto same = [](double x, double y) { return std::abs(x - y) < 1e-9; };
             const bool there = std::any_of(markers.begin(), markers.end(), [&](const auto& m) {
-                return m.itemPos == a.itemPos && m.sourcePos == source;
+                return same(m.itemPos, at) && same(m.sourcePos, source);
             });
             if (there) return {};
-            markers.push_back({source, a.itemPos, 0});
+            markers.push_back({source, at, 0});
             std::sort(markers.begin(), markers.end(),
                       [](const auto& x, const auto& y) { return x.itemPos < y.itemPos; });
             return {};
@@ -98,7 +109,8 @@ void addTakeStretchAdd(cmd::Registry& registry) {
         "Omit source_pos to insert a point on the current source map at item_pos "
         "without changing its timing. An identical existing point is not duplicated. "
         "Warp peers receive the same source-relative point; ordinary edit groups stay "
-        "local, as with other take edits. Requires nonlooped pitch-preserving audio.";
+        "local, as with other take edits. In an item that loops, item_pos may lie in any pass: the "
+        "marker is one of them all. Requires pitch-preserving audio.";
     c.args = markerArgs()
                  .field("source_pos", &MarkerArgs::sourcePos)
                  .field("item_pos", &MarkerArgs::itemPos, schema::number().min(0))
@@ -121,12 +133,12 @@ void addTakeStretchMove(cmd::Registry& registry) {
     c.examples = {{"Edit an anchor", j(R"({"take":"tk_1","index":1,"item_pos":0.26})"),
                    j(R"("<any>")"), "song_with_warp"}};
     c.run = [](const MarkerArgs& a, Context& ctx) {
-        return editMarkers(a.take, ctx,
-                           [&](model::Take& take, const model::Take&, double) -> Status {
-                               SUPPLE_TRY(checkInterior(take, a.index));
-                               take.stretchMarkers[a.index].itemPos = a.itemPos;
-                               return {};
-                           });
+        return editMarkers(
+            a.take, ctx, [&](model::Take& take, const model::Take&, const Warped& where) -> Status {
+                SUPPLE_TRY(checkInterior(take, a.index));
+                take.stretchMarkers[a.index].itemPos = where.placeOf(take, a.itemPos);
+                return {};
+            });
     };
     addAudioCommand(registry, std::move(c));
 }
@@ -139,7 +151,7 @@ void addTakeStretchRemove(cmd::Registry& registry) {
         {"Edit an anchor", j(R"({"take":"tk_1","index":1})"), j(R"("<any>")"), "song_with_warp"}};
     c.run = [](const MarkerArgs& a, Context& ctx) {
         return editMarkers(a.take, ctx,
-                           [&](model::Take& take, const model::Take&, double) -> Status {
+                           [&](model::Take& take, const model::Take&, const Warped&) -> Status {
                                SUPPLE_TRY(checkInterior(take, a.index));
                                take.stretchMarkers.erase(take.stretchMarkers.begin() +
                                                          static_cast<std::ptrdiff_t>(a.index));

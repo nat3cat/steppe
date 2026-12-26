@@ -108,14 +108,14 @@ Status joinEnvelopes(const Session& s, Id first, Id next, double shift, bool rel
     return {};
 }
 Status sameTake(const Session& s, const Take& first, const Take& previous, const Take& current,
-                double delta, double rightStart) {
+                double delta, double rightStart, double loop) {
     if (!first.source || first.source != current.source || first.source->kind != Kind::Media ||
         !s.media.contains(*first.source))
         return incompatible("corresponding takes need the same audio source");
     if (!current.warpPeers.empty())
         return incompatible("right pieces belong to a different warp bundle");
     auto expected = previous;
-    rebaseAudioTake(expected, delta);
+    rebaseAudioTake(expected, delta, loop);
     const double speed = audioSpeed(current);
     const double rate = s.project->sampleRate;
     if (time::samplesAt(expected.startOffset, rate / speed) !=
@@ -212,8 +212,8 @@ Result<std::vector<HealGroup>> healingGroups(const Session& s, std::span<const I
                 const auto& base = *s.takes.find(first.takes[t]);
                 const auto& prior = *s.takes.find(previous.takes[t]);
                 const auto& next = *s.takes.find(item.takes[t]);
-                SUPPLE_TRY(
-                    sameTake(s, base, prior, next, right.startSec - left.startSec, right.startSec));
+                SUPPLE_TRY(sameTake(s, base, prior, next, right.startSec - left.startSec,
+                                    right.startSec, loopSeconds(s, previous, prior)));
                 SUPPLE_TRY(joinEnvelopes(s, first.takes[t], item.takes[t], shift, true, recovered));
                 for (std::size_t f = 0; f < base.chain.size(); ++f)
                     SUPPLE_TRY(joinEnvelopes(s, base.chain[f], next.chain[f], 0, false, recovered));

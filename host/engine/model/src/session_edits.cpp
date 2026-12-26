@@ -86,7 +86,7 @@ Result<std::pair<Id, Id>> splitItem(EditTxn& t, Id item, double at) {
                          "the session refers to it; reload the project or fix the file");
         Take take = *source;
         if (take.source && take.source->kind == Kind::Media)
-            rebaseAudioTake(take, split - span.startSec);
+            rebaseAudioTake(take, split - span.startSec, loopSeconds(s, old, take));
         else
             take.startOffset +=
                 (take.source ? at - span.startBeat : split - span.startSec) * take.playrate;

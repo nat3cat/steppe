@@ -12,22 +12,46 @@ namespace supple::model {
 double audioSpeed(const Take& take);
 Status validateWarpMap(const Take& take, std::string path = {});
 bool activeWarp(const Take& take);
+// How long the audio is that `take` repeats, in source seconds, if its item
+// loops; else 0.
+double loopSeconds(const Session& session, const Item& item, const Take& take);
+// Where in its source a take is at a time of its item. An item that loops goes
+// round a source of `loopSeconds`: the map is then that of one pass, which begins
+// at the first marker, repeated without a break. Its source time runs on past the
+// end of the audio, one length a pass, as if the audio were laid end to end.
+// Counting from the markers, and not from the start of the audio, gives takes
+// that are warped together the same passes even if they start at different
+// places in their files.
 // Borrowed immutable take; validate once, then O(log markers) lookups.
 class AudioWarpMap {
   public:
-    explicit AudioWarpMap(const Take& take) : take_(take), active_(activeWarp(take)) {}
+    explicit AudioWarpMap(const Take& take, double loopSeconds = 0);
     double sourceAt(double itemSeconds) const;
     double itemAt(double sourceSeconds) const;
+    // How long a pass is in the item; 0 without a loop. A source time is heard
+    // again every so many item seconds.
+    double passSeconds() const { return pass_; }
+    // The same place in the pass that the markers are written in.
+    double inMarkedPass(double itemSeconds) const;
 
   private:
     const Take& take_;
     bool active_;
+    double loop_ = 0, pass_ = 0;  // seconds of the source and of the item
 };
-double audioSourceAt(const Take& take, double itemSeconds);
+double audioSourceAt(const Take& take, double itemSeconds, double loopSeconds = 0);
 double audioItemAt(const Take& take, double sourceSeconds);
+// Gives a take the outer markers its map is edited between: at the ends of its
+// item, or at those of a pass if it loops, so that a pass stays as long as it
+// is whatever moves inside it. The map stays the same.
+void anchorWarp(Take& take, double itemSeconds, double loopSeconds = 0);
 // Rebase a take at a split/trim while retaining its complete source mapping.
-void rebaseAudioTake(Take& take, double itemSeconds);
+void rebaseAudioTake(Take& take, double itemSeconds, double loopSeconds = 0);
 void slipAudioTake(Take& take, double sourceDelta);
 void rateAudioTake(Take& take, double rate);
+// Whether two takes can be stretched as one: their items span the same time and
+// they have the same map, from where each starts in its file.
+bool warpAlike(const Session& session, const Item& itemA, const Take& a, const Item& itemB,
+               const Take& b);
 Status validateAudioWarp(const Session& session, bool bundles = true);
 }  // namespace supple::model

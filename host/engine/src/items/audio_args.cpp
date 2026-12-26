@@ -59,9 +59,9 @@ Status checkWarpable(const model::Session& s, Id id) {
                      "the item's take");
     const auto* take = s.takes.find(id);
     const auto* item = itemOfTake(s, id);
-    if (!take || !item || item->loop || !take->preservePitch || take->pitchMode != "signalsmith")
-        return Error("warp.mode", "warping needs nonlooped pitch-preserving audio", "/take",
-                     "disable item looping and set preserve_pitch true and pitch_mode signalsmith");
+    if (!take || !item || !take->preservePitch || take->pitchMode != "signalsmith")
+        return Error("warp.mode", "warping needs pitch-preserving audio", "/take",
+                     "set preserve_pitch true and pitch_mode signalsmith with take.set");
     return model::validateWarpMap(*take, "/take");
 }
 

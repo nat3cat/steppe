@@ -3,6 +3,7 @@
 // audio.quantize: the hits of audio items on the grid, by warping or by slicing.
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include "commands/command_helpers.h"
 #include "commands/owner_args.h"
@@ -36,7 +37,9 @@ double nearestLine(double beat, double grid, double swing) {
 }
 
 // Moves the hits of aligned items to the grid together, by one map from where a hit is
-// to where it goes, both in seconds from the items' start.
+// to where it goes, both in seconds from the items' start. Warped items that loop share
+// the map of one pass, which ends on the grid as its hits do: the passes after it are
+// then on the grid as well.
 class HitQuantizer {
   public:
     HitQuantizer(const QuantizeArgs& args, Context& ctx)
@@ -78,6 +81,9 @@ class HitQuantizer {
         start_ = span.startSec;
         spanEnd_ = span.endSec;
         length_ = spanEnd_ - start_;
+        const auto& base = take(reference_);
+        loop_ = model::loopSeconds(s_, item(reference_), base);
+        pass_ = model::AudioWarpMap(base, loop_).passSeconds();
         for (Id id : items_) SUPPLE_TRY(checkItem(id, span));
         return {};
     }
@@ -92,6 +98,13 @@ class HitQuantizer {
             return Error("audio.alignment",
                          "selected audio must have aligned spans, rates and pitch", "/items",
                          "align or trim the items and match take rates and pitch first");
+        const double loop = model::loopSeconds(s_, item(id), t);
+        const double pass = model::AudioWarpMap(t, loop).passSeconds();
+        if (item(id).loop != item(reference_).loop || loop != loop_ ||
+            std::abs(pass - pass_) > 1e-9)
+            return Error("audio.alignment", "selected audio loops at different times", "/items",
+                         "quantize items that loop with others that loop audio of the same length; "
+                         "audio.warp.reset removes warping that differs");
         if (args_.mode == "slice")
             for (Id each : item(id).takes)
                 if (!s_.takes.find(each)->stretchMarkers.empty())
@@ -104,10 +117,14 @@ class HitQuantizer {
         return {};
     }
 
+    bool warpsLoop() const { return args_.mode == "warp" && loop_ > 0; }
+
     // The stored hits inside the items: the reference's, or every item's with those
-    // closer than 5 ms taken as one.
+    // closer than 5 ms taken as one. Of a loop, those of the pass that is warped, or
+    // of each when it is sliced.
     Status readHits() {
         const bool merged = args_.hits == "merged";
+        const double close = merged ? .005 : 1e-9;
         std::vector<double> all;
         for (Id id : items_) {
             if (!merged && id != reference_) continue;
@@ -115,14 +132,27 @@ class HitQuantizer {
             if (!t.transients || t.transients->sourceHash != s_.media.find(*t.source)->hash)
                 return Error("audio.hits_missing", "detected hits are absent or stale", "/items",
                              "run take.hits.detect and wait for its result edit");
+            const model::AudioWarpMap map(t, loop_);
             for (double source : t.transients->positions) {
-                const double at = model::audioItemAt(t, source);
-                if (at > 0 && at < length_) all.push_back(at);
+                double at = map.itemAt(source);
+                if (loop_ == 0) {
+                    if (at > 0 && at < length_) all.push_back(at);
+                    continue;
+                }
+                at -= std::floor(at / pass_) * pass_;
+                if (warpsLoop())
+                    all.push_back(at);
+                else
+                    for (; at < length_; at += pass_)
+                        if (at > 0) all.push_back(at);
             }
         }
         std::sort(all.begin(), all.end());
         for (double hit : all)
-            if (hits_.empty() || hit - hits_.back() > (merged ? .005 : 1e-9)) hits_.push_back(hit);
+            if (hits_.empty() || hit - hits_.back() > close) hits_.push_back(hit);
+        // The first hit of the next pass.
+        if (warpsLoop() && hits_.size() > 1 && hits_.front() + pass_ - hits_.back() <= close)
+            hits_.pop_back();
         if (hits_.empty())
             return Error("audio.hits_empty", "no interior hits to quantize", "/items",
                          "detect hits at higher sensitivity or set candidates with take.hits.set");
@@ -132,19 +162,40 @@ class HitQuantizer {
         return {};
     }
 
+    Error collision() const {
+        return Error("audio.collision", "quantized hits collide or reach the item boundary",
+                     "/grid", "use a finer grid or lower strength");
+    }
+
     Status findTargets() {
-        double previous = 0;
+        const double apart = 1 / s_.project->sampleRate;
+        // A pass has no boundary: what comes before its first hit is the end of another.
+        double previous = warpsLoop() ? -std::numeric_limits<double>::infinity() : 0;
         for (double hit : hits_) {
             const double beat = s_.timeMap->beatAt(start_ + hit);
             const double moved =
                 beat + args_.strength * (nearestLine(beat, args_.grid, args_.swing) - beat);
             const double target = s_.timeMap->secondsAt(moved) - start_;
-            if (target <= previous + 1 / s_.project->sampleRate || target >= length_)
-                return Error("audio.collision", "quantized hits collide or reach the item boundary",
-                             "/grid", "use a finer grid or lower strength");
+            if (target <= previous + apart || (!warpsLoop() && target >= length_))
+                return collision();
             targets_.push_back(target);
             previous = target;
         }
+        if (!warpsLoop()) return {};
+        const double first = s_.timeMap->beatAt(start_);
+        const double beats = s_.timeMap->beatAt(start_ + pass_) - first;
+        // Swing moves every second line: a pass of an odd number would swing the others.
+        const double step = args_.swing > 0 ? 2 * args_.grid : args_.grid;
+        const double moved = beats + args_.strength * (std::round(beats / step) * step - beats);
+        newPass_ = s_.timeMap->secondsAt(first + moved) - start_;
+        if (targets_.front() + newPass_ <= targets_.back() + apart) return collision();
+        if (args_.strength == 1 && length_ > newPass_ &&
+            std::abs(s_.timeMap->beatAt(start_ + length_) - first - moved * length_ / newPass_) >
+                1e-6)
+            ctx_.warn("audio.quantize_tempo",
+                      "the tempo changes inside the item: only the first pass of the loop is on "
+                      "the grid; mode slice quantizes every pass",
+                      "/items");
         return {};
     }
 
@@ -152,11 +203,20 @@ class HitQuantizer {
     Status warp(Id id) {
         const auto& original = take(id);
         auto warped = original;
-        warped.stretchMarkers = {{model::audioSourceAt(original, 0), 0, 0}};
+        const model::AudioWarpMap map(original, loop_);
+        auto& markers = warped.stretchMarkers;
+        markers.clear();
+        // The start of the item stays where it is, unless a hit of the loop goes there.
+        const double apart = 1 / s_.project->sampleRate;
+        if (!warpsLoop() || (targets_.front() > apart && targets_.back() < newPass_ - apart))
+            markers.push_back({map.sourceAt(0), 0, 0});
         for (std::size_t i = 0; i < hits_.size(); ++i)
-            warped.stretchMarkers.push_back(
-                {model::audioSourceAt(original, hits_[i]), targets_[i], 0});
-        warped.stretchMarkers.push_back({model::audioSourceAt(original, length_), length_, 0});
+            markers.push_back({map.sourceAt(hits_[i]), targets_[i], 0});
+        if (warpsLoop())
+            markers.push_back(
+                {markers.front().sourcePos + loop_, markers.front().itemPos + newPass_, 0});
+        else
+            markers.push_back({map.sourceAt(length_), length_, 0});
         warped.warpPeers.clear();
         if (items_.size() > 1) {
             for (Id each : items_) warped.warpPeers.push_back(*item(each).activeTake);
@@ -215,7 +275,7 @@ class HitQuantizer {
                                       s_.timeMap->beatAt(start_ + from[i])) *
                                      t.playrate;
                 else
-                    model::rebaseAudioTake(t, -lead);
+                    model::rebaseAudioTake(t, -lead, model::loopSeconds(now, item, t));
             });
         model::placeItemSeconds(now, item, start, end);
         if (i) {
@@ -241,6 +301,8 @@ class HitQuantizer {
     std::vector<Id> items_;
     Id reference_;
     double start_ = 0, spanEnd_ = 0, length_ = 0;  // the items' span, in seconds
+    // Of items that loop: their audio, a pass of it, and that pass quantized, in seconds.
+    double loop_ = 0, pass_ = 0, newPass_ = 0;
     std::vector<double> hits_, targets_;
     json::Value changed_ = json::Value::array();
 };
@@ -253,7 +315,8 @@ void registerAudioQuantizeCommand(cmd::Registry& registry) {
     c.description =
         "Consumes stored source hits. Detect absent/stale hits with take.hits.detect. Aligned "
         "items share one timing map; warp mode jointly processes their channels. Slice mode "
-        "requires unwarped input; strength 0 splits without moving hits.";
+        "requires unwarped input; strength 0 splits without moving hits. Items that loop share the "
+        "map of one pass, whose length goes to the grid as well, so that every pass is on it.";
     c.args = schema::object<QuantizeArgs>("audio_quantize")
                  .field("items", &QuantizeArgs::items,
                         schema::arrayOf(timelineItemArg()).minItems(1).maxItems(128))
