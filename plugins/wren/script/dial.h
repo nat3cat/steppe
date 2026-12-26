@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 
-constexpr int parchment = 0xe9e5d6, chalk = 0xfaf7e8, print = 0x202f2b, faint = 0x626758,
-              ink = 0x112720;
-constexpr int pine = 0x24574c, well = 0x091f1c, nearBlack = 0x081b18, rule = 0x304941;
+constexpr int casework = 0x162521, hoverTile = 0x324944, print = 0xe3eee2, faint = 0xadc0b0,
+              ink = 0x071817;
+constexpr int sprig = 0x8bdbb5;
+constexpr int pine = 0x275f52, well = 0x091f1c, nearBlack = 0x081b18, rule = 0x304941;
 constexpr int cream = 0xfff6d8, jade = 0xc6f28f, smoke = 0x98b7a7, clay = 0xf69063,
               azure = 0x91dfda;
 constexpr double dialX = 361.0, dialY = 731.0, radius = 606.0, sweep = 0.508;

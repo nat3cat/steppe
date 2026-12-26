@@ -107,7 +107,7 @@ void spectrum(Canvas& g) const {
     g.restore();
 }
 void contourBars(Canvas& g) const {
-    g.fillStyle(0x392f38);
+    g.fillStyle(0x352834);
     g.fillRoundRect(60, 331, 696, 80, 4);
     for (int i = 0; i <= 40; ++i) {
         const double u = columnX(i), weight = contour[i].weight;
@@ -116,7 +116,7 @@ void contourBars(Canvas& g) const {
         const double active =
             page.age > 0.0 ? clamp(lines.cut[i * 17] / max(depth.value(), .1), 0.0, 1.0) : 0.0;
         if (weight > 0.0) {
-            g.fillStyle(overBar ? 0xfbb083 : blend(0x80616a, 0xe57850, active));
+            g.fillStyle(overBar ? 0xfbb083 : blend(0x724f60, 0xe57850, active));
             g.fillRoundRect(u - 7, v, 14, max(1.0, 408.0 - v), 1.5);
         }
         line(g, u - 6.5, v, u + 6.5, v, 1.5, overBar ? 0xfff2d0 : 0xfab992);
@@ -184,17 +184,17 @@ void footer(Canvas& g) const {
                               "lead’s frequencies make space in the backing."
                             : "Play the background alone for a few seconds and click Print noise. "
                               "Lower Floor if you hear the music in Removed.";
-    g.fillStyle(0x51474a);
+    g.fillStyle(0xc4b4be);
     g.font(12.6);
     g.align(TextAlign::Left, TextBaseline::Middle);
     g.fillText(text, 20, 615);
-    digits(g, "P  Freeze    D  Removed    X  Dry", 1040, 615, 11.7, 0x723c33, TextAlign::Right);
+    digits(g, "P  Freeze    D  Removed    X  Dry", 1040, 615, 11.7, 0xf5b28b, TextAlign::Right);
 }
 void draw(Canvas& g) {
     copyPage();
     lines.read(page);
     header(g);
-    g.fillStyle(0x2b252e);
+    g.fillStyle(0x28212b);
     g.fillRoundRect(18, 64, 756, 388, 8);
     legend(g);
     spectrum(g);

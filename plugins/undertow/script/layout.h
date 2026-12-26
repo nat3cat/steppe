@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Supple Audio
 
-constexpr int kPaper = 0xe4e0d6, kInk = 0x292e30, kSub = 0x5a5f5f, kRule = 0xb8b5aa;
-constexpr int kPaint = 0xbe452b, kFace = 0x171f24, kFaint = 0x93a3a6, kDark = 0x0f1417;
+constexpr int kPaper = 0x10171b, kInk = 0xe2e7e5, kSub = 0xb0c1c2, kRule = 0x475255;
+constexpr int kPaint = 0xff926f, kFace = 0x141c21, kFaint = 0xa3b3b7, kDark = 0x0c1013;
 constexpr int kMilk = 0xf2f0e8, kPeach = 0xff946a, kAmber = 0xf1c875, kMint = 0x84dbc1;
+constexpr int kSelected = 0x476977, kMonitor = 0xa83e25, kHover = 0x48555a;
 constexpr int kNet = 0x303d42, kSoft = 0x465b61;
 constexpr int kThreshold = 1, kRatio = 2, kKnee = 3, kRange = 4;
 constexpr int kAttack = 5, kHold = 6, kRelease = 7, kMemory = 8;

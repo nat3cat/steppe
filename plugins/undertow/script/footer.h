@@ -47,7 +47,7 @@ void auxiliary(Canvas& g) const {
     caption(g, "DETECTOR", 23, 497, 11.5, kInk, TextAlign::Left);
     for (int i = 0; i < 2; ++i)
         bank(g, 119, 483, 252, 27, 2, i, i == 0 ? "Input" : "External", key.index(),
-             key.index() && !connected.get() ? kPaint : kInk);
+             key.index() && !connected.get() ? kMonitor : kSelected);
     keyGraph(g);
     rotary(g, kRms);
     g.globalAlpha(available(kLink) ? 1.0 : .43);
@@ -60,11 +60,11 @@ void auxiliary(Canvas& g) const {
     digits(g, format("%d samples", latency), 991, 497, 11.5, kSub, TextAlign::Right);
     for (int i = 0; i < 5; ++i)
         bank(g, 611, 513, 383, 34, 5, i, i == 0 ? "Off" : format("%d ms", timesMs[i]),
-             lookahead.index(), kInk);
+             lookahead.index(), kSelected);
     const bool hot = over(611, 557, 179, 42);
-    g.fillStyle(match.on() ? kInk : hot ? kMilk : 0xd3d0c7);
+    g.fillStyle(match.on() ? 0x255f54 : hot ? kHover : 0x354045);
     g.fillRoundRect(612, 560, 178, 39, 5);
-    g.fillStyle(match.on() ? kMint : 0xaaa89e);
+    g.fillStyle(match.on() ? kMint : 0x667377);
     g.fillCircle(633, 579.5, 4.0);
     caption(g, "GAIN MATCH", 702, 579.5, 11.5, match.on() ? kMilk : kInk, TextAlign::Center);
     caption(g, "MAKEUP", 812, 579.5, 11.5, kSub, TextAlign::Left);

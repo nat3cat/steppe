@@ -52,15 +52,15 @@ void options(Canvas& g) const {
                                           "F#", "G",  "Ab", "A",  "Bb", "B"};
     const double a = menuWest(menu), b = menuNorth(menu), w = menuWidth(menu);
     const int count = menuCount(menu);
-    tile(g, a - 3., b - 3., w + 6., count * 27. + 6., pine);
-    tile(g, a, b, w, count * 27., chalk);
+    tile(g, a - 3., b - 3., w + 6., count * 27. + 6., rule);
+    tile(g, a, b, w, count * 27., 0x1b302c);
     for (int i = 0; i < count; ++i) {
         const bool on = i == setting(menu).index(), hot = i == menuHit();
         const char* item = menu == 1   ? inputs[i]
                            : menu == 5 ? recipes[i]
                            : menu == 6 ? names[i]
                                        : targets[i];
-        if (on || hot) tile(g, a, b + 27. * i, w, 27., on ? pine : 0xdce7ce);
-        caption(g, item, a + 13., b + 13.5 + i * 27., 13., on ? chalk : print, TextAlign::Left);
+        if (on || hot) tile(g, a, b + 27. * i, w, 27., on ? pine : 0x405c4f);
+        caption(g, item, a + 13., b + 13.5 + i * 27., 13., on ? cream : print, TextAlign::Left);
     }
 }

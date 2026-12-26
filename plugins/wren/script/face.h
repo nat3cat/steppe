@@ -3,7 +3,7 @@
 
 void draw(Canvas& g) {
     readScreen();
-    g.fillStyle(parchment);
+    g.linearGradient(0., 0., 0., 650., 0x1c2e29, casework);
     g.fillRect(0, 0, 1008, 650);
     header(g);
     g.fillStyle(ink);
