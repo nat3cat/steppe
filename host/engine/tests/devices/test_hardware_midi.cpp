@@ -827,8 +827,8 @@ TEST_CASE("hardware MIDI: a numbered port is set up by its name's record until i
     REQUIRE(app->startEngine(backend, {.midiOutputs = true}));
     const auto listed = [&] {
         std::vector<std::string> names;
-        for (const auto& port : app->midiPortsState(true).asArray())
-            names.push_back(port.find("name")->asString());
+        const json::Value state = app->midiPortsState(true);
+        for (const auto& port : state.asArray()) names.push_back(port.find("name")->asString());
         return names;
     };
     // The name they share is there with them, not a device that is missing.
