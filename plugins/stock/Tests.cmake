@@ -192,10 +192,14 @@ function(stock_tests name id knob)
   set_tests_properties(${t}.blocks PROPERTIES LABELS rt TIMEOUT 180)
   set_tests_properties(${t}.state PROPERTIES LABELS rt TIMEOUT 300)
   if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/response/${name}.py")
+    # In headless builds an empty generator expression can still reach argparse as an argument.
+    set(response_options "")
+    if(SUPPLE_BUILD_GUI)
+      list(APPEND response_options --editors)
+    endif()
     add_test(NAME ${t}.response COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/response/run.py" ${name}
       --sandbox $<TARGET_FILE:${PRODUCT_SLUG}-sandbox> --plugin "${clap}"
-      --work "${CMAKE_BINARY_DIR}/plugins/stock-test/${name}-response"
-      $<$<BOOL:${SUPPLE_BUILD_GUI}>:--editors> COMMAND_EXPAND_LISTS)
+      --work "${CMAKE_BINARY_DIR}/plugins/stock-test/${name}-response" ${response_options})
   endif()
   if(UNIX AND NOT APPLE)
     add_test(NAME ${t}.exports COMMAND ${CMAKE_COMMAND} "-DMODULE=${clap}" -DEXPECTED=clap_entry
