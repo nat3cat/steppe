@@ -15,6 +15,7 @@
 #include "project/media_files.h"
 #include "project/new_media.h"
 #include "supple/base/ascii.h"
+#include "supple/base/files.h"
 #include "supple/base/paths.h"
 #include "supple/base/sha256.h"
 
@@ -102,19 +103,18 @@ Result<std::map<std::string, std::vector<fs::path>>> filesIn(const fs::path& fol
                                                              const std::set<std::string>& wanted,
                                                              const JobRun& job) {
     std::map<std::string, std::vector<fs::path>> out;
-    std::error_code ec;
-    auto it =
-        fs::recursive_directory_iterator(folder, fs::directory_options::skip_permission_denied, ec);
-    for (; !ec && it != fs::end(it); it.increment(ec)) {
-        if (job.cancelled()) return plan::cancelledError();
+    bool cancelled = false;
+    const auto ec = walkFolder(folder, [&](const fs::directory_entry& entry, int) {
+        if ((cancelled = job.cancelled())) return Walk::End;
         std::error_code unread;
-        if (it->is_directory(unread)) {
-            if (detail::isPendingFolder(it->path().filename())) it.disable_recursion_pending();
-            continue;
-        }
-        const std::string name = ascii::lower(it->path().filename().string());
-        if (wanted.contains(name) && it->is_regular_file(unread)) out[name].push_back(it->path());
-    }
+        if (entry.is_directory(unread))
+            return detail::isPendingFolder(entry.path().filename()) ? Walk::Past : Walk::On;
+        const std::string name = ascii::lower(entry.path().filename().string());
+        if (wanted.contains(name) && entry.is_regular_file(unread))
+            out[name].push_back(entry.path());
+        return Walk::On;
+    });
+    if (cancelled) return plan::cancelledError();
     if (ec)
         return plan::mediaError("cannot read " + folder.string() + ": " + ec.message(), "/path",
                                 "choose a folder that can be read");

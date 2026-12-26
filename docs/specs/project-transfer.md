@@ -190,8 +190,9 @@ changed, moved or removed.
 
 `project.media.locate` without a path lists the sources of the current branch whose
 file is not there. With a folder it looks for each by its name, without regard to ASCII
-case, in the folder and everything below it, the nearest first. With a file it takes that
-one, whatever its name if only one can be meant (`source` names it).
+case, in the folder and everything below it, the nearest first, and passes over folders
+below it that can't be opened. With a file it takes that one, whatever its name if only
+one can be meant (`source` names it).
 
 - **A name is a hint, and the bytes decide.** A file is `found` when it has the recorded
   digest, or the same rate, channels and length where there is none. Only files with

@@ -111,18 +111,15 @@ std::vector<fs::path> modules(std::span<const fs::path> roots) {
             (bundleDirectory(root) && fs::is_directory(root, ec))) {
             found.push_back(root);
         } else if (fs::is_directory(root, ec)) {
-            for (fs::recursive_directory_iterator
-                     it(root, fs::directory_options::skip_permission_denied, ec),
-                 end;
-                 it != end; it.increment(ec)) {
-                if (ec) break;
-                if (bundleDirectory(it->path()) && it->is_directory(ec)) {
-                    found.push_back(it->path());
-                    it.disable_recursion_pending();
-                } else if (moduleFile(it->path()) && it->is_regular_file(ec)) {
-                    found.push_back(it->path());
+            walkFolder(root, [&](const fs::directory_entry& entry, int) {
+                if (bundleDirectory(entry.path()) && entry.is_directory(ec)) {
+                    found.push_back(entry.path());
+                    return Walk::Past;
                 }
-            }
+                if (moduleFile(entry.path()) && entry.is_regular_file(ec))
+                    found.push_back(entry.path());
+                return Walk::On;
+            });
         }
         std::sort(found.begin(), found.end());
         for (const auto& path : found) {

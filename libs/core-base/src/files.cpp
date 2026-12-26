@@ -396,6 +396,10 @@ bool durabilityAllowed(const fs::path& path, bool directory) {
     return !durabilityHook() || durabilityHook()(path, directory);
 }
 bool gPlainRenames = false;
+std::function<std::error_code(const fs::path&)>& folderHook() {
+    static std::function<std::error_code(const fs::path&)> hook;
+    return hook;
+}
 }  // namespace
 
 void setFileSyncHookForTesting(std::function<bool(const fs::path&)> hook) {
@@ -405,6 +409,9 @@ void setDurabilityHookForTesting(std::function<bool(const fs::path&, bool)> hook
     durabilityHook() = std::move(hook);
 }
 void setPlainRenamesForTesting(bool plain) { gPlainRenames = plain; }
+void setFolderHookForTesting(std::function<std::error_code(const fs::path&)> hook) {
+    folderHook() = std::move(hook);
+}
 
 namespace {
 #ifndef _WIN32
@@ -875,12 +882,34 @@ int decodeChar(char c) {
 std::vector<std::filesystem::directory_entry> listFolder(const std::filesystem::path& folder,
                                                          std::error_code& ec) {
     std::vector<std::filesystem::directory_entry> entries;
+    if (folderHook())
+        if ((ec = folderHook()(folder))) return entries;
     std::filesystem::directory_iterator it(folder, ec);
     for (; !ec && it != std::filesystem::directory_iterator{}; it.increment(ec))
         entries.push_back(*it);
     std::sort(entries.begin(), entries.end(),
               [](const auto& a, const auto& b) { return a.path() < b.path(); });
     return entries;
+}
+
+std::error_code walkFolder(const fs::path& folder,
+                           const std::function<Walk(const fs::directory_entry&, int)>& visit) {
+    std::vector<std::pair<fs::path, int>> ahead{{folder, 0}};
+    std::error_code failed;
+    for (bool first = true; !ahead.empty(); first = false) {
+        const auto [at, depth] = std::move(ahead.back());
+        ahead.pop_back();
+        std::error_code ec;
+        const auto entries = listFolder(at, ec);
+        if (first && ec) return ec;
+        for (const fs::directory_entry& entry : entries) {
+            const Walk next = visit(entry, depth);
+            if (next == Walk::End) return {};
+            if (next == Walk::On && entry.symlink_status(failed).type() == fs::file_type::directory)
+                ahead.emplace_back(entry.path(), depth + 1);
+        }
+    }
+    return {};
 }
 
 std::string pathToUtf8(const fs::path& path) {

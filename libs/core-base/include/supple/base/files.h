@@ -181,6 +181,20 @@ bool retryWhileFileBusy(const std::filesystem::path& target, const std::function
 std::vector<std::filesystem::directory_entry> listFolder(const std::filesystem::path& folder,
                                                          std::error_code& ec);
 
+// What walkFolder() does after an entry: go into it if it is a folder, leave it, or end.
+enum class Walk : std::uint8_t { On, Past, End };
+// Shows `visit` everything below `folder`, with how many folders it is down (0: in `folder`),
+// each folder's entries by name. Links are shown, and not gone into. A folder that can't be read
+// is passed over, whatever the reason: macOS protects some in everybody's home folder and on
+// every disk, and a network folder may be gone. The error is that of `folder` itself.
+std::error_code walkFolder(
+    const std::filesystem::path& folder,
+    const std::function<Walk(const std::filesystem::directory_entry&, int depth)>& visit);
+
+// Tests only: called with each folder before listFolder() reads it, which fails with the error
+// that comes back, if any. Not for concurrent use with listings.
+void setFolderHookForTesting(std::function<std::error_code(const std::filesystem::path&)> hook);
+
 // A path's UTF-8 text on every platform (path::string() is in the ANSI code
 // page on Windows), and the path a UTF-8 text names. Neither checks the text.
 std::string pathToUtf8(const std::filesystem::path& path);

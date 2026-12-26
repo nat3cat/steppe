@@ -168,6 +168,17 @@ TEST_CASE("project.media.locate finds missing files in a folder and keeps every 
         CHECK(s.peak(4, 5) > 0.1);
         CHECK(*s.run("project.media.locate").find("missing") == 0);
     }
+    SUBCASE("beside a folder that the system lets nobody open") {
+        fs::create_directories(s.away / ".Trashes");
+        setFolderHookForTesting([](const fs::path& folder) {
+            return folder.filename() == ".Trashes"
+                       ? std::make_error_code(std::errc::operation_not_permitted)
+                       : std::error_code{};
+        });
+        const auto found = s.bus->execute({"project.media.locate", Song::in(s.away), kTest});
+        setFolderHookForTesting({});
+        CHECK(statuses(requireValue(found)) == "kick.wav: found, snare.wav: found");
+    }
     SUBCASE("one source, given its file under another name") {
         fs::rename(s.away / "snare.wav", s.away / "sn 01.wav");
         CHECK(statuses(s.run("project.media.locate", Song::in(s.away, R"({"dry_run": true})"))) ==

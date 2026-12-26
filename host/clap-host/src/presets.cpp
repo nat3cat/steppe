@@ -11,6 +11,7 @@
 #include "preset_reading.h"
 #include "scan.h"
 #include "supple/base/ascii.h"
+#include "supple/base/files.h"
 #include "supple/base/hash.h"
 #include "supple/base/paths.h"
 
@@ -98,22 +99,16 @@ bool filesBelow(const fs::path& folder, std::size_t most, const std::function<bo
     if (!fs::is_directory(folder, ec)) return true;
     bool all = true;
     const std::size_t before = files.size();
-    for (fs::recursive_directory_iterator
-             it(folder, fs::directory_options::skip_permission_denied, ec),
-         end;
-         it != end; it.increment(ec)) {
-        if (ec) break;
+    walkFolder(folder, [&](const fs::directory_entry& entry, int depth) {
         if (files.size() - before >= most || over()) {
             all = false;
-            break;
+            return Walk::End;
         }
-        if (it.depth() + 1 >= kMaxPresetDepth && it->is_directory(ec)) {
-            it.disable_recursion_pending();
-            all = false;
-        }
-        if (it->is_regular_file(ec)) files.push_back(it->path());
-        ec.clear();
-    }
+        if (entry.is_regular_file(ec)) files.push_back(entry.path());
+        if (depth + 1 < kMaxPresetDepth || !entry.is_directory(ec)) return Walk::On;
+        all = false;
+        return Walk::Past;
+    });
     std::sort(files.begin() + static_cast<std::ptrdiff_t>(before), files.end());
     return all;
 }

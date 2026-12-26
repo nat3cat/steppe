@@ -164,6 +164,12 @@ TEST_CASE("the presets of a VST3 are found where every host keeps them") {
     CHECK(found.presets[0].location == platform::pathText(mine));
     CHECK(found.presets[0].id() == findPresets(info, options).presets[0].id());
     CHECK(found.presets[0].id() != found.presets[1].id());
+    setFolderHookForTesting([](const fs::path& folder) {
+        return folder.filename() == "Deep" ? std::make_error_code(std::errc::not_connected)
+                                           : std::error_code{};
+    });
+    CHECK(findPresets(info, options).presets.size() == 3);
+    setFolderHookForTesting({});
     options.cancelled = [] { return true; };
     CHECK(findPresets(info, options).presets.empty());
     CHECK(findPresets(info, options).truncated);

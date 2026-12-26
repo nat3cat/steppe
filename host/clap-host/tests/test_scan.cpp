@@ -243,6 +243,21 @@ TEST_CASE("scan canonicalizes and deduplicates aliases in search path order") {
     CHECK(fixture.calls()[0] == 1);
 }
 
+TEST_CASE("a folder that cannot be opened hides no module beside it") {
+    ScanTest fixture;
+    fs::create_directories(fixture.dir / "acme");
+    fs::create_directories(fixture.dir / "closed");
+    fixture.copy(SCAN_GOOD_PATH, "acme/good.clap");
+    setFolderHookForTesting([](const fs::path& folder) {
+        return folder.filename() == "closed"
+                   ? std::make_error_code(std::errc::operation_not_permitted)
+                   : std::error_code{};
+    });
+    const auto found = scan(std::span(&fixture.dir, 1), fixture.options);
+    setFolderHookForTesting({});
+    CHECK(requireValue(found).size() == 1);
+}
+
 TEST_CASE("invalid cache metadata causes a fresh scan") {
     ScanTest fixture;
     const auto good = fixture.copy(SCAN_GOOD_PATH, "good.clap");

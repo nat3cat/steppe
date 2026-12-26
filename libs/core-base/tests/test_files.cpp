@@ -448,6 +448,52 @@ TEST_CASE("a folder lists by name, and a missing one reports why") {
     CHECK(ec);
 }
 
+TEST_CASE("a walk shows everything below a folder and passes over what can't be read") {
+    const auto dir = fs::temp_directory_path() / ("supple-walk-" + uniqueFileTag());
+    struct Cleanup {
+        fs::path path;
+        ~Cleanup() {
+            setFolderHookForTesting({});
+            fs::remove_all(path);
+        }
+    } cleanup{dir};
+    fs::create_directories(dir / "b" / "deep");
+    fs::create_directories(dir / "protected");
+    for (const char* name : {"a", "b/deep/d", "b/e", "protected/p", "z"})
+        REQUIRE(writeFileAtomic(dir / name, "x"));
+#ifndef _WIN32  // there a link needs a right that not everybody has
+    fs::create_directory_symlink(dir / "b", dir / "link");
+#endif
+    std::vector<std::string> seen;
+    const auto walk = [&](const std::function<Walk(const std::string&)>& next) {
+        seen.clear();
+        return walkFolder(dir, [&](const fs::directory_entry& entry, int depth) {
+            const auto name = entry.path().filename().string();
+            if (name != "link") seen.push_back(std::to_string(depth) + name);
+            return next(name);
+        });
+    };
+    using Names = std::vector<std::string>;
+    const auto on = [](const std::string&) { return Walk::On; };
+    CHECK_FALSE(walk(on));
+    CHECK(seen == Names{"0a", "0b", "0protected", "0z", "1p", "1deep", "1e", "2d"});
+    CHECK_FALSE(walk([](const std::string& name) { return name == "b" ? Walk::Past : Walk::On; }));
+    CHECK(seen == Names{"0a", "0b", "0protected", "0z", "1p"});
+    CHECK_FALSE(walk([](const std::string& name) { return name == "b" ? Walk::End : Walk::On; }));
+    CHECK(seen == Names{"0a", "0b"});
+
+    fs::path closed = dir / "protected";
+    setFolderHookForTesting([&](const fs::path& folder) {
+        return folder == closed ? std::make_error_code(std::errc::operation_not_permitted)
+                                : std::error_code{};
+    });
+    CHECK_FALSE(walk(on));
+    CHECK(seen == Names{"0a", "0b", "0protected", "0z", "1deep", "1e", "2d"});
+    closed = dir;
+    CHECK(walk(on) == std::errc::operation_not_permitted);
+    CHECK(seen.empty());
+}
+
 TEST_CASE("a finished file takes a free name only") {
     struct PlainRenames {
         explicit PlainRenames(bool plain) { setPlainRenamesForTesting(plain); }
