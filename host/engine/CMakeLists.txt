@@ -433,6 +433,7 @@ set(_engine_test_sources
   tests/midi/test_midi_turns.cpp
   tests/midi/test_midi_word_routes.cpp
   tests/midi/test_midi_words.cpp
+  tests/midi/test_take_instrument.cpp
   tests/midi/test_turn_playback.cpp
   tests/midi/test_turn_routes.cpp
   tests/music/test_music_answers.cpp

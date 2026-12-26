@@ -282,11 +282,12 @@ void prepareEvents(Plan& p, const Session& s, const SessionIndex& index) {
         std::vector<Id> ownInstrument;
         for (TakeChain& tc : n.takeChains) {
             if (tc.noteTarget >= 0) {
-                ownInstrument.push_back(tc.item);
                 // A clip's chain takes its player's notes (compileClipPlayers).
-                if (!tc.clipChain)
+                if (!tc.clipChain) {
+                    ownInstrument.push_back(tc.item);
                     tc.events =
                         itemEvents(s, {&tc.item, 1}, p.startSeconds, p.rate, p.silenced, true);
+                }
                 // Its input runs the chain's latency ahead. (Notes before the
                 // song's start are due at once at the first frame: the locate
                 // there takes them, locateTakes and rateEvents.)
