@@ -54,7 +54,7 @@ Status keepWarps(const ReplayedStep& at, Replayed& step) {
     std::vector<Id> unknown;  // files whose takes sound on the branch as that build stretched them
     for (const auto& e : at.branchAfter.media) {
         if (e.value->recording != kRecordingUnknown) continue;
-        const Id here = nameHere(at, e.id);
+        const Id here = at.here(e.id);
         const MediaSource* md = step.session.media.find(here);
         if (md && md->recording.empty() && !frozenOwner(step.session, here))
             unknown.push_back(here);
