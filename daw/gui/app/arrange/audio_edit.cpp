@@ -141,18 +141,31 @@ void AudioEdit::exportItem(model::Id item, const std::filesystem::path& to) {
 void AudioEdit::import(const std::vector<std::filesystem::path>& files,
                        std::optional<model::Id> track, double beat, Ended ended,
                        ImportChoice choice) {
-    if (files.empty()) return;
-    auto args = json::Value::object({{"files", json::Value::array()}, {"position", beat}});
-    for (const auto& file : files) args["files"].push_back(file.string());
+    auto args = json::Value::object({{"position", beat}});
     if (track) args["track"] = track->str();
-    if (choice.parts) args["midi_parts"] = true;
     if (choice.tempo) args["midi_tempo"] = true;
+    startImport("item.import", files, std::move(args), choice, std::move(ended));
+}
+
+void AudioEdit::importClips(const std::vector<std::filesystem::path>& files, model::Id track,
+                            model::Id scene, Ended ended, ImportChoice choice) {
+    startImport("clip.import", files,
+                json::Value::object({{"track", track.str()}, {"scene", scene.str()}}), choice,
+                std::move(ended));
+}
+
+void AudioEdit::startImport(const char* command, const std::vector<std::filesystem::path>& files,
+                            json::Value args, ImportChoice choice, Ended ended) {
+    if (files.empty()) return;
+    args["files"] = json::Value::array();
+    for (const auto& file : files) args["files"].push_back(file.string());
+    if (choice.parts) args["midi_parts"] = true;
     const std::string what = files.size() == 1 ? files.front().filename().string()
                                                : std::to_string(files.size()) + " files";
     // Not said to have begun: a short file is there at once, and for a long one underway() does.
-    const auto job = commands_.tryRun("item.import", std::move(args));
+    const auto job = commands_.tryRun(command, std::move(args));
     if (!job) return ended ? ended(job.error()) : commands_.notices().error(job.error(), "Import");
-    background_.push_back({textAt(*job, "job"), "item.import", "Import", "Importing " + what + "…",
+    background_.push_back({textAt(*job, "job"), command, "Import", "Importing " + what + "…",
                            "Imported " + what, "Import cancelled", std::move(ended)});
 }
 

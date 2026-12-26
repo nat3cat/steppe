@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// item.import: files of any length become items without holding up the model thread.
+// item.import and clip.import: files of any length become items, or clips of the launcher,
+// without holding up the model thread.
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -9,6 +10,8 @@
 
 #include "app/background_job.h"
 #include "commands/command_helpers.h"
+#include "launcher/clip_checks.h"
+#include "launcher/launcher_args.h"
 #include "project/media_import.h"
 #include "supple/engine/importable.h"
 #include "supple/json/get.h"
@@ -25,10 +28,17 @@ struct Args {
     bool midiParts = false, midiTempo = false;
 };
 
+struct ClipArgs {
+    std::vector<std::string> files;
+    std::string track, scene;
+    bool midiParts = false;
+};
+
 // What was asked for, for as long as the job lasts.
 struct Import {
     std::vector<std::string> files;
     std::optional<std::string> track;
+    std::vector<std::string> scenes;  // of clips, one for each file; none: items at `position`
     double position = 0;
     bool midiParts = false;
     std::optional<std::size_t> tempoFrom;  // the file whose tempo and metre the project takes
@@ -123,23 +133,32 @@ struct Placing {
     // File `i`, or a part of it, on `track`.
     Status add(std::size_t i, const json::Value& track, const midi::SmfPart* part) {
         const std::string& file = import.files[i];
-        auto args = json::Value::object({{"track", track}, {"position", import.position}});
+        const bool clip = !import.scenes.empty();
+        auto args = json::Value::object({{"track", track}});
+        if (clip) {
+            args["scene"] = import.scenes[i];
+            args["name"] = part ? part->name : nameOf(file);
+        } else {
+            args["position"] = import.position;
+        }
         args[isMidi(file) ? "midi_file" : "audio_file"] = file;
         if (part) {
             args["midi_track"] = *part->where.track;
             if (part->where.channel) args["midi_channel"] = *part->where.channel + 1;
         }
-        auto added = edit("item.add", std::move(args));
+        auto added = edit(clip ? "clip.add" : "item.add", std::move(args));
         if (!added) {
             auto error = std::move(added).error();
-            const bool onTrack = import.track && i == 0 && !part && error.path.ends_with("/track");
+            const bool onTrack =
+                import.track && (clip || i == 0) && !part && error.path.ends_with("/track");
             return error.at(onTrack ? "/track" : "/files/" + std::to_string(i));
         }
         if (const json::Value* said = added->find("warnings"); said && import.tempoFrom != i)
             for (const json::Value& warning : said->asArray()) warn(warning);
         auto entry = json::Value::object({{"file", file}, {"track", track}});
-        for (const char* key : {"item", "take", "source", "position", "length"})
-            entry[key] = (*added)[key];
+        if (clip) entry["scene"] = import.scenes[i];
+        for (const char* key : {"item", "clip", "take", "source", "position", "length"})
+            if (const json::Value* value = added->find(key)) entry[key] = *value;
         if (part) entry["part"] = part->name;
         made.push_back(std::move(entry));
         return {};
@@ -154,7 +173,8 @@ struct Placing {
             }
             return {};
         }
-        if (import.track && i == 0) return add(i, *import.track, nullptr);
+        if (import.track && (i == 0 || !import.scenes.empty()))
+            return add(i, *import.track, nullptr);
         auto track = newTrack(nameOf(import.files[i]));
         if (!track) return std::move(track).error();
         return add(i, *track, nullptr);
@@ -162,7 +182,8 @@ struct Placing {
     Result<json::Value> all() {
         if (import.tempoFrom) SUPPLE_TRY(takeTempo(midi.at(*import.tempoFrom).info));
         for (std::size_t i = 0; i < import.files.size(); ++i) SUPPLE_TRY(addFile(i));
-        auto out = json::Value::object({{"items", std::move(made)}});
+        auto out =
+            json::Value::object({{import.scenes.empty() ? "items" : "clips", std::move(made)}});
         if (warnings.size()) out["warnings"] = std::move(warnings);
         return out;
     }
@@ -232,7 +253,7 @@ Result<json::Value> itemImport(const Args& a, Context& ctx) {
     }
     const double position = beatsOf(s, a.position, a.bar);
     SUPPLE_TRY(model::checkedBeat(s, position, a.bar ? "/bar" : "/position"));
-    Import import{a.files, a.track, position, a.midiParts, {}, ctx.origin()};
+    Import import{a.files, a.track, {}, position, a.midiParts, {}, ctx.origin()};
     if (a.midiTempo) {
         const auto first = std::find_if(a.files.begin(), a.files.end(), isMidi);
         if (first == a.files.end() || position != 0)
@@ -247,11 +268,81 @@ Result<json::Value> itemImport(const Args& a, Context& ctx) {
     return json::Value::object({{"job", job.id}});
 }
 
+// The files go down the scenes from the one named. What can be told before they are read is
+// told at once.
+Result<json::Value> clipImport(const ClipArgs& a, Context& ctx) {
+    const model::Session s = engine::app(ctx).view();
+    auto track = existing<model::Track>(s, a.track, "/track");
+    if (!track) return std::move(track).error();
+    SUPPLE_TRY(checkClipTrack(s, *track, "/track"));
+    auto scene = sceneArg(s, a.scene, "/scene");
+    if (!scene) return std::move(scene).error();
+    const std::vector<Id> scenes = scenesInOrder(s);
+    const auto first = std::find(scenes.begin(), scenes.end(), *scene);
+    const auto room = static_cast<std::size_t>(scenes.end() - first);
+    if (a.files.size() > room)
+        return Error("import.scenes",
+                     std::to_string(a.files.size()) + " files need as many scenes from " +
+                         scene->str() + " on, and there " +
+                         (room == 1 ? "is 1" : "are " + std::to_string(room)),
+                     "/files", "add scenes after the last (scene.add), or begin at an earlier one");
+    Import import{a.files, a.track, {}, 0, a.midiParts, {}, ctx.origin()};
+    for (std::size_t i = 0; i < a.files.size(); ++i) {
+        const Id at = first[static_cast<std::ptrdiff_t>(i)];
+        import.scenes.push_back(at.str());
+        // The parts of a MIDI file go on tracks of their own.
+        if (!a.midiParts || !isMidi(a.files[i]))
+            SUPPLE_TRY(checkCellFree(s, *track, at, a.files.size() == 1 ? "/scene" : "/files"));
+    }
+    const Job job = Job::create(ctx);
+    begin(job, std::make_shared<const Import>(std::move(import)));
+    return json::Value::object({{"job", job.id}});
+}
+
 auto filesArg() {
     return schema::arrayOf(schema::string().minLength(1)).minItems(1).maxItems(1000);
 }
 
 }  // namespace
+
+void registerClipImport(cmd::Registry& registry) {
+    Command<ClipArgs, json::Value> c("clip.import", Kind::Action);
+    c.summary = "Import audio and MIDI files of any length as clips, in a background job.";
+    c.description =
+        "As clip.add with audio_file or midi_file for each of `files`, but a worker reads them, "
+        "as item.import does. The first goes in the track's cell of `scene`, the others in the "
+        "scenes after it, each named after its file. midi_parts: a MIDI file with several parts "
+        "(midi.file lists them) makes a new track for each instead, with its clip in that scene. "
+        "The clips appear together as one undo step; job.get then has clips [{file, track, scene, "
+        "clip, source, length, part?}] and the warnings of the MIDI files. One file that cannot "
+        "be imported, or a cell that is taken, stops them all.";
+    c.tags = {"clip launcher", "clip", "media", "midi"};
+    c.args = schema::object<ClipArgs>("clip_import_args")
+                 .field("files", &ClipArgs::files, filesArg())
+                 .field("track", &ClipArgs::track, idArg("tr", "Track"))
+                 .field("scene", &ClipArgs::scene, sceneIdArg())
+                 .field("midi_parts", &ClipArgs::midiParts)
+                 .defaultValue(false)
+                 .build();
+    c.errors = withImportErrors(
+        {{"track.unknown", "no such track", "see track.list"},
+         {"scene.unknown", "no such scene", "see scene.list, or add one with scene.add"},
+         {"clip.track", "the track is not a channel", "put clips on a channel"},
+         {"clip.occupied", "a cell holds a clip", "choose empty cells"},
+         {"clip.limit", "the project has 16384 clips", "remove clips first"},
+         {"import.scenes", "more files than scenes from there on", "add scenes with scene.add"},
+         {"media.changed", "a file was written to while it was imported",
+          "import it again when it is finished"},
+         {"media.write", "the project's copy of a file cannot be read back",
+          "check the project's media folder"},
+         {"import.stale", "another project or branch was opened meanwhile",
+          "import the files again where they belong"}});
+    c.examples = {{"A loop for the second scene",
+                   j(R"({"files": ["loops/chorus.wav"], "track": "tr_1", "scene": "sc_2"})"),
+                   j(R"({"job": "<any>"})"), "song_with_clip"}};
+    c.run = clipImport;
+    registry.add(std::move(c));
+}
 
 void registerItemImport(cmd::Registry& registry) {
     Command<Args, json::Value> c("item.import", Kind::Action);

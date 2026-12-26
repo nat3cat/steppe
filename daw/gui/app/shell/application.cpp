@@ -401,6 +401,14 @@ void Application::joinWindows() {
                       audioEdit.import(paths, track, beat, ended, *choice);
                   });
     };
+    gestures().onImportClips = [this, refuse](const auto& paths, model::Id track, model::Id scene,
+                                              auto ended) {
+        askImport(root, commands, paths, ImportPlace::Launcher,
+                  [this, refuse, paths, track, scene, ended](std::optional<ImportChoice> choice) {
+                      if (!choice) return refuse(ended);
+                      audioEdit.importClips(paths, track, scene, ended, *choice);
+                  });
+    };
     files.startImport = import;
     gestures().onImport = import;
     render.onImport = import;
@@ -698,7 +706,11 @@ bool Application::windowEvent(const SDL_Event& event) {
         case SDL_EVENT_DROP_COMPLETE: {
             const auto paths = std::exchange(dropped_, {});
             if (paths.empty() || music.dropInstrument(paths)) return true;
-            if (!arrange().visibleInTree())
+            const auto strip = mixer.trackTargetAt(dropAt_);
+            const model::Track* channel = strip ? app->head().tracks.find(strip->track) : nullptr;
+            if (channel && channel->type == model::StripType::Channel)
+                files.startImport(paths, strip->track, playheadBeat(), {});
+            else if (!arrange().visibleInTree())
                 notices.error("Open Arrange to drop audio or MIDI files.");
             else
                 gestures().drop(paths, dropAt_);

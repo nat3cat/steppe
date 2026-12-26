@@ -69,7 +69,8 @@ window](gui-editors.md#fx-window) in another place.
   chooses its first hit, so typing and Enter is enough. On several tracks an add is one
   transaction: all get it or none.
 - **What is under the pointer decides a drop.** Strips of the mixer are asked before rows
-  of the arrange view, since the mixer can lie over them. The row dragged is the one the
+  of the arrange view, since the mixer can lie over them. A strip and the track panel say
+  only which track: a file goes to the playhead there. The row dragged is the one the
   drag began on, also when the list changes under it. Folders are not dragged.
 - **Files** go in by the same way as a file dropped from outside the app. The list
   begins in the project's folder, or at home, and shows folders, then what can be

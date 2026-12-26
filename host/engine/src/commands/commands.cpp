@@ -62,6 +62,7 @@ void registerTrackCommands(cmd::Registry& registry);
 void registerTrackSetCommand(cmd::Registry& registry);
 void registerItemCommands(cmd::Registry& registry);
 void registerItemImport(cmd::Registry& registry);
+void registerClipImport(cmd::Registry& registry);
 void registerItemPaste(cmd::Registry& registry);
 void registerMidiTextCommands(cmd::Registry& registry);
 void registerFxCommands(cmd::Registry& registry);
@@ -216,6 +217,7 @@ void registerEngineCommands(cmd::Registry& registry) {
     registerTrackSetCommand(registry);
     registerItemCommands(registry);
     registerItemImport(registry);
+    registerClipImport(registry);
     registerItemPaste(registry);
     registerMidiTextCommands(registry);
     registerFxCommands(registry);

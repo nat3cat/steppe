@@ -344,6 +344,10 @@ laid from its menu, is copied there; items dragged into cells make clips and sta
 Several items make one transaction, and one that cannot land refuses them all, with
 the cells it would take outlined while held. A drop makes no scenes.
 
+**Files dropped on a free cell are clips**: the first there, the others in the scenes
+after it, all in one undo step or none. The parts of a MIDI file are clips of one scene, on
+new tracks. A file dropped beside the lanes, on the track panel, goes to the playhead.
+
 - What laying did with keys and chords is said in the status line, clip by clip or
   summed up (`views::followNotice`, "followNotice words key changes…").
 - How scenes are laid (following the song, writing their harmony) is one choice for

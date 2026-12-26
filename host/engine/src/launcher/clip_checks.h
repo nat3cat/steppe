@@ -3,6 +3,7 @@
 // What a clip can hold, and what an edit that removes clips says.
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -11,6 +12,13 @@
 #include "supple/model/session.h"
 
 namespace supple::engine {
+
+// Refuses a track that holds no clips (clip.track).
+Status checkClipTrack(const model::Session& s, model::Id track, const std::string& path);
+
+// Refuses a cell with another clip than `except` in it (clip.occupied).
+Status checkCellFree(const model::Session& s, model::Id track, model::Id scene,
+                     const std::string& path, std::optional<model::Id> except = std::nullopt);
 
 // Refuses a take whose audio is warped: the clip player does not warp
 // (clip.unsupported).

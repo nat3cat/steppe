@@ -466,6 +466,7 @@ before you decide where they go.
 | Double-click a clip | Edit it |
 | Double-click an empty cell | Make a one-bar MIDI clip |
 | Drag an item into a cell | Make a clip of it; several fill the cells after it |
+| Drop audio or MIDI files on an empty cell | Make clips of them, one in each scene from there on |
 | Drag a clip onto the timeline | Lay down a copy |
 | Drag a clip to another cell; with Ctrl | Move it, copy it |
 

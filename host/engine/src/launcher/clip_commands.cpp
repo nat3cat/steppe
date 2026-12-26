@@ -147,25 +147,6 @@ schema::Schema<ClipSetArgs> clipSetArgsSchema() {
         .build();
 }
 
-Status checkClipTrack(const model::Session& s, Id track, const std::string& path) {
-    const model::Track* tr = s.tracks.find(track);
-    if (tr && tr->type != model::StripType::Channel)
-        return Error("clip.track",
-                     track.str() + " is a " + std::string(model::stripTypeName(tr->type)) +
-                         "; clips live on channels",
-                     path, "choose a channel; busses and masters hold no clips");
-    return {};
-}
-
-Status checkCellFree(const model::Session& s, Id track, Id scene, const std::string& path,
-                     std::optional<Id> except = std::nullopt) {
-    if (const auto there = model::clipAt(s, track, scene); there && there != except)
-        return Error("clip.occupied",
-                     there->str() + " is already in " + track.str() + "'s " + scene.str(), path,
-                     "choose an empty cell, or remove " + there->str() + " first (clip.remove)");
-    return {};
-}
-
 Status checkClipLength(double length, const std::string& path) {
     if (!(std::isfinite(length) && length > 0))
         return Error("clip.length", "a clip's length must be above 0", path,

@@ -166,6 +166,24 @@ TEST_CASE_FIXTURE(Rig, "item.import makes a named track of each part, as one und
     CHECK(song() == "Keys: 36 40 38 36 43; loop: 40 36 38; ");
 }
 
+TEST_CASE_FIXTURE(Rig, "clip.import makes a named track of each part, with its clip in the scene") {
+    run("track.add", R"({"name": "Keys"})");
+    run("scene.add");
+    auto args = j(R"({"track": "tr_1", "scene": "sc_1", "midi_parts": true})");
+    args["files"] = json::Value::array();
+    args["files"].push_back(band.string());
+    const auto job = run("clip.import", std::move(args))["job"].asString();
+    run("job.wait", json::Value::object({{"job", job}, {"timeout_s", 30}}));
+    const model::Session s = app->view();
+    std::string made;
+    for (const auto& e : s.clips)
+        made += s.tracks.find(e.value->track)->name + "/" + e.value->name + " " +
+                e.value->scene.str() + "; ";
+    CHECK(made == "Bass/Bass sc_1; Drums/Drums sc_1; ");
+    run("history.undo");
+    CHECK(song() == "Keys:; ");
+}
+
 TEST_CASE_FIXTURE(Rig, "item.import takes over the tempo and metre of a MIDI file") {
     run("tempo.set", R"({"points": [{"beat": 0, "bpm": 100}, {"beat": 9, "bpm": 90}]})");
     run("timesig.set", R"({"bar": 7, "meter": "7/8"})");

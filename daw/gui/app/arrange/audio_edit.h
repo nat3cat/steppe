@@ -38,6 +38,9 @@ class AudioEdit {
     using Ended = std::function<void(const Status&)>;
     void import(const std::vector<std::filesystem::path>& files, std::optional<model::Id> track,
                 double beat, Ended ended = {}, ImportChoice choice = {});
+    // Into the launcher: the track's cell of `scene`, and those of the scenes after it.
+    void importClips(const std::vector<std::filesystem::path>& files, model::Id track,
+                     model::Id scene, Ended ended = {}, ImportChoice choice = {});
     void poll();  // each pass of the app
     // What is under way, for the status line: "Exporting… 42%". Empty: nothing.
     std::string underway() const;
@@ -56,6 +59,8 @@ class AudioEdit {
         std::string branch;
     };
     void start(Background background, json::Value args);
+    void startImport(const char* command, const std::vector<std::filesystem::path>& files,
+                     json::Value args, ImportChoice choice, Ended ended);
     void ended(const Background& background, const Result<json::Value>& job);
     void detected(const Pending& pending, const Result<json::Value>& job);
     bool unchanged(const Pending& pending) const;

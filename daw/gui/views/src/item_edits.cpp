@@ -411,11 +411,28 @@ Status ItemGestures::shapePoints(model::PointShape shape) {
 
 void ItemGestures::drop(const std::vector<std::filesystem::path>& files, ui::Point at,
                         ImportEnded ended) {
-    if (files.empty() || !onImport) return;
-    const double position =
-        view_.lanesRect().contains(at) ? std::max(0.0, snap(beatAtX(at.x), false)) : 0.0;
+    if (files.empty()) return;
+    const LauncherPane& pane = view_.launcherPane();
+    if (pane.visibleInTree() && pane.bounds().contains(at)) {
+        const LauncherPane::Hit cell = pane.hitAt(at);
+        if (cell.scene) {
+            if (onImportClips) onImportClips(files, cell.track, *cell.scene, std::move(ended));
+            return;
+        }
+        const Error nowhere("gui.launcher.drop", "There is no cell for a clip here", {},
+                            "drop files on a channel's cell, or on the lanes");
+        if (ended)
+            ended(nowhere);
+        else if (onError)
+            onError(nowhere);
+        return;
+    }
+    if (!onImport) return;
+    const double position = view_.lanesRect().contains(at)
+                                ? std::max(0.0, snap(beatAtX(at.x), false))
+                                : view_.session().timeMap->beatAt(view_.playhead());
     std::optional<model::Id> track;
-    if (const auto row = view_.rowAt(at.y);
+    if (const auto row = view_.bounds().contains(at) ? view_.rowAt(at.y) : std::nullopt;
         row && holdsItem(view_.session(), view_.trackLayout().rows()[*row], nullptr))
         track = view_.trackLayout().rows()[*row].track;
     onImport(files, track, position, std::move(ended));

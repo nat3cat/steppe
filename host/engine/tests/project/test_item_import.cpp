@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 Supple Audio
-// item.import: a worker reads and copies the files, and what the project then has is what item.add
-// would have given it.
+// item.import and clip.import: a worker reads and copies the files, and what the project then has
+// is what item.add and clip.add would have given it.
 #include <doctest/doctest.h>
 #include <supple/audio/audio_file.h>
 #include <supple/base/files.h>
@@ -22,6 +22,7 @@
 #include "app_test_support.h"
 #include "declared_errors.h"
 #include "job_gate.h"
+#include "supple/model/launcher.h"
 #include "supple/model/schemas.h"
 
 using namespace app_test;
@@ -301,6 +302,58 @@ TEST_CASE("MIDI files are imported beside audio, and where they go is checked at
     CHECK_FALSE(refused((R"({"track": ")" + (*buss).id.str() + R"("})").c_str()).empty());
 }
 
+TEST_CASE("files become clips in the scenes from one on, as one undo step or not at all") {
+    Rig r;
+    for (int i = 0; i < 3; ++i) r.run("scene.add");
+    const Names loops = {r.sound("verse.wav", 0.5f, 48000), r.sound("chorus.wav", 0.25f, 24000)};
+    const auto import = [&](const Names& files, const char* others) {
+        return r.bus->execute({"clip.import", Rig::args(files, others), kTest});
+    };
+    auto made = r.done(
+        requireValue(import(loops, R"({"track": "tr_1", "scene": "sc_2"})"))["job"].asString());
+    CHECK(r.app->head().items.empty());
+    REQUIRE(made["clips"].size() == 2);
+    const model::Session s = r.app->head();
+    REQUIRE(s.clips.size() == 2);
+    const std::vector<std::pair<std::string, double>> expected = {{"verse", 1}, {"chorus", 0.5}};
+    for (std::uint32_t i = 0; i < 2; ++i) {
+        const auto id = model::clipAt(s, {model::Kind::Track, 1}, {model::Kind::Scene, i + 2});
+        REQUIRE(id);
+        CHECK(id->str() == made["clips"].at(i).find("clip")->asString());
+        const model::Clip& clip = *s.clips.find(*id);
+        CHECK(clip.name == expected[i].first);
+        CHECK(clip.length == expected[i].second);
+    }
+    CHECK(r.copies() == Names{"chorus.wav", "verse.wav"});
+    CHECK(r.steps() == "Import files");
+
+    // What does not fit is told before anything is read, and nothing of it is made.
+    const auto refused = [&](const Names& files, const char* others) {
+        const Error error = requireError(import(files, others));
+        return error.code + " " + error.path;
+    };
+    CHECK(refused(loops, R"({"track": "tr_1", "scene": "sc_1"})") == "clip.occupied /args/files");
+    CHECK(refused({loops[0]}, R"({"track": "tr_1", "scene": "sc_2"})") ==
+          "clip.occupied /args/scene");
+    r.run("track.add", R"({"name": "Bass"})");
+    CHECK(refused(loops, R"({"track": "tr_2", "scene": "sc_3"})") == "import.scenes /args/files");
+    CHECK(refused(loops, R"({"track": "tr_0", "scene": "sc_1"})") == "clip.track /args/track");
+    CHECK(refused(loops, R"({"track": "tr_2", "scene": "sc_9"})") == "scene.unknown /args/scene");
+    r.run("history.undo");
+    r.run("history.undo");
+    CHECK(r.app->head().clips.empty());
+
+    // A cell that is taken while the files are read stops them all.
+    r.gate.close();
+    const std::string job =
+        requireValue(import(loops, R"({"track": "tr_1", "scene": "sc_1"})"))["job"].asString();
+    r.gate.awaitHeld();
+    r.run("clip.add", R"({"track": "tr_1", "scene": "sc_2"})");
+    r.gate.open();
+    CHECK(r.failed(job) == "clip.occupied /files/1");
+    CHECK(r.app->head().clips.size() == 1);
+}
+
 TEST_CASE("the commands that import a file declare what reading and copying it answers") {
     EngineRegistry registry;
     const std::set<std::string> others = {
@@ -314,7 +367,11 @@ TEST_CASE("the commands that import a file declare what reading and copying it a
         "project.memory",
         "midi.smf_too_large",  // a file that is written
         "midi.channel_range",  // the arguments' own range keeps it out
+        "import.tempo",
+        "import.scenes",  // each of one of the two commands in the file
     };
+    CHECK(declares(*registry.find("item.import"), "import.tempo"));
+    CHECK(declares(*registry.find("clip.import"), "import.scenes"));
     std::string undeclared;
     const auto check = [&](const char* name, const std::map<std::string, std::string>& codes) {
         const cmd::CommandInfo* info = registry.find(name);
@@ -328,10 +385,12 @@ TEST_CASE("the commands that import a file declare what reading and copying it a
                  "host/engine/src/project/media_files.cpp", "libs/core-base/src/sha256.cpp"});
     CHECK(read.count("audio.format"));
     CHECK(read.count("midi.smf_invalid"));
-    for (const char* name : {"item.add", "clip.add", "item.import"}) check(name, read);
-    check("item.import", codesIn({"host/engine/src/items/item_import_command.cpp",
-                                  "host/engine/src/project/media_import.cpp",
-                                  "host/engine/src/project/new_media.cpp"}));
+    for (const char* name : {"item.add", "clip.add", "item.import", "clip.import"})
+        check(name, read);
+    for (const char* name : {"item.import", "clip.import"})
+        check(name, codesIn({"host/engine/src/items/item_import_command.cpp",
+                             "host/engine/src/project/media_import.cpp",
+                             "host/engine/src/project/new_media.cpp"}));
     INFO("undeclared:\n" << undeclared);
     CHECK(undeclared.empty());
 }

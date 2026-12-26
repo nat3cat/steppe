@@ -161,3 +161,72 @@ TEST_CASE("a MIDI file with nothing to choose is imported without a question") {
     a.finish();
     CHECK(a.items() == "band: 0");
 }
+
+TEST_CASE("files dropped on launcher cells are clips down the scenes, in one undo step") {
+    Rig a;
+    if (!a) return;
+    a.exec("track.add", R"({"name":"Keys"})");
+    a.exec("track.add", R"({"name":"Bass"})");
+    for (int i = 0; i < 3; ++i) a.exec("scene.add");
+    a.frame();
+    a.drop({a.file("verse.wav"), a.file("chorus.wav"), a.file("bridge.wav")}, a.cell(1, 0));
+    CHECK(a.items() == "Keys:; Bass:");
+    CHECK(a.clips() == "tr_2/sc_1 verse, tr_2/sc_2 chorus, tr_2/sc_3 bridge");
+    CHECK(a.note() == "Imported 3 files");
+    gui::test::snapshot(a->root, "import-cells.png");
+    a.exec("history.undo");
+    CHECK(a.clips() == "");
+
+    // More than fit, or a taken cell: nothing at all, and why.
+    a.drop({a.file("verse.wav"), a.file("chorus.wav")}, a.cell(0, 2));
+    CHECK(a.clips() == "");
+    CHECK(a.note().find("2 files need as many scenes from") != std::string::npos);
+    a.drop({a.file("verse.wav")}, a.cell(0, 1));
+    CHECK(a.clips() == "tr_1/sc_2 verse");
+    a.drop({a.file("chorus.wav")}, a.cell(0, 1));
+    CHECK(a.clips() == "tr_1/sc_2 verse");
+    CHECK(a.note().find("already in Keys") != std::string::npos);
+    CHECK(a.items() == "Keys:; Bass:");
+
+    // The browser's drag outlines a free cell and passes over a taken one.
+    const auto free = a->shell.fileTargetAt(a.cell(1, 1));
+    REQUIRE(free);
+    CHECK(free->contains(a.cell(1, 1)));
+    CHECK(free->w <= views::LauncherColumns::kColumn);
+    CHECK_FALSE(a->shell.fileTargetAt(a.cell(0, 1)));
+
+    // The parts of a MIDI file are tracks of their own there too.
+    a.drop({a.band}, a.cell(1, 0));
+    CHECK(a.text("file.import.text") == "It holds 2 parts: Bass, Drums.");
+    a.click("file.import.parts");
+    a.finish();
+    CHECK(a.clips() == "tr_1/sc_2 verse, tr_3/sc_1 Bass, tr_4/sc_1 Drums");
+}
+
+TEST_CASE("a file dropped beside the lanes goes to the playhead, on the strip it was dropped on") {
+    Rig a;
+    if (!a) return;
+    a.exec("track.add", R"({"name":"Keys"})");
+    a.exec("track.add", R"({"name":"Bass"})");
+    a->actions.run("ui.mixer");
+    // No device runs: the playhead is the window's own, at beat 4 at 120 BPM.
+    const auto drop = [&](const char* name, ui::Point at) {
+        a->arrange().setPlayhead(2);
+        a.drop({a.file(name)}, at);
+    };
+    a.frame();
+    const ui::Rect strip = a.node("mixer.name.tr_2").bounds();
+    drop("verse.wav", {strip.x + strip.w / 2, strip.y + strip.h / 2});
+    CHECK(a.items() == "Keys:; Bass: 4");
+    // On a row of the track panel, where a file has no place in time either.
+    const ui::Rect row = a->arrange().rowRect(0);
+    const ui::Rect lanes = a->arrange().lanesRect();
+    drop("chorus.wav", {lanes.x - 40, row.y + row.h / 2});
+    CHECK(a.items() == "Keys: 4; Bass: 4");
+    // The transport is no strip: a track of its own.
+    drop("bridge.wav", {400, 4});
+    CHECK(a.items() == "Keys: 4; Bass: 4; bridge: 4");
+    // In the lanes the point still says when.
+    drop("bridge.wav", {lanes.x + 1, row.y + row.h / 2});
+    CHECK(a.items() == "Keys: 4, 0; Bass: 4; bridge: 4");
+}

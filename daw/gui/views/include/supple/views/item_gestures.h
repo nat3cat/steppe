@@ -118,7 +118,9 @@ class ItemGestures {
     DragInfo dragInfo() const;
     void installOverlay(ui::Root& root);  // the ghost / selection layer
     // Files dropped at a window point: an item per file, the first on the channel under
-    // the point, further files on new tracks below. `ended` as for onImport.
+    // the point, further files on new tracks below. On a launcher cell they are clips,
+    // down the scenes from there. Beside the lanes, where the point is no place in the
+    // song, they go to the playhead. `ended` as for onImport.
     using ImportEnded = std::function<void(const Status&)>;
     void drop(const std::vector<std::filesystem::path>& files, ui::Point at,
               ImportEnded ended = {});
@@ -127,6 +129,10 @@ class ItemGestures {
     std::function<void(const std::vector<std::filesystem::path>& files,
                        std::optional<model::Id> track, double beat, ImportEnded ended)>
         onImport;
+    // The same as clips of `track`: the first in `scene`, the others in those after it.
+    std::function<void(const std::vector<std::filesystem::path>& files, model::Id track,
+                       model::Id scene, ImportEnded ended)>
+        onImportClips;
 
     // The snap grid at the current zoom, in beats (1/16 .. 32), and the line of it nearest
     // to a beat: counted from each bar's start, so every bar line drawn can be hit whatever

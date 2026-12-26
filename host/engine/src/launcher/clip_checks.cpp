@@ -3,9 +3,30 @@
 #include "launcher/clip_checks.h"
 
 #include "supple/model/audio_warp.h"
+#include "supple/model/launcher.h"
+#include "supple/model/schemas.h"
 
 namespace supple::engine {
 using model::Id;
+
+Status checkClipTrack(const model::Session& s, Id track, const std::string& path) {
+    const model::Track* tr = s.tracks.find(track);
+    if (tr && tr->type != model::StripType::Channel)
+        return Error("clip.track",
+                     track.str() + " is a " + std::string(model::stripTypeName(tr->type)) +
+                         "; clips live on channels",
+                     path, "choose a channel; busses and masters hold no clips");
+    return {};
+}
+
+Status checkCellFree(const model::Session& s, Id track, Id scene, const std::string& path,
+                     std::optional<Id> except) {
+    if (const auto there = model::clipAt(s, track, scene); there && there != except)
+        return Error("clip.occupied",
+                     there->str() + " is already in " + track.str() + "'s " + scene.str(), path,
+                     "choose an empty cell, or remove " + there->str() + " first (clip.remove)");
+    return {};
+}
 
 Status checkClipTakeUnwarped(const model::Session& s, Id take, const std::string& path) {
     const model::Take* tk = s.takes.find(take);

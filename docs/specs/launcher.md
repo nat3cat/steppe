@@ -35,6 +35,9 @@ freeze.
 - A clip of a frozen track can be edited but not launched. Removing a track or a scene removes its clips, with
   `clip.removed`.
 
+`clip.import` makes clips of files as `item.import` makes items: in the background, one undo step, the files down the
+scenes from the one it names. All of its cells have to be free, and it adds no scenes (`import.scenes`).
+
 Commands that edit content (`midi.*`, `take.*`, `item.export`) take a clip in place of an item. Those that edit the
 timeline refuse one with `item.kind` and name the clip's command. Clips do not warp.
 

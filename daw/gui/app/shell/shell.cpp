@@ -260,6 +260,13 @@ std::optional<TrackTarget> Shell::trackTargetAt(ui::Point p) const {
 
 std::optional<ui::Rect> Shell::fileTargetAt(ui::Point p) const {
     if (!arrange_ || !arrange_->tcpPanel().visibleInTree()) return std::nullopt;
+    if (const views::LauncherPane& pane = arrange_->launcherPane();
+        pane.visibleInTree() && pane.bounds().contains(p)) {
+        const views::LauncherPane::Hit cell = pane.hitAt(p);
+        if (!cell.scene || cell.clip) return std::nullopt;  // a taken cell refuses a clip
+        const auto column = arrange_->launcherGrid().columnOf(*cell.scene);
+        return pane.cellRect(cell.row, *column).intersect(pane.bounds());
+    }
     const ui::Rect lanes = arrange_->lanesRect();
     if (!lanes.contains(p)) return std::nullopt;
     const auto& rows = arrange_->trackLayout().rows();
